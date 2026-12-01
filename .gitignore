@@ -7,3 +7,6 @@ deps/korder/*.so
 deps/korder/build-windows/
 deps/korder/*.dll
 /test/acceptance/partial/
+
+# written by the estimation precompile workload
+src/precompile_fixture/e/Output/
