@@ -4,7 +4,7 @@ Input note: /home/claude/accept_acc2 does not exist; the newest full sweep prese
 Copied to /home/claude/accept_classify; the 205 files with status refused/error/timeout (ids in /tmp/mplot/rerun_ids.txt) are being re-run
 on current main with `ACCEPT_TAG=classify accept_jdyn.py --jobs 1 --force --ids ...` (log accept_classify/sweep.log, pid file there).
 Do not use run_sweep.sh (it pkills other agents' workers).
-Next: wait for the re-run; run comparator (--scope test/acceptance/accept_scope_jdyn.json); classify; write docs/REFUSALS.md.
+
 
 ## Status (08:55)
 Re-run done (accept_classify; 5 files that died of OOM re-run once more: 3 MCMC Trend_* files OOM again at 4.6-6.2 GB RSS -> class O; pac/trend-component-9/example1 -> ok; NKM_non_restrict_state_space -> refused).
@@ -12,3 +12,12 @@ Comparator command:
   python3 /home/claude/work/pydyn-rl/tools/accept_compare.py /home/claude/accept_classify --ref /home/claude/accept_ref/accept_ref --known /home/claude/work/pydyn-rl/tools/accept_known.json --name jdyn --scope test/acceptance/accept_scope_jdyn.json --report R --verdicts V
 BEFORE (current scope file): match 288, partial 144, refused 88, wrong 145, port-error 31, excluded 49, dynare-failed 61, xfail 28, no-comparison 12 (compared set 797). The scope file has 18 stale `now-runs` ids.
 Refused+port-error (119) with messages: /tmp/mplot/nonmatch.tsv (regenerate from verdicts). Next: read .mod files to confirm classes, write docs/REFUSALS.md, update scope file, re-compare.
+
+## Status (09:30)
+Found: accept_accfix (base of the sweep) predates f40e8d3 (acc2 merge); the wrong (145) and partial (144) files are being re-run too
+(sweep5.log wrong: done; sweep6.log partial: running). Harness artefacts fixed by re-running with the producing file: algo3/4/H1/H2/H3 (gen_data
+makes data_algo.mat; now ok), dennis_1_estim (still refused: genuine).
+Memory group (single files > 4.6 GB RSS, dmesg-confirmed): observation_trends_and_prefiltering/MCMC/{Trend_prefilter_MC,Trend_prefilter_first_obs_MC,
+Trend_loglin_no_prefilt_first_obs_MC}; to re-run alone at the end with peak RSS sampling.
+T classes decided: ms-sbvar/* (10), bvar_a_la_sims/bvar_standalone, method_of_moments AnScho (7; other MoM files are `wrong`: JDyn skips the statement), kalman_skewed (2).
+Next: compare after partial re-run, classify wrong, memory re-run, write docs/REFUSALS.md + scope file.
