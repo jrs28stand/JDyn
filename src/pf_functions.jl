@@ -335,6 +335,45 @@ function _register_pf_functions!()
         end
         Any[ret(_col(ys)), ret(_col(p)), info][1:max(nout, 1)]
     end
+    bi!("resol") do I, a, nout
+        # [dr, info, params] = resol(check_flag, M_, options_, dr, ys, exo_steady_state, exo_det_steady_state): the first-order rules
+        # at the parameters of the M_ passed, with the steady state evaluated there (resol.m line 75); dr.ys is that steady state
+        _nargs(a, 6, 7, "resol")
+        ws = _pfo_ws(I)
+        m = ws.model
+        a[2] isa MStruct || throw(Unsupported("resol: M_ must be a struct", "function"))
+        Ost = a[3]
+        optv(k, d) = (Ost isa MStruct && haskey(Ost, k) && !(Ost[k] isa AbstractArray && isempty(Ost[k]))) ? Ost[k] : d
+        ord = optv("order", 1)
+        ord = ord isa AbstractArray ? first(ord) : ord
+        Int(ord) == 1 || throw(Unsupported("resol at order $(Int(ord)) is not supported (only order 1)", "function"))
+        loglin = optv("loglinear", false)
+        loglin = loglin isa AbstractArray ? first(loglin) != 0 : (loglin == true || loglin == 1)
+        params = _pfo_params(m, a[2])
+        guess = Float64.(vec(farr(a[5])))
+        length(guess) == m.n_endo || (guess = Float64.(vec(farr(ws.oo_.steady_state))))
+        x = Float64.(vec(farr(a[6])))
+        length(x) == m.n_exo || (x = zeros(m.n_exo))
+        local ys, p, sol
+        try
+            ys, p = _pf_steady(m, params, guess, x; tol=DYNARE_TOLF, check=true)
+            sol = first_order(m; ys=ys, params=p, loglinear=loglin)
+        catch e
+            e isa BlanchardKahnError && return Any[a[4], 3.0, ret(_col(params))][1:max(nout, 1)]
+            e isa Union{SteadyStateError,LoglinearError} && merr("resol: $(e.msg)")
+            rethrow()
+        end
+        tmp = MStruct()
+        _store_dr!(tmp, as_dr(sol), m.n_endo; sol=sol)
+        tmp.dr.eigval = _eigcol(sol.eigenvalues)
+        old = a[4]
+        if old isa MStruct
+            for k in ("restrict_var_list", "restrict_columns")
+                haskey(old, k) && (tmp.dr[k] = old[k])
+            end
+        end
+        Any[tmp.dr, 0.0, ret(_col(p))][1:max(nout, 1)]
+    end
     nothing
 end
 _register_pf_functions!()

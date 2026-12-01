@@ -555,8 +555,13 @@ function _stoch_simul(ws, m, oo, var_list, shocks, rng)
             end
             isempty(mom.autocorr) || (oo.autocorr = _cellrow(mom.autocorr))
             mom.variance_decomposition === nothing || (oo.variance_decomposition = Matrix{Float64}(mom.variance_decomposition))
-            mom.conditional_variance_decomposition === nothing ||
-                (oo.conditional_variance_decomposition = Array{Float64}(mom.conditional_variance_decomposition))
+            mom.variance_decomposition_me === nothing || (oo.variance_decomposition_ME = Matrix{Float64}(mom.variance_decomposition_me))
+            if mom.conditional_variance_decomposition !== nothing
+                oo.conditional_variance_decomposition = Array{Float64}(mom.conditional_variance_decomposition)
+                # disp_th_moments.m: (nobs, nsteps, nexo + 1), or [] when there is no measurement error
+                oo.conditional_variance_decomposition_ME = mom.conditional_variance_decomposition_me === nothing ? zeros(0, 0) :
+                    Array{Float64}(mom.conditional_variance_decomposition_me)
+            end
             if periods == 0
                 isempty(mom.gamma_y) || (oo.gamma_y = Cell(Any[g === nothing ? zeros(0, 0) : g for g in mom.gamma_y], (length(mom.gamma_y), 1)))   # column, as Dynare
             else
@@ -954,6 +959,12 @@ function dynare(modfile::AbstractString; output=nothing, shocks=Dict{Int,Any}(),
     ws
 end
 
+"Statements before which Dynare 7.2's driver sets `var_list_` (ComputingTasks.cc: symbol_list.writeOutput(\"var_list_\"))."
+const _VAR_LIST_STATEMENTS = Set(["stoch_simul", "forecast", "ramsey_policy", "discretionary_policy", "occbin_graph", "estimation", "rplot", "osr",
+    "dynasave", "dynatype", "ms_irf", "shock_decomposition", "realtime_shock_decomposition", "plot_shock_decomposition",
+    "initial_condition_decomposition", "squeeze_shock_decomposition", "plot_conditional_forecast", "calib_smoother",
+    "heterogeneity_simulate"])
+
 const _QUIET_KINDS = Set(["occbin_setup", "occbin_graph", "rplot",
     "write_latex_dynamic_model", "write_latex_static_model", "write_latex_original_model",
     "write_latex_steady_state_model", "collect_latex_files", "write_latex_definitions", "resid"])
@@ -999,6 +1010,10 @@ function _run_in_place!(ws, st, nss, shocks, rng)
         return
     end
     _apply_options!(ws.options_, st)
+    if kind in _VAR_LIST_STATEMENTS            # the driver's `var_list_ = {'a';'y'};` (a cell column; {} without a list) before the call
+        vl = String.(get_or(st, "symbol_list", String[]))
+        m.session.sc.vars["var_list_"] = isempty(vl) ? Cell(Any[], (0, 0)) : Cell(Any[v for v in vl], (length(vl), 1))
+    end
     if kind == "endval"                                # (learnt_in=p > 1 is news for the expectation-errors commands, M_.learnt_endval: oo_ is not touched)
         haskey(st, "learnt_in") && _pf_period(st["learnt_in"], "learnt_in") != 1 || _endval_learnt_in!(ws, st)
         return

@@ -283,6 +283,45 @@ function kalman_filter(Y::AbstractMatrix, a::AbstractVector, P::AbstractMatrix, 
 end
 
 """
+    kalman_filter_fast(Y, a, P, T, H, z; kalman_tol, presample, diffuse_periods) -> (LIK, lik)
+
+`kalman_filter_fast.m` (Herbst 2015, Chandrasekhar recursions; `z` the index vector of the observed variables in the state):
+minus the log likelihood and the per-period values; `Inf` as soon as the forecast-error covariance is ill conditioned.
+"""
+function kalman_filter_fast(Y::AbstractMatrix, a::AbstractVector, P::AbstractMatrix, T::AbstractMatrix, H::AbstractMatrix,
+                            z::AbstractVector{<:Integer}; kalman_tol=1e-10, presample=0, diffuse_periods=0)
+    pp, smpl = size(Y)
+    lik = zeros(smpl)
+    a = Vector{Float64}(a)
+    K = T * P[:, z]
+    F = P[z, z] + H
+    W = K
+    iF = inv(F)
+    Kg = K * iF
+    M = -iF
+    for t in 1:smpl
+        v = Y[:, t] - a[z]
+        _, rc = _inv_rcond(F)
+        rc < kalman_tol && return Inf, lik
+        dF = det(F)
+        dF > 0 || return Inf, lik
+        lik[t] = log(dF) + dot(v, iF * v)
+        a = T * a + Kg * v
+        ZWM = W[z, :] * M
+        ZWMWp = ZWM * W'
+        M = M + ZWM' * iF * ZWM
+        F = F + ZWMWp[:, z]
+        iF = inv(F)
+        K = K + T * ZWMWp'
+        Kg = K * iF
+        W = T * W - Kg * W[z, :]
+    end
+    lik = 0.5 .* (lik .+ pp * LOG2PI)
+    start = presample > diffuse_periods ? presample - diffuse_periods : 0
+    sum(@view lik[start+1:end]), lik
+end
+
+"""
     kalman_filter_d(Y, a, Pinf, Pstar, T, QQ, H, z; kalman_tol, diffuse_kalman_tol, presample, data_index) -> (dLIK, dlik, a, Pstar)
 
 Diffuse stage of the filter (`kalman_filter_d.m`, `missing_observations_kalman_filter_d.m`): minus the log likelihood of

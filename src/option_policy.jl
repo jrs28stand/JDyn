@@ -61,6 +61,17 @@ for (st, s) in collect(OPTION_SPECS)
     OPTION_SPECS[st] = (honoured=s.honoured, harmless=h, refused=r)
 end
 
+# options JDyn acts on now that the generated table lists as harmless or refused
+function _promote!(st, ks)
+    s = OPTION_SPECS[st]
+    h, r, o = copy(s.harmless), copy(s.refused), copy(s.honoured)
+    for k in ks
+        delete!(h, k); delete!(r, k); push!(o, k)
+    end
+    OPTION_SPECS[st] = (honoured=o, harmless=h, refused=r)
+end
+_promote!("estimation", ["fast_kalman_filter", "conditional_likelihood.status"])
+
 "`:honoured`, `:harmless` or `:refused` for option `key` of `statement` (`nothing`: JDyn does not run that statement or it is not in the table)."
 function classify_option(statement::AbstractString, key::AbstractString)
     s = get(OPTION_SPECS, statement, nothing)

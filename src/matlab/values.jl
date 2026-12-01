@@ -48,6 +48,15 @@ _cplx() = throw(Unsupported("the result is a complex number in MATLAB; complex n
 _unsup(msg, kind="feature") = throw(Unsupported(msg, kind))
 merr(msg) = throw(MatlabError(msg))
 
+"""
+A char matrix (more than one row, or n-by-0): the character codes of its rows, padded with blanks by `char`. A one-row char array stays
+a `String` everywhere in the interpreter; `_cm_mk` (src/matlab/charmat.jl) gives the value of a 2-D array of codes. Only the
+built-ins of charmat.jl accept it; arithmetic on it is refused, so it is never taken for a number.
+"""
+struct CharMat
+    a::Matrix{Float64}
+end
+
 "A cell array (2-D, stored column-major)."
 struct Cell
     items::Vector{Any}
@@ -161,6 +170,7 @@ function arr(v)
     v isa AbstractMatrix{<:Real} && return Matrix{Float64}(v)
     v isa Bool && return fill(v, 1, 1)
     v isa Real && return fill(Float64(v), 1, 1)
+    v isa CharMat && _unsup("arithmetic or numeric use of a char matrix")
     v isa AbstractString && _unsup("arithmetic or numeric use of a char array")
     (v isa Array{Float64} || v isa Array{Bool}) && ndims(v) > 2 && _unsup("this operation on an array with more than two dimensions", "ndarray")
     v isa Tainted && _unsup("value depends on a statement that was not executed: $(v.why)", "tainted")
@@ -192,7 +202,7 @@ function scalar(v, what="value")
 end
 
 function mclass(v)
-    v isa AbstractString && return "char"
+    (v isa AbstractString || v isa CharMat) && return "char"
     v isa Cell && return "cell"
     (v isa MStruct || v isa HostStruct) && return "struct"
     v isa Handle && return "function_handle"
@@ -202,6 +212,7 @@ end
 
 function shape_of(v)
     v isa AbstractMatrix && return size(v)
+    v isa CharMat && return size(v.a)
     is_nd(v) && _unsup("this operation on an array with more than two dimensions", "ndarray")
     v isa AbstractString && return isempty(v) ? (0, 0) : (1, length(v))
     v isa Cell && return v.shape
@@ -352,8 +363,9 @@ end
 function mtranspose(a)
     is_nd(a) && return nd_transpose(a)
     a isa AbstractMatrix && return ret(permutedims(a))
+    a isa CharMat && return _cm_mk(permutedims(a.a))
     if a isa AbstractString && length(a) > 1
-        _unsup("transpose of a char array")
+        return _cm_mk(permutedims(reshape(_chars(a), 1, :)))
     end
     if a isa Cell
         (1 in a.shape || isempty(a.items)) || _unsup("transpose of a cell matrix")
@@ -459,6 +471,7 @@ end
 
 function mhcat(vals)
     any(v -> v isa MObject, vals) && return obj_cat(vals, 2)
+    any(v -> v isa CharMat, vals) && return _cm_cat(vals, 2)
     any(is_nd, vals) && return _nd_hvcat(vals, 2)
     nz = [v for v in vals if !_is00(v)]
     isempty(nz) && return zeros(0, 0)
@@ -497,6 +510,7 @@ end
 
 function mvcat(vals)
     any(v -> v isa MObject, vals) && return obj_cat(vals, 1)
+    any(v -> v isa CharMat, vals) && return _cm_cat(vals, 1)
     any(is_nd, vals) && return _nd_hvcat(vals, 1)
     nz = [v for v in vals if !_is00(v)]
     isempty(nz) && return zeros(0, 0)
@@ -518,7 +532,8 @@ function mvcat(vals)
     vals = [v for v in vals if !_isempty_val(v)]
     isempty(vals) && return zeros(0, 0)
     length(vals) == 1 && return vals[1]
-    any(v -> v isa AbstractString, vals) && _unsup("char matrices (vertical concatenation of char arrays)")
+    all(v -> v isa AbstractString, vals) && return _cm_cat(vals, 1)
+    any(v -> v isa AbstractString, vals) && _unsup("vertical concatenation of char arrays with other values")
     items = Any[]
     for v in vals
         if v isa Cell
@@ -564,10 +579,13 @@ function mindex(v, args)
         sub = _index_arr(a, args; keep=true)
         return Cell(Any[items[i] for i in vec(sub)], size(sub))
     end
+    if v isa CharMat
+        return _cm_mk(_index_arr(v.a, args; keep=true))
+    end
     if v isa AbstractString
         a = isempty(v) ? zeros(0, 0) : reshape(_chars(v), 1, :)
         sub = _index_arr(a, args; keep=true)
-        size(sub, 1) > 1 && _unsup("char matrices")
+        size(sub, 1) > 1 && return _cm_mk(sub)
         return String([Char(Int(c)) for c in vec(sub)])
     end
     if v isa MStruct || v isa Handle || v isa HostStruct
@@ -635,6 +653,11 @@ function assign_index(v, args, rhs)
             return assign_brace(v, args, rhs.items[1])
         end
         _unsup("'()' assignment with cell arrays")
+    end
+    if v isa CharMat
+        (rhs isa AbstractString || rhs isa CharMat || rhs isa Real || (rhs isa AbstractMatrix && !(rhs isa AbstractMatrix{Bool}))) ||
+            _unsup("this assignment to a char matrix")
+        return _cm_mk(farr(assign_index(v.a, args, _cm_codes(rhs))))
     end
     if v isa AbstractString || rhs isa AbstractString || rhs isa MStruct || rhs isa Handle
         _unsup("indexed assignment with char arrays, structs or handles")
