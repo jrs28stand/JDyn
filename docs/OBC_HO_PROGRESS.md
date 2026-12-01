@@ -302,3 +302,32 @@ separately, so "bit for bit" is claimed for order 1 and the other cells only (`b
 No external reference for the non-LCP classes (approximate, multi_equation, inconsistent) at order 2 and with cubature: only the exact LCP class has one (Holden-type formulation); the regime results there are checked against
 the Python port and internal consistency, not against an independent solver. The numbers on the user page are measured in the Python port. Class (a) in the LCP class follows pydyn (open point 5 above). Order 3 refused.
 `_obc_flat_options` docstring and `CubatureFailure.lower_bound` docstring not updated. `bench/earlier_scripts/` has hard-coded /tmp paths.
+
+
+## Task 4 (1-2 Dec 2026): split failure rule and integer-search default (port of pydyn docs/OBC_REGIME_HO.md sections 9 and 10, pydyn `obc` at 6c285af)
+
+**Merge of `main`** (d4c18e4): conflicts only in `Project.toml` (kept `HiGHS_jll` from this branch and `Artifacts`, `TOML` from main, deps and compat) and `test/runtests.jl` (main's list plus this branch's eight OBC files). Every OccBin/OBC test file passed after the merge
+(`test_occbin`, `_options`, `_estimation`, `_memo`, `test_obc`, `_news`, `_estimation`, `_horizon`, `_formulation`, `_ho`, `_regime_ho`; 2497 checks in the last).
+
+**What was ported.**
+- `src/obc_cubature.jl`: `resolve_period_tolerance`, `_cub_rule_options` (validation of all five options), `cubature_limits` (the PER-PERIOD rule; the caller passes the resolved per-period tolerance), `cubature_run_limit`, `_cub_run_check` / `_cub_run_failure`
+  (whole-run rule), `_cub_results` (the named tuple incl. `run_relevant`, `run_dropped_bc`, `run_share`), `_cub_warn_drops` / `cubature_warning` (one warning: whole-run share against its limit, largest per-period share against its limit and floor, by class, pointer to the user page),
+  `CubatureFailure` is now mutable with `scope` (`:period` or `:run`) and `partial` (the results of the completed periods; for `:run` including the breaching period), compact `show`.
+- `src/obc_ho.jl` (LCP formulation), `src/obc_regime_ho.jl` (regime formulation): the options, the per-period limits (`undecided_period_tolerance`), the whole-run check after each period (tested once cumulative relevant points reach `undecided_run_start`, and after the last period),
+  partial results attached in both scopes, `obc_cubature_milp_time_limit` default `nothing` = 0.1 s (LCP) or 0 (regime: the existing `milp = time_limit > 0` switch of `_hor_search` already skipped the integer search; points the active-set search and the LP checks leave open are class (c)).
+- Routes: `simulate(...; obc_cubature_undecided_period_tolerance, obc_cubature_undecided_run_start, ...)` (`src/occbin.jl`), `occbin=Dict`, workspace and native mod lines `options_.occbin.obc_* = ...` through `_obc_flat_options` (`src/obc_filter.jl`; the two options whose default is `nothing` accept `none`/`default`). `set_obc!` is the estimation route and does not carry cubature options (unchanged).
+- Tests: `test/test_obc_cubature_rule.jl` (mirrors pydyn's `tests/test_obc_cubature_rule.py` on `zlb2` at level 7 for both formulations, plus the options routes and the time-limit test with a faked feasible LP); `test_obc_ho.jl`, `test_obc_regime_ho.jl` adjusted only for the defaults (floor 1000 instead of 63 for the whole-run floor; milp default 0; per-period 2%; wording of advice).
+
+**Deviations from pydyn.** (1) `partial` is attached to `CubatureFailure` errors only (JDyn's `ObcError` has no `partial` field and `src/obc.jl` is shared); other `ObcError`s do not carry it. (2) A per-period tolerance is validated in `[0, 1)` also when the whole-run limit is 0 (pydyn validates only after resolution, so it accepts any value then). (3) Results are named tuples, not dicts; `stats` are those of JDyn (`:failed_a/b/c`, `:dropped_points`, ...). (4) No `hybrid` formulation (as before).
+
+**Cross-port check** (`bench/obc_cross_regime_ho.jl` + `bench/obc_cross_regime_ho_pydyn.py`, results `bench/results/obc_cross_regime_ho.md`): JDyn's root and points injected into pydyn, same shocks. NKM and `zlb2m_1e_2` at level 9 and 11: paths equal to 9e-13 (NKM; 5e-17 for `zlb2m_1e_2`), relevant points, running totals and
+counts by class identical (e.g. NKM level 11: 0/0/15, `zlb2m_1e_2` level 11: 0/0/46). Decisions identical in every case, including raises: whole-run limit (NKM level 11, limit 0.03%, start 3,000: raised at period 34; `zlb2m_1e_2`: period 6; `zlb2` LCP: period 60 at the end of the run and period 5),
+strict (NKM: period error at 5), per-period (NKM: period error at 33), and `bf` at the defaults (level 9: period error at period 58; level 11: period 74), same period, scope, counts and number of completed periods in `partial`. `bf` with whole-run limit 1% completes (87 dropped points in both).
+
+**Cost** (`bench/obc_cost_regime_ho.jl`, ms per period at level 11, order 2, minimum of 2 runs of a 40-period simulation (bf: 20), 2-core machine otherwise idle, load average at the start of each cell 0.1 to 1.0; no run raises: whole-run limit 0.5):
+| model | regime before (0.1 s integer search) | regime after (skipped) | LCP (0.1 s) | pydyn after (Python, measured by the pydyn session) |
+|---|---|---|---|---|
+| NKM | 35.0 | 10.4 | 1.1 | 20.5 |
+| `zlb2m_1e_2` | 161 | 33.0 | 8.8 | 40-44 |
+| `bf` | 906 | 55.0 | refused | 94 |
+The dropped points before and after: NKM 8 and 8, `zlb2m_1e_2` 46 and 46, `bf` 168 and 169 (one point solved by the integer search, as in pydyn).

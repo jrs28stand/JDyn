@@ -18,3 +18,12 @@
 | bf | lcp cubature level 9 | refused (not a complementary pair) | 40 | | | | |
 | bf | regime cubature level 11 | 1142.688 | 40 | 40 | 90505 | 414 | 1.07 |
 | bf | lcp cubature level 11 | refused (not a complementary pair) | 40 | | | | |
+| nkm | regime cubature level 11 before (0.1 s integer search) | 34.964 | 40 | 40 | 17626 | 8 | 0.08 |
+| nkm | regime cubature level 11 after (skipped) | 10.394 | 40 | 40 | 17626 | 8 | 0.23 |
+| nkm | lcp cubature level 11 (0.1 s) | 1.078 | 40 | 40 | 17622 | 0 | 0.23 |
+| zlb2m_1e_2 | regime cubature level 11 before (0.1 s integer search) | 161.147 | 40 | 40 | 63193 | 46 | 0.30 |
+| zlb2m_1e_2 | regime cubature level 11 after (skipped) | 32.993 | 40 | 40 | 63193 | 46 | 0.56 |
+| zlb2m_1e_2 | lcp cubature level 11 (0.1 s) | 8.777 | 40 | 40 | 63450 | 0 | 0.56 |
+| bf | regime cubature level 11 before (0.1 s integer search) | 905.743 | 20 | 20 | 44028 | 168 | 0.77 |
+| bf | regime cubature level 11 after (skipped) | 55.004 | 20 | 20 | 44028 | 169 | 1.04 |
+| bf | lcp cubature level 11 | refused (not a complementary pair) | 20 | | | | |

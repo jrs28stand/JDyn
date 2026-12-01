@@ -27,7 +27,7 @@ const CASES = Dict(
     "nkm_c11_run_rule"  => (model="nkm",        form=:regime, order=2, cub=true,  level=11, regions="all", T=100, sc=1.5, seed=4, tol=0.0003, start=3000),   # the whole-run limit raises
     "nkm_c11_strict_rule" => (model="nkm",      form=:regime, order=2, cub=true,  level=11, regions="all", T=100, sc=1.5, seed=4, tol=0.0),                  # strict: a period error
     "nkm_c9_period_rule" => (model="nkm",       form=:regime, order=2, cub=true,  level=9,  regions="all", T=100, sc=1.5, seed=4, ptol=0.001, minp=0),       # the per-period limit raises
-    "zlb2m_c9_run_rule" => (model="zlb2m_1e_2", form=:regime, order=2, cub=true,  level=9,  regions="all", T=60,  sc=1.6, seed=4, tol=0.0001, start=2000),
+    "zlb2m_c11_run_rule" => (model="zlb2m_1e_2", form=:regime, order=2, cub=true, level=11, regions="all", T=40,  sc=1.6, seed=4, tol=0.0003, start=5000),
     "bf_c9_rule"        => (model="bf",         form=:regime, order=2, cub=true,  level=9,  regions="all", T=200, sc=1.0, seed=4),                           # bf does not run through at the defaults
     "bf_c11_rule"       => (model="bf",         form=:regime, order=2, cub=true,  level=11, regions="all", T=120, sc=1.0, seed=4),
     "bf_c9_relaxed_rule" => (model="bf",        form=:regime, order=2, cub=true,  level=9,  regions="all", T=40,  sc=1.0, seed=4, tol=0.01),
