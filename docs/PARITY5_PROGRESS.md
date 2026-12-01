@@ -82,3 +82,9 @@ agent re-runs them alone. None of them is in the parity5 test suite (test/test_p
   matched_moments_orig (7), compare_results_simulation `[oo_.dr,info,M_.params]=resol` (4 more resol forms), ms-sbvar and var-expectations/pac
   substitution (preprocessor), partial_information (4), pfwee homotopy/learnt_in (5). None fixed in this branch.
 - Revise worked for edits to existing src files (applied at the next eval) but not for new files (charmat.jl) or new structs; those needed a restart.
+
+## Final full suite
+
+Fresh process, `JDYN_PRECOMPILE_WORKLOAD=none`, at 9e0326f: every test file passed except test_matlab.jl, whose
+`as_matrix` helper did not know CharMat (my regression). Fixed in the helper (test/test_matlab.jl) and test_matlab.jl re-run alone: all testsets pass
+(semantics 515, .mod 38, steady-state 23, review 89, corpus 315, ...). test_parity5.jl: 19 + 8 + 6 passing.

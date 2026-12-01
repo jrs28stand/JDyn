@@ -22,6 +22,7 @@ as_matrix(v::AbstractString) = mat(v)
 as_matrix(v::Real) = fill(Float64(v), 1, 1)
 as_matrix(v::AbstractMatrix) = Matrix{Float64}(v)
 as_matrix(v::AbstractVector) = reshape(Float64.(v), :, 1)
+as_matrix(v::JDyn.CharMat) = Matrix{Float64}(v.a)
 
 "Same shape, |a-b| <= rtol |b| elementwise, NaN equal to NaN, equal infinities."
 function close_nan(a, b; rtol=1e-13, atol=0.0)
