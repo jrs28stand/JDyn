@@ -21,5 +21,5 @@ To resume phase 2: implement fix 1 (src/precompile.jl last line), then fix 2 (in
 - [x] default level: code default stays order1 (150 s precompile); estimation level (270 s, first estimation 10 s) is opt-in: decision for the main session
 - [x] fix 4 (-3.3 s first dynare), fix 3 (moments order3 invokelatest, assign_index nospecialize: -1.6 to -2.4 s on sw/fs2000 o2). Other nospecialize candidates: owner table shows only ~4.5 s JDyn-owned inference left, not worth it
 - [x] suite default workload, fresh process: all passed (rc 0). Timing inflated (shared cores), not a build timing
-- [ ] acceptance sweep perf2: running (started 14:02, --jobs 1, out /home/claude/accept_perf2); then compare with /home/claude/accept_parity5_rng
+- [x] acceptance sweep perf2: no lost matches; 46 changed verdicts all reproduce on ad50aee (see BUILD_PERF.md 9.1)
 - [x] README + BUILD_PERF.md development loop (section 8)

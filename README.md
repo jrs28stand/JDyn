@@ -162,8 +162,8 @@ Octave): set `JDYN_REF` to pydyn's `reference/` folder, `JDYN_DYNARE_SRC` to the
 ## Build time and the development loop
 
 JDyn is one package, so an edit under `src/` recompiles it. `JDYN_PRECOMPILE_WORKLOAD` (read when the image is built) chooses
-how much is precompiled: `none` (about 20 s, first `dynare()` of a session about 2 minutes), `order1` (default), `estimation`
-(also a posterior-mode estimation), `full` (also order 2). For development use `none` plus the Revise runner, which keeps
+how much is precompiled: `none` (about 20 s, first `dynare()` of a session about 2 minutes), `order1` (default, decided by Jacob), `estimation`
+(opt-in: also a posterior-mode estimation, about 270 s of precompile instead of 150 s, first `estimation` 10 s instead of 70 s), `full` (also order 2). For development use `none` plus the Revise runner, which keeps
 one Julia session and picks edits up without recompiling; see "Development loop" in `docs/BUILD_PERF.md`.
 
 ## Licence

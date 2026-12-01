@@ -272,5 +272,12 @@ Measured on the shared 2-core box (load 1-2 from other agents; CPU seconds, max 
 
 `none` is now a true "nothing precompiled" mode: install 19 s and a first call of 78 s (phase 1: 114 s and 60 s, because the unwanted inference was half-useful).
 **Default level.** The estimation step costs about 120 s of precompile (the estimation stack is large) and brings the first estimation from 70 s to 10 s.
-Recommended default: `order1` (install -46 %, first `dynare()` 7.6 s, first estimation one-off 70 s, which is 45 s worse than the phase-1 default);
+Decision (Jacob): the default stays `order1`; `estimation` is opt-in via `JDYN_PRECOMPILE_WORKLOAD=estimation`. Reasons:  `order1` (install -46 %, first `dynare()` 7.6 s, first estimation one-off 70 s, which is 45 s worse than the phase-1 default);
 `estimation` is 269-271 s (about the phase-1 279 s) and gives a first estimation 15 s faster than phase 1. The level is read from `JDYN_PRECOMPILE_WORKLOAD` at install time, so changing the default is a one-word change in `_precompile_level()` (src/precompile.jl).
+
+### 9.1 Suite and acceptance sweep on the changed tree
+
+- Full test suite, fresh process, default (`order1`) workload: all passed.
+- Cross-port sweep (`--jobs 1`, `JDYN_ACCEPT_RNG=octave`, `ACCEPT_TAG=perf2`, out `/home/claude/accept_perf2`, 724 results): match 360, partial 74, wrong 137, refused 68, port-error 36, excluded 70, dynare-failed 61, xfail 28, no-comparison 12.
+  Compared per file with `/home/claude/accept_parity5_rng` (main 017b5bb) using the same scope file: 46 verdicts differ, **no match was lost**. Re-running those 46 ids on a worktree of ad50aee (main before the perf changes)
+  gives the same verdict as perf2 for all of them (arima/mod1b-2c, kalman_filter_smoother/algo*: wrong to partial, optimiser end points; z_check_inversion: port-error to match; the others are parity5-era OOM port-errors that now run, and files fixed on main after 017b5bb). So the differences come from main's changes since 017b5bb, not from the compile-time work.
