@@ -69,7 +69,7 @@ function _cholupdate_dn!(R::Matrix{Float64}, u::Vector{Float64})
     end
     rho = _dnrm2_ref(x)
     rho >= 1 && return 1
-    rho = sqrt((1 - rho) * (1 + rho))
+    rho = sqrt(1 - rho * rho)          # as libqrupdate's dch1dn compiles (not (1-rho)(1+rho))
     w = zeros(n); sn = zeros(n)
     for i in n:-1:1
         c, s, r = _dlartg(rho, x[i])
@@ -82,6 +82,11 @@ function _cholupdate_dn!(R::Matrix{Float64}, u::Vector{Float64})
             t = w[j] * ui + sn[j] * R[j, i]
             R[j, i] = w[j] * R[j, i] - sn[j] * ui
             ui = t
+        end
+        if R[i, i] < 0                      # dch1dn keeps a positive diagonal
+            for j in 1:i
+                R[j, i] = -R[j, i]
+            end
         end
     end
     0

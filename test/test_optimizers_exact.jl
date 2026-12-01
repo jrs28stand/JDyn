@@ -50,7 +50,8 @@ end
     end
     println("  cholupdate '+': $nup/$(length(cc)) bit-identical; '-': $ndn/$n_dn bit-identical, largest difference $dn_max")
     @test nup == length(cc)
-    @test dn_max < 1e-14
+    @test dn_max == 0.0 && ndn == n_dn
+    @test nup == length(cc)
     ec = r["eig_cases"]
     nid = count(c -> (e = JDyn.syev_reference(Matrix{Float64}(c["C"])); e !== nothing && e[1] == vec(c["d"]) && e[2] == c["B"]), ec)
     println("  eig (reference dsyev): $nid/$(length(ec)) bit-identical to Octave's eig")
@@ -66,8 +67,8 @@ end
     @test size(calls, 1) == size(rb["calls"], 1)
     k = agree(calls, rb["calls"])
     println("  Rosenbrock: $(out), $k of $(size(calls, 1)) calls bit-identical, end point $(maximum(abs.(x - vec(rb["x"]))))")
-    @test k >= 20
-    @test maximum(abs.(x - vec(rb["x"]))) < 1e-6
+    @test k == size(calls, 1)                       # every call bit-identical since cholupdate '-' follows libqrupdate (docs/PARITY6_PROGRESS.md)
+    @test x == vec(rb["x"])
 end
 
 @testset "mode_compute=3 (fminunc) on the NK model" begin
