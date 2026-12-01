@@ -27,3 +27,9 @@ Session restarted at 09:46; partial re-run (sweep6) completed. Totals after re-r
 match 308, partial 85, wrong 157, refused 102, port-error 44, excluded 49 (/tmp/mplot/before2.md). Re-running single files of an entry without the producing file
 creates artefacts (arima/*, algo1/2/4a/4b, pac|var-expectations substitution, dsge-var, model-inversion/nk-2): the 50 ids of those entries are re-run in full (sweep7.log,
 ids /tmp/mplot/entry_ids.txt). Then: final compare -> nonmatch tsv -> classify -> memory re-run (3 MCMC Trend files, sample peak RSS) -> docs/REFUSALS.md + scope file -> re-compare -> push.
+
+## Final status (10:25)
+- Memory re-run done: the three MCMC Trend files die alone at 4.6-5.5 GB (cgroup OOM): JDyn memory finding, in REFUSALS.md.
+- Scope file updated (18 stale now-runs ids removed, 5 T entries added). Comparator after: refused 66 (90), excluded 73 (49), compared 773 (797).
+- docs/REFUSALS.md written (classes T 25, F 84, F-bug 18, D 2, O 1, memory 3 = 133).
+- Branch `classify` pushed.

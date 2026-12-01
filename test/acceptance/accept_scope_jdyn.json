@@ -5,19 +5,27 @@
    "feature": "semi-structural model tools: equation-by-equation estimation (dyn_ols, sur, pooled_ols, pooled_fgls, olsgibbs, surgibbs), cherrypick and the equation.* package (matlab/ols, matlab/+equation)",
    "reason": "parked by decision: not part of the DSGE workflow JDyn targets",
    "ids": [
-    "ecb/*/*",
-    "ecb/SUR/*",
-    "ecb/SURGibbs/*",
-    "ecb/cherrypick/*",
-    "ecb/pooled_fgls/*",
-    "ecb/pooled_ols/*",
-    "estimation/univariate/*",
-    "estimation/univariate/bayesian*",
-    "estimation/univariate/ols/*",
-    "pac/trend-component-27/*",
-    "pac/trend-component-28/*",
-    "pac/trend-component-29/*",
-    "pac/var-12/example5"
+    "ecb/SUR/panel_var_diff_NB_simulation_test",
+    "ecb/SUR/panel_var_diff_NB_simulation_zero_eq",
+    "ecb/SUR/sur_noniterative",
+    "ecb/SUR/sur_params_noniterative",
+    "ecb/SURGibbs/fulton_fish",
+    "ecb/pooled_fgls/panel_var_diff_NB_simulation_test",
+    "ecb/pooled_fgls/test_param_names",
+    "ecb/pooled_ols/panel_var_diff_NB_simulation_test",
+    "ecb/pooled_ols/test_param_names",
+    "estimation/univariate/bayesian",
+    "estimation/univariate/bayesian_param_names",
+    "estimation/univariate/nls/dynamicmodel1",
+    "estimation/univariate/nls/dynamicmodel2",
+    "estimation/univariate/nls/staticmodel",
+    "estimation/univariate/nls/staticmodelx",
+    "estimation/univariate/ols/ols_base",
+    "estimation/univariate/ols/ols_date_range",
+    "estimation/univariate/ols/ols_param_names",
+    "estimation/univariate/ols/ols_wc_1",
+    "estimation/univariate/ols/ols_wc_2",
+    "estimation/univariate/ols/ols_wc_3"
    ],
    "expect": "cherrypick|dyn_ols|\\bsur\\b|pooled_ols|pooled_fgls|surgibbs|olsgibbs|equation\\.|set_prior|cannot be interpreted"
   },
@@ -25,14 +33,52 @@
    "feature": "identification beyond the first-order moments' parameter Jacobians (get_perturbation_params_derivs at order > 1, osr analytic_derivation)",
    "reason": "parked by decision",
    "ids": [
-    "identification/as2007/as2007_order_1_2_3",
-    "identification/as2007/as2007_order3_no_stoch_simul",
     "analytic_derivatives/BrockMirman_PertParamsDerivs",
     "analytic_derivatives/burnside_3_order_PertParamsDerivs",
     "optimal_policy/OSR/osr_example",
     "optimal_policy/OSR/osr_objective_correctness_anal_deriv"
    ],
    "expect": "analytic|identification|orders|set_prior|cannot be interpreted"
+  },
+  {
+   "feature": "Markov-switching SBVAR and DSGE (ms-sbvar toolbox: svar_identification, markov_switching, ms_estimation, ms_simulation, ms_compute_mdd, ms_irf, ms_forecast, ms_variance_decomposition; the preprocessor writes no Julia output for these files)",
+   "reason": "toolbox not ported (yet)",
+   "ids": [
+    "ms-sbvar/*"
+   ],
+   "expect": "no Julia output from the preprocessor"
+  },
+  {
+   "feature": "Bayesian VAR a la Sims (bvar toolbox: bvar_density, bvar_forecast; the preprocessor writes no Julia output for the standalone file)",
+   "reason": "toolbox not ported (yet)",
+   "ids": [
+    "bvar_a_la_sims/bvar_standalone"
+   ],
+   "expect": "no Julia output from the preprocessor|bvar_density|bvar_forecast"
+  },
+  {
+   "feature": "method of moments estimation (Dynare's method_of_moments toolbox: method_of_moments command with matched_moments and matched_irfs blocks; GMM, SMM, IRF matching)",
+   "reason": "toolbox not ported (yet)",
+   "ids": [
+    "estimation/method_of_moments/*"
+   ],
+   "expect": "matched_moments|matched_irfs|method_of_moments|non-existent field 'mom'"
+  },
+  {
+   "feature": "partial information solution (stoch_simul(partial_information) and the partial-information PCL solver)",
+   "reason": "toolbox not ported (yet)",
+   "ids": [
+    "partial_information/*"
+   ],
+   "expect": "partial_information"
+  },
+  {
+   "feature": "skewed shocks and the skewed Kalman filter (set_shock_skew_value, skewed_kalman options)",
+   "reason": "toolbox not ported (yet)",
+   "ids": [
+    "kalman_skewed/*"
+   ],
+   "expect": "skewed_kalman|set_shock_skew_value|skewness|skew_exo"
   }
  ]
 }
