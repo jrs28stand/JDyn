@@ -122,11 +122,14 @@ function _mcmc_block!(ws, m::Model, est::Estimation, mode, vl, seed)
             end
         end
     end
+    _memtrace("after sampler")
     post = posterior_statistics(est, mc)
+    _memtrace("after posterior_statistics")
     if smc === nothing
         mhm = marginal_density_mhm(mc)
         _optb(ws, "nodiagnostic", false) || _posterior_diagnostics!(ws, est, mc)
     end
+    _memtrace("after diagnostics")
     _store_posterior_statistics!(oo, est, mc, post, mhm)
     MD = oo["MarginalDensity"]
     if smc !== nothing
@@ -144,7 +147,9 @@ function _mcmc_block!(ws, m::Model, est::Estimation, mode, vl, seed)
         end
         xb === nothing || (_fill_by_name!(oo, "posterior_mode", est, xb); _fill_by_name!(oo, "posterior_std_at_mode", est, fill(NaN, est.n)))
     end
+    _memtrace("before posterior stage")
     _posterior_stage!(ws, m, est, mc, vl)
+    _memtrace("after posterior stage")
     _fig_est!(ws, :mcmc, est; mc=mc, mode=mode)       # src/plots_hooks.jl
     theta = Float64[post[nm].mean for nm in est.names]
     mc, post, theta
