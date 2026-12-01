@@ -1425,10 +1425,11 @@ Laplace approximation as `dynare_estimation_1.m`. `mode_compute=0` only evaluate
 - 4: `csminwel` (numerical gradient, BFGS, the penalty objective of `penalty_objective_function.m`, `csminwel.tolerance.f`
   1e-7, `gradient_epsilon` 1e-6, initial inverse Hessian 1e-4 I);
 - 5 (Dynare's default): `newrat` (src/optimizers.jl), Dynare's iterates;
-- 7: `fminsearch` (MATLAB's Nelder-Mead; Dynare's options MaxIter 6000, TolFun 1e-8, TolX 1e-6);
+- 3: Octave's `fminunc` (src/fminunc_octave.jl; Dynare's options MaxFunEvals 100000, TolFun 1e-8, TolX 1e-6);
+- 7: Octave's `fminsearch` (src/fminsearch_octave.jl; Dynare's options MaxIter 6000, MaxFunEvals 1e6, TolFun 1e-8, TolX 1e-6);
 - 8: Dynare's `simplex_optimization_routine`;
-- 9: CMA-ES (random: `rng`).
-Other values (MATLAB-toolbox optimisers 1, 3, 12, 13; Dynare's 2, 6, 10, 101, 102) raise an `EstimationError`.
+- 9: Dynare's `cmaes.m` (src/cmaes_dynare.jl; random: `rng`, with an `OctaveRNG` seeded as Dynare's it replays Dynare's run under Octave).
+Other values (1: Octave's optim `fmincon`, 12, 13: MATLAB toolboxes; Dynare's 2, 6, 10, 101, 102) raise an `EstimationError`.
 `maxiter`, `tol` and `epsilon` override the optimiser's `MaxIter`, `TolFun` and gradient step.
 """
 function posterior_mode(est::Estimation; x0=est.x0, compute_hessian=nothing, mode_compute=est.options["mode_compute"],
@@ -1478,12 +1479,15 @@ function posterior_mode(est::Estimation; x0=est.x0, compute_hessian=nothing, mod
         x = xh
         success = exitflag in (1, -1)
     elseif mode_compute == 7
+        # Dynare under Octave: Octave's fminsearch (src/fminsearch_octave.jl) with optimset('MaxFunEvals',1000000,'MaxIter',6000,'TolFun',1e-8,'TolX',1e-6)
         fcn = th -> _dsge_likelihood(est, th)[1]
-        xh, _, exitflag, iters, nfev = fminsearch(fcn, x; maxiter=Int(something(maxiter, get(opt, "MaxIter", 6000))),
-            maxfunevals=Int(get(opt, "MaxFunEvals", 1_000_000)), tolx=Float64(get(opt, "TolX", 1e-6)), tolf=Float64(something(tol, get(opt, "TolFun", 1e-8))))
+        xh, _, exitflag, info = fminsearch_octave(fcn, x; max_iter=Int(something(maxiter, get(opt, "MaxIter", 6000))),
+            max_fun_evals=Int(get(opt, "MaxFunEvals", 1_000_000)), tol_x=Float64(get(opt, "TolX", 1e-6)),
+            tol_f=Float64(something(tol, get(opt, "TolFun", 1e-8))))
         x = xh
+        iters, nfev = info.iterations, info.funcCount
         success = exitflag == 1
-        msg = success ? "fminsearch: converged" : "fminsearch: maximum number of iterations or function evaluations reached"
+        msg = "fminsearch: " * strip(info.message)
     elseif mode_compute == 8
         fcn = th -> (r = _dsge_likelihood(est, th); (r[1], r[2] == 0))
         mf = get(opt, "MaxFunEvals", nothing)

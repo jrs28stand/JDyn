@@ -96,7 +96,7 @@ function check_case(case, paths, tol; skip=String[], edit=identity)
 end
 
 # pac.estimate: the parameters are written to M_, the results to oo_.pac.<model>
-const PE_TOL = Dict("pe_t6" => 1e-6, "pe_t7" => 1e-6, "pe_t9" => 1e-9, "pe_t12" => 1e-9, "pe_t15" => 1e-4, "pe_t17" => 1e-7, "pe_t18" => 1e-8,
+const PE_TOL = Dict("pe_t6" => 1e-6, "pe_t7" => 1e-6, "pe_t9" => 1e-9, "pe_t12" => 1e-9, "pe_t15" => 3e-6, "pe_t17" => 1e-7, "pe_t18" => 1e-8,
                     "pe_t19g" => 1e-9, "pe_t25" => 5e-7, "pe_v9" => 1e-6, "pe_t8a" => 5e-8)
 for case in sort(collect(keys(PE_TOL)))
     selected(case) || continue

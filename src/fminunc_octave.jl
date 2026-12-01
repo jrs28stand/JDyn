@@ -6,18 +6,6 @@
 # Dynare's mode_compute=3, osr's opt_algo=3 and pac.estimate.nls(..., 'fminunc') call this routine under Octave
 # (matlab/optimization/dynare_minimize_objective.m, case 3, with optimset('MaxFunEvals',100000,'TolFun',1e-8,'TolX',1e-6)).
 
-# OpenBLAS's dnrm2 on x86-64 accumulates the squares in the x87 unit (64-bit mantissa), takes the root there and rounds once
-function _dnrm2_x87(x::AbstractVector)
-    setprecision(BigFloat, 64) do
-        acc = BigFloat(0)
-        for v in x
-            b = BigFloat(v)
-            acc += b * b
-        end
-        Float64(sqrt(acc))
-    end
-end
-
 # LAPACK 3.10+ dlartg (la_lartg.f90): c >= 0, r carries the sign of f
 function _dlartg(f::Float64, g::Float64)
     if g == 0
@@ -79,7 +67,7 @@ function _cholupdate_dn!(R::Matrix{Float64}, u::Vector{Float64})
         end
         x[j] = t / R[j, j]
     end
-    rho = _dnrm2_x87(x)
+    rho = _dnrm2_ref(x)
     rho >= 1 && return 1
     rho = sqrt((1 - rho) * (1 + rho))
     w = zeros(n); sn = zeros(n)
@@ -98,6 +86,21 @@ function _cholupdate_dn!(R::Matrix{Float64}, u::Vector{Float64})
     end
     0
 end
+
+# reference-BLAS ddot / dgemv('T') on this system's liblapack/libblas (sequential accumulation), as Octave's `a' * b` calls them
+_odot(a, b) = (t = 0.0; @inbounds for i in eachindex(a); t += a[i] * b[i]; end; t)
+function _gemv_t(A::AbstractMatrix{Float64}, x::AbstractVector{Float64})        # A' * x
+    n = size(A, 2); y = zeros(n)
+    for j in 1:n
+        t = 0.0
+        for i in 1:size(A, 1)
+            t += A[i, j] * x[i]
+        end
+        y[j] = t
+    end
+    y
+end
+_osumsq(x) = (t = 0.0; for v in x; t += v * v; end; t)
 
 # Octave's 2-norm of a vector (liboctave norm_accumulator_2: running scale and sum of squares)
 function _onorm(x::AbstractVector)
@@ -168,7 +171,7 @@ function _doglegm(r::Matrix{Float64}, g::Vector{Float64}, d::Vector{Float64}, de
         sn = _onorm(s)
         if sn > 0
             s = (s ./ sn) ./ d
-            tn = _onorm(r * s)
+            tn = _onorm(_gemv(r, s))
             snm = (sn / tn) / tn
             if snm < delta
                 bn = _onorm(b)
@@ -232,12 +235,12 @@ function fminunc_octave(fcn, x0::AbstractVector; maxiter::Real=400, maxfev=nothi
             hesr = Matrix{Float64}(LA.I, n, n)
         else
             y = grad .- grad0
-            sBs = sum(abs2, w)
-            Bs = transpose(hesr) * w
-            sy = LA.dot(y, s)
+            sBs = _osumsq(w)
+            Bs = _gemv_t(hesr, w)
+            sy = _odot(y, s)
             theta = 0.8 / max(1 - sy / sBs, 0.8)
             r = theta .* y .+ (1 - theta) .* Bs
-            _cholupdate_up!(hesr, r ./ sqrt(LA.dot(s, r)))
+            _cholupdate_up!(hesr, r ./ sqrt(_odot(s, r)))
             inf_ = _cholupdate_dn!(hesr, Bs ./ sqrt(sBs))
             inf_ != 0 && (hesr = Matrix{Float64}(LA.I, n, n))
         end
@@ -262,8 +265,8 @@ function fminunc_octave(fcn, x0::AbstractVector; maxiter::Real=400, maxfev=nothi
             fval1 = Float64(fcn(x .+ s))
             nfev += 1
             actred = fval1 < fval ? (fval - fval1) / (abs(fval1) + abs(fval)) : -1.0
-            w = hesr * s
-            t = 0.5 * sum(abs2, w) + LA.dot(grad, s)
+            w = _gemv(hesr, s)
+            t = 0.5 * _osumsq(w) + _odot(grad, s)
             if t < 0
                 prered = -t / (abs(fval) + abs(fval + t))
                 ratio = actred / prered

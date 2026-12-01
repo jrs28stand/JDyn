@@ -8,8 +8,8 @@
 # Dynare rewrites the equation as MATLAB text and writes residual functions to disk; here the equation (from the JSON of the
 # preprocessor, with the PAC expectation replaced by its defining equation) is evaluated by a small recursive evaluator on
 # arrays. Where the minimiser is deterministic and ported (csminwel, simplex, Gauss-Newton, annealing from Octave's stream) the
-# iterates are Dynare's; `fmincon`, `fminunc`, `fminsearch` and `lsqnonlin` are MATLAB Optimization Toolbox (Octave optim)
-# routines that JDyn does not port: they are run with own routines to a tight tolerance and agree with the minimiser of the sum
+# iterates are Dynare's; `fminunc` is Octave's own fminunc (ported, src/fminunc_octave.jl); `fmincon`, `fminsearch` and `lsqnonlin` are MATLAB
+# Optimization Toolbox (Octave optim) routines that JDyn does not port: they are run with own routines to a tight tolerance and agree with the minimiser of the sum
 # of squares, not with the iterates of those routines. `particleswarm` (MATLAB's Global Optimization Toolbox) is refused.
 
 # ---------------------------------------------------------------------------------------------- expression evaluator
@@ -443,7 +443,7 @@ end
 
 """
 Projected Levenberg-Marquardt on the residuals `res(p)` with box constraints, run to a tight tolerance. Stands in for MATLAB's
-`fmincon`, `fminunc`, `fminsearch` and `lsqnonlin` (Optimization Toolbox / Octave optim, not ported): it finds the minimiser of the
+`fmincon`, `fminsearch` and `lsqnonlin` (Optimization Toolbox / Octave optim, not ported; `fminunc` is ported): it finds the minimiser of the
 sum of squares, not the iterates of those routines.
 """
 function _pe_lm(res, x0, lo, hi; maxiter=500, tol=1e-12)

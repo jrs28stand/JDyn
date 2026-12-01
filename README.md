@@ -12,7 +12,7 @@ which uses a Julia-flavoured syntax in `.mod` files.
 Calibration, steady state, decision rules at orders 1 to 3, IRFs, simulation, moments (order 2 theoretical
 moments, plain and pruned), OccBin (simulation and IRFs, one and two constraints), perfect foresight
 (`perfect_foresight(m)`: stacked Newton, homotopy, complementarity, expectation errors) and first-order
-estimation (priors, Kalman likelihood, posterior mode, Metropolis-Hastings) are implemented and checked
+estimation (priors, Kalman likelihood, posterior mode with mode_compute 0, 3 (Octave's fminunc), 4, 5, 7 (Octave's fminsearch), 8, 9 (Dynare's cmaes.m, draw for draw with Octave's RNG); 1 is refused, Metropolis-Hastings) are implemented and checked
 against Dynare 7.2; the Kalman smoother and shock decompositions are not yet. See [docs/STATUS.md](docs/STATUS.md).
 
 ## How it works
