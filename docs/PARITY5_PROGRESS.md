@@ -45,3 +45,24 @@ The box has a 7 GB cgroup: two sweep workers plus another sweep and an interacti
 The first run of the sweep (2 jobs, 07:07-07:59) was stopped; ids whose result says "worker process died (crash/OOM)" (algoH3, ep/rbc2,
 moments/example1_hp_test, MCMC/Trend_prefilter_first_obs_MC, moments/fs2000_post_moments) were re-run with `--force`, and the rest
 resumed with `--jobs 1`. Check `dmesg | grep -i "killed process"` against sweep.log before trusting a port-error.
+
+## OOM-killed test ids (not counted as JDyn failures)
+
+Single julia processes reached 1.7-6.2 GB resident on the shared 7 GB box (dmesg
+"Memory cgroup out of memory"; the worker recycles at 2.5 GB only between tests).
+Worker deaths seen in the parity5 sweep logs (/home/claude/accept_parity5*/sweep.log), time and
+approximate peak anon-rss of the matching dmesg kill (dmesg also contains the other agents' kills):
+
+| time | id | peak |
+|---|---|---|
+| 07:42 | kalman_filter_smoother/algoH3 | unknown (died at precompile; also fails on a missing data file) |
+| 07:43 | ep/rbc2 | unknown (died at precompile) |
+| 07:50 | moments/example1_hp_test | unknown (died at precompile) |
+| 07:55 | moments/fs2000_post_moments | 1.85 GB |
+| 07:51/08:06 | observation_trends_and_prefiltering/MCMC/Trend_prefilter_first_obs_MC | 3.7 GB |
+| 08:13 | observation_trends_and_prefiltering/MCMC/Trend_prefilter_MC | 4.45 GB |
+| 08:18 | observation_trends_and_prefiltering/MCMC/Trend_loglin_no_prefilt_first_obs_MC | 3.5 GB |
+
+Later kills at 08:22 (4.6 GB), 08:40 (4.6 GB), 08:46 (6.2 GB) and 08:52 (4.8 GB) were not matched to ids in this
+sweep and may belong to another agent. These ids are excluded from the sweep totals; the classification
+agent re-runs them alone. None of them is in the parity5 test suite (test/test_parity5.jl).
