@@ -120,18 +120,18 @@ end
 """
     osr!(ws=current workspace, var_list=[]; options...)
 
-`osr`: finds the optimal parameters of `osr_params`, sets them in `M_.params`, runs `stoch_simul` at the optimum and stores
+`osr`: finds the optimal parameters of `osr_params` (or of `param_names`, as `osr.run` called from a driver script gives them), sets them in `M_.params`, runs `stoch_simul` at the optimum and stores
 `oo_.osr` (`objective_function`, `optim_params`, `optimization_info`, `error_indicator`).
 """
-function osr!(ws::DynareWorkspace, var_list=String[]; rng=nothing, options...)
+function osr!(ws::DynareWorkspace, var_list=String[]; rng=nothing, param_names=nothing, options...)
     m = _sync_model!(ws)
     _take_options!(ws, options)
     haskey(ws.state, :osr_weights) && (m.cache[:osr_weights_stmt] = ws.state[:osr_weights])
     flat = _flat_options(ws.options_)
     opts = Dict{String,Any}(k => v for (k, v) in flat if k == "order" || k == "optim_opt" || k == "analytic_derivation" || startswith(k, "osr."))
-    r = osr(m; options=opts, rng=rng, apply=true, replicate_dynare_bugs=_optb(ws, "replicate_dynare_bugs", false))
+    names = param_names === nothing ? _osr_param_names(m) : String.(collect(param_names))
+    r = osr(m; param_names=names, options=opts, rng=rng, apply=true, replicate_dynare_bugs=_optb(ws, "replicate_dynare_bugs", false))
     _store_params!(ws, m.params)
-    names = _osr_param_names(m)
     S = MStruct()
     S.param_names = _cellcol(names)
     S.param_indices = _col([m.ip[n] for n in names])

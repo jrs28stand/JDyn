@@ -296,10 +296,9 @@ function _register_pf_functions!()
     end
     bi!("perfect_foresight_solver") do I, a, nout
         length(a) > 3 && throw(Unsupported("perfect_foresight_solver with the marginal_linearization_previous_raw_sims argument", "feature"))
-        nout > 1 && throw(Unsupported("perfect_foresight_solver with a second output (the dseries of the simulation)", "feature"))
         ws, oo, O, params = _pfo_args(I, a, "perfect_foresight_solver")
         _pfo_solve!(ws.model, O, oo, params)
-        Any[oo]
+        nout > 1 ? Any[oo, _simulated_dseries(ws, oo)] : Any[oo]       # ts = construct_simulation_dseries(oo_, M_, first_simulation_period)
     end
     bi!("perfect_foresight_with_expectation_errors_setup") do I, a, nout
         ws, oo, O, params = _pfo_args(I, a, "perfect_foresight_with_expectation_errors_setup")
