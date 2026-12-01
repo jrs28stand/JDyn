@@ -1095,10 +1095,98 @@ function osr_objective(m::Model, values, param_names=nothing; order=nothing, rep
     OSRProblem(m, names, order; replicate_dynare_bugs=replicate_dynare_bugs)(Vector{Float64}(values))[1]
 end
 
-const _OSR_OPTIM_KEYS = Dict(4 => ["MaxIter", "TolFun", "InitialInverseHessian", "NumgradAlgorithm", "NumgradEpsilon", "verbosity", "SaveFiles"],
+const _OSR_OPTIM_KEYS = Dict(1 => ["MaxIter", "MaxFunEvals", "TolFun", "TolX", "Display", "FiniteDifferenceType", "Algorithm", "verbosity", "SaveFiles"],
+                             3 => ["MaxIter", "MaxFunEvals", "TolFun", "TolX", "Display", "FiniteDifferenceType", "Algorithm", "verbosity", "SaveFiles"],
+                             4 => ["MaxIter", "TolFun", "InitialInverseHessian", "NumgradAlgorithm", "NumgradEpsilon", "verbosity", "SaveFiles"],
                              7 => ["MaxIter", "MaxFunEvals", "TolFun", "TolX", "Display"],
                              8 => ["MaxIter", "TolFun", "TolX", "MaxFunEvals", "MaxFunEvalFactor", "InitialSimplexSize", "verbosity"],
                              9 => ["MaxIter", "TolFun", "TolX", "MaxFunEvals", "verbosity", "SaveFiles"])
+
+"""
+Stand-in for `opt_algo` 1 (MATLAB's fmincon) and 3 (fminunc): a BFGS quasi-Newton method with finite-difference gradients (forward, or
+central with `FiniteDifferenceType=central`), a projected backtracking line search for the bounds (`lb`, `ub`; infinite for 3), and,
+at the end, an active-set step that moves a coordinate next to its bound onto it when that is no worse. Same class of method as
+Dynare's, not a port: the path and possibly the local optimum differ (a warning says so). Never ends worse than the start.
+Returns `(x, fval, iterations, nfev, message, converged)`.
+"""
+function _osr_bfgs(f, x0::AbstractVector, lb::AbstractVector, ub::AbstractVector; maxiter::Int=400, tolf::Float64=1e-8,
+                   tolx::Float64=1e-10, central::Bool=false, maxfun::Int=typemax(Int))
+    n = length(x0)
+    nfev = Ref(0)
+    fc(x) = (nfev[] += 1; Float64(f(x)))
+    function grad(x, fx)
+        g = zeros(n)
+        for i in 1:n
+            h = (central ? 1e-5 : 1e-7) * max(abs(x[i]), 1.0)
+            xp = copy(x); xp[i] = min(x[i] + h, ub[i])
+            xm = copy(x); xm[i] = max(x[i] - h, lb[i])
+            if central
+                g[i] = (fc(xp) - fc(xm)) / (xp[i] - xm[i])
+            elseif xp[i] > x[i]
+                g[i] = (fc(xp) - fx) / (xp[i] - x[i])
+            else
+                g[i] = (fx - fc(xm)) / (x[i] - xm[i])
+            end
+        end
+        g
+    end
+    x = clamp.(Float64.(x0), lb, ub)
+    fx = fc(x)
+    start, fstart = copy(x), fx
+    H = Matrix{Float64}(LinearAlgebra.I, n, n)
+    g = grad(x, fx)
+    iters = 0; converged = false; reset = false; small = 0
+    while iters < maxiter && nfev[] < maxfun
+        iters += 1
+        free = [!((x[i] <= lb[i] && g[i] > 0) || (x[i] >= ub[i] && g[i] < 0)) for i in 1:n]
+        pg = g .* free
+        if maximum(abs, pg; init=0.0) < 1e-9 * max(1.0, abs(fx))
+            converged = true; break
+        end
+        d = -(H * pg) .* free
+        if dot(d, g) >= 0
+            H = Matrix{Float64}(LinearAlgebra.I, n, n); d = -pg
+        end
+        t = 1.0; ok = false; xn = x; fn = fx
+        while t > 1e-14
+            xn = clamp.(x .+ t .* d, lb, ub)
+            fn = fc(xn)
+            if isfinite(fn) && fn <= fx + 1e-4 * dot(g, xn .- x)
+                ok = true; break
+            end
+            t /= 2
+        end
+        if !ok
+            reset && break
+            reset = true; H = Matrix{Float64}(LinearAlgebra.I, n, n); continue
+        end
+        reset = false
+        gn = grad(xn, fn)
+        s_ = xn .- x; y_ = gn .- g
+        sy = dot(s_, y_)
+        if sy > 1e-12
+            rho = 1 / sy
+            V = LinearAlgebra.I - rho .* (s_ * y_')
+            H = V * H * V' + rho .* (s_ * s_')
+        end
+        small = (abs(fx - fn) <= tolf * (1 + abs(fx)) && maximum(abs, s_) <= 1e-6 * max(1.0, maximum(abs, x))) ? small + 1 : 0
+        x, fx, g = xn, fn, gn
+        if small >= 2
+            converged = true; break
+        end
+    end
+    for i in 1:n                       # active set: a coordinate next to its bound goes to the bound when that is no worse
+        for b in (lb[i], ub[i])
+            if isfinite(b) && x[i] != b && abs(x[i] - b) <= 1e-3 * max(abs(b), 1.0)
+                y = copy(x); y[i] = b
+                fy = fc(y)
+                fy <= fx && (x = y; fx = fy)
+            end
+        end
+    end
+    fx > fstart && (x, fx = start, fstart)
+    (x, fx, iters, nfev[], converged ? "converged" : "maximum number of iterations reached", converged)
+end
 
 """
     osr(m; param_names=nothing, opt_algo=nothing, order=nothing, bounds=nothing, optim_opt=nothing, maxit=nothing, tolf=nothing,
@@ -1109,8 +1197,9 @@ const _OSR_OPTIM_KEYS = Dict(4 => ["MaxIter", "TolFun", "InitialInverseHessian",
 (`evaluate_planner_objective`; orders 1 and 2). Options default to the file's `osr_params`, `osr_params_bounds`, `optim_weights`
 and `osr` statement.
 
-Optimisers (`opt_algo`): 4 (default, csminwel), 7 (fminsearch), 8 (Dynare's simplex), 9 (CMA-ES, random, the only one taking bounds
-here). Dynare's other values (MATLAB toolboxes 1, 2, 3; 5, 6, 10, 11 refused by Dynare itself) raise, as does
+Optimisers (`opt_algo`): 4 (default, csminwel), 7 (fminsearch), 8 (Dynare's simplex), 9 (CMA-ES, random), and stand-ins for 1
+(fmincon) and 3 (fminunc): a BFGS method (`_osr_bfgs`), with a warning, as pydyn does with scipy's. Dynare's 2 (simulated annealing) raises, as
+do 5, 6, 10, 11 (refused by Dynare itself) and
 `analytic_derivation`. `optim_opt` is a Dict (or the .mod file's string) of Dynare's optim options. Parameters are set to the
 optimum in `m` unless `apply=false` (as Dynare does).
 """
@@ -1150,13 +1239,23 @@ function osr(m::Model; param_names=nothing, opt_algo=nothing, order=nothing, bou
     if bnds !== nothing && !(opt_algo in (1, 2, 5, 9))
         throw(OSRError("OSR: OSR with bounds on parameters requires a constrained optimizer, i.e. opt_algo= 1,2 or 9."))
     end
-    opt_algo in (4, 7, 8, 9) ||
-        throw(ModelError("osr with opt_algo=$opt_algo is not implemented (JDyn has 4 csminwel, 7 fminsearch, 8 simplex and 9 CMA-ES; Dynare's 1, 2 and 3 need MATLAB's optimisation toolbox)"))
+    opt_algo in (1, 3, 4, 7, 8, 9) ||
+        throw(ModelError("osr with opt_algo=$opt_algo is not implemented (JDyn has 4 csminwel, 7 fminsearch, 8 simplex, 9 CMA-ES and BFGS stand-ins for 1 and 3)"))
     for k in keys(oo)
         k in _OSR_OPTIM_KEYS[Int(opt_algo)] || throw(ModelError("osr optim option $k is not supported with opt_algo=$opt_algo (supported: $(join(_OSR_OPTIM_KEYS[Int(opt_algo)], ", ")))"))
     end
     xh = x0; fval = loss0; iters = 0; nfev = 0; exitflag = 0; msg = ""
-    if opt_algo == 4
+    if opt_algo in (1, 3)
+        @warn "osr opt_algo=$opt_algo: Dynare uses MATLAB's $(opt_algo == 1 ? "fmincon" : "fminunc"); JDyn uses a BFGS quasi-Newton method of the same class, not a port: the path and possibly the local optimum differ"
+        fcn = th -> prob(th)[1]
+        lb = bnds === nothing || opt_algo == 3 ? fill(-Inf, length(x0)) : bnds[:, 1]
+        ub = bnds === nothing || opt_algo == 3 ? fill(Inf, length(x0)) : bnds[:, 2]
+        central = lowercase(string(get(oo, "FiniteDifferenceType", "forward"))) == "central"
+        mf = get(oo, "MaxFunEvals", nothing)
+        xh, fval, iters, nfev, msg, ok = _osr_bfgs(fcn, x0, lb, ub; maxiter=Int(get(oo, "MaxIter", 400)), tolf=Float64(get(oo, "TolFun", 1e-8)),
+                                                   central=central, maxfun=mf === nothing ? typemax(Int) : Int(mf))
+        exitflag = ok ? 1 : 0
+    elseif opt_algo == 4
         fcn = th -> (r = prob(th); (r[1], Int(r[2][1]), length(r[2]) > 3 ? r[2][4] : 0.0))
         H0 = get(oo, "InitialInverseHessian", nothing)
         fh, xh_, _, _, iters, nfev, exitflag, msg = csminwel(fcn, x0; H0=H0 === nothing ? nothing : Matrix{Float64}(H0),

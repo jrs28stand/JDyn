@@ -152,3 +152,42 @@ save('out.mat', 'ys_new');
     end
 end
 
+@testset "parity5 fix list (pydyn 649e986 / cbaaf42)" begin
+    @testset "osr opt_algo 1 and 3: stand-ins reach the csminwel optimum of the objective" begin
+        osrdir = joinpath(DYNARE_SRC, "tests", "optimal_policy", "OSR")
+        if isdir(osrdir)
+            fobj = Dict{Int,Float64}()
+            for k in (4, 1, 3)
+                d = mktempdir()
+                f = "osr_obj_corr_algo_$k.mod"
+                cp(joinpath(osrdir, f), joinpath(d, f))
+                # the file checks its own objective function against the variances and compares parameters between runs
+                ws = with_logger(NullLogger()) do; JDyn.dynare(joinpath(d, f)); end
+                fobj[k] = only(ws.oo_.osr.objective_function)
+            end
+            @test fobj[1] ≈ fobj[4] rtol = 1e-4
+            @test fobj[3] ≈ fobj[4] rtol = 1e-4
+        end
+        @test_throws Exception let d = mktempdir()
+            write(joinpath(d, "o.mod"), "var y; varexo e; parameters a; a=0.5; model; y=a*y(-1)+e; end; shocks; var e; stderr 1; end; osr_params a; optim_weights; y 1; end; osr(opt_algo=2) y;")
+            with_logger(NullLogger()) do; JDyn.dynare(joinpath(d, "o.mod")); end
+        end
+    end
+
+    @testset "var_list_ is a cell column before a var-list statement" begin
+        mod = """
+var a y k; varexo e; parameters r; r=0.5;
+model; a=r*a(-1)+e; y=a; k=y(-1); end;
+shocks; var e; stderr 0.1; end;
+stoch_simul(irf=0,noprint,nograph) a k;
+v1 = var_list_;
+stoch_simul(irf=0,noprint,nograph);
+v2 = var_list_;
+"""
+        d = mktempdir(); write(joinpath(d, "t.mod"), mod)
+        ws = with_logger(NullLogger()) do; JDyn.dynare(joinpath(d, "t.mod")); end
+        @test ws.vars["v1"] isa JDyn.Cell && ws.vars["v1"].shape == (2, 1) && ws.vars["v1"].items == ["a", "k"]
+        @test ws.vars["v2"] isa JDyn.Cell && ws.vars["v2"].shape == (0, 0)
+    end
+end
+
