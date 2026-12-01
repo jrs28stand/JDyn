@@ -1,0 +1,46 @@
+ 114031.4 ms  ✓ JDyn
+precompile JDyn only workload=none rc=0 wall=117.1s cpu=115.8s maxrss=2130MB loadavg_at_start=0.85 julia_procs_at_start=2
+CASE load: load=1.57s case=3.56s compile_in_case=3.56s (of which recompile 0.0s)
+CASE load second call: 0.02s
+none/load rc=0 wall=5.4s cpu=5.3s maxrss=541MB loadavg_at_start=0.98 julia_procs_at_start=2
+CASE w_o1: load=1.58s case=60.03s compile_in_case=59.93s (of which recompile 0.0s)
+CASE w_o1 second call: 0.32s
+none/w_o1 rc=0 wall=62.4s cpu=61.7s maxrss=1890MB loadavg_at_start=0.98 julia_procs_at_start=2
+CASE w_o2: load=1.43s case=61.34s compile_in_case=61.25s (of which recompile 0.0s)
+CASE w_o2 second call: 0.38s
+none/w_o2 rc=0 wall=63.6s cpu=63.0s maxrss=1839MB loadavg_at_start=1.00 julia_procs_at_start=2
+CASE sw_o1: load=1.5s case=60.6s compile_in_case=60.41s (of which recompile 0.53s)
+CASE sw_o1 second call: 0.59s
+none/sw_o1 rc=0 wall=63.2s cpu=62.5s maxrss=1881MB loadavg_at_start=1.00 julia_procs_at_start=2
+CASE fs_o1: load=1.63s case=59.1s compile_in_case=58.92s (of which recompile 0.0s)
+CASE fs_o1 second call: 0.6s
+none/fs_o1 rc=0 wall=61.8s cpu=61.1s maxrss=1927MB loadavg_at_start=1.00 julia_procs_at_start=2
+CASE fs_o2: load=1.52s case=65.75s compile_in_case=65.53s (of which recompile 0.0s)
+CASE fs_o2 second call: 0.95s
+none/fs_o2 rc=0 wall=68.7s cpu=67.8s maxrss=1934MB loadavg_at_start=1.00 julia_procs_at_start=2
+CASE fs_est: load=1.48s case=101.26s compile_in_case=100.64s (of which recompile 0.0s)
+CASE fs_est second call: 1.24s
+none/fs_est rc=0 wall=104.3s cpu=102.9s maxrss=1956MB loadavg_at_start=1.00 julia_procs_at_start=2
+ 286429.3 ms  ✓ JDyn
+precompile JDyn only workload=order1 rc=0 wall=289.2s cpu=285.8s maxrss=3372MB loadavg_at_start=1.00 julia_procs_at_start=2
+CASE load: load=2.8s case=3.33s compile_in_case=3.33s (of which recompile 0.0s)
+CASE load second call: 0.02s
+order1/load rc=0 wall=6.4s cpu=6.4s maxrss=616MB loadavg_at_start=1.16 julia_procs_at_start=2
+CASE w_o1: load=3.24s case=9.78s compile_in_case=9.7s (of which recompile 0.03s)
+CASE w_o1 second call: 0.78s
+order1/w_o1 rc=0 wall=14.1s cpu=14.1s maxrss=670MB loadavg_at_start=1.15 julia_procs_at_start=2
+CASE w_o2: load=3.13s case=15.65s compile_in_case=15.54s (of which recompile 0.03s)
+CASE w_o2 second call: 0.42s
+order1/w_o2 rc=0 wall=19.5s cpu=19.4s maxrss=732MB loadavg_at_start=1.11 julia_procs_at_start=2
+CASE sw_o1: load=2.82s case=16.69s compile_in_case=16.54s (of which recompile 0.54s)
+CASE sw_o1 second call: 0.46s
+order1/sw_o1 rc=0 wall=20.2s cpu=20.1s maxrss=741MB loadavg_at_start=1.08 julia_procs_at_start=2
+CASE fs_o1: load=2.52s case=13.69s compile_in_case=13.54s (of which recompile 0.03s)
+CASE fs_o1 second call: 0.66s
+order1/fs_o1 rc=0 wall=17.1s cpu=17.0s maxrss=736MB loadavg_at_start=1.06 julia_procs_at_start=2
+CASE fs_o2: load=2.92s case=16.73s compile_in_case=16.52s (of which recompile 0.03s)
+CASE fs_o2 second call: 1.01s
+order1/fs_o2 rc=0 wall=21.0s cpu=20.8s maxrss=729MB loadavg_at_start=1.04 julia_procs_at_start=2
+CASE fs_est: load=2.83s case=27.5s compile_in_case=26.95s (of which recompile 0.03s)
+CASE fs_est second call: 1.18s
+order1/fs_est rc=0 wall=31.8s cpu=31.5s maxrss=775MB loadavg_at_start=1.03 julia_procs_at_start=2

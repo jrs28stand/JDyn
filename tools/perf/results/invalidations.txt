@@ -1,0 +1,15 @@
+load deps: 0.59 s;  load JDyn: 2.55 s
+
+== deps: 15 invalidating methods; total MIs invalidated: 778
+  269 MIs  <- convert(::Type{T}, br::HDF5.BlockRange) where T<:AbstractRange @ HDF5 ~/jl/perfdepot/packages/HDF5/Xsdf5/src/dataspaces.jl:204
+  146 MIs  <- write(obj::HDF5.Dataset, x) @ HDF5 ~/jl/perfdepot/packages/HDF5/Xsdf5/src/datasets.jl:332
+  131 MIs  <- convert(::Type{T}, ::StringEncodings.Encodings.Encoding{enc}) where {T<:AbstractString, enc} @ StringEncodings.Encodings ~/jl/perfdepot/packages/StringEncodings/unzPp/src/encodings.jl:17
+  112 MIs  <- eachindex(i::IndexLinear, x::SparseArrays.ReadOnly) @ SparseArrays ~/jl/env/share/julia/stdlib/v1.12/SparseArrays/src/readonly.jl:23
+  34 MIs  <- _simple_count(f, x::SparseArrays.AbstractCompressedVector, init::T) where T @ SparseArrays ~/jl/env/share/julia/stdlib/v1.12/SparseArrays/src/sparsevector.jl:109
+  28 MIs  <- convert(::Type{I}, ::Type{F}) where {I<:Integer, F<:Filter} @ HDF5.Filters ~/jl/perfdepot/packages/HDF5/Xsdf5/src/filters/filters.jl:428
+  13 MIs  <- getkey(dd::OrderedCollections.LittleDict, key, default) @ OrderedCollections ~/jl/perfdepot/packages/OrderedCollections/sd1va/src/little_dict.jl:119
+  12 MIs  <- IndexStyle(::HDF5.ChunkStorage{I}) where I<:IndexStyle @ HDF5 ~/jl/perfdepot/packages/HDF5/Xsdf5/src/datasets.jl:703
+
+== JDyn: 2 invalidating methods; total MIs invalidated: 6
+  4 MIs  <- convert(::Type{JDyn._IdDual}, x::JDyn._IdDual) @ JDyn /home/claude/work/jdyn-build/src/identification.jl:615
+  2 MIs  <- convert(::Type{JDyn._IdDual}, x::Real) @ JDyn /home/claude/work/jdyn-build/src/identification.jl:616

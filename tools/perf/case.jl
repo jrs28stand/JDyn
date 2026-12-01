@@ -9,12 +9,12 @@ name = ARGS[1]
 function run_case(name)
     cd(D)
     if name == "load"; return nothing
-    elseif name == "w_o1"; dynare(joinpath(D, "w.mod"))
-    elseif name == "w_o2"; dynare(joinpath(D, "w_o2.mod"))
-    elseif name == "sw_o1"; dynare(joinpath(D, "sw_minimal.mod"))
-    elseif name == "fs_o1"; dynare(joinpath(D, "fs_o1.mod"))
-    elseif name == "fs_o2"; dynare(joinpath(D, "fs_o2.mod"))
-    elseif name == "fs_est"; dynare(joinpath(D, "fs_est.mod"))
+    elseif name == "w_o1"; Base.invokelatest(dynare, joinpath(D, "w.mod"))
+    elseif name == "w_o2"; Base.invokelatest(dynare, joinpath(D, "w_o2.mod"))
+    elseif name == "sw_o1"; Base.invokelatest(dynare, joinpath(D, "sw_minimal.mod"))
+    elseif name == "fs_o1"; Base.invokelatest(dynare, joinpath(D, "fs_o1.mod"))
+    elseif name == "fs_o2"; Base.invokelatest(dynare, joinpath(D, "fs_o2.mod"))
+    elseif name == "fs_est"; Base.invokelatest(dynare, joinpath(D, "fs_est.mod"))
     else error("unknown case $name") end
 end
 c0 = Base.cumulative_compile_time_ns()
