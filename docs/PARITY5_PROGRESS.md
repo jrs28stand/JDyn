@@ -39,3 +39,9 @@ Item 4 (scope file) was dropped by the coordinator: do not edit test/acceptance/
 - Baseline full suite on f6589f5 (worktree /home/claude/work/jdyn-p5base): exit 0, all passed.
 - Sweep at 017b5bb: worktree /home/claude/work/jdyn-p5sweep, output /home/claude/accept_parity5 (log sweep.log), started 07:07.
   Comparator: `python3 /home/claude/work/pydyn-rl/tools/accept_compare.py /home/claude/accept_parity5 --ref /home/claude/accept_ref/accept_ref --known /home/claude/work/pydyn-rl/tools/accept_known.json --scope /home/claude/work/jdyn-parity5/test/acceptance/accept_scope_jdyn.json --name jdyn --verdicts /home/claude/accept_parity5/_verdicts.json --report /home/claude/accept_parity5/report.md`
+
+## Sweep OOM note
+The box has a 7 GB cgroup: two sweep workers plus another sweep and an interactive Julia session were OOM-killed several times (dmesg).
+The first run of the sweep (2 jobs, 07:07-07:59) was stopped; ids whose result says "worker process died (crash/OOM)" (algoH3, ep/rbc2,
+moments/example1_hp_test, MCMC/Trend_prefilter_first_obs_MC, moments/fs2000_post_moments) were re-run with `--force`, and the rest
+resumed with `--jobs 1`. Check `dmesg | grep -i "killed process"` against sweep.log before trusting a port-error.
