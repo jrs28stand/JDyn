@@ -103,3 +103,52 @@ stoch_simul(order=2,irf=0,nograph,noprint);
         @test all(==(0), fuu[2:end])
     end
 end
+
+@testset "parity5 det fixes (pydyn 3c5b719)" begin
+    @testset "smoother reads .m data files through the interpreter (log transforms)" begin
+        d = mktempdir()
+        write(joinpath(d, "d.m"), "a = [1; 2; 4];\nb = [2; 2; 2];\na = log(a);\nb = b * 3;\n")
+        got = JDyn.load_data(joinpath(d, "d"), ["a", "b"])
+        @test got[:, 1] ≈ log.([1, 2, 4]) && all(got[:, 2] .≈ 6.0)
+    end
+
+    @testset "resol under loglinear: dr.ys at the parameters of the given M_" begin
+        mod = """
+var y;
+varexo e;
+parameters rho ybar;
+rho = 0.9; ybar = 2;
+model;
+log(y) - log(ybar) = rho*(log(y(-1)) - log(ybar)) + e;
+end;
+steady_state_model;
+y = ybar;
+end;
+shocks;
+var e; stderr 0.01;
+end;
+steady;
+stoch_simul(order=1, loglinear, irf=0, noprint);
+M_.params(2) = 3;
+[dr, info, params] = resol(0, M_, options_, oo_.dr, oo_.steady_state, oo_.exo_steady_state, oo_.exo_det_steady_state);
+ys_new = dr.ys;
+save('out.mat', 'ys_new');
+"""
+        d = mktempdir()
+        write(joinpath(d, "rl.mod"), mod)
+        cd(d) do
+            with_logger(NullLogger()) do; JDyn.dynare(joinpath(d, "rl.mod")); end
+        end
+        @test only(matread(joinpath(d, "out.mat"))["ys_new"]) ≈ 3.0
+    end
+
+    @testset "forecast at order 2 replays Octave's draws: $nm" for (nm, mat) in (("fc_order2", "fc_order2"), ("fc_varexo_det_o2", "fc_varexo_det_o2"))
+        d = p5_dir(nm * ".mod")
+        ws = p5_run(d, nm, read(joinpath(d, nm * ".mod"), String); random=:octave)
+        ref = matread(joinpath(P5, mat * ".mat"))["fc"]
+        for k in ("Mean", "HPDinf", "HPDsup")
+            @test vec(ws.oo_.forecast[k].A) ≈ vec(ref[k]["A"]) rtol = 1e-9 atol = 1e-12
+        end
+    end
+end
+
