@@ -16,6 +16,8 @@ using Logging
 using Random
 import JSON
 import MAT
+import TOML
+import Artifacts
 import NLsolve
 import SpecialFunctions
 
@@ -23,6 +25,7 @@ include("matlab/values.jl")
 include("matlab/parser.jl")
 include("matlab/builtins.jl")
 include("matlab/builtins_extra.jl")
+include("matlab/builtins_parity4.jl")
 include("matlab/nd.jl")
 include("matlab/rng.jl")
 include("matlab/interp.jl")
@@ -30,10 +33,13 @@ include("matlab/extern.jl")
 include("matlab/dates.jl")
 include("matlab/dseries.jl")
 include("matlab/objects.jl")
+include("matlab/graphics.jl")
 include("octave_rng.jl")
 include("model.jl")
 include("matlab/session.jl")
+include("option_policy.jl")
 include("pac.jl")
+include("model_functions.jl")
 include("dmperm.jl")
 include("steady.jl")
 include("steady_algos.jl")
@@ -82,6 +88,7 @@ include("results_shockdec.jl")
 include("backward.jl")
 include("extended_path.jl")
 include("results_estimation.jl")
+include("estimation_internals.jl")
 include("seeds.jl")
 include("varexo_det.jl")
 include("epilogue.jl")
@@ -102,12 +109,14 @@ include("mcmc_driver.jl")
 include("smc.jl")
 include("mcmc_stage.jl")
 include("dsge_var.jl")
+include("identification.jl")
+include("matlab_driver.jl")
 
 export posterior_irf_dsgevar, dsge_var_posterior, endogenous_log_prior, sample_mcmc, sample_smc, set_mcmc_rng!, mode_from_file, mcmc_diagnostics, posterior_irf, posterior_forecast, posterior_subsample, posterior_theoretical_moments,
        posterior_smoother_statistics,
        run_preprocessor, load, Model, ModelError, steady_state, SteadyStateError, first_order, FirstOrderSolution,
        BlanchardKahnError, ghx, ghu, irf, simulate, set_param!, set_params!, get_param, set_shock_stderr!,
-       stoch_simul_moments, theoretical_moments, k_order, KOrderError, korder_library, plot_irfs, irf_figures, Figure, Panel, Curve, figure_table, save_figures, arrange_figures, graphs_dir, to_figure,
+       stoch_simul_moments, theoretical_moments, k_order, KOrderError, korder_library, set_preprocessor, plot_irfs, irf_figures, Figure, Panel, Curve, figure_table, save_figures, arrange_figures, graphs_dir, to_figure,
        occbin_irf_figures, occbin_graph_figures, decomposition_figures, plot_shock_decomposition, prior_density, prior_figures, mode_check_data, mode_check_figures,
        prior_posterior_figures, trace_figures, brooks_gelman_figures, bayesian_irf_figures, posterior_series_figures, smoother_figures, forecast_figures, conditional_forecast_figures, rplot_figures, dynare_parameter_name, irf_table, write_csv, pltorg, IRFResult, IRFFigure,
        Occbin, OccbinResult, OccbinIRF, OccbinError, OccbinPeriodicError, OccbinMaxitError, OccbinHorizonError, OccbinLoopError,
@@ -121,7 +130,7 @@ export posterior_irf_dsgevar, dsge_var_posterior, endogenous_log_prior, sample_m
        squeeze_shock_decomposition, realtime_shock_decomposition, RealtimeDecomposition, select_vintage, decomposition_plot_data,
        DecompositionPlotData, decomposition_table, stack_bars,
        perfect_foresight, PerfectForesightResult, PerfectForesightError, unanticipated_shocks,
-       dynare, @dynare, DynareWorkspace, build_M, build_options, MStruct, Cell,
+       dynare, @dynare, to_workspace, run_matlab, @run_matlab, DynareWorkspace, build_M, build_options, MStruct, Cell,
        stoch_simul!, ramsey_policy!, discretionary_policy!, evaluate_planner_objective!, osr!, steady!, check!, perfect_foresight_setup!, perfect_foresight_solver!, occbin_solver!, set_param_value!,
        estimation!, calib_smoother!, set_dynare_seed!,
        simul_backward_model, simul_static_model, backward_model_irf, backward_model_forecast, set_historical_values, model_inversion, BackwardError,

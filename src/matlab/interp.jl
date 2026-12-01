@@ -793,6 +793,14 @@ function command(I::Interp, s, sc)
             pop!(I.scope_stack)
         end
     end
+    if name == "dynare" && haskey(BUILTINS, "dynare")        # `dynare model noclearall` in a driver script (src/matlab_driver.jl)
+        push!(I.scope_stack, sc)
+        try
+            return BUILTINS["dynare"](I, Any[String(a) for a in args], 0)
+        finally
+            pop!(I.scope_stack)
+        end
+    end
     if name == "run"
         push!(I.scope_stack, sc)
         try
@@ -807,6 +815,15 @@ function command(I::Interp, s, sc)
         push!(I.scope_stack, sc)
         try
             return BUILTINS["set_historical_values"](I, Any[v, String(strip(args[2], ['\'', '"']))], 0)
+        finally
+            pop!(I.scope_stack)
+        end
+    end
+    if name in _GFX_COMMANDS         # `hold on`, `close all`, `axis tight`, `print -dpng f.png` (src/matlab/graphics.jl)
+        push!(I.scope_stack, sc)
+        try
+            BUILTINS[name](I, Any[String(strip(x, ['\'', '"'])) for x in args], 0)
+            return nothing
         finally
             pop!(I.scope_stack)
         end

@@ -137,6 +137,7 @@ function build_options(m::Model)
     end
     O.impulse_responses = MStruct(["plot_threshold" => 1e-10])
     O.qz_criterium = zeros(0, 0)                      # Dynare: empty until a command selects it
+    O.logged_steady_state = 0.0                       # set by stoch_simul(loglinear), see `_undo_logged_ss!`
     for k in keys(m.matlab_options)
         O[k] = m.matlab_options[k]
     end
@@ -222,7 +223,7 @@ function _flat_options(s::MStruct, pre="", out=Dict{String,Any}())
     for k in keys(s)
         v = s[k]
         key = pre * k
-        key in ("dynare_version", "occbin", "dataset") && continue
+        key in ("dynare_version", "occbin", "dataset", "logged_steady_state") && continue
         if v isa MStruct
             _flat_options(v, key * ".", out)
             continue
@@ -324,6 +325,12 @@ function _store_dr!(oo::MStruct, dr::AbstractDict, n::Int; sol=nothing, kos::Boo
             D.pruning = P
         end
     end
+    # resol works on the dr it is given: what dynare_estimation_init left in it (restrict_var_list, restrict_columns) stays
+    if old isa MStruct
+        for k in ("restrict_var_list", "restrict_columns")
+            haskey(old, k) && (D[k] = old[k])
+        end
+    end
     oo.dr = D
 end
 
@@ -396,8 +403,55 @@ function stoch_simul!(ws::DynareWorkspace, var_list=String[]; shocks=nothing, rn
     ws
 end
 
+"""
+The logged steady state of Dynare's loglinear runs. `stoch_simul` (loglinear) replaces `oo_.steady_state` (and `oo_.dr.ys`, which the
+solver already holds in logs) by the logs of the variables that are log-linearised (`log_variable`) and sets
+`options_.logged_steady_state = 1`; `stoch_simul`, `dynare_estimation` (so `estimation`) and `model_diagnostics` undo it first
+(`exp`, flag 0). One mechanism: `ws.state[:logged_ss]` mirrors the flag, which is also written to `options_.logged_steady_state`.
+A command that writes `oo_.steady_state` in levels (`steady`, `calib_smoother`, the perfect-foresight solvers) ends the logged state
+but leaves the option as Dynare does (Dynare then reads the levels as logs at the next `stoch_simul`; JDyn does not).
+"""
+function _undo_logged_ss!(ws)
+    get(ws.state, :logged_ss, false) === true || return ws
+    m, oo = ws.model, ws.oo_
+    mask = log_mask(m)
+    unlog(v) = (x = vec(Float64.(v)); length(x) == m.n_endo ? _col([mask[i] ? exp(x[i]) : x[i] for i in 1:m.n_endo]) : v)
+    haskey(oo, "steady_state") && (oo.steady_state = unlog(oo.steady_state))
+    D = get(oo, "dr", nothing)
+    D isa MStruct && haskey(D, "ys") && (D.ys = unlog(D.ys))
+    ws.state[:logged_ss] = false
+    _set_logged_flag!(ws, 0.0)
+    ws
+end
+
+"`options_.logged_steady_state` in options_ and where the file's MATLAB lines read it."
+function _set_logged_flag!(ws, v::Float64)
+    ws.options_.logged_steady_state = v
+    ws.model.matlab_options["logged_steady_state"] = v
+    haskey(ws.state, :matlab_options) && (ws.state[:matlab_options]["logged_steady_state"] = v)
+    sess = ws.model.session
+    sess === nothing || delete!(sess.host.options.unknown, "logged_steady_state")
+    ws
+end
+
+function _log_ss!(ws)
+    get(ws.state, :logged_ss, false) === true && return ws
+    m, oo = ws.model, ws.oo_
+    ss = vec(Float64.(get(oo, "steady_state", zeros(m.n_endo))))
+    mask = log_mask(m)
+    length(ss) == m.n_endo && (oo.steady_state = _col([mask[i] ? log(ss[i]) : ss[i] for i in 1:m.n_endo]))
+    ws.state[:logged_ss] = true
+    _set_logged_flag!(ws, 1.0)
+    ws
+end
+
 function _stoch_simul(ws, m, oo, var_list, shocks, rng)
     order = _opti(ws, "order", 2)
+    if order != 1 && _hessian_eq_zero_dynare(m)           # stoch_simul.m: M_.hessian_eq_zero (a linear model) forces order 1
+        warn_once(m, "stoch_simul: using order = 1 because Hessian is equal to zero")
+        order = 1
+        ws.options_.order = 1.0
+    end
     pruning = _optb(ws, "pruning", false)
     order > 1 && m.max_deriv_order < order && throw(ModelError("stoch_simul(order=$order) needs derivatives of order $order: run dynare(...; output=\"$(order == 2 ? "second" : "third")\")"))
     solved = pop!(ws.state, :solved_dr, nothing)        # discretionary_policy: the rules are not the perturbation solution
@@ -406,11 +460,7 @@ function _stoch_simul(ws, m, oo, var_list, shocks, rng)
         nper = max(_opti(ws, "periods", 0), 1) + Int(m.raw["model_info"]["maximum_lag"]) + Int(m.raw["model_info"]["maximum_lead"])
         oo.exo_simul = repeat(permutedims(Float64.(exo_steady(m))), nper, 1)
     end
-    if get(ws.state, :logged_ss, false) === true && haskey(oo, "steady_state")       # "if options_.logged_steady_state: undo this"
-        ss = vec(Float64.(oo.steady_state)); mask = log_mask(m)
-        length(ss) == m.n_endo && (oo.steady_state = _col([mask[i] ? exp(ss[i]) : ss[i] for i in 1:m.n_endo]))
-        ws.state[:logged_ss] = false
-    end
+    _undo_logged_ss!(ws)                       # "if options_.logged_steady_state: undo this"
     kos = _optb(ws, "k_order_solver", false) || order >= 3       # Dynare solves with the k-order library (g_0 ... g_k, no gx or Gy)
     sol = nothing
     if solved !== nothing
@@ -428,35 +478,57 @@ function _stoch_simul(ws, m, oo, var_list, shocks, rng)
         n_exo_det(m) > 0 && _store_exo_det_dr!(oo.dr, m, dr)
     end
     oo.dr.eigval = _eigcol(eigv)
+    if _optb(ws, "aim_solver", false) && order == 1 && !kos && solved === nothing
+        # AIM_first_order_solver.m: dr.eigval = eig(kalman_transition_matrix(dr, nstatic+(1:nspred), 1:nspred)), the nspred
+        # eigenvalues of the state transition, not the generalised eigenvalues of the QZ problem
+        _, _, cnt = dr_ordering(m.lead_lag_incidence)
+        nspred = cnt.npred + cnt.nboth
+        G = Matrix{Float64}(dr["ghx"])[cnt.nstatic+1:cnt.nstatic+nspred, 1:nspred]
+        oo.dr.eigval = _eigcol(LinearAlgebra.eigvals(G))
+    end
     # stoch_simul.m leaves oo_.steady_state alone (the initval values, or the last `steady`): resol only fills oo_.dr.ys. Under
     # loglinear it logs oo_.steady_state (log_variable) once and flags options_.logged_steady_state, undone at the next solve.
-    if _optb(ws, "loglinear", false) && get(ws.state, :logged_ss, false) !== true
-        ss = vec(Float64.(get(oo, "steady_state", zeros(m.n_endo))))
-        mask = log_mask(m)
-        length(ss) == m.n_endo && (oo.steady_state = _col([mask[i] ? log(ss[i]) : ss[i] for i in 1:m.n_endo]))
-        ws.state[:logged_ss] = true
-    end
+    _optb(ws, "loglinear", false) && _log_ss!(ws)
     var_list = isempty(var_list) ? orig_endo_names(m) : String.(collect(var_list))
     oo.var_list = _cellcol(var_list)
     ivar = [m.ie[v] for v in var_list]
     periods = _opti(ws, "periods", 0)
     if periods > 0
-        ex = if shocks !== nothing
-            size(shocks) == (periods, m.n_exo) || throw(ArgumentError("shocks must be periods x exo_nbr = ($periods, $(m.n_exo))"))
-            Matrix{Float64}(shocks)
-        else
-            r = rng === nothing ? dynare_rng(ws) : rng
-            iv = findall(!=(0), diag(m.Sigma_e))
-            e = zeros(periods, m.n_exo)
-            # simult.m: transpose(randn(nxs, periods)) * chol(Sigma_e(iv, iv)): the draws fill period by period
-            e[:, iv] .= permutedims(randn(r, length(iv), periods)) * Matrix(cholesky(Symmetric(m.Sigma_e[iv, iv])).U)
-            e
-        end
+        # simult.m: options_.simul_replic replications drawn one after the other from one stream; oo_.endo_simul is the first
+        # replication, oo_.exo_simul the last, and with more than one the raw data (float64, endo_nbr x periods each) go to
+        # <fname>/Output/<fname>_simul
+        nrep = max(_opti(ws, "simul_replic", 1), 1)
+        shocks !== nothing && nrep > 1 && throw(ArgumentError("shocks cannot be given together with simul_replic > 1"))
+        r = rng === nothing ? dynare_rng(ws) : rng
+        iv = findall(!=(0), diag(m.Sigma_e))
+        U = isempty(iv) ? zeros(0, 0) : Matrix(cholesky(Symmetric(m.Sigma_e[iv, iv])).U)
         # stoch_simul.m: the simulation starts from M_.endo_histval (histval), else from the steady state
         h = ws.M_.endo_histval
         y0 = isempty(h) ? nothing : (_optb(ws, "loglinear", false) ? log.(vec(h[:, end])) : vec(h[:, end]))
-        y = simulate(dr, ex; order=order, pruning=pruning, y0=y0)
-        oo.endo_simul = Matrix{Float64}(permutedims(y))        # n_endo x periods, as Dynare's simult
+        io = nothing
+        if nrep > 1 && haskey(ws.state, :modfile)
+            fn = splitext(basename(ws.state[:modfile]))[1]
+            od = joinpath(dirname(ws.state[:modfile]), fn, "Output"); mkpath(od)
+            io = open(joinpath(od, fn * "_simul"), "w")
+        end
+        yfirst = nothing; ex = nothing
+        for rep in 1:nrep
+            ex = if shocks !== nothing
+                size(shocks) == (periods, m.n_exo) || throw(ArgumentError("shocks must be periods x exo_nbr = ($periods, $(m.n_exo))"))
+                Matrix{Float64}(shocks)
+            else
+                e = zeros(periods, m.n_exo)
+                # simult.m: transpose(randn(nxs, periods)) * chol(Sigma_e(iv, iv)): the draws fill period by period
+                e[:, iv] .= permutedims(randn(r, length(iv), periods)) * U
+                e
+            end
+            y = simulate(dr, ex; order=order, pruning=pruning, y0=y0)
+            ym = Matrix{Float64}(permutedims(y))         # n_endo x periods, as Dynare's simult
+            rep == 1 && (yfirst = ym)
+            io === nothing || write(io, ym)
+        end
+        io === nothing || close(io)
+        oo.endo_simul = yfirst
         oo.exo_simul = ex
     end
     if !_optb(ws, "nomoments", false) && (order <= 2 || (order == 3 && pruning && periods == 0))
@@ -471,6 +543,16 @@ function _stoch_simul(ws, m, oo, var_list, shocks, rng)
         if mom !== nothing
             oo.mean = _col(mom.mean)
             oo.var = Matrix{Float64}(mom.var)
+            if _optb(ws, "contemporaneous_correlation", false) && !_optb(ws, "nocorr", false)
+                # disp_th_moments.m / disp_moments.m: NaN where the variance is (numerically) zero
+                V = Matrix{Float64}(mom.var); sd = sqrt.(max.(diag(V), 0.0))
+                ok = periods == 0 ? diag(V) .> 1e-12 : sd .>= 1e-10
+                C = fill(NaN, size(V))
+                for i in eachindex(sd), j in eachindex(sd)
+                    ok[i] && ok[j] && (C[i, j] = V[i, j] / (sd[i] * sd[j]))
+                end
+                oo.contemporaneous_correlation = C
+            end
             isempty(mom.autocorr) || (oo.autocorr = _cellrow(mom.autocorr))
             mom.variance_decomposition === nothing || (oo.variance_decomposition = Matrix{Float64}(mom.variance_decomposition))
             mom.conditional_variance_decomposition === nothing ||
@@ -504,6 +586,58 @@ function _stoch_simul(ws, m, oo, var_list, shocks, rng)
         end
         oo.irfs = irfs
     end
+    _optb(ws, "SpectralDensity.trigger", false) && _spectral_density!(ws, m, oo, ivar, order)
+    oo
+end
+
+"""
+UnivariateSpectralDensity.m: oo_.SpectralDensity.freqs (ngrid x 1) and .density (nvar x ngrid) for the variables of the list (HP or
+band-pass filtered when hp_filter / bandpass_filter is set), on the grid 0:pi/(ngrid-1):pi, ngrid = filtered_theoretical_moments_grid.
+At order >= 2 Dynare prints a message and returns (nothing is stored). A model with unit roots (Dynare keeps the variables whose
+loadings on the unstable subspace of lyapunov_symm vanish) is refused.
+"""
+function _spectral_density!(ws, m, oo, ivar, order)
+    order > 1 && return oo
+    _optf(ws, "one_sided_hp_filter", 0) != 0 && throw(ModelError("stoch_simul: UnivariateSpectralDensity:: spectral density estimate not available with one-sided HP filter"))
+    D = oo.dr
+    ghx, ghu = Matrix{Float64}(D.ghx), Matrix{Float64}(D.ghu)
+    ov = Int.(vec(D.order_var)); iv = invperm(ov)
+    _, _, cnt = dr_ordering(m.lead_lag_incidence)
+    nsp = cnt.npred + cnt.nboth
+    ikx = cnt.nstatic .+ (1:nsp)
+    A, ghu1 = ghx[ikx, :], ghu[ikx, :]
+    nsp > 0 && maximum(abs, LinearAlgebra.eigvals(A)) >= 1 - 1e-12 &&
+        throw(ModelError("stoch_simul: SpectralDensity.trigger for a model with unit roots is not supported"))
+    iky = iv[ivar]
+    aa, bb = ghx[iky, :], ghu[iky, :]
+    ng = _opti(ws, "filtered_theoretical_moments_grid", 512)
+    freqs = ng > 1 ? collect(range(0, pi; length=ng)) : zeros(1)
+    gain = if _optb(ws, "bandpass.indicator", false)
+        pb = Float64.(vec(_optf(ws, "bandpass.passband", [6.0 32.0])))
+        lo, hi = pb[2], max(2.0, pb[1])
+        Float64.((freqs .>= 2pi / lo) .& (freqs .<= 2pi / hi))
+    elseif _optf(ws, "hp_filter", 0) != 0
+        lam = Float64(_optf(ws, "hp_filter", 0))
+        4lam .* (1 .- cos.(freqs)) .^ 2 ./ (1 .+ 4lam .* (1 .- cos.(freqs)) .^ 2)
+    else
+        ones(ng)
+    end
+    Sig = Matrix{Float64}(m.Sigma_e)
+    IA = Matrix{Float64}(LinearAlgebra.I, nsp, nsp); IE = Matrix{Float64}(LinearAlgebra.I, m.n_exo, m.n_exo)
+    nv = length(iky)
+    f = zeros(nv, ng)
+    for (ig, w) in enumerate(freqs)
+        tp, tn = cis(w), cis(-w)
+        left = nsp > 0 ? vcat((IA - A * tn) \ ghu1, IE) : IE
+        right = nsp > 0 ? hcat(ghu1' / (IA - A' * tp), IE) : IE
+        fo = (1 / (2pi)) * (left * Sig * right)
+        L = nsp > 0 ? hcat(aa * tn, bb) : bb
+        Rr = nsp > 0 ? vcat(aa' * tp, bb') : bb'
+        g = L * fo * Rr
+        f[:, ig] = real.(diag(g)) .* gain[ig]^2
+    end
+    S = MStruct(); S.freqs = _col(freqs); S.density = f
+    oo.SpectralDensity = S
     oo
 end
 
@@ -522,6 +656,7 @@ function steady!(ws::DynareWorkspace; options...)
         m.oo[v] = y
     end
     ws.oo_.steady_state = _col(ys)
+    ws.state[:logged_ss] = false                       # levels again (steady.m leaves options_.logged_steady_state as it was)
     ws.oo_.exo_steady_state = _col(exo_steady(m))      # a homotopy moves the exogenous variables too
     ws
 end
@@ -755,7 +890,7 @@ otherwise shocks are drawn from the workspace's random stream (`seed=n` seeds it
 seed 0 like Dynare's 'default'; `set_dynare_seed(...)` lines of the file act as in Dynare; an explicit `rng` replaces
 the stream). The draws are Julia's, reproducible run to run but not MATLAB's: see docs/RESULTS.md, "Random draws".
 """
-function dynare(modfile::AbstractString; output=nothing, shocks=Dict{Int,Any}(), rng=nothing, seed=nothing, particle_rng=nothing, mcmc_rng=nothing, _json_dir=nothing, plots::Bool=false, plots_backend::Symbol=:svg, random::Symbol=:julia, kw...)
+function dynare(modfile::AbstractString; output=nothing, shocks=Dict{Int,Any}(), rng=nothing, seed=nothing, particle_rng=nothing, mcmc_rng=nothing, _json_dir=nothing, plots::Bool=false, plots_backend::Symbol=:auto, random::Symbol=:julia, graphics::Union{Nothing,Symbol}=nothing, kw...)
     random in (:julia, :octave) || throw(ArgumentError("random must be :julia (default) or :octave"))
     if output === nothing
         # derivatives up to the highest order a stoch_simul statement asks for (Dynare's default is 2)
@@ -774,6 +909,8 @@ function dynare(modfile::AbstractString; output=nothing, shocks=Dict{Int,Any}(),
         ws.oo_.steady_state = zeros(m.n_endo, 1)           # the driver's `oo_.steady_state = zeros(endo_nbr, 1)`; initval and steady fill it
         ws.oo_.exo_steady_state = zeros(m.n_exo, 1)
         ws.state[:matlab_options] = Dict{String,Any}()
+        ws.state[:modfile] = abspath(modfile)
+        _install_estimation_globals!(ws)
         m.session.host.M.results = ws.M_
         m.session.host.oo.results = ws.oo_          # MATLAB lines of the file see (and write) this oo_
         _pf_register_host!(ws)                      # perfect_foresight_solver(M_, options_, oo_) & co. (src/pf_functions.jl)
@@ -782,10 +919,15 @@ function dynare(modfile::AbstractString; output=nothing, shocks=Dict{Int,Any}(),
         st -> _run_in_place!(ws, st, nss, shocks, rng)
     end
     allow0 = ALLOW_RANDOM[]; ALLOW_RANDOM[] = true         # as in MATLAB, the file's rand/randn calls draw numbers
+    gmode0 = GFX_MODE[]
+    graphics === nothing || (graphics in (:auto, :display, :files, :off) ? (GFX_MODE[] = graphics) : throw(ArgumentError("graphics must be :auto, :display, :files or :off")))
     m = try
-        _json_dir === nothing ? load(modfile; output=output, on_command=factory, kw...) : Model(_json_dir; on_command=factory, kw...)
+        mm = _json_dir === nothing ? load(modfile; output=output, on_command=factory, kw...) : Model(_json_dir; on_command=factory, kw...)
+        _GFX_INTERP[] === nothing && _present!()           # figures the file's MATLAB lines drew (a driver script does this at its end)
+        mm
     finally
         ALLOW_RANDOM[] = allow0
+        GFX_MODE[] = gmode0
     end
     ws = wsref[]
     m.session.host.M.results = nothing
@@ -847,6 +989,8 @@ end
 function _run_in_place!(ws, st, nss, shocks, rng)
     m = ws.model
     kind = st["statementName"]
+    msg = option_policy_message(kind, get_or(st, "options", nothing))          # src/option_policy.jl: honoured or refused, never ignored
+    msg === nothing || throw(ModelError("$kind: $msg"))
     _apply_matlab_options!(ws)
     if kind == "set_time"
         ws.state[:set_time] = string(get(st, "period", ""))
@@ -862,7 +1006,10 @@ function _run_in_place!(ws, st, nss, shocks, rng)
         return
     end
     if kind in ("initval", "endval")                   # these blocks also write oo_.steady_state
-        ws.oo_.steady_state = _col(Float64[get(m.oo, v, 0.0) for v in m.endo_names])
+        ss0 = Float64[get(m.oo, v, 0.0) for v in m.endo_names]
+        # the preprocessor's writeAuxVarInitval: initval/endval also set the auxiliary variables (leads, lags, log) from the originals
+        ssf = try fill_auxiliary(m, ss0, exo_steady(m), m.params) catch; ss0 end
+        ws.oo_.steady_state = _col(all(isfinite, ssf) ? ssf : ss0)
         ws.oo_.exo_steady_state = _col(exo_steady(m))
         n_exo_det(m) > 0 && (ws.oo_.exo_det_steady_state = _col(exo_det_steady(m)))
         return
@@ -870,6 +1017,7 @@ function _run_in_place!(ws, st, nss, shocks, rng)
         _histval!(ws)
         return
     end
+    kind == "estimated_params" && (m.options["estimated_params_executed"] = get(m.options, "estimated_params_executed", 0) + 1)
     kind == "conditional_forecast_paths" && return _cf_paths_statement!(ws, st)
     if kind == "ramsey_model"
         _ramsey_model_statement!(ws, st)           # src/results_policy.jl
@@ -923,6 +1071,8 @@ function _run_in_place!(ws, st, nss, shocks, rng)
         _calib_smoother!(ws, st, String.(get_or(st, "symbol_list", String[])), (;))
     elseif kind in ("forecast", "conditional_forecast", "plot_conditional_forecast")
         _forecast_statement!(ws, kind, st, rng)          # src/forecast.jl
+    elseif kind == "identification"
+        _identification_statement!(ws, st, rng)          # src/identification.jl
     elseif kind in _P2_KINDS
         _p2_statement!(ws, kind, st)                    # src/results_parity2.jl
     elseif !(kind in _QUIET_KINDS)
@@ -936,9 +1086,12 @@ end
 function _apply_matlab_options!(ws)
     mo = ws.model.matlab_options
     seen = ws.state[:matlab_options]
+    # an assignment of the value a field already had still counts when a Dynare command has changed the field since
+    # (options_.lik_init=1 after an estimation that left 3)
+    asg = ws.model.session === nothing ? Set{String}() : ws.model.session.host.options.assigned
     for k in keys(mo)
         v = mo[k]
-        isequal(get(seen, k, nothing), v) && continue
+        isequal(get(seen, k, nothing), v) && !(k in asg) && continue
         seen[k] = deepcopy(v)
         if v isa MStruct && get(ws.options_, k, nothing) isa MStruct
             _merge_struct!(ws.options_[k], v)
@@ -946,6 +1099,7 @@ function _apply_matlab_options!(ws)
             ws.options_[k] = deepcopy(v)
         end
     end
+    empty!(asg)
 end
 function _merge_struct!(dst::MStruct, src::MStruct)
     for k in keys(src)
@@ -990,17 +1144,49 @@ end
 """
     @dynare "model.mod" [kw...]
 
-Run the file like MATLAB's `dynare model` and define `M_`, `options_` and `oo_` (and return the
-DynareWorkspace).
+Run the file like MATLAB's `dynare model`: afterwards `M_`, `options_` and `oo_`, and the other variables Dynare
+leaves in MATLAB's base workspace (variables set by MATLAB lines in the `.mod` file, `send_*_to_workspace` series,
+...), are plain variables in your session, as after `dynare` in MATLAB. Returns the DynareWorkspace. Keywords as
+for [`dynare`](@ref), e.g. `@dynare "model.mod" plots=true extra_args=["-Dx=1"]`. To do the same for a workspace
+made with `dynare(...)`, call [`to_workspace`](@ref).
 """
 macro dynare(file, kws...)
     kwargs = [Expr(:kw, k.args[1], k.args[2]) for k in kws if k isa Expr && k.head == :(=)]
     esc(quote
         local ws = $JDyn.dynare($file; $(kwargs...))
-        $JDyn.CURRENT[] = ws
-        global M_ = ws.M_
-        global options_ = ws.options_
-        global oo_ = ws.oo_
+        $JDyn.to_workspace(ws; mod=$__module__)
         ws
     end)
+end
+
+"""
+    to_workspace(ws=current workspace; mod=Main, vars=true) -> Vector{Symbol}
+
+Define `M_`, `options_` and `oo_` as global variables in module `mod` (your session by default), as MATLAB's
+`dynare` leaves them in the base workspace, and make `ws` the workspace that Dynare-named commands act on. With
+`vars=true` the workspace's other MATLAB variables are defined too (names that are not valid Julia identifiers, or
+that would replace a function or constant, are skipped). Returns the names defined. `@dynare` calls this for you.
+"""
+function to_workspace(ws::DynareWorkspace=_current(); mod::Module=Main, vars::Bool=true)
+    CURRENT[] = ws
+    done = Symbol[]
+    function def!(name::Symbol, v)
+        if isdefined(mod, name) && !(name in (:M_, :options_, :oo_))
+            old = getfield(mod, name)
+            (old isa Function || old isa Type || old isa Module || isconst(mod, name)) && return
+        end
+        try
+            Core.eval(mod, Expr(:global, Expr(:(=), name, QuoteNode(v))))
+            push!(done, name)
+        catch
+        end
+    end
+    def!(:M_, ws.M_); def!(:options_, ws.options_); def!(:oo_, ws.oo_)
+    if vars
+        for (k, v) in ws.vars
+            (Base.isidentifier(k) && !(k in ("M_", "options_", "oo_", "ans"))) || continue
+            def!(Symbol(k), v)
+        end
+    end
+    done
 end

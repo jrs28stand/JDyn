@@ -43,16 +43,25 @@ export DYNARE_PREPROCESSOR=$PWD/../../pp/src/dynare-preprocessor
 ### Higher order (optional): Dynare's k-order library
 
 Decision rules at orders 2 and 3 are computed by Dynare's own C++ library (`libkorder`, the code behind
-`k_order_solver`), through a small C API in `deps/korder/` that is called with `ccall`. Build it once from the
-Dynare 7.2 source tree (the same one as for the preprocessor), without MATLAB or Octave:
+`k_order_solver`), through a small C API in `deps/korder/` that is called with `ccall`.
+
+**On x86_64 Windows and Linux (glibc 2.38 or newer) nothing needs building:** `Pkg.add` downloads a prebuilt copy
+with its own OpenBLAS (artifact `korder` in `Artifacts.toml`; tarballs on the repository's `binaries` branch).
+Elsewhere, or to use your own build, build it once from the Dynare 7.2 source tree, without MATLAB or Octave:
 
 ```sh
-deps/korder/build.sh /path/to/dynare-7.2      # needs g++ >= 13 (C++20, OpenMP), BLAS and LAPACK; about 1-2 minutes
+deps/korder/build.sh /path/to/dynare-7.2           # Linux/macOS: needs g++ >= 13 (C++20, OpenMP), BLAS and LAPACK
+deps/korder/build_windows.sh /path/to/dynare-7.2   # Windows (MSYS2 MINGW64 shell), or cross-compiled; see the script
 ```
 
-This writes `deps/korder/libjdyn_korder.so`. JDyn looks for it there, or at the path in the environment
-variable `JDYN_KORDER_LIB` (or the `library=` keyword of `k_order`), and raises a `KOrderError` with these
-instructions if it is missing. Order 1 needs no library.
+JDyn looks for the library at the `library=` keyword of `k_order`, then the environment variable `JDYN_KORDER_LIB`,
+then `deps/korder/`, then the downloaded copy, and raises a `KOrderError` with these instructions if none is found.
+Order 1 needs no library. To publish a new prebuilt version: `tools/make_korder_artifacts.jl`.
+
+**The preprocessor.** JDyn uses the `dynare-preprocessor` from your Dynare 7.2 install. It looks at
+`DYNARE_PREPROCESSOR`, then a path saved with `JDyn.set_preprocessor(path)` (kept in `~/.julia/prefs/JDyn.toml`),
+then the PATH, then (Windows) a Dynare install under `C:\dynare`. If none is found in an interactive session, it
+asks for the path once and saves it.
 
 ```julia
 m = JDyn.load("model.mod"; output="third")     # derivatives up to order 3 (the .mod file's `order` is used otherwise)
@@ -63,6 +72,59 @@ stoch_simul_moments(m)                          # at the .mod file's order (Dyna
 ```
 
 ## Use
+
+**As in MATLAB.** `@dynare` runs a `.mod` file the way `dynare model` does in MATLAB and leaves `M_`, `options_`,
+`oo_` and the file's MATLAB variables in your session:
+
+```julia
+using JDyn
+@dynare "model.mod"                    # or @dynare "model.mod" plots=true extra_args=["-Dx=1"]
+oo_.dr.ghx, oo_.steady_state, oo_.irfs.y_e, M_.params
+
+ws = dynare("model.mod")               # the same, returning the workspace without defining globals
+to_workspace(ws)                       # ...and defining them later
+```
+
+**MATLAB driver scripts.** A script that calibrates, calls Dynare and post-processes the results runs as it is:
+
+```julia
+@run_matlab "driver.m"                 # or r = run_matlab("driver.m"; plots=true): r.vars, r.workspaces
+```
+
+Inside the script, `dynare model [noclearall] [-Dname=value ...]` (command or function syntax) runs the `.mod` file
+and leaves `M_`, `options_`, `oo_` and the file's variables in the script's workspace. As in Dynare, the script's
+variables are cleared first unless `noclearall` is given; with it, the `.mod` file's MATLAB lines can use them (e.g.
+`set_param_value('rho', rho_val);`). Afterwards the script's variables are defined in your session. After `dynare`, the
+script can change parameters and re-solve without re-running the file: `set_param_value('rho', x)`, edits such as
+`M_.params(3) = x`, `[info, oo_, options_, M_] = stoch_simul(M_, options_, oo_, var_list)` (or `stoch_simul(var_list)`),
+`steady` and `steady_` act on the last model run. So do Dynare's other commands, under the names and signatures
+Dynare 7.2's own driver uses: `oo_recursive_ = dynare_estimation(var_list)`, `evaluate_smoother('calibration', ...)`,
+`oo_.forecast = forecasts.run(var_list, M_, options_, oo_, 'simul')`, `[eigenvalues_, result, info] = check(M_,
+options_, oo_)`, `oo_ = perfect_foresight_setup(M_, options_, oo_)` / `perfect_foresight_solver` (and the
+expectation-errors variants), `[oo_.dr, oo_.occbin.simul] = occbin.solver(...)`, `discretionary_policy`,
+`evaluate_planner_objective`, the backward-model and extended-path functions and `send_*_to_workspace`. Options the
+script sets in `options_` (e.g. `options_.mh_replic = 2000;`) are used. MATLAB code the interpreter cannot follow
+stops with an error naming it.
+
+MATLAB graphics in scripts, helper functions and the MATLAB lines of `.mod` files (`figure`, `subplot`, `tiledlayout`/`nexttile`,
+`plot` with LineSpec strings and `LineWidth`/`Color`/`LineStyle`/`Marker`/`DisplayName` pairs, `bar`, `area`, `scatter`, `stairs`,
+`semilogx/y`, `loglog`, `line`, `yline`, `xline`, `text`, `hold`, `title`, `xlabel`, `ylabel`, `legend` (with `'Location'`), `grid`,
+`axis`, `xlim`, `ylim`, `xticks`, `sgtitle`, `clf`, `close`, `gcf`/`gca`, `get`/`set` of the properties above, `print`, `saveas`,
+`exportgraphics`; command syntax such as `hold on` or `print -dpng f.png` works) build a figure model. Handles behave as in
+Octave (figures are 1, 2, ...; other objects negative fractions). With `using Plots` the figures are drawn by Plots.jl, and
+`print('-dpng'|'-dpdf'|'-depsc'|'-dsvg', f)`, `saveas(gcf, f)` and `exportgraphics` write png, pdf, eps or svg files; without Plots
+nothing is drawn, the state is kept, and `print`/`saveas` stop with a message asking for `using Plots` (in a `.mod` file's MATLAB
+lines they only warn). `run_matlab(...; graphics=:auto|:display|:files|:off)` (also a keyword of `dynare`) controls display:
+`:auto` shows figures at `drawnow`/`pause`/the end when the session is interactive and Plots is loaded, `:display` always,
+`:files` only writes requested files, `:off` neither. The figure model is returned as `r.figures`. Calls outside this subset
+(surf, hist, colormap, annotation, ...) are skipped with one warning per name; ones whose output would be a computed
+value (`hist` with outputs, `xlim` or `axis` returning limits, `get` of automatic limits) are refused. Graphics never change results.
+
+Figures: `plots=true` writes Dynare's figures to `<fname>/graphs/` in the statement's `graph_format`. With
+`using Plots` loaded they are drawn by Plots.jl (svg, png, pdf or eps); without it by a built-in SVG writer.
+`plots_backend=:svg` or `:plots` forces one.
+
+**Model API.**
 
 ```julia
 using JDyn
@@ -75,7 +137,7 @@ mom = stoch_simul_moments(m)           # what stoch_simul reports (order 1)
 
 res = JDyn.irf_figures(m, sol)         # Dynare's IRF figures as data (shocks, variables, threshold rules)
 JDyn.write_csv("irfs.csv", JDyn.irf_table(res))   # tidy: shock,variable,period,value,order (for ggplot2)
-plot_irfs(m, sol; nograph=false)       # SVG files; PNG/PDF with `using Plots` (optional extension)
+plot_irfs(m, sol; nograph=false)       # SVG files; with `using Plots` loaded, also PNG/PDF/EPS
 
 res = perfect_foresight(m)             # perfect_foresight_setup + _solver of the .mod file; Dynare's oo_.endo_simul layout
 res.endo_simul, res.exo_simul, res.iterations, res.max_residual

@@ -8,12 +8,65 @@ end
 ModelError(msg::AbstractString) = ModelError(String(msg), nothing)
 Base.showerror(io::IO, e::ModelError) = print(io, "ModelError: ", e.msg)
 
-"Locate the Dynare 7.2 preprocessor: explicit path, \$DYNARE_PREPROCESSOR, or `dynare-preprocessor` on the PATH."
+_prefs_file() = joinpath(first(DEPOT_PATH), "prefs", "JDyn.toml")
+
+"Preprocessor path saved by `set_preprocessor`, or `nothing`."
+function _saved_preprocessor()
+    f = _prefs_file()
+    isfile(f) || return nothing
+    d = try; TOML.parsefile(f); catch; return nothing; end
+    get(d, "preprocessor", nothing)
+end
+
+"""
+    set_preprocessor(path)
+
+Remember the Dynare 7.2 preprocessor (`dynare-preprocessor`, or `dynare-preprocessor.exe` in a Windows Dynare
+install) for this and later Julia sessions. Saved in `~/.julia/prefs/JDyn.toml`.
+"""
+function set_preprocessor(path::AbstractString)
+    isfile(path) || throw(ArgumentError("no file at $path"))
+    f = _prefs_file()
+    mkpath(dirname(f))
+    d = isfile(f) ? TOML.parsefile(f) : Dict{String,Any}()
+    d["preprocessor"] = abspath(path)
+    open(io -> TOML.print(io, d), f, "w")
+    return abspath(path)
+end
+
+# Dynare's Windows installer puts each version under C:\dynare\<version>; prefer 7.2, then the newest.
+function _windows_dynare_preprocessor()
+    Sys.iswindows() || return nothing
+    for root in ("C:\\dynare", joinpath(get(ENV, "ProgramFiles", "C:\\Program Files"), "Dynare"))
+        isdir(root) || continue
+        vers = sort(filter(v -> isdir(joinpath(root, v)), readdir(root)); by=v -> (startswith(v, "7.2") ? 1 : 0, v), rev=true)
+        for v in vers, sub in ("preprocessor", joinpath("matlab", "preprocessor64"), "bin", "")
+            f = joinpath(root, v, sub, "dynare-preprocessor.exe")
+            isfile(f) && return f
+        end
+    end
+    return nothing
+end
+
+"""
+Locate the Dynare 7.2 preprocessor: explicit path, \$DYNARE_PREPROCESSOR, the path saved by `set_preprocessor`,
+`dynare-preprocessor` on the PATH, or (Windows) a Dynare install under `C:\\dynare`. In an interactive session it
+asks for the path once if none is found, and saves the answer.
+"""
 function find_preprocessor(explicit=nothing)
-    for cand in (explicit, get(ENV, "DYNARE_PREPROCESSOR", nothing), Sys.which("dynare-preprocessor"))
+    for cand in (explicit, get(ENV, "DYNARE_PREPROCESSOR", nothing), _saved_preprocessor(),
+                 Sys.which("dynare-preprocessor"), _windows_dynare_preprocessor())
         (cand !== nothing && isfile(cand)) && return String(cand)
     end
-    throw(ArgumentError("dynare-preprocessor not found; pass its path or set DYNARE_PREPROCESSOR"))
+    if isinteractive() && stdin isa Base.TTY
+        println("JDyn needs Dynare 7.2's preprocessor (dynare-preprocessor", Sys.iswindows() ? ".exe" : "",
+                "), which comes with a Dynare install.")
+        print("Path to it (saved for later sessions; empty to cancel): ")
+        ans = strip(strip(readline()), ['"', '\''])
+        !isempty(ans) && isfile(ans) && return set_preprocessor(ans)
+    end
+    throw(ArgumentError("dynare-preprocessor not found. Point JDyn at the one in your Dynare 7.2 install once with " *
+                        "`JDyn.set_preprocessor(path)` (saved for later sessions), or set DYNARE_PREPROCESSOR."))
 end
 
 """
@@ -612,14 +665,26 @@ function _run_statements!(m::Model; on_command=nothing)
     sess = ModSession(m)
     m.session = sess
     sess.on_command = on_command === nothing ? nothing : on_command(m)
+    on_command === nothing && warn_refused_options(m)         # src/option_policy.jl (dynare() refuses the statements instead)
     run!(sess, m.statements)
     m.n_surprise > 1 && @warn "several shocks(surprise) blocks: they are merged; Dynare's 'overwrite' option is not visible in the preprocessor output"
     isempty(m.unhandled_statements) || @warn "statements not handled: $(sort(unique(m.unhandled_statements)))"
     m
 end
 
+"""
+(first period, last period, value) entries of a `values` expression over `p1:p2`: a scalar gives the range as one entry, a
+vector as long as the range gives one entry per period (MATLAB's `x(p1:p2) = a`).
+"""
+function _period_values(m::Model, expr, p1::Int, p2::Int, what)
+    v = _value(m, expr; vector=true)
+    v isa Real && return [(p1, p2, Float64(v))]
+    length(v) == p2 - p1 + 1 || throw(ModelError("$what: $(length(v)) values for the periods $p1:$p2"))
+    [(p1 + i - 1, p1 + i - 1, Float64(v[i])) for i in eachindex(v)]
+end
+
 "Value of an expression in a Dynare statement (Dynare passes these to MATLAB)."
-_value(m::Model, s; locals=nothing) = eval_value(m.session, string(s), locals)
+_value(m::Model, s; locals=nothing, vector::Bool=false) = eval_value(m.session, string(s), locals; vector=vector)
 
 "Value of an initval/endval right-hand side: references to variables read oo_.steady_state."
 function _eval_with_vars(m::Model, s)
@@ -846,7 +911,10 @@ function _shocks!(m::Model, st)
         for v in d["values"]
             # dated periods are resolved against first_simulation_period when the perfect foresight statements are replayed
             (v["period1"] isa AbstractString && startswith(v["period1"], "dates(")) && continue
-            push!(m.det_shocks, (ix[d["var"]], Int(_numval(v["period1"])), Int(_numval(v["period2"])), _value(m, v["value"])))
+            p1, p2 = Int(_numval(v["period1"])), Int(_numval(v["period2"]))
+            for (q1, q2, val) in _period_values(m, v["value"], p1, p2, "shocks: $(d["var"])")       # `values (a)` with a vector a: one value per period
+                push!(m.det_shocks, (ix[d["var"]], q1, q2, val))
+            end
         end
     end
     for key in ("skewness", "coskewness")
