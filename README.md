@@ -159,6 +159,13 @@ MATLAB helper functions with Julia code when wanted.
 Octave): set `JDYN_REF` to pydyn's `reference/` folder, `JDYN_DYNARE_SRC` to the Dynare 7.2 source tree
 (its `examples/` and `tests/` are used) and `DYNARE_PREPROCESSOR` to the preprocessor.
 
+## Build time and the development loop
+
+JDyn is one package, so an edit under `src/` recompiles it. `JDYN_PRECOMPILE_WORKLOAD` (read when the image is built) chooses
+how much is precompiled: `none` (about 20 s, first `dynare()` of a session about 2 minutes), `order1` (default), `estimation`
+(also a posterior-mode estimation), `full` (also order 2). For development use `none` plus the Revise runner, which keeps
+one Julia session and picks edits up without recompiling; see "Development loop" in `docs/BUILD_PERF.md`.
+
 ## Licence
 
 GPL v3 (see `LICENSE`). Parts are derived from Dynare 7.2 and from pydyn; see [NOTICE.md](NOTICE.md).

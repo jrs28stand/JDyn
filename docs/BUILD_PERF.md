@@ -227,3 +227,25 @@ So an edit-test cycle for function-level changes is 3-4 s, against a rebuild-and
 `JULIA_LOAD_PATH="@:/root/jl/perfenv:@stdlib"`, SnoopCompile lives only in that environment); `depgraph.py`, `partition.py`, `funcsizes.py` (static analysis);
 `experiments/E1-E3.jl` (precompile.jl variants, E1 = baseline with fix 1, E2 core-only workload, E3 + results.mat) and `experiments/hubcut_patch.py` (E5). Logs: `timings2.log`, `results/`.
 Not measured: `JDYN_PRECOMPILE_WORKLOAD=full`, 4+ core precompile parallelism, a normal (non-empty) depot install, Julia 1.11.
+
+## 8. Development loop (for agents and developers)
+
+Edit `src/`, run code, no recompile, no restart. The runner is `/home/claude/work/tools/jdyn_runner.jl` (one long-lived Julia
+session with Revise and JDyn loaded) with the client `/home/claude/work/tools/jr`.
+
+```sh
+export PATH=/root/jl/env/bin:$PATH JULIA_PKG_SERVER="" DYNARE_PREPROCESSOR=/root/ref/pp-standalone/src/dynare-preprocessor JDYN_REF=/home/claude/work/pydyn-latest/reference GKSwstype=100
+cd <your clone>
+JDYN_PRECOMPILE_WORKLOAD=none JULIA_LOAD_PATH="@:/root/jl/devenv:@stdlib" setsid nohup nice julia --project=. \
+    /home/claude/work/tools/jdyn_runner.jl /tmp/jr-<name> > /tmp/jr-<name>.log 2>&1 &     # ready when /tmp/jr-<name>/ready exists (about 20 s with `none`)
+/home/claude/work/tools/jr /tmp/jr-<name> 'ws = dynare("/tmp/m.mod"); println(ws.oo_.dr.ghx)'      # a one-liner
+/home/claude/work/tools/jr /tmp/jr-<name> -f job.jl                                                 # a file (runs in a fresh module with `using Test, JDyn`)
+touch /tmp/jr-<name>/stop                                                                             # stop it (also before memory-heavy measurements)
+```
+
+- Every job first runs `Revise.revise()`, so an edit to a function body (any file under `src/`) is live in the next job: 3-4 s from edit to output,
+  1 s for a repeated warm job. Measured in phase 1 and again for phase 2 (edit in `perturbation.jl`/`moments.jl`, same pid, new value).
+- The first `dynare()` of the session pays the full compile (about 2 minutes with `none`); later ones are warm (0.3-1 s for the small models).
+- Revise cannot redefine structs or consts: restart the runner for those (about 20 s).
+- One Julia process at a time on this box (2 cores, about 5 GB per process before the cgroup kills it): stop the runner before timing runs.
+- The runner uses the default depot, so its JDyn image is separate from the measurement depot (`/root/jl/perfdepot`) used by `tools/perf/pc.sh` and `bench.sh`.

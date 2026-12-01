@@ -646,7 +646,7 @@ function index_brace(v, args)
 end
 
 "`v(args) = rhs`; `v` may be `nothing` (undefined). Returns the new value."
-function assign_index(v, args, rhs)
+function assign_index(@nospecialize(v), @nospecialize(args), @nospecialize(rhs))
     v isa Tainted && arr(v)
     if v isa Cell || rhs isa Cell
         if rhs isa Cell && (v === nothing || v isa Cell) && length(args) == 1 && length(rhs.items) == 1
