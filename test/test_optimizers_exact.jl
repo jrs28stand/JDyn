@@ -259,8 +259,7 @@ end
     fh, xh, gh, H, itct, fc, rc, msg = JDyn.csminwel(fcn, [0.1, 0.2, 0.3, 0.4]; H0=Matrix(1e-4I, 4, 4), crit=1e-7, nit=200, method=2, epsilon=1e-6, rng=rng)
     R = r["CALLS"]
     k = something(findfirst(i -> calls[i] != vec(R[i, :]), 1:min(length(calls), size(R, 1))), 0)
-    println("  csminwel with Cliffs: $(length(calls)) calls (Octave $(size(R, 1))), first $(k - 1) identical, then 1-ulp differences of csminit's products; rng draws consumed: ",
-            "$(count(j -> true, 1:0))same as Octave: ", rand(copy(rng)) == let g = JDyn.OctaveRNG(0); for _ in 1:28; rand(g); end; rand(g); end)
+    println("  csminwel with Cliffs: $(length(calls)) calls (Octave $(size(R, 1))), first $(k - 1) identical, then 1-ulp differences of csminit's products")
     @test (itct, fc, rc) == (Int(r["itct"]), Int(r["fcount"]), Int(r["retcodeh"])) && length(calls) == size(R, 1)
     @test rand(copy(rng)) == let g = JDyn.OctaveRNG(0); for _ in 1:28; rand(g); end; rand(g); end      # 7 Cliffs x rand(4, 1)
     @test abs(fh - r["fh"]) < 1e-12
