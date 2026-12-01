@@ -21,3 +21,9 @@ Memory group (single files > 4.6 GB RSS, dmesg-confirmed): observation_trends_an
 Trend_loglin_no_prefilt_first_obs_MC}; to re-run alone at the end with peak RSS sampling.
 T classes decided: ms-sbvar/* (10), bvar_a_la_sims/bvar_standalone, method_of_moments AnScho (7; other MoM files are `wrong`: JDyn skips the statement), kalman_skewed (2).
 Next: compare after partial re-run, classify wrong, memory re-run, write docs/REFUSALS.md + scope file.
+
+## Status (10:00)
+Session restarted at 09:46; partial re-run (sweep6) completed. Totals after re-running refused/error, wrong and partial files (before the scope update, incl. 50 harness artefacts):
+match 308, partial 85, wrong 157, refused 102, port-error 44, excluded 49 (/tmp/mplot/before2.md). Re-running single files of an entry without the producing file
+creates artefacts (arima/*, algo1/2/4a/4b, pac|var-expectations substitution, dsge-var, model-inversion/nk-2): the 50 ids of those entries are re-run in full (sweep7.log,
+ids /tmp/mplot/entry_ids.txt). Then: final compare -> nonmatch tsv -> classify -> memory re-run (3 MCMC Trend files, sample peak RSS) -> docs/REFUSALS.md + scope file -> re-compare -> push.
