@@ -1,0 +1,191 @@
+CASE fs_est wall=163.0 compile_total=162.1 inference_exclusive_sum=179.7 inclusive_root=179.7 n_MI=97750
+
+== inference exclusive time by file (s, #MI)
+Base.Broadcast:broadcast.jl                      14.98  18402
+Base:array.jl                                    10.44   6470
+src/estimation.jl                                 9.54    253
+src/mcmc_driver.jl                                5.14     36
+src/steady_algos.jl                               4.89    153
+src/perturbation.jl                               4.79     56
+Base:dict.jl                                      4.77   1597
+Base:abstractarray.jl                             4.26   6653
+src/moments.jl                                    3.91     81
+src/smoother.jl                                   3.57    121
+src/steady.jl                                     3.51    235
+Base:essentials.jl                                3.01   5738
+Base:multidimensional.jl                          2.69   1482
+Base:reduce.jl                                    2.64   2575
+Base:io.jl                                        2.63   1074
+Base.Iterators:iterators.jl                       2.55   2058
+src/matlab/parser.jl                               2.5    499
+src/results.jl                                    2.49    146
+src/results_estimation.jl                         2.45     91
+src/occbin_estimation.jl                          2.34     41
+Base.Sort:sort.jl                                 2.21    914
+src/perfect_foresight.jl                          2.17    225
+src/matlab/values.jl                              1.98    258
+src/matlab/nd.jl                                  1.78    149
+src/samplers.jl                                   1.74    151
+src/objective_types/oncedifferentiable.jl         1.73    878
+Base:tuple.jl                                     1.57   6604
+src/posterior_moments.jl                          1.54     87
+src/model.jl                                      1.49    160
+Base:generator.jl                                 1.45   3457
+Base:reducedim.jl                                 1.44   1864
+src/api/functions.jl                              1.41    153
+src/matlab/session.jl                             1.38    130
+src/matlab/interp.jl                              1.36    138
+Base.TOML:toml_parser.jl                          1.36     92
+Base:operators.jl                                 1.35   1685
+src/occbin.jl                                     1.33     83
+Compiler:abstractinterpretation.jl                1.32     16
+src/nonlinear_estimation.jl                       1.27     29
+Core:boot.jl                                      1.25   5784
+src/occbin_filter.jl                              1.24    233
+src/optimizers.jl                                 1.23     61
+src/lapack.jl                                     1.22     68
+src/identification.jl                             1.21    188
+src/plots_hooks.jl                                1.13     36
+
+== top 40 methods by exclusive inference time (summed over specializations)
+JDyn.#sample_mcmc#3315                                  4.68      4
+Base.Broadcast.copyto!                                  3.82    918
+JDyn.#solve_linear_re#1856                               2.7      3
+JDyn._setup_parameters!                                 2.66      1
+JDyn.#_trust_region_f08!#1833                           2.56     36
+Base.grow_to!                                           2.33    773
+Base.Broadcast.materialize                              2.17    371
+Base.collect                                            1.69    534
+Base.iterate                                            1.63   2698
+JDyn.#Estimation#1991                                   1.59      4
+JDyn.#lyapunov_symm#1889                                1.57     10
+Base.throw_boundserror                                  1.57    871
+Base.Iterators.iterate                                  1.56    599
+Base.print_to_string                                    1.56    277
+JDyn.#_smoother_multivariate#2072                       1.47      5
+Base.setindex!                                           1.4    960
+JDyn._trust_region_f08!                                 1.35     36
+Base.Broadcast._getindex                                1.34    749
+Base.Sort._sort!                                        1.13    327
+JDyn.#_dsge_likelihood#2008                             1.09      3
+JDyn.prior_draw                                         1.09      4
+JDyn.#_occbin_smooth#2608                               1.08      4
+Base.convert                                            1.08   2035
+Compiler.inferiterate_2arg                              1.05      8
+JDyn.#_smooth_linear#2099                               0.99      4
+Base.ntuple                                             0.95    713
+Base.Broadcast.copy                                     0.95    359
+JDyn.#_fig_est!#3268                                    0.94     10
+JDyn.#_dynare_trust_region#1811                         0.94     24
+Base.getindex                                           0.93   2599
+Base.Broadcast.Broadcasted                              0.92   2702
+JDyn.#conditional_variance_decomposition#1894           0.92      2
+Base.rehash!                                            0.91     53
+Base.afoldl                                             0.85    115
+Base.Dict                                               0.83    265
+JDyn.assign_index                                       0.82     11
+Base._unsafe_getindex                                   0.79    112
+Base.copyto!                                            0.77    215
+Base._unsafe_setindex!                                  0.76    105
+Base.getproperty                                        0.76   4044
+
+== top 25 single MethodInstances
+2.656  MethodInstance for JDyn._setup_parameters!(::Estimation)
+2.18  MethodInstance for JDyn.var"#solve_linear_re#1856"(::Float64, ::BitVector, ::BitVector, ::Float64, ::typeof(JDyn.solve_linear_re), ::Matrix{Float64}, 
+1.412  MethodInstance for JDyn.var"#sample_mcmc#3315"(::Nothing, ::Nothing, ::Nothing, ::Nothing, ::Nothing, ::Nothing, ::Int64, ::Nothing, ::Nothing, ::Noth
+1.214  MethodInstance for JDyn.var"#_smoother_multivariate#2072"(::Bool, ::typeof(JDyn._smoother_multivariate), ::Matrix{Float64}, ::Matrix{Float64}, ::Matri
+1.199  MethodInstance for JDyn.var"#Estimation#1991"(::Any, ::Bool, ::Any, ::Any, ::Base.Pairs{Symbol, V, Nothing, NT} where {V, NT<:NamedTuple}, ::Type{Esti
+1.181  MethodInstance for JDyn.var"#sample_mcmc#3315"(::Nothing, ::Nothing, ::Nothing, ::JDyn.ModeResult, ::Nothing, ::Nothing, ::Int64, ::Nothing, ::Nothing
+1.059  MethodInstance for JDyn.var"#sample_mcmc#3315"(::Nothing, ::Nothing, ::Nothing, ::JDyn.ModeResult, ::Nothing, ::Nothing, ::Int64, ::Nothing, ::Nothing
+1.024  MethodInstance for JDyn.var"#sample_mcmc#3315"(::Nothing, ::Nothing, ::Nothing, ::Nothing, ::Nothing, ::Nothing, ::Int64, ::Nothing, ::Nothing, ::Noth
+1.009  MethodInstance for JDyn.var"#lyapunov_symm#1889"(::Float64, ::Float64, ::typeof(JDyn.lyapunov_symm), ::Matrix{Float64}, ::Matrix{Float64})
+0.985  MethodInstance for JDyn.var"#_dsge_likelihood#2008"(::Tuple{Vector{Float64}, Vector{Float64}}, ::Bool, ::typeof(JDyn._dsge_likelihood), ::Estimation, 
+0.864  MethodInstance for JDyn.var"#_smooth_linear#2099"(::Nothing, ::Estimation, ::Vector{Float64}, ::Nothing, ::Nothing, ::Nothing, ::Base.Pairs{Symbol, An
+0.812  MethodInstance for JDyn.var"#conditional_variance_decomposition#1894"(::Vector{Int64}, ::Matrix{Float64}, ::Vector{Float64}, ::Vector{Int64}, ::typeof
+0.768  MethodInstance for JDyn.var"#_trust_region_f08!#1833"(::Any, ::Any, ::Any, ::Float64, ::typeof(JDyn._trust_region_f08!), ::Vector{Float64}, ::JDyn.var
+0.767  MethodInstance for Core.kwcall(::NamedTuple{(:tolx, :tolf, :maxiter, :factor), <:Tuple{Any, Any, Any, Float64}}, ::typeof(JDyn._trust_region_f08!), ::
+0.692  MethodInstance for JDyn.var"#_occbin_smooth#2608"(::Any, ::Any, ::Base.Pairs{Symbol, _A, Nothing, A} where {_A, A<:NamedTuple}, ::typeof(JDyn._occbin_
+0.692  MethodInstance for JDyn.heteroskedastic_qvec(::Matrix{Float64}, ::Matrix{Float64}, ::Matrix{Float64})
+0.687  MethodInstance for Core.kwcall(::NamedTuple, ::typeof(JDyn._occbin_smooth), ::Model, ::Nothing)
+0.651  MethodInstance for JDyn._th_autocovariances(::JDyn.Rules, ::Matrix{Float64}, ::Vector{Int64}, ::Dict{String, Any})
+0.603  MethodInstance for JDyn.var"#marginal_density_mhm#2044"(::Float64, ::typeof(JDyn.marginal_density_mhm), ::JDyn.MCMCResult)
+0.584  MethodInstance for JDyn.var"#_nonlinear_dsge_likelihood#2055"(::Tuple{Vector{Float64}, Vector{Float64}}, ::Bool, ::Nothing, ::typeof(JDyn._nonlinear_d
+0.534  MethodInstance for JDyn.prior_draw(::JDyn.Prior, ::Vector{Float64}, ::Vector{Float64}, ::Random.Xoshiro)
+0.525  MethodInstance for JDyn.prior_draw(::JDyn.Prior, ::Vector{Float64}, ::Vector{Float64}, ::JDyn.OctaveRNG)
+0.51  MethodInstance for JDyn.assign_index(::Nothing, ::Vector{Any}, ::Float64)
+0.502  MethodInstance for (::JDyn.var"#_estimation!##2#_estimation!##3"{DynareWorkspace, Nothing, Int64, @NamedTuple{}, Bool, Bool, Vector{String}, MStruct, 
+0.493  MethodInstance for JDyn.var"#_dynare_trust_region#1811"(::Float64, ::Float64, ::Int64, ::Float64, ::typeof(JDyn._dynare_trust_region), ::JDyn.var"#f#1
+
+== inference roots (entry points): 1872; top 40 by inclusive time
+88.47  MethodInstance for (::JDyn.var"#2699#2700"{Dict{Int64, Any}, Nothing, Base.RefValue{Int64}})(::Dict{String, Any})
+53.08  MethodInstance for dynare(::String)
+2.71   MethodInstance for Core.kwcall(::@NamedTuple{qz_criterium::Float64, qz_zero_threshold::Float64, lag::BitVector, lead::BitVector}, ::typeof(J
+1.66   MethodInstance for Core.kwcall(::@NamedTuple{x0::Vector{Float64}}, ::typeof(posterior_mode), ::Estimation)
+1.62   MethodInstance for Core.kwcall(::@NamedTuple{tolf::Float64, tolx::Float64, maxit::Int64, algo::Int64, factor::Float64}, ::typeof(JDyn._solve
+1.54   MethodInstance for Core.kwcall(::@NamedTuple{estimation::Estimation, theta::Vector{Float64}, filter_covariance::Bool, smoothed_state_uncerta
+1.53   MethodInstance for Core.kwcall(::@NamedTuple{want_decomp::Bool}, ::typeof(JDyn._smoother_multivariate), ::Matrix{Float64}, ::Matrix{Float64}
+1.24   MethodInstance for JDyn._estimation!(::DynareWorkspace, ::Dict{String, Any}, ::Vector{String}, ::Nothing, ::Int64, ::Dict{Symbol, Any})
+1.05   MethodInstance for Core.kwcall(::@NamedTuple{qz_criterium::Float64, complex_threshold::Float64}, ::typeof(JDyn.lyapunov_symm), ::Matrix{Floa
+0.88   MethodInstance for Core.kwcall(::@NamedTuple{kalman_tol::Float64, riccati_tol::Float64, presample::Int64, diffuse_periods::Int64, data_index
+0.84   MethodInstance for JDyn._first_order_checked(::Model, ::Vector{Float64}, ::Float64, ::Bool, ::Int64)
+0.79   MethodInstance for JDyn.ev_multi(::JDyn.Interp, ::JDyn.MatrixLit, ::JDyn.Scope, ::Int64)
+0.75   MethodInstance for JDyn.assign_to(::JDyn.Interp, ::JDyn.FieldE, ::Float64, ::JDyn.Scope)
+0.64   MethodInstance for JSON.var"#parse#72"(::Type{Dict{String, Any}}, ::Nothing, ::StructUtils.DefaultStyle, ::Symbol, ::Base.Pairs{Symbol, Unio
+0.57   MethodInstance for JDyn._with_options(::JDyn.var"#_estimation!##2#_estimation!##3"{DynareWorkspace, Nothing, Int64, @NamedTuple{}, Bool, Boo
+0.56   MethodInstance for write(::MAT.MAT_HDF5.MatlabHDF5File, ::String, ::Matrix{String})
+0.55   MethodInstance for JDyn.loglinearize(::Vector{Float64}, ::Matrix{Float64}, ::Matrix{Float64}, ::BitVector)
+0.51   MethodInstance for Core.kwcall(::@NamedTuple{tolf::Float64}, ::typeof(JDyn._steady_state), ::Model, ::Vector{Float64}, ::Nothing, ::Vector{F
+0.44   MethodInstance for write(::MAT.MAT_HDF5.MatlabHDF5File, ::String, ::Matrix{Float64})
+0.39   MethodInstance for JDyn.var"#hessian#2015"(::Tuple{Float64, Float64}, ::typeof(JDyn.hessian), ::Estimation, ::Vector{Float64})
+0.39   MethodInstance for Base.Broadcast.combine_styles(::Base.RefValue{typeof(<=)}, ::Any, ::Vector{Float64})
+0.38   MethodInstance for JDyn._run_in_place!(::DynareWorkspace, ::Dict{String, Any}, ::Base.RefValue{Int64}, ::Dict{Int64, Any}, ::Nothing)
+0.38   MethodInstance for Core.kwcall(::@NamedTuple{data::Nothing, statement::Int64, mh_replic::Int64, order::Int64, nodisplay::Bool, mode_compute:
+0.35   MethodInstance for JSON.applyobject(::JSON.var"#92#93"{JSON.JSONReadStyle{Dict{String, Any}, Nothing, StructUtils.DefaultStyle, Nothing}, Di
+0.34   MethodInstance for JDyn._pf_solve_period(::Model, ::Vector{Float64}, ::Vector{Float64}, ::Vector{Float64}, ::Any, ::Vector{Float64}, ::Vecto
+0.31   MethodInstance for map(::typeof(JDyn._mval), ::PooledArrays.PooledVector{T, R, RA} where T) where {R, RA}
+0.3    MethodInstance for JSON.applyarray(::JSON.var"#86#87"{JSON.JSONReadStyle{Dict{String, Any}, Nothing, StructUtils.DefaultStyle, Nothing}, Vec
+0.3    MethodInstance for JDyn._dogleg(::Matrix{Float64}, ::Vector{Float64}, ::Vector{Float64}, ::Float64)
+0.29   MethodInstance for JDyn.block(::JDyn.Parser, ::Tuple{Vararg{String}}, ::Int64)
+0.27   MethodInstance for JDyn.var"#_dynare_solve#1812"(::Float64, ::Float64, ::Int64, ::Random.Xoshiro, ::Bool, ::Int64, ::Float64, ::typeof(JDyn.
+0.27   MethodInstance for PooledArrays._map_pure(::typeof(JDyn._mval), ::PooledArrays.PooledVector{T, R, RA} where {R<:Integer, RA, T})
+0.25   MethodInstance for Base.Broadcast.materialize(::Base.Broadcast.Broadcasted{Base.Broadcast.DefaultArrayStyle{2}, Nothing, typeof(+), Tuple{Ba
+0.25   MethodInstance for Core.kwcall(::@NamedTuple{tolf::Float64, tolx::Float64, maxit::Int64, rng::Random.Xoshiro, factor::Float64}, ::typeof(JDy
+0.25   MethodInstance for JDyn._pf_core(::JDyn.PFSim, ::Matrix{Float64}, ::Any, ::Vector{Float64}, ::Any, ::Int64, ::Any)
+0.25   MethodInstance for Base.Broadcast.materialize(::Base.Broadcast.Broadcasted{Base.Broadcast.DefaultArrayStyle{2}, Nothing, typeof(+), Tuple{Ba
+0.23   MethodInstance for MAT.MAT_HDF5.m_write(::MAT.MAT_HDF5.MatlabHDF5File, ::HDF5.Group, ::String, ::Matrix{Any})
+0.22   MethodInstance for JDyn._apply_theta!(::DynareWorkspace, ::Estimation, ::Vector{Float64})
+0.22   MethodInstance for JDyn._exec_statement!(::Model, ::Dict{String, Any})
+0.21   MethodInstance for JDyn.var"#posterior_mode#2020"(::Vector{Float64}, ::Nothing, ::Int64, ::Random.TaskLocalRNG, ::Nothing, ::Nothing, ::Noth
+0.21   MethodInstance for Base.grow_to!(::Vector{String}, ::Base.Generator{Base.Iterators.Filter{JDyn.var"#1980#1981", Tuple{String, String, String
+
+== inference roots aggregated by method name (incl. time, #roots)
+JDyn.#2699                                             88.47      1
+JDyn.dynare                                            53.08      1
+JDyn.solve_linear_re                                    2.71      1
+JDyn.posterior_mode                                     1.66      1
+JDyn._solve_static                                      1.62      1
+JDyn.smooth                                             1.54      1
+JDyn._smoother_multivariate                             1.53      1
+JDyn._estimation!                                       1.44      2
+Base.Broadcast.broadcasted                              1.16    202
+MAT.MAT_HDF5.write                                      1.12      4
+JDyn.lyapunov_symm                                      1.05      1
+Base.Broadcast.materialize                              0.94      6
+Compiler.inferiterate                                    0.9      8
+JDyn.kalman_filter                                      0.88      1
+JDyn._first_order_checked                               0.84      1
+JDyn.ev_multi                                            0.8      2
+JDyn.assign_to                                          0.75      2
+Base.collect                                             0.7     20
+MAT.MAT_HDF5.m_write                                    0.67      7
+JSON.#parse#72                                          0.64      1
+Base.setindex_widen_up_to                               0.58     30
+JDyn._with_options                                      0.57      1
+JDyn.loglinearize                                       0.55      1
+Base.grow_to!                                           0.54    111
+JDyn._steady_state                                      0.51      1
+Base.Broadcast.combine_styles                           0.46    185
+Base.collect_to_with_first!                             0.44     19
+Compiler.inferiterate_2arg                              0.44      3
+JDyn._fig_est!                                          0.42      3
+JSON.applyobject                                         0.4      3
