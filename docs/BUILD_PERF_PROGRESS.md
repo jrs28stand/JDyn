@@ -13,3 +13,12 @@ Scratch (not in repo): /root/jl/perfdepot (fresh depot), /root/jl/perfenv (Snoop
 - [x] docs/BUILD_PERF.md written, committed, pushed
 
 To resume phase 2: implement fix 1 (src/precompile.jl last line), then fix 2 (invokelatest cut in results.jl:_run_in_place! + estimation workload level).
+
+## Phase 2 (branch build-perf2, from main ad50aee)
+- [x] fix 1: precompile.jl skips the workload for none (none precompile 18-20 s, RSS 0.54 GB, first dynare(w) 115 s)
+- [x] fix 2: invokelatest cut in results.jl:_run_in_place! (20 sites) + level "estimation" (e.mod fixture: RBC, 1 observable, 80 points; _WorkloadModel2 in model.jl)
+      measured (CPU, 2 cores shared): estimation level precompile 271-304 s; first w 9.3 s, sw 14.6, fs2000 o2 15.3, fs2000 estimation 13.4 s (was 25-27), RSS 0.65-0.7 GB
+- [ ] decide default level (order1 hub-cut ~160 s but first estimation ~84 s; estimation ~272 s)
+- [ ] fix 4 (dynare kwcall alignment), fix 3 (@nospecialize where measurable)
+- [ ] suite (default workload, fresh process), acceptance sweep perf2 vs /home/claude/accept_parity5_rng
+- [ ] README/BUILD_PERF.md development-loop section

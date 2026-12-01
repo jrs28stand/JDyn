@@ -163,6 +163,9 @@ end
 # Core.eval into an anonymous module is refused then.
 _generating() = ccall(:jl_generating_output, Cint, ()) == 1
 module _WorkloadModel end
+module _WorkloadModel2 end          # the second model of the workload (estimation step): same function names, so another module
+const _WORKLOAD_LOADS = Ref(0)
+_workload_module() = (_WORKLOAD_LOADS[] += 1; _WORKLOAD_LOADS[] == 1 ? _WorkloadModel : _WorkloadModel2)
 baremodule _WorkloadSSM end
 
 # ---------------------------------------------------------------------- the steady_state_model module
@@ -279,7 +282,7 @@ end
 function load_model_functions(json_dir::AbstractString, raw::Dict{String,Any}; helpers=Dict{String,Any}())
     jdir = joinpath(dirname(json_dir), "julia")
     isdir(jdir) || throw(ModelError("no Julia output from the preprocessor in $jdir (run it with language=julia)"))
-    mod = _generating() ? _WorkloadModel : Module(gensym(:JDynModel))
+    mod = _generating() ? _workload_module() : Module(gensym(:JDynModel))
     Core.eval(mod, RUNTIME_DEFS)
     for (name, f) in helpers                          # MATLAB helper functions called in steady_state_model
         Core.eval(mod, :($(Symbol(name))(args...) = $(f)(args...)))

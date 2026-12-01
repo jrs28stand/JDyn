@@ -1,3 +1,14 @@
 fix1 precompile workload=none rc=0 wall=33.9s cpu=20.1s maxrss=540MB loadavg_at_start=0.39 julia_procs_at_start=3
 fix1/load rc=0 wall=0.8s cpu=0.8s maxrss=381MB loadavg_at_start=1.31 julia_procs_at_start=2
 fix1/w_o1 rc=0 wall=116.6s cpu=114.0s maxrss=2114MB loadavg_at_start=1.29 julia_procs_at_start=2
+fix2 precompile workload=estimation rc=0 wall=142.6s cpu=141.0s maxrss=2320MB loadavg_at_start=0.79 julia_procs_at_start=4
+fix2 precompile workload=estimation rc=0 wall=275.0s cpu=271.0s maxrss=2838MB loadavg_at_start=1.43 julia_procs_at_start=4
+fix2-estimation/load rc=0 wall=539.3s cpu=530.7s maxrss=3046MB loadavg_at_start=1.74 julia_procs_at_start=4
+fix2-estimation/fs_o2 rc=1 wall=107.4s cpu=105.5s maxrss=2089MB loadavg_at_start=1.88 julia_procs_at_start=7
+fix2-estimation/fs_est rc=1 wall=137.0s cpu=107.5s maxrss=1883MB loadavg_at_start=1.94 julia_procs_at_start=6
+fix2 precompile workload=estimation rc=0 wall=334.4s cpu=304.0s maxrss=2890MB loadavg_at_start=1.82 julia_procs_at_start=7
+fix2-estimation/load rc=0 wall=2.6s cpu=2.5s maxrss=495MB loadavg_at_start=1.15 julia_procs_at_start=3
+fix2-estimation/w_o1 rc=0 wall=12.0s cpu=12.0s maxrss=652MB loadavg_at_start=1.15 julia_procs_at_start=3
+fix2-estimation/sw_o1 rc=0 wall=17.4s cpu=17.1s maxrss=692MB loadavg_at_start=1.12 julia_procs_at_start=3
+fix2-estimation/fs_o2 rc=0 wall=18.8s cpu=18.3s maxrss=709MB loadavg_at_start=1.31 julia_procs_at_start=3
+fix2-estimation/fs_est rc=0 wall=16.9s cpu=16.5s maxrss=669MB loadavg_at_start=1.51 julia_procs_at_start=3
