@@ -38,3 +38,29 @@ end
     est.options["lik_init"] = 3
     @test_throws JDyn.EstimationError JDyn._dsge_likelihood(est, est.x0)
 end
+
+@testset "interpreter: c{:} arguments, cov, fataltest, fopen/fprintf/fclose" begin
+    g = JDyn.mrun("c = {1,2,3}; r = max(c{1:2}); h = horzcat({[1 2],[3 4]}{:}); s = [c{:}];")
+    @test g["r"] == 2.0
+    @test vec(g["s"]) == [1.0, 2.0, 3.0]
+    g = JDyn.mrun("r = cov([1 2 3 4], [2 4 5 9]);")
+    @test g["r"] ≈ [5/3 11/3; 11/3 26/3]
+    g = JDyn.mrun("r = cov([1 2; 2 5; 3 7; 4 11]);")
+    @test g["r"][2, 2] ≈ 14.25
+    g = JDyn.mrun("r = 1; try; fataltest([1 2],[1 2.1],7); catch; r = 2; end; fataltest([1 2],[1 2],7);")
+    @test g["r"] == 2.0
+    d = mktempdir()
+    old = pwd(); cd(d)
+    try
+        JDyn.ALLOW_RANDOM[] = true
+        g = JDyn.mrun("fid = fopen('o.txt','w'); fprintf(fid, 'a%d\\n', 5); st = fclose(fid);")
+        @test g["fid"] == 3.0 && g["st"] == 0.0
+        @test read("o.txt", String) == "a5\n"
+        JDyn.ALLOW_RANDOM[] = false
+        @test_throws JDyn.Unsupported JDyn.mrun("fid = fopen('p.txt','w');")
+        @test !isfile("p.txt")
+    finally
+        JDyn.ALLOW_RANDOM[] = false
+        cd(old)
+    end
+end

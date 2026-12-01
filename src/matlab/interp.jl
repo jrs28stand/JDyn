@@ -236,13 +236,13 @@ function ev(I::Interp, n::MatrixLit, sc)
         for e in row
             (e isa Str && e.dq) && _unsup("string objects (double quotes) in a concatenation")
         end
-        push!(rows, mhcat(Any[ev(I, e, sc) for e in row]))
+        push!(rows, mhcat(ev_arglist(I, row, sc)))
     end
     length(rows) != 1 ? mvcat(rows) : rows[1]
 end
 function ev(I::Interp, n::CellLit, sc)
     isempty(n.rows) && return Cell(Any[], (0, 0))
-    rows = [Any[ev(I, e, sc) for e in row] for row in n.rows]
+    rows = [ev_arglist(I, row, sc) for row in n.rows]
     w = length(rows[1])
     any(r -> length(r) != w, rows) && merr("cell array rows must have the same length")
     Cell(Any[rows[i][j] for j in 1:w for i in 1:length(rows)], (length(rows), w))
@@ -319,14 +319,37 @@ function _pkg_builtin(I::Interp, sc, base, argnodes, nargout)
     f = get(PKG_FUNCS, join(chain, "."), nothing)
     f === nothing && length(chain) == 2 && (f = get(PKG_FUNCS, "*." * chain[2], nothing))     # <model name>.varmatrices, ...
     (f === nothing || getvar(I, sc, chain[1]) !== MISSING_) && return nothing
-    args = Any[a isa ColonAll ? ":" : ev(I, a, sc) for a in argnodes]
+    args = ev_arglist(I, argnodes, sc)
     r = f(I, args, nargout)
     r isa Vector{Any} ? r : Any[r]
 end
 function pkg_call(I::Interp, u::Unit, argnodes, nargout, sc)
     is_script(u) && merr("$(u.path) is a script, not a package function")
-    args = Any[a isa ColonAll ? ":" : ev(I, a, sc) for a in argnodes]
+    args = ev_arglist(I, argnodes, sc)
     call_user(I, u.main, u.funcs, args, nargout)
+end
+
+"""
+Comma-separated lists: the arguments of a call, the elements of `[ ]` and of `{ }` evaluated in order, with `c{idx}` (a brace index on a cell)
+contributing all its elements (`max(c{1:2})`, `[c{:}]`, `horzcat(c{:})`, `f(c{:}, 3)`).
+"""
+function ev_list(I::Interp, n, sc)
+    if n isa IndexE && n.brace
+        base = n.base
+        v = base isa Id ? getvar(I, sc, base.name) : (base isa FieldE || base isa IndexE ? ev(I, base, sc) : MISSING_)
+        if v isa Cell
+            args = index_args(I, _snap(v), n.args, sc)
+            return Any[x for x in mindex(v, args).items]
+        end
+    end
+    Any[ev(I, n, sc)]
+end
+function ev_arglist(I::Interp, argnodes, sc)
+    out = Any[]
+    for a in argnodes
+        a isa ColonAll ? push!(out, ":") : append!(out, ev_list(I, a, sc))
+    end
+    out
 end
 
 function ev(I::Interp, n::IndexE, sc)
@@ -361,7 +384,7 @@ function ev(I::Interp, n::IndexE, sc)
         v = ev(I, base, sc)
     end
     if v isa Handle && !n.brace
-        r = call_handle(I, v, Any[ev(I, a, sc) for a in n.args], 1)
+        r = call_handle(I, v, ev_arglist(I, n.args, sc), 1)
         isempty(r) && merr("function handle returns no value")
         return r[1]
     end
@@ -379,7 +402,7 @@ function ev_index_fieldbase(I::Interp, n, sc, nargout)
     end
     v = getfield_(I, bb, base.name)
     if v isa Handle
-        return call_handle(I, v, Any[ev(I, a, sc) for a in n.args], nargout)
+        return call_handle(I, v, ev_arglist(I, n.args, sc), nargout)
     end
     v = _snap(v)
     args = index_args(I, v, n.args, sc)
@@ -436,7 +459,7 @@ function ev_multi(I::Interp, n, sc, nargout)
         end
         if !(base isa Id) || getvar(I, sc, base.name) isa Handle
             v = ev(I, base, sc)
-            v isa Handle && return call_handle(I, v, Any[ev(I, a, sc) for a in n.args], nargout)
+            v isa Handle && return call_handle(I, v, ev_arglist(I, n.args, sc), nargout)
         end
     elseif n isa Id && getvar(I, sc, n.name) === MISSING_ && !(n.name in ("nargin", "nargout"))
         return mcall(I, n.name, Any[], nargout, sc)
@@ -451,7 +474,7 @@ function call_node(I::Interp, name, argnodes, nargout, sc)
     if haskey(LAZY, name) && !haskey(sc.funcs, name) && !haskey(dir_files(I), name)
         return _aslist(LAZY[name](I, argnodes, sc, nargout))
     end
-    args = Any[a isa ColonAll ? ":" : ev(I, a, sc) for a in argnodes]
+    args = ev_arglist(I, argnodes, sc)
     mcall(I, name, args, nargout, sc)
 end
 
