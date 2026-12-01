@@ -20,6 +20,13 @@ end
 _obc_flag(x) = (v = x isa AbstractArray && length(x) == 1 ? x[1] : x; v isa Union{Bool,Real,AbstractString} ? _asbool(v) :
                 throw(ArgumentError("obc_cubature must be true or false (got $x)")))
 
+"`nothing` (also the strings `none`, `nothing`, `default`) or `f(value)`: the options whose default is `nothing` (`obc_cubature_milp_time_limit`, `obc_cubature_undecided_period_tolerance`)."
+function _obc_nothing_or(f, x)
+    v = x isa AbstractArray && length(x) == 1 ? x[1] : x
+    (v === nothing || (v isa AbstractString && lowercase(strip(v)) in ("none", "nothing", "default", ""))) && return nothing
+    f(v)
+end
+
 """
 `obc_*` options of a flat option dictionary (`options_.occbin` of the .mod file or of the workspace) as `simulate` keywords:
 `obc_method`, `obc_horizon`, `obc_selection`, `obc_order`, `obc_cubature`, `obc_periods_of_uncertainty`, `obc_qmc_level`,
@@ -39,11 +46,17 @@ function _obc_flat_options(flat::AbstractDict)
     haskey(flat, "obc_cubature_regions") && (out[:obc_cubature_regions] = _obc_regions(flat["obc_cubature_regions"]))
     haskey(flat, "obc_m_diagnostic") && (out[:obc_m_diagnostic] = _obc_mdiag(flat["obc_m_diagnostic"]))
     haskey(flat, "obc_cubature_milp_time_limit") &&
-        (out[:obc_cubature_milp_time_limit] = _obc_float_option(flat["obc_cubature_milp_time_limit"], "obc_cubature_milp_time_limit"; lo=0.0))
+        (out[:obc_cubature_milp_time_limit] = _obc_nothing_or(v -> _obc_float_option(v, "obc_cubature_milp_time_limit"; lo=0.0), flat["obc_cubature_milp_time_limit"]))
     haskey(flat, "obc_cubature_failure_tolerance") &&
         (out[:obc_cubature_failure_tolerance] = _obc_float_option(flat["obc_cubature_failure_tolerance"], "obc_cubature_failure_tolerance"; lo=0.0, hi=1.0, open_hi=true))
     haskey(flat, "obc_cubature_undecided_tolerance") &&
         (out[:obc_cubature_undecided_tolerance] = _obc_float_option(flat["obc_cubature_undecided_tolerance"], "obc_cubature_undecided_tolerance"; lo=0.0, hi=1.0, open_hi=true))
+    haskey(flat, "obc_cubature_undecided_period_tolerance") &&
+        (out[:obc_cubature_undecided_period_tolerance] = _obc_nothing_or(flat["obc_cubature_undecided_period_tolerance"]) do v
+            _obc_float_option(v, "obc_cubature_undecided_period_tolerance"; lo=0.0, hi=1.0, open_hi=true)
+        end)
+    haskey(flat, "obc_cubature_undecided_run_start") &&
+        (out[:obc_cubature_undecided_run_start] = _obc_int_option(flat["obc_cubature_undecided_run_start"], "obc_cubature_undecided_run_start"; min=0))
     haskey(flat, "obc_cubature_undecided_min_points") &&
         (out[:obc_cubature_undecided_min_points] = _obc_int_option(flat["obc_cubature_undecided_min_points"], "obc_cubature_undecided_min_points"; min=0))
     haskey(flat, "obc_check_ahead") && (out[:obc_check_ahead] = _obc_int_option(flat["obc_check_ahead"], "obc_check_ahead"; min=0))

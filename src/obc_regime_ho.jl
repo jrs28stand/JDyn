@@ -84,6 +84,8 @@ mutable struct ObcHORegime
     dropped_cls::NTuple{3,Int}
     trace::Union{Nothing,Vector{Any}}      # when a vector: `obc_hor_simulate` appends the inputs and outputs of every period (tests)
     last::Any                              # (v, prev, shock) of the last `hor_inputs_from_state` (for `hor_gap_path`)
+    undecided_period_tolerance::Float64    # per-period limit (resolved `obc_cubature_undecided_period_tolerance`); `undecided_tolerance` is the whole-run limit
+    undecided_run_start::Int
 end
 Base.show(io::IO, h::ObcHORegime) = print(io, "ObcHORegime(order = ", h.order, ", T = ", h.T, ", N = ", h.N, ", ", h.nb, " wedge block(s)",
                                           h.cubature ? ", cubature: " * string(size(h.R, 2)) * " dims, " * string(size(h.xi, 2)) * " points" : "", ")")
@@ -91,25 +93,27 @@ Base.show(io::IO, h::ObcHORegime) = print(io, "ObcHORegime(order = ", h.order, "
 # ------------------------------------------------------------------------------------------------ construction
 """
     obc_ho_regime(ob; order=2, horizon=40, check_ahead=40, cubature=false, periods_of_uncertainty=16, qmc_level=11, regions="all", taper=true, pruning_cutoff=0.01,
-                  max_cubature_dimension=128, tol=1e-10, Sigma_e=nothing, cubature_milp_time_limit=0.1, cubature_failure_tolerance=0.0,
-                  cubature_undecided_tolerance=0.005, cubature_undecided_min_points=3, milp_time_limit=nothing) -> ObcHORegime
+                  max_cubature_dimension=128, tol=1e-10, Sigma_e=nothing, cubature_milp_time_limit=nothing, cubature_failure_tolerance=0.0,
+                  cubature_undecided_tolerance=0.005, cubature_undecided_min_points=3, cubature_undecided_period_tolerance=nothing,
+                  cubature_undecided_run_start=20000, milp_time_limit=nothing) -> ObcHORegime
 
 The regime formulation at order 1 or 2, with or without cubature (`regions`: `all`, `1` or `k`, as `obc_ho`). `milp_time_limit` (default `REGIME_MILP_TIME_LIMIT`) is the time of
-the integer programmes of the one search of a period without cubature; `cubature_milp_time_limit` that of each cubature point.
+the integer programmes of the one search of a period without cubature; `cubature_milp_time_limit` that of each cubature point (default `nothing` = 0: the integer search is skipped inside cubature, a point that the active-set search and the
+linear-programme checks leave open is class (c) at once).
 """
 function obc_ho_regime(ob::Occbin; order::Integer=2, horizon::Integer=40, check_ahead::Integer=40, cubature::Bool=false, periods_of_uncertainty::Integer=16,
                        qmc_level::Integer=11, regions="all", taper::Bool=true, pruning_cutoff=0.01, max_cubature_dimension::Integer=128, tol::Real=1e-10,
-                       Sigma_e=nothing, cubature_milp_time_limit=0.1, cubature_failure_tolerance=0.0, cubature_undecided_tolerance=0.005,
-                       cubature_undecided_min_points=3, milp_time_limit=nothing, m_diagnostic=false)
+                       Sigma_e=nothing, cubature_milp_time_limit=nothing, cubature_failure_tolerance=0.0, cubature_undecided_tolerance=0.005,
+                       cubature_undecided_min_points=3, cubature_undecided_period_tolerance=nothing, cubature_undecided_run_start=OBC_CUB_RUN_START,
+                       milp_time_limit=nothing, m_diagnostic=false)
     order in (1, 2) || throw(ArgumentError("obc_order must be 1 or 2 (order 3 is not implemented)"))
     regions = _obc_regions(regions)
     periods_of_uncertainty >= 1 || throw(ArgumentError("obc_periods_of_uncertainty must be at least 1"))
     qmc_level >= 0 || throw(ArgumentError("obc_qmc_level must be non-negative"))
     check_ahead >= 0 || throw(ArgumentError("check_ahead_periods must be non-negative"))
-    mtl = _obc_float_option(cubature_milp_time_limit, "obc_cubature_milp_time_limit"; lo=0.0)
-    ftol = _obc_float_option(cubature_failure_tolerance, "obc_cubature_failure_tolerance"; lo=0.0, hi=1.0, open_hi=true)
-    utol = _obc_float_option(cubature_undecided_tolerance, "obc_cubature_undecided_tolerance"; lo=0.0, hi=1.0, open_hi=true)
-    umin = _obc_int_option(cubature_undecided_min_points, "obc_cubature_undecided_min_points"; min=0)
+    mtl = cubature_milp_time_limit === nothing ? 0.0 : _obc_float_option(cubature_milp_time_limit, "obc_cubature_milp_time_limit"; lo=0.0)    # default: no integer search inside cubature
+    ro = _cub_rule_options(cubature_failure_tolerance, cubature_undecided_tolerance, cubature_undecided_period_tolerance, cubature_undecided_min_points, cubature_undecided_run_start)
+    ftol, utol, umin = ro.tolerance, ro.undecided_tolerance, ro.undecided_min_points
     m = ob.model
     T, N = Int(horizon), Int(horizon) + Int(check_ahead)
     rg = regime_obc(ob, T, N)
@@ -137,7 +141,8 @@ function obc_ho_regime(ob::Occbin; order::Integer=2, horizon::Integer=40, check_
                     cubature, Int(periods_of_uncertainty), Int(qmc_level), regions, taper, pruning_cutoff === nothing ? nothing : Float64(pruning_cutoff),
                     Int(max_cubature_dimension), zeros(nc * N, 0), zeros(nc * N, 0), zeros(0, 0), zeros(0, 0), zeros(0, 0), zeros(0, 0),
                     mtl, ftol, utol, umin, milp_time_limit === nothing ? REGIME_MILP_TIME_LIMIT[] : Float64(milp_time_limit), Float64(tol),
-                    Dict(:regime => 0, :cubature_points => 0, :relevant_points => 0), 0, 0, (0, 0, 0), nothing, nothing)
+                    Dict(:regime => 0, :cubature_points => 0, :relevant_points => 0), 0, 0, (0, 0, 0), nothing, nothing,
+                    ro.undecided_period_tolerance, ro.undecided_run_start)
     _hor_build_maps!(h)
     if cubature
         _hor_init_cubature!(h)
@@ -604,7 +609,7 @@ function _hor_cubature(h::ObcHORegime, A::AbstractMatrix, Ycv::AbstractMatrix, p
     nrel == 0 && return zeros(nws)
     counts = (a=0, b=0, c=0)
     nfail = 0
-    a_lim, limit = cubature_limits(nrel, h.tolerance, h.undecided_tolerance, h.undecided_min_points)
+    a_lim, limit = cubature_limits(nrel, h.tolerance, h.undecided_period_tolerance, h.undecided_min_points)
     acc = zeros(nws)
     unexamined = 0
     decided = false
@@ -678,7 +683,7 @@ function _hor_cubature(h::ObcHORegime, A::AbstractMatrix, Ycv::AbstractMatrix, p
         for c in (:a, :b, :c)
             h.stats[Symbol("failed_", c)] = get(h.stats, Symbol("failed_", c), 0) + getfield(counts, c)
         end
-        throw(_cub_failure(period, counts, nfail, unexamined, nrel, npts, n_as, h.tolerance, tl, h.undecided_tolerance))
+        throw(_cub_failure(period, counts, nfail, unexamined, nrel, npts, n_as, h.tolerance, tl, h.undecided_period_tolerance))
     end
     if nfail > 0
         h.dropped_last = nfail
@@ -713,6 +718,10 @@ function obc_hor_simulate(h::ObcHORegime, shocks::AbstractMatrix; init=nothing)
     dcls = zeros(Int, S, 3)
     regimes = Vector{Any}(undef, S)
     x1, x2 = zeros(ns), zeros(ns)
+    opts = (tolerance=h.tolerance, undecided_tolerance=h.undecided_tolerance, undecided_min_points=h.undecided_min_points, undecided_run_start=h.undecided_run_start)
+    npts = size(h.xi, 2)
+    cum, ccls = 0, (0, 0, 0)                                  # whole-run totals so far: relevant points; dropped points by class
+    results(upto) = _cub_results(with_b, without_b, wedges, dropped, relevant, dcls, upto; regimes=regimes[1:upto], stats=copy(h.stats))
     for t in 1:S
         u = Vector{Float64}(view(shocks, t, :))
         @inbounds for i in 1:ns
@@ -727,7 +736,12 @@ function obc_hor_simulate(h::ObcHORegime, shocks::AbstractMatrix; init=nothing)
         y1 = h.ghx * x1 .+ h.ghu * u
         opre = h.P * o
         a, Ycv, A = hor_inputs_from_state(h, y1, y2, opre, prev, u)
-        w, info = _hor_period(h, a, Ycv, A, t)
+        w, info = try
+            _hor_period(h, a, Ycv, A, t)
+        catch e
+            e isa ObcError && e.detail isa CubatureFailure && e.detail.partial === nothing && (e.detail.partial = results(t - 1))
+            rethrow()
+        end
         h.trace === nothing || push!(h.trace, (y1=copy(y1), y2=copy(y2), o_pre=copy(opre), prev=copy(prev), u=copy(u), w=copy(w), z=get(info, :z, nothing)))
         o = opre .+ rg.V0 * w
         base = y1 .+ y2
@@ -738,12 +752,15 @@ function obc_hor_simulate(h::ObcHORegime, shocks::AbstractMatrix; init=nothing)
         regimes[t] = haskey(info, :z) ? Matrix{Bool}(info.z[1:T, :]) : nothing
         dropped[t], relevant[t] = h.dropped_last, h.relevant_last
         dcls[t, :] .= h.dropped_cls
+        cum += relevant[t]
+        ccls = ccls .+ h.dropped_cls
+        try
+            _cub_run_check(t, S, cum, ccls, opts, npts)
+        catch e
+            e isa ObcError && e.detail isa CubatureFailure && (e.detail.partial = results(t))
+            rethrow()
+        end
     end
-    if any(>(0), dropped)
-        share = maximum(dropped[t] / max(1, relevant[t]) for t in 1:S)
-        @warn cubature_warning(h.undecided_tolerance, h.undecided_min_points, (sum(dcls[:, 1]), sum(dcls[:, 2]), sum(dcls[:, 3])),
-                               sum(relevant), share, count(>(0), dropped), S)
-    end
-    (with_bound=with_b, without_bound=without_b, wedges=wedges, dropped=dropped, relevant=relevant, dropped_a=dcls[:, 1], dropped_b=dcls[:, 2], dropped_c=dcls[:, 3],
-     regimes=regimes, stats=copy(h.stats))
+    _cub_warn_drops(h.undecided_tolerance, h.undecided_period_tolerance, h.undecided_min_points, dropped, relevant, dcls, S)
+    results(S)
 end

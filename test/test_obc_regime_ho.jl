@@ -246,7 +246,7 @@ end
 @testset "(h9) sw (multi-equation): cubature raises with class (a) points; the default time limit and tolerances" begin
     S = rho_shocks("sw"; T=10)
     h = mkreg("sw"; order=2, cubature=true, qmc_level=5)
-    @test h.milp_time_limit == 0.1 && h.undecided_tolerance == 0.005 && h.undecided_min_points == 3 && h.tolerance == 0.0
+    @test h.milp_time_limit == 0.0 && h.undecided_tolerance == 0.005 && h.undecided_period_tolerance == 0.02 && h.undecided_run_start == 20000 && h.undecided_min_points == 3 && h.tolerance == 0.0
     err = try; quiet() do; JDyn.obc_hor_simulate(h, S); end; nothing; catch e; e; end
     @test err isa JDyn.ObcError && err.detail isa JDyn.CubatureFailure && err.detail.counts.a >= 1 && err.status == :no_solution
     @test occursin("PROVEN no solution", err.msg) && occursin("docs/OBC_CUBATURE_FAILURES.md", err.msg)
@@ -279,11 +279,11 @@ end
     @test sum(r.dropped) > 0 && sum(r.dropped_a) == 0
     @test r.dropped == r.dropped_a .+ r.dropped_b .+ r.dropped_c
     @test sum(r.dropped_c) == r.stats[:failed_c] && sum(r.dropped) == r.stats[:dropped_points]
-    @test all(r.dropped[t] <= JDyn.cubature_limits(r.relevant[t], 0.0, 0.005)[2] for t in eachindex(r.dropped))
+    @test all(r.dropped[t] <= JDyn.cubature_limits(r.relevant[t], 0.0, 0.02)[2] for t in eachindex(r.dropped))
     # undecided tolerance 0 is the strict rule
     e = try; quiet() do; JDyn.obc_hor_simulate(mkreg("nkm"; order=2, cubature=true, qmc_level=11, cubature_undecided_tolerance=0), S); end; nothing; catch e; e; end
     @test e isa JDyn.ObcError && e.detail.counts.c >= 1 && e.status == :not_converged && e.detail.undecided_tolerance == 0 && e.period >= 1
-    @test occursin("docs/OBC_CUBATURE_FAILURES.md", e.msg) && any(occursin("larger obc_cubature_milp_time_limit", a) for a in e.detail.advice)
+    @test occursin("docs/OBC_CUBATURE_FAILURES.md", e.msg) && any(occursin("(larger) obc_cubature_milp_time_limit", a) for a in e.detail.advice)
     # where nothing fails the two settings are the same simulation
     S2 = rho_shocks("nk"; T=60)
     a = JDyn.obc_hor_simulate(mkreg("nk"; order=2, cubature=true, qmc_level=7), S2)

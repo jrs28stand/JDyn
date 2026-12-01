@@ -639,7 +639,7 @@ end
     @test_throws JDyn.ObcError with_logger(NullLogger()) do; JDyn.obc_ho_simulate(mk(cubature_undecided_tolerance=0.0), Sb); end
     @test_throws JDyn.ObcError with_logger(NullLogger()) do; JDyn.obc_ho_simulate(mk(cubature_undecided_min_points=0), Sb); end
     # a floor above the number of relevant points drops every (b) point: the run completes, one warning, counts by class
-    h = mk(cubature_undecided_min_points=63)
+    h = mk(cubature_undecided_min_points=1000)
     r = @test_logs (:warn, r"by class: a=0 proven no solution, b=\d+ horizon too short, c=\d+ undecided.*docs/OBC_CUBATURE_FAILURES\.md") JDyn.obc_ho_simulate(h, Sb)
     @test sum(r.dropped) > 0 && r.dropped == r.dropped_a .+ r.dropped_b .+ r.dropped_c && sum(r.dropped_a) == 0 && sum(r.dropped_b) > 0
     @test sum(r.dropped) == r.stats[:dropped_points] && sum(r.dropped_b) == r.stats[:failed_b] && sum(r.relevant) == r.stats[:relevant_points]
@@ -653,8 +653,8 @@ end
     Ssw = randn(MersenneTwister(4), 30, size(sw.Sigma_e, 1)) .* sqrt.(diag(Matrix(sw.Sigma_e)))' .* 0.25
     h3 = JDyn.obc_ho(JDyn.Occbin(sw); order=2, horizon=32, check_ahead=32, cubature=true, qmc_level=5, m_diagnostic=false, cubature_undecided_tolerance=0.5, cubature_undecided_min_points=1000)
     e3 = try; JDyn.obc_ho_simulate(h3, Ssw); nothing; catch e; e; end
-    @test e3 isa JDyn.ObcError && e3.status == :no_solution && e3.detail.counts.a >= 1 && e3.detail.undecided_tolerance == 0.5
-    @test occursin("PROVEN no solution", e3.msg) && occursin("docs/OBC_CUBATURE_FAILURES.md", e3.msg) && occursin("obc_cubature_undecided_tolerance=0.5", e3.msg)
+    @test e3 isa JDyn.ObcError && e3.status == :no_solution && e3.detail.counts.a >= 1 && e3.detail.undecided_tolerance == 0.99 && e3.detail.scope == :period
+    @test occursin("PROVEN no solution", e3.msg) && occursin("docs/OBC_CUBATURE_FAILURES.md", e3.msg) && occursin("obc_cubature_undecided_period_tolerance=0.99", e3.msg)
     # with a (a) allowance (failure tolerance) the point is dropped instead
     h4 = JDyn.obc_ho(JDyn.Occbin(sw); order=2, horizon=32, check_ahead=32, cubature=true, qmc_level=5, m_diagnostic=false, cubature_failure_tolerance=0.95)
     r4 = with_logger(NullLogger()) do; JDyn.obc_ho_simulate(h4, Ssw[1:3, :]); end
@@ -672,7 +672,7 @@ end
     kw = (obc_method=:news, obc_order=2, obc_cubature=true, obc_qmc_level=5, obc_horizon=32, check_ahead_periods=32, obc_m_diagnostic=false, periods=30)
     @test_throws ArgumentError JDyn.simulate(ob, Sb; obc_cubature_undecided_tolerance=-1, kw...)
     @test_throws ArgumentError JDyn.simulate(ob, Sb; obc_cubature_undecided_min_points=1.5, kw...)
-    rs = with_logger(NullLogger()) do; JDyn.simulate(ob, Sb; obc_cubature_undecided_min_points=63, kw...); end
+    rs = with_logger(NullLogger()) do; JDyn.simulate(ob, Sb; obc_cubature_undecided_min_points=1000, kw...); end
     @test all(i -> hasproperty(i, :dropped_a) && hasproperty(i, :dropped_b) && hasproperty(i, :dropped_c), rs.news.info)
     @test sum(i.dropped_b for i in rs.news.info) == sum(r.dropped_b)
 end

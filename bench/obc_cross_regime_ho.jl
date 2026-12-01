@@ -4,8 +4,10 @@
 #
 # For each case JDyn writes the shocks (and, with cubature, its root `R` and points `xi`) as csv files (17 digits), bench/obc_cross_regime_ho_pydyn.py runs pydyn's
 # `HigherOrderRegime` / `HigherOrderNews` (lcp) on the same model file with the same inputs, and the two answers are compared: paths, wedges, relevant points and the dropped
-# points by class. With cubature the same root and the same points are used by both (injected), so what is compared is the solver, not the quasi-Monte-Carlo set.
-# Results are appended to bench/results/obc_cross_regime_ho.md with the machine load.
+# points by class, the running totals of the whole-run rule and, when a run raises a `CubatureFailure`, the period, the scope (period or run), the counts and the partial results
+# (JDyn: `e.detail`; pydyn: the exception). With cubature the same root and the same points are used by both (injected), so what is compared is the solver, not the quasi-Monte-Carlo set.
+# The cases of December 2026 (split failure rule, integer search off in the regime formulation) are the ones with `rule` in their names. Results are appended to
+# bench/results/obc_cross_regime_ho.md with the machine load.
 using Test; include(joinpath(@__DIR__, "..", "test", "common.jl"))
 using Random
 include(joinpath(@__DIR__, "..", "test", "rho_common.jl"))
@@ -15,8 +17,22 @@ const PY = joinpath(@__DIR__, "obc_cross_regime_ho_pydyn.py")
 const OUT = joinpath(@__DIR__, "results", "obc_cross_regime_ho.md")
 load1() = parse(Float64, split(read("/proc/loadavg", String))[1])
 
-# name, model, formulation, order, cubature, level, regions, periods, scale, seed
+# name, model, formulation, order, cubature, level, regions, periods, scale, seed; optional rule options (tol = whole run, ptol = per period, start = run start, minp = floor; defaults 0.005, nothing, 20000, 3)
+const DEFAULT_RULE = (tol=0.005, ptol=nothing, start=20000, minp=3)
 const CASES = Dict(
+    "nkm_c9_rule"       => (model="nkm",        form=:regime, order=2, cub=true,  level=9,  regions="all", T=60,  sc=1.5, seed=4),
+    "nkm_c11_rule"      => (model="nkm",        form=:regime, order=2, cub=true,  level=11, regions="all", T=60,  sc=1.5, seed=4),
+    "zlb2m_c9_rule"     => (model="zlb2m_1e_2", form=:regime, order=2, cub=true,  level=9,  regions="all", T=60,  sc=1.6, seed=4),
+    "zlb2m_c11_rule"    => (model="zlb2m_1e_2", form=:regime, order=2, cub=true,  level=11, regions="all", T=40,  sc=1.6, seed=4),
+    "nkm_c11_run_rule"  => (model="nkm",        form=:regime, order=2, cub=true,  level=11, regions="all", T=100, sc=1.5, seed=4, tol=0.0003, start=3000),   # the whole-run limit raises
+    "nkm_c11_strict_rule" => (model="nkm",      form=:regime, order=2, cub=true,  level=11, regions="all", T=100, sc=1.5, seed=4, tol=0.0),                  # strict: a period error
+    "nkm_c9_period_rule" => (model="nkm",       form=:regime, order=2, cub=true,  level=9,  regions="all", T=100, sc=1.5, seed=4, ptol=0.001, minp=0),       # the per-period limit raises
+    "zlb2m_c9_run_rule" => (model="zlb2m_1e_2", form=:regime, order=2, cub=true,  level=9,  regions="all", T=60,  sc=1.6, seed=4, tol=0.0001, start=2000),
+    "bf_c9_rule"        => (model="bf",         form=:regime, order=2, cub=true,  level=9,  regions="all", T=200, sc=1.0, seed=4),                           # bf does not run through at the defaults
+    "bf_c11_rule"       => (model="bf",         form=:regime, order=2, cub=true,  level=11, regions="all", T=120, sc=1.0, seed=4),
+    "bf_c9_relaxed_rule" => (model="bf",        form=:regime, order=2, cub=true,  level=9,  regions="all", T=40,  sc=1.0, seed=4, tol=0.01),
+    "zlb2_lcp_c7_rule"  => (model="zlb2",       form=:lcp,    order=2, cub=true,  level=7,  regions="all", T=60,  sc=0.04, seed=9, tol=0.001),             # whole-run raise, LCP formulation
+    "zlb2_lcp_c7_run_rule" => (model="zlb2",    form=:lcp,    order=2, cub=true,  level=7,  regions="all", T=60,  sc=0.04, seed=9, tol=0.0018, start=1000),
     "nkm_o2"        => (model="nkm",        form=:regime, order=2, cub=false, level=0,  regions="all", T=150, sc=1.5, seed=4),
     "nkm_o2_c9"     => (model="nkm",        form=:regime, order=2, cub=true,  level=9,  regions="all", T=60,  sc=1.5, seed=4),
     "zlb2m_o2"      => (model="zlb2m_1e_2", form=:regime, order=2, cub=false, level=0,  regions="all", T=150, sc=1.6, seed=4),
@@ -34,21 +50,33 @@ end
 function run_case(name)
     c = CASES[name]
     m = rho_model(c.model)
-    hz = c.model == "nkm" ? 40 : (c.model == "nk" ? 32 : (startswith(c.model, "zlb2m") ? 40 : 20))
+    hz = c.model == "nkm" ? 40 : (c.model == "nk" ? 32 : (c.model == "bf" ? 32 : (startswith(c.model, "zlb2m") ? 40 : 20)))
     S = shocks_of(c)
     ob = JDyn.Occbin(m)
-    kw = (order=c.order, horizon=hz, check_ahead=hz, cubature=c.cub, qmc_level=c.level, regions=c.regions)
+    ru = merge(DEFAULT_RULE, NamedTuple(k => getproperty(c, k) for k in (:tol, :ptol, :start, :minp) if hasproperty(c, k)))
+    kw = (order=c.order, horizon=hz, check_ahead=hz, cubature=c.cub, qmc_level=c.level, regions=c.regions, cubature_undecided_tolerance=ru.tol,
+          cubature_undecided_period_tolerance=ru.ptol, cubature_undecided_run_start=ru.start, cubature_undecided_min_points=ru.minp)
     h = c.form == :regime ? JDyn.obc_ho_regime(ob; kw...) : JDyn.obc_ho(ob; kw..., m_diagnostic=false)
     sim = c.form == :regime ? JDyn.obc_hor_simulate : JDyn.obc_ho_simulate
-    with_logger(NullLogger()) do; sim(h, S[1:2, :]); end                                   # compile
+    try; with_logger(NullLogger()) do; sim(h, S[1:2, :]); end; catch e; e isa JDyn.ObcError || rethrow(); end      # compile
     load_j = load1()
-    tj = @elapsed r = with_logger(NullLogger()) do; sim(h, S); end
+    jerr = nothing
+    tj = @elapsed r = with_logger(NullLogger()) do
+        try
+            sim(h, S)
+        catch e
+            (e isa JDyn.ObcError && e.detail isa JDyn.CubatureFailure) || rethrow()
+            jerr = e
+            e.detail.partial
+        end
+    end
     d = mktempdir()
     inp, out = joinpath(d, "in"), joinpath(d, "out")
     mkpath(inp)
     writedlm(joinpath(inp, "shocks.csv"), S, ',')
     write(joinpath(inp, "cfg.txt"), join(["order=$(c.order)", "horizon=$hz", "check_ahead=$hz", "cubature=$(c.cub)", "qmc_level=$(c.level)", "regions=$(c.regions)",
-                                          "formulation=$(c.form)", "failure_tolerance=0.0", "undecided_tolerance=0.005", "milp_time_limit=0.1"], "\n") * "\n")
+                                          "formulation=$(c.form)", "failure_tolerance=0.0", "undecided_tolerance=$(ru.tol)",
+                                          "period_tolerance=$(ru.ptol === nothing ? "none" : ru.ptol)", "run_start=$(ru.start)", "min_points=$(ru.minp)", "milp_time_limit=none"], "\n") * "\n")
     if c.cub
         writedlm(joinpath(inp, "R.csv"), h.R, ',')
         writedlm(joinpath(inp, "xi.csv"), h.xi, ',')
@@ -61,14 +89,25 @@ function run_case(name)
     pwe = readdlm(joinpath(out, "wedges.csv"), ',')
     cnt = Int.(readdlm(joinpath(out, "counts.csv"), ','))
     meta = Dict(split(l, "=")[1] => split(l, "=")[2] for l in readlines(joinpath(out, "meta.txt")))
-    p = Dict("with_bound" => pw, "wedges" => pwe, "relevant" => cnt[:, 1], "dropped_a" => cnt[:, 3], "dropped_b" => cnt[:, 4], "dropped_c" => cnt[:, 5], "seconds" => parse(Float64, meta["seconds"]))
-    dw = maximum(abs, r.with_bound .- p["with_bound"])
-    dwe = maximum(abs, r.wedges .- p["wedges"])
-    per = vec(maximum(abs.(r.with_bound .- p["with_bound"]); dims=2))
-    rel_eq = vec(r.relevant) == vec(p["relevant"])
-    cls_eq = all(vec(getfield(r, k)) == vec(Int.(p[String(k)])) for k in (:dropped_a, :dropped_b, :dropped_c))
+    p = Dict("with_bound" => pw, "wedges" => pwe, "relevant" => cnt[:, 1], "dropped_a" => cnt[:, 3], "dropped_b" => cnt[:, 4], "dropped_c" => cnt[:, 5], "run_relevant" => cnt[:, 6],
+             "run_dropped_bc" => cnt[:, 7], "seconds" => parse(Float64, meta["seconds"]))
+    perr = isfile(joinpath(out, "error.txt")) ? Dict(split(l, "=")[1] => split(l, "=")[2] for l in readlines(joinpath(out, "error.txt"))) : nothing
+    # the decision of the rule: both raise or neither; with a raise: the period, the scope, the counts, the relevant points and the number of completed periods in `partial` agree
+    dec_eq = (jerr === nothing) == (perr === nothing)
+    if dec_eq && jerr !== nothing
+        d = jerr.detail
+        dec_eq = jerr.period == parse(Int, perr["period"]) && String(d.scope) == perr["scope"] && d.counts == (a=parse(Int, perr["a"]), b=parse(Int, perr["b"]), c=parse(Int, perr["c"])) &&
+                 d.n_relevant == parse(Int, perr["n_relevant"]) && size(d.partial.with_bound, 1) == parse(Int, perr["nperiods"])
+    end
+    decision = jerr === nothing ? "completes" : "raises $(jerr.detail.scope) at $(jerr.period)"
+    same_len = size(r.with_bound) == size(p["with_bound"])
+    dw = same_len ? maximum(abs, r.with_bound .- p["with_bound"]) : Inf
+    dwe = same_len ? maximum(abs, r.wedges .- p["wedges"]) : Inf
+    per = same_len ? vec(maximum(abs.(r.with_bound .- p["with_bound"]); dims=2)) : fill(Inf, size(r.with_bound, 1))
+    rel_eq = same_len && vec(r.relevant) == vec(p["relevant"]) && vec(r.run_relevant) == vec(p["run_relevant"]) && vec(r.run_dropped_bc) == vec(p["run_dropped_bc"])
+    cls_eq = same_len && all(vec(getfield(r, k)) == vec(Int.(p[String(k)])) for k in (:dropped_a, :dropped_b, :dropped_c))
     row = (name=name, binds=count(w -> maximum(abs, w) > 1e-10, eachrow(r.wedges)), rel=sum(r.relevant), dropped=Tuple(sum(getfield(r, k)) for k in (:dropped_a, :dropped_b, :dropped_c)),
-           pdropped=Tuple(sum(Int.(p[String(k)])) for k in (:dropped_a, :dropped_b, :dropped_c)), dw=dw, dwe=dwe, nbad=count(>(1e-8), per), rel_eq=rel_eq, cls_eq=cls_eq,
+           pdropped=Tuple(sum(Int.(p[String(k)])) for k in (:dropped_a, :dropped_b, :dropped_c)), dw=dw, dwe=dwe, nbad=count(>(1e-8), per), rel_eq=rel_eq, cls_eq=cls_eq, dec_eq=dec_eq, decision=decision,
            tj=tj, tp=p["seconds"], T=c.T, load_j=load_j, load_p=load_p)
     row
 end
@@ -78,11 +117,11 @@ function main(args)
     mkpath(dirname(OUT))
     new = !isfile(OUT)
     open(OUT, "a") do io
-        new && println(io, "| case | periods with a wedge | relevant pts | dropped a/b/c JDyn | dropped a/b/c pydyn | max abs path diff | max abs wedge diff | periods with diff > 1e-8 | relevant equal | classes equal | JDyn s | pydyn s | load (1 min) JDyn / pydyn |\n|---|---|---|---|---|---|---|---|---|---|---|---|---|")
+        new && println(io, "| case | periods with a wedge | relevant pts | dropped a/b/c JDyn | dropped a/b/c pydyn | max abs path diff | max abs wedge diff | periods with diff > 1e-8 | relevant and running totals equal | classes equal | decision JDyn | decision equal (period, scope, counts, partial) | JDyn s | pydyn s | load (1 min) JDyn / pydyn |\n|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|")
         for nm in names
             r = run_case(nm)
-            line = @sprintf("| %s | %d/%d | %d | %s | %s | %.2e | %.2e | %d | %s | %s | %.3f | %.3f | %.2f / %.2f |", r.name, r.binds, r.T, r.rel, join(r.dropped, "/"), join(r.pdropped, "/"),
-                            r.dw, r.dwe, r.nbad, r.rel_eq, r.cls_eq, r.tj, r.tp, r.load_j, r.load_p)
+            line = @sprintf("| %s | %d/%d | %d | %s | %s | %.2e | %.2e | %d | %s | %s | %s | %s | %.3f | %.3f | %.2f / %.2f |", r.name, r.binds, r.T, r.rel, join(r.dropped, "/"), join(r.pdropped, "/"),
+                            r.dw, r.dwe, r.nbad, r.rel_eq, r.cls_eq, r.decision, r.dec_eq, r.tj, r.tp, r.load_j, r.load_p)
             println(line); println(io, line); flush(io)
         end
     end

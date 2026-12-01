@@ -66,16 +66,18 @@ mutable struct CubState
     dropped_last::Int
     relevant_last::Int
     qlog::Union{Nothing,Vector{Vector{Float64}}}      # when a vector: every gap path `q` passed to `ho_news_shocks` is appended (tests, cross-checks)
-    undecided_tolerance::Float64       # share of a period's relevant points of class b or c that may be dropped (obc_cubature_undecided_tolerance)
-    undecided_min_points::Int          # floor on that allowance in points (obc_cubature_undecided_min_points)
+    undecided_tolerance::Float64       # WHOLE-RUN share of the relevant points of class b or c that may be dropped (obc_cubature_undecided_tolerance)
+    undecided_min_points::Int          # floor on the allowances in points, per period and for the run (obc_cubature_undecided_min_points)
     dropped_cls::NTuple{3,Int}         # dropped points of the last period by class (a, b, c)
+    undecided_period_tolerance::Float64   # per-period share of class b or c that may be dropped (resolved obc_cubature_undecided_period_tolerance)
+    undecided_run_start::Int           # relevant points a run needs before its running share is tested (obc_cubature_undecided_run_start)
 end
 function CubState(M::AbstractMatrix, N::Integer)
     nws = size(M, 1)
     CubState(:cache, CubCache(), zeros(Bool, nws), zeros(nws), zeros(nws), zeros(nws), zeros(UInt64, cld(nws, 64)),
                UInt64[], Int[], zeros(nws), zeros(N), maximum(abs, M),
                zeros(Bool, nws, 0), zeros(UInt64, 120, 0), Int[], Int[], UInt64[], UInt64[], zeros(nws, 0), zeros(nws, 0), zeros(nws, nws),
-               zeros(N, 0), zeros(nws, 0), Bool[], nothing, 0.1, 0.0, nothing, nothing, 0, 0, nothing, 0.005, 3, (0, 0, 0))
+               zeros(N, 0), zeros(nws, 0), Bool[], nothing, 0.1, 0.0, nothing, nothing, 0, 0, nothing, 0.005, 3, (0, 0, 0), 0.02, OBC_CUB_RUN_START)
 end
 
 @inline function _pack!(key::Vector{UInt64}, S::Vector{Bool})
@@ -431,12 +433,41 @@ end
 "Where the user guide of the failure rule lives (named in the warning and in the error)."
 const CUBATURE_FAILURES_PAGE = "docs/OBC_CUBATURE_FAILURES.md"
 
+"Relevant points a run must have accumulated before its running share of dropped (b)+(c) points is tested (`obc_cubature_undecided_run_start`)."
+const OBC_CUB_RUN_START = 20000
+
+"""
+    resolve_period_tolerance(run_tolerance, period_tolerance) -> Float64
+
+The per-period limit of the undecided share (pydyn's `resolve_period_tolerance`): as given; `nothing` means `min(0.99, max(0.02, 4 * run_tolerance))`, so that relaxing the whole-run
+limit relaxes both; 0 whenever the whole-run limit is 0 (the strict rule).
+"""
+function resolve_period_tolerance(run_tolerance::Real, period_tolerance)
+    run_tolerance <= 0 && return 0.0
+    period_tolerance === nothing ? min(0.99, max(0.02, 4.0 * run_tolerance)) : Float64(period_tolerance)
+end
+
+"""
+    _cub_rule_options(failure_tolerance, undecided_tolerance, undecided_period_tolerance, min_points, run_start) -> NamedTuple
+
+The validated and resolved options of the failure rule: `(tolerance, undecided_tolerance, undecided_period_tolerance, undecided_min_points, undecided_run_start)`.
+The per-period limit is `nothing` (the default), or a share in `[0, 1)`; it is resolved by `resolve_period_tolerance`.
+"""
+function _cub_rule_options(ftol, utol, ptol, minpts, run_start)
+    ft = _obc_float_option(ftol, "obc_cubature_failure_tolerance"; lo=0.0, hi=1.0, open_hi=true)
+    ut = _obc_float_option(utol, "obc_cubature_undecided_tolerance"; lo=0.0, hi=1.0, open_hi=true)
+    pt = ptol === nothing ? nothing : _obc_float_option(ptol, "obc_cubature_undecided_period_tolerance"; lo=0.0, hi=1.0, open_hi=true)
+    mp = _obc_int_option(minpts, "obc_cubature_undecided_min_points"; min=0)
+    rs = _obc_int_option(run_start, "obc_cubature_undecided_run_start"; min=0)
+    (tolerance=ft, undecided_tolerance=ut, undecided_period_tolerance=resolve_period_tolerance(ut, pt), undecided_min_points=mp, undecided_run_start=rs)
+end
+
 """
     cubature_limits(nrel, failure_tolerance, undecided_tolerance, min_points=3) -> (a_lim, total_lim)
 
-The rule of one period with `nrel` relevant points (pydyn's `cubature_limits`): the period is acceptable iff `n_a <= a_lim` and `n_a + n_b + n_c <= total_lim`, where
-`a_lim = failure_tolerance * nrel`, `u = max(undecided_tolerance * nrel, min_points)` if `undecided_tolerance > 0` (else 0) and `total_lim = max(a_lim, u)`.
-With `undecided_tolerance = 0` this is the strict rule: no failed point unless `failure_tolerance > 0`.
+The rule of one period with `nrel` relevant points (pydyn's `cubature_limits`; the caller passes the PER-PERIOD undecided tolerance): the period is acceptable iff `n_a <= a_lim` and
+`n_a + n_b + n_c <= total_lim`, where `a_lim = failure_tolerance * nrel`, `u = max(undecided_tolerance * nrel, min_points)` if `undecided_tolerance > 0` (else 0) and
+`total_lim = max(a_lim, u)`. With `undecided_tolerance = 0` this is the strict rule: no failed point unless `failure_tolerance > 0`.
 """
 function cubature_limits(nrel::Integer, failure_tolerance::Real, undecided_tolerance::Real, min_points::Integer=3)
     a_lim = failure_tolerance * nrel
@@ -445,18 +476,39 @@ function cubature_limits(nrel::Integer, failure_tolerance::Real, undecided_toler
 end
 
 """
-    cubature_warning(tolerance, min_points, dropped_cls, relevant, share_max, nperiods, S)
+    cubature_run_limit(cum_relevant, failure_tolerance, undecided_tolerance, min_points) -> Float64
 
-The single warning of a simulation that dropped failed cubature points: totals by class, the largest share in one period, the tolerance and floor, advice per class and the pointer to the user guide.
+Largest number of (b)+(c) points a run may have dropped when it has `cum_relevant` relevant points: `max(failure_tolerance * cum_relevant, max(undecided_tolerance * cum_relevant, min_points))`;
+the second term is 0 when `undecided_tolerance` is 0 (strict), so that `failure_tolerance` (any kind, knowingly) keeps its meaning.
 """
-function cubature_warning(utol::Real, min_points::Integer, cls::NTuple{3,Int}, relevant::Integer, share_max::Real, nper::Integer, S::Integer)
+function cubature_run_limit(cum_relevant::Real, failure_tolerance::Real, undecided_tolerance::Real, min_points::Integer)
+    u = undecided_tolerance > 0 ? max(undecided_tolerance * cum_relevant, float(min_points)) : 0.0
+    max(failure_tolerance * cum_relevant, u)
+end
+
+"A share as a percentage in the style of Python's `:g` (`0.005` is `0.5`, `0.02` is `2`)."
+function _fmt_pct(x::Real)
+    s = string(round(100 * x; sigdigits=6))
+    endswith(s, ".0") ? s[1:end-2] : s
+end
+
+"""
+    cubature_warning(utol, ptol, min_points, dropped_cls, relevant, share_max, nperiods, S)
+
+The single warning of a simulation that dropped failed cubature points: totals by class, the whole-run share against its limit, the largest share in one period against its limit and floor,
+advice per class and the pointer to the user guide (the text of pydyn's `cubature_warning`).
+"""
+function cubature_warning(utol::Real, ptol::Real, min_points::Integer, cls::NTuple{3,Int}, relevant::Integer, share_max::Real, nper::Integer, S::Integer)
     a, b, c = cls
     tot = a + b + c
+    run_share = (b + c) / max(1, relevant)
+    g(x) = _fmt_pct(x)
     "cubature: $tot of $relevant relevant perturbed points ($(round(100 * tot / max(1, relevant); digits=3))%) were dropped in $nper of $S periods " *
-    "(by class: a=$a proven no solution, b=$b horizon too short, c=$c undecided; largest share in one period $(round(100 * share_max; digits=2))%; " *
-    "allowed: $(100 * utol)% of a period's relevant points, never fewer than $min_points). " *
+    "(by class: a=$a proven no solution, b=$b horizon too short, c=$c undecided). Whole run: (b)+(c) share $(round(100 * run_share; digits=3))% " *
+    "against the limit $(g(utol))%; largest share in one period $(round(100 * share_max; digits=2))% against the limit " *
+    "$(g(ptol))% of the period's relevant points (never fewer than $min_points points). " *
     "Classes (b) and (c) are tail points that the solver could not settle: they are NOT proven to have no solution. The remaining points are reweighted " *
-    "by 1/(points - dropped), which biases the average slightly towards benign states. To reduce them: a longer `obc_horizon` for (b); a larger " *
+    "by 1/(points - dropped), which biases the average slightly towards benign states. To reduce them: a longer `obc_horizon` for (b); a positive " *
     "`obc_cubature_milp_time_limit` for (c). `obc_cubature_undecided_tolerance = 0` makes any failed point an error. See $CUBATURE_FAILURES_PAGE."
 end
 
@@ -467,10 +519,13 @@ end
 The payload of the `ObcError` raised for a cubature point without a usable solution (`e.detail`): `period`, `n_failed` (a lower bound when `lower_bound`: the search stopped
 at the first failure or when the tolerance was exceeded), `n_relevant`, `n_points`, `counts` = `(a, b, c)` of the examined points, `n_active_set_failed` (points on which the
 scalar iteration failed over the whole period: an upper bound on the failures when all were examined; `nothing` for regions modes), `tolerance`, `advice`.
-Classes: (a) proved no solution at this horizon; (b) the check-ahead rows cannot be met with wedges inside the horizon (a longer horizon is advised: this does NOT prove that one
-solves); (c) undecided at the MILP time limit.
+`scope` is `:period` (the period's own limit was exceeded; the counts are that period's) or `:run` (the whole-run limit was exceeded at the end of period `period`, the first period at which
+it was; `n_relevant` and `counts` are cumulative over the run). `partial` (set by the simulation): the results of the periods completed before the failure, the same named tuple the
+simulation returns, cut to those periods (for `scope == :run` including period `period`, whose average is complete); `nothing` when raised outside a simulation.
+Classes: (a) proved no solution (a linear-programme proof; for the LCP formulation also a finished integer search without a solution); (b) the check-ahead rows cannot be met with wedges
+inside the horizon (a longer horizon is advised: this does NOT prove that one solves); (c) undecided (the integer search not run or out of time, or no regime sequence passes OccBin's test).
 """
-struct CubatureFailure
+mutable struct CubatureFailure
     status::Symbol
     period::Int
     n_failed::Int
@@ -482,22 +537,91 @@ struct CubatureFailure
     tolerance::Float64
     milp_time_limit::Float64
     advice::Vector{String}
-    undecided_tolerance::Float64
+    undecided_tolerance::Float64          # the limit that was exceeded (per-period limit for scope :period, whole-run limit for :run)
+    scope::Symbol
+    partial::Any
 end
 
-function _cub_failure(period, counts, nfail, unexamined, nrel, npts, n_as, tol, limit, utol=0.0)
+function _cub_failure(period, counts, nfail, unexamined, nrel, npts, n_as, tol, limit, ptol=0.0)
     a, b, c = counts.a, counts.b, counts.c
     advice = String[]
     a > 0 && push!(advice, "(a) PROVEN no solution: the model has states that agents give weight to (through the shocks they expect) from which no equilibrium " *
                            "exists. This is a property of the model or its calibration, not of the solver; averaging over fewer points would hide it. " *
                            "Raise obc_cubature_failure_tolerance only to drop such points knowingly")
     b > 0 && push!(advice, "(b) horizon too short: the bound would still bind after the news horizon; try a longer obc_horizon (not proved to help)")
-    c > 0 && push!(advice, "(c) undecided: the integer programme did not settle the point in $(limit) s, or found a regime sequence that fails OccBin's test; " *
-                           "try a larger obc_cubature_milp_time_limit (this cannot make a point worse)")
-    push!(advice, "obc_cubature_undecided_tolerance is the share of relevant points in a period that may be (b) or (c) and dropped; see $CUBATURE_FAILURES_PAGE")
+    c > 0 && push!(advice, (limit > 0 ?
+                  "(c) undecided: the integer programme did not settle the point in $(limit) s, or found a regime sequence that fails OccBin's test; " :
+                  "(c) undecided: the active-set search and the linear-programme checks left the point open and the integer search is off " *
+                  "(obc_cubature_milp_time_limit = 0, the default of the regime formulation), or no regime sequence passes OccBin's test; ") *
+                  "try a (larger) obc_cubature_milp_time_limit, e.g. 0.1 (this cannot make a point worse; it is much slower and on the models measured settles almost none)")
+    push!(advice, "obc_cubature_undecided_period_tolerance is the share of a period's relevant points that may be (b) or (c) and dropped (obc_cubature_undecided_tolerance " *
+                  "is the share over the whole run); see $CUBATURE_FAILURES_PAGE")
     status = a > 0 ? :no_solution : b > 0 ? :horizon_too_short : :not_converged
     lb = unexamined > 0
     msg = "cubature: $(lb ? "at least " : "")$nfail of $nrel relevant perturbed points ($npts in total) have no usable solution: a=$a b=$b c=$c" *
-          (tol > 0 ? "; obc_cubature_failure_tolerance=$tol" : "") * (utol > 0 ? "; obc_cubature_undecided_tolerance=$utol" : "") * ". " * join(advice, " ")
-    ObcError(status, period, msg, CubatureFailure(status, period, nfail, lb, nrel, npts, counts, n_as, tol, limit, advice, utol))
+          (tol > 0 ? "; obc_cubature_failure_tolerance=$tol" : "") *
+          (ptol > 0 ? "; period limit obc_cubature_undecided_period_tolerance=$ptol" : "; strict (an undecided tolerance is 0)") * ". " * join(advice, ". ") * "."
+    ObcError(status, period, msg, CubatureFailure(status, period, nfail, lb, nrel, npts, counts, n_as, tol, limit, advice, ptol, :period, nothing))
 end
+
+"""
+    _cub_run_failure(t, cum_relevant, counts, limit, owner_opts, npts) -> ObcError
+
+The failure of the whole-run limit after period `t`: `counts` (a, b, c) cumulative over periods `1:t`, `cum_relevant` their relevant points, `limit` the largest tolerated number of (b)+(c) points.
+`opts` has `tolerance`, `undecided_tolerance`, `undecided_min_points`.
+"""
+function _cub_run_failure(t::Integer, cum::Integer, cls::NTuple{3,Int}, limit::Real, opts, npts::Integer)
+    a, b, c = cls
+    nbc = b + c
+    msg = "cubature: after period $t the (b)+(c) points dropped in the run are $nbc of $cum relevant perturbed points " *
+          "($(round(100 * nbc / max(1, cum); digits=3))%), more than the whole-run limit $(_fmt_pct(opts.undecided_tolerance))% (obc_cubature_undecided_tolerance; " *
+          "at most $(round(limit; digits=1)) points, never fewer than $(opts.undecided_min_points)): a=$a b=$b c=$c. These points are not proven to have no solution, " *
+          "but so many of them would bias the average of the whole run. The results of the completed periods are in the error's `detail.partial`. " *
+          "Options: a longer obc_horizon for (b); a positive obc_cubature_milp_time_limit for (c); a larger obc_cubature_undecided_tolerance if you accept the " *
+          "share knowingly (the per-period limit follows it by default). See $CUBATURE_FAILURES_PAGE."
+    counts = (a=a, b=b, c=c)
+    ObcError(:not_converged, t, msg, CubatureFailure(:not_converged, t, nbc, false, cum, npts, counts, nothing, opts.tolerance, 0.0, [msg], opts.undecided_tolerance, :run, nothing))
+end
+
+"""
+    _cub_run_check(t, S, cum_relevant, cls, opts, npts)
+
+The whole-run rule after period `t` of `S`: throws the `ObcError` of `_cub_run_failure` if the (b)+(c) points dropped so far (`cls`, cumulative `(a, b, c)`) exceed `cubature_run_limit` and either the run has
+at least `opts.undecided_run_start` relevant points (so that periods with few relevant points cannot trip it early) or `t == S`.
+"""
+function _cub_run_check(t::Integer, S::Integer, cum::Integer, cls::NTuple{3,Int}, opts, npts::Integer)
+    (cum == 0 || !(cum >= opts.undecided_run_start || t == S)) && return
+    lim = cubature_run_limit(cum, opts.tolerance, opts.undecided_tolerance, opts.undecided_min_points)
+    cls[2] + cls[3] > lim && throw(_cub_run_failure(t, cum, cls, lim, opts, npts))
+    nothing
+end
+
+"The running totals over the first `upto` periods: `(run_relevant, run_dropped_bc, run_share)` (pydyn's `_results`)."
+function _cub_running(relevant::AbstractVector{<:Integer}, dcls::AbstractMatrix{<:Integer}, upto::Integer)
+    cr = cumsum(view(relevant, 1:upto))
+    cb = cumsum(view(dcls, 1:upto, 2) .+ view(dcls, 1:upto, 3))
+    cr, cb, cb ./ max.(cr, 1)
+end
+
+"""
+    _cub_results(with_b, without_b, wedges, dropped, relevant, dcls, upto; extra...) -> NamedTuple
+
+The named tuple a simulation returns (cut to the first `upto` periods): the paths, the per-period counts (`relevant`, `dropped`, `dropped_a/b/c`) and the running totals over the run
+(`run_relevant`, `run_dropped_bc` = (b)+(c) points dropped so far, `run_share` = their share of the relevant points so far); `extra` (e.g. `regimes`, `stats`) is appended.
+"""
+function _cub_results(with_b, without_b, wedges, dropped, relevant, dcls, upto::Integer; extra...)
+    k = 1:upto
+    cr, cb, cs = _cub_running(relevant, dcls, upto)
+    (with_bound=with_b[k, :], without_bound=without_b[k, :], wedges=wedges[k, :], dropped=dropped[k], relevant=relevant[k],
+     dropped_a=dcls[k, 1], dropped_b=dcls[k, 2], dropped_c=dcls[k, 3], run_relevant=cr, run_dropped_bc=cb, run_share=cs, NamedTuple(extra)...)
+end
+
+"Emit the one warning of a simulation that dropped points (when any), with the largest per-period share."
+function _cub_warn_drops(utol, ptol, min_points, dropped, relevant, dcls, S)
+    any(>(0), dropped) || return
+    share = maximum(dropped[t] / max(1, relevant[t]) for t in 1:S)
+    @warn cubature_warning(utol, ptol, min_points, (sum(dcls[:, 1]), sum(dcls[:, 2]), sum(dcls[:, 3])), sum(relevant), share, count(>(0), dropped), S)
+end
+
+Base.show(io::IO, f::CubatureFailure) = print(io, "CubatureFailure(", f.scope, ", period ", f.period, ", counts ", f.counts, ", n_relevant ", f.n_relevant,
+                                              f.partial === nothing ? "" : ", partial: " * string(size(f.partial.with_bound, 1)) * " periods", ")")

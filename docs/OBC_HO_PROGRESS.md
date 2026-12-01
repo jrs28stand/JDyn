@@ -5,6 +5,14 @@ Branch `obc-ho` (pushed to `origin wip/obc-ho`), based on `wip/obc` at 5f0d3a0. 
 
 ## State / next step
 
+TASK 4 (started 2026-12-01; spec: pydyn branch `obc` at 6c285af, docs/OBC_REGIME_HO.md section 9). Step 1 (merge `main`, all 11 OccBin/OBC test files pass) DONE and pushed (d4c18e4).
+Step 2 (port: integer search default 0 for the regime formulation / 0.1 s for the LCP formulation; split failure rule = whole-run limit `obc_cubature_undecided_tolerance` + per-period limit
+`obc_cubature_undecided_period_tolerance` + `obc_cubature_undecided_run_start` + floor; scope/partial/running totals; one warning) DONE: `src/obc_cubature.jl` (rule, errors, `_cub_run_check`,
+`_cub_results`), `src/obc_ho.jl`, `src/obc_regime_ho.jl`, `src/occbin.jl`, `src/obc_filter.jl`; tests `test/test_obc_cubature_rule.jl`. Docs `OBC_CUBATURE_FAILURES.md`, `OBC_DYNAREOBC_DIFFERENCES.md` copied from pydyn.
+Remaining: step 3 (cross-port runs, `bench/obc_cross_regime_ho.jl` extended, results in `bench/results/obc_cross_regime_ho.md`), step 4 (cost table, `bench/obc_cost_regime_ho.jl`), JDyn timings into the docs, final report.
+Resume: `source /root/jl/jdyn_env.sh; julia --project=. test/<file>.jl`; Revise server: see the task notes (`/root/jl/devenv/revise_server.jl`). Push only to `origin obc-ho:wip/obc-ho`.
+
+(Older state, TASK 3:)
 TASK 3 (started 2026-11-25): Part A (split cubature failure rule) DONE and tested; Part B (order 2 and cubature for the regime formulation, `src/obc_regime_ho.jl`) DONE and tested
 (`test/test_obc_regime_ho.jl`, 2497 checks). Remaining: cross-port runs against pydyn (`bench/obc_cross_regime_ho.jl`), cost table (`bench/obc_cost_regime_ho.jl`), move the earlier scratch
 scripts into `bench/`, write the section "Task 3" below with the numbers, final report. Main merged at 1bb4530.
