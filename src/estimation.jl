@@ -1219,7 +1219,7 @@ function _dsge_likelihood(est::Estimation, theta::AbstractVector; bounds=(est.lb
     a = zeros(mm)
     # filter_initial_state (set_Kalman_starting_values.m): the prescribed period-0 state a0 enters the likelihood as the first prediction T a0
     a0 = get!(() -> !isempty(_statements_of(est.model, "filter_initial_state")), est.model.cache, :has_filter_initial_state)::Bool ?
-         _initial_state(est.model, dr_ordering(est.model.lead_lag_incidence)[2], ys, params, _est_flag(o["loglinear"])) : nothing
+         _fis_state(est.model, dr_ordering(est.model.lead_lag_incidence)[2], ys, params, _est_flag(o["loglinear"])) : nothing
     if a0 !== nothing && any(!iszero, a0)
         o["lik_init"] == 3 && throw(EstimationError("filter_initial_state with the diffuse filter is not supported (Dynare 7.2 applies the transition matrix twice to the prescribed state there)"))
         a = T * a0[r]

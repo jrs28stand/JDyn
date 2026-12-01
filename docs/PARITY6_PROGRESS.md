@@ -65,3 +65,11 @@
    estimation(diffuse_filter) sets options_.steadystate.nocheck: JDyn did not; fixed in `_estimation!` (persists in the model's steady options, as Dynare's
    options_). The mode file `<fname>/Output/<fname>_mode.mat` is already written without a nosave condition. Estimation without estimated_params runs the smoother
    at the calibrated model: already (`_calib_smoother!`). Zero-variance ME correlation is no ME: not checked.
+
+## (c) Interpreter gaps
+
+- `c{:}` (and `c{idx}` ranges) as call/method/handle arguments and inside `[ ]` / `{ }` rows: `ev_list`/`ev_arglist` in `src/matlab/interp.jl`. Chained `{...}{:}` on a literal stays unsupported.
+- New `src/matlab/builtins_parity6.jl`: `cov` (Octave 8 semantics: `cov(x,y)` is the 2x2 matrix; opt 0/1), `fataltest` (tests/utils/fataltest.m, tolerance 1e-5), `fopen`/`fprintf(fid,...)`/`fclose` (write/append only, only when run by dynare(), relative names against the model folder, same rule as `save`; `fprintf` without an open fid keeps the old display-only behaviour), `user_has_octave_package` (reference Octave 8.4 packages control 4.0.1, io 2.6.4, optim 1.6.2, statistics 1.6.3, struct 1.0.18; answers only where `isoctave` is true, otherwise Unsupported).
+- Already present and verified by probe: isequaln, diff, setdiff, union, toc as display-only value.
+- Bug found by the fresh-process test run (Revise had hidden it): my refactored `_initial_state` collided with the planner `_initial_state(m, ys, order_var, nstatic, nspred)` in optimal_policy.jl (same arity, untyped). Renamed mine to `_fis_state`.
+- Tests: `test/test_parity6.jl`.

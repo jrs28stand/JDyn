@@ -763,8 +763,8 @@ end
 Deviation of the period-0 state set by a `filter_initial_state` block (zero elsewhere); `nothing` without a block. Only state
 variables are used, as in Dynare.
 """
-_initial_state(m::Model, sol::FirstOrderSolution, params, loglinear) = _initial_state(m, sol.state_var, sol.ys, params, loglinear)
-function _initial_state(m::Model, state_var, ys, params, loglinear)
+_initial_state(m::Model, sol::FirstOrderSolution, params, loglinear) = _fis_state(m, sol.state_var, sol.ys, params, loglinear)
+function _fis_state(m::Model, state_var, ys, params, loglinear)
     blocks = _statements_of(m, "filter_initial_state")
     isempty(blocks) && return nothing
     a = zeros(m.n_endo)

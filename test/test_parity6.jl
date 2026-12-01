@@ -40,9 +40,10 @@ end
 end
 
 @testset "interpreter: c{:} arguments, cov, fataltest, fopen/fprintf/fclose" begin
-    g = JDyn.mrun("c = {1,2,3}; r = max(c{1:2}); h = horzcat({[1 2],[3 4]}{:}); s = [c{:}];")
+    g = JDyn.mrun("c = {1,2,3}; r = max(c{1:2}); d2 = {[1 2],[3 4]}; h = horzcat(d2{:}); s = [c{:}];")
     @test g["r"] == 2.0
     @test vec(g["s"]) == [1.0, 2.0, 3.0]
+    @test vec(g["h"]) == [1.0, 2.0, 3.0, 4.0]
     g = JDyn.mrun("r = cov([1 2 3 4], [2 4 5 9]);")
     @test g["r"] ≈ [5/3 11/3; 11/3 26/3]
     g = JDyn.mrun("r = cov([1 2; 2 5; 3 7; 4 11]);")
