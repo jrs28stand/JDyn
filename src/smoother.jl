@@ -763,18 +763,19 @@ end
 Deviation of the period-0 state set by a `filter_initial_state` block (zero elsewhere); `nothing` without a block. Only state
 variables are used, as in Dynare.
 """
-function _initial_state(m::Model, sol::FirstOrderSolution, params, loglinear)
+_initial_state(m::Model, sol::FirstOrderSolution, params, loglinear) = _initial_state(m, sol.state_var, sol.ys, params, loglinear)
+function _initial_state(m::Model, state_var, ys, params, loglinear)
     blocks = _statements_of(m, "filter_initial_state")
     isempty(blocks) && return nothing
     a = zeros(m.n_endo)
-    states = Set(sol.state_var)
+    states = Set(state_var)
     locals = Dict{String,Float64}(zip(m.param_names, params))
     for st in blocks, d in get_or(st, "states", [])
         Int(get(d, "lag", 0)) == 0 || throw(SmootherError("filter_initial_state on a lagged variable is not supported"))
         i = m.ie[d["var"]]
         i in states || continue
         val = Float64(_value(m, rstrip(string(d["value"]), ';'); locals=locals))
-        a[i] = loglinear ? log(val) - sol.ys[i] : val - sol.ys[i]
+        a[i] = loglinear ? log(val) - ys[i] : val - ys[i]
     end
     a
 end

@@ -699,6 +699,18 @@ _num(est::Estimation, s) = s isa Real ? Float64(s) : Float64(_value(est.model, s
 
 # ------------------------------------------------------------------ parameters and priors
 """
+`skew <shock>, ...` lines of estimated_params blocks carry `"type": "skewness"` in the preprocessor's JSON (stderr lines have no type); keyed on
+(var, name) alone they would be read as `stderr <shock>`, i.e. a skewness prior estimated as a standard deviation. The skewed Kalman filter that
+gives them a meaning is not ported, so they are refused.
+"""
+function _refuse_skew_entry(e, where_::AbstractString)
+    ty = get(e, "type", nothing)
+    (ty isa AbstractString && occursin("skew", lowercase(ty))) &&
+        throw(EstimationError("$(where_): `skew` (skewness of a shock) is not supported (the skewed Kalman filter is not implemented)"))
+    nothing
+end
+
+"""
 For each `estimated_params` block of the file, in order: does it have the `overwrite` option? Read from the text of the .mod
 file (comments removed); `nothing` when the number of keywords found is not `nblocks` (macro directives can hide or repeat blocks).
 """
@@ -738,6 +750,7 @@ function _setup_parameters!(est::Estimation)
     isempty(entries) && throw(EstimationError("the estimated_params block is empty"))
     vx, vn, cx, cn, p = Any[], Any[], Any[], Any[], Any[]
     for e in entries
+        _refuse_skew_entry(e, "estimated_params")
         if haskey(e, "param")
             haskey(m.ip, e["param"]) || throw(EstimationError("estimated_params: unknown parameter $(e["param"])"))
             push!(p, (e, m.ip[e["param"]], e["param"]))
@@ -792,6 +805,7 @@ function _setup_parameters!(est::Estimation)
                 use_calibration = true
             end
             for e in get_or(st, "params", [])
+                _refuse_skew_entry(e, "estimated_params_init")
                 nm = _entry_name(e)
                 i = _find_estimated(est, nm)
                 i === nothing && throw(EstimationError("estimated_params_init: $nm is not estimated"))
@@ -799,6 +813,7 @@ function _setup_parameters!(est::Estimation)
             end
         elseif k == "estimated_params_bounds"
             for e in get_or(st, "params", [])
+                _refuse_skew_entry(e, "estimated_params_bounds")
                 nm = _entry_name(e)
                 i = _find_estimated(est, nm)
                 i === nothing && throw(EstimationError("estimated_params_bounds: $nm is not estimated"))
@@ -1202,6 +1217,13 @@ function _dsge_likelihood(est::Estimation, theta::AbstractVector; bounds=(est.lb
     het = _est_flag(o["heteroskedastic_filter"])
     QQf = het ? heteroskedastic_rqr(R, heteroskedastic_qvec(Q, heteroskedastic_arrays(est.model, est.nobs, Int(o["first_obs"]))...)) : QQ
     a = zeros(mm)
+    # filter_initial_state (set_Kalman_starting_values.m): the prescribed period-0 state a0 enters the likelihood as the first prediction T a0
+    a0 = get!(() -> !isempty(_statements_of(est.model, "filter_initial_state")), est.model.cache, :has_filter_initial_state)::Bool ?
+         _initial_state(est.model, dr_ordering(est.model.lead_lag_incidence)[2], ys, params, _est_flag(o["loglinear"])) : nothing
+    if a0 !== nothing && any(!iszero, a0)
+        o["lik_init"] == 3 && throw(EstimationError("filter_initial_state with the diffuse filter is not supported (Dynare 7.2 applies the transition matrix twice to the prescribed state there)"))
+        a = T * a0[r]
+    end
     pre = o["presample"]
     kt, rt = o["kalman_tol"], o["riccati_tol"]
     di_all = est.data_index

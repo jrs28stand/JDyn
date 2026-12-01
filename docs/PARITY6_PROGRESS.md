@@ -45,3 +45,23 @@
   JDyn with OctaveRNG(0) consumes exactly 28 uniforms (7 x rand(4,1)), same number of calls (439), iterations (22), retcode (6) as Octave; the iterates agree
   bit for bit for the first 31 calls and then differ by 1 ulp from csminit/bfgsi's products (OpenBLAS vs reference BLAS), final f within 1e-12.
 - dynare_solve's randomisation order (rand*10, randn*10, -rand*10, `in0*10+1` tries) already matches dynare_solve.m. Not honoured: `options_.solve_randomize_initial_guess = false`.
+
+## (b) Bugs pydyn had (lessons section 13)
+1. `skew` in estimated_params: JDyn HAD the bug (the (var, name) key read `skew eu, ...` as `stderr eu`; verified: the parameter list contained "stderr eu" twice).
+   Fixed: `_refuse_skew_entry` (src/estimation.jl) refuses entries whose JSON `type` is skewness in estimated_params / _init / _bounds (EstimationError). Test in test/test_parity6.jl.
+2. disp_moments.m simulated measurement errors: JDyn does not implement them at all (no ME draws in simulated moments, no `variance_decomposition_ME` for
+   simulated moments), so it neither shifts the stream nor fills the field. Missing feature, not fixed (see Open items).
+3. filter_initial_state in the likelihood: JDyn HAD the bug (only the smoother used it; `_dsge_likelihood` started from a = 0). Fixed: `a = T * a0` as
+   set_Kalman_starting_values.m / dsge_likelihood.m (stationary and Harvey initialisations; refused with the diffuse filter, as the smoother already does for
+   Dynare 7.2's double application of T; lagged variables are refused by `_initial_state`). Check against Octave (test/ref_parity6/fis.mod, README.md): log
+   posterior at the initial values, FIS/lik_init=1 396.4723, no FIS 987.5396, FIS/lik_init=2 955.2318, no FIS 971.1550 -- JDyn equals all four (before: FIS
+   gave the no-FIS value).
+4. Diffuse smoother after a kalman_algo 3 -> 4 switch: JDyn already follows DsgeSmoother.m 7.2 in both places (my_mf = find(any([Z I])) when algo 4 is asked
+   for; `mf` after a switch from 3, which is what the 7.2 source has at line 367/369). Nothing changed. BUT the test that exercises it,
+   kalman/likelihood_from_dynare/fs2000ns_corr_ME (port-error in the baseline sweep), shows a real discrepancy, see Open items.
+5. dynare_solve random initial guess: draws come from the run's stream (`rng=dynare_rng(m)` in every caller), order as dynare_solve.m. Fine.
+7. estimated_params_init `corr a, b` for an estimated `corr b, a`: already handled (`_find_estimated` swaps). Homotopy scenario in a model without varexo:
+   JDyn runs but the verdict of deterministic_simulations/Solow_no_varexo is `wrong` in the baseline (endo_simul 3.3e-5): see the sweep triage below.
+   estimation(diffuse_filter) sets options_.steadystate.nocheck: JDyn did not; fixed in `_estimation!` (persists in the model's steady options, as Dynare's
+   options_). The mode file `<fname>/Output/<fname>_mode.mat` is already written without a nosave condition. Estimation without estimated_params runs the smoother
+   at the calibrated model: already (`_calib_smoother!`). Zero-variance ME correlation is no ME: not checked.
