@@ -66,3 +66,19 @@ approximate peak anon-rss of the matching dmesg kill (dmesg also contains the ot
 Later kills at 08:22 (4.6 GB), 08:40 (4.6 GB), 08:46 (6.2 GB) and 08:52 (4.8 GB) were not matched to ids in this
 sweep and may belong to another agent. These ids are excluded from the sweep totals; the classification
 agent re-runs them alone. None of them is in the parity5 test suite (test/test_parity5.jl).
+
+## Final sweep (item 5)
+
+- Commit swept: 017b5bb (worktree /home/claude/work/jdyn-p5sweep), `ACCEPT_TAG=parity5`, `--jobs 1`.
+- Folders: /home/claude/accept_parity5 (full run, no Octave stream; 247 match) and
+  /home/claude/accept_parity5_rng (the 179 random-dependent ids re-run with `JDYN_ACCEPT_RNG=octave`; the sweep has to be run
+  with that variable set or random-dependent fields are skipped or compared against another stream).
+- Comparator: `python3 /home/claude/work/pydyn-rl/tools/accept_compare.py <dir> --ref /home/claude/accept_ref/accept_ref --known /home/claude/work/pydyn-rl/tools/accept_known.json --scope /home/claude/work/jdyn-parity5/test/acceptance/accept_scope_jdyn.json --name jdyn --verdicts <dir>/_verdicts.json --report <dir>/report.md` (scope file unchanged).
+- Result (accept_parity5_rng): match 333, partial 62, refused 91, wrong 159, port-error 49 (includes the OOM-killed ids above), excluded 51,
+  dynare-failed 61, xfail 28, no-comparison 12 (846 tests). Earlier documented baseline (f40e8d3): match 351, wrong 155.
+  The 18-file drop in match is mostly tests that now report differences at optimiser/random end points and OOM port-errors; not re-triaged.
+- pydyn keeps no per-file verdict file, so the per-file diff against pydyn was approximated from docs/REFUSALS.md and docs/ACCEPTANCE.md;
+  the list of JDyn non-matches not known to fail in pydyn is in /home/claude/p5/gap_list.json. Main classes: mh_recover (6), method_of_moments
+  matched_moments_orig (7), compare_results_simulation `[oo_.dr,info,M_.params]=resol` (4 more resol forms), ms-sbvar and var-expectations/pac
+  substitution (preprocessor), partial_information (4), pfwee homotopy/learnt_in (5). None fixed in this branch.
+- Revise worked for edits to existing src files (applied at the next eval) but not for new files (charmat.jl) or new structs; those needed a restart.
