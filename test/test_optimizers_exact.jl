@@ -152,3 +152,41 @@ end
     println("  fs2000 fminunc: first $k calls identical to 1e-12 (Dynare's run takes $(Int(ref["funcCount"])) calls and stops at step size; the forward-difference gradient divides the likelihood's 1e-11 differences by 1.5e-8)")
     @test k >= 10
 end
+
+@testset "Octave's rcond / det / inv (src/octave_la.jl) against Octave 8.4, bit for bit" begin
+    m2(x) = x isa Number ? fill(Float64(x), 1, 1) : Matrix{Float64}(x)
+    cases = matread(joinpath(OPTD, "octave_la.mat"))["cases"]
+    nok = 0
+    for c in cases
+        F = m2(c["F"])
+        rc, d, iF = JDyn.octave_inv_det_rcond(F, true, true)
+        ok = rc == c["rcond"] && d == c["det"] && iF !== nothing && iF == m2(c["inv"])
+        v = c["v"] isa Number ? [Float64(c["v"])] : vec(c["v"])
+        ok = ok && JDyn._oct_quad(v, iF) == c["q"]
+        nok += ok
+    end
+    println("  rcond/det/inv/v'*iF*v: $nok of $(length(cases)) random matrices (orders 1-50: SPD, general, diagonal, triangular, nearly singular) bit-identical to Octave")
+    @test nok == length(cases)
+end
+
+@testset "kalman_filter.m forecast-error terms (log det F, inv F, the period's density) against Octave 8.4" begin
+    vv(x) = x isa Number ? [Float64(x)] : vec(x)
+    m2(x) = x isa Number ? fill(Float64(x), 1, 1) : Matrix{Float64}(x)
+    ms = matread(joinpath(OPTD, "kalman_terms.mat"))["models"]
+    nt = 0; nl = 0; ni = 0; nk = 0
+    for m in ms, tr in m["tr"]
+        F = m2(tr[1]); v = vv(tr[2])
+        r = JDyn._forecast_error_inverse(F, 1e-10, false)
+        nt += 1
+        r === nothing && continue
+        nl += r[1] == tr[3]; ni += r[2] == m2(tr[4])
+        nk += (0.5 * (r[1] + JDyn._oct_quad(v, r[2]) + length(v) * JDyn.LOG2PI) == 0.5 * (tr[5] + length(v) * log(2pi)))
+    end
+    println("  $nt forecast-error matrices from Dynare's kalman_filter.m: log det $nl, inverse $ni, density $nk bit-identical")
+    @test nl == nt && ni == nt && nk == nt
+    for m in ms                                                  # whole filter at identical inputs: matmul rounding only (reference BLAS vs OpenBLAS)
+        T = m2(m["T"]); mm = size(T, 1)
+        r = JDyn.kalman_filter(m2(m["Y"]), zeros(mm), m2(m["P"]), T, m2(m["R"]) * m2(m["Q"]) * m2(m["R"])', m2(m["H"]), Int.(vv(m["z"])); kalman_tol=1e-10, riccati_tol=1e-6)
+        @test abs(r[1] - m["LIK"]) <= 1e-13 * abs(m["LIK"])
+    end
+end
