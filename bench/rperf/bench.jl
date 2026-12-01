@@ -1,13 +1,13 @@
 # Tier-2 style benchmarks of the estimation hot paths (capabilities-and-profiling B11, B13, B14).
 #   julia --project=. bench/rperf/bench.jl b11|b13|b14 [nwarm=5] [--alloc]
 # Run single-threaded on an idle machine:  OMP_NUM_THREADS=1 OPENBLAS_NUM_THREADS=1 JULIA_NUM_THREADS=1
-#   b11  Smets-Wouters 2007 (7 observables, 4+? periods, tests/estimation/pct/SW_2007_fmincon_parallel.mod), one log-likelihood
+#   b11  Smets-Wouters 2007 (7 observables, 230 periods, tests/estimation/pct/SW_2007_fmincon_parallel.mod), one log-likelihood
 #        evaluation at the initial values (the inner loop of estimation)
 #   b13  posterior mode of fs2000 (csminwel from the initial values), `dynare()` end to end, mh_replic = 0
 #   b14  RWMH of fs2000, 2 chains x 20,000 draws from the mode file of b13 (mode_compute=0), `dynare()` end to end
 # Prints one line per run (seconds, bytes allocated) and the cold time, the median of the warm ones.
 # A result fingerprint (hash of the bits of the key results) is printed so before/after can be compared with `==`.
-using JDyn, Logging, Statistics, SHA, Printf
+using JDyn, Logging, Statistics, SHA, Printf, MAT
 const DYN = get(ENV, "DYNARE_SRC", "/root/ref/dynare-7.2")
 const WHAT = ARGS[1]
 const NW = length(ARGS) >= 2 && !startswith(ARGS[2], "--") ? parse(Int, ARGS[2]) : 5
@@ -41,14 +41,20 @@ if WHAT == "b11"
     d = scratch("b11", [("$DYN/tests/estimation/pct/SW_2007_fmincon_parallel.mod", "sw.mod"), ("$DYN/tests/estimation/pct/usmodel_data.mat", "usmodel_data.mat")])
     src = read(joinpath(d, "sw.mod"), String)
     i = findfirst("estimation(", src)
-    src = src[1:first(i)-1] * "estimation(datafile=usmodel_data, mode_compute=0, first_obs=1, presample=4, lik_init=2, prefilter=0, mh_replic=0, nograph, nodiagnostic, nobs=230);\n"
+    src = src[1:first(i)-1]
+    # three declared-but-unused parameters of the model file are never set (NaN): JDyn rejects NaN parameters, so give them values
+    src = replace(src, "steady_state_model;" => "ccs=0; cinvs=0; crdpi=0;\nsteady_state_model;"; count=1)
+    src = src * "estimation(datafile=usmodel_data, mode_compute=0, first_obs=1, presample=4, lik_init=2, prefilter=0, mh_replic=0, nograph, nodiagnostic, nobs=230);\n"
     write(joinpath(d, "sw.mod"), src)
     cd(d)
     t0 = time()
     m = with_logger(NullLogger()) do; JDyn.load(joinpath(d, "sw.mod")); end
-    est = JDyn.Estimation(m; statement=0)
+    dat = matread(joinpath(d, "usmodel_data.mat"))
+    table = Dict{String,Vector{Float64}}(k => vec(Float64.(v)) for (k, v) in dat)
+    est = JDyn.Estimation(m; statement=0, data=table, first_obs=1, presample=4, lik_init=2, prefilter=0)
     @printf("b11 setup %.2f s; %d states, %d estimated parameters, %d obs, %d periods\n", time() - t0, length(m.endo_names), est.n, length(est.varobs), est.nobs)
     th = Float64.(est.x0)
+    JDyn.log_likelihood(est, th); println("last_info: ", est.last_info, " x0 len ", length(th))
     ll = timed(() -> JDyn.log_likelihood(est, th), "b11 loglik"; n=NW * 10)
     println("b11 FINGERPRINT loglik=", ll, " bits=", bits(ll))
 elseif WHAT in ("b13", "b14")
