@@ -1396,6 +1396,7 @@ end
 # optim options of each mode_compute, as dynare_minimize_objective.m reads them ("verbosity"/"SaveFiles": display only)
 const _OPTIM_KEYS = Dict(0 => String[], 4 => ["MaxIter", "TolFun", "NumgradEpsilon", "NumgradAlgorithm", "verbosity", "SaveFiles"],
     5 => ["MaxIter", "Hessian", "robust", "TolFun", "TolGstep", "TolGstepRel", "verbosity", "SaveFiles"],
+    3 => ["MaxIter", "MaxFunEvals", "TolFun", "TolX", "Display", "FinDiffType", "AutoScaling", "TypicalX", "FunValCheck"],
     7 => ["MaxIter", "MaxFunEvals", "TolFun", "TolX", "Display"],
     8 => ["MaxIter", "TolFun", "TolX", "MaxFunEvals", "MaxFunEvalFactor", "InitialSimplexSize", "verbosity"],
     9 => ["MaxIter", "TolFun", "TolX", "MaxFunEvals", "verbosity", "SaveFiles"])
@@ -1424,10 +1425,11 @@ Laplace approximation as `dynare_estimation_1.m`. `mode_compute=0` only evaluate
 - 4: `csminwel` (numerical gradient, BFGS, the penalty objective of `penalty_objective_function.m`, `csminwel.tolerance.f`
   1e-7, `gradient_epsilon` 1e-6, initial inverse Hessian 1e-4 I);
 - 5 (Dynare's default): `newrat` (src/optimizers.jl), Dynare's iterates;
-- 7: `fminsearch` (MATLAB's Nelder-Mead; Dynare's options MaxIter 6000, TolFun 1e-8, TolX 1e-6);
+- 3: Octave's `fminunc` (src/fminunc_octave.jl; Dynare's options MaxFunEvals 100000, TolFun 1e-8, TolX 1e-6);
+- 7: Octave's `fminsearch` (src/fminsearch_octave.jl; Dynare's options MaxIter 6000, MaxFunEvals 1e6, TolFun 1e-8, TolX 1e-6);
 - 8: Dynare's `simplex_optimization_routine`;
-- 9: CMA-ES (random: `rng`).
-Other values (MATLAB-toolbox optimisers 1, 3, 12, 13; Dynare's 2, 6, 10, 101, 102) raise an `EstimationError`.
+- 9: Dynare's `cmaes.m` (src/cmaes_dynare.jl; random: `rng`, with an `OctaveRNG` seeded as Dynare's it replays Dynare's run under Octave).
+Other values (1: Octave's optim `fmincon`, 12, 13: MATLAB toolboxes; Dynare's 2, 6, 10, 101, 102) raise an `EstimationError`.
 `maxiter`, `tol` and `epsilon` override the optimiser's `MaxIter`, `TolFun` and gradient step.
 """
 function posterior_mode(est::Estimation; x0=est.x0, compute_hessian=nothing, mode_compute=est.options["mode_compute"],
@@ -1438,7 +1440,7 @@ function posterior_mode(est::Estimation; x0=est.x0, compute_hessian=nothing, mod
     compute_hessian = compute_hessian === nothing ? est.options["cova_compute"] != 0 : compute_hessian
     opt = _parse_optim_opt(est.options["optim_opt"])
     allowed = get(_OPTIM_KEYS, mode_compute, nothing)
-    allowed === nothing && throw(EstimationError("mode_compute=$mode_compute is not implemented (0, 4 csminwel, 5 newrat, 7 fminsearch, 8 simplex, 9 cmaes are)"))
+    allowed === nothing && throw(EstimationError("mode_compute=$mode_compute is not implemented (0, 3 fminunc, 4 csminwel, 5 newrat, 7 fminsearch, 8 simplex, 9 cmaes are)"))
     for k in keys(opt)
         # dynare_minimize_objective.m: an option the optimiser does not read (e.g. NumgradAlgorithm with newrat) only draws a warning
         k in allowed || @warn "optim option $k is not used by mode_compute=$mode_compute (Dynare warns 'Unknown option' and goes on; used: $(join(allowed, ", ")))"
@@ -1452,6 +1454,19 @@ function posterior_mode(est::Estimation; x0=est.x0, compute_hessian=nothing, mod
         xh === nothing && throw(EstimationError("csminwel: bad initial parameter"))
         x = xh
         success = retcode in (0, 1, 3, 6, 7)
+    elseif mode_compute == 3
+        # Dynare's case 3 under Octave: Octave's fminunc with optimset('MaxFunEvals',100000,'TolFun',1e-8,'TolX',1e-6) (src/fminunc_octave.jl)
+        fcn = th -> _dsge_likelihood(est, th)[1]
+        xh, _, info, out = fminunc_octave(fcn, x; maxiter=something(maxiter, get(opt, "MaxIter", 400)), maxfev=get(opt, "MaxFunEvals", 100000),
+            tolx=Float64(get(opt, "TolX", 1e-6)), tolf=Float64(something(tol, get(opt, "TolFun", 1e-8))),
+            central=lowercase(string(get(opt, "FinDiffType", "forward"))) == "central",
+            autoscale=lowercase(string(get(opt, "AutoScaling", "off"))) == "on")
+        x = xh
+        iters, nfev = out[1], out[3]
+        success = info in (1, 2, 3)
+        msg = Dict(1 => "gradient small", 2 => "step size small", 3 => "function change small", 0 => "iteration or function-evaluation limit reached",
+                   -3 => "trust region radius excessively small")[info]
+        msg = "fminunc: " * msg
     elseif mode_compute == 5
         Int(get(opt, "Hessian", 1)) == 1 || throw(EstimationError("newrat: only optim 'Hessian',1 (Dynare's default) is implemented"))
         # dsge_likelihood's fourth output: [-log prior; minus the log-likelihood contribution of each period]
@@ -1464,12 +1479,15 @@ function posterior_mode(est::Estimation; x0=est.x0, compute_hessian=nothing, mod
         x = xh
         success = exitflag in (1, -1)
     elseif mode_compute == 7
+        # Dynare under Octave: Octave's fminsearch (src/fminsearch_octave.jl) with optimset('MaxFunEvals',1000000,'MaxIter',6000,'TolFun',1e-8,'TolX',1e-6)
         fcn = th -> _dsge_likelihood(est, th)[1]
-        xh, _, exitflag, iters, nfev = fminsearch(fcn, x; maxiter=Int(something(maxiter, get(opt, "MaxIter", 6000))),
-            maxfunevals=Int(get(opt, "MaxFunEvals", 1_000_000)), tolx=Float64(get(opt, "TolX", 1e-6)), tolf=Float64(something(tol, get(opt, "TolFun", 1e-8))))
+        xh, _, exitflag, info = fminsearch_octave(fcn, x; max_iter=Int(something(maxiter, get(opt, "MaxIter", 6000))),
+            max_fun_evals=Int(get(opt, "MaxFunEvals", 1_000_000)), tol_x=Float64(get(opt, "TolX", 1e-6)),
+            tol_f=Float64(something(tol, get(opt, "TolFun", 1e-8))))
         x = xh
+        iters, nfev = info.iterations, info.funcCount
         success = exitflag == 1
-        msg = success ? "fminsearch: converged" : "fminsearch: maximum number of iterations or function evaluations reached"
+        msg = "fminsearch: " * strip(info.message)
     elseif mode_compute == 8
         fcn = th -> (r = _dsge_likelihood(est, th); (r[1], r[2] == 0))
         mf = get(opt, "MaxFunEvals", nothing)

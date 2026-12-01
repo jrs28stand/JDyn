@@ -1096,7 +1096,7 @@ function osr_objective(m::Model, values, param_names=nothing; order=nothing, rep
 end
 
 const _OSR_OPTIM_KEYS = Dict(1 => ["MaxIter", "MaxFunEvals", "TolFun", "TolX", "Display", "FiniteDifferenceType", "Algorithm", "verbosity", "SaveFiles"],
-                             3 => ["MaxIter", "MaxFunEvals", "TolFun", "TolX", "Display", "FiniteDifferenceType", "Algorithm", "verbosity", "SaveFiles"],
+                             3 => ["MaxIter", "MaxFunEvals", "TolFun", "TolX", "Display", "FinDiffType", "AutoScaling", "TypicalX", "FunValCheck"],
                              4 => ["MaxIter", "TolFun", "InitialInverseHessian", "NumgradAlgorithm", "NumgradEpsilon", "verbosity", "SaveFiles"],
                              7 => ["MaxIter", "MaxFunEvals", "TolFun", "TolX", "Display"],
                              8 => ["MaxIter", "TolFun", "TolX", "MaxFunEvals", "MaxFunEvalFactor", "InitialSimplexSize", "verbosity"],
@@ -1197,8 +1197,8 @@ end
 (`evaluate_planner_objective`; orders 1 and 2). Options default to the file's `osr_params`, `osr_params_bounds`, `optim_weights`
 and `osr` statement.
 
-Optimisers (`opt_algo`): 4 (default, csminwel), 7 (fminsearch), 8 (Dynare's simplex), 9 (CMA-ES, random), and stand-ins for 1
-(fmincon) and 3 (fminunc): a BFGS method (`_osr_bfgs`), with a warning, as pydyn does with scipy's. Dynare's 2 (simulated annealing) raises, as
+Optimisers (`opt_algo`): 3 (Octave's fminunc, ported: src/fminunc_octave.jl), 4 (default, csminwel), 7 (fminsearch), 8 (Dynare's simplex),
+9 (CMA-ES, random), and a stand-in for 1 (fmincon): a BFGS method (`_osr_bfgs`), with a warning. Dynare's 2 (simulated annealing) raises, as
 do 5, 6, 10, 11 (refused by Dynare itself) and
 `analytic_derivation`. `optim_opt` is a Dict (or the .mod file's string) of Dynare's optim options. Parameters are set to the
 optimum in `m` unless `apply=false` (as Dynare does).
@@ -1240,16 +1240,25 @@ function osr(m::Model; param_names=nothing, opt_algo=nothing, order=nothing, bou
         throw(OSRError("OSR: OSR with bounds on parameters requires a constrained optimizer, i.e. opt_algo= 1,2 or 9."))
     end
     opt_algo in (1, 3, 4, 7, 8, 9) ||
-        throw(ModelError("osr with opt_algo=$opt_algo is not implemented (JDyn has 4 csminwel, 7 fminsearch, 8 simplex, 9 CMA-ES and BFGS stand-ins for 1 and 3)"))
+        throw(ModelError("osr with opt_algo=$opt_algo is not implemented (JDyn has 3 fminunc, 4 csminwel, 7 fminsearch, 8 simplex, 9 CMA-ES and a BFGS stand-in for 1)"))
     for k in keys(oo)
         k in _OSR_OPTIM_KEYS[Int(opt_algo)] || throw(ModelError("osr optim option $k is not supported with opt_algo=$opt_algo (supported: $(join(_OSR_OPTIM_KEYS[Int(opt_algo)], ", ")))"))
     end
     xh = x0; fval = loss0; iters = 0; nfev = 0; exitflag = 0; msg = ""
-    if opt_algo in (1, 3)
-        @warn "osr opt_algo=$opt_algo: Dynare uses MATLAB's $(opt_algo == 1 ? "fmincon" : "fminunc"); JDyn uses a BFGS quasi-Newton method of the same class, not a port: the path and possibly the local optimum differ"
+    if opt_algo == 3
+        # Octave's fminunc (src/fminunc_octave.jl) with Dynare's options MaxFunEvals 100000, TolFun 1e-8, TolX 1e-6
         fcn = th -> prob(th)[1]
-        lb = bnds === nothing || opt_algo == 3 ? fill(-Inf, length(x0)) : bnds[:, 1]
-        ub = bnds === nothing || opt_algo == 3 ? fill(Inf, length(x0)) : bnds[:, 2]
+        xh, fval, exitflag, out = fminunc_octave(fcn, x0; maxiter=get(oo, "MaxIter", 400), maxfev=get(oo, "MaxFunEvals", 100000),
+            tolx=Float64(get(oo, "TolX", 1e-6)), tolf=Float64(get(oo, "TolFun", 1e-8)),
+            central=lowercase(string(get(oo, "FinDiffType", "forward"))) == "central",
+            autoscale=lowercase(string(get(oo, "AutoScaling", "off"))) == "on")
+        iters, nfev = out[1], out[3]
+        msg = "fminunc"
+    elseif opt_algo == 1
+        @warn "osr opt_algo=1: Dynare uses fmincon (Octave: the optim package's active-set fmincon, MATLAB: the Optimization Toolbox); JDyn uses a BFGS quasi-Newton method of the same class, not a port: the path and possibly the local optimum differ"
+        fcn = th -> prob(th)[1]
+        lb = bnds === nothing ? fill(-Inf, length(x0)) : bnds[:, 1]
+        ub = bnds === nothing ? fill(Inf, length(x0)) : bnds[:, 2]
         central = lowercase(string(get(oo, "FiniteDifferenceType", "forward"))) == "central"
         mf = get(oo, "MaxFunEvals", nothing)
         xh, fval, iters, nfev, msg, ok = _osr_bfgs(fcn, x0, lb, ub; maxiter=Int(get(oo, "MaxIter", 400)), tolf=Float64(get(oo, "TolFun", 1e-8)),
@@ -1265,8 +1274,10 @@ function osr(m::Model; param_names=nothing, opt_algo=nothing, order=nothing, bou
         xh, fval = xh_, fh
     elseif opt_algo == 7
         fcn = th -> prob(th)[1]
-        xh, fval, exitflag, iters, nfev = fminsearch(fcn, x0; maxiter=Int(get(oo, "MaxIter", 6000)), maxfunevals=Int(get(oo, "MaxFunEvals", 1_000_000)),
-                                                     tolx=Float64(get(oo, "TolX", 1e-6)), tolf=Float64(get(oo, "TolFun", 1e-8)))
+        # Dynare under Octave: Octave's fminsearch (src/fminsearch_octave.jl)
+        xh, fval, exitflag, finfo = fminsearch_octave(fcn, x0; max_iter=Int(get(oo, "MaxIter", 6000)),
+            max_fun_evals=Int(get(oo, "MaxFunEvals", 1_000_000)), tol_x=Float64(get(oo, "TolX", 1e-6)), tol_f=Float64(get(oo, "TolFun", 1e-8)))
+        iters, nfev = finfo.iterations, finfo.funcCount
         exitflag = exitflag == 1 ? 0 : exitflag
         msg = "fminsearch"
     elseif opt_algo == 8
@@ -1282,7 +1293,8 @@ function osr(m::Model; param_names=nothing, opt_algo=nothing, order=nothing, bou
         mf = get(oo, "MaxFunEvals", nothing)
         xh, fval, iters, nfev, msg, ok = cmaes(fcn, x0, lb, ub; rng=rng === nothing ? dynare_rng(m) : rng, maxiter=get(oo, "MaxIter", nothing),
                                                 tolfun=Float64(get(oo, "TolFun", 1e-7)), tolx=Float64(get(oo, "TolX", 1e-7)), maxfunevals=mf)
-        exitflag = ok ? 0 : 1
+        # dynare_minimize_objective case 9: 1 for tolfun/tolx, 2 for warnconditioncov, else 0
+        exitflag = occursin("tolfun", msg) || occursin("tolx", msg) ? 1 : occursin("warnconditioncov", msg) ? 2 : 0
     end
     xh = Vector{Float64}(xh)
     apply && (m.params[prob.i_params] = xh)

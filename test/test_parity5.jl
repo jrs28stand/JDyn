@@ -153,7 +153,7 @@ save('out.mat', 'ys_new');
 end
 
 @testset "parity5 fix list (pydyn 649e986 / cbaaf42)" begin
-    @testset "osr opt_algo 1 and 3: stand-ins reach the csminwel optimum of the objective" begin
+    @testset "osr opt_algo 1 and 3: algo 3 is the fminunc port, algo 1 a stand-in; both reach the csminwel optimum of the objective" begin
         osrdir = joinpath(DYNARE_SRC, "tests", "optimal_policy", "OSR")
         if isdir(osrdir)
             fobj = Dict{Int,Float64}()

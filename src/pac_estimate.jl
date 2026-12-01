@@ -8,8 +8,8 @@
 # Dynare rewrites the equation as MATLAB text and writes residual functions to disk; here the equation (from the JSON of the
 # preprocessor, with the PAC expectation replaced by its defining equation) is evaluated by a small recursive evaluator on
 # arrays. Where the minimiser is deterministic and ported (csminwel, simplex, Gauss-Newton, annealing from Octave's stream) the
-# iterates are Dynare's; `fmincon`, `fminunc`, `fminsearch` and `lsqnonlin` are MATLAB Optimization Toolbox (Octave optim)
-# routines that JDyn does not port: they are run with own routines to a tight tolerance and agree with the minimiser of the sum
+# iterates are Dynare's; `fminunc` is Octave's own fminunc (ported, src/fminunc_octave.jl); `fmincon`, `fminsearch` and `lsqnonlin` are MATLAB
+# Optimization Toolbox (Octave optim) routines that JDyn does not port: they are run with own routines to a tight tolerance and agree with the minimiser of the sum
 # of squares, not with the iterates of those routines. `particleswarm` (MATLAB's Global Optimization Toolbox) is refused.
 
 # ---------------------------------------------------------------------------------------------- expression evaluator
@@ -443,7 +443,7 @@ end
 
 """
 Projected Levenberg-Marquardt on the residuals `res(p)` with box constraints, run to a tight tolerance. Stands in for MATLAB's
-`fmincon`, `fminunc`, `fminsearch` and `lsqnonlin` (Optimization Toolbox / Octave optim, not ported): it finds the minimiser of the
+`fmincon`, `fminsearch` and `lsqnonlin` (Optimization Toolbox / Octave optim, not ported; `fminunc` is ported): it finds the minimiser of the
 sum of squares, not the iterates of those routines.
 """
 function _pe_lm(res, x0, lo, hi; maxiter=500, tol=1e-12)
@@ -536,8 +536,20 @@ function _pe_minimise(ssrfun, resfun, x0, optimizer, bounds, opt::Vector{Pair{St
         hi = [isinf(b) ? huge : b for b in bounds[:, 2]]
         xo, fo = simulated_annealing(z -> ssrfun(Float64.(z)), x0, so, lo, hi, rng)
         return Float64.(xo), Float64(fo)
-    elseif algo in ("fmincon", "fminunc", "fminsearch", "lsqnonlin")
-        lo, hi = bounds === nothing || algo in ("fminunc", "fminsearch") ? (fill(-Inf, length(x0)), fill(Inf, length(x0))) : (bounds[:, 1], bounds[:, 2])
+    elseif algo == "fminunc"
+        # dynare_minimize_objective case 3 under Octave: Octave's fminunc (src/fminunc_octave.jl) on the sum of squared residuals,
+        # optimset('MaxFunEvals',100000,'TolFun',1e-8,'TolX',1e-6) then the user's options
+        o = Dict{String,Any}("MaxFunEvals" => 100000.0, "TolFun" => 1e-8, "TolX" => 1e-6, "MaxIter" => 400.0)
+        for (k, v) in opt
+            k in ("Display", "display") && continue
+            k in ("MaxIter", "MaxFunEvals", "TolFun", "TolX", "FinDiffType", "AutoScaling") || @warn "fminunc: option $k is not used"
+            o[k] = v isa AbstractString ? v : Float64(_asnum(v))
+        end
+        xh, fh, _, _ = fminunc_octave(z -> ssrfun(Float64.(z)), x0; maxiter=o["MaxIter"], maxfev=o["MaxFunEvals"], tolx=Float64(o["TolX"]), tolf=Float64(o["TolFun"]),
+            central=lowercase(string(get(o, "FinDiffType", "forward"))) == "central", autoscale=lowercase(string(get(o, "AutoScaling", "off"))) == "on")
+        return Float64.(xh), Float64(fh)
+    elseif algo in ("fmincon", "fminsearch", "lsqnonlin")
+        lo, hi = bounds === nothing || algo in ("fminsearch",) ? (fill(-Inf, length(x0)), fill(Inf, length(x0))) : (bounds[:, 1], bounds[:, 2])
         if algo == "lsqnonlin" && any(v == "levenberg-marquardt" for (_, v) in opt if v isa AbstractString)
             lo, hi = fill(-Inf, length(x0)), fill(Inf, length(x0))      # Levenberg-Marquardt does not handle bounds
         end
