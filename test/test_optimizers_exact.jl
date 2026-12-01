@@ -190,3 +190,59 @@ end
         @test abs(r[1] - m["LIK"]) <= 1e-13 * abs(m["LIK"])
     end
 end
+
+@testset "priordens.m: grouped sequential sums and libm lgamma, against Octave 8.4" begin
+    r = matread(joinpath(OPTD, "priordens.mat"))
+    n = size(r["S"], 1); nok = 0
+    for k in 1:n
+        sh = Int.(r["S"][k, :]); m = length(sh)
+        pr = JDyn.Prior(sh, fill(0.0, m), fill(0.0, m), r["P3"][k, :], r["P4"][k, :], r["P6"][k, :], r["P7"][k, :], fill("", m))
+        nok += JDyn.logpdf(pr, r["X"][k, :]) == r["V"][k]
+    end
+    println("  logpdf = priordens: $nok of $n random mixed-shape priors bit-identical to Octave")
+    @test nok == n
+end
+
+@testset "kalman_filter.m on Octave's inputs: every per-period term bit-identical once the matmuls are the reference BLAS's" begin
+    # JDyn's recursion uses OpenBLAS products (a few ulp from Octave's reference BLAS); the F-dependent pieces are Octave's. This replays the
+    # recursion with reference-order dgemm/dgemv and JDyn's _forecast_error_inverse / _oct_quad: nothing else differs from Octave's run.
+    m2(x) = x isa Number ? fill(Float64(x), 1, 1) : Matrix{Float64}(x)
+    vv(x) = x isa Number ? [Float64(x)] : vec(x)
+    function gemm(A, B)
+        m, k = size(A); n = size(B, 2); C = zeros(m, n)
+        for j in 1:n, l in 1:k
+            t = B[l, j]
+            for i in 1:m; C[i, j] += t * A[i, l]; end
+        end
+        C
+    end
+    gemv(A, x) = vec(gemm(A, reshape(x, :, 1)))
+    ms = matread(joinpath(OPTD, "kalman_terms.mat"))["models"]
+    neq = 0; ntot = 0
+    for m in ms
+        Y = m2(m["Y"]); T = m2(m["T"]); Q = m2(m["Q"]); R = m2(m["R"]); H = m2(m["H"]); z = Int.(vv(m["z"])); P = m2(m["P"]); mm = size(T, 1)
+        QQ = gemm(gemm(R, Q), R')
+        a = zeros(mm); lik = Float64[]; oldK = fill(Inf, mm * length(z)); smpl = size(Y, 2); t = 1; notsteady = true
+        iF = zeros(0, 0); log_dF = 0.0; K = zeros(0, 0)
+        while notsteady && t <= smpl
+            v = Y[:, t] - a[z]; F = P[z, z] + H
+            r = JDyn._forecast_error_inverse(F, 1e-10, false); r === nothing && break
+            log_dF, iF = r
+            push!(lik, 0.5 * (log_dF + JDyn._oct_quad(v, iF) + length(z) * JDyn.LOG2PI))
+            K = gemm(P[:, z], iF)
+            P = gemm(gemm(T, P - gemm(K, P[z, :])), T') + QQ
+            a = gemv(T, a + gemv(K, v))
+            notsteady = maximum(abs.(vec(K) .- oldK)) > 1e-6
+            oldK = vec(K); t += 1
+        end
+        while t <= smpl
+            v = Y[:, t] - a[z]
+            push!(lik, 0.5 * ((JDyn._oct_quad(v, iF) + log_dF) + length(z) * log(2pi)))
+            a = gemv(T, a + gemv(K, v)); t += 1
+        end
+        lo = vv(m["LIKK"])
+        neq += count(lik .== lo); ntot += length(lo)
+    end
+    println("  per-period densities with reference-order matmuls: $neq of $ntot bit-identical to Octave's kalman_filter.m")
+    @test neq == ntot
+end

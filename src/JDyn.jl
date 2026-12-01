@@ -150,4 +150,6 @@ export posterior_irf_dsgevar, dsge_var_posterior, endogenous_log_prior, sample_m
 
 include("precompile.jl")
 
+__init__() = _init_libm_lgamma()
+
 end
