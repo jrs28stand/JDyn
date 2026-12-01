@@ -28,4 +28,7 @@ function _precompile_workload()
     nothing
 end
 
-ccall(:jl_generating_output, Cint, ()) == 1 && _precompile_workload()
+# The level is checked here, before the function is called: calling `_precompile_workload` makes Julia infer its whole body
+# (and so the call tree of dynare()) first, even if it returns at once; for "none" that was ~100 s of precompile.
+_precompile_level() = lowercase(get(ENV, "JDYN_PRECOMPILE_WORKLOAD", "order1"))
+ccall(:jl_generating_output, Cint, ()) == 1 && !(_precompile_level() in ("none", "0", "false", "off")) && Base.invokelatest(_precompile_workload)
