@@ -88,3 +88,23 @@ agent re-runs them alone. None of them is in the parity5 test suite (test/test_p
 Fresh process, `JDYN_PRECOMPILE_WORKLOAD=none`, at 9e0326f: every test file passed except test_matlab.jl, whose
 `as_matrix` helper did not know CharMat (my regression). Fixed in the helper (test/test_matlab.jl) and test_matlab.jl re-run alone: all testsets pass
 (semantics 515, .mod 38, steady-state 23, review 89, corpus 315, ...). test_parity5.jl: 19 + 8 + 6 passing.
+
+## Triage of the 32 files that matched in /home/claude/accept_classify and not in the parity5 sweep
+
+main 525410d was merged into parity5 (32a9b95; only conflict: the ALL_TESTS list in test/runtests.jl). The 32 ids were re-run with
+`--jobs 1`, JDYN_ACCEPT_RNG=octave, on the merged parity5 (/home/claude/accept_reg_p5) and on main 525410d (/home/claude/accept_reg_main;
+the k-order library had to be copied into that worktree, it is an untracked build artifact).
+
+- Sweep noise or fixed by the merge (16, match on both): tcm1-5, tcm9-12, vm1-3, vm5 (CompanionMatrix), model-inversion bk-1/bk-2 solow_ces,
+  moments/example1_var_decomp.
+- Identical on parity5 and main, hence not parity5 regressions (16):
+  - solve_algo_12_14 purely_backward_{12,14,reference}, purely_forward_{12,14,reference}, deterministic_simulations Solow_no_varexo, rbc_det5,
+    simul_ZLB_purely_forward: endo_simul differs by 1e-5 to 1e-4 (class pf, rtol 1e-6; the deterministic solver stops at its own tolerance).
+  - stochastic_simulations fs2000_k_order_simul, pruning/fs2000_pruning: gamma_y has 6 cells where Dynare has 8.
+  - model-inversion nk-1/invert, nk-2/invert: model_inversion on forward-looking models is not supported.
+  - identification/as2007/as2007: estim_params_ assigned in the .mod file, only [] supported.
+  - as2007_order_1_2_3, as2007_order3_no_stoch_simul: excluded or refused (orders 2 and 3; the scope file in jdyn-mplot lists them,
+    the committed one does not).
+- The same results come from a main checkout at b3ba286 (before the run_matlab driver commits), so they are older than the recent
+  main changes; the classify run's "match" for them was not reproduced with the same reference store, comparator and scope file.
+  Not fixed here (not trivial, not from parity5).
