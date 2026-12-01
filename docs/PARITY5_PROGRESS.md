@@ -11,3 +11,31 @@ Item 4 (scope file) was dropped by the coordinator: do not edit test/acceptance/
   the standard filter 909.219367804493. Conflicts (kalman_algo, heteroskedastic_filter) raise as Dynare. Diffuse periods -> info 55.
 - selected_variables_only, restrict_var_list/restrict_columns, fuu, data() default start date, order-2 particle estimation
   under dynare() (needs random=:octave to compare; 497.833067201875 matched to 7e-10): already equal to pydyn.
+
+## Item 2: pydyn's det-fixes (3c5b719) (done, validated; test/test_parity5.jl "det fixes")
+- smoother reading .m data files: JDyn's smoother already goes through `load_data` -> the interpreter (log transforms honoured); tested.
+- `resol` did not exist as a MATLAB-callable function in JDyn: new builtin `resol` (src/pf_functions.jl): first-order rules at the params of the
+  given M_, steady state evaluated there (dr.ys at the new parameters also under loglinear), info 3 on Blanchard-Kahn failure; order > 1 refused.
+- forecast / conditional_forecast through dynare() used Julia's default RNG when no `rng` was passed (not the workspace stream): fixed
+  (`dynare_rng(ws)`); order-2 forecasts (with and without varexo_det) now equal Octave's (HPDinf/HPDsup, 1000 and 50000 draws; test refs
+  test/ref_parity5/fc_order2.* and fc_varexo_det_o2.*, made here with Octave 8.4 + Dynare 7.2).
+
+## Item 3: fix list items 1-5 (done except where noted; item 2 graphics skipped by brief)
+- osr opt_algo 1 and 3: BFGS stand-ins (`_osr_bfgs`, warning), 7/8/9 were there. osr_obj_corr_algo_1 matches Octave; algo_3 `wrong`
+  at 9e-7 (optimiser end point; as pydyn says). algo_9: the file's "Parameters should be identical" check fails (CMA-ES path; port-error as before).
+- char matrices: `CharMat` (src/matlab/charmat.jl + hooks in values.jl): char/strvcat/deblank/strtrim/strmatch/cellstr/upper/lower/strcmp/
+  isequal/repmat/transpose/flip, row indexing, assignment, vertical concatenation with blank padding. pydyn's Octave case set
+  (test/ref_gaps/cases/pydyn_char*): 88 of 90 match, 2 refused (`c == 'a'`, `c + 1` on a char matrix: arithmetic on char matrices).
+- `var_list_` (cell column, as the 7.2 driver writes it) set before every var-list statement.
+- M_ partitions, observed_exo_names, varobs_id, consider_only_observed: already run in JDyn (partitioning/partitions and
+  exogenous-observed-variables/preprocessor match; fs2000_with_weibull_prior partial on random-number fields only).
+- Left: `conditional_variance_decomposition_ME` / `variance_decomposition_ME` (stoch_simul with measurement errors; needed by
+  conditional_variance_decomposition/example1), initval_file(series=...) (sim_exo_lead_lag_initvalf), histval_file in perfect foresight
+  (smoother2histval/fs2000_simul), posterior smoother with lagged initial state (kalman_initial_2_lag).
+
+## Item 4: dropped by the coordinator (scope file untouched).
+
+## Item 5: sweep
+- Baseline full suite on f6589f5 (worktree /home/claude/work/jdyn-p5base): exit 0, all passed.
+- Sweep at 017b5bb: worktree /home/claude/work/jdyn-p5sweep, output /home/claude/accept_parity5 (log sweep.log), started 07:07.
+  Comparator: `python3 /home/claude/work/pydyn-rl/tools/accept_compare.py /home/claude/accept_parity5 --ref /home/claude/accept_ref/accept_ref --known /home/claude/work/pydyn-rl/tools/accept_known.json --scope /home/claude/work/jdyn-parity5/test/acceptance/accept_scope_jdyn.json --name jdyn --verdicts /home/claude/accept_parity5/_verdicts.json --report /home/claude/accept_parity5/report.md`
