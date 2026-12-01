@@ -1,0 +1,42 @@
+precompile JDyn only workload=none rc=0 wall=117.1s cpu=115.8s maxrss=2130MB loadavg_at_start=0.85 julia_procs_at_start=2
+none/load rc=0 wall=5.4s cpu=5.3s maxrss=541MB loadavg_at_start=0.98 julia_procs_at_start=2
+none/w_o1 rc=0 wall=62.4s cpu=61.7s maxrss=1890MB loadavg_at_start=0.98 julia_procs_at_start=2
+none/w_o2 rc=0 wall=63.6s cpu=63.0s maxrss=1839MB loadavg_at_start=1.00 julia_procs_at_start=2
+none/sw_o1 rc=0 wall=63.2s cpu=62.5s maxrss=1881MB loadavg_at_start=1.00 julia_procs_at_start=2
+none/fs_o1 rc=0 wall=61.8s cpu=61.1s maxrss=1927MB loadavg_at_start=1.00 julia_procs_at_start=2
+none/fs_o2 rc=0 wall=68.7s cpu=67.8s maxrss=1934MB loadavg_at_start=1.00 julia_procs_at_start=2
+none/fs_est rc=0 wall=104.3s cpu=102.9s maxrss=1956MB loadavg_at_start=1.00 julia_procs_at_start=2
+precompile JDyn only workload=order1 rc=0 wall=289.2s cpu=285.8s maxrss=3372MB loadavg_at_start=1.00 julia_procs_at_start=2
+order1/load rc=0 wall=6.4s cpu=6.4s maxrss=616MB loadavg_at_start=1.16 julia_procs_at_start=2
+order1/w_o1 rc=0 wall=14.1s cpu=14.1s maxrss=670MB loadavg_at_start=1.15 julia_procs_at_start=2
+order1/w_o2 rc=0 wall=19.5s cpu=19.4s maxrss=732MB loadavg_at_start=1.11 julia_procs_at_start=2
+order1/sw_o1 rc=0 wall=20.2s cpu=20.1s maxrss=741MB loadavg_at_start=1.08 julia_procs_at_start=2
+order1/fs_o1 rc=0 wall=17.1s cpu=17.0s maxrss=736MB loadavg_at_start=1.06 julia_procs_at_start=2
+order1/fs_o2 rc=0 wall=21.0s cpu=20.8s maxrss=729MB loadavg_at_start=1.04 julia_procs_at_start=2
+order1/fs_est rc=0 wall=31.8s cpu=31.5s maxrss=775MB loadavg_at_start=1.03 julia_procs_at_start=2
+none-fixed/load rc=0 wall=25.3s cpu=25.1s maxrss=1398MB loadavg_at_start=0.79 julia_procs_at_start=2
+none-fixed/w_o1 rc=0 wall=107.5s cpu=106.3s maxrss=2093MB loadavg_at_start=0.86 julia_procs_at_start=2
+none-fixed/fs_est rc=0 wall=163.2s cpu=160.8s maxrss=2239MB loadavg_at_start=0.98 julia_procs_at_start=2
+none-fixed/load rc=0 wall=0.9s cpu=0.9s maxrss=382MB loadavg_at_start=0.78 julia_procs_at_start=2
+none-fixed/w_o1 rc=0 wall=111.1s cpu=109.5s maxrss=2212MB loadavg_at_start=0.78 julia_procs_at_start=2
+none-fixed/fs_est rc=0 wall=166.0s cpu=163.5s maxrss=2213MB loadavg_at_start=1.00 julia_procs_at_start=2
+precompile JDyn variant E2 (order1) rc=0 wall=137.5s cpu=136.0s maxrss=2120MB loadavg_at_start=0.46 julia_procs_at_start=2
+variant-E2/load rc=0 wall=2.2s cpu=2.2s maxrss=441MB loadavg_at_start=0.97 julia_procs_at_start=2
+variant-E2/w_o1 rc=0 wall=58.8s cpu=58.2s maxrss=1859MB loadavg_at_start=0.97 julia_procs_at_start=2
+variant-E2/fs_est rc=0 wall=106.4s cpu=105.4s maxrss=1971MB loadavg_at_start=0.99 julia_procs_at_start=2
+precompile JDyn variant E3 (order1) rc=0 wall=281.2s cpu=278.3s maxrss=3272MB loadavg_at_start=1.00 julia_procs_at_start=2
+variant-E3/load rc=0 wall=3.1s cpu=3.1s maxrss=521MB loadavg_at_start=1.00 julia_procs_at_start=2
+variant-E3/w_o1 rc=0 wall=12.0s cpu=11.8s maxrss=675MB loadavg_at_start=1.00 julia_procs_at_start=2
+variant-E3/fs_est rc=0 wall=31.5s cpu=31.2s maxrss=799MB loadavg_at_start=1.00 julia_procs_at_start=2
+precompile JDyn variant E1 (order1) rc=0 wall=279.1s cpu=275.9s maxrss=3373MB loadavg_at_start=1.00 julia_procs_at_start=2
+variant-E1/load rc=0 wall=2.8s cpu=2.7s maxrss=515MB loadavg_at_start=1.00 julia_procs_at_start=2
+variant-E1/w_o1 rc=0 wall=12.2s cpu=12.0s maxrss=670MB loadavg_at_start=1.00 julia_procs_at_start=2
+variant-E1/fs_est rc=0 wall=28.8s cpu=28.6s maxrss=771MB loadavg_at_start=1.00 julia_procs_at_start=2
+precompile JDyn none (fixed precompile.jl), repeat rc=0 wall=19.4s cpu=19.1s maxrss=550MB loadavg_at_start=0.72 julia_procs_at_start=2
+owner none-fixed w_o1 rc=0 wall=122.3s cpu=121.0s maxrss=2251MB loadavg_at_start=0.80 julia_procs_at_start=2
+precompile JDyn E5 hub-cut in _run_in_place! (order1) rc=0 wall=161.6s cpu=160.2s maxrss=2243MB loadavg_at_start=0.44 julia_procs_at_start=2
+E5-hubcut/load rc=0 wall=2.0s cpu=2.0s maxrss=448MB loadavg_at_start=0.99 julia_procs_at_start=2
+E5-hubcut/w_o1 rc=0 wall=12.9s cpu=12.8s maxrss=589MB loadavg_at_start=0.99 julia_procs_at_start=2
+E5-hubcut/fs_est rc=0 wall=86.5s cpu=85.9s maxrss=1592MB loadavg_at_start=0.99 julia_procs_at_start=2
+precompile JDyn E5 hub-cut (none) rc=0 wall=19.6s cpu=19.5s maxrss=544MB loadavg_at_start=1.00 julia_procs_at_start=2
+E5-hubcut/w_o1 rc=0 wall=80.1s cpu=79.5s maxrss=1659MB loadavg_at_start=1.06 julia_procs_at_start=2

@@ -1,0 +1,102 @@
+CASE fs_est total exclusive inference 188.7 s over 97749 MIs
+
+== by module root (s, #MI)
+JDyn                    82.65    5621
+Base                    73.74   79759
+MAT                      7.48     355
+LinearAlgebra            5.72    2133
+HDF5                     4.23     674
+NLSolversBase            2.28    1246
+Printf                   2.09     220
+NLsolve                  2.07     216
+JSON                     1.49     144
+Compiler                  1.3      21
+Core                     1.25    5784
+SpecialFunctions         1.03      88
+TOML                     0.75      39
+SparseArrays             0.73     728
+Random                    0.5     195
+
+== by nearest JDyn ancestor FILE (inference time it causes incl. Base/dep specializations, #MI)
+(no JDyn ancestor)                     14.8   10530
+estimation.jl                         12.69    2975
+steady.jl                             11.15    5804
+matlab/dseries.jl                     10.02    5513
+perturbation.jl                        8.01    2539
+perfect_foresight.jl                   7.72    6326
+smoother.jl                            6.99    3538
+moments.jl                             6.17    2477
+mcmc_driver.jl                         6.08     737
+model.jl                               5.61    1899
+optimal_policy.jl                      5.32    4744
+mh_files.jl                            5.01     532
+matlab/values.jl                       4.97    2499
+matlab/session.jl                      4.56    2305
+results.jl                             4.39    2189
+occbin_filter.jl                       4.22    3527
+optimizers.jl                           4.2    3632
+matlab/nd.jl                           4.06    2620
+results_estimation.jl                  3.53    1010
+posterior_moments.jl                   3.44    2045
+matlab/parser.jl                       3.37    1437
+identification.jl                      3.28    3115
+steady_algos.jl                         3.0     776
+samplers.jl                            2.89    1406
+occbin.jl                               2.7    1552
+priors.jl                              2.33     616
+forecast.jl                            2.09    2000
+heteroskedastic.jl                     1.95     917
+matlab/interp.jl                       1.77     699
+nonlinear_estimation.jl                1.72     286
+matlab/objects.jl                      1.65     724
+occbin_estimation.jl                   1.56     562
+plots_occbin.jl                        1.54     103
+plots_hooks.jl                         1.49     291
+kalman.jl                              1.48     733
+matlab/builtins_extra.jl               1.46     389
+smc.jl                                 1.44     321
+plots_estimation.jl                    1.42     533
+shock_decomposition.jl                  1.4    2027
+none                                   1.29    1152
+
+== by nearest JDyn ancestor FUNCTION (top 40)
+(no JDyn ancestor)                           14.8   10530
+_mat_struct                                  7.97    4207
+_solve_static_robust                         5.98    2663
+#sample_mcmc#3315                             5.6     653
+#solve_linear_re#1856                        4.36    1048
+_setup_parameters!                           4.16     629
+read_mode_file                               4.12      81
+#cmaes#2062                                  3.06    2781
+#_smoother_multivariate#2072                 2.58    1296
+_mldivide                                    2.57    2831
+_pf_solve_period                             2.23    1470
+#_smooth_linear#2099                         2.06     819
+#lyapunov_symm#1889                          1.96     652
+assign_index                                 1.89     970
+heteroskedastic_qvec                         1.82     782
+#conditional_variance_decomposition#1894     1.82     539
+#_trust_region_f08!#1833                     1.63     445
+#occbin_graph_figures#3238                   1.54     101
+#_dsge_likelihood#2008                       1.51     104
+save_results_mat                              1.4     381
+#_dynare_trust_region#1811                   1.35    1004
+_saved_preprocessor                          1.34     120
+prior_draw                                   1.32     180
+_ds_assign_values!                            1.3     429
+#set_preprocessor##0                         1.26     417
+#_fig_est!#3268                              1.16     118
+_scan!                                       1.15     407
+#simulate#2437                               1.08     793
+#posterior_theoretical_moments#3161          1.04     403
+_ordered_qz                                  1.02     529
+_stoch_simul                                 0.94     428
+_pf_replay                                   0.91     169
+_betainv                                     0.91     327
+_th_autocovariances                          0.86     156
+matlab_error                                 0.81     201
+#_occbin_smooth#2608                         0.79     296
+#marginal_density_mhm#2044                   0.78     305
+dr_ordering                                  0.76     462
+#first_order#1859                            0.76     131
+#_estimation!##2                             0.74      63
