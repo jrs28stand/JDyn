@@ -39,3 +39,23 @@ Status log
 
   (most of each time is first-call JIT compilation: second calls take 25 s for Trend_prefilter_MC. Verdicts of the three files
   stay `wrong` for posterior_std_at_mode NaN fields, as before; not chased.)
+
+## Phase 2
+- [x] benchmarks bench/rperf/bench.jl (b11 SW-2007 one likelihood, b13 fs2000 posterior mode, b14 fs2000 RWMH 2x20,000), fingerprints of results (sha1 of bits).
+- [x] kalman_filter fast path: preallocated work matrices and vectors, same BLAS calls (`mul!` on plain Matrix; 3-argument `*` of square matrices is `(T*X)*Tt`).
+  Checked bitwise on 5 random systems (plain, missing data, 3-d QQ) vs main, and on the B11/B13/B14 fingerprints.
+- [x] steady_state_reuse (default on; `JDyn.STEADY_STATE_REUSE[]=false` or env JDYN_STEADY_STATE_REUSE=0 turns off): src/estimation.jl `solve`.
+  JDyn's steady state does not warm-start (initval/steady_state_model are the start every time), so reuse keyed on (parameters, exo steady state, initval, qz options) is exact.
+- Suite (default workload, fresh process) after these changes: all passed (SUITE-RC 0).
+- Tier-2 (single thread, idle, cold + median of 5 warm), main 8ee0d22 vs branch:
+
+| bench | main cold / warm median / alloc | branch cold / warm median / alloc |
+|---|---|---|
+| B11 SW-2007 loglik (40 states, 7 obs, 230 per.) | 0.0046 s / 4.4 ms / 10.7 MB | 0.0030 s / 2.8 ms / 1.8 MB |
+| B13 fs2000 posterior mode (dynare() end to end) | 7.59 s / 0.648 s / 347 MB | 8.61 s / 0.586 s / 121 MB |
+| B14 fs2000 RWMH 2x20,000 (end to end) | 28.5 s / 19.57 s / 27.0 GB | 22.9 s / 11.73 s / 7.3 GB |
+
+  (cold = first call in a fresh process: dominated by compile; the default build has the estimation precompile workload.)
+  Fingerprints (mode, posterior mean, loglik) identical.
+## Phase 3
+- [ ] full sweep -> /home/claude/accept_rperf_full
