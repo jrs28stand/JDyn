@@ -1,0 +1,20 @@
+var c k z;
+varexo e;
+parameters alpha beta rho delta sigma;
+alpha = 0.36; beta = 0.99; rho = 0.9; delta = 0.025; sigma = 0.01;
+model;
+  c^(-1) = beta * c(+1)^(-1) * (alpha * exp(z(+1)) * k^(alpha-1) + 1 - delta);
+  k = exp(z) * k(-1)^alpha - c + (1 - delta) * k(-1);
+  z = rho * z(-1) + e;
+end;
+initval; c = 2.75; k = 38; z = 0; e = 0; end;
+steady;
+check;
+shocks; var e; stderr sigma; end;
+
+estimated_params;
+rho, beta_pdf, 0.8, 0.1;
+stderr e, inv_gamma_pdf, 0.01, inf;
+end;
+varobs c;
+estimation(order=1, datafile=e_data, nobs=80, mode_compute=4, mh_replic=0, nograph, nodisplay);

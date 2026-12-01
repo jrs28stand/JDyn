@@ -227,3 +227,57 @@ So an edit-test cycle for function-level changes is 3-4 s, against a rebuild-and
 `JULIA_LOAD_PATH="@:/root/jl/perfenv:@stdlib"`, SnoopCompile lives only in that environment); `depgraph.py`, `partition.py`, `funcsizes.py` (static analysis);
 `experiments/E1-E3.jl` (precompile.jl variants, E1 = baseline with fix 1, E2 core-only workload, E3 + results.mat) and `experiments/hubcut_patch.py` (E5). Logs: `timings2.log`, `results/`.
 Not measured: `JDYN_PRECOMPILE_WORKLOAD=full`, 4+ core precompile parallelism, a normal (non-empty) depot install, Julia 1.11.
+
+## 8. Development loop (for agents and developers)
+
+Edit `src/`, run code, no recompile, no restart. The runner is `/home/claude/work/tools/jdyn_runner.jl` (one long-lived Julia
+session with Revise and JDyn loaded) with the client `/home/claude/work/tools/jr`.
+
+```sh
+export PATH=/root/jl/env/bin:$PATH JULIA_PKG_SERVER="" DYNARE_PREPROCESSOR=/root/ref/pp-standalone/src/dynare-preprocessor JDYN_REF=/home/claude/work/pydyn-latest/reference GKSwstype=100
+cd <your clone>
+JDYN_PRECOMPILE_WORKLOAD=none JULIA_LOAD_PATH="@:/root/jl/devenv:@stdlib" setsid nohup nice julia --project=. \
+    /home/claude/work/tools/jdyn_runner.jl /tmp/jr-<name> > /tmp/jr-<name>.log 2>&1 &     # ready when /tmp/jr-<name>/ready exists (about 20 s with `none`)
+/home/claude/work/tools/jr /tmp/jr-<name> 'ws = dynare("/tmp/m.mod"); println(ws.oo_.dr.ghx)'      # a one-liner
+/home/claude/work/tools/jr /tmp/jr-<name> -f job.jl                                                 # a file (runs in a fresh module with `using Test, JDyn`)
+touch /tmp/jr-<name>/stop                                                                             # stop it (also before memory-heavy measurements)
+```
+
+- Every job first runs `Revise.revise()`, so an edit to a function body (any file under `src/`) is live in the next job: 3-4 s from edit to output,
+  1 s for a repeated warm job. Measured in phase 1 and again for phase 2 (edit in `perturbation.jl`/`moments.jl`, same pid, new value).
+- The first `dynare()` of the session pays the full compile (about 2 minutes with `none`); later ones are warm (0.3-1 s for the small models).
+- Revise cannot redefine structs or consts: restart the runner for those (about 20 s).
+- One Julia process at a time on this box (2 cores, about 5 GB per process before the cgroup kills it): stop the runner before timing runs.
+- The runner uses the default depot, so its JDyn image is separate from the measurement depot (`/root/jl/perfdepot`) used by `tools/perf/pc.sh` and `bench.sh`.
+
+## 9. Phase 2 results (branch build-perf2)
+
+Changes (all compile-time only; no numeric code touched): fix 1 `src/precompile.jl` (workload not called for `none`); fix 2 `results.jl:_run_in_place!`
+(20 feature calls through `Base.invokelatest`) plus workload level `estimation` (`src/precompile_fixture/e.mod`, `e_data.m`, `e/model/`; second
+workload module `_WorkloadModel2` in `model.jl`); fix 4 `dynare()` is a thin wrapper over `_dynare` whose keyword values are `@nospecialize`d (the workload and a user's call
+share one method instance; first `dynare(w.mod)` -3.3 s); fix 3 `moments.jl` order-3 call and `values.jl:assign_index` not inferred statically (sw_minimal first call -2.4 s, fs2000 order 2 -1.6 s).
+Pitfall found: a workload step that `include`s generated model files from a temp directory makes the image stale on every load (the files are recorded as dependencies); the estimation step therefore reads the model files from the fixture and only copies `e.mod` and the data into a temp dir.
+
+Measured on the shared 2-core box (load 1-2 from other agents; CPU seconds, max RSS of the process). Phase-1 column = main ad50aee behaviour.
+
+| | phase 1 `none` | now `none` | phase 1 default (`order1`) | now `order1` (default) | now `estimation` | now `order1` vs phase 1 |
+|---|---|---|---|---|---|---|
+| precompile JDyn | 114 s, 2.1 GB | 19 s, 0.54 GB | 276-286 s, 3.4 GB | 150 s, 2.2 GB | 269-271 s, 3.0 GB | -46 % |
+| `using JDyn` | 1.5 s | 0.6 s | 2.5-3.2 s | 1.5-1.6 s | 1.9-2.0 s | |
+| first `dynare(w.mod)` | 60 s | 78 s | 8.8-9.8 s | 7.6 s | 6.0-6.5 s | |
+| first sw_minimal (medium, order 1) | 61 s | | 16.7 s | 12.2 s | 10.0 s | |
+| first fs2000 order 1 / order 2 | 59 / 66 s | | 13.7 / 16.7 s | 9.4 / 12.1 s | / 11.0 s | |
+| first fs2000 estimation | 101 s | 147 s | 25-27 s | **70 s** | **10.0 s** | |
+| peak RSS of first calls | 1.9-2.0 GB | 1.5-1.8 GB | 0.67-0.78 GB | 0.55-0.59 GB (1.6 GB estimation) | 0.62-0.65 GB | |
+
+`none` is now a true "nothing precompiled" mode: install 19 s and a first call of 78 s (phase 1: 114 s and 60 s, because the unwanted inference was half-useful).
+**Default level.** The estimation step costs about 120 s of precompile (the estimation stack is large) and brings the first estimation from 70 s to 10 s.
+Decision (Jacob): the default stays `order1`; `estimation` is opt-in via `JDYN_PRECOMPILE_WORKLOAD=estimation`. Reasons:  `order1` (install -46 %, first `dynare()` 7.6 s, first estimation one-off 70 s, which is 45 s worse than the phase-1 default);
+`estimation` is 269-271 s (about the phase-1 279 s) and gives a first estimation 15 s faster than phase 1. The level is read from `JDYN_PRECOMPILE_WORKLOAD` at install time, so changing the default is a one-word change in `_precompile_level()` (src/precompile.jl).
+
+### 9.1 Suite and acceptance sweep on the changed tree
+
+- Full test suite, fresh process, default (`order1`) workload: all passed.
+- Cross-port sweep (`--jobs 1`, `JDYN_ACCEPT_RNG=octave`, `ACCEPT_TAG=perf2`, out `/home/claude/accept_perf2`, 724 results): match 360, partial 74, wrong 137, refused 68, port-error 36, excluded 70, dynare-failed 61, xfail 28, no-comparison 12.
+  Compared per file with `/home/claude/accept_parity5_rng` (main 017b5bb) using the same scope file: 46 verdicts differ, **no match was lost**. Re-running those 46 ids on a worktree of ad50aee (main before the perf changes)
+  gives the same verdict as perf2 for all of them (arima/mod1b-2c, kalman_filter_smoother/algo*: wrong to partial, optimiser end points; z_check_inversion: port-error to match; the others are parity5-era OOM port-errors that now run, and files fixed on main after 017b5bb). So the differences come from main's changes since 017b5bb, not from the compile-time work.

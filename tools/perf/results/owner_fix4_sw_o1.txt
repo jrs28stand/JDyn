@@ -1,0 +1,73 @@
+CASE sw_o1 total exclusive inference 9.9 s over 2306 MIs
+
+== by module root (s, #MI)
+JDyn                     4.46     170
+Base                     3.17    1554
+JSON                      1.1     131
+HDF5                     0.47     183
+MAT                      0.36      33
+Main                      0.2       6
+StructUtils              0.09     121
+Core                     0.03     106
+Parsers                   0.0       2
+
+== by nearest JDyn ancestor FILE (inference time it causes incl. Base/dep specializations, #MI)
+(no JDyn ancestor)                     5.24    1907
+moments_order3.jl                      1.41      16
+model.jl                               0.74      39
+matlab/values.jl                       0.72      86
+moments.jl                             0.58      66
+matlab/session.jl                      0.46      35
+matlab/interp.jl                       0.45      50
+pac.jl                                 0.09      14
+matlab/builtins_extra.jl               0.06      15
+matlab/objects.jl                      0.05      29
+results.jl                             0.03       9
+matlab/dseries.jl                      0.03       5
+matlab/nd.jl                           0.02       8
+none                                   0.02      22
+matlab/dates.jl                         0.0       2
+steady.jl                               0.0       2
+matlab/charmat.jl                       0.0       1
+
+== by nearest JDyn ancestor FUNCTION (top 40)
+(no JDyn ancestor)                           5.24    1907
+_pruned_order3                               1.41      15
+assign_index                                 0.51       4
+#theoretical_moments#1899                    0.46      42
+#run_preprocessor#1645                       0.34       1
+_preprocess_without_use_dll                  0.33      12
+_scan_expr!                                  0.32       3
+_assign_chain                                0.08       5
+_semi_prepare                                0.07      13
+walk                                         0.06       3
+ev                                           0.06       5
+setvar                                       0.06       9
+#_lin_index#27                               0.05       5
+assign_brace                                 0.05      11
+colon                                        0.05      18
+_to_mat                                      0.04       8
+ev_multi                                     0.04       5
+_mom_options                                 0.04       9
+run_stmt!                                    0.04       2
+assign_to                                    0.03       4
+index_args                                   0.03      12
+call_node                                    0.03       1
+arr                                          0.03      38
+obj_binop                                    0.03      25
+Moments                                      0.03       3
+restore!                                     0.03       9
+ds_brace                                     0.03       4
+_target!                                     0.03       7
+_var_indices                                 0.02       1
+#load#1674                                   0.02       5
+undecidable!                                 0.02       1
+has_var                                      0.02       1
+_pkg_builtin                                 0.02       1
+save_results_mat                             0.02       7
+nd_assign                                    0.02       4
+record!                                      0.02       2
+theoretical_moments                          0.02       7
+_lin_index                                   0.02       2
+_semi_has                                    0.02       1
+find_preprocessor                            0.01       5

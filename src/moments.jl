@@ -652,7 +652,7 @@ function theoretical_moments(m::Model, dr=nothing; var_list=nothing, Sigma_e=not
                   var_names=[m.endo_names[i] for i in ivar], var_index=ivar, exo_names=copy(m.exo_names),
                   stationary=trues(nvar), ar=nar)
     if pruned
-        E_y, Var_y, Corr_y, Corr_yi = order == 3 ? _pruned_order3(R, dr, Sigma, ivar, o) : _pruned_order2(R, Sigma, ivar, o)
+        E_y, Var_y, Corr_y, Corr_yi = order == 3 ? Base.invokelatest(_pruned_order3, R, dr, Sigma, ivar, o) : _pruned_order2(R, Sigma, ivar, o)   # order 3 is compiled when used (a static call infers it on every first order-2 call)
         s2 = diag(Var_y)
         sd = _sqrt_nan(s2)
         res.mean, res.var, res.variance, res.std = E_y, Var_y, s2, sd

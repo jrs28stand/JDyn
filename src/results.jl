@@ -894,6 +894,14 @@ seed 0 like Dynare's 'default'; `set_dynare_seed(...)` lines of the file act as 
 the stream). The draws are Julia's, reproducible run to run but not MATLAB's: see docs/RESULTS.md, "Random draws".
 """
 function dynare(modfile::AbstractString; output=nothing, shocks=Dict{Int,Any}(), rng=nothing, seed=nothing, particle_rng=nothing, mcmc_rng=nothing, _json_dir=nothing, plots::Bool=false, plots_backend::Symbol=:auto, random::Symbol=:julia, graphics::Union{Nothing,Symbol}=nothing, kw...)
+    _dynare(modfile, output, shocks, rng, seed, particle_rng, mcmc_rng, _json_dir, plots, plots_backend, random, graphics, kw)
+end
+
+# The body of dynare() is not specialised on the types of the keyword values (`_json_dir::String` in the precompile workload,
+# `Nothing` in a user's call, ...): the image then holds the one compiled method both calls use.
+function _dynare(modfile::AbstractString, @nospecialize(output), @nospecialize(shocks), @nospecialize(rng), @nospecialize(seed),
+                 @nospecialize(particle_rng), @nospecialize(mcmc_rng), @nospecialize(_json_dir), plots::Bool, plots_backend::Symbol,
+                 random::Symbol, graphics::Union{Nothing,Symbol}, @nospecialize(kw))
     random in (:julia, :octave) || throw(ArgumentError("random must be :julia (default) or :octave"))
     if output === nothing
         # derivatives up to the highest order a stoch_simul statement asks for (Dynare's default is 2)
@@ -1031,9 +1039,9 @@ function _run_in_place!(ws, st, nss, shocks, rng)
         return
     end
     kind == "estimated_params" && (m.options["estimated_params_executed"] = get(m.options, "estimated_params_executed", 0) + 1)
-    kind == "conditional_forecast_paths" && return _cf_paths_statement!(ws, st)
+    kind == "conditional_forecast_paths" && return Base.invokelatest(_cf_paths_statement!, ws, st)
     if kind == "ramsey_model"
-        _ramsey_model_statement!(ws, st)           # src/results_policy.jl
+        Base.invokelatest(_ramsey_model_statement!, ws, st)           # src/results_policy.jl
         return
     end
     if kind == "optim_weights"                      # in force from here to the next block (read by osr!)
@@ -1041,7 +1049,7 @@ function _run_in_place!(ws, st, nss, shocks, rng)
         return
     end
     if kind in _PLOT_STATEMENT_KINDS && _plots_on(ws)       # decompositions and occbin_graph: only run for their figures (src/plots_hooks.jl)
-        _plot_statement!(ws, kind, st)
+        Base.invokelatest(_plot_statement!, ws, kind, st)
         return
     end
     kind in COMPUTE_KINDS || return
@@ -1054,44 +1062,44 @@ function _run_in_place!(ws, st, nss, shocks, rng)
         nss[] += 1
         stoch_simul!(ws, String.(get_or(st, "symbol_list", String[])); shocks=get(shocks, nss[], nothing), rng=rng)
     elseif kind == "perfect_foresight_setup"
-        perfect_foresight_setup!(ws)
+        Base.invokelatest(perfect_foresight_setup!, ws)
     elseif kind == "perfect_foresight_solver"
-        perfect_foresight_solver!(ws; raise_on_failure=false)      # Dynare stores the status and goes on
+        Base.invokelatest(perfect_foresight_solver!, ws; raise_on_failure=false)      # Dynare stores the status and goes on
         ws.oo_.deterministic_simulation.status == true ||
             @warn "perfect_foresight_solver: the simulation failed (oo_.deterministic_simulation.status = false)"
         _simulated_series!(ws)
     elseif kind == "perfect_foresight_with_expectation_errors_setup"
-        _perfect_foresight_wee_setup!(ws)
+        Base.invokelatest(_perfect_foresight_wee_setup!, ws)
     elseif kind == "perfect_foresight_with_expectation_errors_solver"
-        _perfect_foresight_wee!(ws)
+        Base.invokelatest(_perfect_foresight_wee!, ws)
     elseif kind == "ramsey_policy"
-        ramsey_policy!(ws, String.(get_or(st, "symbol_list", String[])); rng=rng)
+        Base.invokelatest(ramsey_policy!, ws, String.(get_or(st, "symbol_list", String[])); rng=rng)
     elseif kind == "discretionary_policy"
-        discretionary_policy!(ws, String.(get_or(st, "symbol_list", String[])); rng=rng)
+        Base.invokelatest(discretionary_policy!, ws, String.(get_or(st, "symbol_list", String[])); rng=rng)
     elseif kind == "evaluate_planner_objective"
-        evaluate_planner_objective!(ws)
+        Base.invokelatest(evaluate_planner_objective!, ws)
     elseif kind == "osr"
-        osr!(ws, String.(get_or(st, "symbol_list", String[])); rng=rng)
+        Base.invokelatest(osr!, ws, String.(get_or(st, "symbol_list", String[])); rng=rng)
     elseif kind == "extended_path"
-        _extended_path_statement!(ws, st)               # src/extended_path.jl
+        Base.invokelatest(_extended_path_statement!, ws, st)               # src/extended_path.jl
     elseif kind == "occbin_solver"
-        occbin_solver!(ws)
+        Base.invokelatest(occbin_solver!, ws)
     elseif kind == "occbin_write_regimes_xls"
-        occbin_write_regimes!(ws)                       # src/occbin_estimation.jl
+        Base.invokelatest(occbin_write_regimes!, ws)                       # src/occbin_estimation.jl
     elseif kind == "estimation"
-        _estimation!(ws, st, String.(get_or(st, "symbol_list", String[])), nothing, 0, (;))
+        Base.invokelatest(_estimation!, ws, st, String.(get_or(st, "symbol_list", String[])), nothing, 0, (;))
     elseif kind == "calib_smoother"
-        _calib_smoother!(ws, st, String.(get_or(st, "symbol_list", String[])), (;))
+        Base.invokelatest(_calib_smoother!, ws, st, String.(get_or(st, "symbol_list", String[])), (;))
     elseif kind in ("forecast", "conditional_forecast", "plot_conditional_forecast")
-        _forecast_statement!(ws, kind, st, rng)          # src/forecast.jl
+        Base.invokelatest(_forecast_statement!, ws, kind, st, rng)          # src/forecast.jl
     elseif kind == "identification"
-        _identification_statement!(ws, st, rng)          # src/identification.jl
+        Base.invokelatest(_identification_statement!, ws, st, rng)          # src/identification.jl
     elseif kind in _P2_KINDS
-        _p2_statement!(ws, kind, st)                    # src/results_parity2.jl
+        Base.invokelatest(_p2_statement!, ws, kind, st)                    # src/results_parity2.jl
     elseif !(kind in _QUIET_KINDS)
         warn_once(m, "dynare(): '$kind' does not fill oo_ yet")
     end
-    get(ws.state, :plots, false) === true && _statement_figures!(ws, kind, st)      # src/plots_hooks.jl
+    get(ws.state, :plots, false) === true && Base.invokelatest(_statement_figures!, ws, kind, st)      # src/plots_hooks.jl
     nothing
 end
 
