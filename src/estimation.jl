@@ -1843,6 +1843,8 @@ function apply_estimates!(m::Model, est::Estimation, theta::AbstractVector)
     for (_, k, _) in est.groups.vn
         m.measurement_errors[est.varobs[k]] = H[k, k]
     end
+    ssf = pop!(m.cache, :ssfile, nothing)               # the steady-state file stays loaded (a _steadystate.jl is included once per Model)
     empty!(m.cache)
+    ssf === nothing || (m.cache[:ssfile] = ssf)
     m
 end

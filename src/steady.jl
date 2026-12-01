@@ -469,11 +469,11 @@ function _solve_static_robust(m::Model, y0, x, params)
     ys
 end
 
-"The model's `_steadystate.m` as a steady-state function, or nothing."
+"The model's `_steadystate.jl` or `_steadystate.m` as a steady-state function, or nothing."
 function steady_state_file_fn(m::Model)
     m.steady_state_file === nothing && return nothing
     get!(m.cache, :ssfile) do
-        SteadyStateFile(m.steady_state_file)
+        endswith(m.steady_state_file, ".jl") ? SteadyStateJl(m.steady_state_file) : SteadyStateFile(m.steady_state_file)
     end
 end
 

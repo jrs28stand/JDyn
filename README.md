@@ -153,6 +153,34 @@ end
 `Model(...; steady_state_fn=f)` and `functions=Dict("helper" => f)` replace a `_steadystate.m` file or
 MATLAB helper functions with Julia code when wanted.
 
+### `<modname>_steadystate.jl`
+
+A file `<modname>_steadystate.jl` next to the `.mod` file is a Julia steady-state file, used wherever a
+`_steadystate.m` file is (loading, `dynare()`, estimation, Ramsey, identification, `set_param_value` loops,
+`run_matlab`). It is `include`d once per model into its own module (with `using LinearAlgebra`) and defines
+`steadystate`, either in Dynare's form, so a `.m` file ports mechanically, or in the `steady_state_fn` form:
+
+```julia
+# nk_steadystate.jl -- Dynare's form: steadystate(ys, exo, M_, options_) -> (ys, params, check)
+function steadystate(ys, exo, M_, options_)
+    alpha, beta, delta, A = M_.params           # M_.params, M_.param_names, ... as in MATLAB
+    params = vec(copy(M_.params))
+    check = 0                                   # check != 0: failure, as in Dynare
+    k = 10.0
+    A = (1/beta - 1 + delta)/(alpha*k^(alpha-1))
+    y = A*k^alpha
+    c = y - delta*k
+    params[4] = A                               # parameters the file sets (returned: they become M_.params)
+    ys[1:3] = [y, c, k]                         # declaration order (auxiliary variables are filled in by JDyn)
+    return ys, params, check
+end
+# or, JDyn's form:  steadystate(model, params, exo) -> ys   or   (ys, params)
+```
+
+Precedence: `steady_state_fn=` keyword, then a `steady_state_model` block, then `_steadystate.jl`, then
+`_steadystate.m` (when both files exist the `.jl` is used and one warning names both). An error in the file is a
+`SteadyStateError` naming the file and line.
+
 ## Tests
 
 `julia --project=. test/runtests.jl` (about 4 minutes). The references are pydyn's (Dynare 7.2 run under
