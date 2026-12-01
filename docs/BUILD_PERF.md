@@ -249,3 +249,28 @@ touch /tmp/jr-<name>/stop                                                       
 - Revise cannot redefine structs or consts: restart the runner for those (about 20 s).
 - One Julia process at a time on this box (2 cores, about 5 GB per process before the cgroup kills it): stop the runner before timing runs.
 - The runner uses the default depot, so its JDyn image is separate from the measurement depot (`/root/jl/perfdepot`) used by `tools/perf/pc.sh` and `bench.sh`.
+
+## 9. Phase 2 results (branch build-perf2)
+
+Changes (all compile-time only; no numeric code touched): fix 1 `src/precompile.jl` (workload not called for `none`); fix 2 `results.jl:_run_in_place!`
+(20 feature calls through `Base.invokelatest`) plus workload level `estimation` (`src/precompile_fixture/e.mod`, `e_data.m`, `e/model/`; second
+workload module `_WorkloadModel2` in `model.jl`); fix 4 `dynare()` is a thin wrapper over `_dynare` whose keyword values are `@nospecialize`d (the workload and a user's call
+share one method instance; first `dynare(w.mod)` -3.3 s); fix 3 `moments.jl` order-3 call and `values.jl:assign_index` not inferred statically (sw_minimal first call -2.4 s, fs2000 order 2 -1.6 s).
+Pitfall found: a workload step that `include`s generated model files from a temp directory makes the image stale on every load (the files are recorded as dependencies); the estimation step therefore reads the model files from the fixture and only copies `e.mod` and the data into a temp dir.
+
+Measured on the shared 2-core box (load 1-2 from other agents; CPU seconds, max RSS of the process). Phase-1 column = main ad50aee behaviour.
+
+| | phase 1 `none` | now `none` | phase 1 default (`order1`) | now `order1` (default) | now `estimation` | now `order1` vs phase 1 |
+|---|---|---|---|---|---|---|
+| precompile JDyn | 114 s, 2.1 GB | 19 s, 0.54 GB | 276-286 s, 3.4 GB | 150 s, 2.2 GB | 269-271 s, 3.0 GB | -46 % |
+| `using JDyn` | 1.5 s | 0.6 s | 2.5-3.2 s | 1.5-1.6 s | 1.9-2.0 s | |
+| first `dynare(w.mod)` | 60 s | 78 s | 8.8-9.8 s | 7.6 s | 6.0-6.5 s | |
+| first sw_minimal (medium, order 1) | 61 s | | 16.7 s | 12.2 s | 10.0 s | |
+| first fs2000 order 1 / order 2 | 59 / 66 s | | 13.7 / 16.7 s | 9.4 / 12.1 s | / 11.0 s | |
+| first fs2000 estimation | 101 s | 147 s | 25-27 s | **70 s** | **10.0 s** | |
+| peak RSS of first calls | 1.9-2.0 GB | 1.5-1.8 GB | 0.67-0.78 GB | 0.55-0.59 GB (1.6 GB estimation) | 0.62-0.65 GB | |
+
+`none` is now a true "nothing precompiled" mode: install 19 s and a first call of 78 s (phase 1: 114 s and 60 s, because the unwanted inference was half-useful).
+**Default level.** The estimation step costs about 120 s of precompile (the estimation stack is large) and brings the first estimation from 70 s to 10 s.
+Recommended default: `order1` (install -46 %, first `dynare()` 7.6 s, first estimation one-off 70 s, which is 45 s worse than the phase-1 default);
+`estimation` is 269-271 s (about the phase-1 279 s) and gives a first estimation 15 s faster than phase 1. The level is read from `JDYN_PRECOMPILE_WORKLOAD` at install time, so changing the default is a one-word change in `_precompile_level()` (src/precompile.jl).

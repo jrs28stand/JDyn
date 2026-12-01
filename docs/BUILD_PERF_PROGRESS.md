@@ -18,7 +18,8 @@ To resume phase 2: implement fix 1 (src/precompile.jl last line), then fix 2 (in
 - [x] fix 1: precompile.jl skips the workload for none (none precompile 18-20 s, RSS 0.54 GB, first dynare(w) 115 s)
 - [x] fix 2: invokelatest cut in results.jl:_run_in_place! (20 sites) + level "estimation" (e.mod fixture: RBC, 1 observable, 80 points; _WorkloadModel2 in model.jl)
       measured (CPU, 2 cores shared): estimation level precompile 271-304 s; first w 9.3 s, sw 14.6, fs2000 o2 15.3, fs2000 estimation 13.4 s (was 25-27), RSS 0.65-0.7 GB
-- [ ] decide default level (order1 hub-cut ~160 s but first estimation ~84 s; estimation ~272 s)
-- [ ] fix 4 (dynare kwcall alignment), fix 3 (@nospecialize where measurable)
-- [ ] suite (default workload, fresh process), acceptance sweep perf2 vs /home/claude/accept_parity5_rng
-- [ ] README/BUILD_PERF.md development-loop section
+- [x] default level: code default stays order1 (150 s precompile); estimation level (270 s, first estimation 10 s) is opt-in: decision for the main session
+- [x] fix 4 (-3.3 s first dynare), fix 3 (moments order3 invokelatest, assign_index nospecialize: -1.6 to -2.4 s on sw/fs2000 o2). Other nospecialize candidates: owner table shows only ~4.5 s JDyn-owned inference left, not worth it
+- [x] suite default workload, fresh process: all passed (rc 0). Timing inflated (shared cores), not a build timing
+- [ ] acceptance sweep perf2: running (started 14:02, --jobs 1, out /home/claude/accept_perf2); then compare with /home/claude/accept_parity5_rng
+- [x] README + BUILD_PERF.md development loop (section 8)
