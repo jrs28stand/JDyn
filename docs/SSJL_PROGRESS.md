@@ -1,6 +1,6 @@
 # Julia steady-state files (`<modname>_steadystate.jl`): progress
 
-Branch `ssjl` (from main 2901c42). Status: done, suite run recorded below.
+Branch `ssjl` (from main 2901c42). Status: done. Full suite (default workload): all passed.
 
 ## What was built
 - `src/steadystate_jl.jl` (included after `matlab/session.jl`): `SteadyStateJl(path)`, a callable `f(model, params, exo)` like
