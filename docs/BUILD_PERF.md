@@ -272,5 +272,5 @@ Measured on the shared 2-core box (load 1-2 from other agents; CPU seconds, max 
 
 `none` is now a true "nothing precompiled" mode: install 19 s and a first call of 78 s (phase 1: 114 s and 60 s, because the unwanted inference was half-useful).
 **Default level.** The estimation step costs about 120 s of precompile (the estimation stack is large) and brings the first estimation from 70 s to 10 s.
-Recommended default: `order1` (install -46 %, first `dynare()` 7.6 s, first estimation one-off 70 s, which is 45 s worse than the phase-1 default);
+Decision (Jacob): the default stays `order1`; `estimation` is opt-in via `JDYN_PRECOMPILE_WORKLOAD=estimation`. Reasons:  `order1` (install -46 %, first `dynare()` 7.6 s, first estimation one-off 70 s, which is 45 s worse than the phase-1 default);
 `estimation` is 269-271 s (about the phase-1 279 s) and gives a first estimation 15 s faster than phase 1. The level is read from `JDYN_PRECOMPILE_WORKLOAD` at install time, so changing the default is a one-word change in `_precompile_level()` (src/precompile.jl).
