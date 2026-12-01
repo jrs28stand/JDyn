@@ -67,9 +67,18 @@ include("optimal_policy.jl")
 include("plotting.jl")
 include("figures.jl")
 include("occbin.jl")
+include("highs.jl")
+include("obc_solvers.jl")
+include("obc.jl")
+include("obc_regime.jl")
+include("obc_qmc.jl")
+include("obc_cubature.jl")
+include("obc_ho.jl")
+include("obc_regime_ho.jl")
 include("fminsearch_octave.jl")
 include("occbin_filter.jl")
 include("occbin_estimation.jl")
+include("obc_filter.jl")
 include("sobol.jl")
 include("occbin_forecast.jl")
 include("results.jl")
@@ -134,7 +143,9 @@ export posterior_irf_dsgevar, dsge_var_posterior, endogenous_log_prior, sample_m
        forecast, ForecastResult, conditional_forecast, ConditionalForecastResult, conditional_forecast_table, forecast_struct,
        conditional_forecast_struct, forecast!, conditional_forecast!,
        exo_det_names, n_exo_det, exo_det_steady, exo_det_decision_rules, simult_varexo_det, exo_det_paths,
-       epilogue, Epilogue, epilogue_dynamic, epilogue_static, epilogue_from_paths, epilogue_names
+       epilogue, Epilogue, epilogue_dynamic, epilogue_static, epilogue_from_paths, epilogue_names,
+       obc_constraints, obc_classification, obc_system, obc_gaps, obc_q, obc_verify, ObcConstraint, ObcSystem, ObcNews, ObcError,
+       solve_minnorm, solve_news, solve_active_set, m_diagnostics, obc_diagnostics, RegimeOBC, regime_obc, obc_lcp, single_spell_solutions, highs_lp, highs_milp
 
 include("precompile.jl")
 

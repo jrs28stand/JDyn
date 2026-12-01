@@ -71,7 +71,9 @@ struct OccbinResult
     endo_names::Vector{String}
     exo_names::Vector{String}
     ss::Vector{Tuple{Matrix{Float64},Matrix{Float64},Vector{Float64}}}   # per shock period: (T, R, C), see below
+    news::Any                    # obc_method minnorm / news: an ObcNews (src/obc.jl); nothing for occbin
 end
+OccbinResult(a1, a2, a3, a4, a5, a6, a7, a8, a9, a10, a11, a12) = OccbinResult(a1, a2, a3, a4, a5, a6, a7, a8, a9, a10, a11, a12, nothing)
 
 """
     OccbinIRF
@@ -194,10 +196,21 @@ end
 
 _parse_constraint(s::AbstractString) = Meta.parse(replace(String(s), "~=" => "!=", "~" => "!"))
 
+# Compiled constraint conditions are a function of the model's text only: memoise them per model (Core.eval costs milliseconds,
+# and a new Occbin is built for every parameter set of an estimation).
+const _CONDITION_CACHE = WeakKeyDict{Model,Dict{Expr,Function}}()
+function _compiled_condition(m::Model, mod, body)
+    cache = get!(() -> Dict{Expr,Function}(), _CONDITION_CACHE, m)
+    ex = _translate(body, m)
+    get!(cache, ex) do
+        Base.invokelatest(Core.eval, mod, :((z, p, ss) -> $ex))
+    end
+end
+
 function _compile_constraints!(ob::Occbin)
     m = ob.model
     mod = m.fns.mod
-    mk(body) = Base.invokelatest(Core.eval, mod, :((z, p, ss) -> $(_translate(body, m))))
+    mk(body) = _compiled_condition(m, mod, body)
     function absdiff(ex)
         (ex isa Expr && ex.head == :call && length(ex.args) == 3 && ex.args[1] in _COMPARISONS) ||
             throw(ModelError("occbin bind/relax condition must be a comparison: $ex"))
@@ -233,22 +246,37 @@ binds and where it can be relaxed, and the errors `err.binding_constraint_j` / `
 the bind / relax condition).
 """
 function check_constraints(ob::Occbin, z::AbstractMatrix)
+    # the compiled conditions live in a newer world than this method: run the whole loop in the latest world once, instead of
+    # one Base.invokelatest per evaluation
+    Base.invokelatest(_check_constraints_loop, ob, z)
+end
+
+@inline function _call_now(f, args...)
+    try
+        f(args...)
+    catch e
+        e isa DomainError || rethrow()
+        NaN
+    end
+end
+
+function _check_constraints_loop(ob::Occbin, z::AbstractMatrix)
     T, k = size(z, 1), ob.k
     binding, relax = falses(T, k), falses(T, k)
     eb, er = zeros(T, k), zeros(T, k)
     for t in 1:T
         zt = view(z, t, :)
         for (j, c) in enumerate(ob.cons)
-            b = _call(c.bind, zt, ob.params, ob.ys)
+            b = _call_now(c.bind, zt, ob.params, ob.ys)
             binding[t, j] = b === true || (b isa Number && !isnan(b) && b != 0)
             if c.relax === nothing
                 relax[t, j] = !binding[t, j]
             else
-                r = _call(c.relax, zt, ob.params, ob.ys)
+                r = _call_now(c.relax, zt, ob.params, ob.ys)
                 relax[t, j] = r === true || (r isa Number && !isnan(r) && r != 0)
             end
-            eb[t, j] = _call(c.ebind, zt, ob.params, ob.ys)
-            er[t, j] = _call(c.erelax, zt, ob.params, ob.ys)
+            eb[t, j] = _call_now(c.ebind, zt, ob.params, ob.ys)
+            er[t, j] = _call_now(c.erelax, zt, ob.params, ob.ys)
         end
     end
     binding, relax, eb, er
@@ -264,11 +292,41 @@ end
 "Dynare's `Tmax = max(regime_start(end)) - 1`: last period of the last binding regime."
 _tmax(ind::AbstractMatrix) = maximum(_last_regime_start(view(ind, :, j)) for j in 1:size(ind, 2)) - 1
 
+# The rule of period i depends only on the regimes of periods i..Tmax (backward recursion from the reference rule), so rules are
+# memoised per Occbin object in a trie keyed from the end: node (parent, regime code) -> rule. Every rule is computed by exactly
+# the arithmetic of the uncached recursion, so results are bit for bit the same.
+#
+# The trie is bounded: at extreme parameter vectors the inversion filter's root search visits hundreds of thousands of distinct regime
+# guesses (soak test: 231,000 nodes, 1.3 GB, 23 s in one evaluation). `OCCBIN_RULE_MEMO_BYTES` is the budget per Occbin object (bytes of
+# the stored rules); a rule that would exceed it is computed and used but not stored, and so is every rule further up that guess (its
+# parent is not a node), exactly as the un-memoised code computes it. The memo is only a memo: results do not depend on the budget.
+# Ordinary use stores far less than 1% of the default (docs/OBC_HO_PROGRESS.md, "Rule memo budget").
+const OCCBIN_RULE_MEMO_BYTES = Ref(128 * 2^20)
+mutable struct _RuleTrie
+    child::Dict{Tuple{Int,Int},Int}
+    rules::Vector{Tuple{Matrix{Float64},Matrix{Float64},Vector{Float64}}}
+    bytes::Int                  # bytes held by the stored rules
+    refused::Int                # rules computed but not stored because the budget was reached (for diagnostics)
+end
+const _RULE_TRIES = WeakKeyDict{Occbin,_RuleTrie}()
+"High-water mark of one trie since start-up (or the last `reset_rule_memo_peak!`): `[nodes, bytes]`."
+const _RULE_MEMO_PEAK = [0, 0]
+reset_rule_memo_peak!() = (_RULE_MEMO_PEAK .= 0; nothing)
+
+"The memo trie of `ob` and its size: `(nodes, bytes, refused)`; `nodes` counts stored rules."
+function rule_memo_stats(ob::Occbin)
+    t = get(_RULE_TRIES, ob, nothing)
+    t === nothing ? (nodes=0, bytes=0, refused=0) : (nodes=length(t.rules), bytes=t.bytes, refused=t.refused)
+end
+
 "Time-varying rules `y_t = T_t y_{t-1} + R_t u_t + C_t` for t = 1..Tmax (vector of tuples)."
 function _rules(ob::Occbin, ind::AbstractMatrix, Tmax::Int)
     n, k = ob.n, ob.k
+    trie = get!(() -> _RuleTrie(Dict{Tuple{Int,Int},Int}(), Tuple{Matrix{Float64},Matrix{Float64},Vector{Float64}}[], 0, 0), _RULE_TRIES, ob)
     out = Vector{Tuple{Matrix{Float64},Matrix{Float64},Vector{Float64}}}(undef, Tmax)
-    Tn, Cn = ob.P, zeros(n)
+    node = 0                                  # -1: the previous rule was not stored (budget reached), `prev` holds it
+    prev = (ob.P, ob.P, zeros(n))
+    rule_bytes = 8 * (n * n + n * ob.n_exo + n)
     for i in Tmax:-1:1
         reg = ntuple(j -> Bool(ind[i, j]), k)
         if i == Tmax
@@ -276,10 +334,31 @@ function _rules(ob::Occbin, ind::AbstractMatrix, Tmax::Int)
             # (10, 11, else 01) and as "binding" for one constraint
             reg = k == 1 ? (true,) : (any(reg) ? reg : (false, true))
         end
-        C, B, A, J, D = regime_matrices(ob, reg)
-        sol = -((B + A * Tn) \ hcat(C, J, A * Cn + D))
-        Tn = sol[:, 1:n]; R = sol[:, n+1:n+ob.n_exo]; Cn = sol[:, end]
-        out[i] = (Tn, R, Cn)
+        code = 0
+        for (j, r) in enumerate(reg)
+            r && (code |= 1 << (j - 1))
+        end
+        id = node >= 0 ? get(trie.child, (node, code), 0) : 0
+        if id == 0
+            Tn, Cn = node == 0 ? (ob.P, zeros(n)) : node > 0 ? (trie.rules[node][1], trie.rules[node][3]) : (prev[1], prev[3])
+            C, B, A, J, D = regime_matrices(ob, reg)
+            sol = -((B + A * Tn) \ hcat(C, J, A * Cn + D))
+            rule = (sol[:, 1:n], sol[:, n+1:n+ob.n_exo], sol[:, end])
+            if node >= 0 && trie.bytes + rule_bytes <= OCCBIN_RULE_MEMO_BYTES[]
+                push!(trie.rules, rule)
+                trie.bytes += rule_bytes
+                id = length(trie.rules)
+                trie.child[(node, code)] = id
+                id > _RULE_MEMO_PEAK[1] && (_RULE_MEMO_PEAK[1] = id; _RULE_MEMO_PEAK[2] = max(_RULE_MEMO_PEAK[2], trie.bytes))
+            else
+                trie.refused += 1
+                out[i] = prev = rule
+                node = -1
+                continue
+            end
+        end
+        out[i] = trie.rules[id]
+        node = id
     end
     out
 end
@@ -293,14 +372,17 @@ function _path_rules(ob::Occbin, ind::AbstractMatrix, init::AbstractVector, shoc
     N = size(ind, 1)
     z = Matrix{Float64}(undef, N, ob.n)
     y = Vector{Float64}(init)
+    tmp = similar(y)
     for t in 1:N
         if t <= length(rules)
             T, R, C = rules[t]
-            y = T * y + C
-            t == 1 && (y += R * shock)
+            mul!(tmp, T, y); tmp .+= C                 # = T * y + C, without the temporaries
+            y, tmp = tmp, y
+            t == 1 && (y .+= R * shock)
         else
-            y = ob.P * y
-            t == 1 && (y += ob.Q * shock)
+            mul!(tmp, ob.P, y)
+            y, tmp = tmp, y
+            t == 1 && (y .+= ob.Q * shock)
         end
         z[t, :] = y
     end
@@ -377,7 +459,64 @@ function simulate(ob::Occbin, shocks_in::AbstractMatrix; periods::Integer=100, c
                   periodic_solution_strict::Bool=true, init_regime=nothing, init_binding_indicator=nothing,
                   max_check_ahead_periods::Real=Inf, reset_check_ahead_periods_in_new_period::Bool=false,
                   reset_regime_in_new_period::Bool=false, exo_pos=nothing, algo_truncation::Integer=1,
-                  replicate_dynare_bugs::Bool=false)
+                  replicate_dynare_bugs::Bool=false, obc_method=:occbin, obc_horizon=40, obc_tol::Real=1e-10,
+                  obc_raise::Bool=true, obc_solver_options=NamedTuple(), obc_fast_path::Bool=true,
+                  obc_order=1, obc_cubature::Bool=false, obc_periods_of_uncertainty=16, obc_qmc_level=11, obc_cubature_regions="all",
+                  obc_check_ahead=nothing, obc_selection=:occbin, obc_m_diagnostic=:s, obc_cubature_milp_time_limit=nothing,
+                  obc_cubature_failure_tolerance=0.0, obc_cubature_undecided_tolerance=0.005, obc_cubature_undecided_min_points=3,
+                  obc_cubature_undecided_period_tolerance=nothing, obc_cubature_undecided_run_start=OBC_CUB_RUN_START, obc_formulation=:auto)
+    method = _obc_method(obc_method)
+    selection = _obc_selection(obc_selection)
+    formulation = _obc_formulation(obc_formulation)
+    formulation != :auto && method != :news && throw(ArgumentError("obc_formulation = $formulation needs obc_method = news"))
+    selection != :occbin && method != :news && throw(ArgumentError("obc_selection = $selection needs obc_method = news"))
+    _obc_regions(obc_cubature_regions)                  # validates (1 or all)
+    if _obc_order(obc_order) != 1 || obc_cubature       # src/obc_ho.jl: order 2 and / or cubature (news only)
+        method == :news || throw(ArgumentError("obc_order = 2 and obc_cubature need obc_method = news"))
+        form, note = _resolve_formulation(ob, formulation)           # lcp on a model that is not an exact pair is an error; auto: regime for the approximate class and non-complementarity
+        isempty(note) || info_once(ob.model, note)
+        # what the loop does not support is refused, not ignored
+        obc_raise || throw(ArgumentError("obc_raise = false is not supported with obc_order = 2 or obc_cubature (a failing period raises an ObcError)"))
+        obc_fast_path || throw(ArgumentError("obc_fast_path = false is not supported with obc_order = 2 or obc_cubature"))
+        isempty(obc_solver_options) || throw(ArgumentError("obc_solver_options are not supported with obc_order = 2 or obc_cubature"))
+        selection == :occbin || throw(ArgumentError("obc_selection = $selection is not implemented with obc_order = 2 or obc_cubature"))
+        ro = _cub_rule_options(obc_cubature_failure_tolerance, obc_cubature_undecided_tolerance, obc_cubature_undecided_period_tolerance,
+                               obc_cubature_undecided_min_points, obc_cubature_undecided_run_start)
+        tolc = ro.tolerance
+        tolc > 0 && !obc_cubature && throw(ArgumentError("obc_cubature_failure_tolerance > 0 needs obc_cubature = true"))
+        # gap periods beyond the horizon: obc_check_ahead; else an explicit check_ahead_periods (OccBin's default, 200, is not meant for this); else 40 (pydyn's default)
+        ca = obc_check_ahead !== nothing ? _obc_int_option(obc_check_ahead, "obc_check_ahead"; min=0) : (check_ahead_periods != 200 ? check_ahead_periods : 40)
+        return _simulate_obc_ho(ob, shocks_in; horizon=_obc_horizon(obc_horizon), tol=obc_tol, periods=periods, check_ahead_periods=ca,
+                                max_check_ahead_periods=max_check_ahead_periods, init=init, exo_pos=exo_pos, order=_obc_order(obc_order),
+                                cubature=obc_cubature, periods_of_uncertainty=_obc_int_option(obc_periods_of_uncertainty, "obc_periods_of_uncertainty"),
+                                qmc_level=_obc_int_option(obc_qmc_level, "obc_qmc_level"; min=0), regions=_obc_regions(obc_cubature_regions),
+                                m_diagnostic=_obc_mdiag(obc_m_diagnostic), failure_tolerance=tolc, undecided_tolerance=ro.undecided_tolerance, undecided_min_points=ro.undecided_min_points,
+                                undecided_period_tolerance=obc_cubature_undecided_period_tolerance === nothing ? nothing : ro.undecided_period_tolerance,
+                                undecided_run_start=ro.undecided_run_start, formulation=form, note=note,
+                                milp_time_limit=obc_cubature_milp_time_limit === nothing ? nothing : _obc_float_option(obc_cubature_milp_time_limit, "obc_cubature_milp_time_limit"; lo=0.0),
+                                ignored=(maxit=maxit, curb_retrench=curb_retrench, periodic_solution=periodic_solution,
+                                         periodic_solution_threshold=periodic_solution_threshold, periodic_solution_strict=periodic_solution_strict,
+                                         init_regime=init_regime, init_binding_indicator=init_binding_indicator,
+                                         reset_check_ahead_periods_in_new_period=reset_check_ahead_periods_in_new_period,
+                                         reset_regime_in_new_period=reset_regime_in_new_period, algo_truncation=algo_truncation))
+    end
+    if method == :news                              # LCP or regime formulation (obc_formulation; src/obc.jl)
+        form, note = _resolve_formulation(ob, formulation; selection=selection)
+        if form == :regime
+            obc_solver_options = merge(obc_solver_options, (formulation=:regime, formulation_note=note))
+        end
+        isempty(note) || (form == :regime ? info_once(ob.model, note) : warn_once(ob.model, note))
+    end
+    if method != :occbin                            # src/obc.jl: the same loop with an LCP solver instead of the regime iteration
+        return _simulate_obc(ob, shocks_in; method=method, horizon=_obc_horizon(obc_horizon), tol=obc_tol, raise=obc_raise,
+                             periods=periods, check_ahead_periods=check_ahead_periods, max_check_ahead_periods=max_check_ahead_periods,
+                             init=init, exo_pos=exo_pos, solver_options=obc_solver_options, fast_path=obc_fast_path, selection=selection,
+                             ignored=(maxit=maxit, curb_retrench=curb_retrench, periodic_solution=periodic_solution,
+                                      periodic_solution_threshold=periodic_solution_threshold, periodic_solution_strict=periodic_solution_strict,
+                                      init_regime=init_regime, init_binding_indicator=init_binding_indicator,
+                                      reset_check_ahead_periods_in_new_period=reset_check_ahead_periods_in_new_period,
+                                      reset_regime_in_new_period=reset_regime_in_new_period, algo_truncation=algo_truncation))
+    end
     k, n, n_exo, m = ob.k, ob.n, ob.n_exo, ob.model
     exo_idx = exo_pos === nothing ? collect(1:n_exo) : Int[_exo_index(m, p) for p in (exo_pos isa Union{AbstractString,Integer} ? [exo_pos] : exo_pos)]
     size(shocks_in, 2) == length(exo_idx) ||
@@ -412,6 +551,7 @@ function simulate(ob::Occbin, shocks_in::AbstractMatrix; periods::Integer=100, c
     first_rule(r) = isempty(r) ? (ob.P, ob.Q, zeros(n)) : r[1]
 
     for sp in 1:S
+        _obc_tick()
         changed, it, increased = true, 0, false
         is_periodic = is_loop = false
         guess_it = init_regime !== nothing && sp <= length(init_regime)
@@ -557,6 +697,7 @@ function simulate(ob::Occbin, shocks_in::AbstractMatrix; periods::Integer=100, c
         piecewise[sp, :] = y0
         bi = vcat(bi[2:end, :], falses(1, k))
     end
+    _obc_tick()
     n_periods > S && (piecewise[S+1:end, :] = z[2:n_periods-S+1, :])
 
     linear = Matrix{Float64}(undef, n_periods, n)
@@ -615,6 +756,7 @@ function mod_options(ob::Occbin)
             push!(unused, key)
         end
     end
+    merge!(out, _obc_mod_options(m))                 # options_.occbin.obc_method / obc_horizon (native lines, src/obc.jl)
     isempty(unused) || warn_once(m, "occbin_setup/occbin_solver options not implemented in JDyn (ignored): $(join(sort(unused), ", "))")
     isempty(filt) || warn_once(m, "occbin_setup options of the OccBin filters and smoother, not used by the simulation (they apply to " *
                                   "estimation and smoothing): $(join(sort(filt), ", "))")
@@ -717,7 +859,7 @@ function irf_occbin(ob::Occbin; periods::Integer=40, shocksize=nothing, exo_name
         (occursin("pos", s) || occursin("neg", s)) || throw(ArgumentError("unknown shock sign $s"))
     end
     sim = (; periods=periods, check_ahead_periods=check_ahead_periods, maxit=maxit, init_regime=init_regime,
-           replicate_dynare_bugs=replicate_dynare_bugs, kw...)
+           replicate_dynare_bugs=replicate_dynare_bugs, _obc_mod_options(m)..., kw...)
     base_shocks = zeros(periods + 1, ob.n_exo)
     base = simulate(ob, base_shocks; sim...)
     out = Dict{Tuple{String,String},NamedTuple{(:piecewise, :linear),Tuple{Matrix{Float64},Matrix{Float64}}}}()

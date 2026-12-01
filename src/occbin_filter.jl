@@ -333,7 +333,13 @@ mutable struct InversionFilterResult
     LIK::Float64
     lik::Vector{Float64}
     occbin::Union{Nothing,Occbin}
+    failure::Any                  # news solver: `ObcFailure` (why period `error_period` failed with code 304), else `nothing`
 end
+InversionFilterResult(f, r, E, s, rh, code, t, pen, LIK, lik, ob) = InversionFilterResult(f, r, E, s, rh, code, t, pen, LIK, lik, ob, nothing)
+
+"Hooks of the news solvers (src/obc_filter.jl); none for OccBin's own solver."
+begin_period!(::Any, t) = nothing
+failure_info(::Any) = nothing
 
 """
     inversion_filter(ob, data, obs_idx, err_index, options; rng) -> InversionFilterResult
@@ -344,7 +350,7 @@ them (Dynare's `IVF_shock_observable_mapping`). Each period is solved with `csol
 `solver.solve_tolf` on sum(|residual|)) from zero shocks, as Dynare's `dynare_solve` with `solve_algo = 3`.
 """
 function inversion_filter(ob::Occbin, data::AbstractMatrix, obs_idx::AbstractVector{<:Integer}, err_index::AbstractVector{<:Integer},
-                          o::Dict{String,Any}=copy(OCCBIN_FILTER_DEFAULTS); rng=Random.default_rng())
+                          o::Dict{String,Any}=copy(OCCBIN_FILTER_DEFAULTS); rng=Random.default_rng(), solver=nothing)
     T, nobs = size(data)
     n = ob.n
     sim = _occ_sim(o, "likelihood")
@@ -355,8 +361,10 @@ function inversion_filter(ob::Occbin, data::AbstractMatrix, obs_idx::AbstractVec
     errs = zeros(T, nobs)
     regimes = OccRegime[]
     init = zeros(n)
-    out(code, t, pen) = InversionFilterResult(errs, resids, Emat, stateval, regimes, code, t, pen, Inf, Float64[], ob)
+    out(code, t, pen) = InversionFilterResult(errs, resids, Emat, stateval, regimes, code, t, pen, Inf, Float64[], ob,
+                                              code == 304 ? failure_info(solver) : nothing)
     for t in 1:T
+        begin_period!(solver, t)
         inan = .!isnan.(view(data, t, :))
         cur = data[t, inan]
         oi, ep = obs_idx[inan], err_index[inan]
@@ -365,7 +373,8 @@ function inversion_filter(ob::Occbin, data::AbstractMatrix, obs_idx::AbstractVec
         function match(err)
             key = Vector{Float64}(err)
             haskey(cache, key) && return cache[key]
-            flag, res = _occ_solve(ob, reshape(key, 1, :), y0, sim; exo_pos=ep)
+            flag, res = solver === nothing ? _occ_solve(ob, reshape(key, 1, :), y0, sim; exo_pos=ep) :
+                        filter_solve(solver, reshape(key, 1, :), y0, ep)       # src/obc_filter.jl: obc_method = news
             r = if flag != 0
                 (fill(100.0, length(oi)), fill(NaN, length(oi), length(ep)), nothing, nothing, nothing)
             else

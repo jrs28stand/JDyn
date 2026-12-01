@@ -831,6 +831,7 @@ function occbin_solver!(ws::DynareWorkspace; options...)
         v = flat[key]
         kw[sym] = T === Bool ? _asbool(v) : T === Int ? Int(round(_asnum(v))) : _asnum(v)
     end
+    merge!(kw, _obc_flat_options(flat))              # obc_method, obc_horizon, obc_order, obc_cubature, ... (src/obc_filter.jl)
     r = simulate(ob; kw...)
     ws.state[:occbin_result] = r
     sim = MStruct()
@@ -843,6 +844,7 @@ function occbin_solver!(ws::DynareWorkspace; options...)
     sim.error_flag = 0.0
     occ = get(ws.oo_, "occbin", MStruct())
     occ.simul = sim
+    r.news === nothing || (occ.news = _news_struct(r.news))
     # occbin.unpack_simulations.m: the simulations by variable name (and the shocks used)
     lin, pw, sss = MStruct(), MStruct(), MStruct()
     for (i, v) in enumerate(ws.model.endo_names)
