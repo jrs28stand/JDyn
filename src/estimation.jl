@@ -1396,6 +1396,7 @@ end
 # optim options of each mode_compute, as dynare_minimize_objective.m reads them ("verbosity"/"SaveFiles": display only)
 const _OPTIM_KEYS = Dict(0 => String[], 4 => ["MaxIter", "TolFun", "NumgradEpsilon", "NumgradAlgorithm", "verbosity", "SaveFiles"],
     5 => ["MaxIter", "Hessian", "robust", "TolFun", "TolGstep", "TolGstepRel", "verbosity", "SaveFiles"],
+    3 => ["MaxIter", "MaxFunEvals", "TolFun", "TolX", "Display", "FinDiffType", "AutoScaling", "TypicalX", "FunValCheck"],
     7 => ["MaxIter", "MaxFunEvals", "TolFun", "TolX", "Display"],
     8 => ["MaxIter", "TolFun", "TolX", "MaxFunEvals", "MaxFunEvalFactor", "InitialSimplexSize", "verbosity"],
     9 => ["MaxIter", "TolFun", "TolX", "MaxFunEvals", "verbosity", "SaveFiles"])
@@ -1438,7 +1439,7 @@ function posterior_mode(est::Estimation; x0=est.x0, compute_hessian=nothing, mod
     compute_hessian = compute_hessian === nothing ? est.options["cova_compute"] != 0 : compute_hessian
     opt = _parse_optim_opt(est.options["optim_opt"])
     allowed = get(_OPTIM_KEYS, mode_compute, nothing)
-    allowed === nothing && throw(EstimationError("mode_compute=$mode_compute is not implemented (0, 4 csminwel, 5 newrat, 7 fminsearch, 8 simplex, 9 cmaes are)"))
+    allowed === nothing && throw(EstimationError("mode_compute=$mode_compute is not implemented (0, 3 fminunc, 4 csminwel, 5 newrat, 7 fminsearch, 8 simplex, 9 cmaes are)"))
     for k in keys(opt)
         # dynare_minimize_objective.m: an option the optimiser does not read (e.g. NumgradAlgorithm with newrat) only draws a warning
         k in allowed || @warn "optim option $k is not used by mode_compute=$mode_compute (Dynare warns 'Unknown option' and goes on; used: $(join(allowed, ", ")))"
@@ -1452,6 +1453,19 @@ function posterior_mode(est::Estimation; x0=est.x0, compute_hessian=nothing, mod
         xh === nothing && throw(EstimationError("csminwel: bad initial parameter"))
         x = xh
         success = retcode in (0, 1, 3, 6, 7)
+    elseif mode_compute == 3
+        # Dynare's case 3 under Octave: Octave's fminunc with optimset('MaxFunEvals',100000,'TolFun',1e-8,'TolX',1e-6) (src/fminunc_octave.jl)
+        fcn = th -> _dsge_likelihood(est, th)[1]
+        xh, _, info, out = fminunc_octave(fcn, x; maxiter=something(maxiter, get(opt, "MaxIter", 400)), maxfev=get(opt, "MaxFunEvals", 100000),
+            tolx=Float64(get(opt, "TolX", 1e-6)), tolf=Float64(something(tol, get(opt, "TolFun", 1e-8))),
+            central=lowercase(string(get(opt, "FinDiffType", "forward"))) == "central",
+            autoscale=lowercase(string(get(opt, "AutoScaling", "off"))) == "on")
+        x = xh
+        iters, nfev = out[1], out[3]
+        success = info in (1, 2, 3)
+        msg = Dict(1 => "gradient small", 2 => "step size small", 3 => "function change small", 0 => "iteration or function-evaluation limit reached",
+                   -3 => "trust region radius excessively small")[info]
+        msg = "fminunc: " * msg
     elseif mode_compute == 5
         Int(get(opt, "Hessian", 1)) == 1 || throw(EstimationError("newrat: only optim 'Hessian',1 (Dynare's default) is implemented"))
         # dsge_likelihood's fourth output: [-log prior; minus the log-likelihood contribution of each period]
