@@ -11,4 +11,4 @@ Not supported (warn once): surf/mesh/contour/hist/colormap/annotation/errorbar/f
 dseries plot (was silently a no-op), tex beyond Greek letters. Octave/MATLAB `plot` without hold resets title/labels.
 Workflow note: Revise via a fifo-fed long-lived julia session did not work for me (the session never became responsive);
 I used JDYN_PRECOMPILE_WORKLOAD=none and one-shot runs (~2 min precompile after src edits).
-Left: full suite result (see report), nothing else planned.
+Full suite: first run OOM-killed (exit 137, shared box) during test_parity2_results.jl with no failures before it; the last 4 files re-run alone, all passed. Left: nothing planned.
