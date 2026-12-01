@@ -189,5 +189,13 @@ v2 = var_list_;
         @test ws.vars["v1"] isa JDyn.Cell && ws.vars["v1"].shape == (2, 1) && ws.vars["v1"].items == ["a", "k"]
         @test ws.vars["v2"] isa JDyn.Cell && ws.vars["v2"].shape == (0, 0)
     end
-end
 
+    @testset "conditional_variance_decomposition_ME / variance_decomposition_ME (the file checks its own sums)" begin
+        f = joinpath(DYNARE_SRC, "tests", "conditional_variance_decomposition", "example1.mod")
+        if isfile(f)
+            d = mktempdir(); cp(f, joinpath(d, "example1.mod"))
+            ws = cd(d) do; with_logger(NullLogger()) do; JDyn.dynare(joinpath(d, "example1.mod")); end; end
+            @test haskey(ws.oo_, "conditional_variance_decomposition_ME")
+        end
+    end
+end

@@ -555,8 +555,13 @@ function _stoch_simul(ws, m, oo, var_list, shocks, rng)
             end
             isempty(mom.autocorr) || (oo.autocorr = _cellrow(mom.autocorr))
             mom.variance_decomposition === nothing || (oo.variance_decomposition = Matrix{Float64}(mom.variance_decomposition))
-            mom.conditional_variance_decomposition === nothing ||
-                (oo.conditional_variance_decomposition = Array{Float64}(mom.conditional_variance_decomposition))
+            mom.variance_decomposition_me === nothing || (oo.variance_decomposition_ME = Matrix{Float64}(mom.variance_decomposition_me))
+            if mom.conditional_variance_decomposition !== nothing
+                oo.conditional_variance_decomposition = Array{Float64}(mom.conditional_variance_decomposition)
+                # disp_th_moments.m: (nobs, nsteps, nexo + 1), or [] when there is no measurement error
+                oo.conditional_variance_decomposition_ME = mom.conditional_variance_decomposition_me === nothing ? zeros(0, 0) :
+                    Array{Float64}(mom.conditional_variance_decomposition_me)
+            end
             if periods == 0
                 isempty(mom.gamma_y) || (oo.gamma_y = Cell(Any[g === nothing ? zeros(0, 0) : g for g in mom.gamma_y], (length(mom.gamma_y), 1)))   # column, as Dynare
             else
