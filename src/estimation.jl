@@ -478,7 +478,6 @@ round_half_up(x) = Int(floor(x + 0.5))
 const _COSMETIC_EST = Set(["nograph", "nodisplay", "graph_format", "TeX", "tex", "nodiagnostic", "console_mode", "silent_optimizer",
     "plot_priors", "debug", "noprint", "no_graph.posterior", "graph_save_formats", "dirname", "verbosity", "mode_check.nolik",
     "mode_check.neighbourhood_size", "mode_check.symmetric_plots", "xls_sheet", "xls_range",
-    "fast_kalman_filter",       # Chandrasekhar recursions: the standard filter gives the same likelihood and smoother
     "lyapunov_db", "lyapunov_fp", "lyapunov_srs"])      # the method that solves the Lyapunov equation: JDyn has one, the solution is the same
 # options the code acts on
 const _HONOURED_EST = Set(["datafile", "first_obs", "nobs", "loglinear", "logdata", "prefilter", "presample", "lik_init",
@@ -492,9 +491,9 @@ const _HONOURED_EST = Set(["datafile", "first_obs", "nobs", "loglinear", "logdat
     "consider_only_observed", "posterior_max_subsample_draws", "heteroskedastic_filter",
     "mode_file", "load_mh_file", "mh_recover", "posterior_sampling_method", "posterior_sampler_options", "mcmc_jumping_covariance",
     "mh_tune_jscale", "mh_tune_guess", "load_results_after_load_mh", "dsge_var", "dsge_varlag", "endogenous_prior",
-    "mh_posterior_mode_estimation", "selected_variables_only"])
+    "mh_posterior_mode_estimation", "selected_variables_only", "fast_kalman_filter", "conditional_likelihood"])
 # preprocessor option names -> the names used here
-const _EST_ALIASES = Dict("posterior_sampler_options.posterior_sampling_method" => "posterior_sampling_method",
+const _EST_ALIASES = Dict("conditional_likelihood.status" => "conditional_likelihood", "posterior_sampler_options.posterior_sampling_method" => "posterior_sampling_method",
     "posterior_sampler_options.sampling_opt" => "posterior_sampler_options", "MCMC_jumping_covariance" => "mcmc_jumping_covariance",
     "mh_tune_jscale.target" => "mh_tune_jscale", "mh_tune_jscale.guess" => "mh_tune_guess")
 const _EST_DEFAULTS = Dict{String,Any}("datafile" => nothing, "first_obs" => 1, "nobs" => nothing, "loglinear" => false,
@@ -639,6 +638,13 @@ function Estimation(m::Model; data=nothing, allow_unsupported::Bool=false, state
         opts["lik_init"] == 2 && throw(EstimationError("options diffuse_filter, lik_init and/or kalman_algo have contradictory settings"))
         opts["lik_init"] = 3
     end
+    opts["fast_kalman_filter"] = _est_flag(get(opts, "fast_kalman_filter", false))
+    opts["conditional_likelihood"] = _est_flag(get(opts, "conditional_likelihood", false))
+    # dynare_estimation_init.m
+    opts["fast_kalman_filter"] && !(opts["kalman_algo"] in (0, 1, 3)) &&
+        throw(EstimationError("estimation option conflict: fast_kalman_filter is only available with kalman_algo = 0, 1 or 3"))
+    opts["fast_kalman_filter"] && _est_flag(get(opts, "heteroskedastic_filter", false)) &&
+        throw(EstimationError("estimation option conflict: \"heteroskedastic_filter\" incompatible with \"fast_kalman_filter\""))
     opts["kalman_algo"] in (0, 1, 2, 3, 4) || throw(EstimationError("kalman_algo=$(opts["kalman_algo"]) is not implemented"))
     (opts["kalman_algo"] in (1, 2) && opts["lik_init"] == 3) && throw(EstimationError("the diffuse filter needs kalman_algo 0, 3 or 4"))
     opts["lik_init"] in (1, 2, 3) || throw(EstimationError("lik_init=$(opts["lik_init"]) is not implemented"))
@@ -1170,6 +1176,7 @@ function _dsge_likelihood(est::Estimation, theta::AbstractVector; bounds=(est.lb
     Y = permutedims(est.data) .- ys[est.obs_decl]
     trend = _trend(est, params, est.nobs)
     trend === nothing || (Y = Y .- trend)
+    o["conditional_likelihood"] && return _conditional_likelihood(est, theta, T, R, Q, Hm, z, Y, with_lik, reject)
     QQ = R * Q * R'
     # heteroskedastic_filter (src/heteroskedastic.jl): the path of R Q_t R'; the initial covariance and the diffuse setup use the constant QQ
     het = _est_flag(o["heteroskedastic_filter"])
@@ -1234,7 +1241,16 @@ function _dsge_likelihood(est::Estimation, theta::AbstractVector; bounds=(est.lb
     Ys = Y[:, dp+1:end]
     LIK = 0.0
     lik = Float64[]
-    if algo == 1 || algo == 3
+    fast = o["fast_kalman_filter"] && (algo == 1 || algo == 3) && di === nothing && !het
+    if fast
+        # dsge_likelihood.m: Chandrasekhar recursions (kalman_filter_fast.m); diffuse periods are penalised (info 55)
+        dp > 0 && return reject(55, 0.1, "fast_kalman_filter with diffuse periods (info 55)")
+        LIK, lik = kalman_filter_fast(Ys, a, P, T, Hm, z; kalman_tol=kt, presample=pre, diffuse_periods=dp)
+        if isinf(LIK)
+            o["use_univariate_filters_if_singularity_is_detected"] || return reject(50, 0.1, "the forecast-error covariance is singular (info 50)")
+            algo = algo == 1 ? 2 : 4
+        end
+    elseif algo == 1 || algo == 3
         LIK, lik = kalman_filter(Ys, a, P, T, het ? QQf[:, :, dp+1:end] : QQ, Hm, z; kalman_tol=kt, riccati_tol=rt, presample=pre, diffuse_periods=dp,
                                  data_index=di, no_more_missing=nmm, rescale=o["rescale_prediction_error_covariance"])
         if isinf(LIK)
@@ -1270,6 +1286,57 @@ function _dsge_likelihood(est::Estimation, theta::AbstractVector; bounds=(est.lb
         return LIK - lnprior - lnpriormom, 0, 0.0, -LIK, lnprior, contrib
     end
     LIK - lnprior, 0, 0.0, -LIK, lnprior, contrib
+end
+
+"""
+`dsge_conditional_likelihood_1.m`: the likelihood of the data conditional on a zero initial state, the shocks being recovered from the
+observations (as many shocks as observed variables, no measurement error, no missing data).
+"""
+function _conditional_likelihood(est::Estimation, theta, T, R, Q, Hm, z, Y, with_lik, reject)
+    o = est.options
+    if any(Hm .!= 0) || !isempty(est.groups.cn) || !isempty(est.groups.cx)
+        throw(EstimationError("Option conditional_likelihood does not support declaration of measurement errors. " *
+              "You can specify the measurement errors in the model block directly by adding measurement equations."))
+    end
+    est.data_index === nothing || throw(EstimationError("Option conditional_likelihood is not compatible with missing observations."))
+    pp, rr = size(Y, 1), size(Q, 1)
+    pp == rr || throw(EstimationError("With conditional_likelihood the number of innovations must be equal to the number of observed varilables!"))
+    iQc = cholesky(Hermitian(inv(Q), :U)).U                              # chol(inv(Q))
+    A = R[z, :]
+    F = lu(A; check=false)
+    (any(iszero, diag(F.U)) || !all(isfinite, A)) && return reject(50, 0.1, "R(Z,:) is singular (info 50)")
+    # [L,U] = lu(A): A = P'LU, so U\(L\Y) = A\Y up to the permutation, which cancels in the determinant of the constant
+    const_ = -0.5 * rr * log(2pi) - log(abs(prod(diag(F.U)))) + sum(log, diag(iQc))
+    Ytild = A \ Y
+    Ttild = A \ T[z, :]
+    S = zeros(size(T, 1))
+    llik = zeros(size(Y, 2))
+    pre = o["presample"]
+    for t in 1:size(Y, 2)
+        eps_ = Ytild[:, t] - Ttild * S
+        S = T * S + R * eps_
+        if t > pre
+            u = iQc * eps_
+            llik[t] = const_ - 0.5 * dot(u, u)
+        end
+    end
+    LIK = -sum(llik)
+    isinf(LIK) && return reject(50, 0.1, "the conditional likelihood is infinite (info 50)")
+    isnan(LIK) && return reject(45, 0.1, "the conditional likelihood is NaN (info 45)")
+    est.last_filter = "conditional likelihood"
+    lnprior = logpdf(est.prior, theta)
+    if isinf(lnprior) || isnan(lnprior)
+        info = isnan(lnprior) ? 47 : 40
+        est.last_info = "the prior density is zero, infinite or NaN (info $info)"
+        est.last_info_code = info
+        return Inf, info, 0.1, -LIK, lnprior, Float64[]
+    end
+    if o["endogenous_prior"]
+        Pst = lyapunov_symm(T, R * Q * R'; qz_criterium=o["qz_criterium"], complex_threshold=o["lyapunov_complex_threshold"])[1]
+        lnpriormom = endogenous_log_prior(Y[:, est.no_more_missing:end], Pst, z, Hm)
+        return LIK - lnprior - lnpriormom, 0, 0.0, -LIK, lnprior, with_lik ? -llik[pre+1:end] : Float64[]
+    end
+    LIK - lnprior, 0, 0.0, -LIK, lnprior, with_lik ? -llik[pre+1:end] : Float64[]
 end
 
 """
