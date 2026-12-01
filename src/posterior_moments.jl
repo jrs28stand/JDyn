@@ -333,24 +333,50 @@ struct SeriesDistribution
     hpd_inf::Matrix{Float64}
     hpd_sup::Matrix{Float64}
     deciles::Array{Float64,3}
-    density::Union{Nothing,Array{Float64,4}}
+    density::Union{Nothing,Array{Float64,4},Vector{<:AbstractArray{Float64,3}}}   # a vector of per-variable arrays (LazyDensity) for long series
 end
+
+"""
+`oo_.<name>.density.<variable>` of a long series (gridpoints x 2 x periods) without holding it: the posterior kernel densities of
+the smoothed series of a 10,000-period sample are 82 MB per variable and Dynare stores ~30 of them (Octave's `accept_save` drops arrays of
+over 5e6 elements). A `LazyDensity` keeps the draws (draws x periods) and computes the very same array (`_posterior_density` of each period's
+draws) when it is read; one materialised array is cached, `Array(a)` copies it. Series with fewer than `LAZY_DENSITY_MIN` elements per
+variable stay ordinary arrays.
+"""
+struct LazyDensity <: AbstractArray{Float64,3}
+    sample::Matrix{Float64}          # draws x periods
+    gridpoints::Int
+end
+const LAZY_DENSITY_MIN = 2_000_000
+const _LD_CACHE = Ref{Any}(nothing)
+Base.size(a::LazyDensity) = (a.gridpoints, 2, size(a.sample, 2))
+Base.IndexStyle(::Type{LazyDensity}) = IndexCartesian()
+"The array `a` stands for (one is cached)."
+function materialize(a::LazyDensity)
+    c = _LD_CACHE[]
+    c !== nothing && c[1] === a && return c[2]::Array{Float64,3}
+    _LD_CACHE[] = nothing
+    out = fill(NaN, size(a))
+    for t in 1:size(a.sample, 2)
+        out[:, :, t] = _posterior_density(view(a.sample, :, t); ngrid=a.gridpoints)
+    end
+    _LD_CACHE[] = (a, out)
+    out
+end
+Base.getindex(a::LazyDensity, i::Int, j::Int, k::Int) = materialize(a)[i, j, k]
+Base.Array{Float64,3}(a::LazyDensity) = copy(materialize(a))
+Base.copy(a::LazyDensity) = copy(materialize(a))
+clear_lazy_density_cache!() = (_LD_CACHE[] = nothing; nothing)
 
 "`x` is (draws, periods, series)."
 function series_distribution(names, x::AbstractArray{Float64,3}, mh_conf_sig::Real; density::Bool=true, gridpoints::Int=512)
-    f = moment_family(x, mh_conf_sig; density=density, gridpoints=gridpoints)
-    SeriesDistribution(String.(names), f.mean, f.median, f.variance, f.hpd_inf, f.hpd_sup, permutedims(f.deciles, (3, 1, 2)),
-                       f.density === nothing ? nothing : permutedims(f.density, (3, 4, 1, 2)))
+    lazy = density && 2 * gridpoints * size(x, 2) >= LAZY_DENSITY_MIN
+    f = moment_family(x, mh_conf_sig; density=density && !lazy, gridpoints=gridpoints)
+    dens = f.density === nothing ? nothing : permutedims(f.density, (3, 4, 1, 2))
+    lazy && (dens = [LazyDensity(Matrix{Float64}(x[:, :, i]), gridpoints) for i in 1:size(x, 3)])
+    SeriesDistribution(String.(names), f.mean, f.median, f.variance, f.hpd_inf, f.hpd_sup, permutedims(f.deciles, (3, 1, 2)), dens)
 end
 
-"""
-Distributions of the smoothed and filtered objects of `prior_posterior_statistics` with `smoother` / `filtered_vars` /
-`filter_step_ahead`. `smoothed_variables`, `updated_variables`, `constant`, `trend`, `filtered_variables` are over the variables of the
-list, `smoothed_shocks` over all shocks, `smoothed_measurement_errors` over the observed variables (`SE_EOBS_<name>`; only when a
-measurement-error standard deviation is estimated), `trend_coeff` and `init_state` are one-period series. `filtered_k_step_ahead[k]` is
-the distribution of the k-step-ahead forecast; `filtered_k_step_ahead_mean` is Dynare's `FilteredVariablesKStepAhead` (steps x variables x
-(T + max step)) and `..._variances` its twin (Dynare 7.2 stores the means there too).
-"""
 Base.@kwdef struct PosteriorSmootherStatistics
     var_names::Vector{String}
     mh_conf_sig::Float64
@@ -417,6 +443,14 @@ function _draw_series(est::Estimation, res::SmootherResult, fsa::Vector{Int})
      constant=cst, trend=trend, trend_coeff=tcoef, init_state=init, filter_step_ahead=fa)
 end
 
+function _memtrace(tag)
+    get(ENV, "JDYN_MEMTRACE", "") == "" && return
+    GC.gc()
+    open("/tmp/memtrace.log", "a") do io
+        println(io, time(), " ", tag, " live=", round(Base.gc_live_bytes()/2^20), "MB maxrss=", round(Sys.maxrss()/2^20), "MB")
+    end
+end
+
 """
     posterior_smoother_statistics(est, mc=nothing; params=nothing, var_list, sub_draws, smoother, filtered_vars, filter_step_ahead,
         mh_conf_sig, density, drop, rng, keep_draws=false, smoother_kw...) -> PosteriorSmootherStatistics
@@ -456,7 +490,10 @@ function posterior_smoother_statistics(est::Estimation, mc::Union{Nothing,MCMCRe
     stores = []
     kw = Dict{Symbol,Any}(smoother_kw)
     isempty(fsa) || (kw[:filter_step_ahead] = srt)
+    _mt = _memtrace
+    _mt("smoother start")
     for k in 1:nd
+        k % 10 == 0 && _mt("draw $k")
         res = try
             smooth(m; estimation=est, theta=theta[k, :], kw...)
         catch e
@@ -465,28 +502,57 @@ function posterior_smoother_statistics(est::Estimation, mc::Union{Nothing,MCMCRe
         end
         push!(stores, _draw_series(est, res, srt))
     end
+    _mt("draws done")
     T = size(stores[1].smooth, 1)
-    stack(f) = permutedims(cat((getfield(s, f) for s in stores)...; dims=3), (3, 1, 2))     # (draws, T, n) from (T, n) pieces
-    stack1(f) = reshape(permutedims(reduce(hcat, [getfield(s, f) for s in stores])), nd, 1, :)  # (draws, 1, n) from n-vectors
+    # (draws, T, n) from the (T, n) pieces, filled in place (no cat / permutedims / index copies of the whole stack)
+    function stack(f, cols=nothing)
+        c = cols === nothing ? (1:size(getfield(stores[1], f), 2)) : cols
+        out = Array{Float64}(undef, nd, T, length(c))
+        for (d, s) in enumerate(stores)
+            a = getfield(s, f)
+            for (jj, j) in enumerate(c), t in 1:T
+                out[d, t, jj] = a[t, j]
+            end
+        end
+        out
+    end
+    # (draws, 1, n) from n-vectors
+    function stack1(f, cols=nothing)
+        c = cols === nothing ? (1:length(getfield(stores[1], f))) : cols
+        out = Array{Float64}(undef, nd, 1, length(c))
+        for (d, s) in enumerate(stores)
+            a = getfield(s, f)
+            for (jj, j) in enumerate(c)
+                out[d, 1, jj] = a[j]
+            end
+        end
+        out
+    end
     SD(nms, x) = series_distribution(nms, x, conf; density=dens_on, gridpoints=gp)
     kw2 = Dict{Symbol,Any}(:var_names => names, :mh_conf_sig => conf, :n_draws => nd, :params => theta, :filter_step_ahead => fsa)
     if smo
-        kw2[:smoothed_variables] = SD(names, stack(:smooth)[:, :, sel])
+        _mt("before SD")
+        kw2[:smoothed_variables] = SD(names, stack(:smooth, sel))
+        _mt("after smoothed_variables")
         kw2[:smoothed_shocks] = SD(m.exo_names, stack(:innov))
-        kw2[:trend_coeff] = SD(names, stack1(:trend_coeff)[:, :, sel])
-        kw2[:init_state] = SD(names, stack1(:init_state)[:, :, sel])
-        kw2[:constant] = SD(names, stack(:constant)[:, :, sel])
-        kw2[:trend] = SD(names, stack(:trend)[:, :, sel])
-        kw2[:updated_variables] = SD(names, stack(:update)[:, :, sel])
+        kw2[:trend_coeff] = SD(names, stack1(:trend_coeff, sel))
+        kw2[:init_state] = SD(names, stack1(:init_state, sel))
+        kw2[:constant] = SD(names, stack(:constant, sel))
+        kw2[:trend] = SD(names, stack(:trend, sel))
+        kw2[:updated_variables] = SD(names, stack(:update, sel))
         if !isempty(est.groups.vn)               # estimated measurement-error standard deviations
             kw2[:smoothed_measurement_errors] = SD(["SE_EOBS_$v" for v in est.varobs], stack(:error))
         end
     end
+    _mt("after smo SDs")
     fa = nothing
     if fv
         # (draws, steps in the user's order, n, T + max)
-        fa = permutedims(cat((s.filter_step_ahead for s in stores)...; dims=4), (4, 1, 2, 3))
-        fa = fa[:, [findfirst(==(k), srt) for k in fsa], :, :]
+        pick = [findfirst(==(k), srt) for k in fsa]
+        fa = Array{Float64}(undef, nd, length(fsa), size(stores[1].filter_step_ahead, 2), size(stores[1].filter_step_ahead, 3))
+        for (d, s) in enumerate(stores), (j, q) in enumerate(pick)
+            fa[d, j, :, :] = view(s.filter_step_ahead, q, :, :)
+        end
         mx = maximum(fsa)
         kw2[:filtered_variables] = SD(names, permutedims(fa[:, 1, sel, 2:1+T], (1, 3, 2)))
         means = zeros(length(fsa), length(names), T + mx)
@@ -500,6 +566,7 @@ function posterior_smoother_statistics(est::Estimation, mc::Union{Nothing,MCMCRe
         kw2[:filtered_k_step_ahead_mean] = means
         kw2[:filtered_k_step_ahead_variances] = copy(means)            # Dynare 7.2 stores the means here too
     end
+    _mt("after fv")
     if keep_draws
         d = Dict{String,Any}(string(f) => (f in (:trend_coeff, :init_state) ? stack1(f) : stack(f)) for f in (:smooth, :update, :innov, :constant, :trend, :trend_coeff, :init_state))
         stores[1].error === nothing || (d["error"] = stack(:error))
@@ -519,7 +586,11 @@ function _store_series!(S::MStruct, sd::SeriesDistribution; vector_density::Bool
         S["Mean"][nm] = _col(sd.mean[:, i]); S["Median"][nm] = _col(sd.median[:, i]); S["Var"][nm] = _col(sd.var[:, i])
         S["deciles"][nm] = Matrix{Float64}(sd.deciles[:, :, i])
         S["HPDinf"][nm] = _col(sd.hpd_inf[:, i]); S["HPDsup"][nm] = _col(sd.hpd_sup[:, i])
-        sd.density === nothing || (S["density"][nm] = Array{Float64,3}(sd.density[:, :, :, i]))
+        if sd.density isa AbstractVector
+            S["density"][nm] = sd.density[i]
+        elseif sd.density !== nothing
+            S["density"][nm] = Array{Float64,3}(sd.density[:, :, :, i])
+        end
     end
     S
 end

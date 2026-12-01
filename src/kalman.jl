@@ -233,7 +233,67 @@ function kalman_filter(Y::AbstractMatrix, a::AbstractVector, P::AbstractMatrix, 
     missing_obs && (P = tril(P) + tril(P, -1)')
     K = zeros(0, 0); iF = zeros(0, 0); log_dF = 0.0
     Hz = H
+    # Preallocated work matrices for the plain (no missing observations) multivariate recursion: the same BLAS calls with the same
+    # arguments as `T * (P - K * P[z, :]) * Tt + QQ` (a 3-argument `*` of square matrices is `(T * X) * Tt`), so the results are bit for bit
+    # those of the allocating code; only the temporaries are gone.
+    fastpath = !missing_obs && T isa Matrix{Float64} && QQ isa Matrix{Float64}
+    if fastpath
+        mm = size(T, 1); ppz = length(z)
+        Pz = Matrix{Float64}(undef, mm, ppz); Pr = Matrix{Float64}(undef, ppz, mm)
+        Kb = Matrix{Float64}(undef, mm, ppz); oldKb = Matrix{Float64}(undef, mm, ppz)
+        KP = Matrix{Float64}(undef, mm, mm); Xb = Matrix{Float64}(undef, mm, mm)
+        Y1 = Matrix{Float64}(undef, mm, mm); Pn = Matrix{Float64}(undef, mm, mm)
+        have_old = false
+        vb = Vector{Float64}(undef, ppz); iFv = Vector{Float64}(undef, ppz); Fb = Matrix{Float64}(undef, ppz, ppz)
+        Kv = Vector{Float64}(undef, mm); asum = Vector{Float64}(undef, mm); anew = Vector{Float64}(undef, mm)
+    end
     while notsteady && t <= smpl
+        if fastpath
+            @inbounds for i in 1:ppz
+                vb[i] = Y[i, t] - a[z[i]]
+            end
+            @inbounds for j in 1:ppz, i in 1:ppz
+                Fb[i, j] = P[z[i], z[j]] + H[i, j]
+            end
+            v = vb
+            res = _forecast_error_inverse(Fb, kalman_tol, rescale)
+            res === nothing && return Inf, lik
+            log_dF, iF = res
+            mul!(iFv, iF, vb)
+            lik[t] = log_dF + dot(vb, iFv) + ppz * LOG2PI
+            @inbounds for j in 1:ppz, i in 1:mm
+                Pz[i, j] = P[i, z[j]]
+            end
+            @inbounds for j in 1:mm, i in 1:ppz
+                Pr[i, j] = P[z[i], j]
+            end
+            mul!(Kb, Pz, iF)
+            mul!(KP, Kb, Pr)
+            @. Xb = P - KP
+            mul!(Y1, T, Xb)
+            mul!(Pn, Y1, Tt)
+            @. Pn = Pn + QQ
+            P, Pn = Pn, P
+            mul!(Kv, Kb, vb)
+            @. asum = a + Kv
+            mul!(anew, T, asum)
+            a, anew = anew, a
+            K = Kb
+            if !missing_obs || t >= no_more_missing
+                if !have_old
+                    notsteady = true
+                else
+                    mx = abs(Kb[1] - oldKb[1])
+                    @inbounds for q in 2:length(Kb)
+                        mx = max(mx, abs(Kb[q] - oldKb[q]))
+                    end
+                    notsteady = mx > riccati_tol
+                end
+                copyto!(oldKb, Kb); have_old = true
+            end
+            t += 1
+            continue
+        end
         if missing_obs
             d = data_index[t]
             if isempty(d)
