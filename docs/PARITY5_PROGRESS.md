@@ -108,3 +108,6 @@ the k-order library had to be copied into that worktree, it is an untracked buil
 - The same results come from a main checkout at b3ba286 (before the run_matlab driver commits), so they are older than the recent
   main changes; the classify run's "match" for them was not reproduced with the same reference store, comparator and scope file.
   Not fixed here (not trivial, not from parity5).
+
+Main 1bc55e5 (classification branch: docs and scope file only, no src changes) was merged afterwards; the full suite (all passed) ran on 32a9b95, before that merge.
+The classify agent's per-file "before" came from a store older than f40e8d3 and its sweeps may use different rng settings, so its 32 "regressions" are mostly not comparable.
