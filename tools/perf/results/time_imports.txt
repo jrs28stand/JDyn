@@ -1,0 +1,116 @@
+               ┌ 3.4 ms SuiteSparse_jll.__init__() 
+      4.2 ms  SuiteSparse_jll
+      1.3 ms  Serialization
+    187.0 ms  SparseArrays
+      0.8 ms  Printf
+      0.2 ms  Logging
+     30.2 ms  Dates
+      0.3 ms  UUIDs
+      0.7 ms  TOML
+      0.9 ms  Preferences
+      0.4 ms  PrecompileTools
+               ┌ 0.0 ms Parsers.__init__() 
+     20.0 ms  Parsers
+      3.1 ms  StructUtils
+     45.8 ms  JSON
+      0.3 ms  JSON → JSONSerializationExt
+               ┌ 0.0 ms Requires.__init__() 
+      0.8 ms  Requires
+      3.2 ms  Mmap
+      0.4 ms  Compat
+      0.2 ms  Compat → CompatLinearAlgebraExt
+      0.9 ms  MPIPreferences
+      0.5 ms  JLLWrappers
+               ┌ 0.1 ms CompilerSupportLibraries_jll.__init__() 
+      0.4 ms  CompilerSupportLibraries_jll
+               ┌ 0.1 ms nghttp2_jll.__init__() 
+      0.3 ms  nghttp2_jll
+               ┌ 0.7 ms OpenSSL_jll.__init__() 
+      0.9 ms  OpenSSL_jll
+               ┌ 0.2 ms LibSSH2_jll.__init__() 
+      0.4 ms  LibSSH2_jll
+               ┌ 0.0 ms Zlib_jll.__init__() 
+      0.2 ms  Zlib_jll
+               ┌ 1.7 ms LibCURL_jll.__init__() 
+      1.9 ms  LibCURL_jll
+               ┌ 0.4 ms aws_c_common_jll.__init__() 
+      0.8 ms  aws_c_common_jll
+               ┌ 0.2 ms aws_checksums_jll.__init__() 
+      0.5 ms  aws_checksums_jll
+               ┌ 0.1 ms aws_c_compression_jll.__init__() 
+      0.4 ms  aws_c_compression_jll
+               ┌ 0.5 ms s2n_tls_jll.__init__() 
+      0.9 ms  s2n_tls_jll
+               ┌ 0.2 ms aws_c_cal_jll.__init__() 
+      0.6 ms  aws_c_cal_jll
+               ┌ 13.1 ms aws_c_io_jll.__init__() 98.31% compilation time
+     13.5 ms  aws_c_io_jll 96.01% compilation time
+               ┌ 0.4 ms aws_c_http_jll.__init__() 
+      0.8 ms  aws_c_http_jll
+               ┌ 0.1 ms aws_c_sdkutils_jll.__init__() 
+      0.5 ms  aws_c_sdkutils_jll
+               ┌ 0.2 ms aws_c_auth_jll.__init__() 
+      0.5 ms  aws_c_auth_jll
+               ┌ 0.3 ms aws_c_s3_jll.__init__() 
+      0.6 ms  aws_c_s3_jll
+               ┌ 0.2 ms libaec_jll.__init__() 
+      0.5 ms  libaec_jll
+      0.5 ms  LazyJLLWrappers
+               ┌ 22.4 ms Libiconv_jll.__init__() 99.40% compilation time
+     22.9 ms  Libiconv_jll 97.27% compilation time
+               ┌ 4.5 ms XML2_jll.__init__() 88.39% compilation time
+      5.1 ms  XML2_jll 79.14% compilation time
+               ┌ 0.1 ms Xorg_libpciaccess_jll.__init__() 
+      0.5 ms  Xorg_libpciaccess_jll
+               ┌ 0.1 ms Hwloc_jll.__init__() 
+      0.5 ms  Hwloc_jll
+               ┌ 0.7 ms MPICH_jll.__init__() 
+      1.1 ms  MPICH_jll
+               ┌ 3.1 ms HDF5_jll.__init__() 
+      4.1 ms  HDF5_jll
+               ┌ 0.1 ms HDF5.API.__init__() 
+               ├ 0.1 ms HDF5.Drivers.__init__() 
+               ├ 6.4 ms HDF5.__init__() 96.94% compilation time
+     32.2 ms  HDF5 19.22% compilation time
+      2.3 ms  StringEncodings
+      0.6 ms  DataAPI
+      0.2 ms  Future
+      5.8 ms  PooledArrays
+      0.2 ms  DataValueInterfaces
+      0.1 ms  IteratorInterfaceExtensions
+      0.2 ms  TableTraits
+      3.4 ms  OrderedCollections
+      7.1 ms  Tables
+      0.3 ms  StructUtils → StructUtilsTablesExt
+      2.5 ms  TranscodingStreams
+      0.9 ms  CodecZlib
+      4.5 ms  MAT
+      3.1 ms  ADTypes
+      0.9 ms  Statistics
+      0.4 ms  StatsAPI
+      1.4 ms  Distances
+               ┌ 0.0 ms DifferentiationInterface.__init__() 
+      3.3 ms  DifferentiationInterface
+      1.0 ms  ArrayInterface
+      1.4 ms  FiniteDiff
+      0.8 ms  DifferentiationInterface → DifferentiationInterfaceFiniteDiffExt
+      2.1 ms  NLSolversBase
+               ┌ 0.1 ms OpenLibm_jll.__init__() 
+      0.4 ms  OpenLibm_jll
+      0.5 ms  NaNMath
+      1.6 ms  LineSearches
+      0.3 ms  Reexport
+      1.1 ms  NLsolve
+      0.3 ms  Statistics → SparseArraysExt
+      0.2 ms  Distances → DistancesSparseArraysExt
+      0.3 ms  DifferentiationInterface → DifferentiationInterfaceSparseArraysExt
+      0.3 ms  ArrayInterface → ArrayInterfaceSparseArraysExt
+      0.3 ms  FiniteDiff → FiniteDiffSparseArraysExt
+      6.8 ms  IrrationalConstants
+               ┌ 0.0 ms DocStringExtensions.__init__() 
+      3.0 ms  DocStringExtensions
+      0.6 ms  LogExpFunctions
+               ┌ 0.4 ms OpenSpecFun_jll.__init__() 
+      0.9 ms  OpenSpecFun_jll
+      7.5 ms  SpecialFunctions
+   2075.8 ms  JDyn

@@ -1,0 +1,128 @@
+Precompiling packages...
+    616.8 ms  ✓ OpenSSL_jll
+    470.6 ms  ✓ Unicode
+    581.1 ms  ✓ NetworkOptions
+  17750.7 ms  ✓ StyledStrings
+    438.5 ms  ✓ UUIDs
+    463.1 ms  ✓ Logging
+    572.3 ms  ✓ Zlib_jll
+   2700.5 ms  ✓ ArgTools
+    782.6 ms  ✓ Base64
+    564.3 ms  ✓ CompilerSupportLibraries_jll
+    416.8 ms  ✓ MozillaCACerts_jll
+    479.6 ms  ✓ nghttp2_jll
+    500.6 ms  ✓ LibSSH2_jll
+    705.1 ms  ✓ Printf
+   4399.4 ms  ✓ JuliaSyntaxHighlighting
+    926.8 ms  ✓ Tar
+    719.3 ms  ✓ p7zip_jll
+    591.5 ms  ✓ LibGit2_jll
+    475.7 ms  ✓ LibCURL_jll
+   4253.5 ms  ✓ Dates
+   9276.8 ms  ✓ Markdown
+   3553.0 ms  ✓ LibGit2
+    646.4 ms  ✓ LibCURL
+    552.2 ms  ✓ TOML
+   5996.3 ms  ✓ Downloads
+ 120483.6 ms  ✓ Pkg
+  26 dependencies successfully precompiled in 179 seconds
+┌ Warning: The project dependencies or compat requirements have changed since the manifest was last resolved.
+│ It is recommended to `Pkg.resolve()` or consider `Pkg.update()` if necessary.
+└ @ Pkg.API ~/jl/env/share/julia/stdlib/v1.12/Pkg/src/API.jl:1322
+  Installing 1 artifacts
+   Installed artifact korder            16.6 MiB
+Precompiling packages...
+   1841.0 ms  ✓ OrderedCollections
+    409.2 ms  ✓ DataValueInterfaces
+    611.3 ms  ✓ Serialization
+    483.7 ms  ✓ OpenLibm_jll
+    440.3 ms  ✓ Reexport
+   1236.4 ms  ✓ DocStringExtensions
+    529.1 ms  ✓ Statistics
+   2631.7 ms  ✓ IrrationalConstants
+   1809.9 ms  ✓ ConstructionBase
+    548.2 ms  ✓ Adapt
+    499.8 ms  ✓ IteratorInterfaceExtensions
+    473.4 ms  ✓ DataAPI
+    511.2 ms  ✓ StatsAPI
+    601.7 ms  ✓ Mmap
+    565.3 ms  ✓ SuiteSparse_jll
+   4243.9 ms  ✓ MacroTools
+    483.1 ms  ✓ Future
+    518.2 ms  ✓ StaticArraysCore
+    610.3 ms  ✓ TranscodingStreams
+    743.8 ms  ✓ Requires
+   2429.9 ms  ✓ StructUtils
+   1662.6 ms  ✓ Compat
+    803.9 ms  ✓ Preferences
+   2776.4 ms  ✓ InteractiveUtils
+    862.2 ms  ✓ LazyArtifacts
+   2080.7 ms  ✓ NaNMath
+    683.8 ms  ✓ LogExpFunctions
+    479.7 ms  ✓ ConstructionBase → ConstructionBaseLinearAlgebraExt
+   1793.1 ms  ✓ ArrayInterface
+    465.3 ms  ✓ TableTraits
+   2026.0 ms  ✓ Distances
+   5116.1 ms  ✓ SparseArrays
+    594.6 ms  ✓ PooledArrays
+    524.7 ms  ✓ CodecZlib
+    476.4 ms  ✓ StructUtils → StructUtilsStaticArraysCoreExt
+    530.8 ms  ✓ Compat → CompatLinearAlgebraExt
+    712.2 ms  ✓ MPIPreferences
+    597.9 ms  ✓ PrecompileTools
+    656.3 ms  ✓ JLLWrappers
+    537.8 ms  ✓ LazyJLLWrappers
+   6682.7 ms  ✓ Test
+   1581.2 ms  ✓ Setfield
+    425.0 ms  ✓ ArrayInterface → ArrayInterfaceStaticArraysCoreExt
+   2340.2 ms  ✓ Tables
+    718.5 ms  ✓ Statistics → SparseArraysExt
+    618.2 ms  ✓ Adapt → AdaptSparseArraysExt
+    670.7 ms  ✓ ArrayInterface → ArrayInterfaceSparseArraysExt
+    706.9 ms  ✓ Distances → DistancesSparseArraysExt
+   1051.9 ms  ✓ ADTypes
+  31921.0 ms  ✓ Parsers
+   1340.5 ms  ✓ MicrosoftMPI_jll
+    608.2 ms  ✓ dlfcn_win32_jll
+    697.7 ms  ✓ aws_c_common_jll
+   1262.6 ms  ✓ MPItrampoline_jll
+    739.2 ms  ✓ Xorg_libpciaccess_jll
+    725.1 ms  ✓ OpenSpecFun_jll
+    804.2 ms  ✓ libaec_jll
+    798.7 ms  ✓ s2n_tls_jll
+   2303.3 ms  ✓ Libiconv_jll
+    832.4 ms  ✓ FiniteDiff
+    494.1 ms  ✓ StructUtils → StructUtilsTablesExt
+   2577.4 ms  ✓ DifferentiationInterface
+    514.4 ms  ✓ ADTypes → ADTypesConstructionBaseExt
+  22990.6 ms  ✓ JSON
+    928.5 ms  ✓ aws_checksums_jll
+    786.8 ms  ✓ aws_c_cal_jll
+    636.6 ms  ✓ aws_c_sdkutils_jll
+    704.2 ms  ✓ aws_c_compression_jll
+   2782.4 ms  ✓ SpecialFunctions
+    607.3 ms  ✓ StringEncodings
+    768.7 ms  ✓ XML2_jll
+    696.4 ms  ✓ FiniteDiff → FiniteDiffSparseArraysExt
+    598.6 ms  ✓ DifferentiationInterface → DifferentiationInterfaceFiniteDiffExt
+    685.7 ms  ✓ DifferentiationInterface → DifferentiationInterfaceSparseArraysExt
+    691.1 ms  ✓ JSON → JSONSerializationExt
+    964.2 ms  ✓ aws_c_io_jll
+   1105.4 ms  ✓ Hwloc_jll
+   2175.7 ms  ✓ NLSolversBase
+    728.9 ms  ✓ aws_c_http_jll
+   1177.7 ms  ✓ MPIABI_jll
+   1270.1 ms  ✓ OpenMPI_jll
+    911.1 ms  ✓ MPICH_jll
+   1837.4 ms  ✓ LineSearches
+    621.3 ms  ✓ aws_c_auth_jll
+    541.6 ms  ✓ mpif_jll
+    975.5 ms  ✓ NLsolve
+    756.7 ms  ✓ aws_c_s3_jll
+   1367.5 ms  ✓ HDF5_jll
+   9662.2 ms  ✓ HDF5
+   2148.4 ms  ✓ MAT
+ 122169.2 ms  ✓ JDyn
+  91 dependencies successfully precompiled in 287 seconds. 26 already precompiled.
+  24 dependencies precompiled but different versions are currently loaded (ArgTools, Base64, Dates, Downloads, JuliaSyntaxHighlighting, LibCURL, LibCURL_jll, LibGit2, LibGit2_jll, LibSSH2_jll, Logging, Markdown, MozillaCACerts_jll, NetworkOptions, OpenSSL_jll, Pkg, Printf, StyledStrings, TOML, Tar, UUIDs, Zlib_jll, nghttp2_jll and p7zip_jll). Restart julia to access the new versions. Otherwise, 55 dependents of these packages may trigger further precompilation to work with the unexpected versions.
+precompile-all-deps+JDyn workload=none (fresh depot, 1 task) rc=0 wall=476.7s cpu=467.9s maxrss=1973MB

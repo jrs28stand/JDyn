@@ -1,0 +1,16 @@
+ 158686.2 ms  ✓ JDyn
+precompile JDyn E5 hub-cut in _run_in_place! (order1) rc=0 wall=161.6s cpu=160.2s maxrss=2243MB loadavg_at_start=0.44 julia_procs_at_start=2
+CASE load: load=1.67s case=0.04s compile_in_case=0.04s (of which recompile 0.0s)
+CASE load second call: 0.03s
+E5-hubcut/load rc=0 wall=2.0s cpu=2.0s maxrss=448MB loadavg_at_start=0.99 julia_procs_at_start=2
+CASE w_o1: load=1.63s case=10.74s compile_in_case=10.67s (of which recompile 0.03s)
+CASE w_o1 second call: 0.29s
+E5-hubcut/w_o1 rc=0 wall=12.9s cpu=12.8s maxrss=589MB loadavg_at_start=0.99 julia_procs_at_start=2
+CASE fs_est: load=1.5s case=83.81s compile_in_case=83.23s (of which recompile 0.03s)
+CASE fs_est second call: 0.92s
+E5-hubcut/fs_est rc=0 wall=86.5s cpu=85.9s maxrss=1592MB loadavg_at_start=0.99 julia_procs_at_start=2
+  16908.6 ms  ✓ JDyn
+precompile JDyn E5 hub-cut (none) rc=0 wall=19.6s cpu=19.5s maxrss=544MB loadavg_at_start=1.00 julia_procs_at_start=2
+CASE w_o1: load=0.68s case=78.64s compile_in_case=78.57s (of which recompile 0.0s)
+CASE w_o1 second call: 0.35s
+E5-hubcut/w_o1 rc=0 wall=80.1s cpu=79.5s maxrss=1659MB loadavg_at_start=1.06 julia_procs_at_start=2

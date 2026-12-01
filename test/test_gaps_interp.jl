@@ -8,6 +8,7 @@ const _GDIR = joinpath(@__DIR__, "ref_gaps", "cases")
 
 function _gsame(got, want)
     got isa JDyn.MDates && (got = reshape((got.time .- 1) ./ got.freq, :, 1))
+    got isa JDyn.CharMat && (got = got.a)
     g = got isa AbstractString ? reshape(Float64[Float64(c) for c in got], 1, :) : got isa Union{Real,Bool} ? fill(Float64(got), 1, 1) : Array{Float64}(got)
     w = want isa AbstractString ? reshape(Float64[Float64(c) for c in want], 1, :) : want isa Union{Real,Bool} ? fill(Float64(want), 1, 1) : Array{Float64}(want)
     (length(g) == 0 && length(w) == 0) && return true
@@ -37,7 +38,8 @@ end
                                        ("pydyn_nd", nothing, 10, Int[]), ("pydyn_blk1", nothing, 30, [187]),
                                        ("pydyn_rng", :octave, 10, Int[]),
                                        # parity4: pydyn's regexp/intersect/cell2mat, model-folder file queries, chol/sparse/cellfun sets
-                                       ("pydyn_fn", nothing, 9, Int[]), ("pydyn_files", nothing, 4, Int[]), ("pydyn_mi", nothing, 0, Int[]))
+                                       ("pydyn_fn", nothing, 9, Int[]), ("pydyn_files", nothing, 4, Int[]), ("pydyn_mi", nothing, 0, Int[]),
+                                       ("pydyn_char", nothing, 2, Int[]))
         dir = nothing
         if name == "pydyn_files"       # the Octave reference ran in a folder with f.txt and sub/g.mat (r_pydyn_files.m)
             dir = mktempdir(); mkpath(joinpath(dir, "sub")); write(joinpath(dir, "f.txt"), "x\n"); write(joinpath(dir, "sub", "g.mat"), "y\n")

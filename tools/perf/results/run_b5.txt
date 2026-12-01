@@ -1,0 +1,9 @@
+CASE load: load=0.55s case=0.03s compile_in_case=0.03s (of which recompile 0.0s)
+CASE load second call: 0.02s
+none-fixed/load rc=0 wall=0.9s cpu=0.9s maxrss=382MB loadavg_at_start=0.78 julia_procs_at_start=2
+CASE w_o1: load=0.58s case=109.58s compile_in_case=109.5s (of which recompile 0.0s)
+CASE w_o1 second call: 0.42s
+none-fixed/w_o1 rc=0 wall=111.1s cpu=109.5s maxrss=2212MB loadavg_at_start=0.78 julia_procs_at_start=2
+CASE fs_est: load=0.65s case=163.65s compile_in_case=162.94s (of which recompile 0.0s)
+CASE fs_est second call: 1.26s
+none-fixed/fs_est rc=0 wall=166.0s cpu=163.5s maxrss=2213MB loadavg_at_start=1.00 julia_procs_at_start=2
