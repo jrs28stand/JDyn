@@ -894,6 +894,14 @@ seed 0 like Dynare's 'default'; `set_dynare_seed(...)` lines of the file act as 
 the stream). The draws are Julia's, reproducible run to run but not MATLAB's: see docs/RESULTS.md, "Random draws".
 """
 function dynare(modfile::AbstractString; output=nothing, shocks=Dict{Int,Any}(), rng=nothing, seed=nothing, particle_rng=nothing, mcmc_rng=nothing, _json_dir=nothing, plots::Bool=false, plots_backend::Symbol=:auto, random::Symbol=:julia, graphics::Union{Nothing,Symbol}=nothing, kw...)
+    _dynare(modfile, output, shocks, rng, seed, particle_rng, mcmc_rng, _json_dir, plots, plots_backend, random, graphics, kw)
+end
+
+# The body of dynare() is not specialised on the types of the keyword values (`_json_dir::String` in the precompile workload,
+# `Nothing` in a user's call, ...): the image then holds the one compiled method both calls use.
+function _dynare(modfile::AbstractString, @nospecialize(output), @nospecialize(shocks), @nospecialize(rng), @nospecialize(seed),
+                 @nospecialize(particle_rng), @nospecialize(mcmc_rng), @nospecialize(_json_dir), plots::Bool, plots_backend::Symbol,
+                 random::Symbol, graphics::Union{Nothing,Symbol}, @nospecialize(kw))
     random in (:julia, :octave) || throw(ArgumentError("random must be :julia (default) or :octave"))
     if output === nothing
         # derivatives up to the highest order a stoch_simul statement asks for (Dynare's default is 2)
