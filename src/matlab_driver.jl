@@ -77,31 +77,44 @@ post-processes `oo_`. The script runs in JDyn's MATLAB interpreter; each `dynare
 are cleared first, as Dynare does; with it they are visible to the `.mod` file's MATLAB lines. Code the interpreter
 cannot follow stops with an error naming it.
 
-Returns the script's final variables (a `Dict`) and the DynareWorkspace of each `dynare` call. With `mod` (a module)
+MATLAB graphics (`figure`, `plot`, `subplot`, `hold`, `title`, `legend`, `print`, `saveas`, ...) in the script, in the
+functions it calls and in the `.mod` file's MATLAB lines build a figure model; with Plots.jl loaded (`using Plots`) it is
+drawn, and `print('-dpng', f)`, `saveas(gcf, f)` and `exportgraphics` write png, pdf, eps or svg files. `graphics` says what
+happens to the figures: `:auto` (default: display them at `drawnow`/`pause`/the end of the script when the session is
+interactive and Plots is loaded), `:display` (display even when not interactive), `:files` (only write the files that
+`print`/`saveas` ask for), `:off` (no display, no files). Without Plots nothing is drawn and `print`/`saveas` refuse.
+
+Returns the script's final variables (a `Dict`), the DynareWorkspace of each `dynare` call and `figures`, the figure
+model of the script (`JDyn.GFigure`s). With `mod` (a module)
 the variables are also defined there; `@run_matlab "driver.m"` does that in your session.
 """
-function run_matlab(script::AbstractString; variables=Dict{String,Any}(), mod::Union{Nothing,Module}=nothing, kw...)
+function run_matlab(script::AbstractString; variables=Dict{String,Any}(), mod::Union{Nothing,Module}=nothing, graphics::Symbol=:auto, kw...)
     path = abspath(script)
     isfile(path) || throw(ArgumentError("no file $script"))
     kwd = Dict{Symbol,Any}(kw)
     kwd[:_workspaces] = Any[]
     old = _DRIVER_KW[]
     _DRIVER_KW[] = kwd
+    figs = GFigure[]
     vars = try
         cd(dirname(path)) do
             I = Interp(dirname(path))
             merge!(I.base.vars, Dict{String,Any}(variables))
             body, funcs = mparse(read(path, String))
             I.base.funcs = funcs
-            try
-                exec_block(I, body, I.base)
-            catch e
-                e isa ReturnSig || rethrow()
+            out, figs_ = _with_graphics(I, graphics) do
+                try
+                    exec_block(I, body, I.base)
+                catch e
+                    e isa ReturnSig || rethrow()
+                end
+                out = copy(I.base.vars)
+                for nm in HOST_GLOBALS
+                    haskey(I.globals, nm) && (out[nm] = I.globals[nm])
+                end
+                out
             end
-            out = copy(I.base.vars)
-            for nm in HOST_GLOBALS
-                haskey(I.globals, nm) && (out[nm] = I.globals[nm])
-            end
+            figs = figs_
             out
         end
     finally
@@ -109,7 +122,7 @@ function run_matlab(script::AbstractString; variables=Dict{String,Any}(), mod::U
     end
     wss = kwd[:_workspaces]
     mod === nothing || _define_in(mod, vars)
-    (vars=vars, workspaces=wss)
+    (vars=vars, workspaces=wss, figures=figs)
 end
 
 function _define_in(mod::Module, vars)

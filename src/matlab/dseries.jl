@@ -580,7 +580,7 @@ end
 dm!("dseries", "isnan") do I, a, nout; ret(isnan.(a[1].data)); end
 dm!("dseries", "isinf") do I, a, nout; ret(isinf.(a[1].data)); end
 dm!("dseries", "isreal") do I, a, nout; true; end
-dm!("dseries", "disp", "display", "plot") do I, a, nout; Any[]; end
+dm!("dseries", "disp", "display") do I, a, nout; Any[]; end
 
 # ---- first and last observed periods
 function _complete_rows(o)
