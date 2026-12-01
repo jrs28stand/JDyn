@@ -541,6 +541,7 @@ mutable struct Estimation
     last_info::String
     last_filter::String
     last_info_code::Int
+    solve_cache::Any                   # `steady_state_reuse`: the last (key, steady state and first-order solution), see `solve`
 end
 
 """
@@ -675,7 +676,7 @@ function Estimation(m::Model; data=nothing, allow_unsupported::Bool=false, state
     est = Estimation(m, opts, varobs, obs_decl, String[], Float64[], Float64[], Float64[], Prior(Int[], Float64[], Float64[]),
                      Float64[], 0, (vx=Any[], vn=Any[], cx=Any[], cn=Any[], p=Any[]), zeros(0, 0), zeros(0, 0), zeros(0, 0), zeros(0, 0), Tuple{Int,Int}[],
                      Int[], Int[], Int[], Int[], Int[], Int[], trues(0), nothing, zeros(0, 0), zeros(0, 0), 0, nothing, 1,
-                     unsupported, "", "", 0)
+                     unsupported, "", "", 0, nothing)
     _setup_parameters!(est)
     _setup_state_space!(est)
     _setup_trends!(est)
@@ -956,6 +957,9 @@ function model_params(est::Estimation, theta::AbstractVector)
     p
 end
 
+"`steady_state_reuse` (default on; `JDyn.STEADY_STATE_REUSE[] = false` recomputes at every evaluation, as Dynare does; same name as pydyn)."
+const STEADY_STATE_REUSE = Ref(get(ENV, "JDYN_STEADY_STATE_REUSE", "1") != "0")
+
 # ------------------------------------------------------------------ state space
 function _setup_state_space!(est::Estimation)
     m = est.model
@@ -981,12 +985,27 @@ under `loglinear`) and the parameter vector actually used. Throws `SteadyStateEr
 function solve(est::Estimation, theta::AbstractVector)
     m = est.model
     o = est.options
-    sol = first_order(m; params=model_params(est, theta), qz_criterium=o["qz_criterium"], loglinear=o["loglinear"])
+    # steady_state_reuse (default on, exact): the steady state and the first-order solution are a function of the model parameters only (the steady
+    # state does not start from the previous evaluation: it uses the initial values of the .mod file), so an evaluation that moves only the
+    # standard deviations / correlations of the shocks and measurement errors (a coordinate of a numerical gradient or Hessian, a Gibbs-type
+    # step) reuses the previous solution bit for bit. The key holds everything the solution reads; arrays are returned as stored.
+    pm = model_params(est, theta)
+    key = nothing
+    if STEADY_STATE_REUSE[]
+        key = (pm, exo_steady(m), _initval_vector(m), o["qz_criterium"], o["loglinear"], qz_zero_threshold(m))
+        c = est.solve_cache
+        if c !== nothing && isequal(c[1], key)
+            return c[2]
+        end
+    end
+    sol = first_order(m; params=pm, qz_criterium=o["qz_criterium"], loglinear=o["loglinear"])
     pfin = isfinite.(sol.params)
     haskey(m.ip, "dsge_prior_weight") && (pfin[m.ip["dsge_prior_weight"]] = true)      # dsge_var=Inf: an infinite weight is legitimate
     all(pfin) || throw(SteadyStateError("parameters are NaN or Inf after the steady-state computation"))
     (all(isfinite, sol.G) && all(isfinite, sol.H)) || throw(BlanchardKahnError("the decision rule contains NaN or Inf"))
-    sol.ys, sol.G, sol.H, sol.params
+    out = (sol.ys, sol.G, sol.H, sol.params)
+    key === nothing || (est.solve_cache = (key, out))
+    out
 end
 
 "Matrices of the filter at `theta`: `T`, `R`, `Q`, `H`, observation index `z`, measurement-equation `constant`, steady state and parameters."

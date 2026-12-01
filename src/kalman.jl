@@ -244,15 +244,23 @@ function kalman_filter(Y::AbstractMatrix, a::AbstractVector, P::AbstractMatrix, 
         KP = Matrix{Float64}(undef, mm, mm); Xb = Matrix{Float64}(undef, mm, mm)
         Y1 = Matrix{Float64}(undef, mm, mm); Pn = Matrix{Float64}(undef, mm, mm)
         have_old = false
+        vb = Vector{Float64}(undef, ppz); iFv = Vector{Float64}(undef, ppz); Fb = Matrix{Float64}(undef, ppz, ppz)
+        Kv = Vector{Float64}(undef, mm); asum = Vector{Float64}(undef, mm); anew = Vector{Float64}(undef, mm)
     end
     while notsteady && t <= smpl
         if fastpath
-            v = Y[:, t] - a[z]
-            F = P[z, z] + H
-            res = _forecast_error_inverse(F, kalman_tol, rescale)
+            @inbounds for i in 1:ppz
+                vb[i] = Y[i, t] - a[z[i]]
+            end
+            @inbounds for j in 1:ppz, i in 1:ppz
+                Fb[i, j] = P[z[i], z[j]] + H[i, j]
+            end
+            v = vb
+            res = _forecast_error_inverse(Fb, kalman_tol, rescale)
             res === nothing && return Inf, lik
             log_dF, iF = res
-            lik[t] = log_dF + dot(v, iF * v) + length(z) * LOG2PI
+            mul!(iFv, iF, vb)
+            lik[t] = log_dF + dot(vb, iFv) + ppz * LOG2PI
             @inbounds for j in 1:ppz, i in 1:mm
                 Pz[i, j] = P[i, z[j]]
             end
@@ -266,7 +274,10 @@ function kalman_filter(Y::AbstractMatrix, a::AbstractVector, P::AbstractMatrix, 
             mul!(Pn, Y1, Tt)
             @. Pn = Pn + QQ
             P, Pn = Pn, P
-            a = T * (a + Kb * v)
+            mul!(Kv, Kb, vb)
+            @. asum = a + Kv
+            mul!(anew, T, asum)
+            a, anew = anew, a
             K = Kb
             if !missing_obs || t >= no_more_missing
                 if !have_old

@@ -54,6 +54,7 @@ if WHAT == "b11"
     est = JDyn.Estimation(m; statement=0, data=table, first_obs=1, presample=4, lik_init=2, prefilter=0)
     @printf("b11 setup %.2f s; %d states, %d estimated parameters, %d obs, %d periods\n", time() - t0, length(m.endo_names), est.n, length(est.varobs), est.nobs)
     th = Float64.(est.x0)
+    JDyn.STEADY_STATE_REUSE[] = false        # time the whole evaluation (steady state and solution included), not a cache hit
     JDyn.log_likelihood(est, th); println("last_info: ", est.last_info, " x0 len ", length(th))
     ll = timed(() -> JDyn.log_likelihood(est, th), "b11 loglik"; n=NW * 10)
     println("b11 FINGERPRINT loglik=", ll, " bits=", bits(ll))
