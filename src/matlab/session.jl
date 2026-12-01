@@ -602,7 +602,7 @@ function ss_params(s::ModSession)
             idx = Set(m.ip[n] for n in names if haskey(m.ip, n))
         elseif m.steady_state_file !== nothing
             idx = Set(1:length(m.param_names))
-            try
+            endswith(m.steady_state_file, ".jl") || try
                 body, funcs = mparse(read(m.steady_state_file, String))
                 main = _first_func(funcs)
                 main === nothing && throw(ParseError("no function"))

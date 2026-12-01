@@ -379,7 +379,8 @@ statements (calibration, shocks, initval, ... and the MATLAB lines between them)
 
 `functions` maps names of functions called in a `steady_state_model` block to Julia callables; they
 take precedence over MATLAB function files next to the `.mod` file. `steady_state_fn(model, params, exo)`
-replaces a `steady_state_model` block or a `_steadystate.m` file; it returns `ys` or `(ys, params)`.
+replaces a `steady_state_model` block, a `_steadystate.jl` or a `_steadystate.m` file; it returns `ys` or `(ys, params)`.
+Precedence: `steady_state_fn` keyword, then the `steady_state_model` block, then `<name>_steadystate.jl`, then `<name>_steadystate.m`.
 """
 function Model(json_dir::AbstractString; functions=Dict{String,Any}(), steady_state_fn=nothing, on_command=nothing)
     json_dir = abspath(json_dir)
@@ -421,6 +422,13 @@ function Model(json_dir::AbstractString; functions=Dict{String,Any}(), steady_st
                          first(sprint(showerror, e.error), 200)))
     end
     ssfile = joinpath(mod_dir, name * "_steadystate.m")
+    ssjl = joinpath(mod_dir, name * "_steadystate.jl")
+    if isfile(ssjl)                                      # `<name>_steadystate.jl` (src/steadystate_jl.jl) takes the place of the .m file
+        if isfile(ssfile) && ssm === nothing && steady_state_fn === nothing
+            @warn "both $(basename(ssjl)) and $(basename(ssfile)) exist next to the .mod file: using $(basename(ssjl)) and ignoring $(basename(ssfile))"
+        end
+        ssfile = ssjl
+    end
     m = Model(json_dir, mod_dir, name, raw, endo, exo, par,
               Dict(v => i for (i, v) in enumerate(endo)), Dict(v => i for (i, v) in enumerate(exo)),
               Dict(v => i for (i, v) in enumerate(par)), n, length(exo), lead_lag, info,
