@@ -198,7 +198,7 @@ Unchanged: cubature off by default; `PeriodsOfUncertainty`=16; `CubaturePruningC
 With the full average, the solver is asked for an answer on every relevant future path, including paths far in the tail. A few of these fail, for one of three reasons:
 
 - **(a) Proven no solution.** A proof shows that no pattern of binding and slack periods satisfies the model on this future path. For the regime formulation only a linear-programme proof counts. For the fast (LCP) method an integer search that finishes without finding a solution also counts, because for that class the search is complete.
-- **(b) Horizon too short.** The bound would still bind when the horizon ends.
+- **(b) Horizon too short.** The bound would still bind when the horizon ends. When an order-2 (or order-1) solve fails this way and the bound also binds at the end of the expected path and at the risky mean or steady state, the error message adds a "Long-run check" with the constraint gaps at the steady state, the risky mean and the end of the path: no horizon can contain such a spell (for example a bound set above the steady-state policy rate), so a longer `obc_horizon` will not help. This only enriches the message; the classification is unchanged (same wording as pydyn).
 - **(c) Undecided.** The solver neither found a solution nor proved there is none. See the user page, "Why can a point be undecided?".
 
 **Decision (Jacob, November–December 2026).**

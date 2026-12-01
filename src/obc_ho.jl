@@ -270,6 +270,76 @@ function ho_expected_path(h::ObcHO, y1::AbstractVector, y2::AbstractVector, o_pr
     out
 end
 
+"""
+    ho_long_run_gaps(h, y1=zeros, y2=zeros, o_pre=zeros) -> Vector{NamedTuple}
+
+Where each constraint stands at three reference points, from OccBin's own bind test in levels: the deterministic steady state, the risky mean (the fixed
+point of the order-2 expected path; equal to the steady state at order 1) and the end of the expected path (period `N`) from the given state. One entry per
+constraint, `(name, steady_state, risky_mean, path_end)`, each `(binds, gap)` with `gap` the signed distance between the two sides of the bind condition
+(negative when it binds). Works for `ObcHO` and `ObcHORegime` (pydyn: `HigherOrderNews.long_run_gaps`).
+"""
+function ho_long_run_gaps(h, y1=nothing, y2=nothing, o_pre=nothing)
+    n = h.n
+    z0 = zeros(n)
+    y1 = y1 === nothing ? z0 : y1; y2 = y2 === nothing ? z0 : y2; o_pre = o_pre === nothing ? z0 : o_pre
+    risky = z0
+    if h.order == 2
+        try
+            m2s = (I - h.ghx[h.sv, :]) \ h.c2[h.sv]
+            r = h.ghx * m2s .+ h.c2
+            all(isfinite, r) && (risky = r)
+        catch e
+            e isa LinearAlgebra.SingularException || rethrow()
+        end
+    end
+    E = h isa ObcHO ? ho_expected_path(h, y1, y2, o_pre) : hor_expected_path(h, y1, y2, o_pre)
+    pend = E[end, :]
+    ob = h.ob
+    out = NamedTuple[]
+    for (j, c) in enumerate(ob.cons)
+        pts = Dict{Symbol,Tuple{Bool,Float64}}()
+        for (key, dev) in ((:steady_state, z0), (:risky_mean, risky), (:path_end, pend))
+            z = ob.ys .+ dev
+            b = _call_now(c.bind, z, ob.params, ob.ys)
+            binds = b === true || (b isa Number && !isnan(b) && b != 0)
+            d = Float64(_call_now(c.ebind, z, ob.params, ob.ys))
+            pts[key] = (binds, binds ? -d : d)
+        end
+        push!(out, (name=ob.names[j], steady_state=pts[:steady_state], risky_mean=pts[:risky_mean], path_end=pts[:path_end]))
+    end
+    out
+end
+
+"""
+    ho_annotate_horizon(h, e::ObcError, y1, y2, o_pre) -> ObcError
+
+For a `:horizon_too_short` failure: if the bound still binds at the end of the unperturbed expected path and at the risky mean or the steady state, no finite
+horizon can contain the spell (the economy sits at the bound in the long run), so the message says so, with the gaps at the steady state, the risky mean and
+the path end and what to check (pydyn's `annotate_horizon`). Any other failure, or a path that leaves the bound, comes back unchanged; a diagnostic never
+masks the error. Status, period and `detail` are kept.
+"""
+function ho_annotate_horizon(h, e::ObcError, y1, y2, o_pre)
+    e.status == :horizon_too_short || return e
+    rows = try
+        ho_long_run_gaps(h, y1, y2, o_pre)
+    catch
+        return e
+    end
+    stuck = [r for r in rows if r.path_end[1] && (r.risky_mean[1] || r.steady_state[1])]    # a spell still running at the end of a short path is not the long run
+    isempty(stuck) && return e
+    g(x) = Printf.@sprintf("%.3g", x)
+    parts = [string("'", r.name, "': gap ", g(r.path_end[2]), " at the end of the expected path (period ", h.N, "), ", g(r.risky_mean[2]), " at the ",
+                    h.order == 2 ? "order-2 risky mean" : "steady state", ", ", g(r.steady_state[2]), " at the deterministic steady state") for r in stuck]
+    ss_binds = any(r -> r.steady_state[1], stuck)
+    why = h.order == 2 && !ss_binds ?
+        "At order 2 the risky mean differs from the steady state by the second-order constant, so a bound within that distance of the steady state binds in the long run although it does not at order 1. " :
+        ss_binds ? "The bound binds at the deterministic steady state already, so this is not an effect of the approximation order. " : ""
+    note = " Long-run check: the bound still binds at the end of the expected path (" * join(parts, "; ") * "; negative = binding, units of the bound's two sides). " *
+           "The economy appears to sit at the bound in the long run, which no finite horizon can contain; a longer horizon is unlikely to help. " * why *
+           "Check the steady state and the parameters against the bound (the reference regime must hold in the steady state), or the risky steady state if the bound is close."
+    ObcError(e.status, e.period, e.msg * note, e.detail)
+end
+
 "The gap along an expected path (`N + 1` rows) by the definition (stacked like `q`): the reference for the affine map."
 function ho_gap_path(h::ObcHO, path::AbstractMatrix, prev_total::AbstractVector, shock::AbstractVector)
     N = h.N
@@ -782,8 +852,9 @@ function obc_ho_simulate(h::ObcHO, shocks::AbstractMatrix; init=nothing)
         w = try
             ho_news_shocks(h, q, t)
         catch e
+            e isa ObcError && (e = ho_annotate_horizon(h, e, y1, y2, opre))
             e isa ObcError && e.detail isa CubatureFailure && e.detail.partial === nothing && (e.detail.partial = results(t - 1))
-            rethrow()
+            e isa ObcError ? throw(e) : rethrow()
         end
         mul!(o, h.V0, w)
         o .+= opre

@@ -676,3 +676,28 @@ end
     @test all(i -> hasproperty(i, :dropped_a) && hasproperty(i, :dropped_b) && hasproperty(i, :dropped_c), rs.news.info)
     @test sum(i.dropped_b for i in rs.news.info) == sum(r.dropped_b)
 end
+
+@testset "horizon_too_short: the long-run check names a bound that binds for ever (both formulations)" begin
+    # pydyn tests/test_obc_long_run_note.py: the bound sits 2e-5 below the steady-state notional rate, so it is slack at the steady state and at order 1 but the
+    # order-2 risky mean (about 5e-5 lower) is beyond it: no horizon can contain the spell
+    d = mktempdir()
+    txt = replace(read(joinpath(HO_DIR, "nk_occ.mod"), String), "bind Rn < 1; relax Rn >= 1;" => "bind Rn < 1.005005; relax Rn >= 1.005005;", "R = 1;" => "R = 1.005005;")
+    write(joinpath(d, "nk_hi.mod"), txt)
+    ob = JDyn.Occbin(load_copy(joinpath(d, "nk_hi.mod")))
+    S = randn(MersenneTwister(1), 12, 1) .* 0.004
+    mkl(; kw...) = JDyn.obc_ho(ob; horizon=20, check_ahead=20, m_diagnostic=false, kw...)
+    mkr(; kw...) = JDyn.obc_ho_regime(ob; horizon=20, check_ahead=20, kw...)
+    @test JDyn.obc_ho_simulate(mkl(order=1), S) isa NamedTuple                     # order 1: fine
+    for (name, run) in (("lcp", () -> JDyn.obc_ho_simulate(mkl(order=2), S)), ("regime", () -> JDyn.obc_hor_simulate(mkr(order=2), S)))
+        e = try; run(); nothing; catch e; e; end
+        @test e isa JDyn.ObcError && e.status == :horizon_too_short && e.period == 1
+        @test occursin("Long-run check", e.msg) && occursin("no finite horizon", e.msg) && occursin("order-2 risky mean", e.msg) &&
+              occursin("risky mean differs from the steady state", e.msg) && occursin("'zlb'", e.msg)
+    end
+    g = JDyn.ho_long_run_gaps(mkl(order=2))[1]
+    @test g.name == "zlb" && !g.steady_state[1] && isapprox(g.steady_state[2], 2.0e-5; atol=2e-6) && g.risky_mean[1] && g.risky_mean[2] < 0 && g.path_end[1]
+    # no note when the path leaves the bound: the usual model with a horizon too short for big shocks
+    ob0 = JDyn.Occbin(load_copy(joinpath(HO_DIR, "nk_occ.mod")))
+    e = try; JDyn.obc_ho_simulate(JDyn.obc_ho(ob0; order=2, horizon=1, check_ahead=1, m_diagnostic=false), 3 .* randn(MersenneTwister(1), 12, 1)); nothing; catch e; e; end
+    @test e isa JDyn.ObcError && e.status == :horizon_too_short && !occursin("Long-run check", e.msg)
+end

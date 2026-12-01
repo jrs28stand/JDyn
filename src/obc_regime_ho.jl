@@ -739,8 +739,9 @@ function obc_hor_simulate(h::ObcHORegime, shocks::AbstractMatrix; init=nothing)
         w, info = try
             _hor_period(h, a, Ycv, A, t)
         catch e
+            e isa ObcError && (e = ho_annotate_horizon(h, e, y1, y2, opre))
             e isa ObcError && e.detail isa CubatureFailure && e.detail.partial === nothing && (e.detail.partial = results(t - 1))
-            rethrow()
+            e isa ObcError ? throw(e) : rethrow()
         end
         h.trace === nothing || push!(h.trace, (y1=copy(y1), y2=copy(y2), o_pre=copy(opre), prev=copy(prev), u=copy(u), w=copy(w), z=get(info, :z, nothing)))
         o = opre .+ rg.V0 * w
