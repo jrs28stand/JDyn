@@ -949,6 +949,7 @@ function _dynare(modfile::AbstractString, @nospecialize(output), @nospecialize(s
     # M_ as the driver leaves it at the end of the file (declarations, final calibration); histval kept
     h = ws.M_.endo_histval
     h_x = get(ws.M_, "exo_histval", nothing)
+    osr_s = get(ws.M_, "osr", nothing)                         # M_.osr (param_names, param_indices) as the osr statement left it: a driver script reads it
     fresh = build_M(m)
     empty!(ws.M_._keys); empty!(ws.M_._vals)
     for k in keys(fresh)
@@ -956,6 +957,7 @@ function _dynare(modfile::AbstractString, @nospecialize(output), @nospecialize(s
     end
     ws.M_.endo_histval = h
     h_x === nothing || (ws.M_.exo_histval = h_x)
+    osr_s === nothing || haskey(ws.M_, "osr") || (ws.M_.osr = osr_s)
     haskey(ws.state, :CME) && (ws.M_.Correlation_matrix_ME = ws.state[:CME])
     haskey(ws.state, :H) && (ws.M_.H = ws.state[:H])           # the measurement-error covariance estimation left (results_estimation.jl)
     _mark_synced!(ws)
@@ -1135,20 +1137,22 @@ end
 Dynare's `Simulated_time_series` (construct_simulation_dseries.m): a dseries of the original endogenous variables and the
 exogenous ones over the simulation, which starts `maximum_lag` periods before first_simulation_period (default 1Y).
 """
-function _simulated_series!(ws)
+function _simulated_dseries(ws, oo=ws.oo_)
     m = ws.model
     dc = _pf_date_context(m)
     f = dc.first === nothing ? (1, 1.0) : dc.first
     first = MDates(f[1], [f[2]])
     lag = Int(m.raw["model_info"]["maximum_lag"])
     no = orig_endo_nbr(m)
-    E, X = ws.oo_.endo_simul, ws.oo_.exo_simul
+    E, X = oo.endo_simul, oo.exo_simul
     data = hcat(permutedims(E[1:no, :]), X)
     names = vcat(m.endo_names[1:no], m.exo_names)
     init = MDates(first.freq, [first.time[1] - lag])
-    ts = MDseries(Matrix{Float64}(data), String.(names), [name2tex(n) for n in names], mkdates(first.freq, init.time[1] .+ (0:size(data, 1)-1)),
-                  fill("", length(names)), Pair{String,Vector{Any}}[])
-    m.session.sc.vars["Simulated_time_series"] = ts
+    MDseries(Matrix{Float64}(data), String.(names), [name2tex(n) for n in names], mkdates(first.freq, init.time[1] .+ (0:size(data, 1)-1)),
+             fill("", length(names)), Pair{String,Vector{Any}}[])
+end
+function _simulated_series!(ws)
+    ws.model.session.sc.vars["Simulated_time_series"] = _simulated_dseries(ws)
     nothing
 end
 

@@ -61,6 +61,9 @@ function _driver_dynare(I, a, nout)
         k in HOST_GLOBALS || (base[k] = v)
     end
     _driver_sync_out!(I, ws)
+    for g in ("estim_params_", "bayestopt_")                   # Dynare's driver declares them global: [] unless an estimation filled them
+        haskey(base, g) || haskey(I.globals, g) || (base[g] = zeros(0, 0))
+    end
     push!(get!(() -> Any[], kw, :_workspaces), ws)
     nout > 0 && merr("dynare does not return a value")
     Any[]
@@ -310,4 +313,85 @@ end
 _driver_cmd!(PKG_FUNCS, "occbin.solver") do I, ws, a, nout
     occbin_solver!(ws)
     _firstn(Any[ws.oo_.dr, ws.oo_.occbin.simul], nout)
+end
+
+# [dr, info, params] = resol(check_flag, M_, options_, dr_in, endo_steady_state, exo_steady_state, exo_det_steady_state)   (Dynare 7.2's
+# stochastic_solver/resol.m). Solves at the current M_.params (edits are taken in) and returns the decision rules of options_.order without storing
+# them: as in Dynare the caller assigns `oo_.dr = dr`. The steady state is recomputed at M_.params (the steady-state arguments are not used);
+# with check_flag = 1 only dr.eigval is returned. info is 0, or [code penalty] for a failed Blanchard-Kahn condition (3 no stable solution,
+# 4 indeterminacy, 5 rank condition, 1 other), as Dynare's.
+_driver_cmd!(BUILTINS, "resol") do I, ws, a, nout
+    length(a) >= 3 || merr("resol: not enough input arguments (check_flag, M_, options_, dr_in, endo_steady_state, exo_steady_state, exo_det_steady_state)")
+    check_flag = Float64(only(a[1])) != 0
+    m = _sync_model!(ws)
+    order = _opti(ws, "order", 1)
+    oo = MStruct()
+    info = 0.0
+    params = ws.M_.params
+    try
+        sol = _with_options(() -> first_order(m), ws, _SOLVE_KINDS)
+        params = _col(sol.params)
+        if check_flag
+            oo.dr = MStruct()
+            oo.dr.eigval = _eigcol(sol.eigenvalues)
+        else
+            pruning = _optb(ws, "pruning", false)
+            kos = _optb(ws, "k_order_solver", false) || order >= 3
+            dr, p = (order == 1 && !kos) ? (as_dr(sol), sol.params) : (d = k_order(m; order=order, pruning=pruning); (d, d["params"]))
+            _store_dr!(oo, dr, m.n_endo; sol=sol, kos=kos)
+            order == 2 && !kos && (oo.dr.fuu = _col(_dr_fuu(m, dr, sol.jacobian)))
+            oo.dr.eigval = _eigcol(sol.eigenvalues)
+        end
+    catch e
+        e isa BlanchardKahnError || rethrow()
+        code = occursin("indeterminacy", e.msg) ? 4.0 : occursin("no stable", e.msg) ? 3.0 : occursin("rank", e.msg) ? 5.0 : 1.0
+        info = isnan(e.penalty) ? code : [code e.penalty]
+        oo.dr = MStruct()
+        isempty(e.eigenvalues) || (oo.dr.eigval = _eigcol(e.eigenvalues))
+    end
+    _firstn(Any[oo.dr, info, params], nout)
+end
+
+# [info, oo_, options_, M_] = osr.run(M_, options_, oo_, var_list_, params)            (Dynare 7.2's +osr/run.m; the preprocessor writes this
+# call for `osr`, with params = M_.osr.param_names). The legacy form with optim_weights (i_var, W) is not supported; weights come from the
+# planner_objective / optim_weights of the .mod file.
+_driver_cmd!(PKG_FUNCS, "osr.run") do I, ws, a, nout
+    length(a) in (4, 5) || length(a) > 5 && throw(Unsupported("osr.run with i_var and W (the legacy optim_weights form) from a driver script", "function"))
+    length(a) >= 4 || merr("osr.run: not enough input arguments")
+    pn = length(a) >= 5 ? _driver_varlist(a[5]) : nothing
+    osr!(ws, _driver_varlist(a[4]); param_names=pn === nothing || isempty(pn) ? nothing : pn)
+    _firstn(Any[0.0, ws.oo_, ws.options_, ws.M_], nout)
+end
+
+# oo_.conditional_forecast = conditional_forecasts.run(M_, options_, oo_, bayestopt_, estim_params_, constrained_paths_, constrained_vars_, options_cond_fcst_)
+# (Dynare 7.2's +conditional_forecasts/run.m, as the preprocessor calls it). constrained_vars_ are indices into M_.endo_names, constrained_paths_
+# the m x p targets (NaN where unconstrained). The estimated parameters come from oo_ (parameter_set) and the model's estimated_params, not from
+# the bayestopt_ / estim_params_ arguments; a numeric parameter_set (a parameter vector) is not supported.
+_driver_cmd!(PKG_FUNCS, "conditional_forecasts.run") do I, ws, a, nout
+    length(a) == 8 || merr("conditional_forecasts.run: expected (M_, options_, oo_, bayestopt_, estim_params_, constrained_paths, constrained_vars, options_cond_fcst)")
+    m = ws.model
+    ocf = a[8]
+    ocf isa MStruct || merr("conditional_forecasts.run: options_cond_fcst must be a structure")
+    P = Matrix{Float64}(farr(a[6]))
+    idx = Int.(vec(farr(a[7])))
+    all(1 .<= idx .<= m.n_endo) || merr("conditional_forecasts.run: constrained_vars out of range")
+    size(P, 1) == length(idx) || merr("conditional_forecasts.run: constrained_paths has $(size(P, 1)) rows for $(length(idx)) constrained variables")
+    opts = Dict{Symbol,Any}()
+    for k in keys(ocf)
+        v = ocf[k]
+        if k == "controlled_varexo"
+            opts[:controlled_varexo] = _driver_varlist(v)
+        elseif k == "parameter_set"
+            v isa AbstractString || throw(Unsupported("conditional_forecasts.run with a numeric parameter_set from a driver script", "function"))
+            opts[:parameter_set] = String(v)
+        elseif k in ("replic", "periods")
+            opts[Symbol(k)] = Int(only(v))
+        elseif k == "conditional_forecast" && v isa MStruct && haskey(v, "conf_sig")
+            opts[:conf_sig] = Float64(only(v["conf_sig"]))
+        else
+            throw(Unsupported("conditional_forecasts.run: options_cond_fcst.$k from a driver script", "function"))
+        end
+    end
+    conditional_forecast!(ws; paths=(String[m.endo_names[i] for i in idx], P), plots=false, opts...)
+    Any[ws.oo_.conditional_forecast]
 end
