@@ -888,7 +888,7 @@ otherwise shocks are drawn from the workspace's random stream (`seed=n` seeds it
 seed 0 like Dynare's 'default'; `set_dynare_seed(...)` lines of the file act as in Dynare; an explicit `rng` replaces
 the stream). The draws are Julia's, reproducible run to run but not MATLAB's: see docs/RESULTS.md, "Random draws".
 """
-function dynare(modfile::AbstractString; output=nothing, shocks=Dict{Int,Any}(), rng=nothing, seed=nothing, particle_rng=nothing, mcmc_rng=nothing, _json_dir=nothing, plots::Bool=false, plots_backend::Symbol=:auto, random::Symbol=:julia, kw...)
+function dynare(modfile::AbstractString; output=nothing, shocks=Dict{Int,Any}(), rng=nothing, seed=nothing, particle_rng=nothing, mcmc_rng=nothing, _json_dir=nothing, plots::Bool=false, plots_backend::Symbol=:auto, random::Symbol=:julia, graphics::Union{Nothing,Symbol}=nothing, kw...)
     random in (:julia, :octave) || throw(ArgumentError("random must be :julia (default) or :octave"))
     if output === nothing
         # derivatives up to the highest order a stoch_simul statement asks for (Dynare's default is 2)
@@ -917,10 +917,15 @@ function dynare(modfile::AbstractString; output=nothing, shocks=Dict{Int,Any}(),
         st -> _run_in_place!(ws, st, nss, shocks, rng)
     end
     allow0 = ALLOW_RANDOM[]; ALLOW_RANDOM[] = true         # as in MATLAB, the file's rand/randn calls draw numbers
+    gmode0 = GFX_MODE[]
+    graphics === nothing || (graphics in (:auto, :display, :files, :off) ? (GFX_MODE[] = graphics) : throw(ArgumentError("graphics must be :auto, :display, :files or :off")))
     m = try
-        _json_dir === nothing ? load(modfile; output=output, on_command=factory, kw...) : Model(_json_dir; on_command=factory, kw...)
+        mm = _json_dir === nothing ? load(modfile; output=output, on_command=factory, kw...) : Model(_json_dir; on_command=factory, kw...)
+        _GFX_INTERP[] === nothing && _present!()           # figures the file's MATLAB lines drew (a driver script does this at its end)
+        mm
     finally
         ALLOW_RANDOM[] = allow0
+        GFX_MODE[] = gmode0
     end
     ws = wsref[]
     m.session.host.M.results = nothing

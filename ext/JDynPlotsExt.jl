@@ -66,4 +66,144 @@ function JDyn._render_figure_plots(fig::JDyn.Figure, path::String, format::Strin
     end
 end
 
+# ---------------------------------------------------------------------------------------------- MATLAB figures (src/matlab/graphics.jl)
+const _MLEG = Dict("northeast" => :topright, "northwest" => :topleft, "southeast" => :bottomright, "southwest" => :bottomleft,
+                   "north" => :top, "south" => :bottom, "east" => :right, "west" => :left, "best" => :best,
+                   "northeastoutside" => :outertopright, "northwestoutside" => :outertopleft, "southeastoutside" => :outerbottomright,
+                   "southwestoutside" => :outerbottomleft, "eastoutside" => :outerright, "westoutside" => :outerleft,
+                   "northoutside" => :outertop, "southoutside" => :outerbottom, "bestoutside" => :outerright)
+const _MSTYLE = Dict("-" => :solid, "--" => :dash, ":" => :dot, "-." => :dashdot)
+const _MMARK = Dict("o" => :circle, "+" => :cross, "*" => :star5, "." => :circle, "x" => :xcross, "s" => :rect, "d" => :diamond,
+                    "^" => :utriangle, "v" => :dtriangle, ">" => :rtriangle, "<" => :ltriangle, "p" => :star5, "h" => :hexagon)
+
+_hex(c) = string("#", join(string(clamp(round(Int, 255 * x), 0, 255); base=16, pad=2) for x in c))
+
+function _mdata_range(lines, f)
+    v = Float64[]
+    for L in lines
+        L.visible || continue
+        for x in f(L)
+            isfinite(x) && push!(v, x)
+        end
+    end
+    isempty(v) ? nothing : (minimum(v), maximum(v))
+end
+
+function _mfig_axes(ax::JDyn.GAxes)
+    labels = JDyn.legend_labels(ax)
+    tex = JDyn.tex_to_unicode
+    fs(x, d) = x > 0 ? x : d
+    kw = Dict{Symbol,Any}(:framestyle => ax.axis_off ? :none : :box, :grid => ax.grid, :gridalpha => 0.25, :title => tex(ax.title.str),
+                          :titlefontsize => fs(ax.title.fontsize, 11), :xlabel => tex(ax.xlabel.str), :ylabel => tex(ax.ylabel.str),
+                          :xguidefontsize => fs(ax.xlabel.fontsize, 10), :yguidefontsize => fs(ax.ylabel.fontsize, 10),
+                          :tickfontsize => fs(ax.fontsize, 9), :legendfontsize => fs(ax.legend_fontsize, 9),
+                          :legend => ax.legend_on && any(!isempty, labels) ? get(_MLEG, ax.legend_loc, :topright) : false)
+    ax.xscale == :log10 && (kw[:xscale] = :log10)
+    ax.yscale == :log10 && (kw[:yscale] = :log10)
+    ax.yreverse && (kw[:yflip] = true)
+    ax.equal && (kw[:aspect_ratio] = :equal)
+    xr = _mdata_range(ax.lines, L -> L.kind == :bar ? vcat(L.x .- L.barwidth / 2, L.x .+ L.barwidth / 2) : L.kind == :hline ? Float64[] : L.x)
+    yr = _mdata_range(ax.lines, L -> L.kind == :vline ? Float64[] : vcat(L.y, L.base))
+    for (lim, key, rng) in ((ax.xlim, :xlims, xr), (ax.ylim, :ylims, yr))
+        lim isa Tuple ? (kw[key] = lim) : (lim === :tight && rng !== nothing && rng[1] < rng[2]) ? (kw[key] = rng) : nothing
+    end
+    if ax.xticks !== nothing
+        kw[:xticks] = ax.xticklabels === nothing ? ax.xticks : (ax.xticks, [tex(get(ax.xticklabels, i, "")) for i in eachindex(ax.xticks)])
+    end
+    if ax.yticks !== nothing
+        kw[:yticks] = ax.yticklabels === nothing ? ax.yticks : (ax.yticks, [tex(get(ax.yticklabels, i, "")) for i in eachindex(ax.yticks)])
+    end
+    pl = plot(; kw...)
+    for (j, L) in enumerate(ax.lines)
+        L.visible || continue
+        col = L.color === nothing ? _hex(JDyn._CORDER[mod1(j, length(JDyn._CORDER))]) : _hex(L.color)
+        lab = tex(labels[j])
+        lw = max(1.0, 1.4 * L.width)
+        ms = max(2.0, 0.7 * L.msize)
+        mface = L.mface === nothing ? :auto : L.mface === :auto ? col : _hex(L.mface)
+        medge = L.medge === nothing ? col : L.medge === :auto ? col : _hex(L.medge)
+        mk = get(_MMARK, L.marker, :none)
+        if L.kind in (:line, :stairs)
+            ls = get(_MSTYLE, L.style, :none)
+            if L.kind == :stairs
+                plot!(pl, L.x, L.y; seriestype=:steppost, color=col, linewidth=lw, linestyle=ls === :none ? :solid : ls, label=lab)
+            elseif ls === :none
+                mk === :none || scatter!(pl, L.x, L.y; color=col, markershape=mk, markersize=ms, markercolor=L.mface === nothing ? col : mface,
+                                         markerstrokecolor=medge, label=lab)
+            else
+                plot!(pl, L.x, L.y; color=col, linewidth=lw, linestyle=ls, label=lab, markershape=mk, markersize=ms,
+                      markercolor=L.mface === nothing ? :white : mface, markerstrokecolor=medge)
+            end
+        elseif L.kind == :scatter
+            scatter!(pl, L.x, L.y; color=col, markershape=mk === :none ? :circle : mk, markersize=ms, markerstrokecolor=medge,
+                     markercolor=L.mface === nothing ? :white : (L.mface === :auto ? col : mface), label=lab)
+        elseif L.kind == :bar
+            base = isempty(L.base) ? zeros(length(L.y)) : L.base
+            K = L.group[2]
+            w = L.barwidth / K
+            off = (L.group[1] - (K + 1) / 2) * w
+            first_bar = true
+            for (i, (x, y)) in enumerate(zip(L.x, L.y))
+                isfinite(y) || continue
+                x0 = x + off
+                b = base[i]
+                plot!(pl, Plots.Shape([x0 - w / 2, x0 + w / 2, x0 + w / 2, x0 - w / 2], [b, b, b + y, b + y]); color=col, linecolor=:black,
+                      linewidth=0.5, label=first_bar ? lab : "")
+                first_bar = false
+            end
+        elseif L.kind == :area
+            plot!(pl, L.x, L.y; fillrange=isempty(L.base) ? 0.0 : L.base, fillalpha=0.9, color=col, linecolor=:black, linewidth=0.5, label=lab)
+        elseif L.kind == :hline
+            hline!(pl, L.y; color=col, linestyle=get(_MSTYLE, L.style, :solid), linewidth=lw, label=lab)
+        elseif L.kind == :vline
+            vline!(pl, L.x; color=col, linestyle=get(_MSTYLE, L.style, :solid), linewidth=lw, label=lab)
+        end
+    end
+    for L in ax.lines
+        (L.visible && !isempty(L.label)) || continue
+        if L.kind == :hline && xr !== nothing
+            annotate!(pl, xr[2], L.y[1], Plots.text(tex(L.label), 8, :right, :bottom))
+        elseif L.kind == :vline && yr !== nothing
+            annotate!(pl, L.x[1], yr[2], Plots.text(tex(L.label), 8, :left, :top))
+        end
+    end
+    for T in ax.texts
+        isfinite(T.x) && isfinite(T.y) && annotate!(pl, T.x, T.y, Plots.text(tex(T.str), fs(T.fontsize, 9), :left))
+    end
+    pl
+end
+
+function _mfig_plot(fig::JDyn.GFigure)
+    M, N = fig.grid
+    cells = Vector{Any}(nothing, M * N)
+    for ax in fig.axes
+        ax.pos[1:2] == (M, N) && ax.pos[3] <= M * N && (cells[ax.pos[3]] = ax)
+    end
+    panels = [c === nothing ? plot(framestyle=:none) : _mfig_axes(c) for c in cells]
+    sz = fig.size === nothing ? (560, 420) : fig.size
+    kw = Dict{Symbol,Any}(:layout => (M, N), :size => sz)
+    if !isempty(fig.sgtitle.str)
+        kw[:plot_title] = JDyn.tex_to_unicode(fig.sgtitle.str)
+        kw[:plot_titlefontsize] = fig.sgtitle.fontsize > 0 ? fig.sgtitle.fontsize : 13
+    end
+    length(panels) == 1 ? plot(panels[1]; size=sz, (isempty(fig.sgtitle.str) ? () : (:plot_title => kw[:plot_title],))...) :
+        plot(panels...; kw...)
+end
+
+function JDyn._render_mfigure_plots(fig::JDyn.GFigure, path::String, format::String; dpi=nothing)
+    format in ("png", "pdf", "svg", "eps") || throw(ArgumentError("format must be png, pdf, eps or svg"))
+    out = _mfig_plot(fig)
+    dpi === nothing || format != "png" || (out = plot(out; dpi=dpi))
+    if format == "eps"
+        tmp = string(path, ".ps")
+        savefig(out, tmp)
+        mv(tmp, path; force=true)
+    else
+        savefig(out, path)
+    end
+    path
+end
+
+JDyn._display_mfigure_plots(fig::JDyn.GFigure) = display(_mfig_plot(fig))
+
 end

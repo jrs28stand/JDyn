@@ -106,6 +106,20 @@ expectation-errors variants), `[oo_.dr, oo_.occbin.simul] = occbin.solver(...)`,
 script sets in `options_` (e.g. `options_.mh_replic = 2000;`) are used. MATLAB code the interpreter cannot follow
 stops with an error naming it.
 
+MATLAB graphics in scripts, helper functions and the MATLAB lines of `.mod` files (`figure`, `subplot`, `tiledlayout`/`nexttile`,
+`plot` with LineSpec strings and `LineWidth`/`Color`/`LineStyle`/`Marker`/`DisplayName` pairs, `bar`, `area`, `scatter`, `stairs`,
+`semilogx/y`, `loglog`, `line`, `yline`, `xline`, `text`, `hold`, `title`, `xlabel`, `ylabel`, `legend` (with `'Location'`), `grid`,
+`axis`, `xlim`, `ylim`, `xticks`, `sgtitle`, `clf`, `close`, `gcf`/`gca`, `get`/`set` of the properties above, `print`, `saveas`,
+`exportgraphics`; command syntax such as `hold on` or `print -dpng f.png` works) build a figure model. Handles behave as in
+Octave (figures are 1, 2, ...; other objects negative fractions). With `using Plots` the figures are drawn by Plots.jl, and
+`print('-dpng'|'-dpdf'|'-depsc'|'-dsvg', f)`, `saveas(gcf, f)` and `exportgraphics` write png, pdf, eps or svg files; without Plots
+nothing is drawn, the state is kept, and `print`/`saveas` stop with a message asking for `using Plots` (in a `.mod` file's MATLAB
+lines they only warn). `run_matlab(...; graphics=:auto|:display|:files|:off)` (also a keyword of `dynare`) controls display:
+`:auto` shows figures at `drawnow`/`pause`/the end when the session is interactive and Plots is loaded, `:display` always,
+`:files` only writes requested files, `:off` neither. The figure model is returned as `r.figures`. Calls outside this subset
+(surf, hist, colormap, annotation, ...) are skipped with one warning per name; ones whose output would be a computed
+value (`hist` with outputs, `xlim` or `axis` returning limits, `get` of automatic limits) are refused. Graphics never change results.
+
 Figures: `plots=true` writes Dynare's figures to `<fname>/graphs/` in the statement's `graph_format`. With
 `using Plots` loaded they are drawn by Plots.jl (svg, png, pdf or eps); without it by a built-in SVG writer.
 `plots_backend=:svg` or `:plots` forces one.
