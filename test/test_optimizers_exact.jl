@@ -246,3 +246,23 @@ end
     println("  per-period densities with reference-order matmuls: $neq of $ntot bit-identical to Octave's kalman_filter.m")
     @test neq == ntot
 end
+
+@testset "csminwel's Cliff branch draws rand(nx, 1) from the given (Octave) stream, as csminwel1.m" begin
+    r = matread(joinpath(OPTD, "csminwel_cliff.mat"))      # csminwel1 on a valley with a forbidden region (test/optim/r_cliff.m, tobj.m): 7 Cliff perturbations
+    calls = Vector{Vector{Float64}}()
+    function fcn(x)
+        push!(calls, copy(x))
+        (x[1] > 0.6 || x[2] < -0.5) && return NaN, 1, 5.0
+        100 * (x[2] - x[1]^2)^2 + (1 - x[1])^2 + 3 * (x[3] - 0.5 * x[2])^2 + (x[4] - 1)^2, 0, 0.0
+    end
+    rng = JDyn.OctaveRNG(0)
+    fh, xh, gh, H, itct, fc, rc, msg = JDyn.csminwel(fcn, [0.1, 0.2, 0.3, 0.4]; H0=Matrix(1e-4I, 4, 4), crit=1e-7, nit=200, method=2, epsilon=1e-6, rng=rng)
+    R = r["CALLS"]
+    k = something(findfirst(i -> calls[i] != vec(R[i, :]), 1:min(length(calls), size(R, 1))), 0)
+    println("  csminwel with Cliffs: $(length(calls)) calls (Octave $(size(R, 1))), first $(k - 1) identical, then 1-ulp differences of csminit's products; rng draws consumed: ",
+            "$(count(j -> true, 1:0))same as Octave: ", rand(copy(rng)) == let g = JDyn.OctaveRNG(0); for _ in 1:28; rand(g); end; rand(g); end)
+    @test (itct, fc, rc) == (Int(r["itct"]), Int(r["fcount"]), Int(r["retcodeh"])) && length(calls) == size(R, 1)
+    @test rand(copy(rng)) == let g = JDyn.OctaveRNG(0); for _ in 1:28; rand(g); end; rand(g); end      # 7 Cliffs x rand(4, 1)
+    @test abs(fh - r["fh"]) < 1e-12
+    @test k - 1 >= 30
+end

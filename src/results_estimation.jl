@@ -591,7 +591,7 @@ function _estimation!(ws::DynareWorkspace, st, var_list, data, seed, options)
             if !from_file && !isempty(mfile)       # mode_compute > 0: the mode file only supplies the starting values (check_mode_file.m)
                 x0m = match_mode_file(est, read_mode_file(m, mfile); mode_compute=o["mode_compute"])[1]
             end
-            mode = from_file ? mode_from_file(est, mfile) : posterior_mode(est; x0=x0m)
+            mode = from_file ? mode_from_file(est, mfile) : posterior_mode(est; x0=x0m, rng=dynare_rng(ws))
             runtime = time() - t0
             theta = copy(mode.x)
             _fig_est!(ws, :mode, est; mode=mode)

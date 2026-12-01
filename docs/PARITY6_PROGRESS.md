@@ -35,3 +35,13 @@
   loggamma where that fails) and betaln = lgamma(a)+lgamma(b)-lgamma(a+b) as Octave's betaln.m.
 - Evidence (test/optim/priordens.mat, r_priordens.m, 200 random 16-parameter priors with all shapes): logpdf == priordens.m in 40/200 before (plain
   sum, Julia loggamma), 67/200 with the sum order alone, 200/200 now.
+
+## (a)4 csminwel Cliff rand / dynare_solve random guess
+- csminwel(): already draws `rand(rng, nx)` for Hcliff from the `rng` argument, and OSR (opt_algo=4) and dynare_solve (steady, Ramsey, backward) already
+  pass the workspace stream (`dynare_rng`). Bug found: the `estimation` command (src/results_estimation.jl) called `posterior_mode(est; x0=x0m)` with no rng, so
+  mode_compute=4's Cliff draws (and the draws of every random optimiser: 9 CMA-ES, 6, 10, ...) came from Julia's global RNG (not reproducible, not Octave's
+  stream). Now `rng=dynare_rng(ws)`: Octave's stream under random=:octave, the model's seeded stream otherwise.
+- Check against Octave (test/optim/r_cliff.m + tobj.m + csminwel_cliff.mat: Dynare's csminwel1.m on a valley with a forbidden region, 7 Cliff perturbations):
+  JDyn with OctaveRNG(0) consumes exactly 28 uniforms (7 x rand(4,1)), same number of calls (439), iterations (22), retcode (6) as Octave; the iterates agree
+  bit for bit for the first 31 calls and then differ by 1 ulp from csminit/bfgsi's products (OpenBLAS vs reference BLAS), final f within 1e-12.
+- dynare_solve's randomisation order (rand*10, randn*10, -rand*10, `in0*10+1` tries) already matches dynare_solve.m. Not honoured: `options_.solve_randomize_initial_guess = false`.
