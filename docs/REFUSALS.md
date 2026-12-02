@@ -221,13 +221,13 @@ These fail with an error, not with a refusal message; each is a JDyn defect to f
 
 | # | group | files | size | defect |
 |---|---|---|---|---|
-| B1 | ns_steady_state | 5 | S-M | BUG: the steady state of the fs2000 non-stationary models at the calibrated parameters is not found (residual 0.008 / 0.011) when the file has no estimated_params block or runs lik_init: Dynare solves it (steady_state_model block) |
+| B1 | ns_steady_state | 5 | S-M | FIXED on bugs1 for the steady state (3 match; 2 files now differ in the diffuse smoother, see BUGS1_PROGRESS.md). Was: BUG: the steady state of the fs2000 non-stationary models at the calibrated parameters is not found (residual 0.008 / 0.011) when the file has no estimated_params block or runs lik_init: Dynare solves it (steady_state_model block) |
 | B2 | mhm_singular | 2 | S | BUG: modified harmonic mean marginal density inverts a singular matrix for a very short chain (mh_replic=20): SingularException in marginal_density_mhm (estimation.jl) |
-| B3 | example1_noprint | 1 | S | BUG: stochastic_simulations/example1_noprint: steady state NaN (same model as example1, which runs) |
+| B3 | example1_noprint | 1 | S | FIXED on bugs1 (partial: Dynare quirk). Was: BUG: stochastic_simulations/example1_noprint: steady state NaN (same model as example1, which runs) |
 | B4 | ME_checks | 4 | M | BUG: fs2000ns_* files whose own checks fail (SmoothedMeasurementErrors / Likelihoods do not match: univariate vs multivariate diffuse filter with measurement errors on the generated data) |
 | B5 | osr_algo9 | 1 | S | BUG: osr opt_algo=9: the file's own check "Parameters should be identical" fails |
 | B6 | optimizers_fs2000_w | 1 | S | BUG: mode_compute=@custom function handle: MethodError Int64(::String) |
-| B7 | occbin_two_constraints | 2 | M-L | BUG: OccBin with two constraints (dynrbc): OccbinMaxitError, no convergence in 300 iterations at period 14 |
+| B7 | occbin_two_constraints | 2 | M-L | FIXED on bugs1 (old RANLIB generator, shocks(surprise,overwrite), results.mat field order). Was: BUG: OccBin with two constraints (dynrbc): OccbinMaxitError, no convergence in 300 iterations at period 14 |
 | B8 | dennis_estim | 1 | M | BUG: discretionary_policy + estimation (dennis_1_estim): log posterior not finite at the initial values (generalised eigenvalues 0/0) although dennis_1 solves |
 | B9 | particle_sis_nan | 1 | M | BUG: particle/dsge_base_sis: initial likelihood NaN with filter_algorithm=sis |
 
