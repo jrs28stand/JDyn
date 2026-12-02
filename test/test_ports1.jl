@@ -57,3 +57,27 @@ end
     @test w[1].value === nothing
     @test w[2].value === nothing
 end
+
+@testset "complex standard deviations where invhess is not a covariance matrix (dynare_estimation_1.m)" begin
+    # a Hessian with a negative diagonal element: hsd is imaginary, invhess complex, the standard deviations complex
+    hh = [2.0 0.5 0.1; 0.5 -1.0 0.2; 0.1 0.2 3.0]
+    ic = JDyn.dynare_inverse_hessian(hh)
+    @test ic isa Matrix{ComplexF64}
+    # Dynare's formula as written, hsd*hsd' with the conjugate transpose (for an imaginary hsd it is not the inverse of hh: kept as Dynare has it)
+    hsd = sqrt.(complex.(diag(hh)))
+    @test ic == inv(hh ./ (hsd * hsd')) ./ (hsd * hsd')
+    sd = JDyn.dynare_std(ic)
+    @test all(i -> sd[i] ≈ sqrt(complex(ic[i, i])), 1:3)
+    # a positive definite Hessian gives the real inverse, the real standard deviations
+    h2 = [2.0 0.5; 0.5 3.0]
+    @test JDyn.dynare_inverse_hessian(h2) == JDyn.inverse_hessian(h2)
+    @test all(x -> x isa Float64, JDyn.dynare_std(JDyn.inverse_hessian(h2)))
+    # positive Hessian diagonal, inverse with a negative diagonal element: a real invhess, an imaginary standard deviation
+    mode = JDyn.ModeResult([0.0, 0.0], ["a", "b"], 0.0)
+    h3 = [1.0 1.0000000001; 1.0000000001 1.0]       # indefinite, diagonal positive
+    JDyn._set_inv_hessian!(mode, h3)
+    @test mode.inv_hessian === nothing
+    @test mode.inv_hessian_dyn isa Matrix{Float64}
+    sd3 = JDyn.dynare_std(mode.inv_hessian_dyn)
+    @test sd3[1] isa ComplexF64 && real(sd3[1]) == 0 && imag(sd3[1]) > 0
+end

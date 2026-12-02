@@ -634,11 +634,14 @@ function _estimation!(ws::DynareWorkspace, st, var_list, data, seed, options)
             end
             cova = o["cova_compute"] != 0
             opt.mode = _col(mode.x)
-            opt.Variance = (cova && mode.inv_hessian !== nothing) ? Matrix{Float64}(mode.inv_hessian) : zeros(0, 0)
+            # a Hessian that is not positive definite: Dynare still stores invhess (complex for a negative diagonal element of the Hessian)
+            opt.Variance = !cova ? zeros(0, 0) : mode.inv_hessian !== nothing ? Matrix{Float64}(mode.inv_hessian) :
+                           mode.inv_hessian_dyn !== nothing ? mode.inv_hessian_dyn : zeros(0, 0)
             opt.log_density = from_file ? zeros(0, 0) : mode.log_posterior     # Dynare has no fval with a mode file
             P.optimization = opt
             cova && mode.inv_hessian === nothing && @warn "estimation: the Hessian at the mode is not positive definite (check_hessian_at_the_mode.m): no standard errors, no Laplace approximation"
-            stdh = (cova && mode.inv_hessian !== nothing) ? mode_std(mode) : fill(NaN, est.n)
+            stdh = !cova ? fill(NaN, est.n) : mode.inv_hessian !== nothing ? mode_std(mode) :
+                   mode.inv_hessian_dyn !== nothing ? dynare_std(mode.inv_hessian_dyn) : fill(NaN, est.n)
             tag = bayes ? "posterior" : "mle"
             _fill_by_name!(oo, tag * "_mode", est, mode.x)
             _fill_by_name!(oo, tag * "_std_at_mode", est, stdh)

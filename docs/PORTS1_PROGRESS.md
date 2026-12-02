@@ -35,3 +35,16 @@ Test: test/test_ports1.jl "caches keyed weakly release their keys".
 | fs2000_ns_smoother_only_initial_state | wrong (Init_State.e 9.4e-6, W 3.5e-5, ... Y_obs 8e-4) | wrong, different numbers (W 6.2e-4: the Dynare bug corrected) | wrong, identical to the baseline: a separate pre-existing cause in the ns file's diffuse univariate Init_State (cause not found; all other smoother fields match) |
 `dynare(file; replicate_dynare_bugs=true)` is new (sets options_.replicate_dynare_bugs before the file runs).
 Suite subset (test_smoother, test_obc, test_obc_regime_ho, test_ports1) passes.
+
+## Item 3: complex standard deviations  (DONE)
+- src/estimation.jl: `ModeResult.inv_hessian_dyn` (Dynare's invhess where it is not usable as a covariance: a negative diagonal element of
+  the inverse, or of the Hessian), `dynare_inverse_hessian` (hsd = sqrt(diag(hh)) complex for a negative diagonal element; Dynare's
+  `hsd*hsd'` with the conjugate transpose, so for an imaginary hsd it is not the inverse of hh: reproduced as written), `dynare_std`
+  (sqrt in complex arithmetic, real where the imaginary part is zero), `_set_inv_hessian!` (add_hessian! and mode_from_file).
+  `mode.inv_hessian` stays `nothing` there (samplers cannot use it); Laplace stays NaN (Dynare: not ispd).
+- src/results_estimation.jl: `oo_.posterior.optimization.Variance` and `oo_.<posterior|mle>_std_at_mode` hold the values (the acceptance worker already saves complex).
+- Trend_* ML files (accept_ports_files, `--only observation_trends_and_prefiltering/ML/`, jobs 1):
+  before: all 9 wrong with "finite in one program, NaN/Inf in the other" on g_y, g_p, rho_*, const_*; after: the std fields match
+  (g_y = 7.1907283278e-11i against the reference's 7.190728327775e-11i), Trend_no_prefilter_selected_var now matches; the others
+  keep rho_p std 2e-10..3e-10 (finite-difference Hessian noise, known class) and `forecast.HPDinf/HPDsup` differences (1.0-3.0;
+  not touched by this item, the mean forecast matches: a draw-order difference of the forecast simulation, to investigate).

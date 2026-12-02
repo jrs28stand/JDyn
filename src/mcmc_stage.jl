@@ -39,10 +39,7 @@ function mode_from_file(est::Estimation, name::AbstractString)
     if est.options["cova_compute"] != 0
         hh === nothing && throw(EstimationError("mode_file $name has no Hessian (variable hh): use cova_compute=0 or a mode file written with the Hessian"))
         out.hessian = Matrix{Float64}(hh)
-        if all(isfinite, hh) && all(>(0), diag(hh))
-            out.inv_hessian = inverse_hessian(hh)
-            any(<=(0), diag(out.inv_hessian)) && (out.inv_hessian = nothing)
-        end
+        _set_inv_hessian!(out, out.hessian)
         out.inv_hessian !== nothing && is_bayesian(est.prior) && (out.laplace = laplace(est, x, out.inv_hessian))
     end
     out
