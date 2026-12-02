@@ -51,7 +51,6 @@ _seed_ms(s::ChainSeeds; initial::Bool=false) = initial ?
     MatStruct("Unifor" => UInt32.(s.unifor), "Normal" => UInt32.(s.normal), "global_stream" => zeros(0, 0), "algo" => "state") :
     MatStruct("Unifor" => UInt32.(s.unifor), "Normal" => UInt32.(s.normal), "algo" => "state", "global_stream" => zeros(0, 0))
 _seeds_ms(v::Vector{ChainSeeds}; initial::Bool=false) = MatStruct(MatStruct[_seed_ms(s; initial) for s in v])
-_row(x) = reshape(Float64.(collect(x)), 1, :)
 _col1(x) = reshape(Float64.(collect(x)), :, 1)
 
 "The `record` of Dynare's history file as an ordered struct."
