@@ -482,6 +482,184 @@ function semi_companion!(h::Host, name::AbstractString, type=nothing)
     Any[A0, A0star, AR, B]
 end
 
+
+# ---------------------------------------------------------------------- pac.print, var_expectation.print
+# print_expectations.m and write_expectations.m (aggregate form): the include files <fname>/model/<kind>-expectations/<name>-*.inc
+# that example files write for a later .mod file to @#include.
+
+_pe_fmt(x::Real) = @sprintf("%1.16f", x)
+_pe_comps(pm) = _has(pm, "components") ? pm.components : MStruct[]
+"A component field as a struct array has it: present when some element has it, empty in the others."
+_pe_cfield(comps, c, key) = any(x -> _has(x, key), comps) ? (_has(c, key) ? c[key] : zeros(0, 0)) : nothing
+_pe_isempty(x) = x isa AbstractArray ? isempty(x) : x isa AbstractString ? isempty(x) : false
+_pe_glc(x) = x isa AbstractVector ? x : (x isa MStruct ? [x] : Any[])
+
+"The variable `v` with the transformations of its auxiliary variables (diff, unary operators), as write_expectations.m peels them."
+function _pe_peel(m::Model, v::AbstractString)
+    transf = String[]
+    ida = _aux_of(m, v)
+    while ida !== nothing
+        t = Int(get(ida, "type", -1))
+        if t == 8
+            push!(transf, "diff")
+        elseif t == 10
+            push!(transf, String(ida["unary_op"]))
+        else
+            merr("This case is not implemented.")
+        end
+        v = m.endo_names[Int(ida["orig_index"])]
+        ida = _aux_of(m, v)
+    end
+    v, transf
+end
+
+"`[expression, growthneutralitycorrection] = write_expectations(name, kind, iscrlf=true)` (aggregate = true)."
+function _write_expectations(h::Host, name::AbstractString, kind::AbstractString, iscrlf::Bool=true)
+    m = h.model; S = semi_M(m); P = _semi_params(h)
+    field = kind == "var" ? "var_expectation" : "pac"
+    em = S[field][name]
+    if _has(em, "model_consistent_expectations") && em.model_consistent_expectations === true
+        return "", ""
+    end
+    atype, aname = String(_f(em, "auxiliary_model_type")), String(_f(em, "auxiliary_model_name"))
+    (_has(S, atype) && _has(S[atype], aname)) || merr("Unknown VAR/TREND_COMPONENT model ($aname) in $(uppercase(field))_MODEL ($name)!")
+    aux = S[atype][aname]
+    maxlag = Int(maximum(_vec(_f(aux, "max_lag"))))
+    atype == "trend_component" && (maxlag += 1)
+    pn = m.param_names
+    comps = _pe_comps(em)
+    id = 0
+    timeindices = kind == "var" ? (0:maxlag-1) .+ abs(Int(_has(em, "time_shift") ? em.time_shift : 0)) : nothing
+    expression = ""
+    crlf = iscrlf ? "\n" : ""
+    if kind == "var" && atype == "var"
+        id += 1
+        expression = pn[_ivec(em.param_indices)[id]]
+    end
+    if kind == "pac" && atype == "var"
+        id += 1
+        if _has(em, "h_param_indices")
+            expression = pn[_ivec(em.h_param_indices)[id]]
+        else
+            term0(c) = (cs = String(c.coeff_str); hp = pn[_ivec(c.h_param_indices)[id]]; cs == "1" ? hp : "$cs*$hp")
+            expression = term0(comps[1])
+            for i in 2:length(comps)
+                expression = "$expression+" * term0(comps[i])
+            end
+        end
+    end
+    lst = _names(_f(aux, "list_of_variables_in_companion_var"))
+    for i in 1:maxlag, v in lst
+        id += 1
+        variable, transf = _pe_peel(m, v)
+        local parameter
+        if kind == "var"
+            parameter = pn[_ivec(em.param_indices)[id]]
+        elseif _has(em, "h_param_indices")
+            parameter = pn[_ivec(em.h_param_indices)[id]]
+        else
+            term(c) = (cs = String(c.coeff_str); hp = pn[_ivec(c.h_param_indices)[id]]; cs == "1" ? hp : "$cs*$hp")
+            parameter = term(comps[1])
+            for k in 2:length(comps)
+                parameter = "$parameter+" * term(comps[k])
+            end
+            parameter = "($parameter)"
+        end
+        if kind == "var"
+            timeindices[i] != 0 && (variable = "$variable(-$(timeindices[i]))")
+        else
+            variable = "$variable(-$i)"
+        end
+        for k in length(transf):-1:1
+            variable = "$(transf[k])($variable)"
+        end
+        expression = id == 1 ? "$parameter*$variable$crlf" : "$expression + $parameter*$variable$crlf"
+    end
+    gnc = ""
+    if _has(em, "growth_neutrality_param_index")
+        gl = _pe_glc(_f(em, "growth_linear_comb"))
+        gp = pn[Int(em.growth_neutrality_param_index)]
+        gnc = length(gl) == 1 ? "$gp*$(em.growth_str)" : "$gp*($(em.growth_str))"
+    elseif !isempty(comps)
+        gnc = ""
+        for c in comps
+            String(get(c, "kind", "")) == "ll" && continue
+            gi = _pe_cfield(comps, c, "growth_neutrality_param_index")
+            gi === nothing && continue
+            gs = _pe_cfield(comps, c, "growth_str")
+            (gs === nothing || _pe_isempty(gs)) && continue
+            # as written in write_expectations.m, the term is added for any component with a growth string
+            _pe_isempty(gi) && continue
+            gp = pn[Int(gi isa AbstractArray ? first(gi) : gi)]
+            glc = _pe_glc(_pe_cfield(comps, c, "growth_linear_comb"))
+            body = length(glc) == 1 ? "$gp*$gs" : "$gp*($gs)"
+            cs = String(c.coeff_str)
+            piece = cs == "1" ? body : "$cs*$body"
+            gnc = isempty(gnc) ? piece : "$gnc+$piece"
+        end
+    end
+    expression, gnc
+end
+
+function _print_expectations!(h::Host, name::AbstractString, kind::AbstractString, withcal::Bool=true)
+    m = h.model; S = semi_M(m); P = _semi_params(h)
+    field = kind == "var" ? "var_expectation" : "pac"
+    (_has(S, field) && _has(S[field], name)) || merr(kind == "var" ? "VAR_EXPECTATION_MODEL $name is not defined." : "PAC_EXPECTATION_MODEL $name is not defined.")
+    em = S[field][name]
+    if kind == "pac" && !_has(em, "auxiliary_model_name")
+        merr("print method does not work in PAC/MCE.")
+    end
+    atype, aname = String(_f(em, "auxiliary_model_type")), String(_f(em, "auxiliary_model_name"))
+    (_has(S, atype) && _has(S[atype], aname)) || merr("Unknown VAR/TREND_COMPONENT model ($aname) in $(uppercase(field))_MODEL ($name)!")
+    pn = m.param_names
+    dir = joinpath(m.mod_dir, m.name, "model", kind * "-expectations")
+    mkpath(dir)
+    stamp = Libc.strftime("%d-%b-%Y %H:%M:%S", time())
+    comps = _pe_comps(em)
+    decl(idx) = join(pn[Int.(idx)], " ")
+    cal(io, idx) = withcal && for i in Int.(idx); write(io, "$(pn[i]) = $(_pe_fmt(P[i]));\n"); end
+    fn = joinpath(dir, name * "-parameters.inc")
+    growth_correction = false
+    open(fn, "w") do io
+        write(io, "// This file has been generated by Dynare ($stamp).\n\n")
+        if kind == "var"
+            idx = _ivec(em.param_indices)
+            write(io, "parameters", isempty(idx) ? "" : " " * decl(idx), ";\n\n")
+            cal(io, idx)
+        else
+            idx = _has(em, "h_param_indices") ? _ivec(em.h_param_indices) : reduce(vcat, [_ivec(c.h_param_indices) for c in comps]; init=Int[])
+            write(io, "parameters", isempty(idx) ? "" : " " * decl(idx), ";\n\n")
+            cal(io, idx)
+            if _has(em, "growth_neutrality_param_index")
+                gi = Int(em.growth_neutrality_param_index)
+                write(io, "\nparameters $(pn[gi]);\n\n")
+                withcal && write(io, "$(pn[gi]) = $(_pe_fmt(P[gi]));\n")
+                growth_correction = true
+            else
+                for c in comps
+                    gi = _pe_cfield(comps, c, "growth_neutrality_param_index")
+                    (gi === nothing || _pe_isempty(gi)) && continue
+                    gi = Int(gi isa AbstractArray ? first(gi) : gi)
+                    write(io, "\nparameters $(pn[gi]);\n\n")
+                    withcal && write(io, "$(pn[gi]) = $(_pe_fmt(P[gi]));\n")
+                    growth_correction = true
+                end
+            end
+        end
+    end
+    println(); println("Parameters declarations and calibrations are saved in ", fn, ".")
+    expr, gnc = _write_expectations(h, name, kind, true)
+    fn = joinpath(dir, name * "-expression.inc")
+    open(io -> write(io, "// This file has been generated by Dynare ($stamp).\n", expr), fn, "w")
+    println("Expectation unrolled expression is saved in ", fn, ".")
+    if kind == "pac" && growth_correction
+        fn = joinpath(dir, name * "-growth-neutrality-correction.inc")
+        open(io -> write(io, "// This file has been generated by Dynare ($stamp).\n", gnc), fn, "w")
+        println("Growth neutrality correction is saved in ", fn, ".")
+    end
+    nothing
+end
+
 # ---------------------------------------------------------------------- var_expectation
 # _isint: defined in src/matlab/dates.jl (a finite real with no fractional part)
 
@@ -1030,10 +1208,15 @@ function _register_semi!()
         _nargs(a, 4, 4, "pac.bgp.get")
         Any[pac_bgp_get(_need_host(I), _STR(a[1], "pac.bgp.get"), a[2], _STR(a[3], "pac.bgp.get"), scalar(a[4]))]
     end
-    for nm in ("pac.print", "var_expectation.print")
-        reg(nm) do I, a, nout
-            Any[]            # prints the expanded expectation term (output only)
-        end
+    reg("pac.print") do I, a, nout
+        _nargs(a, 2, 3, "pac.print")
+        _print_expectations!(_need_host(I), _STR(a[1], "pac.print"), "pac", length(a) < 3 || truth(a[3]))
+        Any[]
+    end
+    reg("var_expectation.print") do I, a, nout
+        _nargs(a, 1, 2, "var_expectation.print")
+        _print_expectations!(_need_host(I), _STR(a[1], "var_expectation.print"), "var", length(a) < 2 || truth(a[2]))
+        Any[]
     end
     for nm in ("pac.estimate.nls", "pac.estimate.iterative_ols", "pac.estimate.init", "var_expectation.update_parameters",
                "pac.update.parameters", "pac.check")

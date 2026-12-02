@@ -41,4 +41,15 @@ rf1_run(files...) = rf1_dyn(rf1_dir(files...), first(files))
         @test ws.oo_.endo_simul[13, 1] ≈ 1.066154947121841 atol = 1e-10      # Dynare 7.2 (Octave) gives this to 3e-14
         @test ws.oo_.endo_simul[13, 51] ≈ 1.0266699675395434 atol = 1e-8
     end
+    @testset "#1 pac.print / var_expectation.print write the .inc files that substitution.mod includes" begin
+        d = mktempdir()
+        for f in ("example1.mod", "substitution.mod")
+            cp(joinpath(RF1, "ve6", f), joinpath(d, f))
+        end
+        rf1_dyn(d, "example1.mod")
+        d2 = joinpath(d, "example1", "model", "var-expectations")
+        @test isfile(joinpath(d2, "varexp-parameters.inc")) && isfile(joinpath(d2, "varexp-expression.inc"))
+        ws = rf1_dyn(d, "substitution.mod")      # includes the files and asserts the simulation matches
+        @test ws !== nothing
+    end
 end

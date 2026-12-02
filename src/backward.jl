@@ -183,7 +183,7 @@ function _backward_initial(ws, initialconditions)
         for a in get_or(m.raw, "aux_vars", [])
             get(a, "type", 0) == 6 && continue
             i = Int(a["endo_index"])
-            all(isnan, Y[i, :]) && (Y[i, :] = Ya[i, :])
+            Y[i, :] = Ya[i, :]          # dynamic_set_auxiliary_series overwrites the auxiliary variables of the database (NaN where a lag lies before the sample)
         end
     end
     no = orig_endo_nbr(m)

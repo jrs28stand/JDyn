@@ -23,3 +23,16 @@ Items of docs/REFUSALS.md in this order: #4, #6, #1, #8, #13.
   run, whose posterior mode differs from Octave's (that file is `partial`: "evaluated at a different optimiser end point"). With Octave's
   M_.params and Octave's fs2000_histval.mat (test/ref_refusals1/fs2000_simul_params.mod) JDyn's endo_simul equals the reference to 2.7e-14
   (the same two NaN cells, rows 15-16 of period 1, in both).
+
+## #1 preprocessor_inc_files (done)
+
+- `pac.print` / `var_expectation.print` (pac.jl `_print_expectations!`, `_write_expectations`) are ports of print_expectations.m / write_expectations.m; they write
+  `<fname>/model/pac-expectations/*.inc` and `<fname>/model/var-expectations/*.inc` (the messages "Parameters declarations ... saved in" included).
+  The `.inc` files' content matches the Octave reference store's (apart from the date header).
+- Fix found on the way (backward.jl `_backward_initial`): Dynare's checkdatabase.m always overwrites the auxiliary-variable rows of the initial path;
+  JDyn kept NaN there, which made the pac `substitution` simulations NaN against finite reference values.
+- Harness fix (test/acceptance/accept_worker.jl): the setup run of earlier files (example1 -> substitution) now uses the same rng kwargs as the file itself,
+  otherwise the "Simulations do not match!" check of the var-expectations substitution files compared different shocks.
+- Not done: the `evaluate.m` include of the pac folders is skipped (not needed by the 10 files).
+- Verdicts (refused -> match): var-expectations/6, 6-with-time-shift, 7, 8 `substitution`; pac/var-5, var-6, var-7, var-8, var-9, trend-component-14 `substitution`.
+  pac/var-5/example1 match. The NaN fix may change other backward-model files: checked in the folder sweep.
