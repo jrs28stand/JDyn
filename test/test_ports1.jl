@@ -81,3 +81,30 @@ end
     sd3 = JDyn.dynare_std(mode.inv_hessian_dyn)
     @test sd3[1] isa ComplexF64 && real(sd3[1]) == 0 && imag(sd3[1]) > 0
 end
+
+@testset "Dynare's MH files: segments, MAT writer, GetPosteriorMeanVariance bug (b)" begin
+    # posterior_sampler_core.m: 25 draws, files of 10 rows: files 1, 2 and the first 5 rows of file 3
+    @test JDyn._mh_segments(25, 10, 1, 1) == [(1, 10, 10, 0), (2, 10, 10, 0), (3, 5, 5, 0)]
+    # appending 7 draws to a file of 4 rows (max 10): 6 rows in the first, 1 in the next
+    @test JDyn._mh_segments(7, 10, 5, 3) == [(3, 10, 6, 4), (4, 1, 1, 0)]
+    @test JDyn._mh_segments(0, 10, 1, 1) == []
+    # the ordered level-5 writer: variables and struct fields keep their order
+    d = mktempdir(); f = joinpath(d, "a.mat")
+    JDyn.mat5_write(f, "x2" => [1.0 2.0; 3.0 4.0], "S" => JDyn.MatStruct("b" => 1.0, "a" => UInt32.([1, 2, 3])), "s" => "hi")
+    ks = [k for k in keys(MAT.matread(f))]
+    @test sort(ks) == ["S", "s", "x2"]
+    r = MAT.matread(f)
+    @test r["x2"] == [1.0 2.0; 3.0 4.0] && r["s"] == "hi"
+    @test collect(keys(r["S"])) |> sort == ["a", "b"]
+    # a file whose kept part is one draw: Dynare adds sum(x2)' (a scalar) to every element of the mean; corrected by default
+    draws = reshape(Float64[1, 3, 5, 7, 2, 4, 6, 8], 1, 4, 2)      # 1 chain, 4 draws, 2 parameters
+    mc = JDyn.MCMCResult(draws, zeros(1, 4), [1.0], ["a", "b"], zeros(1, 2), 0.0, trues(1, 4))
+    mb = 32                                                         # ceil(32 / (npar + 2) / 8) = 1 draw per file
+    mu, V = JDyn._mh_mean_variance(mc; maxbytes=mb)
+    @test mu ≈ [4.0, 5.0]
+    # replicate_dynare_bugs: the mean stays the scalar the running sums of sum(x2)' give (a running mean of the sums over the parameters)
+    mub, _ = JDyn._mh_mean_variance(mc; maxbytes=mb, bugs=true)
+    @test mub isa Float64 && mub ≈ (3 + 7 + 11 + 15) / 4
+    # files of more than one draw: the two agree
+    @test JDyn._mh_mean_variance(mc; maxbytes=1e8, bugs=true)[1] ≈ [4.0, 5.0]
+end

@@ -144,7 +144,7 @@ function _mcmc_block!(ws, m::Model, est::Estimation, mode, vl, seed)
         _optb(ws, "nodiagnostic", false) || _posterior_diagnostics!(ws, est, mc)
     end
     _memtrace("after diagnostics")
-    _store_posterior_statistics!(oo, est, mc, post, mhm)
+    _store_posterior_statistics!(oo, est, mc, post, mhm; maxbytes=_optf(ws, "MaxNumberOfBytes", 1e8), bugs=_optb(ws, "replicate_dynare_bugs", false))
     MD = oo["MarginalDensity"]
     if smc !== nothing
         haskey(MD, "ModifiedHarmonicMean") && delete!(MD, "ModifiedHarmonicMean")

@@ -733,11 +733,13 @@ GetPosteriorMeanVariance.m, the Metropolis branch: mean and variance updated fil
 each file's draws demeaned with the updated mean. This is not the plain variance of the kept draws (it differs by about 1e-7 relative for a few
 thousand draws), and `oo_.posterior.metropolis.Variance` of Dynare is this quantity.
 """
-function _mh_mean_variance(mc::MCMCResult)
+function _mh_mean_variance(mc::MCMCResult; maxbytes::Real=1e8, bugs::Bool=false)
     nb, T, npar = size(mc.draws)
-    maxn = Int(ceil(1e8 / (npar + 2) / 8))
+    maxn = Int(ceil(maxbytes / (npar + 2) / 8))
     drop = mc.drop * T
-    mu = zeros(npar); V = zeros(npar, npar); nk = 0
+    # Dynare starts from the scalar mean 0. With replicate_dynare_bugs a file whose kept part is one draw adds `sum(x2)'` (a scalar,
+    # the sum over the parameters) to every element of the mean; corrected by default
+    mu = bugs ? 0.0 : zeros(npar); V = zeros(npar, npar); nk = 0
     for b in 1:nb
         nblock = 0
         for lo in 1:maxn:T
@@ -750,8 +752,9 @@ function _mh_mean_variance(mc::MCMCResult)
             first = nblock < drop ? Int(ceil(drop - nblock + 1)) : 1
             x2 = mc.draws[b, lo+first-1:hi, :]
             nf = size(x2, 1)
-            mu = (nk .* mu .+ vec(_seqsum_cols(x2))) ./ (nk + nf)
-            xd = x2 .- mu'
+            sx = (bugs && nf == 1) ? sum(x2) : vec(_seqsum_cols(x2))
+            mu = (nk .* mu .+ sx) ./ (nk + nf)
+            xd = x2 .- (mu isa Number ? mu : mu')
             V = (nk .* V .+ xd' * xd) ./ (nk + nf)
             nblock += nfile; nk += nf
         end
@@ -761,7 +764,7 @@ end
 _seqsum_cols(x) = [(s = 0.0; for i in axes(x, 1); s += x[i, j]; end; s) for j in axes(x, 2)]
 
 "oo_.posterior_mean ... and oo_.posterior.metropolis after an MCMC run (GetPosteriorParametersStatistics.m, GetPosteriorMeanVariance.m)."
-function _store_posterior_statistics!(oo::MStruct, est::Estimation, mc::MCMCResult, post, mhm)
+function _store_posterior_statistics!(oo::MStruct, est::Estimation, mc::MCMCResult, post, mhm; maxbytes::Real=1e8, bugs::Bool=false)
     names = est.names
     nm(f) = Float64[f(post[n]) for n in names]
     _fill_by_name!(oo, "posterior_mean", est, nm(p -> p.mean))
@@ -776,7 +779,8 @@ function _store_posterior_statistics!(oo::MStruct, est::Estimation, mc::MCMCResu
     MD = get(oo, "MarginalDensity", nothing)
     MD isa MStruct || (MD = MStruct(); oo.MarginalDensity = MD)
     MD.ModifiedHarmonicMean = mhm
-    mu, V = _mh_mean_variance(mc)
+    mu, V = _mh_mean_variance(mc; maxbytes, bugs)
+    mu isa Number && (mu = fill(mu, est.n))
     M = MStruct()
     M.mean = _col(mu)
     M.Variance = V

@@ -54,3 +54,16 @@ Suite subset (test_smoother, test_obc, test_obc_regime_ho, test_ports1) passes.
   domain of the fidelity branch). By default the 8 other files stay "wrong" on forecast.HPDinf/HPDsup only: Dynare's interval omits the
   trend/mean that its Mean forecast adds (a Dynare defect corrected by default since forecast.jl, README list: add to known quirks).
 - README corrected-bugs list: add "forecast HPD intervals with prefilter / observation_trends" and "complex standard deviations" is not a bug (reproduced).
+
+## Item 4: Dynare's MCMC files and mh_recover  (core DONE; posterior_draws files open)
+- New: src/matv5.jl (ordered MAT level-5 writer), src/mh_session.jl (chain/history files, metropolis.log, CutSample, load_mh_file,
+  mh_recover as Dynare recovers, InefficiencyFactorsPerBlock), `delete` builtin for the interpreter, sampler snapshots of the Octave
+  generator states (src/mcmc_driver.jl `snapshots`), `MHRecord` with `keeped` / `inefficiency`. docs/MH_FILES.md.
+- Validation against pydyn's Octave run (mhf.mod: 19 draws, load_mh_file 22, mh_recover 41; files of 10 draws): with
+  `replicate_dynare_bugs=true` all 13 `.mat` files equal Octave's (rtol 1e-9) and metropolis.log has 0 differing lines (dates masked).
+  By default only `record.FunctionEvalPerIteration` of history_1/2 differs: Dynare bug (a) corrected.
+- Bug (b) GetPosteriorMeanVariance one-draw `sum(x2)'` scalar: `_mh_mean_variance(mc; maxbytes, bugs)`, chunking by the real
+  MaxNumberOfBytes (was 1e8 fixed). Corrected by default, reproduced with replicate. README list updated. Unit tests in test_ports1.jl.
+- Open: `_posterior_draws<k>.mat` writer (pdraws with the decision rules of each draw, estim_params_ is opaque in JDyn) and with it bug (c)
+  (select_posterior_draws `pdraws(i,1)`) and `set_parameters_locally`; the mhf.mod tail (`par=load(..._posterior_draws1)`) therefore still refuses.
+  `mh_store_inefficiency!` is not yet called from the convergence diagnostics.

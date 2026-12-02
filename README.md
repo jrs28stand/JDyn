@@ -207,6 +207,10 @@ keyword to `smooth`) reproduces Dynare's output instead. The list (more detail i
   with the diffuse filter it also applies `T` twice to the prescribed state (`T T a` as the first forecast).
 - `forecast` after estimation with `prefilter` or `observation_trends`: Dynare adds the data mean / trend to the mean forecast of the
   observed variables but not to `HPDinf` / `HPDsup` (the interval is centred on the steady state); JDyn shifts the interval with the mean.
+- `mh_recover`: Dynare stores the acceptance ratio in `record.FunctionEvalPerIteration` of a recovered chain (history file); JDyn stores
+  the function evaluations per iteration.
+- `oo_.posterior.metropolis.mean` (GetPosteriorMeanVariance.m): when the kept part of a draws file is a single draw, Dynare adds
+  `sum(x2)'` (a scalar, the sum over the parameters) to every element of the mean; JDyn adds the vector of draws.
 - OccBin and further defects listed in docs/STATUS.md (`simul_check_ahead_periods`, `occbin.irf`, `occbin_write_regimes(periods=...)`, ...).
 
 ## Tests
