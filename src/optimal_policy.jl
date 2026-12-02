@@ -410,6 +410,7 @@ function _compile_objective(m::Model)
         ex = _floatify(_matlab_comparisons(Meta.parse(src)))
         mod = get!(m.cache, :objective_module) do
             md = _generating() ? _WorkloadModel : Module(gensym(:JDynObjective))
+            _generating() || Core.eval(md, MODEL_ARITH_DEFS)
             Core.eval(md, RUNTIME_DEFS)
             md
         end

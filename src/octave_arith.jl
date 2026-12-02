@@ -83,3 +83,10 @@ end
 
 # Octave's A * x (reference dgemv 'N'); A' * x is _gemv_t; x' * y is _odot
 _ogemv(A::AbstractMatrix{Float64}, x::AbstractVector{Float64}) = _gemv(A, x)
+
+# Octave's scalar x^y, exp(x) and log(x) of a real argument as the model's generated .m files compute them (glibc pow/exp/log; Octave's
+# `x^2` is pow too). Where Octave's result would be complex (a negative base with a fractional exponent, the log of a negative number)
+# Julia's DomainError is kept: the callers turn it into Dynare's handling of a complex result.
+_mpow(x::Float64, y::Float64) = (x < 0 && !isinteger(y)) ? Base.:^(x, y) : _gpow(x, y)
+_mexp(x::Float64) = _gexp(x)
+_mlog(x::Float64) = x < 0 ? Base.log(x) : _glog(x)
