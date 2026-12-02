@@ -595,6 +595,7 @@ function _estimation!(ws::DynareWorkspace, st, var_list, data, seed, options)
             end
             mode = from_file ? mode_from_file(est, mfile) : posterior_mode(est; x0=x0m, rng=dynare_rng(ws), replicate_dynare_bugs=_optb(ws, "replicate_dynare_bugs", false))
             runtime = time() - t0
+            println(stderr, "DBG after posterior_mode")
             theta = copy(mode.x)
             _fig_est!(ws, :mode, est; mode=mode)
             if !from_file                      # dynare_estimation_1.m: <fname>/Output/<fname>_mode.mat (xparam1, hh, parameter_names, fval)
@@ -629,6 +630,7 @@ function _estimation!(ws::DynareWorkspace, st, var_list, data, seed, options)
                 end
                 opt.optimization_info = inf
             end
+            println(stderr, "DBG after mkinfo")
             cova = o["cova_compute"] != 0
             opt.mode = _col(mode.x)
             opt.Variance = (cova && mode.inv_hessian !== nothing) ? Matrix{Float64}(mode.inv_hessian) : zeros(0, 0)
@@ -637,6 +639,7 @@ function _estimation!(ws::DynareWorkspace, st, var_list, data, seed, options)
             cova && mode.inv_hessian === nothing && @warn "estimation: the Hessian at the mode is not positive definite (check_hessian_at_the_mode.m): no standard errors, no Laplace approximation"
             stdh = (cova && mode.inv_hessian !== nothing) ? mode_std(mode) : fill(NaN, est.n)
             tag = bayes ? "posterior" : "mle"
+            println(stderr, "DBG before fill")
             _fill_by_name!(oo, tag * "_mode", est, mode.x)
             _fill_by_name!(oo, tag * "_std_at_mode", est, stdh)
             if bayes && cova
