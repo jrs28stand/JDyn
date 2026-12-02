@@ -514,10 +514,10 @@ function _octave_complex_reject(m::Model, params::Vector{Float64}, exo::Vector{F
     mod === nothing && return nothing
     try
         ys = Vector{Any}(ys_init); p = Vector{Any}(params); x = Vector{Any}(exo)
-        Base.invokelatest(getfield(mod, :steady_state_c!), ys, x, p)
-        Base.invokelatest(getfield(mod, :set_aux_c!), ys, x, p)
+        Base.invokelatest(Base.invokelatest(getfield, mod, :steady_state_c!), ys, x, p)
+        Base.invokelatest(Base.invokelatest(getfield, mod, :set_aux_c!), ys, x, p)
         if check
-            r = Base.invokelatest(getfield(mod, :static_resid_c), ys, x, p)
+            r = Base.invokelatest(Base.invokelatest(getfield, mod, :static_resid_c), ys, x, p)
             mx = 0.0; anynan = false
             for v in r
                 a = abs(v); isnan(a) && (anynan = true); mx = max(mx, a)
@@ -541,7 +541,7 @@ function _octave_complex_reject(m::Model, params::Vector{Float64}, exo::Vector{F
         ysr = Float64[_ocre(v) for v in ys]
         any(isnan, ysr) && return 22, 0.1
         yy = Vector{Any}(vcat(ysr, ysr, ysr))
-        gv = Base.invokelatest(getfield(mod, :dynamic_g1_c), yy, x, p, Vector{Any}(ysr))
+        gv = Base.invokelatest(Base.invokelatest(getfield, mod, :dynamic_g1_c), yy, x, p, Vector{Any}(ysr))
         if any(v -> v isa _OC, gv)
             # sum(sum(imag(g1).^2)) of the sparse g1: column sums over the stored entries, then the sum of the column sums
             f = m.fns
