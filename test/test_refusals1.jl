@@ -61,4 +61,9 @@ rf1_run(files...) = rf1_dyn(rf1_dir(files...), first(files))
             @test ws !== nothing
         end
     end
+    @testset "#13 marginal linearization with expectation errors runs (status true, 202 columns)" begin
+        ws = rf1_run("pfwee_homotopy_marginal_linearization.mod", "pfwee_homotopy.inc")
+        @test size(ws.oo_.endo_simul, 2) == 202
+        @test ws.oo_.deterministic_simulation.status == true
+    end
 end
