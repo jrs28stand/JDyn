@@ -41,3 +41,7 @@ Test suite (default workload, one process): peak RSS 3481 MB (ru_maxrss), 30 min
 - glibc malloc_trim: RssAnon 547 -> 475 MB after the 30-model loop (-72 MB, 9%); in the suite (trim + GC.gc(true) after each file) end-of-suite RSS 3.73 -> 3.06 GB.
   malloc_trim alone at the end of each model costs nothing measurable (loop 54.3 s vs 55.4 s); GC.gc() + trim adds 17 s per 32 models and no further RSS.
 - Peak (ru_maxrss) is set by transient compile/alloc spikes of single files (test_parity5: 3.95 GB with or without the trim), not by retention.
+
+## Step 3: changes, suite, sweep
+See docs/MEMSAVE.md for the tables. Commits: leak fix (9c3bddb), performance mode + release! + trim (95431ae), WeakRef box fix + runtests recycling (4be46e7, 21ee5b1), README.
+Suite (default workload, new runner): all passed, peak 2100 MB (was 3481), 2380 s (was 1805). Sweep: no lost matches vs accept_rf2_full; worker max 2784 MB, p99 1867.
