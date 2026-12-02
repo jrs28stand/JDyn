@@ -42,3 +42,10 @@ the likelihood differs from Octave's in the last digits and simpsa is chaotic; t
 ## Full sweep (accept_rf2_full vs accept_parity6)
 match 364 -> 366, partial 74 -> 80, refused 71 -> 56, wrong 133 -> 136, port-error 33 -> 37. Changed verdicts: see the report of the session.
 A first version of this branch overrode the other workstream's `evaluate_steady_state` builtin (src/pf_functions.jl); removed (pfwee files back to partial).
+
+## Follow-ups
+- copyfile of a missing `*_mh<k>_blck<j>.mat` now refuses (JDyn does not write Dynare's MCMC history files; mh_recover unavailable).
+- compare_results_simulation/fs2000_ML(_loglinear): not a levels/logs bug. JDyn's objective is consistent: csminwel from the same start reaches
+  log lik 1204.56 (Dynare's newrat end point 1203.75); JDyn's newrat stops at 1193.75 (8 iterations, "no further improvement") on this flat ML
+  surface with psi at its bound 1; newrat started at Dynare's mode stays there (1203.84). Different optimiser end point, so dr.ys differs.
+- stack-overflow warning with additional_optimizer_steps: appears also with mode_compute=4 + [4]; not isolated (not from posterior_mode alone); harmless so far.

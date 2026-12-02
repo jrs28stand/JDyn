@@ -418,7 +418,9 @@ bi!("copyfile") do I, a, nout
     rel(p) = isabspath(p) ? p : joinpath(I.dir === nothing ? pwd() : I.dir, p)
     src, dst = rel(src), rel(dst)
     ok = true; msg = ""
-    if !ispath(src)
+    if !ispath(src) && occursin(r"_mh\d+_blck\d+\.mat$", src)
+        throw(Unsupported("copyfile of Dynare's MCMC history file $(basename(src)): JDyn does not write the metropolis/*_mh*_blck*.mat files, so the mh_recover / load_mh_file workflow that reads them is not available", "file"))
+    elseif !ispath(src)
         ok = false; msg = "copyfile: no files to move"
     else
         isdir(dst) && !isdir(src) && (dst = joinpath(dst, basename(src)))
