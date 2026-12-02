@@ -65,3 +65,15 @@ internals per call; dsge_likelihood.m/dyn_first_order_solver.m dump every stage 
   solve the static model, penalty r'*r of the complex residuals; 21: complex steady state, sum(imag(ys).^2); 6: complex Jacobian,
   sum(imag(g1).^2); 7, 22: 0.1; 3: Blanchard-Kahn); JDyn evaluates the steady state in real arithmetic and rejects every such point
   with info 22 and penalty 0.1. The penalties enter newrat's line searches and mr_hessian's step sizes.
+
+## Item 3: fminunc (mode_compute 3) -- DONE in Octave mode
+- fs2000 (test/optim/exact_fs3.mat, Octave: 349 calls, exitflag 2): Octave mode: all 350 recorded calls identical in x and f,
+  exitflag 2, end point identical (0.0). Before: first 10 calls (default mode, unchanged there: likelihood bits).
+- est_opt_nk (exact_nk3.mat, Octave 122 its / 1429 calls / exitflag 3): first trace in Octave mode: first different f at call 17
+  (same x, 1 ulp). Stage dump at call 17 (DL_DUMP_XFILE: dsge_likelihood.m dumps when xparam1 equals a given x): g1, T, R equal; Q
+  differed in 1 entry by 1 ulp. Cause (porting error, both modes): set_all_parameters.m computes Sigma_e(k,k) = xparam1(i)^2 with
+  pow, then diag(sqrt(diag(Sigma_e)))*C*diag(sqrt(..)), i.e. (sd_i*C_ij)*sd_j; JDyn used x*x and C_ij*(sd_i*sd_j). Fixed in
+  `_covariances`. Next first difference: call 139 (same x), the log prior: the Weibull prior's p6 3.3035248367563 vs Octave
+  3.303524836756299. Cause (porting error, both modes): weibull_specification.m uses Octave's fminbnd then fzero; JDyn bisected.
+  Ported fminbnd.m and fzero.m (src/priors.jl `_octave_fminbnd`, `_octave_fzero`), gamma = glibc tgamma; prior variances p2^2 as
+  pow in set_prior.m. After: all 1430 calls identical in x and f, exitflag 3, end point identical (0.0). (Before: first 13 calls.)

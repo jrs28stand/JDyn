@@ -90,3 +90,5 @@ _ogemv(A::AbstractMatrix{Float64}, x::AbstractVector{Float64}) = _gemv(A, x)
 _mpow(x::Float64, y::Float64) = (x < 0 && !isinteger(y)) ? Base.:^(x, y) : _gpow(x, y)
 _mexp(x::Float64) = _gexp(x)
 _mlog(x::Float64) = x < 0 ? Base.log(x) : _glog(x)
+_opow2(x::Float64) = _gpow(x, 2.0)          # Octave's x^2 of a scalar
+_opow2(x) = x^2

@@ -957,12 +957,14 @@ function _covariances(est::Estimation, theta::AbstractVector)
     Q, C = copy(est.Sigma_e0), copy(est.corr0)
     H, CH = copy(est.H0), copy(est.corrME0)
     o = 0
+    # set_all_parameters.m: Sigma_e(k,k) = xparam1(i)^2 (Octave's scalar ^ is pow), then diag(sqrt(diag(Sigma_e)))*C*diag(sqrt(...)),
+    # i.e. (sd_i * C_ij) * sd_j, in this order
     for (i, (_, k, _)) in enumerate(g.vx)
-        Q[k, k] = theta[o+i]^2
+        Q[k, k] = _opow2(theta[o+i])
     end
     o += length(g.vx)
     for (i, (_, k, _)) in enumerate(g.vn)
-        H[k, k] = theta[o+i]^2
+        H[k, k] = _opow2(theta[o+i])
     end
     o += length(g.vn)
     for (i, (_, (k1, k2), _)) in enumerate(g.cx)
@@ -974,11 +976,11 @@ function _covariances(est::Estimation, theta::AbstractVector)
     end
     if !isempty(g.vx) || !isempty(g.cx)
         sd = sqrt.(diag(Q))
-        Q = C .* (sd * sd')
+        Q = (sd .* C) .* sd'
     end
     if !isempty(g.vn) || !isempty(g.cn)
         sd = sqrt.(diag(H))
-        H = CH .* (sd * sd')
+        H = (sd .* CH) .* sd'
         for (k1, k2) in est.calibrated_cov_ME           # estim_params_.calibrated_covariances_ME
             H[k1, k2] = H[k2, k1] = est.H0[k1, k2]
         end

@@ -155,6 +155,6 @@ export set_performance_mode!, release!, posterior_irf_dsgevar, dsge_var_posterio
 
 include("precompile.jl")
 
-__init__() = (_LIBM[] = nothing; _init_octave_exact!(); _init_libm_lgamma(); _init_performance_mode!())
+__init__() = (_LIBM[] = nothing; _LIBM_TGAMMA[] = C_NULL; _init_octave_exact!(); _init_libm_lgamma(); _init_performance_mode!())
 
 end
