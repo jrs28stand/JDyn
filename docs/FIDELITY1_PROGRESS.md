@@ -193,3 +193,9 @@ diffuse smoother missing_DiffuseKalmanSmootherH3_Z.m): JDyn's smoothed and updat
 - Default mode, for the record: fs2000_ML now ends at 1204.2038 (2534 calls) and fs2000_ML_loglinear at 1204.2950 (before: 1193.93 /
   1192.77, the second basin): the default-mode fixes (newrat operators, glibc functions, penalties) changed the path; not Octave's
   path (the likelihood's last bits still differ there).
+### Other optimizer files in Octave mode (checked, not in the item list)
+- optimizers/fs2000_8 (simplex), fs2000_2 (simulated annealing): log density and funcCount = Octave's (1222.2779904390766 / 4538;
+  1210.7401769733056 / 13201).
+- optimizers/fs2000_4 (csminwel) and fs2000_101 (solvopt): the first estimation (and its Hessian) makes Octave's calls to the last
+  bit (446 + hessian, 1895 + hessian); the second estimation of each file uses analytic_derivation, which JDyn honours with numerical
+  derivatives (documented), so it parts at its first gradient by design; the file's reported (last) optimisation differs.
