@@ -125,13 +125,30 @@ function uniform_specification(m, s, p3, p4)
 end
 
 # ---------------------------------------------------------------------- log densities (lpdf*.m)
+# Octave's lgamma / betaln are the C library's lgamma (glibc here); Julia's loggamma differs from it by an ulp in about a quarter of the cases.
+# The densities below use the system's libm lgamma when it can be loaded (Linux), Julia's loggamma otherwise.
+const _LIBM_LGAMMA = Ref{Ptr{Cvoid}}(C_NULL)
+function _init_libm_lgamma()
+    try
+        h = Libc.Libdl.dlopen("libm.so.6")
+        _LIBM_LGAMMA[] = Libc.Libdl.dlsym(h, :lgamma)
+    catch
+        _LIBM_LGAMMA[] = C_NULL
+    end
+end
+function _lgamma(x::Float64)
+    p = _LIBM_LGAMMA[]
+    p == C_NULL ? SpecialFunctions.loggamma(x) : ccall(p, Float64, (Float64,), x)
+end
+_lgamma(x::Real) = _lgamma(Float64(x))
+
 lpdf_beta(x, a, b, aa=0.0, bb=1.0) = !(x - aa > 0 && x - bb < 0) ? -Inf :
-    -SpecialFunctions.logbeta(a, b) + (a - 1) * log(x - aa) + (b - 1) * log(bb - x) - (a + b - 1) * log(bb - aa)
-lpdf_gamma(x, a, b) = !(x > 0) ? -Inf : -SpecialFunctions.loggamma(a) - a * log(b) + (a - 1) * log(x) - x / b
+    -(_lgamma(a) + _lgamma(b) - _lgamma(a + b)) + (a - 1) * log(x - aa) + (b - 1) * log(bb - x) - (a + b - 1) * log(bb - aa)
+lpdf_gamma(x, a, b) = !(x > 0) ? -Inf : -_lgamma(a) - a * log(b) + (a - 1) * log(x) - x / b
 lpdf_normal(x, a, b) = -log(b) - 0.5 * log(2 * pi) - 0.5 * ((x - a) / b) * ((x - a) / b)
-lpdf_ig1(x, s, nu) = !(x > 0) ? -Inf : log(2) - SpecialFunctions.loggamma(0.5 * nu) - 0.5 * nu * (log(2) - log(s)) -
+lpdf_ig1(x, s, nu) = !(x > 0) ? -Inf : log(2) - _lgamma(0.5 * nu) - 0.5 * nu * (log(2) - log(s)) -
                                        (nu + 1) * log(x) - 0.5 * s / (x * x)
-lpdf_ig2(x, s, nu) = !(x > 0) ? -Inf : -SpecialFunctions.loggamma(0.5 * nu) - (0.5 * nu) * (log(2) - log(s)) -
+lpdf_ig2(x, s, nu) = !(x > 0) ? -Inf : -_lgamma(0.5 * nu) - (0.5 * nu) * (log(2) - log(s)) -
                                        0.5 * (nu + 2) * log(x) - 0.5 * s / x
 
 "Weibull log density (shape a, scale b, location c); reproduces lpdfgweibull.m, including its value 1.0 at x == c when the shape is one."
@@ -233,8 +250,29 @@ function logpdf_each(p::Prior, x::AbstractVector)
     out
 end
 
-"Joint log prior density as `priordens.m` (0 for a model without priors)."
-logpdf(p::Prior, x::AbstractVector) = sum(logpdf_each(p, x))
+"""
+Joint log prior density as `priordens.m` (0 for a model without priors): the elements are summed sequentially within each prior shape
+(beta, gamma, normal, inverse gamma 1, uniform, inverse gamma 2, Weibull, in that order) and the group sums are added to the running
+total in that order; priordens.m returns at once when the total is infinite after any group but the normal one.
+"""
+function logpdf(p::Prior, x::AbstractVector)
+    out = logpdf_each(p, x)
+    tot = 0.0
+    for sh in (1, 2, 3, 4, 5, 6, 8)
+        found = false
+        g = 0.0
+        for i in eachindex(p.shape)
+            if p.shape[i] == sh
+                found = true
+                g += out[i]
+            end
+        end
+        found || continue
+        tot = tot + g
+        sh != 3 && isinf(tot) && return tot
+    end
+    tot
+end
 
 _norminv(q, mu, sigma) = mu - sigma * sqrt(2) * SpecialFunctions.erfcinv(2q)
 _gaminv(q, a, scale) = SpecialFunctions.gamma_inc_inv(a, q, 1 - q) * scale

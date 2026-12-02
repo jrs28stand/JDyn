@@ -175,21 +175,51 @@ function compute_Pinf_Pstar(mf, T::AbstractMatrix, R::AbstractMatrix, Q::Abstrac
 end
 
 """
+Octave's `transpose(v)*iF*v` (kalman_filter.m): `(v' * iF) * v`, a reference-BLAS `dgemv('T')` (one sequential dot product per column of iF) followed by `ddot`.
+"""
+function _oct_quad(v::AbstractVector{Float64}, iF::AbstractMatrix{Float64})
+    n = length(v)
+    q = 0.0
+    @inbounds for j in 1:n
+        t = 0.0
+        for i in 1:n
+            t += iF[i, j] * v[i]
+        end
+        q += t * v[j]
+    end
+    q
+end
+
+"Octave's `sum(sum(M))`: each column summed from the first row down, then the column sums from left to right."
+function _seqsum2(M::AbstractMatrix)
+    tot = 0.0
+    @inbounds for j in 1:size(M, 2)
+        s = 0.0
+        for i in 1:size(M, 1)
+            s += M[i, j]
+        end
+        tot += s
+    end
+    tot
+end
+
+"""
 Conditioning tests of kalman_filter.m: `(log det F, inverse of F)`, or `nothing` when F is treated as singular.
-`rescale` forces the computations on the correlation matrix.
+`rescale` forces the computations on the correlation matrix. `rcond(F)`, `det(F)` and `inv(F)` are those of Octave 8.4
+(src/octave_la.jl: Cholesky or LU factorisation by matrix type, dpocon/dgecon estimates) for orders below 64; larger matrices
+use Julia's LAPACK.
 """
 function _forecast_error_inverse(F::AbstractMatrix, kalman_tol, rescale)
     n = size(F, 1)
+    exact = n <= _OLA_KMAX && all(isfinite, F)
     if !rescale
         if n == 1
             f = F[1, 1]
             (f > 0 && isfinite(f)) && return log(f), reshape([1.0 / f], 1, 1)   # f < 0: Dynare's log is complex, LIK is then Inf (info 46)
-        elseif n == 2
-            a, b, c, d = F[1, 1], F[1, 2], F[2, 1], F[2, 2]
-            det2 = a * d - b * c
-            if det2 > 0 && isfinite(det2)
-                n1 = max(abs(a) + abs(c), abs(b) + abs(d))
-                det2 * det2 / (n1 * n1) >= kalman_tol * abs(det2) && return log(det2), [d -b; -c a] ./ det2   # rcond = |det| / ||F||_1^2
+        elseif exact
+            rc, dF, iF = octave_inv_det_rcond(F, true, true)
+            if iF !== nothing && rc >= kalman_tol
+                dF > 0 && return log(dF), iF
             end
         else
             iF, rc = _inv_rcond(F)
@@ -203,11 +233,22 @@ function _forecast_error_inverse(F::AbstractMatrix, kalman_tol, rescale)
     (any(<(kalman_tol), d) || !all(isfinite, d)) && return nothing
     sig = sqrt.(d)
     ss = sig * sig'
-    iFs, rc = _inv_rcond(F ./ ss)
+    Fs = F ./ ss
+    lsig = 0.0
+    for v in sig
+        lsig += log(v)                                      # Octave's sum is sequential
+    end
+    if n <= _OLA_KMAX && all(isfinite, Fs)
+        rc, dFs, iFs = octave_inv_det_rcond(Fs, true, false)
+        (iFs === nothing || !(rc >= kalman_tol)) && return nothing
+        dFs > 0 || return nothing
+        return log(dFs) + 2 * lsig, iFs ./ ss
+    end
+    iFs, rc = _inv_rcond(Fs)
     rc < kalman_tol && return nothing
-    dFs = det(F ./ ss)
+    dFs = det(Fs)
     dFs > 0 || return nothing
-    log(dFs) + 2 * sum(log, sig), iFs ./ ss
+    log(dFs) + 2 * lsig, iFs ./ ss
 end
 
 """
@@ -259,8 +300,7 @@ function kalman_filter(Y::AbstractMatrix, a::AbstractVector, P::AbstractMatrix, 
             res = _forecast_error_inverse(Fb, kalman_tol, rescale)
             res === nothing && return Inf, lik
             log_dF, iF = res
-            mul!(iFv, iF, vb)
-            lik[t] = log_dF + dot(vb, iFv) + ppz * LOG2PI
+            lik[t] = log_dF + _oct_quad(vb, iF) + ppz * LOG2PI
             @inbounds for j in 1:ppz, i in 1:mm
                 Pz[i, j] = P[i, z[j]]
             end
@@ -313,7 +353,7 @@ function kalman_filter(Y::AbstractMatrix, a::AbstractVector, P::AbstractMatrix, 
         res = _forecast_error_inverse(F, kalman_tol, rescale)
         res === nothing && return Inf, lik
         log_dF, iF = res
-        lik[t] = log_dF + dot(v, iF * v) + length(zt) * LOG2PI
+        lik[t] = log_dF + _oct_quad(v, iF) + length(zt) * LOG2PI
         K = P[:, zt] * iF
         P = T * (P - K * P[zt, :]) * Tt + _qq(QQ, t)
         a = T * (a + K * v)
@@ -331,7 +371,7 @@ function kalman_filter(Y::AbstractMatrix, a::AbstractVector, P::AbstractMatrix, 
     if t1 < smpl                                       # steady-state filter for the remaining periods
         for s in t:smpl
             v = Y[:, s] - a[z]
-            lik[s] = dot(v, iF * v)
+            lik[s] = _oct_quad(v, iF)
             a = T * (a + K * v)
         end
         for s in t:smpl
@@ -339,7 +379,7 @@ function kalman_filter(Y::AbstractMatrix, a::AbstractVector, P::AbstractMatrix, 
         end
     end
     start = presample > diffuse_periods ? presample - diffuse_periods : 0
-    sum(@view lik[start+1:end]), lik
+    _seqsum(@view lik[start+1:end]), lik
 end
 
 """
@@ -378,7 +418,7 @@ function kalman_filter_fast(Y::AbstractMatrix, a::AbstractVector, P::AbstractMat
     end
     lik = 0.5 .* (lik .+ pp * LOG2PI)
     start = presample > diffuse_periods ? presample - diffuse_periods : 0
-    sum(@view lik[start+1:end]), lik
+    _seqsum(@view lik[start+1:end]), lik
 end
 
 """
@@ -442,7 +482,7 @@ function kalman_filter_d(Y::AbstractMatrix, a::AbstractVector, Pinf::AbstractMat
     end
     t > smpl && return NaN, dlik, a, Pstar
     dlik = 0.5 .* dlik[1:s]
-    sum(@view dlik[presample+1:end]), dlik, a, Pstar
+    _seqsum(@view dlik[presample+1:end]), dlik, a, Pstar
 end
 
 """
@@ -524,7 +564,7 @@ function univariate_kalman_filter(Y::AbstractMatrix, a::AbstractVector, P::Abstr
     end
     lik .*= 0.5
     start = presample > diffuse_periods ? presample - diffuse_periods : 0
-    sum(@view lik[start+1:end, :]), vec(sum(lik; dims=2))
+    _seqsum2(@view lik[start+1:end, :]), vec(sum(lik; dims=2))
 end
 
 """
@@ -575,5 +615,5 @@ function univariate_kalman_filter_d(Y::AbstractMatrix, a::AbstractVector, Pinf::
     end
     t > smpl && return NaN, dlik, a, Pstar
     dlik = 0.5 .* dlik[1:s]
-    sum(@view dlik[presample+1:end]), dlik, a, Pstar
+    _seqsum(@view dlik[presample+1:end]), dlik, a, Pstar
 end

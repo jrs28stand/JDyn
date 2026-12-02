@@ -50,7 +50,8 @@ end
     end
     println("  cholupdate '+': $nup/$(length(cc)) bit-identical; '-': $ndn/$n_dn bit-identical, largest difference $dn_max")
     @test nup == length(cc)
-    @test dn_max < 1e-14
+    @test dn_max == 0.0 && ndn == n_dn
+    @test nup == length(cc)
     ec = r["eig_cases"]
     nid = count(c -> (e = JDyn.syev_reference(Matrix{Float64}(c["C"])); e !== nothing && e[1] == vec(c["d"]) && e[2] == c["B"]), ec)
     println("  eig (reference dsyev): $nid/$(length(ec)) bit-identical to Octave's eig")
@@ -66,8 +67,8 @@ end
     @test size(calls, 1) == size(rb["calls"], 1)
     k = agree(calls, rb["calls"])
     println("  Rosenbrock: $(out), $k of $(size(calls, 1)) calls bit-identical, end point $(maximum(abs.(x - vec(rb["x"]))))")
-    @test k >= 20
-    @test maximum(abs.(x - vec(rb["x"]))) < 1e-6
+    @test k == size(calls, 1)                       # every call bit-identical since cholupdate '-' follows libqrupdate (docs/PARITY6_PROGRESS.md)
+    @test x == vec(rb["x"])
 end
 
 @testset "mode_compute=3 (fminunc) on the NK model" begin
@@ -150,4 +151,117 @@ end
     k = agree(calls, ref["x"]; tol=1e-12)
     println("  fs2000 fminunc: first $k calls identical to 1e-12 (Dynare's run takes $(Int(ref["funcCount"])) calls and stops at step size; the forward-difference gradient divides the likelihood's 1e-11 differences by 1.5e-8)")
     @test k >= 10
+end
+
+@testset "Octave's rcond / det / inv (src/octave_la.jl) against Octave 8.4, bit for bit" begin
+    m2(x) = x isa Number ? fill(Float64(x), 1, 1) : Matrix{Float64}(x)
+    cases = matread(joinpath(OPTD, "octave_la.mat"))["cases"]
+    nok = 0
+    for c in cases
+        F = m2(c["F"])
+        rc, d, iF = JDyn.octave_inv_det_rcond(F, true, true)
+        ok = rc == c["rcond"] && d == c["det"] && iF !== nothing && iF == m2(c["inv"])
+        v = c["v"] isa Number ? [Float64(c["v"])] : vec(c["v"])
+        ok = ok && JDyn._oct_quad(v, iF) == c["q"]
+        nok += ok
+    end
+    println("  rcond/det/inv/v'*iF*v: $nok of $(length(cases)) random matrices (orders 1-50: SPD, general, diagonal, triangular, nearly singular) bit-identical to Octave")
+    @test nok == length(cases)
+end
+
+@testset "kalman_filter.m forecast-error terms (log det F, inv F, the period's density) against Octave 8.4" begin
+    vv(x) = x isa Number ? [Float64(x)] : vec(x)
+    m2(x) = x isa Number ? fill(Float64(x), 1, 1) : Matrix{Float64}(x)
+    ms = matread(joinpath(OPTD, "kalman_terms.mat"))["models"]
+    nt = 0; nl = 0; ni = 0; nk = 0
+    for m in ms, tr in m["tr"]
+        F = m2(tr[1]); v = vv(tr[2])
+        r = JDyn._forecast_error_inverse(F, 1e-10, false)
+        nt += 1
+        r === nothing && continue
+        nl += r[1] == tr[3]; ni += r[2] == m2(tr[4])
+        nk += (0.5 * (r[1] + JDyn._oct_quad(v, r[2]) + length(v) * JDyn.LOG2PI) == 0.5 * (tr[5] + length(v) * log(2pi)))
+    end
+    println("  $nt forecast-error matrices from Dynare's kalman_filter.m: log det $nl, inverse $ni, density $nk bit-identical")
+    @test nl == nt && ni == nt && nk == nt
+    for m in ms                                                  # whole filter at identical inputs: matmul rounding only (reference BLAS vs OpenBLAS)
+        T = m2(m["T"]); mm = size(T, 1)
+        r = JDyn.kalman_filter(m2(m["Y"]), zeros(mm), m2(m["P"]), T, m2(m["R"]) * m2(m["Q"]) * m2(m["R"])', m2(m["H"]), Int.(vv(m["z"])); kalman_tol=1e-10, riccati_tol=1e-6)
+        @test abs(r[1] - m["LIK"]) <= 1e-13 * abs(m["LIK"])
+    end
+end
+
+@testset "priordens.m: grouped sequential sums and libm lgamma, against Octave 8.4" begin
+    r = matread(joinpath(OPTD, "priordens.mat"))
+    n = size(r["S"], 1); nok = 0
+    for k in 1:n
+        sh = Int.(r["S"][k, :]); m = length(sh)
+        pr = JDyn.Prior(sh, fill(0.0, m), fill(0.0, m), r["P3"][k, :], r["P4"][k, :], r["P6"][k, :], r["P7"][k, :], fill("", m))
+        nok += JDyn.logpdf(pr, r["X"][k, :]) == r["V"][k]
+    end
+    println("  logpdf = priordens: $nok of $n random mixed-shape priors bit-identical to Octave")
+    @test nok == n
+end
+
+@testset "kalman_filter.m on Octave's inputs: every per-period term bit-identical once the matmuls are the reference BLAS's" begin
+    # JDyn's recursion uses OpenBLAS products (a few ulp from Octave's reference BLAS); the F-dependent pieces are Octave's. This replays the
+    # recursion with reference-order dgemm/dgemv and JDyn's _forecast_error_inverse / _oct_quad: nothing else differs from Octave's run.
+    m2(x) = x isa Number ? fill(Float64(x), 1, 1) : Matrix{Float64}(x)
+    vv(x) = x isa Number ? [Float64(x)] : vec(x)
+    function gemm(A, B)
+        m, k = size(A); n = size(B, 2); C = zeros(m, n)
+        for j in 1:n, l in 1:k
+            t = B[l, j]
+            for i in 1:m; C[i, j] += t * A[i, l]; end
+        end
+        C
+    end
+    gemv(A, x) = vec(gemm(A, reshape(x, :, 1)))
+    ms = matread(joinpath(OPTD, "kalman_terms.mat"))["models"]
+    neq = 0; ntot = 0
+    for m in ms
+        Y = m2(m["Y"]); T = m2(m["T"]); Q = m2(m["Q"]); R = m2(m["R"]); H = m2(m["H"]); z = Int.(vv(m["z"])); P = m2(m["P"]); mm = size(T, 1)
+        QQ = gemm(gemm(R, Q), R')
+        a = zeros(mm); lik = Float64[]; oldK = fill(Inf, mm * length(z)); smpl = size(Y, 2); t = 1; notsteady = true
+        iF = zeros(0, 0); log_dF = 0.0; K = zeros(0, 0)
+        while notsteady && t <= smpl
+            v = Y[:, t] - a[z]; F = P[z, z] + H
+            r = JDyn._forecast_error_inverse(F, 1e-10, false); r === nothing && break
+            log_dF, iF = r
+            push!(lik, 0.5 * (log_dF + JDyn._oct_quad(v, iF) + length(z) * JDyn.LOG2PI))
+            K = gemm(P[:, z], iF)
+            P = gemm(gemm(T, P - gemm(K, P[z, :])), T') + QQ
+            a = gemv(T, a + gemv(K, v))
+            notsteady = maximum(abs.(vec(K) .- oldK)) > 1e-6
+            oldK = vec(K); t += 1
+        end
+        while t <= smpl
+            v = Y[:, t] - a[z]
+            push!(lik, 0.5 * ((JDyn._oct_quad(v, iF) + log_dF) + length(z) * log(2pi)))
+            a = gemv(T, a + gemv(K, v)); t += 1
+        end
+        lo = vv(m["LIKK"])
+        neq += count(lik .== lo); ntot += length(lo)
+    end
+    println("  per-period densities with reference-order matmuls: $neq of $ntot bit-identical to Octave's kalman_filter.m")
+    @test neq == ntot
+end
+
+@testset "csminwel's Cliff branch draws rand(nx, 1) from the given (Octave) stream, as csminwel1.m" begin
+    r = matread(joinpath(OPTD, "csminwel_cliff.mat"))      # csminwel1 on a valley with a forbidden region (test/optim/r_cliff.m, tobj.m): 7 Cliff perturbations
+    calls = Vector{Vector{Float64}}()
+    function fcn(x)
+        push!(calls, copy(x))
+        (x[1] > 0.6 || x[2] < -0.5) && return NaN, 1, 5.0
+        100 * (x[2] - x[1]^2)^2 + (1 - x[1])^2 + 3 * (x[3] - 0.5 * x[2])^2 + (x[4] - 1)^2, 0, 0.0
+    end
+    rng = JDyn.OctaveRNG(0)
+    fh, xh, gh, H, itct, fc, rc, msg = JDyn.csminwel(fcn, [0.1, 0.2, 0.3, 0.4]; H0=Matrix(1e-4I, 4, 4), crit=1e-7, nit=200, method=2, epsilon=1e-6, rng=rng)
+    R = r["CALLS"]
+    k = something(findfirst(i -> calls[i] != vec(R[i, :]), 1:min(length(calls), size(R, 1))), 0)
+    println("  csminwel with Cliffs: $(length(calls)) calls (Octave $(size(R, 1))), first $(k - 1) identical, then 1-ulp differences of csminit's products")
+    @test (itct, fc, rc) == (Int(r["itct"]), Int(r["fcount"]), Int(r["retcodeh"])) && length(calls) == size(R, 1)
+    @test rand(copy(rng)) == let g = JDyn.OctaveRNG(0); for _ in 1:28; rand(g); end; rand(g); end      # 7 Cliffs x rand(4, 1)
+    @test abs(fh - r["fh"]) < 1e-7      # measured 3.35e-8 (crit = 1e-7): the path leaves Octave's after call 31 on 1-ulp differences of OpenBLAS vs reference-BLAS products (docs/PARITY6_PROGRESS.md)
+    @test k - 1 >= 30
 end

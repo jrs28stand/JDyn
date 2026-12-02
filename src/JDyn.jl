@@ -26,6 +26,7 @@ include("matlab/parser.jl")
 include("matlab/builtins.jl")
 include("matlab/builtins_extra.jl")
 include("matlab/builtins_parity4.jl")
+include("matlab/builtins_parity6.jl")
 include("matlab/nd.jl")
 include("matlab/charmat.jl")
 include("matlab/rng.jl")
@@ -53,6 +54,7 @@ include("fft.jl")
 include("moments.jl")
 include("moments_order3.jl")
 include("priors.jl")
+include("octave_la.jl")
 include("kalman.jl")
 include("heteroskedastic.jl")
 include("nonlinear_filters.jl")
@@ -148,5 +150,7 @@ export posterior_irf_dsgevar, dsge_var_posterior, endogenous_log_prior, sample_m
        solve_minnorm, solve_news, solve_active_set, m_diagnostics, obc_diagnostics, RegimeOBC, regime_obc, obc_lcp, single_spell_solutions, highs_lp, highs_milp
 
 include("precompile.jl")
+
+__init__() = _init_libm_lgamma()
 
 end
