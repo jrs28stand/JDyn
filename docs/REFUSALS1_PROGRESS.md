@@ -45,3 +45,18 @@ Items of docs/REFUSALS.md in this order: #4, #6, #1, #8, #13.
 - `feval([M_.fname '.trend_component_ar_a0'], ...)`: pac.jl wraps the interpreter's `feval` builtin (no change in src/matlab): a dotted two-part name is
   dispatched to the model's package function (PKG_FUNCS `*.name`), other names go to the original feval.
 - Verdicts: legacy/tcm1, vm1, vm2, vm3 and tcm6 refused/port-error -> match; legacy/tcm2-5 partial -> match.
+
+## #13 pfwee_marginal_linearization (implemented, verdicts not reached; open)
+
+- Implemented the two-simulation hand-over of perfect_foresight_with_expectation_errors_solver.m: the raw `sim1` / `sim2` (endo, exo, share) of an information
+  period are kept (`out["sim1"]`, `out["sim2"]`), cut by `increment` columns and passed to the next period's `_pf_solve` (`PFSim.prev`); `_pf_prev_start` is
+  the `marginal_linearization_previous_raw_sims` branch of perfect_foresight_solver.m (shareorig, endoorig, exoorig with the controlled-path override) for both
+  the first simulation and the extra one. The "marginal linearization together with expectation errors is not implemented" refusal is removed (perfect_foresight.jl and pf_functions.jl).
+- Result: all three files run to status true. Acceptance: `pfwee_homotopy_marginal_linearization` and `pfwee_homotopy_marglin_condpaths` are `wrong`
+  (first columns agree to 4e-7 relative, the difference then grows by about 8% per period: the model is explosive, the endpoints are 1e6-1e7 in both stores, and with
+  opposite signs, so the comparison is dominated by solver noise amplified 20 times by the marginal extrapolation; not proven to be only noise).
+  `pfwee_marginal_linearization` fails its own check (max abs diff 1.96 against 1e-3): its hand simulations (perfect_foresight_solver called from the .mod at 80% and 79%)
+  and JDyn's pfwee information-period-1 simulation at 80% differ by 5e-3 in consumption (3.0301 against 3.0247), although the two agree to 1e-8 at 100% of the shock
+  (no homotopy). So the share < 1 scenario of the pfwee solver differs from the hand-made one by something not found; the cause is NOT established.
+  Not proven wrong by a documented cause; left as open for the next pass. Suggested next step: compare `_pf_scenario` at share 0.8 with the .mod's hand setup term by term
+  (initial condition, terminal steady state, exogenous path).

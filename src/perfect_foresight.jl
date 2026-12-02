@@ -1639,6 +1639,7 @@ mutable struct PFSim
     problems::Dict{Vector{Float64},PFStacked}
     solver::String
     cp::Any                    # controlled paths by period (Vector{PFCP}) or nothing
+    prev::Any                  # marginal linearization with expectation errors: (sim1, sim2) of the previous information period, or nothing
 end
 
 function PFSim(m::Model, params, o, endo, exo, ss, xss, ss0, xss0, verbose)
@@ -1649,7 +1650,7 @@ function PFSim(m::Model, params, o, endo, exo, ss, xss, ss0, xss0, verbose)
         mcp = complementarity_conditions(m)
     end
     PFSim(m, Vector{Float64}(params), o, endo, exo, ss, xss, ss0, xss0, verbose, m.info["maximum_lag"], m.info["maximum_lead"], mcp,
-          Dict{Vector{Float64},PFStacked}(), "", nothing)
+          Dict{Vector{Float64},PFStacked}(), "", nothing, nothing)
 end
 
 _pf_log(s::PFSim) = msg -> (s.verbose && println(msg); nothing)
@@ -1753,6 +1754,22 @@ function _pf_scenario(s::PFSim, share, shareorig, endoorig, exoorig, endobase, e
     ok, endo, exo, ss, xss, cps
 end
 
+"perfect_foresight_solver.m with marginal_linearization_previous_raw_sims: (shareorig, endoorig, exoorig) from `sim1`/`sim2` of the previous information period."
+function _pf_prev_start(s::PFSim, which::Symbol, exocur, exobase, lag, periods)
+    s.prev === nothing && return 1.0, nothing, nothing
+    r = getfield(s.prev, which)
+    sh = r.share
+    exoo = sh .* exocur .+ (1 - sh) .* exobase
+    if _pf_cp_active(s.cp)
+        for p in 1:periods
+            q = s.cp[p]
+            isempty(q.exo_ids) && continue
+            exoo[q.endo_ids, lag+p] = r.exo[q.endo_ids, lag+p]
+        end
+    end
+    sh, r.endo, exoo
+end
+
 "homotopy_loop of perfect_foresight_solver.m."
 function _pf_homotopy(s::PFSim, max_share, shareorig, endoorig, exoorig, endobase, exobase, recompute, periods)
     o, lag, lead = s.o, s.lag, s.lead
@@ -1832,7 +1849,10 @@ function _pf_solve(s::PFSim, periods::Int)
     end
     endoorig, exoorig = s.endo, s.exo
     max_share = o["simul.homotopy_max_completion_share"]
-    completed, endo, exo, ss, xss, iteration, maxerror, solver_iter = _pf_homotopy(s, max_share, 1.0, endoorig, exoorig, endobase, exobase, recompute, periods)
+    # starting point of the homotopy: the current paths, or (pfwee with marginal linearization after information period 1) the
+    # first raw simulation of the previous information period
+    shareorig0, endoorig0, exoorig0 = _pf_prev_start(s, :sim1, exoorig, exobase, lag, periods)
+    completed, endo, exo, ss, xss, iteration, maxerror, solver_iter = _pf_homotopy(s, max_share, shareorig0, endoorig0 === nothing ? endoorig : endoorig0, exoorig0 === nothing ? exoorig : exoorig0, endobase, exobase, recompute, periods)
     # oo_.exo_simul is left as perfect_foresight_setup built it unless the simulation fails
     cpa = _pf_cp_active(s.cp)
     out = Dict{String,Any}("endo" => endo, "exo" => cpa ? exo : exoorig, "cp" => cpa, "ss" => s.ss, "xss" => s.xss, "status" => false, "linearization" => false,
@@ -1850,15 +1870,19 @@ function _pf_solve(s::PFSim, periods::Int)
         out["status"] = true; out["linearization"] = true
     elseif marg > 0 && completed > marg
         extra_share = completed - marg
-        ok, e_endo, e_exo, e_ss, e_xss, e_cps = _pf_scenario(s, extra_share, 1.0, endoorig, exoorig, endobase, exobase, recompute, endo, ss, xss, periods; exo_cur=exo)
+        out["sim1"] = (endo=endo, exo=exo, share=completed)
+        shareorig, endoorig2, exoorig2 = _pf_prev_start(s, :sim2, exoorig, exobase, lag, periods)
+        endoorig2 === nothing && (endoorig2 = endoorig; exoorig2 = exoorig)
+        ok, e_endo, e_exo, e_ss, e_xss, e_cps = _pf_scenario(s, extra_share, shareorig, endoorig2, exoorig2, endobase, exobase, recompute, endo, ss, xss, periods; exo_cur=exo)
         if ok
             e_endo, ok, _, _ = _pf_core(s, e_endo, e_exo, e_ss, e_xss, periods, e_cps)
         end
         if !ok
-            share2, e_endo, e_exo, e_ss, e_xss, _, _, _ = _pf_homotopy(s, extra_share, 1.0, endoorig, exoorig, endobase, exobase, recompute, periods)
+            share2, e_endo, e_exo, e_ss, e_xss, _, _, _ = _pf_homotopy(s, extra_share, shareorig, endoorig2, exoorig2, endobase, exobase, recompute, periods)
             ok = share2 == extra_share
         end
         if ok
+            out["sim2"] = (endo=e_endo, exo=e_exo, share=extra_share)
             out["endo"] = endo .+ (endo .- e_endo) .* ((1 - completed) / marg)
             cpa && (out["exo"] = exo .+ (exo .- e_exo) .* ((1 - completed) / marg))
             recompute && (out["ss"] = out["endo"][:, end])
@@ -1979,6 +2003,7 @@ function _pf_solve_pfwee(m::Model, ws::PFWorkspace, periods, o, verbose, datafil
     cps !== nothing && const_len && throw(PerfectForesightError("Options constant_simulation_length is incompatible with perfect_foresight_controlled_paths or shock_paths+exogenize block"))
     info_period, increment, share0 = 1, 0, nothing
     out = nothing
+    prevraw = nothing
     solves = Tuple{Int,Int,Float64}[]
     while info_period <= periods
         p = info_period - 1
@@ -1995,6 +2020,11 @@ function _pf_solve_pfwee(m::Model, ws::PFWorkspace, periods, o, verbose, datafil
         exo[:, lag+known+1:end] .= xss
         sim = PFSim(m, ws.params, o, endo, exo, ss, xss, ss0, xss0, verbose)
         cps === nothing || (sim.cp = cps[info_period][info_period:end])
+        # marginal linearization: the two raw simulations of the previous information period start this one
+        if info_period > 1 && share0 !== nothing && share0 < 1 && o["simul.homotopy_marginal_linearization_fallback"] > 0 && prevraw !== nothing
+            sim.prev = (sim1=(endo=prevraw["sim1"].endo[:, increment+1:end], exo=prevraw["sim1"].exo[:, increment+1:end], share=prevraw["sim1"].share),
+                        sim2=(endo=prevraw["sim2"].endo[:, increment+1:end], exo=prevraw["sim2"].exo[:, increment+1:end], share=prevraw["sim2"].share))
+        end
         out = _pf_solve(sim, sim_length)
         out["solver"] = sim.solver
         push!(solves, (info_period, Int(out["iterations"]), Float64(out["maxerror"])))
@@ -2003,7 +2033,7 @@ function _pf_solve_pfwee(m::Model, ws::PFWorkspace, periods, o, verbose, datafil
             throw(PerfectForesightError("perfect_foresight_with_expectation_errors_solver: failed to compute the solution " *
                                         "for information available at period $info_period", out))
         end
-        out["marginal"] && throw(ModelError("marginal linearization together with expectation errors is not implemented"))
+        prevraw = haskey(out, "sim1") && haskey(out, "sim2") ? out : nothing
         if share0 === nothing
             share0 = out["share"]
             o["simul.homotopy_max_completion_share"] = share0

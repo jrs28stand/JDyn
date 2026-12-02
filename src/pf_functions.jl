@@ -239,6 +239,7 @@ function _pfo_pfwee_solve!(m::Model, O::MStruct, oo::MStruct, params; verbose::B
     cps === nothing || (const_len && merr("Options constant_simulation_length is incompatible with perfect_foresight_controlled_paths or shock_paths+exogenize block"))
     info_period, increment, share0 = 1, 0, nothing
     out = nothing
+    prevraw = nothing
     while info_period <= T
         p = info_period - 1
         xss = terminal[:, info_period]
@@ -254,13 +255,17 @@ function _pfo_pfwee_solve!(m::Model, O::MStruct, oo::MStruct, params; verbose::B
         exo[:, lag+known+1:end] .= xss
         sim = PFSim(m, params, o, endo, exo, ss, xss, ss0, xss0, verbose)
         cps === nothing || (sim.cp = cps[info_period][info_period:end])
+        if info_period > 1 && share0 !== nothing && share0 < 1 && o["simul.homotopy_marginal_linearization_fallback"] > 0 && prevraw !== nothing
+            sim.prev = (sim1=(endo=prevraw["sim1"].endo[:, increment+1:end], exo=prevraw["sim1"].exo[:, increment+1:end], share=prevraw["sim1"].share),
+                        sim2=(endo=prevraw["sim2"].endo[:, increment+1:end], exo=prevraw["sim2"].exo[:, increment+1:end], share=prevraw["sim2"].share))
+        end
         out = _pf_solve(sim, sim_length)
         out["solver"] = sim.solver
         if !out["status"]
             throw(PerfectForesightError("perfect_foresight_with_expectation_errors_solver: failed to compute the solution " *
                                         "for information available at period $info_period", out))
         end
-        out["marginal"] && throw(ModelError("marginal linearization together with expectation errors is not implemented"))
+        prevraw = haskey(out, "sim1") && haskey(out, "sim2") ? out : nothing
         if share0 === nothing
             share0 = out["share"]
             o["simul.homotopy_max_completion_share"] = share0
