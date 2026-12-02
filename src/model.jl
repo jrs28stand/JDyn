@@ -815,6 +815,9 @@ function _exec_statement!(m::Model, st)
         # run where it stands by dynare() (src/extended_path.jl); its options are written into options_.ep there
     elseif kind in ("estimation_data", "set_time")
         # the `data` command and set_time are read by dynare() where they stand (src/results.jl, src/results_estimation.jl)
+    elseif kind == "prior_posterior_function"
+        # prior_function / posterior_function run where they stand under dynare() (src/estimation_internals.jl); the plain Model API cannot
+        (m.session !== nothing && m.session.on_command !== nothing) || push!(m.unhandled_statements, kind)
     elseif kind in ("native", "verbatim", "perfect_foresight_controlled_paths", "initval_file") || kind in _LATEX_KINDS || kind in _SEMI_KINDS
         # native lines are run by the MATLAB session
     else

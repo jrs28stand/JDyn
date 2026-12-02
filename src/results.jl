@@ -1024,6 +1024,10 @@ function _run_in_place!(ws, st, nss, shocks, rng)
         ws.state[:dataset] = o isa AbstractDict ? Dict{String,Any}(String(k) => v for (k, v) in o) : Dict{String,Any}()
         return
     end
+    if kind == "prior_posterior_function"               # prior_function(...) / posterior_function(...): src/estimation_internals.jl
+        Base.invokelatest(_prior_posterior_function!, ws, st)
+        return
+    end
     _apply_options!(ws.options_, st)
     if kind in _VAR_LIST_STATEMENTS            # the driver's `var_list_ = {'a';'y'};` (a cell column; {} without a list) before the call
         vl = String.(get_or(st, "symbol_list", String[]))

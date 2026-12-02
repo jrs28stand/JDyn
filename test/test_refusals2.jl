@@ -82,3 +82,22 @@ end
         end
     end
 end
+
+@testset "refusals2: prior_function / posterior_function" begin
+    src = "/root/ref/dynare-7.2/tests"
+    if isdir(joinpath(src, "prior_posterior_function"))
+        d = mktempdir()
+        for sub in ("prior_posterior_function", "fs2000")
+            cp(joinpath(src, sub), joinpath(d, sub))
+        end
+        ws = with_logger(NullLogger()) do
+            JDyn.dynare(joinpath(d, "prior_posterior_function", "fs2000_prior_posterior_function.mod"); random=:octave, mcmc_rng=:octave)
+        end
+        for f in ("posterior_function_results", "prior_function_results")
+            r = ws.oo_[f]
+            @test r.shape == (500, 2)
+            @test all(x -> x isa Real && isfinite(x), r.items[1:500])          # the mean of the draw
+            @test all(x -> x isa AbstractMatrix && size(x) == (1, 15), r.items[501:1000])   # ys' of the 15 variables
+        end
+    end
+end
