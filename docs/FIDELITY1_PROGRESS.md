@@ -138,3 +138,22 @@ skips repeated evaluations of one point on one side):
   gives the same), i.e. fsolve's Cholesky branch falls back to LU when rcond + 1 == 1. omldivide now does that. Replay: all 833
   calls, fval -1276.8301100313415 = Octave's. Natural run (Octave mode, Octave's data): all 1046 calls identical, log density
   1276.8301100313415, funcCount 833 = Octave's (before: 1276.4160 default mode).
+- Data chain: with the gen_data.mod run by JDyn in the same folder (as the acceptance chain does) the data differed (above). Octave
+  mode now simulates as simult_.m at order 1 (deviations, epsilon = ghu*ex' (dgemm), ghx*yhat (dgemv), ys added at the end), with
+  Octave's chol of Sigma_e (dpotrf 'U') and the draws' product by reference dgemm; the shocks' stderr^2 is pow (the driver's
+  `(0.05)^2`) in both modes. Result: the chain gen_data -> algoH1 in Octave mode: all 1046 calls identical, log density
+  1276.8301100313415, funcCount 833 = Octave's.
+### estimation/fs2000 (newrat, then additional_optimizer_steps=[4] csminwel) -- mode exact in Octave mode
+- Traced on the file's first estimation with mh_replic=0 (the MCMC part not traced): newrat stage 2161 calls identical; Dynare then
+  evaluates the Hessian (hessian.m, 91 calls) after each optimizer stage (the Hessian block is inside the loop over optimizers in
+  dynare_estimation_1.m) while JDyn computes it once after the last stage; these calls do not feed the next stage (csminwel starts
+  from 1e-4*I). Skipping them, the csminwel stage's 138 calls are identical; the final mode and log posterior = Octave's
+  (-1214.303860; before: 6e-5 apart in default mode). Not changed: the intermediate Hessian (no effect on any result).
+
+## Octave mode: cost
+One likelihood evaluation at the initial values (200 repetitions, no steady-state reuse): fs2000 0.67 ms (default) vs 2.49 ms
+(Octave mode); est_opt_nk 0.17 vs 0.44 ms. The difference: ccall/allocation per reference product in the Kalman filter and the
+solver; not optimised. Octave mode stays opt-in (JDYN_OCTAVE_EXACT=1 / set_octave_exact!(true)); pieces that are free are on in both
+modes (optimisers' bookkeeping: csminit, bfgsi, newrat/mr_hessian/mr_gstep operators, norms; glibc log/exp/pow in the model
+functions, the prior densities and the Kalman forecast-error terms; set_all_parameters' order; Weibull fminbnd/fzero; loglinear
+scaling; univariate contributions; det<0 and Fi<0 handling).
