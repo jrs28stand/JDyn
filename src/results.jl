@@ -919,7 +919,9 @@ seed 0 like Dynare's 'default'; `set_dynare_seed(...)` lines of the file act as 
 the stream). The draws are Julia's, reproducible run to run but not MATLAB's: see docs/RESULTS.md, "Random draws".
 """
 function dynare(modfile::AbstractString; output=nothing, shocks=Dict{Int,Any}(), rng=nothing, seed=nothing, particle_rng=nothing, mcmc_rng=nothing, _json_dir=nothing, plots::Bool=false, display::Union{Symbol,Bool}=:auto, plots_backend::Symbol=:auto, random::Symbol=:julia, graphics::Union{Nothing,Symbol}=nothing, kw...)
-    _dynare(modfile, output, shocks, rng, seed, particle_rng, mcmc_rng, _json_dir, plots, display, plots_backend, random, graphics, kw)
+    ws = _dynare(modfile, output, shocks, rng, seed, particle_rng, mcmc_rng, _json_dir, plots, display, plots_backend, random, graphics, kw)
+    _json_dir === nothing && _after_dynare!()
+    ws
 end
 
 # The body of dynare() is not specialised on the types of the keyword values (`_json_dir::String` in the precompile workload,

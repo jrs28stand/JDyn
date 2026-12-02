@@ -17,9 +17,26 @@
 # file do not index it, only the solver reads it.
 
 # ---------------------------------------------------------------------------------------------- the workspace behind a host
+# The value is a WeakRef to a box that the workspace itself keeps (ws.state): the workspace reaches its key (ws.model.session.host), and
+# a strong value in a WeakKeyDict keeps its own key alive, so every workspace (model, generated module, results) would stay reachable for
+# the life of the process. (DynareWorkspace is immutable: a WeakRef to it directly is not reliable, hence the mutable box.)
+mutable struct _WsBox; ws::Any; end
 const _PF_HOST_WS = WeakKeyDict{Any,Any}()
 "Remember which workspace a .mod-file session (its Host) runs for: dynare() calls this when it builds the workspace."
-_pf_register_host!(ws) = (ws.model.session === nothing || (_PF_HOST_WS[ws.model.session.host] = ws); nothing)
+function _pf_register_host!(ws)
+    ws.model.session === nothing && return nothing
+    box = _WsBox(ws)
+    ws.state[:pf_host_box] = box
+    _PF_HOST_WS[ws.model.session.host] = WeakRef(box)
+    nothing
+end
+"The workspace registered for host `h` (`nothing` when none, or when it has been garbage collected)."
+function _pf_host_ws(h)
+    w = get(_PF_HOST_WS, h, nothing)
+    w === nothing && return nothing
+    box = (w::WeakRef).value
+    box === nothing ? nothing : (box::_WsBox).ws
+end
 
 function _pfo_ws(I)
     if I.host === nothing && _DRIVER_KW[] !== nothing && CURRENT[] !== nothing      # a run_matlab driver script (src/matlab_driver.jl)
@@ -29,7 +46,7 @@ function _pfo_ws(I)
         return ws
     end
     h = _need_host(I)
-    ws = get(_PF_HOST_WS, h, nothing)
+    ws = _pf_host_ws(h)
     ws === nothing && throw(Unsupported("perfect-foresight functions need the workspace of a running dynare() session", "function"))
     ws
 end

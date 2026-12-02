@@ -921,7 +921,7 @@ function _pe_nls(I, a, nout)
         ssr0 = ssrfun(x0)
         isfinite(ssr0) || merr("Cannot evaluate the Sum of Squared Residuals on the initial guess.")
         cs = (1e-7, 1000, 2, 1e-6)
-        ws = get(_PF_HOST_WS, h, nothing)
+        ws = _pf_host_ws(h)
         rng_ = ws === nothing ? nothing : dynare_rng(ws)
         x1, SSR = _pe_minimise(ssrfun, rfun, x0, optimizer, bounds, opt, cs, rng_)
         r, C, student = _pe_nls_statistics(rfun, x1)
@@ -954,7 +954,7 @@ function _pe_iols(I, a, nout)
     P0 = Float64.(copy(_semi_params(h)))
     h0 = copy(h.params)
     prep = _pe_init(m, :iterative_ols, eqname, plist, data, rng, pm, jm, jo, aux_eqs, P0)
-    ws = get(_PF_HOST_WS, h, nothing)
+    ws = _pf_host_ws(h)
     lb, ub = 0.0, 1.0
     if ws !== nothing
         try
