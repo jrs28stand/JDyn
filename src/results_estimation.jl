@@ -714,6 +714,38 @@ function _posterior_density(draws::AbstractVector; ngrid::Int=512)
     hcat(absc, f .* scale)
 end
 
+"""
+GetPosteriorMeanVariance.m, the Metropolis branch: mean and variance updated file by file (chain by chain, files of `ceil(1e8/(npar+2)/8)` draws),
+each file's draws demeaned with the updated mean. This is not the plain variance of the kept draws (it differs by about 1e-7 relative for a few
+thousand draws), and `oo_.posterior.metropolis.Variance` of Dynare is this quantity.
+"""
+function _mh_mean_variance(mc::MCMCResult)
+    nb, T, npar = size(mc.draws)
+    maxn = Int(ceil(1e8 / (npar + 2) / 8))
+    drop = mc.drop * T
+    mu = zeros(npar); V = zeros(npar, npar); nk = 0
+    for b in 1:nb
+        nblock = 0
+        for lo in 1:maxn:T
+            hi = min(lo + maxn - 1, T)
+            nfile = hi - lo + 1
+            if nblock + nfile <= drop
+                nblock += nfile
+                continue
+            end
+            first = nblock < drop ? Int(ceil(drop - nblock + 1)) : 1
+            x2 = mc.draws[b, lo+first-1:hi, :]
+            nf = size(x2, 1)
+            mu = (nk .* mu .+ vec(_seqsum_cols(x2))) ./ (nk + nf)
+            xd = x2 .- mu'
+            V = (nk .* V .+ xd' * xd) ./ (nk + nf)
+            nblock += nfile; nk += nf
+        end
+    end
+    mu, V
+end
+_seqsum_cols(x) = [(s = 0.0; for i in axes(x, 1); s += x[i, j]; end; s) for j in axes(x, 2)]
+
 "oo_.posterior_mean ... and oo_.posterior.metropolis after an MCMC run (GetPosteriorParametersStatistics.m, GetPosteriorMeanVariance.m)."
 function _store_posterior_statistics!(oo::MStruct, est::Estimation, mc::MCMCResult, post, mhm)
     names = est.names
@@ -730,12 +762,10 @@ function _store_posterior_statistics!(oo::MStruct, est::Estimation, mc::MCMCResu
     MD = get(oo, "MarginalDensity", nothing)
     MD isa MStruct || (MD = MStruct(); oo.MarginalDensity = MD)
     MD.ModifiedHarmonicMean = mhm
-    N = size(X, 1)
-    mu = vec(sum(X; dims=1)) ./ N
-    Xc = X .- mu'
+    mu, V = _mh_mean_variance(mc)
     M = MStruct()
     M.mean = _col(mu)
-    M.Variance = (Xc' * Xc) ./ N
+    M.Variance = V
     P = get(oo, "posterior", nothing)
     P isa MStruct || (P = MStruct(); oo.posterior = P)
     P.metropolis = M
