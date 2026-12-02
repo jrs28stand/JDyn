@@ -203,8 +203,11 @@ end
 # (`dynare(file; random=:octave)`), one stream in file order as Dynare under Octave does, and the result json says "rng": "octave"
 # so that the comparator compares the random-number dependent fields too.
 const OCTAVE_RNG = get(ENV, "JDYN_ACCEPT_RNG", "") == "octave"
+# JDYN_ACCEPT_REPLICATE_BUGS=1: run with replicate_dynare_bugs=true (Dynare's defects reproduced; files whose verdict is a corrected bug then match)
+const REPLICATE_BUGS = !isempty(get(ENV, "JDYN_ACCEPT_REPLICATE_BUGS", ""))
 function rng_kwargs()
-    OCTAVE_RNG ? (; random=:octave, particle_rng=:octave, mcmc_rng=:octave) : (;)
+    kw = OCTAVE_RNG ? (; random=:octave, particle_rng=:octave, mcmc_rng=:octave) : (;)
+    REPLICATE_BUGS ? merge(kw, (; replicate_dynare_bugs=true)) : kw
 end
 
 function run_cmd(c::AbstractDict, n::Int)
