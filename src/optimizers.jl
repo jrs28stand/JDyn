@@ -231,14 +231,13 @@ function _mr_gstep(h1, x, lb, ub, fcn, penalty, htol0, gradient_epsilon, robust)
             ff, xx, fc, retcode = _csminit(fcn, x, penalty, f0, gg, false, Matrix(Diagonal(hh)))
             fcount += fc
             if retcode != 0 && robust
-                xa = abs(x[i]) < 1e-6 ? collect(range(x[i] / 2, sign(x[i]) * 1e-6 * 3 / 2; length=7)) :
-                                        collect(range(x[i] / 2, x[i] * 3 / 2; length=7))
+                xa = abs(x[i]) < 1e-6 ? _olinspace(x[i] / 2, sign(x[i]) * 1e-6 * 3 / 2, 7) : _olinspace(x[i] / 2, x[i] * 3 / 2, 7)
                 fa = fill(NaN, 7)
                 for k in 1:7
                     xh1[i] = xa[k]
                     fa[k] = _penalty_full(fcn, xh1, penalty)[1]; fcount += 1
                 end
-                b = [ones(7) xa xa .* xa ./ 2] \ fa
+                b = omldivide([ones(7) xa xa .* xa ./ 2], fa)          # Octave: least squares by dgelsd (lssolve)
                 gg[i] = x[i] * b[3] + b[2]
                 hh[i] = 1 / b[3]
                 ff2, xx2, fc, _ = _csminit(fcn, x, penalty, f0, gg, false, Matrix(Diagonal(hh)))
@@ -246,8 +245,9 @@ function _mr_gstep(h1, x, lb, ub, fcn, penalty, htol0, gradient_epsilon, robust)
                 if ff2 < ff
                     ff, xx = ff2, xx2
                 end
-                if minimum(fa) < ff
-                    ff, im = findmin(fa)
+                fmin_, im_ = _onanmin(fa)                             # Octave's min ignores NaN
+                if fmin_ < ff
+                    ff, im = fmin_, im_
                     xx = copy(xx); xx[i] = xa[im]
                 end
             end

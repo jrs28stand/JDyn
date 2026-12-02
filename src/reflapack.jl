@@ -319,6 +319,7 @@ singular matrix gives Inf, as Octave): src/octave_la.jl for orders below 64, Jul
 """
 function oinv(A::AbstractMatrix{Float64})
     n = size(A, 1)
+    n == 0 && return zeros(0, 0)
     n == 1 && return fill(1.0 / A[1], 1, 1)
     all(isfinite, A) || return fill(NaN, size(A))
     n < _OLA_KMAX + 1 || return inv(A)

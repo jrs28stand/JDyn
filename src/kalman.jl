@@ -215,17 +215,17 @@ function _forecast_error_inverse(F::AbstractMatrix, kalman_tol, rescale)
     if !rescale
         if n == 1
             f = F[1, 1]
-            (f > 0 && isfinite(f)) && return log(f), reshape([1.0 / f], 1, 1)   # f < 0: Dynare's log is complex, LIK is then Inf (info 46)
+            (f > 0 && isfinite(f)) && return _mlog(f), reshape([1.0 / f], 1, 1)   # f < 0: Dynare's log is complex, LIK is then Inf (info 46)
         elseif exact
             rc, dF, iF = octave_inv_det_rcond(F, true, true)
             if iF !== nothing && rc >= kalman_tol
-                dF > 0 && return log(dF), iF
+                dF > 0 && return _mlog(dF), iF
             end
         else
             iF, rc = _inv_rcond(F)
             if rc >= kalman_tol
                 dF = det(F)
-                dF > 0 && return log(dF), iF
+                dF > 0 && return _mlog(dF), iF
             end
         end
     end
@@ -236,19 +236,19 @@ function _forecast_error_inverse(F::AbstractMatrix, kalman_tol, rescale)
     Fs = F ./ ss
     lsig = 0.0
     for v in sig
-        lsig += log(v)                                      # Octave's sum is sequential
+        lsig += _mlog(v)                                      # Octave's sum is sequential
     end
     if n <= _OLA_KMAX && all(isfinite, Fs)
         rc, dFs, iFs = octave_inv_det_rcond(Fs, true, false)
         (iFs === nothing || !(rc >= kalman_tol)) && return nothing
         dFs > 0 || return nothing
-        return log(dFs) + 2 * lsig, iFs ./ ss
+        return _mlog(dFs) + 2 * lsig, iFs ./ ss
     end
     iFs, rc = _inv_rcond(Fs)
     rc < kalman_tol && return nothing
     dFs = det(Fs)
     dFs > 0 || return nothing
-    log(dFs) + 2 * lsig, iFs ./ ss
+    _mlog(dFs) + 2 * lsig, iFs ./ ss
 end
 
 """

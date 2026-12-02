@@ -337,20 +337,21 @@ end
 _lgamma(x::Real) = _lgamma(Float64(x))
 
 lpdf_beta(x, a, b, aa=0.0, bb=1.0) = !(x - aa > 0 && x - bb < 0) ? -Inf :
-    -(_lgamma(a) + _lgamma(b) - _lgamma(a + b)) + (a - 1) * log(x - aa) + (b - 1) * log(bb - x) - (a + b - 1) * log(bb - aa)
-lpdf_gamma(x, a, b) = !(x > 0) ? -Inf : -_lgamma(a) - a * log(b) + (a - 1) * log(x) - x / b
-lpdf_normal(x, a, b) = -log(b) - 0.5 * log(2 * pi) - 0.5 * ((x - a) / b) * ((x - a) / b)
-lpdf_ig1(x, s, nu) = !(x > 0) ? -Inf : log(2) - _lgamma(0.5 * nu) - 0.5 * nu * (log(2) - log(s)) -
-                                       (nu + 1) * log(x) - 0.5 * s / (x * x)
-lpdf_ig2(x, s, nu) = !(x > 0) ? -Inf : -_lgamma(0.5 * nu) - (0.5 * nu) * (log(2) - log(s)) -
-                                       0.5 * (nu + 2) * log(x) - 0.5 * s / x
+    -(_lgamma(a) + _lgamma(b) - _lgamma(a + b)) + (a - 1) * _mlog(x - aa) + (b - 1) * _mlog(bb - x) - (a + b - 1) * _mlog(bb - aa)
+lpdf_gamma(x, a, b) = !(x > 0) ? -Inf : -_lgamma(a) - a * _mlog(b) + (a - 1) * _mlog(x) - x / b
+lpdf_normal(x, a, b) = -_mlog(b) - 0.5 * _mlog(2 * pi) - 0.5 * ((x - a) / b) * ((x - a) / b)
+lpdf_ig1(x, s, nu) = !(x > 0) ? -Inf : _mlog(2) - _lgamma(0.5 * nu) - 0.5 * nu * (_mlog(2) - _mlog(s)) -
+                                       (nu + 1) * _mlog(x) - 0.5 * s / (x * x)
+lpdf_ig2(x, s, nu) = !(x > 0) ? -Inf : -_lgamma(0.5 * nu) - (0.5 * nu) * (_mlog(2) - _mlog(s)) -
+                                       0.5 * (nu + 2) * _mlog(x) - 0.5 * s / x
 
+# log, ^: Octave's (glibc; src/octave_arith.jl)
 "Weibull log density (shape a, scale b, location c); reproduces lpdfgweibull.m, including its value 1.0 at x == c when the shape is one."
 function lpdf_weibull(x, a, b, c=0.0)
     !(x - c >= 0) && return -Inf
     (abs(a - 1) < 1e-12 && x - c < 1e-12) && return 1.0
     x0 = x - c
-    log(a) - a * log(b) + (a - 1) * log(x0) - (x0 / b)^a
+    _mlog(a) - a * _mlog(b) + (a - 1) * _mlog(x0) - _mpow(x0 / b, a)
 end
 
 # ---------------------------------------------------------------------- a set of independent priors

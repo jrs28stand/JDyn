@@ -92,3 +92,40 @@ _mexp(x::Float64) = _gexp(x)
 _mlog(x::Float64) = x < 0 ? Base.log(x) : _glog(x)
 _opow2(x::Float64) = _gpow(x, 2.0)          # Octave's x^2 of a scalar
 _opow2(x) = x^2
+# generic fallbacks (dual numbers, integers): Julia's functions
+_mpow(x, y) = x^y
+_mexp(x) = exp(x)
+_mlog(x) = log(x)
+_mlog(x::Integer) = _mlog(Float64(x))
+_mexp(x::Integer) = _mexp(Float64(x))
+
+"Octave 8's linspace(x1, x2, n) of scalars: built symmetrically from both ends (x1 + i*delta, x2 - i*delta), middle (x1+x2)/2."
+function _olinspace(x1::Float64, x2::Float64, n::Int)
+    r = zeros(n)
+    n == 1 && return [x2]
+    r[1] = x1; r[n] = x2
+    delta = (x2 - x1) / (n - 1)
+    isnan_delta = isinf(delta)
+    isnan_delta && (delta = NaN)
+    n2 = n ÷ 2
+    for i in 1:n2-1
+        r[i+1] = x1 + i * delta
+        r[n-i] = x2 - i * delta
+    end
+    if n % 2 == 1
+        r[n2+1] = x1 == -x2 ? 0.0 : (!isnan_delta ? (x1 + x2) / 2 : r[n2+1])
+    end
+    r
+end
+
+"Octave's [m, i] = min(v): NaN entries ignored (NaN, 1 when all are NaN)."
+function _onanmin(v::AbstractVector)
+    m = NaN; im = 1
+    for (k, x) in enumerate(v)
+        isnan(x) && continue
+        if isnan(m) || x < m
+            m = x; im = k
+        end
+    end
+    m, im
+end
