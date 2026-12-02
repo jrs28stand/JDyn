@@ -436,8 +436,8 @@ go where Dynare 7.2 puts them: `oo_.posterior_mode` / `oo_.mle_mode` and `oo_.po
 after an MCMC run), as in Dynare. Options the code cannot act on raise an `EstimationError`, as `Estimation` does.
 `data` replaces the datafile; `seed` seeds the Metropolis-Hastings chains.
 """
-function estimation!(ws::DynareWorkspace, var_list=String[]; data=nothing, seed=0, plots=nothing, options...)
-    _with_plots(ws, plots) do
+function estimation!(ws::DynareWorkspace, var_list=String[]; data=nothing, seed=0, plots=nothing, display=nothing, options...)
+    _with_plots(ws, plots, display) do
         _estimation!(ws, nothing, var_list, data, seed, options)
     end
 end
@@ -750,8 +750,8 @@ first four are read back from oo_ as Dynare's get_posterior_parameters.m does). 
 `oo_.UpdatedVariables`, `oo_.FilteredVariables`, `oo_.SmoothedShocks`, `oo_.SmoothedMeasurementErrors`, `oo_.dr` and `oo_.prior`;
 `M_.params` and the other M_ fields stay as they are, as in Dynare.
 """
-function calib_smoother!(ws::DynareWorkspace, var_list=String[]; plots=nothing, options...)
-    _with_plots(ws, plots) do
+function calib_smoother!(ws::DynareWorkspace, var_list=String[]; plots=nothing, display=nothing, options...)
+    _with_plots(ws, plots, display) do
         _calib_smoother!(ws, nothing, var_list, options)
     end
 end

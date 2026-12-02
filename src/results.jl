@@ -395,11 +395,11 @@ Dynare's `stoch_simul` on a workspace: solves at the current `M_.params` and `M_
 fills `oo_.dr`, `oo_.irfs`, `oo_.endo_simul`/`oo_.exo_simul` (periods > 0) and the moments. No preprocessing:
 change a parameter (`M_.params[i] = x` or `set_param_value!`) and call it again.
 """
-function stoch_simul!(ws::DynareWorkspace, var_list=String[]; shocks=nothing, rng=nothing, plots=nothing, options...)
+function stoch_simul!(ws::DynareWorkspace, var_list=String[]; shocks=nothing, rng=nothing, plots=nothing, display=nothing, options...)
     m, oo = _sync_model!(ws), ws.oo_
     _take_options!(ws, options)
     _with_options(() -> _stoch_simul(ws, m, oo, var_list, shocks, rng), ws, _SOLVE_KINDS)
-    plots === true && _statement_figures!(ws, "stoch_simul", Dict{String,Any}("symbol_list" => String.(collect(var_list))))     # src/plots_hooks.jl
+    _figures_for_command!(ws, "stoch_simul", Dict{String,Any}("symbol_list" => String.(collect(var_list))), plots, display)     # src/plots_hooks.jl
     ws
 end
 
@@ -895,16 +895,17 @@ otherwise shocks are drawn from the workspace's random stream (`seed=n` seeds it
 seed 0 like Dynare's 'default'; `set_dynare_seed(...)` lines of the file act as in Dynare; an explicit `rng` replaces
 the stream). The draws are Julia's, reproducible run to run but not MATLAB's: see docs/RESULTS.md, "Random draws".
 """
-function dynare(modfile::AbstractString; output=nothing, shocks=Dict{Int,Any}(), rng=nothing, seed=nothing, particle_rng=nothing, mcmc_rng=nothing, _json_dir=nothing, plots::Bool=false, plots_backend::Symbol=:auto, random::Symbol=:julia, graphics::Union{Nothing,Symbol}=nothing, kw...)
-    _dynare(modfile, output, shocks, rng, seed, particle_rng, mcmc_rng, _json_dir, plots, plots_backend, random, graphics, kw)
+function dynare(modfile::AbstractString; output=nothing, shocks=Dict{Int,Any}(), rng=nothing, seed=nothing, particle_rng=nothing, mcmc_rng=nothing, _json_dir=nothing, plots::Bool=false, display::Union{Symbol,Bool}=:auto, plots_backend::Symbol=:auto, random::Symbol=:julia, graphics::Union{Nothing,Symbol}=nothing, kw...)
+    _dynare(modfile, output, shocks, rng, seed, particle_rng, mcmc_rng, _json_dir, plots, display, plots_backend, random, graphics, kw)
 end
 
 # The body of dynare() is not specialised on the types of the keyword values (`_json_dir::String` in the precompile workload,
 # `Nothing` in a user's call, ...): the image then holds the one compiled method both calls use.
 function _dynare(modfile::AbstractString, @nospecialize(output), @nospecialize(shocks), @nospecialize(rng), @nospecialize(seed),
-                 @nospecialize(particle_rng), @nospecialize(mcmc_rng), @nospecialize(_json_dir), plots::Bool, plots_backend::Symbol,
+                 @nospecialize(particle_rng), @nospecialize(mcmc_rng), @nospecialize(_json_dir), plots::Bool, display::Union{Symbol,Bool}, plots_backend::Symbol,
                  random::Symbol, graphics::Union{Nothing,Symbol}, @nospecialize(kw))
     random in (:julia, :octave) || throw(ArgumentError("random must be :julia (default) or :octave"))
+    dispres = _resolve_display(display)                    # :auto -> shown only in an interactive session
     if output === nothing
         # derivatives up to the highest order a stoch_simul statement asks for (Dynare's default is 2)
         output = occursin(r"order\s*=\s*3", read(modfile, String)) ? "third" : "second"
@@ -928,11 +929,13 @@ function _dynare(modfile::AbstractString, @nospecialize(output), @nospecialize(s
         m.session.host.oo.results = ws.oo_          # MATLAB lines of the file see (and write) this oo_
         _pf_register_host!(ws)                      # perfect_foresight_solver(M_, options_, oo_) & co. (src/pf_functions.jl)
         ws.state[:plots] = plots; ws.state[:plots_backend] = plots_backend
+        ws.state[:display] = dispres
         wsref[] = ws
         st -> _run_in_place!(ws, st, nss, shocks, rng)
     end
     allow0 = ALLOW_RANDOM[]; ALLOW_RANDOM[] = true         # as in MATLAB, the file's rand/randn calls draw numbers
     gmode0 = GFX_MODE[]
+    graphics === nothing && (graphics = display === :auto ? nothing : dispres ? :display : :files)    # display=true/false drives the MATLAB-code figures too
     graphics === nothing || (graphics in (:auto, :display, :files, :off) ? (GFX_MODE[] = graphics) : throw(ArgumentError("graphics must be :auto, :display, :files or :off")))
     m = try
         mm = _json_dir === nothing ? load(modfile; output=output, on_command=factory, kw...) : Model(_json_dir; on_command=factory, kw...)
@@ -1052,7 +1055,7 @@ function _run_in_place!(ws, st, nss, shocks, rng)
         ws.state[:osr_weights] = st
         return
     end
-    if kind in _PLOT_STATEMENT_KINDS && _plots_on(ws)       # decompositions and occbin_graph: only run for their figures (src/plots_hooks.jl)
+    if kind in _PLOT_STATEMENT_KINDS && _figs_on(ws)       # decompositions and occbin_graph: only run for their figures (src/plots_hooks.jl)
         Base.invokelatest(_plot_statement!, ws, kind, st)
         return
     end
@@ -1103,7 +1106,7 @@ function _run_in_place!(ws, st, nss, shocks, rng)
     elseif !(kind in _QUIET_KINDS)
         warn_once(m, "dynare(): '$kind' does not fill oo_ yet")
     end
-    get(ws.state, :plots, false) === true && Base.invokelatest(_statement_figures!, ws, kind, st)      # src/plots_hooks.jl
+    _figs_on(ws) && Base.invokelatest(_statement_figures!, ws, kind, st)      # src/plots_hooks.jl
     nothing
 end
 

@@ -266,6 +266,67 @@ end
     @test !isdir(joinpath(d3, "example1", "graphs"))
 end
 
+# ------------------------------------------------------------------ figures that pop up (display=), with a mocked display hook: no windows
+@testset "display: :auto / true / false, nodisplay, nograph, no files when only displaying" begin
+    txt = replace(read(EX1, String), "var e, u = 0.009*0.009;" => "var e, u = 0;")
+    shown = String[]
+    JDyn._DISPLAY_HOOK[] = f -> push!(shown, f.name)
+    function run(; mod=txt, kw...)
+        d = mktempdir(); write(joinpath(d, "example1.mod"), mod)
+        empty!(shown)
+        ws = quiet(() -> dynare(joinpath(d, "example1.mod"); kw...))
+        (ws, d)
+    end
+    try
+        JDyn._INTERACTIVE[] = false                                # a script: nothing is shown, nothing is written
+        ws, d = run()
+        @test isempty(shown) && !isdir(joinpath(d, "example1", "graphs"))
+        ws, d = run(plots=true)                                    # files only
+        @test isempty(shown) && length(ws.state[:figure_files]) == 2
+        ws, d = run(display=true)                                  # shown only: no files
+        @test shown == ["example1_IRF_e", "example1_IRF_u"] && !isdir(joinpath(d, "example1", "graphs")) && !haskey(ws.state, :figure_files)
+        ws, d = run(display=true, plots=true)
+        @test length(shown) == 2 && length(ws.state[:figure_files]) == 2
+        ws, d = run(display=false, plots=true)
+        @test isempty(shown) && length(ws.state[:figure_files]) == 2
+        # statement options
+        ws, d = run(mod=replace(txt, r"stoch_simul\(" => "stoch_simul(nodisplay, "), display=true, plots=true)
+        @test isempty(shown) && length(ws.state[:figure_files]) == 2
+        ws, d = run(mod=replace(txt, r"stoch_simul\(" => "stoch_simul(nograph, "), display=true, plots=true)
+        @test isempty(shown) && !haskey(ws.state, :figure_files)
+        # options_.nodisplay / options_.nograph set from MATLAB code
+        ws, d = run(mod=replace(txt, "stoch_simul(" => "options_.nodisplay = 1;\nstoch_simul("; count=1), display=true)
+        @test isempty(shown)
+        ws, d = run(mod=replace(txt, "stoch_simul(" => "options_.nograph = 1;\nstoch_simul("; count=1), display=true)
+        @test isempty(shown)
+        # an interactive session: :auto shows, one call per figure
+        JDyn._INTERACTIVE[] = true
+        ws, d = run()
+        @test shown == ["example1_IRF_e", "example1_IRF_u"] && !isdir(joinpath(d, "example1", "graphs"))
+        ws, d = run(display=false)
+        @test isempty(shown)
+        # re-run commands
+        empty!(shown); quiet(() -> JDyn.stoch_simul!(ws; display=true)); @test length(shown) == 2
+        empty!(shown); quiet(() -> JDyn.stoch_simul!(ws)); @test isempty(shown)
+        @test_throws ArgumentError dynare(joinpath(d, "example1.mod"); display=:maybe)
+    finally
+        JDyn._DISPLAY_HOOK[] = nothing
+        JDyn._INTERACTIVE[] = nothing
+    end
+    # the viewer command (no real viewer is started)
+    p = joinpath(mktempdir(), "f.svg")
+    c = JDyn._viewer_command(p)
+    @test c === nothing || p in c.exec
+    if Sys.islinux() && Sys.which("xdg-open") === nothing         # no viewer: a warning, no error
+        @test c === nothing
+        @test quiet(() -> JDyn.show_figures(Figure("viewer_test", "t", 1, 1, [Panel("a", [Curve(1:3, [1.0, 2, 3])])]))) === nothing
+    end
+    # MATLAB-code figures follow the same switch
+    JDyn._INTERACTIVE[] = false
+    @test JDyn._display_allowed() == (JDyn.GFX_MODE[] === :display)
+    JDyn._INTERACTIVE[] = nothing
+end
+
 # ------------------------------------------------------------------ PNG / PDF / EPS through the Plots.jl extension
 # Plots is a weak dependency: it is loaded from a separate environment (JDYN_PLOTS_ENV, default test/plotsenv; instantiate it once with `julia --project=test/plotsenv -e "using Pkg; Pkg.instantiate()"`, any environment with Plots installed) stacked on LOAD_PATH.
 const _PLOTS_ENV = get(ENV, "JDYN_PLOTS_ENV", joinpath(@__DIR__, "plotsenv"))

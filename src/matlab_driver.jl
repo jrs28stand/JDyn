@@ -91,11 +91,14 @@ Returns the script's final variables (a `Dict`), the DynareWorkspace of each `dy
 model of the script (`JDyn.GFigure`s). With `mod` (a module)
 the variables are also defined there; `@run_matlab "driver.m"` does that in your session.
 """
-function run_matlab(script::AbstractString; variables=Dict{String,Any}(), mod::Union{Nothing,Module}=nothing, graphics::Symbol=:auto, kw...)
+function run_matlab(script::AbstractString; variables=Dict{String,Any}(), mod::Union{Nothing,Module}=nothing, graphics::Symbol=:auto, display::Union{Symbol,Bool}=:auto, kw...)
     path = abspath(script)
+    _resolve_display(display)                                  # validates
+    graphics === :auto && display !== :auto && (graphics = display === true ? :display : :files)
     isfile(path) || throw(ArgumentError("no file $script"))
     kwd = Dict{Symbol,Any}(kw)
     kwd[:_workspaces] = Any[]
+    kwd[:display] = display
     old = _DRIVER_KW[]
     _DRIVER_KW[] = kwd
     figs = GFigure[]
@@ -215,7 +218,7 @@ bi!("stoch_simul") do I, a, nout
         merr("stoch_simul: expected stoch_simul(var_list) or stoch_simul(M_, options_, oo_, var_list)")
     end
     kw = _DRIVER_KW[]
-    stoch_simul!(ws, vl; plots=get(kw, :plots, nothing))
+    stoch_simul!(ws, vl; plots=get(kw, :plots, nothing), display=get(kw, :display, nothing))
     _driver_sync_out!(I, ws)
     out = Any[0.0, ws.oo_, ws.options_, ws.M_]
     out[1:min(max(nout, 1), 4)]
@@ -259,11 +262,12 @@ function _driver_cmd!(f, table::Dict, name)
     end
 end
 _plots_kw() = get(_DRIVER_KW[], :plots, nothing)
+_display_kw() = get(_DRIVER_KW[], :display, nothing)
 _firstn(v, nout) = v[1:min(max(nout, 1), length(v))]
 
 # oo_recursive_ = dynare_estimation(var_list_)           (estimation; options from options_ and the .mod file)
 _driver_cmd!(BUILTINS, "dynare_estimation") do I, ws, a, nout
-    estimation!(ws, isempty(a) ? String[] : _driver_varlist(a[1]); plots=_plots_kw())
+    estimation!(ws, isempty(a) ? String[] : _driver_varlist(a[1]); plots=_plots_kw(), display=_display_kw())
     Any[get(ws.vars, "oo_recursive_", Cell(Any[], (0, 0)))]
 end
 
@@ -273,7 +277,7 @@ _driver_cmd!(BUILTINS, "evaluate_smoother") do I, ws, a, nout
     p = a[1]
     p isa AbstractString && p == "calibration" ||
         throw(Unsupported("evaluate_smoother at '$(p isa AbstractString ? p : "a parameter vector")' from a driver script (only 'calibration')", "function"))
-    calib_smoother!(ws, length(a) >= 2 ? _driver_varlist(a[2]) : String[]; plots=_plots_kw())
+    calib_smoother!(ws, length(a) >= 2 ? _driver_varlist(a[2]) : String[]; plots=_plots_kw(), display=_display_kw())
     nout > 4 && throw(Unsupported("evaluate_smoother with more than 4 outputs from a driver script", "function"))
     _firstn(Any[ws.oo_, ws.M_, ws.options_, get(ws.vars, "bayestopt_", MStruct())], nout)
 end
@@ -282,7 +286,7 @@ end
 _driver_cmd!(PKG_FUNCS, "forecasts.run") do I, ws, a, nout
     length(a) >= 5 && a[5] isa AbstractString && a[5] != "simul" &&
         throw(Unsupported("forecasts.run with task '$(a[5])' from a driver script (only 'simul')", "function"))
-    forecast!(ws, isempty(a) ? String[] : _driver_varlist(a[1]); plots=_plots_kw())
+    forecast!(ws, isempty(a) ? String[] : _driver_varlist(a[1]); plots=_plots_kw(), display=_display_kw())
     Any[ws.oo_.forecast]
 end
 

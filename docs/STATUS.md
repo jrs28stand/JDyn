@@ -53,7 +53,8 @@ faster than pydyn on the same machine. An interpreted `_steadystate.m` costs abo
   smoother, IRFs, moments and forecasts over posterior draws (refused). OccBin figures are not drawn: the plotted content is available as tables (see below).
 - Plotting beyond first-order IRFs (OccBin, smoother, decompositions, ...). First-order IRF figures are
   done: Dynare's content rules, tidy CSV export, SVG built in, PNG/PDF through an optional Plots.jl
-  extension (see docs/plotting.md).
+  extension (see docs/plotting.md). Figures pop up as in MATLAB: `display=:auto|true|false` on `dynare()` and the re-run commands,
+  `nodisplay`/`nograph` honoured, Plots.jl `display` or the system viewer for SVG (README, "Figures"; docs/POPUP_PROGRESS.md).
 - Optimal policy: not done are `ramsey_constraints` (Dynare's inequality constraints, `solve_algo=10`), perfect-foresight Ramsey
   welfare with `ramsey_policy` after `perfect_foresight_solver` beyond Dynare's backward recursion, `osr(analytic_derivation)`,
   `osr` with `opt_algo` 1, 2, 3 (MATLAB toolboxes), `stoch_simul` orders above 3 for Ramsey models, `mult_elimination` as a
