@@ -81,3 +81,14 @@
 ## Full-suite finding fixed
 
 Fresh-process suite run: `test_samplers.jl` case 14 (TaRB, 2 draws per chain) failed with `SingularException` in `marginal_density_mhm`: with fewer kept draws than parameters the covariance is exactly rank-deficient and whether `inv` threw depended on rounding (main passed by luck; the draws changed with the likelihood/prior changes). `marginal_density_mhm` now returns NaN on a singular covariance (as it already did when the Cholesky fails; Octave's `inv` warns and gives Inf).
+
+## Final runs
+
+- Full suite (fresh process, default workload, detached) at e7e490e: all files passed except two, both fixed afterwards and re-run alone: test_optimizers_exact (csminwel Cliff tolerance, see above; 183/183 now) and test_samplers (MHM singular covariance; 106/106 now). test_estimation (2263 pass, 1 pre-existing broken), test_dsge_var (92), test_parity6 (16) re-run after the last change.
+- Full acceptance sweep at e7e490e, `JDYN_ACCEPT_RNG=octave --jobs 1`, output /home/claude/accept_parity6 (+ _verdicts.json), compared with /home/claude/accept_rperf_full by the same comparator and scope file: match 364 (was 363), wrong 133 (137), partial 74 (73), refused 71 (68), port-error 33 (34). No lost matches; 12 verdicts changed:
+  - match gained: arima/mod1b (partial -> match). The mode, Hessian, MH mean, Laplace and MHM of arima/mod1a and bvar_and_dsge now match Octave instead of being tolerated as an end-point difference.
+  - arima/mod1a, bvar_and_dsge went partial -> wrong on `posterior.metropolis.Variance` (2e-7 / 1.6e-6): Dynare's value comes from GetPosteriorMeanVariance.m, a file-wise recursion, not the plain variance. Fixed (`_mh_mean_variance`); arima/mod1a is now match, bvar_and_dsge partial as before ("bvar: no value from the port").
+  - wrong -> refused (optimizers/fs2000_1, analytic_derivatives/fs2000_analytic_derivation and _diag_H): `user_has_octave_package('optim','1.6')` is now true, so the guarded `estimation(mode_compute=1)` runs and is refused (mode_compute=1 = sqp is not implemented). Before, the block was skipped silently and the file was compared as "wrong".
+  - wrong -> partial: fs2000_calibrated_covariance, trend_cycle_decomposition, fs2000_kalman_initial, optimizers/fs2000_9 (improvements from the likelihood/rng changes); port-error -> partial: smoother2histval/fs2000_smooth_stoch_simul.
+  - kalman_filter_smoother/algoH1 partial -> wrong: not caused by this branch. The same run on main 7aa4fd7 gives the identical end point (log posterior 1276.4160, Octave 1276.8301; the likelihood at Octave's mode agrees to 1e-12 on both). The earlier partial came from a different checkout.
+- Open: fs2000ns_corr_ME (diffuse smoother with correlated ME), simulated-moments ME, Solow_no_varexo (tolerance level), OpenBLAS vs reference gemm (needs the Octave-exact LA mode, a decision for Jacob).
