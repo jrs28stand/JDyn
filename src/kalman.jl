@@ -215,17 +215,19 @@ function _forecast_error_inverse(F::AbstractMatrix, kalman_tol, rescale)
     if !rescale
         if n == 1
             f = F[1, 1]
-            (f > 0 && isfinite(f)) && return _mlog(f), reshape([1.0 / f], 1, 1)   # f < 0: Dynare's log is complex, LIK is then Inf (info 46)
+            # rcond of a nonzero finite scalar is 1; f < 0: Octave's log is complex and so is LIK (dsge_likelihood.m: info 46, penalty 0.1):
+            # NaN here makes LIK NaN, which is rejected with the same penalty
+            (f != 0 && isfinite(f)) && return (f > 0 ? _mlog(f) : NaN), reshape([1.0 / f], 1, 1)
         elseif exact
             rc, dF, iF = octave_inv_det_rcond(F, true, true)
             if iF !== nothing && rc >= kalman_tol
-                dF > 0 && return _mlog(dF), iF
+                return (dF >= 0 ? _mlog(dF) : NaN), iF          # det < 0: complex log in Octave (see above)
             end
         else
             iF, rc = _inv_rcond(F)
             if rc >= kalman_tol
                 dF = det(F)
-                dF > 0 && return _mlog(dF), iF
+                return (dF >= 0 ? _mlog(dF) : NaN), iF
             end
         end
     end
@@ -241,14 +243,12 @@ function _forecast_error_inverse(F::AbstractMatrix, kalman_tol, rescale)
     if n <= _OLA_KMAX && all(isfinite, Fs)
         rc, dFs, iFs = octave_inv_det_rcond(Fs, true, false)
         (iFs === nothing || !(rc >= kalman_tol)) && return nothing
-        dFs > 0 || return nothing
-        return _mlog(dFs) + 2 * lsig, iFs ./ ss
+        return (dFs >= 0 ? _mlog(dFs) : NaN) + 2 * lsig, iFs ./ ss
     end
     iFs, rc = _inv_rcond(Fs)
     rc < kalman_tol && return nothing
     dFs = det(Fs)
-    dFs > 0 || return nothing
-    _mlog(dFs) + 2 * lsig, iFs ./ ss
+    (dFs >= 0 ? _mlog(dFs) : NaN) + 2 * lsig, iFs ./ ss
 end
 
 """
@@ -562,9 +562,8 @@ function univariate_kalman_filter(Y::AbstractMatrix, a::AbstractVector, P::Abstr
                     a = a + Ki * err
                     PP = PP - PPZ * Ki'
                     lik[s, i] = _mlog(Fi) + err * err / Fi + LOG2PI
-                elseif Fi < 0
-                    return NaN, vec(sum(lik; dims=2)), lik
-                end
+                end                                     # univariate_kalman_filter_ss.m: Fi <= kalman_tol (even < 0) skips the observation
+
             end
             a = mv_(T, a)
         end
