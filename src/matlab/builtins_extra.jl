@@ -438,6 +438,25 @@ bi!("copyfile") do I, a, nout
     nout > 0 ? Any[ok, msg, ok ? "" : "copyfile"] : Any[]
 end
 
+# delete(file): removes the files of a path (wildcards * and ? in the last component allowed); run by dynare() only. A path without a
+# match is a warning in MATLAB and Octave: nothing happens here either.
+bi!("delete") do I, a, nout
+    _need_exec("delete")
+    for x in a
+        x isa AbstractString || merr("delete: FILE must be a string")
+        p = String(x)
+        p = isabspath(p) ? p : joinpath(I.dir === nothing ? pwd() : I.dir, p)
+        d, f = dirname(p), basename(p)
+        if occursin(r"[*?]", f)
+            re = Regex("^" * join((c == '*' ? ".*" : c == '?' ? "." : (isletter(c) || isdigit(c) || c == '_') ? string(c) : "\\" * c for c in f)) * "\$")
+            isdir(d) && for g in readdir(d); occursin(re, g) && isfile(joinpath(d, g)) && rm(joinpath(d, g); force=true); end
+        elseif isfile(p)
+            rm(p; force=true)
+        end
+    end
+    Any[]
+end
+
 # ---------------------------------------------------------------------- save
 const _FIELD_ORDER_KEY = "jdyn_field_order"
 _to_mat(v::Union{Bool,Real,AbstractString}) = v isa Real && !(v isa Bool) ? Float64(v) : v
