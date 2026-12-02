@@ -5,45 +5,7 @@
 # Modified in 2026 for Julia: the draws, the order of operations and the stopping rules of the original are kept, so that with
 # Octave's random stream (`OctaveRNG`, Dynare's seeding) the run replays Dynare's under Octave.
 
-# glibc's exp, log and pow (what Octave calls); Julia's own versions can differ in the last bit
-const _LIBM = Ref{Any}(nothing)
-function _libm()
-    if _LIBM[] === nothing
-        _LIBM[] = try
-            h = Libdl.dlopen("libm.so.6")
-            (Libdl.dlsym(h, :exp), Libdl.dlsym(h, :log), Libdl.dlsym(h, :pow))
-        catch
-            false
-        end
-    end
-    _LIBM[]
-end
-_gexp(x::Float64) = (l = _libm(); l === false ? exp(x) : ccall(l[1], Float64, (Float64,), x))
-_glog(x::Float64) = (l = _libm(); l === false ? log(x) : ccall(l[2], Float64, (Float64,), x))
-_gpow(x::Float64, y::Float64) = (l = _libm(); l === false ? x^y : ccall(l[3], Float64, (Float64, Float64), x, y))
-
-# Octave's sum of a vector (sequential), and the reference-BLAS dgemv / dgemm loops Octave's `*` calls on this system
-_ssum(x) = (a = 0.0; for v in x; a += v; end; a)
-function _gemv(A::AbstractMatrix{Float64}, x::AbstractVector{Float64})
-    m, n = size(A); y = zeros(m)
-    for j in 1:n
-        t = x[j]
-        for i in 1:m
-            y[i] += t * A[i, j]
-        end
-    end
-    y
-end
-function _gemm(A::AbstractMatrix{Float64}, B::AbstractMatrix{Float64})
-    m, k = size(A); n = size(B, 2); C = zeros(m, n)
-    for j in 1:n, l in 1:k
-        t = B[l, j]
-        for i in 1:m
-            C[i, j] += t * A[i, l]
-        end
-    end
-    C
-end
+# glibc's exp/log/pow (_gexp, _glog, _gpow), Octave's sum (_ssum) and the reference-BLAS dgemv/dgemm loops (_gemv, _gemm): src/octave_arith.jl
 
 # Octave's mod(x, y) for a non-integer y (lo-mappers.h): zero when x / y is within eps of an integer
 function _octave_mod(x::Float64, y::Float64)

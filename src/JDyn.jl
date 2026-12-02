@@ -53,8 +53,11 @@ include("korder.jl")
 include("fft.jl")
 include("moments.jl")
 include("moments_order3.jl")
+include("octave_arith.jl")
 include("priors.jl")
 include("octave_la.jl")
+include("reflapack.jl")
+include("octave_mode.jl")
 include("kalman.jl")
 include("heteroskedastic.jl")
 include("nonlinear_filters.jl")
@@ -155,6 +158,6 @@ export release!, posterior_irf_dsgevar, dsge_var_posterior, endogenous_log_prior
 
 include("precompile.jl")
 
-__init__() = (_init_libm_lgamma(); nothing)
+__init__() = (_LIBM[] = nothing; _LIBM_TGAMMA[] = C_NULL; _init_octave_exact!(); _init_libm_lgamma(); nothing)
 
 end

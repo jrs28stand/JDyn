@@ -143,11 +143,13 @@ function _mr_hessian(fcn, x, penalty, hflag, htol0, hi::_HessInfo, lb, ub; prior
     end
     gg = (f1 - f_1) ./ (2 .* hi.h1)
     if opg
+        # Octave's operators (src/reflapack.jl): gga'*gga and ggh'*ggh are dsyrk, hh_mat\A Octave's solve (Cholesky for this symmetric
+        # matrix), and A = diag(2 h1) is a diagonal matrix in Octave, so A'*X scales the rows of X
         gga = ggh .* (2 .* hi.h1')
-        hh_mat = gga' * gga
-        hh_mat0 = ggh' * ggh
+        hh_mat = omtimes(gga, gga; ta=true, same=true)
+        hh_mat0 = omtimes(ggh, ggh; ta=true, same=true)
         A = Matrix(Diagonal(2 .* hi.h1))
-        ihh = A' * _octave_solve(hh_mat, A)
+        ihh = (2 .* hi.h1) .* omldivide(hh_mat, A)
         if hflag == 1                       # diagonal second derivatives, then the rescaled outer product with the 'true' standard deviations
             hm = zeros(n, n)
             h_1 = copy(hi.h1)
@@ -161,7 +163,7 @@ function _mr_hessian(fcn, x, penalty, hflag, htol0, hi::_HessInfo, lb, ub; prior
                 sd0 = sqrt.(diag(hh0))
                 sd = sqrt.(diag(hh_mat))
                 hh_mat = hh_mat ./ (sd * sd') .* (sd0 * sd0')
-                ihh = A' * _octave_solve(hh_mat, A)
+                ihh = (2 .* hi.h1) .* omldivide(hh_mat, A)
                 sd = sqrt.(diag(ihh))
                 sdh = sqrt.(1 ./ diag(hm))
                 sd0 = zeros(n)
@@ -229,14 +231,13 @@ function _mr_gstep(h1, x, lb, ub, fcn, penalty, htol0, gradient_epsilon, robust)
             ff, xx, fc, retcode = _csminit(fcn, x, penalty, f0, gg, false, Matrix(Diagonal(hh)))
             fcount += fc
             if retcode != 0 && robust
-                xa = abs(x[i]) < 1e-6 ? collect(range(x[i] / 2, sign(x[i]) * 1e-6 * 3 / 2; length=7)) :
-                                        collect(range(x[i] / 2, x[i] * 3 / 2; length=7))
+                xa = abs(x[i]) < 1e-6 ? _olinspace(x[i] / 2, sign(x[i]) * 1e-6 * 3 / 2, 7) : _olinspace(x[i] / 2, x[i] * 3 / 2, 7)
                 fa = fill(NaN, 7)
                 for k in 1:7
                     xh1[i] = xa[k]
                     fa[k] = _penalty_full(fcn, xh1, penalty)[1]; fcount += 1
                 end
-                b = [ones(7) xa xa .* xa ./ 2] \ fa
+                b = omldivide([ones(7) xa xa .* xa ./ 2], fa)          # Octave: least squares by dgelsd (lssolve)
                 gg[i] = x[i] * b[3] + b[2]
                 hh[i] = 1 / b[3]
                 ff2, xx2, fc, _ = _csminit(fcn, x, penalty, f0, gg, false, Matrix(Diagonal(hh)))
@@ -244,8 +245,9 @@ function _mr_gstep(h1, x, lb, ub, fcn, penalty, htol0, gradient_epsilon, robust)
                 if ff2 < ff
                     ff, xx = ff2, xx2
                 end
-                if minimum(fa) < ff
-                    ff, im = findmin(fa)
+                fmin_, im_ = _onanmin(fa)                             # Octave's min ignores NaN
+                if fmin_ < ff
+                    ff, im = fmin_, im_
                     xx = copy(xx); xx[i] = xa[im]
                 end
             end
@@ -329,7 +331,7 @@ function newrat(fcn, x::AbstractVector, lb::AbstractVector, ub::AbstractVector; 
     exitflag = -3
     cbn(z) = _check_bounds(z, lb, ub, eps())
     fval = fval0
-    while norm(gg) > gtol && !check && jit < nit
+    while _onorm(gg) > gtol && !check && jit < nit
         jit += 1
         icount = jit
         penalty = fvals[icount]
@@ -347,7 +349,7 @@ function newrat(fcn, x::AbstractVector, lb::AbstractVector, ub::AbstractVector; 
             ggx[ig_pos] = gg[ig_pos]
             hhx = opg ? reshape(dum, nx, nx) : hh
             iggx = Matrix{Float64}(I, nx, nx)
-            iggx[ig_pos, ig_pos] = inv(hhx[ig_pos, ig_pos])
+            iggx[ig_pos, ig_pos] = oinv(hhx[ig_pos, ig_pos])
             _, x0, fc, _ = _csminit(fcn, x0, penalty, fval, ggx, false, iggx)     # as Dynare: fval is not updated
             fcount += fc
         end
@@ -384,13 +386,13 @@ function newrat(fcn, x::AbstractVector, lb::AbstractVector, ub::AbstractVector; 
             message = "No further improvement is possible!"
             check = true
         else
-            if norm(xs[icount] - xparam1) > 1e-12
+            if _onorm(xs[icount] - xparam1) > 1e-12
                 dum, gg, htol0, igg, hhg, h1, fc = _mr_hessian(fcn, xparam1, penalty, 0, htol_base, hi, lb, ub)
                 fcount += fc
                 isempty(dum) && (opg = false)
                 if !opg
                     H = _bfgsi(H, gg - gs[icount], xparam1 - xs[icount])
-                    hh = inv(H)
+                    hh = oinv(H)
                     hhg = hh
                 else
                     hh = hhg
@@ -404,7 +406,7 @@ function newrat(fcn, x::AbstractVector, lb::AbstractVector, ub::AbstractVector; 
         message = strip(message * " Maximum number of iterations reached.")
         exitflag = 0
     end
-    if norm(gg) <= gtol
+    if _onorm(gg) <= gtol
         message = strip(message * " Estimation ended: Gradient norm < $gtol")
         exitflag = -1
     end

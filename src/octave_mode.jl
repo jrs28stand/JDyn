@@ -1,0 +1,572 @@
+# Octave mode (`octave_exact()`, src/reflapack.jl): the pieces of Dynare 7.2's dsge_likelihood that are ported statement for statement
+# with Octave's operators, so that the likelihood is Dynare's under Octave 8.4 bit for bit (given the same model functions; see
+# _octave_model_functions in src/model.jl).
+#   solve_linear_re_octave   stochastic_solver/dyn_first_order_solver.m (QZ branch, Dynare's mjdgges) and the purely backward branch
+#                            of stochastic_solvers.m
+#   lyapunov_symm_octave     matrix_solver/lyapunov_symm.m (method 0)
+#   kalman_filter_octave     kalman/likelihood/kalman_filter.m + kalman_filter_ss.m (no missing observations, Zflag = 0)
+# Follows pydyn's perturbation.solve_first_order_octave and kalman.lyapunov_symm_octave (GPL-3.0-or-later).
+
+const _OCT_STRUCT = Dict{Any,Any}()
+
+"The index sets of dyn_first_order_solver.m (its persistent variables) for a lead/lag incidence (n x 3: lag, current, lead)."
+function _octave_structure(lli::AbstractMatrix{<:Integer}, k::Int)
+    key = (Matrix{Int}(lli), k)
+    st = get(_OCT_STRUCT, key, nothing)
+    st === nothing || return st
+    n = size(lli, 1)
+    lag = lli[:, 1] .> 0; cur = lli[:, 2] .> 0; lead = lli[:, 3] .> 0
+    idx = collect(1:n)
+    static, pred, both, fwrd = idx[.!lag .& .!lead], idx[lag .& .!lead], idx[lag .& lead], idx[.!lag .& lead]
+    ov = vcat(static, pred, both, fwrd)
+    ns, npred, nboth, nfwrd = length(static), length(pred), length(both), length(fwrd)
+    nspred, nsfwrd, ndyn = npred + nboth, nboth + nfwrd, n - ns
+    nd = npred + nfwrd + 2nboth
+    cur_ov = cur[ov]
+    cols_b = findall(cur_ov)
+    n_current = length(cols_b)
+    index_s = nspred .+ (1:ns)
+    npred0 = count(cur[pred])
+    index_0m = nspred + ns .+ (1:npred0)
+    nfwrd0 = count(cur[sort(vcat(both, fwrd))])
+    index_0p = nspred + ns + npred0 .+ (1:nfwrd0)
+    index_m = collect(1:nspred)
+    index_p = nspred + n_current .+ (1:nsfwrd)
+    index_c = nspred .+ (1:n_current)
+    row_indx = ns .+ (1:ndyn)
+    index_d = vcat(index_0m, index_p)
+    index_d1 = vcat(findall(cur_ov[ns+1:ns+npred]), nspred .+ (1:nsfwrd))
+    index_d2 = npred .+ (1:nboth)
+    index_e = vcat(index_m, index_0p)
+    index_e1 = vcat(1:nspred, nspred .+ findall(cur_ov[ns+npred+1:ns+npred+nsfwrd]))
+    index_e2 = nspred .+ (1:nboth)
+    innov = nspred + n_current + nsfwrd .+ (1:k)
+    st = (ov=ov, ns=ns, npred=npred, nboth=nboth, nfwrd=nfwrd, nspred=nspred, nsfwrd=nsfwrd, ndyn=ndyn, nd=nd, cols_b=cols_b,
+          n_current=n_current, index_s=collect(index_s), index_m=index_m, index_p=collect(index_p), index_c=collect(index_c), innov=collect(innov),
+          jcols=(ov[ns+1:ns+nspred], ov[cols_b], ov[ns+npred+1:end]), row_indx=collect(row_indx), index_d=index_d, index_d1=index_d1,
+          index_d2=collect(index_d2), index_e=index_e, index_e1=collect(index_e1), index_e2=collect(index_e2))
+    length(_OCT_STRUCT) > 64 && empty!(_OCT_STRUCT)
+    _OCT_STRUCT[key] = st
+end
+
+"""
+    solve_linear_re_octave(fm, f0, fp, fu, lli; qz_criterium, qz_zero_threshold) -> (G, H, eig, extra)
+
+`dyn_first_order_solver.m` statement for statement with Octave's operators (same outputs as `solve_linear_re`).
+"""
+function solve_linear_re_octave(fm, f0, fp, fu, lli::AbstractMatrix{<:Integer}; qz_criterium=QZ_CRITERIUM, qz_zero_threshold=QZ_ZERO_THRESHOLD)
+    n, k = size(f0, 1), size(fu, 2)
+    S = _octave_structure(lli, k)
+    ov, ns, npred, nboth, nfwrd = S.ov, S.ns, S.npred, S.nboth, S.nfwrd
+    nspred, nsfwrd, ndyn, nd = S.nspred, S.nsfwrd, S.ndyn, S.nd
+    sv = ov[ns+1:ns+nspred]
+    G = zeros(n, n); H = zeros(n, k)
+    if !any(lli[:, 3] .> 0)
+        # stochastic_solvers.m, purely backward model at order 1: ghx = -b \ g1(:, states), ghu = -b \ g1(:, shocks)
+        b = Matrix{Float64}(f0[:, ov[S.cols_b]])
+        Gs = nspred > 0 ? omldivide(-b, Matrix{Float64}(fm[:, sv])) : zeros(n, 0)
+        Hs = k > 0 ? omldivide(-b, Matrix{Float64}(fu)) : zeros(n, 0)
+        G[ov, sv] = Gs; H[ov, :] = Hs
+        A = nspred > 0 ? Gs[ns+1:ns+nspred, :] : zeros(0, 0)
+        eig = ComplexF64.(isempty(A) ? ComplexF64[] : eigvals(A))
+        edim = count(abs.(eig) .> qz_criterium)
+        if edim > 0
+            temp = sort(abs.(eig))[nd-edim+1:nd] .- 1 .- qz_criterium
+            throw(BlanchardKahnError("Blanchard-Kahn conditions not satisfied: $edim explosive roots in a purely backward model", sum(abs2, temp), eig))
+        end
+        return G, H, eig, (gx=zeros(0, nspred), hx=A, sdim=nd - edim, edim=edim, nd=nd, full_rank=true, backward=true)
+    end
+    c1, c2, c3 = S.jcols
+    jac = hcat(fm[:, c1], f0[:, c2], fp[:, c3], fu)
+    all(isfinite, jac) || throw(BlanchardKahnError("the Jacobian of the dynamic model contains NaN or Inf"))
+    Q = nothing
+    if ns > 0
+        Q = oqr_q(jac[:, S.index_s])
+        aa = omtimes(Q, jac; ta=true)
+    else
+        aa = jac
+    end
+    A = aa[:, S.index_m]
+    B = zeros(n, n); B[:, S.cols_b] = aa[:, S.index_c]
+    C = aa[:, S.index_p]
+    D = zeros(nd, nd); E = zeros(nd, nd)
+    D[1:ndyn, S.index_d1] = aa[S.row_indx, S.index_d]
+    for r in 1:nboth; D[ndyn+r, S.index_d2[r]] = 1.0; end
+    E[1:ndyn, S.index_e1] = -aa[S.row_indx, S.index_e]
+    for r in 1:nboth; E[ndyn+r, S.index_e2[r]] = 1.0; end
+    if nd > 0
+        ss, tt, w, sdim, eig, info1 = omjdgges(E, D, Float64(qz_criterium), Float64(qz_zero_threshold))
+        if info1 != 0
+            info1 == -30 && throw(BlanchardKahnError("one of the generalised eigenvalues is close to 0/0 (the model has a singularity: Dynare's error 7)"))
+            throw(BlanchardKahnError("generalised Schur decomposition failed (LAPACK dgges info=$info1)"))
+        end
+    else
+        ss = tt = w = zeros(0, 0); sdim = 0; eig = ComplexF64[]
+    end
+    nba = nd - sdim
+    if nba != nsfwrd
+        kind = nba < nsfwrd ? "indeterminacy" : "no stable solution"
+        temp = sort(abs.(eig))
+        temp = (nba > nsfwrd ? temp[nd-nba+1:nd-nsfwrd] : temp[nd-nsfwrd+1:nd-nba]) .- 1 .- qz_criterium
+        pen = isempty(temp) ? 0.0 : omtimes(reshape(temp, 1, :), reshape(temp, :, 1))[1]
+        throw(BlanchardKahnError("Blanchard-Kahn conditions not satisfied ($kind): $nba unstable roots for $nsfwrd forward-looking variables", pen, eig))
+    end
+    st = 1:nspred; ex = nspred+1:nd
+    Z = permutedims(w)
+    Z11, Z21, Z22 = Z[st, st], Z[ex, st], Z[ex, ex]
+    full_rank = true
+    if nsfwrd > 0
+        minus_gx = omldivide(Z22, Z21)
+        rc = orcond(Z22)
+        rc < 1e-9 && throw(BlanchardKahnError("rank condition not satisfied", rc > 0 ? -_mlog(rc) : Inf))
+        gx = -minus_gx
+    else
+        gx = zeros(0, nspred)
+    end
+    if nspred > 0
+        hx1 = permutedims(omldivide_upper_trans(tt[st, st], Z11))
+        hx2 = permutedims(omldivide(Z11, permutedims(ss[st, st])))
+        hx = omtimes(hx1, hx2)
+    else
+        hx = zeros(0, 0)
+    end
+    ghx = vcat(hx, gx[nboth+1:end, :])
+    if ns > 0
+        temp = omtimes(omtimes(-C[1:ns, :], gx), hx)
+        b10, b11 = B[1:ns, 1:ns], B[1:ns, ns+1:end]
+        temp = temp - A[1:ns, :]
+        temp = omldivide(b10, temp - omtimes(b11, ghx))
+        ghx = vcat(temp, ghx)
+    end
+    A_ = hcat(B[:, 1:ns], omtimes(C, gx) + B[:, ns+1:ns+nspred], B[:, ns+nspred+1:end])
+    if k > 0
+        fu_ = ns > 0 ? omtimes(Q, jac[:, S.innov]; ta=true) : jac[:, S.innov]
+        H[ov, :] = omldivide(-A_, fu_)
+    end
+    G[ov, sv] = ghx
+    eigv = Vector{ComplexF64}(eig)
+    G, H, eigv, (gx=Matrix{Float64}(gx), hx=Matrix{Float64}(hx), sdim=sdim, edim=length(eigv) - sdim, nd=nd, full_rank=full_rank, backward=false)
+end
+
+"""
+    lyapunov_symm_octave(a, b; qz_criterium, lyapunov_complex_threshold) -> x
+
+`lyapunov_symm.m` (method 0) with Octave's operators: x = a x a' + b for the stationary part (the unit roots, |eig| > 2 - qz_criterium,
+are ordered first by ordschur and left out, as Dynare does).
+"""
+function lyapunov_symm_octave(a::AbstractMatrix{Float64}, b::AbstractMatrix{Float64}; qz_criterium=1 + 1e-6, lyapunov_complex_threshold=1e-15)
+    size(a, 1) == 1 && return fill(b[1] / (1 - a[1] * a[1]), 1, 1)
+    U, T = oschur(a)
+    e1 = abs.(oordeig(T)) .> 2 - qz_criterium
+    k = count(e1)
+    n = length(e1) - k
+    if k > 0
+        U, T = oordschur(U, T, e1)
+        T = T[k+1:end, k+1:end]
+    end
+    U2 = U[:, k+1:end]
+    B = omtimes(omtimes(U2, b; ta=true), U2)
+    x = zeros(n, n)
+    i = n
+    ocol(v) = reshape(v, :, 1)
+    while i >= 2
+        if abs(T[i, i-1]) < lyapunov_complex_threshold
+            if i == n
+                c = zeros(n)
+            else
+                c = vec(omtimes(T[1:i, :], omtimes(x[:, i+1:end], ocol(T[i, i+1:end])))) +
+                    vec(omtimes(T[i, i] .* T[1:i, i+1:end], ocol(x[i+1:end, i])))
+            end
+            q = Matrix{Float64}(I, i, i) - T[1:i, 1:i] .* T[i, i]
+            x[1:i, i] = omldivide(q, B[1:i, i] + c[1:i])
+            x[i, 1:i-1] = x[1:i-1, i]
+            i -= 1
+        else
+            if i == n
+                c = zeros(n); c1 = zeros(n)
+            else
+                c = vec(omtimes(T[1:i, :], omtimes(x[:, i+1:end], ocol(T[i, i+1:end])))) +
+                    vec(omtimes(T[i, i] .* T[1:i, i+1:end], ocol(x[i+1:end, i]))) +
+                    vec(omtimes(T[i, i-1] .* T[1:i, i+1:end], ocol(x[i+1:end, i-1])))
+                c1 = vec(omtimes(T[1:i, :], omtimes(x[:, i+1:end], ocol(T[i-1, i+1:end])))) +
+                     vec(omtimes(T[i-1, i-1] .* T[1:i, i+1:end], ocol(x[i+1:end, i-1]))) +
+                     vec(omtimes(T[i-1, i] .* T[1:i, i+1:end], ocol(x[i+1:end, i])))
+            end
+            Ii = Matrix{Float64}(I, i, i)
+            q = [Ii-T[1:i, 1:i].*T[i, i] -T[1:i, 1:i].*T[i, i-1]; -T[1:i, 1:i].*T[i-1, i] Ii-T[1:i, 1:i].*T[i-1, i-1]]
+            z = omldivide(q, vcat(B[1:i, i] + c[1:i], B[1:i, i-1] + c1[1:i]))
+            x[1:i, i] = z[1:i]
+            x[1:i, i-1] = z[i+1:end]
+            x[i, 1:i-1] = x[1:i-1, i]
+            x[i-1, 1:i-2] = x[1:i-2, i-1]
+            i -= 2
+        end
+    end
+    if i == 1
+        c = omtimes(reshape(T[1, :], 1, :), omtimes(x[:, 2:end], ocol(T[1, 2:end])))[1] +
+            omtimes(T[1, 1] .* reshape(T[1, 2:end], 1, :), ocol(x[2:end, 1]))[1]
+        x[1, 1] = (B[1, 1] + c) / (1 - T[1, 1] * T[1, 1])
+    end
+    omtimes(omtimes(U2, x), U2; tb=true)
+end
+
+# ------------------------------------------------------------------------------------------ the model's .m functions
+# The preprocessor's Julia output and its MATLAB output differ in their temporary terms (the MATLAB printer inlines more of them and
+# writes a product of two products without parentheses, e.g. (y(16)*y(33)*y(32)*y(16)*y(33)*y(32)), which Octave evaluates left to
+# right), so their values differ in the last bits. In Octave mode the MATLAB output is translated to Julia and replaces the
+# dynamic and static residual and Jacobian functions, so that the model's derivatives are Dynare's under Octave bit for bit.
+const _OCTAVE_M_FILES = ["dynamic_resid_tt.m", "dynamic_resid.m", "dynamic_g1_tt.m", "dynamic_g1.m",
+                         "static_resid_tt.m", "static_resid.m", "static_g1_tt.m", "static_g1.m"]
+
+"Preprocess `modfile` again with the default (MATLAB) output and keep its model .m files in <name>/model/octave_m (Octave mode)."
+function _octave_m_prepare(exe, modfile, extra_args, jd)
+    name = splitext(basename(modfile))[1]
+    dest = joinpath(dirname(jd), "octave_m")
+    rm(dest; recursive=true, force=true)
+    tmp = mktempdir()
+    try
+        expanded = joinpath(tmp, name * ".mod")
+        proc = run(pipeline(ignorestatus(Cmd(`$exe $(basename(modfile)) savemacro=$expanded onlymacro $extra_args`; dir=dirname(modfile)));
+                            stdout=devnull, stderr=devnull))
+        (proc.exitcode == 0 && isfile(expanded)) || return
+        src = read(expanded, String)
+        src = replace(src, r"\bmodel\s*\(([^()]*)\)" => m -> begin
+            inner = join(filter(o -> strip(o) != "use_dll", split(match(r"\(([^()]*)\)", m).captures[1], ",")), ",")
+            isempty(strip(inner)) ? "model" : "model($inner)"
+        end)
+        src = replace(src, r"(--\+\s*options:[^\n]*?)\buse_dll\b" => s"\1")
+        write(expanded, src)
+        proc = run(pipeline(ignorestatus(Cmd(`$exe $(name).mod nolog`; dir=tmp)); stdout=devnull, stderr=devnull))
+        proc.exitcode == 0 || return
+        mkpath(dest)
+        for f in vcat(_OCTAVE_M_FILES, ["steadystate.m", "set_auxiliary_variables.m"])
+            p = joinpath(tmp, "+" * name, f)
+            isfile(p) && cp(p, joinpath(dest, f))
+        end
+    catch e
+        @debug "Octave mode: no MATLAB model files" e
+    finally
+        rm(tmp; recursive=true, force=true)
+    end
+    nothing
+end
+
+const _OCTM_ALLOWED = Set(["exp", "log", "log10", "sqrt", "abs", "sign", "max", "min", "get_power_deriv", "erf", "erfc", "__mnormcdf", "__mnormpdf"])
+
+"Translate the assignment lines of one generated .m file (`T(k) = ...;`, `residual(k) = ...;`, `g1_v(k)=...;`) to Julia; nothing if unsure."
+function _octm_lines(path)
+    isfile(path) || return nothing
+    out = String[]
+    for line in eachline(path)
+        mt = match(r"^\s*(T|residual|g1_v)\((\d+)\)\s*=\s*(.*);\s*$", line)
+        mt === nothing && continue
+        rhs = mt.captures[3]
+        rhs = replace(rhs, r"\b(y|x|params|T|steady_state)\((\d+)\)" => s"\1[\2]")
+        rhs = replace(rhs, r"\bgetPowerDeriv\(" => "get_power_deriv(", r"\bnormcdf\(" => "__mnormcdf(", r"\bnormpdf\(" => "__mnormpdf(",
+                      "~=" => "!=")
+        occursin(r"[~'\"{}.]\^|\.\*|\./|~", rhs) && return nothing
+        for f in eachmatch(r"\b([A-Za-z_]\w*)\s*\(", rhs)
+            f.captures[1] in _OCTM_ALLOWED || return nothing
+        end
+        occursin(r"\b(y|x|params|T|steady_state)\(", rhs) && return nothing
+        push!(out, "$(mt.captures[1])[$(mt.captures[2])] = $rhs")
+    end
+    out
+end
+
+"Julia source of the eight model functions from the MATLAB output in `dir`, or nothing."
+function _octave_m_source(dir)
+    isdir(dir) || return nothing
+    L = Dict(f => _octm_lines(joinpath(dir, f)) for f in _OCTAVE_M_FILES)
+    any(isnothing, values(L)) && return nothing
+    body(ls) = "@inbounds begin\n" * join(ls, "\n") * "\nend\n"
+    io = IOBuffer()
+    println(io, "__mnormcdf(x, mu=0.0, sigma=1.0) = 0.5 * erfc(-((x - mu) / sigma) / sqrt(2.0))")
+    println(io, "__mnormpdf(x, mu=0.0, sigma=1.0) = exp(-0.5 * ((x - mu) / sigma)^2) / (sqrt(2pi) * sigma)")
+    println(io, "function SparseDynamicResidTT!(T::Vector{<: Real}, y::Vector{<: Real}, x::Vector{<: Real}, params::Vector{<: Real}, steady_state::Vector{<: Real})\n",
+            body(L["dynamic_resid_tt.m"]), "return nothing\nend")
+    println(io, "function SparseDynamicResid!(T::Vector{<: Real}, residual::AbstractVector{<: Real}, y::Vector{<: Real}, x::Vector{<: Real}, params::Vector{<: Real}, steady_state::Vector{<: Real})\n",
+            body(L["dynamic_resid.m"]), "return nothing\nend")
+    println(io, "function SparseDynamicG1TT!(T::Vector{<: Real}, y::Vector{<: Real}, x::Vector{<: Real}, params::Vector{<: Real}, steady_state::Vector{<: Real})\n",
+            "SparseDynamicResidTT!(T, y, x, params, steady_state)\n", body(L["dynamic_g1_tt.m"]), "return nothing\nend")
+    println(io, "function SparseDynamicG1!(T::Vector{<: Real}, g1_v::Vector{<: Real}, y::Vector{<: Real}, x::Vector{<: Real}, params::Vector{<: Real}, steady_state::Vector{<: Real})\n",
+            body(L["dynamic_g1.m"]), "return nothing\nend")
+    println(io, "function SparseStaticResidTT!(T::Vector{<: Real}, y::Vector{<: Real}, x::Vector{<: Real}, params::Vector{<: Real})\n",
+            body(L["static_resid_tt.m"]), "return nothing\nend")
+    println(io, "function SparseStaticResid!(T::Vector{<: Real}, residual::AbstractVector{<: Real}, y::Vector{<: Real}, x::Vector{<: Real}, params::Vector{<: Real})\n",
+            body(L["static_resid.m"]), "return nothing\nend")
+    println(io, "function SparseStaticG1TT!(T::Vector{<: Real}, y::Vector{<: Real}, x::Vector{<: Real}, params::Vector{<: Real})\n",
+            "SparseStaticResidTT!(T, y, x, params)\n", body(L["static_g1_tt.m"]), "return nothing\nend")
+    println(io, "function SparseStaticG1!(T::Vector{<: Real}, g1_v::Vector{<: Real}, y::Vector{<: Real}, x::Vector{<: Real}, params::Vector{<: Real})\n",
+            body(L["static_g1.m"]), "return nothing\nend")
+    String(take!(io))
+end
+
+# ------------------------------------------------------------------------------------------ complex steady states (Octave mode)
+# Where the steady state or the Jacobian is complex (a negative base with a fractional exponent, the log of a negative number), Dynare
+# under Octave goes on in complex arithmetic and rejects the point with a penalty computed from the complex values: info 19 with
+# r'*r of the static residuals, 21 with sum(imag(ys).^2), 6 with sum(sum(imag(g1).^2)) (evaluate_steady_state_file.m,
+# evaluate_steady_state.m, stochastic_solvers.m; dsge_likelihood.m takes info(2) as the penalty). JDyn's real arithmetic throws a
+# DomainError there; in Octave mode the model's MATLAB functions are evaluated again with `_OC` numbers, whose operations follow
+# Octave (libstdc++'s std::complex on GCC 13 with glibc's clog/cexp/cpow, libgcc's __divdc3, narrowing to real when the imaginary
+# part is zero).
+struct _OC <: Number
+    re::Float64
+    im::Float64
+end
+_ocn(re::Float64, im::Float64) = im == 0 ? re : _OC(re, im)          # Octave narrows a complex scalar with zero imaginary part
+const _ONum = Union{Float64,_OC}
+_ocre(x::Real) = Float64(x); _ocre(x::_OC) = x.re
+_ocim(x::Real) = 0.0; _ocim(x::_OC) = x.im
+_occ(x::_OC) = ComplexF64(x.re, x.im)
+_occ(x::Float64) = ComplexF64(x, 0.0)
+_ocfrom(z::ComplexF64) = _ocn(real(z), imag(z))
+
+Base.:+(a::_OC, b::_OC) = _ocn(a.re + b.re, a.im + b.im)
+Base.:+(a::_OC, b::Real) = _ocn(a.re + Float64(b), a.im)
+Base.:+(a::Real, b::_OC) = _ocn(Float64(a) + b.re, b.im)
+Base.:-(a::_OC) = _OC(-a.re, -a.im)
+Base.:-(a::_OC, b::_OC) = _ocn(a.re - b.re, a.im - b.im)
+Base.:-(a::_OC, b::Real) = _ocn(a.re - Float64(b), a.im)
+Base.:-(a::Real, b::_OC) = _ocn(-b.re + Float64(a), -b.im)            # libstdc++: r = -y; r += x
+Base.:*(a::_OC, b::_OC) = _ocn(a.re * b.re - a.im * b.im, a.re * b.im + a.im * b.re)   # __muldc3 for finite values
+Base.:*(a::_OC, b::Real) = _ocn(a.re * Float64(b), a.im * Float64(b))
+Base.:*(a::Real, b::_OC) = _ocn(b.re * Float64(a), b.im * Float64(a))
+function _ocdivc(a::Float64, b::Float64, c::Float64, d::Float64)
+    z = _ocdiv(a, b, c, d)
+    _ocn(real(z), imag(z))
+end
+Base.:/(a::_OC, b::_OC) = _ocdivc(a.re, a.im, b.re, b.im)
+Base.:/(a::_OC, b::Real) = _ocn(a.re / Float64(b), a.im / Float64(b))
+Base.:/(a::Real, b::_OC) = _ocdivc(Float64(a), 0.0, b.re, b.im)
+Base.abs(a::_OC) = ccall(:cabs, Float64, (ComplexF64,), _occ(a))
+Base.isnan(a::_OC) = isnan(a.re) || isnan(a.im)
+Base.isfinite(a::_OC) = isfinite(a.re) && isfinite(a.im)
+Base.promote_rule(::Type{_OC}, ::Type{<:Real}) = _OC
+Base.convert(::Type{_OC}, x::Real) = _OC(Float64(x), 0.0)
+_occlog(z::ComplexF64) = ccall(:clog, ComplexF64, (ComplexF64,), z)
+_occexp(z::ComplexF64) = ccall(:cexp, ComplexF64, (ComplexF64,), z)
+_occpow(x::ComplexF64, y::ComplexF64) = ccall(:cpow, ComplexF64, (ComplexF64, ComplexF64), x, y)
+_ocpolar(rho::Float64, theta::Float64) = _ocn(rho * ccall(:cos, Float64, (Float64,), theta), rho * ccall(:sin, Float64, (Float64,), theta))
+
+"libstdc++'s pow(complex<double>, double)."
+function _ocpow_cd(x::_ONum, y::Float64)
+    (_ocim(x) == 0 && _ocre(x) > 0) && return _gpow(_ocre(x), y)
+    t = _occlog(_occ(x))
+    _ocpolar(_gexp(y * real(t)), y * imag(t))
+end
+"libstdc++'s pow(complex<double>, int) (repeated squaring; 1/... for a negative exponent)."
+function _ocpow_ci(z::_OC, n::Int)
+    u = UInt(abs(n))
+    x = z
+    y = isodd(u) ? x : _OC(1.0, 0.0)
+    while (u >>= 1) != 0
+        x = _OC(x.re * x.re - x.im * x.im, x.re * x.im + x.im * x.re)
+        if isodd(u)
+            y = y isa _OC ? _OC(y.re * x.re - y.im * x.im, y.re * x.im + y.im * x.re) : x
+        end
+    end
+    n < 0 ? (1.0 / _ocn(y.re, y.im)) : _ocn(y.re, y.im)
+end
+"Octave's x^y of scalars (xpow): real^real (pow, or complex for a negative base and a fractional exponent), complex^real, ^complex."
+function _ocpow(x::_ONum, y::_ONum)
+    if x isa Float64 && y isa Float64
+        (x < 0 && !isinteger(y)) || return _gpow(x, y)
+        return _ocpow_cd(x, y)
+    elseif x isa _OC && y isa Float64
+        return isinteger(y) && abs(y) < 2^31 ? _ocpow_ci(x, Int(y)) : _ocpow_cd(x, y)
+    elseif x isa Float64                                             # double ^ complex: libstdc++ pow(const T&, const complex<T>&)
+        return x > 0 ? _ocpolar(_gpow(x, y.re), y.im * _glog(x)) : _ocfrom(_occpow(ComplexF64(x, 0.0), _occ(y)))
+    end
+    _ocfrom(_occpow(_occ(x), _occ(y)))
+end
+"Octave's log of a scalar: rc_log (log(-x) + i pi for x < 0), clog of a complex."
+_oclog(x::Float64) = x < 0 ? _OC(_glog(-x), Float64(pi)) : _glog(x)
+_oclog(x::_OC) = _ocfrom(_occlog(_occ(x)))
+_ocexp(x::Float64) = _gexp(x)
+_ocexp(x::_OC) = _ocfrom(_occexp(_occ(x)))
+_ocsqrt(x::Float64) = x < 0 ? _OC(0.0, sqrt(-x)) : sqrt(x)
+_ocsqrt(x::_OC) = _ocfrom(ccall(:csqrt, ComplexF64, (ComplexF64,), _occ(x)))
+
+"Definitions of the evaluation module for complex values (the translated .m functions run there with `_OC` values)."
+const _OC_DEFS = quote
+    ^(x::Real, y::Real) = $(GlobalRef(@__MODULE__, :_ocpow))(Float64(x), Float64(y))
+    ^(x, y) = $(GlobalRef(@__MODULE__, :_ocpow))(x isa Real ? Float64(x) : x, y isa Real ? Float64(y) : y)
+    exp(x::Real) = $(GlobalRef(@__MODULE__, :_ocexp))(Float64(x))
+    exp(x) = $(GlobalRef(@__MODULE__, :_ocexp))(x)
+    log(x::Real) = $(GlobalRef(@__MODULE__, :_oclog))(Float64(x))
+    log(x) = $(GlobalRef(@__MODULE__, :_oclog))(x)
+    sqrt(x::Real) = $(GlobalRef(@__MODULE__, :_ocsqrt))(Float64(x))
+    sqrt(x) = $(GlobalRef(@__MODULE__, :_ocsqrt))(x)
+    function get_power_deriv(x, p, k)
+        if abs(x) < 1e-12 && p >= 0 && k > p && abs(p - round(p)) < 1e-12
+            return 0.0
+        end
+        dxp = x^(p - k)
+        for i in 0:k-1
+            dxp = dxp * (p - i)
+        end
+        dxp
+    end
+end
+
+"Translate steadystate.m (assignments to ys_(k), params(k) and local variables only); nothing if it has anything else."
+function _octm_steadystate_lines(path)
+    isfile(path) || return nothing
+    out = String[]
+    for line in eachline(path)
+        s = strip(line)
+        (isempty(s) || startswith(s, "%") || startswith(s, "function ") || s == "end" || s == "info = 0;") && continue
+        mt = match(r"^(ys_|params)\((\d+)\)\s*=\s*(.*);$", s)
+        lhs = nothing; rhs = nothing
+        if mt !== nothing
+            lhs = "$(mt.captures[1])[$(mt.captures[2])]"; rhs = mt.captures[3]
+        else
+            ml = match(r"^([A-Za-z]\w*)\s*=\s*(.*);$", s)
+            ml === nothing && return nothing
+            lhs = ml.captures[1]; rhs = ml.captures[2]
+            lhs in ("ys_", "params", "exo_", "info") && return nothing
+        end
+        rhs = replace(rhs, r"\b(ys_|exo_|params)\((\d+)\)" => s"\1[\2]")
+        occursin(r"[~'\"{}]|\.\^|\.\*|\./", rhs) && return nothing
+        for f in eachmatch(r"\b([A-Za-z_]\w*)\s*\(", rhs)
+            f.captures[1] in ("exp", "log", "sqrt") || return nothing
+        end
+        push!(out, "$lhs = $rhs")
+    end
+    out
+end
+
+"""
+The `_OC` evaluation module of a model in Octave mode (built once from <name>/model/octave_m): steady_state_c!(ys, exo, params),
+set_aux_c!(y, x, params), static_resid_c(y, x, params), dynamic_g1_c(y, x, params, ss) (the nonzero values, in the order of the
+sparse layout). nothing when a file is missing or not translatable.
+"""
+function _octave_complex_module(m::Model)
+    get!(m.cache, :octave_complex_module) do
+        dir = joinpath(dirname(m.json_dir), "octave_m")
+        ss = _octm_steadystate_lines(joinpath(dir, "steadystate.m"))
+        aux = _octm_aux_lines(joinpath(dir, "set_auxiliary_variables.m"))
+        L = Dict(f => _octm_lines(joinpath(dir, f)) for f in _OCTAVE_M_FILES)
+        (ss === nothing || aux === nothing || any(isnothing, values(L))) && return nothing
+        g(ls) = join(ls, "\n")
+        src = """
+        function steady_state_c!(ys_, exo_, params)
+        $(g(ss))
+        return nothing
+        end
+        function set_aux_c!(y, x, params)
+        $(g(aux))
+        return nothing
+        end
+        function static_resid_c(y, x, params)
+        T = Vector{Any}(fill(NaN, 1000)); residual = Vector{Any}(fill(NaN, $(length(L["static_resid.m"]))))
+        $(g(L["static_resid_tt.m"]))
+        $(g(L["static_resid.m"]))
+        return residual
+        end
+        function dynamic_g1_c(y, x, params, steady_state)
+        T = Vector{Any}(fill(NaN, 1000)); g1_v = Vector{Any}(fill(NaN, $(length(L["dynamic_g1.m"]))))
+        $(g(L["dynamic_resid_tt.m"]))
+        $(g(L["dynamic_g1_tt.m"]))
+        $(g(L["dynamic_g1.m"]))
+        return g1_v
+        end
+        """
+        mod = Module(gensym(:JDynOctC))
+        Core.eval(mod, _OC_DEFS)
+        try
+            Base.include_string(_matlab_comparisons, mod, src, joinpath(dir, "complex.jl"))
+        catch e
+            @debug "Octave mode: complex evaluation module not built" e
+            return nothing
+        end
+        mod
+    end
+end
+
+"Translate set_auxiliary_variables.m (assignments `y(k)=...;`)."
+function _octm_aux_lines(path)
+    isfile(path) || return String[]
+    out = String[]
+    for line in eachline(path)
+        s = strip(line)
+        (isempty(s) || startswith(s, "%") || startswith(s, "function ") || s == "end") && continue
+        mt = match(r"^y\((\d+)\)\s*=\s*(.*);$", s)
+        mt === nothing && return nothing
+        rhs = replace(mt.captures[2], r"\b(y|x|params)\((\d+)\)" => s"\1[\2]")
+        for f in eachmatch(r"\b([A-Za-z_]\w*)\s*\(", rhs)
+            f.captures[1] in ("exp", "log", "sqrt") || return nothing
+        end
+        push!(out, "y[$(mt.captures[1])] = $rhs")
+    end
+    out
+end
+
+"""
+    _octave_complex_reject(m, params, exo, ys_init; solve_tolf, check) -> (info, penalty) or nothing
+
+Dynare's verdict on a point whose steady state or Jacobian is complex (see above); nothing when the complex evaluation is not
+available or finds nothing to reject (the caller then keeps its own rejection).
+"""
+function _octave_complex_reject(m::Model, params::Vector{Float64}, exo::Vector{Float64}, ys_init::Vector{Float64}; solve_tolf=DYNARE_TOLF, check=true, loglinear=false)
+    mod = _octave_complex_module(m)
+    mod === nothing && return nothing
+    try
+        ys = Vector{Any}(ys_init); p = Vector{Any}(params); x = Vector{Any}(exo)
+        Base.invokelatest(Base.invokelatest(getfield, mod, :steady_state_c!), ys, x, p)
+        Base.invokelatest(Base.invokelatest(getfield, mod, :set_aux_c!), ys, x, p)
+        if check
+            r = Base.invokelatest(Base.invokelatest(getfield, mod, :static_resid_c), ys, x, p)
+            mx = 0.0; anynan = false
+            for v in r
+                a = abs(v); isnan(a) && (anynan = true); mx = max(mx, a)
+            end
+            if mx > solve_tolf
+                s = 0.0
+                for v in r
+                    s += _ocre(v) * _ocre(v) + _ocim(v) * _ocim(v)
+                end
+                return 19, s
+            end
+            anynan && return 22, 0.1
+        end
+        if any(v -> v isa _OC, ys)
+            s = 0.0
+            for v in ys
+                s += _ocim(v) * _ocim(v)
+            end
+            s >= 1e-7 && return 21, s
+        end
+        ysr = Float64[_ocre(v) for v in ys]
+        any(isnan, ysr) && return 22, 0.1
+        if loglinear                                             # resol.m: info 26 before stochastic_solvers
+            mask = log_mask(m)
+            if any(.!(ysr[mask] .>= 1e-16))
+                pen = 0.0
+                for v in ysr; v < 1e-16 && (pen += v * v); end
+                return 26, pen
+            end
+        end
+        yy = Vector{Any}(vcat(ysr, ysr, ysr))
+        gv = Base.invokelatest(Base.invokelatest(getfield, mod, :dynamic_g1_c), yy, x, p, Vector{Any}(ysr))
+        if any(v -> v isa _OC, gv)
+            # sum(sum(imag(g1).^2)) of the sparse g1: column sums over the stored entries, then the sum of the column sums
+            f = m.fns
+            mxim = maximum(abs(_ocim(v)) for v in gv)
+            if mxim >= 1e-15
+                ncol = maximum(f.g1_cols)
+                cs = zeros(ncol)
+                for k in eachindex(gv)
+                    im_ = _ocim(gv[k]); cs[f.g1_cols[k]] += im_ * im_
+                end
+                return 6, _seqsum(cs)
+            end
+        end
+        return nothing
+    catch e
+        e isa InterruptException && rethrow()
+        @debug "Octave mode: complex evaluation failed" e
+        return nothing
+    end
+end

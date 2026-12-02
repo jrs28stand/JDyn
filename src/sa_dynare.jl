@@ -178,7 +178,7 @@ function _simpsa_amotry(fun, st, P, fac, lb, ub, rng)
     end
     ptry = psum .* (1 - fac) .+ P[end, :] .* fac
     ytry = _simpsa_cost(fun, st, ptry, lb, ub)
-    yftry = ytry - st.temp * abs(log(rand(rng)))
+    yftry = ytry - st.temp * abs(_glog(rand(rng)))          # Octave's log (glibc)
     yftry, ytry, ptry
 end
 
@@ -231,7 +231,7 @@ function simpsa(fun, x0::AbstractVector, lb::AbstractVector, ub::AbstractVector,
         for it in 1:maxitertemp
             itertemp = it
             niter += 1
-            yfluct = Y .+ st.temp .* abs.(log.(rand(rng, nd + 1)))
+            yfluct = Y .+ st.temp .* abs.(_glog.(rand(rng, nd + 1)))
             ord = sortperm(yfluct; alg=MergeSort)          # sortrows(..., 1) is stable
             yfluct = yfluct[ord]; Y = Y[ord]; P = P[ord, :]
             if abs(maximum(Y) - minimum(Y)) < o["TOLFUN"] && temp_loop != 1
@@ -295,12 +295,12 @@ function simpsa(fun, x0::AbstractVector, lb::AbstractVector, ub::AbstractVector,
         itertemp < maxitertemp && break
         costs[(itertemp-1)*nd+1:itertemp*nd+1] .= Y
         if temp_loop == 1 && temp_start === nothing
-            st.temp = -(unsucc_costs / (succ + unsucc)) / log(((succ + unsucc) * o["INITIAL_ACCEPTANCE_RATIO"] - succ) / unsucc)
+            st.temp = -(unsucc_costs / (succ + unsucc)) / _glog(((succ + unsucc) * o["INITIAL_ACCEPTANCE_RATIO"] - succ) / unsucc)
         else
             n = length(costs)
             mu = _seqsum(costs) / n
             sd = sqrt(_seqsum(abs2.(costs .- mu)) / (n - 1))
-            cooling = 1 / (1 + st.temp * log(1 + o["COOL_RATE"]) / (3 * sd))
+            cooling = 1 / (1 + st.temp * _glog(Float64(1 + o["COOL_RATE"])) / (3 * sd))
             st.temp = st.temp * min(o["MIN_COOLING_FACTOR"], cooling)
         end
         temp_loop += 1

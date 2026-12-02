@@ -215,17 +215,19 @@ function _forecast_error_inverse(F::AbstractMatrix, kalman_tol, rescale)
     if !rescale
         if n == 1
             f = F[1, 1]
-            (f > 0 && isfinite(f)) && return log(f), reshape([1.0 / f], 1, 1)   # f < 0: Dynare's log is complex, LIK is then Inf (info 46)
+            # rcond of a nonzero finite scalar is 1; f < 0: Octave's log is complex and so is LIK (dsge_likelihood.m: info 46, penalty 0.1):
+            # NaN here makes LIK NaN, which is rejected with the same penalty
+            (f != 0 && isfinite(f)) && return (f > 0 ? _mlog(f) : NaN), reshape([1.0 / f], 1, 1)
         elseif exact
             rc, dF, iF = octave_inv_det_rcond(F, true, true)
             if iF !== nothing && rc >= kalman_tol
-                dF > 0 && return log(dF), iF
+                return (dF >= 0 ? _mlog(dF) : NaN), iF          # det < 0: complex log in Octave (see above)
             end
         else
             iF, rc = _inv_rcond(F)
             if rc >= kalman_tol
                 dF = det(F)
-                dF > 0 && return log(dF), iF
+                return (dF >= 0 ? _mlog(dF) : NaN), iF
             end
         end
     end
@@ -236,19 +238,17 @@ function _forecast_error_inverse(F::AbstractMatrix, kalman_tol, rescale)
     Fs = F ./ ss
     lsig = 0.0
     for v in sig
-        lsig += log(v)                                      # Octave's sum is sequential
+        lsig += _mlog(v)                                      # Octave's sum is sequential
     end
     if n <= _OLA_KMAX && all(isfinite, Fs)
         rc, dFs, iFs = octave_inv_det_rcond(Fs, true, false)
         (iFs === nothing || !(rc >= kalman_tol)) && return nothing
-        dFs > 0 || return nothing
-        return log(dFs) + 2 * lsig, iFs ./ ss
+        return (dFs >= 0 ? _mlog(dFs) : NaN) + 2 * lsig, iFs ./ ss
     end
     iFs, rc = _inv_rcond(Fs)
     rc < kalman_tol && return nothing
     dFs = det(Fs)
-    dFs > 0 || return nothing
-    log(dFs) + 2 * lsig, iFs ./ ss
+    (dFs >= 0 ? _mlog(dFs) : NaN) + 2 * lsig, iFs ./ ss
 end
 
 """
@@ -277,7 +277,11 @@ function kalman_filter(Y::AbstractMatrix, a::AbstractVector, P::AbstractMatrix, 
     # Preallocated work matrices for the plain (no missing observations) multivariate recursion: the same BLAS calls with the same
     # arguments as `T * (P - K * P[z, :]) * Tt + QQ` (a 3-argument `*` of square matrices is `(T * X) * Tt`), so the results are bit for bit
     # those of the allocating code; only the temporaries are gone.
-    fastpath = !missing_obs && T isa Matrix{Float64} && QQ isa Matrix{Float64}
+    fastpath = !missing_obs && T isa Matrix{Float64} && QQ isa Matrix{Float64} && !octave_exact()
+    # Octave mode: kalman_filter.m's products as Octave computes them (reference BLAS; src/reflapack.jl)
+    oct = octave_exact()
+    mm_(A, B) = oct ? omtimes(Matrix{Float64}(A), Matrix{Float64}(B)) : A * B
+    mv_(A, x) = oct ? vec(omtimes(Matrix{Float64}(A), Vector{Float64}(x))) : A * x
     if fastpath
         mm = size(T, 1); ppz = length(z)
         Pz = Matrix{Float64}(undef, mm, ppz); Pr = Matrix{Float64}(undef, ppz, mm)
@@ -354,9 +358,9 @@ function kalman_filter(Y::AbstractMatrix, a::AbstractVector, P::AbstractMatrix, 
         res === nothing && return Inf, lik
         log_dF, iF = res
         lik[t] = log_dF + _oct_quad(v, iF) + length(zt) * LOG2PI
-        K = P[:, zt] * iF
-        P = T * (P - K * P[zt, :]) * Tt + _qq(QQ, t)
-        a = T * (a + K * v)
+        K = mm_(P[:, zt], iF)
+        P = oct ? mm_(mm_(T, P - mm_(K, P[zt, :])), Tt) + _qq(QQ, t) : T * (P - K * P[zt, :]) * Tt + _qq(QQ, t)
+        a = mv_(T, a + mv_(K, v))
         if ndims(QQ) == 2 && (!missing_obs || t >= no_more_missing)
             Kv = vec(K)
             notsteady = oldK === nothing || length(oldK) != length(Kv) || maximum(abs.(Kv .- oldK)) > riccati_tol
@@ -372,7 +376,7 @@ function kalman_filter(Y::AbstractMatrix, a::AbstractVector, P::AbstractMatrix, 
         for s in t:smpl
             v = Y[:, s] - a[z]
             lik[s] = _oct_quad(v, iF)
-            a = T * (a + K * v)
+            a = mv_(T, a + mv_(K, v))
         end
         for s in t:smpl
             lik[s] = 0.5 * (lik[s] + log_dF + pp * LOG2PI)
@@ -505,27 +509,30 @@ function univariate_kalman_filter(Y::AbstractMatrix, a::AbstractVector, P::Abstr
     notsteady = true
     a = Vector{Float64}(a); P = Matrix{Float64}(P)
     t = 1
+    oct = octave_exact()       # univariate_kalman_filter.m's products as Octave computes them (src/reflapack.jl)
+    mm_(A, B) = oct ? omtimes(Matrix{Float64}(A), Matrix{Float64}(B)) : A * B
+    mv_(A, x) = oct ? vec(omtimes(Matrix{Float64}(A), Vector{Float64}(x))) : A * x
     while notsteady && t <= smpl
         d = data_index === nothing ? (1:pp) : data_index[t]
         P = (P + P') / 2
         for di in d
             Zi = @view Z[di, :]
-            err = Y[di, t] - dot(Zi, a)
-            PZ = P * Zi
-            Fi = dot(Zi, PZ) + Hdiag[di]
+            err = Y[di, t] - _odot(Zi, a)
+            PZ = _gemv(P, Zi)
+            Fi = _odot(Zi, PZ) + Hdiag[di]
             if Fi > kalman_tol
                 Ki = PZ / Fi
                 t >= no_more_missing && (K[:, di] = Ki)
-                lik[t, di] = log(Fi) + err * err / Fi + LOG2PI
+                lik[t, di] = _mlog(Fi) + err * err / Fi + LOG2PI
                 a = a + Ki * err
                 P = P - PZ * Ki'
                 P = (P + P') / 2
             elseif Fi < 0
-                return NaN, vec(sum(lik; dims=2))
+                return NaN, vec(sum(lik; dims=2)), lik
             end
         end
-        a = T * a
-        P = T * P * Tt + _qq(QQ, t)
+        a = mv_(T, a)
+        P = mm_(mm_(T, P), Tt) + _qq(QQ, t)
         if ndims(QQ) == 2 && t >= no_more_missing
             Kv = vec(K)
             if oldK === nothing
@@ -547,24 +554,24 @@ function univariate_kalman_filter(Y::AbstractMatrix, a::AbstractVector, P::Abstr
             PP = P
             for i in 1:pp
                 Zi = @view Z[i, :]
-                err = Y[i, s] - dot(Zi, a)
-                PPZ = PP * Zi
-                Fi = dot(Zi, PPZ) + Hdiag[i]
+                err = Y[i, s] - _odot(Zi, a)
+                PPZ = _gemv(PP, Zi)
+                Fi = _odot(Zi, PPZ) + Hdiag[i]
                 if Fi > kalman_tol
                     Ki = PPZ / Fi
                     a = a + Ki * err
                     PP = PP - PPZ * Ki'
-                    lik[s, i] = log(Fi) + err * err / Fi + LOG2PI
-                elseif Fi < 0
-                    return NaN, vec(sum(lik; dims=2))
-                end
+                    lik[s, i] = _mlog(Fi) + err * err / Fi + LOG2PI
+                end                                     # univariate_kalman_filter_ss.m: Fi <= kalman_tol (even < 0) skips the observation
+
             end
-            a = T * a
+            a = mv_(T, a)
         end
     end
     lik .*= 0.5
     start = presample > diffuse_periods ? presample - diffuse_periods : 0
-    _seqsum2(@view lik[start+1:end, :]), vec(sum(lik; dims=2))
+    # third value: the (period, observable) terms, whose column-major vector is dsge_likelihood.m's DLIK for the univariate filter
+    _seqsum2(@view lik[start+1:end, :]), vec(sum(lik; dims=2)), lik
 end
 
 """

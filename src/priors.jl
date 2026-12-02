@@ -89,29 +89,223 @@ function inverse_gamma_specification(mu, sigma2, lb=0.0, type=1)
     s, nu
 end
 
-"(shape, scale) of a Weibull distribution shifted by lb (weibull_specification.m)."
+_osign(v::Float64) = v == 0 ? 0.0 : (isnan(v) ? v : copysign(1.0, v))
+
+"""
+Octave 8.4's fminbnd.m with its default options (golden section and parabolic interpolation, TolX 1e-4, 500 iterations and
+evaluations), statement for statement: (x, fval, info). GPL-3.0-or-later, Copyright (C) 2008-2023 The Octave Project Developers.
+"""
+function _octave_fminbnd(fcn, a::Float64, b::Float64; tolx=1e-4, maxiter=500, maxfev=500)
+    info = 0; niter = 0; nfev = 0
+    c = 0.5 * (3 - sqrt(5.0))
+    v = a + c * (b - a)
+    w = x = v
+    e = 0.0; d = 0.0
+    fv = fw = fval = fcn(x)
+    nfev += 1
+    sqrteps = eps(Float64)
+    while niter < maxiter && nfev < maxfev
+        xm = 0.5 * (a + b)
+        tol = 2 * sqrteps * abs(x) + tolx / 3
+        if abs(x - xm) <= (2 * tol - 0.5 * (b - a))
+            info = 1
+            break
+        end
+        dogs = false
+        if abs(e) > tol
+            r = (x - w) * (fval - fv)
+            q = (x - v) * (fval - fw)
+            p = (x - v) * q - (x - w) * r
+            q = 2 * (q - r)
+            p *= -_osign(q)
+            q = abs(q)
+            r = e
+            e = d
+            if abs(p) < abs(0.5 * q * r) && p > q * (a - x) && p < q * (b - x)
+                d = p / q
+                u = x + d
+                if min(u - a, b - u) < 2 * tol
+                    d = tol * (_osign(xm - x) + (xm == x))
+                end
+            else
+                dogs = true
+            end
+        else
+            dogs = true
+        end
+        if dogs
+            e = x >= xm ? a - x : b - x
+            d = c * e
+        end
+        u = x + max(abs(d), tol) * (_osign(d) + (d == 0))
+        fu = fcn(u)
+        niter += 1; nfev += 1
+        if fu < fval
+            u < x ? (b = x) : (a = x)
+            v = w; fv = fw
+            w = x; fw = fval
+            x = u; fval = fu
+        else
+            u < x ? (a = u) : (b = u)
+            if fu <= fw || w == x
+                v = w; fv = fw
+                w = u; fw = fu
+            elseif fu <= fv || v == x || v == w
+                v = u; fv = fu
+            end
+        end
+    end
+    x, fval, info
+end
+
+"""
+Octave 8.4's fzero.m from one starting point with its default options (Alefeld, Potra and Shi's algorithm 4.2; TolX eps), statement
+for statement: (x, fval, info). GPL-3.0-or-later, Copyright (C) 2008-2023 The Octave Project Developers.
+"""
+function _octave_fzero(fcn, x0::Float64; tolx=eps(Float64), maxiter=Inf, maxfev=Inf)
+    mu = 0.5
+    info = 0; niter = 0
+    a = x0; fa = fcn(a); nfev = 1
+    aa = abs(a) < 0.001 ? (a == 0 ? 0.1 : _osign(a) * 0.1) : a
+    b = fb = NaN
+    for srch in (-0.01, +0.025, -0.05, +0.10, -0.25, +0.50, -1.0, +2.5, -5.0, +10.0, -50.0, +100.0, -500.0, +1000.0)
+        b = aa + aa * srch
+        fb = fcn(b); nfev += 1
+        _osign(fa) * _osign(fb) <= 0 && break
+    end
+    if b < a
+        a, b, fa, fb = b, a, fb, fa
+    end
+    _osign(fa) * _osign(fb) <= 0 || throw(PriorError("fzero: not a valid initial bracketing"))
+    slope0 = (fb - fa) / (b - a)
+    if fa == 0
+        b = a; fb = fa
+    elseif fb == 0
+        a = b; fa = fb
+    end
+    itype = 1
+    u, fu = abs(fa) < abs(fb) ? (a, fa) : (b, fb)
+    macheps = eps(Float64)
+    d = e = u
+    fd = fe = fu
+    mba = mu * (b - a)
+    x = fval = c = NaN
+    while niter < maxiter && nfev < maxfev
+        if itype == 1
+            if b - a <= 2 * (2 * abs(u) * macheps + tolx)
+                x = u; fval = fu; info = 1
+                break
+            end
+            c = (abs(fa) <= 1e3 * abs(fb) && abs(fb) <= 1e3 * abs(fa)) ? u - (a - b) / (fa - fb) * fu : 0.5 * (a + b)
+            d = u; fd = fu
+            itype = 5
+        elseif itype == 2 || itype == 3
+            l = length(unique([fa, fb, fd, fe]))
+            if l == 4
+                q11 = (d - e) * fd / (fe - fd)
+                q21 = (b - d) * fb / (fd - fb)
+                q31 = (a - b) * fa / (fb - fa)
+                d21 = (b - d) * fd / (fd - fb)
+                d31 = (a - b) * fb / (fb - fa)
+                q22 = (d21 - q11) * fb / (fe - fb)
+                q32 = (d31 - q21) * fa / (fd - fa)
+                d32 = (d31 - q21) * fd / (fd - fa)
+                q33 = (d32 - q22) * fa / (fe - fa)
+                c = a + q31 + q32 + q33
+            end
+            if l < 4 || _osign(c - a) * _osign(c - b) > 0
+                a0 = fa
+                a1 = (fb - fa) / (b - a)
+                a2 = ((fd - fb) / (d - b) - a1) / (d - a)
+                c = a - a0 / a1
+                if a2 != 0
+                    c = a - a0 / a1
+                    for _ in 1:itype
+                        pc = a0 + (a1 + a2 * (c - b)) * (c - a)
+                        pdc = a1 + a2 * (2 * c - a - b)
+                        if pdc == 0
+                            c = a - a0 / a1
+                            break
+                        end
+                        c -= pc / pdc
+                    end
+                end
+            end
+            itype += 1
+        elseif itype == 4
+            c = u - 2 * (b - a) / (fb - fa) * fu
+            abs(c - u) > 0.5 * (b - a) && (c = 0.5 * (b + a))
+            itype = 5
+        elseif itype == 5
+            c = 0.5 * (b + a)
+            itype = 2
+        end
+        delta = 2 * 0.7 * (2 * abs(u) * macheps + tolx)
+        c = (b - a) <= 2 * delta ? (a + b) / 2 : max(a + delta, min(b - delta, c))
+        x = c
+        fval = fc = fcn(c)
+        niter += 1; nfev += 1
+        if _osign(fc - fa) * _osign(fc - fb) >= 0
+            fe = fc
+        else
+            e = d; fe = fd
+        end
+        if _osign(fa) * _osign(fc) < 0
+            d = b; fd = fb
+            b = c; fb = fc
+        elseif _osign(fb) * _osign(fc) < 0
+            d = a; fd = fa
+            a = c; fa = fc
+        elseif fc == 0
+            a = b = c; fa = fb = fc
+            info = 1
+            break
+        else
+            throw(PriorError("fzero: zero point is not bracketed"))
+        end
+        u, fu = abs(fa) < abs(fb) ? (a, fa) : (b, fb)
+        if b - a <= 2 * (2 * abs(u) * macheps + tolx)
+            info = 1
+            break
+        end
+        (itype == 5 && (b - a) <= mba) && (itype = 2)
+        itype == 2 && (mba = mu * (b - a))
+    end
+    if info == 1 && (b - a) != 0 && abs((fb - fa) / (b - a) / slope0) > max(1e6, 0.5 / (macheps + tolx))
+        info = -5
+    end
+    x, fval, info
+end
+
+const _LIBM_TGAMMA = Ref{Ptr{Cvoid}}(C_NULL)
+"Octave's gamma(x) of a real scalar: the C library's tgamma (Julia's gamma where libm cannot be loaded)."
+function _otgamma(x::Float64)
+    if _LIBM_TGAMMA[] == C_NULL
+        try
+            _LIBM_TGAMMA[] = Libc.Libdl.dlsym(Libc.Libdl.dlopen("libm.so.6"), :tgamma)
+        catch
+            return SpecialFunctions.gamma(x)
+        end
+    end
+    ccall(_LIBM_TGAMMA[], Float64, (Float64,), x)
+end
+
+"""
+(shape, scale) of a Weibull distribution shifted by lb: weibull_specification.m (Octave's fminbnd of the squared moment equation on
+[1e-9, 100], then Octave's fzero from there; gammaln = the C library's lgamma, gamma = tgamma), so the hyper-parameters are Dynare's
+to the last bit.
+"""
 function weibull_specification(mu, sigma2, lb=0.0)
     mu < lb && throw(PriorError("Weibull prior: mean $mu below the lower bound $lb"))
     isinf(sigma2) && throw(PriorError("Weibull prior: the variance has to be finite"))
-    mu = mu - lb
-    target = log1p(sigma2 / (mu * mu))
-    lg = SpecialFunctions.loggamma
-    eqn(k) = lg(1 + 2 / k) - 2 * lg(1 + 1 / k) - target       # decreasing in k
-    lo, hi = 1e-2, 1e2
-    while eqn(hi) > 0 && hi < 1e8
-        hi *= 10
-    end
-    while eqn(lo) < 0 && lo > 1e-8
-        lo /= 10
-    end
-    (eqn(lo) >= 0 && eqn(hi) <= 0) || throw(PriorError("Weibull prior: no solution for the shape parameter"))
-    for _ in 1:300                                       # bisection to rounding error
-        mid = (lo + hi) / 2
-        (mid == lo || mid == hi) && break
-        eqn(mid) > 0 ? (lo = mid) : (hi = mid)
-    end
-    shape = (lo + hi) / 2
-    shape, mu / exp(lg(1 + 1 / shape))
+    mu = Float64(mu - lb)
+    mu2 = mu * mu
+    eqn(k) = _lgamma(1 + 2 / k) - 2 * _lgamma(1 + 1 / k) - _mlog(1 + sigma2 / mu2)
+    eqn2(k) = (v = eqn(k); v * v)
+    kstar = _octave_fminbnd(eqn2, 1e-9, 100.0)[1]
+    shape, _, exitflag = _octave_fzero(eqn, kstar)
+    exitflag < 1 && return NaN, NaN
+    shape, mu / _otgamma(1 + 1 / shape)
 end
 
 "(mean, std, lower, upper) of a uniform prior (uniform_specification.m)."
@@ -143,20 +337,21 @@ end
 _lgamma(x::Real) = _lgamma(Float64(x))
 
 lpdf_beta(x, a, b, aa=0.0, bb=1.0) = !(x - aa > 0 && x - bb < 0) ? -Inf :
-    -(_lgamma(a) + _lgamma(b) - _lgamma(a + b)) + (a - 1) * log(x - aa) + (b - 1) * log(bb - x) - (a + b - 1) * log(bb - aa)
-lpdf_gamma(x, a, b) = !(x > 0) ? -Inf : -_lgamma(a) - a * log(b) + (a - 1) * log(x) - x / b
-lpdf_normal(x, a, b) = -log(b) - 0.5 * log(2 * pi) - 0.5 * ((x - a) / b) * ((x - a) / b)
-lpdf_ig1(x, s, nu) = !(x > 0) ? -Inf : log(2) - _lgamma(0.5 * nu) - 0.5 * nu * (log(2) - log(s)) -
-                                       (nu + 1) * log(x) - 0.5 * s / (x * x)
-lpdf_ig2(x, s, nu) = !(x > 0) ? -Inf : -_lgamma(0.5 * nu) - (0.5 * nu) * (log(2) - log(s)) -
-                                       0.5 * (nu + 2) * log(x) - 0.5 * s / x
+    -(_lgamma(a) + _lgamma(b) - _lgamma(a + b)) + (a - 1) * _mlog(x - aa) + (b - 1) * _mlog(bb - x) - (a + b - 1) * _mlog(bb - aa)
+lpdf_gamma(x, a, b) = !(x > 0) ? -Inf : -_lgamma(a) - a * _mlog(b) + (a - 1) * _mlog(x) - x / b
+lpdf_normal(x, a, b) = -_mlog(b) - 0.5 * _mlog(2 * pi) - 0.5 * ((x - a) / b) * ((x - a) / b)
+lpdf_ig1(x, s, nu) = !(x > 0) ? -Inf : _mlog(2) - _lgamma(0.5 * nu) - 0.5 * nu * (_mlog(2) - _mlog(s)) -
+                                       (nu + 1) * _mlog(x) - 0.5 * s / (x * x)
+lpdf_ig2(x, s, nu) = !(x > 0) ? -Inf : -_lgamma(0.5 * nu) - (0.5 * nu) * (_mlog(2) - _mlog(s)) -
+                                       0.5 * (nu + 2) * _mlog(x) - 0.5 * s / x
 
+# log, ^: Octave's (glibc; src/octave_arith.jl)
 "Weibull log density (shape a, scale b, location c); reproduces lpdfgweibull.m, including its value 1.0 at x == c when the shape is one."
 function lpdf_weibull(x, a, b, c=0.0)
     !(x - c >= 0) && return -Inf
     (abs(a - 1) < 1e-12 && x - c < 1e-12) && return 1.0
     x0 = x - c
-    log(a) - a * log(b) + (a - 1) * log(x0) - (x0 / b)^a
+    _mlog(a) - a * _mlog(b) + (a - 1) * _mlog(x0) - _mpow(x0 / b, a)
 end
 
 # ---------------------------------------------------------------------- a set of independent priors
@@ -205,11 +400,11 @@ function _specify!(sh, p1, p2, p3, p4, p6, p7, i)
     if sh == 1
         a3 = isnan(a3) ? 0.0 : a3
         a4 = isnan(a4) ? 1.0 : a4
-        p6[i], p7[i] = beta_specification(a1, a2^2, a3, a4)
+        p6[i], p7[i] = beta_specification(a1, _opow2(a2), a3, a4)
     elseif sh == 2
         a3 = isnan(a3) ? 0.0 : a3
         a4 = isnan(a4) ? Inf : a4
-        p6[i], p7[i] = gamma_specification(a1, a2^2, a3)
+        p6[i], p7[i] = gamma_specification(a1, _opow2(a2), a3)
     elseif sh == 3
         a3 = isnan(a3) ? -Inf : a3
         a4 = isnan(a4) ? Inf : a4
@@ -217,14 +412,14 @@ function _specify!(sh, p1, p2, p3, p4, p6, p7, i)
     elseif sh == 4 || sh == 6
         a3 = isnan(a3) ? 0.0 : a3
         a4 = isnan(a4) ? Inf : a4
-        p6[i], p7[i] = inverse_gamma_specification(a1, a2^2, a3, sh == 4 ? 1 : 2)
+        p6[i], p7[i] = inverse_gamma_specification(a1, _opow2(a2), a3, sh == 4 ? 1 : 2)
     elseif sh == 5
         p1[i], p2[i], p6[i], p7[i] = uniform_specification(a1, a2, a3, a4)
         a3, a4 = p6[i], p7[i]
     elseif sh == 8
         a3 = isnan(a3) ? 0.0 : a3
         a4 = isnan(a4) ? Inf : a4
-        p6[i], p7[i] = weibull_specification(a1, a2^2, a3)
+        p6[i], p7[i] = weibull_specification(a1, _opow2(a2), a3)
     else
         throw(PriorError("unknown prior shape $sh"))
     end

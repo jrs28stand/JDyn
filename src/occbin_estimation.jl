@@ -142,7 +142,7 @@ function occbin_filter(est::Estimation, theta::AbstractVector; rng=_ivf_rng(est.
 end
 
 "dsge_likelihood.m / IVF_posterior.m for an OccBin model, after the bounds and covariance checks; same outputs as `_dsge_likelihood`."
-function _occbin_likelihood(est::Estimation, theta::AbstractVector, with_lik::Bool)
+function _occbin_likelihood(est::Estimation, theta::AbstractVector, with_lik)
     oc = occbin_options(est)
     reject(info, pen, msg) = (est.last_info = msg; est.last_info_code = info; (Inf, info, pen, NaN, NaN, Float64[]))
     ivf = Bool(oc["likelihood.inversion_filter"])
@@ -174,7 +174,7 @@ function _occbin_likelihood(est::Estimation, theta::AbstractVector, with_lik::Bo
         est.last_info_code = info
         return Inf, info, ivf ? 1000.0 : 0.1, -LIK, lnprior, Float64[]
     end
-    contrib = with_lik ? res.lik[est.options["presample"]+1:end] : Float64[]
+    contrib = with_lik !== false ? res.lik[est.options["presample"]+1:end] : Float64[]
     LIK - lnprior, 0, 0.0, -LIK, lnprior, contrib
 end
 

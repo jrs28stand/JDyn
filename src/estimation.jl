@@ -196,11 +196,12 @@ function _numgrad(method, fcn, f0, x0, penalty, epsilon)
     g, badg, (method == 2 ? n : 2n)
 end
 
+# bfgsi1.m. Products as Octave computes them (reference dgemv/ddot, src/octave_arith.jl): the path of csminwel depends on their last bits.
 function _bfgsi(H0, dg, dx)
-    Hdg = H0 * dg
-    dgdx = dot(dg, dx)
+    Hdg = _gemv(H0, dg)
+    dgdx = _odot(dg, dx)
     abs(dgdx) > 1e-12 || return H0
-    H0 + (1 + dot(dg, Hdg) / dgdx) * (dx * dx') / dgdx - (dx * Hdg' + Hdg * dx') / dgdx
+    H0 + (1 + _odot(dg, Hdg) / dgdx) * (dx * dx') / dgdx - (dx * Hdg' + Hdg * dx') / dgdx
 end
 
 function _csminit(fcn, x0, penalty, f0, g0, badg, H0)
@@ -210,21 +211,21 @@ function _csminit(fcn, x0, penalty, f0, g0, badg, H0)
     xhat = copy(x0)
     fhat = f0
     g = g0
-    gnorm = norm(g)
+    gnorm = _onorm(g)               # csminit1.m; norms, products and powers as Octave's (src/octave_arith.jl)
     retcode = 0
     if gnorm < 1e-12 && !badg
         return fhat, xhat, fcount, 1
     end
-    dx = -H0 * g
-    dxnorm = norm(dx)
+    dx = _gemv(-H0, g)
+    dxnorm = _onorm(dx)
     dxnorm > 1e12 && (dx = dx * FCHANGE / dxnorm)
-    dfhat = dot(dx, g0)
+    dfhat = _odot(dx, g0)
     if !badg
         a = -dfhat / (gnorm * dxnorm)
         if a < ANGLE
             dx = dx - (ANGLE * dxnorm / gnorm + dfhat / (gnorm * gnorm)) * g
-            dfhat = dot(dx, g)
-            dxnorm = norm(dx)
+            dfhat = _odot(dx, g)
+            dxnorm = _onorm(dx)
         end
     end
     done = false
@@ -246,9 +247,9 @@ function _csminit(fcn, x0, penalty, f0, g0, badg, H0)
         if shrinkSignal && (lambda > lambdaPeak || lambda < 0)
             if lambda > 0 && (!shrink || lambda / factor <= lambdaPeak)
                 shrink = true
-                factor = factor^0.6
+                factor = _gpow(factor, 0.6)
                 while lambda / factor <= lambdaPeak
-                    factor = factor^0.6
+                    factor = _gpow(factor, 0.6)
                 end
                 if abs(factor - 1) < MINDFAC
                     retcode = abs(lambda) < 4 ? 2 : 7
@@ -259,7 +260,7 @@ function _csminit(fcn, x0, penalty, f0, g0, badg, H0)
             lambda = lambda / factor
             if abs(lambda) < MINLAMB
                 if lambda > 0 && f0 <= fhat
-                    lambda = -lambda * factor^6          # try going against the gradient, which may be inaccurate
+                    lambda = -lambda * _gpow(factor, 6.0)          # try going against the gradient, which may be inaccurate
                 else
                     retcode = lambda < 0 ? 6 : 3
                     done = true
@@ -268,7 +269,7 @@ function _csminit(fcn, x0, penalty, f0, g0, badg, H0)
         elseif (growSignal && lambda > 0) || (shrinkSignal && (lambda <= lambdaPeak && lambda > 0))
             if shrink
                 shrink = false
-                factor = factor^0.6
+                factor = _gpow(factor, 0.6)
                 if abs(factor - 1) < MINDFAC
                     retcode = abs(lambda) < 4 ? 4 : 7
                     done = true
@@ -347,10 +348,10 @@ function csminwel(fcn, x0::AbstractVector; H0=nothing, crit=1e-7, nit=1000, meth
                         wall2 = badg2
                     end
                     if wall2
-                        if norm(x2 - x1) < 1e-13
+                        if _onorm(x2 - x1) < 1e-13
                             f3 = f; x3 = x; badg3 = true; retcode3 = 101
                         else
-                            gcliff = ((f2 - f1) / (norm(x2 - x1))^2) * (x2 - x1)
+                            gcliff = ((f2 - f1) / _gpow(_onorm(x2 - x1), 2.0)) * (x2 - x1)
                             f3, x3, fc, retcode3 = _csminit(fcn, x, penalty, f, gcliff, false, Matrix{Float64}(I, nx, nx))
                             fcount += fc
                             if retcode3 == 2 || retcode3 == 4
@@ -995,12 +996,14 @@ function _covariances(est::Estimation, theta::AbstractVector)
     Q, C = copy(est.Sigma_e0), copy(est.corr0)
     H, CH = copy(est.H0), copy(est.corrME0)
     o = 0
+    # set_all_parameters.m: Sigma_e(k,k) = xparam1(i)^2 (Octave's scalar ^ is pow), then diag(sqrt(diag(Sigma_e)))*C*diag(sqrt(...)),
+    # i.e. (sd_i * C_ij) * sd_j, in this order
     for (i, (_, k, _)) in enumerate(g.vx)
-        Q[k, k] = theta[o+i]^2
+        Q[k, k] = _opow2(theta[o+i])
     end
     o += length(g.vx)
     for (i, (_, k, _)) in enumerate(g.vn)
-        H[k, k] = theta[o+i]^2
+        H[k, k] = _opow2(theta[o+i])
     end
     o += length(g.vn)
     for (i, (_, (k1, k2), _)) in enumerate(g.cx)
@@ -1012,11 +1015,11 @@ function _covariances(est::Estimation, theta::AbstractVector)
     end
     if !isempty(g.vx) || !isempty(g.cx)
         sd = sqrt.(diag(Q))
-        Q = C .* (sd * sd')
+        Q = (sd .* C) .* sd'
     end
     if !isempty(g.vn) || !isempty(g.cn)
         sd = sqrt.(diag(H))
-        H = CH .* (sd * sd')
+        H = (sd .* CH) .* sd'
         for (k1, k2) in est.calibrated_cov_ME           # estim_params_.calibrated_covariances_ME
             H[k1, k2] = H[k2, k1] = est.H0[k1, k2]
         end
@@ -1217,6 +1220,17 @@ point is rejected, `info` Dynare's code (0 = fine; 41/42 bounds, 43/44 covarianc
 20-22 steady state, 45/46/50 likelihood, 40/47 prior), `penalty` Dynare's `info(4)`.
 """
 function _dsge_likelihood(est::Estimation, theta::AbstractVector; bounds=(est.lb, est.ub), with_lik=false)
+    tr = _OBJ_TRACE[]
+    tr === nothing && return _dsge_likelihood_body(est, theta; bounds=bounds, with_lik=with_lik)
+    r = _dsge_likelihood_body(est, theta; bounds=bounds, with_lik=with_lik)
+    tr(est, theta, r)
+    r
+end
+# Debugging hook (tools/fidelity): a function (est, theta, result) called after every evaluation of `_dsge_likelihood`, to record an
+# optimiser's path call by call for the comparison with Dynare's under Octave. `nothing` (the default) costs one load.
+const _OBJ_TRACE = Ref{Any}(nothing)
+
+function _dsge_likelihood_body(est::Estimation, theta::AbstractVector; bounds=(est.lb, est.ub), with_lik=false)
     o = est.options
     theta = Float64.(theta)
     est.last_info = ""
@@ -1252,13 +1266,24 @@ function _dsge_likelihood(est::Estimation, theta::AbstractVector; bounds=(est.lb
     try
         ys, G, Hs, params = solve(est, theta)
     catch e
+        # Octave mode: a complex steady state or Jacobian is rejected as Dynare does, with the penalty of the complex values
+        if octave_exact() && (e isa SteadyStateError || e isa DomainError || (e isa BlanchardKahnError && occursin("NaN or Inf", e.msg)))
+            m_ = est.model
+            chk = !(get(get(m_.options, "steady", Dict{String,Any}()), "steadystate.nocheck", false) == true)
+            cr = _octave_complex_reject(m_, model_params(est, theta), Vector{Float64}(exo_steady(m_)), _initval_vector(m_);
+                                        solve_tolf=Float64(get(get(m_.options, "steady", Dict{String,Any}()), "solve_tolf", DYNARE_TOLF)), check=chk,
+                                        loglinear=_est_flag(est.options["loglinear"]))
+            cr === nothing || return reject(cr[1], isfinite(cr[2]) ? cr[2] : 0.1, "complex steady state or Jacobian (info $(cr[1]))")
+        end
         if e isa SteadyStateError
             return reject(22, 0.1, "steady state: $(e.msg)")
         elseif e isa BlanchardKahnError
             pen = isfinite(e.penalty) ? e.penalty : 0.1
-            return reject(3, pen, "solution: $(e.msg)")
+            # Dynare's codes: 7 an eigenvalue close to 0/0, 5 the rank condition, 3/4 Blanchard-Kahn
+            code = occursin("0/0", e.msg) ? 7 : occursin("rank condition", e.msg) ? 5 : occursin("indeterminacy", e.msg) ? 4 : 3
+            return reject(code, code == 7 ? 0.1 : pen, "solution: $(e.msg)")
         elseif e isa LoglinearError
-            return reject(22, 0.1, "steady state: $(e.msg)")
+            return reject(26, isfinite(e.penalty) ? e.penalty : 0.1, "steady state: $(e.msg)")
         elseif e isa DomainError || e isa LinearAlgebra.SingularException || e isa LinearAlgebra.LAPACKException
             return reject(22, 0.1, "steady state or solution: $(sprint(showerror, e))")
         end
@@ -1274,7 +1299,8 @@ function _dsge_likelihood(est::Estimation, theta::AbstractVector; bounds=(est.lb
     trend = _trend(est, params, est.nobs)
     trend === nothing || (Y = Y .- trend)
     o["conditional_likelihood"] && return _conditional_likelihood(est, theta, T, R, Q, Hm, z, Y, with_lik, reject)
-    QQ = R * Q * R'
+    oct = octave_exact()
+    QQ = oct ? omtimes(omtimes(R, Q), R; tb=true) : R * Q * R'
     # heteroskedastic_filter (src/heteroskedastic.jl): the path of R Q_t R'; the initial covariance and the diffuse setup use the constant QQ
     het = _est_flag(o["heteroskedastic_filter"])
     QQf = het ? heteroskedastic_rqr(R, heteroskedastic_qvec(Q, heteroskedastic_arrays(est.model, est.nobs, Int(o["first_obs"]))...)) : QQ
@@ -1311,7 +1337,8 @@ function _dsge_likelihood(est::Estimation, theta::AbstractVector; bounds=(est.lb
     end
     if o["lik_init"] == 1
         algo = algo == 2 ? 2 : 1
-        P = lyapunov_symm(T, QQ; qz_criterium=o["qz_criterium"], complex_threshold=o["lyapunov_complex_threshold"])[1]
+        P = oct ? lyapunov_symm_octave(T, QQ; qz_criterium=o["qz_criterium"], lyapunov_complex_threshold=o["lyapunov_complex_threshold"]) :
+                  lyapunov_symm(T, QQ; qz_criterium=o["qz_criterium"], complex_threshold=o["lyapunov_complex_threshold"])[1]
     elseif o["lik_init"] == 2
         algo = algo == 2 ? 2 : 1
         P = o["Harvey_scale_factor"] * Matrix{Float64}(I, mm, mm)
@@ -1345,6 +1372,7 @@ function _dsge_likelihood(est::Estimation, theta::AbstractVector; bounds=(est.lb
     Ys = Y[:, dp+1:end]
     LIK = 0.0
     lik = Float64[]
+    likm = nothing
     fast = o["fast_kalman_filter"] && (algo == 1 || algo == 3) && di === nothing && !het
     if fast
         # dsge_likelihood.m: Chandrasekhar recursions (kalman_filter_fast.m); diffuse periods are penalised (info 55)
@@ -1367,8 +1395,8 @@ function _dsge_likelihood(est::Estimation, theta::AbstractVector; bounds=(est.lb
             P, _ = prepare_univariate!(P, nothing)
             expanded && length(a) == mm && (a = vcat(a, zeros(pp)))
         end
-        LIK, lik = univariate_kalman_filter(Ys, a, P, Tu, het ? QQu[:, :, dp+1:end] : QQu, Hdiag, Zu; kalman_tol=kt, riccati_tol=rt, presample=pre,
-                                            diffuse_periods=dp, data_index=di, no_more_missing=nmm)
+        LIK, lik, likm = univariate_kalman_filter(Ys, a, P, Tu, het ? QQu[:, :, dp+1:end] : QQu, Hdiag, Zu; kalman_tol=kt, riccati_tol=rt, presample=pre,
+                                                  diffuse_periods=dp, data_index=di, no_more_missing=nmm)
     end
     est.last_filter = Dict(1 => "multivariate", 2 => "univariate", 3 => "multivariate (diffuse)", 4 => "univariate (diffuse)")[algo]
     isnan(LIK) && return reject(45, 0.1, "the likelihood is NaN (info 45)")
@@ -1381,7 +1409,9 @@ function _dsge_likelihood(est::Estimation, theta::AbstractVector; bounds=(est.lb
         est.last_info_code = info
         return Inf, info, 0.1, -LIK, lnprior, Float64[]
     end
-    contrib = with_lik ? vcat(dlik, lik)[pre+1:end] : Float64[]
+    # dsge_likelihood.m: DLIK = [-lnprior; lik(:)], where lik is the (period, observable) matrix of the univariate filter
+    # (with_lik = :opg, newrat's outer-product Hessian); with_lik = true gives the per-period terms
+    contrib = with_lik === false ? Float64[] : (with_lik === :opg && likm !== nothing && dp == 0) ? vec(likm[pre+1:end, :]) : vcat(dlik, lik)[pre+1:end]
     if o["endogenous_prior"]
         # dsge_likelihood.m: endogenous_prior.m on the data from the last missing observation (stationary models only)
         o["lik_init"] == 1 || throw(EstimationError("Endogenous prior not supported with non-stationary models"))
@@ -1438,9 +1468,9 @@ function _conditional_likelihood(est::Estimation, theta, T, R, Q, Hm, z, Y, with
     if o["endogenous_prior"]
         Pst = lyapunov_symm(T, R * Q * R'; qz_criterium=o["qz_criterium"], complex_threshold=o["lyapunov_complex_threshold"])[1]
         lnpriormom = endogenous_log_prior(Y[:, est.no_more_missing:end], Pst, z, Hm)
-        return LIK - lnprior - lnpriormom, 0, 0.0, -LIK, lnprior, with_lik ? -llik[pre+1:end] : Float64[]
+        return LIK - lnprior - lnpriormom, 0, 0.0, -LIK, lnprior, with_lik !== false ? -llik[pre+1:end] : Float64[]
     end
-    LIK - lnprior, 0, 0.0, -LIK, lnprior, with_lik ? -llik[pre+1:end] : Float64[]
+    LIK - lnprior, 0, 0.0, -LIK, lnprior, with_lik !== false ? -llik[pre+1:end] : Float64[]
 end
 
 """
@@ -1590,7 +1620,7 @@ function posterior_mode(est::Estimation; x0=est.x0, compute_hessian=nothing, mod
             newratflag = Int(get(opt, "Hessian", 1))
             newratflag in (0, 1, 2) || throw(EstimationError("newrat: optim 'Hessian' must be 0, 1 or 2"))
             # dsge_likelihood's fourth output: [-log prior; minus the log-likelihood contribution of each period]
-            fcn = th -> (r = _dsge_likelihood(est, th; with_lik=true); (r[1], r[2], r[3], r[2] == 0 ? vcat(-r[5], r[6]) : Float64[]))
+            fcn = th -> (r = _dsge_likelihood(est, th; with_lik=:opg); (r[1], r[2], r[3], r[2] == 0 ? vcat(-r[5], r[6]) : Float64[]))
             xh, hh_nr, _, fval_nr, _, iters, nfev, exitflag, msg, hi_nr = newrat(fcn, x, est.lb, est.ub; ftol=Float64(something(tol, get(opt, "TolFun", 1e-5))),
                 nit=Int(something(maxiter, get(opt, "MaxIter", 1000))), htol=Float64(get(opt, "TolGstep", NaN)),
                 htol_rel=Float64(get(opt, "TolGstepRel", NaN)), robust=get(opt, "robust", 0) in (1, 1.0, true, "true"),
