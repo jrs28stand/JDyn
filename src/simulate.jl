@@ -22,6 +22,22 @@ function _simulate1!(out, ghx, ghu, shocks, ys, ov, sv, y0)    # function barrie
     out
 end
 
+"""
+Octave mode: simult_.m at order 1 as Octave computes it: deviations from the steady state, epsilon = ghu*ex' (dgemm),
+y(order_var, t) = ghx*yhat + epsilon(:, t-1) (dgemv), the steady state added at the end (bsxfun).
+"""
+function _simulate1_octave(ghx, ghu, shocks, ys, ov, sv, y0)
+    n = length(ys); T = size(shocks, 1)
+    epsm = isempty(ghu) ? zeros(length(ov), T) : omtimes(ghu, shocks; tb=true)
+    yd = zeros(n, T + 1)
+    yd[:, 1] = y0 - ys
+    for i in 2:T+1
+        yhat = yd[sv, i-1]
+        yd[ov, i] = (isempty(sv) ? zeros(length(ov)) : vec(omtimes(ghx, yhat))) + epsm[:, i-1]
+    end
+    permutedims(yd[:, 2:end] .+ ys)
+end
+
 _as_dr(dr::FirstOrderSolution) = as_dr(dr)
 _as_dr(dr::AbstractDict) = dr
 
@@ -40,6 +56,10 @@ function simulate(dr::AbstractDict, shocks::AbstractMatrix; order=nothing, pruni
     y0 = y0 === nothing ? copy(ys) : Float64.(y0)
     out = zeros(T, n)
     ghx_, ghu_ = dr["ghx"], dr["ghu"]
+    if order == 1 && octave_exact()
+        return _simulate1_octave(Matrix{Float64}(ghx_), Matrix{Float64}(ghu_), Matrix{Float64}(shocks), Vector{Float64}(ys),
+                                 Vector{Int}(ov), Vector{Int}(sv), Vector{Float64}(y0))
+    end
     if order == 1
         # the same arithmetic as `yh = ghx*x + ghu*u; out[t, ov] = ys[ov] + yh; x = out[t, sv] - ys[sv]`, without
         # allocating in the loop (2.5 million periods allocated ~3 GB per run)

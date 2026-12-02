@@ -463,3 +463,11 @@ function omjdgges(E::AbstractMatrix{Float64}, D::AbstractMatrix{Float64}, qz_cri
     (inf == 0 && any(i -> abs(ar[i]) <= zhreshold && abs(be[i]) <= zhreshold, 1:n)) && (inf = -30)
     S, T, Z, Int(sdim[]), gev, inf
 end
+
+"Octave's chol (A) of a symmetric positive definite matrix: dpotrf 'U' on the upper triangle; the upper factor."
+function ochol(A::AbstractMatrix{Float64})
+    ref_available() || return Matrix(cholesky(Symmetric(A)).U)
+    R, info = _rpotrf(Matrix(UpperTriangular(A)), 'U')
+    info == 0 || throw(LinearAlgebra.PosDefException(Int(info)))
+    Matrix(UpperTriangular(R))
+end

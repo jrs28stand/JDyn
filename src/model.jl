@@ -956,7 +956,7 @@ function _shocks!(m::Model, st)
     end
     for (key, pw) in (("variance", 1), ("stderr", 2))
         for d in get_or(st, key, [])
-            val = _value(m, d[key])^pw
+            val = pw == 2 ? _opow2(Float64(_value(m, d[key]))) : _value(m, d[key])   # the driver's (stderr)^2 is pow in Octave
             if haskey(ix, d["name"])
                 S[ix[d["name"]], ix[d["name"]]] = val
             else
