@@ -23,3 +23,21 @@ RSS 527 -> 835 MB (peak 856), live 32 -> 59 MB; about 10 MB/model, concentrated 
 Full table: /tmp/mem/base_loop.log.
 
 Test suite (default workload, one process): peak RSS 3481 MB (ru_maxrss), 30 min wall, all passed. Reproduces the 3.2-3.4 GB kills.
+
+## Step 2: where the memory goes (findings)
+
+- Suite profile (per-file RSS, /tmp/mem/suite_prof_base.log): RSS grows 0.9 GB (after test_matlab) to 3.7 GB (end); `Base.gc_live_bytes()` after
+  GC.gc(true) grows only 89 -> 1070 MB; peak 3.9 GB (transient +1.2 GB inside test_parity5.jl, a particle-filter/estimation file; alone it peaks at 1.7 GB).
+  RssAnon is 90% of RSS at the end (RssFile ~400 MB = the package image). So 2/3 of the footprint is not live Julia data: JIT'd machine code, LLVM
+  and malloc arenas freed by the GC but kept by glibc.
+- Generated model code is NOT the dominant cost. Fixed per-model cost is small (+100-250 MB for the first model of a kind, ~10 MB for each further
+  small one). Most growth is JDyn's own code compiled on first use of each feature (OBC, plots, identification, estimation, MCMC).
+- `Model` / `ModelFunctions` fields are abstract (`::Function`), so JDyn code is not specialised per model: 12 different models add ~300
+  specialisations to 3900 (assign_brace, ModelFunctions ctor, Figure/Panel ctors, steady trust-region solvers taking the residual function as an argument).
+- LEAK found: `_PF_HOST_WS = WeakKeyDict` mapped host -> workspace, but the workspace reaches the host, so a strong value kept the key (and the whole
+  workspace: model, generated module, results) alive forever. Fixed with a WeakRef value. Verified: old workspace collected after the next dynare().
+- Compile options in the generated module (`@compiler_options`), 30-model loop, RSS 831 MB baseline: min0 (optimize=0 compile=min infer=false) 799 MB,
+  mininf 801, o0 836. B11 loglik 3.1 -> 3.7 ms (+20%) for min0, bit-identical. Rejected: ~1 MB/model gain at +20% on the hot path.
+- glibc malloc_trim: RssAnon 547 -> 475 MB after the 30-model loop (-72 MB, 9%); in the suite (trim + GC.gc(true) after each file) end-of-suite RSS 3.73 -> 3.06 GB.
+  malloc_trim alone at the end of each model costs nothing measurable (loop 54.3 s vs 55.4 s); GC.gc() + trim adds 17 s per 32 models and no further RSS.
+- Peak (ru_maxrss) is set by transient compile/alloc spikes of single files (test_parity5: 3.95 GB with or without the trim), not by retention.
