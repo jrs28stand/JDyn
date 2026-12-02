@@ -93,3 +93,11 @@ Suite subset (test_smoother, test_obc, test_obc_regime_ho, test_ports1) passes.
   block and on the full problem for `algo == 2` (dynare_solve.m, `ismember(solve_algo,[2,4])`), `steady_state` honours `solve_algo=2`, `_solve_static`
   takes the explicit path (no polishing, no fallback) as for 9/13/14. Test: test_ports1.jl. block_bytecode/ireland (`steady(solve_algo=2)`): steady state
   7.993317145 vs reference 7.99331715 (algo 4 gave 7.993317005): closer, final verdict to be taken by the sweep.
+
+## Items 7, 9, 10: NOT DONE in this session
+- Item 7 (`prior` sub-commands, `prior_sampler`, `oo_.PriorTheoreticalMoments`): pydyn's version is results_prior.py (~400 lines: prior definition file, draws
+  with the decision rules, moments of the draws, posterior_draws-style files) and needs the `estim_params_` / decision-rule-per-draw pieces that are also
+  missing for `_posterior_draws<k>.mat`. Building blocks now present: replay.jl (gamrnd/betarnd/wblrnd on recordings, item 5), matv5.jl (ordered MAT writer).
+- Item 9 (`shock_paths` expression form): needs the pfwee machinery of learnt_in / `prev.` / `self.` / `initval.` references over dates and dseries, evaluated by
+  running the preprocessor's `+<fname>/shock_paths_N.m` functions; the three files (ramst_shock_paths, _pfwee, _controlled) still refuse as before.
+- Item 10 (`dyn_second_order_solver.m`): not started.
