@@ -483,6 +483,220 @@ function semi_companion!(h::Host, name::AbstractString, type=nothing)
 end
 
 
+const m_feval_wrapped = Dict{Symbol,Bool}()
+# ---------------------------------------------------------------------- get_ar_ec_matrices, get_companion_matrix_legacy
+# Ports of get_ar_ec_matrices.m (the AR and EC matrices of a var_model / trend_component_model read off the Jacobian of the dynamic model;
+# fills oo_.<type>.<name>.ar, .ec, .ar_idx, .ec_idx) and get_companion_matrix_legacy.m (companion matrix of them).
+
+_aux_by_endo(m::Model, i) = (a = _aux_info(m, Int(i)); a === nothing ? nothing : a)
+function _ar_findlhs(m::Model, auxvar::Int, lhsvars)
+    auxvar <= orig_endo_nbr(m) && return -1
+    av = _aux_by_endo(m, auxvar)
+    t = Int(av["type"])
+    if t == 8 || t == 10
+        return Int(av["endo_index"]) in lhsvars ? Int(av["endo_index"]) : _ar_findlhs(m, Int(av["orig_index"]), lhsvars)
+    end
+    Int(av["orig_index"]) in lhsvars ? Int(av["orig_index"]) : _ar_findlhs(m, Int(av["orig_index"]), lhsvars)
+end
+function _ar_findvarnolag(m::Model, auxvar::Int)
+    auxvar <= orig_endo_nbr(m) && merr("Shouldn't arrive here")
+    av = _aux_by_endo(m, auxvar)
+    t = Int(av["type"])
+    (t == 8 || t == 10) && return Int(av["endo_index"])
+    Int(av["orig_index"]) <= orig_endo_nbr(m) ? Int(av["orig_index"]) : _ar_findvarnolag(m, Int(av["orig_index"]))
+end
+function _ar_findlag(m::Model, auxvar::Int, lag::Int, rhsvars)
+    auxvar <= orig_endo_nbr(m) && (lag > 0 || error("assert(lag > 0)"); return lag)
+    av = _aux_by_endo(m, auxvar)
+    t = Int(av["type"]); oll = abs(Int(av["orig_lead_lag"])); oi = Int(av["orig_index"])
+    if Int(av["endo_index"]) in rhsvars
+        (t == 8 || t == 9) && (lag += oll)
+    elseif oi in rhsvars
+        if oi <= orig_endo_nbr(m)
+            lag += oll
+        else
+            lag = _ar_findlag(m, oi, lag + max(1, oll), rhsvars)
+        end
+    elseif t == 8
+        lag = _ar_findlag(m, oi, lag, rhsvars)
+    else
+        lag = _ar_findlag(m, oi, lag + max(1, oll), rhsvars)
+    end
+    lag > 0 || merr("Assertion failed")
+    lag
+end
+
+"`get_ar_ec_matrices(name, type)`: fills oo_.<type>.<name>.ar / ec / ar_idx / ec_idx."
+function semi_ar_ec_matrices!(h::Host, name::AbstractString, type=nothing)
+    m = h.model; S = semi_M(m)
+    if type === nothing
+        type = "var"
+        if !(_has(S, type) && _has(S[type], name))
+            type = "trend_component"
+            (_has(S, type) && _has(S[type], name)) ||
+                merr("Could not find $name in M_.var or M_.trend_component. First declare it via the var_model or trend_component_model statement.")
+        end
+    else
+        (_has(S, type) && _has(S[type], name)) ||
+            merr("Could not find M_.$type.$name. First declare it via the var_model or trend_component_model statement.")
+    end
+    obj = S[type][name]
+    n = m.n_endo
+    params = _semi_params(h)
+    J = dynamic_jac(m, ones(3n), ones(m.n_exo), params, zeros(n))
+    rows = _ivec(_f(obj, "eqn"))
+    g1 = -1 .* J[rows, :]
+    lhs = _ivec(_f(obj, "lhs"))
+    length(lhs) == size(g1, 1) || merr("Assertion failed")
+    if any(!iszero, g1[:, 2n+1:3n])
+        merr("You cannot have leads in the equations specified by " * join(_names(_f(obj, "eqtags")), ","))
+    end
+    nl = length(lhs)
+    vae = _f(_f(obj, "rhs"), "vars_at_eq")
+    vae = vae isa Cell ? vae.items : vae
+    ecRhsVars = Int[]
+    rv = Vector{NamedTuple}(undef, nl)
+    for i in 1:length(vae)
+        vars = _ivec(_f(vae[i], "var")); lags = _ivec(_f(vae[i], "lag"))
+        ar_idx = Int[]; ec_idx = Int[]; ec_vars = Int[]
+        for v in vars
+            if v <= orig_endo_nbr(m)
+                if v in lhs
+                    append!(ar_idx, findall(==(v), lhs)); push!(ec_idx, -1); push!(ec_vars, -1)
+                else
+                    ecRhsVars = sort(union(ecRhsVars, [v]))
+                    push!(ec_vars, v); push!(ar_idx, -1); append!(ec_idx, findall(==(v), ec_vars))
+                end
+            else
+                lv = _ar_findlhs(m, v, lhs)
+                if lv >= 1
+                    append!(ar_idx, findall(==(lv), lhs)); push!(ec_idx, -1); push!(ec_vars, -1)
+                else
+                    vi = _ar_findvarnolag(m, v)
+                    ecRhsVars = sort(union(ecRhsVars, [vi]))
+                    push!(ec_vars, vi); push!(ar_idx, -1); append!(ec_idx, findall(==(vi), ec_vars))
+                end
+            end
+        end
+        rv[i] = (vars=vars, lags=lags, ar_idx=ar_idx, ec_idx=ec_idx, ec_vars=ec_vars)
+    end
+    # reorderECvars
+    reord = Int[]
+    for i in 1:nl
+        av = _aux_by_endo(m, lhs[i])
+        av === nothing && continue
+        oi = Int(av["orig_index"])
+        oi in ecRhsVars || continue
+        push!(reord, oi)
+        for j in 1:nl
+            for k in findall(==(oi), rv[j].ec_vars)
+                rv[j].ec_idx[k] = length(reord)
+            end
+        end
+    end
+    ecRhsVars = reord
+    ar = Dict{NTuple{3,Int},Float64}(); ec = Dict{NTuple{3,Int},Float64}()
+    maxlag = maximum(_ivec(_f(obj, "max_lag")))
+    for i in 1:nl, (j, v) in enumerate(rv[i].vars)
+        col = rv[i].lags[j] == -1 ? v : v + n
+        any(!iszero, g1[:, col]) || continue
+        if rv[i].ar_idx[j] > 0
+            lag = _ar_findlag(m, v, -rv[i].lags[j], lhs)
+            k = (i, rv[i].ar_idx[j], lag)
+            ar[k] = get(ar, k, 0.0) + g1[i, col]
+        elseif rv[i].ec_idx[j] > 0
+            lag = _ar_findlag(m, v, -rv[i].lags[j], ecRhsVars)
+            if lag == 1
+                k = (i, rv[i].ec_idx[j], 1)
+                ec[k] = get(ec, k, 0.0) + g1[i, col]
+            end
+        else
+            merr("Shouldn't arrive here")
+        end
+    end
+    function dense(d, sz)
+        sz = [max(sz[q], maximum((k[q] for k in keys(d)); init=0)) for q in 1:3]
+        A = zeros(sz...)
+        for (k, v) in d
+            A[k...] = v
+        end
+        A
+    end
+    ARm = dense(ar, (nl, nl, maxlag)); ECm = dense(ec, (nl, length(ecRhsVars), 1))
+    _oo_put!(h, type, name, "ar", ARm)
+    _oo_put!(h, type, name, "ec", ECm)
+    _oo_put!(h, type, name, "ar_idx", reshape(Float64.(lhs), 1, :))
+    _oo_put!(h, type, name, "ec_idx", reshape(Float64.(ecRhsVars), 1, :))
+    nothing
+end
+
+"`[A0, AR, B] = get_companion_matrix_legacy(name, type)`."
+function semi_companion_legacy!(h::Host, name::AbstractString, type=nothing)
+    m = h.model; S = semi_M(m)
+    if type === nothing
+        type = (_has(S, "var") && _has(S.var, name)) ? "var" :
+               (_has(S, "trend_component") && _has(S.trend_component, name)) ? "trend_component" : merr("Unknown type of auxiliary model.")
+    end
+    semi_ar_ec_matrices!(h, name, type)
+    obj = S[type][name]
+    oo = _oo_get(h, type, name)
+    ARm = oo["ar"]; ECm = oo["ec"]
+    p = size(ARm, 3)
+    n = max(size(ARm, 1), size(ARm, 2))
+    lhs = _ivec(_f(obj, "lhs"))
+    I_(k) = Matrix{Float64}(LinearAlgebra.I, k, k)
+    if type == "var"
+        C = zeros(n * p, n * p)
+        C[1:n, 1:n] = ARm[:, :, 1]
+        for i in 2:p
+            C[1:n, (i-1)*n+1:i*n] = ARm[:, :, i]
+            C[(i-1)*n+1:i*n, (i-2)*n+1:(i-1)*n] = I_(n)
+        end
+        _oo_put!(h, "var", name, "CompanionMatrix", C)
+        obj["list_of_variables_in_companion_var"] = Cell(Any[m.endo_names[i] for i in lhs], (n, 1))
+        return Any[zeros(0, 0), ARm, zeros(0, 0)]
+    end
+    targets = _bvec(_f(obj, "targets"))
+    q = count(targets); mm = n - q
+    tq = findall(targets); ecm = findall(!, targets)
+    for i in 1:mm
+        _diff_order(m, lhs[ecm[i]]) == 0 &&
+            merr("Model $name is not a Trend component  model! LHS variables should be in difference")
+    end
+    tv = filter(>(0), _ivec(_f(obj, "target_vars")))
+    reorder = [findfirst(==(lhs[t]), tv) for t in tq]
+    any(isnothing, reorder) && merr("Index (0): out of bound; value 0 out of bound")
+    tq = tq[reorder]
+    A0 = ECm[ecm, :, 1]
+    AR = ARm[ecm, ecm, :]
+    B = zeros(n, n, p + 1)
+    B[ecm, ecm, 1] = I_(mm) + A0 + AR[:, :, 1]
+    B[ecm, tq, 1] = -A0
+    B[tq, tq, 1] = I_(q)
+    for i in 2:p
+        B[ecm, ecm, i] = AR[:, :, i] - AR[:, :, i-1]
+    end
+    B[ecm, ecm, p+1] = -AR[:, :, p]
+    nb = size(B, 1)
+    C = zeros(nb * (p + 1), nb * (p + 1))
+    for i in 1:p
+        C[1:n, (i-1)*n+1:i*n] = B[:, :, i]
+        C[i*n+1:(i+1)*n, (i-1)*n+1:i*n] = I_(n)
+    end
+    C[1:n, p*n+1:(p+1)*n] = B[:, :, p+1]
+    _oo_put!(h, "trend_component", name, "CompanionMatrix", C)
+    lst = Any[m.endo_names[i] for i in lhs]
+    for i in 1:mm
+        a = _aux_of(m, lst[ecm[i]])
+        a === nothing && merr("This is a bug. Please contact the Dynare Team.")
+        Int(a["type"]) == 8 || merr("This is a bug. Please contact the Dynare Team.")
+        lst[ecm[i]] = m.endo_names[Int(a["orig_index"])]
+    end
+    obj["list_of_variables_in_companion_var"] = Cell(lst, (n, 1))
+    Any[A0, AR, B]
+end
+
+
 # ---------------------------------------------------------------------- pac.print, var_expectation.print
 # print_expectations.m and write_expectations.m (aggregate form): the include files <fname>/model/<kind>-expectations/<name>-*.inc
 # that example files write for a later .mod file to @#include.
@@ -1176,10 +1390,32 @@ function _register_semi!()
         _nargs(a, 2, 2, "pac_target_coefficients")
         Any[_pac_target_coefficients(_need_host(I).model, _STR(a[1], "pac_target_coefficients"), Float64.(vec(farr(a[2]))))]
     end
-    for nm in ("get_companion_matrix_legacy", "get_ar_ec_matrices")
-        bi!(nm) do I, a, nout
-            throw(Unsupported("$nm (legacy VAR / trend component matrices from the model's Jacobian) is not implemented in JDyn", "function"))
+    # feval([M_.fname '.trend_component_ar_a0'], ...): the interpreter's feval takes plain names only; a package function of the model
+    # (`<fname>.varmatrices`, ...) registered here is called as the chain `a.b` would be
+    let old = get(BUILTINS, "feval", nothing)
+        if old !== nothing && !get(m_feval_wrapped, :done, false)
+            m_feval_wrapped[:done] = true
+            bi!("feval") do I, a, nout
+                if !isempty(a) && a[1] isa AbstractString
+                    parts = split(String(a[1]), ".")
+                    if length(parts) == 2 && all(p -> occursin(r"^[A-Za-z_]\w*$", p), parts)
+                        f = get(PKG_FUNCS, "*." * parts[2], nothing)
+                        f !== nothing && return f(I, collect(Any, a[2:end]), nout)
+                    end
+                end
+                old(I, a, nout)
+            end
         end
+    end
+    bi!("get_ar_ec_matrices") do I, a, nout
+        _nargs(a, 1, 2, "get_ar_ec_matrices")
+        semi_ar_ec_matrices!(_need_host(I), _STR(a[1], "get_ar_ec_matrices"), length(a) > 1 ? _STR(a[2], "get_ar_ec_matrices") : nothing)
+        Any[]
+    end
+    bi!("get_companion_matrix_legacy") do I, a, nout
+        _nargs(a, 1, 2, "get_companion_matrix_legacy")
+        r = semi_companion_legacy!(_need_host(I), _STR(a[1], "get_companion_matrix_legacy"), length(a) > 1 ? _STR(a[2], "get_companion_matrix_legacy") : nothing)
+        nout == 0 ? Any[] : Any[ret(r[1]), r[2], ret(r[3])][1:nout]
     end
     reg("var_expectation.initialize") do I, a, nout
         var_expectation_initialize!(_need_host(I), _STR(a[1], "var_expectation.initialize")); Any[]
