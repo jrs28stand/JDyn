@@ -16,6 +16,8 @@ const _KORDER_NAMES = ["gy" => "ghx", "gu" => "ghu", "gyy" => "ghxx", "gyu" => "
 const _korder_lib = Ref{Ptr{Cvoid}}(C_NULL)
 const _korder_path = Ref{String}("")
 const _korder_lock = ReentrantLock()      # the C++ library keeps process-wide state
+const _KORDER_CACHE = Tuple{UInt64,Any,Dict{String,Any}}[]       # (hash, inputs, result) of the last solves
+const _KORDER_CACHE_MAX = 8
 
 "Default location of the library: `deps/korder/libjdyn_korder.so` in the package folder."
 default_korder_library() = joinpath(dirname(@__DIR__), "deps", "korder", "libjdyn_korder." * Libdl.dlext)
@@ -144,6 +146,22 @@ function k_order(m::Model; order=nothing, ys=nothing, params=nothing, pruning=no
     end
     params_c = replace(params, NaN => 0.0, Inf => 0.0, -Inf => 0.0)       # not used by the solver itself
     dr = Int32.(order_var .- 1)
+    # The C++ library is not bit-reproducible between identical calls (rounding of the order of 1e-15 in ghxx; threads or
+    # uninitialised padding), so identical inputs are answered from a small cache: a repeated solve gives identical results
+    # (example2_simul_replic compares the simulated moments of two identical stoch_simul calls with isequal).
+    ckey = (order, cnt, nx, length(params), qz, pruning, ys, sigma, params_c, dr, nnz, rows, cols, vals)
+    chash = hash(ckey)
+    cached = lock(_korder_lock) do
+        for (hh, k, r) in _KORDER_CACHE
+            hh == chash && isequal(k, ckey) && return r
+        end
+        nothing
+    end
+    if cached !== nothing
+        res = Dict{String,Any}(k => (v isa AbstractArray ? copy(v) : v) for (k, v) in cached)
+        res["ys"] = ys; res["order_var"] = order_var; res["state_var"] = state_var; res["params"] = copy(params)
+        return res
+    end
     h = lock(_korder_lock) do
         ccall(_ksym(:jdyn_korder_solve), Ptr{Cvoid},
               (Cint, Cint, Cint, Cint, Cint, Cint, Cint, Ptr{Float64}, Ptr{Float64}, Ptr{Float64}, Ptr{Cint},
@@ -172,6 +190,10 @@ function k_order(m::Model; order=nothing, ys=nothing, params=nothing, pruning=no
         for i in 0:order
             res["g_$i"] = fetch("g_$i")
             pruning && (res["pruning_g_$i"] = fetch("pruning_g_$i"))
+        end
+        lock(_korder_lock) do
+            length(_KORDER_CACHE) >= _KORDER_CACHE_MAX && popfirst!(_KORDER_CACHE)
+            push!(_KORDER_CACHE, (chash, deepcopy(ckey), Dict{String,Any}(k => (v isa AbstractArray ? copy(v) : v) for (k, v) in res)))
         end
         return res
     finally

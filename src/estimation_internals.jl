@@ -81,7 +81,11 @@ function _register_estimation_internals!()
         oo = a[6]               # the copy of oo_ the call received: the assignment of the outputs puts it back into oo_
         # (the steady state stored is the one at the calibrated parameters of M_: Dynare's reference for fs2000 agrees with that)
         ys = try
-            first(steady_state(m))
+            # dynare_estimation_init.m: steadystate_check_flag = 0 with options_.diffuse_filter or options_.steadystate.nocheck (a
+            # non-stationary model, e.g. the fs2000 level model with observation_trends, does not solve its static equations)
+            nochk = _optb(ws, "diffuse_filter", false) || _optb(ws, "steadystate.nocheck", false) ||
+                    get(get(m.options, "steady", Dict{String,Any}()), "steadystate.nocheck", false) == true
+            first(steady_state(m; check=nochk ? false : nothing))
         catch e
             e isa SteadyStateError || rethrow()
             throw(ModelError("dynare_estimation_init: the steady state of the model at its calibrated parameters could not be computed ($(e.msg)); JDyn refuses rather than leave oo_.steady_state unset"))

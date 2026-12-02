@@ -112,8 +112,73 @@ function _p2_qmc_sequence(I, a, nout)
     Any[seq, Float64(seed)][1:max(nout, 1)]
 end
 
+
+# ---------------------------------------------------------------------------------------------- pruned_SS.pruned_state_space_system
+"""
+`pruned_SS.pruned_state_space_system(M_, options_, dr, indy, nlags, useautocorr, compute_derivs)` of Dynare 7.2: the moments fields of
+the pruned state space (`E_y`, `Var_y`, `Corr_y`, `Corr_yi`, plus `Var_yi` is not filled) of the control variables `indy` (all, in
+decision-rule order, when empty) at `options_.order` (1 to 3). The state-space matrices (A, B, C, D, c, d, Var_z, ...) and the parameter
+derivatives (`compute_derivs`) are not produced: a reference to them raises Octave's "non-existent field" error.
+"""
+function _p2_pruned_state_space_system(II, a, nout)
+    _nargs(a, 7, 7, "pruned_SS.pruned_state_space_system")
+    M, opt, dr = a[1], a[2], a[3]
+    (M isa MStruct && opt isa MStruct && dr isa MStruct) || throw(Unsupported("pruned_SS.pruned_state_space_system with M_, options_ and dr as structures is the only form implemented", "function"))
+    ws = _pfo_ws(II)
+    scalar(a[7]) == 0 || throw(Unsupported("pruned_SS.pruned_state_space_system with compute_derivs = 1 (the parameter derivatives of the pruned state space)", "function"))
+    m = ws.model
+    order = Int(_optf(ws, "order", haskey(opt, "order") ? scalar(opt.order) : 2.0))
+    nlags = Int(scalar(a[5]))
+    order in 1:3 || throw(Unsupported("pruned_SS.pruned_state_space_system at order $order", "function"))
+    o = _mom_options(m, Dict("order" => order, "pruning" => true, "ar" => nlags))
+    qzc = get(opt, "qz_criterium", nothing)
+    (qzc isa Real || (qzc isa AbstractArray && length(qzc) == 1)) && (o["qz_criterium"] = Float64(first(qzc)))
+    Sigma = Matrix{Float64}(M.Sigma_e)
+    dr = Dict{String,Any}(k => (k in ("ys", "order_var", "state_var", "inv_order_var", "ghs2") && dr[k] isa AbstractMatrix ? vec(dr[k]) : dr[k]) for k in keys(dr))
+    R = Rules(m, dr)
+    ivar_dr = isempty(a[4]) ? collect(1:R.n) : Int.(vec(farr(a[4])))          # indices in DR order
+    ivar = R.order_var[ivar_dr]                                               # declaration indices; rows come back in DR order
+    if order == 1
+        x = R.nspred
+        hx, hu = R.ghx[R.index_states, :], R.ghu[R.index_states, :]
+        gx, gu = R.ghx[ivar_dr, :], R.ghu[ivar_dr, :]
+        Var_z, Schur_u = lyapunov_symm(hx, hu * Sigma * hu'; qz_criterium=o["qz_criterium"], complex_threshold=o["lyapunov_complex_threshold"])
+        ny = length(ivar_dr)
+        stat = collect(1:ny)
+        size(Schur_u, 2) > 0 && (stat = findall(vec(all(abs.(gx * Schur_u) .< o["schur_vec_tol"]; dims=2))))
+        Var_y = fill(NaN, ny, ny)
+        Var_y[stat, stat] = gx[stat, :] * Var_z * gx[stat, :]' + gu[stat, :] * Sigma * gu[stat, :]'
+        Var_y[abs.(Var_y) .< 1e-12] .= 0.0
+        sd = _sqrt_nan(diag(Var_y))
+        sy = sd * sd'
+        Corr_y = fill(NaN, ny, ny)
+        Corr_y[stat, stat] = Var_y[stat, stat] ./ sy[stat, stat]
+        tmp = hx * Var_z * gx[stat, :]' + hu * Sigma * gu[stat, :]'
+        Ai = Matrix{Float64}(I, x, x)
+        Corr_yi = Matrix{Float64}[]
+        for _ in 1:nlags
+            c = fill(NaN, ny, ny)
+            c[stat, stat] = (gx[stat, :] * Ai * tmp) ./ sy[stat, stat]
+            push!(Corr_yi, c)
+            Ai = Ai * hx
+        end
+        E_y = R.ys[ivar]
+        E_y[setdiff(1:ny, stat)] .= NaN
+    else
+        E_y, Var_y, Corr_y, Corr_yi = order == 3 ? Base.invokelatest(_pruned_order3, R, dr, Sigma, ivar, o) : _pruned_order2(R, Sigma, ivar, o)
+    end
+    out = MStruct()
+    out.E_y = reshape(Float64.(E_y), :, 1)
+    out.Var_y = Matrix{Float64}(Var_y)
+    out.Corr_y = Matrix{Float64}(Corr_y)
+    ny = length(ivar)
+    out.Corr_yi = nlags == 1 ? Matrix{Float64}(Corr_yi[1]) : (C3 = zeros(ny, ny, nlags); for i in 1:nlags; C3[:, :, i] = Corr_yi[i]; end; C3)
+    Any[out][1:max(nout, 1)]
+end
+
 function _register_parity2!()
     PKG_FUNCS["occbin.forecast"] = _p2_occbin_forecast
+    PKG_FUNCS["pruned_SS.pruned_state_space_system"] = _p2_pruned_state_space_system
     bi!(_p2_qmc_sequence, "qmc_sequence")
     nothing
 end

@@ -778,6 +778,8 @@ function _store_pf!(ws, r)
     ds.status = r.status
     ds.iterations = Float64(r.iterations)
     ds.error = r.max_residual
+    _pf_store_sims!(ds, merge(Dict{String,Any}(k => v for (k, v) in r.info if k in ("sim1", "sim2")),
+                             Dict{String,Any}("linearization" => r.homotopy_linearization, "marginal" => r.homotopy_marginal_linearization)))
     oo.deterministic_simulation = ds
     ws
 end

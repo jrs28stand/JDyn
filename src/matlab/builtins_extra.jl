@@ -353,6 +353,7 @@ function _mat_value(v::AbstractDict)
     end
     s
 end
+_mat_value(v::AbstractArray{<:Real}) = ndret(Array{Float64}(v))          # three or more dimensions (the matrix and vector methods are more specific)
 _mat_value(v::AbstractArray) = Cell(Any[_mat_value(x) for x in vec(v)], ndims(v) == 1 ? (length(v), 1) : (size(v, 1), size(v, 2)))
 _mat_value(v) = throw(Unsupported("load: a value of class $(typeof(v)) in the MAT-file", "file"))
 
