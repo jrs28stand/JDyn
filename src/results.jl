@@ -572,7 +572,16 @@ function _stoch_simul(ws, m, oo, var_list, shocks, rng)
                     Array{Float64}(mom.conditional_variance_decomposition_me)
             end
             if periods == 0
-                isempty(mom.gamma_y) || (oo.gamma_y = Cell(Any[g === nothing ? zeros(0, 0) : g for g in mom.gamma_y], (length(mom.gamma_y), 1)))   # column, as Dynare
+                if !isempty(mom.gamma_y)
+                    items = Any[g === nothing ? zeros(0, 0) : g for g in mom.gamma_y]
+                    # disp_th_moments_pruned_state_space.m only assigns gamma_y{1:ar+1} at order 3: the variance
+                    # decomposition cell {ar+2} left by an earlier order-2 stoch_simul stays in oo_
+                    if mom.pruning && mom.order == 3 && haskey(oo, "gamma_y") && oo["gamma_y"] isa Cell
+                        old = oo["gamma_y"].items
+                        length(old) == length(items) + 1 && size(old[end], 1) == size(items[1], 1) && append!(items, old[length(items)+1:end])
+                    end
+                    oo.gamma_y = Cell(items, (length(items), 1))   # column, as Dynare
+                end
             else
                 mom.skewness === nothing || (oo.skewness = _col(mom.skewness))
                 mom.kurtosis === nothing || (oo.kurtosis = _col(mom.kurtosis))
@@ -781,6 +790,9 @@ function _store_pf!(ws, r)
     _pf_store_sims!(ds, merge(Dict{String,Any}(k => v for (k, v) in r.info if k in ("sim1", "sim2")),
                              Dict{String,Any}("linearization" => r.homotopy_linearization, "marginal" => r.homotopy_marginal_linearization)))
     oo.deterministic_simulation = ds
+    # perfect_foresight_solver.m: the terminal steady state recomputed by the homotopy (endval_steady, ...) replaces
+    # oo_.steady_state; with the linearization fallback it is the last column of the extrapolated paths
+    r.status && get(r.info, "recompute", false) === true && (oo.steady_state = _col(r.steady_state))
     ws
 end
 

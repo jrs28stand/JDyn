@@ -173,6 +173,10 @@ function _p2_pruned_state_space_system(II, a, nout)
     out.Corr_y = Matrix{Float64}(Corr_y)
     ny = length(ivar)
     out.Corr_yi = nlags == 1 ? Matrix{Float64}(Corr_yi[1]) : (C3 = zeros(ny, ny, nlags); for i in 1:nlags; C3[:, :, i] = Corr_yi[i]; end; C3)
+    # the state-space matrices themselves are not computed: using them taints the statement
+    for k in ("c", "A", "B", "d", "C", "D")
+        out[k] = Tainted("pruned_SS.pruned_state_space_system: the matrix $k of the pruned state space is not computed by JDyn")
+    end
     Any[out][1:max(nout, 1)]
 end
 
