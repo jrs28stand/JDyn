@@ -174,3 +174,10 @@ diffuse smoother missing_DiffuseKalmanSmootherH3_Z.m): JDyn's smoothed and updat
 - Possible fix (needs Jacob's go-ahead, behaviour change): call compute_Pinf_Pstar on the DR-ordered system (and in Octave mode with
   Octave's schur/ordeig/ordschur), mapping the result back. The other files of the class (fs2000a, algo4, ..._initial_state) were not
   traced: fs2000a/algo4 also inherit a mode from the chain; kalman_initial_state/... is, per pydyn, a Dynare defect JDyn corrects.
+
+## Checks (after the 18:27 restart)
+- Targeted files in the dev runner at the current branch: test_parity6, test_optimizers, test_optimizers_exact (csminwel Cliff now
+  asserts bit identity), test_refusals2, test_loglinear, test_parity5, test_parity3_loglinear, test_fidelity1: all pass.
+  test_estimation: 4 failures found and fixed: log_likelihood_contributions returned the (period x observable) univariate terms
+  after the newrat change; now only newrat's objective asks for them (with_lik=:opg). After: 2263 pass, 1 broken (pre-existing).
+- Full suite and sweep: waiting for the machine (main session's suites running).
