@@ -95,8 +95,43 @@ function run_preprocessor(modfile::AbstractString; preprocessor=nothing, output=
     end
     jd = joinpath(dirname(modfile), name, "model", "json")
     isfile(joinpath(jd, "modfile.json")) || error("no JSON output in $jd")
+    _surprise_overwrite_sidecar(exe, modfile, extra_args, jd)
     _semi_prepare(exe, modfile, extra_args, jd)       # src/pac.jl: MATLAB-mode output for var_model / pac_model / ... (a no-op otherwise)
     jd
+end
+
+
+"""
+The 7.2 preprocessor's JSON of `shocks(surprise, overwrite)` has no `overwrite` key (the MATLAB output does, `M_.surprise_shocks = [`
+against `[ M_.surprise_shocks;`). Expand the macros (`onlymacro savemacro=`) and write the flag of every `shocks(...surprise...)` header,
+in file order, to `surprise_overwrite.txt` next to modfile.json; `_read_modfile_json` puts it back into the statements.
+"""
+function _surprise_overwrite_sidecar(exe, modfile, extra_args, jd)
+    sidecar = joinpath(jd, "surprise_overwrite.txt")
+    rm(sidecar; force=true)
+    try
+        text = read(modfile, String)
+        (occursin("surprise", text) || occursin("@#include", text)) || return
+        tmp = mktempdir()
+        try
+            expanded = joinpath(tmp, "expanded.mod")
+            out = IOBuffer(); err = IOBuffer()
+            proc = run(pipeline(ignorestatus(Cmd(`$exe $(basename(modfile)) savemacro=$expanded onlymacro $extra_args`; dir=dirname(modfile)));
+                                stdout=out, stderr=err))
+            (proc.exitcode == 0 && isfile(expanded)) || return
+            flags = Bool[]
+            for mt in eachmatch(r"(?m)^\s*shocks\s*\(([^)]*)\)", read(expanded, String))
+                opts = [strip(o) for o in split(mt.captures[1], ",")]
+                "surprise" in opts && push!(flags, "overwrite" in opts)
+            end
+            isempty(flags) || write(sidecar, join(Int.(flags), "\n"))
+        finally
+            rm(tmp; recursive=true, force=true)
+        end
+    catch e
+        @debug "surprise_overwrite sidecar not written" e
+    end
+    nothing
 end
 
 """
@@ -459,12 +494,31 @@ end
 
 "Read modfile.json, repairing the invalid JSON the 7.2 preprocessor writes for a few statements."
 function _read_modfile_json(path)
+    raw = _read_modfile_json_text(path)
+    side = joinpath(dirname(path), "surprise_overwrite.txt")
+    if isfile(side)
+        flags = [l == "1" for l in split(strip(read(side, String)), "\n"; keepempty=false)]
+        raw["surprise_overwrite_known"] = true
+        k = 0
+        for st in get_or(raw, "statements", [])
+            (get(st, "statementName", "") == "shocks" && get(st, "surprise", false) == true) || continue
+            k += 1
+            k <= length(flags) && (st["overwrite"] = flags[k])
+        end
+    end
+    raw
+end
+function _read_modfile_json_text(path)
     text = read(path, String)
     try
         return JSON.parse(text; dicttype=Dict{String,Any})
     catch
     end
     text = replace(text, r"(\"dsge_var\":\s*)(-?Inf)\b" => s"\1\"\2\"")     # dsge_var=Inf
+    # evaluate_planner_objective(periods=, drop=) is written with its options in front of the statement:
+    #   ... }, \n, "options": {...}{"statementName": "evaluate_planner_objective"}   (same repair as pydyn)
+    text = replace(text, r"\n\s*,\s*\"options\":\s*(\{[^{}]*\})\s*\{\"statementName\":\s*\"evaluate_planner_objective\"\}" =>
+                         s"\n{\"statementName\": \"evaluate_planner_objective\", \"options\": \1}")
     text = replace(text, r"(\"period2\":\s*)\}(\d+)" => s"\1\2")
     text = replace(text, r"\"(lower_bound|upper_bound)\":\s*\((-[^)\"]*)\)" => s"\"\1\": \"\2\"")
     text = replace(text, r"\\(.)" => m -> (m[2] in "\"\\/bfnrtu") ? m : "\\\\" * m[2:2])
@@ -678,7 +732,8 @@ function _run_statements!(m::Model; on_command=nothing)
     sess.on_command = on_command === nothing ? nothing : on_command(m)
     on_command === nothing && warn_refused_options(m)         # src/option_policy.jl (dynare() refuses the statements instead)
     run!(sess, m.statements)
-    m.n_surprise > 1 && @warn "several shocks(surprise) blocks: they are merged; Dynare's 'overwrite' option is not visible in the preprocessor output"
+    m.n_surprise > 1 && get(m.raw, "surprise_overwrite_known", false) != true &&
+        @warn "several shocks(surprise) blocks: they are merged; Dynare's 'overwrite' option is not visible in the preprocessor output"
     isempty(m.unhandled_statements) || @warn "statements not handled: $(sort(unique(m.unhandled_statements)))"
     m
 end
@@ -765,7 +820,9 @@ function _exec_statement!(m::Model, st)
         ins === nothing || (m.matlab_options["instruments"] = Cell(Any[String(v) for v in (ins isa AbstractDict ? ins["symbol_list"] : ins)], (length(ins isa AbstractDict ? ins["symbol_list"] : ins), 1)))
     elseif kind == "shocks" && get(st, "surprise", false) == true
         m.n_surprise += 1
-        push!(get!(m.options, "shock_paths", Any[]), st)
+        paths = get!(m.options, "shock_paths", Any[])
+        get(st, "overwrite", false) == true && filter!(p -> get(p, "surprise", false) != true, paths)       # M_.surprise_shocks = [ ...
+        push!(paths, st)
     elseif kind == "shocks"
         _shocks!(m, st)
     elseif kind == "occbin_constraints"

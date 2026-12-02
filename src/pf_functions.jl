@@ -143,6 +143,24 @@ function _pfo_setup!(m::Model, O::MStruct, oo::MStruct, params)
 end
 
 # ---------------------------------------------------------------------------------------------- perfect_foresight_solver
+"perfect_foresight_solver.m: the raw (partial) homotopy simulations behind a linearization fallback (oo_.deterministic_simulation.sim1 / sim2)."
+function _pf_store_sims!(ds::MStruct, out)
+    for k in ("sim1", "sim2")
+        haskey(out, k) || continue
+        r = out[k]
+        sim = MStruct()
+        sim["endo_simul"] = Matrix{Float64}(r.endo)
+        sim["exo_simul"] = Matrix{Float64}(permutedims(r.exo))
+        sim["steady_state"] = _col(r.ss)
+        sim["exo_steady_state"] = _col(r.xss)
+        sim["homotopy_completion_share"] = Float64(r.share)
+        ds[k] = sim
+    end
+    get(out, "linearization", false) === true && (ds["homotopy_linearization"] = true)
+    get(out, "marginal", false) === true && (ds["homotopy_marginal_linearization"] = true)
+    ds
+end
+
 "Stores a solver outcome in oo_ as perfect_foresight_solver.m does."
 function _pfo_store!(oo::MStruct, out, m::Model, exo_t::Bool=true)
     ds = get(oo, "deterministic_simulation", MStruct())
@@ -151,6 +169,7 @@ function _pfo_store!(oo::MStruct, out, m::Model, exo_t::Bool=true)
     ds["homotopy_completion_share"] = Float64(out["share"])
     ds["homotopy_iterations"] = Float64(out["homotopy_iterations"])
     out["iterations"] === nothing || (ds["iterations"] = Float64(out["iterations"]))
+    _pf_store_sims!(ds, out)
     oo["deterministic_simulation"] = ds
     oo["endo_simul"] = Matrix{Float64}(out["endo"])
     if out["status"] === true

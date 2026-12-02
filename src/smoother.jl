@@ -974,9 +974,11 @@ function _smooth_linear(m::Model, data=nothing; sol=nothing, estimation=nothing,
     a_init = _initial_state(m, sol, params, loglinear)
     a_pred = a_zero = nothing
     if a_init !== nothing && any(!iszero, a_init)
-        lik_init == 3 && throw(SmootherError("filter_initial_state with the diffuse filter is not supported (Dynare 7.2 applies the transition matrix twice to the prescribed state there)"))
         a_pred = G * a_init
-        a_zero = compat ? a_pred : a_init
+        # diffuse filter: DsgeSmoother.m passes T*a0 and missing_DiffuseKalmanSmootherH1_Z.m (a(:,1) = T*a(:,1) in its diffuse step, a0 = a_initial)
+        # applies the transition matrix a second time; JDyn follows Dynare 7.2 there, as the reference does
+        a_zero = (compat || lik_init == 3) ? a_pred : a_init
+        lik_init == 3 && warn_once(m, "filter_initial_state with the diffuse filter: Dynare 7.2 applies the transition matrix twice to the prescribed state (T*T*a0 as the first forecast, T*a0 as the period-0 state); JDyn does the same")
     end
     fsa = opts["filter_step_ahead"]
     nk = isempty(fsa) ? 1 : maximum(fsa)

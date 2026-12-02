@@ -79,6 +79,8 @@ end
 const _M_SCALARS = ["param_nbr", "endo_nbr", "exo_nbr", "orig_endo_nbr", "exo_det_nbr", "maximum_lag", "maximum_lead",
                     "maximum_endo_lag", "maximum_endo_lead"]
 const _M_NAMES = ["param_names", "endo_names", "exo_names"]
+"M_ fields of the declaration-order counts (dr_ordering): nstatic, npred, nboth, nfwrd, nspred = npred + nboth, nsfwrd = nfwrd + nboth."
+const _M_COUNTS = ("nstatic", "npred", "nboth", "nfwrd", "nspred", "nsfwrd")
 const _M_HISTVAL = ("endo_histval", "exo_histval")
 field_names(M::HostM) = vcat(["params", "Sigma_e", "fname", "dname"], _M_SCALARS, _M_NAMES)
 function snapshot(M::HostM)
@@ -103,7 +105,7 @@ function restore!(M::HostM, value)
     set_field!(M, "params", value["params"])
     set_field!(M, "Sigma_e", value["Sigma_e"])
 end
-has_field(M::HostM, name) = name in field_names(M) || name in ("H", "Correlation_matrix_ME", "Correlation_matrix") ? true : (name in _M_HISTVAL && M.results !== nothing) ? true : _semi_has(M.h.model, name) ? true : throw(Unsupported("JDyn does not know whether M_ has a field '$name'", "results"))
+has_field(M::HostM, name) = name in field_names(M) || name in _M_COUNTS || name in ("H", "Correlation_matrix_ME", "Correlation_matrix") ? true : (name in _M_HISTVAL && M.results !== nothing) ? true : _semi_has(M.h.model, name) ? true : throw(Unsupported("JDyn does not know whether M_ has a field '$name'", "results"))
 get_field(M::HostM, name) = peek_field(M, name)
 function peek_field(M::HostM, name; raw=false)
     h = M.h; m = h.model
@@ -124,6 +126,10 @@ function peek_field(M::HostM, name; raw=false)
     name == "exo_nbr" && return Float64(m.n_exo)
     name == "orig_endo_nbr" && return Float64(orig_endo_nbr(m))
     name == "exo_det_nbr" && return Float64(n_exo_det(m))
+    if name in _M_COUNTS
+        cnt = dr_ordering(m.lead_lag_incidence)[3]
+        return Float64(name == "nspred" ? cnt.npred + cnt.nboth : name == "nsfwrd" ? cnt.nfwrd + cnt.nboth : getproperty(cnt, Symbol(name)))
+    end
     name in ("maximum_lag", "maximum_lead", "maximum_endo_lag", "maximum_endo_lead") && return Float64(m.info[name])
     if name in ("endo_names_tex", "exo_names_tex", "param_names_tex", "endo_names_long", "exo_names_long", "param_names_long")
         return get!(M.cells, name) do
@@ -215,6 +221,8 @@ const OPTION_DEFAULTS = Dict{String,Any}("order" => 2.0, "irf" => 40.0, "periods
     "ar" => 5.0, "solve_algo" => 4.0, "solve_tolf" => eps(Float64)^(1 / 3), "solve_tolx" => eps(Float64)^(2 / 3),
     "hp_filter" => 0.0, "pruning" => false, "loglinear" => false, "linear" => false, "nocorr" => false,
     "nomoments" => false, "k_order_solver" => false, "logged_steady_state" => 0.0)
+"Options no Dynare command changes unless it is given them (forget! records that): their default stays valid after a command ran (options_.ar: only stoch_simul(ar=) writes it)."
+const STABLE_DEFAULTS = Set(["ar"])
 field_names(O::HostOptions) = copy(O.store._keys)
 function snapshot(O::HostOptions)
     s = MStruct()
@@ -231,7 +239,7 @@ function restore!(O::HostOptions, value)
     empty!(O.unknown)
 end
 function has_field(O::HostOptions, name)
-    (haskey(O.store, name) || (O.defaults_valid && haskey(OPTION_DEFAULTS, name))) && return true
+    (haskey(O.store, name) || ((O.defaults_valid || name in STABLE_DEFAULTS) && haskey(OPTION_DEFAULTS, name))) && return true
     throw(Unsupported("JDyn does not know Dynare's default for options_.$name", "results"))
 end
 "A Dynare command was given these options: the fields of options_ it sets are no longer known."
@@ -239,7 +247,7 @@ forget!(O::HostOptions, options) = (for k in keys(options); push!(O.unknown, spl
 function get_field(O::HostOptions, name)
     name in O.unknown && throw(Unsupported("options_.$name was changed by a Dynare command; its value is not known to JDyn", "results"))
     haskey(O.store, name) && return O.store[name]
-    if O.defaults_valid && haskey(OPTION_DEFAULTS, name)
+    if (O.defaults_valid || name in STABLE_DEFAULTS) && haskey(OPTION_DEFAULTS, name)
         v = OPTION_DEFAULTS[name]
         return v isa Bool ? v : Float64(v)
     end
@@ -1081,11 +1089,17 @@ function _mod_load(I::Interp, args, sc)
         elseif v isa AbstractString
             sc.vars[n] = String(v)
         else
-            sc.vars[n] = Tainted("loaded from $(basename(path)) with a class JDyn does not read")
+            sc.vars[n] = try
+                _mat_value(v)               # structs, cells and N-d arrays (src/matlab/builtins_extra.jl)
+            catch e
+                e isa Unsupported || rethrow()
+                Tainted("loaded from $(basename(path)) with a class JDyn does not read")
+            end
         end
     end
     nothing
 end
+
 
 # ====================================================================== steady-state files
 "`<model>_steadystate.m` as a steady-state function: `f(model, params, exo) -> (ys, params)` (interpreted)."

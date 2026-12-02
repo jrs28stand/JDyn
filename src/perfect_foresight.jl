@@ -1863,6 +1863,7 @@ function _pf_solve(s::PFSim, periods::Int)
         out["status"] = true
         recompute && (out["ss"] = ss)
     elseif o["simul.homotopy_linearization_fallback"] && completed > 0
+        out["sim1"] = (endo=endo, exo=exo, share=completed, ss=ss, xss=xss)        # oo_.deterministic_simulation.sim1
         out["endo"] = endobase .+ (endo .- endobase) ./ completed
         cpa && (out["exo"] = exobase .+ (exo .- exobase) ./ completed)
         recompute && (out["ss"] = out["endo"][:, end])
@@ -1870,7 +1871,7 @@ function _pf_solve(s::PFSim, periods::Int)
         out["status"] = true; out["linearization"] = true
     elseif marg > 0 && completed > marg
         extra_share = completed - marg
-        out["sim1"] = (endo=endo, exo=exo, share=completed)
+        out["sim1"] = (endo=endo, exo=exo, share=completed, ss=ss, xss=xss)
         shareorig, endoorig2, exoorig2 = _pf_prev_start(s, :sim2, exoorig, exobase, lag, periods)
         endoorig2 === nothing && (endoorig2 = endoorig; exoorig2 = exoorig)
         ok, e_endo, e_exo, e_ss, e_xss, e_cps = _pf_scenario(s, extra_share, shareorig, endoorig2, exoorig2, endobase, exobase, recompute, endo, ss, xss, periods; exo_cur=exo)
@@ -1882,7 +1883,7 @@ function _pf_solve(s::PFSim, periods::Int)
             ok = share2 == extra_share
         end
         if ok
-            out["sim2"] = (endo=e_endo, exo=e_exo, share=extra_share)
+            out["sim2"] = (endo=e_endo, exo=e_exo, share=extra_share, ss=e_ss, xss=e_xss)
             out["endo"] = endo .+ (endo .- e_endo) .* ((1 - completed) / marg)
             cpa && (out["exo"] = exo .+ (exo .- e_exo) .* ((1 - completed) / marg))
             recompute && (out["ss"] = out["endo"][:, end])
@@ -2174,7 +2175,7 @@ function perfect_foresight(m::Model; periods=nothing, params=nothing, exo=nothin
         out["solver"] = sim.solver
         ss0, xss0 = ws.ss0, ws.xss0
     end
-    info = Dict{String,Any}(k => out[k] for k in ("solves", "shocks_info", "terminal_info", "recompute") if haskey(out, k))
+    info = Dict{String,Any}(k => out[k] for k in ("solves", "shocks_info", "terminal_info", "recompute", "sim1", "sim2") if haskey(out, k))
     info["tolf"] = o["dynatol.f"]
     res = PerfectForesightResult(out["endo"], Matrix{Float64}(permutedims(out["exo"])), Int(something(out["iterations"], 0)),
                                  Float64(out["maxerror"]), out["status"] === true, copy(m.endo_names), copy(m.exo_names), T, lag, lead,

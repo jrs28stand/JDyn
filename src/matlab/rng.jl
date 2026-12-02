@@ -67,9 +67,15 @@ function _oct_randfun(I, name, a, which::Symbol)
             length(a) > 2 && merr("$name: wrong number of arguments")
             m = _oct_mt(a[2])
             which === :u ? (R.u = m) : (R.n = m)
+            R.old = Int64[]                              # back to the Mersenne Twisters
             return Any[]
         end
-        key == "seed" && throw(Unsupported("$name('seed'): Octave's old generator is not reproduced", "random"))
+        if key == "seed"
+            length(a) == 2 || throw(Unsupported("$name('seed') without a value (the seed of Octave's old generator is not reported)", "random"))
+            (a[2] isa Real && !(a[2] isa Bool)) || merr("$name: seed must be a real scalar")
+            R.old = _old_seed(a[2])                      # RANLIB until the next 'state' / 'twister' call (oct-rand.cc)
+            return Any[]
+        end
         merr("$name: unrecognized string argument")
     end
     dims = _oct_rand_dims(name, a)

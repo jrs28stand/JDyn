@@ -348,11 +348,19 @@ _mat_value(v::AbstractMatrix{<:Real}) = v isa AbstractMatrix{Bool} ? ret(Matrix{
 _mat_value(v::AbstractVector{<:Real}) = ret(reshape(Float64.(v), :, 1))
 function _mat_value(v::AbstractDict)
     s = MStruct()
-    for k in sort(collect(keys(v)))
+    ks = sort(String.(collect(keys(v))))
+    ord = get(v, _FIELD_ORDER_KEY, nothing)
+    if ord !== nothing
+        names = String[String(x) for x in (ord isa AbstractArray ? vec(ord) : [ord])]
+        ks = vcat(filter(k -> k in ks, names), setdiff(ks, names, [_FIELD_ORDER_KEY]))
+    end
+    for k in ks
+        k == _FIELD_ORDER_KEY && continue
         s[String(k)] = _mat_value(v[k])
     end
     s
 end
+_mat_value(v::AbstractArray{<:Real}) = ndret(Array{Float64}(v))          # three or more dimensions (the matrix and vector methods are more specific)
 _mat_value(v::AbstractArray) = Cell(Any[_mat_value(x) for x in vec(v)], ndims(v) == 1 ? (length(v), 1) : (size(v, 1), size(v, 2)))
 _mat_value(v) = throw(Unsupported("load: a value of class $(typeof(v)) in the MAT-file", "file"))
 
@@ -411,6 +419,7 @@ bi!("mkdir") do I, a, nout
 end
 
 # ---------------------------------------------------------------------- save
+const _FIELD_ORDER_KEY = "jdyn_field_order"
 _to_mat(v::Union{Bool,Real,AbstractString}) = v isa Real && !(v isa Bool) ? Float64(v) : v
 _to_mat(v::AbstractMatrix{<:Real}) = v isa AbstractMatrix{Bool} ? Matrix{Bool}(v) : Matrix{Float64}(v)
 function _to_mat(v::MStruct)
@@ -424,6 +433,9 @@ function _to_mat(v::MStruct)
             e isa Unsupported || rethrow()          # a field of a class MAT-files cannot hold here is left out
         end
     end
+    # MAT.jl keeps a struct as an unordered Dict: the field order (Dynare's SmoothedVariables are in decision-rule order, and a
+    # file can compare struct2array of a loaded struct with a live one) travels in a companion field that `_mat_value` strips
+    length(d) > 1 && (d[_FIELD_ORDER_KEY] = Any[k for k in v._keys if haskey(d, k)])
     d
 end
 function _to_mat(v::Cell)
@@ -590,4 +602,10 @@ bi!("regexprep") do I, a, nout
     once = any(o -> o isa AbstractString && o == "once", a[4:end])
     f(x) = replace(x, Regex(_str(a[2], "regexprep")) => SubstitutionString(rep); count=once ? 1 : typemax(Int))
     a[1] isa Cell ? Cell(Any[f(x) for x in a[1].items], a[1].shape) : f(_str(a[1], "regexprep"))
+end
+
+# collect_latex_files (a Dynare command that arrives as MATLAB text when the file calls it with a semicolon): it only writes the
+# <fname>_TeX_binder.tex of the files Dynare wrote with the tex options; nothing in the workspace changes
+bi!("collect_latex_files") do I, a, nout
+    Any[]
 end
