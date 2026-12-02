@@ -808,9 +808,6 @@ function _exec_statement!(m::Model, st)
         o = get_or(st, "options", Dict{String,Any}())
         m.options[kind] = merge(get(m.options, kind, Dict{String,Any}()), o)
         kind in ("discretionary_policy", "osr") && _accumulate_options!(m, o)
-    elseif kind == "initval_file" && any(k -> haskey(get_or(st, "options", Dict{String,Any}()), k), ("series", "first_obs", "last_obs", "first_simulation_period", "last_simulation_period"))
-        throw(ModelError("initval_file with the options series, first_obs, last_obs, first_simulation_period or last_simulation_period is not implemented " *
-                         "(only datafile/filename and nobs are)"))
     elseif kind == "extended_path"
         # run where it stands by dynare() (src/extended_path.jl); its options are written into options_.ep there
     elseif kind in ("estimation_data", "set_time")

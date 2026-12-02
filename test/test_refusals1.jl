@@ -4,15 +4,17 @@ include("common.jl")
 
 const RF1 = joinpath(@__DIR__, "ref_refusals1")
 
-function rf1_run(files...; main=first(files))
+function rf1_dir(files...)
     d = mktempdir()
     for f in files
         cp(joinpath(RF1, f), joinpath(d, f))
     end
-    with_logger(NullLogger()) do
-        JDyn.dynare(joinpath(d, main))
-    end
+    d
 end
+rf1_dyn(d, f) = with_logger(NullLogger()) do
+    JDyn.dynare(joinpath(d, f))
+end
+rf1_run(files...) = rf1_dyn(rf1_dir(files...), first(files))
 
 @testset "refusals1" begin
     @testset "#4 pfwee learnt_in as a date (first/last_simulation_period of the setup)" begin
@@ -20,5 +22,23 @@ end
             ws = rf1_run(f, "pfwee_learnt_in.inc")
             @test size(ws.oo_.endo_simul, 2) == 9
         end
+    end
+
+    @testset "#6 initval_file(series=, first_obs=, last_obs=, nobs=, first/last_simulation_period=) and histval_file" begin
+        # dseries of the workspace with dates for first/last_simulation_period; the file checks nothing itself, so look at the path
+        ws = rf1_run("ramst_initval_file_with_dseries.mod")
+        @test size(ws.oo_.endo_simul, 2) == 202                  # 200 quarters between 2000Q3 and 2050Q2, one lag, one lead
+        @test ws.oo_.deterministic_simulation.status == true
+        # the file's own checks: oo_.initval_series dates and values, and the simulation against the auxiliary-variable version
+        d = rf1_dir("sim_exo_lead_lag.mod", "sim_exo_lead_lag_initvalf.mod")
+        rf1_dyn(d, "sim_exo_lead_lag.mod")
+        ws = rf1_dyn(d, "sim_exo_lead_lag_initvalf.mod")
+        @test ws.oo_.deterministic_simulation.status == true
+        # histval_file (fs2000, the file smoother2histval/fs2000_simul with M_.params and the histval file of Dynare's own run): the file
+        # asserts that endo_simul(:, 1) holds y(0) and the lag auxiliary variable holds y(-1)
+        ws = rf1_run("fs2000_simul_params.mod", "fs2000_histval.mat")
+        @test size(ws.oo_.endo_simul) == (18, 102)
+        @test ws.oo_.endo_simul[13, 1] ≈ 1.066154947121841 atol = 1e-10      # Dynare 7.2 (Octave) gives this to 3e-14
+        @test ws.oo_.endo_simul[13, 51] ≈ 1.0266699675395434 atol = 1e-8
     end
 end

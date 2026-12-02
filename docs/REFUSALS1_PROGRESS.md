@@ -8,3 +8,18 @@ Items of docs/REFUSALS.md in this order: #4, #6, #1, #8, #13.
 - `get_simulation_periods.m` with dates (pf_functions.jl `_pfo_periods`): periods from options_.simul.first/last_simulation_period when options_.periods = 0, with the consistency check.
 - The .mod's verbatim block resets `options_.simul.first_simulation_period = dates()`; the interpreter treated options_.simul as unknown after the setup statement. `_publish_simul_options!` (results.jl) puts options_.simul (dates as `dates` objects, Dynare's defaults for the fields JDyn knows) into the host's options_ so the assignment works. No change in src/matlab.
 - Verdicts: pfwee_learnt_in_dseries and _bare_1st_period refused -> partial (same endo_simul/steady_state 5.6e-06 deviation as the integer-period twins pfwee_learnt_in / pfwee_learnt_in_bare_1st_period, which are partial on main).
+
+## #6 initval_histval_series (done)
+
+- New `_pf_histvalf_initvalf` (perfect_foresight.jl) is a port of histvalf_initvalf.m on dates: `series=` (a dseries of the MATLAB workspace),
+  datafile, first_obs / last_obs / nobs / first_simulation_period / last_simulation_period as observation numbers or dates, the HISTVAL checks;
+  `dynamic_set_auxiliary_series` rebuilt from the aux_vars of the JSON for the lead/lag types 0-3 (endogenous and exogenous chains).
+- The statements run in place (results.jl `_hv_file_statement!`): `oo_.initval_series` (a dseries, readable by the file's MATLAB lines) and
+  `options_.periods` as the driver sets them; `histval_file` sets `M_.endo_histval` / `M_.exo_histval` (n x maximum_lag). The perfect foresight
+  replay takes the selection computed where the statement ran (cache per statement); a series the file has not created yet is skipped.
+- `Simulated_time_series` follows construct_simulation_dseries.m with `oo_.initval_series` (first date, merge).
+- Verdicts: `histval_initval_file/ramst_initval_file_with_dseries` refused -> match; `sim_exo_lead_lag_initvalf` refused -> match;
+  `smoother2histval/fs2000_simul` refused -> wrong, cause proven: it loads M_.params and fs2000_histval.mat from JDyn's own `fs2000_smooth`
+  run, whose posterior mode differs from Octave's (that file is `partial`: "evaluated at a different optimiser end point"). With Octave's
+  M_.params and Octave's fs2000_histval.mat (test/ref_refusals1/fs2000_simul_params.mod) JDyn's endo_simul equals the reference to 2.7e-14
+  (the same two NaN cells, rows 15-16 of period 1, in both).
