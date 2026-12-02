@@ -67,3 +67,8 @@ Suite subset (test_smoother, test_obc, test_obc_regime_ho, test_ports1) passes.
 - Open: `_posterior_draws<k>.mat` writer (pdraws with the decision rules of each draw, estim_params_ is opaque in JDyn) and with it bug (c)
   (select_posterior_draws `pdraws(i,1)`) and `set_parameters_locally`; the mhf.mod tail (`par=load(..._posterior_draws1)`) therefore still refuses.
   `mh_store_inefficiency!` is not yet called from the convergence diagnostics.
+- estimation/MH_recover acceptance (accept_ports_files, jobs 1): fs2000_recover and fs2000_recover_tarb now RUN (were refusals), including the .mod
+  files' own checks (unaffected chains and files equal after mh_recover). Verdict wrong, cause proven: the first estimation's mode comes from the
+  default optimiser (csminwel, fidelity branch): posterior_mode differs from the reference at 1e-5..6e-4 relative (rho 0.31402 vs 0.31339), so the chains
+  start elsewhere and every later quantity (posterior_mean, dr at the last draw, ys 2.6) differs. fs2000_recover_2 and _3 were interrupted by the
+  coordinator's memory request (acceptance runs suspended): to be rerun.
