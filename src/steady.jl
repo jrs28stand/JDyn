@@ -438,7 +438,13 @@ function _solve_static(m::Model, y0, x, params; tolf=DYNARE_TOLF, tolx=eps(Float
                 Jb = J[srows, moved]
                 F = lu(Jb; check=false)
                 issuccess(F) || break
-                ys[moved] .-= F \ r[srows]
+                cand = copy(ys)
+                cand[moved] .-= F \ r[srows]
+                # a step that leaves the domain of the model (a degenerate solution next to a singularity, e.g. example1_noprint
+                # with alpha < 0, where Dynare's own point is ~1e-8 and positive) is not a polish: keep Dynare's point
+                rc = f(cand)
+                (all(isfinite, rc) && all(isfinite, cand)) || break
+                ys = cand
             end
         end
         return ys

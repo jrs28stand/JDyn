@@ -398,7 +398,16 @@ change a parameter (`M_.params[i] = x` or `set_param_value!`) and call it again.
 function stoch_simul!(ws::DynareWorkspace, var_list=String[]; shocks=nothing, rng=nothing, plots=nothing, display=nothing, options...)
     m, oo = _sync_model!(ws), ws.oo_
     _take_options!(ws, options)
-    _with_options(() -> _stoch_simul(ws, m, oo, var_list, shocks, rng), ws, _SOLVE_KINDS)
+    _with_options(ws, _SOLVE_KINDS) do
+        try
+            _stoch_simul(ws, m, oo, var_list, shocks, rng)
+        catch e
+            # stoch_simul.m: `if info(1); print_info(info, options_.noprint, options_); return; end` -- print_info raises the error only
+            # without noprint; with it a failed steady state or Blanchard-Kahn check ends the command silently (example1_noprint)
+            (e isa Union{SteadyStateError,BlanchardKahnError} && _optb(ws, "noprint", false)) || rethrow()
+            e isa BlanchardKahnError && !isempty(e.eigenvalues) && (oo.dr = MStruct(); oo.dr.eigval = _eigcol(e.eigenvalues))
+        end
+    end
     _figures_for_command!(ws, "stoch_simul", Dict{String,Any}("symbol_list" => String.(collect(var_list))), plots, display)     # src/plots_hooks.jl
     ws
 end
