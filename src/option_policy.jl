@@ -71,7 +71,10 @@ function _promote!(st, ks)
     OPTION_SPECS[st] = (honoured=o, harmless=h, refused=r)
 end
 _promote!("estimation", ["fast_kalman_filter", "conditional_likelihood.status", "convergence.geweke.geweke_interval", "convergence.geweke.taper_steps",
-                         "convergence.rafterylewis.indicator", "convergence.rafterylewis.qrs", "additional_optimizer_steps", "no_init_estimation_check_first_obs"])
+                         "convergence.rafterylewis.indicator", "convergence.rafterylewis.qrs", "convergence.brooksgelman.plotrows", "additional_optimizer_steps", "no_init_estimation_check_first_obs"])
+
+# prior_function / posterior_function (src/estimation_internals.jl)
+OPTION_SPECS["prior_posterior_function"] = (honoured=Set(GRAMMAR_OPTIONS["prior_posterior_function"]), harmless=Set{String}(), refused=Set{String}())
 
 "`:honoured`, `:harmless` or `:refused` for option `key` of `statement` (`nothing`: JDyn does not run that statement or it is not in the table)."
 function classify_option(statement::AbstractString, key::AbstractString)
