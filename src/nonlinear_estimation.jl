@@ -365,7 +365,7 @@ function _nonlinear_dsge_likelihood(est::Estimation, theta::AbstractVector; boun
         est.last_info_code = info
         return Inf, info, 0.1, -LIK, lnprior, Float64[]
     end
-    contrib = with_lik ? lik[Int(o["presample"])+1:end] : Float64[]
+    contrib = with_lik !== false ? lik[Int(o["presample"])+1:end] : Float64[]
     LIK - lnprior, 0, 0.0, -LIK, lnprior, contrib
 end
 

@@ -1370,7 +1370,8 @@ function _dsge_likelihood_body(est::Estimation, theta::AbstractVector; bounds=(e
         return Inf, info, 0.1, -LIK, lnprior, Float64[]
     end
     # dsge_likelihood.m: DLIK = [-lnprior; lik(:)], where lik is the (period, observable) matrix of the univariate filter
-    contrib = !with_lik ? Float64[] : (likm !== nothing && dp == 0) ? vec(likm[pre+1:end, :]) : vcat(dlik, lik)[pre+1:end]
+    # (with_lik = :opg, newrat's outer-product Hessian); with_lik = true gives the per-period terms
+    contrib = with_lik === false ? Float64[] : (with_lik === :opg && likm !== nothing && dp == 0) ? vec(likm[pre+1:end, :]) : vcat(dlik, lik)[pre+1:end]
     if o["endogenous_prior"]
         # dsge_likelihood.m: endogenous_prior.m on the data from the last missing observation (stationary models only)
         o["lik_init"] == 1 || throw(EstimationError("Endogenous prior not supported with non-stationary models"))
@@ -1427,9 +1428,9 @@ function _conditional_likelihood(est::Estimation, theta, T, R, Q, Hm, z, Y, with
     if o["endogenous_prior"]
         Pst = lyapunov_symm(T, R * Q * R'; qz_criterium=o["qz_criterium"], complex_threshold=o["lyapunov_complex_threshold"])[1]
         lnpriormom = endogenous_log_prior(Y[:, est.no_more_missing:end], Pst, z, Hm)
-        return LIK - lnprior - lnpriormom, 0, 0.0, -LIK, lnprior, with_lik ? -llik[pre+1:end] : Float64[]
+        return LIK - lnprior - lnpriormom, 0, 0.0, -LIK, lnprior, with_lik !== false ? -llik[pre+1:end] : Float64[]
     end
-    LIK - lnprior, 0, 0.0, -LIK, lnprior, with_lik ? -llik[pre+1:end] : Float64[]
+    LIK - lnprior, 0, 0.0, -LIK, lnprior, with_lik !== false ? -llik[pre+1:end] : Float64[]
 end
 
 """
@@ -1579,7 +1580,7 @@ function posterior_mode(est::Estimation; x0=est.x0, compute_hessian=nothing, mod
             newratflag = Int(get(opt, "Hessian", 1))
             newratflag in (0, 1, 2) || throw(EstimationError("newrat: optim 'Hessian' must be 0, 1 or 2"))
             # dsge_likelihood's fourth output: [-log prior; minus the log-likelihood contribution of each period]
-            fcn = th -> (r = _dsge_likelihood(est, th; with_lik=true); (r[1], r[2], r[3], r[2] == 0 ? vcat(-r[5], r[6]) : Float64[]))
+            fcn = th -> (r = _dsge_likelihood(est, th; with_lik=:opg); (r[1], r[2], r[3], r[2] == 0 ? vcat(-r[5], r[6]) : Float64[]))
             xh, hh_nr, _, fval_nr, _, iters, nfev, exitflag, msg, hi_nr = newrat(fcn, x, est.lb, est.ub; ftol=Float64(something(tol, get(opt, "TolFun", 1e-5))),
                 nit=Int(something(maxiter, get(opt, "MaxIter", 1000))), htol=Float64(get(opt, "TolGstep", NaN)),
                 htol_rel=Float64(get(opt, "TolGstepRel", NaN)), robust=get(opt, "robust", 0) in (1, 1.0, true, "true"),
