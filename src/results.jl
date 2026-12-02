@@ -1025,12 +1025,14 @@ function _run_in_place!(ws, st, nss, shocks, rng)
         return
     end
     _apply_options!(ws.options_, st)
+    kind in ("perfect_foresight_setup", "perfect_foresight_with_expectation_errors_setup") && _publish_simul_options!(ws)
     if kind in _VAR_LIST_STATEMENTS            # the driver's `var_list_ = {'a';'y'};` (a cell column; {} without a list) before the call
         vl = String.(get_or(st, "symbol_list", String[]))
         m.session.sc.vars["var_list_"] = isempty(vl) ? Cell(Any[], (0, 0)) : Cell(Any[v for v in vl], (length(vl), 1))
     end
     if kind == "endval"                                # (learnt_in=p > 1 is news for the expectation-errors commands, M_.learnt_endval: oo_ is not touched)
-        haskey(st, "learnt_in") && _pf_period(st["learnt_in"], "learnt_in") != 1 || _endval_learnt_in!(ws, st)
+        # a date for learnt_in, even the first period's, is news (M_.learnt_endval): the preprocessor only turns the integer 1 into a plain block
+        haskey(st, "learnt_in") && (_pf_date_literal(st["learnt_in"]) !== nothing || _pf_period(st["learnt_in"], "learnt_in") != 1) || _endval_learnt_in!(ws, st)
         return
     end
     if kind in ("initval", "endval")                   # these blocks also write oo_.steady_state
@@ -1108,6 +1110,34 @@ function _run_in_place!(ws, st, nss, shocks, rng)
     end
     _figs_on(ws) && Base.invokelatest(_statement_figures!, ws, kind, st)      # src/plots_hooks.jl
     nothing
+end
+
+"""
+After a perfect-foresight setup statement: options_.simul as the .mod file's MATLAB lines see it, with the first/last simulation period
+as dates objects (`options_.simul.first_simulation_period = dates();` in a verbatim block needs a struct to write into; the other fields
+of options_.simul that JDyn knows keep Dynare's defaults).
+"""
+function _publish_simul_options!(ws)
+    sess = ws.model.session
+    sess === nothing && return ws
+    sim = get(ws.options_, "simul", nothing)
+    sim isa MStruct || return ws
+    for k in ("first_simulation_period", "last_simulation_period")
+        v = get(sim, k, nothing)
+        lit = v isa AbstractString ? _pf_date_literal(v) : nothing
+        lit === nothing || (sim[k] = MDates(lit[1], Float64[lit[2]]))
+    end
+    for (k, d) in (("first_simulation_period", MDates()), ("last_simulation_period", MDates()), ("endval_steady", false),
+                   ("endval_steady_nocheck", false), ("maxit", 50.0), ("robust_lin_solve", false), ("allow_nonfinite_values", false),
+                   ("homotopy_max_completion_share", 1.0), ("homotopy_min_step_size", 1e-3), ("homotopy_step_size_increase_success_count", 3.0),
+                   ("homotopy_initial_step_size", 1.0), ("homotopy_linearization_fallback", false), ("homotopy_marginal_linearization_fallback", 0.0),
+                   ("check_jacobian_singularity", false))
+        haskey(sim, k) || (sim[k] = d)
+    end
+    host = sess.host.options
+    host.store["simul"] = deepcopy(sim)
+    delete!(host.unknown, "simul")
+    ws
 end
 
 "options_ fields the MATLAB lines of the file assigned since the last statement."

@@ -1788,8 +1788,9 @@ function _pf_pfwee_information(m::Model, ws::PFWorkspace, periods, datafile)
         end
         for d in ws.learnt_endval
             d["learnt_in"] == p || continue
-            p > 1 || throw(PerfectForesightError("endval(learnt_in=1) must be a plain endval block"))
             j, v, typ = d["exo"], d["value"], d["type"]
+            # a date equal to the first simulation period is not turned into a plain block by the preprocessor: it sets the information set of period 1
+            (p == 1 && typ != "level") && throw(PerfectForesightError("endval(learnt_in=1) with add or multiply needs a previous information set"))
             if typ == "level"
                 terminal[j, p] = v
             elseif typ == "add"

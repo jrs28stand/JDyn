@@ -81,12 +81,28 @@ function _pfo_options(m::Model, O::MStruct, pfwee::Bool)
     o
 end
 
-"get_simulation_periods.m (without dates)."
+"(frequency, time) of options_.simul.<k>: a dates object, or the literal `dates('2018Y')` the preprocessor writes; nothing when empty."
+function _pfo_sim_date(O::MStruct, k)
+    sim = haskey(O, "simul") ? O["simul"] : nothing
+    (sim isa MStruct && haskey(sim, k)) || return nothing
+    v = sim[k]
+    v isa MDates && return isempty(v.time) ? nothing : (v.freq, v.time[1])
+    v isa AbstractString && return _pf_date_literal(v)
+    nothing
+end
+
+"get_simulation_periods.m: options_.periods, or the length of first_simulation_period:last_simulation_period."
 function _pfo_periods(O::MStruct)
-    haskey(O, "periods") || merr("Options first_simulation_period and last_simulation_period must be set when periods is not provided")
-    p = scalar(O["periods"], "options_.periods")
-    p > 0 || throw(Unsupported("options_.periods = 0: first_simulation_period / last_simulation_period (dates) are not supported by JDyn's perfect foresight", "feature"))
-    Int(p)
+    first, last = _pfo_sim_date(O, "first_simulation_period"), _pfo_sim_date(O, "last_simulation_period")
+    p = haskey(O, "periods") ? scalar(O["periods"], "options_.periods") : 0.0
+    if first !== nothing && last !== nothing
+        first[1] == last[1] || merr("Input arguments must have common frequency!")
+        n = last[2] - first[2] + 1
+        p > 0 && p != n && merr("Options first_simulation_period, last_simulation_period and periods are inconsistent")
+        return Int(n)
+    end
+    p > 0 && return Int(p)
+    merr("Options first_simulation_period and last_simulation_period must be set when periods is not provided")
 end
 
 "A PFWorkspace (as `perfect_foresight_setup` finds Dynare's state) whose steady states are those of `oo`."
