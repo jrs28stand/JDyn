@@ -205,6 +205,8 @@ keyword to `smooth`) reproduces Dynare's output instead. The list (more detail i
   terms of the backward recursion; JDyn uses the textbook recursion (equal to Dynare's `kalman_algo=4`).
 - `filter_initial_state`: Dynare centres the smoothed period-0 state on `T a` instead of the prescribed `a` (later periods unaffected);
   with the diffuse filter it also applies `T` twice to the prescribed state (`T T a` as the first forecast).
+- `forecast` after estimation with `prefilter` or `observation_trends`: Dynare adds the data mean / trend to the mean forecast of the
+  observed variables but not to `HPDinf` / `HPDsup` (the interval is centred on the steady state); JDyn shifts the interval with the mean.
 - OccBin and further defects listed in docs/STATUS.md (`simul_check_ahead_periods`, `occbin.irf`, `occbin_write_regimes(periods=...)`, ...).
 
 ## Tests

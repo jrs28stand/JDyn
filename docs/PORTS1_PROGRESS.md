@@ -48,3 +48,9 @@ Suite subset (test_smoother, test_obc, test_obc_regime_ho, test_ports1) passes.
   (g_y = 7.1907283278e-11i against the reference's 7.190728327775e-11i), Trend_no_prefilter_selected_var now matches; the others
   keep rho_p std 2e-10..3e-10 (finite-difference Hessian noise, known class) and `forecast.HPDinf/HPDsup` differences (1.0-3.0;
   not touched by this item, the mean forecast matches: a draw-order difference of the forecast simulation, to investigate).
+- Follow-up: the estimation's `forecast=` call did not pass `replicate_dynare_bugs` to `forecast` (src/results_estimation.jl); it does now.
+  With `JDYN_ACCEPT_REPLICATE_BUGS=1`, the ML Trend_* files: 7 of 9 match; Trend_loglinear_prefilter_first_obs and Trend_prefilter_first_obs
+  differ only in the rho_p standard deviation by 2.45e-10 absolute (2.7e-8 relative; finite-difference Hessian noise, optimiser/Hessian
+  domain of the fidelity branch). By default the 8 other files stay "wrong" on forecast.HPDinf/HPDsup only: Dynare's interval omits the
+  trend/mean that its Mean forecast adds (a Dynare defect corrected by default since forecast.jl, README list: add to known quirks).
+- README corrected-bugs list: add "forecast HPD intervals with prefilter / observation_trends" and "complex standard deviations" is not a bug (reproduced).

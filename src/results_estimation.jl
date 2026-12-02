@@ -900,7 +900,7 @@ function _estimation_forecast!(ws, m, est, theta, res, vl)
         _opti(ws, "mode_compute", 5) == 0 && return         # Dynare forecasts at the initial values only with `smoother`
         sm = smooth(m; estimation=est, theta=theta)
     end
-    fc = forecast(sm, m; periods=nf, conf_sig=Float64(_optf(ws, "forecasts.conf_sig", 0.9)), var_list=String.(collect(vl)))
+    fc = forecast(sm, m; periods=nf, conf_sig=Float64(_optf(ws, "forecasts.conf_sig", 0.9)), var_list=String.(collect(vl)), replicate_dynare_bugs=_optb(ws, "replicate_dynare_bugs", false))
     ws.oo_.forecast = forecast_struct(fc)
     nothing
 end
