@@ -132,3 +132,19 @@ end
     end
     @test JDyn.replay_current() === nothing
 end
+
+@testset "solve_algo=2: solve1.m / lnsrch1.m" begin
+    fun(x) = [x[1]^2 + x[2] - 3, x[1] + x[2]^2 - 5]
+    jac(x) = [2x[1] 1.0; 1.0 2x[2]]
+    x, err = JDyn._dynare_solve1(fun, jac, [1.0, 1.0], 1:2, 1:2; tolf=1e-10, tolx=1e-12, maxit=50)
+    @test !err && isapprox(x, [1.0, 2.0]; atol=1e-10)
+    # the initial guess is a solution: errorflag false, x unchanged
+    x0, err0 = JDyn._dynare_solve1(fun, jac, [1.0, 2.0], 1:2, 1:2; tolf=1e-10, tolx=1e-12, maxit=50)
+    @test !err0 && x0 == [1.0, 2.0]
+    # no solution (x^2 + 1 = 0): Dynare reports an error, no exception
+    _, err1 = JDyn._dynare_solve1(x -> [x[1]^2 + 1], x -> reshape([2x[1]], 1, 1), [1.0], 1:1, 1:1; tolf=1e-10, tolx=1e-12, maxit=50)
+    @test err1
+    # the steady-state solver of dynare_solve routes algo 2 through it (same solution as the default solver)
+    xs, ok, = JDyn._dynare_solve(fun, jac, [1.0, 1.0]; tolf=1e-10, tolx=1e-12, maxit=50, algo=2)
+    @test ok && isapprox(xs, [1.0, 2.0]; atol=1e-9)
+end

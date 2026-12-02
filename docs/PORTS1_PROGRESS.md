@@ -80,3 +80,16 @@ Suite subset (test_smoother, test_obc, test_obc_regime_ho, test_ports1) passes.
 - The interpreter's `gamrnd/betarnd/wblrnd` work only while a recording is active (otherwise the old refusal).
 - Acceptance worker: `JDYN_ACCEPT_REPLAY_DIR=<dir>` activates `<dir>/<mod name>.replay.txt` per test. Test: test_ports1.jl (data/replay_prior_t2.txt from pydyn).
 - Open for item 7: the draws of a prior sampler use these generators once `prior_sampler` exists.
+
+## Item 6: lyapunov_fp persistent warm start  (SKIPPED here: the change is in the fidelity agent's file)
+- Dynare's `lyapunov_symm(method=3)` keeps `X` and `method1` across calls (first call 2000 iterations from X=b, later calls 300 from the last
+  solution, switch to Schur for good when not converged). JDyn already has that for the optimal-policy path (src/optimal_policy.jl
+  `lyapunov_symm` method 3). The estimation path (likelihood / `compute_Pinf_Pstar`) computes Pstar inside src/kalman.jl, which I must not touch,
+  and `lyapunov_fp` / `lyapunov_fixed_point_tol` stay in option_policy `ALWAYS_REFUSED` for estimation. To do: route kalman.jl's Pstar through a
+  shared persistent solver (a `Ref` state next to the one in optimal_policy.jl) and drop the two names from ALWAYS_REFUSED.
+
+## Item 8: solve_algo=2  (DONE, acceptance check pending)
+- src/steady_algos.jl: `_lnsrch1`, `_dynare_solve1` (solve1.m / lnsrch1.m); src/steady.jl: `_dynare_solve` runs solve1 on each Dulmage-Mendelsohn
+  block and on the full problem for `algo == 2` (dynare_solve.m, `ismember(solve_algo,[2,4])`), `steady_state` honours `solve_algo=2`, `_solve_static`
+  takes the explicit path (no polishing, no fallback) as for 9/13/14. Test: test_ports1.jl. block_bytecode/ireland (`steady(solve_algo=2)`): steady state
+  7.993317145 vs reference 7.99331715 (algo 4 gave 7.993317005): closer, final verdict to be taken by the sweep.
