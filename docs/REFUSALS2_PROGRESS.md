@@ -20,3 +20,21 @@ Branch `refusals2` (from main 583dfdc). Reference: Dynare 7.2 under Octave 8.4.
 - fs2000_10 (simpsa): not a bit-exact replay on the real likelihood (objective differs in the last digits).
 - fs2000_101: Dynare's analytic gradient is replaced by numerical gradients.
 - `save(..., 'oo_')` is skipped (struct save unsupported).
+
+## Item 4 (done): prior_function / posterior_function
+`_prior_posterior_function!` (src/estimation_internals.jl) calls the user .m per draw (posterior: `posterior_draws` sub-sample of the last
+estimation's chains; prior: `prior_draw`), with builtins `set_all_parameters` and `evaluate_steady_state`; results in
+`oo_.prior_function_results` / `oo_.posterior_function_results`. prior_function before any estimation builds the Estimation from
+estimated_params with a placeholder sample. Gali_2015 files run; mh_optimal_bandwidth / kernel_density_estimate lines are skipped (plots).
+
+## Not done
+Item 5 (particle_init2) and item 6 (mode_compute=1).
+
+## Single-file acceptance (before -> after)
+conditional_variance_decomposition/example1 wrong->match, example3 match->match; estimation/fs2000_MCMC_jumping_covariance,
+fs2000_estimated_params_remove, no_init_estimation_check_first_obs/fs2000_init_check, optimizers/fs2000_2, _5, _101: refused->partial
+(different optimiser end point); prior_posterior_function/fs2000_prior_posterior_function port-error->partial.
+estimation/fs2000 refused->wrong: JDyn log posterior at Dynare's mode 1214.30386 vs at JDyn's 1214.30392 (difference 6e-5): same optimum,
+different end point (rho differs 6e-4); the comparator cannot apply its end-point rule because the final estimation (mode_compute=0) leaves
+oo_.posterior.optimization.log_density empty. optimizers/fs2000_10 refused->wrong: simpsa end point differs (del 0.0144 vs 0.0203) because
+the likelihood differs from Octave's in the last digits and simpsa is chaotic; the optimiser itself replays Dynare's (816/816 calls).
