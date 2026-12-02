@@ -9,7 +9,33 @@ const ALL_TESTS = ["test_matlab.jl", "test_first_order.jl", "test_examples.jl", 
                    "test_parity_steady.jl", "test_parity_homotopy.jl", "test_parity_moments3.jl", "test_parity_varexo_det.jl", "test_parity_epilogue.jl", "test_parity_corrmat.jl", "test_parity_het.jl", "test_parity_external.jl", "test_dsge_var.jl", "test_identification.jl", "test_plots.jl", "test_plots_auto.jl", "test_matlab_graphics.jl", "test_gaps_interp.jl", "test_gaps_data.jl", "test_gaps_ramsey_constraints.jl",
                    "test_parity2_occbin.jl", "test_parity2_dseries.jl", "test_parity2_results.jl", "test_parity3_loglinear.jl", "test_gaps_backward.jl", "test_gaps_ep.jl", "test_parity5.jl", "test_steadystate_jl.jl",
                    "test_obc.jl", "test_obc_news.jl", "test_obc_ho.jl", "test_obc_estimation.jl", "test_occbin_memo.jl", "test_obc_horizon.jl", "test_obc_formulation.jl", "test_obc_regime_ho.jl", "test_obc_cubature_rule.jl", "test_parity6.jl", "test_refusals1.jl", "test_bugs1.jl"]
+# Memory: JIT-compiled code is never freed, so one process running every file grows to 3.5 GB (docs/MEMSAVE.md). With no arguments the
+# files run in a few child processes in turn: a child stops after the file that takes its resident memory above JDYN_TEST_RECYCLE_MB
+# (default 1500) and the next child continues. JDYN_TEST_RECYCLE_MB=0 runs everything in this process (the old behaviour); with file
+# arguments everything runs in this process.
+_vmrss_mb() = (for l in eachline("/proc/self/status"); startswith(l, "VmRSS") && return parse(Int, split(l)[2]) / 1024; end; 0.0)
+const RECYCLE_MB = parse(Float64, get(ENV, "JDYN_TEST_RECYCLE_MB", "1500"))
+const IS_CHILD = haskey(ENV, "JDYN_TEST_CHILD")
+function _run_chunked()
+    todo = copy(ALL_TESTS); bad = String[]
+    while !isempty(todo)
+        st = tempname()
+        cmd = addenvs(`$(Base.julia_cmd()) --project=$(Base.active_project()) $(@__FILE__) $todo`,
+                      "JDYN_TEST_CHILD" => st, "JDYN_TEST_RECYCLE_MB" => string(RECYCLE_MB))
+        run(ignorestatus(cmd))
+        isfile(st) || (push!(bad, "child process of " * todo[1]); break)
+        done, failed_here = let l = readlines(st); (parse(Int, l[1]), l[2:end]); end
+        append!(bad, failed_here)
+        rm(st)
+        todo = todo[done+1:end]
+    end
+    isempty(bad) || (println("failed: ", join(bad, ", ")); exit(1))
+    println("all passed"); exit(0)
+end
+addenvs(cmd, kv...) = setenv(cmd, merge(Dict{String,String}(ENV), Dict{String,String}(kv...)))
+isempty(ARGS) && !IS_CHILD && RECYCLE_MB > 0 && Sys.islinux() && _run_chunked()
 failed = String[]
+done = 0
 for f in (isempty(ARGS) ? ALL_TESTS : ARGS)
     println("=== ", f)
     mod = Module(Symbol(splitext(f)[1]))
@@ -20,6 +46,18 @@ for f in (isempty(ARGS) ? ALL_TESTS : ARGS)
         push!(failed, f)
         println("FAILED: ", first(sprint(showerror, e), 500))
     end
+    if IS_CHILD && RECYCLE_MB > 0 && Sys.islinux()
+        mod = nothing; GC.gc()
+        done += 1
+        if _vmrss_mb() > RECYCLE_MB && done < length(ARGS)
+            println("--- ", round(Int, _vmrss_mb()), " MB resident after ", f, ": the next file runs in a new process")
+            break
+        end
+    end
+end
+if IS_CHILD
+    open(ENV["JDYN_TEST_CHILD"], "w") do io; println(io, done); foreach(f -> println(io, f), failed); end
+    exit(0)
 end
 isempty(failed) || (println("failed: ", join(failed, ", ")); exit(1))
 println("all passed")
