@@ -199,3 +199,19 @@ diffuse smoother missing_DiffuseKalmanSmootherH3_Z.m): JDyn's smoothed and updat
 - optimizers/fs2000_4 (csminwel) and fs2000_101 (solvopt): the first estimation (and its Hessian) makes Octave's calls to the last
   bit (446 + hessian, 1895 + hessian); the second estimation of each file uses analytic_derivation, which JDyn honours with numerical
   derivatives (documented), so it parts at its first gradient by design; the file's reported (last) optimisation differs.
+
+## Summary at the wrap-up (end-of-week review)
+| item | status | evidence |
+|---|---|---|
+| 1 csminwel Cliff tolerance | DONE, 1e-12 restored (asserts bit identity) | 439/439 calls and end point identical (Octave's norm, reference dgemv/ddot, glibc pow in csminit/bfgsi) |
+| 2 fs2000_ML / _loglinear newrat | DONE in Octave mode | 1396/1396 and 2138/2138 calls identical, end points = Octave's (1203.837021899198; 1204.1185882279585); test_fidelity1 |
+| 3 fminunc | DONE in Octave mode | fs2000 350/350, NK 1430/1430 calls, exitflags and end points identical; test_fidelity1 |
+| 4 newrat paths | DONE in Octave mode for fs2000_5 (estimations 1,3,4), estimation/fs2000 (newrat + csminwel), algoH1 (with gen_data chain) | call-for-call identical; the only part not replayed: analytic_derivation estimations (numerical in JDyn by design) |
+| 4 simpsa fs2000_10 | DONE in Octave mode with replicate_dynare_bugs | 12976/12976 calls; default corrects Dynare's simpsa bug by design |
+| 4 CMA-ES fs2000_9 nondeterminism | source found (fixed in parity6: global RNG) | identical across runs; Octave mode = Octave to the last bit |
+| 5 diffuse smoother class | cause found, not changed (needs go-ahead) | Pinf of the double unit root depends on the state order given to compute_Pinf_Pstar |
+Open: full suite and acceptance sweep on this branch (the main session runs them on the merged tree); the Octave-mode speed (2.5-4x
+slower per likelihood, not optimised); item 5 fix; estimation/fs2000's MCMC part not traced; fs2000a/algo4/_initial_state not traced.
+Decisions for Jacob: (1) whether Octave mode should be the default, or on in the acceptance runner (as pydyn's runner does);
+(2) item 5's fix (DR-ordered compute_Pinf_Pstar); (3) default-mode end points moved for fs2000_ML (1193.93 -> 1204.20) and
+fs2000_ML_loglinear (1192.77 -> 1204.30): closer to Dynare's basin but not its path (expected verdict changes in the sweep).
