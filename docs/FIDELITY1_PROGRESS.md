@@ -181,3 +181,15 @@ diffuse smoother missing_DiffuseKalmanSmootherH3_Z.m): JDyn's smoothed and updat
   test_estimation: 4 failures found and fixed: log_likelihood_contributions returned the (period x observable) univariate terms
   after the newrat change; now only newrat's objective asks for them (with_lik=:opg). After: 2263 pass, 1 broken (pre-existing).
 - Full suite and sweep: waiting for the machine (main session's suites running).
+
+### fs2000_ML_loglinear (item 2's second file) -- DONE in Octave mode
+- Trace (Octave mode): all calls aligned up to 798, one penalty different before: call 39, Octave info 26 (resol.m: loglinear and a
+  steady-state value < 1e-16; penalty sum(ys(ys<1e-16).^2)), JDyn info 6 (it went on to the complex Jacobian), and JDyn's real path
+  rejected such points with info 22 / 0.1 (porting error, both modes). Now LoglinearError carries resol.m's penalty and code 26
+  (threshold 1e-16 as resol.m), and the complex path checks it before stochastic_solvers.
+- Then one f 1 ulp off at call 1388: stage dump: Y = data - log(SteadyState) differed in 164/384 entries: the loglinear steady state
+  was logged with Julia's log; now glibc's (both modes).
+- After: all 2138 calls identical; log density 1204.1185882279585, funcCount 2064 = Octave's.
+- Default mode, for the record: fs2000_ML now ends at 1204.2038 (2534 calls) and fs2000_ML_loglinear at 1204.2950 (before: 1193.93 /
+  1192.77, the second basin): the default-mode fixes (newrat operators, glibc functions, penalties) changed the path; not Octave's
+  path (the likelihood's last bits still differ there).

@@ -509,7 +509,7 @@ end
 Dynare's verdict on a point whose steady state or Jacobian is complex (see above); nothing when the complex evaluation is not
 available or finds nothing to reject (the caller then keeps its own rejection).
 """
-function _octave_complex_reject(m::Model, params::Vector{Float64}, exo::Vector{Float64}, ys_init::Vector{Float64}; solve_tolf=DYNARE_TOLF, check=true)
+function _octave_complex_reject(m::Model, params::Vector{Float64}, exo::Vector{Float64}, ys_init::Vector{Float64}; solve_tolf=DYNARE_TOLF, check=true, loglinear=false)
     mod = _octave_complex_module(m)
     mod === nothing && return nothing
     try
@@ -540,6 +540,14 @@ function _octave_complex_reject(m::Model, params::Vector{Float64}, exo::Vector{F
         end
         ysr = Float64[_ocre(v) for v in ys]
         any(isnan, ysr) && return 22, 0.1
+        if loglinear                                             # resol.m: info 26 before stochastic_solvers
+            mask = log_mask(m)
+            if any(.!(ysr[mask] .>= 1e-16))
+                pen = 0.0
+                for v in ysr; v < 1e-16 && (pen += v * v); end
+                return 26, pen
+            end
+        end
         yy = Vector{Any}(vcat(ysr, ysr, ysr))
         gv = Base.invokelatest(Base.invokelatest(getfield, mod, :dynamic_g1_c), yy, x, p, Vector{Any}(ysr))
         if any(v -> v isa _OC, gv)

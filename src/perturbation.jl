@@ -10,7 +10,9 @@ BlanchardKahnError(msg::AbstractString, penalty::Real) = BlanchardKahnError(Stri
 Base.showerror(io::IO, e::BlanchardKahnError) = print(io, "BlanchardKahnError: ", e.msg)
 struct LoglinearError <: Exception
     msg::String
+    penalty::Float64          # resol.m's info(2) = sum(ys(ys < 1e-16).^2) (NaN if not computed)
 end
+LoglinearError(msg::AbstractString) = LoglinearError(String(msg), NaN)
 Base.showerror(io::IO, e::LoglinearError) = print(io, "LoglinearError: ", e.msg)
 
 "Dynare's default: generalised eigenvalues below this in modulus count as stable."
@@ -245,7 +247,7 @@ function loglinearize(ys, G, H, mask)
         throw(LoglinearError("The loglinearization of the model cannot be performed, because the steady state is not strictly positive (variables at positions $bad)"))
     end
     d = [mask[i] ? ys[i] : 1.0 for i in eachindex(ys)]
-    log_ys = [mask[i] ? log(ys[i]) : ys[i] for i in eachindex(ys)]
+    log_ys = [mask[i] ? _mlog(ys[i]) : ys[i] for i in eachindex(ys)]          # dsge_likelihood.m: log(SteadyState(...)), glibc
     # stochastic_solvers.m: repmat(1./ys(k1),...) .* ghx .* repmat(ys(klag1)',...) and (1./ys) .* ghu, in this order
     invd = 1 ./ d
     log_ys, (invd .* G) .* d', invd .* H
@@ -275,9 +277,15 @@ function first_order(m::Model; ys=nothing, params=nothing, qz_criterium=nothing,
     ys = Vector{Float64}(ys)
     if loglinear
         mask = log_mask(m)
-        if any(.!(ys[mask] .> 0))
-            bad = [m.endo_names[i] for i in findall(mask .& .!(ys .> 0))]
-            throw(LoglinearError("The loglinearization of the model cannot be performed, because the steady state is not strictly positive: $(join(bad, ", "))"))
+        # resol.m: threshold 1e-16 on every variable but the lagged/leaded exogenous auxiliaries; info(1) = 26 with
+        # info(2) = sum(ys(ys < threshold).^2) over all variables (the estimation's penalty)
+        if any(.!(ys[mask] .>= 1e-16))
+            bad = [m.endo_names[i] for i in findall(mask .& .!(ys .>= 1e-16))]
+            pen = 0.0
+            for v in ys
+                v < 1e-16 && (pen += v * v)
+            end
+            throw(LoglinearError("The loglinearization of the model cannot be performed, because the steady state is not strictly positive: $(join(bad, ", "))", pen))
         end
     end
     n = m.n_endo

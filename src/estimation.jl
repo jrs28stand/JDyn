@@ -1232,7 +1232,8 @@ function _dsge_likelihood_body(est::Estimation, theta::AbstractVector; bounds=(e
             m_ = est.model
             chk = !(get(get(m_.options, "steady", Dict{String,Any}()), "steadystate.nocheck", false) == true)
             cr = _octave_complex_reject(m_, model_params(est, theta), Vector{Float64}(exo_steady(m_)), _initval_vector(m_);
-                                        solve_tolf=Float64(get(get(m_.options, "steady", Dict{String,Any}()), "solve_tolf", DYNARE_TOLF)), check=chk)
+                                        solve_tolf=Float64(get(get(m_.options, "steady", Dict{String,Any}()), "solve_tolf", DYNARE_TOLF)), check=chk,
+                                        loglinear=_est_flag(est.options["loglinear"]))
             cr === nothing || return reject(cr[1], isfinite(cr[2]) ? cr[2] : 0.1, "complex steady state or Jacobian (info $(cr[1]))")
         end
         if e isa SteadyStateError
@@ -1243,7 +1244,7 @@ function _dsge_likelihood_body(est::Estimation, theta::AbstractVector; bounds=(e
             code = occursin("0/0", e.msg) ? 7 : occursin("rank condition", e.msg) ? 5 : occursin("indeterminacy", e.msg) ? 4 : 3
             return reject(code, code == 7 ? 0.1 : pen, "solution: $(e.msg)")
         elseif e isa LoglinearError
-            return reject(22, 0.1, "steady state: $(e.msg)")
+            return reject(26, isfinite(e.penalty) ? e.penalty : 0.1, "steady state: $(e.msg)")
         elseif e isa DomainError || e isa LinearAlgebra.SingularException || e isa LinearAlgebra.LAPACKException
             return reject(22, 0.1, "steady state or solution: $(sprint(showerror, e))")
         end
