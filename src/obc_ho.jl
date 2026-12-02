@@ -881,7 +881,6 @@ function obc_ho_simulate(h::ObcHO, shocks::AbstractMatrix; init=nothing)
 end
 
 # ------------------------------------------------------------------------------------ entry point (simulate with obc_order / obc_cubature)
-const _OBC_HO_CACHE = WeakKeyDict{Occbin,Dict{Any,Any}}()
 
 "The `obc_order` value as an Int (1 or 2)."
 function _obc_order(x)
@@ -936,7 +935,7 @@ function _simulate_obc_ho(ob::Occbin, shocks_in::AbstractMatrix; horizon::Intege
                cubature_milp_time_limit=milp_time_limit, cubature_failure_tolerance=failure_tolerance,
                cubature_undecided_tolerance=undecided_tolerance, cubature_undecided_min_points=undecided_min_points,
                cubature_undecided_period_tolerance=undecided_period_tolerance, cubature_undecided_run_start=undecided_run_start)
-    h = get!(mk, get!(() -> Dict{Any,Any}(), _OBC_HO_CACHE, ob), key)
+    h = get!(mk, get!(() -> Dict{Any,Any}(), ob.extra, :ho_cache)::Dict{Any,Any}, key)
     foreach(k -> h.stats[k] = 0, keys(h.stats))
     y0 = init === nothing || isempty(init) ? nothing : Float64.(vec(collect(init)))
     y0 === nothing || length(y0) == n || throw(ArgumentError("init needs $n values (declaration order)"))

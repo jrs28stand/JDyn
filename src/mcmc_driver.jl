@@ -69,7 +69,7 @@ may pass Dynare's. `tune_jscale` is the target acceptance rate of `mh_tune_jscal
 function sample_mcmc(est::Estimation; method=nothing, replic=nothing, nblocks=nothing, mode=nothing, cov=nothing, jscale=nothing,
                      seed=0, x0=nothing, drop=nothing, init_scale_factor=nothing, jumping_covariance=nothing, previous=nothing,
                      rng=nothing, sampler_options=nothing, tune_jscale=nothing, tune_guess=nothing, tune_rng=nothing,
-                     sampler_bounds=nothing, kernel_bounds=nothing, rotation=nothing, modes=nothing, mode_compute_ran=false)
+                     sampler_bounds=nothing, kernel_bounds=nothing, rotation=nothing, modes=nothing, mode_compute_ran=false, snapshots=nothing)
     o = est.options
     is_bayesian(est.prior) || throw(EstimationError("the sampler needs priors"))
     method = String(method === nothing ? get(o, "posterior_sampling_method", RWMH) : method)
@@ -238,6 +238,10 @@ function sample_mcmc(est::Estimation; method=nothing, replic=nothing, nblocks=no
     chol_prop = d === nothing ? nothing : d * Diagonal(js)
     draws = zeros(nblocks, replic, npar); logpo = zeros(nblocks, replic); acc = zeros(nblocks, replic); neval = zeros(nblocks, replic)
     prior_flags = fill(_est_flag(get(opts, "use_prior_draws", false)), nblocks)
+    # `snapshots`: draw counts (of this call) at which the generator states of every chain are kept (the files of Dynare's sampler
+    # each hold the states at their end: src/mh_session.jl); a vector for all chains or one vector per chain
+    snaps = snapshots === nothing ? nothing : (eltype(snapshots) <: Integer ? [Int.(snapshots) for _ in 1:nblocks] : [Int.(s) for s in snapshots])
+    snapshot_states = snaps === nothing || kind != :octave ? nothing : [ChainSeeds[] for _ in 1:nblocks]
     for j in 1:nblocks
         r = chain_rng[j]
         x = copy(starts[j, :]); lp = lp0[j]
@@ -281,6 +285,8 @@ function sample_mcmc(est::Estimation; method=nothing, replic=nothing, nblocks=no
                 end
             end
             draws[j, t, :] = x; logpo[j, t] = lp; acc[j, t] = a; neval[j, t] = ne
+            snapshot_states === nothing || t in snaps[j] || continue
+            snapshot_states === nothing || push!(snapshot_states[j], seeds_of(r))
         end
     end
     info = Dict{Symbol,Any}(:method => method, :jscale => base, :jscale_vector => Float64.(js), :sampler_options => opts,
@@ -293,6 +299,7 @@ function sample_mcmc(est::Estimation; method=nothing, replic=nothing, nblocks=no
     if kind == :octave
         info[:last_seeds] = ChainSeeds[seeds_of(r) for r in chain_rng]
         info[:initial_seeds] = initial_seeds
+        snapshot_states === nothing || (info[:snapshots] = snapshot_states)
     end
     X0 = starts
     if previous !== nothing

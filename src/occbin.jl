@@ -124,6 +124,9 @@ mutable struct Occbin
     n_exo::Int
     regimes::Dict{Tuple,Any}
     cons::Vector{_Constraint}
+    # caches whose values reach this object (a regime formulation object, an LCP object hold `ob`): kept here, not in a
+    # WeakKeyDict keyed by `ob`, where such a value keeps its own key alive for ever (docs/MEMSAVE.md)
+    extra::Dict{Symbol,Any}
 end
 
 function Occbin(m::Model; params=nothing, qz_criterium=nothing)
@@ -141,7 +144,7 @@ function Occbin(m::Model; params=nothing, qz_criterium=nothing)
     base[switch] .= 0.0
     ys, p = steady_state(m; params=base)
     ref = first_order(m; ys=ys, params=p, loglinear=false, qz_criterium=qz_criterium)       # the piecewise rules are in levels
-    ob = Occbin(m, names, k, switch, ys, p, ref, ref.G, ref.H, m.n_endo, m.n_exo, Dict{Tuple,Any}(), _Constraint[])
+    ob = Occbin(m, names, k, switch, ys, p, ref, ref.G, ref.H, m.n_endo, m.n_exo, Dict{Tuple,Any}(), _Constraint[], Dict{Symbol,Any}())
     _compile_constraints!(ob)
     ob
 end

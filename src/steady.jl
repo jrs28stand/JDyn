@@ -152,7 +152,7 @@ function steady_state(m::Model; params=nothing, guess=nothing, tol=nothing, chec
     tol = tol === nothing ? Float64(get(so, "solve_tolf", DYNARE_TOLF)) : tol
     check = check === nothing ? !(get(so, "steadystate.nocheck", false) == true) : check
     honoured = Set(["solve_tolf", "steadystate.nocheck", "homotopy_mode", "homotopy_steps"])
-    Int(get(so, "solve_algo", 4)) in (4, 9, 13, 14) && union!(honoured, ["solve_algo", "solve_tolx", "steady.maxit"])
+    Int(get(so, "solve_algo", 4)) in (2, 4, 9, 13, 14) && union!(honoured, ["solve_algo", "solve_tolx", "steady.maxit"])
     warn_unused(m, "steady", honoured, "steady_state")
     params = params === nothing ? copy(m.params) : Vector{Float64}(params)
     x = exo === nothing ? exo_steady(m) : Vector{Float64}(exo)
@@ -392,7 +392,8 @@ function _dynare_solve(fun, jac, x0::Vector{Float64}; tolf, tolx, maxit, rng=Ran
             end
         end
         if blockcolumns >= blocklength
-            x, errorflag = _dynare_trust_region(fun, jac, x, j1[j], j2[j]; tolf=tolf, tolx=tolx, maxiter=maxit)
+            x, errorflag = algo == 2 ? _dynare_solve1(fun, jac, x, j1[j], j2[j]; tolf=tolf, tolx=tolx, maxit=maxit) :
+                           _dynare_trust_region(fun, jac, x, j1[j], j2[j]; tolf=tolf, tolx=tolx, maxiter=maxit)
             errorflag && return x, false, srows, moved, :failed
             append!(srows, j1[j]); append!(moved, j2[j])
         else
@@ -401,7 +402,8 @@ function _dynare_solve(fun, jac, x0::Vector{Float64}; tolf, tolx, maxit, rng=Ran
     end
     fvec = fun(x)
     if !(maximum(abs, fvec; init=0.0) <= tolf)
-        x, errorflag = _dynare_trust_region(fun, jac, x, collect(1:nn), collect(1:nn); tolf=tolf, tolx=tolx, maxiter=maxit)
+        x, errorflag = algo == 2 ? _dynare_solve1(fun, jac, x, collect(1:nn), collect(1:nn); tolf=tolf, tolx=tolx, maxit=maxit) :
+                       _dynare_trust_region(fun, jac, x, collect(1:nn), collect(1:nn); tolf=tolf, tolx=tolx, maxiter=maxit)
         errorflag && return x, false, srows, moved, :failed
         srows = collect(1:nn); moved = collect(1:nn)
     end
@@ -412,7 +414,7 @@ function _solve_static(m::Model, y0, x, params; tolf=DYNARE_TOLF, tolx=eps(Float
     f(y) = static_resid(m, y, x, params)
     jac(y) = static_jac(m, y, x, params)
     y0 = Vector{Float64}(y0)
-    if algo in (9, 13, 14)
+    if algo in (2, 9, 13, 14)
         # Dynare's solvers as they are: no polishing, no fallback (an explicit solve_algo is the user's request)
         fs(y) = try; f(y); catch e; e isa DomainError ? fill(NaN, length(y)) : rethrow(); end
         js(y) = try; jac(y); catch e; e isa DomainError ? fill(NaN, length(y), length(y)) : rethrow(); end
@@ -420,7 +422,7 @@ function _solve_static(m::Model, y0, x, params; tolf=DYNARE_TOLF, tolx=eps(Float
         ok || throw(SteadyStateError("steady state not found with solve_algo=$algo (Dynare's dynare_solve reports an error: Impossible to find the steady state; the guess values may be too far from the solution)"))
         return ys
     end
-    algo in (4, 9, 13, 14) || (algo = 4)          # other values were warned about by steady_state: the default solver is used
+    algo in (2, 4, 9, 13, 14) || (algo = 4)          # other values were warned about by steady_state: the default solver is used
     # Dynare's solve_algo = 4 first; the old robust search below is only used where it fails
     ys, ok, srows, moved, why = try
         _dynare_solve(f, jac, y0; tolf=tolf, tolx=tolx, maxit=maxit, rng=dynare_rng(m), factor=factor)

@@ -196,6 +196,23 @@ Precedence: `steady_state_fn=` keyword, then a `steady_state_model` block, then 
 `_steadystate.m` (when both files exist the `.jl` is used and one warning names both). An error in the file is a
 `SteadyStateError` naming the file and line.
 
+## Dynare bugs JDyn corrects
+
+Where Dynare 7.2 has a known bug, JDyn gives the corrected result by default; `dynare(...; replicate_dynare_bugs=true)` (or the same
+keyword to `smooth`) reproduces Dynare's output instead. The list (more detail in docs/STATUS.md):
+
+- Multivariate diffuse smoother (`kalman_algo=3`) when a period of the diffuse phase has no observation or a zero `F_inf`: Dynare drops
+  terms of the backward recursion; JDyn uses the textbook recursion (equal to Dynare's `kalman_algo=4`).
+- `filter_initial_state`: Dynare centres the smoothed period-0 state on `T a` instead of the prescribed `a` (later periods unaffected);
+  with the diffuse filter it also applies `T` twice to the prescribed state (`T T a` as the first forecast).
+- `forecast` after estimation with `prefilter` or `observation_trends`: Dynare adds the data mean / trend to the mean forecast of the
+  observed variables but not to `HPDinf` / `HPDsup` (the interval is centred on the steady state); JDyn shifts the interval with the mean.
+- `mh_recover`: Dynare stores the acceptance ratio in `record.FunctionEvalPerIteration` of a recovered chain (history file); JDyn stores
+  the function evaluations per iteration.
+- `oo_.posterior.metropolis.mean` (GetPosteriorMeanVariance.m): when the kept part of a draws file is a single draw, Dynare adds
+  `sum(x2)'` (a scalar, the sum over the parameters) to every element of the mean; JDyn adds the vector of draws.
+- OccBin and further defects listed in docs/STATUS.md (`simul_check_ahead_periods`, `occbin.irf`, `occbin_write_regimes(periods=...)`, ...).
+
 ## Tests
 
 `julia --project=. test/runtests.jl` (about 4 minutes). The references are pydyn's (Dynare 7.2 run under

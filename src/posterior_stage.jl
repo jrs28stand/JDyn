@@ -4,7 +4,14 @@
 
 "Convergence diagnostics of the chains into `oo_.convergence` (Dynare: `mcmc_diagnostics.m`, skipped by `nodiagnostic`)."
 function _posterior_diagnostics!(ws, est::Estimation, mc::MCMCResult)
-    store_convergence!(ws.oo_, mcmc_diagnostics(est, mc))
+    cd = mcmc_diagnostics(est, mc)
+    store_convergence!(ws.oo_, cd)
+    # mcmc_diagnostics.m: record.InefficiencyFactorsPerBlock of the last history file (before the 2000-draws test)
+    try
+        mh_store_inefficiency!(est.model, cd.inefficiency_factors)
+    catch e
+        @warn "estimation: the inefficiency factors could not be stored in the history file" exception = e
+    end
     nothing
 end
 

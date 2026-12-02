@@ -39,10 +39,7 @@ function mode_from_file(est::Estimation, name::AbstractString)
     if est.options["cova_compute"] != 0
         hh === nothing && throw(EstimationError("mode_file $name has no Hessian (variable hh): use cova_compute=0 or a mode file written with the Hessian"))
         out.hessian = Matrix{Float64}(hh)
-        if all(isfinite, hh) && all(>(0), diag(hh))
-            out.inv_hessian = inverse_hessian(hh)
-            any(<=(0), diag(out.inv_hessian)) && (out.inv_hessian = nothing)
-        end
+        _set_inv_hessian!(out, out.hessian)
         out.inv_hessian !== nothing && is_bayesian(est.prior) && (out.laplace = laplace(est, x, out.inv_hessian))
     end
     out
@@ -50,24 +47,10 @@ end
 
 "The earlier MCMC of `load_mh_file` as an MCMCResult (Dynare's `load_last_mh_history_file` and the `_mh<k>_blck<j>` files)."
 function load_previous_mcmc(est::Estimation)
-    m = est.model
-    rec = load_last_mh_history(m)
+    rec = load_last_mh_history(est.model)
     (!isnan(rec.concluded) && rec.concluded == 0) &&
         throw(EstimationError("You are trying to load an MCMC that did not finish successfully. Please use mh_recover."))
-    draws, lp = load_mh_draws(m, rec.nblck, Int(sum(rec.mhdraws[:, 2])))
-    size(draws, 3) == est.n || throw(EstimationError("load_mh_file: the stored draws are for $(size(draws, 3)) parameters, the model estimates $(est.n)"))
-    info = Dict{Symbol,Any}(:method => rec.sampler, :loaded => true)
-    if rec.last_seeds !== nothing
-        info[:last_seeds] = rec.last_seeds
-    end
-    if !isempty(rec.proposal_covariance) && !isempty(rec.proposal_scale)
-        info[:proposal_chol] = rec.proposal_covariance
-        info[:jscale_vector] = rec.proposal_scale
-        info[:jscale] = rec.proposal_scale[1]
-    end
-    x0 = size(rec.initial_parameters, 2) == est.n ? rec.initial_parameters : draws[:, 1, :]
-    acc = isempty(rec.acceptance) ? fill(NaN, rec.nblck) : rec.acceptance
-    MCMCResult(draws, lp, acc, est.names, x0, est.options["mh_drop"], falses(rec.nblck, size(draws, 2)), nothing, info), rec
+    mh_chains_from_files(est, rec), rec
 end
 
 """
@@ -82,7 +65,8 @@ function _mcmc_block!(ws, m::Model, est::Estimation, mode, vl, seed)
     kind = _mcmc_kind(est, nothing)
     sd = kind == :octave ? _ws_seed(ws) : seed
     load_mh = _est_flag(get(o, "load_mh_file", false))
-    _est_flag(get(o, "mh_recover", false)) && throw(EstimationError("mh_recover (recovering a crashed MCMC from its temporary files) is not implemented; use load_mh_file to continue a finished one"))
+    recover = _est_flag(get(o, "mh_recover", false))
+    bugs = _optb(ws, "replicate_dynare_bugs", false)
     mhm = NaN
     local mc, smc
     smc = nothing
@@ -91,35 +75,65 @@ function _mcmc_block!(ws, m::Model, est::Estimation, mode, vl, seed)
         mc = as_mcmc(smc)
     else
         previous = nothing; rec = nothing
-        if load_mh
-            previous, rec = load_previous_mcmc(est)
-        end
-        jcov = String(get(o, "mcmc_jumping_covariance", "hessian"))
-        spec = _kv_dict(_estopt(est, "posterior_sampler_options", nothing))
-        plain = method == RWMH && kind == :julia && previous === nothing && jcov == "hessian" && mode isa ModeResult &&
-                mode.inv_hessian !== nothing && _tune_target(o) === nothing && get(spec, "proposal_distribution", "rand_multivariate_normal") == "rand_multivariate_normal" &&
-                !_est_flag(get(spec, "use_mh_covariance_matrix", 0)) && !haskey(spec, "scale_file")
-        if plain          # the default sampler with Julia's generators: JDyn's original chains (sample_posterior)
-            mc = sample_posterior(est; mode=mode, seed=seed)
-            js, base = JDyn.jscale(est)
-            mc.info[:method] = RWMH; mc.info[:jscale_vector] = js; mc.info[:jscale] = base
-            mc.info[:proposal_chol] = Matrix(cholesky(Symmetric(Matrix{Float64}(mode.inv_hessian))).U)
-        else
-            mc = sample_mcmc(est; mode=mode, previous=previous, seed=sd, rng=kind)
-            # Dynare's chains draw from the global stream (re-seeded for each block): what follows the sampler (the sub-sample of draws,
-            # the forecast shocks of the posterior stage) continues from the state the last chain ended in
+        replic = Int(o["mh_replic"])
+        o["MaxNumberOfBytes"] = Float64(_optf(ws, "MaxNumberOfBytes", 1e8))        # options_.MaxNumberOfBytes: the size of the files
+        max_nruns = _max_nruns(o, est.n)
+        takes(fline, newfile, n) = cumsum([s[3] for s in _mh_segments(n, max_nruns, fline, newfile)])
+        if recover
+            # posterior_sampler_initialization.m: the chains that stopped are run again from the last draw saved, with the generator state saved with it
+            rec = load_last_mh_history(m)
+            plan = mh_prepare_recover!(est, rec, replic, max_nruns, method; bugs=bugs)
+            sampler = (prev, n, bounds) -> sample_mcmc(est; mode=mode, previous=prev, replic=n, seed=sd, rng=kind, snapshots=bounds)
+            fs = mh_run_recover!(est, rec, plan, sampler)
+            mc = mh_chains_from_files(est, rec)
             g = dynare_rng(ws)
-            if kind == :octave && g isa OctaveRNG && !isempty(get(mc.info, :last_seeds, ChainSeeds[]))
-                ls = mc.info[:last_seeds][end]
-                octave_set_state!(g.u, ls.unifor); octave_set_state!(g.n, ls.normal)
+            kind == :octave && g isa OctaveRNG && fs !== nothing && (octave_set_state!(g.u, fs.unifor); octave_set_state!(g.n, fs.normal))
+        else
+            if load_mh
+                previous, rec = load_previous_mcmc(est)
+            end
+            jcov = String(get(o, "mcmc_jumping_covariance", "hessian"))
+            spec = _kv_dict(_estopt(est, "posterior_sampler_options", nothing))
+            plain = method == RWMH && kind == :julia && previous === nothing && jcov == "hessian" && mode isa ModeResult &&
+                    mode.inv_hessian !== nothing && _tune_target(o) === nothing && get(spec, "proposal_distribution", "rand_multivariate_normal") == "rand_multivariate_normal" &&
+                    !_est_flag(get(spec, "use_mh_covariance_matrix", 0)) && !haskey(spec, "scale_file")
+            plan = nothing
+            if load_mh && replic > 0
+                plan = mh_prepare_load!(est, rec, replic, rec.nblck, max_nruns, method)
+            end
+            if plain          # the default sampler with Julia's generators: JDyn's original chains (sample_posterior)
+                mc = sample_posterior(est; mode=mode, seed=seed)
+                js, base = JDyn.jscale(est)
+                mc.info[:method] = RWMH; mc.info[:jscale_vector] = js; mc.info[:jscale] = base
+                mc.info[:proposal_chol] = Matrix(cholesky(Symmetric(Matrix{Float64}(mode.inv_hessian))).U)
+            else
+                snapshots = replic == 0 ? nothing : plan === nothing ? takes(1, 1, replic) : [s[3] for s in plan.segs] |> cumsum
+                mc = sample_mcmc(est; mode=mode, previous=previous, seed=sd, rng=kind, snapshots=snapshots)
+                # Dynare's chains draw from the global stream (re-seeded for each block): what follows the sampler (the sub-sample of draws,
+                # the forecast shocks of the posterior stage) continues from the state the last chain ended in
+                g = dynare_rng(ws)
+                if kind == :octave && g isa OctaveRNG && !isempty(get(mc.info, :last_seeds, ChainSeeds[]))
+                    ls = mc.info[:last_seeds][end]
+                    octave_set_state!(g.u, ls.unifor); octave_set_state!(g.n, ls.normal)
+                end
+            end
+            if replic > 0
+                try
+                    if load_mh
+                        mh_write_load!(est, rec, mc, replic, plan)
+                    else
+                        mh_write_new!(est, mc, replic, max_nruns)
+                    end
+                catch e
+                    @warn "estimation: the MH files could not be written" exception = e
+                end
             end
         end
-        if o["mh_replic"] > 0
-            try
-                write_mh_files(m, mc, mc.info; previous=rec, new_draws=Int(o["mh_replic"]))
-            catch e
-                @warn "estimation: the MH files could not be written" exception = e
-            end
+        # CutSample.m: the burn-in in the history file (every run that has MH files)
+        try
+            mh_cut_sample!(est, o["mh_drop"])
+        catch e
+            @warn "estimation: CutSample could not update the history file" exception = e
         end
     end
     _memtrace("after sampler")
@@ -130,7 +144,7 @@ function _mcmc_block!(ws, m::Model, est::Estimation, mode, vl, seed)
         _optb(ws, "nodiagnostic", false) || _posterior_diagnostics!(ws, est, mc)
     end
     _memtrace("after diagnostics")
-    _store_posterior_statistics!(oo, est, mc, post, mhm)
+    _store_posterior_statistics!(oo, est, mc, post, mhm; maxbytes=_optf(ws, "MaxNumberOfBytes", 1e8), bugs=_optb(ws, "replicate_dynare_bugs", false))
     MD = oo["MarginalDensity"]
     if smc !== nothing
         haskey(MD, "ModifiedHarmonicMean") && delete!(MD, "ModifiedHarmonicMean")

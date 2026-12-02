@@ -634,11 +634,14 @@ function _estimation!(ws::DynareWorkspace, st, var_list, data, seed, options)
             end
             cova = o["cova_compute"] != 0
             opt.mode = _col(mode.x)
-            opt.Variance = (cova && mode.inv_hessian !== nothing) ? Matrix{Float64}(mode.inv_hessian) : zeros(0, 0)
+            # a Hessian that is not positive definite: Dynare still stores invhess (complex for a negative diagonal element of the Hessian)
+            opt.Variance = !cova ? zeros(0, 0) : mode.inv_hessian !== nothing ? Matrix{Float64}(mode.inv_hessian) :
+                           mode.inv_hessian_dyn !== nothing ? mode.inv_hessian_dyn : zeros(0, 0)
             opt.log_density = from_file ? zeros(0, 0) : mode.log_posterior     # Dynare has no fval with a mode file
             P.optimization = opt
             cova && mode.inv_hessian === nothing && @warn "estimation: the Hessian at the mode is not positive definite (check_hessian_at_the_mode.m): no standard errors, no Laplace approximation"
-            stdh = (cova && mode.inv_hessian !== nothing) ? mode_std(mode) : fill(NaN, est.n)
+            stdh = !cova ? fill(NaN, est.n) : mode.inv_hessian !== nothing ? mode_std(mode) :
+                   mode.inv_hessian_dyn !== nothing ? dynare_std(mode.inv_hessian_dyn) : fill(NaN, est.n)
             tag = bayes ? "posterior" : "mle"
             _fill_by_name!(oo, tag * "_mode", est, mode.x)
             _fill_by_name!(oo, tag * "_std_at_mode", est, stdh)
@@ -730,11 +733,13 @@ GetPosteriorMeanVariance.m, the Metropolis branch: mean and variance updated fil
 each file's draws demeaned with the updated mean. This is not the plain variance of the kept draws (it differs by about 1e-7 relative for a few
 thousand draws), and `oo_.posterior.metropolis.Variance` of Dynare is this quantity.
 """
-function _mh_mean_variance(mc::MCMCResult)
+function _mh_mean_variance(mc::MCMCResult; maxbytes::Real=1e8, bugs::Bool=false)
     nb, T, npar = size(mc.draws)
-    maxn = Int(ceil(1e8 / (npar + 2) / 8))
+    maxn = Int(ceil(maxbytes / (npar + 2) / 8))
     drop = mc.drop * T
-    mu = zeros(npar); V = zeros(npar, npar); nk = 0
+    # Dynare starts from the scalar mean 0. With replicate_dynare_bugs a file whose kept part is one draw adds `sum(x2)'` (a scalar,
+    # the sum over the parameters) to every element of the mean; corrected by default
+    mu = bugs ? 0.0 : zeros(npar); V = zeros(npar, npar); nk = 0
     for b in 1:nb
         nblock = 0
         for lo in 1:maxn:T
@@ -747,8 +752,9 @@ function _mh_mean_variance(mc::MCMCResult)
             first = nblock < drop ? Int(ceil(drop - nblock + 1)) : 1
             x2 = mc.draws[b, lo+first-1:hi, :]
             nf = size(x2, 1)
-            mu = (nk .* mu .+ vec(_seqsum_cols(x2))) ./ (nk + nf)
-            xd = x2 .- mu'
+            sx = (bugs && nf == 1) ? sum(x2) : vec(_seqsum_cols(x2))
+            mu = (nk .* mu .+ sx) ./ (nk + nf)
+            xd = x2 .- (mu isa Number ? mu : mu')
             V = (nk .* V .+ xd' * xd) ./ (nk + nf)
             nblock += nfile; nk += nf
         end
@@ -758,7 +764,7 @@ end
 _seqsum_cols(x) = [(s = 0.0; for i in axes(x, 1); s += x[i, j]; end; s) for j in axes(x, 2)]
 
 "oo_.posterior_mean ... and oo_.posterior.metropolis after an MCMC run (GetPosteriorParametersStatistics.m, GetPosteriorMeanVariance.m)."
-function _store_posterior_statistics!(oo::MStruct, est::Estimation, mc::MCMCResult, post, mhm)
+function _store_posterior_statistics!(oo::MStruct, est::Estimation, mc::MCMCResult, post, mhm; maxbytes::Real=1e8, bugs::Bool=false)
     names = est.names
     nm(f) = Float64[f(post[n]) for n in names]
     _fill_by_name!(oo, "posterior_mean", est, nm(p -> p.mean))
@@ -773,7 +779,8 @@ function _store_posterior_statistics!(oo::MStruct, est::Estimation, mc::MCMCResu
     MD = get(oo, "MarginalDensity", nothing)
     MD isa MStruct || (MD = MStruct(); oo.MarginalDensity = MD)
     MD.ModifiedHarmonicMean = mhm
-    mu, V = _mh_mean_variance(mc)
+    mu, V = _mh_mean_variance(mc; maxbytes, bugs)
+    mu isa Number && (mu = fill(mu, est.n))
     M = MStruct()
     M.mean = _col(mu)
     M.Variance = V
@@ -897,7 +904,7 @@ function _estimation_forecast!(ws, m, est, theta, res, vl)
         _opti(ws, "mode_compute", 5) == 0 && return         # Dynare forecasts at the initial values only with `smoother`
         sm = smooth(m; estimation=est, theta=theta)
     end
-    fc = forecast(sm, m; periods=nf, conf_sig=Float64(_optf(ws, "forecasts.conf_sig", 0.9)), var_list=String.(collect(vl)))
+    fc = forecast(sm, m; periods=nf, conf_sig=Float64(_optf(ws, "forecasts.conf_sig", 0.9)), var_list=String.(collect(vl)), replicate_dynare_bugs=_optb(ws, "replicate_dynare_bugs", false))
     ws.oo_.forecast = forecast_struct(fc)
     nothing
 end

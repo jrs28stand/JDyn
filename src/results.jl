@@ -930,6 +930,9 @@ function _dynare(modfile::AbstractString, @nospecialize(output), @nospecialize(s
                  @nospecialize(particle_rng), @nospecialize(mcmc_rng), @nospecialize(_json_dir), plots::Bool, display::Union{Symbol,Bool}, plots_backend::Symbol,
                  random::Symbol, graphics::Union{Nothing,Symbol}, @nospecialize(kw))
     random in (:julia, :octave) || throw(ArgumentError("random must be :julia (default) or :octave"))
+    # dynare(file; replicate_dynare_bugs=true) = options_.replicate_dynare_bugs = true before the file runs (Dynare's defects reproduced)
+    rdb = get(kw, :replicate_dynare_bugs, nothing)
+    rdb === nothing || (kw = [p for p in pairs(kw) if first(p) !== :replicate_dynare_bugs])
     dispres = _resolve_display(display)                    # :auto -> shown only in an interactive session
     if output === nothing
         # derivatives up to the highest order a stoch_simul statement asks for (Dynare's default is 2)
@@ -947,6 +950,7 @@ function _dynare(modfile::AbstractString, @nospecialize(output), @nospecialize(s
         ws.oo_.dynare_version = "7.2"
         ws.oo_.steady_state = zeros(m.n_endo, 1)           # the driver's `oo_.steady_state = zeros(endo_nbr, 1)`; initval and steady fill it
         ws.oo_.exo_steady_state = zeros(m.n_exo, 1)
+        rdb === true && _setpath!(ws.options_, "replicate_dynare_bugs", true)
         ws.state[:matlab_options] = Dict{String,Any}()
         ws.state[:modfile] = abspath(modfile)
         _install_estimation_globals!(ws)

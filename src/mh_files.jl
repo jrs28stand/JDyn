@@ -95,10 +95,11 @@ end
 seeds_of(r::OctaveRNG) = ChainSeeds(octave_state(r.u), octave_state(r.n))
 
 """
-Dynare's `record` of an MH run: the last history file. `draws_per_session` is the `MhDraws` matrix (draws, files, lines in
-the last file) of every session.
+Dynare's `record` of an MH run: the last history file, with every field Dynare keeps (`write_mh_history_file.m`,
+`update_last_mh_history_file.m`, `CutSample.m`, `mcmc_diagnostics.m`). `mhdraws` is the `MhDraws` matrix (draws, files, lines in the
+last file) of every session.
 """
-struct MHRecord
+mutable struct MHRecord
     sampler::String
     nblck::Int
     mhdraws::Matrix{Float64}
@@ -117,8 +118,10 @@ struct MHRecord
     last_file::Int
     last_line::Int
     id::Int
+    keeped::Union{Nothing,NamedTuple{(:first_file, :first_line, :distribution),Tuple{Float64,Float64,Union{Nothing,Matrix{Float64}}}}}   # KeepedDraws (CutSample.m)
+    inefficiency::Union{Nothing,Matrix{Float64}}                  # InefficiencyFactorsPerBlock (mcmc_diagnostics.m)
+    initial_first::Bool          # InitialSeeds fields in the order of a new run (Unifor, Normal, global_stream, algo)
 end
-
 _seedstruct(x, nb) = begin
     x === nothing && return nothing
     out = ChainSeeds[]
@@ -140,6 +143,11 @@ _seedstruct(x, nb) = begin
     out
 end
 
+function _keeped(x)
+    x isa AbstractDict || return nothing
+    (first_file=Float64(only(x["FirstMhFile"])), first_line=Float64(only(x["FirstLine"])),
+     distribution=haskey(x, "Distribution") ? _matmat(x["Distribution"]) : nothing)
+end
 _vecf(x) = x isa AbstractArray ? vec(Float64.(x)) : Float64[x]
 _matmat(x) = x isa AbstractMatrix ? Matrix{Float64}(x) : x isa Number ? fill(Float64(x), 1, 1) : x isa AbstractVector ? reshape(Float64.(x), :, 1) : zeros(0, 0)
 
@@ -169,7 +177,9 @@ function load_last_mh_history(m::Model; dir=mh_directory(m))
              _seedstruct(getv("LastSeeds"), nb), _seedstruct(getv("InitialSeeds"), nb),
              _matmat(getv("ProposalCovariance", zeros(0, 0))), _vecf((getv("ProposalScaleVec", Float64[]))),
              _vecf((getv("AcceptanceRatio", Float64[]))), _vecf((getv("FunctionEvalPerIteration", Float64[]))),
-             Float64(only(getv("MCMCConcludedSuccessfully", NaN))), Int(only(r["LastFileNumber"])), Int(only(r["LastLineNumber"])), id)
+             Float64(only(getv("MCMCConcludedSuccessfully", NaN))), Int(only(r["LastFileNumber"])), Int(only(r["LastLineNumber"])), id,
+             _keeped(getv("KeepedDraws")), haskey(r, "InefficiencyFactorsPerBlock") ? _matmat(r["InefficiencyFactorsPerBlock"]) : nothing,
+             size(_matmat(r["MhDraws"]), 1) == 1)
 end
 
 """
@@ -186,7 +196,7 @@ function load_mh_draws(m::Model, nblck::Int, nfiles::Int; dir=mh_directory(m))
             f = joinpath(dir, "$(m.name)_mh$(k)_blck$(j).mat")
             isfile(f) || throw(EstimationError("load_mh_file: the file $f is missing (use mh_recover?)"))
             d = MAT.matread(f)
-            push!(xs, Matrix{Float64}(d["x2"])); push!(ls, vec(Float64.(d["logpo2"])))
+            push!(xs, _matmat(d["x2"])); push!(ls, _vecf(d["logpo2"]))
         end
         push!(X, xs); push!(L, ls)
     end
@@ -197,80 +207,4 @@ function load_mh_draws(m::Model, nblck::Int, nfiles::Int; dir=mh_directory(m))
         draws[j, :, :] = reduce(vcat, X[j]); lp[j, :] = reduce(vcat, L[j])
     end
     draws, lp
-end
-
-_seed_dict(s::ChainSeeds, algo="mt19937ar") =
-    Dict{String,Any}("Unifor" => UInt32.(s.unifor), "Normal" => UInt32.(s.normal), "algo" => algo, "global_stream" => zeros(0, 0))
-
-"""
-    write_mh_files(m, mc::MCMCResult, info; previous, new_draws, dir)
-
-Writes one session as Dynare does (posterior_sampler_core.m): files `<fname>_mh<k>_blck<j>.mat` (x2, logpo2, LastSeeds and the
-acceptance counters) of at most `MAX_nruns` draws each, the draws of a continued run (`previous`, the record of the loaded run)
-appended to the last file of the earlier one when it is not full, and a new history file with the updated `record`.
-`mc` holds all draws (earlier and new); `new_draws` of them are new.
-"""
-function write_mh_files(m::Model, mc, info; dir=mh_directory(m), previous::Union{Nothing,MHRecord}=nothing, new_draws::Int=size(mc.draws, 2))
-    mkpath(dir)
-    nb, T, npar = size(mc.draws)
-    max_nruns = ceil(1e8 / (npar + 2) / 8)
-    maxn = Int(max_nruns)
-    nprev = T - new_draws
-    if previous === nothing
-        first_file, first_line = 1, 1
-        for i in _history_files(dir, m.name)
-            rm(joinpath(dir, "$(m.name)_mh_history_$(i).mat"); force=true)
-        end
-        for f in readdir(dir)
-            occursin(Regex("^" * m.name * "_mh\\d+_blck\\d+\\.mat\$"), f) && rm(joinpath(dir, f); force=true)
-        end
-    elseif previous.last_line < maxn
-        first_file, first_line = previous.last_file, previous.last_line + 1
-    else
-        first_file, first_line = previous.last_file + 1, 1
-    end
-    feval = Float64.(get(info, :feval, fill(1.0, nb)))
-    lastfile = first_file; lastline = 0
-    for j in 1:nb
-        pos = nprev + 1; fl = first_line; f = first_file
-        while pos <= T
-            take = min(maxn - fl + 1, T - pos + 1)
-            rows = (pos-(fl-1)):(pos+take-1)
-            sd = Dict{String,Any}()
-            if pos + take > T && haskey(info, :last_seeds)
-                sd["file$(f)"] = Dict{String,Any}("Unifor" => UInt32.(info[:last_seeds][j].unifor), "Normal" => UInt32.(info[:last_seeds][j].normal),
-                                                  "algo" => "mt19937ar", "global_stream" => zeros(0, 0))
-            end
-            nacc = sum(mc.accepted[j, pos:pos+take-1])
-            MAT.matwrite(joinpath(dir, "$(m.name)_mh$(f)_blck$(j).mat"),
-                         Dict{String,Any}("x2" => mc.draws[j, rows, :], "logpo2" => reshape(mc.log_posterior[j, rows], :, 1), "LastSeeds" => sd,
-                                          "accepted_draws_this_chain" => Float64(sum(mc.accepted[j, nprev+1:T])),
-                                          "accepted_draws_this_file" => Float64(nacc),
-                                          "feval_this_chain" => feval[j] * new_draws, "feval_this_file" => feval[j] * take))
-            lastfile = f; lastline = fl - 1 + take
-            pos += take; fl = 1; f += 1
-        end
-    end
-    mhdraws = previous === nothing ? zeros(0, 3) : previous.mhdraws
-    nfiles_new = lastfile - first_file + (first_line == 1 ? 1 : 0)
-    nfiles_new = previous === nothing ? lastfile : (previous.last_line < maxn ? lastfile - previous.last_file : lastfile - previous.last_file)
-    mhdraws = vcat(mhdraws, [Float64(new_draws) Float64(nfiles_new) Float64(lastline)])
-    maxv = previous === nothing ? Float64[] : previous.max_nruns
-    id = previous === nothing ? 0 : previous.id + 1
-    rec = Dict{String,Any}(
-        "Sampler" => String(get(info, :method, "random_walk_metropolis_hastings")),
-        "Nblck" => Float64(nb), "MhDraws" => mhdraws, "MAX_nruns" => reshape(vcat(maxv, max_nruns), :, 1),
-        "AcceptanceRatio" => reshape(Float64.(mc.acceptance_rate), 1, :),
-        "FunctionEvalPerIteration" => reshape(feval, 1, :),
-        "InitialParameters" => Matrix{Float64}(previous === nothing ? mc.x0 : previous.initial_parameters),
-        "InitialLogPost" => reshape(Float64.(previous === nothing ? get(info, :initial_logpost, zeros(nb)) : previous.initial_logpost), :, 1),
-        "LastParameters" => Matrix{Float64}(mc.draws[:, end, :]), "LastLogPost" => reshape(Float64.(mc.log_posterior[:, end]), :, 1),
-        "LastFileNumber" => Float64(lastfile), "LastLineNumber" => Float64(lastline),
-        "MCMCConcludedSuccessfully" => 1.0,
-        "ProposalScaleVec" => reshape(Float64.(get(info, :jscale_vector, Float64[])), :, 1),
-        "ProposalCovariance" => Matrix{Float64}(get(info, :proposal_chol, zeros(0, 0))))
-    haskey(info, :last_seeds) && (rec["LastSeeds"] = reshape([_seed_dict(s) for s in info[:last_seeds]], 1, :))
-    haskey(info, :initial_seeds) && (rec["InitialSeeds"] = reshape([_seed_dict(s) for s in (previous !== nothing && previous.initial_seeds !== nothing ? previous.initial_seeds : info[:initial_seeds])], 1, :))
-    MAT.matwrite(joinpath(dir, "$(m.name)_mh_history_$(id).mat"), Dict{String,Any}("record" => rec))
-    nothing
 end

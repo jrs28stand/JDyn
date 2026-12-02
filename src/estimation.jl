@@ -421,12 +421,51 @@ mutable struct ModeResult
     nfev::Int
     iterations::Int
     stages::Vector{NamedTuple}         # one entry per optimiser run (mode_compute, then additional_optimizer_steps)
+    # Dynare's `invhess` where it is not a usable covariance matrix (a diagonal element <= 0, or a Hessian with a non-positive diagonal:
+    # complex then): reported in oo_.posterior.optimization.Variance and as the (complex) standard deviations; `nothing` otherwise
+    inv_hessian_dyn::Any
 end
-ModeResult(x, names, lp, h, ih, lap, ok, msg, nfev, it) = ModeResult(x, names, lp, h, ih, lap, ok, msg, nfev, it, NamedTuple[])
+ModeResult(x, names, lp, h, ih, lap, ok, msg, nfev, it, st) = ModeResult(x, names, lp, h, ih, lap, ok, msg, nfev, it, st, nothing)
+ModeResult(x, names, lp, h, ih, lap, ok, msg, nfev, it) = ModeResult(x, names, lp, h, ih, lap, ok, msg, nfev, it, NamedTuple[], nothing)
 ModeResult(x, names, lp; kw...) = ModeResult(x, names, lp, nothing, nothing, NaN, true, "", 0, 0)
 
 "Standard deviations from the inverse Hessian (NaN if it could not be computed)."
 mode_std(m::ModeResult) = m.inv_hessian === nothing ? fill(NaN, length(m.x)) : sqrt.(diag(m.inv_hessian))
+
+"""
+Dynare's `stdh = sqrt(diag(invhess))` where `invhess` has non-positive diagonal elements (dynare_estimation_1.m takes the square root
+of a negative variance in complex arithmetic): a vector of `Any`, real where the imaginary part is zero, `ComplexF64` otherwise.
+"""
+dynare_std(invhess::AbstractMatrix) = Any[(v = sqrt(complex(d)); imag(v) == 0 ? real(v) : v) for d in diag(invhess)]
+"""
+`invhess` of dynare_estimation_1.m for a Hessian `hh` that does not give a usable covariance matrix: `hsd = sqrt(diag(hh))` is complex
+for a negative diagonal element, and `inv(hh./(hsd*hsd'))./(hsd*hsd')` then complex too. `nothing` for a Hessian with NaN / Inf.
+"""
+function dynare_inverse_hessian(hh::AbstractMatrix)
+    all(isfinite, hh) || return nothing
+    d = diag(hh)
+    all(>(0), d) && return inverse_hessian(hh)
+    hsd = sqrt.(complex.(d))
+    s = hsd * hsd'
+    inv(hh ./ s) ./ s
+end
+
+# the inverse Hessian a mode carries (nothing where not usable) and Dynare's invhess for the cases it is not
+function _set_inv_hessian!(mode::ModeResult, hh::AbstractMatrix)
+    mode.inv_hessian = nothing
+    mode.inv_hessian_dyn = nothing
+    if all(isfinite, hh) && all(>(0), diag(hh))
+        ih = inverse_hessian(hh)
+        if any(<=(0), diag(ih))                        # not positive definite (noisy Hessians)
+            mode.inv_hessian_dyn = ih
+        else
+            mode.inv_hessian = ih
+        end
+    elseif all(isfinite, hh)
+        mode.inv_hessian_dyn = dynare_inverse_hessian(hh)
+    end
+    mode
+end
 
 "Output of the Metropolis-Hastings sampler: draws are (chains, replic, parameters)."
 struct MCMCResult
@@ -1666,12 +1705,7 @@ end
 function add_hessian!(est::Estimation, mode::ModeResult; hh=nothing)
     hh === nothing && (hh = hessian(est, mode.x))
     mode.hessian = hh
-    if all(isfinite, hh) && all(>(0), diag(hh))
-        mode.inv_hessian = inverse_hessian(hh)
-        any(<=(0), diag(mode.inv_hessian)) && (mode.inv_hessian = nothing)     # not positive definite (noisy Hessians)
-    else
-        mode.inv_hessian = nothing
-    end
+    _set_inv_hessian!(mode, hh)
     mode.inv_hessian !== nothing && is_bayesian(est.prior) && (mode.laplace = laplace(est, mode.x, mode.inv_hessian))
     mode
 end

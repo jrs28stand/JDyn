@@ -203,12 +203,19 @@ end
 # (`dynare(file; random=:octave)`), one stream in file order as Dynare under Octave does, and the result json says "rng": "octave"
 # so that the comparator compares the random-number dependent fields too.
 const OCTAVE_RNG = get(ENV, "JDYN_ACCEPT_RNG", "") == "octave"
+# JDYN_ACCEPT_REPLICATE_BUGS=1: run with replicate_dynare_bugs=true (Dynare's defects reproduced; files whose verdict is a corrected bug then match)
+const REPLICATE_BUGS = !isempty(get(ENV, "JDYN_ACCEPT_REPLICATE_BUGS", ""))
 function rng_kwargs()
-    OCTAVE_RNG ? (; random=:octave, particle_rng=:octave, mcmc_rng=:octave) : (;)
+    kw = OCTAVE_RNG ? (; random=:octave, particle_rng=:octave, mcmc_rng=:octave) : (;)
+    REPLICATE_BUGS ? merge(kw, (; replicate_dynare_bugs=true)) : kw
 end
 
 function run_cmd(c::AbstractDict, n::Int)
     path = c["path"]
+    # JDYN_ACCEPT_REPLAY_DIR: replay Octave's unseeded randg / rande from `<dir>/<mod file name>.replay.txt` when it exists (src/replay.jl, test mode)
+    let rd = get(ENV, "JDYN_ACCEPT_REPLAY_DIR", "")
+        isempty(rd) || (f = joinpath(rd, splitext(basename(path))[1] * ".replay.txt"); isfile(f) ? JD.replay_activate(f) : JD.replay_deactivate())
+    end
     args = String.(get(c, "dynare_args", String[]))
     cd(dirname(path))
     if get(c, "setup", false)             # an earlier file of the entry whose outputs a later one reads: run, record nothing

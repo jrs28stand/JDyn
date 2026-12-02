@@ -172,3 +172,87 @@ function _block_trust_region(fun, jac, x0::Vector{Float64}, fvec0::Vector{Float6
     end
     x, !(info == 1 || info == -1), info
 end
+
+# ---------------------------------------------------------------------------------------------------- solve_algo = 2 (solve1.m, lnsrch1.m)
+"Dynare's `lnsrch1.m`: back-tracking line search along `p`; returns `(x, f, fvec, check)` (`check` true: no acceptable step)."
+function _lnsrch1(xold, fold, g, p, stpmax, fun, j1, j2, tolx)
+    alf = 1e-4; alam = 1.0
+    x = copy(xold); nn = length(j2)
+    summ = sqrt(dot(p, p))
+    isfinite(summ) || error("Some element of Newton direction isn't finite. Jacobian maybe singular or there is a problem with initial values")
+    summ > stpmax && (p = p .* (stpmax / summ))
+    slope = dot(g, p)
+    test = maximum(abs.(p) ./ max.(abs.(xold[j2]), 1.0))
+    alamin = min(tolx / test, 0.1)
+    alam2 = f2 = fold2 = 0.0
+    f = 0.0; fvec = Float64[]
+    while true
+        alam < alamin && return x, f, fvec, true
+        x[j2] = xold[j2] .+ alam .* p
+        fvec = fun(x)[j1]
+        f = 0.5 * dot(fvec, fvec)
+        if any(isnan, fvec)
+            alam /= 2; alam2 = alam; f2 = f; fold2 = fold
+        elseif f <= fold + alf * alam * slope
+            return x, f, fvec, false
+        else
+            if alam == 1
+                tmplam = -slope / (2 * (f - fold - slope))
+            else
+                rhs1 = f - fold - alam * slope
+                rhs2 = f2 - fold2 - alam2 * slope
+                a = (rhs1 / alam^2 - rhs2 / alam2^2) / (alam - alam2)
+                b = (-alam2 * rhs1 / alam^2 + alam * rhs2 / alam2^2) / (alam - alam2)
+                if a == 0
+                    tmplam = -slope / (2 * b)
+                else
+                    disc = b^2 - 3 * a * slope
+                    disc < 0 && error("Roundoff problem in nlsearch")
+                    tmplam = (-b + sqrt(disc)) / (3 * a)
+                end
+                tmplam > 0.5 * alam && (tmplam = 0.5 * alam)
+            end
+            alam2 = alam; f2 = f; fold2 = fold
+            alam = max(tmplam, 0.1 * alam)
+        end
+    end
+end
+
+"""
+Dynare's `solve1.m` (`solve_algo = 2` on each Dulmage-Mendelsohn block, `solve_algo = 1` on the whole system): damped Newton with a
+line search on the equations `j1` and the unknowns `j2` of `fun(x)` with the analytic Jacobian `jac(x)`. Returns `(x, errorflag)`.
+"""
+function _dynare_solve1(fun, jac, x::Vector{Float64}, j1, j2; tolf, tolx, maxit)
+    x = copy(x); nn = length(j1); stpmx = 100.0
+    fvec = fun(x)[j1]
+    (any(isinf, fvec) || any(isnan, fvec)) && return x, true
+    f = 0.5 * dot(fvec, fvec)
+    norm(fvec, Inf) < tolf * tolf && return x, false            # the initial guess is a solution (errorcode -1)
+    stpmax = stpmx * max(sqrt(dot(x, x)), nn)
+    for _ in 1:maxit
+        fjac = Matrix(jac(x)[j1, j2]); fvec = fun(x)[j1]
+        g = fjac' * fvec
+        rc = try; 1 / cond(fjac, 1); catch; 0.0; end
+        if rc < sqrt(eps())
+            fj2 = fjac' * fjac
+            temp = maximum(sum(abs, fj2; dims=1))
+            temp > 0 || return x, true                           # zero Jacobian
+            p = -((fj2 + sqrt(nn * eps()) * temp * I) \ (fjac' * fvec))
+        else
+            p = -(fjac \ fvec)
+        end
+        xold = x; fold = f
+        x, f, fvec, lnsearchflag = _lnsrch1(xold, fold, g, p, stpmax, fun, j1, j2, tolx)
+        if lnsearchflag
+            den = max(f, 0.5 * nn)
+            if maximum(abs.(g) .* max.(abs.(x[j2]), 1.0)) / den < tolx
+                maximum(abs.(x[j2] .- xold[j2]) ./ max.(abs.(x[j2]), 1.0)) < tolx && return x, true       # convergence on dX (errorflag, as Dynare)
+            else
+                return x, true                                   # spurious convergence
+            end
+        elseif norm(fvec, Inf) < tolf
+            return x, false
+        end
+    end
+    x, true                                                      # maxit reached
+end
