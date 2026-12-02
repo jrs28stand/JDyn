@@ -118,3 +118,23 @@ skips repeated evaluations of one point on one side):
   whose state depends on the process's history. parity6 (f4351a7) passes `dynare_rng(ws)`. Now reproducible: two runs in one process,
   the parity6 and main de7a sweeps: 1210.7401769732671 / 1820 calls each time.
 - Octave mode: log density 1210.7401769732794 = Octave's to the last bit, 1820 calls.
+### optimizers/fs2000_10 (simpsa) -- DONE in Octave mode (with replicate_dynare_bugs)
+- Trace: first different x at call 21: JDyn made one more evaluation: the correction of Dynare's simpsa bug (after a multiple
+  contraction Dynare recomputes the costs of only the first NDIM vertices), which JDyn applies by default (REFUSALS2 design). With
+  `options_.replicate_dynare_bugs = 1`: first different x at call 685; before it call 684: Octave f = Inf (info 46: det(F) < 0 gives a
+  complex log, so a complex LIK), JDyn finite. Cause (porting error, both modes): `_forecast_error_inverse` fell back to the rescaled
+  branch when det(F) <= 0; kalman_filter.m only rescales when rcond(F) < kalman_tol and otherwise takes log(det(F)) (complex). Now
+  NaN (rejected with the same penalty 0.1). Next: call 3076: Octave finite, JDyn NaN: univariate_kalman_filter_ss.m skips an
+  observation with Fi <= kalman_tol even when Fi < 0, JDyn returned NaN there (porting error, both modes). Fixed. simpsa's
+  abs(log(rand)) and the temperature formulas use glibc's log now.
+- After (Octave mode, replicate_dynare_bugs): all 12976 calls identical; log density 1207.1716520887583 and funcCount 12931 =
+  Octave's. Default (bug corrected): a different run by design.
+### kalman_filter_smoother/algoH1 -- DONE in Octave mode given the data; the data file differs (below)
+- First trace: f at call 1 differs by 1 ulp; stage dump at the first call: T, R, Q, H, Pstar identical, Y differs in 767/800 entries
+  by <= 1.4e-15: the data data_algo.mat written by gen_data.mod (a stoch_simul simulation) in the same chain differs.
+- With Octave's data_algo.mat: first different x at call 154 (a csminit step of size 1e9 from a singular Hessian). Replay on
+  Octave's values diverged at call 153; mr_hessian dumps: hh_mat equal, ihh = A'*(hh_mat\\A) differs in the 2nd and 3rd calls, where
+  hh_mat is symmetric with rcond 5e-23. Checked in Octave 8.4: hh_mat\\A equals the LU solution (and matrix_type(.,'positive definite')
+  gives the same), i.e. fsolve's Cholesky branch falls back to LU when rcond + 1 == 1. omldivide now does that. Replay: all 833
+  calls, fval -1276.8301100313415 = Octave's. Natural run (Octave mode, Octave's data): all 1046 calls identical, log density
+  1276.8301100313415, funcCount 833 = Octave's (before: 1276.4160 default mode).

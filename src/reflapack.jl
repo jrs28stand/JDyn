@@ -296,7 +296,9 @@ function omldivide(A::AbstractMatrix{Float64}, B::AbstractVecOrMat{Float64})
     anorm = onorm1(Matrix{Float64}(A))
     if t === :hermitian
         L, info = _rpotrf(A, 'L')
-        if info == 0
+        # a Cholesky factor whose condition estimate is negligible (rcond + 1 == 1) sends Octave's fsolve to the LU route (checked
+        # against Octave 8.4 on a singular outer-product Hessian of newrat: the result is the LU solution, not the Cholesky one)
+        if info == 0 && (rc = _rpocon(L, 'L', anorm); !(rc + 1.0 == 1.0 || isnan(rc)))
             X = copy(Bm); inf2 = Ref{Int32}(0)
             ccall(_rsym(:dpotrs_), Cvoid, (Ref{UInt8}, _BI, _BI, Ptr{Float64}, _BI, Ptr{Float64}, _BI, Ptr{Int32}, Csize_t),
                   UInt8('L'), n, nrhs, L, max(1, n), X, max(1, n), inf2, 1)
