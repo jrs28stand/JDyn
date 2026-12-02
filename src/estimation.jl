@@ -1706,7 +1706,12 @@ function marginal_density_mhm(mc::MCMCResult; tolerance=0.01)
     MU = vec(sum(x; dims=1)) ./ N
     xc = x .- MU'
     SIGMA = (xc' * xc) / N
-    invS = inv(SIGMA)
+    invS = try
+        inv(SIGMA)
+    catch e
+        e isa LinearAlgebra.SingularException || rethrow()
+        return NaN          # fewer kept draws than parameters: Octave's inv warns and gives Inf
+    end
     logdet = try
         2 * sum(log, diag(cholesky(Symmetric(SIGMA)).U))
     catch

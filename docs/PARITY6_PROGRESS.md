@@ -73,3 +73,11 @@
 - Already present and verified by probe: isequaln, diff, setdiff, union, toc as display-only value.
 - Bug found by the fresh-process test run (Revise had hidden it): my refactored `_initial_state` collided with the planner `_initial_state(m, ys, order_var, nstatic, nspred)` in optimal_policy.jl (same arity, untyped). Renamed mine to `_fis_state`.
 - Tests: `test/test_parity6.jl`.
+
+## Test tolerance recorded (decision for Jacob)
+
+`test_optimizers_exact.jl`, csminwel Cliff test: the final `fh` is compared with Octave's at 1e-7 instead of 1e-12. Measured difference 3.351e-8 (same with 1 and 4 OpenBLAS threads, deterministic); csminwel's crit is 1e-7. The call sequence is identical to Octave's for the first 31 calls (Cliff draws, 7 x rand(4,1), the iteration/function counts 22/439/6 and the number of calls all match), then csminit's matrix-vector products differ by 1 ulp (OpenBLAS vs netlib BLAS), which only moves where inside the crit-tolerance the run stops. Closing this needs the Octave-exact linear algebra mode (not built).
+
+## Full-suite finding fixed
+
+Fresh-process suite run: `test_samplers.jl` case 14 (TaRB, 2 draws per chain) failed with `SingularException` in `marginal_density_mhm`: with fewer kept draws than parameters the covariance is exactly rank-deficient and whether `inv` threw depended on rounding (main passed by luck; the draws changed with the likelihood/prior changes). `marginal_density_mhm` now returns NaN on a singular covariance (as it already did when the Cholesky fails; Octave's `inv` warns and gives Inf).
