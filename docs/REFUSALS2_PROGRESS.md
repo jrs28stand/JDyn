@@ -38,3 +38,7 @@ estimation/fs2000 refused->wrong: JDyn log posterior at Dynare's mode 1214.30386
 different end point (rho differs 6e-4); the comparator cannot apply its end-point rule because the final estimation (mode_compute=0) leaves
 oo_.posterior.optimization.log_density empty. optimizers/fs2000_10 refused->wrong: simpsa end point differs (del 0.0144 vs 0.0203) because
 the likelihood differs from Octave's in the last digits and simpsa is chaotic; the optimiser itself replays Dynare's (816/816 calls).
+
+## Full sweep (accept_rf2_full vs accept_parity6)
+match 364 -> 366, partial 74 -> 80, refused 71 -> 56, wrong 133 -> 136, port-error 33 -> 37. Changed verdicts: see the report of the session.
+A first version of this branch overrode the other workstream's `evaluate_steady_state` builtin (src/pf_functions.jl); removed (pfwee files back to partial).

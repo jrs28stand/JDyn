@@ -229,23 +229,6 @@ function _register_estimation_internals!()
         M.Correlation_matrix = C
         M
     end
-    bi!("evaluate_steady_state") do I, a, nout
-        # [ys, params, info] = evaluate_steady_state(ys_init, exo_ss, M_, options_, check): the steady state at M_.params
-        length(a) == 5 && a[3] isa MStruct && a[4] isa MStruct ||
-            _unsup("evaluate_steady_state(ys_init, exo, M_, options_, check) is the only form implemented", "function")
-        ws = _pfo_ws(I)
-        m = ws.model
-        p = Float64.(vec(farr(a[3]["params"])))
-        chk = a[5] isa Real ? a[5] != 0 : a[5] isa AbstractArray ? any(!=(0), a[5]) : true
-        ys, info = try
-            y, _ = steady_state(m; params=p, check=chk ? nothing : false)
-            _col(y), zeros(4, 1)
-        catch e
-            e isa SteadyStateError || rethrow()
-            a[1], reshape([1.0, 0.0, 0.0, 0.0], 4, 1)
-        end
-        Any[ys, _col(p), info][1:max(nout, 1)]
-    end
     bi!("initial_estimation_checks") do I, a, nout
         length(a) == 10 && a[3] isa DynareOpaque && a[4] isa DynareOpaque && a[6] isa DynareOpaque && a[8] isa DynareOpaque && a[9] isa DynareOpaque ||
             _unsup("initial_estimation_checks(fun, xparam1, dataset_, dataset_info, M_, estim_params_, options_, bayestopt_, bounds, oo_) with the values dynare_estimation_init returned is the only form implemented", "function")
