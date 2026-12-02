@@ -410,6 +410,24 @@ bi!("mkdir") do I, a, nout
     _need_exec("mkdir"); mkpath(String(a[end])); nout > 0 ? Any[true, "", ""] : Any[]
 end
 
+# copyfile(source, destination [, 'f']): a file (or the files of a pattern-free path) to a file or a folder; run by dynare() only
+bi!("copyfile") do I, a, nout
+    _need_exec("copyfile")
+    length(a) >= 2 && a[1] isa AbstractString && a[2] isa AbstractString || merr("copyfile: source and destination must be strings")
+    src = String(a[1]); dst = String(a[2])
+    rel(p) = isabspath(p) ? p : joinpath(I.dir === nothing ? pwd() : I.dir, p)
+    src, dst = rel(src), rel(dst)
+    ok = true; msg = ""
+    if !ispath(src)
+        ok = false; msg = "copyfile: no files to move"
+    else
+        isdir(dst) && !isdir(src) && (dst = joinpath(dst, basename(src)))
+        cp(src, dst; force=true)
+    end
+    nout == 0 && !ok && merr(msg)
+    nout > 0 ? Any[ok, msg, ok ? "" : "copyfile"] : Any[]
+end
+
 # ---------------------------------------------------------------------- save
 _to_mat(v::Union{Bool,Real,AbstractString}) = v isa Real && !(v isa Bool) ? Float64(v) : v
 _to_mat(v::AbstractMatrix{<:Real}) = v isa AbstractMatrix{Bool} ? Matrix{Bool}(v) : Matrix{Float64}(v)
@@ -436,14 +454,19 @@ end
 _to_mat(v) = throw(Unsupported("save of a $(mclass(v)) value", "file"))
 
 "Write the named variables of a scope into a MAT-file (MATLAB's `save file var1 var2`; no names: all variables)."
-function _save_mat(path::String, vars::Dict{String,Any}, names; append=false)
+function _save_mat(path::String, vars::Dict{String,Any}, names; append=false, globals=nothing)
     d = Dict{String,Any}()
     if append && isfile(path)
         merge!(d, MAT.matread(path))
     end
     for n in names
-        haskey(vars, n) || merr("save: no such variable '$n'")
-        d[n] = _to_mat(vars[n])
+        if haskey(vars, n)
+            d[n] = _to_mat(vars[n])
+        elseif n in ("M_", "oo_", "options_", "estim_params_", "bayestopt_", "dataset_", "dataset_info") && globals !== nothing && haskey(globals, n)
+            d[n] = _to_mat(globals[n])          # Dynare's global structures
+        else
+            merr("save: no such variable '$n'")
+        end
     end
     MAT.matwrite(path, d)
 end
@@ -459,7 +482,7 @@ bi!("save") do I, a, nout
     path = isabspath(f) ? f : joinpath(I.dir === nothing ? pwd() : I.dir, f)
     vars = I.scope_stack[end].vars
     isempty(names) && (names = sort(collect(keys(vars))))
-    _save_mat(path, vars, names; append="-append" in opts)
+    _save_mat(path, vars, names; append="-append" in opts, globals=I.globals)
     Any[]
 end
 

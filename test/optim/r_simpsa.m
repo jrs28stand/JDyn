@@ -1,0 +1,11 @@
+addpath('/root/ref/dynare-7.2/matlab'); addpath('/root/ref/dynare-7.2/matlab/optimization'); addpath('/root/ref/stubs'); dynare_config;
+global CALLS; CALLS = zeros(0,4);
+rand('twister', 0); randn('state', 0);
+lb = [-2;-1;-3;-2]; ub = [1;2;3;4];
+o = struct('TOLFUN',1e-4,'TOLX',1e-4,'TEMP_END',.1,'COOL_RATE',10,'INITIAL_ACCEPTANCE_RATIO',.95,'MIN_COOLING_FACTOR',.9,'MAX_ITER_TEMP_FIRST',50,'MAX_ITER_TEMP_LAST',2000,'MAX_ITER_TEMP',10,'MAX_ITER_TOTAL',5000,'MAX_TIME',2500,'MAX_FUN_EVALS',20000,'DISPLAY','none');
+o = simpsaset(options2cell(o){:});
+[x, fval, exitflag, output] = simpsa('tfun1', [0.1;0.2;0.3;0.4], lb, ub, o);
+printf('fval=%.17g exitflag=%d nIter=%d nFun=%d ncalls=%d msg=%s\n', fval, exitflag, output.nITERATIONS, output.nFUN_EVALS, rows(CALLS), output.MESSAGE);
+nextrand = rand;
+nITERATIONS = output.nITERATIONS; nFUN_EVALS = output.nFUN_EVALS;
+save('-v7', 'simpsa_ref.mat', 'CALLS', 'x', 'fval', 'exitflag', 'nITERATIONS', 'nFUN_EVALS', 'nextrand');

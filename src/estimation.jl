@@ -420,7 +420,9 @@ mutable struct ModeResult
     message::String
     nfev::Int
     iterations::Int
+    stages::Vector{NamedTuple}         # one entry per optimiser run (mode_compute, then additional_optimizer_steps)
 end
+ModeResult(x, names, lp, h, ih, lap, ok, msg, nfev, it) = ModeResult(x, names, lp, h, ih, lap, ok, msg, nfev, it, NamedTuple[])
 ModeResult(x, names, lp; kw...) = ModeResult(x, names, lp, nothing, nothing, NaN, true, "", 0, 0)
 
 "Standard deviations from the inverse Hessian (NaN if it could not be computed)."
@@ -491,7 +493,9 @@ const _HONOURED_EST = Set(["datafile", "first_obs", "nobs", "loglinear", "logdat
     "consider_only_observed", "posterior_max_subsample_draws", "heteroskedastic_filter",
     "mode_file", "load_mh_file", "mh_recover", "posterior_sampling_method", "posterior_sampler_options", "mcmc_jumping_covariance",
     "mh_tune_jscale", "mh_tune_guess", "load_results_after_load_mh", "dsge_var", "dsge_varlag", "endogenous_prior",
-    "mh_posterior_mode_estimation", "selected_variables_only", "fast_kalman_filter", "conditional_likelihood"])
+    "mh_posterior_mode_estimation", "selected_variables_only", "fast_kalman_filter", "conditional_likelihood",
+    "convergence.geweke.geweke_interval", "convergence.geweke.taper_steps", "convergence.rafterylewis.indicator", "convergence.rafterylewis.qrs",
+    "convergence.brooksgelman.plotrows", "additional_optimizer_steps", "no_init_estimation_check_first_obs"])
 # preprocessor option names -> the names used here
 const _EST_ALIASES = Dict("conditional_likelihood.status" => "conditional_likelihood", "posterior_sampler_options.posterior_sampling_method" => "posterior_sampling_method",
     "posterior_sampler_options.sampling_opt" => "posterior_sampler_options", "MCMC_jumping_covariance" => "mcmc_jumping_covariance",
@@ -729,20 +733,39 @@ function _setup_parameters!(est::Estimation)
     blocks = [st for st in m.statements if get(st, "statementName", "") == "estimated_params"]
     for st in m.statements
         k = get(st, "statementName", "")
-        k in ("estimated_params_remove", "prior", "std_prior", "corr_prior") && throw(EstimationError("$k blocks are not supported"))
+        k in ("prior", "std_prior", "corr_prior") && throw(EstimationError("$k blocks are not supported"))
     end
     isempty(blocks) && throw(EstimationError("the model has no estimated_params block"))
     # several blocks: the JSON does not say whether a later block has the 'overwrite' option; it is read from the text of the .mod
     # file (each `estimated_params` keyword, in order). Only the blocks run so far count (the results layer counts them); a
-    # later block with `(overwrite)` replaces the entries so far, any other one adds to them.
-    if length(blocks) > 1
+    # later block with `(overwrite)` replaces the entries so far, any other one adds to them. `estimated_params_remove` blocks take
+    # the listed parameters / standard deviations / correlations out of the entries so far (in the order of the file).
+    has_remove = any(st -> get(st, "statementName", "") == "estimated_params_remove", m.statements)
+    if length(blocks) > 1 || has_remove
         upto = min(get(m.options, "estimated_params_executed", length(blocks)), length(blocks))
         flags = _estimated_params_overwrite_flags(m, length(blocks))
-        flags === nothing && throw(EstimationError("several estimated_params blocks are not supported (the .mod file's `estimated_params(overwrite)` options could not be matched to the blocks)"))
+        flags === nothing && length(blocks) > 1 && throw(EstimationError("several estimated_params blocks are not supported (the .mod file's `estimated_params(overwrite)` options could not be matched to the blocks)"))
+        flags === nothing && (flags = fill(false, length(blocks)))
         entries0 = Any[]
-        for (k, b) in enumerate(blocks[1:upto])
-            flags[k] && empty!(entries0)
-            append!(entries0, collect(get_or(b, "params", [])))
+        nb = 0
+        for st in m.statements
+            k = get(st, "statementName", "")
+            if k == "estimated_params"
+                nb += 1
+                nb > upto && break
+                flags[nb] && empty!(entries0)
+                append!(entries0, collect(get_or(st, "params", [])))
+            elseif k == "estimated_params_remove" && nb >= 1
+                for r in get_or(st, "params", [])
+                    hit = findfirst(entries0) do e
+                        haskey(r, "param") ? get(e, "param", nothing) == r["param"] :
+                        haskey(r, "var") ? get(e, "var", nothing) == r["var"] && !haskey(e, "var1") :
+                        haskey(r, "var1") && haskey(e, "var1") && ((e["var1"] == r["var1"] && e["var2"] == r["var2"]) || (e["var1"] == r["var2"] && e["var2"] == r["var1"]))
+                    end
+                    hit === nothing && throw(EstimationError("estimated_params_remove: $(get(r, "param", get(r, "var", string(get(r, "var1", ""), ", ", get(r, "var2", ""))))) is not in the estimated parameters"))
+                    deleteat!(entries0, hit)
+                end
+            end
         end
         blocks = Any[Dict{String,Any}("params" => entries0)]
     end
@@ -1441,7 +1464,10 @@ const _OPTIM_KEYS = Dict(0 => String[], 4 => ["MaxIter", "TolFun", "NumgradEpsil
     3 => ["MaxIter", "MaxFunEvals", "TolFun", "TolX", "Display", "FinDiffType", "AutoScaling", "TypicalX", "FunValCheck"],
     7 => ["MaxIter", "MaxFunEvals", "TolFun", "TolX", "Display"],
     8 => ["MaxIter", "TolFun", "TolX", "MaxFunEvals", "MaxFunEvalFactor", "InitialSimplexSize", "verbosity"],
-    9 => ["MaxIter", "TolFun", "TolX", "MaxFunEvals", "verbosity", "SaveFiles"])
+    9 => ["MaxIter", "TolFun", "TolX", "MaxFunEvals", "verbosity", "SaveFiles"],
+    2 => ["neps", "rt", "MaxIter", "TolFun", "verbosity", "initial_temperature", "ns", "nt", "step_length_c", "initial_step_length"],
+    10 => ["MaxIter", "TolFun", "TolX", "EndTemperature", "MaxFunEvals", "verbosity"],
+    101 => ["TolX", "TolFun", "MaxIter", "verbosity", "SpaceDilation", "LBGradientStep"])
 
 function _parse_optim_opt(s)
     out = Dict{String,Any}()
@@ -1475,85 +1501,170 @@ Other values (1: Octave's optim `fmincon`, 12, 13: MATLAB toolboxes; Dynare's 2,
 `maxiter`, `tol` and `epsilon` override the optimiser's `MaxIter`, `TolFun` and gradient step.
 """
 function posterior_mode(est::Estimation; x0=est.x0, compute_hessian=nothing, mode_compute=est.options["mode_compute"],
-                        rng=Random.default_rng(), maxiter=nothing, tol=nothing, epsilon=nothing, gradient_method=2)
+                        rng=Random.default_rng(), maxiter=nothing, tol=nothing, epsilon=nothing, gradient_method=2,
+                        replicate_dynare_bugs::Bool=false)
     x = Float64.(x0)
     ok_ = _dsge_likelihood(est, x)
     ok_[2] == 0 || throw(EstimationError("the log posterior is not finite at the initial values: $(est.last_info)"))
     compute_hessian = compute_hessian === nothing ? est.options["cova_compute"] != 0 : compute_hessian
     opt = _parse_optim_opt(est.options["optim_opt"])
-    allowed = get(_OPTIM_KEYS, mode_compute, nothing)
-    allowed === nothing && throw(EstimationError("mode_compute=$mode_compute is not implemented (0, 3 fminunc, 4 csminwel, 5 newrat, 7 fminsearch, 8 simplex, 9 cmaes are)"))
-    for k in keys(opt)
-        # dynare_minimize_objective.m: an option the optimiser does not read (e.g. NumgradAlgorithm with newrat) only draws a warning
-        k in allowed || @warn "optim option $k is not used by mode_compute=$mode_compute (Dynare warns 'Unknown option' and goes on; used: $(join(allowed, ", ")))"
+    # additional_optimizer_steps (dynare_estimation_1.m): further optimisers from the previous optimiser's end point, same options_.optim_opt
+    steps = Int[]
+    let v = get(est.options, "additional_optimizer_steps", nothing)
+        v === nothing || (steps = Int.(round.(Float64.(v isa Real ? [v] : collect(v)))))
     end
+    stages = mode_compute == 0 ? Int[mode_compute] : vcat(mode_compute, steps)
+    stage_info = NamedTuple[]
+    nr_state = nothing
     nfev = 0; iters = 0; msg = "mode_compute=0: no optimisation"; success = true
-    if mode_compute == 4
-        fcn = th -> (r = _dsge_likelihood(est, th); (r[1], r[2], r[3]))
-        fh, xh, _, _, iters, nfev, retcode, msg = csminwel(fcn, x; crit=Float64(something(tol, get(opt, "TolFun", 1e-7))),
-            nit=Int(something(maxiter, get(opt, "MaxIter", 1000))), method=Int(get(opt, "NumgradAlgorithm", gradient_method)),
-            epsilon=Float64(something(epsilon, get(opt, "NumgradEpsilon", 1e-6))), rng=rng)
-        xh === nothing && throw(EstimationError("csminwel: bad initial parameter"))
-        x = xh
-        success = retcode in (0, 1, 3, 6, 7)
-    elseif mode_compute == 3
-        # Dynare's case 3 under Octave: Octave's fminunc with optimset('MaxFunEvals',100000,'TolFun',1e-8,'TolX',1e-6) (src/fminunc_octave.jl)
-        fcn = th -> _dsge_likelihood(est, th)[1]
-        xh, _, info, out = fminunc_octave(fcn, x; maxiter=something(maxiter, get(opt, "MaxIter", 400)), maxfev=get(opt, "MaxFunEvals", 100000),
-            tolx=Float64(get(opt, "TolX", 1e-6)), tolf=Float64(something(tol, get(opt, "TolFun", 1e-8))),
-            central=lowercase(string(get(opt, "FinDiffType", "forward"))) == "central",
-            autoscale=lowercase(string(get(opt, "AutoScaling", "off"))) == "on")
-        x = xh
-        iters, nfev = out[1], out[3]
-        success = info in (1, 2, 3)
-        msg = Dict(1 => "gradient small", 2 => "step size small", 3 => "function change small", 0 => "iteration or function-evaluation limit reached",
-                   -3 => "trust region radius excessively small")[info]
-        msg = "fminunc: " * msg
-    elseif mode_compute == 5
-        Int(get(opt, "Hessian", 1)) == 1 || throw(EstimationError("newrat: only optim 'Hessian',1 (Dynare's default) is implemented"))
-        # dsge_likelihood's fourth output: [-log prior; minus the log-likelihood contribution of each period]
-        fcn = th -> (r = _dsge_likelihood(est, th; with_lik=true); (r[1], r[2], r[3], r[2] == 0 ? vcat(-r[5], r[6]) : Float64[]))
-        xh, _, _, _, _, iters, nfev, exitflag, msg = newrat(fcn, x, est.lb, est.ub; ftol=Float64(something(tol, get(opt, "TolFun", 1e-5))),
-            nit=Int(something(maxiter, get(opt, "MaxIter", 1000))), htol=Float64(get(opt, "TolGstep", NaN)),
-            htol_rel=Float64(get(opt, "TolGstepRel", NaN)), robust=get(opt, "robust", 0) in (1, 1.0, true, "true"),
-            gradient_epsilon=Float64(something(epsilon, 1e-6)))
-        exitflag == -2 && throw(EstimationError("newrat: bad initial parameter"))
-        x = xh
-        success = exitflag in (1, -1)
-    elseif mode_compute == 7
-        # Dynare under Octave: Octave's fminsearch (src/fminsearch_octave.jl) with optimset('MaxFunEvals',1000000,'MaxIter',6000,'TolFun',1e-8,'TolX',1e-6)
-        fcn = th -> _dsge_likelihood(est, th)[1]
-        xh, _, exitflag, info = fminsearch_octave(fcn, x; max_iter=Int(something(maxiter, get(opt, "MaxIter", 6000))),
-            max_fun_evals=Int(get(opt, "MaxFunEvals", 1_000_000)), tol_x=Float64(get(opt, "TolX", 1e-6)),
-            tol_f=Float64(something(tol, get(opt, "TolFun", 1e-8))))
-        x = xh
-        iters, nfev = info.iterations, info.funcCount
-        success = exitflag == 1
-        msg = "fminsearch: " * strip(info.message)
-    elseif mode_compute == 8
-        fcn = th -> (r = _dsge_likelihood(est, th); (r[1], r[2] == 0))
-        mf = get(opt, "MaxFunEvals", nothing)
-        xh, _, exitflag, iters, nfev, msg = simplex_optimization(fcn, x; maxiter=Int(something(maxiter, get(opt, "MaxIter", 10000))),
-            tolx=Float64(get(opt, "TolX", 1e-4)), tolf=Float64(something(tol, get(opt, "TolFun", 1e-4))),
-            maxfcall=mf === nothing ? nothing : Int(mf), maxfcallfactor=Float64(get(opt, "MaxFunEvalFactor", 500)),
-            delta_factor=Float64(get(opt, "InitialSimplexSize", 0.05)))
-        x = xh
-        success = exitflag == 1
-    elseif mode_compute == 9
-        fcn = th -> _dsge_likelihood(est, th)[1]
-        xh, _, iters, nfev, msg, success = cmaes(fcn, x, est.lb, est.ub; rng=rng, maxiter=maxiter === nothing ? get(opt, "MaxIter", nothing) : maxiter,
-            tolfun=Float64(something(tol, get(opt, "TolFun", 1e-7))), tolx=Float64(get(opt, "TolX", 1e-7)),
-            maxfunevals=get(opt, "MaxFunEvals", nothing))
-        x = xh
+    for mode_compute in stages
+        t_stage = time()
+        stage_exit = NaN
+        allowed = get(_OPTIM_KEYS, mode_compute, nothing)
+        allowed === nothing && throw(EstimationError("mode_compute=$mode_compute is not implemented (0, 2 annealing, 3 fminunc, 4 csminwel, 5 newrat, 7 fminsearch, 8 simplex, 9 cmaes, 10 simpsa, 101 solvopt are)"))
+        for k in keys(opt)
+            # dynare_minimize_objective.m: an option the optimiser does not read (e.g. NumgradAlgorithm with newrat) only draws a warning
+            k in allowed || @warn "optim option $k is not used by mode_compute=$mode_compute (Dynare warns 'Unknown option' and goes on; used: $(join(allowed, ", ")))"
+        end
+        if mode_compute == 4
+            fcn = th -> (r = _dsge_likelihood(est, th); (r[1], r[2], r[3]))
+            fh, xh, _, _, iters, nfev, retcode, msg = csminwel(fcn, x; crit=Float64(something(tol, get(opt, "TolFun", 1e-7))),
+                nit=Int(something(maxiter, get(opt, "MaxIter", 1000))), method=Int(get(opt, "NumgradAlgorithm", gradient_method)),
+                epsilon=Float64(something(epsilon, get(opt, "NumgradEpsilon", 1e-6))), rng=rng)
+            xh === nothing && throw(EstimationError("csminwel: bad initial parameter"))
+            x = xh
+            success = retcode in (0, 1, 3, 6, 7)
+        elseif mode_compute == 3
+            # Dynare's case 3 under Octave: Octave's fminunc with optimset('MaxFunEvals',100000,'TolFun',1e-8,'TolX',1e-6) (src/fminunc_octave.jl)
+            fcn = th -> _dsge_likelihood(est, th)[1]
+            xh, _, info, out = fminunc_octave(fcn, x; maxiter=something(maxiter, get(opt, "MaxIter", 400)), maxfev=get(opt, "MaxFunEvals", 100000),
+                tolx=Float64(get(opt, "TolX", 1e-6)), tolf=Float64(something(tol, get(opt, "TolFun", 1e-8))),
+                central=lowercase(string(get(opt, "FinDiffType", "forward"))) == "central",
+                autoscale=lowercase(string(get(opt, "AutoScaling", "off"))) == "on")
+            x = xh
+            iters, nfev = out[1], out[3]
+            success = info in (1, 2, 3)
+            msg = Dict(1 => "gradient small", 2 => "step size small", 3 => "function change small", 0 => "iteration or function-evaluation limit reached",
+                       -3 => "trust region radius excessively small")[info]
+            msg = "fminunc: " * msg
+        elseif mode_compute == 5
+            newratflag = Int(get(opt, "Hessian", 1))
+            newratflag in (0, 1, 2) || throw(EstimationError("newrat: optim 'Hessian' must be 0, 1 or 2"))
+            # dsge_likelihood's fourth output: [-log prior; minus the log-likelihood contribution of each period]
+            fcn = th -> (r = _dsge_likelihood(est, th; with_lik=true); (r[1], r[2], r[3], r[2] == 0 ? vcat(-r[5], r[6]) : Float64[]))
+            xh, hh_nr, _, fval_nr, _, iters, nfev, exitflag, msg, hi_nr = newrat(fcn, x, est.lb, est.ub; ftol=Float64(something(tol, get(opt, "TolFun", 1e-5))),
+                nit=Int(something(maxiter, get(opt, "MaxIter", 1000))), htol=Float64(get(opt, "TolGstep", NaN)),
+                htol_rel=Float64(get(opt, "TolGstepRel", NaN)), robust=get(opt, "robust", 0) in (1, 1.0, true, "true"),
+                gradient_epsilon=Float64(something(epsilon, 1e-6)))
+            exitflag == -2 && throw(EstimationError("newrat: bad initial parameter"))
+            x = xh
+            nr_state = (flag=newratflag, hh=hh_nr, fval=fval_nr, hi=hi_nr, fcn=fcn)
+            success = exitflag in (1, -1)
+        elseif mode_compute == 7
+            # Dynare under Octave: Octave's fminsearch (src/fminsearch_octave.jl) with optimset('MaxFunEvals',1000000,'MaxIter',6000,'TolFun',1e-8,'TolX',1e-6)
+            fcn = th -> _dsge_likelihood(est, th)[1]
+            xh, _, exitflag, info = fminsearch_octave(fcn, x; max_iter=Int(something(maxiter, get(opt, "MaxIter", 6000))),
+                max_fun_evals=Int(get(opt, "MaxFunEvals", 1_000_000)), tol_x=Float64(get(opt, "TolX", 1e-6)),
+                tol_f=Float64(something(tol, get(opt, "TolFun", 1e-8))))
+            x = xh
+            iters, nfev = info.iterations, info.funcCount
+            success = exitflag == 1
+            msg = "fminsearch: " * strip(info.message)
+        elseif mode_compute == 8
+            fcn = th -> (r = _dsge_likelihood(est, th); (r[1], r[2] == 0))
+            mf = get(opt, "MaxFunEvals", nothing)
+            xh, _, exitflag, iters, nfev, msg = simplex_optimization(fcn, x; maxiter=Int(something(maxiter, get(opt, "MaxIter", 10000))),
+                tolx=Float64(get(opt, "TolX", 1e-4)), tolf=Float64(something(tol, get(opt, "TolFun", 1e-4))),
+                maxfcall=mf === nothing ? nothing : Int(mf), maxfcallfactor=Float64(get(opt, "MaxFunEvalFactor", 500)),
+                delta_factor=Float64(get(opt, "InitialSimplexSize", 0.05)))
+            x = xh
+            success = exitflag == 1
+        elseif mode_compute == 2
+            # simulated annealing (src/sa_dynare.jl) on dsge_likelihood's fval, bounds made finite with options_.huge_number
+            huge = Float64(get(est.options, "huge_number", 1e7))
+            sa = Dict{String,Any}(k => get(opt, k, v) for (k, v) in SAOPT_DYNARE_DEFAULTS)
+            n_ = length(x)
+            sa["initial_step_length"] = fill(Float64(sa["initial_step_length"]), n_)
+            sa["step_length_c"] = fill(Float64(sa["step_length_c"]), n_)
+            fcn = th -> _dsge_likelihood(est, th)[1]
+            lbf = [isinf(v) ? -huge : v for v in est.lb]; ubf = [isinf(v) ? huge : v for v in est.ub]
+            xh, _, exitflag_, n_acc, n_tot, n_oob, _, _, msg = simulated_annealing(fcn, x, sa, lbf, ubf; rng=rng)
+            x = xh
+            iters = nfev = n_tot
+            success = exitflag_ == 0
+            stage_exit = Float64(exitflag_)
+        elseif mode_compute == 10
+            # simpsa (src/sa_dynare.jl) on dsge_likelihood's fval; bounds made finite with options_.huge_number
+            huge = Float64(get(est.options, "huge_number", 1e7))
+            so = Dict{String,Any}(k => v for (k, v) in SIMPSA_DEFAULTS)
+            haskey(opt, "MaxIter") && (so["MAX_ITER_TOTAL"] = opt["MaxIter"])
+            haskey(opt, "TolFun") && (so["TOLFUN"] = opt["TolFun"])
+            if haskey(opt, "TolX")
+                opt["TolX"] < 0 ? (so["TOLX"] = 1e-6) : (so["TOLX"] = opt["TolX"])      # a negative TolX removes the field: simpsa's own default 1e-6
+            end
+            haskey(opt, "EndTemperature") && (so["TEMP_END"] = opt["EndTemperature"])
+            haskey(opt, "MaxFunEvals") && (so["MAX_FUN_EVALS"] = opt["MaxFunEvals"])
+            fcn = th -> _dsge_likelihood(est, th)[1]
+            lbf = [isinf(v) ? -huge : v for v in est.lb]; ubf = [isinf(v) ? huge : v for v in est.ub]
+            xh, _, exitflag_, out_ = simpsa(fcn, x, lbf, ubf, so; rng=rng, replicate_dynare_bugs=replicate_dynare_bugs)
+            x = xh
+            iters = out_.nITERATIONS; nfev = out_.nFUN_EVALS; msg = out_.MESSAGE
+            success = exitflag_ > 0
+            stage_exit = Float64(exitflag_)
+        elseif mode_compute == 101
+            # solvopt (src/solvopt_dynare.jl): Dynare's options_.solveopt (minimizer), difference-approximated gradients
+            fcn = th -> _dsge_likelihood(est, th)[1]
+            xh, fh, exitflag_, nf_, ng_, it_, msg = solvopt(fcn, x; minimizer_indicator=-1.0, TolX=get(opt, "TolX", 1e-6), TolFun=get(opt, "TolFun", 1e-6),
+                MaxIter=get(opt, "MaxIter", 15000), SpaceDilation=get(opt, "SpaceDilation", 2.5), LBGradientStep=get(opt, "LBGradientStep", 1e-11),
+                verbosity=-1)
+            x = xh
+            iters = it_; nfev = nf_ + ng_
+            success = exitflag_ > 0
+            stage_exit = exitflag_ > 0 ? 1.0 : Float64(exitflag_)
+        elseif mode_compute == 9
+            fcn = th -> _dsge_likelihood(est, th)[1]
+            xh, _, iters, nfev, msg, success = cmaes(fcn, x, est.lb, est.ub; rng=rng, maxiter=maxiter === nothing ? get(opt, "MaxIter", nothing) : maxiter,
+                tolfun=Float64(something(tol, get(opt, "TolFun", 1e-7))), tolx=Float64(get(opt, "TolX", 1e-7)),
+                maxfunevals=get(opt, "MaxFunEvals", nothing))
+            x = xh
+        end
+        push!(stage_info, (mode_compute=mode_compute, runtime=time() - t_stage, iterations=iters, nfev=nfev, message=msg, success=success, exitflag=stage_exit))
     end
     out = ModeResult(copy(x), est.names, log_posterior(est, x), nothing, nothing, NaN, success, msg, nfev, iters)
-    mode_compute != 0 && compute_hessian && add_hessian!(est, out)
+    out.stages = stage_info
+    if mode_compute != 0 && compute_hessian
+        hh_given = nothing
+        if last(stages) == 5 && nr_state !== nothing && nr_state.flag != 1
+            # dynare_estimation_1.m, newrat with optim('Hessian', 0 or 2): the Hessian from mr_hessian.m run with the univariate filter
+            # (kalman_algo 2, or 4 with lik_init=3), unless that filter was already in use and the flag is 0 (then the optimiser's outer product)
+            ka0 = est.options["kalman_algo"]
+            do_it = true
+            if !(ka0 in (2, 4))
+                est.options["kalman_algo"] = est.options["lik_init"] == 3 ? 4 : 2
+            elseif nr_state.flag == 0
+                do_it = false
+                hh_given = Matrix{Float64}(nr_state.hh)
+            end
+            if do_it
+                try
+                    crit = 1e-5                                   # options_.newrat.tolerance.f
+                    hi = _HessInfo(copy(nr_state.hi.h1), nr_state.hi.htol, nr_state.hi.htol_rel, nr_state.hi.robust)
+                    pr_std = est.prior.p2
+                    hm, = _mr_hessian(nr_state.fcn, x, nr_state.fval, nr_state.flag > 0 ? 1 : 0, crit, hi, est.lb, est.ub; prior_std=pr_std)
+                    hh_given = reshape(hm, length(x), length(x))
+                finally
+                    est.options["kalman_algo"] = ka0
+                end
+            end
+        end
+        add_hessian!(est, out; hh=hh_given)
+    end
     out
 end
 
 "Hessian, its inverse and the Laplace approximation at `mode.x`."
-function add_hessian!(est::Estimation, mode::ModeResult)
-    hh = hessian(est, mode.x)
+function add_hessian!(est::Estimation, mode::ModeResult; hh=nothing)
+    hh === nothing && (hh = hessian(est, mode.x))
     mode.hessian = hh
     if all(isfinite, hh) && all(>(0), diag(hh))
         mode.inv_hessian = inverse_hessian(hh)

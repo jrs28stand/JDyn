@@ -70,7 +70,8 @@ function _promote!(st, ks)
     end
     OPTION_SPECS[st] = (honoured=o, harmless=h, refused=r)
 end
-_promote!("estimation", ["fast_kalman_filter", "conditional_likelihood.status"])
+_promote!("estimation", ["fast_kalman_filter", "conditional_likelihood.status", "convergence.geweke.geweke_interval", "convergence.geweke.taper_steps",
+                         "convergence.rafterylewis.indicator", "convergence.rafterylewis.qrs", "additional_optimizer_steps", "no_init_estimation_check_first_obs"])
 
 "`:honoured`, `:harmless` or `:refused` for option `key` of `statement` (`nothing`: JDyn does not run that statement or it is not in the table)."
 function classify_option(statement::AbstractString, key::AbstractString)

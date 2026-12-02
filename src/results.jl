@@ -533,7 +533,7 @@ function _stoch_simul(ws, m, oo, var_list, shocks, rng)
     end
     if !_optb(ws, "nomoments", false) && (order <= 2 || (order == 3 && pruning && periods == 0))
         mom = try
-            periods > 0 ? simulated_moments(permutedims(oo.endo_simul); ivar=ivar, shocks=oo.exo_simul, dr=dr, model=m, order=order) :
+            periods > 0 ? simulated_moments(permutedims(oo.endo_simul); ivar=ivar, shocks=oo.exo_simul, dr=dr, model=m, order=order, rng=(rng === nothing ? dynare_rng(ws) : rng)) :
                           theoretical_moments(m, dr; var_list=var_list, order=order, pruning=pruning)
         catch e
             e isa Union{ArgumentError,ModelError} || rethrow()
@@ -1095,6 +1095,14 @@ function _run_in_place!(ws, st, nss, shocks, rng)
         Base.invokelatest(occbin_write_regimes!, ws)                       # src/occbin_estimation.jl
     elseif kind == "estimation"
         Base.invokelatest(_estimation!, ws, st, String.(get_or(st, "symbol_list", String[])), nothing, 0, (;))
+        # the run has put the estimates into M_.params and M_.Sigma_e (the live host shares the model's arrays): the MATLAB lines may read them
+        sess = m.session
+        if sess !== nothing
+            for n in sess.est_params
+                haskey(m.ip, n) && delete!(sess.host.tainted, m.ip[n])
+            end
+            sess.host.sigma_tainted = false
+        end
     elseif kind == "calib_smoother"
         Base.invokelatest(_calib_smoother!, ws, st, String.(get_or(st, "symbol_list", String[])), (;))
     elseif kind in ("forecast", "conditional_forecast", "plot_conditional_forecast")

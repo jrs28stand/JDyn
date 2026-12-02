@@ -31,8 +31,8 @@ _sel(v, mask) = v[findall(mask)]                  # MATLAB v(mask) with a mask t
 about `htol`, and the outer product of the gradients of the likelihood contributions. Returns `(hessian_mat (vec), gg, htol1,
 ihh, hh_mat0, h1, fcount)`; `hessian_mat` is empty without contributions.
 """
-function _mr_hessian(fcn, x, penalty, hflag, htol0, hi::_HessInfo, lb, ub)
-    hflag == 0 || throw(EstimationError("newrat: only the outer-product-gradient Hessian (optim 'Hessian', 1) is implemented"))
+function _mr_hessian(fcn, x, penalty, hflag, htol0, hi::_HessInfo, lb, ub; prior_std=nothing)
+    (hflag == 0 || hflag == 1) || throw(EstimationError("mr_hessian with hflag=$hflag is not implemented (dynare_estimation_1.m only calls it with 0 or 1)"))
     fcount = 0
     n = length(x)
     f0, _, ff0 = _penalty_full(fcn, x, penalty)
@@ -148,6 +148,33 @@ function _mr_hessian(fcn, x, penalty, hflag, htol0, hi::_HessInfo, lb, ub)
         hh_mat0 = ggh' * ggh
         A = Matrix(Diagonal(2 .* hi.h1))
         ihh = A' * _octave_solve(hh_mat, A)
+        if hflag == 1                       # diagonal second derivatives, then the rescaled outer product with the 'true' standard deviations
+            hm = zeros(n, n)
+            h_1 = copy(hi.h1)
+            for i in 1:n
+                dum_ = (f1[i] + f_1[i] - 2 * f0) / (hi.h1[i] * h_1[i])
+                hm[i, i] = dum_
+                dum_ <= eps() && (hm[i, i] = max(eps(), gg[i]^2))
+            end
+            if minimum(eigvals(Symmetric(hm))) > 0
+                hh0 = A * hm * A'
+                sd0 = sqrt.(diag(hh0))
+                sd = sqrt.(diag(hh_mat))
+                hh_mat = hh_mat ./ (sd * sd') .* (sd0 * sd0')
+                ihh = A' * _octave_solve(hh_mat, A)
+                sd = sqrt.(diag(ihh))
+                sdh = sqrt.(1 ./ diag(hm))
+                sd0 = zeros(n)
+                for j in 1:n
+                    sd0[j] = min(prior_std[j], sd[j])
+                    sd0[j] = 10^(0.5 * (log10(sd0[j]) + log10(sdh[j])))
+                end
+                inv_A = inv(A)
+                ihh = ihh ./ (sd * sd') .* (sd0 * sd0')
+                igg = inv_A' * ihh * inv_A
+                hh_mat0 = (inv_A' / igg) * inv_A
+            end
+        end
         hessian_mat = vec(hh_mat0)
         if any(isnan, hessian_mat)
             hh_mat0 = Matrix{Float64}(I, n, n)
@@ -258,7 +285,7 @@ end
 
 """
     newrat(fcn, x, lb, ub; ftol=1e-5, nit=1000, htol=NaN, htol_rel=NaN, robust=false, gradient_epsilon=1e-6)
-        -> (x, hh, gg, fval, igg, iterations, fcount, exitflag, message)
+        -> (x, hh, gg, fval, igg, iterations, fcount, exitflag, message, hess_info)
 
 Dynare's `newrat.m` (mode_compute=5) as `dynare_minimize_objective` calls it (`flagg = 0`, outer-product-gradient Hessian
 in each iteration). `fcn(x) -> (fval, info, penalty, contributions)` where `contributions` are the terms Dynare's
@@ -278,7 +305,7 @@ function newrat(fcn, x::AbstractVector, lb::AbstractVector, ub::AbstractVector; 
     gtol = 1e-3
     fval0, exit_flag, _ = _penalty_full(fcn, x, penalty)
     fcount += 1
-    exit_flag == 0 && return x, nothing, nothing, fval0, nothing, 0, fcount, -2, "Bad initial parameter."
+    exit_flag == 0 && return x, nothing, nothing, fval0, nothing, 0, fcount, -2, "Bad initial parameter.", hi
     opg = true
     penalty = fval0
     dum, gg, htol0, igg, hhg, h1, fc = _mr_hessian(fcn, x, penalty, 0, htol_base, hi, lb, ub)
@@ -385,7 +412,7 @@ function newrat(fcn, x::AbstractVector, lb::AbstractVector, ub::AbstractVector; 
         message = strip(message * " Estimation successful.")
         exitflag = 1
     end
-    xparam1, hh, gg, fval, igg, jit, fcount, exitflag, message
+    xparam1, hh, gg, fval, igg, jit, fcount, exitflag, message, hi
 end
 
 # ====================================================================== simplex (mode_compute=8)
@@ -652,5 +679,7 @@ end
 # ====================================================================== CMA-ES (mode_compute=9)
 # `cmaes` is in src/cmaes_dynare.jl (a transcription of Dynare's matlab/optimization/cmaes.m)
 include("cmaes_dynare.jl")
+include("sa_dynare.jl")
+include("solvopt_dynare.jl")
 include("fminunc_octave.jl")
 include("lapack_reference.jl")

@@ -61,7 +61,14 @@ function _install_estimation_globals!(ws)
     sess = ws.model.session
     sess === nothing && return
     sess.sc.vars["estim_params_"] = DynareOpaque("estim_params_", _EST_WHY)
-    sess.sc.vars["bayestopt_"] = DynareOpaque("bayestopt_", "JDyn builds only the fields " * join(_BT_FIELDS, ", "))
+    # bayestopt_.name (a column cell of the estimated parameters' names) is known once an estimation has run: `hh = eye(size(bayestopt_.name, 1))`
+    nm() = (e = get(ws.state, :est_last, nothing); e === nothing ?
+            throw(Unsupported("bayestopt_.name: no estimation has run yet", "results")) :
+            Cell(Any[String(x) for x in dynare_parameter_names(e.est)], (e.est.n, 1)))
+    sess.sc.vars["bayestopt_"] = DynareOpaque("bayestopt_", "JDyn builds only the fields " * join(_BT_FIELDS, ", ") * " and name (after an estimation)",
+                                              Dict{String,Function}("name" => nm))
+    sess.sc.vars["dataset_"] = DynareOpaque("dataset_", _EST_WHY)
+    sess.sc.vars["dataset_info"] = DynareOpaque("dataset_info", _EST_WHY)
 end
 
 function _register_estimation_internals!()
@@ -92,6 +99,16 @@ function _register_estimation_internals!()
         _store_dr_estimation!(oo, m)
         Any[DynareOpaque("dataset_", _EST_WHY), DynareOpaque("dataset_info", _EST_WHY), ret(reshape(Float64.(est.x0), :, 1)), zeros(0, 0),
             a[4], a[5], a[6], a[7], _bayestopt(est), DynareOpaque("bounds", _EST_WHY)][1:max(nout, 1)]
+    end
+    bi!("prior_posterior_statistics") do I, a, nout
+        # prior_posterior_statistics.m: the type, then the opaque dataset_ and dataset_info, M_, oo_, options_, the opaque estim_params_ and bayestopt_.
+        # With none of smoother, forecast, filter_step_ahead, filtered_vars, smoothed_state_uncertainty, filter_covariance the draws store nothing in oo_
+        length(a) >= 8 && a[1] isa AbstractString && lowercase(String(a[1])) in ("prior", "posterior") && a[2] isa DynareOpaque && a[3] isa DynareOpaque &&
+            a[5] isa MStruct && a[6] isa MStruct || _unsup("prior_posterior_statistics(type, dataset_, dataset_info, M_, oo_, options_, estim_params_, bayestopt_) with the Dynare globals as arguments is the only form implemented", "function")
+        on(k) = (v = get(a[6], k, 0.0); v isa Real ? v != 0 : v isa AbstractArray ? !isempty(v) && any(!=(0), v) : false)
+        any(on, ("smoother", "forecast", "filter_step_ahead", "filtered_vars", "smoothed_state_uncertainty", "filter_covariance")) &&
+            _unsup("prior_posterior_statistics with smoother, filtered_vars, filter_step_ahead, forecast, filter_covariance or smoothed_state_uncertainty set (the draws' smoothed and forecast distributions are computed by estimation(...) only)", "function")
+        a[5]
     end
     bi!("initial_estimation_checks") do I, a, nout
         length(a) == 10 && a[3] isa DynareOpaque && a[4] isa DynareOpaque && a[6] isa DynareOpaque && a[8] isa DynareOpaque && a[9] isa DynareOpaque ||
