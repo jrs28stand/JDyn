@@ -36,3 +36,12 @@ Items of docs/REFUSALS.md in this order: #4, #6, #1, #8, #13.
 - Not done: the `evaluate.m` include of the pac folders is skipped (not needed by the 10 files).
 - Verdicts (refused -> match): var-expectations/6, 6-with-time-shift, 7, 8 `substitution`; pac/var-5, var-6, var-7, var-8, var-9, trend-component-14 `substitution`.
   pac/var-5/example1 match. The NaN fix may change other backward-model files: checked in the folder sweep.
+
+## #8 var_trend_models (done)
+
+- pac.jl: `get_ar_ec_matrices` (reads the AR/EC matrices off the dynamic Jacobian at ones, with the aux-variable chasing of findLhsInAuxVar / findVarNoLag /
+  findLagForVar; fills oo_.<type>.<name>.ar / ec / ar_idx / ec_idx) and `get_companion_matrix_legacy` (var and trend_component, outputs [A0, AR, B],
+  CompanionMatrix, list_of_variables_in_companion_var), replacing the Unsupported stubs.
+- `feval([M_.fname '.trend_component_ar_a0'], ...)`: pac.jl wraps the interpreter's `feval` builtin (no change in src/matlab): a dotted two-part name is
+  dispatched to the model's package function (PKG_FUNCS `*.name`), other names go to the original feval.
+- Verdicts: legacy/tcm1, vm1, vm2, vm3 and tcm6 refused/port-error -> match; legacy/tcm2-5 partial -> match.

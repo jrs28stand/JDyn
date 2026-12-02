@@ -52,4 +52,13 @@ rf1_run(files...) = rf1_dyn(rf1_dir(files...), first(files))
         ws = rf1_dyn(d, "substitution.mod")      # includes the files and asserts the simulation matches
         @test ws !== nothing
     end
+    @testset "#8 get_ar_ec_matrices / get_companion_matrix_legacy, feval of <fname>.trend_component_ar_a0" begin
+        # each file checks oo_.var / oo_.trend_component .ar, the companion matrix and the generated function against the matrices it drew
+        for f in ("legacy_vm1.mod", "legacy_tcm1.mod", "tcm6.mod")
+            d = mktempdir()
+            cp(joinpath(RF1, "tcm", f), joinpath(d, f))
+            ws = rf1_dyn(d, f)
+            @test ws !== nothing
+        end
+    end
 end
