@@ -61,7 +61,110 @@ function _install_estimation_globals!(ws)
     sess = ws.model.session
     sess === nothing && return
     sess.sc.vars["estim_params_"] = DynareOpaque("estim_params_", _EST_WHY)
-    sess.sc.vars["bayestopt_"] = DynareOpaque("bayestopt_", "JDyn builds only the fields " * join(_BT_FIELDS, ", "))
+    # bayestopt_.name (a column cell of the estimated parameters' names) is known once an estimation has run: `hh = eye(size(bayestopt_.name, 1))`
+    nm() = (e = get(ws.state, :est_last, nothing); e === nothing ?
+            throw(Unsupported("bayestopt_.name: no estimation has run yet", "results")) :
+            Cell(Any[String(x) for x in dynare_parameter_names(e.est)], (e.est.n, 1)))
+    sess.sc.vars["bayestopt_"] = DynareOpaque("bayestopt_", "JDyn builds only the fields " * join(_BT_FIELDS, ", ") * " and name (after an estimation)",
+                                              Dict{String,Function}("name" => nm))
+    sess.sc.vars["dataset_"] = DynareOpaque("dataset_", _EST_WHY)
+    sess.sc.vars["dataset_info"] = DynareOpaque("dataset_info", _EST_WHY)
+end
+
+
+"The Estimation the prior / posterior function statements use: the last estimation's, else dynare_estimation_init's."
+function _pp_est(ws)
+    e = get(ws.state, :est_last, nothing)
+    e !== nothing && return e.est
+    e = get(ws.state, :est_init, nothing)
+    e === nothing || return e
+    # no estimation yet (prior_function after estimated_params, as dynare_estimation_init.m / set_prior.m set it up)
+    haskey(ws.model.options, "estimated_params") ||
+        throw(ModelError("prior_function / posterior_function: no estimated_params block, so there are no prior distributions"))
+    _apply_matlab_options!(ws)
+    _model_to_M!(ws)
+    est = _with_options(ws, _SOLVE_KINDS) do
+        kw = Dict{Symbol,Any}(pairs(_estimation_kwargs(ws, ())))
+        # the priors do not depend on data: a placeholder sample when the file's datafile is only named by a later estimation
+        haskey(kw, :data) || get(ws.options_, "datafile", nothing) !== nothing ||
+            (kw[:data] = ones(2, length(ws.model.varobs)))
+        Estimation(ws.model; statement=0, kw...)
+    end
+    ws.state[:est_init] = est
+    est
+end
+
+"""
+`prior_function(function=..., sampling_draws=...)` / `posterior_function(...)` (execute_prior_posterior_function.m): the user's .m
+function is called on every draw of the prior, or of the posterior sub-sample of the last estimation's chains, with M_ at that
+draw (set_all_parameters); the rows of its output cell make `oo_.prior_function_results` / `oo_.posterior_function_results`.
+"""
+function _prior_posterior_function!(ws, st)
+    type = String(st["type"])
+    o = get_or(st, "options", Dict{String,Any}())
+    fname = String(get(o, "function", ""))
+    isempty(fname) && throw(ModelError("$(type)_function: the option 'function' is required"))
+    sess = ws.model.session
+    sess === nothing && throw(ModelError("$(type)_function needs the MATLAB interpreter session"))
+    I = sess.I
+    base = splitext(basename(fname))
+    (isempty(base[2]) || base[2] == ".m") || throw(ModelError("The Posterior Function is not an m-file."))
+    isfile(joinpath(I.dir, base[1] * ".m")) || throw(ModelError("The Posterior Function $(base[1]).m was not found. Check the spelling."))
+    n = Int(_num_of(get(o, "sampling_draws", get(ws.options_, "sampling_draws", 500.0))))
+    est = _pp_est(ws)
+    local X
+    if type == "posterior"
+        e = get(ws.state, :est_last, nothing)
+        (e === nothing || e.mc === nothing) && throw(ModelError("posterior_function needs the MCMC draws of an estimation with mh_replic > 0 in the same file"))
+        X, _ = posterior_draws(e.est, e.mc; sub_draws=n, rng=dynare_rng(ws))
+    else
+        mlb, mub = prior_bounds(est.prior, est.options["prior_trunc"])
+        rng = dynare_rng(ws)
+        X = Matrix{Float64}(undef, n, est.n)
+        for i in 1:n
+            X[i, :] = prior_draw(est.prior, mlb, mub, rng)
+        end
+    end
+    _model_to_M!(ws)
+    O = ws.options_
+    if !haskey(O, "steadystate")                   # Dynare's default options_.steadystate.nocheck = 0 (read by evaluate_steady_state calls)
+        O = clone(O)
+        O.steadystate = MStruct(["nocheck" => get(get(ws.model.options, "steady", Dict{String,Any}()), "steadystate.nocheck", false) == true])
+    end
+    sc = sess.sc
+    g(k) = get(sc.vars, k, nothing)
+    call(i) = begin
+        th = X[i, :]
+        M = set_all_parameters_value(ws, est, th)
+        mcall(I, base[1], Any[_col(th), M, O, ws.oo_, g("estim_params_"), g("bayestopt_"), g("dataset_"), g("dataset_info")], 1, sc)
+    end
+    first = try
+        call(1)
+    catch err
+        @info "EXECUTE_POSTERIOR_FUNCTION: Execution of prior/posterior function led to an error. Execution cancelled."
+        rethrow()
+    end
+    r1 = first isa AbstractVector ? first[1] : first
+    r1 isa Cell || merr("$(base[1]): the function must return a cell array")
+    nc = r1.shape[2]
+    res = Cell(Vector{Any}(undef, n * nc), (n, nc))
+    for i in 1:n
+        r = i == 1 ? r1 : (rr = call(i); rr isa AbstractVector ? rr[1] : rr)
+        r isa Cell && r.shape == (1, nc) || merr("$(base[1]): the output cell must be 1 x $nc")
+        for j in 1:nc
+            res.items[(j - 1) * n + i] = r.items[j]
+        end
+    end
+    ws.oo_[type * "_function_results"] = res
+    nothing
+end
+
+function set_all_parameters_value(ws, est, th)
+    M = clone(ws.M_)
+    Q, H, CME = _covariances(est, th)
+    M.params = _col(model_params(est, th)); M.Sigma_e = Matrix{Float64}(Q)
+    M.H = Matrix{Float64}(H); M.Correlation_matrix_ME = Matrix{Float64}(CME)
+    M
 end
 
 function _register_estimation_internals!()
@@ -96,6 +199,39 @@ function _register_estimation_internals!()
         _store_dr_estimation!(oo, m)
         Any[DynareOpaque("dataset_", _EST_WHY), DynareOpaque("dataset_info", _EST_WHY), ret(reshape(Float64.(est.x0), :, 1)), zeros(0, 0),
             a[4], a[5], a[6], a[7], _bayestopt(est), DynareOpaque("bounds", _EST_WHY)][1:max(nout, 1)]
+    end
+    bi!("prior_posterior_statistics") do I, a, nout
+        # prior_posterior_statistics.m: the type, then the opaque dataset_ and dataset_info, M_, oo_, options_, the opaque estim_params_ and bayestopt_.
+        # With none of smoother, forecast, filter_step_ahead, filtered_vars, smoothed_state_uncertainty, filter_covariance the draws store nothing in oo_
+        length(a) >= 8 && a[1] isa AbstractString && lowercase(String(a[1])) in ("prior", "posterior") && a[2] isa DynareOpaque && a[3] isa DynareOpaque &&
+            a[5] isa MStruct && a[6] isa MStruct || _unsup("prior_posterior_statistics(type, dataset_, dataset_info, M_, oo_, options_, estim_params_, bayestopt_) with the Dynare globals as arguments is the only form implemented", "function")
+        on(k) = (v = get(a[6], k, 0.0); v isa Real ? v != 0 : v isa AbstractArray ? !isempty(v) && any(!=(0), v) : false)
+        any(on, ("smoother", "forecast", "filter_step_ahead", "filtered_vars", "smoothed_state_uncertainty", "filter_covariance")) &&
+            _unsup("prior_posterior_statistics with smoother, filtered_vars, filter_step_ahead, forecast, filter_covariance or smoothed_state_uncertainty set (the draws' smoothed and forecast distributions are computed by estimation(...) only)", "function")
+        a[5]
+    end
+    bi!("set_all_parameters") do I, a, nout
+        # set_all_parameters(xparam1, estim_params_, M_): M_ with the estimated parameters, standard deviations, correlations and
+        # measurement errors set to xparam1 (the copy of M_ the call received is returned)
+        length(a) == 3 && a[2] isa DynareOpaque && a[2].name == "estim_params_" && a[3] isa MStruct ||
+            _unsup("set_all_parameters(xparam1, estim_params_, M_) with the Dynare global estim_params_ is the only form implemented", "function")
+        ws = _pfo_ws(I)
+        est = _pp_est(ws)
+        th = Float64.(vec(farr(a[1])))
+        length(th) == est.n || merr("set_all_parameters: xparam1 has $(length(th)) elements, the estimated parameters are $(est.n)")
+        M = a[3]
+        Q, H, CME = _covariances(est, th)
+        M.params = _col(model_params(est, th))
+        M.Sigma_e = Matrix{Float64}(Q)
+        M.H = Matrix{Float64}(H)
+        M.Correlation_matrix_ME = Matrix{Float64}(CME)
+        C = copy(declared_correlation_matrix(ws.model))
+        Cs = _corr(Q)
+        for (_, (k1, k2), _) in est.groups.cx
+            C[k1, k2] = C[k2, k1] = Cs[k1, k2]
+        end
+        M.Correlation_matrix = C
+        M
     end
     bi!("initial_estimation_checks") do I, a, nout
         length(a) == 10 && a[3] isa DynareOpaque && a[4] isa DynareOpaque && a[6] isa DynareOpaque && a[8] isa DynareOpaque && a[9] isa DynareOpaque ||

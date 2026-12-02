@@ -729,13 +729,31 @@ end
 
 Moments of a simulated path as Dynare's `disp_moments.m` (`drop` rows discarded first).
 """
-function simulated_moments(y::AbstractMatrix; ivar=nothing, model=nothing, drop=nothing, var_names=nothing, shocks=nothing, dr=nothing, options...)
+function simulated_moments(y::AbstractMatrix; ivar=nothing, model=nothing, drop=nothing, var_names=nothing, shocks=nothing, dr=nothing,
+                           rng=nothing, H=nothing, options...)
     o = _mom_options(model, Dict(string(k) => v for (k, v) in options))
     drop = drop === nothing ? Int(o["drop"]) : drop
     ivar = ivar === nothing ? collect(1:size(y, 2)) : ivar
     names = var_names !== nothing ? collect(var_names) : model !== nothing ? [model.endo_names[i] for i in ivar] : ["v$i" for i in ivar]
     ys = y[drop+1:end, ivar]
     nvar = length(ivar)
+    # disp_moments.m: with measurement errors on requested observables, randn(n_ME, periods)' * chol(H(i_ME, i_ME)) is drawn before
+    # anything else (it moves the stream for everything drawn afterwards)
+    ME = nothing
+    if model !== nothing && rng !== nothing
+        Hd, vid = _measurement_errors(model)
+        H === nothing || (Hd = Float64.(H))
+        if any(!=(0), Hd)
+            obs_pos, isub, iobs = _intersect_stable(ivar, vid)
+            if !isempty(obs_pos)
+                iME = findall(!=(0), Hd)
+                nper = size(y, 1)
+                shock_mat = zeros(nper, length(Hd))
+                shock_mat[:, iME] .= permutedims(randn(rng, length(iME), nper)) .* sqrt.(Hd[iME])'      # * chol(H), diagonal
+                ME = (obs_pos=obs_pos, isub=isub, iobs=iobs, shock_mat=shock_mat)
+            end
+        end
+    end
     mu = vec(sum(ys; dims=1)) ./ size(ys, 1)
     yf = get_filtered_time_series(ys, mu, o)
     T = size(yf, 1)
@@ -769,7 +787,32 @@ function simulated_moments(y::AbstractMatrix; ivar=nothing, model=nothing, drop=
     if !(o["nodecomposition"] == true) && shocks !== nothing && model !== nothing
         res.variance_decomposition = _simulated_vd(model, dr, shocks, ivar, drop, o, s2, zero_)
     end
+    if ME !== nothing
+        res.me_var_names = [model.endo_names[i] for i in ME.obs_pos]
+        res.variance_decomposition === nothing || model.n_exo == 1 || _simulated_vd_me!(res, ME, ys, drop, o, s2, zero_)
+    end
     res
+end
+
+"The measurement-error part of `disp_moments.m`: oo_.variance_decomposition_ME of simulated moments."
+function _simulated_vd_me!(res, ME, ys, drop, o, s2, zero_)
+    ydrop = ME.shock_mat[drop+1:end, ME.iobs]
+    y_ME = ys[:, ME.isub] .+ ydrop
+    y_ME = get_filtered_time_series(y_ME, vec(sum(y_ME; dims=1)) ./ size(y_ME, 1), o)
+    y_me_only = get_filtered_time_series(ydrop, vec(sum(ydrop; dims=1)) ./ size(ydrop, 1), o)
+    s2_ME = vec(sum(y_ME .* y_ME; dims=1)) ./ size(y_ME, 1)
+    zME = ME.isub[findall(<(1e-10), abs.(sqrt.(s2_ME)))]
+    vd = res.variance_decomposition[ME.isub, :] .* (s2[ME.isub] ./ s2_ME)
+    n = size(y_me_only, 1)
+    var1(x) = vec(sum((x .- sum(x; dims=1) ./ n) .^ 2; dims=1)) ./ (n - 1)
+    out = hcat(vd, var1(y_me_only) ./ s2_ME .* 100.0)
+    zv = zero_
+    both = [i for (i, p) in enumerate(ME.isub) if p in zv && p in zME]
+    only_var = [i for (i, p) in enumerate(ME.isub) if p in zv && !(p in zME)]
+    out[both, :] .= NaN
+    out[only_var, 1:end-1] .= 0.0
+    out[only_var, end] .= 1.0
+    res.variance_decomposition_me = out
 end
 
 function _simulated_vd(m, dr, shocks, ivar, drop, o, s2, zero_idx)
@@ -827,5 +870,5 @@ function stoch_simul_moments(m::Model; var_list=nothing, dr=nothing, shocks=noth
     end
     y = simulate(_as_dr(dr), shocks; order=order, pruning=o["pruning"] == true)
     keys_ = Dict(k => v for (k, v) in options if haskey(_MOM_DEFAULTS, string(k)) || string(k) in ("bandpass_filter", "steps"))
-    simulated_moments(y; ivar=ivar, shocks=shocks, dr=dr, model=m, keys_...)
+    simulated_moments(y; ivar=ivar, shocks=shocks, dr=dr, model=m, rng=rng, H=H, keys_...)
 end

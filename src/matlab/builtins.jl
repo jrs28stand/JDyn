@@ -987,7 +987,7 @@ end
 lazy!(_plot, PLOT_FUNCS...)
 
 const FILE_FUNCS = split("fopen fread fwrite fgetl fgets fscanf textscan importdata xlsread xlswrite csvread csvwrite " *
-    "dlmread dlmwrite readtable writetable readmatrix writematrix delete copyfile movefile rmdir " *
+    "dlmread dlmwrite readtable writetable readmatrix writematrix delete movefile rmdir " *
     "rmpath cd dir ls system unix dos exist_file " *
     "matfile which websave urlread unzip zip tempdir tempname setenv " *
     "open winopen edit type input keyboard dbstack mfilename genpath path userpath")

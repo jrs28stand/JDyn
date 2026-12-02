@@ -768,7 +768,7 @@ function _eval_with_vars(m::Model, s)
 end
 
 const _STORED_KINDS = Set(["stoch_simul", "estimation", "occbin_solver", "estimated_params",
-    "estimated_params_init", "varobs", "perfect_foresight_setup", "perfect_foresight_solver", "calib_smoother",
+    "estimated_params_init", "estimated_params_remove", "varobs", "perfect_foresight_setup", "perfect_foresight_solver", "calib_smoother",
     "shock_decomposition", "initial_condition_decomposition", "shock_groups", "observation_trends",
     "estimated_params_bounds", "plot_shock_decomposition", "realtime_shock_decomposition",
     "squeeze_shock_decomposition", "init2shocks", "filter_initial_state",
@@ -869,6 +869,9 @@ function _exec_statement!(m::Model, st)
         # run where it stands by dynare() (src/extended_path.jl); its options are written into options_.ep there
     elseif kind in ("estimation_data", "set_time")
         # the `data` command and set_time are read by dynare() where they stand (src/results.jl, src/results_estimation.jl)
+    elseif kind == "prior_posterior_function"
+        # prior_function / posterior_function run where they stand under dynare() (src/estimation_internals.jl); the plain Model API cannot
+        (m.session !== nothing && m.session.on_command !== nothing) || push!(m.unhandled_statements, kind)
     elseif kind in ("native", "verbatim", "perfect_foresight_controlled_paths", "initval_file") || kind in _LATEX_KINDS || kind in _SEMI_KINDS
         # native lines are run by the MATLAB session
     else

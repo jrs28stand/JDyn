@@ -596,7 +596,7 @@ function _estimation!(ws::DynareWorkspace, st, var_list, data, seed, options)
             if !from_file && !isempty(mfile)       # mode_compute > 0: the mode file only supplies the starting values (check_mode_file.m)
                 x0m = match_mode_file(est, read_mode_file(m, mfile); mode_compute=o["mode_compute"])[1]
             end
-            mode = from_file ? mode_from_file(est, mfile) : posterior_mode(est; x0=x0m, rng=dynare_rng(ws))
+            mode = from_file ? mode_from_file(est, mfile) : posterior_mode(est; x0=x0m, rng=dynare_rng(ws), replicate_dynare_bugs=_optb(ws, "replicate_dynare_bugs", false))
             runtime = time() - t0
             theta = copy(mode.x)
             _fig_est!(ws, :mode, est; mode=mode)
@@ -616,12 +616,20 @@ function _estimation!(ws::DynareWorkspace, st, var_list, data, seed, options)
             haskey(P, "optimization") && delete!(P, "optimization")
             opt = MStruct()
             if !from_file          # no optimisation, no optimization_info with a mode file (mode_compute=0)
-                inf = MStruct()
-                inf.runtime = runtime
-                inf.iterations = Float64(mode.iterations)
-                inf.funcCount = Float64(mode.nfev)
-                inf.exitflag = _csminwel_exitflag(mode.message)
-                inf.message = mode.message
+                function mkinfo(rt, it, nf, msg, ef=NaN)
+                    inf = MStruct()
+                    inf.runtime = rt; inf.iterations = Float64(it); inf.funcCount = Float64(nf)
+                    inf.exitflag = isnan(ef) ? _csminwel_exitflag(msg) : ef; inf.message = msg
+                    inf
+                end
+                if length(mode.stages) > 1          # additional_optimizer_steps: oo_.posterior.optimization.optimization_info.stage_<k>
+                    inf = MStruct()
+                    for (k, sg) in enumerate(mode.stages)
+                        inf["stage_$k"] = mkinfo(sg.runtime, sg.iterations, sg.nfev, sg.message, sg.exitflag)
+                    end
+                else
+                    inf = mkinfo(runtime, mode.iterations, mode.nfev, mode.message, isempty(mode.stages) ? NaN : mode.stages[end].exitflag)
+                end
                 opt.optimization_info = inf
             end
             cova = o["cova_compute"] != 0

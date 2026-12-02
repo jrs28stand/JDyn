@@ -1066,7 +1066,7 @@ function _mod_load(I::Interp, args, sc)
     s = I.session
     name = strip(args[1], ['\'', '"'])
     names = [strip(a, ['\'', '"']) for a in args[2:end]]
-    if any(n -> startswith(n, "-"), names) || !occursin(r"^[\w.-]+$", name) || occursin("..", name) || I.dir === nothing
+    if any(n -> startswith(n, "-"), names) || !occursin(r"^[\w.\-/]+$", name) || startswith(name, "/") || occursin("..", name) || I.dir === nothing
         throw(Unsupported("load with options or a path", "file"))
     end
     path = nothing
