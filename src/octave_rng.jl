@@ -159,6 +159,108 @@ function _double2uint32(d::Real)
     UInt32(trunc(Int64, d))
 end
 
+
+# ---------------------------------------------------------------------------------------------------- Octave's old generators
+# `rand('seed', s)` / `randn('seed', s)` switch Octave to RANLIB (L'Ecuyer's combined multiplicative generator `ignlgi`,
+# uniforms `ranf`, normals `snorm` of Ahrens and Dieter, all in single precision) until a 'state' or 'twister' call.
+# Tables of snorm as compiled into liboctave 8.4 (single precision).
+const _SNORM_A = Float32[0.0f0, 0.03917609f0, 0.07841241f0, 0.1177699f0, 0.1573107f0, 0.1970991f0, 0.2372021f0, 0.2776904f0, 0.3186394f0, 0.3601299f0, 0.4022501f0, 0.4450965f0, 0.4887764f0, 0.5334097f0, 0.5791322f0, 0.626099f0, 0.6744898f0, 0.7245144f0, 0.7764218f0, 0.8305109f0, 0.8871466f0, 0.9467818f0, 1.00999f0, 1.077516f0, 1.150349f0, 1.229859f0, 1.318011f0, 1.417797f0, 1.534121f0, 1.67594f0, 1.862732f0, 2.153875f0]
+const _SNORM_D = Float32[0.0f0, 0.0f0, 0.0f0, 0.0f0, 0.0f0, 0.2636843f0, 0.2425085f0, 0.2255674f0, 0.2116342f0, 0.1999243f0, 0.1899108f0, 0.1812252f0, 0.1736014f0, 0.1668419f0, 0.1607967f0, 0.1553497f0, 0.1504094f0, 0.1459026f0, 0.14177f0, 0.1379632f0, 0.1344418f0, 0.1311722f0, 0.128126f0, 0.1252791f0, 0.1226109f0, 0.1201036f0, 0.1177417f0, 0.1155119f0, 0.1134023f0, 0.1114027f0, 0.1095039f0]
+const _SNORM_T = Float32[7.673828f-4, 0.00230687f0, 0.003860618f0, 0.005438454f0, 0.007050699f0, 0.008708396f0, 0.01042357f0, 0.01220953f0, 0.01408125f0, 0.01605579f0, 0.0181529f0, 0.02039573f0, 0.02281177f0, 0.02543407f0, 0.02830296f0, 0.03146822f0, 0.03499233f0, 0.03895483f0, 0.04345878f0, 0.04864035f0, 0.05468334f0, 0.06184222f0, 0.07047983f0, 0.08113195f0, 0.09462444f0, 0.1123001f0, 0.136498f0, 0.1716886f0, 0.2276241f0, 0.330498f0, 0.5847031f0]
+const _SNORM_H = Float32[0.03920617f0, 0.03932705f0, 0.03950999f0, 0.03975703f0, 0.04007093f0, 0.04045533f0, 0.04091481f0, 0.04145507f0, 0.04208311f0, 0.04280748f0, 0.04363863f0, 0.04458932f0, 0.04567523f0, 0.04691571f0, 0.04833487f0, 0.04996298f0, 0.05183859f0, 0.05401138f0, 0.05654656f0, 0.0595313f0, 0.06308489f0, 0.06737503f0, 0.07264544f0, 0.07926471f0, 0.08781922f0, 0.09930398f0, 0.1155599f0, 0.1404344f0, 0.1836142f0, 0.2790016f0, 0.7010474f0]
+
+"Octave's `rand('seed', s)`: (cg1, cg2) from the two 32-bit words of the double `s` (oct-rand.cc do_seed, little endian)."
+function _old_seed(s::Real)
+    w = reinterpret(UInt64, Float64(s))
+    force(i::Int32, lo, hi) = (i = i > 0 ? i : -i; i < lo ? Int64(lo) : i > hi ? Int64(i % hi) : Int64(i))
+    i0 = force(reinterpret(Int32, UInt32(w & 0xffffffff)), 1, 2147483563)
+    i1 = force(reinterpret(Int32, UInt32(w >> 32)), 1, 2147483399)
+    Int64[i0, i1]
+end
+
+"RANLIB `ignlgi`: the next integer of the current generator (state `st` = [cg1, cg2])."
+function _old_ignlgi!(st::Vector{Int64})
+    s1, s2 = st[1], st[2]
+    k = s1 ÷ 53668
+    s1 = 40014 * (s1 - k * 53668) - k * 12211
+    s1 < 0 && (s1 += 2147483563)
+    k = s2 ÷ 52774
+    s2 = 40692 * (s2 - k * 52774) - k * 3791
+    s2 < 0 && (s2 += 2147483399)
+    st[1], st[2] = s1, s2
+    z = s1 - s2
+    z < 1 && (z += 2147483562)
+    z
+end
+"RANLIB `ranf`: a uniform in (0, 1) in single precision."
+_old_ranf!(st::Vector{Int64}) = Float32(_old_ignlgi!(st)) * 4.656613057f-10
+
+"RANLIB `snorm` (Ahrens-Dieter FL algorithm), single precision as in C (double-precision constants in `(w*0.5+aa)*w`)."
+function _old_snorm!(st::Vector{Int64})
+    a, d, t, h = _SNORM_A, _SNORM_D, _SNORM_T, _SNORM_H
+    u = _old_ranf!(st)
+    s = 0.0f0
+    u > 0.5f0 && (s = 1.0f0)
+    u += (u - s)
+    u = Float32(32.0 * u)
+    i = Int(trunc(u))
+    i == 32 && (i = 31)
+    local aa::Float32, w::Float32, tt::Float32, ustar::Float32
+    if i != 0
+        ustar = u - Float32(i)
+        aa = a[i]                                  # a(i-1) of the C code, 1-based here: a[i]
+        while true
+            if ustar <= t[i]
+                u = _old_ranf!(st)
+                w = u * (a[i+1] - aa)
+                tt = Float32((Float64(w) * 0.5 + Float64(aa)) * Float64(w))
+                while true
+                    if ustar > tt
+                        y = aa + w
+                        return s == 1.0f0 ? -y : y
+                    end
+                    u = _old_ranf!(st)
+                    if ustar >= u
+                        tt = u
+                        ustar = _old_ranf!(st)
+                        continue
+                    end
+                    ustar = _old_ranf!(st)
+                    break
+                end
+                continue                            # back to S40 with the new ustar
+            end
+            w = (ustar - t[i]) * h[i]
+            y = aa + w
+            return s == 1.0f0 ? -y : y
+        end
+    end
+    # tail
+    i = 6
+    aa = a[32]
+    while true
+        u += u
+        u < 1.0f0 && (aa += d[i]; i += 1; continue)
+        break
+    end
+    u -= 1.0f0
+    while true
+        w = u * d[i]
+        tt = Float32((Float64(w) * 0.5 + Float64(aa)) * Float64(w))
+        while true
+            ustar = _old_ranf!(st)
+            if ustar > tt
+                y = aa + w
+                return s == 1.0f0 ? -y : y
+            end
+            u = _old_ranf!(st)
+            ustar >= u || break
+            tt = u
+        end
+        u = _old_ranf!(st)
+    end
+end
+
 """
     OctaveRNG(seed=0)
 
@@ -170,7 +272,9 @@ reduced to 32 bits as Octave does.
 mutable struct OctaveRNG <: AbstractRNG
     u::OctaveMT
     n::OctaveMT
+    old::Vector{Int64}                 # RANLIB state [cg1, cg2] after rand('seed', s) / randn('seed', s); empty: the Mersenne Twisters are in use
 end
+OctaveRNG(u::OctaveMT, n::OctaveMT) = OctaveRNG(u, n, Int64[])
 function OctaveRNG(seed::Real=0)
     w = _double2uint32(seed)
     OctaveRNG(OctaveMT(w), OctaveMT(w))
@@ -183,7 +287,7 @@ function octave_seed!(r::OctaveRNG, seed::Real=0)
     r
 end
 
-Base.copy(r::OctaveRNG) = OctaveRNG(OctaveMT(copy(r.u.mt), r.u.pos), OctaveMT(copy(r.n.mt), r.n.pos))
+Base.copy(r::OctaveRNG) = OctaveRNG(OctaveMT(copy(r.u.mt), r.u.pos), OctaveMT(copy(r.n.mt), r.n.pos), copy(r.old))
 
 "The 625-element state vector Octave returns for `rand('state')` (uniform stream) or `randn('state')` (normal stream)."
 function octave_state(g::OctaveMT)
@@ -204,12 +308,16 @@ function octave_set_state!(g::OctaveMT, s::AbstractVector)
     g
 end
 
-Random.rand(r::OctaveRNG, ::Type{Float64}) = _u53(r.u)
-Random.rand(r::OctaveRNG, ::Random.SamplerTrivial{Random.CloseOpen01{Float64}}) = _u53(r.u)
-Random.randn(r::OctaveRNG) = _normal(r.n)
-Random.randn(r::OctaveRNG, ::Type{Float64}) = _normal(r.n)
+Random.rand(r::OctaveRNG, ::Type{Float64}) = isempty(r.old) ? _u53(r.u) : Float64(_old_ranf!(r.old))
+Random.rand(r::OctaveRNG, ::Random.SamplerTrivial{Random.CloseOpen01{Float64}}) = isempty(r.old) ? _u53(r.u) : Float64(_old_ranf!(r.old))
+Random.randn(r::OctaveRNG) = isempty(r.old) ? _normal(r.n) : Float64(_old_snorm!(r.old))
+Random.randn(r::OctaveRNG, ::Type{Float64}) = isempty(r.old) ? _normal(r.n) : Float64(_old_snorm!(r.old))
 
 function Random.rand!(r::OctaveRNG, A::AbstractArray{Float64}, ::Random.SamplerTrivial{Random.CloseOpen01{Float64}})
+    if !isempty(r.old)
+        for i in eachindex(A); A[i] = Float64(_old_ranf!(r.old)); end
+        return A
+    end
     g = r.u
     @inbounds for i in eachindex(A)
         A[i] = _u53(g)
@@ -218,6 +326,10 @@ function Random.rand!(r::OctaveRNG, A::AbstractArray{Float64}, ::Random.SamplerT
 end
 Random.rand!(r::OctaveRNG, A::AbstractArray{Float64}) = Random.rand!(r, A, Random.SamplerTrivial(Random.CloseOpen01{Float64}()))
 function Random.randn!(r::OctaveRNG, A::AbstractArray{Float64})
+    if !isempty(r.old)
+        for i in eachindex(A); A[i] = Float64(_old_snorm!(r.old)); end
+        return A
+    end
     g = r.n
     @inbounds for i in eachindex(A)
         A[i] = _normal(g)
