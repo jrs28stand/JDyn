@@ -1247,7 +1247,8 @@ function _dsge_likelihood_body(est::Estimation, theta::AbstractVector; bounds=(e
     trend = _trend(est, params, est.nobs)
     trend === nothing || (Y = Y .- trend)
     o["conditional_likelihood"] && return _conditional_likelihood(est, theta, T, R, Q, Hm, z, Y, with_lik, reject)
-    QQ = R * Q * R'
+    oct = octave_exact()
+    QQ = oct ? omtimes(omtimes(R, Q), R; tb=true) : R * Q * R'
     # heteroskedastic_filter (src/heteroskedastic.jl): the path of R Q_t R'; the initial covariance and the diffuse setup use the constant QQ
     het = _est_flag(o["heteroskedastic_filter"])
     QQf = het ? heteroskedastic_rqr(R, heteroskedastic_qvec(Q, heteroskedastic_arrays(est.model, est.nobs, Int(o["first_obs"]))...)) : QQ
@@ -1284,7 +1285,8 @@ function _dsge_likelihood_body(est::Estimation, theta::AbstractVector; bounds=(e
     end
     if o["lik_init"] == 1
         algo = algo == 2 ? 2 : 1
-        P = lyapunov_symm(T, QQ; qz_criterium=o["qz_criterium"], complex_threshold=o["lyapunov_complex_threshold"])[1]
+        P = oct ? lyapunov_symm_octave(T, QQ; qz_criterium=o["qz_criterium"], lyapunov_complex_threshold=o["lyapunov_complex_threshold"]) :
+                  lyapunov_symm(T, QQ; qz_criterium=o["qz_criterium"], complex_threshold=o["lyapunov_complex_threshold"])[1]
     elseif o["lik_init"] == 2
         algo = algo == 2 ? 2 : 1
         P = o["Harvey_scale_factor"] * Matrix{Float64}(I, mm, mm)

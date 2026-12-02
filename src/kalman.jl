@@ -277,7 +277,11 @@ function kalman_filter(Y::AbstractMatrix, a::AbstractVector, P::AbstractMatrix, 
     # Preallocated work matrices for the plain (no missing observations) multivariate recursion: the same BLAS calls with the same
     # arguments as `T * (P - K * P[z, :]) * Tt + QQ` (a 3-argument `*` of square matrices is `(T * X) * Tt`), so the results are bit for bit
     # those of the allocating code; only the temporaries are gone.
-    fastpath = !missing_obs && T isa Matrix{Float64} && QQ isa Matrix{Float64}
+    fastpath = !missing_obs && T isa Matrix{Float64} && QQ isa Matrix{Float64} && !octave_exact()
+    # Octave mode: kalman_filter.m's products as Octave computes them (reference BLAS; src/reflapack.jl)
+    oct = octave_exact()
+    mm_(A, B) = oct ? omtimes(Matrix{Float64}(A), Matrix{Float64}(B)) : A * B
+    mv_(A, x) = oct ? vec(omtimes(Matrix{Float64}(A), Vector{Float64}(x))) : A * x
     if fastpath
         mm = size(T, 1); ppz = length(z)
         Pz = Matrix{Float64}(undef, mm, ppz); Pr = Matrix{Float64}(undef, ppz, mm)
@@ -354,9 +358,9 @@ function kalman_filter(Y::AbstractMatrix, a::AbstractVector, P::AbstractMatrix, 
         res === nothing && return Inf, lik
         log_dF, iF = res
         lik[t] = log_dF + _oct_quad(v, iF) + length(zt) * LOG2PI
-        K = P[:, zt] * iF
-        P = T * (P - K * P[zt, :]) * Tt + _qq(QQ, t)
-        a = T * (a + K * v)
+        K = mm_(P[:, zt], iF)
+        P = oct ? mm_(mm_(T, P - mm_(K, P[zt, :])), Tt) + _qq(QQ, t) : T * (P - K * P[zt, :]) * Tt + _qq(QQ, t)
+        a = mv_(T, a + mv_(K, v))
         if ndims(QQ) == 2 && (!missing_obs || t >= no_more_missing)
             Kv = vec(K)
             notsteady = oldK === nothing || length(oldK) != length(Kv) || maximum(abs.(Kv .- oldK)) > riccati_tol
@@ -372,7 +376,7 @@ function kalman_filter(Y::AbstractMatrix, a::AbstractVector, P::AbstractMatrix, 
         for s in t:smpl
             v = Y[:, s] - a[z]
             lik[s] = _oct_quad(v, iF)
-            a = T * (a + K * v)
+            a = mv_(T, a + mv_(K, v))
         end
         for s in t:smpl
             lik[s] = 0.5 * (lik[s] + log_dF + pp * LOG2PI)

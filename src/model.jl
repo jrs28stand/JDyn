@@ -97,6 +97,7 @@ function run_preprocessor(modfile::AbstractString; preprocessor=nothing, output=
     isfile(joinpath(jd, "modfile.json")) || error("no JSON output in $jd")
     _surprise_overwrite_sidecar(exe, modfile, extra_args, jd)
     _semi_prepare(exe, modfile, extra_args, jd)       # src/pac.jl: MATLAB-mode output for var_model / pac_model / ... (a no-op otherwise)
+    octave_exact() ? _octave_m_prepare(exe, modfile, extra_args, jd) : rm(joinpath(dirname(jd), "octave_m"); recursive=true, force=true)
     jd
 end
 
@@ -361,6 +362,14 @@ function load_model_functions(json_dir::AbstractString, raw::Dict{String,Any}; h
             Base.include_string(_matlab_comparisons, mod, _rewrite_external(text), path)
         else
             Base.include(_matlab_comparisons, mod, path)
+        end
+    end
+    if octave_exact() && !_generating()               # Octave mode: the residuals and Jacobians of the MATLAB output (src/octave_mode.jl)
+        osrc = _octave_m_source(joinpath(dirname(json_dir), "octave_m"))
+        if osrc === nothing
+            @warn "Octave mode: the model's MATLAB functions are not available or not translatable; the Julia output is used (derivatives may differ from Dynare's in the last bits)"
+        else
+            Base.include_string(_matlab_comparisons, mod, osrc, joinpath(dirname(json_dir), "octave_m", "translated.jl"))
         end
     end
     get(n, m=mod) = Base.invokelatest(isdefined, m, Symbol(n)) ? Base.invokelatest(getfield, m, Symbol(n)) : nothing

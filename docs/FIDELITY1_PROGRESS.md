@@ -53,3 +53,15 @@ internals per call; dsge_likelihood.m/dyn_first_order_solver.m dump every stage 
   i.e. a left-to-right product of six factors. Then T (23/36 entries), R (12/12): JDyn's QZ solver is not dyn_first_order_solver.m.
   Model functions now use glibc pow/exp/log for Float64 (Octave's scalar ^ is pow; MODEL_ARITH_DEFS in src/model.jl; the
   steady-state module likewise) -- needed but not sufficient for g1.
+- Octave mode built (off by default; `JDYN_OCTAVE_EXACT=1` or `JDyn.set_octave_exact!(true)`), src/octave_mode.jl:
+  `solve_linear_re_octave` (dyn_first_order_solver.m with Octave's qr/mjdgges(dgges + Dynare's selection)/linsolve/`\`/products),
+  `lyapunov_symm_octave` (lyapunov_symm.m: schur = dgeesx, ordeig.m, ordschur = dtrsen, products, solves), kalman_filter.m products
+  (reference BLAS), R*Q*R'; the model's residual/Jacobian functions translated from the preprocessor's MATLAB output
+  (<name>/model/octave_m, a second preprocessor run in Octave mode only). Checked on Octave's dumped inputs of fs2000_ML at x0:
+  ghx, ghu, hx, gx, T, R identical (from Octave's g1); Pstar identical (from Octave's T, R, Q); LIK and the 192 per-period terms
+  identical (from Octave's T, R, Pstar, Y). Also fixed in both modes: the loglinear scaling is Dynare's (1./ys).*ghx.*ys' (was ghx.*ys'./ys).
+- Natural run in Octave mode: the first 756 calls are identical in x, and in f at every accepted point; the first different x is at
+  call 757. Cause: the penalty of rejected points. Octave's run rejects 154 of its 1396 points (info 19: steady state that does not
+  solve the static model, penalty r'*r of the complex residuals; 21: complex steady state, sum(imag(ys).^2); 6: complex Jacobian,
+  sum(imag(g1).^2); 7, 22: 0.1; 3: Blanchard-Kahn); JDyn evaluates the steady state in real arithmetic and rejects every such point
+  with info 22 and penalty 0.1. The penalties enter newrat's line searches and mr_hessian's step sizes.

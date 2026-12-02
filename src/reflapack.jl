@@ -325,3 +325,138 @@ function oinv(A::AbstractMatrix{Float64})
     iA = octave_inv_det_rcond(A, true)[3]
     iA === nothing ? fill(Inf, size(A)) : iA
 end
+
+"Octave's rcond (A): dtrcon for a triangular matrix, lower Cholesky + dpocon for a symmetric one with positive diagonal, else LU + dgecon."
+function orcond(A::AbstractMatrix{Float64})
+    length(A) == 1 && return (v = A[1]; v == 0 ? 0.0 : (isfinite(v) ? 1.0 : 0.0))
+    t = omatrix_type(A)
+    (t === :upper || t === :lower) && return _rtrcon(A, t === :upper ? 'U' : 'L')
+    anorm = onorm1(Matrix{Float64}(A))
+    if t === :hermitian
+        L, info = _rpotrf(A, 'L')
+        info == 0 && return _rpocon(L, 'L', anorm)
+    end
+    LU, ipiv, info = _rgetrf(A)
+    info != 0 && return 0.0
+    _rgecon(LU, anorm)
+end
+
+"`A' \\ B` with A declared upper triangular (`matrix_type (A, 'upper')`, then a transposed solve): dtrtrs 'U', 'T'."
+function omldivide_upper_trans(A::AbstractMatrix{Float64}, B::AbstractMatrix{Float64})
+    n = size(A, 1); X = Matrix{Float64}(B); info = Ref{Int32}(0)
+    ccall(_rsym(:dtrtrs_), Cvoid, (Ref{UInt8}, Ref{UInt8}, Ref{UInt8}, _BI, _BI, Ptr{Float64}, _BI, Ptr{Float64}, _BI, Ptr{Int32}, Csize_t, Csize_t, Csize_t),
+          UInt8('U'), UInt8('T'), UInt8('N'), n, size(X, 2), Matrix{Float64}(A), max(1, n), X, max(1, n), info, 1, 1, 1)
+    X
+end
+
+"Full Q of `[Q, R] = qr (A)`: dgeqrf + dorgqr with Octave's workspace queries."
+function oqr_q(A::AbstractMatrix{Float64})
+    m, n = size(A)
+    af = zeros(m, max(m, n)); af[:, 1:n] = A
+    af = m > n ? af[:, 1:m] : af[:, 1:n]
+    minmn = min(m, n); tau = zeros(max(1, minmn)); info = Ref{Int32}(0)
+    if m > 0
+        wq = zeros(1)
+        ccall(_rsym(:dgeqrf_), Cvoid, (_BI, _BI, Ptr{Float64}, _BI, Ptr{Float64}, Ptr{Float64}, _BI, Ptr{Int32}), m, n, af, m, tau, wq, -1, info)
+        lw = max(1, Int(wq[1]))
+        ccall(_rsym(:dgeqrf_), Cvoid, (_BI, _BI, Ptr{Float64}, _BI, Ptr{Float64}, Ptr{Float64}, _BI, Ptr{Int32}), m, n, af, m, tau, zeros(lw), lw, info)
+    end
+    q = m >= n ? af : af[:, 1:m]
+    k = size(q, 2)
+    if m > 0
+        wq = zeros(1)
+        ccall(_rsym(:dorgqr_), Cvoid, (_BI, _BI, _BI, Ptr{Float64}, _BI, Ptr{Float64}, Ptr{Float64}, _BI, Ptr{Int32}), m, k, minmn, q, m, tau, wq, -1, info)
+        lw = max(1, Int(wq[1]))
+        ccall(_rsym(:dorgqr_), Cvoid, (_BI, _BI, _BI, Ptr{Float64}, _BI, Ptr{Float64}, Ptr{Float64}, _BI, Ptr{Int32}), m, k, minmn, q, m, tau, zeros(lw), lw, info)
+    end
+    q
+end
+
+"`[U, S] = schur (A)` of a real square matrix: dgeesx with jobvs 'V', no ordering, sense 'N', lwork = 8n (Octave's schur)."
+function oschur(A::AbstractMatrix{Float64})
+    S = Matrix{Float64}(A); n = size(S, 1)
+    U = zeros(n, n); wr = zeros(n); wi = zeros(n); lw = max(1, 8n)
+    sdim = Ref{Int32}(0); info = Ref{Int32}(0); rce = Ref(0.0); rcv = Ref(0.0)
+    ccall(_rsym(:dgeesx_), Cvoid, (Ref{UInt8}, Ref{UInt8}, Ptr{Cvoid}, Ref{UInt8}, _BI, Ptr{Float64}, _BI, Ptr{Int32}, Ptr{Float64}, Ptr{Float64},
+                                   Ptr{Float64}, _BI, Ptr{Float64}, Ptr{Float64}, Ptr{Float64}, _BI, Ptr{Int32}, _BI, Ptr{Int32}, Ptr{Int32}, Csize_t, Csize_t, Csize_t),
+          UInt8('V'), UInt8('N'), C_NULL, UInt8('N'), n, S, max(1, n), sdim, wr, wi, U, max(1, n), rce, rcv, zeros(lw), lw, zeros(Int32, 1), 1,
+          zeros(Int32, max(1, n)), info, 1, 1, 1)
+    info[] == 0 || throw(LinearAlgebra.LAPACKException(Int(info[])))
+    U, S
+end
+
+"`[UR, SR] = ordschur (U, S, select)`: dtrsen with job 'N', compq 'V'."
+function oordschur(U0::AbstractMatrix{Float64}, S0::AbstractMatrix{Float64}, select::AbstractVector{Bool})
+    U = Matrix{Float64}(U0); S = Matrix{Float64}(S0); n = size(S, 1)
+    sel = Int32.(select); wr = zeros(n); wi = zeros(n); m = Ref{Int32}(0); info = Ref{Int32}(0); s_ = Ref(0.0); sep = Ref(0.0)
+    ccall(_rsym(:dtrsen_), Cvoid, (Ref{UInt8}, Ref{UInt8}, Ptr{Int32}, _BI, Ptr{Float64}, _BI, Ptr{Float64}, _BI, Ptr{Float64}, Ptr{Float64}, Ptr{Int32},
+                                   Ptr{Float64}, Ptr{Float64}, Ptr{Float64}, _BI, Ptr{Int32}, _BI, Ptr{Int32}, Csize_t, Csize_t),
+          UInt8('N'), UInt8('V'), sel, n, S, max(1, n), U, max(1, n), wr, wi, m, s_, sep, zeros(max(1, n)), max(1, n), zeros(Int32, max(1, n)), max(1, n), info, 1, 1)
+    info[] == 0 || throw(LinearAlgebra.LAPACKException(Int(info[])))
+    U, S
+end
+
+"`(a + ib) / (c + id)` as libgcc's __divdc3 (Smith's algorithm, without the rescaling branches for extreme magnitudes)."
+function _ocdiv(a::Float64, b::Float64, c::Float64, d::Float64)
+    if abs(c) < abs(d)
+        ratio = c / d; denom = (c * ratio) + d
+        return complex(((a * ratio) + b) / denom, ((b * ratio) - a) / denom)
+    end
+    ratio = d / c; denom = (d * ratio) + c
+    complex(((b * ratio) + a) / denom, (b - (a * ratio)) / denom)
+end
+
+"Octave 8.4's ordeig.m of a real quasi-triangular matrix (B = I)."
+function oordeig(A::AbstractMatrix{Float64})
+    n = size(A, 1); lam = zeros(ComplexF64, n); i = 1
+    while i <= n
+        if i == n || A[i+1, i] == 0
+            lam[i] = A[i, i] / 1.0
+        else
+            a = 1.0 * 1.0
+            b = -(A[i, i] * 1.0 + A[i+1, i+1] * 1.0)
+            c = A[i, i] * A[i+1, i+1] - (A[i, i+1] - 0.0) * (A[i+1, i] - 0.0)
+            disc = _gpow(b, 2.0) - 4 * a * c
+            sq = disc < 0 ? (0.0, sqrt(-disc)) : (sqrt(disc), 0.0)
+            if b > 0
+                den = (-b - sq[1], -sq[2])
+                lam[i] = den[2] != 0 ? _ocdiv(2 * c, 0.0, den[1], den[2]) : complex(2 * c / den[1])
+                i += 1
+                lam[i] = complex(den[1] / 2 / a, den[2] / 2 / a)
+            else
+                num = (-b + sq[1], sq[2])
+                lam[i] = complex(num[1] / 2 / a, num[2] / 2 / a)
+                i += 1
+                lam[i] = num[2] != 0 ? _ocdiv(2 * c, 0.0, num[1], num[2]) : complex(2 * c / num[1])
+            end
+        end
+        i += 1
+    end
+    lam
+end
+
+const _MJDGGES_CRIT = Ref(1.0 + 1e-6)
+_mjdgges_select(ar::Ptr{Float64}, ai::Ptr{Float64}, b::Ptr{Float64})::Int32 =
+    Int32((unsafe_load(ar) * unsafe_load(ar) + unsafe_load(ai) * unsafe_load(ai)) < (_MJDGGES_CRIT[] * _MJDGGES_CRIT[]) * (unsafe_load(b) * unsafe_load(b)))
+
+"""
+    omjdgges(E, D, qz_criterium, zhreshold) -> (ss, tt, w, sdim, eigval, info)
+
+Dynare's mjdgges MEX (mex/sources/mjdgges/mjdgges.f08): dgges('N', 'V', 'S') with the selection alpha_r^2 + alpha_i^2 <
+criterium^2 beta^2, lwork = 16n + 16; info = -30 when an eigenvalue is close to 0/0.
+"""
+function omjdgges(E::AbstractMatrix{Float64}, D::AbstractMatrix{Float64}, qz_criterium::Float64, zhreshold::Float64)
+    S = Matrix{Float64}(E); T = Matrix{Float64}(D); n = size(S, 1)
+    _MJDGGES_CRIT[] = qz_criterium
+    cb = @cfunction(_mjdgges_select, Int32, (Ptr{Float64}, Ptr{Float64}, Ptr{Float64}))
+    ar = zeros(n); ai = zeros(n); be = zeros(n); vsl = zeros(1); Z = zeros(n, n); lw = 16n + 16
+    sdim = Ref{Int32}(0); info = Ref{Int32}(0)
+    ccall(_rsym(:dgges_), Cvoid, (Ref{UInt8}, Ref{UInt8}, Ref{UInt8}, Ptr{Cvoid}, _BI, Ptr{Float64}, _BI, Ptr{Float64}, _BI, Ptr{Int32}, Ptr{Float64},
+                                  Ptr{Float64}, Ptr{Float64}, Ptr{Float64}, _BI, Ptr{Float64}, _BI, Ptr{Float64}, _BI, Ptr{Int32}, Ptr{Int32}, Csize_t, Csize_t, Csize_t),
+          UInt8('N'), UInt8('V'), UInt8('S'), cb, n, S, max(1, n), T, max(1, n), sdim, ar, ai, be, vsl, max(1, n), Z, max(1, n), zeros(lw), lw,
+          zeros(Int32, max(1, n)), info, 1, 1, 1)
+    gev = [ai[i] == 0 && be[i] == 0 ? complex(ar[i] / be[i]) : complex(ar[i] / be[i], ai[i] / be[i]) for i in 1:n]
+    inf = Int(info[])
+    (inf == 0 && any(i -> abs(ar[i]) <= zhreshold && abs(be[i]) <= zhreshold, 1:n)) && (inf = -30)
+    S, T, Z, Int(sdim[]), gev, inf
+end
