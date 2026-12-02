@@ -32,7 +32,7 @@ procedure is in `docs/MEMSAVE_PROGRESS.md`.
 |---|---|---|---|
 | Workspaces freed (`_PF_HOST_WS` held each workspace through its own weak key) | live data -30% at the end of the suite (1070 -> 716); old workspace + model + generated module now collectable | none | ACCEPTED, on by default |
 | `malloc_trim` at the end of `dynare()` (at most once a second) | -70 MB over 30 small models; suite end 3.73 -> 2.8 GB with the leak fix | none measurable (loop 54.3 vs 55.4 s) | ACCEPTED, on by default |
-| `GC.gc()` + trim after each `dynare()` | nothing beyond trim (759 vs 767 MB over 30 models) | +17 s per 32 models | `:efficient` mode only |
+| `GC.gc()` + trim after each `dynare()` | nothing beyond trim (759 vs 767 MB over 30 models) | +17 s per 32 models | REJECTED (was the `:efficient` mode; removed 2 Dec, Jacob's grid) |
 | `@compiler_options` in the generated module: `optimize=0 compile=min infer=false` | 831 -> 799 MB over 30 models (about 1 MB per model) | B11 loglik 3.1 -> 3.7 ms (+20%), results bit-identical | REJECTED (little gain, real cost on the hot path) |
 | `optimize=0` alone / `compile=min` + `infer=false` | 836 / 801 | `o0` B11 2.8 ms (no change) | REJECTED (no gain / same as min0) |
 | cache generated modules by content hash | not implemented: repeated loads of the same file recompile only the generated functions (0.4 s second call); a cache pins compiled code | | NOT DONE |
@@ -43,13 +43,13 @@ procedure is in `docs/MEMSAVE_PROGRESS.md`.
 B13/B14 (estimation end to end) and perfect-foresight solves call the generated functions in the same way as B11; with the rejected
 compile options off they are unaffected by construction, and the two accepted changes touch nothing in the numerical code.
 
-## The switch
+## The switch (removed)
 
-`JDyn.set_performance_mode!(:default | :efficient)` / env `JDYN_PERFORMANCE_MODE`. Only two levels are implemented: the measurements
-give no third one (nothing exists between "free" and "memory first" that saves a worthwhile amount), so `:max` is not offered.
-`:efficient` = full GC + cache release (k-order results, QMC/cubature tables) + trim after every `dynare()`; use it in loops over very many
-models. `JDyn.release!()` forgets the current workspace and caches, collects and trims. Results are identical in all modes
-(nothing numerical is touched).
+The first version had `JDyn.set_performance_mode!(:default | :efficient)` / env `JDYN_PERFORMANCE_MODE`, where `:efficient` ran a
+full GC and released the solver caches after every `dynare()`. Measured, it saved ~1% (759 vs 767 MB over 30 models) for +17 s per
+32 models, so on Jacob's grid (little gain at a real cost) it was removed (2 Dec). What remains: the two free defaults above, and
+`JDyn.release!()` (forget the current workspace and the caches, collect, trim) for explicit use in long loops. Results are
+unaffected (nothing numerical is touched). The acceptance workers now restart above 1.5 GB resident (`MAX_RSS_GB`, was 2.0).
 
 Recommendation: a single opt-in switch is enough, plus harness changes. The gain is concentrated in long-lived many-model
 processes (suite, sweep workers); for an ordinary session the default is already as small as the compiled code allows.

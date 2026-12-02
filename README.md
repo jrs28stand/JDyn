@@ -213,7 +213,6 @@ operating system (`malloc_trim`, glibc) when it finishes.
 For a long loop over many models:
 
 ```julia
-JDyn.set_performance_mode!(:efficient)   # or JDYN_PERFORMANCE_MODE=efficient: also a full GC and cache release after every dynare()
 JDyn.release!()                          # between batches: forget the current workspace and the solver caches, GC, trim
 ```
 
