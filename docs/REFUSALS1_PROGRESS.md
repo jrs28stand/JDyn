@@ -60,3 +60,9 @@ Items of docs/REFUSALS.md in this order: #4, #6, #1, #8, #13.
   (no homotopy). So the share < 1 scenario of the pfwee solver differs from the hand-made one by something not found; the cause is NOT established.
   Not proven wrong by a documented cause; left as open for the next pass. Suggested next step: compare `_pf_scenario` at share 0.8 with the .mod's hand setup term by term
   (initial condition, terminal steady state, exogenous path).
+
+## Closing
+
+- tcm6 now runs and `save`s `AR0`/`AR1` (3-D); the interpreter's `_to_mat` had no 3-D method, so `tcm6_data.mat` was not written and tcm7 (which loads it) went from match to refused in the folder sweep. Fixed from pac.jl (a `_to_mat` method for 3-D arrays, no change in src/matlab; the cleaner place is builtins_extra.jl: a note for whoever owns src/matlab). tcm7 match again; tcm8 stays port-error as in the baseline (loads a 62-parameter file into a 58-parameter model: the same message as before).
+- Full suite: SUITE-RC 0 (test_refusals1: 15/15).
+- Folder sweep (`/home/claude/accept_rf1_folders`, deterministic_simulations, pac, var-expectations, trend-component-and-var-models, var-model, histval_initval_file, smoother2histval): no lost match after the tcm7 fix. Gains beyond the 5 items: about 30 `pac/*/example1` files wrong -> match (the NaN overwrite of the auxiliary rows in the backward initial path), vm4 partial -> match.

@@ -484,6 +484,8 @@ end
 
 
 const m_feval_wrapped = Dict{Symbol,Bool}()
+# `save` of the 3-D arrays (oo_.var.<name>.ar, the AR matrices of trend_component_ar_a0): tcm6 saves them for tcm7 / tcm8 to load
+_to_mat(v::AbstractArray{<:Real,3}) = Array{Float64,3}(v)
 # ---------------------------------------------------------------------- get_ar_ec_matrices, get_companion_matrix_legacy
 # Ports of get_ar_ec_matrices.m (the AR and EC matrices of a var_model / trend_component_model read off the Jacobian of the dynamic model;
 # fills oo_.<type>.<name>.ar, .ec, .ar_idx, .ec_idx) and get_companion_matrix_legacy.m (companion matrix of them).
