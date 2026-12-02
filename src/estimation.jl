@@ -1332,6 +1332,7 @@ function _dsge_likelihood_body(est::Estimation, theta::AbstractVector; bounds=(e
     Ys = Y[:, dp+1:end]
     LIK = 0.0
     lik = Float64[]
+    likm = nothing
     fast = o["fast_kalman_filter"] && (algo == 1 || algo == 3) && di === nothing && !het
     if fast
         # dsge_likelihood.m: Chandrasekhar recursions (kalman_filter_fast.m); diffuse periods are penalised (info 55)
@@ -1354,8 +1355,8 @@ function _dsge_likelihood_body(est::Estimation, theta::AbstractVector; bounds=(e
             P, _ = prepare_univariate!(P, nothing)
             expanded && length(a) == mm && (a = vcat(a, zeros(pp)))
         end
-        LIK, lik = univariate_kalman_filter(Ys, a, P, Tu, het ? QQu[:, :, dp+1:end] : QQu, Hdiag, Zu; kalman_tol=kt, riccati_tol=rt, presample=pre,
-                                            diffuse_periods=dp, data_index=di, no_more_missing=nmm)
+        LIK, lik, likm = univariate_kalman_filter(Ys, a, P, Tu, het ? QQu[:, :, dp+1:end] : QQu, Hdiag, Zu; kalman_tol=kt, riccati_tol=rt, presample=pre,
+                                                  diffuse_periods=dp, data_index=di, no_more_missing=nmm)
     end
     est.last_filter = Dict(1 => "multivariate", 2 => "univariate", 3 => "multivariate (diffuse)", 4 => "univariate (diffuse)")[algo]
     isnan(LIK) && return reject(45, 0.1, "the likelihood is NaN (info 45)")
@@ -1368,7 +1369,8 @@ function _dsge_likelihood_body(est::Estimation, theta::AbstractVector; bounds=(e
         est.last_info_code = info
         return Inf, info, 0.1, -LIK, lnprior, Float64[]
     end
-    contrib = with_lik ? vcat(dlik, lik)[pre+1:end] : Float64[]
+    # dsge_likelihood.m: DLIK = [-lnprior; lik(:)], where lik is the (period, observable) matrix of the univariate filter
+    contrib = !with_lik ? Float64[] : (likm !== nothing && dp == 0) ? vec(likm[pre+1:end, :]) : vcat(dlik, lik)[pre+1:end]
     if o["endogenous_prior"]
         # dsge_likelihood.m: endogenous_prior.m on the data from the last missing observation (stationary models only)
         o["lik_init"] == 1 || throw(EstimationError("Endogenous prior not supported with non-stationary models"))

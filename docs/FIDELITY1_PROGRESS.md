@@ -90,3 +90,31 @@ internals per call; dsge_likelihood.m/dyn_first_order_solver.m dump every stage 
   x0 (2.7e-12), from the operations listed above (Jacobian temporaries of the Julia output, the QZ solver, OpenBLAS products) and the
   0.1 penalty of complex points; these are what Octave mode replaces. Decision for Jacob: whether the default should be Octave mode
   (speed below).
+
+## Item 4
+### optimizers/fs2000_5 (newrat, four estimations) -- DONE in Octave mode
+Trace (tools: dsge_likelihood.m wrapped to log x, fval, info(1), info(4) of every call; JDyn's _OBJ_TRACE; two-pointer alignment that
+skips repeated evaluations of one point on one side):
+- first different x at call 462 with all values equal before: replay of JDyn's newrat on Octave's recorded values was exact for the
+  first estimation (1100 calls), so the values had to differ: one likelihood contribution (period 85, 1 ulp) at an accepted point.
+  Cause: `log(det F)` with Julia's log; Octave's is glibc's (also in the prior densities). Fixed (both modes): `_mlog` (glibc) in
+  _forecast_error_inverse and lpdf_*; Weibull's `^` is pow.
+- next: estimation 3 (optim Hessian 2): one f differs by 1 ulp in the final mr_hessian, which Dynare runs with the univariate filter
+  (dynare_estimation_1.m); stage dump at that x (DL_DUMP_XFILE): all stages equal, Octave's lik is 192x2: the univariate filter.
+  Causes: JDyn's univariate filter used OpenBLAS for T*a, T*P*T' and Julia's log; and (porting error, both modes) its contributions
+  for the outer-product Hessian were the per-period sums while dsge_likelihood.m returns DLIK = [-lnprior; lik(:)] of the
+  (period x observable) matrix (385 terms here, not 193). Fixed: univariate_kalman_filter returns the matrix; Octave-mode products.
+- mr_gstep's robust branch (estimation 4): Octave's linspace is built symmetrically from both ends (checked against Octave on 20000
+  cases); `[ones xa xa.^2/2] \ fa` is Octave's least squares (dgelsd); `min` ignores NaN. Fixed.
+- Remaining by design: estimation 2 uses analytic_derivation, which JDyn honours with numerical derivatives (documented refusal-level
+  approximation); Octave's and JDyn's calls part at its first step.
+- After: estimations 1, 3 and 4 make Octave's calls to the last bit (1195 + 1131 + 1589 calls, every x and f); the file's reported
+  optimisation (the last estimation): log density 1222.2781240081779, funcCount 1496 = Octave's (before: Octave mode 1222.2781232778
+  / 1498 calls; default mode 1222.27812383 / 773 calls).
+### optimizers/fs2000_9 (CMA-ES): the nondeterminism -- source found, fixed earlier (parity6); exact in Octave mode
+- The rerun difference (log density 1115.5 with 11 calls vs 1210.7 with 1820) was recorded in docs/RUNTIME_PERF.md at main 8ee0d22.
+  Source: at that commit `posterior_mode` defaulted to `rng=Random.default_rng()` and the estimation command did not pass the workspace
+  stream (git show 8ee0d22:src/results_estimation.jl line 594: `posterior_mode(est; x0=x0m)`), so CMA-ES drew from Julia's global RNG,
+  whose state depends on the process's history. parity6 (f4351a7) passes `dynare_rng(ws)`. Now reproducible: two runs in one process,
+  the parity6 and main de7a sweeps: 1210.7401769732671 / 1820 calls each time.
+- Octave mode: log density 1210.7401769732794 = Octave's to the last bit, 1820 calls.

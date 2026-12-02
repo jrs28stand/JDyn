@@ -509,27 +509,30 @@ function univariate_kalman_filter(Y::AbstractMatrix, a::AbstractVector, P::Abstr
     notsteady = true
     a = Vector{Float64}(a); P = Matrix{Float64}(P)
     t = 1
+    oct = octave_exact()       # univariate_kalman_filter.m's products as Octave computes them (src/reflapack.jl)
+    mm_(A, B) = oct ? omtimes(Matrix{Float64}(A), Matrix{Float64}(B)) : A * B
+    mv_(A, x) = oct ? vec(omtimes(Matrix{Float64}(A), Vector{Float64}(x))) : A * x
     while notsteady && t <= smpl
         d = data_index === nothing ? (1:pp) : data_index[t]
         P = (P + P') / 2
         for di in d
             Zi = @view Z[di, :]
-            err = Y[di, t] - dot(Zi, a)
-            PZ = P * Zi
-            Fi = dot(Zi, PZ) + Hdiag[di]
+            err = Y[di, t] - _odot(Zi, a)
+            PZ = _gemv(P, Zi)
+            Fi = _odot(Zi, PZ) + Hdiag[di]
             if Fi > kalman_tol
                 Ki = PZ / Fi
                 t >= no_more_missing && (K[:, di] = Ki)
-                lik[t, di] = log(Fi) + err * err / Fi + LOG2PI
+                lik[t, di] = _mlog(Fi) + err * err / Fi + LOG2PI
                 a = a + Ki * err
                 P = P - PZ * Ki'
                 P = (P + P') / 2
             elseif Fi < 0
-                return NaN, vec(sum(lik; dims=2))
+                return NaN, vec(sum(lik; dims=2)), lik
             end
         end
-        a = T * a
-        P = T * P * Tt + _qq(QQ, t)
+        a = mv_(T, a)
+        P = mm_(mm_(T, P), Tt) + _qq(QQ, t)
         if ndims(QQ) == 2 && t >= no_more_missing
             Kv = vec(K)
             if oldK === nothing
@@ -551,24 +554,25 @@ function univariate_kalman_filter(Y::AbstractMatrix, a::AbstractVector, P::Abstr
             PP = P
             for i in 1:pp
                 Zi = @view Z[i, :]
-                err = Y[i, s] - dot(Zi, a)
-                PPZ = PP * Zi
-                Fi = dot(Zi, PPZ) + Hdiag[i]
+                err = Y[i, s] - _odot(Zi, a)
+                PPZ = _gemv(PP, Zi)
+                Fi = _odot(Zi, PPZ) + Hdiag[i]
                 if Fi > kalman_tol
                     Ki = PPZ / Fi
                     a = a + Ki * err
                     PP = PP - PPZ * Ki'
-                    lik[s, i] = log(Fi) + err * err / Fi + LOG2PI
+                    lik[s, i] = _mlog(Fi) + err * err / Fi + LOG2PI
                 elseif Fi < 0
-                    return NaN, vec(sum(lik; dims=2))
+                    return NaN, vec(sum(lik; dims=2)), lik
                 end
             end
-            a = T * a
+            a = mv_(T, a)
         end
     end
     lik .*= 0.5
     start = presample > diffuse_periods ? presample - diffuse_periods : 0
-    _seqsum2(@view lik[start+1:end, :]), vec(sum(lik; dims=2))
+    # third value: the (period, observable) terms, whose column-major vector is dsge_likelihood.m's DLIK for the univariate filter
+    _seqsum2(@view lik[start+1:end, :]), vec(sum(lik; dims=2)), lik
 end
 
 """
