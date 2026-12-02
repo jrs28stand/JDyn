@@ -1821,7 +1821,10 @@ function marginal_density_mhm(mc::MCMCResult; tolerance=0.01)
         inv(SIGMA)
     catch e
         e isa LinearAlgebra.SingularException || rethrow()
-        return NaN          # fewer kept draws than parameters: Octave's inv warns and gives Inf
+        # fewer kept draws than parameters: Octave's inv warns and gives an all-Inf matrix, every deviation is NaN, no
+        # draw passes `deviation <= critval`, so tmp stays 0 and marginal = lpost_mode - log(0) = +Inf for every p;
+        # marginal_density.m's increase loop gives up and the mean is +Inf (checked in Octave 8.4 by the Python port)
+        return Inf
     end
     logdet = try
         2 * sum(log, diag(cholesky(Symmetric(SIGMA)).U))

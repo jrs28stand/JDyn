@@ -65,3 +65,11 @@ end
         cd(old)
     end
 end
+
+@testset "marginal_density_mhm with fewer kept draws than parameters is +Inf (Octave 8.4, marginal_density.m)" begin
+    # 2 kept draws of 3 parameters: SIGMA is singular; Octave's inv gives Inf, no draw passes the critical value,
+    # marginal = lpost_mode - log(0) = +Inf for every p, and Dynare's ModifiedHarmonicMean is +Inf (checked by the Python port)
+    draws = reshape([0.1 0.2 0.3; 0.15 0.25 0.31], 1, 2, 3)
+    mc = JDyn.MCMCResult(draws, [1.0 1.2], [1.0], ["a", "b", "c"], zeros(1, 3), 0.0, trues(1, 2))
+    @test JDyn.marginal_density_mhm(mc) == Inf
+end

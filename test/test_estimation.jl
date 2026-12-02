@@ -499,7 +499,7 @@ end
     # a short MCMC from the .mod file's settings (2 chains, jscale 0.8 of the file)
     res = quiet(() -> JDyn.estimate(estload("est_schorfheide", "FULL"); mh_replic=300, seed=7))
     @test res.mcmc !== nothing && size(res.mcmc.draws) == (2, 300, 9)
-    @test isfinite(res.marginal_density_mhm) || isnan(res.marginal_density_mhm)
+    @test isfinite(res.marginal_density_mhm) || res.marginal_density_mhm == Inf || isnan(res.marginal_density_mhm)
     @test abs(res.mode.log_posterior - estref("est_schorfheide_full.mat")["logpost"]) < 1e-3
     @test_throws JDyn.EstimationError JDyn.estimate(estload("est_nk"); mh_replic=10)  # no mode: needs a Hessian
 end
