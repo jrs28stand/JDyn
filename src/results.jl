@@ -1024,13 +1024,20 @@ function _run_in_place!(ws, st, nss, shocks, rng)
         ws.state[:dataset] = o isa AbstractDict ? Dict{String,Any}(String(k) => v for (k, v) in o) : Dict{String,Any}()
         return
     end
+    if kind in ("initval_file", "histval_file")
+        _model_to_M!(ws)
+        Base.invokelatest(_hv_file_statement!, ws, kind, st)
+        return
+    end
     _apply_options!(ws.options_, st)
+    kind in ("perfect_foresight_setup", "perfect_foresight_with_expectation_errors_setup") && _publish_simul_options!(ws)
     if kind in _VAR_LIST_STATEMENTS            # the driver's `var_list_ = {'a';'y'};` (a cell column; {} without a list) before the call
         vl = String.(get_or(st, "symbol_list", String[]))
         m.session.sc.vars["var_list_"] = isempty(vl) ? Cell(Any[], (0, 0)) : Cell(Any[v for v in vl], (length(vl), 1))
     end
     if kind == "endval"                                # (learnt_in=p > 1 is news for the expectation-errors commands, M_.learnt_endval: oo_ is not touched)
-        haskey(st, "learnt_in") && _pf_period(st["learnt_in"], "learnt_in") != 1 || _endval_learnt_in!(ws, st)
+        # a date for learnt_in, even the first period's, is news (M_.learnt_endval): the preprocessor only turns the integer 1 into a plain block
+        haskey(st, "learnt_in") && (_pf_date_literal(st["learnt_in"]) !== nothing || _pf_period(st["learnt_in"], "learnt_in") != 1) || _endval_learnt_in!(ws, st)
         return
     end
     if kind in ("initval", "endval")                   # these blocks also write oo_.steady_state
@@ -1110,6 +1117,54 @@ function _run_in_place!(ws, st, nss, shocks, rng)
     nothing
 end
 
+"""
+After a perfect-foresight setup statement: options_.simul as the .mod file's MATLAB lines see it, with the first/last simulation period
+as dates objects (`options_.simul.first_simulation_period = dates();` in a verbatim block needs a struct to write into; the other fields
+of options_.simul that JDyn knows keep Dynare's defaults).
+"""
+function _publish_simul_options!(ws)
+    sess = ws.model.session
+    sess === nothing && return ws
+    sim = get(ws.options_, "simul", nothing)
+    sim isa MStruct || return ws
+    for k in ("first_simulation_period", "last_simulation_period")
+        v = get(sim, k, nothing)
+        lit = v isa AbstractString ? _pf_date_literal(v) : nothing
+        lit === nothing || (sim[k] = MDates(lit[1], Float64[lit[2]]))
+    end
+    for (k, d) in (("first_simulation_period", MDates()), ("last_simulation_period", MDates()), ("endval_steady", false),
+                   ("endval_steady_nocheck", false), ("maxit", 50.0), ("robust_lin_solve", false), ("allow_nonfinite_values", false),
+                   ("homotopy_max_completion_share", 1.0), ("homotopy_min_step_size", 1e-3), ("homotopy_step_size_increase_success_count", 3.0),
+                   ("homotopy_initial_step_size", 1.0), ("homotopy_linearization_fallback", false), ("homotopy_marginal_linearization_fallback", 0.0),
+                   ("check_jacobian_singularity", false))
+        haskey(sim, k) || (sim[k] = d)
+    end
+    host = sess.host.options
+    host.store["simul"] = deepcopy(sim)
+    delete!(host.unknown, "simul")
+    ws
+end
+
+"""
+initval_file: `[oo_.initval_series, options_.periods] = histvalf_initvalf('INITVALF', M_, options_initvalf)`; histval_file:
+`[M_.endo_histval, M_.exo_histval, M_.exo_det_histval] = histvalf(M_, options_histvalf)`.
+"""
+function _hv_file_statement!(ws, kind, st)
+    m = ws.model
+    if kind == "initval_file"
+        r = _pf_initval_series(m, "INITVALF", get_or(st, "options", Dict{String,Any}()), st)
+        ws.oo_.initval_series = r.ds
+        ws.options_.periods = Float64(r.p)
+        ws.options_.initval_file = true
+    else
+        r = _pf_histval_file(m, st)
+        ws.M_.endo_histval = copy(r.endo)
+        ws.M_.exo_histval = copy(r.exo)
+        ws.options_.histval_file = true
+    end
+    nothing
+end
+
 "options_ fields the MATLAB lines of the file assigned since the last statement."
 function _apply_matlab_options!(ws)
     mo = ws.model.matlab_options
@@ -1143,7 +1198,11 @@ exogenous ones over the simulation, which starts `maximum_lag` periods before fi
 function _simulated_dseries(ws, oo=ws.oo_)
     m = ws.model
     dc = _pf_date_context(m)
-    f = dc.first === nothing ? (1, 1.0) : dc.first
+    iv = get(oo, "initval_series", nothing)
+    iv = (iv isa MDseries && size(iv.data, 1) > 0) ? iv : nothing
+    ol = Int(get(m.info, "orig_maximum_lag", m.info["maximum_lag"]))
+    # construct_simulation_dseries.m: without a first simulation period, the one oo_.initval_series gives (its first date + orig_maximum_lag - 1)
+    f = dc.first !== nothing ? dc.first : iv !== nothing ? (iv.dates.freq, iv.dates.time[1] + (ol - 1)) : (1, 1.0)
     first = MDates(f[1], [f[2]])
     lag = Int(m.raw["model_info"]["maximum_lag"])
     no = orig_endo_nbr(m)
@@ -1151,8 +1210,15 @@ function _simulated_dseries(ws, oo=ws.oo_)
     data = hcat(permutedims(E[1:no, :]), X)
     names = vcat(m.endo_names[1:no], m.exo_names)
     init = MDates(first.freq, [first.time[1] - lag])
-    MDseries(Matrix{Float64}(data), String.(names), [name2tex(n) for n in names], mkdates(first.freq, init.time[1] .+ (0:size(data, 1)-1)),
-             fill("", length(names)), Pair{String,Vector{Any}}[])
+    ts = MDseries(Matrix{Float64}(data), String.(names), [name2tex(n) for n in names], mkdates(first.freq, init.time[1] .+ (0:size(data, 1)-1)),
+                  fill("", length(names)), Pair{String,Vector{Any}}[])
+    if iv !== nothing
+        sub = copy_ds(iv)
+        idx = [findfirst(==(n), iv.name) for n in ts.name]
+        any(isnothing, idx) || (sub.data = iv.data[:, idx]; sub.name = iv.name[idx]; sub.tex = iv.tex[idx]; sub.ops = iv.ops[idx]; sub.tags = Pair{String,Vector{Any}}[];
+                                 ts = ds_merge(sub, ts))
+    end
+    ts
 end
 function _simulated_series!(ws)
     ws.model.session.sc.vars["Simulated_time_series"] = _simulated_dseries(ws)

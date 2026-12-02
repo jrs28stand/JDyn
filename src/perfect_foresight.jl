@@ -239,8 +239,9 @@ mutable struct PFWorkspace
     has_setup::Bool
     cpaths::Vector{Any}                       # M_.perfect_foresight_controlled_paths / shock_paths+exogenize: Dicts exogenize_id, endogenize_id, periods, value, learnt_in
     iseries::Any                              # oo_.initval_series: nothing or (data = rows x variables, names, p = periods the selection gives)
+    hv::Any                                   # histval_file: nothing or (endo = n_endo x maximum_lag, exo = n_exo x maximum_lag): M_.endo_histval and M_.exo_histval
 end
-PFWorkspace(a, b, c, d, e, f, g, h, i, j, k, l, mm) = PFWorkspace(a, b, c, d, e, f, g, h, i, j, k, l, mm, Any[], nothing)
+PFWorkspace(a, b, c, d, e, f, g, h, i, j, k, l, mm) = PFWorkspace(a, b, c, d, e, f, g, h, i, j, k, l, mm, Any[], nothing, nothing)
 
 """
 Controlled path of one period (controlled_paths_by_period.m): the endogenous variables held at `values`
@@ -317,91 +318,207 @@ function _pf_steady(m::Model, params, guess, x; tol=nothing, check=nothing)
     end
 end
 
+"An option of initval_file / histval_file that is a number (an observation index) or a date: (:num, n) or (:date, (frequency, time))."
+function _hv_opt(v, what, caller)
+    v isa AbstractVector && length(v) == 1 && (v = v[1])
+    v isa Real && return (:num, v)
+    lit = v isa AbstractString ? _pf_date_literal(v) : nothing
+    lit === nothing || return (:date, lit)
+    v isa AbstractString && occursin(r"^\s*-?\d+\s*$", v) && return (:num, parse(Int, v))
+    throw(ModelError("$caller" * "_FILE: Incorrect class for the value of $what option"))
+end
+
 """
-histvalf_initvalf.m for initval_file (numeric first_obs/last_obs/nobs/first_simulation_period/last_simulation_period):
-the data of `datafile` (.m, .mat or .csv, read as dseries does) and the number of simulation periods it gives.
+dynamic_set_auxiliary_series.m of the preprocessor: the auxiliary variables of leads and lags (types 0 to 3: endogenous and exogenous
+lead/lag chains, AUX = x(+1)) appended to the dseries; the other kinds are not rebuilt.
 """
-function _pf_initval_series(m::Model, caller, opts)
-    for k in ("series", "first_obs", "last_obs", "first_simulation_period", "last_simulation_period")
-        v = get(opts, k, nothing)
-        if k == "series" ? v !== nothing : (v !== nothing && !(v isa Real))
-            throw(ModelError("initval_file option $k = $(repr(v)) is not implemented in JDyn's perfect foresight " *
-                             "(the data file and numeric observation numbers are)"))
+function _hv_set_auxiliary(m::Model, ds::MDseries, caller)
+    todo = [a for a in get_or(m.raw, "aux_vars", []) if !(m.endo_names[Int(a["endo_index"])] in ds.name)]
+    isempty(todo) && return ds
+    ds = copy_ds(ds)
+    n = size(ds.data, 1)
+    while !isempty(todo)
+        left = similar(todo, 0)
+        for a in todo
+            nm = m.endo_names[Int(a["endo_index"])]
+            typ = get(a, "type", -1)
+            mt = typ in (0, 1, 2, 3) ? match(_PF_SIMPLE_AUX, string(get(a, "orig_expr", ""))) : nothing
+            mt === nothing && throw(ModelError("$(caller)_FILE with the auxiliary variable $nm (type $(typ)) is not implemented (dynamic_set_auxiliary_series)"))
+            j = findfirst(==(mt.captures[1]), ds.name)
+            if j === nothing
+                push!(left, a)
+                continue
+            end
+            sh = mt.captures[2] === nothing ? 0 : parse(Int, mt.captures[2])
+            col = fill(NaN, n)
+            for t in 1:n
+                1 <= t + sh <= n && (col[t] = ds.data[t+sh, j])
+            end
+            ds.data = hcat(ds.data, col)
+            push!(ds.name, nm); push!(ds.tex, name2tex(nm)); push!(ds.ops, "")
+        end
+        length(left) == length(todo) && throw(ModelError("$(caller)_FILE: the auxiliary variable $(m.endo_names[Int(left[1]["endo_index"])]) cannot be built from the data"))
+        todo = left
+    end
+    ds
+end
+
+"""
+histvalf_initvalf.m (initval_file and histval_file): the dseries selected by the options (a data file, or `series` = a dseries of the MATLAB
+workspace; first_obs, last_obs, nobs, first_simulation_period, last_simulation_period as observation numbers or dates) and the number of
+simulation periods it gives. Returns `(ds, p, data, names)`.
+"""
+function _pf_histvalf_initvalf(m::Model, caller, opts)
+    cname = caller == "HISTVAL" ? "HISTVAL" : "INITVALF"
+    series = nothing
+    if get(opts, "series", nothing) !== nothing
+        nm = String(opts["series"])
+        v = m.session === nothing ? nothing : get(m.session.sc.vars, nm, nothing)
+        v isa MDseries || throw(ModelError("$(cname)_FILE: the variable $nm is not a dseries of the MATLAB workspace"))
+        series = copy_ds(v)
+    end
+    (haskey(opts, "filename") && series !== nothing) && throw(ModelError("$(cname)_FILE: you can't use option FILENAME and option SERIES at the same time"))
+    (haskey(opts, "filename") && haskey(opts, "datafile")) && throw(ModelError("$(cname)_FILE: you can't use option DATAFILE and option FILENAME at the same time"))
+    (haskey(opts, "datafile") && series !== nothing) && throw(ModelError("$(cname)_FILE: you can't use option DATAFILE and option SERIES at the same time"))
+    if series === nothing
+        file = get(opts, "datafile", get(opts, "filename", nothing))
+        file === nothing && throw(ModelError("$(cname)_FILE: no data file given"))
+        file = String(file)
+        base, ext = splitext(file)
+        if isempty(ext)
+            cand = [e for e in (".m", ".mat", ".xls", ".xlsx") if isfile(joinpath(m.mod_dir, base * e))]
+            isempty(cand) && throw(ModelError("$(cname)_FILE: Can't find datafile: $base.{m,mat,xls,xlsx}"))
+            file = base * first(cand)
+        end
+        allow0 = ALLOW_RANDOM[]; ALLOW_RANDOM[] = true         # reading a file is allowed: the .mod file asks for it
+        series = try
+            ds_ctor(Interp(m.mod_dir, nothing), Any[file])
+        catch e
+            e isa Unsupported && throw(ModelError("$(cname)_FILE: " * e.msg))
+            e isa MatlabError && throw(ModelError("$(cname)_FILE: " * e.msg))
+            rethrow()
+        finally
+            ALLOW_RANDOM[] = allow0
         end
     end
-    (haskey(opts, "filename") && haskey(opts, "datafile")) && throw(ModelError("INITVAL_FILE: you can't use option DATAFILE and option FILENAME at the same time"))
-    file = get(opts, "datafile", get(opts, "filename", nothing))
-    file === nothing && throw(ModelError("INITVAL_FILE: no data file given"))
-    file = String(file)
-    base, ext = splitext(file)
-    if isempty(ext)
-        cand = [e for e in (".m", ".mat", ".xls", ".xlsx") if isfile(joinpath(m.mod_dir, base * e))]
-        isempty(cand) && throw(ModelError("INITVAL_FILE: Can't find datafile: $base.{m,mat,xls,xlsx}"))
-        file = base * first(cand)
-    end
-    allow0 = ALLOW_RANDOM[]; ALLOW_RANDOM[] = true         # reading a file is allowed: the .mod file asks for it
-    ds = try
-        ds_ctor(Interp(m.mod_dir, nothing), Any[file])
-    catch e
-        e isa Unsupported && throw(ModelError("INITVAL_FILE: " * e.msg))
-        e isa MatlabError && throw(ModelError("INITVAL_FILE: " * e.msg))
-        rethrow()
-    finally
-        ALLOW_RANDOM[] = allow0
-    end
-    miss = [v for v in vcat(orig_endo_names(m), m.exo_names) if !(v in ds.name)]
-    isempty(miss) || throw(ModelError("INITVAL_FILE: some variables are missing: $(join(miss, ", "))"))
-    # dynamic_set_auxiliary_series: the auxiliary variable of an exogenous variable with a lead (AUX = x) equals that variable;
-    # the other kinds (shifted variables, multipliers) are not rebuilt
-    names, data = copy(ds.name), Matrix{Float64}(ds.data)
-    for a in get_or(m.raw, "aux_vars", [])
-        nm = m.endo_names[Int(a["endo_index"])]
-        nm in names && continue
-        src = get(a, "type", -1) == 2 ? strip(string(get(a, "orig_expr", ""))) : ""
-        src in names || throw(ModelError("initval_file with the auxiliary variable $nm (type $(get(a, "type", "?"))) is not implemented (dynamic_set_auxiliary_series)"))
-        push!(names, nm)
-        data = hcat(data, data[:, findfirst(==(src), names)])
-    end
-    ds = (data = data, name = names)
+    miss = String[v for v in vcat(orig_endo_names(m), m.exo_names, exo_det_names(m)) if !(v in series.name)]
+    isempty(miss) || throw(ModelError("$(cname)_FILE: some variables are missing: $(join(miss, ", "))"))
+    series = _hv_set_auxiliary(m, series, cname)
     ol, oe = Int(get(m.info, "orig_maximum_lag", m.info["maximum_lag"])), Int(get(m.info, "orig_maximum_lead", m.info["maximum_lead"]))
-    nobs0 = size(ds.data, 1)
-    nobs = Int(get(opts, "nobs", 0))
-    first_obs, fobs_given = 1, false
-    if get(opts, "first_obs", nothing) !== nothing
-        f = Int(opts["first_obs"])
-        f < 1 && throw(ModelError("INITVAL_FILE: first_obs must be a positive number"))
-        f > nobs0 && throw(ModelError("INITVAL_FILE: first_obs = $f is larger than the number of observations in the data file ($nobs0)"))
-        first_obs, fobs_given = f, true
-        if get(opts, "first_simulation_period", nothing) !== nothing && first_obs != Int(opts["first_simulation_period"]) - ol
-            throw(ModelError("INITVAL_FILE: first_obs = $f and first_simulation_period = $(opts["first_simulation_period"]) have values inconsistent with a maximum lag of $ol periods"))
+    nobs = 0
+    if haskey(opts, "nobs")
+        cname == "HISTVAL" && throw(ModelError("HISTVAL_FILE: the nobs option does not make sense with histval_file"))
+        nobs = Int(_hv_opt(opts["nobs"], "nobs", cname)[2])
+    end
+    per = series.dates.time
+    freq = series.dates.freq
+    nobs0 = length(per)
+    # the value of a date option as a time of the series' frequency
+    tdate(kind_val, what) = (kind_val[1] == :date ? ((kind_val[2][1] == freq) ? kind_val[2][2] :
+                             throw(ModelError("$(cname)_FILE: $what and the dates of the data have different frequencies"))) : error("not a date"))
+    first_obs = per[1]
+    first_ispresent = false
+    fo = get(opts, "first_obs", nothing)
+    fsp = haskey(opts, "first_simulation_period") ? _hv_opt(opts["first_simulation_period"], "first_simulation_period", cname) : nothing
+    if fo !== nothing && !(fo isa AbstractVector && isempty(fo))
+        fo = _hv_opt(fo, "first_obs", cname)
+        if fo[1] == :num
+            fo[2] < 1 && throw(ModelError("$(cname)_FILE: first_obs must be a positive number"))
+            fo[2] > nobs0 && throw(ModelError("$(cname)_FILE: first_obs = $(Int(fo[2])) is larger than the number of observations in the data file ($nobs0)"))
+            first_obs = per[Int(fo[2])]
+        else
+            first_obs = tdate(fo, "first_obs")
         end
+        if fsp !== nothing
+            fsp_t = fsp[1] == :num ? (1 <= fsp[2] <= nobs0 ? per[Int(fsp[2])] : throw(ModelError("$(cname)_FILE: first_simulation_period = $(fsp[2]) is outside the data"))) : tdate(fsp, "first_simulation_period")
+            first_obs != fsp_t - ol &&
+                throw(ModelError("$(cname)_FILE: first_obs = $first_obs and first_simulation_period = $(fsp[1] == :num ? fsp[2] : fsp_t) have values inconsistent with a maximum lag of $ol periods"))
+        end
+        first_ispresent = true
     end
-    if !fobs_given && get(opts, "first_simulation_period", nothing) !== nothing
-        f = Int(opts["first_simulation_period"])
-        f < ol && throw(ModelError("INITVAL_FILE: first_simulation_period = $f must be larger than the maximum lag ($ol)"))
-        f > nobs0 && throw(ModelError("INITVAL_FILE: first_simulations_period = $f is larger than the number of observations in the data file ($nobs0)"))
-        first_obs, fobs_given = f - ol, true
+    if !first_ispresent && fsp !== nothing
+        if fsp[1] == :num
+            fsp[2] < ol && throw(ModelError("$(cname)_FILE: first_simulation_period = $(fsp[2]) must be larger than the maximum lag ($ol)"))
+            fsp[2] > nobs0 && throw(ModelError("$(cname)_FILE: first_simulations_period = $(fsp[2]) is larger than the number of observations in the data file ($nobs0)"))
+            first_obs = per[Int(fsp[2])] - ol
+        else
+            first_obs = tdate(fsp, "first_simulation_period") - ol
+        end
+        first_ispresent = true
     end
-    last_obs = nobs0
+    last_obs = nothing
     if get(opts, "last_obs", nothing) !== nothing
-        last_obs = Int(opts["last_obs"])
-        last_obs > nobs0 && throw(ModelError("INITVAL_FILE: last_obs = $last_obs is larger than the number of observations in the dataset ($nobs0)"))
-        fobs_given && nobs > 0 && last_obs != first_obs + nobs - 1 &&
-            throw(ModelError("INITVAL_FILE: FIRST_OBS, LAST_OBS and NOBS contain inconsistent information. Use only two of these options."))
-        !fobs_given && nobs > 0 && (first_obs = last_obs - nobs + 1)
+        lo = _hv_opt(opts["last_obs"], "last_obs", cname)
+        if lo[1] == :num
+            lo[2] > nobs0 && throw(ModelError("$(cname)_FILE: last_obs = $(Int(lo[2])) is larger than the number of observations in the dataset ($nobs0)"))
+            last_obs = per[Int(lo[2])]
+        else
+            last_obs = tdate(lo, "last_obs")
+            last_obs > per[end] && throw(ModelError("$(cname)_FILE: last_obs = $last_obs is larger than the number of observations in the dataset ($(per[end]))"))
+        end
+        if first_ispresent
+            if nobs > 0 && last_obs != first_obs + nobs - 1
+                throw(ModelError("$(cname)_FILE: FIRST_OBS, LAST_OBS and NOBS contain inconsistent information. Use only two of these options."))
+            elseif cname == "HISTVAL" && last_obs != first_obs + ol - 1
+                throw(ModelError("HISTVAL_FILE: the number of observations given by FIRST_OBS and LAST_OBS differs from the maximum number of lags in the model ($ol)."))
+            end
+        elseif nobs > 0
+            first_obs = last_obs - nobs + 1
+        elseif cname == "HISTVAL"
+            first_obs = last_obs - ol + 1
+            first_obs < per[1] && throw(ModelError("HISTVAL_FILE: the number of observations in the file before LAST_OBS is less than the maximum number of lags in the model ($ol)."))
+        end
     elseif nobs > 0
         last_obs = first_obs + nobs - 1
-    end
-    if get(opts, "last_simulation_period", nothing) !== nothing
-        lsp = Int(opts["last_simulation_period"])
-        lsp <= last_obs - oe || throw(ModelError("INITVAL_FILE: LAST_SIMULATION_PERIOD is too large compared to the available data."))
-        last_obs = lsp + oe
-        p = lsp - (first_obs + ol) + 1
+    elseif cname == "HISTVAL"
+        last_obs = first_obs + ol - 1
+        last_obs > per[end] && throw(ModelError("HISTVAL_FILE: the number of observations in the file after FIRST_OBS is less than the maximum number of lags in the model ($ol)."))
     else
-        p = (last_obs - oe) - (first_obs + ol) + 1
+        last_obs = per[end]
     end
-    (first_obs >= 1 && last_obs <= nobs0 && last_obs >= first_obs) || throw(ModelError("INITVAL_FILE: the selected observations are outside the data"))
-    (data = Matrix{Float64}(ds.data[first_obs:last_obs, :]), names = copy(ds.name), p = p)
+    if haskey(opts, "last_simulation_period")
+        cname == "HISTVAL" && throw(ModelError("HISTVAL_FILE: last_simulation_period does not make sense with histval_file"))
+        lsp = _hv_opt(opts["last_simulation_period"], "last_simulation_period", cname)
+        lsp_t = lsp[1] == :num ? (1 <= lsp[2] <= nobs0 ? per[Int(lsp[2])] : throw(ModelError("$(cname)_FILE: last_simulation_period = $(lsp[2]) is outside the data"))) : tdate(lsp, "last_simulation_period")
+        lsp_t <= last_obs - oe || throw(ModelError("$(cname)_FILE: LAST_SIMULATION_PERIOD is too large compared to the available data."))
+        last_obs = lsp_t + oe
+        p = Int(lsp_t - (first_obs + ol) + 1)
+    else
+        p = Int((last_obs - oe) - (first_obs + ol) + 1)
+    end
+    i1, i2 = findfirst(==(first_obs), per), findfirst(==(last_obs), per)
+    (i1 !== nothing && i2 !== nothing && i1 <= i2) || throw(ModelError("$(cname)_FILE: the selected observations are outside the data"))
+    sel = copy_ds(series)
+    sel.data = Matrix{Float64}(series.data[i1:i2, :])
+    sel.dates = mkdates(freq, per[i1:i2])
+    (ds = sel, p = p, data = sel.data, names = copy(sel.name))
+end
+
+"""
+histvalf.m: M_.endo_histval and M_.exo_histval (n x maximum_lag, orig_maximum_lag - maximum_lag + 1 onwards) of a histval_file statement.
+Computed once per statement, where the .mod file runs it.
+"""
+function _pf_histval_file(m::Model, st)
+    cache = get!(m.cache, :histval_file, Dict{UInt,Any}())
+    haskey(cache, objectid(st)) && return cache[objectid(st)]
+    r = _pf_histvalf_initvalf(m, "HISTVAL", get_or(st, "options", Dict{String,Any}()))
+    ol = Int(get(m.info, "orig_maximum_lag", m.info["maximum_lag"]))
+    size(r.data, 1) == ol || throw(ModelError("histval_file: number of observations does not correspond to the number of lags in the model"))
+    k = ol - Int(m.info["maximum_lag"]) + 1
+    col = Dict(n => i for (i, n) in enumerate(r.names))
+    pick(names) = Matrix{Float64}(permutedims(r.data[k:end, [col[v] for v in names]]))
+    out = (endo = pick(m.endo_names), exo = pick(m.exo_names))
+    cache[objectid(st)] = out
+    out
+end
+
+"The selection of an initval_file statement (computed once, where the .mod file runs it, from the workspace variables of that moment)."
+function _pf_initval_series(m::Model, caller, opts, st=nothing)
+    cache = get!(m.cache, :iseries, Dict{UInt,Any}())
+    st !== nothing && haskey(cache, objectid(st)) && return cache[objectid(st)]
+    r = _pf_histvalf_initvalf(m, "INITVALF", opts)
+    st !== nothing && (cache[objectid(st)] = r)
+    r
 end
 
 "Replay the statements of the .mod file up to the last perfect_foresight_setup."
@@ -503,8 +620,19 @@ function _pf_replay(m::Model, params=nothing, steady=nothing, extra_learnt_shock
                 end
             end
         elseif kind == "initval_file"
-            ws.iseries = _pf_initval_series(m, "INITVALF", get_or(st, "options", Dict{String,Any}()))
-        elseif kind in ("histval_file", "shock_paths", "smoother2histval")
+            # an initval_file(series=...) that the .mod file has not reached yet (its dseries does not exist) is not in force at this setup
+            try
+                ws.iseries = _pf_initval_series(m, "INITVALF", get_or(st, "options", Dict{String,Any}()), st)
+            catch e
+                (e isa ModelError && occursin("of the MATLAB workspace", e.msg)) || rethrow()
+            end
+        elseif kind == "histval_file"
+            try
+                ws.hv = _pf_histval_file(m, st)
+            catch e
+                (e isa ModelError && occursin("of the MATLAB workspace", e.msg)) || rethrow()
+            end
+        elseif kind in ("shock_paths", "smoother2histval")
             throw(ModelError("$kind is not implemented in JDyn's perfect foresight"))
         elseif _pf_is_setup(st)
             ws.pfwee = kind != "perfect_foresight_setup"
@@ -639,7 +767,11 @@ function _pf_make_paths(m::Model, ws::PFWorkspace, periods::Int)
         end
         y = Matrix{Float64}(permutedims(S.data[rr, [col[v] for v in m.endo_names]]))
         x = Matrix{Float64}(permutedims(S.data[rr, [col[v] for v in m.exo_names]]))
-        if ws.endo_histval !== nothing && lag > 0
+        if ws.hv !== nothing && lag > 0
+            ws.ss0 !== nothing && throw(PerfectForesightError("histval and endval cannot be used simultaneously"))
+            x[:, 1:lag] .= ws.hv.exo[:, 1:lag]
+            y[:, 1:lag] .= ws.hv.endo[:, 1:lag]
+        elseif ws.endo_histval !== nothing && lag > 0
             ws.ss0 !== nothing && throw(PerfectForesightError("histval and endval cannot be used simultaneously"))
             x[:, 1:lag] .= ws.exo_histval
             y[:, 1:lag] .= ws.endo_histval
@@ -649,7 +781,11 @@ function _pf_make_paths(m::Model, ws::PFWorkspace, periods::Int)
         x[:, 1:lag] .= ws.xss0
         y[:, 1:lag] .= ws.ss0
     end
-    if ws.endo_histval !== nothing && lag > 0
+    if ws.hv !== nothing && lag > 0
+        ws.ss0 !== nothing && throw(PerfectForesightError("histval and endval cannot be used simultaneously"))
+        x[:, 1:lag] .= ws.hv.exo[:, 1:lag]
+        y[:, 1:lag] .= ws.hv.endo[:, 1:lag]
+    elseif ws.endo_histval !== nothing && lag > 0
         x[:, 1:lag] .= ws.exo_histval
         y[:, 1:lag] .= ws.endo_histval
     end
@@ -1503,6 +1639,7 @@ mutable struct PFSim
     problems::Dict{Vector{Float64},PFStacked}
     solver::String
     cp::Any                    # controlled paths by period (Vector{PFCP}) or nothing
+    prev::Any                  # marginal linearization with expectation errors: (sim1, sim2) of the previous information period, or nothing
 end
 
 function PFSim(m::Model, params, o, endo, exo, ss, xss, ss0, xss0, verbose)
@@ -1513,7 +1650,7 @@ function PFSim(m::Model, params, o, endo, exo, ss, xss, ss0, xss0, verbose)
         mcp = complementarity_conditions(m)
     end
     PFSim(m, Vector{Float64}(params), o, endo, exo, ss, xss, ss0, xss0, verbose, m.info["maximum_lag"], m.info["maximum_lead"], mcp,
-          Dict{Vector{Float64},PFStacked}(), "", nothing)
+          Dict{Vector{Float64},PFStacked}(), "", nothing, nothing)
 end
 
 _pf_log(s::PFSim) = msg -> (s.verbose && println(msg); nothing)
@@ -1617,6 +1754,22 @@ function _pf_scenario(s::PFSim, share, shareorig, endoorig, exoorig, endobase, e
     ok, endo, exo, ss, xss, cps
 end
 
+"perfect_foresight_solver.m with marginal_linearization_previous_raw_sims: (shareorig, endoorig, exoorig) from `sim1`/`sim2` of the previous information period."
+function _pf_prev_start(s::PFSim, which::Symbol, exocur, exobase, lag, periods)
+    s.prev === nothing && return 1.0, nothing, nothing
+    r = getfield(s.prev, which)
+    sh = r.share
+    exoo = sh .* exocur .+ (1 - sh) .* exobase
+    if _pf_cp_active(s.cp)
+        for p in 1:periods
+            q = s.cp[p]
+            isempty(q.exo_ids) && continue
+            exoo[q.endo_ids, lag+p] = r.exo[q.endo_ids, lag+p]
+        end
+    end
+    sh, r.endo, exoo
+end
+
 "homotopy_loop of perfect_foresight_solver.m."
 function _pf_homotopy(s::PFSim, max_share, shareorig, endoorig, exoorig, endobase, exobase, recompute, periods)
     o, lag, lead = s.o, s.lag, s.lead
@@ -1696,7 +1849,10 @@ function _pf_solve(s::PFSim, periods::Int)
     end
     endoorig, exoorig = s.endo, s.exo
     max_share = o["simul.homotopy_max_completion_share"]
-    completed, endo, exo, ss, xss, iteration, maxerror, solver_iter = _pf_homotopy(s, max_share, 1.0, endoorig, exoorig, endobase, exobase, recompute, periods)
+    # starting point of the homotopy: the current paths, or (pfwee with marginal linearization after information period 1) the
+    # first raw simulation of the previous information period
+    shareorig0, endoorig0, exoorig0 = _pf_prev_start(s, :sim1, exoorig, exobase, lag, periods)
+    completed, endo, exo, ss, xss, iteration, maxerror, solver_iter = _pf_homotopy(s, max_share, shareorig0, endoorig0 === nothing ? endoorig : endoorig0, exoorig0 === nothing ? exoorig : exoorig0, endobase, exobase, recompute, periods)
     # oo_.exo_simul is left as perfect_foresight_setup built it unless the simulation fails
     cpa = _pf_cp_active(s.cp)
     out = Dict{String,Any}("endo" => endo, "exo" => cpa ? exo : exoorig, "cp" => cpa, "ss" => s.ss, "xss" => s.xss, "status" => false, "linearization" => false,
@@ -1714,15 +1870,19 @@ function _pf_solve(s::PFSim, periods::Int)
         out["status"] = true; out["linearization"] = true
     elseif marg > 0 && completed > marg
         extra_share = completed - marg
-        ok, e_endo, e_exo, e_ss, e_xss, e_cps = _pf_scenario(s, extra_share, 1.0, endoorig, exoorig, endobase, exobase, recompute, endo, ss, xss, periods; exo_cur=exo)
+        out["sim1"] = (endo=endo, exo=exo, share=completed)
+        shareorig, endoorig2, exoorig2 = _pf_prev_start(s, :sim2, exoorig, exobase, lag, periods)
+        endoorig2 === nothing && (endoorig2 = endoorig; exoorig2 = exoorig)
+        ok, e_endo, e_exo, e_ss, e_xss, e_cps = _pf_scenario(s, extra_share, shareorig, endoorig2, exoorig2, endobase, exobase, recompute, endo, ss, xss, periods; exo_cur=exo)
         if ok
             e_endo, ok, _, _ = _pf_core(s, e_endo, e_exo, e_ss, e_xss, periods, e_cps)
         end
         if !ok
-            share2, e_endo, e_exo, e_ss, e_xss, _, _, _ = _pf_homotopy(s, extra_share, 1.0, endoorig, exoorig, endobase, exobase, recompute, periods)
+            share2, e_endo, e_exo, e_ss, e_xss, _, _, _ = _pf_homotopy(s, extra_share, shareorig, endoorig2, exoorig2, endobase, exobase, recompute, periods)
             ok = share2 == extra_share
         end
         if ok
+            out["sim2"] = (endo=e_endo, exo=e_exo, share=extra_share)
             out["endo"] = endo .+ (endo .- e_endo) .* ((1 - completed) / marg)
             cpa && (out["exo"] = exo .+ (exo .- e_exo) .* ((1 - completed) / marg))
             recompute && (out["ss"] = out["endo"][:, end])
@@ -1788,8 +1948,9 @@ function _pf_pfwee_information(m::Model, ws::PFWorkspace, periods, datafile)
         end
         for d in ws.learnt_endval
             d["learnt_in"] == p || continue
-            p > 1 || throw(PerfectForesightError("endval(learnt_in=1) must be a plain endval block"))
             j, v, typ = d["exo"], d["value"], d["type"]
+            # a date equal to the first simulation period is not turned into a plain block by the preprocessor: it sets the information set of period 1
+            (p == 1 && typ != "level") && throw(PerfectForesightError("endval(learnt_in=1) with add or multiply needs a previous information set"))
             if typ == "level"
                 terminal[j, p] = v
             elseif typ == "add"
@@ -1842,6 +2003,7 @@ function _pf_solve_pfwee(m::Model, ws::PFWorkspace, periods, o, verbose, datafil
     cps !== nothing && const_len && throw(PerfectForesightError("Options constant_simulation_length is incompatible with perfect_foresight_controlled_paths or shock_paths+exogenize block"))
     info_period, increment, share0 = 1, 0, nothing
     out = nothing
+    prevraw = nothing
     solves = Tuple{Int,Int,Float64}[]
     while info_period <= periods
         p = info_period - 1
@@ -1858,6 +2020,11 @@ function _pf_solve_pfwee(m::Model, ws::PFWorkspace, periods, o, verbose, datafil
         exo[:, lag+known+1:end] .= xss
         sim = PFSim(m, ws.params, o, endo, exo, ss, xss, ss0, xss0, verbose)
         cps === nothing || (sim.cp = cps[info_period][info_period:end])
+        # marginal linearization: the two raw simulations of the previous information period start this one
+        if info_period > 1 && share0 !== nothing && share0 < 1 && o["simul.homotopy_marginal_linearization_fallback"] > 0 && prevraw !== nothing
+            sim.prev = (sim1=(endo=prevraw["sim1"].endo[:, increment+1:end], exo=prevraw["sim1"].exo[:, increment+1:end], share=prevraw["sim1"].share),
+                        sim2=(endo=prevraw["sim2"].endo[:, increment+1:end], exo=prevraw["sim2"].exo[:, increment+1:end], share=prevraw["sim2"].share))
+        end
         out = _pf_solve(sim, sim_length)
         out["solver"] = sim.solver
         push!(solves, (info_period, Int(out["iterations"]), Float64(out["maxerror"])))
@@ -1866,7 +2033,7 @@ function _pf_solve_pfwee(m::Model, ws::PFWorkspace, periods, o, verbose, datafil
             throw(PerfectForesightError("perfect_foresight_with_expectation_errors_solver: failed to compute the solution " *
                                         "for information available at period $info_period", out))
         end
-        out["marginal"] && throw(ModelError("marginal linearization together with expectation errors is not implemented"))
+        prevraw = haskey(out, "sim1") && haskey(out, "sim2") ? out : nothing
         if share0 === nothing
             share0 = out["share"]
             o["simul.homotopy_max_completion_share"] = share0

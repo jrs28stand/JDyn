@@ -212,7 +212,7 @@ function run_cmd(c::AbstractDict, n::Int)
     args = String.(get(c, "dynare_args", String[]))
     cd(dirname(path))
     if get(c, "setup", false)             # an earlier file of the entry whose outputs a later one reads: run, record nothing
-        st = try; Logging.with_logger(Collect(0)) do; JD.dynare(path); end; "ok"; catch e; e isa InterruptException && rethrow(); "failed"; end
+        st = try; Logging.with_logger(Collect(0)) do; JD.dynare(path; rng_kwargs()...); end; "ok"; catch e; e isa InterruptException && rethrow(); "failed"; end
         put(n, Dict("status" => st)); touch(joinpath(WORK, "done.$n")); return
     end
     matp = c["mat"]

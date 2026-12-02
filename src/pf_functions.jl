@@ -81,12 +81,28 @@ function _pfo_options(m::Model, O::MStruct, pfwee::Bool)
     o
 end
 
-"get_simulation_periods.m (without dates)."
+"(frequency, time) of options_.simul.<k>: a dates object, or the literal `dates('2018Y')` the preprocessor writes; nothing when empty."
+function _pfo_sim_date(O::MStruct, k)
+    sim = haskey(O, "simul") ? O["simul"] : nothing
+    (sim isa MStruct && haskey(sim, k)) || return nothing
+    v = sim[k]
+    v isa MDates && return isempty(v.time) ? nothing : (v.freq, v.time[1])
+    v isa AbstractString && return _pf_date_literal(v)
+    nothing
+end
+
+"get_simulation_periods.m: options_.periods, or the length of first_simulation_period:last_simulation_period."
 function _pfo_periods(O::MStruct)
-    haskey(O, "periods") || merr("Options first_simulation_period and last_simulation_period must be set when periods is not provided")
-    p = scalar(O["periods"], "options_.periods")
-    p > 0 || throw(Unsupported("options_.periods = 0: first_simulation_period / last_simulation_period (dates) are not supported by JDyn's perfect foresight", "feature"))
-    Int(p)
+    first, last = _pfo_sim_date(O, "first_simulation_period"), _pfo_sim_date(O, "last_simulation_period")
+    p = haskey(O, "periods") ? scalar(O["periods"], "options_.periods") : 0.0
+    if first !== nothing && last !== nothing
+        first[1] == last[1] || merr("Input arguments must have common frequency!")
+        n = last[2] - first[2] + 1
+        p > 0 && p != n && merr("Options first_simulation_period, last_simulation_period and periods are inconsistent")
+        return Int(n)
+    end
+    p > 0 && return Int(p)
+    merr("Options first_simulation_period and last_simulation_period must be set when periods is not provided")
 end
 
 "A PFWorkspace (as `perfect_foresight_setup` finds Dynare's state) whose steady states are those of `oo`."
@@ -223,6 +239,7 @@ function _pfo_pfwee_solve!(m::Model, O::MStruct, oo::MStruct, params; verbose::B
     cps === nothing || (const_len && merr("Options constant_simulation_length is incompatible with perfect_foresight_controlled_paths or shock_paths+exogenize block"))
     info_period, increment, share0 = 1, 0, nothing
     out = nothing
+    prevraw = nothing
     while info_period <= T
         p = info_period - 1
         xss = terminal[:, info_period]
@@ -238,13 +255,17 @@ function _pfo_pfwee_solve!(m::Model, O::MStruct, oo::MStruct, params; verbose::B
         exo[:, lag+known+1:end] .= xss
         sim = PFSim(m, params, o, endo, exo, ss, xss, ss0, xss0, verbose)
         cps === nothing || (sim.cp = cps[info_period][info_period:end])
+        if info_period > 1 && share0 !== nothing && share0 < 1 && o["simul.homotopy_marginal_linearization_fallback"] > 0 && prevraw !== nothing
+            sim.prev = (sim1=(endo=prevraw["sim1"].endo[:, increment+1:end], exo=prevraw["sim1"].exo[:, increment+1:end], share=prevraw["sim1"].share),
+                        sim2=(endo=prevraw["sim2"].endo[:, increment+1:end], exo=prevraw["sim2"].exo[:, increment+1:end], share=prevraw["sim2"].share))
+        end
         out = _pf_solve(sim, sim_length)
         out["solver"] = sim.solver
         if !out["status"]
             throw(PerfectForesightError("perfect_foresight_with_expectation_errors_solver: failed to compute the solution " *
                                         "for information available at period $info_period", out))
         end
-        out["marginal"] && throw(ModelError("marginal linearization together with expectation errors is not implemented"))
+        prevraw = haskey(out, "sim1") && haskey(out, "sim2") ? out : nothing
         if share0 === nothing
             share0 = out["share"]
             o["simul.homotopy_max_completion_share"] = share0
