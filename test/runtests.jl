@@ -48,7 +48,7 @@ for f in (isempty(ARGS) ? ALL_TESTS : ARGS)
     end
     if IS_CHILD && RECYCLE_MB > 0 && Sys.islinux()
         mod = nothing; GC.gc()
-        done += 1
+        global done += 1
         if _vmrss_mb() > RECYCLE_MB && done < length(ARGS)
             println("--- ", round(Int, _vmrss_mb()), " MB resident after ", f, ": the next file runs in a new process")
             break
