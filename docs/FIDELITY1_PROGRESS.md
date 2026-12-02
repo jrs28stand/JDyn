@@ -157,3 +157,20 @@ solver; not optimised. Octave mode stays opt-in (JDYN_OCTAVE_EXACT=1 / set_octav
 modes (optimisers' bookkeeping: csminit, bfgsi, newrat/mr_hessian/mr_gstep operators, norms; glibc log/exp/pow in the model
 functions, the prior densities and the Kalman forecast-error terms; set_all_parameters' order; Weibull fminbnd/fzero; loglinear
 scaling; univariate contributions; det<0 and Fi<0 handling).
+
+## Item 5: diffuse-smoother mismatch class -- cause found (report only; no behaviour change)
+kalman_filter_smoother/fs2000_smoother_only_ns (three estimations with diffuse_filter; the last one kalman_algo=4, the univariate
+diffuse smoother missing_DiffuseKalmanSmootherH3_Z.m): JDyn's smoothed and updated variables differ from Octave's mostly in period
+1 (updated variables up to 1.6e-2, smoothed 8e-3, Init_State 2e-3).
+- Traced: Octave's missing_DiffuseKalmanSmootherH3_Z.m was wrapped to save its inputs and outputs. JDyn's port
+  (`_smoother_univariate`) fed Octave's inputs reproduces Octave's outputs (alphahat, a, alphahat0 to 1e-15; d = 1 both): the port
+  is right. JDyn's own inputs (hook `JDyn._SMOOTHER_TRACE[]`, Octave mode so that T, R are bit-equal): after the order_var
+  permutation T, R, Z identical, Pstar to 1.5e-17, but Pinf has ONE diffuse state where Octave's has TWO (DR positions 12 and 13).
+- Cause: compute_Pinf_Pstar.m keeps a unit root k in Pinf only if norm(QT(mf,:)*ST(:,k)) >= 1e-8, computed on the Schur vectors of
+  T. This model has a double unit root (|eig| 1.0000000000000018 and 1.0000000000000002), so the basis of that 2-dimensional
+  invariant subspace, and with it the test, depends on how the Schur form is computed. Dynare calls compute_Pinf_Pstar on T in DR
+  (order_var) order; JDyn calls it on T in its own (declaration) state order. On Octave's DR-ordered T, JDyn's compute_Pinf_Pstar
+  gives Octave's Pinf (both diffuse states, to 1e-14); on its declaration-ordered T it drops one.
+- Possible fix (needs Jacob's go-ahead, behaviour change): call compute_Pinf_Pstar on the DR-ordered system (and in Octave mode with
+  Octave's schur/ordeig/ordschur), mapping the result back. The other files of the class (fs2000a, algo4, ..._initial_state) were not
+  traced: fs2000a/algo4 also inherit a mode from the chain; kalman_initial_state/... is, per pydyn, a Dynare defect JDyn corrects.

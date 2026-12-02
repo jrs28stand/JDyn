@@ -460,7 +460,11 @@ Port of `missing_DiffuseKalmanSmootherH3_Z` (no OccBin): observations are proces
 measurement-error covariance (correlated errors are handled by the caller through an enlarged state vector, as Dynare).
 `compat=true` keeps a defect of Dynare 7.2 in the smoothed state uncertainty of the diffuse phase.
 """
+# Debugging hook (tools/fidelity): called with the inputs of every univariate smoother call; nothing by default
+const _SMOOTHER_TRACE = Ref{Any}(nothing)
+
 function _smoother_univariate(T, Z, R, Q, Hd, Pinf1, Pstar1, Y, di, nk, kalman_tol, dk_tol, want_V, want_PK, compat, a_pred, a_zero; want_decomp=false)
+    _SMOOTHER_TRACE[] === nothing || _SMOOTHER_TRACE[](T, Z, R, Q, Hd, Pinf1, Pstar1, Y, di, a_pred, a_zero)
     mm = size(T, 1)
     pp, smpl = size(Y)
     Tt = T'
