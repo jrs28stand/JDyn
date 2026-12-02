@@ -235,8 +235,11 @@ function _smoother_multivariate(T, Z, R, Q, H, Pinf1, Pstar1, Y, di, nk, kalman_
     t = 1
     new_rank = diffuse ? _rank_(Z * Pinf[1] * Z', dk_tol) : 0
     if new_rank > 0
-        Pinf_init, Pstar_init, a_init = copy(Pinf[1]), copy(Pstar[1]), a[:, 1]
-        a[:, 1] = T * a[:, 1]
+        # the diffuse step moves the period-0 state to period 1 (a(:,1) = T*a(:,1)); Dynare hands it T*a0 already (T applied twice),
+        # corrected here unless compat: the period-0 state a_zero = a0 goes in
+        a_start = (!compat && a_zero !== nothing && a_pred !== nothing) ? Vector{Float64}(a_zero) : a[:, 1]
+        Pinf_init, Pstar_init, a_init = copy(Pinf[1]), copy(Pstar[1]), copy(a_start)
+        a[:, 1] = T * a_start
         Pstar[1] = T * Pstar[1] * Tt + QQ
     end
     while new_rank > 0 && t <= smpl
@@ -977,9 +980,9 @@ function _smooth_linear(m::Model, data=nothing; sol=nothing, estimation=nothing,
     if a_init !== nothing && any(!iszero, a_init)
         a_pred = G * a_init
         # diffuse filter: DsgeSmoother.m passes T*a0 and missing_DiffuseKalmanSmootherH1_Z.m (a(:,1) = T*a(:,1) in its diffuse step, a0 = a_initial)
-        # applies the transition matrix a second time; JDyn follows Dynare 7.2 there, as the reference does
-        a_zero = (compat || lik_init == 3) ? a_pred : a_init
-        lik_init == 3 && warn_once(m, "filter_initial_state with the diffuse filter: Dynare 7.2 applies the transition matrix twice to the prescribed state (T*T*a0 as the first forecast, T*a0 as the period-0 state); JDyn does the same")
+        # applies the transition matrix a second time (a Dynare 7.2 bug: T*T*a0 as the first forecast, T*a0 as the period-0 state);
+        # corrected by default (T*a0 and a0), reproduced under replicate_dynare_bugs
+        a_zero = compat ? a_pred : a_init
     end
     fsa = opts["filter_step_ahead"]
     nk = isempty(fsa) ? 1 : maximum(fsa)

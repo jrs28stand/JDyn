@@ -178,7 +178,6 @@ mutable struct RegimeOBC
 end
 Base.show(io::IO, r::RegimeOBC) = print(io, "RegimeOBC(T = ", r.T, ", N = ", r.N, ", ", r.nc, " constraint(s), ", length(r.cols), " wedge block(s))")
 
-const _REGIME_CACHE = WeakKeyDict{Occbin,Dict{Tuple{Int,Int},RegimeOBC}}()
 const _REGIME_SETUP = WeakKeyDict{Occbin,Any}()
 const REGIME_MILP_TIME_LIMIT = Ref(30.0)       # seconds, for the integer programmes of the fallbacks
 
@@ -261,7 +260,7 @@ end
 
 regime_obc(ob::Occbin; horizon::Integer=40, check_ahead::Integer=40) = regime_obc(ob, Int(horizon), Int(horizon + check_ahead))
 function regime_obc(ob::Occbin, T::Int, N::Int)
-    cache = get!(() -> Dict{Tuple{Int,Int},RegimeOBC}(), _REGIME_CACHE, ob)
+    cache = get!(() -> Dict{Tuple{Int,Int},RegimeOBC}(), ob.extra, :regime_cache)::Dict{Tuple{Int,Int},RegimeOBC}
     get!(() -> _build_regime(ob, T, N), cache, (T, N))
 end
 RegimeOBC(ob::Occbin; horizon::Integer=40, check_ahead::Integer=40) = regime_obc(ob; horizon=horizon, check_ahead=check_ahead)
