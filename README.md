@@ -202,6 +202,25 @@ Precedence: `steady_state_fn=` keyword, then a `steady_state_model` block, then 
 Octave): set `JDYN_REF` to pydyn's `reference/` folder, `JDYN_DYNARE_SRC` to the Dynare 7.2 source tree
 (its `examples/` and `tests/` are used) and `DYNARE_PREPROCESSOR` to the preprocessor.
 
+## Memory
+
+Julia never frees compiled code, so a process that touches many features grows: a fresh `using JDyn` is about 0.5 GB resident
+(0.3 GB of it the file-backed package image), the first `dynare()` of a model adds 0.1-0.25 GB, each further model about 10 MB,
+and the whole test suite in one process reached 3.5 GB. Two things are on by default and cost nothing measurable:
+a dropped workspace (and its model and generated code) is garbage collected, and `dynare()` returns freed heap pages to the
+operating system (`malloc_trim`, glibc) when it finishes.
+
+For a long loop over many models:
+
+```julia
+JDyn.set_performance_mode!(:efficient)   # or JDYN_PERFORMANCE_MODE=efficient: also a full GC and cache release after every dynare()
+JDyn.release!()                          # between batches: forget the current workspace and the solver caches, GC, trim
+```
+
+The test suite runs in a few child processes in turn (a child stops after the file that takes it above `JDYN_TEST_RECYCLE_MB`,
+default 1500; `0` keeps one process), which bounds its peak at about 2.1 GB instead of 3.5 GB at the price of about 30% more
+wall time. Numbers and the options that were measured and rejected are in `docs/MEMSAVE.md`.
+
 ## Build time and the development loop
 
 JDyn is one package, so an edit under `src/` recompiles it. `JDYN_PRECOMPILE_WORKLOAD` (read when the image is built) chooses
