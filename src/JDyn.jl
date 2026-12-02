@@ -53,6 +53,7 @@ include("korder.jl")
 include("fft.jl")
 include("moments.jl")
 include("moments_order3.jl")
+include("octave_arith.jl")
 include("priors.jl")
 include("octave_la.jl")
 include("kalman.jl")
@@ -152,6 +153,6 @@ export set_performance_mode!, release!, posterior_irf_dsgevar, dsge_var_posterio
 
 include("precompile.jl")
 
-__init__() = (_init_libm_lgamma(); _init_performance_mode!())
+__init__() = (_LIBM[] = nothing; _init_libm_lgamma(); _init_performance_mode!())
 
 end

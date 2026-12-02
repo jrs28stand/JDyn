@@ -196,11 +196,12 @@ function _numgrad(method, fcn, f0, x0, penalty, epsilon)
     g, badg, (method == 2 ? n : 2n)
 end
 
+# bfgsi1.m. Products as Octave computes them (reference dgemv/ddot, src/octave_arith.jl): the path of csminwel depends on their last bits.
 function _bfgsi(H0, dg, dx)
-    Hdg = H0 * dg
-    dgdx = dot(dg, dx)
+    Hdg = _gemv(H0, dg)
+    dgdx = _odot(dg, dx)
     abs(dgdx) > 1e-12 || return H0
-    H0 + (1 + dot(dg, Hdg) / dgdx) * (dx * dx') / dgdx - (dx * Hdg' + Hdg * dx') / dgdx
+    H0 + (1 + _odot(dg, Hdg) / dgdx) * (dx * dx') / dgdx - (dx * Hdg' + Hdg * dx') / dgdx
 end
 
 function _csminit(fcn, x0, penalty, f0, g0, badg, H0)
@@ -210,21 +211,21 @@ function _csminit(fcn, x0, penalty, f0, g0, badg, H0)
     xhat = copy(x0)
     fhat = f0
     g = g0
-    gnorm = norm(g)
+    gnorm = _onorm(g)               # csminit1.m; norms, products and powers as Octave's (src/octave_arith.jl)
     retcode = 0
     if gnorm < 1e-12 && !badg
         return fhat, xhat, fcount, 1
     end
-    dx = -H0 * g
-    dxnorm = norm(dx)
+    dx = _gemv(-H0, g)
+    dxnorm = _onorm(dx)
     dxnorm > 1e12 && (dx = dx * FCHANGE / dxnorm)
-    dfhat = dot(dx, g0)
+    dfhat = _odot(dx, g0)
     if !badg
         a = -dfhat / (gnorm * dxnorm)
         if a < ANGLE
             dx = dx - (ANGLE * dxnorm / gnorm + dfhat / (gnorm * gnorm)) * g
-            dfhat = dot(dx, g)
-            dxnorm = norm(dx)
+            dfhat = _odot(dx, g)
+            dxnorm = _onorm(dx)
         end
     end
     done = false
@@ -246,9 +247,9 @@ function _csminit(fcn, x0, penalty, f0, g0, badg, H0)
         if shrinkSignal && (lambda > lambdaPeak || lambda < 0)
             if lambda > 0 && (!shrink || lambda / factor <= lambdaPeak)
                 shrink = true
-                factor = factor^0.6
+                factor = _gpow(factor, 0.6)
                 while lambda / factor <= lambdaPeak
-                    factor = factor^0.6
+                    factor = _gpow(factor, 0.6)
                 end
                 if abs(factor - 1) < MINDFAC
                     retcode = abs(lambda) < 4 ? 2 : 7
@@ -259,7 +260,7 @@ function _csminit(fcn, x0, penalty, f0, g0, badg, H0)
             lambda = lambda / factor
             if abs(lambda) < MINLAMB
                 if lambda > 0 && f0 <= fhat
-                    lambda = -lambda * factor^6          # try going against the gradient, which may be inaccurate
+                    lambda = -lambda * _gpow(factor, 6.0)          # try going against the gradient, which may be inaccurate
                 else
                     retcode = lambda < 0 ? 6 : 3
                     done = true
@@ -268,7 +269,7 @@ function _csminit(fcn, x0, penalty, f0, g0, badg, H0)
         elseif (growSignal && lambda > 0) || (shrinkSignal && (lambda <= lambdaPeak && lambda > 0))
             if shrink
                 shrink = false
-                factor = factor^0.6
+                factor = _gpow(factor, 0.6)
                 if abs(factor - 1) < MINDFAC
                     retcode = abs(lambda) < 4 ? 4 : 7
                     done = true
@@ -347,10 +348,10 @@ function csminwel(fcn, x0::AbstractVector; H0=nothing, crit=1e-7, nit=1000, meth
                         wall2 = badg2
                     end
                     if wall2
-                        if norm(x2 - x1) < 1e-13
+                        if _onorm(x2 - x1) < 1e-13
                             f3 = f; x3 = x; badg3 = true; retcode3 = 101
                         else
-                            gcliff = ((f2 - f1) / (norm(x2 - x1))^2) * (x2 - x1)
+                            gcliff = ((f2 - f1) / _gpow(_onorm(x2 - x1), 2.0)) * (x2 - x1)
                             f3, x3, fc, retcode3 = _csminit(fcn, x, penalty, f, gcliff, false, Matrix{Float64}(I, nx, nx))
                             fcount += fc
                             if retcode3 == 2 || retcode3 == 4
@@ -1178,6 +1179,17 @@ point is rejected, `info` Dynare's code (0 = fine; 41/42 bounds, 43/44 covarianc
 20-22 steady state, 45/46/50 likelihood, 40/47 prior), `penalty` Dynare's `info(4)`.
 """
 function _dsge_likelihood(est::Estimation, theta::AbstractVector; bounds=(est.lb, est.ub), with_lik=false)
+    tr = _OBJ_TRACE[]
+    tr === nothing && return _dsge_likelihood_body(est, theta; bounds=bounds, with_lik=with_lik)
+    r = _dsge_likelihood_body(est, theta; bounds=bounds, with_lik=with_lik)
+    tr(est, theta, r)
+    r
+end
+# Debugging hook (tools/fidelity): a function (est, theta, result) called after every evaluation of `_dsge_likelihood`, to record an
+# optimiser's path call by call for the comparison with Dynare's under Octave. `nothing` (the default) costs one load.
+const _OBJ_TRACE = Ref{Any}(nothing)
+
+function _dsge_likelihood_body(est::Estimation, theta::AbstractVector; bounds=(est.lb, est.ub), with_lik=false)
     o = est.options
     theta = Float64.(theta)
     est.last_info = ""

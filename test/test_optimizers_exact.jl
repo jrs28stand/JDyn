@@ -253,15 +253,16 @@ end
     function fcn(x)
         push!(calls, copy(x))
         (x[1] > 0.6 || x[2] < -0.5) && return NaN, 1, 5.0
-        100 * (x[2] - x[1]^2)^2 + (1 - x[1])^2 + 3 * (x[3] - 0.5 * x[2])^2 + (x[4] - 1)^2, 0, 0.0
+        p2(v) = JDyn._gpow(v, 2.0)          # tobj.m's scalar `^2` is std::pow in Octave (not always v*v)
+        100 * p2(x[2] - p2(x[1])) + p2(1 - x[1]) + 3 * p2(x[3] - 0.5 * x[2]) + p2(x[4] - 1), 0, 0.0
     end
     rng = JDyn.OctaveRNG(0)
     fh, xh, gh, H, itct, fc, rc, msg = JDyn.csminwel(fcn, [0.1, 0.2, 0.3, 0.4]; H0=Matrix(1e-4I, 4, 4), crit=1e-7, nit=200, method=2, epsilon=1e-6, rng=rng)
     R = r["CALLS"]
     k = something(findfirst(i -> calls[i] != vec(R[i, :]), 1:min(length(calls), size(R, 1))), 0)
-    println("  csminwel with Cliffs: $(length(calls)) calls (Octave $(size(R, 1))), first $(k - 1) identical, then 1-ulp differences of csminit's products")
+    println("  csminwel with Cliffs: $(length(calls)) calls (Octave $(size(R, 1))), first differing call: $k")
     @test (itct, fc, rc) == (Int(r["itct"]), Int(r["fcount"]), Int(r["retcodeh"])) && length(calls) == size(R, 1)
     @test rand(copy(rng)) == let g = JDyn.OctaveRNG(0); for _ in 1:28; rand(g); end; rand(g); end      # 7 Cliffs x rand(4, 1)
-    @test abs(fh - r["fh"]) < 1e-7      # measured 3.35e-8 (crit = 1e-7): the path leaves Octave's after call 31 on 1-ulp differences of OpenBLAS vs reference-BLAS products (docs/PARITY6_PROGRESS.md)
-    @test k - 1 >= 30
+    @test abs(fh - r["fh"]) < 1e-12     # restored (fidelity1): csminit/bfgsi now use Octave's norm and reference-BLAS products (measured 0.0)
+    @test k == 0 && fh == r["fh"] && xh == vec(r["xh"])       # all 439 calls and the end point bit-identical to csminwel1.m
 end

@@ -92,38 +92,7 @@ function _cholupdate_dn!(R::Matrix{Float64}, u::Vector{Float64})
     0
 end
 
-# reference-BLAS ddot / dgemv('T') on this system's liblapack/libblas (sequential accumulation), as Octave's `a' * b` calls them
-_odot(a, b) = (t = 0.0; @inbounds for i in eachindex(a); t += a[i] * b[i]; end; t)
-function _gemv_t(A::AbstractMatrix{Float64}, x::AbstractVector{Float64})        # A' * x
-    n = size(A, 2); y = zeros(n)
-    for j in 1:n
-        t = 0.0
-        for i in 1:size(A, 1)
-            t += A[i, j] * x[i]
-        end
-        y[j] = t
-    end
-    y
-end
-_osumsq(x) = (t = 0.0; for v in x; t += v * v; end; t)
-
-# Octave's 2-norm of a vector (liboctave norm_accumulator_2: running scale and sum of squares)
-function _onorm(x::AbstractVector)
-    scl = 0.0; sm = 1.0
-    for v in x
-        t = abs(v)
-        if scl == t
-            sm += 1
-        elseif scl < t
-            sm *= (scl / t)^2
-            sm += 1
-            scl = t
-        elseif t != 0
-            sm += (t / scl)^2
-        end
-    end
-    scl * sqrt(sm)
-end
+# _odot, _gemv_t, _osumsq, _onorm (Octave's ddot, dgemv('T'), sum of squares, vector 2-norm): src/octave_arith.jl
 
 # forward-difference (or central) Jacobian of the scalar function: scripts/optimization/private/__fdjac__.m with err = 0
 function _fdjac_octave(fcn, x::Vector{Float64}, fvec::Float64, typicalx::Vector{Float64}, cdif::Bool)
