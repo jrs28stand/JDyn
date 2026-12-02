@@ -212,6 +212,10 @@ end
 
 function run_cmd(c::AbstractDict, n::Int)
     path = c["path"]
+    # JDYN_ACCEPT_REPLAY_DIR: replay Octave's unseeded randg / rande from `<dir>/<mod file name>.replay.txt` when it exists (src/replay.jl, test mode)
+    let rd = get(ENV, "JDYN_ACCEPT_REPLAY_DIR", "")
+        isempty(rd) || (f = joinpath(rd, splitext(basename(path))[1] * ".replay.txt"); isfile(f) ? JD.replay_activate(f) : JD.replay_deactivate())
+    end
     args = String.(get(c, "dynare_args", String[]))
     cd(dirname(path))
     if get(c, "setup", false)             # an earlier file of the entry whose outputs a later one reads: run, record nothing

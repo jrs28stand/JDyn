@@ -108,3 +108,27 @@ end
     # files of more than one draw: the two agree
     @test JDyn._mh_mean_variance(mc; maxbytes=1e8, bugs=true)[1] ≈ [4.0, 5.0]
 end
+
+@testset "record-and-replay of unseeded Octave generators (randg)" begin
+    f = joinpath(@__DIR__, "data", "replay_prior_t2.txt")
+    first = JDyn.ReplayRecording(f).calls[1]
+    @test first.fn in ("randg", "rande")
+    # no recording active: numbers of a Julia generator, deterministic after replay_seed!
+    JDyn.replay_seed!(1); a = JDyn.gamrnd(2.0, 3.0); JDyn.replay_seed!(1); @test a == JDyn.gamrnd(2.0, 3.0)
+    # the recording gives its numbers in order and checks the calls
+    JDyn.replay_using(f) do rec
+        c = rec.calls[1]
+        if c.fn == "randg"
+            sz = c.args[2] isa Matrix ? Int.(vec(c.args[2])) : nothing
+            @test vec(JDyn.replay_randg(c.args[1], sz isa Vector ? Tuple(sz) : nothing, "double")) == vec(c.out)
+        else
+            @test vec(JDyn.replay_rande(Int.(vec(c.args[1])))) == vec(c.out)
+        end
+        @test rec.pos == 1
+        # a call that differs from the next recorded one is refused
+        nxt = rec.calls[2]
+        bad = nxt.fn == "randg" ? () -> JDyn.replay_rande((1, 1)) : () -> JDyn.replay_randg(12345.0, (1, 1), "double")
+        @test_throws JDyn.ReplayError bad()
+    end
+    @test JDyn.replay_current() === nothing
+end

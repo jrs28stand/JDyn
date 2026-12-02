@@ -1,0 +1,157 @@
+# Record-and-replay of Octave's unseeded generators (randg, rande), for tests and acceptance runs (test mode only).
+#
+# Dynare's set_dynare_seed seeds Octave's rand and randn but not randg (gamma, and through gamrnd and betarnd the gamma, beta and
+# inverse gamma priors) or rande (wblrnd, the Weibull prior): a Dynare run that draws from them cannot be repeated. The way to compare
+# JDyn with such a run is to record the numbers Octave's generators returned (tools/replay_octave of pydyn: shadowing randg.m / rande.m
+# writing one JSON line per call to $PYDYN_REPLAY_RECORD) and make JDyn use them. The switch is explicit and never on by default:
+# `replay_using(f, path)`, `replay_activate(path)` / `replay_deactivate()` or the environment variable JDYN_REPLAY_FILE (read when a
+# generator is first called). While a recording is active the calls return the recorded values in call order; a call whose function,
+# arguments (values and shapes) or number differs from the recording, or that comes after the last recorded call, throws ReplayError.
+using JSON
+
+struct ReplayError <: Exception
+    msg::String
+end
+Base.showerror(io::IO, e::ReplayError) = print(io, "ReplayError: ", e.msg)
+
+mutable struct ReplayRecording
+    path::String
+    calls::Vector{NamedTuple{(:fn, :args, :out),Tuple{String,Vector{Any},Matrix{Float64}}}}
+    pos::Int
+end
+
+_rp_num(x) = x isa AbstractString ? (x == "NaN" ? NaN : x == "Inf" ? Inf : x == "-Inf" ? -Inf : parse(Float64, x)) : Float64(x)
+function _rp_array(d)
+    sh = Tuple(Int.(d["shape"]))
+    data = Float64[_rp_num(v) for v in d["data"]]
+    isempty(data) ? zeros(sh...) : reshape(data, sh)          # column-major, as Octave
+end
+
+function ReplayRecording(path::AbstractString)
+    calls = NamedTuple{(:fn, :args, :out),Tuple{String,Vector{Any},Matrix{Float64}}}[]
+    for line in eachline(path)
+        isempty(strip(line)) && continue
+        c = JSON.parse(line)
+        push!(calls, (fn=String(c["fn"]), args=Any[a isa AbstractString ? String(a) : _rp_array(a) for a in c["args"]], out=_rp_array(c["out"])))
+    end
+    ReplayRecording(String(path), calls, 0)
+end
+
+function replay_next!(r::ReplayRecording, fn::String, args::Vector{Any})
+    loc = "$(basename(r.path)), call $(r.pos + 1) of $(length(r.calls))"
+    r.pos >= length(r.calls) && throw(ReplayError("$fn: the recording is exhausted ($loc): JDyn makes more calls than Octave did"))
+    c = r.calls[r.pos+1]
+    c.fn == fn || throw(ReplayError("$fn: the recording has a call to $(c.fn) here ($loc)"))
+    length(args) == length(c.args) || throw(ReplayError("$fn: $(length(args)) arguments, the recording has $(length(c.args)) ($loc)"))
+    for (i, (a, b)) in enumerate(zip(args, c.args))
+        if a isa AbstractString || b isa AbstractString
+            a == b || throw(ReplayError("$fn: argument $i is $(repr(a)), the recording has $(repr(b)) ($loc)"))
+            continue
+        end
+        av = vec(Float64.(a)); bv = vec(b)
+        length(av) == length(bv) || throw(ReplayError("$fn: argument $i has $(length(av)) elements, the recording has $(length(bv)) ($loc)"))
+        all(k -> (isnan(av[k]) && isnan(bv[k])) || isapprox(av[k], bv[k]; rtol=1e-12, atol=0), eachindex(av)) ||
+            throw(ReplayError("$fn: argument $i is $(av[1:min(4, end)])..., the recording has $(bv[1:min(4, end)])... ($loc)"))
+    end
+    r.pos += 1
+    c.out
+end
+replay_finished(r::ReplayRecording) = r.pos == length(r.calls)
+
+const _REPLAY = Ref{Union{Nothing,ReplayRecording}}(nothing)
+const _REPLAY_ENV_CHECKED = Ref(false)
+const _REPLAY_RNG = Ref{Random.AbstractRNG}(Random.Xoshiro(0))
+
+replay_activate(path) = (_REPLAY[] = ReplayRecording(path))
+replay_deactivate() = (_REPLAY[] = nothing; _REPLAY_ENV_CHECKED[] = true; nothing)
+replay_seed!(s::Integer) = (_REPLAY_RNG[] = Random.Xoshiro(s); nothing)
+function replay_current()
+    if _REPLAY[] === nothing && !_REPLAY_ENV_CHECKED[]
+        _REPLAY_ENV_CHECKED[] = true
+        p = get(ENV, "JDYN_REPLAY_FILE", "")
+        isempty(p) || replay_activate(p)
+    end
+    _REPLAY[]
+end
+function replay_using(f::Function, path)
+    old, oldenv = _REPLAY[], _REPLAY_ENV_CHECKED[]
+    _REPLAY[] = ReplayRecording(path); _REPLAY_ENV_CHECKED[] = true
+    try
+        f(_REPLAY[])
+    finally
+        _REPLAY[], _REPLAY_ENV_CHECKED[] = old, oldenv
+    end
+end
+
+_gamma_draw(rng, a::Real) = a < 1 ? _gamma_draw(rng, a + 1) * rand(rng)^(1 / a) : _marsaglia(rng, Float64(a))
+function _marsaglia(rng, a)
+    d = a - 1 / 3; c = 1 / sqrt(9d)
+    while true
+        x = randn(rng); v = (1 + c * x)^3
+        v > 0 || continue
+        u = rand(rng)
+        (log(u) < x^2 / 2 + d - d * v + d * log(v)) && return d * v
+    end
+end
+
+"Octave's `randg(a, sz, cls)` (`sz` `nothing` or a size tuple): the recording's numbers when one is active, else gamma numbers of a Julia generator."
+function replay_randg(a, sz=nothing, cls::String="double")
+    A = a isa Number ? fill(Float64(a), 1, 1) : (ndims(a) == 1 ? _rp_col(a) : Float64.(a))
+    args = Any[A]; sz === nothing || push!(args, Float64[sz...]'); push!(args, cls)
+    shape = sz === nothing ? size(A) : Tuple(Int.(collect(sz)))
+    r = replay_current()
+    if r !== nothing
+        out = replay_next!(r, "randg", args)
+        length(out) == prod(shape) || throw(ReplayError("randg: the recorded result has size $(size(out)), the call asks for $shape"))
+        return reshape(out, shape)
+    end
+    reshape([_gamma_draw(_REPLAY_RNG[], x) for x in (length(A) == 1 ? fill(A[1], prod(shape)) : vec(A))], shape)
+end
+
+"Octave's `rande(sz, cls)`: standard exponential numbers of size `sz`."
+function replay_rande(sz, cls::String="double")
+    shape = Tuple(Int.(collect(sz))); length(shape) == 1 && (shape = (shape[1], shape[1]))
+    r = replay_current()
+    if r !== nothing
+        return reshape(replay_next!(r, "rande", Any[Float64[sz...]', cls]), shape)
+    end
+    reshape(-log.(rand(_REPLAY_RNG[], prod(shape))), shape)
+end
+
+_rp_col(x) = reshape(x isa Number ? [Float64(x)] : Float64.(vec(x)), :, 1)
+
+# The statistics package's generators, as they reach randg / rande (column vectors or scalars).
+function gamrnd(k, theta)
+    k = _rp_col(k); theta = _rp_col(theta)
+    if length(k) == 1 && length(theta) == 1
+        return 0 < k[1] < Inf && 0 < theta[1] < Inf ? theta .* replay_randg(k, (1, 1), "double") : fill(NaN, 1, 1)
+    end
+    r = fill(NaN, size(k)); valid = @. (k > 0) & (k < Inf) & (theta > 0) & (theta < Inf)
+    g = replay_randg(reshape(k[valid], :, 1), nothing, "double")
+    r[valid] = theta[valid] .* vec(g)
+    r
+end
+function betarnd(a, b)
+    a = _rp_col(a); b = _rp_col(b)
+    if length(a) == 1 && length(b) == 1
+        if 0 < a[1] < Inf && 0 < b[1] < Inf
+            t = replay_randg(a, (1, 1), "double")
+            return t ./ (t .+ replay_randg(b, (1, 1), "double"))
+        end
+        return fill(NaN, 1, 1)
+    end
+    r = fill(NaN, size(a)); k = @. (a > 0) & (a < Inf) & (b > 0) & (b < Inf)
+    t = replay_randg(reshape(a[k], :, 1), nothing, "double")
+    o = replay_randg(reshape(b[k], :, 1), nothing, "double")
+    r[k] = vec(t ./ (t .+ o))
+    r
+end
+function wblrnd(lam, k)
+    lam = _rp_col(lam); k = _rp_col(k)
+    if length(lam) == 1 && length(k) == 1
+        return 0 < lam[1] < Inf && 0 < k[1] < Inf ? lam .* replay_rande((1, 1), "double") .^ (1 ./ k) : fill(NaN, 1, 1)
+    end
+    r = lam .* replay_rande(size(lam), "double") .^ (1 ./ k)
+    r[@. (lam <= 0) | (lam == Inf) | (k <= 0) | (k == Inf)] .= NaN
+    r
+end

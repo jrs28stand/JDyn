@@ -72,3 +72,11 @@ Suite subset (test_smoother, test_obc, test_obc_regime_ho, test_ports1) passes.
   default optimiser (csminwel, fidelity branch): posterior_mode differs from the reference at 1e-5..6e-4 relative (rho 0.31402 vs 0.31339), so the chains
   start elsewhere and every later quantity (posterior_mean, dr at the last draw, ys 2.6) differs. fs2000_recover_2 and _3 were interrupted by the
   coordinator's memory request (acceptance runs suspended): to be rerun.
+
+## Item 5: record-and-replay of unseeded Octave generators  (DONE, test mode only)
+- src/replay.jl: `ReplayRecording` (pydyn's JSON-lines format, tools/replay_octave of pydyn records it), `replay_randg`, `replay_rande`,
+  `replay_activate/deactivate/using`, env `JDYN_REPLAY_FILE`; `gamrnd`, `betarnd`, `wblrnd` as the statistics package reaches randg / rande.
+  Never on by default; a call that differs from the recording (function, argument values/shapes, exhausted) throws `ReplayError`.
+- The interpreter's `gamrnd/betarnd/wblrnd` work only while a recording is active (otherwise the old refusal).
+- Acceptance worker: `JDYN_ACCEPT_REPLAY_DIR=<dir>` activates `<dir>/<mod name>.replay.txt` per test. Test: test_ports1.jl (data/replay_prior_t2.txt from pydyn).
+- Open for item 7: the draws of a prior sampler use these generators once `prior_sampler` exists.

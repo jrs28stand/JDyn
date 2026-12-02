@@ -114,9 +114,14 @@ bi!("mvnrnd") do I, a, nout
     end
     ret(reshape(mu, 1, :) .+ randn(_mrng(I), n, length(mu)) * L')
 end
-bi!("gamrnd", "betarnd") do I, a, nout
-    ALLOW_RANDOM[] || throw(Unsupported("random numbers are not reproduced by JDyn", "random"))
-    _unsup("gamrnd/betarnd")
+# gamrnd, betarnd, wblrnd draw from Octave's unseeded randg / rande: reproducible only by replaying a recording (src/replay.jl, test mode).
+for (nm, f) in (("gamrnd", :gamrnd), ("betarnd", :betarnd), ("wblrnd", :wblrnd))
+    @eval bi!($nm) do I, a, nout
+        ALLOW_RANDOM[] || throw(Unsupported("random numbers are not reproduced by JDyn", "random"))
+        replay_current() === nothing && _unsup($(nm) * " (Octave's randg / rande are not seeded by Dynare: only a recording can be replayed)")
+        length(a) == 2 || merr($(nm) * ": the two-argument form is the one implemented")
+        ret($f(farr(a[1]), farr(a[2])))
+    end
 end
 
 # ---------------------------------------------------------------------- cells and structs
