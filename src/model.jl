@@ -168,6 +168,17 @@ end
 
 # ---------------------------------------------------------------------- generated model functions
 "Functions the preprocessor's Julia output refers to."
+# Octave's scalar power, exp and log (glibc; src/octave_arith.jl) for Float64 operands, as in the preprocessor's .m files: defined in the
+# model's module before its generated functions (the steady-state module has its own, SSM_NAMES)
+const MODEL_ARITH_DEFS = quote
+    ^(x::Union{Float64,Int}, y::Union{Float64,Int}) = $(GlobalRef(@__MODULE__, :_mpow))(Float64(x), Float64(y))
+    ^(x, y) = $(Base.:^)(x, y)
+    exp(x::Float64) = $(GlobalRef(@__MODULE__, :_mexp))(x)
+    exp(x) = $(Base.exp)(x)
+    log(x::Float64) = $(GlobalRef(@__MODULE__, :_mlog))(x)
+    log(x) = $(Base.log)(x)
+end
+
 const RUNTIME_DEFS = quote
     # MATLAB's max/min (used in Dynare's generated model files) ignore a NaN operand
     max(a::Real, b::Real) = isnan(a) ? b : isnan(b) ? a : (a > b ? a : b)
@@ -212,7 +223,11 @@ _ssm_round(x::Real) = _mround(Float64(x))
 _ssm_sign(x::Real) = (y = Float64(x); y == 0 ? 0.0 : _msign(y))
 _ssm_mod(x::Real, y::Real) = _mmod1(Float64(x), Float64(y), false)
 _ssm_rem(x::Real, y::Real) = _mmod1(Float64(x), Float64(y), true)
-_ssm_pow(x::Real, y::Real) = Base.:^(Float64(x), Float64(y))      # a negative base with a fractional exponent: DomainError
+_ssm_pow(x::Real, y::Real) = _mpow(Float64(x), Float64(y))      # Octave's pow (glibc); a negative base with a fractional exponent: DomainError
+_ssm_exp(x::Union{Float64,Integer}) = _mexp(Float64(x))
+_ssm_exp(x) = Base.exp(x)
+_ssm_log(x::Union{Float64,Integer}) = _mlog(Float64(x))
+_ssm_log(x) = Base.log(x)
 _ssm_periodic(f) = x -> (y = Float64(x); isinf(y) ? NaN : f(y))
 _ssm_gamma(x::Real) = _mgamma(Float64(x))
 _ssm_gammaln(x::Real) = _mgammaln(Float64(x))
@@ -226,7 +241,7 @@ const SSM_NAMES = Dict{Symbol,Any}(
     :! => Base.:!, :Real => Base.Real, :Vector => Base.Vector, :Inf => Base.Inf, :NaN => Base.NaN, :pi => Base.pi,
     :Integer => Base.Integer, :Bool => Base.Bool, :Float64 => Base.Float64, :Int => Base.Int,
     # MATLAB functions: the same on real arguments in Julia (a complex result is a DomainError: the interpreter decides)
-    :exp => Base.exp, :log => Base.log, :log10 => Base.log10, :log2 => Base.log2, :log1p => Base.log1p,
+    :exp => _ssm_exp, :log => _ssm_log, :log10 => Base.log10, :log2 => Base.log2, :log1p => Base.log1p,
     :expm1 => Base.expm1, :sqrt => Base.sqrt, :cbrt => Base.cbrt, :abs => Base.abs, :asin => Base.asin,
     :acos => Base.acos, :atan => Base.atan, :sinh => Base.sinh, :cosh => Base.cosh, :tanh => Base.tanh,
     :asinh => Base.asinh, :acosh => Base.acosh, :atanh => Base.atanh, :floor => Base.floor, :ceil => Base.ceil,
@@ -318,6 +333,7 @@ function load_model_functions(json_dir::AbstractString, raw::Dict{String,Any}; h
     jdir = joinpath(dirname(json_dir), "julia")
     isdir(jdir) || throw(ModelError("no Julia output from the preprocessor in $jdir (run it with language=julia)"))
     mod = _generating() ? _workload_module() : Module(gensym(:JDynModel))
+    Core.eval(mod, MODEL_ARITH_DEFS)
     Core.eval(mod, RUNTIME_DEFS)
     for (name, f) in helpers                          # MATLAB helper functions called in steady_state_model
         Core.eval(mod, :($(Symbol(name))(args...) = $(f)(args...)))

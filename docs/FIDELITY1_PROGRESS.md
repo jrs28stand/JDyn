@@ -26,3 +26,30 @@ Debugging hook `JDyn._OBJ_TRACE[]` (estimation.jl): called after every `_dsge_li
 - Before: first 31 calls identical, final fh 3.35e-8 from Octave's (test tolerance 1e-7).
   After: all 439 calls, itct 22, fcount 439, retcode 6 identical, fh and xh bit-identical (0.0). Test restored to 1e-12 and
   asserts bit identity of every call and of the end point.
+
+## Item 2: fs2000_ML newrat end point -- IN PROGRESS
+Harness: /tmp/fid/ml (fs2000_ML.mod cut after the estimation command; Octave run with a traced penalty_objective_function.m that
+writes every call's x, f, info and, for mr_hessian's calls, the likelihood contributions; traced mr_hessian.m/csminit1.m dump their
+internals per call; dsge_likelihood.m/dyn_first_order_solver.m dump every stage of the first likelihood call). Octave: 8 iterations,
+1396 calls, mode = the reference store's (rho 0.72994, psi 0.99999909, log lik 1203.837).
+- Natural run before: first different x at call 10 (mr_hessian's step from objective values 2.7e-12 apart at x0); JDyn ends at
+  1193.93 (rho -0.40).
+- Replay (JDyn's newrat fed Octave's recorded f and contributions, keyed by x bits), before: first different x at call 27, the
+  first csminit step after mr_hessian. Causes found (porting errors, fixed):
+  1. `ihh = A'*(hh_mat\A)`: Julia's `\` on the dense symmetric hh_mat is an LU solve; Octave's Matrix::solve probes the matrix type
+     and uses Cholesky (dpotrf 'L'/dpotrs) for a symmetric matrix with positive diagonal. Now `omldivide` (src/reflapack.jl).
+  2. `gga'*gga`, `ggh'*ggh`: Octave computes X'*X of one variable with dsyrk (sequential sums); OpenBLAS's gemm differs. Now `omtimes`.
+  3. `A = diag(2 h1)` is a diagonal matrix in Octave: `A'*X` scales rows exactly (was a gemm with zeros).
+  4. `norm(gg)`, `norm(x - xparam1)`: Octave's norm_accumulator_2; `inv(hhx(...))`: Octave's inv (src/octave_la.jl); csminit as item 1.
+  After: replay bit-identical for all 1396 calls; end point = Octave's to the last bit (rho 0.7299350623548414, fval
+  -1203.837021899198), 8 iterations, fcount 1396, exitflag 1.
+- src/reflapack.jl (new): reference BLAS/LAPACK through ccall; liblapack is opened with dlmopen in its own namespace because in the
+  base namespace its `libblas.so.3` dependency binds to the conda OpenBLAS that JDyn's k-order library loads under that name (shown:
+  a 100x100 dpotrf gave Octave's chol bits only in the new namespace). Self-test: a 17x17 dgemm must equal the sequential sum.
+- Natural run after the newrat fixes: still 1193.93: the objective itself differs (x0: -966.6894188141974 vs Octave
+  -966.6894188141947). Stage by stage at x0 (Octave dump vs JDyn): params, steady state: identical; dynamic Jacobian g1: 7 of 705
+  entries differ by 1 ulp. Cause: JDyn evaluates the preprocessor's Julia output, whose temporary terms differ from the .m output's:
+  Julia T[12] = T[1]*T[1] with T[1] = y16*y33*y32, Octave's dynamic_g1.m prints the same node as (y(16)*y(33)*y(32)*y(16)*y(33)*y(32)),
+  i.e. a left-to-right product of six factors. Then T (23/36 entries), R (12/12): JDyn's QZ solver is not dyn_first_order_solver.m.
+  Model functions now use glibc pow/exp/log for Float64 (Octave's scalar ^ is pow; MODEL_ARITH_DEFS in src/model.jl; the
+  steady-state module likewise) -- needed but not sufficient for g1.
