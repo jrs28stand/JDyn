@@ -203,3 +203,81 @@ save_figures(f::Figure, dir; kw...) = save_figures([f], dir; kw...)
 
 "Dynare's graph folder `<model folder>/<name>/graphs`."
 graphs_dir(m) = joinpath(m.mod_dir, m.name, "graphs")
+
+# ---------------------------------------------------------------------------------------------- showing figures
+# Dynare shows each figure in a window unless `nodisplay` (and makes none with `nograph`); JDyn does the same when `display` resolves to true (see `dynare`).
+# With Plots.jl loaded a figure is `display`ed (GR window, the VS Code plot pane, ...); without it the built-in SVG is written to a temporary folder and opened
+# in the system viewer. A missing viewer is a warning (once), never an error.
+
+"Overrides `isinteractive()` for `display=:auto` (`nothing`: no override). Used by the test suite."
+const _INTERACTIVE = Ref{Union{Nothing,Bool}}(nothing)
+"`f(fig::Figure)` called instead of showing a figure (`nothing`: show for real). Used by the test suite."
+const _DISPLAY_HOOK = Ref{Any}(nothing)
+const _VIEWER_WARNED = Ref(false)
+
+_is_interactive() = (o = _INTERACTIVE[]; o === nothing ? isinteractive() : o)
+
+"`display=:auto` -> whether the session is interactive; `true` / `false` as given."
+function _resolve_display(d)
+    d === true && return true
+    d === false && return false
+    d === :auto && return _is_interactive()
+    throw(ArgumentError("display must be :auto, true or false"))
+end
+
+function _display_figure_plots end        # added by ext/JDynPlotsExt.jl: display(fig::Figure)
+
+"The command that opens `path` in the system viewer, or `nothing` (no viewer on this system)."
+function _viewer_command(path::AbstractString)
+    if Sys.iswindows()
+        return `cmd /c start "" $path`
+    elseif Sys.isapple()
+        return `open $path`
+    end
+    exe = Sys.which("xdg-open")
+    exe === nothing ? nothing : `$exe $path`
+end
+
+function _open_viewer(path::AbstractString)
+    cmd = _viewer_command(path)
+    if cmd === nothing
+        _VIEWER_WARNED[] || (_VIEWER_WARNED[] = true; @warn "JDyn: no viewer found to show figures (xdg-open is not installed); the figure is at $path. Load Plots.jl (`using Plots`) to display figures in a window, or pass display=false.")
+        return nothing
+    end
+    try
+        run(pipeline(cmd; stdout=devnull, stderr=devnull); wait=false)
+    catch e
+        _VIEWER_WARNED[] || (_VIEWER_WARNED[] = true; @warn "JDyn: could not open $path in a viewer: $(sprint(showerror, e))")
+    end
+    nothing
+end
+
+"""
+    show_figures(figs; backend=:auto)
+
+Show each figure: through the test hook if set; with Plots.jl loaded (and `backend` not `:svg`) with `display`; otherwise the SVG is written to a temporary
+folder and opened in the system viewer. Never throws for a missing viewer or a failing renderer (a warning).
+"""
+function show_figures(figs::AbstractVector{Figure}; backend::Symbol=:auto)
+    hook = _DISPLAY_HOOK[]
+    for f in figs
+        try
+            if hook !== nothing
+                hook(f)
+            elseif backend != :svg && hasmethod(_display_figure_plots, Tuple{Figure})
+                Base.invokelatest(_display_figure_plots, f)
+            else
+                dir = joinpath(tempdir(), string("jdyn-figures-", getpid()))
+                mkpath(dir)
+                path = joinpath(dir, string(f.name, ".svg"))
+                write(path, svg_figure(f))
+                _open_viewer(path)
+            end
+        catch e
+            e isa InterruptException && rethrow()
+            @warn "JDyn: could not show figure $(f.name): $(sprint(showerror, e))"
+        end
+    end
+    nothing
+end
+show_figures(f::Figure; kw...) = show_figures([f]; kw...)

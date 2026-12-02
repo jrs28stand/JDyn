@@ -15,6 +15,7 @@ for f in split(get(ENV, "JDYN_PATCH", ""), ":"; keepempty=false)
 end
 
 const JD = JDyn
+JD._INTERACTIVE[] = false      # the worker never shows figures (display=:auto resolves to false)
 const WORK = isempty(ARGS) ? mktempdir() : ARGS[1]
 const REFUSAL = (:ModelError, :Unsupported, :EstimationError, :SmootherError, :NonlinearFilterError, :OptimalPolicyError, :OSRError,
                  :DiscretionaryPolicyError, :LoglinearError, :KOrderError, :ParseError)

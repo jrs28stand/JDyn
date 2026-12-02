@@ -121,9 +121,23 @@ lines they only warn). `run_matlab(...; graphics=:auto|:display|:files|:off)` (a
 (surf, hist, colormap, annotation, ...) are skipped with one warning per name; ones whose output would be a computed
 value (`hist` with outputs, `xlim` or `axis` returning limits, `get` of automatic limits) are refused. Graphics never change results.
 
-Figures: `plots=true` writes Dynare's figures to `<fname>/graphs/` in the statement's `graph_format`. With
-`using Plots` loaded they are drawn by Plots.jl (svg, png, pdf or eps); without it by a built-in SVG writer.
-`plots_backend=:svg` or `:plots` forces one.
+Figures (as MATLAB/Octave Dynare, which makes figures unless `nograph`, shows them unless `nodisplay` and saves them in `graph_format`).
+`dynare(file; plots=false, display=:auto)` and the re-run commands (`stoch_simul!`, `estimation!`, `calib_smoother!`, `forecast!`,
+`conditional_forecast!`) follow one rule:
+- Figures are made when `plots=true` or `display` resolves to true, unless the statement or `options_` says `nograph`.
+- They are written to `<fname>/graphs/` (`<fname>/Output` for Bayesian IRFs) in `graph_format` only with `plots=true` (default
+  `false`: loops of runs write nothing); showing never writes files.
+- They are shown when `display` resolves to true, unless `nodisplay` (statement option or `options_.nodisplay = 1` in the file's
+  MATLAB lines). `display=true` / `false` as given; `display=:auto` (default) shows only in an interactive session
+  (`isinteractive()`: the REPL, VS Code; not scripts, the test suite or the acceptance worker). So an interactive
+  `dynare("m.mod")` pops its figures up like Dynare and a script writes and shows nothing. Pass `display=false` in loops of re-runs.
+- Re-run commands draw only when asked (`plots=true` or `display=true`/`:auto`); `plots`/`display` left out draw nothing.
+- With Plots.jl loaded a figure is `display`ed (GR window in the REPL, VS Code's plot pane) and files may be svg, png, pdf or eps;
+  without it the built-in SVG is written to a temporary folder and opened in the system viewer (`cmd /c start` on Windows, `open`
+  on macOS, `xdg-open` on Linux; if none exists one warning and the run goes on). `plots_backend=:svg` forces the built-in SVG
+  and viewer, `:plots` Plots.jl.
+- The MATLAB-code figures of a `.mod` file or driver script (`figure`, `plot`, ...) take `display` too: `true` is
+  `graphics=:display`, `false` is `graphics=:files`; they are shown only with Plots.jl (no SVG fallback yet).
 
 **Model API.**
 

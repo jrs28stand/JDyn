@@ -1409,7 +1409,7 @@ function _display_mfigure_plots end
 _plots_ready() = hasmethod(_render_mfigure_plots, Tuple{GFigure,String,String})
 
 function _display_allowed()
-    GFX_MODE[] === :display || (GFX_MODE[] === :auto && isinteractive())
+    GFX_MODE[] === :display || (GFX_MODE[] === :auto && _is_interactive())
 end
 
 "Display the figures that changed since they were last shown (interactive session with Plots loaded)."

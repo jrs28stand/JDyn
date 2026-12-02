@@ -5,7 +5,6 @@
 
 function _statement_figures!(ws::DynareWorkspace, kind::AbstractString, st)
     m = ws.model
-    nograph = _optb(ws, "nograph", false)
     figs = Figure[]
     if kind == "stoch_simul"
         _opti(ws, "irf", 40) > 0 || return nothing
@@ -23,15 +22,14 @@ function _statement_figures!(ws::DynareWorkspace, kind::AbstractString, st)
     elseif kind == "plot_conditional_forecast" && haskey(ws.state, :conditional_forecast)
         append!(figs, conditional_forecast_figures(m, ws.state[:conditional_forecast], String.(get_or(st, "symbol_list", String[])); periods=get(st, "periods", nothing)))
     end
-    isempty(figs) && return nothing
-    fmt = _graph_format_option(ws)
-    files = save_figures(figs, graphs_dir(m); format=fmt, backend=_hook_backend(ws, fmt), nograph=nograph)
-    append!(get!(ws.state, :figure_files, String[]), files)
+    _emit_figures!(ws, figs)
     nothing
 end
 
 # ----------------------------------------------------------------------------------------------------- shared helpers
-_plots_on(ws) = get(ws.state, :plots, false) === true
+_plots_on(ws) = get(ws.state, :plots, false) === true          # figures are written to files
+_display_on(ws) = get(ws.state, :display, false) === true       # figures are shown (the resolved `display` keyword)
+_figs_on(ws) = _plots_on(ws) || _display_on(ws)                 # figures are made at all
 
 """
 options_.graph_format as a list of names: the preprocessor stores `graph_format = (pdf, eps)` as a struct with a `symbol_list`; nothing set gives SVG, the built-in format
@@ -55,27 +53,41 @@ function _hook_backend(ws, fmt)
     hasmethod(_render_figure_plots, Tuple{Figure,String,String}) ? :plots : :svg
 end
 
-"Write figures into `<fname>/graphs` (or `sub`), honouring `nograph` and `graph_format`; the paths go to `ws.state[:figure_files]`."
-function _emit_figures!(ws::DynareWorkspace, figs; sub::AbstractString="graphs", nograph=nothing)
+"""
+Deliver figures as Dynare does: none with `nograph`; otherwise written to `<fname>/graphs` (or `sub`) in `graph_format` when files are on (`plots=true`; the paths go to
+`ws.state[:figure_files]`) and shown unless `nodisplay` when display is on (`display`, resolved when `dynare` started).
+"""
+function _emit_figures!(ws::DynareWorkspace, figs; sub::AbstractString="graphs", nograph=nothing, nodisplay=nothing)
     isempty(figs) && return String[]
     m = ws.model
     ng = nograph === nothing ? _optb(ws, "nograph", false) : nograph
-    fmt = _graph_format_option(ws)
-    dir = sub == "graphs" ? graphs_dir(m) : joinpath(m.mod_dir, m.name, sub)
-    files = save_figures(collect(Figure, figs), dir; format=fmt, backend=_hook_backend(ws, fmt), nograph=ng)
-    append!(get!(ws.state, :figure_files, String[]), files)
+    ng && return String[]
+    figs = collect(Figure, figs)
+    files = String[]
+    if _plots_on(ws)
+        fmt = _graph_format_option(ws)
+        dir = sub == "graphs" ? graphs_dir(m) : joinpath(m.mod_dir, m.name, sub)
+        files = save_figures(figs, dir; format=fmt, backend=_hook_backend(ws, fmt))
+        append!(get!(ws.state, :figure_files, String[]), files)
+    end
+    nd = nodisplay === nothing ? _optb(ws, "nodisplay", false) : nodisplay
+    _display_on(ws) && !nd && show_figures(figs; backend=get(ws.state, :plots_backend, :auto) == :svg ? :svg : :auto)
     files
 end
 
-"Run `f` with figure writing switched on (`plots=true`) or off for the duration; `nothing` leaves the workspace setting alone."
-function _with_plots(f, ws::DynareWorkspace, plots)
-    plots === nothing && return f()
-    old = get(ws.state, :plots, false)
-    ws.state[:plots] = plots
+"""
+Run `f` with figure writing switched on (`plots=true`) or off, and showing resolved from `display` (`:auto`, `true`, `false`), for the duration; `nothing` leaves
+that part of the workspace setting alone.
+"""
+function _with_plots(f, ws::DynareWorkspace, plots, display=nothing)
+    (plots === nothing && display === nothing) && return f()
+    old = (get(ws.state, :plots, false), get(ws.state, :display, false))
+    plots === nothing || (ws.state[:plots] = plots)
+    display === nothing || (ws.state[:display] = _resolve_display(display))
     try
         f()
     finally
-        ws.state[:plots] = old
+        ws.state[:plots], ws.state[:display] = old
     end
 end
 
@@ -86,7 +98,7 @@ densities, Brooks-Gelman diagnostics unless `nodiagnostic`), `:birf` (bayesian_i
 shocks, ...), `:smoother` (smoothed shocks, observation errors and variables against the data). Called from results_estimation.jl, mcmc_stage.jl and posterior_stage.jl.
 """
 function _fig_est!(ws::DynareWorkspace, stage::Symbol, est; kw...)
-    _plots_on(ws) || return nothing
+    _figs_on(ws) || return nothing
     m = ws.model
     kw = Dict{Symbol,Any}(kw)
     figs = Figure[]
@@ -195,11 +207,25 @@ function _plot_statement!(ws::DynareWorkspace, kind::AbstractString, st)
         d = decomposition_plot_data(dec, isempty(vars) ? nothing : vars; model=m, pk...)
         fl = realtime in (1, 3) && haskey(ws.state, :rt) && vintage != 0 ? ws.state[:rt].forecast : nothing
         figs = decomposition_figures(d, m; fig_name=String(get(o, "fig_name", "")), forecast_length=fl)
-        _emit_figures!(ws, figs; nograph=nog || _optb(ws, "nograph", false))
+        nod = _flagv(get(o, "nodisplay", false)) || _flagv(get(o, "no_display.plot_shock_decomposition", false))
+        _emit_figures!(ws, figs; nograph=nog || _optb(ws, "nograph", false), nodisplay=nod || _optb(ws, "nodisplay", false))
     elseif kind == "occbin_graph"
         r = get(ws.state, :occbin_result, nothing)
         r === nothing && throw(ModelError("occbin_graph: run occbin_solver first"))
         _emit_figures!(ws, occbin_graph_figures(r, m; variables=isempty(vars) ? nothing : vars))
+    end
+    nothing
+end
+
+# ----------------------------------------------------------------------------------------------------- re-run commands
+"""
+Figures of a re-run command (`stoch_simul!`, `forecast!`, `plot_conditional_forecast`): made only when asked, `plots=true` (files) or `display` true / `:auto` in an
+interactive session (shown); `plots=nothing, display=nothing` draws nothing, whatever `dynare` was given. Files only with `plots=true`.
+"""
+function _figures_for_command!(ws::DynareWorkspace, kind::AbstractString, st, plots, display)
+    (plots === true || (display !== nothing && _resolve_display(display))) || return nothing
+    _with_plots(ws, plots === true, display === nothing ? get(ws.state, :display, false) : display) do
+        _statement_figures!(ws, kind, st)
     end
     nothing
 end

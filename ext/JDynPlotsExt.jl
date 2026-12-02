@@ -20,8 +20,7 @@ function JDyn._render_plots(fig::JDyn.IRFFigure, path::String, format::String)
     savefig(out, path)
 end
 
-function JDyn._render_figure_plots(fig::JDyn.Figure, path::String, format::String)
-    format in ("png", "pdf", "svg", "eps") || throw(ArgumentError("format must be png, pdf, eps or svg"))
+function _figure_plot(fig::JDyn.Figure)
     panels = map(fig.panels) do p
         haslabel = any(c -> !isempty(c.label), p.curves)
         pl = plot(; title=p.title, titlefontsize=10, legend=haslabel ? :outerright : false, legendfontsize=6, framestyle=:axes, grid=true, gridalpha=0.25,
@@ -57,6 +56,14 @@ function JDyn._render_figure_plots(fig::JDyn.Figure, path::String, format::Strin
     anylegend = any(p -> any(c -> !isempty(c.label), p.curves), fig.panels)
     out = plot(panels...; layout=(fig.nrows, fig.ncols), size=(max((320 + (anylegend ? 90 : 0)) * fig.ncols, 8 * length(fig.title) + 40), 210 * fig.nrows + 30),
                plot_title=fig.title, plot_titlefontsize=11)
+    out
+end
+
+JDyn._display_figure_plots(fig::JDyn.Figure) = display(_figure_plot(fig))
+
+function JDyn._render_figure_plots(fig::JDyn.Figure, path::String, format::String)
+    format in ("png", "pdf", "svg", "eps") || throw(ArgumentError("format must be png, pdf, eps or svg"))
+    out = _figure_plot(fig)
     if format == "eps"                         # GR writes PostScript for ps
         tmp = string(path, ".ps")
         savefig(out, tmp)
