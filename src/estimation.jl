@@ -1227,11 +1227,21 @@ function _dsge_likelihood_body(est::Estimation, theta::AbstractVector; bounds=(e
     try
         ys, G, Hs, params = solve(est, theta)
     catch e
+        # Octave mode: a complex steady state or Jacobian is rejected as Dynare does, with the penalty of the complex values
+        if octave_exact() && (e isa SteadyStateError || e isa DomainError || (e isa BlanchardKahnError && occursin("NaN or Inf", e.msg)))
+            m_ = est.model
+            chk = !(get(get(m_.options, "steady", Dict{String,Any}()), "steadystate.nocheck", false) == true)
+            cr = _octave_complex_reject(m_, model_params(est, theta), Vector{Float64}(exo_steady(m_)), _initval_vector(m_);
+                                        solve_tolf=Float64(get(get(m_.options, "steady", Dict{String,Any}()), "solve_tolf", DYNARE_TOLF)), check=chk)
+            cr === nothing || return reject(cr[1], isfinite(cr[2]) ? cr[2] : 0.1, "complex steady state or Jacobian (info $(cr[1]))")
+        end
         if e isa SteadyStateError
             return reject(22, 0.1, "steady state: $(e.msg)")
         elseif e isa BlanchardKahnError
             pen = isfinite(e.penalty) ? e.penalty : 0.1
-            return reject(3, pen, "solution: $(e.msg)")
+            # Dynare's codes: 7 an eigenvalue close to 0/0, 5 the rank condition, 3/4 Blanchard-Kahn
+            code = occursin("0/0", e.msg) ? 7 : occursin("rank condition", e.msg) ? 5 : occursin("indeterminacy", e.msg) ? 4 : 3
+            return reject(code, code == 7 ? 0.1 : pen, "solution: $(e.msg)")
         elseif e isa LoglinearError
             return reject(22, 0.1, "steady state: $(e.msg)")
         elseif e isa DomainError || e isa LinearAlgebra.SingularException || e isa LinearAlgebra.LAPACKException

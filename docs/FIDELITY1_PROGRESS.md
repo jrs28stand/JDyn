@@ -77,3 +77,16 @@ internals per call; dsge_likelihood.m/dyn_first_order_solver.m dump every stage 
   3.303524836756299. Cause (porting error, both modes): weibull_specification.m uses Octave's fminbnd then fzero; JDyn bisected.
   Ported fminbnd.m and fzero.m (src/priors.jl `_octave_fminbnd`, `_octave_fzero`), gamma = glibc tgamma; prior variances p2^2 as
   pow in set_prior.m. After: all 1430 calls identical in x and f, exitflag 3, end point identical (0.0). (Before: first 13 calls.)
+- Complex steady states (Octave mode, src/octave_mode.jl `_octave_complex_reject`): the model's steadystate.m,
+  set_auxiliary_variables.m, static and dynamic .m functions are evaluated again with `_OC` numbers (Octave's scalar semantics:
+  libstdc++ std::complex of GCC 13 (/usr/include/c++/13/complex read: pow(complex,double) via clog and polar, pow(complex,int) by
+  repeated squaring, double^complex), glibc clog/cexp/cpow/csqrt/cabs, libgcc __divdc3 (Smith), narrowing to real when the imaginary
+  part is 0) and the point is rejected as evaluate_steady_state_file.m / evaluate_steady_state.m / stochastic_solvers.m do: info 19
+  with r'*r of the (complex) static residuals, 22 for NaN residuals, 21 with sum(imag(ys).^2), else real(ys) and 6 with
+  sum(sum(imag(g1).^2)) when max|imag(g1)| >= 1e-15. Dynare's codes 7 (eigenvalue 0/0), 5 (rank), 4 (indeterminacy) also mapped.
+- Result, fs2000_ML in Octave mode: all 1396 calls identical in x and in f (every accepted value and every penalised value),
+  8 iterations, end point = Octave's to the last bit (log likelihood 1203.837021899198, rho 0.7299350623548414, psi
+  0.9999990887921287). Default mode: unchanged end point 1193.93 (rho -0.40): the first difference is the likelihood's last bits at
+  x0 (2.7e-12), from the operations listed above (Jacobian temporaries of the Julia output, the QZ solver, OpenBLAS products) and the
+  0.1 penalty of complex points; these are what Octave mode replaces. Decision for Jacob: whether the default should be Octave mode
+  (speed below).
