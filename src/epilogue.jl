@@ -145,10 +145,8 @@ function epilogue_dynamic(e::Epilogue, series::AbstractDict; params=nothing, rep
         recursive && leads[name] > 0 && continue
         data = Dict{String,Vector{Float64}}(v => copy(S[v]) for v in vars)
         haskey(data, name) || (data[name] = copy(S[name]))
-        lead_sign = 1
-        if !recursive && any(u -> u[2] > 0, def.uses) && dynare_bug("epilogue-vector-lead-sign", replicate_dynare_bugs)
-            lead_sign = -1
-        end
+        # (a definition with a lead of another variable was skipped above, so the t - lead reading of Dynare's vector case never matters here)
+        lead_sign = (recursive || !replicate_dynare_bugs) ? 1 : -1
         target = data[name]
         failed = false
         for t in t1:t2
