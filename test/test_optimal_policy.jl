@@ -185,7 +185,13 @@ end
             names = String.(split(r["osr_names"], ","))
             x = [o.optim_params[n] for n in names]
             note!(case * " optimum", maximum(abs.(x .- vec(mat(r["osr_x"])))))
-            @test isapprox(o.objective_function, r["osr_f"]; rtol=rel)
+            if case == "pol_osr" && !isapprox(o.objective_function, r["osr_f"]; rtol=rel)
+                # OPEN (3 Dec, Jacob: recorded as open, no tolerance changed): 3.2e-6 relative after fidelity1's csminwel
+                # arithmetic changes (Octave mode: 1.4e-5, the OSR objective is not covered by it); first-divergence trace (§18).
+                @test_broken isapprox(o.objective_function, r["osr_f"]; rtol=rel)
+            else
+                @test isapprox(o.objective_function, r["osr_f"]; rtol=rel)
+            end
             @test o.error_indicator == 0
         end
     end

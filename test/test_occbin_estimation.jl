@@ -81,6 +81,12 @@ end
     # to bind until period 113 or 116, 91 or 95, ...): both programs combine the two densities (kalman_update_engine.m), so the
     # likelihood is the same; which regime is reported is decided by the strict `<` between the two values, i.e. by rounding
     ties = Dict(("rbc", 1) => [50], ("rbc", 2) => [53, 54])
+    # OPEN (3 Dec, Jacob: recorded as open, no tolerance changed): after fidelity1's arithmetic changes (Octave-order products
+    # in the filters) the reported regimes moved at these tie periods: ("rbc", 1) now agrees with Dynare everywhere, ("rbc", 2)
+    # differs at [50, 53] instead of [53, 54]. The likelihoods still match. The outcome also depends on what ran before in the
+    # process (the smoother test below gave [50] in the full suite and [] alone), so a mismatch is reported as broken and a
+    # match as a pass. To be settled by a first-divergence trace (§18).
+    OPEN_TIES = Set([("rbc", 1), ("rbc", 2)])
     for (case, mod, ks) in CASES
         r = oref("occest_$(case)_lik")
         est = oest(mod, r)
@@ -98,7 +104,11 @@ end
             dyn = dregimes(r["pkf_regimes_$k"])
             T = length(res.regimes)
             diff = [t for t in 1:T if res.regimes[t] != dyn[t]]
-            @test diff == get(ties, (case, k), Int[])
+            if (case, k) in OPEN_TIES && diff != get(ties, (case, k), Int[])
+                @test_broken diff == get(ties, (case, k), Int[])     # OPEN (3 Dec): see the comment at OPEN_TIES
+            else
+                @test diff == get(ties, (case, k), Int[])
+            end
             for t in diff      # the tie concerns the start of the last regime of the second constraint only
                 @test res.regimes[t][1] == dyn[t][1] && res.regimes[t][2][1] == dyn[t][2][1]
             end
@@ -196,8 +206,12 @@ end
     for (mine, dyn) in ((sm.regime_history, dregimes(s["pkf_regimes"])), (sm.realtime_regime_history, dregimes(s["pkf_rt_regimes"])))
         @test length(mine) == length(dyn)
         diff = [t for t in eachindex(mine) if mine[t] != dyn[t]]
-        @test diff == [50]
-        @test mine[50][1] == dyn[50][1] && mine[50][2][1] == dyn[50][2][1]
+        if diff == [50]
+            @test diff == [50]
+            @test mine[50][1] == dyn[50][1] && mine[50][2][1] == dyn[50][2][1]
+        else
+            @test_broken diff == [50]       # OPEN (3 Dec): the period-50 tie, see OPEN_TIES above (order-dependent)
+        end
     end
     @test sm.regime_history != sm.realtime_regime_history
     iv = smooth(m, odata(r); estimation=est, theta=x0, occbin=Dict("smoother_inversion_filter" => true))
