@@ -8,6 +8,9 @@ with its `extra` files, per-entry scratch directory, test order and `-D` options
 **Octave mode (3 Dec, Jacob's decision).** The runner starts its workers with `JDYN_OCTAVE_EXACT=1`, so Dynare's own steps run in
 Octave's arithmetic (docs/FIDELITY1_PROGRESS.md) and the optimizer files replay Octave's run. Users get the default (faster) mode.
 Set `JDYN_OCTAVE_EXACT=0` in the environment for a default-mode sweep. Sweeps before 3 Dec (e.g. main de7a168, a52a044) are default mode.
+The workers also run with `replicate_dynare_bugs=true` (`JDYN_ACCEPT_REPLICATE_BUGS`, default 1; 0 for the bugs corrected), so the
+testing standard is the one agreed with Jacob on 3 Dec for both ports: Octave's arithmetic and Dynare's logic, bugs included. Each
+result json records `octave_exact` and `replicate_dynare_bugs`. Users get neither by default.
 
 ## Result
 

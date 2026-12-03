@@ -203,8 +203,10 @@ end
 # (`dynare(file; random=:octave)`), one stream in file order as Dynare under Octave does, and the result json says "rng": "octave"
 # so that the comparator compares the random-number dependent fields too.
 const OCTAVE_RNG = get(ENV, "JDYN_ACCEPT_RNG", "") == "octave"
-# JDYN_ACCEPT_REPLICATE_BUGS=1: run with replicate_dynare_bugs=true (Dynare's defects reproduced; files whose verdict is a corrected bug then match)
-const REPLICATE_BUGS = !isempty(get(ENV, "JDYN_ACCEPT_REPLICATE_BUGS", ""))
+# JDYN_ACCEPT_REPLICATE_BUGS (default 1): run with replicate_dynare_bugs=true, Dynare's defects reproduced, so a file that matches
+# only with the bugs reproduced counts as a match (testing standard agreed with Jacob, 3 Dec: Octave mode + bugs reproduced, as pydyn).
+# Set it to 0 for a sweep with the bugs corrected (JDyn's user default).
+const REPLICATE_BUGS = !(lowercase(get(ENV, "JDYN_ACCEPT_REPLICATE_BUGS", "1")) in ("0", "false", "off", "no", ""))
 function rng_kwargs()
     kw = OCTAVE_RNG ? (; random=:octave, particle_rng=:octave, mcmc_rng=:octave) : (;)
     REPLICATE_BUGS ? merge(kw, (; replicate_dynare_bugs=true)) : kw
@@ -226,6 +228,8 @@ function run_cmd(c::AbstractDict, n::Int)
     kw = merge(rng_kwargs(), isempty(args) ? (;) : (; extra_args=args))
     info = Dict{String,Any}("status" => "ok", "message" => "", "load_s" => LOAD_S[], "warmup_s" => WARMUP_S[])
     OCTAVE_RNG && (info["rng"] = "octave")
+    info["replicate_dynare_bugs"] = REPLICATE_BUGS
+    info["octave_exact"] = JDyn.octave_exact()
     lg = Collect(0)
     ws = nothing
     try
