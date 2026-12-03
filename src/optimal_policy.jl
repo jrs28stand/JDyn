@@ -642,7 +642,9 @@ function evaluate_planner_objective(m::Model, dr=nothing; order=nothing, u=nothi
         Uyy = reshape(_objective_hessian_checked(m, po, ys, params), 1, :)
         Uyygygy, Uyygugu = _akc(Uyy, gy, gy), _akc(Uyy, gu, gu)
         # Dynare 7.2: kron(gu, gy) (u-major) where the layout of Wyu*kron(yhat, u) is y-major: kron(gy, gu) is the consistent one
-        Uyygugy = replicate_dynare_bugs ? _akc(Uyy, gu, gy) : _akc(Uyy, gy, gu)
+        # the two layouts differ only with several shocks and several predetermined variables
+        wyu_bug = (nspred > 1 && nx > 1) ? dynare_bug("korder-welfare-index-order", replicate_dynare_bugs) : replicate_dynare_bugs
+        Uyygugy = wyu_bug ? _akc(Uyy, gu, gy) : _akc(Uyy, gy, gu)
         var_list = [m.endo_names[i] for i in ov[nstatic+1:nstatic+nspred]]
         mom_order = lq ? 1 : 2
         if !lq
@@ -685,7 +687,7 @@ function evaluate_planner_objective(m::Model, dr=nothing; order=nothing, u=nothi
             Wyy = reshape(_lyapunov_fixed_point(m, sqrt(beta) * transpose(Gy), rhs; qz_criterium=qz), 1, :)
             Wuu = Uyygugu + Uy * guu + beta * (_akc(Wyy, Gu, Gu) + Wy * Guu)
             Wss = (Uy * gss + beta * (Wy * Gss + Wuu * Euu)) / (1 - beta)
-            Wyu = Uyygugy + Uy * gyu + beta * ((replicate_dynare_bugs ? _akc(Wyy, Gu, Gy) : _akc(Wyy, Gy, Gu)) + Wy * Gyu)
+            Wyu = Uyygugy + Uy * gyu + beta * ((wyu_bug ? _akc(Wyy, Gu, Gy) : _akc(Wyy, Gy, Gu)) + Wy * Gyu)
         else
             EU = U + 0.5 * (Uyygugu * Euu)[1]
             if get(m.info, "maximum_endo_lag", 0) > 0 && nspred > 0
@@ -695,7 +697,7 @@ function evaluate_planner_objective(m::Model, dr=nothing; order=nothing, u=nothi
             Wyy = nspred > 0 ? reshape(_lyapunov_fixed_point(m, sqrt(beta) * transpose(Gy), reshape(Uyygygy, nspred, nspred); qz_criterium=qz), 1, :) : zeros(1, 0)
             Wuu = Uyygugu + beta * _akc(Wyy, Gu, Gu)
             Wss = beta * Wuu * Euu / (1 - beta)
-            Wyu = Uyygugy + beta * (replicate_dynare_bugs ? _akc(Wyy, Gu, Gy) : _akc(Wyy, Gy, Gu))
+            Wyu = Uyygugy + beta * (wyu_bug ? _akc(Wyy, Gu, Gy) : _akc(Wyy, Gy, Gu))
         end
         EW = Float64(EU isa AbstractArray ? EU[1] : EU) / (1 - beta)
         yss, y0, uu = _initial_state(m, ys, ov, nstatic, nspred; histval=histval, u=u)

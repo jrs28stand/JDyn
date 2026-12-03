@@ -409,7 +409,8 @@ function mh_prepare_recover!(est::Estimation, rec::MHRecord, replic::Int, max_nr
                 a = cf.accepted_chain / md[end, 1]
                 rec.acceptance[k] = a
                 # Dynare 7.2 stores the acceptance ratio in FunctionEvalPerIteration too (posterior_sampler_initialization.m)
-                rec.feval[k] = bugs ? a : (cf.feval_chain === nothing ? a : cf.feval_chain / md[end, 1])
+                fe = cf.feval_chain === nothing ? a : cf.feval_chain / md[end, 1]
+                rec.feval[k] = (fe != a ? dynare_bug("mh-recover-function-evals", bugs) : bugs) ? a : fe
             end
             rec.last_logpost[k] = ilogpo2[k]
             rec.last_parameters[k, :] = ix2[k, :]

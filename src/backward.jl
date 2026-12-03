@@ -86,8 +86,9 @@ function _bwd_repair_guess(ws, fun, jac, x0::Vector{Float64})
     ok(x) = (f = fun(x); all(isfinite, f) && all(isfinite, jac(x)))
     try ok(x) && return x catch e; e isa Union{LinearAlgebra.SingularException,DomainError} || rethrow() end
     bugs = _optb(ws, "replicate_dynare_bugs", false)
-    idx = bugs ? (any(!iszero, x) ? findall(!iszero, x) : collect(1:length(x))) :
-                 (any(!isfinite, x) ? findall(!isfinite, x) : (any(!iszero, x) ? findall(iszero, x) : collect(1:length(x))))
+    idx_dyn = any(!iszero, x) ? findall(!iszero, x) : collect(1:length(x))
+    idx_fix = any(!isfinite, x) ? findall(!isfinite, x) : (any(!iszero, x) ? findall(iszero, x) : collect(1:length(x)))
+    idx = idx_dyn == idx_fix ? idx_fix : (dynare_bug("backward-initial-guess-redraw", bugs) ? idx_dyn : idx_fix)
     in0 = length(idx); R = dynare_rng(ws)
     for gen in (() -> rand(R, in0) .* 10, () -> randn(R, in0) .* 10, () -> -rand(R, in0) .* 10)
         for _ in 0:in0*10
@@ -142,11 +143,15 @@ function _histval_dseries(ws)
         for (i, a) in enumerate(aux)
             get(a, "type", 0) == 3 || continue
             k = Int(a["orig_index"]); c = abs(Int(a["orig_lead_lag"])) + 1
+            good = c == 1 ? xh[k] : 0.0
+            if no + i > length(xh) || xh[no+i] != good
+                bugs = dynare_bug("backward-lagged-exogenous-history", bugs)
+            end
             if bugs
                 no + i <= length(xh) || throw(BackwardError("index out of bound; value $(no + i) out of bound $(length(xh))"))
                 xinit[k, c] = xh[no+i]
             else
-                xinit[k, c] = c == 1 ? xh[k] : 0.0
+                xinit[k, c] = good
             end
         end
         xinit = xinit[:, end:-1:1]

@@ -252,7 +252,7 @@ function _smoother_multivariate(T, Z, R, Q, H, Pinf1, Pstar1, Y, di, nk, kalman_
             Linf[t] = T
             Pstar[t+1] = T * Pstar[t] * Tt + QQ
             Pinf[t+1] = T * Pinf[t] * Tt
-            store_forecast = !compat                     # Dynare leaves aK at zero here
+            store_forecast = !dynare_bug("smoother-multivariate-diffuse", compat)     # Dynare leaves aK at zero here
         else
             ZZ = Z[d_, :]
             vt = Y[d_, t] - ZZ * a[:, t]
@@ -275,7 +275,7 @@ function _smoother_multivariate(T, Z, R, Q, H, Pinf1, Pstar1, Y, di, nk, kalman_
                     upd = a[:, t]
                     iFstar[t] = zeros(size(Fs))
                     Kstar[t] = zeros(mm, length(d_))
-                    Lstar[t] = compat ? zeros(mm, mm) : Matrix(T)
+                    Lstar[t] = dynare_bug("smoother-multivariate-diffuse", compat) ? zeros(mm, mm) : Matrix(T)
                 else
                     kind[t] = :star
                     iFstar[t] = iFs
@@ -286,7 +286,7 @@ function _smoother_multivariate(T, Z, R, Q, H, Pinf1, Pstar1, Y, di, nk, kalman_
                     upd = a[:, t] + Kstar[t] * vt
                 end
                 # Dynare overwrites the state forecast with T*atilde where atilde was never set
-                atilde[:, t] = compat ? zeros(mm) : upd
+                atilde[:, t] = dynare_bug("smoother-multivariate-diffuse", compat) ? zeros(mm) : upd
             else
                 kind[t] = :inf
                 iFinf[t] = iFi
@@ -646,7 +646,7 @@ function _smoother_univariate(T, Z, R, Q, Hd, Pinf1, Pstar1, Y, di, nk, kalman_t
                     r0 = Zi / Fstar[i, t] * v[i, t] + Li' * r0
                     if want_V
                         N0 = Zi * Zi' / Fstar[i, t] + Li' * N0 * Li
-                        compat || (N1 = N1 * Li)                  # Dynare keeps N_1 fixed here
+                        dynare_bug("smoother-univariate-uncertainty", compat) || (N1 = N1 * Li)     # Dynare keeps N_1 fixed here
                     end
                 end
             end
@@ -986,7 +986,7 @@ function _smooth_linear(m::Model, data=nothing; sol=nothing, estimation=nothing,
         # diffuse filter: DsgeSmoother.m passes T*a0 and missing_DiffuseKalmanSmootherH1_Z.m (a(:,1) = T*a(:,1) in its diffuse step, a0 = a_initial)
         # applies the transition matrix a second time (a Dynare 7.2 bug: T*T*a0 as the first forecast, T*a0 as the period-0 state);
         # corrected by default (T*a0 and a0), reproduced under replicate_dynare_bugs
-        a_zero = compat ? a_pred : a_init
+        a_zero = dynare_bug("filter-initial-state", compat) ? a_pred : a_init
     end
     fsa = opts["filter_step_ahead"]
     nk = isempty(fsa) ? 1 : maximum(fsa)

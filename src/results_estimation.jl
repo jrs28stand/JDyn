@@ -752,7 +752,8 @@ function _mh_mean_variance(mc::MCMCResult; maxbytes::Real=1e8, bugs::Bool=false)
             first = nblock < drop ? Int(ceil(drop - nblock + 1)) : 1
             x2 = mc.draws[b, lo+first-1:hi, :]
             nf = size(x2, 1)
-            sx = (bugs && nf == 1) ? sum(x2) : vec(_seqsum_cols(x2))
+            bg = (nf == 1 && npar > 1) ? dynare_bug("mh-posterior-mean-variance", bugs) : bugs
+            sx = (bg && nf == 1) ? sum(x2) : vec(_seqsum_cols(x2))
             mu = (nk .* mu .+ sx) ./ (nk + nf)
             xd = x2 .- (mu isa Number ? mu : mu')
             V = (nk .* V .+ xd' * xd) ./ (nk + nf)

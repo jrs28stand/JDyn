@@ -110,11 +110,11 @@ errors (`SteadyStateError`, `BlanchardKahnError`).
 # likelihood is a function of the parameters. `replicate_dynare_bugs=true` draws from the shared stream, as Dynare does.
 function _ivf_rng(m::Model)
     b = get(m.options, "replicate_dynare_bugs", false)
-    (b === true || (b isa Real && b != 0)) && return dynare_rng(m)
+    dynare_bug("occbin-inversion-filter-rng", b === true || (b isa Real && b != 0)) && return dynare_rng(m)
     Random.Xoshiro(_streams(m).seed)
 end
 
-function occbin_filter(est::Estimation, theta::AbstractVector; rng=_ivf_rng(est.model))
+function occbin_filter(est::Estimation, theta::AbstractVector; rng=nothing)
     oc = occbin_options(est)
     oc === nothing && throw(EstimationError("the model has no occbin_constraints block"))
     theta = Float64.(theta)
@@ -124,6 +124,7 @@ function occbin_filter(est::Estimation, theta::AbstractVector; rng=_ivf_rng(est.
         err = oc["likelihood.IVF_shock_observable_mapping"]
         st = obc_settings(est)
         st.last_failure = nothing
+        rng === nothing && (rng = _ivf_rng(est.model))
         ivf = inversion_filter(ob, est.data, est.obs_decl, err, oc; rng=rng, solver=_obc_solver(est, ob))
         ivf.failure === nothing || (st.last_failure = ivf.failure)          # news solver: why the failing period failed (src/obc_filter.jl)
         if ivf.error_code == 0
@@ -427,5 +428,6 @@ function occbin_write_regimes!(ws; options...)
     dir = joinpath(m.mod_dir, "Output")
     mkpath(dir)
     bugs = _optb(ws, "replicate_dynare_bugs", false)
+    periods === nothing || (bugs = dynare_bug("occbin-write-regimes-rows", bugs))
     write_regime_table(joinpath(dir, fname * ".csv"), rh; periods=periods, dynare_indexing=bugs)
 end
