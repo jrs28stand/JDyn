@@ -334,16 +334,19 @@ function forecast(sm::SmootherResult, m::Model; periods::Integer, conf_sig::Real
         shift[j, :] .+= tr
     end
     if prefilter
-        if replicate_dynare_bugs && length(obs_in) != length(sm.varobs)
+        if length(obs_in) != length(sm.varobs) && dynare_bug("forecast-prefilter-var-list", replicate_dynare_bugs)
             throw(ArgumentError("Dynare 7.2 fails here: with prefilter its forecast needs every observed variable in var_list"))
         end
         for (pos, (k, v, j)) in enumerate(obs_in)
-            ysv = replicate_dynare_bugs ? sol.ys[ivar[pos]] : sol.ys[m.ie[v]]   # Dynare: oo_.dr.ys(i_var_obs), a position in var_list
+            # Dynare: oo_.dr.ys(i_var_obs), a position in var_list
+            rep_ys = ivar[pos] != m.ie[v] ? dynare_bug("forecast-prefilter-var-list", replicate_dynare_bugs) : replicate_dynare_bugs
+            ysv = rep_ys ? sol.ys[ivar[pos]] : sol.ys[m.ie[v]]
             shift[j, :] .+= sm.obs_constant[k] - ysv
         end
     end
     yf = yf .+ shift
-    if !replicate_dynare_bugs
+    shift_bands = any(!iszero, shift) ? !dynare_bug("forecast-hpd-bands-trend", replicate_dynare_bugs) : !replicate_dynare_bugs
+    if shift_bands
         lo, hi = lo .+ shift, hi .+ shift
         lo_me === nothing || ((lo_me, hi_me) = (lo_me .+ shift, hi_me .+ shift))
     end

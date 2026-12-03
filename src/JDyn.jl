@@ -21,6 +21,7 @@ import Artifacts
 import NLsolve
 import SpecialFunctions
 
+include("dynare_bugs.jl")
 include("matlab/values.jl")
 include("matlab/parser.jl")
 include("matlab/builtins.jl")

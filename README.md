@@ -196,22 +196,153 @@ Precedence: `steady_state_fn=` keyword, then a `steady_state_model` block, then 
 `_steadystate.m` (when both files exist the `.jl` is used and one warning names both). An error in the file is a
 `SteadyStateError` naming the file and line.
 
-## Dynare bugs JDyn corrects
+## Dynare 7.2 bugs
 
-Where Dynare 7.2 has a known bug, JDyn gives the corrected result by default; `dynare(...; replicate_dynare_bugs=true)` (or the same
-keyword to `smooth`) reproduces Dynare's output instead. The list (more detail in docs/STATUS.md):
+Where Dynare 7.2 has what looks like a bug, JDyn gives the corrected result by default, and `replicate_dynare_bugs=true`(a keyword of `dynare()`, `smooth` and the functions below, or `options_.replicate_dynare_bugs = true` in the `.mod` file) reproduces Dynare's outputinstead. A run that reaches one of these places logs one warning per bug (`@warn`, `_group = :dynare_bug`, `_id = :dynare-bug-<id>`)that names it, says what JDyn does and how to get the other behaviour. The ids are the ones pydyn uses for the same bugs.
 
-- Multivariate diffuse smoother (`kalman_algo=3`) when a period of the diffuse phase has no observation or a zero `F_inf`: Dynare drops
-  terms of the backward recursion; JDyn uses the textbook recursion (equal to Dynare's `kalman_algo=4`).
-- `filter_initial_state`: Dynare centres the smoothed period-0 state on `T a` instead of the prescribed `a` (later periods unaffected);
-  with the diffuse filter it also applies `T` twice to the prescribed state (`T T a` as the first forecast).
-- `forecast` after estimation with `prefilter` or `observation_trends`: Dynare adds the data mean / trend to the mean forecast of the
-  observed variables but not to `HPDinf` / `HPDsup` (the interval is centred on the steady state); JDyn shifts the interval with the mean.
-- `mh_recover`: Dynare stores the acceptance ratio in `record.FunctionEvalPerIteration` of a recovered chain (history file); JDyn stores
-  the function evaluations per iteration.
-- `oo_.posterior.metropolis.mean` (GetPosteriorMeanVariance.m): when the kept part of a draws file is a single draw, Dynare adds
-  `sum(x2)'` (a scalar, the sum over the parameters) to every element of the mean; JDyn adds the vector of draws.
-- OccBin and further defects listed in docs/STATUS.md (`simul_check_ahead_periods`, `occbin.irf`, `occbin_write_regimes(periods=...)`, ...).
+<a id="dynare-bug-smoother-multivariate-diffuse"></a>
+### `smoother-multivariate-diffuse`: Multivariate diffuse smoother drops terms of the backward recursion
+
+- **Dynare 7.2** (missing_DiffuseKalmanSmootherH1_Z.m): missing_DiffuseKalmanSmootherH1_Z.m (kalman_algo=3), in a diffuse period without observations or with F_inf = 0: it leaves the forecast aK and the updated state at zero, takes Lstar = 0 where F_star is zero, flips the sign of Lstar' r0 in the backward recursion and uses T' twice in N2.
+- **JDyn by default**: the textbook recursion (equal to Dynare's own univariate smoother, kalman_algo=4).
+- **Evidence**: test/test_smoother.jl (smo_* and sd_* cases in both modes: corrected equals Dynare's univariate output, replicated equals Dynare's multivariate output).
+- **Switch**: `replicate_dynare_bugs=true` reproduces Dynare; `false` (the default) corrects it.
+
+<a id="dynare-bug-smoother-univariate-uncertainty"></a>
+### `smoother-univariate-uncertainty`: Univariate diffuse smoother: wrong smoothed state uncertainty
+
+- **Dynare 7.2** (missing_DiffuseKalmanSmootherH3_Z.m (DsgeSmoother.m with smoothed_state_uncertainty)): missing_DiffuseKalmanSmootherH3_Z.m keeps N_1 fixed in an F_inf = 0 observation, so `smoothed_state_uncertainty` (oo_.SmoothedVariables state uncertainty, V) is wrong in the diffuse phase.
+- **JDyn by default**: updates N_1 with L_i as the recursion requires.
+- **Evidence**: test/test_smoother.jl (state-uncertainty cases, both modes).
+- **Switch**: `replicate_dynare_bugs=true` reproduces Dynare; `false` (the default) corrects it.
+
+<a id="dynare-bug-filter-initial-state"></a>
+### `filter-initial-state`: filter_initial_state: period-0 state centred on T a (and T applied twice with the diffuse filter)
+
+- **Dynare 7.2** (DsgeSmoother.m, missing_DiffuseKalmanSmootherH1_Z.m): DsgeSmoother.m hands the smoother T*a0 as the initial state, so the smoothed period-0 state is centred on T a instead of the prescribed a; missing_DiffuseKalmanSmootherH1_Z.m then applies T a second time (the first forecast is T T a).
+- **JDyn by default**: centres the period-0 state on the prescribed a and uses T a as the first forecast.
+- **Evidence**: test/test_smoother.jl (filter_initial_state cases, both modes); test/test_dynare_bugs.jl.
+- **Switch**: `replicate_dynare_bugs=true` reproduces Dynare; `false` (the default) corrects it.
+
+<a id="dynare-bug-forecast-hpd-bands-trend"></a>
+### `forecast-hpd-bands-trend`: forecast after estimation: HPD bands lack the trend / data mean
+
+- **Dynare 7.2** (+forecasts/run.m): with `prefilter` or an `observation_trends` block, forecasts.run adds the data mean / trend to the mean forecast of the observed variables but not to HPDinf / HPDsup, so the interval is centred on the steady state, not on the forecast.
+- **JDyn by default**: shifts the interval with the mean forecast (Jacob's ruling, 3 Dec 2026: a bug in both ports).
+- **Evidence**: test/test_forecast.jl (est_nk and est_ur variants, replicated bands equal Dynare's).
+- **Switch**: `replicate_dynare_bugs=true` reproduces Dynare; `false` (the default) corrects it.
+
+<a id="dynare-bug-forecast-prefilter-var-list"></a>
+### `forecast-prefilter-var-list`: forecast with prefilter: steady state taken at a position in var_list
+
+- **Dynare 7.2** (+forecasts/run.m): with `prefilter` the forecast subtracts oo_.dr.ys(i_var_obs), indexing the steady state of the observed variable by its position in var_list; that is wrong unless var_list lists the observed variables in declaration order, and the forecast fails when an observed variable is missing from var_list.
+- **JDyn by default**: uses the observed variable's own steady state and does not require the observed variables in var_list.
+- **Evidence**: test/test_forecast.jl (var_list permutations; the failure is an ArgumentError under replicate_dynare_bugs=true).
+- **Switch**: `replicate_dynare_bugs=true` reproduces Dynare; `false` (the default) corrects it.
+
+<a id="dynare-bug-epilogue-vector-lead-sign"></a>
+### `epilogue-vector-lead-sign`: epilogue block: leads of the vector case read from t - lead
+
+- **Dynare 7.2** (epilogue_dynamic.m (generated by the preprocessor)): the epilogue_dynamic.m the preprocessor writes takes a led variable of a non-recursive definition from t - lead.
+- **JDyn by default**: reads t + lead.
+- **Evidence**: test/test_parity_epilogue.jl; test/test_dynare_bugs.jl.
+- **Switch**: `replicate_dynare_bugs=true` reproduces Dynare; `false` (the default) corrects it.
+
+<a id="dynare-bug-epilogue-six-decimal-rounding"></a>
+### `epilogue-six-decimal-rounding`: epilogue block: results rounded to 6 decimals
+
+- **Dynare 7.2** (epilogue_dynamic.m (generated by the preprocessor), dseries): the dseries `from ... to ... do` loop of epilogue_dynamic.m writes every assigned series back through sprintf('%f'), i.e. rounded to 6 decimals.
+- **JDyn by default**: keeps the full double precision.
+- **Evidence**: test/test_parity_epilogue.jl; test/test_dynare_bugs.jl.
+- **Switch**: `replicate_dynare_bugs=true` reproduces Dynare; `false` (the default) corrects it.
+
+<a id="dynare-bug-korder-welfare-index-order"></a>
+### `korder-welfare-index-order`: evaluate_planner_objective at order 2: Wyu uses kron(u, y) where kron(y, u) is meant
+
+- **Dynare 7.2** (evaluate_planner_objective.m): builds Wyu from Uyy*kron(gu,gy) and Wyy*kron(Gu,Gy), which multiply kron(u, yhat), but evaluates Wyu*kron(yhat, u) (the layout of ghxu); with one shock or one predetermined variable the two agree, with several of both the conditional welfare mixes up the cross terms.
+- **JDyn by default**: uses kron(gy, gu) and kron(Gy, Gu), the layout of the evaluation.
+- **Evidence**: test/test_optimal_policy.jl (welf(bugs)); test/test_dynare_bugs.jl.
+- **Switch**: `replicate_dynare_bugs=true` reproduces Dynare; `false` (the default) corrects it.
+
+<a id="dynare-bug-mh-posterior-mean-variance"></a>
+### `mh-posterior-mean-variance`: GetPosteriorMeanVariance: a one-draw file corrupts the posterior mean
+
+- **Dynare 7.2** (GetPosteriorMeanVariance.m): when the kept part of a draws file is a single draw, GetPosteriorMeanVariance.m adds sum(x2)' (a scalar, the sum over the parameters) to every element of oo_.posterior.metropolis.mean.
+- **JDyn by default**: adds the vector of draws.
+- **Evidence**: test/test_ports1.jl (the replicated mean is the running sum of sum(x2)').
+- **Switch**: `replicate_dynare_bugs=true` reproduces Dynare; `false` (the default) corrects it.
+
+<a id="dynare-bug-mh-recover-function-evals"></a>
+### `mh-recover-function-evals`: mh_recover: acceptance ratio stored as FunctionEvalPerIteration
+
+- **Dynare 7.2** (posterior_sampler_initialization.m): posterior_sampler_initialization.m stores the acceptance ratio of a chain found complete in record.FunctionEvalPerIteration.
+- **JDyn by default**: stores the function evaluations per iteration.
+- **Evidence**: Dynare 7.2 source (posterior_sampler_initialization.m); no JDyn test records both values yet.
+- **Switch**: `replicate_dynare_bugs=true` reproduces Dynare; `false` (the default) corrects it.
+
+<a id="dynare-bug-simpsa-contraction"></a>
+### `simpsa-contraction`: simpsa: multiple contraction recomputes the costs of vertices 2:NDIM only
+
+- **Dynare 7.2** (simpsa.m): after a multiple contraction simpsa.m loops `for k=2:NDIM`, so the last vertex (NDIM+1) keeps the cost of its old position.
+- **JDyn by default**: recomputes the costs of all vertices 2:NDIM+1.
+- **Evidence**: test/test_refusals2.jl (simpsa, replicate_dynare_bugs).
+- **Switch**: `replicate_dynare_bugs=true` reproduces Dynare; `false` (the default) corrects it.
+
+<a id="dynare-bug-posterior-smoother-auxiliary-loglinear"></a>
+### `posterior-smoother-auxiliary-loglinear`: posterior smoother statistics under loglinear: -Inf for auxiliary variables of lagged exogenous variables
+
+- **Dynare 7.2** (prior_posterior_statistics_core.m, store_smoother_results.m): prior_posterior_statistics_core.m adds log(SteadyState) to every variable under loglinear, also to the auxiliary variables of lagged and led exogenous variables, whose steady state is 0 and which store_smoother_results.m leaves in levels: their draws are -Inf.
+- **JDyn by default**: gives the smoothed shock, as the frequentist smoother does.
+- **Evidence**: test/test_parity2_results.jl (auxiliary variable of a lagged exogenous variable).
+- **Switch**: `replicate_dynare_bugs=true` reproduces Dynare; `false` (the default) corrects it.
+
+<a id="dynare-bug-occbin-check-ahead-periods"></a>
+### `occbin-check-ahead-periods`: OccBin: simul_check_ahead_periods above simul_max_check_ahead_periods
+
+- **Dynare 7.2** (+occbin/solver.m): occbin.solver prints a message that uses an undefined variable (`simul`) and fails.
+- **JDyn by default**: lowers check_ahead_periods to the maximum, as the message says.
+- **Evidence**: test/test_occbin_options.jl (OccbinDynareBug under replicate_dynare_bugs=true).
+- **Switch**: `replicate_dynare_bugs=true` reproduces Dynare; `false` (the default) corrects it.
+
+<a id="dynare-bug-occbin-irf-exo-pos"></a>
+### `occbin-irf-exo-pos`: OccBin: occbin.irf with shocks(surprise) covering fewer shocks than the model has
+
+- **Dynare 7.2** (+occbin/irf.m, +occbin/setup.m): occbin_setup leaves exo_pos at the shocked variables while irf passes one column per shock, and Dynare fails (the reference run stores that failure).
+- **JDyn by default**: computes the responses for all shocks.
+- **Evidence**: test/test_occbin_options.jl (OccbinDynareBug under replicate_dynare_bugs=true).
+- **Switch**: `replicate_dynare_bugs=true` reproduces Dynare; `false` (the default) corrects it.
+
+<a id="dynare-bug-occbin-write-regimes-rows"></a>
+### `occbin-write-regimes-rows`: OccBin: occbin_write_regimes(periods=...) labels the rows with the periods but fills them with the first regimes
+
+- **Dynare 7.2** (+occbin/write_regimes_to_xls.m): write_regimes_to_xls.m indexes regime_history(tp) with the row number instead of the period.
+- **JDyn by default**: writes the regimes of the labelled periods.
+- **Evidence**: test/test_occbin_estimation.jl (the rows of the regime table); test/test_dynare_bugs.jl.
+- **Switch**: `replicate_dynare_bugs=true` reproduces Dynare; `false` (the default) corrects it.
+
+<a id="dynare-bug-occbin-inversion-filter-rng"></a>
+### `occbin-inversion-filter-rng`: OccBin inversion filter: csolve's random search draws from the global random stream
+
+- **Dynare 7.2** (optimization/csolve.m (called by the OccBin inversion filter)): the random search of csolve (when Newton makes no progress) draws from the global stream, so whether a likelihood evaluation succeeds depends on how far the stream has advanced: the same parameter vector can give a likelihood on one call and code 304 on the next.
+- **JDyn by default**: each evaluation draws from a fresh generator seeded with the model's seed, so the likelihood is a function of the parameters.
+- **Evidence**: test/test_occbin_estimation.jl (each evaluation draws from its own generator).
+- **Switch**: `replicate_dynare_bugs=true` reproduces Dynare; `false` (the default) corrects it.
+
+<a id="dynare-bug-backward-initial-guess-redraw"></a>
+### `backward-initial-guess-redraw`: dynare_solve: the repair of a non-evaluable initial guess redraws the non-zero entries
+
+- **Dynare 7.2** (dynare_solve.m): with solve_randomize_initial_guess (true by default) dynare_solve redraws find(x), the NON-ZERO entries (NaN included), although its comment says the default ones: that overwrites valid starting values too.
+- **JDyn by default**: redraws only the non-finite entries.
+- **Evidence**: test/test_gaps_backward.jl.
+- **Switch**: `replicate_dynare_bugs=true` reproduces Dynare; `false` (the default) corrects it.
+
+<a id="dynare-bug-backward-lagged-exogenous-history"></a>
+### `backward-lagged-exogenous-history`: backward models: history of the auxiliary variable of a lagged exogenous variable
+
+- **Dynare 7.2** (+backward_model/initialize.m): backward_model.initialize reads the history of the auxiliary variable of a lagged exogenous variable (type 3) at M_.exo_histval(M_.orig_endo_nbr+i), an element of another variable.
+- **JDyn by default**: uses the exogenous variable's own value.
+- **Evidence**: test/test_gaps_backward.jl; test/test_dynare_bugs.jl.
+- **Switch**: `replicate_dynare_bugs=true` reproduces Dynare; `false` (the default) corrects it.
 
 ## Tests
 

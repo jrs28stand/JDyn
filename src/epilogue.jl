@@ -145,7 +145,10 @@ function epilogue_dynamic(e::Epilogue, series::AbstractDict; params=nothing, rep
         recursive && leads[name] > 0 && continue
         data = Dict{String,Vector{Float64}}(v => copy(S[v]) for v in vars)
         haskey(data, name) || (data[name] = copy(S[name]))
-        lead_sign = (recursive || !replicate_dynare_bugs) ? 1 : -1
+        lead_sign = 1
+        if !recursive && any(u -> u[2] > 0, def.uses) && dynare_bug("epilogue-vector-lead-sign", replicate_dynare_bugs)
+            lead_sign = -1
+        end
         target = data[name]
         failed = false
         for t in t1:t2
@@ -164,7 +167,10 @@ function epilogue_dynamic(e::Epilogue, series::AbstractDict; params=nothing, rep
             target[t+1] = val
         end
         failed && continue
-        replicate_dynare_bugs && (target = Float64[isfinite(x) ? parse(Float64, @sprintf("%f", x)) : x for x in target])
+        rounded = Float64[isfinite(x) ? parse(Float64, @sprintf("%f", x)) : x for x in target]
+        if !isequal(rounded, target) && dynare_bug("epilogue-six-decimal-rounding", replicate_dynare_bugs)
+            target = rounded
+        end
         S[name] = target
     end
     S

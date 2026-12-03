@@ -531,7 +531,7 @@ function simulate(ob::Occbin, shocks_in::AbstractMatrix; periods::Integer=100, c
     n_periods = max(Int(periods), S)
     max_check = max_check_ahead_periods
     if check_ahead_periods > max_check
-        replicate_dynare_bugs && throw(OccbinDynareBug("simul_check_ahead_periods ($check_ahead_periods) exceeds simul_max_check_ahead_periods ($max_check): " *
+        dynare_bug("occbin-check-ahead-periods", replicate_dynare_bugs) && throw(OccbinDynareBug("simul_check_ahead_periods ($check_ahead_periods) exceeds simul_max_check_ahead_periods ($max_check): " *
                                                        "Dynare 7.2's occbin.solver references an undefined variable 'simul' when it prints its warning"))
         check_ahead_periods = Int(max_check)
     end
@@ -844,9 +844,9 @@ function irf_occbin(ob::Occbin; periods::Integer=40, shocksize=nothing, exo_name
     m = ob.model
     names = String.(exo_names === nothing ? m.exo_names : (exo_names isa AbstractString ? [exo_names] : collect(exo_names)))
     idx = [_exo_index(m, nm) for nm in names]
-    if replicate_dynare_bugs && haskey(m.options, "shock_paths")
+    if haskey(m.options, "shock_paths") && (replicate_dynare_bugs || any(st -> get(st, "surprise", false) == true, m.options["shock_paths"]))
         _, stale = surprise_shocks(ob)
-        length(stale) != m.n_exo && throw(OccbinDynareBug("occbin.irf passes SHOCKS with $(m.n_exo) columns but exo_pos (set by occbin_setup from the " *
+        length(stale) != m.n_exo && dynare_bug("occbin-irf-exo-pos", replicate_dynare_bugs) && throw(OccbinDynareBug("occbin.irf passes SHOCKS with $(m.n_exo) columns but exo_pos (set by occbin_setup from the " *
                                                           "shocks(surprise) block) has $(length(stale)) entries"))
     end
     if shocksize === nothing

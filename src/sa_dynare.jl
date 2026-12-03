@@ -274,7 +274,7 @@ function simpsa(fun, x0::AbstractVector, lb::AbstractVector, ub::AbstractVector,
                     for r in 2:nd+1, c in 1:nd
                         P[r, c] = 0.5 * (P[r, c] + P[1, c])
                     end
-                    last_k = replicate_dynare_bugs ? nd : nd + 1          # simpsa.m: `for k=2:NDIM`, a bug
+                    last_k = dynare_bug("simpsa-contraction", replicate_dynare_bugs) ? nd : nd + 1          # simpsa.m: `for k=2:NDIM`, a bug
                     for k in 2:last_k
                         Y[k] = _simpsa_cost(fun, st, P[k, :], lb, ub)
                     end

@@ -931,6 +931,7 @@ function _dynare(modfile::AbstractString, @nospecialize(output), @nospecialize(s
                  @nospecialize(particle_rng), @nospecialize(mcmc_rng), @nospecialize(_json_dir), plots::Bool, display::Union{Symbol,Bool}, plots_backend::Symbol,
                  random::Symbol, graphics::Union{Nothing,Symbol}, @nospecialize(kw))
     random in (:julia, :octave) || throw(ArgumentError("random must be :julia (default) or :octave"))
+    reset_dynare_bug_warnings!()                           # one warning per believed Dynare bug and run (src/dynare_bugs.jl)
     # dynare(file; replicate_dynare_bugs=true) = options_.replicate_dynare_bugs = true before the file runs (Dynare's defects reproduced)
     rdb = get(kw, :replicate_dynare_bugs, nothing)
     rdb === nothing || (kw = [p for p in pairs(kw) if first(p) !== :replicate_dynare_bugs])
