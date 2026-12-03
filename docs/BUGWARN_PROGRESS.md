@@ -36,8 +36,12 @@ Jacob's decision of 3 Dec 2026: a sharp warning wherever a run reaches a believe
 - `backward-initial-guess-redraw` (JDyn-only): dynare_solve: the repair of a non-evaluable initial guess redraws the non-zero entries
 - `backward-lagged-exogenous-history` (JDyn-only): backward models: history of the auxiliary variable of a lagged exogenous variable
 
-pydyn ids with no counterpart in JDyn (JDyn has no flag branch for them): smoother-... all others of the list, cycle-reduction-check, dseries-plot-xticks,
+pydyn ids with no counterpart in JDyn (no flag branch):  cycle-reduction-check, dseries-plot-xticks,
 csminwel-analytic-gradient, ad-*, mh-posterior-draws-index, prior-irfs-auxiliary-variables, korder-varexo-det, particle-*.
+
+## Suite
+
+Full suite (`test/runtests.jl`): all passed, SUITE-RC 0.
 
 ## Not covered / notes
 
