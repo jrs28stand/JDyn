@@ -156,3 +156,15 @@ end
     _run_op("pol_nk_ramsey"; defs=["-DORDER=2"], rep=true, logger=lg)     # one shock: the two layouts agree
     @test !any(r -> r.group == :dynare_bug && r.kwargs[:dynare_bug] == "korder-welfare-index-order", lg.logs)
 end
+
+@testset "backward-initial-guess-redraw: which entries of a failed starting guess are redrawn" begin
+    x = [0.0, 2.5, NaN, 0.0, 1.0]
+    # corrected (default): Dynare's comments' intent, the default (0) entries, plus the non-finite one (JDyn's addition)
+    @test JDyn._bwd_redraw_indices(x, false) == [1, 3, 4]
+    # replicate_dynare_bugs: Dynare's find(x), the non-zero entries (NaN included), overwriting the user's 2.5 and 1.0
+    @test JDyn._bwd_redraw_indices(x, true) == [2, 3, 5]
+    # all entries at the default: both redraw everything (no bug reached)
+    @test JDyn._bwd_redraw_indices(zeros(3), false) == [1, 2, 3] == JDyn._bwd_redraw_indices(zeros(3), true)
+    # no default and no non-finite entry: all entries, as Dynare's find(x)
+    @test JDyn._bwd_redraw_indices([1.0, 2.0], false) == [1, 2] == JDyn._bwd_redraw_indices([1.0, 2.0], true)
+end

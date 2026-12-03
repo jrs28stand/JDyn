@@ -323,9 +323,9 @@ Where Dynare 7.2 has what looks like a bug, JDyn gives the corrected result by d
 <a id="dynare-bug-backward-initial-guess-redraw"></a>
 ### `backward-initial-guess-redraw`: dynare_solve: the repair of a non-evaluable initial guess redraws the non-zero entries
 
-- **Dynare 7.2** (dynare_solve.m): with solve_randomize_initial_guess (true by default) dynare_solve redraws find(x), the NON-ZERO entries (NaN included), although its comment says the default ones: that overwrites valid starting values too.
-- **JDyn by default**: redraws only the non-finite entries.
-- **Evidence**: test/test_gaps_backward.jl.
+- **Dynare 7.2** (dynare_solve.m): with solve_randomize_initial_guess (true by default) dynare_solve redraws find(x), the NON-ZERO entries (NaN included), although both its comments say the variables at their default value (0): that overwrites the user's starting values and keeps the zeros that usually cause the failure (almost certainly find(x) for find(~x)).
+- **JDyn by default**: redraws the entries at the default value 0, as Dynare's comments intend, together with any non-finite entries (a JDyn addition: a NaN or Inf entry could otherwise never be repaired); all entries if there are none.
+- **Evidence**: test/test_dynare_bugs.jl (index choice); test/test_gaps_backward.jl.
 - **Switch**: `replicate_dynare_bugs=true` reproduces Dynare; `false` (the default) corrects it.
 
 <a id="dynare-bug-backward-lagged-exogenous-history"></a>

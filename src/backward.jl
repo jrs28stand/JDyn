@@ -78,17 +78,24 @@ _bwd_linear(ws) = _pf_model_is_linear(ws.model) || _optb(ws, "linear", false)
 
 # dynare_solve's repair of an initial guess that cannot be evaluated (options_.solve_randomize_initial_guess, true by default):
 # random numbers, first positive (rand*10), then normal (randn*10), then negative, are drawn for the entries of the guess until
-# the residuals and the Jacobian are finite. Dynare redraws `find(x)`, the NON-ZERO entries (NaN included), although its comment
-# says the default ones: that overwrites valid starting values too. Corrected by default: only the non-finite entries are
-# redrawn; `replicate_dynare_bugs=true` redraws as Dynare does (with `random=:octave` the very draws of Octave).
+# the residuals and the Jacobian are finite. Dynare redraws `find(x)`, the NON-ZERO entries (NaN included), although both its
+# comments say the variables at their default value (0): that overwrites the user's starting values and keeps the zeros that
+# usually cause the failure. Corrected by default, as the comments intend: the entries at the default value 0 are redrawn, together
+# with any non-finite entries (a JDyn addition: a NaN or Inf entry could otherwise never be repaired); if there are none, all
+# entries (as Dynare when every entry is 0). `replicate_dynare_bugs=true` redraws as Dynare does (with `random=:octave` the very
+# draws of Octave).
+function _bwd_redraw_indices(x::AbstractVector, bugs::Bool)
+    idx_dyn = any(!iszero, x) ? findall(!iszero, x) : collect(1:length(x))      # Dynare: find(x), or all entries when x is all 0
+    idx_fix = findall(v -> iszero(v) || !isfinite(v), x)                         # the default (0) entries and any non-finite ones
+    isempty(idx_fix) && (idx_fix = collect(1:length(x)))
+    idx_dyn == idx_fix ? idx_fix : (dynare_bug("backward-initial-guess-redraw", bugs) ? idx_dyn : idx_fix)
+end
+
 function _bwd_repair_guess(ws, fun, jac, x0::Vector{Float64})
     x = copy(x0)
     ok(x) = (f = fun(x); all(isfinite, f) && all(isfinite, jac(x)))
     try ok(x) && return x catch e; e isa Union{LinearAlgebra.SingularException,DomainError} || rethrow() end
-    bugs = _optb(ws, "replicate_dynare_bugs", false)
-    idx_dyn = any(!iszero, x) ? findall(!iszero, x) : collect(1:length(x))
-    idx_fix = any(!isfinite, x) ? findall(!isfinite, x) : (any(!iszero, x) ? findall(iszero, x) : collect(1:length(x)))
-    idx = idx_dyn == idx_fix ? idx_fix : (dynare_bug("backward-initial-guess-redraw", bugs) ? idx_dyn : idx_fix)
+    idx = _bwd_redraw_indices(x, _optb(ws, "replicate_dynare_bugs", false))
     in0 = length(idx); R = dynare_rng(ws)
     for gen in (() -> rand(R, in0) .* 10, () -> randn(R, in0) .* 10, () -> -rand(R, in0) .* 10)
         for _ in 0:in0*10
