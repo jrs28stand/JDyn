@@ -53,6 +53,7 @@ Base.@kwdef mutable struct ParticleOptions
     cpf_weights::String = "amisanotristani"         # amisanotristani | murrayjonesparslow
     initialization::Int = 1
     initial_state_prior_std::Float64 = 0.1
+    replicate_dynare_bugs::Bool = false             # options_.replicate_dynare_bugs (gf-weight-floor)
 end
 
 "Second-order reduced form (rows: `dr.restrict_var_list`, decision-rule order); `mf0`, `mf1` are 1-based."
@@ -1057,7 +1058,8 @@ function gaussian_filter(rf::NLReducedForm, Y::AbstractMatrix{Float64}, start::I
         like = probability2(obs, sqrtH, measurement_equations(SPt, rf))
         IW = like .* prior ./ proposal
         SWt = montecarlo ? IW ./ N : weights2 .* IW
-        SWt = SWt .+ 1e-6
+        # gaussian_filter.m:118 adds 1e-6 to every weight (Dynare's other guards are 1e-99): corrected by default, no floor
+        dynare_bug("gf-weight-floor", opts.replicate_dynare_bugs) && (SWt = SWt .+ 1e-6)
         s = _ssum(SWt)
         lik[t] = log(s)
         SWt ./= s

@@ -83,7 +83,7 @@ function _mcmc_block!(ws, m::Model, est::Estimation, mode, vl, seed)
             # posterior_sampler_initialization.m: the chains that stopped are run again from the last draw saved, with the generator state saved with it
             rec = load_last_mh_history(m)
             plan = mh_prepare_recover!(est, rec, replic, max_nruns, method; bugs=bugs)
-            sampler = (prev, n, bounds) -> sample_mcmc(est; mode=mode, previous=prev, replic=n, seed=sd, rng=kind, snapshots=bounds)
+            sampler = (prev, n, bounds) -> sample_mcmc(est; mode=mode, previous=prev, replic=n, seed=sd, rng=kind, snapshots=bounds, replicate_dynare_bugs=bugs)
             fs = mh_run_recover!(est, rec, plan, sampler)
             mc = mh_chains_from_files(est, rec)
             g = dynare_rng(ws)
@@ -102,13 +102,13 @@ function _mcmc_block!(ws, m::Model, est::Estimation, mode, vl, seed)
                 plan = mh_prepare_load!(est, rec, replic, rec.nblck, max_nruns, method)
             end
             if plain          # the default sampler with Julia's generators: JDyn's original chains (sample_posterior)
-                mc = sample_posterior(est; mode=mode, seed=seed)
+                mc = sample_posterior(est; mode=mode, seed=seed, replicate_dynare_bugs=bugs)
                 js, base = JDynCore.jscale(est)
                 mc.info[:method] = RWMH; mc.info[:jscale_vector] = js; mc.info[:jscale] = base
                 mc.info[:proposal_chol] = Matrix(cholesky(Symmetric(Matrix{Float64}(mode.inv_hessian))).U)
             else
                 snapshots = replic == 0 ? nothing : plan === nothing ? takes(1, 1, replic) : [s[3] for s in plan.segs] |> cumsum
-                mc = sample_mcmc(est; mode=mode, previous=previous, seed=sd, rng=kind, snapshots=snapshots)
+                mc = sample_mcmc(est; mode=mode, previous=previous, seed=sd, rng=kind, snapshots=snapshots, replicate_dynare_bugs=bugs)
                 # Dynare's chains draw from the global stream (re-seeded for each block): what follows the sampler (the sub-sample of draws,
                 # the forecast shocks of the posterior stage) continues from the state the last chain ended in
                 g = dynare_rng(ws)

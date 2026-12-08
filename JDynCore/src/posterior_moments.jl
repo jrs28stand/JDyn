@@ -486,13 +486,15 @@ function posterior_smoother_statistics(est::Estimation, mc::Union{Nothing,MCMCRe
     nd = size(theta, 1)
     names = moment_variable_list(est; var_list=var_list)       # check_list_of_variables.m: also consider_all_endogenous(_and_auxiliary)
     sel = Int[m.ie[v] for v in names]
-    if fv && fsa[1] != 1
-        @warn "oo_.FilteredVariables of Dynare 7.2 is the forecast $(fsa[1]) period(s) ahead shifted by one period (pm3.m reads the first element of filter_step_ahead as if it were 1); reproduced here"
-    end
-    srt = sort(unique(fsa))
-    stores = []
     kw = Dict{Symbol,Any}(smoother_kw)
-    isempty(fsa) || (kw[:filter_step_ahead] = srt)
+    rep = Bool(pop!(kw, :replicate_dynare_bugs, _model_replicate_bugs(m)))        # pm3's, not the smoother's
+    # pm3.m (line 108) takes stock(1,:,2:n2+1,:) as the one-step-ahead forecast: the FIRST listed filter_step_ahead element, which is the
+    # one-step-ahead forecast only when that element is 1
+    first_step_bug = fv && fsa[1] != 1 && dynare_bug("pm3-filtered-variables-step", rep)
+    fsa_run = (!fv || first_step_bug || 1 in fsa) ? fsa : vcat(fsa, 1)
+    srt = sort(unique(fsa_run))
+    stores = []
+    isempty(fsa_run) || (kw[:filter_step_ahead] = srt)
     _mt = _memtrace
     _mt("smoother start")
     for k in 1:nd
@@ -552,22 +554,30 @@ function posterior_smoother_statistics(est::Estimation, mc::Union{Nothing,MCMCRe
     if fv
         # (draws, steps in the user's order, n, T + max)
         pick = [findfirst(==(k), srt) for k in fsa]
+        j1 = first_step_bug ? pick[1] : findfirst(==(1), srt)                  # the one-step-ahead forecast (pm3: the first listed)
+        fa_one = Array{Float64}(undef, nd, size(stores[1].filter_step_ahead, 2), size(stores[1].filter_step_ahead, 3))
+        for (d, s) in enumerate(stores)
+            fa_one[d, :, :] = view(s.filter_step_ahead, j1, :, :)
+        end
         fa = Array{Float64}(undef, nd, length(fsa), size(stores[1].filter_step_ahead, 2), size(stores[1].filter_step_ahead, 3))
         for (d, s) in enumerate(stores), (j, q) in enumerate(pick)
             fa[d, j, :, :] = view(s.filter_step_ahead, q, :, :)
         end
         mx = maximum(fsa)
-        kw2[:filtered_variables] = SD(names, permutedims(fa[:, 1, sel, 2:1+T], (1, 3, 2)))
+        kw2[:filtered_variables] = SD(names, permutedims(fa_one[:, sel, 2:1+T], (1, 3, 2)))
         means = zeros(length(fsa), length(names), T + mx)
+        variances = zeros(length(fsa), length(names), T + mx)
         kd = Dict{Int,SeriesDistribution}()
         for (j, k) in enumerate(fsa)
             sd = SD(names, permutedims(fa[:, j, sel, k+1:T+k], (1, 3, 2)))
             kd[k] = sd
             means[j, :, k+1:T+k] = permutedims(sd.mean)
+            variances[j, :, k+1:T+k] = permutedims(sd.var)
         end
         kw2[:filtered_k_step_ahead] = kd
         kw2[:filtered_k_step_ahead_mean] = means
-        kw2[:filtered_k_step_ahead_variances] = copy(means)            # Dynare 7.2 stores the means here too
+        # pm3.m line 324 copies Mean_filter_step_ahead into FilteredVariablesKStepAheadVariances (Var_filter_step_ahead is computed but unused)
+        kw2[:filtered_k_step_ahead_variances] = dynare_bug("pm3-k-step-ahead-variances", rep) ? copy(means) : variances
     end
     _mt("after fv")
     if keep_draws

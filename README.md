@@ -430,6 +430,46 @@ Where Dynare 7.2 has what looks like a bug, JDyn gives the corrected result by d
 - **Evidence**: test/test_gaps_backward.jl; test/test_dynare_bugs.jl.
 - **Switch**: `replicate_dynare_bugs=true` reproduces Dynare; `false` (the default) corrects it.
 
+<a id="dynare-bug-mcmc-estimated-params-bounds"></a>
+### `mcmc-estimated-params-bounds`: estimated_params bounds stay in force during the MCMC
+
+- **Dynare 7.2** (dynare_estimation_init.m:277-279,576, dynare_estimation_1.m:433-451, check_posterior_sampler_options.m:48-53, posterior_sampler_iteration.m:53): the manual and dynare_estimation_1.m ("Reset bounds as lb and ub must only be operational during mode-finding", set_mcmc_prior_bounds) say the lower and upper bounds of estimated_params apply to the mode-finding only; but check_posterior_sampler_options stores `posterior_sampler_options.bounds` (the prior support intersected with those bounds) at the first call and does not refresh it at the second, so posterior_sampler_iteration.m rejects (RWMH, TaRB, IMH) or steps out within (slice) the intersected bounds.
+- **JDyn by default**: the sampler uses the prior's own support (`prior_trunc` applied), as set_mcmc_prior_bounds does.
+- **Evidence**: test/test_mech3.jl (a chain whose proposals cross an estimated_params bound: accepted by default, rejected under replicate_dynare_bugs=true); Jacob's ruling, 8 Dec (docs/MECH3_PROGRESS.md).
+- **Switch**: `replicate_dynare_bugs=true` reproduces Dynare; `false` (the default) corrects it.
+
+<a id="dynare-bug-gf-weight-floor"></a>
+### `gf-weight-floor`: gaussian filter: 1e-6 added to every weight
+
+- **Dynare 7.2** (nonlinear-filters/gaussian_filter.m): gaussian_filter.m:118 adds 1e-6 to every sample weight before the log-likelihood increment lik(t) = log(sum(SampleWeights)), so the likelihood is log(sum w + n*1e-6): a systematic shift that dominates where the predictive density is small. Everywhere else in nonlinear-filters/ the guard against zero weights is 1e-99.
+- **JDyn by default**: no floor.
+- **Evidence**: test/test_mech3.jl (the floor's effect on the log-likelihood; JDyn's replicated value equals Dynare's formula); Jacob's ruling, 8 Dec (docs/MECH3_PROGRESS.md).
+- **Switch**: `replicate_dynare_bugs=true` reproduces Dynare; `false` (the default) corrects it.
+
+<a id="dynare-bug-pm3-filtered-variables-step"></a>
+### `pm3-filtered-variables-step`: posterior smoother statistics: oo_.FilteredVariables is the first listed filter_step_ahead element
+
+- **Dynare 7.2** (pm3.m): pm3.m builds oo_.FilteredVariables (the one-step-ahead forecast) from stock(1,:,2:n2+1,:), the first listed filter_step_ahead element, which is the one-step-ahead forecast only when that element is 1.
+- **JDyn by default**: uses the one-step-ahead forecast (running it as an extra step when 1 is not listed).
+- **Evidence**: Dynare 7.2 source (line 108); test/test_mech3.jl.
+- **Switch**: `replicate_dynare_bugs=true` reproduces Dynare; `false` (the default) corrects it.
+
+<a id="dynare-bug-pm3-k-step-ahead-variances"></a>
+### `pm3-k-step-ahead-variances`: posterior smoother statistics: oo_.FilteredVariablesKStepAheadVariances holds the means
+
+- **Dynare 7.2** (pm3.m): pm3.m line 324 stores Mean_filter_step_ahead in oo_.FilteredVariablesKStepAheadVariances (Var_filter_step_ahead is computed and unused).
+- **JDyn by default**: stores the variances.
+- **Evidence**: Dynare 7.2 source; test/test_mech3.jl.
+- **Switch**: `replicate_dynare_bugs=true` reproduces Dynare; `false` (the default) corrects it.
+
+<a id="dynare-bug-mcmc-jumping-covariance-file"></a>
+### `mcmc-jumping-covariance-file`: MCMC_jumping_covariance from a file is inverted as if it were a Hessian
+
+- **Dynare 7.2** (set_mcmc_jumping_covariance.m): set_mcmc_jumping_covariance.m treats the matrix `jumping_covariance` of a file as a Hessian (scaled inverse), although the manual says the file holds the covariance matrix.
+- **JDyn by default**: uses the matrix as the covariance, as the manual says.
+- **Evidence**: Dynare 7.2 source and manual; test/test_mech3.jl.
+- **Switch**: `replicate_dynare_bugs=true` reproduces Dynare; `false` (the default) corrects it.
+
 ## Tests
 
 `julia --project=. test/runtests.jl` (about 4 minutes). The references are pydyn's (Dynare 7.2 run under

@@ -75,6 +75,7 @@ const NL_LIK = nlref("nl_rbc_lik.mat")
 
 function nl_est(name; kw...)
     alg, n, o = NL_CASES[name]
+    NL_MODEL.matlab_options["replicate_dynare_bugs"] = true       # the reference is Dynare's (gf-weight-floor)
     quiet(() -> Estimation(NL_MODEL; filter_algorithm=alg, number_of_particles=n, particle_rng=:octave, o..., kw...))
 end
 
@@ -210,7 +211,7 @@ end
         (name in NL_SMOOTH || endswith(name, "init3") || name in ("gf_mm", "gf_um_generic")) && continue
         alg, N, kw0 = NL_CASES[name]
         kw = NamedTuple(kw0)
-        po = J.ParticleOptions(; filter_algorithm=alg, number_of_particles=N,
+        po = J.ParticleOptions(; filter_algorithm=alg, number_of_particles=N, replicate_dynare_bugs=true,   # gf-weight-floor: Dynare's 1e-6
                                (k => v for (k, v) in pairs(kw) if k != :nonlinear_filter_initialization && k != :particle_pruning && k != :initial_state_prior_std)...,
                                pruning=get(kw, :particle_pruning, false))
         L = vec(NL_LIK["$(name)_lik"][:, 1])
@@ -373,7 +374,7 @@ end
         cp(joinpath(NLREF, "nl_rbc_data.m"), joinpath(d, "nl_rbc_data.m"))
         cp(joinpath(NLREF, "e2e", "nl_e2e_v$v.mod"), joinpath(d, "nl_e2e_v$v.mod"))
         ref = matread(joinpath(NLREF, "e2e", "nl_e2e_v$(v)_oo.mat"))
-        ws = quiet(() -> J.dynare(joinpath(d, "nl_e2e_v$v.mod"); particle_rng=:octave))     # Octave's numbers in the filters
+        ws = quiet(() -> J.dynare(joinpath(d, "nl_e2e_v$v.mod"); particle_rng=:octave, replicate_dynare_bugs=true))     # Octave's numbers in the filters
         probs, worst, at = oo_compare(ws.oo_, ref; skip=Set(v == 1 ? ["posterior_std_at_mode", "MarginalDensity", "posterior.optimization.Variance"] : String[]) ∪ Set(["time", "runtime", "initval_series", "initial_", "endo_simul", "exo_simul", "exo_det_simul", "gui", "dr.eigval", "dr.Gy", "dr.gx"]))
         # v1: the Hessian of the gf likelihood at the simplex's (unconverged) mode is not positive definite: Dynare's standard errors are
         # complex, JDyn reports NaN and no Laplace approximation
@@ -388,4 +389,17 @@ end # nonlinear filters
 println("\nnonlinear estimation, worst differences against Dynare:")
 for k in sort(collect(keys(nl_worst)))
     println("  ", rpad(k, 40), nl_worst[k])
+end
+
+@testset "gf-weight-floor: corrected by default, Dynare's 1e-6 under replicate_dynare_bugs" begin
+    R = dynare_reduced_form(NL_LIK["rf"])
+    Y = Matrix{Float64}(NL_LIK["data"]')
+    mk(rep) = J.ParticleOptions(; filter_algorithm="gf", number_of_particles=1000, replicate_dynare_bugs=rep)
+    f = J.NONLINEAR_FILTERS["gf"]
+    Lrep = quiet(() -> f(R, Y, 1, mk(true), J.OctaveStream(0))[2])
+    Lfix = quiet(() -> f(R, Y, 1, mk(false), J.OctaveStream(0))[2])
+    L = vec(NL_LIK["gf_uu_lik"][:, 1])
+    @test maximum(abs.(Lrep .- L)) < 1e-9                      # replicated = Dynare's
+    @test maximum(abs.(Lfix .- Lrep)) > 1e-9                   # corrected differs
+    @test J.dynare_bug("gf-weight-floor", true) === true
 end

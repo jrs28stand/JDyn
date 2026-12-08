@@ -1805,7 +1805,8 @@ n) and `uniforms` (chains, replic) replace the random numbers (tests, replicatio
 The draws cannot reproduce Dynare's run draw for draw: Octave's and MATLAB's generators are not available.
 """
 function sample_posterior(est::Estimation; replic=nothing, nblocks=nothing, mode=nothing, cov=nothing, jscale=nothing,
-                          seed=0, x0=nothing, drop=nothing, init_scale_factor=nothing, innovations=nothing, uniforms=nothing)
+                          seed=0, x0=nothing, drop=nothing, init_scale_factor=nothing, innovations=nothing, uniforms=nothing,
+                          replicate_dynare_bugs::Bool=false)
     o = est.options
     is_bayesian(est.prior) || throw(EstimationError("the sampler needs priors"))
     replic = Int(replic === nothing ? o["mh_replic"] : replic)
@@ -1855,13 +1856,14 @@ function sample_posterior(est::Estimation; replic=nothing, nblocks=nothing, mode
             valid || throw(EstimationError("chain $j: no valid starting point found"))
         end
     end
+    slb_, sub_ = _sampler_default_bounds(est, prior_bounds(est.prior, o["prior_trunc"])..., replicate_dynare_bugs)
     draws = zeros(nblocks, replic, est.n)
     logpo = zeros(nblocks, replic)
     acc = falses(nblocks, replic)
     for j in 1:nblocks
         eps = innovations === nothing ? randn(rngs[j], replic, est.n) : Float64.(innovations[j, :, :])
         u = uniforms === nothing ? (() -> rand(rngs[j])) : Float64.(uniforms[j, :])
-        dr, lp, ac = metropolis_hastings(log_post, starts[j, :], lp0[j], chol_prop, est.lb, est.ub, eps, u)     # proposals are checked against the estimated_params bounds too (posterior_sampler_iteration.m: sampler_options.bounds)
+        dr, lp, ac = metropolis_hastings(log_post, starts[j, :], lp0[j], chol_prop, slb_, sub_, eps, u)     # proposals are checked against the estimated_params bounds too (posterior_sampler_iteration.m: sampler_options.bounds)
         draws[j, :, :] = dr; logpo[j, :] = lp; acc[j, :] = ac
     end
     MCMCResult(draws, logpo, vec(sum(acc; dims=2)) ./ replic, est.names, starts, drop, acc)

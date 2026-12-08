@@ -29,3 +29,33 @@ Evidence (test_mech3.jl, 4,000 values from Octave 8.4): Julia's own functions di
 - `markowitz` in `steady` / `check` (read only by Dynare's bytecode sparse solver, solve_algo=5, which JDyn does not run): any value other than
   the default 0.5 is refused (it moves Octave's steady state by 1.2e-13).
 - Duplicate `_glog10` removed from solvopt_dynare.jl (octave_arith.jl has it; duplicate methods break precompilation).
+
+## A3 replay of Octave's randg draws  (partly done)
+`prior_draw` (samplers.jl: prior_posterior_function, slice use_prior_draws, chain starting points, SMC particles, identification) now calls
+`prior_draw_dynare` (@dprior/draw.m's call order and shapes: gamma, then beta as two randg calls a, b, inverse gamma 1/2, Weibull) whenever a
+recording is active; without one the inverse-CDF draw is kept. Acceptance, single files, Octave mode + Octave draws + bugs replicated
+(`JDYN_ACCEPT_RNG=octave JDYN_OCTAVE_EXACT=1`; the first run of this item lacked those two and is not comparable):
+- prior_posterior_function/fs2000_prior_posterior_function: wrong (1.5e-2) -> **match**.
+- estimation/slice/fs2000_slice_use_prior: wrong -> only `dr.eigval` 0.41 left, the class of "prior quantiles not yet Octave's" (the
+  Opus agent's item: gaminv/betainv/norminv of the truncated prior bounds).
+- examples/estimation/gali_2015: JDyn's `sim_data` is bit-identical to Dynare's (max diff 0.0), the recording is consumed without a ReplayError, but
+  `posterior.optimization.mode` still differs by 9.8e-2 (theta; nobs=100 newrat after the nobs=1 estimation) and dr.ghx 1.2: the mode, not
+  the draws (an optimiser end point of the Hessian=... newrat on a nearly flat nobs=1 / diffuse likelihood; not traced here).
+- estimation/fs2000: still `Constant.Mean.*` 5e-3 / 1.8e-2 (posterior smoothed constants over the chain's draws): not traced.
+- estimation/fs2000_init_from_previous: not a port error of the replay: `mh_initialize_from_previous_mcmc` is refused (feature not implemented).
+  It needs a port of posterior_sampler_initialization's previous-MCMC start; open.
+- moments/fs2000_post_moments: waits for B1.
+
+## B2 bugs registered
+- `mcmc-estimated-params-bounds` (Jacob, 8 Dec): sample_mcmc / sample_posterior use the prior support (`prior_bounds(prior, prior_trunc)`)
+  unless `replicate_dynare_bugs` (then est.lb/est.ub, Dynare's stale `posterior_sampler_options.bounds`). Branch: `_sampler_default_bounds`
+  (mcmc_driver.jl); warns only when the two differ. pydyn has not named it, id as proposed in the note.
+- `gf-weight-floor` (Jacob, 8 Dec): gaussian_filter has no 1e-6 floor unless `replicate_dynare_bugs` (ParticleOptions.replicate_dynare_bugs, set
+  from the model). The nonlinear-filter tests that compare with Dynare now replicate.
+- `pm3-filtered-variables-step`, `pm3-k-step-ahead-variances` (pydyn's ids): posterior_smoother_statistics (the filtered one-step-ahead forecast is
+  step 1, run as an extra step when 1 is not listed; the variances are the variances).
+- `mcmc-jumping-covariance-file` (pydyn's id): the jumping covariance matrix of a file is the covariance (manual) unless replicated.
+Tests that compare with Dynare's chains/statistics (test_samplers, test_posterior, test_nonlinear_estimation) pass `replicate_dynare_bugs=true`.
+Not done, with the reason: `dsge-var-sample-size` (DSGE-VAR is the Opus agent's trace area), `posterior-measurement-error-cholesky`,
+`check-calibrated-covariances-no-correlation`, `dynare-solve-block-columns`, `cvd-me-nodecomposition`, `particle-*` (not examined); `cycle-reduction-check`,
+`csminwel-analytic-gradient`, `dseries-plot-xticks`, `ad-*` are not applicable (see PORTS2_PROGRESS.md).

@@ -1,6 +1,6 @@
 # mech3 (docs/MECH3_PROGRESS.md): mechanical fidelity fixes, each against Octave 8.4 values.
 include("common.jl")
-using MAT, JDyn
+using MAT, JDyn, Logging
 
 @testset "Octave arithmetic in the interpreter (glibc exp/log/pow, vector norm, array .^2)" begin
     r = matread(joinpath(@__DIR__, "data", "mech3", "arith.mat"))
@@ -54,4 +54,20 @@ end
             JDyn.set_octave_exact!(prev)
         end
     end
+end
+
+@testset "mcmc-estimated-params-bounds: the sampler checks the prior support, Dynare's stale intersection under replicate_dynare_bugs" begin
+    d = joinpath(@__DIR__, "data", "mech3")
+    w = mktempdir(); for f in ("fs2000_lyap_db.mod", "fsdat_simul.m"); cp(joinpath(d, f), joinpath(w, f)); end
+    m = with_logger(NullLogger()) do; JDyn.load(joinpath(w, "fs2000_lyap_db.mod")); end
+    est = with_logger(NullLogger()) do; JDyn.Estimation(m); end
+    C = JDyn.JDynCore
+    mlb, mub = C.prior_bounds(est.prior, 0.0)
+    est.ub[3] = est.ub[3] - 0.1                           # an estimated_params upper bound inside the prior support
+    ids(f) = (lg = Test.TestLogger(min_level=Logging.Debug); with_logger(f, lg); String[r.kwargs[:dynare_bug] for r in lg.logs if r.group == :dynare_bug])
+    local b1, b2
+    @test ids(() -> (b1 = C._sampler_default_bounds(est, mlb, mub, false))) == ["mcmc-estimated-params-bounds"]
+    C.reset_dynare_bug_warnings!()
+    ids(() -> (b2 = C._sampler_default_bounds(est, mlb, mub, true)))
+    @test b1[2] == mub && b2[2] == est.ub && b2[2] != mub
 end

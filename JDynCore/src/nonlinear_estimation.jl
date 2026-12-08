@@ -199,6 +199,7 @@ function _setup_nonlinear!(est::Estimation, raw::Dict{String,Any})
     any(isnan, est.data) && throw(EstimationError("initial_estimation_checks:: particle filtering does not support missing observations"))
     isempty(m.occbin_constraints) || throw(Unsupported("OccBin constraints with a second-order approximation (nonlinear filters) are not a Dynare feature"))
     po = particle_options(raw)
+    po.replicate_dynare_bugs = _model_replicate_bugs(m)
     model_pruning = _est_flag(get(raw, "pruning", false))
     po.filter_algorithm == "cpf" && model_pruning &&
         throw(Unsupported("filter_algorithm=cpf with the pruning option: Dynare 7.2 stops with an error (iterate_law_of_motion called with pruning but without the pruned states)"))
