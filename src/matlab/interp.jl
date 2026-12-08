@@ -824,6 +824,14 @@ function command(I::Interp, s, sc)
             pop!(I.scope_stack)
         end
     end
+    if name == "prior" && haskey(BUILTINS, "prior")           # `prior plot table moments` (matlab/cli/prior.m: the words are its arguments)
+        push!(I.scope_stack, sc)
+        try
+            return BUILTINS["prior"](I, Any[String(a) for a in args], 0)
+        finally
+            pop!(I.scope_stack)
+        end
+    end
     if name == "run"
         push!(I.scope_stack, sc)
         try

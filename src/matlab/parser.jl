@@ -10,7 +10,7 @@ const COMMAND_WORDS = Set(["close", "clear", "clc", "hold", "format", "warning",
     "addpath", "rmpath", "diary", "echo", "pause", "disp", "dbstop", "profile", "delete",
     "cd", "clearvars", "pkg", "graphics_toolkit", "drawnow", "grid", "box", "axis", "clf",
     "dynare", "type", "which", "mex", "import", "syms", "tic", "toc", "legend", "colormap",
-    "shading", "cla", "orient", "rng", "beep", "commandwindow", "dbclear", "keyboard", "print", "run", "set_historical_values"])
+    "shading", "cla", "orient", "rng", "beep", "commandwindow", "dbclear", "keyboard", "print", "run", "set_historical_values", "prior"])
 const _CMD_RE = r"^\s*([A-Za-z_]\w*)[ \t]+(?![=(;,]|[-+*/^<>~&|.:]?=|[-+*/^<>&|:](?:\s|$)|\.[*/^\\'])(\S[^;,%]*)(.*)$"
 # Dynare's date literals (2005Q1, 1990Y, 2000M3, 2001W5, 1999H2 ...): the preprocessor writes `dates('2005Q1')` for them
 const _DATELIT_RE = r"\G\d+(?:[YyAa]|[Qq][1-4]|[Mm](?:1[0-2]|[1-9])|[Ww](?:5[0-3]|[1-4]\d|[1-9])|[Hh][12]|[Ss][12])(?![\w.])"

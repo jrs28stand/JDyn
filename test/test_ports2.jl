@@ -117,3 +117,88 @@ end
     err = try Logging.with_logger(Logging.NullLogger()) do; JDyn.dynare(joinpath(d, "mom.mod")); end; nothing catch e; e end
     @test err !== nothing && occursin("method_of_moments", sprint(showerror, err))
 end
+
+# ---------------------------------------------------------------------------------------------- the prior command
+# Octave 8.4 / Dynare 7.2 references (pydyn's reference/prior, made with the record of randg / rande replayed here): prior_t (9 parameters,
+# beta, gamma, inverse gamma, normal; 300 draws), prior_t2 (all the shapes, 120 draws, irfs, compute_moments_varendo), prior_t3 (prior optimize).
+@testset "prior command: prior_sampler, moments(distribution), irfs(distribution), compute_moments_varendo('prior') against Dynare 7.2" begin
+    pd = joinpath(@__DIR__, "data", "prior")
+    function run_prior(case)
+        d = mktempdir(); cp(joinpath(pd, case * ".mod"), joinpath(d, case * ".mod"))
+        local ws, finished
+        cd(d) do
+            Logging.with_logger(Logging.NullLogger()) do
+                redirect_stdout(devnull) do
+                    JDyn.replay_using(joinpath(pd, "replay_" * case * ".txt")) do rec
+                        ws = JDyn.dynare(joinpath(d, case * ".mod"); random=:octave)
+                        finished = JDyn.replay_finished(rec)
+                    end
+                end
+            end
+        end
+        ws, finished, joinpath(d, case, "prior")
+    end
+    function check_files(case)
+        ws, finished, base = run_prior(case)
+        ref = MAT.matread(joinpath(pd, "octave_" * case * ".mat"))
+        @test finished                                              # every recorded randg / rande call was used, in order
+        bt = MAT.matread(joinpath(base, "definition.mat"))["bayestopt_"]
+        for f in ("pshape", "p1", "p2", "p3", "p4", "p5", "p6", "p7", "jscale")
+            a, b = vec(Float64.(bt[f])), vec(Float64.(ref["def"][f]))
+            @test all(isequal.(a, b) .| (abs.(a .- b) .<= 1e-12 .* max.(1, abs.(b))))
+        end
+        draws = MAT.matread(joinpath(base, "draws", "prior_draws1.mat"))
+        p = draws["pdraws"]
+        P = hcat([vec(p[i, 1]) for i in 1:size(p, 1)]...)
+        @test maximum(abs.(P .- ref["draws"]["params"])) <= 1e-13
+        @test Int[p[i, 2] for i in 1:size(p, 1)] == Int.(vec(ref["draws"]["info"]))
+        @test haskey(draws, "estim_params_")
+        dr = p[1, 3]
+        @test dr["ghx"] ≈ ref["draws"]["ghx0"] rtol = 1e-9 atol = 1e-11
+        @test dr["ghu"] ≈ ref["draws"]["ghu0"] rtol = 1e-9 atol = 1e-11
+        @test vec(dr["ys"]) ≈ vec(ref["draws"]["ys0"]) rtol = 1e-9 atol = 1e-11
+        e = MAT.matread(joinpath(base, case * "_endogenous_variables_prior_draws.mat"))
+        @test e["FirstOrderMoments"] ≈ ref["endo"]["FirstOrderMoments"] rtol = 1e-8 atol = 1e-10
+        @test e["SecondOrderMoments"] ≈ ref["endo"]["SecondOrderMoments"] rtol = 1e-8 atol = 1e-10
+        ws, e, ref
+    end
+    check_files("prior_t")
+    ws, e, ref = check_files("prior_t2")
+    @test e["ImpulseResponseFunctions"]["e"] ≈ ref["endo"]["irf"]["e"] rtol = 1e-8 atol = 1e-10
+    # oo_.PriorTheoreticalMoments.dsge: the variables of the list for covariances, all of options_.varlist for correlations
+    leaves(x, path, out) = x isa JDyn.MStruct ? foreach(k -> leaves(x[k], path * "/" * String(k), out), keys(x)) :
+                           x isa JDyn.Cell ? foreach(((i, v),) -> leaves(v, path * "/c" * string(i - 1), out), enumerate(x.items)) :
+                           (out[path] = x isa Number ? [Float64(x)] : vec(Float64.(x)))
+    rleaves(x, path, out) = x isa Dict ? foreach(((k, v),) -> rleaves(v, path * "/" * k, out), x) : (out[path] = x isa Number ? [Float64(x)] : vec(Float64.(x)))
+    got = Dict{String,Vector{Float64}}(); want = Dict{String,Vector{Float64}}()
+    leaves(ws.oo_["PriorTheoreticalMoments"]["dsge"], "", got)
+    rleaves(ref["mom"]["dsge"], "", want)
+    @test Set(keys(got)) == Set(keys(want))
+    @test all(k -> haskey(got, k) && length(got[k]) == length(want[k]) && isapprox(got[k], want[k]; rtol=1e-7, atol=1e-9), keys(want))
+end
+
+@testset "prior optimize against Dynare 7.2 (random initial guess from Dynare's randn)" begin
+    pd = joinpath(@__DIR__, "data", "prior")
+    d = mktempdir(); cp(joinpath(pd, "prior_t3.mod"), joinpath(d, "prior_t3.mod"))
+    logf = joinpath(d, "stdout.txt")
+    cd(d) do
+        Logging.with_logger(Logging.NullLogger()) do
+            open(logf, "w") do io
+                redirect_stdout(io) do
+                    JDyn.dynare(joinpath(d, "prior_t3.mod"); random=:octave)
+                end
+            end
+        end
+    end
+    txt = read(logf, String)
+    ref = JDyn.JSON.parsefile(joinpath(pd, "octave_prior_t3_optimize.json"))
+    rx = eachmatch(r"parameter \d+: (\S+)\.\n\s+Initial condition \.+ (\S+)\.\n\s+Prior mode \.+ (\S+)\.\n\s+Optimized prior mode \.+ (\S+)\.\n", txt)
+    got = Dict(m.captures[1] => parse.(Float64, m.captures[2:4]) for m in rx)
+    @test Set(keys(got)) == Set(keys(ref))
+    for (k, v) in ref
+        g = got[k]
+        @test g[1] == v[1]                                           # the initial guess: Octave's randn stream
+        @test (isnan(g[2]) && v[2] === nothing) || abs(g[2] - v[2]) < 1e-5
+        @test abs(g[3] - v[3]) < 2e-4 * max(1.0, abs(v[3]))
+    end
+end
