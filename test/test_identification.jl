@@ -5,7 +5,7 @@
 using Test; include("common.jl")
 using Random, Logging, MAT
 
-haskey(ENV, "ID_DEV") && Base.include(JDyn, joinpath(@__DIR__, "..", "src", "identification.jl"))   # development: no precompile
+haskey(ENV, "ID_DEV") && Base.include(JDyn.JDynCore, joinpath(@__DIR__, "..", "JDynCore", "src", "identification.jl"))   # development: no precompile
 const RI = joinpath(@__DIR__, "ref_identification")
 const ID_CASES0 = ["BrockMirman", "fl1", "cgg_criteria_differ", "as2007_QT", "forward_looking_varobs_x", "au5", "au6", "kim2",
                   "fs2000_corr_pt", "as2007_kron_m1", "as2007_kron_p1", "as2007_negF",
