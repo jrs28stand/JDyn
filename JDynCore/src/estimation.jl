@@ -512,8 +512,10 @@ function posterior_moments(x::AbstractVector, mh_conf_sig=0.9)
     dec = n > 9 ? [xx[max(1, round_half_up(k / 10 * n))] for k in 1:9] : fill(NaN, 9)
     post_mean, post_median, post_var, hpd, dec
 end
-mean_(x) = sum(x) / length(x)
-var_(x) = length(x) == 1 ? (isfinite(x[1]) ? 0.0 : NaN) : (m = mean_(x); sum(abs2, x .- m) / (length(x) - 1))     # Octave: var of one finite value is 0, of NaN/Inf NaN
+# Octave's mean and var (mean.m: sum/n; var.m: sumsq(center(x))/(n-1)): sequential sums, as liboctave's reductions (Julia's `sum` of
+# an array is pairwise)
+mean_(x) = _ssum(x) / length(x)
+var_(x) = length(x) == 1 ? (isfinite(x[1]) ? 0.0 : NaN) : (m = mean_(x); _osumsq(x .- m) / (length(x) - 1))     # Octave: var of one finite value is 0, of NaN/Inf NaN
 round_half_up(x) = Int(floor(x + 0.5))
 
 # ====================================================================== the estimation object
