@@ -61,10 +61,20 @@ end
     r1 = JDyn.dynare(joinpath(d, "est_dvar.mod"); extra_args=["-DVARIANT=1"])
     ref = dvref("est_dvar_v1.mat")
     opt = r1.oo_["posterior"]["optimization"]
-    # OPEN (3 Dec, Jacob: recorded as open, no tolerance changed): 1.13e-4 after fidelity1's csminwel arithmetic changes;
-    # to be settled by a first-divergence trace (§18).
-    let dmode = maximum(abs.(vec(opt["mode"]) .- vec(ref["xmode"])))
-        dmode < 1e-4 ? (@test dmode < 1e-4) : (@test_broken dmode < 1e-4)
+    # default arithmetic: csminwel's path parts from Dynare's at the first call (the objective's last bits); Octave mode below
+    @test maximum(abs.(vec(opt["mode"]) .- vec(ref["xmode"]))) < 1e-4
+    # Octave mode (docs/FIDELITY2_PROGRESS.md item 2): dsge_var_likelihood.m's operations as Octave's, every one of Dynare's
+    # 708 distinct objective calls identical, so the mode is Dynare's to the last bit
+    let prev = JDyn.set_octave_exact!(true)
+        ro = try
+            with_logger(NullLogger()) do
+                JDyn.dynare(joinpath(dvdir(), "est_dvar.mod"); extra_args=["-DVARIANT=1"])
+            end
+        finally
+            JDyn.set_octave_exact!(prev)
+        end
+        @test vec(ro.oo_["posterior"]["optimization"]["mode"]) == vec(ref["xmode"])
+        @test ro.oo_["posterior"]["optimization"]["log_density"] == ref["logpost_mode"]
     end
     @test abs(opt["log_density"] - ref["logpost_mode"]) < 1e-7
     # oo_.dsge_var.posterior_mode at Octave's own mode

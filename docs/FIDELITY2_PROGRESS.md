@@ -34,3 +34,26 @@ evaluation); /tmp/fid2/run_path.jl aligns the two traces call by call.
 - Test (test/test_optimal_policy.jl): the `@test_broken` branch is gone; pol_osr, pol_osr_corr, pol_osr_cov and pol_osr_ns now run in
   Octave mode with Octave's draws and assert Dynare's iterations, funcCount, optimum x and objective with `==`; the default-mode
   tolerance checks stay for corr/cov/ns (unchanged tolerances), pol_osr's default-mode check is replaced by the exact one.
+
+## Item 2: DSGE-VAR mode (est_dvar -DVARIANT=1, csminwel) -- DONE in Octave mode
+Harness: /tmp/fid2/dyn/matlab/estimation/dsge_var_likelihood.m wraps the original (dsge_var_likelihood_orig.m) and appends every
+call's x, fval, info(1), info(4) (hex) to $DL_TRACE; the original saves every stage (moments, T, R, Q, R*Q*R', the Lyapunov solution,
+the autocovariances, GXX, GYX, inv(GXX), PHI_star, SIGMA_u_star, tmp2, SIGMA_u_tilde, PHI_tilde, prodlng1/2, lik, lnprior) at the calls
+in $DV_DUMP. JDyn: `_OBJ_TRACE[]`; /tmp/fid2/dvar/path.jl, stage.jl.
+- Octave: 710 calls, mode = the reference store's xmode (0.0). JDyn in Octave mode before: first call differs (f 300.2110898503796 vs
+  300.21108985032527, 1.8e-13 relative); stage dump at call 1: T, R, Q, lnprior identical; the data moments mYY/mYX/mXX already
+  differ (up to 1.7e-13), and every stage after them. Causes (dsge_var_likelihood.m was not covered by Octave mode):
+  var_sample_moments.m's Y'*Y and X'*X are dsyrk in Octave (xgemm with the same operand), Y'*X dgemm (JDyn: OpenBLAS); R*Q*R',
+  T*tmp0, iGXX*GYX', GYX*PHI_star, tmp1*tmp2*tmp1', tmp2*tmp1' are xgemm (JDyn: OpenBLAS); inv(GXX), inv(lam*T*GXX+mXX) and
+  det(...) are Octave's inv/det by matrix type (Cholesky for an exactly symmetric matrix, else LU; JDyn: Julia's inv/det);
+  gammaln is glibc's lgamma (JDyn: SpecialFunctions.loggamma); log is glibc's.
+- Fix (src/dsge_var.jl, src/octave_arith.jl `_glgamma`): in Octave mode the moments and every product/inv/det above are Octave's
+  (omtimes, oinv, octave_inv_det_rcond); in both modes (free): glibc lgamma and log, sequential sums, the scalar factors grouped as
+  the .m file writes them. Moments cached per mode.
+- After (Octave mode): all stages at call 1 identical; all 708 distinct calls identical in x and f (JDyn evaluates x0 three times
+  in a row, Octave twice: a repeated evaluation of the same point, no effect); mode and log density = Dynare's to the last bit.
+  Default mode: first divergence still at call 1 (the operations above), mode now 4.6e-5 from Dynare's (was 1.13e-4).
+- Test (test/test_dsge_var.jl): broken branch removed; default-mode check `< 1e-4` (unchanged tolerance, passes) plus an Octave-mode
+  run asserting the mode and log density with `==`.
+- Seen on the way (not in the item list): est_endo -DVARIANT=20 (endogenous prior, csminwel) is 1.2e-5 (default) / 1.4e-5 (Octave
+  mode) from Dynare's mode, within its test tolerance 1e-4; endogenous_prior.m is not covered by Octave mode (open).
