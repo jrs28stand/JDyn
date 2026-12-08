@@ -469,10 +469,15 @@ function logpdf(p::Prior, x::AbstractVector)
     tot
 end
 
-_norminv(q, mu, sigma) = mu - sigma * sqrt(2) * SpecialFunctions.erfcinv(2q)
-_gaminv(q, a, scale) = SpecialFunctions.gamma_inc_inv(a, q, 1 - q) * scale
-_betainv(q, a, b) = SpecialFunctions.beta_inc_inv(a, b, q)[1]
-_wblinv(q, scale, shape) = scale * (-log1p(-q))^(1 / shape)
+# Octave's (statistics 1.6.3 / Octave 8.4) quantiles, ported in src/octave_specfun.jl: prior_bounds.m's truncated bounds
+_norminv(q, mu, sigma) = _o_norminv(Float64(q), Float64(mu), Float64(sigma))
+_gaminv(q, a, scale) = _o_gaminv(Float64(q), Float64(a), Float64(scale))
+_betainv(q, a, b) = _o_betainv(Float64(q), Float64(a), Float64(b))
+_wblinv(q, scale, shape) = _o_wblinv(Float64(q), Float64(scale), Float64(shape))
+# JDyn's own inverse-CDF prior draws (Julia's random stream; not Dynare's draws): the accurate quantiles of SpecialFunctions
+_sf_gaminv(q, a, scale) = SpecialFunctions.gamma_inc_inv(a, q, 1 - q) * scale
+_sf_betainv(q, a, b) = SpecialFunctions.beta_inc_inv(a, b, q)[1]
+_sf_wblinv(q, scale, shape) = scale * (-log1p(-q))^(1 / shape)
 
 """
     prior_bounds(p, trunc=0.0) -> (lb, ub)

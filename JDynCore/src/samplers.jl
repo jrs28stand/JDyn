@@ -346,11 +346,11 @@ function prior_draw(p::Prior, lb::AbstractVector, ub::AbstractVector, r)
             bad = oob(idx)
         end
     end
-    fill_group!(findall(==(2), p.shape), i -> _gaminv(rand(r), p.p6[i], p.p7[i]) + p.p3[i])
-    fill_group!(findall(==(1), p.shape), i -> (p.p4[i] - p.p3[i]) * _betainv(rand(r), p.p6[i], p.p7[i]) + p.p3[i])
-    fill_group!(findall(==(4), p.shape), i -> sqrt(1 / _gaminv(rand(r), p.p7[i] / 2, 2 / p.p6[i])) + p.p3[i])
-    fill_group!(findall(==(6), p.shape), i -> 1 / _gaminv(rand(r), p.p7[i] / 2, 2 / p.p6[i]) + p.p3[i])
-    fill_group!(findall(==(8), p.shape), i -> _wblinv(rand(r), p.p7[i], p.p6[i]) + p.p3[i])
+    fill_group!(findall(==(2), p.shape), i -> _sf_gaminv(rand(r), p.p6[i], p.p7[i]) + p.p3[i])
+    fill_group!(findall(==(1), p.shape), i -> (p.p4[i] - p.p3[i]) * _sf_betainv(rand(r), p.p6[i], p.p7[i]) + p.p3[i])
+    fill_group!(findall(==(4), p.shape), i -> sqrt(1 / _sf_gaminv(rand(r), p.p7[i] / 2, 2 / p.p6[i])) + p.p3[i])
+    fill_group!(findall(==(6), p.shape), i -> 1 / _sf_gaminv(rand(r), p.p7[i] / 2, 2 / p.p6[i]) + p.p3[i])
+    fill_group!(findall(==(8), p.shape), i -> _sf_wblinv(rand(r), p.p7[i], p.p6[i]) + p.p3[i])
     x
 end
 
