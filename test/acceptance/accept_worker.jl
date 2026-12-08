@@ -214,9 +214,10 @@ end
 
 function run_cmd(c::AbstractDict, n::Int)
     path = c["path"]
-    # JDYN_ACCEPT_REPLAY_DIR: replay Octave's unseeded randg / rande from `<dir>/<mod file name>.replay.txt` when it exists (src/replay.jl, test mode)
-    let rd = get(ENV, "JDYN_ACCEPT_REPLAY_DIR", "")
-        isempty(rd) || (f = joinpath(rd, splitext(basename(path))[1] * ".replay.txt"); isfile(f) ? JD.replay_activate(f) : JD.replay_deactivate())
+    # Replay Octave's unseeded randg / rande (src/replay.jl, test mode) from the recording the runner names for this test id
+    # ("replay": accept_jdyn.py's replay_file_for, pydyn's override list); otherwise no replay. Setup runs never replay.
+    let rf = get(c, "replay", "")
+        !isempty(rf) && isfile(rf) && !get(c, "setup", false) ? JD.replay_activate(rf) : JD.replay_deactivate()
     end
     args = String.(get(c, "dynare_args", String[]))
     cd(dirname(path))
@@ -229,6 +230,7 @@ function run_cmd(c::AbstractDict, n::Int)
     info = Dict{String,Any}("status" => "ok", "message" => "", "load_s" => LOAD_S[], "warmup_s" => WARMUP_S[])
     OCTAVE_RNG && (info["rng"] = "octave")
     info["replicate_dynare_bugs"] = REPLICATE_BUGS
+    isempty(get(c, "replay", "")) || (info["replay"] = basename(c["replay"]))
     info["octave_exact"] = JDyn.octave_exact()
     lg = Collect(0)
     ws = nothing

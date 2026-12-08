@@ -34,6 +34,32 @@ sys.path.insert(0, PYDYN_TOOLS)
 from accept_manifest import load_manifest  # noqa: E402
 from accept_octave import cost, prepare_scratch, relid  # noqa: E402
 
+# Octave's unseeded randg/rande draws, recorded (pydyn's accept-ref-octave branch: accept_ref_replay.tar.gz and
+# accept_ref_overrides.json; agreed by both ports, 8 Dec): for the test ids in the override list, the worker replays
+# `<replay dir>/<test id>.replay.txt` and the comparator reads that folder's reference instead of the main store's.
+# JDYN_ACCEPT_REPLAY_DIR (default /home/claude/accept_ref/accept_ref_replay) and JDYN_ACCEPT_OVERRIDES (the override json;
+# default: pydyn's tools/accept_ref_overrides.json in /home/claude/work/pydyn-5e7e). Set JDYN_ACCEPT_REPLAY_DIR="" to switch off.
+_REPLAY_DIR = os.environ.get("JDYN_ACCEPT_REPLAY_DIR", "/home/claude/accept_ref/accept_ref_replay")
+_OVERRIDES = os.environ.get("JDYN_ACCEPT_OVERRIDES", "/home/claude/work/pydyn-5e7e/tools/accept_ref_overrides.json")
+
+
+def _override_ids():
+    try:
+        return set(json.loads(Path(_OVERRIDES).read_text())["ids"])
+    except (OSError, ValueError, KeyError):
+        return set()
+
+
+_REPLAY_IDS = _override_ids() if _REPLAY_DIR else set()
+
+
+def replay_file_for(rel):
+    """The recorded Octave draws for test id `rel`, or None (only ids in the override list)."""
+    if rel not in _REPLAY_IDS:
+        return None
+    f = Path(_REPLAY_DIR) / (rel + ".replay.txt")
+    return f if f.is_file() else None
+
 SRC = Path(os.environ.get("DYNARE_SRC", "/root/ref/dynare-7.2"))
 TAG = os.environ.get("ACCEPT_TAG", "accj")      # distinct per clone when several run at once (work folders are shared under /var/tmp)
 WORKER = HERE / "accept_worker.jl"
@@ -232,9 +258,12 @@ def run_entry(w, entry, mods, out, ref, timeout, ref_artifacts):
                 copy_ref_artifacts(ref, m, scratch)
             path = os.path.normpath(scratch / "tests" / m)
             t = time.time()
+            cmd = {"rel": rel, "path": path, "mat": str(mat), "dynare_args": entry.get("dynare_args", []), "second_limit_s": 120.0}
+            rp = replay_file_for(rel)
+            if rp is not None:
+                cmd["replay"] = str(rp)
             try:
-                info, how = w.run({"rel": rel, "path": path, "mat": str(mat), "dynare_args": entry.get("dynare_args", []),
-                                   "second_limit_s": 120.0}, timeout)
+                info, how = w.run(cmd, timeout)
             except KeyboardInterrupt:
                 return
             except Exception as e:  # noqa: BLE001
