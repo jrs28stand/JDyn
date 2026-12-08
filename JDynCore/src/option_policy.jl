@@ -73,6 +73,9 @@ end
 _promote!("estimation", ["fast_kalman_filter", "conditional_likelihood.status", "convergence.geweke.geweke_interval", "convergence.geweke.taper_steps",
                          "convergence.rafterylewis.indicator", "convergence.rafterylewis.qrs", "convergence.brooksgelman.plotrows", "additional_optimizer_steps", "no_init_estimation_check_first_obs"])
 
+# markowitz changes the static solve of a bytecode model (the MEX file's solve_algo=5 Markowitz pivoting): src/bytecode.jl reads it
+_promote!("steady", ["markowitz"])
+
 # prior_function / posterior_function (src/estimation_internals.jl)
 OPTION_SPECS["prior_posterior_function"] = (honoured=Set(GRAMMAR_OPTIONS["prior_posterior_function"]), harmless=Set{String}(), refused=Set{String}())
 
