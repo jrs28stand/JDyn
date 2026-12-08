@@ -107,3 +107,13 @@ end
         JDyn.POSTERIOR_DRAWS_FILE_MB[] = 100.0
     end
 end
+
+@testset "method_of_moments is refused" begin
+    d = mktempdir()
+    src = read(joinpath(@__DIR__, "data", "mh_files", "mhf.mod"), String)
+    i = findfirst("estimation(", src).start
+    write(joinpath(d, "mom.mod"), src[1:i-1] * "method_of_moments(mom_method=GMM, datafile='fsdat_simul', order=1);\n")
+    for f in ("fsdat_simul.m",); cp(joinpath(@__DIR__, "data", "mh_files", f), joinpath(d, f)); end
+    err = try Logging.with_logger(Logging.NullLogger()) do; JDyn.dynare(joinpath(d, "mom.mod")); end; nothing catch e; e end
+    @test err !== nothing && occursin("method_of_moments", sprint(showerror, err))
+end
