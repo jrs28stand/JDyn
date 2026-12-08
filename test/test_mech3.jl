@@ -23,3 +23,35 @@ using MAT, JDyn
     # the sample is chosen so that the old Julia functions would have differed
     @test count(JDyn.JDynCore._vnorm(v[(i-1)*12+1:i*12]) != LinearAlgebra.norm(v[(i-1)*12+1:i*12]) for i in 1:1000) > 100
 end
+
+@testset "lyapunov=doubling and square_root_solver (Octave 8.4 / Dynare 7.2 runs of fs2000, mode_compute=4)" begin
+    d = joinpath(@__DIR__, "data", "mech3")
+    C = JDyn.JDynCore
+    r = MAT.matread(joinpath(d, "lyap.mat"))
+    for c in 1:3
+        T, R, Q = r["T$c"], r["R$c"], r["Q$c"]
+        QQ = C.omtimes(C.omtimes(R, Q), R; tb=true)
+        P1, f = C.disclyap_fast_octave(T, QQ, 1e-16)
+        @test !f && P1 == r["db$c"]                          # the MEX file's dgemm order, bit for bit
+        @test C.lyapunov_srs(T, R, Q; oct=true) == r["srs$c"]   # SLICOT SB03OD through dlyapchol, bit for bit
+    end
+    for tag in ("db", "srs")
+        ref = MAT.matread(joinpath(d, "lyap_est_$tag.mat"))
+        w = mktempdir(); for f in ("fs2000_lyap_$tag.mod", "fsdat_simul.m"); cp(joinpath(d, f), joinpath(w, f)); end
+        prev = JDyn.set_octave_exact!(true)
+        local m
+        try
+            with_logger(NullLogger()) do
+                m = JDyn.load(joinpath(w, "fs2000_lyap_$tag.mod"))
+                est = JDyn.Estimation(m)
+                @test est.options["lyapunov_" * tag] == true
+                # the log posterior at Dynare's own mode is Dynare's, bit for bit (the optimiser's end point is another matter)
+                ord = [findfirst(==(n), est.names) for n in ["stderr e_a", "stderr e_m", "alp", "bet", "gam", "mst", "rho", "psi", "del"]]
+                th = zeros(9); th[ord] = vec(ref["mode"])
+                @test JDyn.log_posterior(est, th) == ref["ld"]
+            end
+        finally
+            JDyn.set_octave_exact!(prev)
+        end
+    end
+end
