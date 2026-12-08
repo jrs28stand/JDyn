@@ -116,7 +116,11 @@ const PF_SOLVER_KEYS = Dict("tolf" => "dynatol.f", "tolx" => "dynatol.x", "maxit
     "constant_simulation_length" => "pfwee.constant_simulation_length", "noprint" => "noprint",
     "robust_lin_solve" => "simul.robust_lin_solve", "allow_nonfinite_values" => "simul.allow_nonfinite_values",
     "markowitz" => "markowitz", "minimal_solving_periods" => "minimal_solving_periods", "steady_markowitz" => "simul.steady_markowitz",
-    "steady_solve_algo" => "simul.steady_solve_algo")
+    "steady_solve_algo" => "simul.steady_solve_algo",
+    "preconditioner" => "simul.preconditioner", "iter_tol" => "simul.iter_tol", "iter_maxit" => "simul.iter_maxit",
+    "gmres_restart" => "simul.gmres_restart", "block_diagonal_lu_maxlu" => "simul.block_diagonal_lu_maxlu",
+    "block_diagonal_lu_nperiods" => "simul.block_diagonal_lu_nperiods", "block_diagonal_lu_nlu" => "simul.block_diagonal_lu_nlu",
+    "block_diagonal_lu_relu" => "simul.block_diagonal_lu_relu")
 const PF_SETUP_KEYS = Dict("periods" => "periods", "endval_steady" => "simul.endval_steady",
     "endval_steady_nocheck" => "simul.endval_steady_nocheck", "datafile" => "datafile")
 const PF_DEFAULTS = Dict{String,Any}("dynatol.f" => nothing, "dynatol.x" => 1e-5, "simul.maxit" => 50,
@@ -128,6 +132,9 @@ const PF_DEFAULTS = Dict{String,Any}("dynatol.f" => nothing, "dynatol.x" => 1e-5
     "simul.steady_tolf" => nothing, "pfwee.constant_simulation_length" => false, "noprint" => false,
     "simul.robust_lin_solve" => false, "simul.allow_nonfinite_values" => false,
     "markowitz" => nothing, "minimal_solving_periods" => nothing, "simul.steady_markowitz" => nothing, "simul.steady_solve_algo" => nothing,
+    "simul.preconditioner" => "first_iter_lu", "simul.iter_tol" => nothing, "simul.iter_maxit" => 500, "simul.gmres_restart" => 100,
+    "simul.block_diagonal_lu_maxlu" => 20000, "simul.block_diagonal_lu_nperiods" => 0, "simul.block_diagonal_lu_nlu" => 0,
+    "simul.block_diagonal_lu_relu" => 0.5, "simul.incomplete_lu.type" => "ilutp", "simul.incomplete_lu.droptol" => 1e-12,
     "periods" => nothing, "simul.first_simulation_period" => nothing, "simul.last_simulation_period" => nothing, "simul.endval_steady" => false, "simul.endval_steady_nocheck" => false, "datafile" => nothing)
 "Dynare's default tolerance on the residuals of a perfect foresight simulation (options_.dynatol.f)."
 const PF_DEFAULT_TOLF = 1e-5
@@ -207,11 +214,18 @@ function _pf_normalize_options!(m::Model, o, given)
         o[k] = _pf_float(o[k])
     end
     o["simul.steady_markowitz"] = o["simul.steady_markowitz"] === nothing ? BYTECODE_DEFAULT_MARKOWITZ : _pf_float(o["simul.steady_markowitz"])
+    for k in ("simul.iter_maxit", "simul.gmres_restart", "simul.block_diagonal_lu_maxlu", "simul.block_diagonal_lu_nperiods",
+              "simul.block_diagonal_lu_nlu", "simul.block_diagonal_lu_relu")
+        o[k] = _pf_float(o[k])
+    o["simul.iter_tol"] === nothing || (o["simul.iter_tol"] = _pf_float(o["simul.iter_tol"]))
+    o["simul.preconditioner"] = strip(String(o["simul.preconditioner"]), ['\'', '"'])
     algo = Int(_pf_float(o["stack_solve_algo"]))
     o["stack_solve_algo"] = algo
     if "stack_solve_algo" in given
         0 <= algo <= 10 || throw(ArgumentError("stack_solve_algo must be between 0 and 10"))
-        uses_bytecode(m) || warn_once(m, "stack_solve_algo=$algo: JDyn has one solver for the stacked system, Newton's method with a sparse LU " *
+        uses_bytecode(m) || !(algo in (2, 3)) || warn_once(m, "stack_solve_algo=$algo: JDyn solves the linear systems of Newton's method with its own preconditioned " *
+            (algo == 2 ? "GMRES" : "BiCGStab") * " (preconditioner $(o["simul.preconditioner"])), not Octave's gmres.m/bicgstab.m and ilu; the iterates differ slightly from Dynare's, the solution agrees within dynatol.f")
+        uses_bytecode(m) || algo in (2, 3) || warn_once(m, "stack_solve_algo=$algo: JDyn has one solver for the stacked system, Newton's method with a sparse LU " *
                      "factorisation (Dynare's stack_solve_algo=0); every value of stack_solve_algo is solved that way")
     end
     o
@@ -1172,6 +1186,7 @@ function _pf_sim1(m::Model, P::PFStacked, endo, exo, periods, o, log, cp=nothing
     X = exo[:, lag+1:lag+periods]
     T, tolf, maxit = periods, o["dynatol.f"], o["simul.maxit"]
     it, converged, err = 1, false, NaN
+    first_iter = Ref{Any}(nothing)
     while !converged && it <= maxit
         res, A = evaluate!(P, Y, y0, yT, X[:, 1:T])
         if o["endogenous_terminal_period"] && it > 1
@@ -1195,6 +1210,7 @@ function _pf_sim1(m::Model, P::PFStacked, endo, exo, periods, o, log, cp=nothing
         else
             cp === nothing || (A = _pf_cp_substitute(m, P, A, Y, y0, yT, X, cp))
             dy = o["simul.robust_lin_solve"] ? _pf_lin_solve_robust(A, res, o["simul.allow_nonfinite_values"]) :
+                 o["stack_solve_algo"] in (2, 3) && !o["lmmcp.status"] ? _pf_lin_solve_iter(A, res, o, first_iter, periods, tolf) :
                                                _pf_lu_solve(A, res, cp === nothing ? _pf_pattern(P, periods) : nothing)
             mdy = reshape(dy, n, T)
             Y = Y .- mdy
