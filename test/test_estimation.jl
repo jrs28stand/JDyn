@@ -405,7 +405,7 @@ end
     @test mc.acceptance_rate ≈ vec(sum(mc.accepted; dims=2)) ./ replic
 end
 
-@testset "kernel uses the prior support; the sampler's proposals respect the estimated_params bounds" begin
+@testset "kernel uses the prior support; with replicate_dynare_bugs the sampler's proposals respect the estimated_params bounds" begin
     # (Dynare: posterior_sampler_core.m checks candidates against the estimated_params bounds, the kernel evaluates with the prior's
     # support; the Octave run smp_case8 of test_samplers.jl shows draws never above rhoa's bound. Earlier JDyn accepted proposals
     # outside the bounds, which this test then asserted.)
@@ -422,9 +422,17 @@ end
     @test isfinite(lp) && lp ≈ JDyn.log_likelihood(est, below) + JDyn.log_prior(est, below)
     V = Diagonal((0.01 .* abs.(est.x0)) .^ 2)
     eps = reshape((cholesky(Matrix(V)).L \ (below - x)), 1, 1, :)
-    mc = JDyn.sample_posterior(est; replic=1, nblocks=1, mode=x, cov=Matrix(V), jscale=1.0, x0=reshape(x, 1, :), innovations=eps, uniforms=fill(1e-300, 1, 1))
-    @test !mc.accepted[1, 1] && mc.draws[1, 1, i] == x[i]                  # 1.007 is below the bound 1.01: rejected, the chain stays
+    # Dynare (registered bug mcmc-estimated-params-bounds, Jacob 8 Dec): the stale posterior_sampler_options.bounds keep the
+    # estimated_params bounds in force, so 1.007 (below 1.01) is rejected and the chain stays
+    mc = JDyn.sample_posterior(est; replic=1, nblocks=1, mode=x, cov=Matrix(V), jscale=1.0, x0=reshape(x, 1, :), innovations=eps,
+                               uniforms=fill(1e-300, 1, 1), replicate_dynare_bugs=true)
+    @test !mc.accepted[1, 1] && mc.draws[1, 1, i] == x[i]
     @test mc.log_posterior[1, 1] ≈ JDyn.log_posterior(est, x; bounds=(plb, pub)) atol = 1e-9
+    # corrected (default, as Dynare's manual and its own comment intend): the sampler uses the prior support, 1.007 is accepted
+    mc2 = JDyn.sample_posterior(est; replic=1, nblocks=1, mode=x, cov=Matrix(V), jscale=1.0, x0=reshape(x, 1, :), innovations=eps,
+                                uniforms=fill(1e-300, 1, 1))
+    @test mc2.accepted[1, 1] && mc2.draws[1, 1, i] ≈ below[i]
+    @test mc2.log_posterior[1, 1] ≈ lp atol = 1e-9
 end
 
 @testset "sampler smoke test and posterior statistics" begin
