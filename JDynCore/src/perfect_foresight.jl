@@ -117,7 +117,6 @@ const PF_SOLVER_KEYS = Dict("tolf" => "dynatol.f", "tolx" => "dynatol.x", "maxit
     "constant_simulation_length" => "pfwee.constant_simulation_length", "noprint" => "noprint",
     "robust_lin_solve" => "simul.robust_lin_solve", "allow_nonfinite_values" => "simul.allow_nonfinite_values",
     "markowitz" => "markowitz", "minimal_solving_periods" => "minimal_solving_periods", "steady_markowitz" => "simul.steady_markowitz",
-    "steady_solve_algo" => "simul.steady_solve_algo",
     "preconditioner" => "simul.preconditioner", "iter_tol" => "simul.iter_tol", "iter_maxit" => "simul.iter_maxit",
     "gmres_restart" => "simul.gmres_restart", "block_diagonal_lu_maxlu" => "simul.block_diagonal_lu_maxlu",
     "block_diagonal_lu_nperiods" => "simul.block_diagonal_lu_nperiods", "block_diagonal_lu_nlu" => "simul.block_diagonal_lu_nlu",
@@ -133,7 +132,7 @@ const PF_DEFAULTS = Dict{String,Any}("dynatol.f" => nothing, "dynatol.x" => 1e-5
     "simul.steady_tolf" => nothing, "simul.steady_solve_algo" => 4, "simul.steady_tolx" => nothing, "simul.steady_maxit" => 50,
     "pfwee.constant_simulation_length" => false, "noprint" => false,
     "simul.robust_lin_solve" => false, "simul.allow_nonfinite_values" => false,
-    "markowitz" => nothing, "minimal_solving_periods" => nothing, "simul.steady_markowitz" => nothing, "simul.steady_solve_algo" => nothing,
+    "markowitz" => nothing, "minimal_solving_periods" => nothing, "simul.steady_markowitz" => nothing,
     "simul.preconditioner" => "first_iter_lu", "simul.iter_tol" => nothing, "simul.iter_maxit" => 500, "simul.gmres_restart" => 100,
     "simul.block_diagonal_lu_maxlu" => 20000, "simul.block_diagonal_lu_nperiods" => 0, "simul.block_diagonal_lu_nlu" => 0,
     "simul.block_diagonal_lu_relu" => 0.5, "simul.incomplete_lu.type" => "ilutp", "simul.incomplete_lu.droptol" => 1e-12,
@@ -181,7 +180,6 @@ function _pf_resolve_options(m::Model, pfwee::Bool, kw)
     _pf_normalize_options!(m, o, given)
     for (st, src) in zip(names, (setup, solver))
         notes = ["$k ($(PF_NOTES[k]))" for k in keys(src) if haskey(PF_NOTES, k) && !(uses_bytecode(m) && k in ("solve_algo", "markowitz", "minimal_solving_periods", "simul.steady_markowitz"))]
-        (!uses_bytecode(m) && haskey(src, "simul.steady_solve_algo")) && push!(notes, "simul.steady_solve_algo (steady_solve_algo: JDyn has one steady-state solver)")
         other = sort([k for k in keys(src) if !haskey(PF_DEFAULTS, k) && !haskey(PF_NOTES, k) && !(k in COSMETIC) && k != "stack_solve_algo"])
         isempty(notes) && isempty(other) ||
             warn_once(m, "perfect_foresight does not act on these $st options from the .mod file: " * join(vcat(sort(notes), other), "; "))

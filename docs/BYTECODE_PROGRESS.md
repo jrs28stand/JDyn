@@ -27,7 +27,7 @@ test/test_bytecode.jl: 89 tests pass (rbc_det5 against Octave, static solvers, m
 
 - `markowitz` of the static solve: `steady(markowitz=...)` / `options_.markowitz` reach the MEX file's `solve_algo=5` for bytecode models
   (`_bc_markowitz`); `markowitz` of `steady` moved from harmless to honoured in `option_policy.jl`. Test with pydyn's Octave fixture
-  (rbc_det5, `steady(solve_algo=5, markowitz=50)`, 1.2e-13 effect). `check(markowitz=...)` is still classed harmless (not honoured).
+  (rbc_det5, `steady(solve_algo=5, markowitz=50)`, 1.2e-13 effect). `check(markowitz=...)` (and any statement but `steady`) still refuses a value other than 0.5.
 - `stack_solve_algo` 2 and 3 on the stacked system (non-bytecode models): `src/iter_solvers.jl` is JDyn's own preconditioned restarted
   GMRES (Arnoldi/MGS, left-preconditioned, Octave's stopping rule on the preconditioned residual estimate) and right-preconditioned
   BiCGStab (true relative residual), with `lin_solve.m`'s logic: first Newton step by the exact LU, later steps iterate with the stale
