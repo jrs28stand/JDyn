@@ -1,6 +1,6 @@
 # Run all test files in one Julia session (each in its own module, as when run alone):
 #   julia --project=. test/runtests.jl [file ...]      (or Pkg.test())
-const ALL_TESTS = ["test_matlab.jl", "test_first_order.jl", "test_examples.jl", "test_loop.jl", "test_moments.jl",
+const ALL_TESTS = ["test_matlab.jl", "test_mech3.jl", "test_first_order.jl", "test_examples.jl", "test_loop.jl", "test_moments.jl",
                         "test_auxiliary.jl", "test_loglinear.jl", "test_review.jl", "test_plotting.jl", "test_korder.jl", "test_moments_order2.jl",
                    "test_occbin.jl", "test_occbin_options.jl", "test_estimation.jl",
                    "test_perfect_foresight.jl", "test_smoother.jl", "test_shock_decomposition.jl", "test_results.jl", "test_matlab_driver.jl", "test_review_findings.jl", "test_review2_findings.jl", "test_results_estimation.jl", "test_perf_seeds.jl",

@@ -500,6 +500,8 @@ end
 
 "Doubling algorithm of Dynare's disclyap_fast MEX file: (x, errorflag)."
 function disclyap_fast(g, v; tol=1e-16, max_iter=2000)
+    # Octave mode: the MEX file's own operations with the reference BLAS (src/octave_mode.jl)
+    octave_exact() && size(g, 1) > 0 && return disclyap_fast_octave(Matrix{Float64}(g), Matrix{Float64}(v), tol; max_iter=Int(max_iter))
     P0, A0 = Matrix{Float64}(v), Matrix{Float64}(g)
     matd, it = 1.0, 1
     while matd > tol && it < max_iter

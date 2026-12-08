@@ -5,20 +5,6 @@
 # products are Octave's (sequential sums, norm_accumulator_2), so that the iterates replay Dynare's under Octave up to the rounding of the
 # likelihood. SolvOpt draws no random numbers. Constrained problems and analytic gradients (grad given) are not ported.
 
-# glibc's pow and log10 (what Octave calls)
-const _LIBM2 = Ref{Any}(nothing)
-function _libm_log10()
-    if _LIBM2[] === nothing
-        _LIBM2[] = try
-            Libdl.dlsym(Libdl.dlopen("libm.so.6"), :log10)
-        catch
-            false
-        end
-    end
-    _LIBM2[]
-end
-_glog10(x::Float64) = (l = _libm_log10(); l === false ? log10(x) : ccall(l, Float64, (Float64,), x))
-
 _sv_dot(a, b) = (s = 0.0; for i in eachindex(a); s += a[i] * b[i]; end; s)
 
 "`apprgrdn.m`: forward-difference gradient with SolvOpt's step rules. Returns (g, fcount)."

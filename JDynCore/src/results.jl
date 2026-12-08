@@ -183,7 +183,7 @@ the Model API (`set_param!(ws.model, ...)`) works too: whichever side changed si
 """
 function _sync_model!(ws)
     m = ws.model
-    pM = vec(Float64.(ws.M_.params))
+    pM = ws.M_.params isa Real ? [Float64(ws.M_.params)] : vec(Float64.(ws.M_.params))      # a one-parameter model: MATLAB hands back a scalar
     length(pM) == length(m.params) || throw(ModelError("M_.params has $(length(pM)) elements, the model has $(length(m.params)) parameters"))
     last = get(ws.state, :params, nothing)
     if last === nothing || !isequal(pM, last)
@@ -194,6 +194,7 @@ function _sync_model!(ws)
         ws.M_.params = _col(m.params)
     end
     S = ws.M_.Sigma_e
+    S isa Real && (S = fill(Float64(S), 1, 1); ws.M_.Sigma_e = S)      # one shock: MATLAB lines hand back a scalar
     size(S) == size(m.Sigma_e) || throw(ModelError("M_.Sigma_e has size $(size(S)), expected $(size(m.Sigma_e))"))
     lastS = get(ws.state, :Sigma_e, nothing)
     if lastS === nothing || !isequal(S, lastS)
@@ -273,6 +274,27 @@ function _with_options(f, ws, kinds)
         m.initval = saved_initval
     end
 end
+"""
+The partial oo_.dr a failed Blanchard-Kahn order condition leaves under noprint (stochastic_solvers.m returns after dyn_first_order_solver has
+built the ordering and the QZ counts): inv_order_var, order_var, state_var, eigval, sdim, edim and empty ghx and ghu. dr.ys is not written: the
+reference's is rounding noise of a steady-state solve JDyn does not reproduce.
+"""
+function _store_partial_dr!(ws, oo::MStruct, eigenvalues)
+    m = ws.model
+    order_var, _, cnt = dr_ordering(m.lead_lag_incidence)
+    D = MStruct()
+    D.inv_order_var = _col(invperm(order_var))
+    D.order_var = _col(order_var)
+    D.ghx = zeros(0, 0); D.ghu = zeros(0, 0)
+    D.state_var = _row(order_var[cnt.nstatic+1:cnt.nstatic+cnt.npred+cnt.nboth])
+    D.eigval = _eigcol(eigenvalues)
+    crit = _optf(ws, "qz_criterium", QZ_CRITERIUM)
+    crit isa Real || (crit = QZ_CRITERIUM)
+    sdim = count(x -> abs(x) < crit, eigenvalues)
+    D.sdim = Float64(sdim); D.edim = Float64(length(eigenvalues) - sdim)
+    oo.dr = D
+end
+
 "Eigenvalues as a column; real when they all are (MATLAB shows those as real too)."
 _eigcol(e) = all(x -> imag(x) == 0, e) ? reshape(Float64.(real.(e)), :, 1) : reshape(ComplexF64.(e), :, 1)
 const _SOLVE_KINDS = ("options_", "check", "stoch_simul", "estimation", "calib_smoother", "steady")   # "options_": the accumulated table stoch_options reads
@@ -378,12 +400,13 @@ function _store_exo_det_dr!(D::MStruct, m::Model, dr::AbstractDict)
     end
     L = Int(ed["exo_det_length"])
     D.exo_det_length = Float64(L)
-    D.ghud = Cell(Any[Matrix{Float64}(x) for x in ed["ghud"]], (L, 1))
+    Lc = max(L, 1)                      # the cells hold their first term also when exo_det_length = 0 (a cell grown by `dr.ghud{1} = ...`)
+    D.ghud = Cell(Any[Matrix{Float64}(x) for x in ed["ghud"]], (Lc, 1))
     if haskey(ed, "ghxud")
-        D.ghxud = Cell(Any[Matrix{Float64}(x) for x in ed["ghxud"]], (L, 1))
-        D.ghuud = Cell(Any[Matrix{Float64}(x) for x in ed["ghuud"]], (L, 1))
-        items = Any[haskey(ed["ghudud"], (j, k)) ? Matrix{Float64}(ed["ghudud"][(j, k)]) : zeros(0, 0) for k in 1:L for j in 1:L]
-        D.ghudud = Cell(items, (L, L))
+        D.ghxud = Cell(Any[Matrix{Float64}(x) for x in ed["ghxud"]], (Lc, 1))
+        D.ghuud = Cell(Any[Matrix{Float64}(x) for x in ed["ghuud"]], (Lc, 1))
+        items = Any[haskey(ed["ghudud"], (j, k)) ? Matrix{Float64}(ed["ghudud"][(j, k)]) : zeros(0, 0) for k in 1:Lc for j in 1:Lc]
+        D.ghudud = Cell(items, (Lc, Lc))
     end
     D
 end
@@ -409,7 +432,7 @@ function stoch_simul!(ws::DynareWorkspace, var_list=String[]; shocks=nothing, rn
             # stoch_simul.m: `if info(1); print_info(info, options_.noprint, options_); return; end` -- print_info raises the error only
             # without noprint; with it a failed steady state or Blanchard-Kahn check ends the command silently (example1_noprint)
             (e isa Union{SteadyStateError,BlanchardKahnError} && _optb(ws, "noprint", false)) || rethrow()
-            e isa BlanchardKahnError && !isempty(e.eigenvalues) && (oo.dr = MStruct(); oo.dr.eigval = _eigcol(e.eigenvalues))
+            e isa BlanchardKahnError && !isempty(e.eigenvalues) && _store_partial_dr!(ws, oo, e.eigenvalues)
         end
     end
     _figures_for_command!(ws, "stoch_simul", Dict{String,Any}("symbol_list" => String.(collect(var_list))), plots, display)     # src/plots_hooks.jl
@@ -708,16 +731,24 @@ Blanchard-Kahn order condition is reported (a warning) and the file goes on; oth
 function check!(ws::DynareWorkspace; options...)
     m = _sync_model!(ws)
     _take_options!(ws, options)
+    solved = nothing
     eig = try
         sol = _with_options(() -> first_order(m), ws, _SOLVE_KINDS)
         _store_params!(ws, sol.params)
+        solved = sol
         sol.eigenvalues
     catch e
         (e isa BlanchardKahnError && !isempty(e.eigenvalues)) || rethrow()
         @warn "check: $(e.msg) (the order condition is NOT verified)"
         e.eigenvalues
     end
-    D = get(ws.oo_, "dr", MStruct())
+    # check.m calls resol: the whole first-order oo_.dr (ys, ordering, ghx, ghu, state_var, gx, Gy, sdim, edim), not only the eigenvalues
+    if solved !== nothing && !_optb(ws, "k_order_solver", false)
+        _store_dr!(ws.oo_, as_dr(solved), m.n_endo; sol=solved)
+        D = ws.oo_.dr
+    else
+        D = get(ws.oo_, "dr", MStruct())
+    end
     D.eigval = _eigcol(eig)
     ws.oo_.dr = D
     ws

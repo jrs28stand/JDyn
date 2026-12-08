@@ -156,7 +156,7 @@ function compute_Pinf_Pstar(mf, T::AbstractMatrix, R::AbstractMatrix, Q::Abstrac
         STinf1 = hcat(zeros(np0 + n, np0), vcat(STinf0, Matrix{Float64}(I, nk, nk), zeros(n - nk, nk)), zeros(np0 + n, n - nk))
         for k in 1:nk
             # sic: Dynare indexes the rows with a logical mask over [indx0; indx]
-            if norm(QTinf[obs, :] * ST[order, k+np0]) < 1e-8
+            if _vnorm(QTinf[obs, :] * ST[order, k+np0]) < 1e-8
                 Pinf[k+np0, k+np0] = 0
             end
         end
@@ -166,7 +166,7 @@ function compute_Pinf_Pstar(mf, T::AbstractMatrix, R::AbstractMatrix, Q::Abstrac
         QT = tmp
     else
         for k in 1:nk
-            if norm(QT[collect(Int, mf), :] * ST[:, k]) < 1e-8
+            if _vnorm(QT[collect(Int, mf), :] * ST[:, k]) < 1e-8
                 Pinf[k, k] = 0
             end
         end

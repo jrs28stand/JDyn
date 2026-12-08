@@ -126,7 +126,7 @@ end
 # complete runs through dynare(): mode_file, MH files, load_mh_file, posterior statistics against Dynare's own output
 function srun(case, d)
     with_logger(NullLogger()) do
-        JDyn.dynare(joinpath(d, "smp_nk.mod"); mcmc_rng=:octave, extra_args=["-DCASE=$case"])
+        JDyn.dynare(joinpath(d, "smp_nk.mod"); mcmc_rng=:octave, replicate_dynare_bugs=true, extra_args=["-DCASE=$case"])
     end
 end
 function sdir()

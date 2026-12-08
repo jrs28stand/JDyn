@@ -587,3 +587,77 @@ function _octave_complex_reject(m::Model, params::Vector{Float64}, exo::Vector{F
         return nothing
     end
 end
+
+# ------------------------------------------------------------------------------------------ lyapunov_solver.m (db / srs)
+"""
+    disclyap_fast_octave(G, V, tol; max_iter=2000) -> (X, errorflag)
+
+The doubling algorithm of Dynare's `disclyap_fast` MEX file (mex/sources/disclyap_fast/disclyap_fast.f08) with the reference BLAS the
+file calls: `Ptmp = A0*P0` and `A1 = A0*A0` by dgemm, `P1 = P0 + Ptmp*A0'` by dgemm with beta = 1, `maxval(abs(P1-P0))` (NaN ignored,
+as gfortran's maxval), the exit test `matd <= tol .or. iter == max_iter` after the first sweep, output `(P0+P0')/2`.
+"""
+function disclyap_fast_octave(G::AbstractMatrix{Float64}, V::AbstractMatrix{Float64}, tol::Real; max_iter::Int=2000)
+    P0 = Matrix{Float64}(V); A0 = Matrix{Float64}(G)
+    iter = 1
+    while true
+        Ptmp = _rdgemm('N', 'N', A0, P0)
+        P1 = _rdgemm_acc('N', 'T', Ptmp, A0, P0)
+        A1 = _rdgemm('N', 'N', A0, A0)
+        matd = -Inf; seen = false
+        for k in eachindex(P1)
+            d = abs(P1[k] - P0[k])
+            isnan(d) && continue
+            seen = true
+            d > matd && (matd = d)
+        end
+        seen || (matd = NaN)
+        P0 = P1; A0 = A1
+        iter += 1
+        (matd <= tol || iter == max_iter) && break
+    end
+    iter == max_iter && return fill(NaN, size(P0)), true
+    (P0 .+ P0') ./ 2, false
+end
+
+"""
+`lyapunov_solver.m` with `lyapunov_srs`: `chol_Q = R*chol(Q,'lower'); R_P = dlyapchol(T,chol_Q); P = R_P'*R_P` (the Octave control package's
+dlyapchol is SLICOT's SB03OD). Octave stops where Q is not positive definite or the package is missing; so does this.
+"""
+function lyapunov_srs(T::AbstractMatrix{Float64}, R::AbstractMatrix{Float64}, Q::AbstractMatrix{Float64}; oct::Bool=octave_exact())
+    Qm = Matrix{Float64}(Q)
+    L = if ref_available()
+        F, info = _rpotrf(Matrix(LowerTriangular(Qm)), 'L')
+        info == 0 || throw(EstimationError("chol: input matrix must be positive definite (lyapunov=square_root_solver)"))
+        Matrix(LowerTriangular(F))
+    else
+        C = cholesky(Symmetric(Qm, :L); check=false)
+        issuccess(C) || throw(EstimationError("chol: input matrix must be positive definite (lyapunov=square_root_solver)"))
+        Matrix(C.L)
+    end
+    chol_Q = oct ? omtimes(R, L) : R * L
+    out = sb03od_discrete(T, chol_Q)
+    out === nothing && throw(EstimationError("lyapunov=square_root_solver needs SLICOT's SB03OD (libslicot of Octave's control package) and the reference LAPACK; they were not found"))
+    U, scale, info = out
+    info == 0 || throw(EstimationError("dlyapchol: SB03OD returned info = $info"))
+    scale < 1 && @warn "dlyapchol: solution scaled by $scale to prevent overflow"
+    oct ? omtimes(U, U; ta=true, same=true) : U' * U
+end
+
+"""
+    lyapunov_solver(T, R, Q, QQ; db, srs, doubling_tol, qz_criterium, lyapunov_complex_threshold, oct) -> P
+
+`matrix_solver/lyapunov_solver.m` in the order Dynare tests the options: `lyapunov_db` (doubling, the Schur method when it fails),
+`lyapunov_srs` (square root solver), else `lyapunov_symm.m`. `QQ` is `R*Q*R'` as the caller formed it. `lyapunov_fp` is refused earlier.
+"""
+function lyapunov_solver(T::AbstractMatrix{Float64}, R::AbstractMatrix{Float64}, Q::AbstractMatrix{Float64}, QQ::AbstractMatrix{Float64};
+                         db::Bool=false, srs::Bool=false, doubling_tol::Real=1e-16, qz_criterium::Real, lyapunov_complex_threshold::Real=1e-15,
+                         oct::Bool=octave_exact())
+    if db
+        P, err = oct ? disclyap_fast_octave(T, QQ, doubling_tol) : disclyap_fast(T, QQ; tol=doubling_tol)
+        err || return P
+    elseif srs
+        return lyapunov_srs(T, R, Q; oct=oct)
+    end
+    oct ? lyapunov_symm_octave(T, QQ; qz_criterium=qz_criterium, lyapunov_complex_threshold=lyapunov_complex_threshold) :
+          lyapunov_symm(T, QQ; qz_criterium=qz_criterium, complex_threshold=lyapunov_complex_threshold)[1]
+end

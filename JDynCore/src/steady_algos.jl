@@ -11,7 +11,7 @@ function _trust_region_f08!(x::Vector{Float64}, fv, jac; tolx, tolf, maxiter, fa
     maxslowiter = 15
     niter = 1; ncsucc = 0; ncslow = 0; info = 0
     fvec = fv(x); fjac = jac(x)
-    fn = norm(fvec)
+    fn = _vnorm(fvec)
     jcn = vec(sqrt.(sum(abs2, fjac; dims=1)))
     recompute_gn = true
     gn = zeros(length(x))
@@ -26,24 +26,24 @@ function _trust_region_f08!(x::Vector{Float64}, fv, jac; tolx, tolf, maxiter, fa
         else
             dg = max.(0.1 .* dg, jcn)
         end
-        xnorm = norm(dg .* x)
+        xnorm = _vnorm(dg .* x)
         niter == 1 && (delta = (xnorm > 0 ? xnorm : 1.0) * factor)
         if recompute_gn
             gn = _f08_gauss_newton(fjac, fvec)
         end
         recompute_gn = false
         p = -_dogleg_f08(fjac, fvec, dg, delta, gn)
-        pnorm = norm(dg .* p)
+        pnorm = _vnorm(dg .* p)
         x2 = x .+ p
         fvec2 = fv(x2)
-        fn2 = norm(fvec2)
+        fn2 = _vnorm(fvec2)
         if fn2 < tolf
             x .= x2
             info = 1
             continue
         end
         actred = fn2 < fn ? 1 - (fn2 / fn)^2 : -1.0
-        t = norm(fvec .+ fjac * p)
+        t = _vnorm(fvec .+ fjac * p)
         prered = t < fn ? 1 - (t / fn)^2 : 0.0
         ratio = prered > 0 ? actred / prered : 0.0
         niter == 1 && (delta = min(delta, pnorm))
@@ -63,20 +63,20 @@ function _trust_region_f08!(x::Vector{Float64}, fv, jac; tolx, tolf, maxiter, fa
             x .= x2
             fvec = fv(x); fjac = jac(x)
             recompute_gn = true
-            fn = norm(fvec)
+            fn = _vnorm(fvec)
             jcn = vec(sqrt.(sum(abs2, fjac; dims=1)))
             if any(isnan, fvec) || any(isnan, fjac)
                 x .= x0
                 fvec = fv(x); fjac = jac(x)
                 recompute_gn = true
-                fn = norm(fvec)
+                fn = _vnorm(fvec)
                 jcn = vec(sqrt.(sum(abs2, fjac; dims=1)))
                 delta /= 2
                 ncslow += 1
                 niter += 1
                 continue
             end
-            xnorm = norm(dg .* x)
+            xnorm = _vnorm(dg .* x)
         end
         ncslow += 1
         actred >= 0.001 && (ncslow = 0)
@@ -109,16 +109,16 @@ end
 
 "The double dogleg of `trust_region.f08` given the Gauss-Newton direction `gn`."
 function _dogleg_f08(r, b, d, delta, gn)
-    xn = norm(d .* gn)
+    xn = _vnorm(d .* gn)
     xn <= delta && return copy(gn)
     s = (r' * b) ./ d
-    sn = norm(s)
+    sn = _vnorm(s)
     if sn > 0
         s = s ./ sn ./ d
-        tn = norm(r * s)
+        tn = _vnorm(r * s)
         snm = sn / tn^2
         if snm < delta
-            bn = norm(b); dxn = delta / xn; snmd = snm / delta
+            bn = _vnorm(b); dxn = delta / xn; snmd = snm / delta
             tmp = (bn / sn) * (bn / xn) * snmd
             alpha = dxn * (1 - snmd^2) / (tmp - dxn * snmd^2 + sqrt((tmp - dxn)^2 + (1 - dxn^2) * (1 - snmd^2)))
         else
@@ -146,7 +146,7 @@ function _block_trust_region(fun, jac, x0::Vector{Float64}, fvec0::Vector{Float6
             rows = j1[r[i]:r[i+1]-1]
             cols = j2[s[i]:s[i+1]-1]
             if length(rows) != length(cols)
-                norm(fvec0[rows]) < tolf && continue
+                _vnorm(fvec0[rows]) < tolf && continue
                 throw(SteadyStateError("DYNARE_SOLVE (solve_algo=13): the Dulmage-Mendelsohn decomposition returned a non-square block. This means that the Jacobian is singular. You may want to try another value for solve_algo."))
             end
             function fsub(z)

@@ -311,6 +311,8 @@ One draw from the priors truncated to [lb, ub] (`@dprior/draw.m`): uniform prior
 numbers with an OctaveRNG), the others by the inverse CDF of one uniform each (Dynare uses `gamrnd` etc., which cannot be replayed).
 """
 function prior_draw(p::Prior, lb::AbstractVector, ub::AbstractVector, r)
+    # a recording of Octave's randg/rande is active (src/replay.jl): Dynare's own call order and shapes (@dprior/draw.m)
+    replay_current() === nothing || return prior_draw_dynare(p, lb, ub, r)
     n = length(p.shape)
     x = fill(NaN, n)
     oob(idx) = [i for i in idx if x[i] > ub[i] || x[i] < lb[i]]
@@ -361,7 +363,7 @@ end
 `set_mcmc_jumping_covariance.m`: `hessian` keeps the inverse Hessian at the mode, `prior_variance` the inverse of the matrix of
 inverse prior variances, `identity_matrix` the identity, anything else names a .mat file with a matrix `jumping_covariance`.
 """
-function set_mcmc_jumping_covariance(invhess, n::Int, kind::AbstractString, est::Estimation; base_dir=est.model.mod_dir)
+function set_mcmc_jumping_covariance(invhess, n::Int, kind::AbstractString, est::Estimation; base_dir=est.model.mod_dir, replicate_dynare_bugs::Bool=false)
     kind == "hessian" && return invhess
     if kind == "prior_variance"
         any(isinf, est.prior.p2) && throw(EstimationError("dynare_estimation_1: Infinite prior variances detected. You cannot use the prior variances as the proposal density, if some variances are Inf."))
@@ -384,7 +386,10 @@ function set_mcmc_jumping_covariance(invhess, n::Int, kind::AbstractString, est:
         throw(EstimationError("dynare_estimation_1: 'jumping_covariance' matrix (loaded from $kind.mat) must be square and have $n rows and columns!"))
     _ispd(hess) || throw(EstimationError("dynare_estimation_1: Specified 'MCMC_jumping_covariance' is not positive definite!"))
     hsd = sqrt.(diag(hess))
-    inv(hess ./ (hsd * hsd')) ./ (hsd * hsd')
+    inverted = inv(hess ./ (hsd * hsd')) ./ (hsd * hsd')
+    # Dynare reads the file as a Hessian and inverts it, although the manual says it holds the covariance matrix
+    isapprox(inverted, hess; rtol=1e-12, atol=0.0) && return hess
+    dynare_bug("mcmc-jumping-covariance-file", replicate_dynare_bugs) ? inverted : hess
 end
 
 # ---------------------------------------------------------------------------------------------------- tuning the scale
@@ -637,7 +642,7 @@ function multimodal_directions(theta, modes, r)
     n = length(modes)
     dist = [sqrt(sum(abs2, theta .- m)) for m in modes]
     im = argmin(dist)
-    cols = [(modes[j] .- modes[im]) ./ norm(modes[j] .- modes[im]) for j in 1:n if j != im]
+    cols = [(modes[j] .- modes[im]) ./ _vnorm(modes[j] .- modes[im]) for j in 1:n if j != im]
     V1 = reduce(hcat, cols)
     perm = octave_randperm(r, n - 1)
     V1[:, perm]
