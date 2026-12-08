@@ -70,3 +70,17 @@ unchanged, oo_ as a copy. Two fixes it needed: a one-parameter or one-shock mode
 and `options_.varlist` (set by dynare_estimation.m to the checked list, so all endogenous variables under consider_all_endogenous) is now what
 `compute_moments_varendo('prior', ...)` uses by default instead of varobs. moments/fs2000_post_moments: match (single run, Octave RNG and exact mode).
 Tests: test_matlab, test_posterior, test_moments and test_mech3 pass.
+
+## B3 partial-file worklist
+Done (each checked by running the file's .mod in the dev runner against the reference's fields; the acceptance worker was not started again because of the memory rule, so the verdicts are for main to re-run):
+- varexo_det with exo_det_length=0: dr.ghud{1} (and ghxud{1}, ghuud{1}, ghudud{1,1} at order 2) exist as in stochastic_solvers.m (varexo_det.jl, results.jl).
+- Partial oo_.dr on a Blanchard-Kahn failure under noprint (example1_noprint): order_var, inv_order_var, state_var, empty ghx/ghu, eigval, sdim, edim
+  (`_store_partial_dr!`). dr.ys is not written: the reference's is rounding noise (-2e-9) of a steady-state solve.
+- `check` stores the whole first-order oo_.dr as resol does (occbin/model_borrcon/borrcon*, examples/occbin/rbc_occbin: ordering, ys, ghx, ghu, gx,
+  Gy, sdim, edim now equal the reference's fields).
+- SMC and mh_posterior_mode_estimation: oo_.posterior.optimization.{mode,Variance,log_density} = [] (particle/dsge_base_*).
+- compute_moments_varendo('prior') takes options_.varlist = the estimation's checked list (consider_all_endogenous).
+- Regression found and fixed on the way: posterior_smoother_statistics popped replicate_dynare_bugs from the smoother's options (lost the -Inf auxiliaries of
+  test_parity2_results sm_ll_aux); the scalar-params guard in `_sync_model!` must not change the vector case.
+Open: PosteriorIRF variable list, DSGE-VAR posterior_mode fields and Smoother.Trend length (90 vs 94), posterior smoother keeping a classical oo_.Smoother's
+fields, SMC Smoother/dr output (dsge_base_HSSMC: the draws themselves differ, not a field list).
