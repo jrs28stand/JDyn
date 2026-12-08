@@ -356,6 +356,20 @@ function _prior_th_moments(est::Estimation, theta::AbstractVector, ivar::Vector{
     mean_, Matrix{Float64}(gamma[1]), sol, Sigma
 end
 
+"`get_error_message.m` for the codes `_prior_solve_info` returns (the residuals of codes 20 and 21 are not available here)."
+function _info_message(info::Int, est::Estimation)
+    info == 3 ? "Blanchard & Kahn conditions are not satisfied: no stable equilibrium." :
+    info == 4 ? "Blanchard & Kahn conditions are not satisfied: indeterminacy." :
+    info == 5 ? "Blanchard & Kahn conditions are not satisfied: indeterminacy due to rank failure." :
+    info == 6 ? "The Jacobian matrix evaluated at the steady state contains elements that are not real or are infinite." :
+    info == 7 ? "One of the eigenvalues is close to 0/0 (the absolute value of numerator and denominator is smaller than qz_zero_threshold). If you believe that the model has a unique solution you can try to reduce the value of qz_zero_threshold." :
+    info == 20 ? "Impossible to find the steady state. Either the model doesn't have a steady state, there are an infinity of steady states, or the guess values are too far from the solution" :
+    info == 21 ? "The steady state is complex" :
+    info == 22 ? "The steady state has NaNs or Inf." :
+    info == 24 ? "Parameters have been updated in the steadystate routine and some are NaNs or Inf." :
+    info == 26 ? "The loglinearization of the model cannot be performed, because the steady state is not strictly positive." : "see get_error_message.m"
+end
+
 function _prior_moments_at_mode(ws, est::Estimation)
     x = prior_mode(est.prior)
     k = isnan.(x)
@@ -363,7 +377,7 @@ function _prior_moments_at_mode(ws, est::Estimation)
     info = _prior_solve_info(est, x)
     if info != 0
         println()
-        println("Cannot solve the model on the prior mode (info = $info)")
+        println("Cannot solve the model on the prior mode (info = $info, $(_info_message(info, est)))")
         println()
         return nothing
     end
@@ -392,9 +406,11 @@ end
 "The draws of the prior_draws files in file and row order: `(theta, info)` of every row."
 function _prior_draws_from_files(m::Model, npar::Int)
     P = Vector{Vector{Float64}}(); I = Int[]
+    numeric = false
     for f in _prior_draw_files(m)
         pd = MAT.matread(f)["pdraws"]
-        if pd isa AbstractMatrix{Float64}
+        numeric = pd isa AbstractMatrix{Float64}
+        if numeric
             for j in axes(pd, 1)
                 push!(P, Float64.(pd[j, 1:npar])); push!(I, Int(pd[j, end]))
             end
@@ -404,14 +420,14 @@ function _prior_draws_from_files(m::Model, npar::Int)
             end
         end
     end
-    P, I
+    P, I, numeric
 end
 
 function _prior_distribution(ws, est::Estimation, want_moments::Bool, want_irfs::Bool)
     m = est.model
     n = orig_endo_nbr(m)
     nsim = Int(_optf(ws, "prior_mc", 20000.0))
-    P, I = _prior_draws_from_files(m, est.n)
+    P, I, _ = _prior_draws_from_files(m, est.n)
     ivar = collect(1:n)
     out = Pair{String,Any}[]
     F = S = nothing
@@ -614,14 +630,17 @@ function _prior_theoretical_moments(ws, est::Estimation, var_list::Vector{String
     defn = joinpath(prior_directory(m), "definition.mat")
     stale = !isempty(files) && isfile(defn) && mtime(defn) > mtime(files[end])
     isdir(joinpath(prior_directory(m), "draws")) || println("check_prior_analysis_data:: Can't find any prior draws file!")
-    local ok
-    if isempty(files) || stale
-        res = prior_sampler!(ws, est, _prior_drsave(ws, est))
-        ok = res.params[res.info .== 0, :]
-    else
-        P, I = _prior_draws_from_files(m, est.n)
-        ok = isempty(P) ? zeros(0, est.n) : permutedims(reduce(hcat, P[I .== 0]))
-    end
+    isempty(files) || stale ? prior_sampler!(ws, est, _prior_drsave(ws, est)) : nothing
+    P, I, numeric = _prior_draws_from_files(m, est.n)
+    bugs = _optb(ws, "replicate_dynare_bugs", false)
+    # dsge_simulated_theoretical_covariance.m reads the draws files as `temp.pdraws{linee,1}` / `dr = temp.pdraws{linee,2}`: it stops on a file
+    # without decision rules (numeric pdraws) and at the first draw that did not solve (its decision rule is empty, or the INFO code)
+    numeric && dynare_bug("prior-moments-no-saved-dr", bugs) &&
+        throw(EstimationError("compute_moments_varendo: matrix cannot be indexed with { (dsge_simulated_theoretical_covariance reads pdraws{linee,1} of a prior_draws file written without decision rules: they did not fit in options_.MaximumNumberOfMegaBytes)"))
+    k = findfirst(!=(0), I)
+    k !== nothing && dynare_bug("prior-moments-failed-draws", bugs) &&
+        throw(EstimationError("compute_moments_varendo: $(k == 1 ? "scalar" : "matrix") cannot be indexed with . (th_autocovariances reads the decision rule of prior draw $k, which did not solve the model: info = $(I[k]))"))
+    ok = isempty(P) ? zeros(0, est.n) : permutedims(reduce(hcat, P[I .== 0]))
     V = _prior_varlist(ws, est)
     miss = [v for v in var_list if !(v in V)]
     isempty(miss) || throw(EstimationError("compute_moments_varendo: $(miss[1]) is not in options_.varlist (the variables whose moments the prior draws are processed for)"))
@@ -660,7 +679,7 @@ bi!("compute_moments_varendo") do I, a, nout
     oo = clone(a[4])
     haskey(oo, "PriorTheoreticalMoments") && delete!(oo, "PriorTheoreticalMoments")
     println("Estimation::compute_moments_varendo: I'm computing endogenous moments (this may take a while)... ")
-    order = Int(_optf(ws, "order", 1.0))
+    order = Int(_optf(ws, "order", 2.0))               # Dynare's default options_.order is 2
     if order == 1
         if _optb(ws, "one_sided_hp_filter", false)
             println("Estimation::compute_moments_varendo: theoretical moments incompatible with one-sided HP filter. Skipping computations.")
