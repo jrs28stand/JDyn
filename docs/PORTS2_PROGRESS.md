@@ -97,3 +97,9 @@ never produces INFO = 1).
 
 Not done in this item: `prior plot` figures are emitted through the estimation figure code (`prior_figures`), not compared with Octave's;
 `compute_moments_varendo('posterior', ...)` called by hand from a .mod file is refused (the estimation command computes the posterior moments).
+
+## Acceptance outcomes (ports2)
+
+- gsa/ls2003a: match.
+- gsa/ls2003prior: match (compared with accept_compare, scope accept_scope_jdyn.json).
+- moments/fs2000_post_moments: still refused. After the `restore!` relaxation (M_ views H, Correlation_matrix, Correlation_matrix_ME are accepted when they equal the host's current views, so `M_=set_parameters_locally(M_,...)` loops interpret), the remaining blocker is the function-form `[info, oo_, options_, M_] = stoch_simul(M_, options_, oo_, var_list_)`. It is not implemented; no other corpus file needs it.
