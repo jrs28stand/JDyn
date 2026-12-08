@@ -262,7 +262,7 @@ after the presample (Inf if singular) and the per-period values (halved, as Dyna
 """
 function kalman_filter(Y::AbstractMatrix, a::AbstractVector, P::AbstractMatrix, T::AbstractMatrix, QQ::AbstractArray,
                        H::AbstractMatrix, z::AbstractVector{<:Integer}; kalman_tol=1e-10, riccati_tol=1e-6, presample=0,
-                       rescale=false, diffuse_periods=0, data_index=nothing, no_more_missing=1)
+                       rescale=false, diffuse_periods=0, data_index=nothing, no_more_missing=1, zflag::Bool=false)
     pp, smpl = size(Y)
     Tt = T'
     lik = zeros(smpl)
@@ -360,7 +360,14 @@ function kalman_filter(Y::AbstractMatrix, a::AbstractVector, P::AbstractMatrix, 
         log_dF, iF = res
         lik[t] = log_dF + _oct_quad(v, iF) + length(zt) * LOG2PI
         K = mm_(P[:, zt], iF)
-        P = oct ? mm_(mm_(T, P - mm_(K, P[zt, :])), Tt) + _qq(QQ, t) : T * (P - K * P[zt, :]) * Tt + _qq(QQ, t)
+        if oct && zflag
+            # dsge_likelihood.m sets Zflag = 1 (Z a selection matrix) after the diffuse initialisation: kalman_filter.m forms
+            # (K*Z)*P, a sum over the states in their order (K*P(Z,:) sums over the observations in theirs)
+            KZ = zeros(size(P, 1), size(P, 1)); KZ[:, zt] = K
+            P = mm_(mm_(T, P - mm_(KZ, P)), Tt) + _qq(QQ, t)
+        else
+            P = oct ? mm_(mm_(T, P - mm_(K, P[zt, :])), Tt) + _qq(QQ, t) : T * (P - K * P[zt, :]) * Tt + _qq(QQ, t)
+        end
         a = mv_(T, a + mv_(K, v))
         if ndims(QQ) == 2 && (!missing_obs || t >= no_more_missing)
             Kv = vec(K)
@@ -647,6 +654,9 @@ function univariate_kalman_filter_d(Y::AbstractMatrix, a::AbstractVector, Pinf::
                                     T::AbstractMatrix, QQ::AbstractArray, Hdiag::AbstractVector, Z::AbstractMatrix;
                                     kalman_tol=1e-10, diffuse_kalman_tol=1e-6, presample=0, data_index=nothing)
     pp, smpl = size(Y)
+    (octave_exact() && !(QQ isa AbstractArray{<:Any,3})) &&
+        return _univariate_kalman_filter_d_octave(Y, a, Pinf, Pstar, T, QQ, Hdiag, Z; kalman_tol=kalman_tol,
+                                                  diffuse_kalman_tol=diffuse_kalman_tol, presample=presample, data_index=data_index)
     Tt = T'
     dlik = zeros(smpl)
     a = Vector{Float64}(a); Pinf = Matrix{Float64}(Pinf); Pstar = Matrix{Float64}(Pstar)
@@ -682,6 +692,55 @@ function univariate_kalman_filter_d(Y::AbstractMatrix, a::AbstractVector, Pinf::
         Pstar = T * Pstar * Tt + _qq(QQ, t)
         Pinf = T * Pinf * Tt
         new_rank > 0 && (new_rank = rank_(Z * Pinf * Z'))
+        t += 1
+    end
+    t > smpl && return NaN, dlik, a, Pstar
+    dlik = 0.5 .* dlik[1:s]
+    _seqsum(@view dlik[presample+1:end]), dlik, a, Pstar
+end
+
+# Octave mode: univariate_kalman_filter_d.m statement for statement (pydyn: Pstar's update associates as the m-file does, outer
+# products of a column and a row are single multiplications; Z's rows select exactly; products of T by the reference BLAS; rank by
+# dgesvd; glibc log; the per-period sums in observation order).
+function _univariate_kalman_filter_d_octave(Y, a, Pinf, Pstar, T, QQ, Hdiag, Z; kalman_tol, diffuse_kalman_tol, presample, data_index)
+    pp, smpl = size(Y)
+    T = Matrix{Float64}(T); QQ = Matrix{Float64}(QQ); Z = Matrix{Float64}(Z)
+    a = Vector{Float64}(a); Pinf = Matrix{Float64}(Pinf); Pstar = Matrix{Float64}(Pstar)
+    mt(A, B; tb=false) = omtimes(Matrix{Float64}(A), Matrix{Float64}(B); tb=tb)
+    l2pi = _mlog(2 * pi)
+    dlik = zeros(smpl)
+    newrank = _orank(Pinf, diffuse_kalman_tol)
+    t = 1; s = 0
+    while newrank > 0 && t <= smpl
+        s = t
+        d = data_index === nothing ? (1:pp) : data_index[t]
+        for di in d
+            Zi = Z[di, :]
+            pe = Y[di, t] - _rddot(Zi, a)
+            ZP = vec(omtimes(reshape(Zi, 1, :), Pstar))
+            Fstar = _rddot(ZP, Zi) + Hdiag[di]
+            Finf = _rddot(vec(omtimes(reshape(Zi, 1, :), Pinf)), Zi)
+            Kstar = vec(omtimes(Pstar, Zi))
+            if Finf > diffuse_kalman_tol && newrank > 0
+                Kinf = vec(omtimes(Pinf, Zi))
+                KF = Kinf ./ Finf
+                a = a .+ KF .* pe
+                row = KF .* (Fstar / Finf)
+                Pstar = ((Pstar .+ Kinf .* row') .- Kstar .* KF') .- KF .* Kstar'
+                Pinf = Pinf .- Kinf .* KF'
+                dlik[s] += _mlog(Finf) + l2pi
+            elseif Fstar > kalman_tol
+                dlik[s] += _mlog(Fstar) + (pe * pe / Fstar) + l2pi
+                a = a .+ Kstar .* (pe / Fstar)
+                Pstar = Pstar .- Kstar .* (Kstar ./ Fstar)'
+            elseif Fstar < 0 || Finf < 0
+                return NaN, dlik[1:s], a, Pstar
+            end
+        end
+        a = vec(omtimes(T, a))
+        Pstar = mt(mt(T, Pstar), T; tb=true) .+ QQ
+        Pinf = mt(mt(T, Pinf), T; tb=true)
+        newrank > 0 && (newrank = _orank(mt(mt(Z, Pinf), Z; tb=true), diffuse_kalman_tol))
         t += 1
     end
     t > smpl && return NaN, dlik, a, Pstar

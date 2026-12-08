@@ -323,7 +323,8 @@ function oinv(A::AbstractMatrix{Float64})
     n = size(A, 1)
     n == 0 && return zeros(0, 0)
     n == 1 && return fill(1.0 / A[1], 1, 1)
-    all(isfinite, A) || return fill(NaN, size(A))
+    # Octave 8.4 (checked): inv of a matrix with a NaN is all NaN, with an Inf (and no NaN) all Inf (rcond 0)
+    all(isfinite, A) || return fill(any(isnan, A) ? NaN : Inf, size(A))
     n < _OLA_KMAX + 1 || return inv(A)
     iA = octave_inv_det_rcond(A, true)[3]
     iA === nothing ? fill(Inf, size(A)) : iA

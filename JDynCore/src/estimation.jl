@@ -464,6 +464,11 @@ function _set_inv_hessian!(mode::ModeResult, hh::AbstractMatrix)
         end
     elseif all(isfinite, hh)
         mode.inv_hessian_dyn = dynare_inverse_hessian(hh)
+    else
+        # dynare_estimation_1.m inverts whatever hh is: Octave's inv of a matrix with a NaN is all NaN, with an Inf all Inf
+        dg = diag(hh)
+        S = all(>=(0), dg) ? hh ./ (sqrt.(dg) * transpose(sqrt.(dg))) : hh ./ (sqrt.(complex.(dg)) * transpose(sqrt.(complex.(dg))))
+        mode.inv_hessian_dyn = fill(any(isnan, S) ? NaN : Inf, size(hh))
     end
     mode
 end
@@ -1334,7 +1339,7 @@ function _dsge_likelihood_body(est::Estimation, theta::AbstractVector; bounds=(e
         het && throw(EstimationError("heteroskedastic_filter with correlated measurement errors is not supported"))
         Z, Te, Qe, Re, Pe, Pie = _expand_for_univariate(T, R, Q, P_, Pinf_, _measurement_matrix(est, mm), Hm)
         expanded = true
-        Zu, Tu, Qu, Ru, QQu, Hdiag = Z, Te, Qe, Re, Re * Qe * Re', zeros(pp)
+        Zu, Tu, Qu, Ru, QQu, Hdiag = Z, Te, Qe, Re, (oct ? omtimes(omtimes(Re, Qe), Re; tb=true) : Re * Qe * Re'), zeros(pp)
         Pe, Pie
     end
     if o["lik_init"] == 1
@@ -1386,7 +1391,8 @@ function _dsge_likelihood_body(est::Estimation, theta::AbstractVector; bounds=(e
         end
     elseif algo == 1 || algo == 3
         LIK, lik = kalman_filter(Ys, a, P, T, het ? QQf[:, :, dp+1:end] : QQ, Hm, z; kalman_tol=kt, riccati_tol=rt, presample=pre, diffuse_periods=dp,
-                                 data_index=di, no_more_missing=nmm, rescale=o["rescale_prediction_error_covariance"])
+                                 data_index=di, no_more_missing=nmm, rescale=o["rescale_prediction_error_covariance"],
+                                 zflag=o["lik_init"] == 3)
         if isinf(LIK)
             o["use_univariate_filters_if_singularity_is_detected"] || return reject(50, 0.1, "the forecast-error covariance is singular (info 50)")
             algo = algo == 1 ? 2 : 4
