@@ -1712,8 +1712,10 @@ function _pf_core_bytecode(s::PFSim, endo, exo, ss, xss, periods, cp)
     end
     exo_t = Matrix{Float64}(transpose(exo))
     if algo in (1, 6)
+        s.solver = block ? "bytecode block LBJ" : "bytecode LBJ"
         return _pf_lbj_bytecode(s, endo, exo, ss, periods, block)
     end
+    s.solver = block ? "bytecode block (Dynare's MEX file)" : "bytecode (Dynare's MEX file)"
     y, success = bytecode_simulate(m, endo, exo_t, s.params, ss, periods; stack_solve_algo=algo, tolf=o["dynatol.f"], maxit=o["simul.maxit"],
                                    markowitz=o["markowitz"], minimal_solving_periods=o["minimal_solving_periods"],
                                    solve_algo=get(o, "solve_algo", nothing) === nothing ? _bc_solve_algo(m) : Int(o["solve_algo"]), block=block, verbose=s.verbose)
