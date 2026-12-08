@@ -98,7 +98,7 @@ function solve_linear_re_octave(fm, f0, fp, fu, lli::AbstractMatrix{<:Integer}; 
         ss, tt, w, sdim, eig, info1 = omjdgges(E, D, Float64(qz_criterium), Float64(qz_zero_threshold))
         if info1 != 0
             info1 == -30 && throw(BlanchardKahnError("one of the generalised eigenvalues is close to 0/0 (the model has a singularity: Dynare's error 7)"))
-            throw(BlanchardKahnError("generalised Schur decomposition failed (LAPACK dgges info=$info1)"))
+            throw(BlanchardKahnError("generalised Schur decomposition failed (LAPACK dgges info=$info1, n=$nd)"))
         end
     else
         ss = tt = w = zeros(0, 0); sdim = 0; eig = ComplexF64[]
@@ -263,8 +263,21 @@ function _octm_lines(path)
     out = String[]
     for line in eachline(path)
         mt = match(r"^\s*(T|residual|g1_v)\((\d+)\)\s*=\s*(.*);\s*$", line)
-        mt === nothing && continue
-        rhs = mt.captures[3]
+        lhs = mt === nothing ? nothing : "$(mt.captures[1])[$(mt.captures[2])]"
+        if mt === nothing
+            # other assignments: the preprocessor's temporaries for long expressions (paren32_tmp_var_k) become locals; the
+            # bookkeeping of the generated functions is skipped; anything else (external functions: TEF_0 = f(...), ...) cannot
+            # be translated and the model keeps the functions of the Julia output
+            ma = match(r"^\s*([A-Za-z_]\w*)\s*=\s*(.*);\s*$", line)
+            ma === nothing && continue
+            nm = ma.captures[1]
+            nm in ("T_order", "T", "residual", "g1_v", "g1") && continue
+            occursin(r"^paren\d+_tmp_var_\d+$", nm) || return nothing
+            mt = ma; lhs = nm
+            rhs = ma.captures[2]
+        else
+            rhs = mt.captures[3]
+        end
         rhs = replace(rhs, r"\b(y|x|params|T|steady_state)\((\d+)\)" => s"\1[\2]")
         rhs = replace(rhs, r"\bgetPowerDeriv\(" => "get_power_deriv(", r"\bnormcdf\(" => "__mnormcdf(", r"\bnormpdf\(" => "__mnormpdf(",
                       "~=" => "!=")
@@ -273,7 +286,7 @@ function _octm_lines(path)
             f.captures[1] in _OCTM_ALLOWED || return nothing
         end
         occursin(r"\b(y|x|params|T|steady_state)\(", rhs) && return nothing
-        push!(out, "$(mt.captures[1])[$(mt.captures[2])] = $rhs")
+        push!(out, "$lhs = $rhs")
     end
     out
 end

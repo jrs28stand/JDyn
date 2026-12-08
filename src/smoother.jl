@@ -977,7 +977,7 @@ function _smooth_linear(m::Model, data=nothing; sol=nothing, estimation=nothing,
             ST, Qx, R1, Zx = _blkdiag(G, zeros(pp, pp)), _blkdiag(Q, Hme), _blkdiag(Hs, Matrix{Float64}(I, pp, pp)), [Z Matrix{Float64}(I, pp, pp)]
             my_mf = findall(vec(any(Zx .!= 0; dims=1)))
         end
-        Pstar, Pinf = compute_Pinf_Pstar(my_mf, ST, R1, Qx, qz)
+        Pstar, Pinf = _pinf_pstar_dr(m, my_mf, ST, R1, Qx, qz; sorted_obs=expanded)
     end
     a_init = _initial_state(m, sol, params, loglinear)
     a_pred = a_zero = nothing
@@ -1021,7 +1021,7 @@ function _smooth_linear(m::Model, data=nothing; sol=nothing, estimation=nothing,
             Qx = _blkdiag(Q, Hme)
             R1 = _blkdiag(Hs, Matrix{Float64}(I, pp, pp))
             if algo == 4
-                Pstar, Pinf = compute_Pinf_Pstar(mf, ST, R1, Qx, qz)
+                Pstar, Pinf = _pinf_pstar_dr(m, mf, ST, R1, Qx, qz)
             else
                 Pstar = _blkdiag(Pstar, Hme)
                 Pinf === nothing || (Pinf = _blkdiag(Pinf, zeros(pp, pp)))
@@ -1098,6 +1098,25 @@ function _smooth_linear(m::Model, data=nothing; sol=nothing, estimation=nothing,
         parameter_set=pset, theta=theta === nothing ? nothing : Vector{Float64}(theta), params=params,
         Sigma_e=Q, me_cov=Hme, solution=sol, sample=obs, first_obs=first)
     res
+end
+
+"""
+`compute_Pinf_Pstar` as DsgeSmoother.m calls it: on the system in decision-rule order (the order of `dynare_resolve`; with the
+expanded measurement-error system, the `pp` error states after the variables), mapped back to JDyn's declaration order. The order
+matters: with several unit roots the Schur basis of the unit-root block, and so compute_Pinf_Pstar's test
+`norm(QT(mf,:)*ST(:,k)) < 1e-8` that keeps or drops a diffuse state, depend on it (docs/FIDELITY1_PROGRESS.md item 5).
+`mf`: the observed variables' declaration indices in varobs order (bayestopt_.mf), or with `sorted_obs` the observed columns of
+the expanded Z (`find(any(Z))`: increasing, then the error states).
+"""
+function _pinf_pstar_dr(m::Model, mf, ST, R1, Q, qz; sorted_obs=false)
+    n = m.n_endo
+    N = size(ST, 1)
+    ov = dr_ordering(m.lead_lag_incidence)[1]
+    p = vcat(ov, n+1:N)                                   # system position -> declaration index
+    ip = invperm(p)
+    mf_dr = sorted_obs ? sort(ip[collect(Int, mf)]) : ip[collect(Int, mf)]
+    PsD, PiD = compute_Pinf_Pstar(mf_dr, ST[p, p], R1[p, :], Q, qz)
+    PsD[ip, ip], PiD[ip, ip]
 end
 
 "First-order solution at the steady state with Dynare's checks; a Blanchard-Kahn failure of a stationary initialisation mentions unit roots."
