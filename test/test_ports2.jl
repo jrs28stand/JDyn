@@ -23,3 +23,13 @@ end
     err = try Logging.with_logger(Logging.NullLogger()) do; JDyn.dynare(f; output="third", replicate_dynare_bugs=true); end; nothing catch e; e end
     @test err !== nothing && occursin("out of bound", sprint(showerror, err))
 end
+
+@testset "options_.simul.* assigned by the file after a pfwee command (pfwee_marginal_linearization)" begin
+    # the command's homotopy_max_completion_share = 0.8 / homotopy_marginal_linearization_fallback were kept (the file's own resets
+    # were dropped), so the file's hand simulations extrapolated and its own check failed (max abs diff 1.96 against 1e-3)
+    ws = Logging.with_logger(Logging.NullLogger()) do
+        JDyn.dynare(joinpath(@__DIR__, "data", "pfwee_marginal_linearization.mod"))
+    end
+    @test ws.vars["endo_abs_diff"] < 1e-3                    # Octave: 5.34496e-4
+    @test ws.vars["exo_abs_diff"] <= 1e-15
+end
