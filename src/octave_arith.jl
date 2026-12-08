@@ -12,7 +12,7 @@ function _libm()
     if _LIBM[] === nothing
         _LIBM[] = try
             h = Libdl.dlopen("libm.so.6")
-            (Libdl.dlsym(h, :exp), Libdl.dlsym(h, :log), Libdl.dlsym(h, :pow))
+            (Libdl.dlsym(h, :exp), Libdl.dlsym(h, :log), Libdl.dlsym(h, :pow), Libdl.dlsym(h, :lgamma))
         catch
             false
         end
@@ -22,6 +22,8 @@ end
 _gexp(x::Float64) = (l = _libm(); l === false ? exp(x) : ccall(l[1], Float64, (Float64,), x))
 _glog(x::Float64) = (l = _libm(); l === false ? log(x) : ccall(l[2], Float64, (Float64,), x))
 _gpow(x::Float64, y::Float64) = (l = _libm(); l === false ? x^y : ccall(l[3], Float64, (Float64, Float64), x, y))
+"Octave's gammaln of a positive double: glibc's lgamma (std::lgamma)."
+_glgamma(x::Float64) = (l = _libm(); l === false ? SpecialFunctions.loggamma(x) : ccall(l[4], Float64, (Float64,), x))
 
 # Octave's sum of a vector (sequential), and the reference-BLAS dgemv / dgemm loops Octave's `*` calls on this system
 _ssum(x) = (a = 0.0; for v in x; a += v; end; a)

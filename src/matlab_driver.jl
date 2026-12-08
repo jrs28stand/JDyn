@@ -333,7 +333,9 @@ _driver_cmd!(BUILTINS, "resol") do I, ws, a, nout
     info = 0.0
     params = ws.M_.params
     try
-        sol = _with_options(() -> first_order(m), ws, _SOLVE_KINDS)
+        # resol.m converts ghx/ghu with options_.loglinear (stochastic_solvers.m) and keeps dr.ys in levels
+        loglin = _optb(ws, "loglinear", false)
+        sol = _with_options(() -> first_order(m; loglinear=loglin), ws, _SOLVE_KINDS)
         params = _col(sol.params)
         if check_flag
             oo.dr = MStruct()
@@ -343,6 +345,7 @@ _driver_cmd!(BUILTINS, "resol") do I, ws, a, nout
             kos = _optb(ws, "k_order_solver", false) || order >= 3
             _check_korder_varexo_det(ws, m, kos)
             dr, p = (order == 1 && !kos) ? (as_dr(sol), sol.params) : (d = k_order(m; order=order, pruning=pruning); (d, d["params"]))
+            (loglin && order == 1 && !kos) && (dr["ys"] = sol.steady_state)
             _store_dr!(oo, dr, m.n_endo; sol=sol, kos=kos)
             order == 2 && !kos && (oo.dr.fuu = _col(_dr_fuu(m, dr, sol.jacobian)))
             oo.dr.eigval = _eigcol(sol.eigenvalues)

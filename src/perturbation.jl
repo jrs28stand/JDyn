@@ -292,10 +292,22 @@ function first_order(m::Model; ys=nothing, params=nothing, qz_criterium=nothing,
     J = dynamic_jac(m, vcat(ys, ys, ys), exo_steady(m), params, ys)
     fm, f0, fp, fu = J[:, 1:n], J[:, n+1:2n], J[:, 2n+1:3n], J[:, 3n+1:end]
     lli = m.lead_lag_incidence
-    G, H, eig, extra = octave_exact() ?
-        solve_linear_re_octave(fm, f0, fp, fu, lli; qz_criterium=JDyn.qz_criterium(m, qz_criterium), qz_zero_threshold=JDyn.qz_zero_threshold(m)) :
-        solve_linear_re(fm, f0, fp, fu; qz_criterium=JDyn.qz_criterium(m, qz_criterium),
-                        qz_zero_threshold=JDyn.qz_zero_threshold(m), lag=lli[:, 1] .> 0, lead=lli[:, 3] .> 0)
+    dflt() = solve_linear_re(fm, f0, fp, fu; qz_criterium=JDyn.qz_criterium(m, qz_criterium),
+                             qz_zero_threshold=JDyn.qz_zero_threshold(m), lag=lli[:, 1] .> 0, lead=lli[:, 3] .> 0)
+    G, H, eig, extra = if octave_exact()
+        try
+            solve_linear_re_octave(fm, f0, fp, fu, lli; qz_criterium=JDyn.qz_criterium(m, qz_criterium), qz_zero_threshold=JDyn.qz_zero_threshold(m))
+        catch e
+            # reference dgges's reordering failed (info n+1..n+3: rounding made the ordering ambiguous) on a Jacobian that is not
+            # Octave's to the last bit (e.g. a numerically solved steady state that differs within the solver's tolerance):
+            # Dynare on its own inputs did not fail, so the default solver (which falls back to schur + ordschur) is used
+            (e isa BlanchardKahnError && (mt = match(r"dgges info=(\d+), n=(\d+)", e.msg); mt !== nothing && parse(Int, mt.captures[1]) > parse(Int, mt.captures[2]))) || rethrow()
+            warn_once(m, "Octave mode: the reference LAPACK's dgges could not reorder the generalised Schur form ($(e.msg)); JDyn's default first-order solver is used")
+            dflt()
+        end
+    else
+        dflt()
+    end
     order_var, state_var, _ = dr_ordering(lli)
     nonstate = trues(n); nonstate[state_var] .= false
     G[:, nonstate] .= 0.0                              # clean numerical noise in columns of non-states

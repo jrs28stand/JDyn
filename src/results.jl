@@ -249,6 +249,10 @@ function _jval(v)
     end
     v
 end
+
+"M_.H (with the covariances of correlated measurement errors) when it is a matrix of the observed variables' size, else nothing."
+_me_matrix(ws) = (H = get(ws.M_, "H", nothing); (H isa AbstractMatrix && size(H, 1) == length(ws.model.varobs) && size(H, 1) > 0) ? Matrix{Float64}(H) : nothing)
+
 "Run `f` with the solvers reading `ws.options_` (in place of the .mod file's statement options)."
 function _with_options(f, ws, kinds)
     m = ws.model
@@ -554,7 +558,8 @@ function _stoch_simul(ws, m, oo, var_list, shocks, rng)
     end
     if !_optb(ws, "nomoments", false) && (order <= 2 || (order == 3 && pruning && periods == 0))
         mom = try
-            periods > 0 ? simulated_moments(permutedims(oo.endo_simul); ivar=ivar, shocks=oo.exo_simul, dr=dr, model=m, order=order, rng=(rng === nothing ? dynare_rng(ws) : rng)) :
+            periods > 0 ? simulated_moments(permutedims(oo.endo_simul); ivar=ivar, shocks=oo.exo_simul, dr=dr, model=m, order=order, rng=(rng === nothing ? dynare_rng(ws) : rng),
+                                             H=_me_matrix(ws)) :
                           theoretical_moments(m, dr; var_list=var_list, order=order, pruning=pruning)
         catch e
             e isa Union{ArgumentError,ModelError} || rethrow()

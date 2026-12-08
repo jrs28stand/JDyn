@@ -781,9 +781,8 @@ function _store_posterior_statistics!(oo::MStruct, est::Estimation, mc::MCMCResu
     MD isa MStruct || (MD = MStruct(); oo.MarginalDensity = MD)
     MD.ModifiedHarmonicMean = mhm
     mu, V = _mh_mean_variance(mc; maxbytes, bugs)
-    mu isa Number && (mu = fill(mu, est.n))
     M = MStruct()
-    M.mean = _col(mu)
+    M.mean = mu isa Number ? mu : _col(mu)      # a scalar only under replicate_dynare_bugs (Dynare's mean stays the scalar 0 + sum(x2)')
     M.Variance = V
     P = get(oo, "posterior", nothing)
     P isa MStruct || (P = MStruct(); oo.posterior = P)

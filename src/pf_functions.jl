@@ -403,7 +403,7 @@ function _register_pf_functions!()
         ord = optv("order", 1)
         ord = ord isa AbstractArray ? first(ord) : ord
         Int(ord) == 1 || throw(Unsupported("resol at order $(Int(ord)) is not supported (only order 1)", "function"))
-        loglin = optv("loglinear", false)
+        loglin = optv("loglinear", _optb(ws, "loglinear", false))      # options_.loglinear (resol.m / stochastic_solvers.m)
         loglin = loglin isa AbstractArray ? first(loglin) != 0 : (loglin == true || loglin == 1)
         params = _pfo_params(m, a[2])
         guess = Float64.(vec(farr(a[5])))
@@ -420,7 +420,9 @@ function _register_pf_functions!()
             rethrow()
         end
         tmp = MStruct()
-        _store_dr!(tmp, as_dr(sol), m.n_endo; sol=sol)
+        drd = as_dr(sol)
+        loglin && (drd["ys"] = sol.steady_state)          # resol.m: dr.ys stays in levels, ghx/ghu are converted
+        _store_dr!(tmp, drd, m.n_endo; sol=sol)
         tmp.dr.eigval = _eigcol(sol.eigenvalues)
         old = a[4]
         if old isa MStruct

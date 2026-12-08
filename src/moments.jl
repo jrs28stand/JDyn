@@ -16,6 +16,9 @@ function lyapunov_symm(a::AbstractMatrix, b::AbstractMatrix; qz_criterium=QZ_CRI
     n0 = size(a, 1)
     n0 == 0 && return zeros(0, 0), zeros(0, 0)
     n0 == 1 && return b ./ (1.0 .- a .* a), zeros(1, 0)
+    if octave_exact() && eltype(a) == Float64 && eltype(b) == Float64
+        return lyapunov_symm_octave_xu(Matrix{Float64}(a), Matrix{Float64}(b); qz_criterium=qz_criterium, lyapunov_complex_threshold=complex_threshold)
+    end
     thr = 2.0 - qz_criterium
     F = schur(Matrix{Float64}(a))
     sel = abs.(F.values) .> thr
@@ -742,14 +745,18 @@ function simulated_moments(y::AbstractMatrix; ivar=nothing, model=nothing, drop=
     ME = nothing
     if model !== nothing && rng !== nothing
         Hd, vid = _measurement_errors(model)
-        H === nothing || (Hd = Float64.(H))
+        Hm = H isa AbstractMatrix ? Matrix{Float64}(H) : nothing          # M_.H with its covariances (correlated measurement errors)
+        H === nothing || (Hd = H isa AbstractMatrix ? diag(Hm) : Float64.(H))
         if any(!=(0), Hd)
             obs_pos, isub, iobs = _intersect_stable(ivar, vid)
             if !isempty(obs_pos)
                 iME = findall(!=(0), Hd)
                 nper = size(y, 1)
                 shock_mat = zeros(nper, length(Hd))
-                shock_mat[:, iME] .= permutedims(randn(rng, length(iME), nper)) .* sqrt.(Hd[iME])'      # * chol(H), diagonal
+                draws = randn(rng, length(iME), nper)
+                HME = Hm === nothing ? Matrix(Diagonal(Hd[iME])) : Hm[iME, iME]
+                # randn(n_ME, periods)' * chol(M_.H(i_ME, i_ME)): Octave's chol (dpotrf 'U') and xgemm in Octave mode
+                shock_mat[:, iME] .= octave_exact() ? omtimes(draws, ochol(HME); ta=true) : permutedims(draws) * Matrix(cholesky(Symmetric(HME)).U)
                 ME = (obs_pos=obs_pos, isub=isub, iobs=iobs, shock_mat=shock_mat)
             end
         end

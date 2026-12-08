@@ -42,19 +42,21 @@ function dvar_sample_moments(data::AbstractMatrix, nlag::Int)
     for lag in 1:nlag
         X[:, (lag-1)*n+1:lag*n] = data[nlag-lag+1:nlag-lag+N, :]
     end
+    octave_exact() && return omtimes(Y, Y; ta=true, same=true), omtimes(Y, X; ta=true), omtimes(X, X; ta=true, same=true)   # Y'*Y: dsyrk
     Y' * Y, Y' * X, X' * X
 end
 
 "The moments of the sample (with `dsge_varlag` initial conditions before `first_obs`), computed once."
 function _dvar_moments(est::Estimation)
     o = est.options
-    haskey(o, "_dvar_moments") && return o["_dvar_moments"]
+    key = octave_exact() ? "_dvar_moments_oct" : "_dvar_moments"
+    haskey(o, key) && return o[key]
     dsge_var_check(est)
     nlag = Int(o["dsge_varlag"])
     first = Int(o["first_obs"])
     first - nlag < 1 && throw(EstimationError("DSGE-VAR: first_obs ($first) - $nlag cannot be less than the first observation in the dataset; increase first_obs"))
     all_ = o["_alldata"]::Matrix{Float64}
-    o["_dvar_moments"] = dvar_sample_moments(all_[first-nlag:first-1+est.nobs, :], nlag)
+    o[key] = dvar_sample_moments(all_[first-nlag:first-1+est.nobs, :], nlag)
 end
 
 _ispd_dv(A) = (all(isfinite, A) && isposdef(Hermitian((A + A') / 2)))
@@ -105,12 +107,18 @@ function dsge_var_terms(est::Estimation, theta, ys, T, R, Q, mf)
     TT = est.nobs + nlag
     lam = dvar_weight(est, theta)
     c = ys[est.obs_decl]
-    o["loglinear"] && (c = log.(c))
+    o["loglinear"] && (c = _mlog.(c))
+    # Octave mode: dsge_var_likelihood.m's operations as Octave evaluates them (xgemm products, inv and det by matrix type,
+    # src/octave_la.jl); the scalar factors are applied left to right as written in the .m file
+    oct = octave_exact()
+    mul(A, B; tb=false) = oct ? omtimes(A, B; tb=tb) : (tb ? A * B' : A * B)
+    minv(A) = oct ? oinv(A) : inv(A)
+    mdet(A) = (oct && size(A, 1) <= _OLA_KMAX) ? octave_inv_det_rcond(Matrix{Float64}(A), false)[2] : det(A)
     cc = c * c'
-    tmp0 = lyapunov_symm(T, R * Q * R'; qz_criterium=o["qz_criterium"], complex_threshold=o["lyapunov_complex_threshold"])[1]
+    tmp0 = lyapunov_symm(T, mul(mul(R, Q), R; tb=true); qz_criterium=o["qz_criterium"], complex_threshold=o["lyapunov_complex_threshold"])[1]
     acov = [tmp0[mf, mf] + cc]
     for _ in 1:nlag
-        tmp0 = T * tmp0
+        tmp0 = mul(T, tmp0)
         push!(acov, tmp0[mf, mf] + cc)
     end
     GYX = zeros(n, k)
@@ -124,37 +132,41 @@ function dsge_var_terms(est::Estimation, theta, ys, T, R, Q, mf)
     end
     GXX = [GXX kron(ones(nlag, 1), reshape(c, :, 1)); kron(ones(1, nlag), reshape(c, 1, :)) 1.0]
     GYY = acov[1]
-    iGXX = inv(GXX)
-    PHI_star = iGXX * GYX'
-    SIGMA_u_star = GYY - GYX * PHI_star
+    iGXX = minv(GXX)
+    PHI_star = mul(iGXX, GYX; tb=true)
+    SIGMA_u_star = GYY - mul(GYX, PHI_star)
     ok, pen = _ispd_pen(SIGMA_u_star)
     fail(code, p) = (; lik=Inf, info=code, penalty=p, PHI_tilde=nothing, SIGMA_u_tilde=nothing, iXX=nothing, prior=nothing)
     ok || return fail(53, pen)
     local PHI_tilde, SIGMA_u_tilde, iXX, lik
     if isfinite(lam)
-        t0 = lam * TT * acov[1] + mYY
-        t1 = lam * TT * GYX + mYX
-        t2 = inv(lam * TT * GXX + mXX)
-        S = t0 - t1 * t2 * t1'
+        lT = lam * TT
+        t0 = lT * acov[1] + mYY
+        t1 = lT * GYX + mYX
+        t2 = minv(lT * GXX + mXX)
+        S = t0 - mul(mul(t1, t2), t1; tb=true)
         ok, pen = _ispd_pen(S)
         ok || return fail(52, pen)
         SIGMA_u_tilde = S / (TT * (1 + lam))
-        PHI_tilde = t2 * t1'
+        PHI_tilde = mul(t2, t1; tb=true)
         iXX = t2
         j = 1:n
-        prodlng1 = sum(SpecialFunctions.loggamma.(0.5 .* ((1 + lam) * TT - k + 1 .- j)))
-        prodlng2 = sum(SpecialFunctions.loggamma.(0.5 .* (lam * TT - k + 1 .- j)))
-        ld(A) = log(det(A))
-        lik = 0.5 * n * ld(lam * TT * GXX + mXX) +
-              0.5 * ((lam + 1) * TT - k) * ld((lam + 1) * TT * SIGMA_u_tilde) -
-              0.5 * n * ld(lam * TT * GXX) -
-              0.5 * (lam * TT - k) * ld(lam * TT * SIGMA_u_star) +
-              0.5 * n * TT * log(2 * pi) -
-              0.5 * log(2) * n * ((lam + 1) * TT - k) +
-              0.5 * log(2) * n * (lam * TT - k) - prodlng1 + prodlng2
+        # gammaln: glibc's lgamma (Octave's); the sums of n terms are sequential
+        prodlng1 = _ssum(_glgamma.(0.5 .* ((1 + lam) * TT - k + 1 .- j)))
+        prodlng2 = _ssum(_glgamma.(0.5 .* (lam * TT - k + 1 .- j)))
+        ld(A) = _mlog(mdet(A))
+        l1T = (lam + 1) * TT
+        lik = 0.5 * n * ld(lT * GXX + mXX) +
+              0.5 * (l1T - k) * ld(l1T * SIGMA_u_tilde) -
+              0.5 * n * ld(lT * GXX) -
+              0.5 * (lT - k) * ld(lT * SIGMA_u_star) +
+              0.5 * n * TT * _mlog(2 * pi) -
+              0.5 * _mlog(2.0) * n * (l1T - k) +
+              0.5 * _mlog(2.0) * n * (lT - k) - prodlng1 + prodlng2
     else
-        lik = TT * (log(det(SIGMA_u_star)) + n * log(2 * pi) +
-                    tr(inv(SIGMA_u_star) * (mYY - (mYX * PHI_star)' - mYX * PHI_star + PHI_star' * mXX * PHI_star) / TT))
+        mp = mul(mYX, PHI_star)
+        inner = mYY - mp' - mp + mul(oct ? omtimes(PHI_star, mXX; ta=true) : PHI_star' * mXX, PHI_star)
+        lik = TT * (_mlog(mdet(SIGMA_u_star)) + n * _mlog(2 * pi) + _ssum(diag(mul(minv(SIGMA_u_star), inner) / TT)))
         lik = 0.5 * lik
         SIGMA_u_tilde = SIGMA_u_star; PHI_tilde = PHI_star; iXX = iGXX
     end

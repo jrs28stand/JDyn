@@ -177,7 +177,34 @@ end
         @test isapprox(o.optim_params.alpha, r["osr_x"]; rtol=1e-10)
         @test isapprox(o.objective_function, r["osr_f"]; rtol=1e-13)
     end
-    for (case, rel) in [("pol_osr", 2e-6), ("pol_osr_corr", 1e-6), ("pol_osr_cov", 1e-10), ("pol_osr_ns", 0.02)]
+    # Octave mode with Octave's random draws (csminwel's cliff perturbation is rand(nx,1)): every objective call of Dynare's
+    # csminwel run, and so the end point, to the last bit (docs/FIDELITY2_PROGRESS.md item 1: Octave's trace of every call)
+    for case in ["pol_osr", "pol_osr_corr", "pol_osr_cov", "pol_osr_ns"]
+        @testset "$case csminwel path in Octave mode" begin
+            r = opref(case)
+            prev = JDyn.set_octave_exact!(true)
+            ws = try
+                d = mktempdir()
+                cp(joinpath(OPDIR, case * ".mod"), joinpath(d, case * ".mod"))
+                with_logger(NullLogger()) do
+                    JDyn.dynare(joinpath(d, case * ".mod"); random=:octave)
+                end
+            finally
+                JDyn.set_octave_exact!(prev)
+            end
+            o = ws.oo_.osr
+            info = r["osr_info"]
+            @test (o.optimization_info.iterations, o.optimization_info.funcCount) == (Float64(info["iterations"]), Float64(info["funcCount"]))
+            names = String.(split(r["osr_names"], ","))
+            @test [o.optim_params[n] for n in names] == vec(mat(r["osr_x"]))
+            @test o.objective_function == r["osr_f"]
+            @test o.error_indicator == 0
+        end
+    end
+    # default arithmetic: the decision rules differ from Dynare's in the last bits (JDyn's first-order solver, OpenBLAS products,
+    # Julia's draws), so csminwel's path parts from Dynare's at the first call (pol_osr: 4.6e-15 relative at x0, ghx 7.8e-16)
+    # and ends near Dynare's optimum; pol_osr's end point is checked above in Octave mode (default: 3.2e-6 relative, item 1)
+    for (case, rel) in [("pol_osr_corr", 1e-6), ("pol_osr_cov", 1e-10), ("pol_osr_ns", 0.02)]
         @testset "$case csminwel optimum" begin
             r = opref(case)
             ws = run_op(case)
@@ -185,13 +212,7 @@ end
             names = String.(split(r["osr_names"], ","))
             x = [o.optim_params[n] for n in names]
             note!(case * " optimum", maximum(abs.(x .- vec(mat(r["osr_x"])))))
-            if case == "pol_osr" && !isapprox(o.objective_function, r["osr_f"]; rtol=rel)
-                # OPEN (3 Dec, Jacob: recorded as open, no tolerance changed): 3.2e-6 relative after fidelity1's csminwel
-                # arithmetic changes (Octave mode: 1.4e-5, the OSR objective is not covered by it); first-divergence trace (§18).
-                @test_broken isapprox(o.objective_function, r["osr_f"]; rtol=rel)
-            else
-                @test isapprox(o.objective_function, r["osr_f"]; rtol=rel)
-            end
+            @test isapprox(o.objective_function, r["osr_f"]; rtol=rel)
             @test o.error_indicator == 0
         end
     end

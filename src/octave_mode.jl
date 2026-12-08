@@ -98,7 +98,7 @@ function solve_linear_re_octave(fm, f0, fp, fu, lli::AbstractMatrix{<:Integer}; 
         ss, tt, w, sdim, eig, info1 = omjdgges(E, D, Float64(qz_criterium), Float64(qz_zero_threshold))
         if info1 != 0
             info1 == -30 && throw(BlanchardKahnError("one of the generalised eigenvalues is close to 0/0 (the model has a singularity: Dynare's error 7)"))
-            throw(BlanchardKahnError("generalised Schur decomposition failed (LAPACK dgges info=$info1)"))
+            throw(BlanchardKahnError("generalised Schur decomposition failed (LAPACK dgges info=$info1, n=$nd)"))
         end
     else
         ss = tt = w = zeros(0, 0); sdim = 0; eig = ComplexF64[]
@@ -154,8 +154,12 @@ end
 `lyapunov_symm.m` (method 0) with Octave's operators: x = a x a' + b for the stationary part (the unit roots, |eig| > 2 - qz_criterium,
 are ordered first by ordschur and left out, as Dynare does).
 """
-function lyapunov_symm_octave(a::AbstractMatrix{Float64}, b::AbstractMatrix{Float64}; qz_criterium=1 + 1e-6, lyapunov_complex_threshold=1e-15)
-    size(a, 1) == 1 && return fill(b[1] / (1 - a[1] * a[1]), 1, 1)
+lyapunov_symm_octave(a::AbstractMatrix{Float64}, b::AbstractMatrix{Float64}; qz_criterium=1 + 1e-6, lyapunov_complex_threshold=1e-15) =
+    first(lyapunov_symm_octave_xu(a, b; qz_criterium=qz_criterium, lyapunov_complex_threshold=lyapunov_complex_threshold))
+
+"`[x, u] = lyapunov_symm(...)` (method 0) in Octave mode: `u` holds the Schur vectors of the unit roots (`U(:,1:k)`)."
+function lyapunov_symm_octave_xu(a::AbstractMatrix{Float64}, b::AbstractMatrix{Float64}; qz_criterium=1 + 1e-6, lyapunov_complex_threshold=1e-15)
+    size(a, 1) == 1 && return fill(b[1] / (1 - a[1] * a[1]), 1, 1), zeros(1, 0)
     U, T = oschur(a)
     e1 = abs.(oordeig(T)) .> 2 - qz_criterium
     k = count(e1)
@@ -207,7 +211,7 @@ function lyapunov_symm_octave(a::AbstractMatrix{Float64}, b::AbstractMatrix{Floa
             omtimes(T[1, 1] .* reshape(T[1, 2:end], 1, :), ocol(x[2:end, 1]))[1]
         x[1, 1] = (B[1, 1] + c) / (1 - T[1, 1] * T[1, 1])
     end
-    omtimes(omtimes(U2, x), U2; tb=true)
+    omtimes(omtimes(U2, x), U2; tb=true), U[:, 1:k]
 end
 
 # ------------------------------------------------------------------------------------------ the model's .m functions
@@ -259,8 +263,21 @@ function _octm_lines(path)
     out = String[]
     for line in eachline(path)
         mt = match(r"^\s*(T|residual|g1_v)\((\d+)\)\s*=\s*(.*);\s*$", line)
-        mt === nothing && continue
-        rhs = mt.captures[3]
+        lhs = mt === nothing ? nothing : "$(mt.captures[1])[$(mt.captures[2])]"
+        if mt === nothing
+            # other assignments: the preprocessor's temporaries for long expressions (paren32_tmp_var_k) become locals; the
+            # bookkeeping of the generated functions is skipped; anything else (external functions: TEF_0 = f(...), ...) cannot
+            # be translated and the model keeps the functions of the Julia output
+            ma = match(r"^\s*([A-Za-z_]\w*)\s*=\s*(.*);\s*$", line)
+            ma === nothing && continue
+            nm = ma.captures[1]
+            nm in ("T_order", "T", "residual", "g1_v", "g1") && continue
+            occursin(r"^paren\d+_tmp_var_\d+$", nm) || return nothing
+            mt = ma; lhs = nm
+            rhs = ma.captures[2]
+        else
+            rhs = mt.captures[3]
+        end
         rhs = replace(rhs, r"\b(y|x|params|T|steady_state)\((\d+)\)" => s"\1[\2]")
         rhs = replace(rhs, r"\bgetPowerDeriv\(" => "get_power_deriv(", r"\bnormcdf\(" => "__mnormcdf(", r"\bnormpdf\(" => "__mnormpdf(",
                       "~=" => "!=")
@@ -269,7 +286,7 @@ function _octm_lines(path)
             f.captures[1] in _OCTM_ALLOWED || return nothing
         end
         occursin(r"\b(y|x|params|T|steady_state)\(", rhs) && return nothing
-        push!(out, "$(mt.captures[1])[$(mt.captures[2])] = $rhs")
+        push!(out, "$lhs = $rhs")
     end
     out
 end

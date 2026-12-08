@@ -744,6 +744,9 @@ function _algo(ctx::_PKFContext, step::_Step; regimes0=nothing, guess_regime::Bo
                Fi2=up.Fi2, Ki2=up.Ki2, T=(T1, T2n), R=(R1, R2n), C=(C1, C2n), etahat=up.etahat2, alphahat=up.alphahat)
 end
 
+"Debugging hook: `f(t, best, alt)` at kalman_update_engine.m's comparison of the two candidate updates; nothing by default."
+const _PKF_TRACE = Ref{Any}(nothing)
+
 "kalman_update_engine.m: `regimes_pair` are the regimes predicted for t and t+1 by the previous period."
 function _engine(ctx::_PKFContext, t::Int, step::_Step, regimes_pair)
     o, base = ctx.o, ctx.base
@@ -775,6 +778,7 @@ function _engine(ctx::_PKFContext, t::Int, step::_Step, regimes_pair)
             if alt.error_flag == 0 && alt.regimes != best.regimes
                 push!(likvec, alt.lik); push!(regvec, alt.regimes[1])
             end
+            _PKF_TRACE[] === nothing || _PKF_TRACE[](t, best, alt)
             (alt.error_flag == 0 && alt.lik < best.lik) && (best = alt)
         else
             if t > Int(o["likelihood.number_of_initial_periods_with_extra_regime_guess"])
