@@ -97,6 +97,13 @@ function restore!(M::HostM, value)
     for f in keys(value)
         f in ("params", "Sigma_e") && continue
         v = value[f]
+        if f in ("H", "Correlation_matrix", "Correlation_matrix_ME")
+            # fields set_all_parameters / set_parameters_locally write: JDyn keeps the declared covariance structure, so the value must be that one
+            cv = peek_field(M, f)
+            (is_num(v) && is_num(cv) && size(arr(v)) == size(arr(cv)) && arr(v) == arr(cv)) ||
+                _unsup("M_ is replaced by a struct whose field '$f' was changed (estimated correlations or measurement errors)")
+            continue
+        end
         ok = haskey(cur, f) && (v === cur[f] || (is_num(v) && is_num(cur[f]) && arr(v) == arr(cur[f])) ||
                                 (v isa AbstractString && v == cur[f]) || (v isa Cell && cur[f] isa Cell && v.items == cur[f].items))
         ok || _unsup("M_ is replaced by a struct whose field '$f' was changed")

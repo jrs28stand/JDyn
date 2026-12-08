@@ -12,6 +12,7 @@ is reproduced file by file (all variables and the whole `record`) and `metropoli
 `replicate_dynare_bugs=true`. By default `record.FunctionEvalPerIteration` of a recovered chain differs (Dynare stores the acceptance
 ratio there; corrected). `oo_.posterior.metropolis.mean` follows GetPosteriorMeanVariance.m and its one-draw-file scalar bug (also corrected).
 
-Open: `<fname>_posterior_draws<k>.mat` (`pdraws` with the decision rules of each draw, `estim_params_`) is not written, so
-`set_parameters_locally(M_, par.pdraws{i,1})` on it is refused, and Dynare's `pdraws(i,1)` indexing bug (`select_posterior_draws.m`) has no
-counterpart yet.
+`<fname>_posterior_draws<k>.mat` (`pdraws` with the decision rules of each draw when they fit in `MaximumNumberOfMegaBytes`, `estim_params_`) is
+written by the `moments_varendo` branch of the posterior stage (src/posterior_draws.jl) and `set_parameters_locally(M_, par.pdraws{i,1})` runs on it.
+Dynare's `pdraws(i,1)` indexing bug (`select_posterior_draws.m`, more than one file) is registered as `mh-posterior-draws-index` and reproduced with
+`replicate_dynare_bugs=true` (docs/PORTS2_PROGRESS.md; test/test_ports2.jl against an Octave run).
