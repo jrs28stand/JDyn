@@ -597,7 +597,14 @@ function _estimation!(ws::DynareWorkspace, st, var_list, data, seed, options)
         if mc0
             if mcmc_wanted       # a sampler that needs no mode (slice from the prior mode, SMC)
                 mc, post, theta = _mcmc_block!(ws, m, est, nothing, vl, seed)
-                smoother_flag && !(o["mh_replic"] > 0 || load_mh) && (smooth_at = theta)
+                if sampling_method(est) in SMC_METHODS
+                    smoother_flag && !(o["mh_replic"] > 0 || load_mh) && (smooth_at = theta)
+                else
+                    # dynare_estimation_1.m: the frequentist smoother runs at the posterior mean unless the Bayesian smoother ran
+                    # over the draws (smoother with an MCMC run)
+                    _optb(ws, "frequentist_smoother", true) && !haskey(o, "nl") && !(smoother_flag && (o["mh_replic"] > 0 || load_mh)) &&
+                        (smooth_at = theta)
+                end
             else
                 smoother_flag && (smooth_at = theta)
             end
