@@ -294,12 +294,12 @@ lower peak of resident memory when installing, by precompiling in two processes 
 ### 10.1 Layout
 
 - `JDynCore/` (own `Project.toml`, uuid): everything that was under `src/` (plus `deps/korder`, `Artifacts.toml`), module `JDynCore`, order-1 workload.
-- `JDyn` (repository root): `src/JDyn.jl`, 60 lines. `using JDynCore`; every name of JDynCore, exported or not, is imported
+- `JDyn` (repository root): `src/JDyn.jl`, about 75 lines. `using JDynCore`; every name of JDynCore, exported or not, is imported
   (`JDyn.x === JDynCore.x`, so tests and docs that use `JDyn.<internal>` and the Refs they set work unchanged); the exported names are re-exported.
   `[sources] JDynCore = {path = "JDynCore"}`, `julia = "1.11"`. Its precompile step runs the estimation workload. `ext/JDynPlotsExt.jl` is unchanged
   (`function JDyn._render_plots` extends the forwarded binding; checked with Plots loaded: PNG and SVG written).
 - Levels: `none` = nothing; `order1` = JDynCore's workload (JDyn adds nothing); `estimation` (default) and `full` = JDynCore's workload plus JDyn's step.
-- Source edits: the module name and the 8 `JDyn.qz_criterium`-style self-references (now `JDynCore.`), `_WORKLOAD_MODULE_OVERRIDE` in `model.jl`
+- Source edits: the module name and the `JDyn.qz_criterium`-style self-references (now `JDynCore.`), `_WORKLOAD_MODULE_OVERRIDE` in `model.jl`
   (while JDyn is precompiled the second workload model must be evaluated into a module JDyn owns; evaluating into JDynCore's `_WorkloadModel2` is lost),
   `precompile.jl` (the order-1 part only). Two test files that read `../src` read `../JDynCore/src`.
 
@@ -338,14 +338,14 @@ First calls (fresh process, `tools/perf/case.jl`, default level `estimation`; th
 
 | | monolith | split |
 |---|---|---|
-| `using JDyn` | 2.3-2.7 s | 2.6-3.2 s (the 3 000 forwarded names) |
+| `using JDyn` | 2.3-2.7 s | 2.6-3.2 s (the several thousand forwarded names) |
 | first `dynare(w.mod)` | 7.6 s | 4.0-4.2 s |
 | first fs2000 order 1 | 9.9 s | 5.7-6.5 s |
 | first fs2000 estimation | 12.1 s | 11.2-12.4 s |
 | at `order1`: w.mod / fs2000 order 1 / fs2000 estimation | 8.5 / 12.9 / 105 s | 8.0 / 11.0 / 94 s |
 
 First calls are not worse (the explicit statements make the first `dynare()` faster: they also cover the interpreter and results path that the monolith's workload left to runtime).
-`using JDyn` costs up to 0.5 s more (about 3 600 `import` bindings and a second image to map).
+`using JDyn` costs up to 0.5 s more (thousands of `import` bindings and a second image to map).
 
 ### 10.4 Install
 
