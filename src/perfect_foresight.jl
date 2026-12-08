@@ -1704,6 +1704,9 @@ function _pf_steady_at(s::PFSim, guess, x)
         # a "solution" many orders of magnitude away from the guess is a runaway of the search (the equations are satisfied to the
         # absolute tolerance by diverging values, e.g. 1/C -> 0): treat it as a failure, so the caller retries from the initial steady state
         maximum(abs, ys) > 1e8 * max(1.0, maximum(abs, filter(isfinite, guess); init=0.0)) && return nothing
+        # Dynare accepts the terminal steady state at the residual tolerance (docs registry: homotopy-terminal-steady-state)
+        r_acc = try _pf_norm_inf(static_resid(s.m, ys, Vector{Float64}(x), s.params)) catch; 0.0 end
+        r_acc > 1e-8 && dynare_bug("homotopy-terminal-steady-state", true)
         return ys
     catch e
         e isa InterruptException && rethrow()

@@ -343,7 +343,7 @@ function _ramsey_dynare_solve(m::Model, fun, z0, tolf, tolx, maxit, solve_algo)
     solve_algo in (10, 11) && (solve_algo = 4)
     if solve_algo == 4
         jac = z -> _numjac(fun, Vector{Float64}(z), fun(z))
-        z, ok, = _dynare_solve(fun, jac, Vector{Float64}(z0); tolf=tolf, tolx=tolx, maxit=maxit, rng=dynare_rng(m), jacflag=false)
+        z, ok, = _dynare_solve(fun, jac, Vector{Float64}(z0); tolf=tolf, tolx=tolx, maxit=maxit, rng=dynare_rng(m), jacflag=false, bugs=_model_replicate_bugs(m))
         return z, !ok
     elseif solve_algo == 9
         jac = z -> _numjac(fun, Vector{Float64}(z), fun(z))

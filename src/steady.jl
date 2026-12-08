@@ -346,7 +346,7 @@ Dulmage-Mendelsohn decomposition and the blocks are solved from the last to the 
 equations already hold at the initial guess is skipped (so the variables that only appear in identically satisfied
 equations stay at their initial values); `j2(j)` is indexed with the *row* positions of the block, as in Dynare.
 """
-function _dynare_solve(fun, jac, x0::Vector{Float64}; tolf, tolx, maxit, rng=Random.default_rng(), jacflag::Bool=true, algo::Int=4, factor::Float64=1.0)
+function _dynare_solve(fun, jac, x0::Vector{Float64}; tolf, tolx, maxit, rng=Random.default_rng(), jacflag::Bool=true, algo::Int=4, factor::Float64=1.0, bugs::Bool=false)
     x = copy(x0)
     nn = length(x)
     fvec = fun(x)
@@ -357,7 +357,7 @@ function _dynare_solve(fun, jac, x0::Vector{Float64}; tolf, tolx, maxit, rng=Ran
     if !(all(isfinite, fvec) && all(isfinite, fjac))
         # options_.solve_randomize_initial_guess (true by default): replace the default (zero) initial values by random
         # numbers, first positive (rand*10), then normal (randn*10), then negative, until the model can be evaluated
-        idx = any(!iszero, x) ? findall(iszero, x) : collect(1:nn)
+        idx = _bwd_redraw_indices(x, bugs)               # the one rule (src/backward.jl): corrected by default, Dynare's find(x) under replicate_dynare_bugs
         in0 = length(idx)
         good = false
         for gen in (() -> rand(rng, in0) .* 10, () -> randn(rng, in0) .* 10, () -> -rand(rng, in0) .* 10)
@@ -410,6 +410,9 @@ function _dynare_solve(fun, jac, x0::Vector{Float64}; tolf, tolx, maxit, rng=Ran
     x, true, srows, moved, :none
 end
 
+# options_.replicate_dynare_bugs as the .mod file's options_ lines or dynare(...; replicate_dynare_bugs=true) leave it on the model
+_model_replicate_bugs(m::Model) = (v = get(m.matlab_options, "replicate_dynare_bugs", false); v === true || (v isa Real && v != 0))
+
 function _solve_static(m::Model, y0, x, params; tolf=DYNARE_TOLF, tolx=eps(Float64)^(2 / 3), maxit=50, algo::Int=4, factor::Float64=1.0)
     f(y) = static_resid(m, y, x, params)
     jac(y) = static_jac(m, y, x, params)
@@ -418,14 +421,14 @@ function _solve_static(m::Model, y0, x, params; tolf=DYNARE_TOLF, tolx=eps(Float
         # Dynare's solvers as they are: no polishing, no fallback (an explicit solve_algo is the user's request)
         fs(y) = try; f(y); catch e; e isa DomainError ? fill(NaN, length(y)) : rethrow(); end
         js(y) = try; jac(y); catch e; e isa DomainError ? fill(NaN, length(y), length(y)) : rethrow(); end
-        ys, ok, = _dynare_solve(fs, js, y0; tolf=tolf, tolx=tolx, maxit=maxit, rng=dynare_rng(m), algo=algo, factor=factor)
+        ys, ok, = _dynare_solve(fs, js, y0; tolf=tolf, tolx=tolx, maxit=maxit, rng=dynare_rng(m), algo=algo, factor=factor, bugs=_model_replicate_bugs(m))
         ok || throw(SteadyStateError("steady state not found with solve_algo=$algo (Dynare's dynare_solve reports an error: Impossible to find the steady state; the guess values may be too far from the solution)"))
         return ys
     end
     algo in (2, 4, 9, 13, 14) || (algo = 4)          # other values were warned about by steady_state: the default solver is used
     # Dynare's solve_algo = 4 first; the old robust search below is only used where it fails
     ys, ok, srows, moved, why = try
-        _dynare_solve(f, jac, y0; tolf=tolf, tolx=tolx, maxit=maxit, rng=dynare_rng(m), factor=factor)
+        _dynare_solve(f, jac, y0; tolf=tolf, tolx=tolx, maxit=maxit, rng=dynare_rng(m), factor=factor, bugs=_model_replicate_bugs(m))
     catch e
         e isa LinearAlgebra.SingularException || e isa LinearAlgebra.LAPACKException || e isa DomainError || rethrow()
         y0, false, Int[], Int[], :failed

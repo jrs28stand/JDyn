@@ -824,6 +824,14 @@ function command(I::Interp, s, sc)
             pop!(I.scope_stack)
         end
     end
+    if name == "prior" && haskey(BUILTINS, "prior")           # `prior plot table moments` (matlab/cli/prior.m: the words are its arguments)
+        push!(I.scope_stack, sc)
+        try
+            return BUILTINS["prior"](I, Any[String(a) for a in args], 0)
+        finally
+            pop!(I.scope_stack)
+        end
+    end
     if name == "run"
         push!(I.scope_stack, sc)
         try
@@ -890,7 +898,12 @@ function _assign_chain(I::Interp, cur, chain, i, value, sc)
                 assign_sub!(cur, name, args, value)
                 return cur
             end
-            set_field!(cur, name, last ? value : _assign_chain(I, peek_field(cur, name), chain, i + 1, value, sc))
+            # options_.<struct>.<leaf> = v after a Dynare command was given options of that struct (`unknown`): the assignment creates the struct
+            # with the leaf alone; the workspace merges it into the struct the command left (_apply_matlab_options!), so a perfect-foresight
+            # command's `homotopy_max_completion_share = 0.8` is overwritten by the file's own `options_.simul.homotopy_max_completion_share = 1`.
+            # Without this the assignment was dropped silently and the stale value of the command stayed (pfwee_marginal_linearization).
+            sub_of() = (cur isa HostOptions && name in cur.unknown && chain[i+1] isa FieldE) ? nothing : peek_field(cur, name)
+            set_field!(cur, name, last ? value : _assign_chain(I, sub_of(), chain, i + 1, value, sc))
             return cur
         end
         (cur === nothing || (cur isa AbstractMatrix && isempty(cur))) && (cur = MStruct())

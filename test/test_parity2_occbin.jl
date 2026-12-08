@@ -97,8 +97,10 @@ end
     # the surprise shocks cover fewer shocks than the model has: Dynare's forecast.m (replic = 0) stops with a size mismatch
     txt = replace(read(joinpath(P2REF, "occ_forecast_fc1.mod"), String), "values 0.01;" => "values 0;")
     write(joinpath(d, "e.mod"), txt)
-    err = try; with_logger(NullLogger()) do; JDyn.dynare(joinpath(d, "e.mod")); end; nothing; catch e; e; end
+    err = try; with_logger(NullLogger()) do; JDyn.dynare(joinpath(d, "e.mod"); replicate_dynare_bugs=true); end; nothing; catch e; e; end
     @test err !== nothing && occursin("exo_pos", sprint(showerror, err))
+    # by default (occbin-forecast-exo-pos corrected) the forecast uses all the shocks
+    @test (with_logger(NullLogger()) do; JDyn.dynare(joinpath(d, "e.mod")); end) isa JDyn.DynareWorkspace
 end
 
 # ---- the loss-function regime guess (occbin.findmin) and Octave's fminsearch

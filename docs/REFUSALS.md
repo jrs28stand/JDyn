@@ -136,7 +136,7 @@ Effort weights for the sort: S 0.5, S-M 1, M 2, M-L 3, L 5 days.
 
 - `optimal_policy/Ramsey/Ramsey_Example_estimation`
 
-**13. pfwee_marginal_linearization** (3, M)
+**13. pfwee_marginal_linearization** (3, M) -- ports2: `pfwee_marginal_linearization` now MATCHES (cause found and fixed, see docs/PORTS2_PROGRESS.md item 2); the two `pfwee_homotopy_*marginal*` files run but Octave's own result is numerical garbage (singular matrices, negative consumption at the end of its path), so they stay `wrong` by construction.
 
 - `deterministic_simulations/pfwee_homotopy_marginal_linearization`
 - `deterministic_simulations/pfwee_homotopy_marglin_condpaths`

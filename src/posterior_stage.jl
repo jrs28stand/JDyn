@@ -44,7 +44,13 @@ function _posterior_stage!(ws, m::Model, est::Estimation, mc::MCMCResult, vl)
         _fig_est!(ws, :birf, est; ir=ir)            # src/plots_hooks.jl
         dsge_var_active(est) && store_posterior_irf!(oo, posterior_irf_dsgevar(est, ir.params; var_list=vls, rng=dynare_rng(m)); field="bvardsge")
     end
-    flag("moments_varendo") && store_moments!(oo, posterior_theoretical_moments(est, mc; var_list=vls))
+    if flag("moments_varendo")
+        # posterior_analysis.m: select_posterior_draws saves the sub-sample (and its decision rules) in <fname>_posterior_draws<k>.mat, then the moments
+        # are computed from those draws
+        P = Matrix{Float64}(posterior_draws(est, mc; sub_draws=nothing, drop=mc.drop, rng=dynare_rng(m))[1])
+        write_posterior_draws!(ws, est, P)
+        store_moments!(oo, posterior_theoretical_moments(est, mc; params=P, var_list=vls))
+    end
     if wants_stats || nf > 0
         sk = _smoother_kwargs(ws; full=false)
         for k in (:filtered_vars, :filter_covariance, :smoothed_state_uncertainty, :filter_step_ahead, :occbin)

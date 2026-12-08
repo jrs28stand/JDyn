@@ -1378,7 +1378,7 @@ const MUTATORS = Set(["evalin", "assignin", "run", "source", "dynare", "set_shoc
     "sur", "surgibbs", "dyn_ols", "olseqs", "pooled_ols", "pooled_fgls", "olsgibbs", "dynare_estimation_init",
     "set_prior", "osr1", "simulated_moments_estimation", "prior_posterior_statistics",
     "discretionary_policy", "draw_init_state_from_smoother", "dsge_conditional_likelihood_1", "dsge_likelihood",
-    "evaluate_smoother", "non_linear_dsge_likelihood", "prior", "set_param_value_locally", "set_parameters",
+    "evaluate_smoother", "non_linear_dsge_likelihood", "prior", "compute_moments_varendo", "set_param_value_locally", "set_parameters",
     "set_shock_stderr_value_locally", "shock_decomposition", "solve_model_for_online_filter", "write_latex_prior_table"])
 const MUTATOR_DOTTED = Set(["backward_model.initialize", "cli.evaluate.smoother", "estimate.nls", "gsa.set_shocks_param",
     "mom.run", "occbin.IVF_posterior", "occbin.kalman_update_algo_1", "occbin.kalman_update_algo_3",
