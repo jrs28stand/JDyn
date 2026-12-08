@@ -80,6 +80,11 @@ _promote!("estimation", ["fast_kalman_filter", "conditional_likelihood.status", 
 
 # markowitz changes the static solve of a bytecode model (the MEX file's solve_algo=5 Markowitz pivoting): src/bytecode.jl reads it
 _promote!("steady", ["markowitz"])
+# stack_solve_algo = 2 / 3 on the stacked system (src/iter_solvers.jl) read these
+for st in ("perfect_foresight_solver", "perfect_foresight_with_expectation_errors_solver")
+    haskey(OPTION_SPECS, st) && _promote!(st, ["simul.iter_maxit", "simul.iter_tol", "simul.gmres_restart", "simul.preconditioner", "simul.block_diagonal_lu_maxlu",
+                                               "simul.block_diagonal_lu_nlu", "simul.block_diagonal_lu_nperiods", "simul.block_diagonal_lu_relu"])
+end
 
 # prior_function / posterior_function (src/estimation_internals.jl)
 OPTION_SPECS["prior_posterior_function"] = (honoured=Set(GRAMMAR_OPTIONS["prior_posterior_function"]), harmless=Set{String}(), refused=Set{String}())
