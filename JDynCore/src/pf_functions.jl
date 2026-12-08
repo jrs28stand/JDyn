@@ -391,6 +391,26 @@ function _register_pf_functions!()
         end
         Any[ret(_col(ys)), ret(_col(p)), info][1:max(nout, 1)]
     end
+    for kind in ("static", "dynamic")
+        bi!("print_bytecode_$(kind)_model") do I, a, nout
+            isempty(a) || merr("Invalid call to print_bytecode_$(kind)_model")
+            ws = _pfo_ws(I)
+            m = ws.model
+            if !uses_bytecode(m)
+                println("You have to use bytecode option in model command to use print_bytecode_$(kind)_model")
+                return Any[]
+            end
+            ss = Float64.(vec(farr(ws.oo_.steady_state)))
+            exo = Float64.(vec(farr(ws.oo_.exo_steady_state)))
+            try
+                bytecode_print_model(m, kind, ss, exo, copy(m.params))
+            catch e
+                e isa BytecodeError && throw(Unsupported(e.msg, "feature"))
+                rethrow()
+            end
+            Any[]
+        end
+    end
     bi!("resol") do I, a, nout
         # [dr, info, params] = resol(check_flag, M_, options_, dr, ys, exo_steady_state, exo_det_steady_state): the first-order rules
         # at the parameters of the M_ passed, with the steady state evaluated there (resol.m line 75); dr.ys is that steady state
