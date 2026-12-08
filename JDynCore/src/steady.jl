@@ -139,6 +139,14 @@ function fill_auxiliary(m::Model, ys, x, params)
     ys
 end
 
+# Debugging hook (fidelity3): `_PF_TRACE[]` is called with one line of text at the points where the traced copy of Dynare's
+# perfect-foresight and steady-state files writes its trace (homotopy iterations, terminal steady states, Newton iterations,
+# dynare_solve); nothing by default.
+const _PF_TRACE = Ref{Any}(nothing)
+_pfhex(x::Real) = string(reinterpret(UInt64, Float64(x)); base=16, pad=16)
+_pfhex(v::AbstractVector) = join(_pfhex.(v), ",")
+_pftrace(f) = (_PF_TRACE[] === nothing || _PF_TRACE[](f()); nothing)
+
 """
     steady_state(m; params=m.params, guess=nothing, tol=nothing, check=nothing, exo=nothing) -> (ys, params)
 
@@ -147,7 +155,8 @@ model has one, otherwise solve the static model numerically from `initval` (or `
 are then checked against `tol`: by default the `tolf` given to `steady` in the .mod file, else Dynare's
 default (about 6e-6). `check=false` (or `steady(nocheck)`) skips the test.
 """
-function steady_state(m::Model; params=nothing, guess=nothing, tol=nothing, check=nothing, exo=nothing)
+function steady_state(m::Model; params=nothing, guess=nothing, tol=nothing, check=nothing, exo=nothing, algo=nothing, tolx=nothing,
+                      maxit=nothing, asis=nothing)
     so = get(m.options, "steady", Dict{String,Any}())
     tol = tol === nothing ? Float64(get(so, "solve_tolf", DYNARE_TOLF)) : tol
     check = check === nothing ? !(get(so, "steadystate.nocheck", false) == true) : check
@@ -156,7 +165,7 @@ function steady_state(m::Model; params=nothing, guess=nothing, tol=nothing, chec
     warn_unused(m, "steady", honoured, "steady_state")
     params = params === nothing ? copy(m.params) : Vector{Float64}(params)
     x = exo === nothing ? exo_steady(m) : Vector{Float64}(exo)
-    ys, params = _steady_state(m, params, guess, x; tolf=tol)
+    ys, params = _steady_state(m, params, guess, x; tolf=tol, algo=algo, tolx=tolx, maxit=maxit, asis=asis)
     if check
         res = maximum(abs, static_resid(m, ys, x, params); init=0.0)
         res < tol || throw(SteadyStateError("steady state not found: max |residual| = $(round(res; sigdigits=4))"))
@@ -165,7 +174,11 @@ function steady_state(m::Model; params=nothing, guess=nothing, tol=nothing, chec
     ys, params
 end
 
-function _steady_state(m::Model, params, guess, x; tolf=DYNARE_TOLF)
+# dynare() (the driver) marks its model: every numerical steady state is then Dynare's dynare_solve as it is (no polishing of the
+# root found at tolf, no fallback search), as evaluate_steady_state.m computes it from the live oo_.steady_state
+_dynare_asis(m::Model) = get(m.cache, :dynare_driver, false) === true
+
+function _steady_state(m::Model, params, guess, x; tolf=DYNARE_TOLF, algo=nothing, tolx=nothing, maxit=nothing, asis=nothing)
     is_ramsey(m) && return ramsey_steady_state(m, params, guess, x; tolf=tolf)     # dyn_ramsey_static.m (src/optimal_policy.jl)
     fn = m.steady_state_fn
     if fn === nothing && m.steady_state_model === nothing && m.steady_state_file !== nothing
@@ -199,11 +212,12 @@ function _steady_state(m::Model, params, guess, x; tolf=DYNARE_TOLF)
         y0 = guess === nothing ? fill_auxiliary(m, _initval_vector(m), x, params) : Vector{Float64}(guess)
         all(isfinite, y0) || throw(SteadyStateError("initial guess for the steady state is not finite"))
         so = get(m.options, "steady", Dict{String,Any}())
-        algo = Int(get(so, "solve_algo", solver_option(m, "solve_algo", 4)))
-        tolx = Float64(get(so, "solve_tolx", solver_option(m, "solve_tolx", eps(Float64)^(2 / 3))))
-        maxit = Int(get(so, "steady.maxit", solver_option(m, "steady.maxit", 50)))
+        algo = algo === nothing ? Int(get(so, "solve_algo", solver_option(m, "solve_algo", 4))) : Int(algo)
+        tolx = tolx === nothing ? Float64(get(so, "solve_tolx", solver_option(m, "solve_tolx", eps(Float64)^(2 / 3)))) : Float64(tolx)
+        maxit = maxit === nothing ? Int(get(so, "steady.maxit", solver_option(m, "steady.maxit", 50))) : Int(maxit)
         factor = Float64(solver_option(m, "trust_region_initial_step_bound_factor", 1.0))
-        ys = _solve_static(m, y0, x, params; tolf=tolf, tolx=tolx, maxit=maxit, algo=algo, factor=factor)
+        asis = asis === nothing ? _dynare_asis(m) : asis
+        ys = _solve_static(m, y0, x, params; tolf=tolf, tolx=tolx, maxit=maxit, algo=algo, factor=factor, asis=asis)
     end
     ys, params
 end
@@ -213,6 +227,7 @@ Dynare's `dogleg.m`: the Gauss-Newton step `r \\ b` (minimum-norm least squares 
 backslash falls back) cut to the trust region of radius `delta`.
 """
 function _dogleg(r::AbstractMatrix, b::AbstractVector, d::AbstractVector, delta::Real)
+    octave_exact() && return _dogleg_octave(Matrix{Float64}(r), Vector{Float64}(b), Vector{Float64}(d), Float64(delta))
     x = try
         F = lu(r; check=false)
         issuccess(F) && size(r, 1) == size(r, 2) && rcond_ok(F, r) ? F \ b : pinv(r) * b
@@ -243,6 +258,35 @@ function _dogleg(r::AbstractMatrix, b::AbstractVector, d::AbstractVector, delta:
     end
     alpha > 0 ? alpha .* x .+ (1.0 - alpha) * min(sgnorm, delta) .* s : min(sgnorm, delta) .* s
 end
+
+# Octave mode: dogleg of trust_region.m in Octave's operations (`r \ b` with Octave's matrix-type dispatch, the vector norm of
+# liboctave, reference dgemv for `r'*b` and `r*s`, glibc pow for the scalar `^2`).
+function _dogleg_octave(r::Matrix{Float64}, b::Vector{Float64}, d::Vector{Float64}, delta::Float64)
+    x = omldivide(r, b)
+    qnorm = _onorm(d .* x)
+    qnorm <= delta && return x
+    s = vec(omtimes(r, b; ta=true)) ./ d
+    gnorm = _onorm(s)
+    if gnorm > 0
+        s = (s ./ gnorm) ./ d
+        temp0 = _onorm(vec(omtimes(r, s)))
+        sgnorm = gnorm / (temp0 * temp0)
+        if sgnorm < delta
+            bnorm = _onorm(b)
+            temp1 = delta / qnorm
+            temp2 = sgnorm / delta
+            temp0 = bnorm * bnorm * temp2 / (gnorm * qnorm)
+            temp0 = temp0 - temp1 * temp2 * temp2 + sqrt(_gpow(temp0 - temp1, 2.0) + (1.0 - temp1 * temp1) * (1.0 - temp2 * temp2))
+            alpha = temp1 * (1.0 - temp2 * temp2) / temp0
+        else
+            alpha = 0.0
+        end
+    else
+        alpha = delta / qnorm
+        sgnorm = 0.0
+    end
+    alpha > 0 ? alpha .* x .+ ((1.0 - alpha) * min(sgnorm, delta)) .* s : min(sgnorm, delta) .* s
+end
 rcond_ok(F, r) = (c = try; 1 / cond(r, 1); catch; 0.0; end; c > eps())
 
 """
@@ -257,41 +301,45 @@ function _dynare_trust_region(fun, jac, x::Vector{Float64}, j1, j2; tolf, tolx, 
     xinit = copy(x)
     fval = fun(x)[j1]
     fjac = jac(x)[j1, j2]
-    fnorm = norm(fval)
+    ox = octave_exact()
+    nrm(v) = ox ? _onorm(v) : norm(v)
+    sq(v) = ox ? _gpow(v, 2.0) : v^2
+    colnorms(A) = ox ? [sqrt(_osumsq(view(A, :, j))) for j in axes(A, 2)] : vec(sqrt.(sum(abs2, A; dims=1)))
+    fnorm = nrm(fval)
     (all(isfinite, fval) && all(isfinite, fjac)) || return x, true
     fnorm < tolf && return x, false
     fjacnorm_ = ones(length(j2))
     xnorm = 0.0
     while iter <= maxiter && info == 0
-        fjacnorm = vec(sqrt.(sum(abs2, fjac; dims=1)))
+        fjacnorm = colnorms(fjac)
         if iter == 1
             fjacnorm_ = copy(fjacnorm)
             fjacnorm_[fjacnorm .< eps(1.0)] .= 1.0
-            xnorm = norm(fjacnorm_ .* x[j2])
+            xnorm = nrm(fjacnorm_ .* x[j2])
             delta = xnorm > 0 ? xnorm * factor : factor
         else
             fjacnorm_ = max.(0.1 .* fjacnorm_, fjacnorm)
-            xnorm = norm(fjacnorm_ .* x[j2])
+            xnorm = nrm(fjacnorm_ .* x[j2])
         end
         p = _dogleg(fjac, fval, fjacnorm_, delta)
-        pnorm = norm(fjacnorm_ .* p)
+        pnorm = nrm(fjacnorm_ .* p)
         xx = copy(x); x0 = copy(x)
         xx[j2] .= x[j2] .- p
-        ww = fval .- fjac * p
+        ww = fval .- (ox ? vec(omtimes(Matrix{Float64}(fjac), Vector{Float64}(p))) : fjac * p)
         fval1 = fun(xx)[j1]
         if !all(isfinite, fval1)
             delta *= radiusfactor
             iter += 1
             continue
         end
-        fnorm1 = norm(fval1)
+        fnorm1 = nrm(fval1)
         if fnorm1 < tolf
             x = xx; errorflag = false; info = 1
             continue
         end
-        actualreduction = fnorm1 < fnorm ? 1.0 - (fnorm1 / fnorm)^2 : -1.0
-        tt = norm(ww)
-        predictedreduction = tt < fnorm ? 1.0 - (tt / fnorm)^2 : 0.0
+        actualreduction = fnorm1 < fnorm ? 1.0 - sq(fnorm1 / fnorm) : -1.0
+        tt = nrm(ww)
+        predictedreduction = tt < fnorm ? 1.0 - sq(tt / fnorm) : 0.0
         ratio = predictedreduction > 0 ? actualreduction / predictedreduction : 0.0
         iter == 1 && (delta = min(delta, pnorm))
         if ratio < relativereductionthreshold
@@ -307,7 +355,7 @@ function _dynare_trust_region(fun, jac, x::Vector{Float64}, j1, j2; tolf, tolx, 
         end
         if ratio > 1e-4
             x = xx; fval = fval1
-            xnorm = norm(fjacnorm_ .* x[j2])
+            xnorm = nrm(fjacnorm_ .* x[j2])
             fnorm = fnorm1
         end
         ncslow += 1
@@ -349,6 +397,7 @@ equations stay at their initial values); `j2(j)` is indexed with the *row* posit
 function _dynare_solve(fun, jac, x0::Vector{Float64}; tolf, tolx, maxit, rng=Random.default_rng(), jacflag::Bool=true, algo::Int=4, factor::Float64=1.0, bugs::Bool=false)
     x = copy(x0)
     nn = length(x)
+    _pftrace(() -> "DS in algo=$algo maxit=$maxit tolf=$(_pfhex(tolf)) tolx=$(_pfhex(tolx)) x=$(_pfhex(x))")
     fvec = fun(x)
     if all(isfinite, fvec) && maximum(abs, fvec; init=0.0) < tolf
         return x, true, Int[], Int[], :none
@@ -372,6 +421,7 @@ function _dynare_solve(fun, jac, x0::Vector{Float64}; tolf, tolx, maxit, rng=Ran
         good || return x0, false, Int[], Int[], :failed
     end
     jacflag || (fjac = jac(x))
+    _pftrace(() -> "DS start x=$(_pfhex(x))")
     if algo == 9
         x, errorflag = _dynare_trust_region(fun, jac, x, collect(1:nn), collect(1:nn); tolf=tolf, tolx=tolx, maxiter=maxit, factor=factor)
         return x, !errorflag, collect(1:nn), collect(1:nn), errorflag ? :failed : :none
@@ -413,15 +463,17 @@ end
 # options_.replicate_dynare_bugs as the .mod file's options_ lines or dynare(...; replicate_dynare_bugs=true) leave it on the model
 _model_replicate_bugs(m::Model) = (v = get(m.matlab_options, "replicate_dynare_bugs", false); v === true || (v isa Real && v != 0))
 
-function _solve_static(m::Model, y0, x, params; tolf=DYNARE_TOLF, tolx=eps(Float64)^(2 / 3), maxit=50, algo::Int=4, factor::Float64=1.0)
+function _solve_static(m::Model, y0, x, params; tolf=DYNARE_TOLF, tolx=eps(Float64)^(2 / 3), maxit=50, algo::Int=4, factor::Float64=1.0,
+                       asis::Bool=false)
     f(y) = static_resid(m, y, x, params)
     jac(y) = static_jac(m, y, x, params)
     y0 = Vector{Float64}(y0)
-    if algo in (2, 9, 13, 14)
+    if algo in (2, 9, 13, 14) || (asis && algo == 4)
         # Dynare's solvers as they are: no polishing, no fallback (an explicit solve_algo is the user's request)
         fs(y) = try; f(y); catch e; e isa DomainError ? fill(NaN, length(y)) : rethrow(); end
         js(y) = try; jac(y); catch e; e isa DomainError ? fill(NaN, length(y), length(y)) : rethrow(); end
         ys, ok, = _dynare_solve(fs, js, y0; tolf=tolf, tolx=tolx, maxit=maxit, rng=dynare_rng(m), algo=algo, factor=factor, bugs=_model_replicate_bugs(m))
+        _pftrace(() -> "DS out err=$(Int(!ok)) x=$(_pfhex(ys))")
         ok || throw(SteadyStateError("steady state not found with solve_algo=$algo (Dynare's dynare_solve reports an error: Impossible to find the steady state; the guess values may be too far from the solution)"))
         return ys
     end
@@ -433,6 +485,7 @@ function _solve_static(m::Model, y0, x, params; tolf=DYNARE_TOLF, tolx=eps(Float
         e isa LinearAlgebra.SingularException || e isa LinearAlgebra.LAPACKException || e isa DomainError || rethrow()
         y0, false, Int[], Int[], :failed
     end
+    _pftrace(() -> "DS out err=$(Int(!ok)) x=$(_pfhex(ys))")
     if ok
         # polish the unknowns that were solved for (Dynare stops at |f| < tolf; JDyn goes on to machine precision)
         if !isempty(moved)
@@ -452,6 +505,7 @@ function _solve_static(m::Model, y0, x, params; tolf=DYNARE_TOLF, tolx=eps(Float
                 ys = cand
             end
         end
+        _pftrace(() -> "DS polished x=$(_pfhex(ys))")
         return ys
     end
     why == :singular && warn_once(m, "the static Jacobian is singular at the initial values (Dulmage-Mendelsohn decomposition: an over-determined block, which Dynare's solve_algo=4 refuses): falling back to a general least-squares search; variables the equations do not pin down may move away from initval")

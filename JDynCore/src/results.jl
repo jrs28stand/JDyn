@@ -959,6 +959,7 @@ function _dynare(modfile::AbstractString, @nospecialize(output), @nospecialize(s
     wsref = Ref{Any}(nothing)
     nss = Ref(0)
     factory = function (m)
+        m.cache[:dynare_driver] = true                               # steady states: Dynare's dynare_solve as it is (src/steady.jl)
         random === :octave && use_octave_random!(m)                  # one Octave stream for simulations and the file's rand/randn (src/matlab/rng.jl)
         set_dynare_seed!(m, seed === nothing ? "default" : seed)     # Dynare seeds its stream with 'default' at start-up
         particle_rng === nothing || set_rng_kind!(m, particle_rng)   # :octave = Octave's numbers in the particle filters (src/octave_rng.jl)
@@ -1121,7 +1122,11 @@ function _run_in_place!(ws, st, nss, shocks, rng)
     kind in COMPUTE_KINDS || return
     _model_to_M!(ws)
     if kind == "steady"
+        p0, x0 = copy(m.params), exo_steady(m)
         steady!(ws)
+        # what this statement computed, for the replays of the file's declarations (src/perfect_foresight.jl `_pf_replay`): Dynare
+        # runs `steady` once; solving it again would draw dynare_solve's random initial guesses again from the run's stream
+        get!(() -> IdDict{Any,Any}(), m.cache, :steady_memo)[st] = (p0, x0, Float64.(vec(ws.oo_.steady_state)), copy(m.params))
     elseif kind == "check"
         check!(ws)
     elseif kind == "stoch_simul"

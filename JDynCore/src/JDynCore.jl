@@ -60,6 +60,7 @@ include("octave_arith.jl")
 include("priors.jl")
 include("octave_la.jl")
 include("reflapack.jl")
+include("octave_sparse.jl")
 include("octave_mode.jl")
 include("kalman.jl")
 include("heteroskedastic.jl")
@@ -163,6 +164,6 @@ export release!, posterior_irf_dsgevar, dsge_var_posterior, endogenous_log_prior
 
 include("precompile.jl")
 
-__init__() = (_LIBM[] = nothing; _LIBM_TGAMMA[] = C_NULL; _init_octave_exact!(); _init_libm_lgamma(); nothing)
+__init__() = (_LIBM[] = nothing; _LIBM_TGAMMA[] = C_NULL; _SS_LIBS[] = nothing; _init_octave_exact!(); _init_libm_lgamma(); nothing)
 
 end
