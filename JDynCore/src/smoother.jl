@@ -947,7 +947,7 @@ function _smooth_linear(m::Model, data=nothing; sol=nothing, estimation=nothing,
     if prefilter
         any(c -> abs(c) > 1e-9, const_all[mf]) &&
             throw(SmootherError("prefilter=1 is inconsistent with observed variables that have a non-zero steady state (same check as Dynare)"))
-        obs_const = Float64[(c = filter(!isnan, obs[:, j]); isempty(c) ? 0.0 : sum(c) / length(c)) for j in 1:pp]
+        obs_const = Float64[(c = filter(!isnan, obs[:, j]); isempty(c) ? 0.0 : _ssum(c) / length(c)) for j in 1:pp]
     end
     trend_coeff = _trend_coefficients(m, varobs, params)
     with_trend = trend_coeff !== nothing

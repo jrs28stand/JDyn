@@ -1149,7 +1149,7 @@ function _setup_data!(est::Estimation, data)
     if o["prefilter"] != 0
         for j in axes(raw, 2)
             c = filter(!isnan, raw[:, j])
-            raw[:, j] .-= isempty(c) ? 0.0 : sum(c) / length(c)
+            raw[:, j] .-= isempty(c) ? 0.0 : _ssum(c) / length(c)      # nanmean.m: Octave mean, a sequential sum
         end
     end
     est.data = raw
@@ -1233,6 +1233,8 @@ function _dsge_likelihood(est::Estimation, theta::AbstractVector; bounds=(est.lb
     tr(est, theta, r)
     r
 end
+# Debugging hook (fidelity3): a function (Y, a, P, T, QQ, H, z) called with the inputs of the multivariate Kalman filter of the likelihood
+const _KF_INPUT_TRACE = Ref{Any}(nothing)
 # Debugging hook (tools/fidelity): a function (est, theta, result) called after every evaluation of `_dsge_likelihood`, to record an
 # optimiser's path call by call for the comparison with Dynare's under Octave. `nothing` (the default) costs one load.
 const _OBJ_TRACE = Ref{Any}(nothing)
@@ -1390,6 +1392,7 @@ function _dsge_likelihood_body(est::Estimation, theta::AbstractVector; bounds=(e
             algo = algo == 1 ? 2 : 4
         end
     elseif algo == 1 || algo == 3
+        _KF_INPUT_TRACE[] === nothing || _KF_INPUT_TRACE[](Ys, a, P, T, QQ, Hm, z)
         LIK, lik = kalman_filter(Ys, a, P, T, het ? QQf[:, :, dp+1:end] : QQ, Hm, z; kalman_tol=kt, riccati_tol=rt, presample=pre, diffuse_periods=dp,
                                  data_index=di, no_more_missing=nmm, rescale=o["rescale_prediction_error_covariance"],
                                  zflag=o["lik_init"] == 3)
@@ -2109,13 +2112,13 @@ end
 The stochastic-singularity check of Dynare's `initial_estimation_checks.m`: evaluate the likelihood at the initial values
 with the automatic switch to the univariate filter turned off; a singular forecast-error variance is an error.
 """
-function initial_estimation_checks(est::Estimation)
+function initial_estimation_checks(est::Estimation, theta=est.x0)
     o = est.options
     haskey(o, "nl") && return _initial_checks_nonlinear(est)
     old = o["use_univariate_filters_if_singularity_is_detected"]
     o["use_univariate_filters_if_singularity_is_detected"] = false
     info = try
-        _dsge_likelihood(est, est.x0; bounds=(fill(-Inf, est.n), fill(Inf, est.n)))[2]
+        _dsge_likelihood(est, theta; bounds=(fill(-Inf, est.n), fill(Inf, est.n)))[2]
     finally
         o["use_univariate_filters_if_singularity_is_detected"] = old
     end

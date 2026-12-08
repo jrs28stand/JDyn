@@ -454,7 +454,7 @@ function _estimation_recursive!(ws, st, var_list, data, seed, options, key, vals
     ov = _optf(ws, other, NaN)
     (ov isa AbstractMatrix && length(ov) > 1) &&
         throw(EstimationError("You cannot simultaneously do rolling window and recursive estimation"))
-    opts = Dict{Symbol,Any}(k => v for (k, v) in options if !(Symbol(k) in (:nobs, :first_obs)))
+    opts = Dict{Symbol,Any}(k => v for (k, v) in options if Symbol(k) != Symbol(key))     # the other one (first_obs of a recursive estimation) stays
     sorted = sort(Float64.(vals))
     mode_file0 = _optf(ws, "mode_file", zeros(0, 0))
     rec = Dict{Int,Any}()
@@ -534,7 +534,7 @@ function _estimation!(ws::DynareWorkspace, st, var_list, data, seed, options)
     fsa = _fsa(ws)
     smoother_flag = _optb(ws, "smoother", false)
     wants_filter = _optb(ws, "filtered_vars", false) || !isempty(fsa)
-    first_obs0 = let v = _optf(ws, "first_obs", NaN); v isa Real ? Float64(v) : NaN end
+    first_obs0 = let v = _optf(ws, "first_obs", NaN); v isa Real ? Float64(v) : (v isa AbstractArray && length(v) == 1 && v[1] isa Real) ? Float64(v[1]) : NaN end
     # dynare_estimation_1.m returns before it resets first_obs to NaN when only the smoother runs (mode_compute=0, order 1)
     early_return = (_optf(ws, "mode_compute", 4.0) == 0 && isempty(string(_optf(ws, "mode_file", ""))) && _opti(ws, "order", 1) == 1) ||
                    _opti(ws, "order", 1) > 1        # with a particle filter dynare_estimation_1.m returns before the reset too
@@ -577,7 +577,7 @@ function _estimation!(ws::DynareWorkspace, st, var_list, data, seed, options)
                 est.solve_cache = nothing
             end
         end
-        initial_estimation_checks(est)
+        initial_estimation_checks(est, x_init)          # at xparam1, which a mode file has replaced (dynare_estimation_init.m)
         if _optb(ws, "debug", false)         # initial_estimation_checks.m: with options_.debug the objective at the initial (or mode-file) values
             theta_init = isempty(mfile) ? est.x0 : match_mode_file(est, read_mode_file(m, mfile); mode_compute=o["mode_compute"])[1]
             fv, finfo = _dsge_likelihood(est, theta_init; bounds=(est.lb, est.ub))[1:2]
@@ -831,7 +831,7 @@ function _calib_smoother!(ws::DynareWorkspace, st, var_list, options)
         haskey(m.ie, v) || throw(SmootherError("calib_smoother: $v is not an endogenous variable"))
     end
     pset = String(_optf(ws, "parameter_set", "calibration"))
-    first_obs0 = let v = _optf(ws, "first_obs", NaN); v isa Real ? Float64(v) : NaN end
+    first_obs0 = let v = _optf(ws, "first_obs", NaN); v isa Real ? Float64(v) : (v isa AbstractArray && length(v) == 1 && v[1] isa Real) ? Float64(v[1]) : NaN end
     has_est = any(st -> get(st, "statementName", "") == "estimated_params", m.statements)
     res, est = _with_options(ws, _SOLVE_KINDS) do
         sk = _smoother_kwargs(ws; full=true)
