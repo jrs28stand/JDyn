@@ -69,8 +69,14 @@ accept_known entries can go).
   (p, a, b) cases for each of betainv, gaminv, norminv, wblinv, gammaincinv, betainc, gammainc: all bit-identical (/tmp/fid3/q).
   prior_bounds (truncated bounds: prior_trunc, the slice sampler's 1e-10, prior plots) uses them; JDyn's own inverse-CDF prior draws
   on Julia's stream keep SpecialFunctions.
-- estimation/slice/fs2000_slice_use_prior is still wrong (the chain differs from early on; dr.* not produced); not traced further
-  this round.
+- estimation/slice/fs2000_slice_use_prior: traced with a traced Octave run that records its randg draws (pydyn's
+  tools/replay_octave) replayed into JDyn: first divergence at call 2, the slice sampler's prior draw (use_prior_draws): JDyn drew
+  gamma/beta priors by inverse CDF of one uniform each; prior_draw.m uses gamrnd/betarnd (randg). Fix: on Octave's MCMC stream the
+  chains' prior draws are `prior_draw_dynare` (src/prior_command.jl, prior_draw.m's order, randg replayable). After: all 7516
+  objective calls identical. Second fix: after an MCMC run without a mode search JDyn ran no smoother (dr.* and the smoothed
+  variables were "not produced"); dynare_estimation_1.m runs the frequentist smoother at the posterior mean unless the Bayesian
+  smoother ran. Against the reference store (its replay recording): every compared field equal except posterior densities
+  (<= 8e-14, kernel density arithmetic) and MHM 2e-13.
 
 ## Item 5: estimation set-up -- (a), (b), (c) DONE; (d) not applicable
 - (a) dynare_estimation_init.m (line 512): the steady state at the initial values (from oo_.steady_state) becomes oo_.steady_state
@@ -102,6 +108,23 @@ accept_known entries can go).
   identical (was 11), oo_ identical except smoother rows <= 6e-15.
 - Not done: the smoothers (missing_DiffuseKalmanSmootherH1_Z.m / H3_Z.m) in Octave mode: the remaining 1e-15..1e-14 differences of
   SmoothedVariables & co. (within the det tolerance); the OccBin piecewise filter in Octave mode (OPEN_TIES unchanged).
+
+## Item 6: optimiser end points / TaRB -- fs2000_tarb DONE in Octave mode
+- estimation/TaRB/fs2000_tarb: first divergence (after the 454 calls of the mode search and Hessian, all identical) at the chains'
+  starting points: Dynare's `d*mh_init_scale_factor*mh_jscale` is (d*f)*j, JDyn d*(f*j); `randn(1,n)*chol` is dgemv('T') (JDyn:
+  OpenBLAS). Then (call 2386) the TaRB block proposal: Octave's inv of the block Hessian and chol (dpotrf 'U'), and
+  multivariate_normal_pdf in Octave's operations (pow for the scalar powers, triangular solves, scaled row times column, glibc exp
+  and log). After: all 17603 objective calls identical (was 454); oo_ equal except posterior densities (<= 3e-15) and MHM (2e-12).
+  MH_recover/fs2000_recover_tarb uses the same sampler (not rerun here).
+- recursive/ls2003 (dr.ghx 0.96 off): prefilter mean (nanmean = Octave's sequential mean); the second recursive estimation started
+  at observation 1 (a 1x1 options_.first_obs read as "not set" and reset); initial checks at the mode-file values. After: all 8766
+  calls identical. ls2003_bayesian* use the same path (not rerun).
+- kalman/likelihood_from_dynare/fs2000ns_uncorr_ME: see the diffuse filters above (373/373 calls).
+- observation_trends calib_smoother (6 files): FilteredVariablesShockDecomposition 0.4 off: the filter decomposition skipped period 1
+  (JDyn looped from max(d,1)+1, Dynare from max(d,1)); now equal to 1e-15. ML/Trend_prefilter_first_obs: all 88 calls identical,
+  posterior_std_at_mode equal.
+- Not traced: estimation/system_prior_restriction/Gali_2015 and examples/estimation/gali_2015 (prior_function draws with unseeded randg
+  before the estimation), MH_recover files other than by the TaRB fix.
 
 ## Open / for the sweep
 - The driver change (no polishing of numerically solved steady states under dynare()) moves every such steady state to Dynare's
