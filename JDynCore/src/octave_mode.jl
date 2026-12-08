@@ -660,6 +660,8 @@ function lyapunov_solver(T::AbstractMatrix{Float64}, R::AbstractMatrix{Float64},
     end
     oct ? lyapunov_symm_octave(T, QQ; qz_criterium=qz_criterium, lyapunov_complex_threshold=lyapunov_complex_threshold) :
           lyapunov_symm(T, QQ; qz_criterium=qz_criterium, complex_threshold=lyapunov_complex_threshold)[1]
+end
+
 
 # ------------------------------------------------------------------------------------------ compute_Pinf_Pstar.m
 """
