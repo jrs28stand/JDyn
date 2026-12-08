@@ -1,5 +1,5 @@
 # ports2 branch tests
-using Test, JDyn, Random, Logging
+using Test, JDyn, Random, Logging, MAT
 
 @testset "dynare_solve redraw rule shared with the backward routines (steady.jl)" begin
     # f(x) = [log(x1) - 1, x2 - 3]: NaN at x1 = 0 (the default), so the guess is repaired.
@@ -34,4 +34,76 @@ end
     end
     @test ws.vars["endo_abs_diff"] < 1e-3                    # Octave: 5.34496e-4
     @test ws.vars["exo_abs_diff"] <= 1e-15
+end
+
+# ---------------------------------------------------------------------------------------------- posterior draws files
+@testset "_posterior_draws<k>.mat and set_parameters_locally against Dynare 7.2 / Octave 8.4 (mhf.mod)" begin
+    D = joinpath(@__DIR__, "data", "mh_files")
+    function run_mhf(; mb=nothing, bugs=false)
+        d = mktempdir()
+        for f in ("mode_in.mat", "fsdat_simul.m"); cp(joinpath(D, f), joinpath(d, f)); end
+        txt = read(joinpath(D, "mhf.mod"), String)
+        if mb !== nothing
+            key = "estimation(order=1, datafile='fsdat_simul', nobs=192, mode_compute=0, mode_file='mode_in', loglinear, mh_replic=41"
+            txt = replace(txt, key => "options_.MaximumNumberOfMegaBytes=$mb;\n" * key)
+        end
+        write(joinpath(d, "mhf.mod"), txt)
+        cd(d) do
+            ws = Logging.with_logger(Logging.NullLogger()) do
+                JDyn.dynare(joinpath(d, "mhf.mod"); mcmc_rng=:octave, random=:octave, replicate_dynare_bugs=bugs)
+            end
+            ws, d
+        end
+    end
+    ref = MAT.matread(joinpath(D, "octave", "mhf_posterior_draws1.mat"))
+    ws, d = run_mhf(bugs=true)          # the corrected posterior mean (mh-posterior-mean-variance) differs from Octave's mean_check
+    got = MAT.matread(joinpath(d, "mhf", "metropolis", "mhf_posterior_draws1.mat"))
+    @test size(got["pdraws"]) == size(ref["pdraws"]) == (3, 2)
+    for i in 1:3
+        @test got["pdraws"][i, 1] ≈ ref["pdraws"][i, 1] rtol = 1e-9
+        a, b = got["pdraws"][i, 2], ref["pdraws"][i, 2]
+        @test collect(keys(a)) == collect(keys(b)) || sort(collect(keys(a))) == sort(collect(keys(b)))
+        for k in ("ghx", "ghu", "gx", "Gy", "state_var", "order_var", "inv_order_var", "ys", "sdim", "edim")
+            @test a[k] ≈ b[k] rtol = 1e-8 atol = 1e-12
+        end
+        @test a["eigval"][[1, 3, 7]] ≈ b["eigval"][[1, 3, 7]] atol = 1e-9     # the two infinite eigenvalues are rounding noise (1e15 in Octave)
+    end
+    for k in keys(ref["estim_params_"])
+        @test isequal(got["estim_params_"][k], ref["estim_params_"][k])
+    end
+    chk = MAT.matread(joinpath(d, "chk.mat")); rchk = MAT.matread(joinpath(D, "octave", "chk.mat"))
+    for k in ("sig_check", "par_check", "mean_check", "var_check")
+        @test chk[k] ≈ rchk[k] rtol = 1e-12 atol = 1e-15
+    end
+    # several files (Octave's octave_small: MAX_mega_bytes of two and a half draws, no decision rules): Dynare's pdraws(i,1) index bug
+    JDyn.POSTERIOR_DRAWS_FILE_MB[] = 2.5 * 9 * 8 / 1048576
+    try
+        for bugs in (true, false)
+            ws, d = run_mhf(mb=0.001, bugs=bugs)
+            f1 = MAT.matread(joinpath(d, "mhf", "metropolis", "mhf_posterior_draws1.mat"))["pdraws"]
+            f2 = MAT.matread(joinpath(d, "mhf", "metropolis", "mhf_posterior_draws2.mat"))["pdraws"]
+            r1 = MAT.matread(joinpath(D, "octave_small", "mhf_posterior_draws1.mat"))["pdraws"]
+            r2 = MAT.matread(joinpath(D, "octave_small", "mhf_posterior_draws2.mat"))["pdraws"]
+            @test size(f1) == size(r1) == (2, 1)
+            @test f1 ≈ r1 rtol = 1e-9
+            if bugs
+                @test size(f2) == size(r2) == (3, 1)                     # the draw lands in row 3 of a 1-row cell array
+                @test isempty(f2[1, 1]) && isempty(f2[2, 1])
+                @test f2[3, 1] ≈ r2[3, 1] rtol = 1e-9
+            else
+                @test size(f2) == (1, 1)
+                @test f2[1, 1] ≈ r2[3, 1] rtol = 1e-9
+            end
+        end
+    finally
+        JDyn.POSTERIOR_DRAWS_FILE_MB[] = 100.0
+    end
+    # with the decision rules in several files Dynare stops at set_parameters_locally(M_, pdraws{linee,1})
+    JDyn.POSTERIOR_DRAWS_FILE_MB[] = 2.5 * (9 * 8 / 1048576 + 8 * sum(length(v) for (k, v) in ref["pdraws"][1, 2]) / 1048576)
+    try
+        err = try run_mhf(bugs=true); nothing catch e; e end
+        @test err !== nothing && occursin("xparam1(1): out of bound 0", sprint(showerror, err))
+    finally
+        JDyn.POSTERIOR_DRAWS_FILE_MB[] = 100.0
+    end
 end

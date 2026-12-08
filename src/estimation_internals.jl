@@ -60,7 +60,7 @@ end
 function _install_estimation_globals!(ws)
     sess = ws.model.session
     sess === nothing && return
-    sess.sc.vars["estim_params_"] = DynareOpaque("estim_params_", _EST_WHY)
+    sess.sc.vars["estim_params_"] = DynareOpaque("estim_params_", _EST_WHY, _estim_params_fields(ws))
     # bayestopt_.name (a column cell of the estimated parameters' names) is known once an estimation has run: `hh = eye(size(bayestopt_.name, 1))`
     nm() = (e = get(ws.state, :est_last, nothing); e === nothing ?
             throw(Unsupported("bayestopt_.name: no estimation has run yet", "results")) :
@@ -232,6 +232,12 @@ function _register_estimation_internals!()
         end
         M.Correlation_matrix = C
         M
+    end
+    bi!("set_parameters_locally") do I, a, nout
+        # M_ = set_parameters_locally(M_, xparam1): uses the Dynare global estim_params_ (src/posterior_draws.jl)
+        length(a) == 2 && a[1] isa MStruct || _unsup("set_parameters_locally(M_, xparam1) is the only form implemented", "function")
+        est = _pp_est(_pfo_ws(I))
+        _set_parameters_locally!(clone(a[1]), est, Float64.(vec(farr(a[2]))))
     end
     bi!("initial_estimation_checks") do I, a, nout
         length(a) == 10 && a[3] isa DynareOpaque && a[4] isa DynareOpaque && a[6] isa DynareOpaque && a[8] isa DynareOpaque && a[9] isa DynareOpaque ||
