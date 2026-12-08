@@ -54,7 +54,7 @@ const DYNARE_BUGS = DynareBug[
         "evaluate_planner_objective.m",
         "test/test_optimal_policy.jl (welf(bugs)); test/test_dynare_bugs.jl."),
     DynareBug("mh-posterior-mean-variance", "GetPosteriorMeanVariance: a one-draw file corrupts the posterior mean",
-        "when the kept part of a draws file is a single draw, GetPosteriorMeanVariance.m adds sum(x2)' (a scalar, the sum over the parameters) to every element of oo_.posterior.metropolis.mean.",
+        "when the kept part of a draws file is a single draw, GetPosteriorMeanVariance.m adds sum(x2)' (a scalar, the sum over the parameters) to every element of oo_.posterior.metropolis.mean; when that file is the first one kept (e.g. mh_replic=2), the mean, which starts as the scalar 0, stays a scalar.",
         "adds the vector of draws.",
         "GetPosteriorMeanVariance.m",
         "test/test_ports1.jl (the replicated mean is the running sum of sum(x2)')."),

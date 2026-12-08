@@ -87,3 +87,44 @@ likx1 (hex), info1, isequal(regx1, regx) and likx1 < likx to $PKF_TRACE (/tmp/fi
   bit-identical. Octave mode does not cover the OccBin code (occbin.solver's time-varying rules, kalman_update_algo_1.m's products,
   inv/log det of F, the base filter in occbin mode). Settling the ties needs those in Octave mode; not done in this round (items 4,
   5 first). Status: OPEN; the test's OPEN_TIES/broken branches are unchanged.
+
+## Item 4: filter_step_ahead/trend_cycle_decomposition (partial at de7a168, wrong at a52a044) -- cause found; remaining difference open
+- Which change: the fidelity1 merge (a52a044), through the posterior mode, not through the smoother. Sweep rows (de7a vs a52a,
+  /home/claude/accept_main_{de7a,a52a}/_verdicts.json): at de7a the csminwel mode was 3.8e-6 relative from Dynare's, so every
+  MCMC-dependent row was "skipped" (posterior means, deciles, HPD, densities of the smoothed/updated/filtered variables) and the file
+  was partial; at a52a fidelity1's csminwel arithmetic (Octave's norm, reference dgemv/ddot, glibc pow) puts the mode on Dynare's
+  (posterior.optimization.mode: match), the MCMC is replayed with Octave's generator and those rows are compared: Mean, Median,
+  Var, deciles, HPD of every smoothed/updated/filtered series match, and so do UpdatedVariables.density and
+  FilteredVariables.density; SmoothedVariables.density and SmoothedShocks.density differ (det class, rtol 1e-8).
+- Why: the density rows are kernel density estimates (512 points) of the smoothed series over the draws. The smoothed draws differ
+  from Dynare's by 6e-11 (SmoothedVariables.Mean.yp, a52a) to 2.2e-10 (Octave mode, this branch); the x grid by 4e-11; the
+  density values f (up to 1423) by 1.8e-5, i.e. 1e-9..1.2e-8 relative: the spread of the draws is 7.5e-3, so the density amplifies
+  a 1e-11 difference of the draws by about 1/spread. (/tmp/fid2/tcd_cmp.py.)
+- The first divergence of the smoothed draws themselves is in the diffuse smoother's arithmetic (the model has a double unit root:
+  yp and mu); item 5's ordering fix does not change this file's result. Octave mode does not cover the smoother
+  (missing_DiffuseKalmanSmootherH1_Z.m's products); OPEN: needs an Octave-mode smoother and a per-draw trace.
+
+## Item 5: diffuse-smoother class (Jacob's go-ahead 3 Dec) -- DONE
+- Fix (src/smoother.jl `_pinf_pstar_dr`): compute_Pinf_Pstar is called on the system in decision-rule order, as DsgeSmoother.m
+  does (T, R permuted by order_var; the expanded measurement-error system with its error states after the variables; mf in varobs
+  order, or find(any(Z)) order for the system expanded before the call), and the result is mapped back to declaration order.
+  Not covered: Dynare restricts the smoother's system to union(observed + states, var_list) when the var_list after the command
+  is a strict subset; JDyn uses all variables (no test file of the class has such a list: all list every variable or none).
+- Acceptance (Octave mode + Octave draws + bugs reproduced, as the sweep; c30b sweep verdicts recomputed in /tmp/fid2_c30b):
+  kalman_filter_smoother/fs2000_smoother_only_ns wrong -> match; kalman_initial_state/fs2000_ns_smoother_only_initial_state
+  wrong -> match; kalman_filter_smoother/test_compute_Pinf_Pstar (+ _data) wrong -> match; kalman_filter_smoother/fs2000a
+  wrong -> partial (Init_State now within the allowance; what remains is the chain's mode, 3.5e-7 relative);
+  fs2000_smoother_only, kalman_initial_state/fs2000_smoother_only_initial_state, SOE: match (unchanged).
+
+## Item 7a (sweep, Octave mode only) -- fixed, acceptance pending
+- example2long(_use_dll): the preprocessor's MATLAB output splits long expressions into temporaries (`paren32_tmp_var_k = ...;`),
+  which the Octave-mode translation dropped (UndefVarError). Now translated as locals.
+- no_deriv_given(_dll): `TEF_0 = extFunNoDerivs(...)` (external function) cannot be translated; the translation dropped the line
+  (UndefVarError `TEF_0`). Now any assignment the translation does not know makes it give up, and the model keeps the functions of
+  the preprocessor's Julia output (as for other untranslatable files).
+- bkk_1992: dgges info=38 (n+2: reordering failed, rounding made the selection ambiguous) on the reference LAPACK. Traced: given
+  Octave's E and D, JDyn's mjdgges port returns Octave's ss, w, sdim exactly (info 0). The inputs differ: the steady state
+  (steady(tolf=1e-6), numerically solved) differs from Octave's by up to 2e-9 in 40 entries, so the Jacobian differs (52 entries,
+  2.9e-10) and the reordering fails on JDyn's matrices. First divergence: the steady-state solver's path (not covered by Octave
+  mode; OPEN). Change: in Octave mode a dgges reordering failure (info > n) falls back to the default solver (which falls back
+  to schur + ordschur), with a warning; any other dgges failure is still an error (Dynare's info 2).

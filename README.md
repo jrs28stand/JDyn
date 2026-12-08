@@ -259,7 +259,7 @@ Where Dynare 7.2 has what looks like a bug, JDyn gives the corrected result by d
 <a id="dynare-bug-mh-posterior-mean-variance"></a>
 ### `mh-posterior-mean-variance`: GetPosteriorMeanVariance: a one-draw file corrupts the posterior mean
 
-- **Dynare 7.2** (GetPosteriorMeanVariance.m): when the kept part of a draws file is a single draw, GetPosteriorMeanVariance.m adds sum(x2)' (a scalar, the sum over the parameters) to every element of oo_.posterior.metropolis.mean.
+- **Dynare 7.2** (GetPosteriorMeanVariance.m): when the kept part of a draws file is a single draw, GetPosteriorMeanVariance.m adds sum(x2)' (a scalar, the sum over the parameters) to every element of oo_.posterior.metropolis.mean; when that file is the first one kept (e.g. mh_replic=2), the mean, which starts as the scalar 0, stays a scalar.
 - **JDyn by default**: adds the vector of draws.
 - **Evidence**: test/test_ports1.jl (the replicated mean is the running sum of sum(x2)').
 - **Switch**: `replicate_dynare_bugs=true` reproduces Dynare; `false` (the default) corrects it.
