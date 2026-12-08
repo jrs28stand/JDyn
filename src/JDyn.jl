@@ -10,17 +10,19 @@ so the two compile one after the other and the peak resident memory of an instal
 module JDyn
 
 using JDynCore
-using Logging
+# the same `using`s as JDynCore, so that names it gets from them (`JDyn.lu`, `JDyn.I`) resolve here too
+using LinearAlgebra, SparseArrays, Printf, Logging, Random
+using LinearAlgebra: lu, issuccess, schur, ordschur!, qr, UpperTriangular, opnorm, pinv
 
 # The second precompile workload model (the estimation step's e.mod) is loaded into a module of this package: while a package is
 # precompiled, a model may only be evaluated into modules of that package.
 module _WorkloadModelE end
 
 # Re-export JDynCore's exports; forward every other name so that `JDyn.<internal>` (tests, docs, extensions) keeps working. The
-# forwarded names are imported bindings: `JDyn.x` is `JDynCore.x` (the same function, type, constant or global).
+# forwarded names (including the modules and names JDynCore imports, as `JDyn.Random`, `JDyn.SpecialFunctions`) are imported bindings: `JDyn.x` is `JDynCore.x` (the same function, type, constant or global).
 let skip = (:JDynCore, :eval, :include, :__init__)
     exported = [n for n in names(JDynCore) if !(n in skip)]
-    allnames = [n for n in names(JDynCore; all=true) if !(n in skip) && !startswith(String(n), "#") && !occursin("##", String(n))]
+    allnames = [n for n in names(JDynCore; all=true, imported=true) if !(n in skip) && !startswith(String(n), "#") && !occursin("##", String(n))]
     Core.eval(JDyn, Expr(:import, Expr(:(:), Expr(:., :JDynCore), [Expr(:., n) for n in allnames]...)))
     Core.eval(JDyn, Expr(:export, exported...))
 end

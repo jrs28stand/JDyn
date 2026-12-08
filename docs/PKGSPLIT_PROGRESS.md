@@ -19,3 +19,6 @@ resident memory is the larger of two steps, not both together. Julia 1.12.7, 2 c
 - 15:00 Fix: workload function owned by JDyn, an explicit `precompile` of `_estimation!`, and `src/precompile_statements.txt`
   (490 `precompile(Tuple{...})` lines: what a process holding only the precompiled JDynCore compiles while running the estimation
   workload model; written by `tools/split/gen_statements.jl`). First calls back to the monolith's or better.
+- 16:00 Final builds and measurements: docs/BUILD_PERF.md section 10. Fresh `Pkg.add` of both specs works; JDynCore then JDyn, no overlap.
+- 18:00 Full suite: 5 files failed, all `JDyn.Random` / `JDyn.SpecialFunctions` / `JDyn.JSON` (modules JDynCore imports were not forwarded).
+  Fix: `names(...; imported=true)` plus the same `using`s in JDyn. The 5 files rerun: all passed; the other files passed in the full run.

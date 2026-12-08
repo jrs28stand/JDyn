@@ -450,7 +450,7 @@ wall time. Numbers and the options that were measured and rejected are in `docs/
 
 ## Build time and the development loop
 
-JDyn is one package, so an edit under `src/` recompiles it. `JDYN_PRECOMPILE_WORKLOAD` (read when the image is built) chooses
+JDyn is two packages (`JDynCore/src/` holds the code; an edit there rebuilds both, an edit to `src/JDyn.jl` only the wrapper). `JDYN_PRECOMPILE_WORKLOAD` (read when the image is built) chooses
 how much is precompiled: `none` (about 20 s, first `dynare()` of a session about 2 minutes), `order1` (load, steady state,
 order-1 solution, IRFs and simulation: about 150 s, but a first `estimation` then takes about 70 s), `estimation` (the default:
 `order1` plus a posterior-mode estimation, about 270 s of precompile, first `estimation` about 10 s), `full` (also order 2).

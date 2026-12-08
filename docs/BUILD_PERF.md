@@ -294,7 +294,7 @@ lower peak of resident memory when installing, by precompiling in two processes 
 ### 10.1 Layout
 
 - `JDynCore/` (own `Project.toml`, uuid): everything that was under `src/` (plus `deps/korder`, `Artifacts.toml`), module `JDynCore`, order-1 workload.
-- `JDyn` (repository root): `src/JDyn.jl`, about 75 lines. `using JDynCore`; every name of JDynCore, exported or not, is imported
+- `JDyn` (repository root): `src/JDyn.jl`, 85 lines. `using JDynCore`; every name of JDynCore, exported or not, is imported
   (`JDyn.x === JDynCore.x`, so tests and docs that use `JDyn.<internal>` and the Refs they set work unchanged); the exported names are re-exported.
   `[sources] JDynCore = {path = "JDynCore"}`, `julia = "1.11"`. Its precompile step runs the estimation workload. `ext/JDynPlotsExt.jl` is unchanged
   (`function JDyn._render_plots` extends the forwarded binding; checked with Plots loaded: PNG and SVG written).
