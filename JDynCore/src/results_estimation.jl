@@ -555,15 +555,11 @@ function _estimation!(ws::DynareWorkspace, st, var_list, data, seed, options)
         if mc0 && !skip_mode && (o["mh_replic"] > 0 || load_mh) && bayes
             @warn "estimation: mode_compute=0 without a mode_file: Dynare returns before the Metropolis-Hastings run, so mh_replic=$(o["mh_replic"]) is not used"
         end
-        initial_estimation_checks(est)
-        if _optb(ws, "debug", false)         # initial_estimation_checks.m: with options_.debug the objective at the initial (or mode-file) values
-            theta_init = isempty(mfile) ? est.x0 : match_mode_file(est, read_mode_file(m, mfile); mode_compute=o["mode_compute"])[1]
-            fv, finfo = _dsge_likelihood(est, theta_init; bounds=(est.lb, est.ub))[1:2]
-            finfo == 0 || throw(EstimationError("the likelihood at the initial parameters cannot be computed: $(est.last_info)"))
-            oo.likelihood_at_initial_parameters = Float64(fv)
-        end
         # Dynare sets M_ to the initial values first; the steady state it stores is the one at those values
-        # (with a mode_file, dynare_estimation_init.m has replaced xparam1 by the file's values before it: check_mode_file.m)
+        # (with a mode_file, dynare_estimation_init.m has replaced xparam1 by the file's values before it: check_mode_file.m).
+        # dynare_estimation_init.m (line 512) evaluates it from oo_.steady_state and stores it in oo_.steady_state, and every
+        # likelihood evaluation (dynare_resolve -> evaluate_steady_state) starts its numerical search there: it becomes the guess
+        # (initial_estimation_checks.m evaluates it once more from that point, which returns it unchanged)
         x_init = isempty(mfile) ? est.x0 : match_mode_file(est, read_mode_file(m, mfile); mode_compute=o["mode_compute"])[1]
         sol0 = try
             first_order(m; params=model_params(est, x_init), qz_criterium=o["qz_criterium"], loglinear=o["loglinear"])
@@ -571,7 +567,23 @@ function _estimation!(ws::DynareWorkspace, st, var_list, data, seed, options)
             e isa Union{SteadyStateError,BlanchardKahnError,LoglinearError} || rethrow()
             nothing
         end
-        sol0 === nothing || (oo.steady_state = _col(sol0.steady_state))
+        if sol0 !== nothing
+            oo.steady_state = _col(sol0.steady_state)
+            ys_lvl = Float64.(vec(sol0.steady_state))
+            if length(ys_lvl) == m.n_endo && all(isfinite, ys_lvl)
+                for (v, y) in zip(m.endo_names, ys_lvl)
+                    m.initval[v] = y                     # restored by _with_options after the statement
+                end
+                est.solve_cache = nothing
+            end
+        end
+        initial_estimation_checks(est)
+        if _optb(ws, "debug", false)         # initial_estimation_checks.m: with options_.debug the objective at the initial (or mode-file) values
+            theta_init = isempty(mfile) ? est.x0 : match_mode_file(est, read_mode_file(m, mfile); mode_compute=o["mode_compute"])[1]
+            fv, finfo = _dsge_likelihood(est, theta_init; bounds=(est.lb, est.ub))[1:2]
+            finfo == 0 || throw(EstimationError("the likelihood at the initial parameters cannot be computed: $(est.last_info)"))
+            oo.likelihood_at_initial_parameters = Float64(fv)
+        end
         O.noconstant = 0.0
         _store_prior!(oo, est)
         _store_dr_estimation!(oo, m)

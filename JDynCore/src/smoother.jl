@@ -851,6 +851,13 @@ function _smooth_linear(m::Model, data=nothing; sol=nothing, estimation=nothing,
             haskey(user, k) || (haskey(est.options, k) && est.options[k] !== nothing && (user[k] = est.options[k]))
         end
     end
+    # DSGE-VAR: dynare_estimation_init.m builds dataset_ with makedataset(options_, dsge_var*dsge_varlag): the sample starts dsge_varlag
+    # observations before first_obs, and the smoother after the estimation runs on that extended sample (nobs + dsge_varlag periods)
+    if est !== nothing && reuse === nothing && dsge_var_active(est) && !haskey(kw, :first_obs) && !haskey(kw, :nobs)
+        nl = Int(est.options["dsge_varlag"])
+        user["first_obs"] = Int(user["first_obs"]) - nl
+        user["nobs"] = est.nobs + nl
+    end
     reuse === nothing || (est = nothing)
     opts = _resolve_options(m, user)
     isempty(m.exo_names) && throw(SmootherError("the model has no shocks"))

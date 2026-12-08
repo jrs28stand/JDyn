@@ -1435,6 +1435,13 @@ function _conditional_likelihood(est::Estimation, theta, T, R, Q, Hm, z, Y, with
     est.data_index === nothing || throw(EstimationError("Option conditional_likelihood is not compatible with missing observations."))
     pp, rr = size(Y, 1), size(Q, 1)
     pp == rr || throw(EstimationError("With conditional_likelihood the number of innovations must be equal to the number of observed varilables!"))
+    if octave_exact()
+        r = _conditional_likelihood_octave(est, T, R, Q, z, Y, reject)
+        r isa Tuple && return r
+        LIK, llik = r.LIK, r.llik
+        pre = o["presample"]
+        @goto finish
+    end
     iQc = cholesky(Hermitian(inv(Q), :U)).U                              # chol(inv(Q))
     A = R[z, :]
     F = lu(A; check=false)
@@ -1455,6 +1462,7 @@ function _conditional_likelihood(est::Estimation, theta, T, R, Q, Hm, z, Y, with
         end
     end
     LIK = -sum(llik)
+    @label finish
     isinf(LIK) && return reject(50, 0.1, "the conditional likelihood is infinite (info 50)")
     isnan(LIK) && return reject(45, 0.1, "the conditional likelihood is NaN (info 45)")
     est.last_filter = "conditional likelihood"
@@ -1471,6 +1479,58 @@ function _conditional_likelihood(est::Estimation, theta, T, R, Q, Hm, z, Y, with
         return LIK - lnprior - lnpriormom, 0, 0.0, -LIK, lnprior, with_lik !== false ? -llik[pre+1:end] : Float64[]
     end
     LIK - lnprior, 0, 0.0, -LIK, lnprior, with_lik !== false ? -llik[pre+1:end] : Float64[]
+end
+
+# Octave mode: dsge_conditional_likelihood_1.m in Octave's operations: chol(inv(Q)) (Octave's inv, dpotrf 'U'), [L,U] = lu(R(Z,:))
+# (dgetrf; L returned row-permuted, P'*L), U\(L\Y) with Octave's dense `\` (L is a full matrix to its type probe, U upper triangular),
+# prod/sum in order, glibc log, reference dgemv/ddot. Returns (LIK=, llik=) or a rejection tuple.
+function _conditional_likelihood_octave(est::Estimation, T, R, Q, z, Y, reject)
+    rr = size(Q, 1)
+    iQc = ochol(oinv(Matrix{Float64}(Q)))
+    A = Matrix{Float64}(R[z, :])
+    all(isfinite, A) || return reject(50, 0.1, "R(Z,:) is not finite (info 50)")
+    LU, ipiv, _ = _rgetrf(A)
+    n = size(A, 1)
+    Lu = Matrix{Float64}(I, n, n)
+    for j in 1:n, i in j+1:n
+        Lu[i, j] = LU[i, j]
+    end
+    U = triu(LU)
+    perm = collect(1:n)                         # P*A = L*U: apply the row interchanges of ipiv
+    for i in 1:n
+        k = Int(ipiv[i]); perm[i], perm[k] = perm[k], perm[i]
+    end
+    L = zeros(n, n)
+    for i in 1:n
+        L[perm[i], :] = Lu[i, :]                # Octave's two-output lu: L = P' * L
+    end
+    pd = 1.0
+    for i in 1:n
+        pd *= U[i, i]
+    end
+    sl = 0.0
+    for i in 1:rr
+        sl += _glog(iQc[i, i])
+    end
+    const_ = -0.5 * rr * _glog(2 * pi) - _glog(abs(pd)) + sl
+    Yf = Matrix{Float64}(Y)
+    Ytild = omldivide(U, omldivide(L, Yf))
+    Ttild = omldivide(U, omldivide(L, Matrix{Float64}(T[z, :])))
+    Tm, Rm = Matrix{Float64}(T), Matrix{Float64}(R)
+    S = zeros(size(T, 1))
+    llik = zeros(size(Y, 2))
+    pre = est.options["presample"]
+    for t in 1:size(Y, 2)
+        epsv = Ytild[:, t] .- vec(omtimes(Ttild, S))
+        if t > pre
+            u = vec(omtimes(iQc, epsv))
+            S = vec(omtimes(Tm, S)) .+ vec(omtimes(Rm, epsv))
+            llik[t] = const_ - 0.5 * _rddot(u, u)
+        else
+            S = vec(omtimes(Tm, S)) .+ vec(omtimes(Rm, epsv))
+        end
+    end
+    (LIK=-_ssum(llik), llik=llik)
 end
 
 """
