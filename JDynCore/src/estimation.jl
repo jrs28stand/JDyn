@@ -1577,6 +1577,8 @@ hessian(est::Estimation, theta::AbstractVector; gstep=est.options["gstep"]) =
 function inverse_hessian(hh::AbstractMatrix)
     hsd = sqrt.(diag(hh))
     s = hsd * hsd'
+    # Octave mode: Octave's inv (an exactly singular matrix gives Inf, as dynare_estimation_1.m then stores std Inf)
+    octave_exact() && return oinv(Matrix{Float64}(hh ./ s)) ./ s
     inv(hh ./ s) ./ s
 end
 
