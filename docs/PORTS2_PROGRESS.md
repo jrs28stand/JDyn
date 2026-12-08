@@ -47,3 +47,53 @@ machine precision" repeatedly; its consumption turns negative, capital 9.5e7 at 
 the explosive model. JDyn's terminal state (1.2449e6, 1.108e7) is the true steady state at x = 1. No fix possible without reproducing Octave's rounding.
 Test: test/test_ports2.jl (the file's own check, test/data/pfwee_marginal_linearization.mod). Other affected statements: any `.mod` that assigns
 `options_.<struct>.<leaf>` after a command given options of that struct (e.g. `options_.simul.*`, `options_.optim_opt.*`) was silently dropped before.
+
+## Item 1a: posterior draws writer  (DONE)
+
+`src/posterior_draws.jl`: `<fname>/metropolis/<fname>_posterior_draws<k>.mat` as `select_posterior_draws` writes it (`pdraws`: row per draw, the
+parameters and, when the decision rules of all the draws fit in `options_.MaximumNumberOfMegaBytes`, the decision rule of each draw; `estim_params_`),
+the pieces of `estim_params_` that Dynare's own code reads, and `set_parameters_locally` (callable from a .mod file). The `moments_varendo` branch of
+the posterior stage writes the files before the moments (as Dynare). Evidence: `test/test_ports2.jl` (mhf.mod; 71 checks against the files of an Octave 8.4
+run: pdraws, `estim_params_`, `chk.mat` of the file's own checks, the multi-file layout). Registered: `mh-posterior-draws-index` (pydyn's id).
+Limit: the two infinite eigenvalues of the decision rule are not reproducible (Octave 1.4e15 / 1.9e16, here +-5e7); the tests compare the finite ones.
+
+## `method_of_moments`  (refusal)
+
+`method_of_moments` ran silently as a no-op (oo_.mom empty). It now throws `Unsupported`. Evidence: `test/test_ports2.jl`.
+
+## Generic interpreter fix found with item 2
+
+`options_.<struct>.<leaf> = v` in a .mod file after a command that created `<struct>` in `options_` (pfwee's `options_.simul.*`): the assignment now
+reaches the stored struct (`src/matlab/interp.jl`, `_assign_chain`: a name the host options do not know is not read before a leaf assignment).
+
+## Item 1b: the `prior` command  (DONE; validated against Octave with replayed randg/rande)
+
+`src/prior_command.jl` (port of pydyn's results_prior.py, checked against Dynare 7.2's cli/prior.m, prior_sampler.m, @dprior/draw.m,
+print_table_prior.m, optimize_prior.m, print_moments_implied_prior.m, prior_analysis.m):
+
+- `prior plot | table | moments | simulate | optimize | moments(distribution) | irfs(distribution)` (command syntax and `prior('table')`); the parser knows
+  `prior` as a command word; the words run in prior.m's order. `prior` runs `dynare_estimation_init`'s side effects (`oo_.prior`, `oo_.dr` state-space
+  fields, `options_.varlist`, `number_of_observed_variables`) and writes `<fname>/prior/definition.mat` as set_prior.m does.
+- `prior_sampler`: `prior_draw_dynare` is `@dprior/draw.m` (uniform and normal from Octave's `rand`/`randn` stream with `random=:octave`; gamma, beta,
+  inverse gamma and Weibull through `gamrnd`/`betarnd`/`wblrnd` of src/replay.jl: a recording of Octave's `randg`/`rande` replays an Octave run exactly,
+  without one a Julia generator gives a sample of the prior). `<fname>/prior/draws/prior_draws<k>.mat` (`pdraws`, `estim_params_`, decision rules
+  when `drsave`), shares and prior mass printed as Dynare does, BK / steady-state failure codes (`_prior_solve_info`).
+- `moments(distribution)` / `irfs(distribution)` write `<fname>_endogenous_variables_prior_draws.mat` and print the implied-prior tables.
+- `prior optimize`: `optimize_prior.m` (random initial guess from Dynare's `randn`, then newrat or csminwel on the minus logged prior density).
+- `compute_moments_varendo('prior', ...)` (`oo_.PriorTheoreticalMoments.dsge`): the draws are made or reused as `check_prior_analysis_data` decides.
+
+Evidence (`test/test_ports2.jl`, data in `test/data/prior`): prior_t (300 draws), prior_t2 (every shape, irfs, PriorTheoreticalMoments, 120 draws) and
+prior_t3 (`prior optimize`: initial guess identical, optimum to 2e-4) from pydyn's Octave pack; pfail.mod (200 draws, 43 % BK indeterminacy; Octave run made
+here: shares, info codes, NaN columns, the "Cannot solve the model on the prior mode" message) and paux.mod (auxiliary variable).
+Agreement: draws, definition.mat and decision rules to 1e-13..1e-9, moments of the draws to 1e-8 (with the same random numbers).
+
+New Dynare defects found by Octave runs here (registered, corrected by default, reproduced with `replicate_dynare_bugs=true`):
+`prior-irfs-auxiliary-variables` (pydyn's id; `=: nonconformant arguments (op1 is 4x8, op2 is 5x8)`), `prior-moments-failed-draws`
+(`compute_moments_varendo('prior')` stops at the first prior draw that does not solve: `scalar` / `matrix cannot be indexed with .`),
+`prior-moments-no-saved-dr` (it stops whatever the draws when the decision rules did not fit in `MaximumNumberOfMegaBytes`: `matrix cannot be
+indexed with {`; with default `prior_mc = 20000` this is every model of some size), `prior-order-not-restored` (`prior moments` returns early without
+restoring `options_.order`). Not registered: `count_static_undefined` (prior_sampler.m counts INFO = 1 with a variable that is never initialised; JDyn
+never produces INFO = 1).
+
+Not done in this item: `prior plot` figures are emitted through the estimation figure code (`prior_figures`), not compared with Octave's;
+`compute_moments_varendo('posterior', ...)` called by hand from a .mod file is refused (the estimation command computes the posterior moments).
