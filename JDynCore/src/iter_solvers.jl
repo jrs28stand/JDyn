@@ -14,7 +14,7 @@ const PF_ITER_DEFAULTS = Dict{String,Any}("simul.preconditioner" => "first_iter_
 function _pf_lu_apply(F)
     p, q, Rs = F.p, F.q, F.Rs
     function (x)
-        y = F.U \ (F.L \ (Rs .* x[p]))
+        y = F.U \ (F.L \ ((Rs .* x)[p]))
         out = similar(y); out[q] = y
         out
     end
@@ -88,7 +88,7 @@ function _pf_incomplete_lu(A::SparseMatrixCSC, o)
             dropzeros!(S)
         end
         p, q, Rs = F.p, F.q, F.Rs
-        return x -> (y = U \ (L \ (Rs .* x[p])); out = similar(y); out[q] = y; out)
+        return x -> (y = U \ (L \ ((Rs .* x)[p])); out = similar(y); out[q] = y; out)
     end
     _pf_lu_apply(F)
 end

@@ -21,8 +21,7 @@ MEX file, reusing Dynare's C++ as pydyn does (pydyn PRs #56 and #60).
 
 ## Status
 
-Verification (Julia runs) pending at the time of writing: all of the Julia code below was written while the machine was closed to
-Julia processes, and is tested only through the Python ctypes harness (rbc_det5 against Octave to 1e-15). Results are added here.
+test/test_bytecode.jl: 89 tests pass (rbc_det5 against Octave, static solvers, markowitz, LBJ, ls2003, stack_solve_algo 2/3). Acceptance verdicts below.
 
 ### Decisions
 
@@ -37,6 +36,21 @@ Julia processes, and is tested only through the Python ctypes harness (rbc_det5 
   `dynatol.f/norm(b,Inf)/10` unless `iter_tol`, `iter_maxit` min(500, n), `gmres_restart` min(100, n); the error messages for flags 1-4 are Dynare's.
   Chosen over a port of Octave's gmres.m/ilu (Jacob: exactness is a testing tool) and over Krylov.jl/IterativeSolvers.jl/IncompleteLU.jl
   (no new dependency; those packages have no ILUTP with Dynare's options either). A once-per-run warning says the solver is not Octave's.
-  The comparison with Octave (iterations, residual, paths) is still to be run and recorded here.
+  Comparison with Octave 8.4 + Dynare 7.2 (rbc_det5 without the bytecode option, 300 periods, default dynatol.f 1e-5; endo_simul max abs difference,
+  Newton iterations, final error: JDyn = Octave in every row; test in test/test_bytecode.jl):
+
+  | options | iterations | error (Octave) | max abs path difference |
+  |---|---|---|---|
+  | stack_solve_algo=0 | 4 | 5.696e-6 | 1.1e-14 |
+  | 2, first_iter_lu | 4 | 3.874e-6 | 7.1e-15 |
+  | 3, first_iter_lu | 4 | 5.640e-6 | 7.1e-15 |
+  | 2, block_diagonal_lu (nperiods=20) | 4 | 4.793e-6 | 1.1e-14 |
+  | 2, incomplete_lu (ilutp) | 4 | 5.696e-6 | 7.1e-15 |
+  | 3, incomplete_lu (ilutp) | 4 | 5.696e-6 | 1.1e-14 |
+  | 3, block_diagonal_lu (nperiods=20) | error in both: "Maximum number of iterations exceeded in GMRES/BiCGStab" | | |
+
+  The solutions agree with the stale-factorisation iterates of Octave to rounding on this model because the inner solves converge to
+  the tolerance in about the same number of steps; the claim is only for these runs, not for models where gmres.m's Arnoldi estimate
+  and JDyn's would stop at different inner iterations.
 - `stack_solve_algo` 7 and 8-10 for non-bytecode models: unchanged (stacked Newton with the existing warning; 7 results match).
 

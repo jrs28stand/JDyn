@@ -165,6 +165,26 @@ const BC_REF = Dict(2 => (19.235488605065807, 1.2870065694695856, 0.903304321220
             @test r.endo_simul ≈ bc_mat(BC_OCT["options"][key]) rtol = 1e-6
         end
     end
+    @testset "stack_solve_algo 2 and 3 (GMRES/BiCGStab, three preconditioners) against Octave 8.4 (rbc_det5 without the bytecode option)" begin
+        txt = replace(bc_data("bytecode_rbc_det5.mod"), "model(block,bytecode,cutoff=0)" => "model(cutoff=0)")
+        # (options, Octave's Capital at columns 151 and 301, its iterations and final error)
+        cases = (("stack_solve_algo=2", 20.872168692846902, 20.893052394205544, 4, 3.87419e-6),
+                 ("stack_solve_algo=3", 20.872168669290513, 20.893052393419538, 4, 5.63978e-6),
+                 ("stack_solve_algo=2, preconditioner=block_diagonal_lu, block_diagonal_lu_nperiods=20", 20.872168697533724, 20.89305239429007, 4, 4.79325e-6),
+                 ("stack_solve_algo=2, preconditioner=incomplete_lu", 20.872168672359905, 20.893052393519248, 4, 5.6961e-6),
+                 ("stack_solve_algo=3, preconditioner=incomplete_lu", 20.872168672359905, 20.893052393519248, 4, 5.6961e-6))
+        for (opts, c151, c301, iters, err) in cases
+            m = bc_build(replace(txt, "perfect_foresight_solver;" => "perfect_foresight_solver($opts);"); name="itm")
+            r = bc_pf(m)
+            @test r.iterations == iters
+            @test r.max_residual ≈ err rtol = 1e-4
+            @test r.endo_simul[1, 151] ≈ c151 rtol = 1e-11
+            @test r.endo_simul[1, 301] ≈ c301 rtol = 1e-11
+        end
+        # Octave also stops on BiCGStab with the block-diagonal preconditioner (same message)
+        m = bc_build(replace(txt, "perfect_foresight_solver;" => "perfect_foresight_solver(stack_solve_algo=3, preconditioner=block_diagonal_lu, block_diagonal_lu_nperiods=20);"); name="itm")
+        @test_throws JDyn.PerfectForesightError bc_pf(m)
+    end
 end
 
 end
