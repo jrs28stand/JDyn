@@ -358,7 +358,7 @@ function _smoother_multivariate(T, Z, R, Q, H, Pinf1, Pstar1, Y, di, nk, kalman_
         rr = size(R, 2)
         decomp = zeros(nk, mm, rr, smpl + nk)
         ZRQinv = inv(Z * (R * Matrix(qvec ? Qv[:, :, 1] : Q) * R') * Z')
-        for t in max(d, 1)+1:smpl
+        for t in (d == 0 ? 1 : d + 1):smpl          # Dynare: max(d,1):smpl; at t = d (diffuse) its iF / Fi are 0, no contribution
             d_ = di[t]
             isempty(d_) && continue
             ZZ = Z[d_, :]
@@ -573,7 +573,7 @@ function _smoother_univariate(T, Z, R, Q, Hd, Pinf1, Pstar1, Y, di, nk, kalman_t
         rr = size(R, 2)
         decomp = zeros(nk, mm, rr, smpl + nk)
         ZRQinv = inv(Z * QQ * Z')
-        for t in max(d, 1)+1:smpl
+        for t in (d == 0 ? 1 : d + 1):smpl          # Dynare: max(d,1):smpl; at t = d (diffuse) its iF / Fi are 0, no contribution
             ri_d = zeros(mm)
             for i in reverse(di[t])
                 if Fi[i, t] > kalman_tol
