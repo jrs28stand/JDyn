@@ -177,18 +177,30 @@ _urand(r) = rand(r)
 _urand(r, n) = n == 1 ? [rand(r)] : vec(rand(r, n))
 
 "`rand_multivariate_normal.m`: `mean + randn(1,n) * chol_upper`."
-rand_multivariate_normal(r, mean::AbstractVector, chol_upper::AbstractMatrix) = mean .+ vec(transpose(_nrand(r, length(mean))) * chol_upper)
+# randn(1,n) * Sigma_upper_chol is Octave's dgemv('T') (a sequential sum per column): reference order, both modes (small vectors)
+rand_multivariate_normal(r, mean::AbstractVector, chol_upper::AbstractMatrix) =
+    mean .+ _gemv_t(Matrix{Float64}(chol_upper), Vector{Float64}(_nrand(r, length(mean))))
 
 "`rand_multivariate_student.m` (one draw): the normals of the scale are drawn after those of the direction."
 function rand_multivariate_student(r, mean::AbstractVector, chol_upper::AbstractMatrix, df)
     isinteger(df) || throw(EstimationError("rand_multivariate_student: student_degrees_of_freedom must be an integer (randn(1, df))"))
-    z = vec(transpose(_nrand(r, length(mean))) * chol_upper)
+    z = _gemv_t(Matrix{Float64}(chol_upper), Vector{Float64}(_nrand(r, length(mean))))
     w = _nrand(r, Int(df))
-    mean .+ z .* sqrt(df / sum(abs2, w))
+    mean .+ z .* sqrt(df / _osumsq(w))
 end
 
 "`multivariate_normal_pdf.m` (the density, not its log; it underflows to zero where Dynare's does)."
 function multivariate_normal_pdf(x::AbstractVector, mean::AbstractVector, chol_upper::AbstractMatrix, n)
+    if octave_exact()
+        # multivariate_normal_pdf.m in Octave's operations: pow for the scalar powers, triangular solves by dtrtrs (Octave's `\`
+        # of a triangular matrix), (-.5*(X-Mean)) * (...) as a scaled row times a column (ddot), glibc exp
+        U = Matrix{Float64}(chol_upper)
+        dd = Vector{Float64}(x .- mean)
+        v = omldivide(U, omldivide(Matrix{Float64}(transpose(U)), dd))
+        pd = 1.0
+        for i in 1:size(U, 1); pd *= U[i, i]; end
+        return _gpow(2 * pi, -0.5 * n) * _gpow(pd, -1.0) * _gexp(_rddot((-0.5) .* dd, vec(v)))
+    end
     d = x .- mean
     v = UpperTriangular(chol_upper) \ (transpose(UpperTriangular(chol_upper)) \ d)
     (2pi)^(-0.5n) * prod(diag(chol_upper))^(-1) * exp(-0.5 * dot(d, v))
@@ -679,7 +691,7 @@ function tarb_block(est::Estimation, current0, last_posterior, idx, lb, ub, mlb,
     if any(!isfinite, hmat)
         ih = Matrix{Float64}(I, nx, nx) .* 1e-4
     else
-        ih = try
+        ih = octave_exact() ? oinv(Matrix{Float64}(hmat)) : try
             inv(hmat)
         catch
             fill(Inf, nx, nx)
@@ -688,7 +700,7 @@ function tarb_block(est::Estimation, current0, last_posterior, idx, lb, ub, mlb,
     end
     ihs = (ih .+ ih') ./ 2 == ih ? ih : ih
     cu = try
-        Matrix(cholesky(Hermitian(ihs, :U)).U)
+        octave_exact() ? ochol(Matrix{Float64}(ihs)) : Matrix(cholesky(Hermitian(ihs, :U)).U)       # Octave's chol (dpotrf 'U')
     catch
         chol_SE(ihs)[1]
     end
@@ -709,8 +721,8 @@ function tarb_block(est::Estimation, current0, last_posterior, idx, lb, ub, mlb,
     if lp > -Inf
         fwd = student ? multivariate_student_pdf(prop, xopt, cu, n) : multivariate_normal_pdf(prop, xopt, cu, n)
         bwd = student ? multivariate_student_pdf(start, xopt, cu, n) : multivariate_normal_pdf(start, xopt, cu, n)
-        accprob = lp - last_posterior + log(bwd) - log(fwd)
-        if log(rand(r)) < accprob
+        accprob = lp - last_posterior + _mlog(bwd) - _mlog(fwd)
+        if _mlog(rand(r)) < accprob
             current[idx] = prop
             last_posterior = lp
             accepted = true

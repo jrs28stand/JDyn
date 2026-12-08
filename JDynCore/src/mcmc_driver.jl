@@ -177,7 +177,7 @@ function sample_mcmc(est::Estimation; method=nothing, replic=nothing, nblocks=no
         d = Matrix{Float64}(previous.info[:proposal_chol])
         js = Float64.(previous.info[:jscale_vector]); base = Float64(previous.info[:jscale])
     elseif V !== nothing
-        d = Matrix(cholesky(Symmetric(V)).U)
+        d = octave_exact() ? ochol(Matrix{Float64}(V)) : Matrix(cholesky(Symmetric(V)).U)       # d = chol(vv)
     end
     # mh_tune_jscale (dynare_estimation_1.m: before the sampler; always with the default normal rwmh proposal and the global streams)
     target = tune_jscale === nothing ? _tune_target(o) : tune_jscale
@@ -214,7 +214,7 @@ function sample_mcmc(est::Estimation; method=nothing, replic=nothing, nblocks=no
             valid = false; init_iter = 0; trial = 1
             while !valid && trial <= 10
                 cand = d === nothing ? prior_draw(est.prior, mlb, mub, init_rng) :
-                       rand_multivariate_normal(init_rng, xmode, d .* (factor * base))
+                       rand_multivariate_normal(init_rng, xmode, (d .* factor) .* base)     # d*mh_init_scale_factor*mh_jscale, left to right
                 if all(cand .>= mlb) && all(cand .<= mub)
                     lp = logpost(cand)
                     if isfinite(lp)
