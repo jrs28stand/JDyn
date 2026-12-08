@@ -54,7 +54,7 @@ _msign(x::Float64) = isnan(x) ? NaN : Float64(sign(x))
 _periodic(f) = x -> isinf(x) ? NaN : f(x)
 
 # exp, log, log2, log10 are glibc's, as Octave's (src/octave_arith.jl); Julia's differ in the last bit for some arguments
-for (n, f) in Dict("exp" => _mexp, "log" => _mlog, "log2" => _mlog2, "log10" => _mlog10, "sqrt" => sqrt, "abs" => abs,
+for (n, f) in Dict("exp" => (x -> _mexp(x)), "log" => (x -> _mlog(x)), "log2" => (x -> _mlog2(x)), "log10" => (x -> _mlog10(x)), "sqrt" => sqrt, "abs" => abs,
                    "sign" => _msign, "floor" => floor, "ceil" => ceil, "fix" => trunc, "round" => _mround,
                    "sin" => _periodic(sin), "cos" => _periodic(cos), "tan" => _periodic(tan), "asin" => asin, "acos" => acos, "atan" => atan,
                    "sinh" => sinh, "cosh" => cosh, "tanh" => tanh, "asinh" => asinh, "acosh" => acosh,

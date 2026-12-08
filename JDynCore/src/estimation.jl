@@ -520,13 +520,13 @@ round_half_up(x) = Int(floor(x + 0.5))
 const _COSMETIC_EST = Set(["nograph", "nodisplay", "graph_format", "TeX", "tex", "nodiagnostic", "console_mode", "silent_optimizer",
     "plot_priors", "debug", "noprint", "no_graph.posterior", "graph_save_formats", "dirname", "verbosity", "mode_check.nolik",
     "mode_check.neighbourhood_size", "mode_check.symmetric_plots", "xls_sheet", "xls_range",
-    "lyapunov_db", "lyapunov_fp", "lyapunov_srs"])      # the method that solves the Lyapunov equation: JDyn has one, the solution is the same
+    "lyapunov_fp"])      # fixed point: refused by the option policy (it is 1.6e-8 away from the Schur solution)
 # options the code acts on
 const _HONOURED_EST = Set(["datafile", "first_obs", "nobs", "loglinear", "logdata", "prefilter", "presample", "lik_init",
     "diffuse_filter", "kalman_algo", "kalman_tol", "diffuse_kalman_tol", "riccati_tol", "prior_trunc", "mode_compute", "mh_replic",
     "mh_nblck", "mh_jscale", "mh_drop", "mh_init_scale_factor", "order", "use_univariate_filters_if_singularity_is_detected",
     "rescale_prediction_error_covariance", "cova_compute", "mh_conf_sig", "optim_opt", "gstep", "Harvey_scale_factor",
-    "lyapunov_complex_threshold", "mode_check.status", "nodiagnostic",
+    "lyapunov_complex_threshold", "lyapunov_db", "lyapunov_srs", "lyapunov_doubling_tol", "mode_check.status", "nodiagnostic",
     "smoother", "filtered_vars", "filter_step_ahead", "filter_covariance", "smoothed_state_uncertainty", "filter_decomposition", "forecast", "forecasts.conf_sig",
     "sub_draws", "nodecomposition", "ar", "conditional_variance_decomposition", "contemporaneous_correlation", "moments_varendo",
     "bayesian_irf", "irf", "irf_shocks", "relative_irf", "consider_all_endogenous", "consider_all_endogenous_and_auxiliary",
@@ -546,7 +546,8 @@ const _EST_DEFAULTS = Dict{String,Any}("datafile" => nothing, "first_obs" => 1, 
     "mh_replic" => 20000, "mh_nblck" => 2, "mh_jscale" => nothing, "mh_drop" => 0.5, "mh_init_scale_factor" => 2.0, "order" => 1,
     "use_univariate_filters_if_singularity_is_detected" => true, "rescale_prediction_error_covariance" => false,
     "cova_compute" => 1, "mh_conf_sig" => 0.9, "optim_opt" => "", "gstep" => (1e-2, 1.0), "Harvey_scale_factor" => 10.0,
-    "lyapunov_complex_threshold" => 1e-15, "qz_criterium" => nothing, "heteroskedastic_filter" => false)
+    "lyapunov_complex_threshold" => 1e-15, "qz_criterium" => nothing, "heteroskedastic_filter" => false,
+    "lyapunov_db" => false, "lyapunov_srs" => false, "lyapunov_doubling_tol" => 1e-16)
 
 _est_flag(v) = !(v === false || v === 0 || v === 0.0 || v === nothing || v == "")
 
@@ -707,6 +708,8 @@ function Estimation(m::Model; data=nothing, allow_unsupported::Bool=false, state
     opts["qz_criterium"] = qz
     opts["Harvey_scale_factor"] = Float64(solver_option(m, "Harvey_scale_factor", opts["Harvey_scale_factor"]))
     opts["lyapunov_complex_threshold"] = Float64(solver_option(m, "lyapunov_complex_threshold", opts["lyapunov_complex_threshold"]))
+    opts["lyapunov_db"] = _est_flag(opts["lyapunov_db"]); opts["lyapunov_srs"] = _est_flag(opts["lyapunov_srs"])
+    opts["lyapunov_doubling_tol"] = Float64(opts["lyapunov_doubling_tol"] isa AbstractString ? parse(Float64, opts["lyapunov_doubling_tol"]) : opts["lyapunov_doubling_tol"])
     if opts["gstep"] isa AbstractVector
         opts["gstep"] = Tuple(Float64.(opts["gstep"]))
     end
@@ -1337,8 +1340,8 @@ function _dsge_likelihood_body(est::Estimation, theta::AbstractVector; bounds=(e
     end
     if o["lik_init"] == 1
         algo = algo == 2 ? 2 : 1
-        P = oct ? lyapunov_symm_octave(T, QQ; qz_criterium=o["qz_criterium"], lyapunov_complex_threshold=o["lyapunov_complex_threshold"]) :
-                  lyapunov_symm(T, QQ; qz_criterium=o["qz_criterium"], complex_threshold=o["lyapunov_complex_threshold"])[1]
+        P = lyapunov_solver(T, R, Q, QQ; db=o["lyapunov_db"], srs=o["lyapunov_srs"], doubling_tol=o["lyapunov_doubling_tol"],
+                            qz_criterium=o["qz_criterium"], lyapunov_complex_threshold=o["lyapunov_complex_threshold"], oct=oct)
     elseif o["lik_init"] == 2
         algo = algo == 2 ? 2 : 1
         P = o["Harvey_scale_factor"] * Matrix{Float64}(I, mm, mm)

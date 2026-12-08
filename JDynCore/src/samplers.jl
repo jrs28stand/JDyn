@@ -311,6 +311,8 @@ One draw from the priors truncated to [lb, ub] (`@dprior/draw.m`): uniform prior
 numbers with an OctaveRNG), the others by the inverse CDF of one uniform each (Dynare uses `gamrnd` etc., which cannot be replayed).
 """
 function prior_draw(p::Prior, lb::AbstractVector, ub::AbstractVector, r)
+    # a recording of Octave's randg/rande is active (src/replay.jl): Dynare's own call order and shapes (@dprior/draw.m)
+    replay_current() === nothing || return prior_draw_dynare(p, lb, ub, r)
     n = length(p.shape)
     x = fill(NaN, n)
     oob(idx) = [i for i in idx if x[i] > ub[i] || x[i] < lb[i]]

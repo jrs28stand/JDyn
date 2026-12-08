@@ -32,7 +32,7 @@ const _SM_DEFAULTS = Dict{String,Any}("datafile" => nothing, "first_obs" => 1, "
     "kalman_algo" => 0, "kalman_tol" => 1e-10, "diffuse_kalman_tol" => 1e-6, "qz_criterium" => nothing,
     "filtered_vars" => false, "filter_step_ahead" => nothing, "filter_covariance" => false,
     "smoothed_state_uncertainty" => false, "filter_decomposition" => false, "parameter_set" => "calibration", "varobs" => nothing,
-    "replicate_dynare_bugs" => false, "Harvey_scale_factor" => 10.0,
+    "replicate_dynare_bugs" => false, "Harvey_scale_factor" => 10.0, "lyapunov_db" => false, "lyapunov_srs" => false, "lyapunov_doubling_tol" => 1e-16,
     "use_univariate_smoother_if_singularity_is_detected" => false, "noprint" => false, "heteroskedastic_filter" => false)
 "Set by `_smoother_multivariate` when it stops because F is singular in a stationary period (Dynare's error flag 422)."
 const _SINGULAR_F = Ref(false)
@@ -110,8 +110,9 @@ function _resolve_options(m::Model, user::Dict{String,Any}; extra_kinds=())
     for k in ("kalman_tol", "diffuse_kalman_tol", "Harvey_scale_factor")
         opts[k] = _tonum(_unwrap1(opts[k]))
     end
+    opts["lyapunov_doubling_tol"] = _tonum(_unwrap1(opts["lyapunov_doubling_tol"]))
     for k in ("loglinear", "logdata", "diffuse_filter", "filtered_vars", "filter_covariance", "smoothed_state_uncertainty", "filter_decomposition",
-              "replicate_dynare_bugs")
+              "replicate_dynare_bugs", "lyapunov_db", "lyapunov_srs")
         opts[k] = _flag(_unwrap1(opts[k]))
     end
     opts["datafile"] = _unwrap1(opts["datafile"])
@@ -963,7 +964,9 @@ function _smooth_linear(m::Model, data=nothing; sol=nothing, estimation=nothing,
     expanded = false
     if lik_init == 1
         algo = algo == 2 ? 2 : 1
-        Pstar = lyapunov_symm(G, Hs * Q * Hs'; qz_criterium=qz, complex_threshold=Float64(solver_option(m, "lyapunov_complex_threshold", 1e-15)))[1]
+        Pstar = lyapunov_solver(Matrix{Float64}(G), Matrix{Float64}(Hs), Matrix{Float64}(Q), Matrix{Float64}(Hs * Q * Hs');
+                                db=opts["lyapunov_db"], srs=opts["lyapunov_srs"], doubling_tol=opts["lyapunov_doubling_tol"], qz_criterium=qz,
+                                lyapunov_complex_threshold=Float64(solver_option(m, "lyapunov_complex_threshold", 1e-15)), oct=false)
     elseif lik_init == 2
         opts["Harvey_scale_factor"] == 0 && throw(SmootherError("Harvey_scale_factor=0 is not implemented"))
         algo = algo == 2 ? 2 : 1
