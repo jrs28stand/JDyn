@@ -202,3 +202,91 @@ end
         @test abs(g[3] - v[3]) < 2e-4 * max(1.0, abs(v[3]))
     end
 end
+
+@testset "prior command with draws that do not solve (BK indeterminacy), against Dynare 7.2 / Octave 8.4 (pfail.mod)" begin
+    pd = joinpath(@__DIR__, "data", "prior")
+    function run_pfail(; bugs, order1=false)
+        d = mktempdir()
+        src = read(joinpath(pd, "pfail.mod"), String)
+        order1 && (src = replace(src, "oo_ = compute_moments_varendo" => "options_.order = 1;\noo_ = compute_moments_varendo"))
+        write(joinpath(d, "pfail.mod"), src)
+        logf = joinpath(d, "stdout.txt")
+        ws = nothing; err = nothing
+        cd(d) do
+            Logging.with_logger(Logging.NullLogger()) do
+                open(logf, "w") do io
+                    redirect_stdout(io) do
+                        JDyn.replay_using(joinpath(pd, "replay_pfail.txt")) do rec
+                            try
+                                ws = JDyn.dynare(joinpath(d, "pfail.mod"); random=:octave, replicate_dynare_bugs=bugs)
+                            catch e
+                                err = e
+                            end
+                        end
+                    end
+                end
+            end
+        end
+        ws, err, read(logf, String), joinpath(d, "pfail", "prior")
+    end
+    ref = MAT.matread(joinpath(pd, "octave_pfail.mat"))
+    # Dynare's own behaviour: the command stops at the first draw that does not solve (the first one here)
+    ws, err, txt, base = run_pfail(bugs=true)
+    @test err !== nothing && occursin("scalar cannot be indexed with .", sprint(showerror, err))
+    @test occursin("Prior mass = 0.57\nBK indeterminacy share                = 0.43\nBK unstability share                  = 0\n", txt)   # Octave's
+    @test occursin("Cannot solve the model on the prior mode (info = 4, Blanchard & Kahn conditions are not satisfied: indeterminacy.)", txt)
+    draws = MAT.matread(joinpath(base, "draws", "prior_draws1.mat"))["pdraws"]
+    @test Int[draws[i, 2] for i in 1:size(draws, 1)] == Int.(vec(ref["draws"]["info"]))
+    P = hcat([vec(draws[i, 1]) for i in 1:size(draws, 1)]...)
+    @test maximum(abs.(P .- ref["draws"]["params"])) <= 1e-13
+    k = Int(ref["draws"]["first_ok"])
+    @test draws[k, 3]["ghx"] ≈ ref["draws"]["ghx0"] rtol = 1e-9 atol = 1e-11
+    @test all(isempty, draws[1:k-1, 3])                              # no decision rule for a draw that did not solve
+    e = MAT.matread(joinpath(base, "pfail_endogenous_variables_prior_draws.mat"))
+    for key in ("FirstOrderMoments", "SecondOrderMoments")
+        a, b = e[key], ref["endo"][key]
+        @test isequal(isnan.(a), isnan.(b))                          # NaN for the draws that do not solve
+        @test a[.!isnan.(a)] ≈ b[.!isnan.(b)] rtol = 1e-8 atol = 1e-10
+    end
+    @test e["ImpulseResponseFunctions"]["e"] ≈ ref["endo"]["irf"]["e"] nans = true rtol = 1e-8 atol = 1e-10
+    # corrected (the default): the moments are those of the draws that solve
+    ws1, err1, txt1, _ = run_pfail(bugs=false)                       # `prior moments` restores options_.order: the moments are skipped at order 2
+    @test err1 === nothing && occursin("theoretical moments at order>1 require pruning. Skipping computations.", txt1)
+    @test !haskey(ws1.oo_, "PriorTheoreticalMoments")
+    ws2, err2, _, _ = run_pfail(bugs=false, order1=true)
+    @test err2 === nothing
+    cov = ws2.oo_["PriorTheoreticalMoments"]["dsge"]["covariance"]
+    @test isfinite(cov["Mean"]["pi"]["pi"]) && cov["Mean"]["pi"]["pi"] > 0
+    # with the decision rules not saved Dynare stops whatever the draws
+    JDyn.POSTERIOR_DRAWS_FILE_MB[] = 100.0
+    d = mktempdir(); src = read(joinpath(pd, "pfail.mod"), String)
+    write(joinpath(d, "pnodr.mod"), replace(src, "prior simulate moments(distribution) irfs(distribution);\nprior moments;\n" => "options_.MaximumNumberOfMegaBytes = 1e-5;\noptions_.order = 1;\nprior table;\n"))
+    errn = try cd(d) do; Logging.with_logger(Logging.NullLogger()) do; redirect_stdout(devnull) do
+            JDyn.replay_using(joinpath(pd, "replay_pfail.txt")) do rec
+                JDyn.dynare(joinpath(d, "pnodr.mod"); random=:octave, replicate_dynare_bugs=true)
+            end
+        end; end; end; nothing catch e; e end
+    @test errn !== nothing && occursin("matrix cannot be indexed with {", sprint(showerror, errn))
+end
+
+@testset "prior irfs(distribution) with auxiliary variables (Octave: =: nonconformant arguments (op1 is 4x8, op2 is 5x8))" begin
+    pd = joinpath(@__DIR__, "data", "prior")
+    function run_paux(bugs)
+        d = mktempdir(); cp(joinpath(pd, "paux.mod"), joinpath(d, "paux.mod"))
+        local ws
+        cd(d) do
+            Logging.with_logger(Logging.NullLogger()) do
+                redirect_stdout(devnull) do
+                    ws = JDyn.dynare(joinpath(d, "paux.mod"); random=:octave, replicate_dynare_bugs=bugs)
+                end
+            end
+        end
+        d
+    end
+    err = try run_paux(true); nothing catch e; e end
+    @test err !== nothing && occursin("=: nonconformant arguments (op1 is 4x8, op2 is 5x8)", sprint(showerror, err))
+    d = run_paux(false)
+    e = MAT.matread(joinpath(d, "paux", "prior", "paux_endogenous_variables_prior_draws.mat"))
+    @test size(e["ImpulseResponseFunctions"]["e"]) == (4, 8, 20)
+    @test all(isfinite, e["ImpulseResponseFunctions"]["e"])
+end

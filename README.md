@@ -272,6 +272,46 @@ Where Dynare 7.2 has what looks like a bug, JDyn gives the corrected result by d
 - **Evidence**: Dynare 7.2 source (posterior_sampler_initialization.m); no JDyn test records both values yet.
 - **Switch**: `replicate_dynare_bugs=true` reproduces Dynare; `false` (the default) corrects it.
 
+<a id="dynare-bug-mh-posterior-draws-index"></a>
+### `mh-posterior-draws-index`: select_posterior_draws: pdraws(i,1) where pdraws(linee,1) is meant
+
+- **Dynare 7.2** (estimation/posterior_analysis.m (select_posterior_draws)): with more than one _posterior_draws<k>.mat file Dynare writes pdraws(i,1) (the draw's number in the whole sample) where it means pdraws(linee,1) (its row in the file), which grows the cell array of every file after the first and leaves its first rows empty; with the decision rules saved, set_parameters_locally(M_, pdraws{linee,1}) then reads an empty cell and Dynare stops (xparam1(1): out of bound 0).
+- **JDyn by default**: writes every draw in its row; replicate_dynare_bugs=true reproduces the layout and, with the decision rules, the stop.
+- **Evidence**: pydyn tests/test_mh_files.py (Octave run, tests/data/mh_files/octave_small); test/test_ports2.jl.
+- **Switch**: `replicate_dynare_bugs=true` reproduces Dynare; `false` (the default) corrects it.
+
+<a id="dynare-bug-prior-irfs-auxiliary-variables"></a>
+### `prior-irfs-auxiliary-variables`: prior irfs(distribution) crashes with auxiliary variables (responses stored in arrays of the original variables)
+
+- **Dynare 7.2** (cli/prior.m (irfs(distribution))): cli/prior.m preallocates ImpulseResponseFunctions.<shock> as NaN(M_.orig_endo_nbr, options_.irf, options_.prior_mc) and assigns the responses of all M_.endo_nbr variables to a slice of it: with auxiliary variables (leads or lags of more than one period, lagged exogenous variables) Octave stops with `=: nonconformant arguments (op1 is 4x8, op2 is 5x8)`.
+- **JDyn by default**: stores the responses of the original endogenous variables (the first M_.orig_endo_nbr rows).
+- **Evidence**: Octave 8.4 run of a model with e(-1) (op1 is 4x8, op2 is 5x8); test/test_ports2.jl.
+- **Switch**: `replicate_dynare_bugs=true` reproduces Dynare; `false` (the default) corrects it.
+
+<a id="dynare-bug-prior-order-not-restored"></a>
+### `prior-order-not-restored`: prior moments: options_.order stays 1 when the model cannot be solved at the prior mode
+
+- **Dynare 7.2** (cli/prior.m): cli/prior.m sets options_.order = 1 for the duration of the command and restores it at the end, but `prior moments` returns early (`return` after printing `Cannot solve the model on the prior mode`) and skips the restoration: the .mod file's later statements see options_.order = 1 instead of its value (Dynare's default is 2).
+- **JDyn by default**: restores options_.order before returning.
+- **Evidence**: Octave 8.4 run (pfail: compute_moments_varendo after a failed `prior moments` runs at order 1 instead of stopping at `theoretical moments at order>1 require pruning`); test/test_ports2.jl.
+- **Switch**: `replicate_dynare_bugs=true` reproduces Dynare; `false` (the default) corrects it.
+
+<a id="dynare-bug-prior-moments-failed-draws"></a>
+### `prior-moments-failed-draws`: compute_moments_varendo('prior'): stops at the first prior draw that does not solve the model
+
+- **Dynare 7.2** (estimation/prior_analysis.m, dsge_simulated_theoretical_covariance.m): prior_analysis builds the draws with prior_sampler(drsave) and dsge_simulated_theoretical_covariance reads `dr = pdraws{linee,2}` for every draw: the decision rule of a draw that did not solve is empty (or, when the first draw failed, the INFO code is read in its place), and th_autocovariances stops with `matrix cannot be indexed with .` (`scalar cannot be indexed with .` when the first draw failed). Any prior that lets some draws fail (indeterminacy, no steady state) makes the command unusable.
+- **JDyn by default**: computes the moments over the draws that solve the model.
+- **Evidence**: Octave 8.4 runs of a model whose prior allows indeterminacy (both messages); test/test_ports2.jl.
+- **Switch**: `replicate_dynare_bugs=true` reproduces Dynare; `false` (the default) corrects it.
+
+<a id="dynare-bug-prior-moments-no-saved-dr"></a>
+### `prior-moments-no-saved-dr`: compute_moments_varendo('prior'): stops when the decision rules of the prior draws were not saved
+
+- **Dynare 7.2** (estimation/prior_analysis.m, dsge_simulated_theoretical_covariance.m): prior_analysis saves the decision rules only when size_of_the_reduced_form_model(oo_.dr) * options_.prior_mc <= options_.MaximumNumberOfMegaBytes (111 by default, so only for small models or small prior_mc); otherwise pdraws is a numeric matrix and dsge_simulated_theoretical_covariance's `pdraws{linee,1}` stops with `matrix cannot be indexed with {`, whether or not any draw failed.
+- **JDyn by default**: recomputes the decision rule of each draw that solves and computes the moments.
+- **Evidence**: Octave 8.4 run with options_.MaximumNumberOfMegaBytes = 1e-5; test/test_ports2.jl.
+- **Switch**: `replicate_dynare_bugs=true` reproduces Dynare; `false` (the default) corrects it.
+
 <a id="dynare-bug-simpsa-contraction"></a>
 ### `simpsa-contraction`: simpsa: multiple contraction recomputes the costs of vertices 2:NDIM only
 
@@ -367,7 +407,6 @@ Where Dynare 7.2 has what looks like a bug, JDyn gives the corrected result by d
 - **JDyn by default**: uses the exogenous variable's own value.
 - **Evidence**: test/test_gaps_backward.jl; test/test_dynare_bugs.jl.
 - **Switch**: `replicate_dynare_bugs=true` reproduces Dynare; `false` (the default) corrects it.
-
 
 ## Tests
 
