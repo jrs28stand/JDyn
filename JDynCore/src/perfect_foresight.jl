@@ -217,6 +217,7 @@ function _pf_normalize_options!(m::Model, o, given)
     for k in ("simul.iter_maxit", "simul.gmres_restart", "simul.block_diagonal_lu_maxlu", "simul.block_diagonal_lu_nperiods",
               "simul.block_diagonal_lu_nlu", "simul.block_diagonal_lu_relu")
         o[k] = _pf_float(o[k])
+    end
     o["simul.iter_tol"] === nothing || (o["simul.iter_tol"] = _pf_float(o["simul.iter_tol"]))
     o["simul.preconditioner"] = strip(String(o["simul.preconditioner"]), ['\'', '"'])
     algo = Int(_pf_float(o["stack_solve_algo"]))
@@ -1693,7 +1694,6 @@ function _pf_problem(s::PFSim, ss)
     end
 end
 
-"perfect_foresight_solver_core.m: returns (endo, success, maxerror, iterations)."
 """
 `options_.solve_algo` as the statements left it (`steady(solve_algo=...)` stays in `options_`; so does `options_.solve_algo = ...`), Dynare's
 default 4 otherwise: the value the bytecode MEX file reads.
@@ -1744,6 +1744,7 @@ function _pf_core_bytecode(s::PFSim, endo, exo, ss, xss, periods, cp)
     y, success, _pf_norm_inf(res), 0
 end
 
+"perfect_foresight_solver_core.m: returns (endo, success, maxerror, iterations)."
 function _pf_core(s::PFSim, endo, exo, ss, xss, periods, cp=s.cp)
     m, o, info = s.m, s.o, s.m.info
     uses_bytecode(m) && return _pf_core_bytecode(s, endo, exo, ss, xss, periods, cp)
