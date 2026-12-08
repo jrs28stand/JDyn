@@ -113,6 +113,7 @@ const PF_SOLVER_KEYS = Dict("tolf" => "dynatol.f", "tolx" => "dynatol.x", "maxit
     "homotopy_linearization_fallback" => "simul.homotopy_linearization_fallback",
     "homotopy_marginal_linearization_fallback" => "simul.homotopy_marginal_linearization_fallback",
     "homotopy_exclude_varexo" => "simul.homotopy_exclude_varexo", "steady_tolf" => "simul.steady_tolf",
+    "steady_solve_algo" => "simul.steady_solve_algo", "steady_tolx" => "simul.steady_tolx", "steady_maxit" => "simul.steady_maxit",
     "constant_simulation_length" => "pfwee.constant_simulation_length", "noprint" => "noprint",
     "robust_lin_solve" => "simul.robust_lin_solve", "allow_nonfinite_values" => "simul.allow_nonfinite_values")
 const PF_SETUP_KEYS = Dict("periods" => "periods", "endval_steady" => "simul.endval_steady",
@@ -123,16 +124,14 @@ const PF_DEFAULTS = Dict{String,Any}("dynatol.f" => nothing, "dynatol.x" => 1e-5
     "simul.homotopy_min_step_size" => 1e-3, "simul.homotopy_step_size_increase_success_count" => 3,
     "simul.homotopy_max_completion_share" => 1.0, "simul.homotopy_linearization_fallback" => false,
     "simul.homotopy_marginal_linearization_fallback" => 0.0, "simul.homotopy_exclude_varexo" => String[],
-    "simul.steady_tolf" => nothing, "pfwee.constant_simulation_length" => false, "noprint" => false,
+    "simul.steady_tolf" => nothing, "simul.steady_solve_algo" => 4, "simul.steady_tolx" => nothing, "simul.steady_maxit" => 50,
+    "pfwee.constant_simulation_length" => false, "noprint" => false,
     "simul.robust_lin_solve" => false, "simul.allow_nonfinite_values" => false,
     "periods" => nothing, "simul.first_simulation_period" => nothing, "simul.last_simulation_period" => nothing, "simul.endval_steady" => false, "simul.endval_steady_nocheck" => false, "datafile" => nothing)
 "Dynare's default tolerance on the residuals of a perfect foresight simulation (options_.dynatol.f)."
 const PF_DEFAULT_TOLF = 1e-5
 const PF_NOTES = Dict("markowitz" => "markowitz only matters for Dynare's bytecode solvers",
     "minimal_solving_periods" => "minimal_solving_periods only matters for Dynare's bytecode solvers",
-    "simul.steady_solve_algo" => "steady_solve_algo: JDyn has one steady-state solver",
-    "simul.steady_maxit" => "steady_maxit: JDyn has one steady-state solver",
-    "simul.steady_tolx" => "steady_tolx: JDyn has one steady-state solver",
     "simul.steady_markowitz" => "steady_markowitz only matters for Dynare's bytecode solvers",
     "solve_algo" => "solve_algo: period-by-period problems are solved by Newton's method (then a trust-region method)")
 
@@ -298,8 +297,12 @@ function _pf_period(v, what, ctx=nothing)
     throw(ModelError("$what given as a date or an expression ($(repr(v))): dates are not supported"))
 end
 
-"Steady state of the model at `x`, from the guess `guess` (variables a `steady_state_model` block does not set start there)."
-function _pf_steady(m::Model, params, guess, x; tol=nothing, check=nothing)
+"""
+Steady state of the model at `x`, from the guess `guess` (variables a `steady_state_model` block does not set start there).
+`algo`, `tolx`, `maxit` (create_scenario of perfect_foresight_solver.m: options_.simul.steady_solve_algo, steady_tolx, steady_maxit)
+select Dynare's dynare_solve as it is (`asis`).
+"""
+function _pf_steady(m::Model, params, guess, x; tol=nothing, check=nothing, algo=nothing, tolx=nothing, maxit=nothing, asis=nothing)
     saved = m.initval
     d = Dict{String,Float64}()
     for (i, v) in enumerate(m.endo_names)
@@ -311,7 +314,8 @@ function _pf_steady(m::Model, params, guess, x; tol=nothing, check=nothing)
     m.initval = d
     try
         return with_logger(NullLogger()) do
-            steady_state(m; params=copy(params), guess=copy(guess), exo=Vector{Float64}(x), tol=tol, check=check)
+            steady_state(m; params=copy(params), guess=copy(guess), exo=Vector{Float64}(x), tol=tol, check=check, algo=algo, tolx=tolx,
+                         maxit=maxit, asis=asis)
         end
     finally
         m.initval = saved
@@ -584,7 +588,15 @@ function _pf_replay(m::Model, params=nothing, steady=nothing, extra_learnt_shock
             end
             ws.dirty = true
         elseif kind == "steady" && !never
-            run_steady!()
+            # the driver ran this statement already (dynare()): its result at the same parameters and exogenous values is Dynare's
+            memo = get(m.cache, :steady_memo, nothing)
+            rec = memo === nothing ? nothing : get(memo, st, nothing)
+            if rec !== nothing && rec[1] == ws.params && rec[2] == ws.xss
+                ws.ss, ws.params = copy(rec[3]), copy(rec[4])
+                ws.dirty = false
+            else
+                run_steady!()
+            end
         elseif kind == "histval"
             _pf_histval!(m, ws, st)
         elseif kind in ("shocks", "mshocks") && haskey(st, "learnt_in")
@@ -969,6 +981,19 @@ function _pf_lu_solve(A::SparseMatrixCSC, b::AbstractVector, pat=nothing)
     end
 end
 
+"""
+lin_solve.m with stack_solve_algo = 0: x = 0 when norm(b) < sqrt(eps); else `A \\ b` (Octave's sparse backslash in Octave mode,
+src/octave_sparse.jl: UMFPACK with Octave's settings, its singular fallback included; Julia's sparse LU otherwise); non-finite
+entries set to 0 unless allow_nonfinite_values (Dynare #1975).
+"""
+function _pf_lin_solve(A::SparseMatrixCSC, b::AbstractVector, allow_nonfinite::Bool, pat=nothing)
+    ox = octave_exact() && osparse_available()
+    (ox ? _onorm(b) : norm(b)) < sqrt(eps(1.0)) && return zeros(length(b))
+    x = ox ? osparse_mldivide(A, b) : _pf_lu_solve(A, b, pat)
+    allow_nonfinite || (x[.!isfinite.(x)] .= 0.0)
+    x
+end
+
 # ---- robust_lin_solve: lin_solve_robust of sim1.m
 """
 Octave's `A\\b` for a square sparse matrix. LU first; a singular matrix then gets a regularised factorisation
@@ -1174,13 +1199,15 @@ function _pf_sim1(m::Model, P::PFStacked, endo, exo, periods, o, log, cp=nothing
             end
         end
         err = _pf_norm_inf(res)
+        _pftrace(() -> "N it=$it err=$(_pfhex(err)) y1=$(_pfhex(Y[1])) yend=$(_pfhex(Y[end]))")
         log("Iter: $it,\t err. = $(@sprintf("%g", err))")
         if err < tolf
             converged = true
         else
             cp === nothing || (A = _pf_cp_substitute(m, P, A, Y, y0, yT, X, cp))
             dy = o["simul.robust_lin_solve"] ? _pf_lin_solve_robust(A, res, o["simul.allow_nonfinite_values"]) :
-                                               _pf_lu_solve(A, res, cp === nothing ? _pf_pattern(P, periods) : nothing)
+                                               _pf_lin_solve(A, res, o["simul.allow_nonfinite_values"], cp === nothing ? _pf_pattern(P, periods) : nothing)
+            _pftrace(() -> "L sing=? dy1=$(_pfhex(dy[1])) dyn=$(_pfhex(_ssum(abs.(dy)))) nnz=$(nnz(A))")
             mdy = reshape(dy, n, T)
             Y = Y .- mdy
             if cp !== nothing
@@ -1699,11 +1726,13 @@ function _pf_steady_at(s::PFSim, guess, x)
     o = s.o
     try
         tol = o["simul.steady_tolf"] === nothing ? DYNARE_TOLF : _pf_float(o["simul.steady_tolf"])
-        ys, _ = _pf_steady(s.m, s.params, guess, x; tol=tol, check=!o["simul.endval_steady_nocheck"])
+        tolx = o["simul.steady_tolx"] === nothing ? eps(Float64)^(2 / 3) : _pf_float(o["simul.steady_tolx"])
+        # evaluate_steady_state.m with options_.solve_algo = simul.steady_solve_algo (and its tolerances and maxit): Dynare's solver as it
+        # is; its errorflag decides (a numerically solved steady state is not checked against tolf again; steady-state files and blocks
+        # are, with endval_steady_nocheck)
+        ys, _ = _pf_steady(s.m, s.params, guess, x; tol=tol, check=!o["simul.endval_steady_nocheck"],
+                           algo=Int(_pf_float(o["simul.steady_solve_algo"])), tolx=tolx, maxit=Int(_pf_float(o["simul.steady_maxit"])), asis=true)
         all(isfinite, ys) || return nothing
-        # a "solution" many orders of magnitude away from the guess is a runaway of the search (the equations are satisfied to the
-        # absolute tolerance by diverging values, e.g. 1/C -> 0): treat it as a failure, so the caller retries from the initial steady state
-        maximum(abs, ys) > 1e8 * max(1.0, maximum(abs, filter(isfinite, guess); init=0.0)) && return nothing
         # Dynare accepts the terminal steady state at the residual tolerance (docs registry: homotopy-terminal-steady-state)
         r_acc = try _pf_norm_inf(static_resid(s.m, ys, Vector{Float64}(x), s.params)) catch; 0.0 end
         r_acc > 1e-8 && dynare_bug("homotopy-terminal-steady-state", true)
@@ -1718,7 +1747,7 @@ end
 function _pf_scenario(s::PFSim, share, shareorig, endoorig, exoorig, endobase, exobase, recompute, endo, ss, xss, periods; exo_cur=nothing)
     lag, lead = s.lag, s.lead
     w = share / shareorig
-    exo = exoorig .* w .+ exobase .* (1 - w)
+    exo = (exoorig .* share) ./ shareorig .+ exobase .* (1 - w)       # exoorig*share/shareorig + exobase*(1-share/shareorig), left to right
     for name in s.o["simul.homotopy_exclude_varexo"]
         haskey(s.m.ix, name) || throw(ArgumentError("homotopy_exclude_varexo must only contain exogenous variable names"))
         j = s.m.ix[name]
@@ -1732,7 +1761,11 @@ function _pf_scenario(s::PFSim, share, shareorig, endoorig, exoorig, endobase, e
         saved = endo[:, lag+periods+1:end]
         for j in term
             ys = _pf_steady_at(s, endo[:, j], exo[:, j])
-            ys === nothing && (ys = _pf_steady_at(s, s.ss0 === nothing ? s.ss : s.ss0, exo[:, j]))
+            _pftrace(() -> "SS1 x=$(_pfhex(exo[:, j])) guess=$(_pfhex(endo[:, j])) out=$(_pfhex(something(ys, endo[:, j]))) info=$(ys === nothing ? 20 : 0)")
+            if ys === nothing
+                ys = _pf_steady_at(s, s.ss0 === nothing ? s.ss : s.ss0, exo[:, j])
+                _pftrace(() -> "SS2 out=$(_pfhex(something(ys, endo[:, j]))) info=$(ys === nothing ? 20 : 0)")
+            end
             if ys === nothing
                 endo[:, lag+periods+1:end] .= saved
                 ok = false
@@ -1801,6 +1834,7 @@ function _pf_homotopy(s::PFSim, max_share, shareorig, endoorig, exoorig, endobas
         else
             maxerror = NaN
         end
+        _pftrace(() -> "HOM it=$iteration share=$(_pfhex(new_share)) ss_ok=$(Int(ok)) ok=$(Int(success)) maxerr=$(_pfhex(maxerror)) ss=$(_pfhex(ss))")
         if o["no_homotopy"] || (iteration == 1 && success && new_share == 1)
             success && (completed = new_share)
             break
@@ -1887,8 +1921,8 @@ function _pf_solve(s::PFSim, periods::Int)
         end
         if ok
             out["sim2"] = (endo=e_endo, exo=e_exo, share=extra_share, ss=e_ss, xss=e_xss)
-            out["endo"] = endo .+ (endo .- e_endo) .* ((1 - completed) / marg)
-            cpa && (out["exo"] = exo .+ (exo .- e_exo) .* ((1 - completed) / marg))
+            out["endo"] = endo .+ ((endo .- e_endo) .* (1 - completed)) ./ marg          # left to right, as perfect_foresight_solver.m
+            cpa && (out["exo"] = exo .+ ((exo .- e_exo) .* (1 - completed)) ./ marg)
             recompute && (out["ss"] = out["endo"][:, end])
             maxerror = _pf_maxerror(m, _pf_problem(s, out["ss"]), out["endo"], out["exo"], periods)
             out["marginal"] = true
@@ -2029,6 +2063,7 @@ function _pf_solve_pfwee(m::Model, ws::PFWorkspace, periods, o, verbose, datafil
             sim.prev = (sim1=(endo=prevraw["sim1"].endo[:, increment+1:end], exo=prevraw["sim1"].exo[:, increment+1:end], share=prevraw["sim1"].share),
                         sim2=(endo=prevraw["sim2"].endo[:, increment+1:end], exo=prevraw["sim2"].exo[:, increment+1:end], share=prevraw["sim2"].share))
         end
+        _pftrace(() -> "INFO period=$info_period")
         out = _pf_solve(sim, sim_length)
         out["solver"] = sim.solver
         push!(solves, (info_period, Int(out["iterations"]), Float64(out["maxerror"])))

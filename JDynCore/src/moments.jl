@@ -763,20 +763,24 @@ function simulated_moments(y::AbstractMatrix; ivar=nothing, model=nothing, drop=
             end
         end
     end
-    mu = vec(sum(ys; dims=1)) ./ size(ys, 1)
+    # disp_moments.m in Octave's operations (both modes, free): mean = column sum (sequential) / n; y.^3 is y.*y.*y and y.^4 C pow
+    # (Octave's elem_xpow special-cases exponents 2 and 3); s2.^1.5 pow; y'*y one operand (dsyrk in Octave mode)
+    colmean(A) = [_ssum(view(A, :, j)) / size(A, 1) for j in axes(A, 2)]
+    mu = colmean(ys)
     yf = get_filtered_time_series(ys, mu, o)
     T = size(yf, 1)
-    s2 = vec(sum(yf .* yf; dims=1)) ./ T
+    s2 = colmean(yf .* yf)
     s = sqrt.(s2)
-    var = yf' * yf / T
-    skew = vec(sum(yf .^ 3; dims=1)) ./ T ./ s2 .^ 1.5
-    kurt = vec(sum(yf .^ 4; dims=1)) ./ T ./ (s2 .* s2) .- 3.0
+    yty = octave_exact() ? omtimes(Matrix{Float64}(yf), Matrix{Float64}(yf); ta=true, same=true) : yf' * yf
+    var = yty / T
+    skew = colmean(yf .* yf .* yf) ./ _gpow.(s2, 1.5)
+    kurt = colmean(_gpow.(yf, 4.0)) ./ (s2 .* s2) .- 3.0
     zero_ = findall(<(1e-10), abs.(s))
     skew[zero_] .= NaN; kurt[zero_] .= NaN; s[zero_] .= 0; s2[zero_] .= 0
     var[zero_, :] .= 0; var[:, zero_] .= 0
     corr = nothing
     if !(o["nocorr"] == true)
-        corr = (yf' * yf / T) ./ (s * s')
+        corr = (yty / T) ./ (s * s')
         corr[zero_, :] .= NaN; corr[:, zero_] .= NaN
     end
     ar = o["ar"]

@@ -660,4 +660,129 @@ function lyapunov_solver(T::AbstractMatrix{Float64}, R::AbstractMatrix{Float64},
     end
     oct ? lyapunov_symm_octave(T, QQ; qz_criterium=qz_criterium, lyapunov_complex_threshold=lyapunov_complex_threshold) :
           lyapunov_symm(T, QQ; qz_criterium=qz_criterium, complex_threshold=lyapunov_complex_threshold)[1]
+
+# ------------------------------------------------------------------------------------------ compute_Pinf_Pstar.m
+"""
+compute_Pinf_Pstar.m statement for statement in Octave's operations (Octave mode): schur (dgeesx), ordeig, ordschur (dtrsen),
+products by xgemm with Octave's evaluation order ((A*B)*C, A*B' as dgemm with a transposed operand), `\\` by Octave's dense
+dispatch, inv by Octave's inv, the vector norm of liboctave. Returns (Pstar, Pinf).
+"""
+function compute_Pinf_Pstar_octave(mf, T0full::AbstractMatrix{Float64}, Rfull::AbstractMatrix{Float64}, Q::AbstractMatrix{Float64},
+                                   qz_criterium, restrict_columns=nothing)
+    T = Matrix{Float64}(T0full); R = Matrix{Float64}(Rfull); Q = Matrix{Float64}(Q)
+    np = size(T, 1)
+    all(iszero, Q) && return zeros(size(T)), zeros(size(T))
+    if restrict_columns !== nothing
+        indx = collect(Int, restrict_columns)
+        indx0 = [j for j in 1:np if !(j in indx)]
+    else
+        mx = vec(maximum(abs, T; dims=1))
+        indx = findall(mx .>= 1e-10); indx0 = findall(mx .< 1e-10)
+    end
+    np0 = length(indx0)
+    T0 = T[indx0, indx]; R0 = R[indx0, :]
+    T = T[indx, indx]; R = R[indx, :]
+    np = size(T, 1)
+    mm(A, B; ta=false, tb=false) = omtimes(Matrix{Float64}(A), Matrix{Float64}(B); ta=ta, tb=tb)
+    col(v) = reshape(collect(v), :, 1)
+    QT, ST = oschur(T)
+    e1 = abs.(oordeig(ST)) .> 2 - qz_criterium
+    any(e1) && ((QT, ST) = oordschur(QT, ST, e1))
+    nk = count(abs.(oordeig(ST)) .> 2 - qz_criterium)
+    nk1 = nk + 1
+    Pstar = zeros(np, np)
+    R1 = mm(QT, R; ta=true)
+    B = mm(mm(R1, Q), R1; tb=true)
+    i = np
+    while i >= nk + 2
+        r = nk1:i
+        if ST[i, i-1] == 0
+            if i == np
+                c = zeros(np - nk)
+            else
+                c = vec(mm(ST[r, :], mm(Pstar[:, i+1:end], col(ST[i, i+1:end])))) .+
+                    vec(mm(ST[i, i] .* ST[r, i+1:end], col(Pstar[i+1:end, i])))
+            end
+            q = Matrix{Float64}(I, i - nk, i - nk) .- ST[r, r] .* ST[i, i]
+            Pstar[r, i] = omldivide(q, B[r, i] .+ c)
+            Pstar[i, nk1:i-1] = Pstar[nk1:i-1, i]
+            i -= 1
+        else
+            if i == np
+                c = zeros(np - nk); c1 = zeros(np - nk)
+            else
+                c = vec(mm(ST[r, :], mm(Pstar[:, i+1:end], col(ST[i, i+1:end])))) .+
+                    vec(mm(ST[i, i] .* ST[r, i+1:end], col(Pstar[i+1:end, i]))) .+
+                    vec(mm(ST[i, i-1] .* ST[r, i+1:end], col(Pstar[i+1:end, i-1])))
+                c1 = vec(mm(ST[r, :], mm(Pstar[:, i+1:end], col(ST[i-1, i+1:end])))) .+
+                     vec(mm(ST[i-1, i-1] .* ST[r, i+1:end], col(Pstar[i+1:end, i-1]))) .+
+                     vec(mm(ST[i-1, i] .* ST[r, i+1:end], col(Pstar[i+1:end, i])))
+            end
+            Ii = Matrix{Float64}(I, i - nk, i - nk)
+            Sr = ST[r, r]
+            q = [Ii.-Sr.*ST[i, i] (-Sr).*ST[i, i-1]; (-Sr).*ST[i-1, i] Ii.-Sr.*ST[i-1, i-1]]
+            z = omldivide(q, vcat(B[r, i] .+ c, B[r, i-1] .+ c1))
+            Pstar[r, i] = z[1:i-nk]
+            Pstar[r, i-1] = z[i-nk+1:end]
+            Pstar[i, nk1:i-1] = Pstar[nk1:i-1, i]
+            Pstar[i-1, nk1:i-2] = Pstar[nk1:i-2, i-1]
+            i -= 2
+        end
+    end
+    if i == nk + 1
+        c = (nk + 2 <= np ? only(mm(reshape(ST[nk+1, :], 1, :), mm(Pstar[:, nk+2:end], col(ST[nk1, nk+2:end])))) : 0.0) +
+            (nk + 2 <= np ? only(mm(ST[nk1, nk1] .* reshape(ST[nk1, nk+2:end], 1, :), col(Pstar[nk+2:end, nk1]))) : 0.0)
+        Pstar[nk1, nk1] = (B[nk1, nk1] + c) / (1 - ST[nk1, nk1] * ST[nk1, nk1])
+    end
+    local STinf, iSTinf, ST00
+    if np0 > 0
+        Pstar = [zeros(np0, np0) zeros(np0, np); zeros(np, np0) Pstar]
+        ST = hcat(zeros(np0 + np, np0), vcat(mm(T0, QT), ST))
+        R1 = vcat(R0, R1)
+        STinf = ST[np0+1:np0+nk, np0+1:np0+nk]
+        iSTinf = oinv(STinf)
+        ST0 = copy(ST)
+        ST0[:, 1:np0+nk] .= 0
+        ST00 = ST[1:np0, np0+1:np0+nk]
+        ST0[1:np0, np0+nk+1:end] = ST[1:np0, np0+nk+1:end] .- mm(ST00, mm(iSTinf, ST[np0+1:np0+nk, np0+nk+1:end]))
+        R10 = copy(R1)
+        R10[1:np0, :] = R1[1:np0, :] .- mm(ST00, mm(iSTinf, R1[np0+1:np0+nk, :]))
+        ST0[np0+1:np0+nk, :] .= 0
+        R10[np0+1:np0+nk, :] .= 0
+        Pstar = mm(mm(ST0, Pstar), ST0; tb=true) .+ mm(mm(R10, Q), R10; tb=true)
+    else
+        STinf = ST[1:nk, 1:nk]
+    end
+    Pinf = zeros(np, np)
+    for k in 1:nk
+        Pinf[k, k] = 1.0
+    end
+    if np0 > 0
+        STtriu = STinf .- Matrix{Float64}(I, nk, nk)
+        STinf0 = mm(ST00, Matrix{Float64}(I, nk, nk) .- mm(iSTinf, STtriu))
+        Pinf = [zeros(np0, np0) zeros(np0, np); zeros(np, np0) Pinf]
+        QT = [Matrix{Float64}(I, np0, np0) zeros(np0, np); zeros(np, np0) QT]
+        QTinf = copy(QT)
+        QTinf[1:np0, np0+1:np0+nk] = STinf0
+        ordr = vcat(indx0, indx)
+        tmp = similar(QTinf); tmp[ordr, :] = QTinf; QTinf = tmp
+        STinf1 = hcat(zeros(np0 + np, np0), vcat(STinf0, Matrix{Float64}(I, nk, nk), zeros(np - nk, nk)), zeros(np0 + np, np - nk))
+        mfm = [o in mf for o in ordr]
+        for k in 1:nk
+            if _onorm(vec(mm(QTinf[mfm, :], col(ST[ordr, k+np0])))) < 1e-8
+                Pinf[k+np0, k+np0] = 0
+            end
+        end
+        Pinf = mm(mm(STinf1, Pinf), STinf1; tb=true)
+        tmp = similar(QT); tmp[ordr, :] = QT; QT = tmp
+    else
+        for k in 1:nk
+            if _onorm(vec(mm(QT[collect(Int, mf), :], col(ST[:, k])))) < 1e-8
+                Pinf[k+np0, k+np0] = 0
+            end
+        end
+    end
+    Pinf = mm(mm(QT, Pinf), QT; tb=true)
+    Pstar = mm(mm(QT, Pstar), QT; tb=true)
+    Pstar, Pinf
 end

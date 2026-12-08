@@ -2,6 +2,42 @@
 # `block_trust_region` MEX, mex/sources/block_trust_region/trust_region.f08, with and without the Dulmage-Mendelsohn blocks).
 # Ports of pydyn/steady.py (`_trust_region_f08`, `dynare_solve`); the iterates are Dynare's to rounding.
 
+# The kernels of trust_region.f08 as the MEX file computes them: gfortran's NORM2 intrinsic and the reference BLAS/LAPACK it is linked
+# with (dgemv, dgesv, dgelsd) in Octave mode (`octave_exact()`); Julia's own otherwise. pydyn's `_f08_kernels` (steady.py) established
+# these: gfortran expands NORM2 inline as a running scale (starting at 1) and a sum of squares of x/scale.
+function _gf_norm2(v::AbstractVector{Float64})
+    scale = 1.0; res = 0.0
+    for a0 in v
+        a = abs(a0)
+        if a != 0
+            if scale < a
+                q = scale / a
+                res = 1.0 + res * (q * q)
+                scale = a
+            else
+                q = a / scale
+                res += q * q
+            end
+        end
+    end
+    scale * sqrt(res)
+end
+_f08_norm(v) = octave_exact() ? _gf_norm2(Vector{Float64}(v)) : norm(v)
+_f08_colnorms(A) = octave_exact() ? [_gf_norm2(Vector{Float64}(view(A, :, j))) for j in axes(A, 2)] : vec(sqrt.(sum(abs2, A; dims=1)))
+"dgemv(op, 1, A, x, beta, y) of the reference BLAS (y returned; beta 0 or 1), Julia's product outside Octave mode."
+function _f08_gemv(op::Char, A::Matrix{Float64}, x::Vector{Float64}, beta::Float64=0.0, y::Vector{Float64}=zeros(op == 'T' ? size(A, 2) : size(A, 1)))
+    if !octave_exact()
+        r = op == 'T' ? A' * x : A * x
+        return beta == 0 ? r : y .+ r
+    end
+    m, n = size(A)
+    yy = beta == 0 ? zeros(op == 'T' ? n : m) : copy(y)
+    isempty(yy) && return yy
+    ccall(_rsym(:dgemv_), Cvoid, (Ref{UInt8}, Ref{Int32}, Ref{Int32}, Ref{Float64}, Ptr{Float64}, Ref{Int32}, Ptr{Float64}, Ref{Int32}, Ref{Float64}, Ptr{Float64}, Ref{Int32}, Csize_t),
+          UInt8(op), m, n, 1.0, A, max(1, m), x, 1, beta, yy, 1, 1)
+    yy
+end
+
 """
 `trust_region_solve` of `trust_region.f08` (`solve_algo` 13 and 14) on `fv(x)` (residuals) and `jac(x)`; `x` is updated in
 place. Returns Dynare's exit code: -1 the guess is a solution, 0 ill-behaved at the guess, 1 success, 2 maxiter, 3 spurious
@@ -10,9 +46,9 @@ convergence, 4 slow progress, 5 `tolx` too small.
 function _trust_region_f08!(x::Vector{Float64}, fv, jac; tolx, tolf, maxiter, factor=1.0)
     maxslowiter = 15
     niter = 1; ncsucc = 0; ncslow = 0; info = 0
-    fvec = fv(x); fjac = jac(x)
-    fn = _vnorm(fvec)
-    jcn = vec(sqrt.(sum(abs2, fjac; dims=1)))
+    fvec = fv(x); fjac = Matrix{Float64}(jac(x))
+    fn = _f08_norm(fvec)
+    jcn = _f08_colnorms(fjac)
     recompute_gn = true
     gn = zeros(length(x))
     (any(isnan, fvec) || any(isnan, fjac)) && return 0
@@ -26,24 +62,24 @@ function _trust_region_f08!(x::Vector{Float64}, fv, jac; tolx, tolf, maxiter, fa
         else
             dg = max.(0.1 .* dg, jcn)
         end
-        xnorm = _vnorm(dg .* x)
+        xnorm = _f08_norm(dg .* x)
         niter == 1 && (delta = (xnorm > 0 ? xnorm : 1.0) * factor)
         if recompute_gn
             gn = _f08_gauss_newton(fjac, fvec)
         end
         recompute_gn = false
         p = -_dogleg_f08(fjac, fvec, dg, delta, gn)
-        pnorm = _vnorm(dg .* p)
+        pnorm = _f08_norm(dg .* p)
         x2 = x .+ p
         fvec2 = fv(x2)
-        fn2 = _vnorm(fvec2)
+        fn2 = _f08_norm(fvec2)
         if fn2 < tolf
             x .= x2
             info = 1
             continue
         end
         actred = fn2 < fn ? 1 - (fn2 / fn)^2 : -1.0
-        t = _vnorm(fvec .+ fjac * p)
+        t = _f08_norm(_f08_gemv('N', fjac, p, 1.0, fvec))
         prered = t < fn ? 1 - (t / fn)^2 : 0.0
         ratio = prered > 0 ? actred / prered : 0.0
         niter == 1 && (delta = min(delta, pnorm))
@@ -61,22 +97,22 @@ function _trust_region_f08!(x::Vector{Float64}, fv, jac; tolx, tolf, maxiter, fa
         if ratio >= 1e-4
             x0 = copy(x)
             x .= x2
-            fvec = fv(x); fjac = jac(x)
+            fvec = fv(x); fjac = Matrix{Float64}(jac(x))
             recompute_gn = true
-            fn = _vnorm(fvec)
-            jcn = vec(sqrt.(sum(abs2, fjac; dims=1)))
+            fn = _f08_norm(fvec)
+            jcn = _f08_colnorms(fjac)
             if any(isnan, fvec) || any(isnan, fjac)
                 x .= x0
-                fvec = fv(x); fjac = jac(x)
+                fvec = fv(x); fjac = Matrix{Float64}(jac(x))
                 recompute_gn = true
-                fn = _vnorm(fvec)
-                jcn = vec(sqrt.(sum(abs2, fjac; dims=1)))
+                fn = _f08_norm(fvec)
+                jcn = _f08_colnorms(fjac)
                 delta /= 2
                 ncslow += 1
                 niter += 1
                 continue
             end
-            xnorm = _vnorm(dg .* x)
+            xnorm = _f08_norm(dg .* x)
         end
         ncslow += 1
         actred >= 0.001 && (ncslow = 0)
@@ -100,6 +136,17 @@ end
 
 "Gauss-Newton direction `r \\ b` by LU (LAPACK dgesv); the minimum-norm least-squares solution (dgelsd, rcond = -1) when `r` is singular."
 function _f08_gauss_newton(r::Matrix{Float64}, b::Vector{Float64})
+    if octave_exact()
+        n = length(b)
+        LU, ipiv, info = _rgetrf(r)                 # dgesv = dgetrf + dgetrs; info > 0: an exact zero pivot
+        if info == 0
+            X = copy(b); inf2 = Ref{Int32}(0)
+            ccall(_rsym(:dgetrs_), Cvoid, (Ref{UInt8}, Ref{Int32}, Ref{Int32}, Ptr{Float64}, Ref{Int32}, Ptr{Int32}, Ptr{Float64}, Ref{Int32}, Ptr{Int32}, Csize_t),
+                  UInt8('N'), n, 1, LU, max(1, n), ipiv, X, max(1, n), inf2, 1)
+            return X
+        end
+        return vec(_rlssolve(r, reshape(copy(b), :, 1)))
+    end
     all(isfinite, r) && all(isfinite, b) || return fill(NaN, length(b))
     F = lu(r; check=false)
     issuccess(F) && return F \ b
@@ -109,16 +156,16 @@ end
 
 "The double dogleg of `trust_region.f08` given the Gauss-Newton direction `gn`."
 function _dogleg_f08(r, b, d, delta, gn)
-    xn = _vnorm(d .* gn)
+    xn = _f08_norm(d .* gn)
     xn <= delta && return copy(gn)
-    s = (r' * b) ./ d
-    sn = _vnorm(s)
+    s = _f08_gemv('T', Matrix{Float64}(r), Vector{Float64}(b)) ./ d
+    sn = _f08_norm(s)
     if sn > 0
         s = s ./ sn ./ d
-        tn = _vnorm(r * s)
+        tn = _f08_norm(_f08_gemv('N', Matrix{Float64}(r), s))
         snm = sn / tn^2
         if snm < delta
-            bn = _vnorm(b); dxn = delta / xn; snmd = snm / delta
+            bn = _f08_norm(b); dxn = delta / xn; snmd = snm / delta
             tmp = (bn / sn) * (bn / xn) * snmd
             alpha = dxn * (1 - snmd^2) / (tmp - dxn * snmd^2 + sqrt((tmp - dxn)^2 + (1 - dxn^2) * (1 - snmd^2)))
         else
@@ -146,7 +193,7 @@ function _block_trust_region(fun, jac, x0::Vector{Float64}, fvec0::Vector{Float6
             rows = j1[r[i]:r[i+1]-1]
             cols = j2[s[i]:s[i+1]-1]
             if length(rows) != length(cols)
-                _vnorm(fvec0[rows]) < tolf && continue
+                _f08_norm(fvec0[rows]) < tolf && continue
                 throw(SteadyStateError("DYNARE_SOLVE (solve_algo=13): the Dulmage-Mendelsohn decomposition returned a non-square block. This means that the Jacobian is singular. You may want to try another value for solve_algo."))
             end
             function fsub(z)
@@ -162,7 +209,9 @@ function _block_trust_region(fun, jac, x0::Vector{Float64}, fvec0::Vector{Float6
             x[cols] .= z
         end
         fv = fun(x)
-        if maximum(abs, fv; init=0.0) > tolf || any(isnan, fv)
+        # gfortran's MAXVAL skips NaN (NaN only when every element is NaN, and NaN > tolf is false)
+        fin = [abs(v) for v in fv if !isnan(v)]
+        if !isempty(fin) && maximum(fin) > tolf
             info = _trust_region_f08!(x, fun, jac; tolx=tolx, tolf=tolf, maxiter=maxit, factor=factor)
         elseif length(r) - 1 > 1
             info = 1

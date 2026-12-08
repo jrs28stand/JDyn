@@ -464,6 +464,11 @@ function _set_inv_hessian!(mode::ModeResult, hh::AbstractMatrix)
         end
     elseif all(isfinite, hh)
         mode.inv_hessian_dyn = dynare_inverse_hessian(hh)
+    else
+        # dynare_estimation_1.m inverts whatever hh is: Octave's inv of a matrix with a NaN is all NaN, with an Inf all Inf
+        dg = diag(hh)
+        S = all(>=(0), dg) ? hh ./ (sqrt.(dg) * transpose(sqrt.(dg))) : hh ./ (sqrt.(complex.(dg)) * transpose(sqrt.(complex.(dg))))
+        mode.inv_hessian_dyn = fill(any(isnan, S) ? NaN : Inf, size(hh))
     end
     mode
 end
@@ -512,8 +517,10 @@ function posterior_moments(x::AbstractVector, mh_conf_sig=0.9)
     dec = n > 9 ? [xx[max(1, round_half_up(k / 10 * n))] for k in 1:9] : fill(NaN, 9)
     post_mean, post_median, post_var, hpd, dec
 end
-mean_(x) = sum(x) / length(x)
-var_(x) = length(x) == 1 ? (isfinite(x[1]) ? 0.0 : NaN) : (m = mean_(x); sum(abs2, x .- m) / (length(x) - 1))     # Octave: var of one finite value is 0, of NaN/Inf NaN
+# Octave's mean and var (mean.m: sum/n; var.m: sumsq(center(x))/(n-1)): sequential sums, as liboctave's reductions (Julia's `sum` of
+# an array is pairwise)
+mean_(x) = _ssum(x) / length(x)
+var_(x) = length(x) == 1 ? (isfinite(x[1]) ? 0.0 : NaN) : (m = mean_(x); _osumsq(x .- m) / (length(x) - 1))     # Octave: var of one finite value is 0, of NaN/Inf NaN
 round_half_up(x) = Int(floor(x + 0.5))
 
 # ====================================================================== the estimation object
@@ -1145,7 +1152,7 @@ function _setup_data!(est::Estimation, data)
     if o["prefilter"] != 0
         for j in axes(raw, 2)
             c = filter(!isnan, raw[:, j])
-            raw[:, j] .-= isempty(c) ? 0.0 : sum(c) / length(c)
+            raw[:, j] .-= isempty(c) ? 0.0 : _ssum(c) / length(c)      # nanmean.m: Octave mean, a sequential sum
         end
     end
     est.data = raw
@@ -1229,6 +1236,8 @@ function _dsge_likelihood(est::Estimation, theta::AbstractVector; bounds=(est.lb
     tr(est, theta, r)
     r
 end
+# Debugging hook (fidelity3): a function (Y, a, P, T, QQ, H, z) called with the inputs of the multivariate Kalman filter of the likelihood
+const _KF_INPUT_TRACE = Ref{Any}(nothing)
 # Debugging hook (tools/fidelity): a function (est, theta, result) called after every evaluation of `_dsge_likelihood`, to record an
 # optimiser's path call by call for the comparison with Dynare's under Octave. `nothing` (the default) costs one load.
 const _OBJ_TRACE = Ref{Any}(nothing)
@@ -1335,7 +1344,7 @@ function _dsge_likelihood_body(est::Estimation, theta::AbstractVector; bounds=(e
         het && throw(EstimationError("heteroskedastic_filter with correlated measurement errors is not supported"))
         Z, Te, Qe, Re, Pe, Pie = _expand_for_univariate(T, R, Q, P_, Pinf_, _measurement_matrix(est, mm), Hm)
         expanded = true
-        Zu, Tu, Qu, Ru, QQu, Hdiag = Z, Te, Qe, Re, Re * Qe * Re', zeros(pp)
+        Zu, Tu, Qu, Ru, QQu, Hdiag = Z, Te, Qe, Re, (oct ? omtimes(omtimes(Re, Qe), Re; tb=true) : Re * Qe * Re'), zeros(pp)
         Pe, Pie
     end
     if o["lik_init"] == 1
@@ -1386,8 +1395,10 @@ function _dsge_likelihood_body(est::Estimation, theta::AbstractVector; bounds=(e
             algo = algo == 1 ? 2 : 4
         end
     elseif algo == 1 || algo == 3
+        _KF_INPUT_TRACE[] === nothing || _KF_INPUT_TRACE[](Ys, a, P, T, QQ, Hm, z)
         LIK, lik = kalman_filter(Ys, a, P, T, het ? QQf[:, :, dp+1:end] : QQ, Hm, z; kalman_tol=kt, riccati_tol=rt, presample=pre, diffuse_periods=dp,
-                                 data_index=di, no_more_missing=nmm, rescale=o["rescale_prediction_error_covariance"])
+                                 data_index=di, no_more_missing=nmm, rescale=o["rescale_prediction_error_covariance"],
+                                 zflag=o["lik_init"] == 3)
         if isinf(LIK)
             o["use_univariate_filters_if_singularity_is_detected"] || return reject(50, 0.1, "the forecast-error covariance is singular (info 50)")
             algo = algo == 1 ? 2 : 4
@@ -1438,6 +1449,13 @@ function _conditional_likelihood(est::Estimation, theta, T, R, Q, Hm, z, Y, with
     est.data_index === nothing || throw(EstimationError("Option conditional_likelihood is not compatible with missing observations."))
     pp, rr = size(Y, 1), size(Q, 1)
     pp == rr || throw(EstimationError("With conditional_likelihood the number of innovations must be equal to the number of observed varilables!"))
+    if octave_exact()
+        r = _conditional_likelihood_octave(est, T, R, Q, z, Y, reject)
+        r isa Tuple && return r
+        LIK, llik = r.LIK, r.llik
+        pre = o["presample"]
+        @goto finish
+    end
     iQc = cholesky(Hermitian(inv(Q), :U)).U                              # chol(inv(Q))
     A = R[z, :]
     F = lu(A; check=false)
@@ -1458,6 +1476,7 @@ function _conditional_likelihood(est::Estimation, theta, T, R, Q, Hm, z, Y, with
         end
     end
     LIK = -sum(llik)
+    @label finish
     isinf(LIK) && return reject(50, 0.1, "the conditional likelihood is infinite (info 50)")
     isnan(LIK) && return reject(45, 0.1, "the conditional likelihood is NaN (info 45)")
     est.last_filter = "conditional likelihood"
@@ -1474,6 +1493,58 @@ function _conditional_likelihood(est::Estimation, theta, T, R, Q, Hm, z, Y, with
         return LIK - lnprior - lnpriormom, 0, 0.0, -LIK, lnprior, with_lik !== false ? -llik[pre+1:end] : Float64[]
     end
     LIK - lnprior, 0, 0.0, -LIK, lnprior, with_lik !== false ? -llik[pre+1:end] : Float64[]
+end
+
+# Octave mode: dsge_conditional_likelihood_1.m in Octave's operations: chol(inv(Q)) (Octave's inv, dpotrf 'U'), [L,U] = lu(R(Z,:))
+# (dgetrf; L returned row-permuted, P'*L), U\(L\Y) with Octave's dense `\` (L is a full matrix to its type probe, U upper triangular),
+# prod/sum in order, glibc log, reference dgemv/ddot. Returns (LIK=, llik=) or a rejection tuple.
+function _conditional_likelihood_octave(est::Estimation, T, R, Q, z, Y, reject)
+    rr = size(Q, 1)
+    iQc = ochol(oinv(Matrix{Float64}(Q)))
+    A = Matrix{Float64}(R[z, :])
+    all(isfinite, A) || return reject(50, 0.1, "R(Z,:) is not finite (info 50)")
+    LU, ipiv, _ = _rgetrf(A)
+    n = size(A, 1)
+    Lu = Matrix{Float64}(I, n, n)
+    for j in 1:n, i in j+1:n
+        Lu[i, j] = LU[i, j]
+    end
+    U = triu(LU)
+    perm = collect(1:n)                         # P*A = L*U: apply the row interchanges of ipiv
+    for i in 1:n
+        k = Int(ipiv[i]); perm[i], perm[k] = perm[k], perm[i]
+    end
+    L = zeros(n, n)
+    for i in 1:n
+        L[perm[i], :] = Lu[i, :]                # Octave's two-output lu: L = P' * L
+    end
+    pd = 1.0
+    for i in 1:n
+        pd *= U[i, i]
+    end
+    sl = 0.0
+    for i in 1:rr
+        sl += _glog(iQc[i, i])
+    end
+    const_ = -0.5 * rr * _glog(2 * pi) - _glog(abs(pd)) + sl
+    Yf = Matrix{Float64}(Y)
+    Ytild = omldivide(U, omldivide(L, Yf))
+    Ttild = omldivide(U, omldivide(L, Matrix{Float64}(T[z, :])))
+    Tm, Rm = Matrix{Float64}(T), Matrix{Float64}(R)
+    S = zeros(size(T, 1))
+    llik = zeros(size(Y, 2))
+    pre = est.options["presample"]
+    for t in 1:size(Y, 2)
+        epsv = Ytild[:, t] .- vec(omtimes(Ttild, S))
+        if t > pre
+            u = vec(omtimes(iQc, epsv))
+            S = vec(omtimes(Tm, S)) .+ vec(omtimes(Rm, epsv))
+            llik[t] = const_ - 0.5 * _rddot(u, u)
+        else
+            S = vec(omtimes(Tm, S)) .+ vec(omtimes(Rm, epsv))
+        end
+    end
+    (LIK=-_ssum(llik), llik=llik)
 end
 
 """
@@ -1518,6 +1589,8 @@ hessian(est::Estimation, theta::AbstractVector; gstep=est.options["gstep"]) =
 function inverse_hessian(hh::AbstractMatrix)
     hsd = sqrt.(diag(hh))
     s = hsd * hsd'
+    # Octave mode: Octave's inv (an exactly singular matrix gives Inf, as dynare_estimation_1.m then stores std Inf)
+    octave_exact() && return oinv(Matrix{Float64}(hh ./ s)) ./ s
     inv(hh ./ s) ./ s
 end
 
@@ -2044,13 +2117,13 @@ end
 The stochastic-singularity check of Dynare's `initial_estimation_checks.m`: evaluate the likelihood at the initial values
 with the automatic switch to the univariate filter turned off; a singular forecast-error variance is an error.
 """
-function initial_estimation_checks(est::Estimation)
+function initial_estimation_checks(est::Estimation, theta=est.x0)
     o = est.options
     haskey(o, "nl") && return _initial_checks_nonlinear(est)
     old = o["use_univariate_filters_if_singularity_is_detected"]
     o["use_univariate_filters_if_singularity_is_detected"] = false
     info = try
-        _dsge_likelihood(est, est.x0; bounds=(fill(-Inf, est.n), fill(Inf, est.n)))[2]
+        _dsge_likelihood(est, theta; bounds=(fill(-Inf, est.n), fill(Inf, est.n)))[2]
     finally
         o["use_univariate_filters_if_singularity_is_detected"] = old
     end

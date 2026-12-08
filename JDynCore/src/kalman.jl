@@ -105,6 +105,7 @@ the state vector, `restrict_columns` the states that enter the transition matrix
 """
 function compute_Pinf_Pstar(mf, T::AbstractMatrix, R::AbstractMatrix, Q::AbstractMatrix, qz_criterium=1 + 1e-6,
                             restrict_columns=nothing)
+    octave_exact() && return compute_Pinf_Pstar_octave(mf, Matrix{Float64}(T), Matrix{Float64}(R), Matrix{Float64}(Q), qz_criterium, restrict_columns)
     T = Matrix{Float64}(T)
     npf = size(T, 1)
     any(!iszero, Q) || return zeros(size(T)), zeros(size(T))
@@ -261,7 +262,7 @@ after the presample (Inf if singular) and the per-period values (halved, as Dyna
 """
 function kalman_filter(Y::AbstractMatrix, a::AbstractVector, P::AbstractMatrix, T::AbstractMatrix, QQ::AbstractArray,
                        H::AbstractMatrix, z::AbstractVector{<:Integer}; kalman_tol=1e-10, riccati_tol=1e-6, presample=0,
-                       rescale=false, diffuse_periods=0, data_index=nothing, no_more_missing=1)
+                       rescale=false, diffuse_periods=0, data_index=nothing, no_more_missing=1, zflag::Bool=false)
     pp, smpl = size(Y)
     Tt = T'
     lik = zeros(smpl)
@@ -359,7 +360,14 @@ function kalman_filter(Y::AbstractMatrix, a::AbstractVector, P::AbstractMatrix, 
         log_dF, iF = res
         lik[t] = log_dF + _oct_quad(v, iF) + length(zt) * LOG2PI
         K = mm_(P[:, zt], iF)
-        P = oct ? mm_(mm_(T, P - mm_(K, P[zt, :])), Tt) + _qq(QQ, t) : T * (P - K * P[zt, :]) * Tt + _qq(QQ, t)
+        if oct && zflag
+            # dsge_likelihood.m sets Zflag = 1 (Z a selection matrix) after the diffuse initialisation: kalman_filter.m forms
+            # (K*Z)*P, a sum over the states in their order (K*P(Z,:) sums over the observations in theirs)
+            KZ = zeros(size(P, 1), size(P, 1)); KZ[:, zt] = K
+            P = mm_(mm_(T, P - mm_(KZ, P)), Tt) + _qq(QQ, t)
+        else
+            P = oct ? mm_(mm_(T, P - mm_(K, P[zt, :])), Tt) + _qq(QQ, t) : T * (P - K * P[zt, :]) * Tt + _qq(QQ, t)
+        end
         a = mv_(T, a + mv_(K, v))
         if ndims(QQ) == 2 && (!missing_obs || t >= no_more_missing)
             Kv = vec(K)
@@ -436,6 +444,8 @@ function kalman_filter_d(Y::AbstractMatrix, a::AbstractVector, Pinf::AbstractMat
                          T::AbstractMatrix, QQ::AbstractArray, H::AbstractMatrix, z::AbstractVector{<:Integer};
                          kalman_tol=1e-10, diffuse_kalman_tol=1e-6, presample=0, data_index=nothing)
     pp, smpl = size(Y)
+    (octave_exact() && data_index === nothing && !(QQ isa AbstractArray{<:Any,3})) &&
+        return _kalman_filter_d_octave(Y, a, Pinf, Pstar, T, QQ, H, z; kalman_tol=kalman_tol, diffuse_kalman_tol=diffuse_kalman_tol, presample=presample)
     Tt = T'
     dlik = zeros(smpl)
     missing_obs = data_index !== nothing
@@ -486,6 +496,67 @@ function kalman_filter_d(Y::AbstractMatrix, a::AbstractVector, Pinf::AbstractMat
     end
     t > smpl && return NaN, dlik, a, Pstar
     dlik = 0.5 .* dlik[1:s]
+    _seqsum(@view dlik[presample+1:end]), dlik, a, Pstar
+end
+
+# Octave's rank(A, tol): the singular values of dgesvd (Octave's default svd driver) above tol
+function _orank(A::Matrix{Float64}, tol::Float64)
+    isempty(A) && return 0
+    m, n = size(A); k = min(m, n)
+    Aw = copy(A); sv = zeros(k); info = Ref{Int32}(0)
+    wq = zeros(1)
+    f = _rsym(:dgesvd_)
+    ccall(f, Cvoid, (Ref{UInt8}, Ref{UInt8}, Ref{Int32}, Ref{Int32}, Ptr{Float64}, Ref{Int32}, Ptr{Float64}, Ptr{Float64}, Ref{Int32}, Ptr{Float64}, Ref{Int32},
+                     Ptr{Float64}, Ref{Int32}, Ptr{Int32}, Csize_t, Csize_t),
+          UInt8('N'), UInt8('N'), m, n, copy(A), max(1, m), sv, zeros(1), 1, zeros(1), 1, wq, -1, info, 1, 1)
+    lw = max(1, Int(wq[1]))
+    ccall(f, Cvoid, (Ref{UInt8}, Ref{UInt8}, Ref{Int32}, Ref{Int32}, Ptr{Float64}, Ref{Int32}, Ptr{Float64}, Ptr{Float64}, Ref{Int32}, Ptr{Float64}, Ref{Int32},
+                     Ptr{Float64}, Ref{Int32}, Ptr{Int32}, Csize_t, Csize_t),
+          UInt8('N'), UInt8('N'), m, n, Aw, max(1, m), sv, zeros(1), 1, zeros(1), 1, zeros(lw), lw, info, 1, 1)
+    count(>(tol), sv)
+end
+
+# Octave mode: kalman_filter_d.m in Octave's operations. Z is a selection matrix in Dynare (Z*P*Z' and P*Z' select exactly);
+# products in the m-file's order by the reference BLAS, rcond/det/inv as Octave's (src/octave_la.jl), glibc log, the per-period
+# terms .5*(dlik + pp*log(2*pi)) summed in order.
+function _kalman_filter_d_octave(Y, a, Pinf, Pstar, T, QQ, H, z; kalman_tol, diffuse_kalman_tol, presample)
+    pp, smpl = size(Y)
+    T = Matrix{Float64}(T); QQ = Matrix{Float64}(QQ); H = Matrix{Float64}(H)
+    a = Vector{Float64}(a); Pinf = Matrix{Float64}(Pinf); Pstar = Matrix{Float64}(Pstar)
+    mt(A, B; tb=false) = omtimes(Matrix{Float64}(A), Matrix{Float64}(B); tb=tb)
+    mv(A, x) = vec(omtimes(Matrix{Float64}(A), Vector{Float64}(x)))
+    dlik = zeros(smpl)
+    t = 1; s = 0
+    while t <= smpl && _orank(Pinf[z, z], diffuse_kalman_tol) > 0
+        s = t
+        v = Y[:, t] .- a[z]
+        Finf = Pinf[z, z]
+        rcinf = octave_inv_det_rcond(Finf, false)[1]
+        if rcinf < diffuse_kalman_tol
+            all(x -> abs(x) < diffuse_kalman_tol, Finf) || return Inf, dlik[1:s], a, Pstar
+            Fstar = Pstar[z, z] .+ H
+            octave_inv_det_rcond(Fstar, false)[1] < kalman_tol && return Inf, dlik[1:s], a, Pstar
+            iFstar = octave_inv_det_rcond(Fstar, true)[3]
+            dFstar = octave_inv_det_rcond(Fstar, false)[2]
+            Kstar = mt(Pstar[:, z], iFstar)
+            dlik[s] = _mlog(dFstar) + _oct_quad(v, iFstar)
+            Pinf = mt(mt(T, Pinf), T; tb=true)
+            Pstar = mt(mt(T, Pstar .- mt(Pstar[:, z], Kstar; tb=true)), T; tb=true) .+ QQ
+            a = mv(T, a .+ mv(Kstar, v))
+        else
+            dlik[s] = _mlog(octave_inv_det_rcond(Finf, false)[2])
+            iFinf = octave_inv_det_rcond(Finf, true)[3]
+            Kinf = mt(Pinf[:, z], iFinf)
+            Fstar = Pstar[z, z] .+ H
+            Kstar = mt(Pstar[:, z] .- mt(Kinf, Fstar), iFinf)
+            Pstar = mt(mt(T, Pstar .- mt(Pstar[:, z], Kinf; tb=true) .- mt(Pinf[:, z], Kstar; tb=true)), T; tb=true) .+ QQ
+            Pinf = mt(mt(T, Pinf .- mt(Pinf[:, z], Kinf; tb=true)), T; tb=true)
+            a = mv(T, a .+ mv(Kinf, v))
+        end
+        t += 1
+    end
+    t > smpl && return NaN, dlik, a, Pstar
+    dlik = 0.5 .* (dlik[1:s] .+ pp * _mlog(2 * pi))
     _seqsum(@view dlik[presample+1:end]), dlik, a, Pstar
 end
 
@@ -583,6 +654,9 @@ function univariate_kalman_filter_d(Y::AbstractMatrix, a::AbstractVector, Pinf::
                                     T::AbstractMatrix, QQ::AbstractArray, Hdiag::AbstractVector, Z::AbstractMatrix;
                                     kalman_tol=1e-10, diffuse_kalman_tol=1e-6, presample=0, data_index=nothing)
     pp, smpl = size(Y)
+    (octave_exact() && !(QQ isa AbstractArray{<:Any,3})) &&
+        return _univariate_kalman_filter_d_octave(Y, a, Pinf, Pstar, T, QQ, Hdiag, Z; kalman_tol=kalman_tol,
+                                                  diffuse_kalman_tol=diffuse_kalman_tol, presample=presample, data_index=data_index)
     Tt = T'
     dlik = zeros(smpl)
     a = Vector{Float64}(a); Pinf = Matrix{Float64}(Pinf); Pstar = Matrix{Float64}(Pstar)
@@ -618,6 +692,55 @@ function univariate_kalman_filter_d(Y::AbstractMatrix, a::AbstractVector, Pinf::
         Pstar = T * Pstar * Tt + _qq(QQ, t)
         Pinf = T * Pinf * Tt
         new_rank > 0 && (new_rank = rank_(Z * Pinf * Z'))
+        t += 1
+    end
+    t > smpl && return NaN, dlik, a, Pstar
+    dlik = 0.5 .* dlik[1:s]
+    _seqsum(@view dlik[presample+1:end]), dlik, a, Pstar
+end
+
+# Octave mode: univariate_kalman_filter_d.m statement for statement (pydyn: Pstar's update associates as the m-file does, outer
+# products of a column and a row are single multiplications; Z's rows select exactly; products of T by the reference BLAS; rank by
+# dgesvd; glibc log; the per-period sums in observation order).
+function _univariate_kalman_filter_d_octave(Y, a, Pinf, Pstar, T, QQ, Hdiag, Z; kalman_tol, diffuse_kalman_tol, presample, data_index)
+    pp, smpl = size(Y)
+    T = Matrix{Float64}(T); QQ = Matrix{Float64}(QQ); Z = Matrix{Float64}(Z)
+    a = Vector{Float64}(a); Pinf = Matrix{Float64}(Pinf); Pstar = Matrix{Float64}(Pstar)
+    mt(A, B; tb=false) = omtimes(Matrix{Float64}(A), Matrix{Float64}(B); tb=tb)
+    l2pi = _mlog(2 * pi)
+    dlik = zeros(smpl)
+    newrank = _orank(Pinf, diffuse_kalman_tol)
+    t = 1; s = 0
+    while newrank > 0 && t <= smpl
+        s = t
+        d = data_index === nothing ? (1:pp) : data_index[t]
+        for di in d
+            Zi = Z[di, :]
+            pe = Y[di, t] - _rddot(Zi, a)
+            ZP = vec(omtimes(reshape(Zi, 1, :), Pstar))
+            Fstar = _rddot(ZP, Zi) + Hdiag[di]
+            Finf = _rddot(vec(omtimes(reshape(Zi, 1, :), Pinf)), Zi)
+            Kstar = vec(omtimes(Pstar, Zi))
+            if Finf > diffuse_kalman_tol && newrank > 0
+                Kinf = vec(omtimes(Pinf, Zi))
+                KF = Kinf ./ Finf
+                a = a .+ KF .* pe
+                row = KF .* (Fstar / Finf)
+                Pstar = ((Pstar .+ Kinf .* row') .- Kstar .* KF') .- KF .* Kstar'
+                Pinf = Pinf .- Kinf .* KF'
+                dlik[s] += _mlog(Finf) + l2pi
+            elseif Fstar > kalman_tol
+                dlik[s] += _mlog(Fstar) + (pe * pe / Fstar) + l2pi
+                a = a .+ Kstar .* (pe / Fstar)
+                Pstar = Pstar .- Kstar .* (Kstar ./ Fstar)'
+            elseif Fstar < 0 || Finf < 0
+                return NaN, dlik[1:s], a, Pstar
+            end
+        end
+        a = vec(omtimes(T, a))
+        Pstar = mt(mt(T, Pstar), T; tb=true) .+ QQ
+        Pinf = mt(mt(T, Pinf), T; tb=true)
+        newrank > 0 && (newrank = _orank(mt(mt(Z, Pinf), Z; tb=true), diffuse_kalman_tol))
         t += 1
     end
     t > smpl && return NaN, dlik, a, Pstar

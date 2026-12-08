@@ -359,7 +359,7 @@ function _smoother_multivariate(T, Z, R, Q, H, Pinf1, Pstar1, Y, di, nk, kalman_
         rr = size(R, 2)
         decomp = zeros(nk, mm, rr, smpl + nk)
         ZRQinv = inv(Z * (R * Matrix(qvec ? Qv[:, :, 1] : Q) * R') * Z')
-        for t in max(d, 1)+1:smpl
+        for t in (d == 0 ? 1 : d + 1):smpl          # Dynare: max(d,1):smpl; at t = d (diffuse) its iF / Fi are 0, no contribution
             d_ = di[t]
             isempty(d_) && continue
             ZZ = Z[d_, :]
@@ -574,7 +574,7 @@ function _smoother_univariate(T, Z, R, Q, Hd, Pinf1, Pstar1, Y, di, nk, kalman_t
         rr = size(R, 2)
         decomp = zeros(nk, mm, rr, smpl + nk)
         ZRQinv = inv(Z * QQ * Z')
-        for t in max(d, 1)+1:smpl
+        for t in (d == 0 ? 1 : d + 1):smpl          # Dynare: max(d,1):smpl; at t = d (diffuse) its iF / Fi are 0, no contribution
             ri_d = zeros(mm)
             for i in reverse(di[t])
                 if Fi[i, t] > kalman_tol
@@ -852,6 +852,13 @@ function _smooth_linear(m::Model, data=nothing; sol=nothing, estimation=nothing,
             haskey(user, k) || (haskey(est.options, k) && est.options[k] !== nothing && (user[k] = est.options[k]))
         end
     end
+    # DSGE-VAR: dynare_estimation_init.m builds dataset_ with makedataset(options_, dsge_var*dsge_varlag): the sample starts dsge_varlag
+    # observations before first_obs, and the smoother after the estimation runs on that extended sample (nobs + dsge_varlag periods)
+    if est !== nothing && reuse === nothing && dsge_var_active(est) && !haskey(kw, :first_obs) && !haskey(kw, :nobs)
+        nl = Int(est.options["dsge_varlag"])
+        user["first_obs"] = Int(user["first_obs"]) - nl
+        user["nobs"] = est.nobs + nl
+    end
     reuse === nothing || (est = nothing)
     opts = _resolve_options(m, user)
     isempty(m.exo_names) && throw(SmootherError("the model has no shocks"))
@@ -941,7 +948,7 @@ function _smooth_linear(m::Model, data=nothing; sol=nothing, estimation=nothing,
     if prefilter
         any(c -> abs(c) > 1e-9, const_all[mf]) &&
             throw(SmootherError("prefilter=1 is inconsistent with observed variables that have a non-zero steady state (same check as Dynare)"))
-        obs_const = Float64[(c = filter(!isnan, obs[:, j]); isempty(c) ? 0.0 : sum(c) / length(c)) for j in 1:pp]
+        obs_const = Float64[(c = filter(!isnan, obs[:, j]); isempty(c) ? 0.0 : _ssum(c) / length(c)) for j in 1:pp]
     end
     trend_coeff = _trend_coefficients(m, varobs, params)
     with_trend = trend_coeff !== nothing
