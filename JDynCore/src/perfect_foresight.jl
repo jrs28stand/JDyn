@@ -114,7 +114,8 @@ const PF_SOLVER_KEYS = Dict("tolf" => "dynatol.f", "tolx" => "dynatol.x", "maxit
     "homotopy_marginal_linearization_fallback" => "simul.homotopy_marginal_linearization_fallback",
     "homotopy_exclude_varexo" => "simul.homotopy_exclude_varexo", "steady_tolf" => "simul.steady_tolf",
     "constant_simulation_length" => "pfwee.constant_simulation_length", "noprint" => "noprint",
-    "robust_lin_solve" => "simul.robust_lin_solve", "allow_nonfinite_values" => "simul.allow_nonfinite_values")
+    "robust_lin_solve" => "simul.robust_lin_solve", "allow_nonfinite_values" => "simul.allow_nonfinite_values",
+    "markowitz" => "markowitz", "minimal_solving_periods" => "minimal_solving_periods", "steady_markowitz" => "simul.steady_markowitz")
 const PF_SETUP_KEYS = Dict("periods" => "periods", "endval_steady" => "simul.endval_steady",
     "endval_steady_nocheck" => "simul.endval_steady_nocheck", "datafile" => "datafile")
 const PF_DEFAULTS = Dict{String,Any}("dynatol.f" => nothing, "dynatol.x" => 1e-5, "simul.maxit" => 50,
@@ -125,15 +126,13 @@ const PF_DEFAULTS = Dict{String,Any}("dynatol.f" => nothing, "dynatol.x" => 1e-5
     "simul.homotopy_marginal_linearization_fallback" => 0.0, "simul.homotopy_exclude_varexo" => String[],
     "simul.steady_tolf" => nothing, "pfwee.constant_simulation_length" => false, "noprint" => false,
     "simul.robust_lin_solve" => false, "simul.allow_nonfinite_values" => false,
+    "markowitz" => nothing, "minimal_solving_periods" => nothing, "simul.steady_markowitz" => nothing,
     "periods" => nothing, "simul.first_simulation_period" => nothing, "simul.last_simulation_period" => nothing, "simul.endval_steady" => false, "simul.endval_steady_nocheck" => false, "datafile" => nothing)
 "Dynare's default tolerance on the residuals of a perfect foresight simulation (options_.dynatol.f)."
 const PF_DEFAULT_TOLF = 1e-5
-const PF_NOTES = Dict("markowitz" => "markowitz only matters for Dynare's bytecode solvers",
-    "minimal_solving_periods" => "minimal_solving_periods only matters for Dynare's bytecode solvers",
-    "simul.steady_solve_algo" => "steady_solve_algo: JDyn has one steady-state solver",
+const PF_NOTES = Dict("simul.steady_solve_algo" => "steady_solve_algo: JDyn has one steady-state solver",
     "simul.steady_maxit" => "steady_maxit: JDyn has one steady-state solver",
     "simul.steady_tolx" => "steady_tolx: JDyn has one steady-state solver",
-    "simul.steady_markowitz" => "steady_markowitz only matters for Dynare's bytecode solvers",
     "solve_algo" => "solve_algo: period-by-period problems are solved by Newton's method (then a trust-region method)")
 
 _pf_statement_options(m::Model, name) = (out = Dict{String,Any}(); for st in m.statements
@@ -193,11 +192,20 @@ function _pf_normalize_options!(m::Model, o, given)
         o[k] = _pf_bool(o[k])
     end
     o["simul.homotopy_step_size_increase_success_count"] = Int(_pf_float(o["simul.homotopy_step_size_increase_success_count"]))
+    # options_.markowitz, options_.minimal_solving_periods and options_.simul.steady_markowitz: Dynare's bytecode MEX file reads them
+    for (k, d) in (("markowitz", BYTECODE_DEFAULT_MARKOWITZ), ("minimal_solving_periods", BYTECODE_DEFAULT_MINIMAL_SOLVING_PERIODS))
+        if o[k] === nothing
+            v = get(m.matlab_options, k, nothing)
+            o[k] = v === nothing ? d : try; Float64(scalar(v, "options_.$k")); catch; d; end
+        end
+        o[k] = _pf_float(o[k])
+    end
+    o["simul.steady_markowitz"] = o["simul.steady_markowitz"] === nothing ? BYTECODE_DEFAULT_MARKOWITZ : _pf_float(o["simul.steady_markowitz"])
     algo = Int(_pf_float(o["stack_solve_algo"]))
     o["stack_solve_algo"] = algo
     if "stack_solve_algo" in given
         0 <= algo <= 10 || throw(ArgumentError("stack_solve_algo must be between 0 and 10"))
-        warn_once(m, "stack_solve_algo=$algo: JDyn has one solver for the stacked system, Newton's method with a sparse LU " *
+        uses_bytecode(m) || warn_once(m, "stack_solve_algo=$algo: JDyn has one solver for the stacked system, Newton's method with a sparse LU " *
                      "factorisation (Dynare's stack_solve_algo=0); every value of stack_solve_algo is solved that way")
     end
     o
@@ -1103,6 +1111,7 @@ end
 "compute_maxerror.m (the infinity norm keeps NaN, unlike max(abs()))."
 function _pf_maxerror(m::Model, P::PFStacked, endo, exo, periods)
     lag = m.info["maximum_lag"]
+    uses_bytecode(m) && return _pf_norm_inf(bytecode_residuals(m, endo, Matrix{Float64}(transpose(exo)), P.params, P.ss, periods))
     y0, yT = _pf_boundaries(m, endo, periods)
     res, _ = evaluate!(P, endo[:, lag+1:lag+periods], y0, yT, exo[:, lag+1:lag+periods], false)
     _pf_norm_inf(res)
@@ -1663,20 +1672,77 @@ function _pf_problem(s::PFSim, ss)
 end
 
 "perfect_foresight_solver_core.m: returns (endo, success, maxerror, iterations)."
+"""
+`options_.solve_algo` as the statements left it (`steady(solve_algo=...)` stays in `options_`; so does `options_.solve_algo = ...`), Dynare's
+default 4 otherwise: the value the bytecode MEX file reads.
+"""
+function _bc_solve_algo(m::Model)
+    so = get(m.options, "steady", Dict{String,Any}())
+    haskey(so, "solve_algo") && return Int(so["solve_algo"])
+    Int(solver_option(m, "solve_algo", 4))
+end
+
+"""
+perfect_foresight_solver_core.m with the bytecode option: the checks Dynare makes, then `bytecode('dynamic'[, 'block_decomposed'], ...)`
+of the MEX file for every `stack_solve_algo` but 1 and 6 (`sim1_lbj.m`, `solve_block_decomposed_problem.m`: ported in src/lbj.jl).
+Returns (endo, success, maxerror, iterations).
+"""
+function _pf_core_bytecode(s::PFSim, endo, exo, ss, xss, periods, cp)
+    m, o, info = s.m, s.o, s.m.info
+    block = uses_block(m)
+    has_lag, has_lead = info["maximum_endo_lag"] > 0, info["maximum_endo_lead"] > 0
+    algo = o["lmmcp.status"] ? 7 : o["stack_solve_algo"]
+    if o["linear_approximation"]
+        algo in (0, 7) || throw(ArgumentError("perfect_foresight_solver: option linear_approximation is only available with stack_solve_algo option equal to 0 or 7"))
+        throw(ArgumentError("perfect_foresight_solver: option linear_approximation is not available with the bytecode option"))
+    end
+    if o["endogenous_terminal_period"]
+        algo == 0 || throw(ArgumentError("perfect_foresight_solver: option endogenous_terminal_period is only available with stack_solve_algo option equal to 0"))
+        throw(ArgumentError("perfect_foresight_solver: option endogenous_terminal_period is not available with the bytecode option"))
+    end
+    if _pf_cp_active(cp)
+        algo in (0:3..., 6:10...) || throw(PerfectForesightError("perfect_foresight_controlled_paths or shock_paths+exogenize is only available with stack_solve_algo option equal to 0, 1, 2, 3, 6, 7, 8, 9, 10"))
+        throw(PerfectForesightError("perfect_foresight_controlled_paths or shock_paths+exogenize is not available with the bytecode option"))
+    end
+    algo in (8, 9, 10) && throw(ArgumentError("perfect_foresight_solver: bytecode is not compatible with stack_solve_algo=$algo"))
+    n_exo_det(m) > 0 && throw(BytecodeError("the model has varexo_det variables, which JDyn's bytecode interface does not pass to Dynare's MEX file"))
+    if block && Bool(bytecode_block_structure(m)["dynamic"]["time_recursive"])
+        throw(PerfectForesightError("Internal error: can't perform stacked perfect foresight simulation with time-recursive block decomposition"))
+    end
+    exo_t = Matrix{Float64}(transpose(exo))
+    if algo in (1, 6)
+        return _pf_lbj_bytecode(s, endo, exo, ss, periods, block)
+    end
+    y, success = bytecode_simulate(m, endo, exo_t, s.params, ss, periods; stack_solve_algo=algo, tolf=o["dynatol.f"], maxit=o["simul.maxit"],
+                                   markowitz=o["markowitz"], minimal_solving_periods=o["minimal_solving_periods"],
+                                   solve_algo=_bc_solve_algo(m), block=block, verbose=s.verbose)
+    res = bytecode_residuals(m, y, exo_t, s.params, ss, periods)
+    y, success, _pf_norm_inf(res), 0
+end
+
 function _pf_core(s::PFSim, endo, exo, ss, xss, periods, cp=s.cp)
     m, o, info = s.m, s.o, s.m.info
+    uses_bytecode(m) && return _pf_core_bytecode(s, endo, exo, ss, xss, periods, cp)
     has_lag, has_lead = info["maximum_endo_lag"] > 0, info["maximum_endo_lead"] > 0
     linear = o["linear_approximation"]
     if (linear || o["endogenous_terminal_period"]) && !(has_lag && has_lead)
         name = linear ? "linear_approximation" : "endogenous_terminal_period"
         throw(ArgumentError("option $name is not available with purely backward, purely forward or static models"))
     end
-    get(o, "linear", false) && has_lag && has_lead && (linear = true)
+    algo = o["lmmcp.status"] ? 7 : o["stack_solve_algo"]
+    linear && !(algo in (0, 7)) && throw(ArgumentError("perfect_foresight_solver: option linear_approximation is only available with stack_solve_algo option equal to 0 or 7"))
+    o["endogenous_terminal_period"] && algo != 0 && throw(ArgumentError("perfect_foresight_solver: option endogenous_terminal_period is only available with stack_solve_algo option equal to 0"))
+    get(o, "linear", false) && has_lag && has_lead && algo in (0, 2, 3, 7, 8, 9, 10) && (linear = true)
     if _pf_cp_active(cp)
         o["lmmcp.status"] && throw(PerfectForesightError("perfect_foresight_controlled_paths or shock_paths+exogenize is not available for mixed-complementarity problems (LMMCP or PATH solvers)"))
         has_lag && has_lead || throw(PerfectForesightError("perfect_foresight_controlled_paths or shock_paths+exogenize is not available with purely backward, purely forward or static models"))
     end
     P = _pf_problem(s, ss)
+    if s.mcp === nothing && has_lag && has_lead && algo in (1, 6)
+        s.solver = "LBJ"
+        y, ok, err, iter, _ = _pf_lbj_native(s, endo, exo, ss, periods, cp)
+        return y, ok, err, iter
+    end
     if s.mcp !== nothing
         s.solver = "lmmcp"
         return _pf_solve_mcp(m, P, endo, exo, periods, s.mcp[1], s.mcp[2], o, _pf_log(s))
