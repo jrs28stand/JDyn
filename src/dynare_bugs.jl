@@ -15,7 +15,9 @@ struct DynareBug
     jdyn::String
     files::String
     evidence::String
+    reproduced_only::Bool        # a defect JDyn reproduces because no corrected behaviour can be defined: the switch changes nothing
 end
+DynareBug(id, title, dynare, jdyn, files, evidence) = DynareBug(id, title, dynare, jdyn, files, evidence, false)
 
 const DYNARE_BUGS = DynareBug[
     DynareBug("smoother-multivariate-diffuse", "Multivariate diffuse smoother drops terms of the backward recursion",
@@ -98,6 +100,26 @@ const DYNARE_BUGS = DynareBug[
         "redraws the entries at the default value 0, as Dynare's comments intend, together with any non-finite entries (a JDyn addition: a NaN or Inf entry could otherwise never be repaired); all entries if there are none.",
         "dynare_solve.m",
         "test/test_dynare_bugs.jl (index choice); test/test_gaps_backward.jl."),
+    DynareBug("korder-varexo-det", "k_order_perturbation with varexo_det",
+        "order 3 and above, or k_order_solver: the MEX file evaluates the dynamic model with the exo_nbr stochastic exogenous values only, so the M-file stops at the first deterministic exogenous variable (\"x(2): out of bound 1\"), which k_order_pert.m turns into info 9: stoch_simul then computes nothing (silently with noprint).",
+        "solves the model with the deterministic exogenous variables at their steady state (the decision rule of the stochastic part; the simulations at these orders ignore varexo_det anyway); replicate_dynare_bugs=true stops with the error.",
+        "k_order_pert.m, k_order_perturbation.mex (via dynamic.m)",
+        "pydyn tests/test_varexo_det.py (its Octave run: info 9); test/test_ports2.jl."),
+    DynareBug("occbin-forecast-exo-pos", "OccBin: occbin.forecast (replic = 0) after shocks(surprise) covering fewer shocks than the model has",
+        "forecast.m passes SHOCKS with one column per shock of the model, but its solver uses options_.occbin.simul.exo_pos as occbin.setup left it (the columns of the surprise shocks): the sizes do not fit and Dynare stops with a size mismatch.",
+        "uses all the shocks of the model (as with replic > 0); replicate_dynare_bugs=true stops with the size-mismatch error.",
+        "+occbin/forecast.m, +occbin/setup.m",
+        "test/test_parity2_occbin.jl (replicate branch); test/test_ports2.jl."),
+    DynareBug("pac-mce-parameters-equations", "pac.mce.parameters: undefined variable `equations` with a parameter-valued bgp flag in optim_additive",
+        "the optim_additive loop reads M_.params(...)*equations.(eqtag).optim_additive.scaling_factor(i), a variable that does not exist in the function (the other loops read pacmodel.<part>.scaling_factor): Octave stops with \"'equations' undefined\".",
+        "reads pacmodel.optim_additive.scaling_factor(i), as the sibling loops do; replicate_dynare_bugs=true stops with Dynare's error.",
+        "+pac/+mce/parameters.m",
+        "test/test_ports2.jl; the intent is the sibling loops of the same file (no Octave run can give the corrected value)."),
+    DynareBug("homotopy-terminal-steady-state", "perfect foresight with homotopy: a terminal steady state accepted at the solver's residual tolerance",
+        "the steady state at the terminal exogenous values is solved only to the residual tolerance (options_.simul.steady_tolf, 1e-6 by default), and on a badly scaled model that can leave it visibly away from the exact one (RBC capital 34.67079 against 34.67196); every homotopy step then starts from it.",
+        "reproduces Dynare: the homotopy iterates (and the number of iterations) must match Dynare's, and no other terminal steady state is defined; a tighter `steady_tolf` is the way to get the exact one. The warning appears when the accepted residual exceeds 1e-8.",
+        "perfect_foresight_solver.m, simul_perfect_foresight / homotopy_setup (via steady)",
+        "docs/REVIEW2.md (perfect-foresight options one by one: endval + steady, 1.2e-3 entirely Dynare's terminal steady state).", true),
     DynareBug("backward-lagged-exogenous-history", "backward models: history of the auxiliary variable of a lagged exogenous variable",
         "backward_model.initialize reads the history of the auxiliary variable of a lagged exogenous variable (type 3) at M_.exo_histval(M_.orig_endo_nbr+i), an element of another variable.",
         "uses the exogenous variable's own value.",
@@ -140,7 +162,7 @@ function dynare_bug(id::Union{AbstractString,Symbol}, replicate::Bool)
     end
     if first_time
         b = DYNARE_BUGS[idx]
-        what = replicate ?
+        what = b.reproduced_only ? "JDyn reproduces Dynare's behaviour in both settings (no corrected behaviour is defined)" : replicate ?
             "replicate_dynare_bugs=true: JDyn reproduces Dynare's behaviour; replicate_dynare_bugs=false (the default) gives the corrected one" :
             "JDyn does the corrected thing by default; replicate_dynare_bugs=true reproduces Dynare's behaviour"
         @warn "Believed Dynare 7.2 bug reached: $(b.title) [$sid]. $what. See README.md#dynare-bug-$sid" _id=Symbol("dynare-bug-", sid) _group=:dynare_bug dynare_bug=sid replicate=replicate
@@ -163,7 +185,8 @@ function dynare_bugs_markdown()
         println(io, "- **Dynare 7.2** ($(b.files)): $(b.dynare)")
         println(io, "- **JDyn by default**: $(b.jdyn)")
         println(io, "- **Evidence**: $(b.evidence)")
-        println(io, "- **Switch**: `replicate_dynare_bugs=true` reproduces Dynare; `false` (the default) corrects it.\n")
+        println(io, b.reproduced_only ? "- **Switch**: none; JDyn reproduces Dynare in both settings.\n" :
+                    "- **Switch**: `replicate_dynare_bugs=true` reproduces Dynare; `false` (the default) corrects it.\n")
     end
     String(take!(io))
 end

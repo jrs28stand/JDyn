@@ -61,7 +61,7 @@ function _p2_occbin_forecast(I, a, nout)
         if any(st -> get(st, "surprise", false) == true, get(m.options, "shock_paths", Any[]))
             pos = last(surprise_shocks(ob))           # options_.occbin.simul.exo_pos as occbin.setup sets it
         end
-        if !_p2_empty(pos) && length(pos) != m.n_exo
+        if !_p2_empty(pos) && length(pos) != m.n_exo && dynare_bug("occbin-forecast-exo-pos", _optb(ws, "replicate_dynare_bugs", false))
             merr("occbin.forecast: with replic = 0 Dynare's solver uses options_.occbin.simul.exo_pos left by occbin.setup ($(length(pos)) of " *
                  "$(m.n_exo) shocks) and stops with a size mismatch (a defect of +occbin/forecast.m)")
         end

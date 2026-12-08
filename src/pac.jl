@@ -1241,8 +1241,11 @@ function pac_mce_parameters!(h::Host, pacname::AbstractString)
                 if isnan(oparams[i]) && b === true
                     tmp0 += osf[i]
                 elseif !isnan(oparams[i]) && b === true
-                    # Dynare 7.2 refers to an undefined variable (equations.(eqtag)) here
-                    merr("Undefined variable 'equations' (Dynare 7.2 pac.mce.parameters defect)")
+                    # Dynare 7.2 reads the scaling factor from `equations.(eqtag).optim_additive` (no such variable: "'equations' undefined");
+                    # the other branches of the file read pacmodel.<part>.scaling_factor, which is what is meant here (corrected by default)
+                    dynare_bug("pac-mce-parameters-equations", _model_replicate_bugs(h.model)) &&
+                        merr("Undefined variable 'equations' (Dynare 7.2 pac.mce.parameters defect)")
+                    tmp0 += P[Int(oparams[i])] * osf[i]
                 elseif !(b isa Bool)
                     merr("It is not possible to provide a value for the mean of an exogenous variable appearing in the optimal part of the PAC equation.")
                 end

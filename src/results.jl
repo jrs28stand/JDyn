@@ -454,6 +454,16 @@ function _log_ss!(ws)
     ws
 end
 
+# Dynare 7.2's k_order_perturbation (order 3 and above, or the k_order_solver option) evaluates the dynamic model with the exo_nbr stochastic
+# exogenous values only, so a model with varexo_det stops (x(exo_nbr+1) out of bound; k_order_pert.m turns it into info 9). Corrected by
+# default (the deterministic exogenous variables sit at their steady state); `replicate_dynare_bugs=true` stops as Dynare does.
+function _check_korder_varexo_det(ws, m, kos::Bool)
+    kos && n_exo_det(m) > 0 && dynare_bug("korder-varexo-det", _optb(ws, "replicate_dynare_bugs", false)) &&
+        throw(ModelError("x($(m.n_exo + 1)): out of bound $(m.n_exo) (dimensions are 1x$(m.n_exo)): k_order_pert was unable to compute the solution " *
+                         "(Dynare 7.2: varexo_det with the k-order solver)"))
+    nothing
+end
+
 function _stoch_simul(ws, m, oo, var_list, shocks, rng)
     order = _opti(ws, "order", 2)
     if order != 1 && _hessian_eq_zero_dynare(m)           # stoch_simul.m: M_.hessian_eq_zero (a linear model) forces order 1
@@ -471,6 +481,7 @@ function _stoch_simul(ws, m, oo, var_list, shocks, rng)
     end
     _undo_logged_ss!(ws)                       # "if options_.logged_steady_state: undo this"
     kos = _optb(ws, "k_order_solver", false) || order >= 3       # Dynare solves with the k-order library (g_0 ... g_k, no gx or Gy)
+    solved === nothing && _check_korder_varexo_det(ws, m, kos)
     sol = nothing
     if solved !== nothing
         dr, p, eigv = solved
