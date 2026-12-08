@@ -33,7 +33,7 @@ function _f08_gemv(op::Char, A::Matrix{Float64}, x::Vector{Float64}, beta::Float
     m, n = size(A)
     yy = beta == 0 ? zeros(op == 'T' ? n : m) : copy(y)
     isempty(yy) && return yy
-    ccall(_rsym(:dgemv_), Cvoid, (Ref{UInt8}, _BI, _BI, _BD, Ptr{Float64}, _BI, Ptr{Float64}, _BI, _BD, Ptr{Float64}, _BI, Csize_t),
+    ccall(_rsym(:dgemv_), Cvoid, (Ref{UInt8}, Ref{Int32}, Ref{Int32}, Ref{Float64}, Ptr{Float64}, Ref{Int32}, Ptr{Float64}, Ref{Int32}, Ref{Float64}, Ptr{Float64}, Ref{Int32}, Csize_t),
           UInt8(op), m, n, 1.0, A, max(1, m), x, 1, beta, yy, 1, 1)
     yy
 end
@@ -141,7 +141,7 @@ function _f08_gauss_newton(r::Matrix{Float64}, b::Vector{Float64})
         LU, ipiv, info = _rgetrf(r)                 # dgesv = dgetrf + dgetrs; info > 0: an exact zero pivot
         if info == 0
             X = copy(b); inf2 = Ref{Int32}(0)
-            ccall(_rsym(:dgetrs_), Cvoid, (Ref{UInt8}, _BI, _BI, Ptr{Float64}, _BI, Ptr{Int32}, Ptr{Float64}, _BI, Ptr{Int32}, Csize_t),
+            ccall(_rsym(:dgetrs_), Cvoid, (Ref{UInt8}, Ref{Int32}, Ref{Int32}, Ptr{Float64}, Ref{Int32}, Ptr{Int32}, Ptr{Float64}, Ref{Int32}, Ptr{Int32}, Csize_t),
                   UInt8('N'), n, 1, LU, max(1, n), ipiv, X, max(1, n), inf2, 1)
             return X
         end

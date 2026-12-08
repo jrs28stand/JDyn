@@ -981,6 +981,19 @@ function _pf_lu_solve(A::SparseMatrixCSC, b::AbstractVector, pat=nothing)
     end
 end
 
+"""
+lin_solve.m with stack_solve_algo = 0: x = 0 when norm(b) < sqrt(eps); else `A \\ b` (Octave's sparse backslash in Octave mode,
+src/octave_sparse.jl: UMFPACK with Octave's settings, its singular fallback included; Julia's sparse LU otherwise); non-finite
+entries set to 0 unless allow_nonfinite_values (Dynare #1975).
+"""
+function _pf_lin_solve(A::SparseMatrixCSC, b::AbstractVector, allow_nonfinite::Bool, pat=nothing)
+    ox = octave_exact() && osparse_available()
+    (ox ? _onorm(b) : norm(b)) < sqrt(eps(1.0)) && return zeros(length(b))
+    x = ox ? osparse_mldivide(A, b) : _pf_lu_solve(A, b, pat)
+    allow_nonfinite || (x[.!isfinite.(x)] .= 0.0)
+    x
+end
+
 # ---- robust_lin_solve: lin_solve_robust of sim1.m
 """
 Octave's `A\\b` for a square sparse matrix. LU first; a singular matrix then gets a regularised factorisation
@@ -1193,8 +1206,8 @@ function _pf_sim1(m::Model, P::PFStacked, endo, exo, periods, o, log, cp=nothing
         else
             cp === nothing || (A = _pf_cp_substitute(m, P, A, Y, y0, yT, X, cp))
             dy = o["simul.robust_lin_solve"] ? _pf_lin_solve_robust(A, res, o["simul.allow_nonfinite_values"]) :
-                                               _pf_lu_solve(A, res, cp === nothing ? _pf_pattern(P, periods) : nothing)
-            _pftrace(() -> "L sing=? dy1=$(_pfhex(dy[1])) dyn=$(_pfhex(sum(abs, dy))) nnz=$(nnz(A))")
+                                               _pf_lin_solve(A, res, o["simul.allow_nonfinite_values"], cp === nothing ? _pf_pattern(P, periods) : nothing)
+            _pftrace(() -> "L sing=? dy1=$(_pfhex(dy[1])) dyn=$(_pfhex(_ssum(abs.(dy)))) nnz=$(nnz(A))")
             mdy = reshape(dy, n, T)
             Y = Y .- mdy
             if cp !== nothing
@@ -1734,7 +1747,7 @@ end
 function _pf_scenario(s::PFSim, share, shareorig, endoorig, exoorig, endobase, exobase, recompute, endo, ss, xss, periods; exo_cur=nothing)
     lag, lead = s.lag, s.lead
     w = share / shareorig
-    exo = exoorig .* w .+ exobase .* (1 - w)
+    exo = (exoorig .* share) ./ shareorig .+ exobase .* (1 - w)       # exoorig*share/shareorig + exobase*(1-share/shareorig), left to right
     for name in s.o["simul.homotopy_exclude_varexo"]
         haskey(s.m.ix, name) || throw(ArgumentError("homotopy_exclude_varexo must only contain exogenous variable names"))
         j = s.m.ix[name]
@@ -1908,8 +1921,8 @@ function _pf_solve(s::PFSim, periods::Int)
         end
         if ok
             out["sim2"] = (endo=e_endo, exo=e_exo, share=extra_share, ss=e_ss, xss=e_xss)
-            out["endo"] = endo .+ (endo .- e_endo) .* ((1 - completed) / marg)
-            cpa && (out["exo"] = exo .+ (exo .- e_exo) .* ((1 - completed) / marg))
+            out["endo"] = endo .+ ((endo .- e_endo) .* (1 - completed)) ./ marg          # left to right, as perfect_foresight_solver.m
+            cpa && (out["exo"] = exo .+ ((exo .- e_exo) .* (1 - completed)) ./ marg)
             recompute && (out["ss"] = out["endo"][:, end])
             maxerror = _pf_maxerror(m, _pf_problem(s, out["ss"]), out["endo"], out["exo"], periods)
             out["marginal"] = true
