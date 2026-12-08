@@ -2,11 +2,13 @@ Manifest.toml
 *.jl.cov
 *.jl.mem
 /test/work/
-deps/korder/build/
-deps/korder/*.so
-deps/korder/build-windows/
-deps/korder/*.dll
+JDynCore/deps/korder/build/
+JDynCore/deps/korder/*.so
+JDynCore/deps/korder/build-windows/
+JDynCore/deps/korder/*.dll
 /test/acceptance/partial/
 
 # written by the estimation precompile workload
 src/precompile_fixture/e/Output/
+# the estimation workload writes e/Output when it runs outside a temporary copy
+/JDynCore/src/precompile_fixture/e/Output/

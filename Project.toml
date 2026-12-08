@@ -4,6 +4,7 @@ version = "0.1.0"
 authors = ["Jacob", "Claude"]
 
 [deps]
+JDynCore = "0c7a52d4-93b8-4e61-a6f0-5d1e8b3c2a97"
 HiGHS_jll = "8fd58aa0-07eb-5a78-9b36-339c94fd15ea"
 Artifacts = "56f22d72-fd6d-98f1-02f0-08ddc0907c33"
 JSON = "682c06a0-de6a-54ab-a142-c8b1cf79cde6"
@@ -18,6 +19,9 @@ SparseArrays = "2f01184e-e22b-5df5-ae63-d93ebab69eaf"
 SpecialFunctions = "276daf66-3868-5448-9aa4-cd146d93841b"
 TOML = "fa267f1f-6049-4f14-aa54-33bafae1ed76"
 Test = "8dfed614-e22c-5e08-85e1-65c5234f0b40"
+
+[sources]
+JDynCore = {path = "JDynCore"}
 
 [weakdeps]
 Plots = "91a5bcdd-55d7-5caf-9e0b-520d859cae80"
@@ -41,7 +45,7 @@ Random = "1"
 SparseArrays = "1"
 SpecialFunctions = "2"
 Test = "1"
-julia = "1.10"
+julia = "1.11"
 
 [extras]
 MAT = "23992714-dd62-5051-b70f-ba57cb901cac"

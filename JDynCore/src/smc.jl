@@ -99,7 +99,7 @@ function sample_smc(est::Estimation; method=nothing, sampler_options=nothing, se
     method = String(method === nothing ? get(est.options, "posterior_sampling_method", HSSMC) : method)
     method in SMC_METHODS || throw(EstimationError("$method is not a sequential Monte Carlo sampler"))
     spec = sampler_options === nothing ? get(est.options, "posterior_sampler_options", nothing) : sampler_options
-    opts = JDyn.sampler_options(method, spec)
+    opts = JDynCore.sampler_options(method, spec)
     kind = _mcmc_kind(est, rng)
     method == HSSMC ? _hssmc(est, opts, Int(seed), kind, initial, verbose) : _dsmh(est, opts, Int(seed), kind, initial, verbose)
 end

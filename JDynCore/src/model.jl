@@ -212,7 +212,11 @@ _generating() = ccall(:jl_generating_output, Cint, ()) == 1
 module _WorkloadModel end
 module _WorkloadModel2 end          # the second model of the workload (estimation step): same function names, so another module
 const _WORKLOAD_LOADS = Ref(0)
-_workload_module() = (_WORKLOAD_LOADS[] += 1; _WORKLOAD_LOADS[] == 1 ? _WorkloadModel : _WorkloadModel2)
+# A package that runs a workload of its own on top of this one (JDyn, estimation step) supplies a module it owns: evaluating into a
+# module of another package while precompiling is lost (and warned about), so the wrapper's workload cannot use ours.
+const _WORKLOAD_MODULE_OVERRIDE = Ref{Union{Module,Nothing}}(nothing)
+_workload_module() = (ov = _WORKLOAD_MODULE_OVERRIDE[]; ov === nothing || return ov;
+                      _WORKLOAD_LOADS[] += 1; _WORKLOAD_LOADS[] == 1 ? _WorkloadModel : _WorkloadModel2)
 baremodule _WorkloadSSM end
 
 # ---------------------------------------------------------------------- the steady_state_model module

@@ -1311,8 +1311,8 @@ made with `dynare(...)`, call [`to_workspace`](@ref).
 macro dynare(file, kws...)
     kwargs = [Expr(:kw, k.args[1], k.args[2]) for k in kws if k isa Expr && k.head == :(=)]
     esc(quote
-        local ws = $JDyn.dynare($file; $(kwargs...))
-        $JDyn.to_workspace(ws; mod=$__module__)
+        local ws = $JDynCore.dynare($file; $(kwargs...))
+        $JDynCore.to_workspace(ws; mod=$__module__)
         ws
     end)
 end

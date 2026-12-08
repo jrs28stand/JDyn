@@ -867,7 +867,7 @@ function discretionary_policy(m::Model; params=nothing, tol=nothing, maxit=nothi
     Int(get(opts, "order", 1)) == 1 || throw(DiscretionaryPolicyError("discretionary_policy: only linear-quadratic problems can be solved"))
     tol = Float64(tol === nothing ? get(opts, "discretionary_tol", get(so, "discretionary_tol", 1e-7)) : tol)
     maxit = Int(maxit === nothing ? get(opts, "dp.maxit", get(so, "dp.maxit", 3000)) : maxit)
-    qz = JDyn.qz_criterium(m, qz_criterium)
+    qz = JDynCore.qz_criterium(m, qz_criterium)
     params = Vector{Float64}(params === nothing ? m.params : params)
     n, nx = m.n_endo, m.n_exo
     neq = eq_nbr(m)
@@ -978,7 +978,7 @@ function variance_of_endogenous_variables(m::Model, dr, i_var; Sigma_e=nothing, 
     # Octave mode: Octave's products ((B*Sigma_e)*B', (ghx*vx)*ghx' are xgemm with a transposed operand) and lyapunov_symm.m
     oct = octave_exact()
     mul(X, Y; tb=false) = oct ? omtimes(X, Y; tb=tb) : (tb ? X * transpose(Y) : X * Y)
-    vx, u = lyapunov_symm(A, mul(mul(B, Sigma), B; tb=true); qz_criterium=JDyn.qz_criterium(m, qz_criterium))
+    vx, u = lyapunov_symm(A, mul(mul(B, Sigma), B; tb=true); qz_criterium=JDynCore.qz_criterium(m, qz_criterium))
     n = length(i_var)
     i_stat = size(u, 2) > 0 ? findall(i -> any(abs.(mul(ghx, u)[i, :]) .< schur_vec_tol), 1:n) : collect(1:n)
     out = fill(Inf, n, n)

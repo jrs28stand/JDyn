@@ -1,0 +1,168 @@
+"""
+JDynCore: the engine of JDyn (all of the code; the `JDyn` package wraps it and runs the estimation precompile workload).
+
+JDyn: Dynare models in Julia, with the same `.mod` files as MATLAB/Octave Dynare.
+
+The Dynare 7.2 preprocessor (C++) reads the `.mod` file and writes JSON plus Julia code for the model
+equations and their derivatives; JDyn runs the statements of the file in order (including the MATLAB
+lines between them, through a MATLAB-subset interpreter) and does the numerical work in Julia.
+No MATLAB or Octave is needed at run time.
+"""
+module JDynCore
+
+using LinearAlgebra
+using SparseArrays
+using LinearAlgebra: lu, issuccess, schur, ordschur!, qr, UpperTriangular, opnorm, pinv
+using Printf
+using Logging
+using Random
+import JSON
+import MAT
+import TOML
+import Artifacts
+import NLsolve
+import SpecialFunctions
+
+include("dynare_bugs.jl")
+include("matlab/values.jl")
+include("matlab/parser.jl")
+include("matlab/builtins.jl")
+include("matlab/builtins_extra.jl")
+include("matlab/builtins_parity4.jl")
+include("matlab/builtins_parity6.jl")
+include("matlab/nd.jl")
+include("matlab/charmat.jl")
+include("matlab/rng.jl")
+include("matlab/interp.jl")
+include("matlab/extern.jl")
+include("matlab/dates.jl")
+include("matlab/dseries.jl")
+include("matlab/objects.jl")
+include("matlab/graphics.jl")
+include("octave_rng.jl")
+include("model.jl")
+include("matlab/session.jl")
+include("steadystate_jl.jl")
+include("option_policy.jl")
+include("pac.jl")
+include("model_functions.jl")
+include("dmperm.jl")
+include("steady.jl")
+include("steady_algos.jl")
+include("homotopy.jl")
+include("perturbation.jl")
+include("simulate.jl")
+include("korder.jl")
+include("fft.jl")
+include("moments.jl")
+include("moments_order3.jl")
+include("octave_arith.jl")
+include("priors.jl")
+include("octave_la.jl")
+include("reflapack.jl")
+include("octave_mode.jl")
+include("kalman.jl")
+include("heteroskedastic.jl")
+include("nonlinear_filters.jl")
+include("estimation.jl")
+include("nonlinear_estimation.jl")
+include("optimizers.jl")
+include("smoother.jl")
+include("shock_decomposition.jl")
+include("plots_decomp.jl")
+include("perfect_foresight.jl")
+include("optimal_policy.jl")
+include("plotting.jl")
+include("figures.jl")
+include("occbin.jl")
+include("highs.jl")
+include("obc_solvers.jl")
+include("obc.jl")
+include("obc_regime.jl")
+include("obc_qmc.jl")
+include("obc_cubature.jl")
+include("obc_ho.jl")
+include("obc_regime_ho.jl")
+include("fminsearch_octave.jl")
+include("occbin_filter.jl")
+include("occbin_estimation.jl")
+include("obc_filter.jl")
+include("sobol.jl")
+include("occbin_forecast.jl")
+include("results.jl")
+include("results_policy.jl")
+include("pf_functions.jl")
+include("results_parity2.jl")
+include("pac_estimate.jl")
+include("results_shockdec.jl")
+include("backward.jl")
+include("extended_path.jl")
+include("results_estimation.jl")
+include("estimation_internals.jl")
+include("seeds.jl")
+include("replay.jl")
+include("varexo_det.jl")
+include("epilogue.jl")
+include("external.jl")
+include("forecast.jl")
+include("mcmc_diagnostics.jl")
+include("posterior.jl")
+include("posterior_forecast.jl")
+include("posterior_moments.jl")
+include("posterior_stage.jl")
+include("posterior_draws.jl")
+include("prior_command.jl")
+include("plots_estimation.jl")
+include("plots_occbin.jl")
+include("plots_forecast.jl")
+include("plots_hooks.jl")
+include("matv5.jl")
+include("mh_files.jl")
+include("mh_session.jl")
+include("samplers.jl")
+include("mcmc_driver.jl")
+include("smc.jl")
+include("mcmc_stage.jl")
+include("dsge_var.jl")
+include("identification.jl")
+include("matlab_driver.jl")
+include("memory.jl")
+
+export release!, posterior_irf_dsgevar, dsge_var_posterior, endogenous_log_prior, sample_mcmc, sample_smc, set_mcmc_rng!, mode_from_file, mcmc_diagnostics, posterior_irf, posterior_forecast, posterior_subsample, posterior_theoretical_moments,
+       posterior_smoother_statistics,
+       run_preprocessor, load, Model, ModelError, steady_state, SteadyStateError, first_order, FirstOrderSolution,
+       BlanchardKahnError, ghx, ghu, irf, simulate, set_param!, set_params!, get_param, set_shock_stderr!,
+       stoch_simul_moments, theoretical_moments, k_order, KOrderError, korder_library, set_preprocessor, plot_irfs, irf_figures, Figure, Panel, Curve, figure_table, save_figures, arrange_figures, graphs_dir, to_figure,
+       occbin_irf_figures, occbin_graph_figures, decomposition_figures, plot_shock_decomposition, prior_density, prior_figures, mode_check_data, mode_check_figures,
+       prior_posterior_figures, trace_figures, brooks_gelman_figures, bayesian_irf_figures, posterior_series_figures, smoother_figures, forecast_figures, conditional_forecast_figures, rplot_figures, dynare_parameter_name, irf_table, write_csv, pltorg, IRFResult, IRFFigure,
+       Occbin, OccbinResult, OccbinIRF, OccbinError, OccbinPeriodicError, OccbinMaxitError, OccbinHorizonError, OccbinLoopError,
+       OccbinDynareBug, error_flag, irf_occbin, occbin_graph_table, surprise_shocks, mod_options, check_constraints,
+       occbin_filter_options, inversion_filter, piecewise_kalman_filter, occbin_smoother, occbin_shock_decomposition,
+       squeeze_occbin_shock_decomposition, regime_table, write_regime_table, OccbinSmootherResult, PKFResult,
+       InversionFilterResult, occbin_filter, occbin_at, occbin_write_regimes!, occbin_forecast, OccbinForecast, qmc_sequence,
+       Estimation, EstimationError, estimate, posterior_mode, sample_posterior, log_likelihood, log_prior, log_posterior,
+       smooth, SmootherResult, SmootherError, check_smoother, parameter_vector, prior_mode,
+       shock_decomposition, initial_condition_decomposition, ShockDecomposition, shock_groups, group_shocks, init2shocks, apply_init2shocks,
+       squeeze_shock_decomposition, realtime_shock_decomposition, RealtimeDecomposition, select_vintage, decomposition_plot_data,
+       DecompositionPlotData, decomposition_table, stack_bars,
+       perfect_foresight, PerfectForesightResult, PerfectForesightError, unanticipated_shocks,
+       dynare, @dynare, to_workspace, run_matlab, @run_matlab, DynareWorkspace, build_M, build_options, MStruct, Cell,
+       stoch_simul!, ramsey_policy!, discretionary_policy!, evaluate_planner_objective!, osr!, steady!, check!, perfect_foresight_setup!, perfect_foresight_solver!, occbin_solver!, set_param_value!,
+       estimation!, calib_smoother!, set_dynare_seed!,
+       simul_backward_model, simul_static_model, backward_model_irf, backward_model_forecast, set_historical_values, model_inversion, BackwardError,
+       extended_path, EPError,
+       ramsey_info, is_ramsey, is_discretionary, planner_discount, ramsey_steady_state, planner_objective, evaluate_planner_objective,
+       PlannerObjectiveValue, discretionary_policy, DiscretionaryResult, osr, osr_objective, OSRResult, OptimalPolicyError, OSRError,
+       DiscretionaryPolicyError, variance_of_endogenous_variables,
+       forecast, ForecastResult, conditional_forecast, ConditionalForecastResult, conditional_forecast_table, forecast_struct,
+       conditional_forecast_struct, forecast!, conditional_forecast!,
+       exo_det_names, n_exo_det, exo_det_steady, exo_det_decision_rules, simult_varexo_det, exo_det_paths,
+       epilogue, Epilogue, epilogue_dynamic, epilogue_static, epilogue_from_paths, epilogue_names,
+       obc_constraints, obc_classification, obc_system, obc_gaps, obc_q, obc_verify, ObcConstraint, ObcSystem, ObcNews, ObcError,
+       solve_minnorm, solve_news, solve_active_set, m_diagnostics, obc_diagnostics, RegimeOBC, regime_obc, obc_lcp, single_spell_solutions, highs_lp, highs_milp
+
+include("precompile.jl")
+
+__init__() = (_LIBM[] = nothing; _LIBM_TGAMMA[] = C_NULL; _init_octave_exact!(); _init_libm_lgamma(); nothing)
+
+end

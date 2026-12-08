@@ -103,7 +103,7 @@ function _mcmc_block!(ws, m::Model, est::Estimation, mode, vl, seed)
             end
             if plain          # the default sampler with Julia's generators: JDyn's original chains (sample_posterior)
                 mc = sample_posterior(est; mode=mode, seed=seed)
-                js, base = JDyn.jscale(est)
+                js, base = JDynCore.jscale(est)
                 mc.info[:method] = RWMH; mc.info[:jscale_vector] = js; mc.info[:jscale] = base
                 mc.info[:proposal_chol] = Matrix(cholesky(Symmetric(Matrix{Float64}(mode.inv_hessian))).U)
             else

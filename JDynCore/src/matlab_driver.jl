@@ -155,7 +155,7 @@ anything the script computed) in your session, as after running the script in MA
 macro run_matlab(file, kws...)
     kwargs = [Expr(:kw, k.args[1], k.args[2]) for k in kws if k isa Expr && k.head == :(=)]
     esc(quote
-        $JDyn.run_matlab($file; mod=$__module__, $(kwargs...))
+        $JDynCore.run_matlab($file; mod=$__module__, $(kwargs...))
     end)
 end
 
