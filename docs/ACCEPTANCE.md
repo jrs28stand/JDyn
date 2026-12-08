@@ -12,6 +12,12 @@ The workers also run with `replicate_dynare_bugs=true` (`JDYN_ACCEPT_REPLICATE_B
 testing standard is the one agreed with Jacob on 3 Dec for both ports: Octave's arithmetic and Dynare's logic, bugs included. Each
 result json records `octave_exact` and `replicate_dynare_bugs`. Users get neither by default.
 
+**Who runs sweeps (Jacob, 8 Dec).** Full sweeps run only in the main session, on a quiet machine, after the agents have
+finished; agents check single files with `--ids`. Workers restart above 5 GB resident (`JDYN_ACCEPT_MAX_RSS_GB`), so a worker
+keeps its compiled code across files (a lower cap made every file pay a fresh compile). Octave's recorded `randg`/`rande`
+draws are replayed for the test ids in pydyn's override list (`JDYN_ACCEPT_REPLAY_DIR`, `JDYN_ACCEPT_OVERRIDES`); compare with
+pydyn's current `tools/accept_compare.py` and `PYDYN_ACCEPT_REF_REPLAY` pointing at the same replay folder.
+
 ## Result
 
 | category | before | after | meaning |

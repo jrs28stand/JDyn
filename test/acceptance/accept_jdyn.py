@@ -64,7 +64,11 @@ SRC = Path(os.environ.get("DYNARE_SRC", "/root/ref/dynare-7.2"))
 TAG = os.environ.get("ACCEPT_TAG", "accj")      # distinct per clone when several run at once (work folders are shared under /var/tmp)
 WORKER = HERE / "accept_worker.jl"
 SKIP_FOLDERS = ("heterogeneity/",)          # heterogeneous-agent models: out of both correctness and timing until a port supports them
-MAX_RSS_GB = 1.5                              # restart a worker above this resident size (Julia keeps memory)
+# restart a worker above this resident size (Julia keeps memory). Full sweeps are run only by the main session, on a quiet
+# machine after the agents have finished (Jacob, 8 Dec); agents run single files (--ids). So the cap is 5 GB (was 1.5 GB: since
+# the 8 Dec merges a worker passes 1.5 GB after one compile-heavy file, every file then paid a fresh 2-4 min compile and the
+# sweep ran ~4x slower). JDYN_ACCEPT_MAX_RSS_GB overrides it.
+MAX_RSS_GB = float(os.environ.get("JDYN_ACCEPT_MAX_RSS_GB", "5.0"))
 MAX_TESTS_PER_WORKER = 60
 _stop = threading.Event()
 _workers: list = []
