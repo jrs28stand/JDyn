@@ -162,3 +162,24 @@ comparator compares the MCMC-dependent fields it used to skip ("evaluated at a d
 - estimation/TaRB/fs2000_tarb: mode and Variance match, the TaRB chain does not (posterior means 1e-2 apart): the tailored
   random-block sampler is not replayed draw for draw. OPEN (needs a per-draw trace of the TaRB sampler: block permutation,
   per-block csminwel, proposal).
+
+## Acceptance after the 7a/7b fixes (Octave mode + Octave draws + bugs reproduced, JDYN_PRECOMPILE_WORKLOAD=none workers)
+- kalman_filter_smoother/compare_results_simulation/fs2000_loglinear: wrong -> match.
+- smoother2histval/fs2000_smooth_stoch_simul: wrong -> match.
+- estimation/fs2000_calibrated_covariance: wrong -> partial; variance_decomposition_ME now matches; left:
+  posterior.optimization.Variance, Dynare stores a 3x3 NaN matrix (its Hessian is singular, rcond 3.2e-21 in Dynare's log), JDyn
+  an empty matrix (not traced).
+- kalman_filter_smoother/algo4: still wrong: it reads algo3's mode file and algo3's csminwel mode is 5.4e-5 relative from Dynare's
+  (algo3: partial, optimiser end point): item-6 class, not item 5.
+
+## Summary (end of this round)
+| item | status | evidence |
+|---|---|---|
+| 1 pol_osr | DONE in Octave mode; test exact (broken branch removed) | 225/225 objective calls identical; also pol_osr_corr (458, with Octave draws), pol_osr_cov (30), pol_osr_ns (3408, was 0.97% off: Julia's SIMD sum) |
+| 2 DSGE-VAR mode | DONE in Octave mode; test exact plus default-mode check (broken branch removed) | 708/708 distinct calls identical, mode and log density bit-identical |
+| 3 OccBin ties | process-order dependence not reproducible (cross-commit observation); ties traced, OPEN | candidate likelihoods 1 ulp apart; PKF not covered by Octave mode (per-period lik differs from period 1-3) |
+| 4 trend_cycle_decomposition | cause found (fidelity1's exact mode exposes the MCMC density rows); remaining OPEN | density amplifies 1e-11 differences of the smoothed draws (smoother not in Octave mode) |
+| 5 diffuse smoother order | DONE | fs2000_smoother_only_ns, fs2000_ns_smoother_only_initial_state, test_compute_Pinf_Pstar: wrong -> match; fs2000a wrong -> partial |
+| 7a port errors | DONE (no_deriv_given back to its default-mode verdict) | example2long, bkk_1992: match |
+| 7b partial -> wrong | fs2000_loglinear, fs2000_smooth_stoch_simul: match; fs2000_calibrated_covariance: partial; prior_posterior_function: proven not reproducible by Dynare (randg unseeded); fs2000_tarb: OPEN | see above |
+| 6 MH_recover / optimiser end points | not started | |
