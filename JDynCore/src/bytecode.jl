@@ -418,7 +418,7 @@ function bytecode_static_evaluate(m::Model, y, x, params; block_number=nothing, 
     try
         if block_number === nothing
             outs, _ = bytecode_mex(_bc_M(m, fname), _bc_default_options(), yv, xv, p, yv, 1.0, xv, "evaluate", "static"; nlhs=2)
-            return vec(Matrix{Float64}(outs[1])), Matrix{Float64}(outs[2][1]["g1"])
+            return vec(Matrix{Float64}(outs[1])), Matrix{Float64}(outs[2])
         end
         outs, _ = bytecode_mex(_bc_M(m, fname), _bc_default_options(), yv, xv, p, yv, 1.0, yv, reshape(Vector{Float64}(T), :, 1),
                                "evaluate", "static", "block_decomposed", "block=$(Int(block_number))"; nlhs=4)
