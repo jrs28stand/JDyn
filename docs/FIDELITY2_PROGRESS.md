@@ -57,3 +57,33 @@ in $DV_DUMP. JDyn: `_OBJ_TRACE[]`; /tmp/fid2/dvar/path.jl, stage.jl.
   run asserting the mode and log density with `==`.
 - Seen on the way (not in the item list): est_endo -DVARIANT=20 (endogenous prior, csminwel) is 1.2e-5 (default) / 1.4e-5 (Octave
   mode) from Dynare's mode, within its test tolerance 1e-4; endogenous_prior.m is not covered by Octave mode (open).
+
+## Item 3: OccBin regime ties -- process-order dependence: not reproducible (evidence below); ties: traced, OPEN (needs Octave-mode PKF)
+### The reported process-order dependence
+Script /tmp/fid2/occ/ties.jl: the regime differences from Dynare of the PKF at the three rbc vectors and of the smoother
+(regime_history, realtime_regime_history) at x0.
+- Fresh process, first thing: pkf1 [], pkf2 [50, 53], pkf3 [], smoother [], real-time [].
+- Same process after test_occbin_estimation.jl, test_occbin.jl, test_occbin_options.jl, test_optimizers_exact.jl (each run in full,
+  in that order; the 3 Dec suite ran test_optimizers_exact.jl then test_occbin_estimation.jl in one child): identical after each.
+- Long-lived dev runner (OSR, DSGE-VAR, Octave mode switched on and off many times) and with Octave mode on: identical.
+- Suite logs: /tmp/main-ports1-suite.log (2 Dec 20:08, before fidelity1): the smoother test asserted `diff == [50]` and passed;
+  /tmp/main-all-suite.log (2 Dec 20:52, fidelity1 merged): the PKF testset failed (pkf1 [] vs expected [50], pkf2 [50, 53] vs
+  [53, 54]) and aborted the file, so the smoother testset did not run there; /tmp/bugwarn-suite.log (3 Dec 17:14, full suite):
+  smoother testset "20 pass, 2 broken", i.e. [] for both histories, as alone. So the "[50] in the full suite" observation compares
+  a suite run before fidelity1 (where [50] was the result) with a dev run after it ([]): a change across commits (fidelity1's
+  arithmetic), not a state leaking within a process. No leaking state found; globals reviewed: the rule-memo trie (per Occbin
+  object, results independent of the memo by construction), `_CONDITION_CACHE`, `_STREAMS`, `_SINGULAR_F` (reset per call),
+  `_OCT_STRUCT` (Octave mode only), `_QZ_CRIT` (set before each use); no test changes BLAS threads or FP state.
+### The ties themselves
+Harness: /tmp/fid2/dyn/matlab/+occbin/kalman_update_engine.m appends, at every period where both candidate updates exist, t, likx,
+likx1 (hex), info1, isequal(regx1, regx) and likx1 < likx to $PKF_TRACE (/tmp/fid2/occ/oct: rbc model, the three vectors). JDyn: hook
+`JDyn._PKF_TRACE[]` (src/occbin_filter.jl, `_engine`), /tmp/fid2/occ/pkfcmp.jl.
+- Octave, vector 2: t = 50: likx c011426af8abb8bf, likx1 c011426af8abb8be (1 ulp apart); t = 51: 1 ulp; t = 53: equal; t = 54: 1 ulp.
+  Vector 1, t = 50: 1 ulp. The regime reported is decided by these last bits.
+- JDyn, vector 2, t = 50: the same two values, (-4.314861188393648, -4.314861188393649), but attached the other way round to the two
+  candidates; Octave (-4.314861188393649, -4.314861188393648).
+- First divergence: the filter's per-period likelihood already differs at period 1 (vector 1) / 3 (vector 2) in Octave mode
+  (default mode: period 1); 26-32 of 169 periods differ in Octave mode, 105-110 in default mode; of the 89 candidate pairs 51-58 are
+  bit-identical. Octave mode does not cover the OccBin code (occbin.solver's time-varying rules, kalman_update_algo_1.m's products,
+  inv/log det of F, the base filter in occbin mode). Settling the ties needs those in Octave mode; not done in this round (items 4,
+  5 first). Status: OPEN; the test's OPEN_TIES/broken branches are unchanged.
