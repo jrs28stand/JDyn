@@ -487,7 +487,7 @@ function posterior_smoother_statistics(est::Estimation, mc::Union{Nothing,MCMCRe
     names = moment_variable_list(est; var_list=var_list)       # check_list_of_variables.m: also consider_all_endogenous(_and_auxiliary)
     sel = Int[m.ie[v] for v in names]
     kw = Dict{Symbol,Any}(smoother_kw)
-    rep = Bool(pop!(kw, :replicate_dynare_bugs, _model_replicate_bugs(m)))        # pm3's, not the smoother's
+    rep = Bool(get(kw, :replicate_dynare_bugs, _model_replicate_bugs(m)))         # the smoother keeps it too (its statistics replicate Dynare's -Inf auxiliaries)
     # pm3.m (line 108) takes stock(1,:,2:n2+1,:) as the one-step-ahead forecast: the FIRST listed filter_step_ahead element, which is the
     # one-step-ahead forecast only when that element is 1
     first_step_bug = fv && fsa[1] != 1 && dynare_bug("pm3-filtered-variables-step", rep)
