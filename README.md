@@ -49,9 +49,15 @@ The two packages are precompiled one after the other, each in its own process, s
 
 ```julia
 using Pkg
+ENV["JULIA_HEAP_SIZE_HINT"] = "1500M"   # recommended: keeps the install's peak memory at about 2.4 GB (see below)
 Pkg.add([PackageSpec(url="https://github.com/jrs28stand/JDyn", subdir="JDynCore"),
          PackageSpec(url="https://github.com/jrs28stand/JDyn")])
 ```
+
+`JULIA_HEAP_SIZE_HINT` tells Julia's garbage collector how much memory to aim for; it is a target, not a hard cap, and changes no
+results. The precompile processes inherit it from the session that installs, and with it the install peaks at about 2.35 GB
+instead of 2.83 GB, for 6-8 % more build time. Set it the same way before `Pkg.update()` or any rebuild (or in your shell, or in
+`~/.julia/config/startup.jl`).
 
 From a clone, `julia --project=. -e 'using Pkg; Pkg.instantiate()'` is enough (`[sources]` points JDyn at `JDynCore/`). Adding only the JDyn URL fails
 with "JDynCore has no known versions".
