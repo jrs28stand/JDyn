@@ -203,7 +203,11 @@ function _steady_state(m::Model, params, guess, x; tolf=DYNARE_TOLF)
         tolx = Float64(get(so, "solve_tolx", solver_option(m, "solve_tolx", eps(Float64)^(2 / 3))))
         maxit = Int(get(so, "steady.maxit", solver_option(m, "steady.maxit", 50)))
         factor = Float64(solver_option(m, "trust_region_initial_step_bound_factor", 1.0))
-        ys = _solve_static(m, y0, x, params; tolf=tolf, tolx=tolx, maxit=maxit, algo=algo, factor=factor)
+        if uses_bytecode(m)           # evaluate_steady_state.m, `options_.bytecode` branch: Dynare's bytecode MEX file (src/bytecode.jl)
+            ys = _bytecode_steady(m, y0, x, params; tolf=tolf, tolx=tolx, maxit=maxit, algo=algo, factor=factor)
+        else
+            ys = _solve_static(m, y0, x, params; tolf=tolf, tolx=tolx, maxit=maxit, algo=algo, factor=factor)
+        end
     end
     ys, params
 end
@@ -372,7 +376,10 @@ function _dynare_solve(fun, jac, x0::Vector{Float64}; tolf, tolx, maxit, rng=Ran
         good || return x0, false, Int[], Int[], :failed
     end
     jacflag || (fjac = jac(x))
-    if algo == 9
+    if algo == 1 || algo == 12
+        x, errorflag = _dynare_solve1(fun, jac, x, collect(1:nn), collect(1:nn); tolf=tolf, tolx=tolx, maxit=maxit)
+        return x, !errorflag, collect(1:nn), collect(1:nn), errorflag ? :failed : :none
+    elseif algo == 9
         x, errorflag = _dynare_trust_region(fun, jac, x, collect(1:nn), collect(1:nn); tolf=tolf, tolx=tolx, maxiter=maxit, factor=factor)
         return x, !errorflag, collect(1:nn), collect(1:nn), errorflag ? :failed : :none
     elseif algo == 13 || algo == 14

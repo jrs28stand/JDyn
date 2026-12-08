@@ -468,3 +468,84 @@ function bytecode_print_model(m::Model, kind::AbstractString, ss, exo, params; i
         rethrow()
     end
 end
+
+# ------------------------------------------------------------------------------------------------------- the steady state
+"`options_.markowitz` as the statements left it (a `steady(markowitz=...)` or `options_.markowitz = ...`), or the override of a terminal steady state."
+function _bc_markowitz(m::Model)
+    ov = get(m.cache, :bytecode_steady_markowitz, nothing)
+    ov === nothing || return Float64(ov)
+    so = get(m.options, "steady", Dict{String,Any}())
+    haskey(so, "markowitz") && return Float64(so["markowitz"])
+    Float64(solver_option(m, "markowitz", BYTECODE_DEFAULT_MARKOWITZ))
+end
+
+"""
+The numerical branch of evaluate_steady_state.m for `options_.bytecode`: `solve_algo` 5 and 6 run in the MEX file on the whole model
+(`block_decomposed` with `block`; 7 and 8 are refused); the other values go through `dynare_solve` on the MEX file's residuals and Jacobian
+(the whole model), or block after block with `block_bytecode_mfs_steadystate` and the MEX file's `evaluate` of each block (`block`).
+Returns the steady state; throws `SteadyStateError` where Dynare sets `check = 1`.
+"""
+function _bytecode_steady(m::Model, y0, x, params; tolf, tolx, maxit, algo::Int, factor::Float64=1.0)
+    (0 <= algo <= 14) || throw(SteadyStateError("STEADY: solve_algo must be between 0 and 14"))
+    algo == 11 && throw(SteadyStateError("STEADY: you can't use solve_algo = 11 under Octave"))
+    block = uses_block(m)
+    mk = _bc_markowitz(m)
+    verbose = false
+    fail(msg="") = throw(SteadyStateError("steady state not found with the bytecode option (solve_algo=$algo)" * (isempty(msg) ? "" : ": $msg")))
+    if 5 <= algo <= 8
+        ys, failed = bytecode_static_solve(m, y0, x, params; solve_algo=algo, tolf=tolf, maxit=maxit, markowitz=mk, block=block, verbose=verbose)
+        failed && fail("the bytecode MEX file stopped with an error")
+        return ys
+    end
+    algo in (1, 2, 4, 9, 12, 13, 14) ||
+        throw(BytecodeError("solve_algo=$algo with the bytecode option: dynare_solve's algorithm $algo is not ported to JDyn, and JDyn does not substitute another solver for the bytecode option"))
+    rng = dynare_rng(m)
+    bugs = _model_replicate_bugs(m)
+    solve(fun, jac, z0) = _dynare_solve(fun, jac, z0; tolf=tolf, tolx=tolx, maxit=maxit, rng=rng, algo=algo, factor=factor, bugs=bugs)
+    if !block
+        last = Ref{Any}(nothing)
+        ev(y) = (last[] !== nothing && last[][1] == y) ? last[][2] : (r = bytecode_static_evaluate(m, y, x, params); last[] = (copy(y), r); r)
+        ys, ok = try
+            z, ok, = solve(y -> ev(y)[1], y -> ev(y)[2], Vector{Float64}(y0))
+            z, ok
+        catch e
+            e isa BytecodeError && occursin("evaluate failed", e.msg) ? (Vector{Float64}(y0), false) : rethrow()
+        end
+        ok || fail()
+        return ys
+    end
+    st = bytecode_block_structure(m)["static"]
+    ys = Vector{Float64}(y0)
+    T = fill(NaN, st["tmp_nbr"])
+    for b in sort!(collect(keys(st["blocks"])))
+        blk = st["blocks"][b]
+        if blk["Simulation_Type"] != 1 && blk["Simulation_Type"] != 2
+            mfs = blk["mfs"]
+            idx = mfs > 0 ? blk["variable"][blk["endo_nbr"]-mfs+1:end] : Int[]
+            base = copy(ys); Tb = copy(T)
+            last = Ref{Any}(nothing)
+            function evb(z)
+                (last[] !== nothing && last[][1] == z) && return last[][2]
+                yall = copy(base); yall[idx] = z
+                r, g1, _, _ = bytecode_static_evaluate(m, yall, x, params; block_number=b, T=Tb)
+                out = (r, g1[:, end-mfs+1:end])
+                last[] = (copy(z), out)
+                out
+            end
+            ok = true
+            try
+                z, ok, = solve(z -> evb(z)[1], z -> evb(z)[2], ys[idx])
+                ok && (ys[idx] = z)
+            catch e
+                e isa BytecodeError && occursin("evaluate failed", e.msg) ? (ok = false) : rethrow()
+            end
+            ok || fail("block $b")
+        end
+        try
+            _, _, ys, T = bytecode_static_evaluate(m, ys, x, params; block_number=b, T=T)
+        catch e
+            e isa BytecodeError && occursin("evaluate failed", e.msg) ? fail("block $b: $(e.msg)") : rethrow()
+        end
+    end
+    ys
+end

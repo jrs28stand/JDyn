@@ -1715,7 +1715,7 @@ function _pf_core_bytecode(s::PFSim, endo, exo, ss, xss, periods, cp)
     end
     y, success = bytecode_simulate(m, endo, exo_t, s.params, ss, periods; stack_solve_algo=algo, tolf=o["dynatol.f"], maxit=o["simul.maxit"],
                                    markowitz=o["markowitz"], minimal_solving_periods=o["minimal_solving_periods"],
-                                   solve_algo=_bc_solve_algo(m), block=block, verbose=s.verbose)
+                                   solve_algo=get(o, "solve_algo", nothing) === nothing ? _bc_solve_algo(m) : Int(o["solve_algo"]), block=block, verbose=s.verbose)
     res = bytecode_residuals(m, y, exo_t, s.params, ss, periods)
     y, success, _pf_norm_inf(res), 0
 end
@@ -1763,6 +1763,8 @@ end
 
 function _pf_steady_at(s::PFSim, guess, x)
     o = s.o
+    # perfect_foresight_solver.m computes the terminal steady state with options_.markowitz = options_.simul.steady_markowitz
+    uses_bytecode(s.m) && (s.m.cache[:bytecode_steady_markowitz] = o["simul.steady_markowitz"])
     try
         tol = o["simul.steady_tolf"] === nothing ? DYNARE_TOLF : _pf_float(o["simul.steady_tolf"])
         ys, _ = _pf_steady(s.m, s.params, guess, x; tol=tol, check=!o["simul.endval_steady_nocheck"])
@@ -1777,6 +1779,8 @@ function _pf_steady_at(s::PFSim, guess, x)
     catch e
         e isa InterruptException && rethrow()
         return nothing
+    finally
+        delete!(s.m.cache, :bytecode_steady_markowitz)
     end
 end
 
