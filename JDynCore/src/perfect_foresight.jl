@@ -115,7 +115,8 @@ const PF_SOLVER_KEYS = Dict("tolf" => "dynatol.f", "tolx" => "dynatol.x", "maxit
     "homotopy_exclude_varexo" => "simul.homotopy_exclude_varexo", "steady_tolf" => "simul.steady_tolf",
     "constant_simulation_length" => "pfwee.constant_simulation_length", "noprint" => "noprint",
     "robust_lin_solve" => "simul.robust_lin_solve", "allow_nonfinite_values" => "simul.allow_nonfinite_values",
-    "markowitz" => "markowitz", "minimal_solving_periods" => "minimal_solving_periods", "steady_markowitz" => "simul.steady_markowitz")
+    "markowitz" => "markowitz", "minimal_solving_periods" => "minimal_solving_periods", "steady_markowitz" => "simul.steady_markowitz",
+    "steady_solve_algo" => "simul.steady_solve_algo")
 const PF_SETUP_KEYS = Dict("periods" => "periods", "endval_steady" => "simul.endval_steady",
     "endval_steady_nocheck" => "simul.endval_steady_nocheck", "datafile" => "datafile")
 const PF_DEFAULTS = Dict{String,Any}("dynatol.f" => nothing, "dynatol.x" => 1e-5, "simul.maxit" => 50,
@@ -126,12 +127,11 @@ const PF_DEFAULTS = Dict{String,Any}("dynatol.f" => nothing, "dynatol.x" => 1e-5
     "simul.homotopy_marginal_linearization_fallback" => 0.0, "simul.homotopy_exclude_varexo" => String[],
     "simul.steady_tolf" => nothing, "pfwee.constant_simulation_length" => false, "noprint" => false,
     "simul.robust_lin_solve" => false, "simul.allow_nonfinite_values" => false,
-    "markowitz" => nothing, "minimal_solving_periods" => nothing, "simul.steady_markowitz" => nothing,
+    "markowitz" => nothing, "minimal_solving_periods" => nothing, "simul.steady_markowitz" => nothing, "simul.steady_solve_algo" => nothing,
     "periods" => nothing, "simul.first_simulation_period" => nothing, "simul.last_simulation_period" => nothing, "simul.endval_steady" => false, "simul.endval_steady_nocheck" => false, "datafile" => nothing)
 "Dynare's default tolerance on the residuals of a perfect foresight simulation (options_.dynatol.f)."
 const PF_DEFAULT_TOLF = 1e-5
-const PF_NOTES = Dict("simul.steady_solve_algo" => "steady_solve_algo: JDyn has one steady-state solver",
-    "simul.steady_maxit" => "steady_maxit: JDyn has one steady-state solver",
+const PF_NOTES = Dict("simul.steady_maxit" => "steady_maxit: JDyn has one steady-state solver",
     "simul.steady_tolx" => "steady_tolx: JDyn has one steady-state solver",
     "solve_algo" => "solve_algo: period-by-period problems are solved by Newton's method (then a trust-region method)")
 
@@ -166,6 +166,7 @@ function _pf_resolve_options(m::Model, pfwee::Bool, kw)
     _pf_normalize_options!(m, o, given)
     for (st, src) in zip(names, (setup, solver))
         notes = ["$k ($(PF_NOTES[k]))" for k in keys(src) if haskey(PF_NOTES, k)]
+        (!uses_bytecode(m) && haskey(src, "simul.steady_solve_algo")) && push!(notes, "simul.steady_solve_algo (steady_solve_algo: JDyn has one steady-state solver)")
         other = sort([k for k in keys(src) if !haskey(PF_DEFAULTS, k) && !haskey(PF_NOTES, k) && !(k in COSMETIC) && k != "stack_solve_algo"])
         isempty(notes) && isempty(other) ||
             warn_once(m, "perfect_foresight does not act on these $st options from the .mod file: " * join(vcat(sort(notes), other), "; "))
@@ -1764,7 +1765,10 @@ end
 function _pf_steady_at(s::PFSim, guess, x)
     o = s.o
     # perfect_foresight_solver.m computes the terminal steady state with options_.markowitz = options_.simul.steady_markowitz
-    uses_bytecode(s.m) && (s.m.cache[:bytecode_steady_markowitz] = o["simul.steady_markowitz"])
+    if uses_bytecode(s.m)
+        s.m.cache[:bytecode_steady_markowitz] = o["simul.steady_markowitz"]
+        o["simul.steady_solve_algo"] === nothing || (s.m.cache[:bytecode_steady_algo] = Int(_pf_float(o["simul.steady_solve_algo"])))
+    end
     try
         tol = o["simul.steady_tolf"] === nothing ? DYNARE_TOLF : _pf_float(o["simul.steady_tolf"])
         ys, _ = _pf_steady(s.m, s.params, guess, x; tol=tol, check=!o["simul.endval_steady_nocheck"])
@@ -1780,7 +1784,7 @@ function _pf_steady_at(s::PFSim, guess, x)
         e isa InterruptException && rethrow()
         return nothing
     finally
-        delete!(s.m.cache, :bytecode_steady_markowitz)
+        delete!(s.m.cache, :bytecode_steady_markowitz); delete!(s.m.cache, :bytecode_steady_algo)
     end
 end
 
