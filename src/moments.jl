@@ -745,14 +745,18 @@ function simulated_moments(y::AbstractMatrix; ivar=nothing, model=nothing, drop=
     ME = nothing
     if model !== nothing && rng !== nothing
         Hd, vid = _measurement_errors(model)
-        H === nothing || (Hd = Float64.(H))
+        Hm = H isa AbstractMatrix ? Matrix{Float64}(H) : nothing          # M_.H with its covariances (correlated measurement errors)
+        H === nothing || (Hd = H isa AbstractMatrix ? diag(Hm) : Float64.(H))
         if any(!=(0), Hd)
             obs_pos, isub, iobs = _intersect_stable(ivar, vid)
             if !isempty(obs_pos)
                 iME = findall(!=(0), Hd)
                 nper = size(y, 1)
                 shock_mat = zeros(nper, length(Hd))
-                shock_mat[:, iME] .= permutedims(randn(rng, length(iME), nper)) .* sqrt.(Hd[iME])'      # * chol(H), diagonal
+                draws = randn(rng, length(iME), nper)
+                HME = Hm === nothing ? Matrix(Diagonal(Hd[iME])) : Hm[iME, iME]
+                # randn(n_ME, periods)' * chol(M_.H(i_ME, i_ME)): Octave's chol (dpotrf 'U') and xgemm in Octave mode
+                shock_mat[:, iME] .= octave_exact() ? omtimes(draws, ochol(HME); ta=true) : permutedims(draws) * Matrix(cholesky(Symmetric(HME)).U)
                 ME = (obs_pos=obs_pos, isub=isub, iobs=iobs, shock_mat=shock_mat)
             end
         end
