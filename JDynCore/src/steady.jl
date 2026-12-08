@@ -226,8 +226,8 @@ end
 Dynare's `dogleg.m`: the Gauss-Newton step `r \\ b` (minimum-norm least squares when `r` is singular, as Octave's
 backslash falls back) cut to the trust region of radius `delta`.
 """
-function _dogleg(r::AbstractMatrix, b::AbstractVector, d::AbstractVector, delta::Real)
-    octave_exact() && return _dogleg_octave(Matrix{Float64}(r), Vector{Float64}(b), Vector{Float64}(d), Float64(delta))
+function _dogleg(r::AbstractMatrix, b::AbstractVector, d::AbstractVector, delta::Real; sparsejac::Bool=false)
+    octave_exact() && return _dogleg_octave(Matrix{Float64}(r), Vector{Float64}(b), Vector{Float64}(d), Float64(delta); sparsejac=sparsejac)
     x = try
         F = lu(r; check=false)
         issuccess(F) && size(r, 1) == size(r, 2) && rcond_ok(F, r) ? F \ b : pinv(r) * b
@@ -260,9 +260,11 @@ function _dogleg(r::AbstractMatrix, b::AbstractVector, d::AbstractVector, delta:
 end
 
 # Octave mode: dogleg of trust_region.m in Octave's operations (`r \ b` with Octave's matrix-type dispatch, the vector norm of
-# liboctave, reference dgemv for `r'*b` and `r*s`, glibc pow for the scalar `^2`).
-function _dogleg_octave(r::Matrix{Float64}, b::Vector{Float64}, d::Vector{Float64}, delta::Float64)
-    x = omldivide(r, b)
+# liboctave, reference dgemv for `r'*b` and `r*s`, glibc pow for the scalar `^2`). `sparsejac`: the Jacobian is a sparse matrix in
+# Dynare (the static and dynamic model files return sparse Jacobians), so `r \ b` is Octave's sparse backslash (UMFPACK, ...); its
+# products r'*b and r*s sum the same terms in the same order as the reference dgemv.
+function _dogleg_octave(r::Matrix{Float64}, b::Vector{Float64}, d::Vector{Float64}, delta::Float64; sparsejac::Bool=false)
+    x = sparsejac && osparse_available() ? osparse_mldivide(sparse(r), b) : omldivide(r, b)
     qnorm = _onorm(d .* x)
     qnorm <= delta && return x
     s = vec(omtimes(r, b; ta=true)) ./ d
@@ -293,7 +295,7 @@ rcond_ok(F, r) = (c = try; 1 / cond(r, 1); catch; 0.0; end; c > eps())
 Dynare's `trust_region.m` (the default `solve_algo = 4` solver) on the equations `j1` and the unknowns `j2` of
 `fun(x)` (residual vector) with Jacobian `jac(x)`. Returns `(x, errorflag)`.
 """
-function _dynare_trust_region(fun, jac, x::Vector{Float64}, j1, j2; tolf, tolx, maxiter, factor=1.0)
+function _dynare_trust_region(fun, jac, x::Vector{Float64}, j1, j2; tolf, tolx, maxiter, factor=1.0, sparsejac::Bool=false)
     radiusfactor = 0.5; actualreductionthreshold = 0.001; relativereductionthreshold = 0.1
     x = copy(x)
     errorflag = true
@@ -306,6 +308,7 @@ function _dynare_trust_region(fun, jac, x::Vector{Float64}, j1, j2; tolf, tolx, 
     sq(v) = ox ? _gpow(v, 2.0) : v^2
     colnorms(A) = ox ? [sqrt(_osumsq(view(A, :, j))) for j in axes(A, 2)] : vec(sqrt.(sum(abs2, A; dims=1)))
     fnorm = nrm(fval)
+    _pftrace(() -> "TRcall n=$(length(j1)) fn=$(_pfhex(fnorm)) j1=[$(join(j1, ' '))]")
     (all(isfinite, fval) && all(isfinite, fjac)) || return x, true
     fnorm < tolf && return x, false
     fjacnorm_ = ones(length(j2))
@@ -321,7 +324,7 @@ function _dynare_trust_region(fun, jac, x::Vector{Float64}, j1, j2; tolf, tolx, 
             fjacnorm_ = max.(0.1 .* fjacnorm_, fjacnorm)
             xnorm = nrm(fjacnorm_ .* x[j2])
         end
-        p = _dogleg(fjac, fval, fjacnorm_, delta)
+        p = _dogleg(fjac, fval, fjacnorm_, delta; sparsejac=sparsejac)
         pnorm = nrm(fjacnorm_ .* p)
         xx = copy(x); x0 = copy(x)
         xx[j2] .= x[j2] .- p
@@ -333,6 +336,7 @@ function _dynare_trust_region(fun, jac, x::Vector{Float64}, j1, j2; tolf, tolx, 
             continue
         end
         fnorm1 = nrm(fval1)
+        _pftrace(() -> "TR it=$iter fn1=$(_pfhex(fnorm1)) pn=$(_pfhex(pnorm)) dl=$(_pfhex(delta)) xn=$(_pfhex(xnorm)) p1=$(_pfhex(p[1]))")
         if fnorm1 < tolf
             x = xx; errorflag = false; info = 1
             continue
@@ -423,7 +427,7 @@ function _dynare_solve(fun, jac, x0::Vector{Float64}; tolf, tolx, maxit, rng=Ran
     jacflag || (fjac = jac(x))
     _pftrace(() -> "DS start x=$(_pfhex(x))")
     if algo == 9
-        x, errorflag = _dynare_trust_region(fun, jac, x, collect(1:nn), collect(1:nn); tolf=tolf, tolx=tolx, maxiter=maxit, factor=factor)
+        x, errorflag = _dynare_trust_region(fun, jac, x, collect(1:nn), collect(1:nn); tolf=tolf, tolx=tolx, maxiter=maxit, factor=factor, sparsejac=jacflag)
         return x, !errorflag, collect(1:nn), collect(1:nn), errorflag ? :failed : :none
     elseif algo == 13 || algo == 14
         x, errorflag, _ = _block_trust_region(fun, jac, x, fvec, fjac; tolf=tolf, tolx=tolx, maxit=maxit, factor=factor, decompose=algo == 13)
@@ -437,13 +441,13 @@ function _dynare_solve(fun, jac, x0::Vector{Float64}; tolf, tolx, maxit, rng=Ran
         blockcolumns = s[i+1] - s[i]
         if blockcolumns != blocklength
             fval_check = fun(x)
-            if norm(fval_check[j1[j]]) < tolf
+            if (octave_exact() ? _onorm(fval_check[j1[j]]) : norm(fval_check[j1[j]])) < tolf
                 continue
             end
         end
         if blockcolumns >= blocklength
             x, errorflag = algo == 2 ? _dynare_solve1(fun, jac, x, j1[j], j2[j]; tolf=tolf, tolx=tolx, maxit=maxit) :
-                           _dynare_trust_region(fun, jac, x, j1[j], j2[j]; tolf=tolf, tolx=tolx, maxiter=maxit)
+                           _dynare_trust_region(fun, jac, x, j1[j], j2[j]; tolf=tolf, tolx=tolx, maxiter=maxit, factor=factor, sparsejac=jacflag)
             errorflag && return x, false, srows, moved, :failed
             append!(srows, j1[j]); append!(moved, j2[j])
         else
@@ -453,7 +457,7 @@ function _dynare_solve(fun, jac, x0::Vector{Float64}; tolf, tolx, maxit, rng=Ran
     fvec = fun(x)
     if !(maximum(abs, fvec; init=0.0) <= tolf)
         x, errorflag = algo == 2 ? _dynare_solve1(fun, jac, x, collect(1:nn), collect(1:nn); tolf=tolf, tolx=tolx, maxit=maxit) :
-                       _dynare_trust_region(fun, jac, x, collect(1:nn), collect(1:nn); tolf=tolf, tolx=tolx, maxiter=maxit)
+                       _dynare_trust_region(fun, jac, x, collect(1:nn), collect(1:nn); tolf=tolf, tolx=tolx, maxiter=maxit, factor=factor, sparsejac=jacflag)
         errorflag && return x, false, srows, moved, :failed
         srows = collect(1:nn); moved = collect(1:nn)
     end
