@@ -128,3 +128,37 @@ likx1 (hex), info1, isequal(regx1, regx) and likx1 < likx to $PKF_TRACE (/tmp/fi
   2.9e-10) and the reordering fails on JDyn's matrices. First divergence: the steady-state solver's path (not covered by Octave
   mode; OPEN). Change: in Octave mode a dgges reordering failure (info > n) falls back to the default solver (which falls back
   to schur + ordschur), with a warning; any other dgges failure is still an error (Dynare's info 2).
+
+## Item 7a acceptance (Octave mode + Octave draws + bugs reproduced)
+- stochastic_simulations/example2long: port-error -> match. examples/macroprocessor/bkk_1992: port-error -> match (with the
+  default-solver fallback after the reference dgges's reordering failure; the steady state still differs from Octave's within
+  tolf=1e-6, first divergence named above). external_function/no_deriv_given: port-error -> wrong with the same numbers as in
+  default mode at de7a/a52a (dr.ghxx 1.2e-3 etc.: second derivatives of an external function without derivatives, Dynare's
+  finite differences; pre-existing, not an Octave-mode issue).
+
+## Item 7b (sweep: partial -> wrong in Octave mode) -- per file
+Common cause of the verdict change: in Octave mode the posterior mode is now Dynare's (posterior.optimization.mode: match), so the
+comparator compares the MCMC-dependent fields it used to skip ("evaluated at a different optimiser end point").
+- smoother2histval/fs2000_smooth_stoch_simul (mh_replic=2, one block: one kept draw).
+  (a) posterior.metropolis.mean: Dynare's is a scalar: GetPosteriorMeanVariance.m starts from the scalar mean 0 and the first kept
+      file is a single draw, so `sum(x2)'` is the sum over the parameters (registered bug mh-posterior-mean-variance; its
+      replication filled a vector with that scalar). Fixed: under replicate_dynare_bugs the scalar is stored; corrected by default.
+      Bug text and README updated.
+  (b) posterior_variance / std and the Var of smoothed series: Octave's var of a single value is 0 (NaN for NaN/Inf; checked in
+      Octave 8.4: var(5) = 0, var(NaN) = NaN); JDyn divided by n-1 = 0 (NaN). Porting error, fixed (`var_`).
+- estimation/fs2000_calibrated_covariance: variance_decomposition_ME (stoch_simul periods=1000, simulated moments, disp_moments.m):
+  Dynare draws the measurement errors as randn(n_ME, periods)'*chol(M_.H(i_ME,i_ME)); JDyn multiplied by sqrt(diag(H)) (a
+  diagonal H assumed), wrong with the calibrated ME covariance of this file. Porting error, fixed (chol of the full M_.H, passed
+  from the workspace; Octave's chol and xgemm in Octave mode).
+- kalman_filter_smoother/compare_results_simulation/fs2000_loglinear: dr.ghx/ghu after the file's own
+  `[oo_.dr,info,M_.params] = resol(0,M_,options_,...)` were the level rules: JDyn's resol (the MATLAB builtin of the .mod-file
+  interpreter and the driver's) ignored options_.loglinear. resol.m converts ghx/ghu (stochastic_solvers.m) and keeps dr.ys in
+  levels. Porting error, fixed in both resol implementations.
+- prior_posterior_function/fs2000_prior_posterior_function: prior_function_results differ from the first draw (alp 0.3643 vs
+  0.3459). Proven not reproducible by Dynare itself: prior_draw uses betarnd/gamrnd, i.e. Octave's randg, whose state
+  set_dynare_seed does not set under Octave (it seeds rand and randn only, set_dynare_seed.m lines 105-128) and which Octave seeds
+  from entropy at start-up: two Octave runs with rand('state',0); randn('state',0) give randg(2) = 0.5776 and 1.6178. The field
+  is random in Dynare's own reruns; decision for the comparator (Jacob): class it as non-replayable (accept_known.json).
+- estimation/TaRB/fs2000_tarb: mode and Variance match, the TaRB chain does not (posterior means 1e-2 apart): the tailored
+  random-block sampler is not replayed draw for draw. OPEN (needs a per-draw trace of the TaRB sampler: block permutation,
+  per-block csminwel, proposal).
