@@ -12,3 +12,5 @@ JDynCore/deps/korder/*.dll
 src/precompile_fixture/e/Output/
 # the estimation workload writes e/Output when it runs outside a temporary copy
 /JDynCore/src/precompile_fixture/e/Output/
+JDynCore/deps/bytecode/build/
+JDynCore/deps/bytecode/*.so

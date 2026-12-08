@@ -80,6 +80,29 @@ JDyn looks for the library at the `library=` keyword of `k_order`, then the envi
 then `JDynCore/deps/korder/`, then the downloaded copy, and raises a `KOrderError` with these instructions if none is found.
 Order 1 needs no library. To publish a new prebuilt version: `tools/make_korder_artifacts.jl`.
 
+### Dynare's bytecode solver (`model(bytecode)`, `model(block, bytecode)`)
+
+Models with the `bytecode` option are simulated, and their steady states solved, by Dynare's own bytecode MEX file
+(`mex/sources/bytecode`: block Newton, Markowitz sparse elimination, UMFPACK), compiled unchanged into
+`JDynCore/deps/bytecode/libjdyn_bytecode.so` and called with `ccall` (`deps/bytecode/jdyn_bytecode_mex.cc` is the in-memory MEX
+API it runs on). Build it once, without MATLAB or Octave (needs g++ >= 13, SuiteSparse's UMFPACK with `umfpack.h`
+(`libsuitesparse-dev`), BLAS and LAPACK):
+
+```sh
+JDynCore/deps/bytecode/build.sh /path/to/dynare-7.2      # or JDYN_BYTECODE_LIB=/path/to/libjdyn_bytecode.so
+```
+
+The MEX file reads the preprocessor's `<name>/model/bytecode/{static,dynamic}.{cod,bin}` (and `block/`), which JDyn's preprocessor run
+writes next to the JSON. Honoured: `stack_solve_algo` 0, 4, 5 (in the MEX file) and 1, 6 (`sim1_lbj.m`, or
+`solve_block_decomposed_problem.m` with `block`, calling the MEX file's `evaluate`; `stack_solve_algo` 1 and 6 also run on the model's own
+functions without the bytecode option), `solve_algo` 5 and 6 for the steady state (the other values through `dynare_solve` on the MEX
+file's residual and Jacobian, per block with `block`), `markowitz`, `minimal_solving_periods`, `steady_markowitz`,
+`steady_solve_algo`, extended path (order 0), `print_bytecode_static_model` and `print_bytecode_dynamic_model`; `dynatol.f` defaults to
+Dynare's 1e-5. **Refused, never replaced by JDyn's own solvers** (`BytecodeError`): `stack_solve_algo` 2 and 3 and `solve_algo` 7 and 8
+with the bytecode option (the MEX file calls MATLAB's `ilu`, `gmres`, `bicgstab`), a missing library, `varexo_det`. Dynare's own errors
+are reproduced (`linear_approximation`, `endogenous_terminal_period`, controlled paths, `stack_solve_algo` 8 to 10 with bytecode;
+`stack_solve_algo=7` fails inside the MEX file, a failed simulation). See `docs/BYTECODE_PROGRESS.md`.
+
 **The preprocessor.** JDyn uses the `dynare-preprocessor` from your Dynare 7.2 install. It looks at
 `DYNARE_PREPROCESSOR`, then a path saved with `JDyn.set_preprocessor(path)` (kept in `~/.julia/prefs/JDyn.toml`),
 then the PATH, then (Windows) a Dynare install under `C:\dynare`. If none is found in an interactive session, it

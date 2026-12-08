@@ -215,9 +215,14 @@ function _steady_state(m::Model, params, guess, x; tolf=DYNARE_TOLF, algo=nothin
         algo = algo === nothing ? Int(get(so, "solve_algo", solver_option(m, "solve_algo", 4))) : Int(algo)
         tolx = tolx === nothing ? Float64(get(so, "solve_tolx", solver_option(m, "solve_tolx", eps(Float64)^(2 / 3)))) : Float64(tolx)
         maxit = maxit === nothing ? Int(get(so, "steady.maxit", solver_option(m, "steady.maxit", 50))) : Int(maxit)
+        haskey(m.cache, :bytecode_steady_algo) && (algo = Int(m.cache[:bytecode_steady_algo]))       # perfect_foresight_solver(steady_solve_algo=...)
         factor = Float64(solver_option(m, "trust_region_initial_step_bound_factor", 1.0))
         asis = asis === nothing ? _dynare_asis(m) : asis
-        ys = _solve_static(m, y0, x, params; tolf=tolf, tolx=tolx, maxit=maxit, algo=algo, factor=factor, asis=asis)
+        if uses_bytecode(m)           # evaluate_steady_state.m, `options_.bytecode` branch: Dynare's bytecode MEX file (src/bytecode.jl)
+            ys = _bytecode_steady(m, y0, x, params; tolf=tolf, tolx=tolx, maxit=maxit, algo=algo, factor=factor)
+        else
+            ys = _solve_static(m, y0, x, params; tolf=tolf, tolx=tolx, maxit=maxit, algo=algo, factor=factor, asis=asis)
+        end
     end
     ys, params
 end
@@ -426,7 +431,10 @@ function _dynare_solve(fun, jac, x0::Vector{Float64}; tolf, tolx, maxit, rng=Ran
     end
     jacflag || (fjac = jac(x))
     _pftrace(() -> "DS start x=$(_pfhex(x))")
-    if algo == 9
+    if algo == 1 || algo == 12
+        x, errorflag = _dynare_solve1(fun, jac, x, collect(1:nn), collect(1:nn); tolf=tolf, tolx=tolx, maxit=maxit)
+        return x, !errorflag, collect(1:nn), collect(1:nn), errorflag ? :failed : :none
+    elseif algo == 9
         x, errorflag = _dynare_trust_region(fun, jac, x, collect(1:nn), collect(1:nn); tolf=tolf, tolx=tolx, maxiter=maxit, factor=factor, sparsejac=jacflag)
         return x, !errorflag, collect(1:nn), collect(1:nn), errorflag ? :failed : :none
     elseif algo == 13 || algo == 14

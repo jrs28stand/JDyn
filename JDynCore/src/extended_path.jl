@@ -205,6 +205,7 @@ function _ep_state(ws, ep, ss, xss; periods=ep.periods)
     o = _pfo_options(m, O, false)
     o["simul.maxit"] = ep.maxit
     o["stack_solve_algo"] = ep.stack_solve_algo
+    o["solve_algo"] = ep.solve_algo                    # options_.solve_algo = ep.solve_algo (extended_path_core.m): read by the bytecode MEX file
     ep.solve_algo == 10 && (o["lmmcp.status"] = true)
     ep.solve_algo == 11 && throw(Unsupported("ep.solve_algo = 11 (the PATH solver)", "feature"))
     params = Vector{Float64}(m.params)
@@ -220,7 +221,7 @@ function _ep_core0(E::EPState, endo::Matrix{Float64}, exo::Matrix{Float64}, peri
     lag = Int(m.info["maximum_lag"])
     two_sided = m.info["maximum_endo_lag"] > 0 && m.info["maximum_endo_lead"] > 0
     linear = get(o, "linear", false) === true || o["linear_approximation"]
-    if E.ep.stack_solve_algo == 7 && E.ep.solve_algo == 9 && two_sided && !linear && !o["lmmcp.status"]
+    if !uses_bytecode(m) && E.ep.stack_solve_algo == 7 && E.ep.solve_algo == 9 && two_sided && !linear && !o["lmmcp.status"]
         y0, yT = _pf_boundaries(m, endo, periods)
         X = exo[:, lag+1:lag+periods]
         fun = function (z)
@@ -540,6 +541,8 @@ function extended_path(ws::DynareWorkspace, samplesize::Integer; initialconditio
         ep = merge(ep, (; periods=1))
     end
     n_exo_det(m) == 0 || throw(EPError("Extended path does not support varexo_det."))
+    ep.order > 0 && uses_bytecode(m) && throw(EPError("extended path: order > 0 is not compatible with bytecode option."))
+    ep.order > 0 && uses_block(m) && throw(EPError("extended path: order > 0 is not compatible with block option."))
     ep.first_order_guess && throw(Unsupported("ep.use_first_order_solution_as_initial_guess", "feature"))
     ep.hybrid_order > 1 && throw(Unsupported("the hybrid stochastic extended path (ep.stochastic.hybrid_order > 1)", "feature"))
     ep.hybrid_order == 1 && @warn "extended_path:: hybrid=1 is equivalent to hybrid=0 (option value must be an integer greater than 1 to be effective)."
