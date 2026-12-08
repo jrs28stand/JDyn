@@ -132,3 +132,13 @@ accept_known entries can go).
 - Not in my item list but seen: deterministic_simulations/Solow_no_varexo and simul_ZLB_purely_forward (and the solve_algo_12_14
   folder): sim1_purely_backward/forward.m solve each period with dynare_solve at dynatol.f; JDyn's `_pf_sim1_recursive` runs Newton
   to convergence (1e-5 differences). rbc_det5: bytecode block Newton (pydyn: unresolved).
+
+## Checks (dev runner, before the full suite)
+- test_perfect_foresight (one assertion changed: with Dynare's terminal steady state, left at its solver's tolerance, the default run
+  already meets tolf=1e-13, so "tight needs exactly one more Newton iteration" became ">="), test_parity_homotopy, test_parity_steady,
+  test_dsge_var, test_samplers, test_fidelity1, test_fidelity2, test_smoother, test_moments, test_optimizers_exact, test_results,
+  test_results_estimation: all pass. Precompilation (JDYN_PRECOMPILE_WORKLOAD=none): clean.
+- Acceptance (single files, Octave mode + Octave draws + bugs reproduced): the six homotopy condpaths/marginal files, bkk_1992,
+  model_info/bkk, fs2000_init_check: match; fs2000_estimation_conditional: only a not-produced raftery_lewis row; nine
+  previously-matching files spot-checked after the steady-state change: still match. The full suite and sweep are for the main
+  session.
