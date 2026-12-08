@@ -54,3 +54,16 @@ test/test_bytecode.jl: 89 tests pass (rbc_det5 against Octave, static solvers, m
   and JDyn's would stop at different inner iterations.
 - `stack_solve_algo` 7 and 8-10 for non-bytecode models: unchanged (stacked Newton with the existing warning; 7 results match).
 
+
+### Acceptance (one file at a time, merged branch, ACCEPT_TAG=bc, 8 Dec)
+
+match (before this branch in brackets where it was not a match): deterministic_simulations/rbc_det, rbc_det1, rbc_det2, rbc_det3, rbc_det4,
+rbc_det5 (wrong 5.3e-5), rbc_det6, rbc_det_exo_lag_2a, 2b, 2c, lbj/rbc, ramst_block_mfs1, ramst_pf_controlled_paths_lbj,
+rbc_det_stack_solve_algo_7, _exo_lag, _exo_lead; block_bytecode/ireland (wrong 5.2e-6), lola_solve_one_boundary, _mfs1, _mfs2, _mfs3;
+stat_functions/ramst_normcdf_and_friends_bytecode; optimal_policy/neo_ramsey_det_bytecode; steady_state_operator/bytecode_test;
+steady_state/example1_block_trust_region.
+
+partial: ep/rbc_bytecode: steady states and extended_path.status match; endo_simul and exo_simul are random-number dependent
+(the comparison tool now skips them), so the extended-path paths of this file are not compared with Octave's.
+
+wrong: model_diagnostics/example2_block_model_diag, steady_state 5.5e-3 as in the earlier sweep (non-bytecode `model(block)`; not part of this work).
