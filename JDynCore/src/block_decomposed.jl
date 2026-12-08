@@ -162,7 +162,7 @@ function _bd_solve_two_boundaries_lbj(fh, y::Matrix{Float64}, x::Matrix{Float64}
             y[:, it_] = yy[n+1:2n]
             j = hcat(g1[:, ny+1:2ny], -r)
             cols = vcat(iyf, ny + 1)
-            j[:, cols] = j[:, cols] - _lbj_mul(g1[:, iyp], c[icp, :])
+            isempty(iyp) || (j[:, cols] = j[:, cols] - _lbj_mul(g1[:, iyp], c[icp, :]))
             ic = ic .+ ny
             icp = icp .+ ny
             c[ic, :] = _lbj_solve(j[:, 1:ny], hcat(g1[:, 2ny .+ iyf], j[:, ny+1]))

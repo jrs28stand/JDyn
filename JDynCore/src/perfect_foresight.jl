@@ -157,6 +157,11 @@ function _pf_resolve_options(m::Model, pfwee::Bool, kw)
             push!(given, key)
         end
     end
+    if uses_bytecode(m)                                        # options_.solve_algo as perfect_foresight_solver(solve_algo=...) sets it: read by the MEX file
+        for src in (setup, solver)
+            haskey(src, "solve_algo") && (o["solve_algo"] = Int(_pf_float(src["solve_algo"])))
+        end
+    end
     sa = get(m.matlab_options, "solve_algo", nothing)          # options_.solve_algo = 10 in the file: lmmcp on the stacked problem
     if sa isa Real && sa == 10
         o["lmmcp.status"] = true
@@ -165,7 +170,7 @@ function _pf_resolve_options(m::Model, pfwee::Bool, kw)
     end
     _pf_normalize_options!(m, o, given)
     for (st, src) in zip(names, (setup, solver))
-        notes = ["$k ($(PF_NOTES[k]))" for k in keys(src) if haskey(PF_NOTES, k)]
+        notes = ["$k ($(PF_NOTES[k]))" for k in keys(src) if haskey(PF_NOTES, k) && !(k == "solve_algo" && uses_bytecode(m))]
         (!uses_bytecode(m) && haskey(src, "simul.steady_solve_algo")) && push!(notes, "simul.steady_solve_algo (steady_solve_algo: JDyn has one steady-state solver)")
         other = sort([k for k in keys(src) if !haskey(PF_DEFAULTS, k) && !haskey(PF_NOTES, k) && !(k in COSMETIC) && k != "stack_solve_algo"])
         isempty(notes) && isempty(other) ||
@@ -1702,7 +1707,7 @@ function _pf_core_bytecode(s::PFSim, endo, exo, ss, xss, periods, cp)
         throw(ArgumentError("perfect_foresight_solver: option endogenous_terminal_period is not available with the bytecode option"))
     end
     if _pf_cp_active(cp)
-        algo in (0:3..., 6:10...) || throw(PerfectForesightError("perfect_foresight_controlled_paths or shock_paths+exogenize is only available with stack_solve_algo option equal to 0, 1, 2, 3, 6, 7, 8, 9, 10"))
+        algo in vcat(0:3, 6:10) || throw(PerfectForesightError("perfect_foresight_controlled_paths or shock_paths+exogenize is only available with stack_solve_algo option equal to 0, 1, 2, 3, 6, 7, 8, 9, 10"))
         throw(PerfectForesightError("perfect_foresight_controlled_paths or shock_paths+exogenize is not available with the bytecode option"))
     end
     algo in (8, 9, 10) && throw(ArgumentError("perfect_foresight_solver: bytecode is not compatible with stack_solve_algo=$algo"))

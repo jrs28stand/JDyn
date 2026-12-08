@@ -58,7 +58,7 @@ function bytecode_library()
                 _bytecode_fns[] = (reset=Libdl.dlsym(h, :jdyn_mx_reset), double=Libdl.dlsym(h, :jdyn_mx_double),
                                    logical=Libdl.dlsym(h, :jdyn_mx_logical), string=Libdl.dlsym(h, :jdyn_mx_string),
                                    cell=Libdl.dlsym(h, :jdyn_mx_cell), cell_set=Libdl.dlsym(h, :jdyn_mx_cell_set),
-                                   struct=Libdl.dlsym(h, :jdyn_mx_struct), struct_set=Libdl.dlsym(h, :jdyn_mx_struct_set),
+                                   mkstruct=Libdl.dlsym(h, :jdyn_mx_struct), struct_set=Libdl.dlsym(h, :jdyn_mx_struct_set),
                                    info=Libdl.dlsym(h, :jdyn_mx_info), data=Libdl.dlsym(h, :jdyn_mx_data),
                                    nfields=Libdl.dlsym(h, :jdyn_mx_nfields), fieldname=Libdl.dlsym(h, :jdyn_mx_fieldname),
                                    nel=Libdl.dlsym(h, :jdyn_mx_nel), fieldvalue_at=Libdl.dlsym(h, :jdyn_mx_fieldvalue_at),
@@ -99,7 +99,7 @@ function _mx(f, v)
         A = Vector{Float64}(v)
         ccall(f.double, Ptr{Cvoid}, (Cint, Cint, Ptr{Float64}), length(A), 1, A)
     elseif v isa AbstractDict
-        s = ccall(f.struct, Ptr{Cvoid}, ())
+        s = ccall(f.mkstruct, Ptr{Cvoid}, ())
         for (k, x) in v
             ccall(f.struct_set, Cvoid, (Ptr{Cvoid}, Cstring, Ptr{Cvoid}), s, String(k), _mx(f, x))
         end

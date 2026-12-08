@@ -16,7 +16,7 @@ function back_subst_lbj(c::Matrix{Float64}, ny::Int, iyf::Vector{Int}, periods::
     ir = (periods-2)*ny .+ (1:ny)
     irf = iyf .+ (periods - 1) * ny
     for _ in 2:periods
-        c[ir, nrc] = c[ir, nrc] - vec(_lbj_mul(c[ir, 1:nyf], reshape(c[irf, nrc], :, 1)))
+        nyf > 0 && (c[ir, nrc] = c[ir, nrc] - vec(_lbj_mul(c[ir, 1:nyf], reshape(c[irf, nrc], :, 1))))
         ir = ir .- ny
         irf = irf .- ny
     end
@@ -63,7 +63,7 @@ function sim1_lbj(m::Model, endo::Matrix{Float64}, exo::Matrix{Float64}, periods
             d1, jacobian, jfull = dynamicmodel(endo, exo, it)
             cp === nothing || (jacobian = _lbj_controlled_columns(jacobian, jfull, cp, it - lag, periods, lli, nyp, ny))
             jacobian = hcat(jacobian[:, iz], -d1)
-            jacobian[:, cols_sf] = jacobian[:, cols_sf] - _lbj_mul(Matrix{Float64}(jacobian[:, isp]), c[icp, :])
+            nyp > 0 && (jacobian[:, cols_sf] = jacobian[:, cols_sf] - _lbj_mul(Matrix{Float64}(jacobian[:, isp]), c[icp, :]))
             ic = ic .+ ny
             icp = icp .+ ny
             c[ic, :] = _lbj_solve(jacobian[:, is], jacobian[:, isf1])
