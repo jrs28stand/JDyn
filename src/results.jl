@@ -953,6 +953,7 @@ function _dynare(modfile::AbstractString, @nospecialize(output), @nospecialize(s
         ws.oo_.steady_state = zeros(m.n_endo, 1)           # the driver's `oo_.steady_state = zeros(endo_nbr, 1)`; initval and steady fill it
         ws.oo_.exo_steady_state = zeros(m.n_exo, 1)
         rdb === true && _setpath!(ws.options_, "replicate_dynare_bugs", true)
+        rdb === true && (m.matlab_options["replicate_dynare_bugs"] = true)      # the steady-state and Ramsey solvers read it from the model
         ws.state[:matlab_options] = Dict{String,Any}()
         ws.state[:modfile] = abspath(modfile)
         _install_estimation_globals!(ws)

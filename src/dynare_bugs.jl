@@ -94,7 +94,7 @@ const DYNARE_BUGS = DynareBug[
         "optimization/csolve.m (called by the OccBin inversion filter)",
         "test/test_occbin_estimation.jl (each evaluation draws from its own generator)."),
     DynareBug("backward-initial-guess-redraw", "dynare_solve: the repair of a non-evaluable initial guess redraws the non-zero entries",
-        "with solve_randomize_initial_guess (true by default) dynare_solve redraws find(x), the NON-ZERO entries (NaN included), although both its comments say the variables at their default value (0): that overwrites the user's starting values and keeps the zeros that usually cause the failure (almost certainly find(x) for find(~x)).",
+        "with solve_randomize_initial_guess (true by default) dynare_solve redraws find(x), the NON-ZERO entries (NaN included), although both its comments say the variables at their default value (0): that overwrites the user's starting values and keeps the zeros that usually cause the failure (almost certainly find(x) for find(~x)). It reaches every dynare_solve call: steady states (also the block solves), the Ramsey steady state and the backward-model period solves.",
         "redraws the entries at the default value 0, as Dynare's comments intend, together with any non-finite entries (a JDyn addition: a NaN or Inf entry could otherwise never be repaired); all entries if there are none.",
         "dynare_solve.m",
         "test/test_dynare_bugs.jl (index choice); test/test_gaps_backward.jl."),
