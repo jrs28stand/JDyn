@@ -154,8 +154,12 @@ end
 `lyapunov_symm.m` (method 0) with Octave's operators: x = a x a' + b for the stationary part (the unit roots, |eig| > 2 - qz_criterium,
 are ordered first by ordschur and left out, as Dynare does).
 """
-function lyapunov_symm_octave(a::AbstractMatrix{Float64}, b::AbstractMatrix{Float64}; qz_criterium=1 + 1e-6, lyapunov_complex_threshold=1e-15)
-    size(a, 1) == 1 && return fill(b[1] / (1 - a[1] * a[1]), 1, 1)
+lyapunov_symm_octave(a::AbstractMatrix{Float64}, b::AbstractMatrix{Float64}; qz_criterium=1 + 1e-6, lyapunov_complex_threshold=1e-15) =
+    first(lyapunov_symm_octave_xu(a, b; qz_criterium=qz_criterium, lyapunov_complex_threshold=lyapunov_complex_threshold))
+
+"`[x, u] = lyapunov_symm(...)` (method 0) in Octave mode: `u` holds the Schur vectors of the unit roots (`U(:,1:k)`)."
+function lyapunov_symm_octave_xu(a::AbstractMatrix{Float64}, b::AbstractMatrix{Float64}; qz_criterium=1 + 1e-6, lyapunov_complex_threshold=1e-15)
+    size(a, 1) == 1 && return fill(b[1] / (1 - a[1] * a[1]), 1, 1), zeros(1, 0)
     U, T = oschur(a)
     e1 = abs.(oordeig(T)) .> 2 - qz_criterium
     k = count(e1)
@@ -207,7 +211,7 @@ function lyapunov_symm_octave(a::AbstractMatrix{Float64}, b::AbstractMatrix{Floa
             omtimes(T[1, 1] .* reshape(T[1, 2:end], 1, :), ocol(x[2:end, 1]))[1]
         x[1, 1] = (B[1, 1] + c) / (1 - T[1, 1] * T[1, 1])
     end
-    omtimes(omtimes(U2, x), U2; tb=true)
+    omtimes(omtimes(U2, x), U2; tb=true), U[:, 1:k]
 end
 
 # ------------------------------------------------------------------------------------------ the model's .m functions

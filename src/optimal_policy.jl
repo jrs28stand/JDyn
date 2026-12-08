@@ -975,11 +975,15 @@ function variance_of_endogenous_variables(m::Model, dr, i_var; Sigma_e=nothing, 
     ns, nspred = cnt.nstatic, cnt.npred + cnt.nboth
     A = Matrix{Float64}(dr["ghx"])[ns+1:ns+nspred, :]
     B = Matrix{Float64}(dr["ghu"])[ns+1:ns+nspred, :]
-    vx, u = lyapunov_symm(A, B * Sigma * transpose(B); qz_criterium=JDyn.qz_criterium(m, qz_criterium))
+    # Octave mode: Octave's products ((B*Sigma_e)*B', (ghx*vx)*ghx' are xgemm with a transposed operand) and lyapunov_symm.m
+    oct = octave_exact()
+    mul(X, Y; tb=false) = oct ? omtimes(X, Y; tb=tb) : (tb ? X * transpose(Y) : X * Y)
+    vx, u = lyapunov_symm(A, mul(mul(B, Sigma), B; tb=true); qz_criterium=JDyn.qz_criterium(m, qz_criterium))
     n = length(i_var)
-    i_stat = size(u, 2) > 0 ? findall(i -> any(abs.((ghx*u)[i, :]) .< schur_vec_tol), 1:n) : collect(1:n)
+    i_stat = size(u, 2) > 0 ? findall(i -> any(abs.(mul(ghx, u)[i, :]) .< schur_vec_tol), 1:n) : collect(1:n)
     out = fill(Inf, n, n)
-    out[i_stat, i_stat] = ghx[i_stat, :] * vx * transpose(ghx[i_stat, :]) + ghu[i_stat, :] * Sigma * transpose(ghu[i_stat, :])
+    gx, gu = ghx[i_stat, :], ghu[i_stat, :]
+    out[i_stat, i_stat] = mul(mul(gx, vx), gx; tb=true) + mul(mul(gu, Sigma), gu; tb=true)
     out
 end
 
@@ -1043,8 +1047,17 @@ function OSRProblem(m::Model, param_names, order::Int; replicate_dynare_bugs=fal
     OSRProblem(m, String.(param_names), Int[m.ip[p] for p in param_names], order, use_planner, i_var, W, p0, qz_criterium(m), replicate_dynare_bugs)
 end
 
+"Debugging hook: called as `f(x, loss, info)` after every OSR objective evaluation; nothing by default."
+const _OSR_TRACE = Ref{Any}(nothing)
+
 "`(loss, info)` as osr.objective returns them (loss 1e8 and info[4] the penalty on failure)."
 function (pr::OSRProblem)(x::AbstractVector)
+    r = _osr_eval(pr, x)
+    _OSR_TRACE[] === nothing || _OSR_TRACE[](copy(x), r[1], r[2])
+    r
+end
+
+function _osr_eval(pr::OSRProblem, x::AbstractVector)
     m = pr.m
     p = copy(pr.params0)
     p[pr.i_params] = x
@@ -1058,8 +1071,10 @@ function (pr::OSRProblem)(x::AbstractVector)
     loss = if !pr.use_planner
         inv = zeros(Int, m.n_endo); inv[Int.(dr["order_var"])] .= 1:m.n_endo
         vx = variance_of_endogenous_variables(m, dr, inv[pr.i_var]; qz_criterium=pr.qz)
-        nz = pr.W .!= 0                        # sparse weights: 0 * Inf does not occur
-        sum(pr.W[nz] .* vx[nz])
+        # weights(:)'*vx(:) with sparse weights: 0 * Inf does not occur, and Octave accumulates the products of the nonzeros
+        # sequentially in column-major order (Julia's sum reassociates from 16 terms on)
+        nz = pr.W .!= 0
+        _ssum(pr.W[nz] .* vx[nz])
     else
         -evaluate_planner_objective(m, dr; order=pr.order, ramsey=false, discretionary=false, params=p,
                                     replicate_dynare_bugs=pr.replicate_dynare_bugs).unconditional

@@ -16,6 +16,9 @@ function lyapunov_symm(a::AbstractMatrix, b::AbstractMatrix; qz_criterium=QZ_CRI
     n0 = size(a, 1)
     n0 == 0 && return zeros(0, 0), zeros(0, 0)
     n0 == 1 && return b ./ (1.0 .- a .* a), zeros(1, 0)
+    if octave_exact() && eltype(a) == Float64 && eltype(b) == Float64
+        return lyapunov_symm_octave_xu(Matrix{Float64}(a), Matrix{Float64}(b); qz_criterium=qz_criterium, lyapunov_complex_threshold=complex_threshold)
+    end
     thr = 2.0 - qz_criterium
     F = schur(Matrix{Float64}(a))
     sel = abs.(F.values) .> thr
