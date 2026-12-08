@@ -248,7 +248,8 @@ const PF_STACKED = Dict(
         base = pf_solve(m)
         @test base.info["tolf"] == 1e-8 == Float64(r["tolf"])           # tolf read from the .mod file
         tight = pf_solve(m; tolf=1e-13)
-        @test tight.iterations == base.iterations + 1 && tight.max_residual < 1e-13
+        # (with the terminal steady state as Dynare's solver leaves it, at its tolerance, the default run may already be below 1e-13)
+        @test tight.iterations >= base.iterations && tight.max_residual < 1e-13
         @test pf_solve(m; tol=1e-13).iterations == tight.iterations     # the older keyword
         @test_throws PerfectForesightError pf_solve(m; maxit=2, no_homotopy=true)
         short = pf_solve(m; periods=40)

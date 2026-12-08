@@ -32,7 +32,7 @@ const _SM_DEFAULTS = Dict{String,Any}("datafile" => nothing, "first_obs" => 1, "
     "kalman_algo" => 0, "kalman_tol" => 1e-10, "diffuse_kalman_tol" => 1e-6, "qz_criterium" => nothing,
     "filtered_vars" => false, "filter_step_ahead" => nothing, "filter_covariance" => false,
     "smoothed_state_uncertainty" => false, "filter_decomposition" => false, "parameter_set" => "calibration", "varobs" => nothing,
-    "replicate_dynare_bugs" => false, "Harvey_scale_factor" => 10.0,
+    "replicate_dynare_bugs" => false, "Harvey_scale_factor" => 10.0, "lyapunov_db" => false, "lyapunov_srs" => false, "lyapunov_doubling_tol" => 1e-16,
     "use_univariate_smoother_if_singularity_is_detected" => false, "noprint" => false, "heteroskedastic_filter" => false)
 "Set by `_smoother_multivariate` when it stops because F is singular in a stationary period (Dynare's error flag 422)."
 const _SINGULAR_F = Ref(false)
@@ -110,8 +110,9 @@ function _resolve_options(m::Model, user::Dict{String,Any}; extra_kinds=())
     for k in ("kalman_tol", "diffuse_kalman_tol", "Harvey_scale_factor")
         opts[k] = _tonum(_unwrap1(opts[k]))
     end
+    opts["lyapunov_doubling_tol"] = _tonum(_unwrap1(opts["lyapunov_doubling_tol"]))
     for k in ("loglinear", "logdata", "diffuse_filter", "filtered_vars", "filter_covariance", "smoothed_state_uncertainty", "filter_decomposition",
-              "replicate_dynare_bugs")
+              "replicate_dynare_bugs", "lyapunov_db", "lyapunov_srs")
         opts[k] = _flag(_unwrap1(opts[k]))
     end
     opts["datafile"] = _unwrap1(opts["datafile"])
@@ -358,7 +359,7 @@ function _smoother_multivariate(T, Z, R, Q, H, Pinf1, Pstar1, Y, di, nk, kalman_
         rr = size(R, 2)
         decomp = zeros(nk, mm, rr, smpl + nk)
         ZRQinv = inv(Z * (R * Matrix(qvec ? Qv[:, :, 1] : Q) * R') * Z')
-        for t in max(d, 1)+1:smpl
+        for t in (d == 0 ? 1 : d + 1):smpl          # Dynare: max(d,1):smpl; at t = d (diffuse) its iF / Fi are 0, no contribution
             d_ = di[t]
             isempty(d_) && continue
             ZZ = Z[d_, :]
@@ -573,7 +574,7 @@ function _smoother_univariate(T, Z, R, Q, Hd, Pinf1, Pstar1, Y, di, nk, kalman_t
         rr = size(R, 2)
         decomp = zeros(nk, mm, rr, smpl + nk)
         ZRQinv = inv(Z * QQ * Z')
-        for t in max(d, 1)+1:smpl
+        for t in (d == 0 ? 1 : d + 1):smpl          # Dynare: max(d,1):smpl; at t = d (diffuse) its iF / Fi are 0, no contribution
             ri_d = zeros(mm)
             for i in reverse(di[t])
                 if Fi[i, t] > kalman_tol
@@ -783,7 +784,7 @@ function _fis_state(m::Model, state_var, ys, params, loglinear)
         i = m.ie[d["var"]]
         i in states || continue
         val = Float64(_value(m, rstrip(string(d["value"]), ';'); locals=locals))
-        a[i] = loglinear ? log(val) - ys[i] : val - ys[i]
+        a[i] = loglinear ? _mlog(val) - ys[i] : val - ys[i]
     end
     a
 end
@@ -850,6 +851,13 @@ function _smooth_linear(m::Model, data=nothing; sol=nothing, estimation=nothing,
         for k in _FROM_ESTIMATION
             haskey(user, k) || (haskey(est.options, k) && est.options[k] !== nothing && (user[k] = est.options[k]))
         end
+    end
+    # DSGE-VAR: dynare_estimation_init.m builds dataset_ with makedataset(options_, dsge_var*dsge_varlag): the sample starts dsge_varlag
+    # observations before first_obs, and the smoother after the estimation runs on that extended sample (nobs + dsge_varlag periods)
+    if est !== nothing && reuse === nothing && dsge_var_active(est) && !haskey(kw, :first_obs) && !haskey(kw, :nobs)
+        nl = Int(est.options["dsge_varlag"])
+        user["first_obs"] = Int(user["first_obs"]) - nl
+        user["nobs"] = est.nobs + nl
     end
     reuse === nothing || (est = nothing)
     opts = _resolve_options(m, user)
@@ -927,7 +935,7 @@ function _smooth_linear(m::Model, data=nothing; sol=nothing, estimation=nothing,
         end
         if loglinear && !opts["logdata"]
             any(x -> !isnan(x) && x <= 0, raw) && throw(SmootherError("loglinear without logdata: the data contain non-positive values"))
-            raw = log.(raw)
+            raw = _mlog.(raw)
         end
         nob = opts["nobs"] === nothing ? size(raw, 1) - first + 1 : opts["nobs"]
         (first < 1 || nob < 1 || first - 1 + nob > size(raw, 1)) &&
@@ -940,7 +948,7 @@ function _smooth_linear(m::Model, data=nothing; sol=nothing, estimation=nothing,
     if prefilter
         any(c -> abs(c) > 1e-9, const_all[mf]) &&
             throw(SmootherError("prefilter=1 is inconsistent with observed variables that have a non-zero steady state (same check as Dynare)"))
-        obs_const = Float64[(c = filter(!isnan, obs[:, j]); isempty(c) ? 0.0 : sum(c) / length(c)) for j in 1:pp]
+        obs_const = Float64[(c = filter(!isnan, obs[:, j]); isempty(c) ? 0.0 : _ssum(c) / length(c)) for j in 1:pp]
     end
     trend_coeff = _trend_coefficients(m, varobs, params)
     with_trend = trend_coeff !== nothing
@@ -963,7 +971,9 @@ function _smooth_linear(m::Model, data=nothing; sol=nothing, estimation=nothing,
     expanded = false
     if lik_init == 1
         algo = algo == 2 ? 2 : 1
-        Pstar = lyapunov_symm(G, Hs * Q * Hs'; qz_criterium=qz, complex_threshold=Float64(solver_option(m, "lyapunov_complex_threshold", 1e-15)))[1]
+        Pstar = lyapunov_solver(Matrix{Float64}(G), Matrix{Float64}(Hs), Matrix{Float64}(Q), Matrix{Float64}(Hs * Q * Hs');
+                                db=opts["lyapunov_db"], srs=opts["lyapunov_srs"], doubling_tol=opts["lyapunov_doubling_tol"], qz_criterium=qz,
+                                lyapunov_complex_threshold=Float64(solver_option(m, "lyapunov_complex_threshold", 1e-15)), oct=false)
     elseif lik_init == 2
         opts["Harvey_scale_factor"] == 0 && throw(SmootherError("Harvey_scale_factor=0 is not implemented"))
         algo = algo == 2 ? 2 : 1

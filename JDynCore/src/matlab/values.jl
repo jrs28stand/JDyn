@@ -276,9 +276,17 @@ function _pow(x::Float64, y::Float64)
     if x < 0 && isinf(y)
         return abs(x) == 1 ? 1.0 : (abs(x) > 1 ? (y > 0 ? Inf : 0.0) : (y > 0 ? 0.0 : Inf))
     end
-    x^y
+    _gpow(x, y)                                  # Octave's std::pow (glibc), also for y = 2 with a scalar x
 end
-power(a, b) = _ew(_pow, a, b)
+# Octave's elem_xpow (xpow.cc): an array raised to the scalar 2 is x*x element by element, to -1 is 1/x; everything else is std::pow
+# (a 1x1 value is a scalar for Octave, whose x^2 is pow(x, 2)).
+function power(a, b)
+    if !(a isa Real) && b isa Real && !is_nd(a) && (b == 2.0 || b == -1.0)
+        x = farr(a)
+        length(x) != 1 && return ret(b == 2.0 ? x .* x : 1.0 ./ x)
+    end
+    _ew(_pow, a, b)
+end
 
 function mtimes(a, b)
     (a isa Real || b isa Real) && return times(a, b)

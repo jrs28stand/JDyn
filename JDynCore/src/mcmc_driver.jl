@@ -51,6 +51,14 @@ function _mh_covariance(prev::MCMCResult)
     mu, (Xc' * Xc) ./ N
 end
 
+# The bounds the samplers check proposals against when none are given: the prior support (`set_mcmc_prior_bounds`, what the manual says); with
+# `replicate_dynare_bugs` Dynare's stale `posterior_sampler_options.bounds`, the prior support intersected with the estimated_params bounds.
+function _sampler_default_bounds(est::Estimation, mlb, mub, replicate::Bool)
+    differs = any(est.lb .!= mlb) || any(est.ub .!= mub)
+    differs && dynare_bug("mcmc-estimated-params-bounds", replicate)
+    replicate ? (copy(est.lb), copy(est.ub)) : (copy(mlb), copy(mub))
+end
+
 """
     sample_mcmc(est; method, replic, nblocks, mode, cov, jscale, seed, x0, drop, init_scale_factor, jumping_covariance, previous,
                 rng, sampler_options, tune_jscale, tune_guess, sampler_bounds, kernel_bounds, rotation, modes) -> MCMCResult
@@ -62,14 +70,15 @@ Dynare's chain samplers (`posterior_sampler.m`): `method` (default the `posterio
 setting): with `:octave` the chains are Dynare's draw for draw. `mode` is a ModeResult (or a vector; `cov` gives the proposal
 covariance then), `previous` an MCMCResult whose chains are continued (`load_mh_file`; with `:octave` the stored generator states of
 `previous.info[:last_seeds]` are used). `sampler_bounds` / `kernel_bounds` replace the bounds proposals are checked against
-(default `est.lb/est.ub`) and the bounds of the posterior kernel (the prior support with `prior_trunc`); with `prior_trunc > 0`
+(default the prior support; with `replicate_dynare_bugs` Dynare's `est.lb/est.ub`) and the bounds of the posterior kernel (the prior support with `prior_trunc`); with `prior_trunc > 0`
 Dynare's bounds come from Octave's inverse CDFs, which differ from JDyn's by up to about 1e-8 (relative), so replays of Dynare's chains
 may pass Dynare's. `tune_jscale` is the target acceptance rate of `mh_tune_jscale`.
 """
 function sample_mcmc(est::Estimation; method=nothing, replic=nothing, nblocks=nothing, mode=nothing, cov=nothing, jscale=nothing,
                      seed=0, x0=nothing, drop=nothing, init_scale_factor=nothing, jumping_covariance=nothing, previous=nothing,
                      rng=nothing, sampler_options=nothing, tune_jscale=nothing, tune_guess=nothing, tune_rng=nothing,
-                     sampler_bounds=nothing, kernel_bounds=nothing, rotation=nothing, modes=nothing, mode_compute_ran=false, snapshots=nothing)
+                     sampler_bounds=nothing, kernel_bounds=nothing, rotation=nothing, modes=nothing, mode_compute_ran=false, snapshots=nothing,
+                     replicate_dynare_bugs::Bool=false)
     o = est.options
     is_bayesian(est.prior) || throw(EstimationError("the sampler needs priors"))
     method = String(method === nothing ? get(o, "posterior_sampling_method", RWMH) : method)
@@ -82,7 +91,7 @@ function sample_mcmc(est::Estimation; method=nothing, replic=nothing, nblocks=no
     drop = drop === nothing ? o["mh_drop"] : Float64(drop)
     trunc = o["prior_trunc"]
     mlb, mub = kernel_bounds === nothing ? prior_bounds(est.prior, trunc) : (Float64.(kernel_bounds[1]), Float64.(kernel_bounds[2]))
-    slb, sub = sampler_bounds === nothing ? (copy(est.lb), copy(est.ub)) : (Float64.(sampler_bounds[1]), Float64.(sampler_bounds[2]))
+    slb, sub = sampler_bounds === nothing ? _sampler_default_bounds(est, mlb, mub, replicate_dynare_bugs) : (Float64.(sampler_bounds[1]), Float64.(sampler_bounds[2]))
     method == SLICE && (any(isinf, slb) || any(isinf, sub)) && throw(EstimationError("The option \"slice\" is inconsistent with prior_trunc=0."))
     logpost(x) = try
         Float64(log_posterior(est, x; bounds=(mlb, mub)))
@@ -114,7 +123,7 @@ function sample_mcmc(est::Estimation; method=nothing, replic=nothing, nblocks=no
     function mode_covariance()
         cov !== nothing && return Matrix{Float64}(cov)
         (inv_h === nothing && jcov == "hessian") && throw(EstimationError("check_posterior_sampler_options:: I cannot start the MCMC because the Hessian of the posterior kernel at the mode was not computed or there is no previous MCMC to load"))
-        set_mcmc_jumping_covariance(inv_h, npar, jcov, est)
+        set_mcmc_jumping_covariance(inv_h, npar, jcov, est; replicate_dynare_bugs=replicate_dynare_bugs)
     end
     V = nothing
     prior_start = false
@@ -177,7 +186,7 @@ function sample_mcmc(est::Estimation; method=nothing, replic=nothing, nblocks=no
         d = Matrix{Float64}(previous.info[:proposal_chol])
         js = Float64.(previous.info[:jscale_vector]); base = Float64(previous.info[:jscale])
     elseif V !== nothing
-        d = Matrix(cholesky(Symmetric(V)).U)
+        d = octave_exact() ? ochol(Matrix{Float64}(V)) : Matrix(cholesky(Symmetric(V)).U)       # d = chol(vv)
     end
     # mh_tune_jscale (dynare_estimation_1.m: before the sampler; always with the default normal rwmh proposal and the global streams)
     target = tune_jscale === nothing ? _tune_target(o) : tune_jscale
@@ -213,8 +222,8 @@ function sample_mcmc(est::Estimation; method=nothing, replic=nothing, nblocks=no
         for j in 1:nblocks
             valid = false; init_iter = 0; trial = 1
             while !valid && trial <= 10
-                cand = d === nothing ? prior_draw(est.prior, mlb, mub, init_rng) :
-                       rand_multivariate_normal(init_rng, xmode, d .* (factor * base))
+                cand = d === nothing ? (kind == :octave ? prior_draw_dynare : prior_draw)(est.prior, mlb, mub, init_rng) :
+                       rand_multivariate_normal(init_rng, xmode, (d .* factor) .* base)     # d*mh_init_scale_factor*mh_jscale, left to right
                 if all(cand .>= mlb) && all(cand .<= mub)
                     lp = logpost(cand)
                     if isfinite(lp)
@@ -245,7 +254,8 @@ function sample_mcmc(est::Estimation; method=nothing, replic=nothing, nblocks=no
     for j in 1:nblocks
         r = chain_rng[j]
         x = copy(starts[j, :]); lp = lp0[j]
-        pdraw = () -> prior_draw(est.prior, mlb, mub, r)
+        # Dynare's draws (prior_draw.m: gamrnd/betarnd through randg, replayed from a recording) on Octave's stream
+        pdraw = () -> (kind == :octave ? prior_draw_dynare : prior_draw)(est.prior, mlb, mub, r)
         for t in 1:replic
             a = 1.0; ne = 1.0
             if method == SLICE

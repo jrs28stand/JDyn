@@ -39,7 +39,10 @@ the default or tighter, cycle and logarithmic reduction agree with QZ to 4e-15 (
 const VALUE_OK = Dict{String,Function}(
     "fsolve_options" => _fsolve_options_harmless,
     "dr_cycle_reduction_tol" => _at_most(1e-7), "dr_cycle_reduction_maxiter" => _at_least(100),
-    "dr_logarithmic_reduction_tol" => _at_most(1e-12), "dr_logarithmic_reduction_maxiter" => _at_least(100))
+    "dr_logarithmic_reduction_tol" => _at_most(1e-12), "dr_logarithmic_reduction_maxiter" => _at_least(100),
+    # markowitz is read by the bytecode solvers only (mex/sources/bytecode: the pivot threshold of solve_algo=5); steady(solve_algo=5,
+    # markowitz=50) moves Octave's steady state by 1.2e-13 (pydyn), which JDyn's Newton solve does not reproduce: any other value than the default is refused
+    "markowitz" => (v -> (x = v isa Real ? Float64(v) : tryparse(Float64, string(v)); x !== nothing && x == 0.5)))
 "lyapunov=fixed_point at its default tolerance is 1.6e-8 away from the doubling algorithm (pydyn, Octave): refused. doubling and square_root_solver agree to 6e-13."
 const ALWAYS_REFUSED = ("lyapunov_fp", "lyapunov_fixed_point_tol")
 
@@ -71,7 +74,8 @@ function _promote!(st, ks)
     OPTION_SPECS[st] = (honoured=o, harmless=h, refused=r)
 end
 _promote!("estimation", ["fast_kalman_filter", "conditional_likelihood.status", "convergence.geweke.geweke_interval", "convergence.geweke.taper_steps",
-                         "convergence.rafterylewis.indicator", "convergence.rafterylewis.qrs", "convergence.brooksgelman.plotrows", "additional_optimizer_steps", "no_init_estimation_check_first_obs"])
+                         "convergence.rafterylewis.indicator", "convergence.rafterylewis.qrs", "convergence.brooksgelman.plotrows", "additional_optimizer_steps", "no_init_estimation_check_first_obs",
+                         "lyapunov_db", "lyapunov_srs", "lyapunov_doubling_tol"])
 
 # markowitz changes the static solve of a bytecode model (the MEX file's solve_algo=5 Markowitz pivoting): src/bytecode.jl reads it
 _promote!("steady", ["markowitz"])
@@ -110,6 +114,7 @@ function refused_options(statement::AbstractString, options)
             known = key in OPTION_SPECS[statement].refused
             if haskey(VALUE_OK, key)
                 why = key == "fsolve_options" ? "fsolve options other than Display, AutoScaling, ... can move the solution" :
+                      key == "markowitz" ? "markowitz is the pivot threshold of Dynare's bytecode sparse solver (solve_algo=5), which JDyn does not run; the default value 0.5 is accepted" :
                       "JDyn solves with QZ; a value looser than Dynare's default would make Dynare's stored solution differ from it"
             elseif known
                 why = _reason(key)

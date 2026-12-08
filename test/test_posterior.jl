@@ -180,7 +180,7 @@ end
         end
         P = Matrix(r["sm_params"]); size(P, 2) == length(est.names) || (P = reshape(P, :, length(est.names)))
         res = with_logger(NullLogger()) do
-            JDyn.posterior_smoother_statistics(est; params=P, keep_draws=true)
+            JDyn.posterior_smoother_statistics(est; params=P, keep_draws=true, replicate_dynare_bugs=true)
         end
         @test res.var_names == String.(split(r["sm_varlist"], ";"))
         pidx = Int.(vec(r["pidx"]))

@@ -64,13 +64,13 @@ function exo_det_decision_rules(m::Model, dr; length=nothing)
     M2 = M1 * f1
     L = length === nothing ? exo_det_length(m) : Int(length)
     ghud = Matrix{Float64}[]
-    L > 0 && push!(ghud, -M1 * fudet)
+    push!(ghud, -M1 * fudet)                          # `dr.ghud{1} = ...` also grows the empty cell of exo_det_length = 0 to one element
     for i in 1:L-1
         push!(ghud, -M2 * ghud[i][n-nsfwrd+1:n, :])
     end
     dr["exo_det_length"] = L
     dr["ghud"] = ghud
-    if order == 2 && L > 0
+    if order == 2
         H = _dense_derivs(m, 2, ys)
         kk1 = vcat(ov[nstatic+1:nstatic+nspred], n .+ ov[icurr], 2n .+ ov[nstatic+npred+1:nstatic+npred+nsfwrd], 3n .+ (1:nx+nxd))
         K = Base.length(kk1)

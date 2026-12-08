@@ -323,7 +323,8 @@ function oinv(A::AbstractMatrix{Float64})
     n = size(A, 1)
     n == 0 && return zeros(0, 0)
     n == 1 && return fill(1.0 / A[1], 1, 1)
-    all(isfinite, A) || return fill(NaN, size(A))
+    # Octave 8.4 (checked): inv of a matrix with a NaN is all NaN, with an Inf (and no NaN) all Inf (rcond 0)
+    all(isfinite, A) || return fill(any(isnan, A) ? NaN : Inf, size(A))
     n < _OLA_KMAX + 1 || return inv(A)
     iA = octave_inv_det_rcond(A, true)[3]
     iA === nothing ? fill(Inf, size(A)) : iA
@@ -470,4 +471,58 @@ function ochol(A::AbstractMatrix{Float64})
     R, info = _rpotrf(Matrix(UpperTriangular(A)), 'U')
     info == 0 || throw(LinearAlgebra.PosDefException(Int(info)))
     Matrix(UpperTriangular(R))
+end
+
+# ------------------------------------------------------------------------------------------ dgemm with beta = 1, SLICOT
+"`C + op(A) * op(B)` by the reference `dgemm` with `beta = 1` (each column of C accumulates the products in place, as a Fortran caller such as Dynare's `matmul_add` gets it)."
+function _rdgemm_acc(ta::Char, tb::Char, A::AbstractMatrix{Float64}, B::AbstractMatrix{Float64}, C::AbstractMatrix{Float64})
+    A = Matrix{Float64}(A); B = Matrix{Float64}(B); C = Matrix{Float64}(C)
+    m = ta == 'T' ? size(A, 2) : size(A, 1)
+    k = ta == 'T' ? size(A, 1) : size(A, 2)
+    n = tb == 'T' ? size(B, 1) : size(B, 2)
+    (m == 0 || n == 0) && return C
+    ccall(_rsym(:dgemm_), Cvoid, (Ref{UInt8}, Ref{UInt8}, _BI, _BI, _BI, _BD, Ptr{Float64}, _BI, Ptr{Float64}, _BI, _BD, Ptr{Float64}, _BI, Csize_t, Csize_t),
+          UInt8(ta), UInt8(tb), m, n, k, 1.0, A, max(1, size(A, 1)), B, max(1, size(B, 1)), 1.0, C, max(1, m), 1, 1)
+    C
+end
+
+# SLICOT's SB03OD (what the Octave control package's dlyapchol calls) from the system libslicot, opened in a namespace of its own like the
+# reference LAPACK above, so that its BLAS/LAPACK are the reference libraries.
+const _SLICOT = Ref{Any}(nothing)
+function _slicot_sym(s::Symbol)
+    if _SLICOT[] === nothing
+        _SLICOT[] = false
+        for nm in ("/usr/lib/x86_64-linux-gnu/libslicot.so.0", "/usr/lib/aarch64-linux-gnu/libslicot.so.0", "libslicot.so.0")
+            h = ccall(:dlmopen, Ptr{Cvoid}, (Clong, Cstring, Cint), -1, nm, 1)
+            h == C_NULL || (_SLICOT[] = h; break)
+        end
+    end
+    _SLICOT[] === false && return C_NULL
+    _reflib_sym(_SLICOT[], s)
+end
+
+"""
+    sb03od_discrete(A, B) -> (U, scale, info) | nothing
+
+The control package's `dlyapchol(A, B)`: `__sl_sb03od__(A.', B.', true)`, SB03OD with DICO='D', FACT='N', TRANS='N'; `U'*U` solves
+`A*U'*U*A' - U'*U = -scale^2 * B*B'` (U upper triangular). `nothing` when libslicot or the reference LAPACK is not there.
+"""
+function sb03od_discrete(A::AbstractMatrix{Float64}, B::AbstractMatrix{Float64})
+    ref_available() || return nothing
+    f = _slicot_sym(:sb03od_)
+    f == C_NULL && return nothing
+    a = Matrix{Float64}(permutedims(A))
+    b0 = Matrix{Float64}(permutedims(B))                # m x n
+    n = size(a, 1); m = size(b0, 1)
+    ldb = max(1, n, m)
+    b = zeros(ldb, n); b[1:m, :] = b0
+    q = zeros(max(1, n), n)
+    wr = zeros(max(n, 1)); wi = zeros(max(n, 1))
+    ldwork = max(1, 4 * n + min(m, n))
+    dwork = zeros(ldwork)
+    scale = Ref{Float64}(0.0); info = Ref{Int32}(0)
+    ccall(f, Cvoid, (Ref{UInt8}, Ref{UInt8}, Ref{UInt8}, _BI, _BI, Ptr{Float64}, _BI, Ptr{Float64}, _BI, Ptr{Float64}, _BI, Ref{Float64},
+                     Ptr{Float64}, Ptr{Float64}, Ptr{Float64}, _BI, Ref{Int32}, Csize_t, Csize_t, Csize_t),
+          UInt8('D'), UInt8('N'), UInt8('N'), n, m, a, max(1, n), q, max(1, n), b, ldb, scale, wr, wi, dwork, ldwork, info, 1, 1, 1)
+    Matrix{Float64}(b[1:n, 1:n]), scale[], Int(info[])
 end

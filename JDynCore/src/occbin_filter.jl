@@ -268,10 +268,10 @@ function csolve(fun, x0::AbstractVector, gradfun, crit, itmax; rng=Random.defaul
                 fill(NaN, nv)
             end
         end
-        randomize && (dx0 = norm(x) ./ randn(rng, nv))
+        randomize && (dx0 = _vnorm(x) ./ randn(rng, nv))
         lam = 1.0
         fmin, xmin, afmin = f0, x, af0
-        dxsize = norm(dx0)
+        dxsize = _vnorm(dx0)
         factor, shrink, subdone = 0.6, true, false
         while !subdone
             dx = lam * dx0

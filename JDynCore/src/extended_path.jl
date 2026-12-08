@@ -55,17 +55,17 @@ end
 "The dogleg of trust_region.m (sparse Jacobian `r`)."
 function _ep_dogleg(r::SparseMatrixCSC, b::Vector{Float64}, d::Vector{Float64}, delta::Float64)
     x = _ep_solve(r, b)
-    qnorm = norm(d .* x)
+    qnorm = _vnorm(d .* x)
     qnorm <= delta && return x
     s = (r' * b) ./ d
-    gnorm = norm(s)
+    gnorm = _vnorm(s)
     local alpha, sgnorm
     if gnorm > 0
         s = (s ./ gnorm) ./ d
-        temp0 = norm(r * s)
+        temp0 = _vnorm(r * s)
         sgnorm = gnorm / (temp0 * temp0)
         if sgnorm < delta
-            bnorm = norm(b)
+            bnorm = _vnorm(b)
             temp1 = delta / qnorm
             temp2 = sgnorm / delta
             temp0 = bnorm * bnorm * temp2 / (gnorm * qnorm)
@@ -96,7 +96,7 @@ function _ep_trust_region(fun, x0::Vector{Float64}, tolf, tolx, maxiter, factor=
     r0 = _ep_safe(fun, x)
     r0 === nothing && return x, true
     fval, fjac = r0
-    fnorm = norm(fval)
+    fnorm = _vnorm(fval)
     (_ep_finite(fval) && _ep_finite(fjac)) || return x, true
     fnorm < tolf && return x, false
     fjacnorm_ = Float64[]
@@ -106,14 +106,14 @@ function _ep_trust_region(fun, x0::Vector{Float64}, tolf, tolx, maxiter, factor=
         if it == 1
             fjacnorm_ = copy(fjacnorm)
             fjacnorm_[fjacnorm .< EPS] .= 1.0
-            xnorm = norm(fjacnorm_ .* x)
+            xnorm = _vnorm(fjacnorm_ .* x)
             delta = xnorm > 0 ? xnorm * factor : factor
         else
             fjacnorm_ = max.(0.1 .* fjacnorm_, fjacnorm)
-            xnorm = norm(fjacnorm_ .* x)
+            xnorm = _vnorm(fjacnorm_ .* x)
         end
         p = _ep_dogleg(fjac, fval, fjacnorm_, delta)
-        pnorm = norm(fjacnorm_ .* p)
+        pnorm = _vnorm(fjacnorm_ .* p)
         xx = x .- p
         xold = copy(x)
         ww = fval .- fjac * p
@@ -124,7 +124,7 @@ function _ep_trust_region(fun, x0::Vector{Float64}, tolf, tolx, maxiter, factor=
             continue
         end
         fval1 = r1[1]
-        fnorm1 = norm(fval1)
+        fnorm1 = _vnorm(fval1)
         if fnorm1 < tolf
             x = xx
             errorflag = false
@@ -132,7 +132,7 @@ function _ep_trust_region(fun, x0::Vector{Float64}, tolf, tolx, maxiter, factor=
             continue
         end
         actualreduction = fnorm1 < fnorm ? 1.0 - (fnorm1 / fnorm)^2 : -1.0
-        tt = norm(ww)
+        tt = _vnorm(ww)
         predictedreduction = tt < fnorm ? 1.0 - (tt / fnorm)^2 : 0.0
         ratio = predictedreduction > 0 ? actualreduction / predictedreduction : 0.0
         it == 1 && (delta = min(delta, pnorm))
@@ -150,7 +150,7 @@ function _ep_trust_region(fun, x0::Vector{Float64}, tolf, tolx, maxiter, factor=
         if ratio > 1e-4
             x = xx
             fval = fval1
-            xnorm = norm(fjacnorm_ .* x)
+            xnorm = _vnorm(fjacnorm_ .* x)
             fnorm = fnorm1
         end
         ncslow += 1

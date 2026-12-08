@@ -177,18 +177,30 @@ _urand(r) = rand(r)
 _urand(r, n) = n == 1 ? [rand(r)] : vec(rand(r, n))
 
 "`rand_multivariate_normal.m`: `mean + randn(1,n) * chol_upper`."
-rand_multivariate_normal(r, mean::AbstractVector, chol_upper::AbstractMatrix) = mean .+ vec(transpose(_nrand(r, length(mean))) * chol_upper)
+# randn(1,n) * Sigma_upper_chol is Octave's dgemv('T') (a sequential sum per column): reference order, both modes (small vectors)
+rand_multivariate_normal(r, mean::AbstractVector, chol_upper::AbstractMatrix) =
+    mean .+ _gemv_t(Matrix{Float64}(chol_upper), Vector{Float64}(_nrand(r, length(mean))))
 
 "`rand_multivariate_student.m` (one draw): the normals of the scale are drawn after those of the direction."
 function rand_multivariate_student(r, mean::AbstractVector, chol_upper::AbstractMatrix, df)
     isinteger(df) || throw(EstimationError("rand_multivariate_student: student_degrees_of_freedom must be an integer (randn(1, df))"))
-    z = vec(transpose(_nrand(r, length(mean))) * chol_upper)
+    z = _gemv_t(Matrix{Float64}(chol_upper), Vector{Float64}(_nrand(r, length(mean))))
     w = _nrand(r, Int(df))
-    mean .+ z .* sqrt(df / sum(abs2, w))
+    mean .+ z .* sqrt(df / _osumsq(w))
 end
 
 "`multivariate_normal_pdf.m` (the density, not its log; it underflows to zero where Dynare's does)."
 function multivariate_normal_pdf(x::AbstractVector, mean::AbstractVector, chol_upper::AbstractMatrix, n)
+    if octave_exact()
+        # multivariate_normal_pdf.m in Octave's operations: pow for the scalar powers, triangular solves by dtrtrs (Octave's `\`
+        # of a triangular matrix), (-.5*(X-Mean)) * (...) as a scaled row times a column (ddot), glibc exp
+        U = Matrix{Float64}(chol_upper)
+        dd = Vector{Float64}(x .- mean)
+        v = omldivide(U, omldivide(Matrix{Float64}(transpose(U)), dd))
+        pd = 1.0
+        for i in 1:size(U, 1); pd *= U[i, i]; end
+        return _gpow(2 * pi, -0.5 * n) * _gpow(pd, -1.0) * _gexp(_rddot((-0.5) .* dd, vec(v)))
+    end
     d = x .- mean
     v = UpperTriangular(chol_upper) \ (transpose(UpperTriangular(chol_upper)) \ d)
     (2pi)^(-0.5n) * prod(diag(chol_upper))^(-1) * exp(-0.5 * dot(d, v))
@@ -311,6 +323,8 @@ One draw from the priors truncated to [lb, ub] (`@dprior/draw.m`): uniform prior
 numbers with an OctaveRNG), the others by the inverse CDF of one uniform each (Dynare uses `gamrnd` etc., which cannot be replayed).
 """
 function prior_draw(p::Prior, lb::AbstractVector, ub::AbstractVector, r)
+    # a recording of Octave's randg/rande is active (src/replay.jl): Dynare's own call order and shapes (@dprior/draw.m)
+    replay_current() === nothing || return prior_draw_dynare(p, lb, ub, r)
     n = length(p.shape)
     x = fill(NaN, n)
     oob(idx) = [i for i in idx if x[i] > ub[i] || x[i] < lb[i]]
@@ -346,11 +360,11 @@ function prior_draw(p::Prior, lb::AbstractVector, ub::AbstractVector, r)
             bad = oob(idx)
         end
     end
-    fill_group!(findall(==(2), p.shape), i -> _gaminv(rand(r), p.p6[i], p.p7[i]) + p.p3[i])
-    fill_group!(findall(==(1), p.shape), i -> (p.p4[i] - p.p3[i]) * _betainv(rand(r), p.p6[i], p.p7[i]) + p.p3[i])
-    fill_group!(findall(==(4), p.shape), i -> sqrt(1 / _gaminv(rand(r), p.p7[i] / 2, 2 / p.p6[i])) + p.p3[i])
-    fill_group!(findall(==(6), p.shape), i -> 1 / _gaminv(rand(r), p.p7[i] / 2, 2 / p.p6[i]) + p.p3[i])
-    fill_group!(findall(==(8), p.shape), i -> _wblinv(rand(r), p.p7[i], p.p6[i]) + p.p3[i])
+    fill_group!(findall(==(2), p.shape), i -> _sf_gaminv(rand(r), p.p6[i], p.p7[i]) + p.p3[i])
+    fill_group!(findall(==(1), p.shape), i -> (p.p4[i] - p.p3[i]) * _sf_betainv(rand(r), p.p6[i], p.p7[i]) + p.p3[i])
+    fill_group!(findall(==(4), p.shape), i -> sqrt(1 / _sf_gaminv(rand(r), p.p7[i] / 2, 2 / p.p6[i])) + p.p3[i])
+    fill_group!(findall(==(6), p.shape), i -> 1 / _sf_gaminv(rand(r), p.p7[i] / 2, 2 / p.p6[i]) + p.p3[i])
+    fill_group!(findall(==(8), p.shape), i -> _sf_wblinv(rand(r), p.p7[i], p.p6[i]) + p.p3[i])
     x
 end
 
@@ -361,7 +375,7 @@ end
 `set_mcmc_jumping_covariance.m`: `hessian` keeps the inverse Hessian at the mode, `prior_variance` the inverse of the matrix of
 inverse prior variances, `identity_matrix` the identity, anything else names a .mat file with a matrix `jumping_covariance`.
 """
-function set_mcmc_jumping_covariance(invhess, n::Int, kind::AbstractString, est::Estimation; base_dir=est.model.mod_dir)
+function set_mcmc_jumping_covariance(invhess, n::Int, kind::AbstractString, est::Estimation; base_dir=est.model.mod_dir, replicate_dynare_bugs::Bool=false)
     kind == "hessian" && return invhess
     if kind == "prior_variance"
         any(isinf, est.prior.p2) && throw(EstimationError("dynare_estimation_1: Infinite prior variances detected. You cannot use the prior variances as the proposal density, if some variances are Inf."))
@@ -384,7 +398,10 @@ function set_mcmc_jumping_covariance(invhess, n::Int, kind::AbstractString, est:
         throw(EstimationError("dynare_estimation_1: 'jumping_covariance' matrix (loaded from $kind.mat) must be square and have $n rows and columns!"))
     _ispd(hess) || throw(EstimationError("dynare_estimation_1: Specified 'MCMC_jumping_covariance' is not positive definite!"))
     hsd = sqrt.(diag(hess))
-    inv(hess ./ (hsd * hsd')) ./ (hsd * hsd')
+    inverted = inv(hess ./ (hsd * hsd')) ./ (hsd * hsd')
+    # Dynare reads the file as a Hessian and inverts it, although the manual says it holds the covariance matrix
+    isapprox(inverted, hess; rtol=1e-12, atol=0.0) && return hess
+    dynare_bug("mcmc-jumping-covariance-file", replicate_dynare_bugs) ? inverted : hess
 end
 
 # ---------------------------------------------------------------------------------------------------- tuning the scale
@@ -637,7 +654,7 @@ function multimodal_directions(theta, modes, r)
     n = length(modes)
     dist = [sqrt(sum(abs2, theta .- m)) for m in modes]
     im = argmin(dist)
-    cols = [(modes[j] .- modes[im]) ./ norm(modes[j] .- modes[im]) for j in 1:n if j != im]
+    cols = [(modes[j] .- modes[im]) ./ _vnorm(modes[j] .- modes[im]) for j in 1:n if j != im]
     V1 = reduce(hcat, cols)
     perm = octave_randperm(r, n - 1)
     V1[:, perm]
@@ -679,7 +696,7 @@ function tarb_block(est::Estimation, current0, last_posterior, idx, lb, ub, mlb,
     if any(!isfinite, hmat)
         ih = Matrix{Float64}(I, nx, nx) .* 1e-4
     else
-        ih = try
+        ih = octave_exact() ? oinv(Matrix{Float64}(hmat)) : try
             inv(hmat)
         catch
             fill(Inf, nx, nx)
@@ -688,7 +705,7 @@ function tarb_block(est::Estimation, current0, last_posterior, idx, lb, ub, mlb,
     end
     ihs = (ih .+ ih') ./ 2 == ih ? ih : ih
     cu = try
-        Matrix(cholesky(Hermitian(ihs, :U)).U)
+        octave_exact() ? ochol(Matrix{Float64}(ihs)) : Matrix(cholesky(Hermitian(ihs, :U)).U)       # Octave's chol (dpotrf 'U')
     catch
         chol_SE(ihs)[1]
     end
@@ -709,8 +726,8 @@ function tarb_block(est::Estimation, current0, last_posterior, idx, lb, ub, mlb,
     if lp > -Inf
         fwd = student ? multivariate_student_pdf(prop, xopt, cu, n) : multivariate_normal_pdf(prop, xopt, cu, n)
         bwd = student ? multivariate_student_pdf(start, xopt, cu, n) : multivariate_normal_pdf(start, xopt, cu, n)
-        accprob = lp - last_posterior + log(bwd) - log(fwd)
-        if log(rand(r)) < accprob
+        accprob = lp - last_posterior + _mlog(bwd) - _mlog(fwd)
+        if _mlog(rand(r)) < accprob
             current[idx] = prop
             last_posterior = lp
             accepted = true
