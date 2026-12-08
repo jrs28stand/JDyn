@@ -53,7 +53,8 @@ _msign(x::Float64) = isnan(x) ? NaN : Float64(sign(x))
 "Julia's sin/cos/tan throw a DomainError at ±Inf; MATLAB returns NaN (a real result, not a complex one)."
 _periodic(f) = x -> isinf(x) ? NaN : f(x)
 
-for (n, f) in Dict("exp" => exp, "log" => log, "log2" => log2, "log10" => log10, "sqrt" => sqrt, "abs" => abs,
+# exp, log, log2, log10 are glibc's, as Octave's (src/octave_arith.jl); Julia's differ in the last bit for some arguments
+for (n, f) in Dict("exp" => _mexp, "log" => _mlog, "log2" => _mlog2, "log10" => _mlog10, "sqrt" => sqrt, "abs" => abs,
                    "sign" => _msign, "floor" => floor, "ceil" => ceil, "fix" => trunc, "round" => _mround,
                    "sin" => _periodic(sin), "cos" => _periodic(cos), "tan" => _periodic(tan), "asin" => asin, "acos" => acos, "atan" => atan,
                    "sinh" => sinh, "cosh" => cosh, "tanh" => tanh, "asinh" => asinh, "acosh" => acosh,
@@ -517,11 +518,11 @@ bi!("norm") do I, a, nout
     p = length(a) == 2 ? a[2] : 2.0
     isempty(x) && return 0.0
     if p isa AbstractString
-        p == "fro" && return LinearAlgebra.norm(x)
+        p == "fro" && return _onorm(vec(x))          # liboctave's accumulator over all elements (src/octave_arith.jl)
         lowercase(p) == "inf" ? (p = Inf) : merr("norm: unknown norm type")
     end
     p = scalar(p)
-    minimum(size(x)) == 1 && return LinearAlgebra.norm(vec(x), p)
+    minimum(size(x)) == 1 && return p == 2.0 ? _onorm(vec(x)) : LinearAlgebra.norm(vec(x), p)
     p in (1.0, 2.0, Inf) && return LinearAlgebra.opnorm(x, p)
     merr("norm: unsupported matrix norm")
 end

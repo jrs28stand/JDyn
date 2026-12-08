@@ -298,7 +298,7 @@ function ramsey_steady_state(m::Model, params=nothing, guess=nothing, x=nothing;
     p_out = params
     nl_ss = z -> _ramsey_static_1(m, ri, z, x, ys_init, params, ssflag)
     nl = z -> nl_ss(z)[1]
-    if !ssflag && norm(static_resid(m, ys_init, x, params)) < tolf
+    if !ssflag && _vnorm(static_resid(m, ys_init, x, params)) < tolf
         ys = ys_init
     elseif ssflag
         z0 = ys_init[ri.inst_idx]

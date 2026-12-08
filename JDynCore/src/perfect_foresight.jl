@@ -1523,7 +1523,7 @@ function lmmcp(fun, x0, lb, ub; tolfun=nothing, maxiter=500, log=nothing)
     end
     Fx, DFx = fun(x, true)
     Phix = phi(x, Fx)
-    normPhix, Psix = norm(Phix), psi(Phix)
+    normPhix, Psix = _vnorm(Phix), psi(Phix)
     DPhix = dphi(x, Fx, DFx)
     DPsix = DPhix' * Phix
     start = (copy(x), Fx, DFx, Phix, Psix, DPhix, DPsix)
@@ -1538,7 +1538,7 @@ function lmmcp(fun, x0, lb, ub; tolfun=nothing, maxiter=500, log=nothing)
     while k < presteps && Psix > eps2 && normp > null
         k += 1
         p = direction(DPhix, Phix, k, 1e-6)
-        normp = norm(p)
+        normp = _vnorm(p)
         isfinite(normp) || break
         lbnew = max.(min.(lb .- x, 0), -delta)
         ubnew = min.(max.(ub .- x, 0), delta)
@@ -1546,7 +1546,7 @@ function lmmcp(fun, x0, lb, ub; tolfun=nothing, maxiter=500, log=nothing)
         x = x .+ d
         Fx, DFx = fun(x, true)
         Phinew = phi(x, Fx)
-        normnew = norm(Phinew)
+        normnew = _vnorm(Phinew)
         if normnew <= eta * normPhix
             delta = max(deltamin, sigma2 * delta)
         elseif normnew > 5 * eta * normPhix

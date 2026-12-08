@@ -637,7 +637,7 @@ function multimodal_directions(theta, modes, r)
     n = length(modes)
     dist = [sqrt(sum(abs2, theta .- m)) for m in modes]
     im = argmin(dist)
-    cols = [(modes[j] .- modes[im]) ./ norm(modes[j] .- modes[im]) for j in 1:n if j != im]
+    cols = [(modes[j] .- modes[im]) ./ _vnorm(modes[j] .- modes[im]) for j in 1:n if j != im]
     V1 = reduce(hcat, cols)
     perm = octave_randperm(r, n - 1)
     V1[:, perm]

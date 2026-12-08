@@ -12,7 +12,7 @@ function _libm()
     if _LIBM[] === nothing
         _LIBM[] = try
             h = Libdl.dlopen("libm.so.6")
-            (Libdl.dlsym(h, :exp), Libdl.dlsym(h, :log), Libdl.dlsym(h, :pow), Libdl.dlsym(h, :lgamma))
+            (Libdl.dlsym(h, :exp), Libdl.dlsym(h, :log), Libdl.dlsym(h, :pow), Libdl.dlsym(h, :lgamma), Libdl.dlsym(h, :log10), Libdl.dlsym(h, :log2))
         catch
             false
         end
@@ -22,6 +22,8 @@ end
 _gexp(x::Float64) = (l = _libm(); l === false ? exp(x) : ccall(l[1], Float64, (Float64,), x))
 _glog(x::Float64) = (l = _libm(); l === false ? log(x) : ccall(l[2], Float64, (Float64,), x))
 _gpow(x::Float64, y::Float64) = (l = _libm(); l === false ? x^y : ccall(l[3], Float64, (Float64, Float64), x, y))
+_glog10(x::Float64) = (l = _libm(); l === false ? log10(x) : ccall(l[5], Float64, (Float64,), x))
+_glog2(x::Float64) = (l = _libm(); l === false ? log2(x) : ccall(l[6], Float64, (Float64,), x))
 "Octave's gammaln of a positive double: glibc's lgamma (std::lgamma)."
 _glgamma(x::Float64) = (l = _libm(); l === false ? SpecialFunctions.loggamma(x) : ccall(l[4], Float64, (Float64,), x))
 
@@ -72,15 +74,22 @@ function _onorm(x::AbstractVector)
         if scl == t
             sm += 1
         elseif scl < t
-            sm *= (scl / t)^2
+            r = scl / t               # liboctave's pow2(x) is x*x, not pow(x, 2) (oct-norm.cc)
+            sm *= r * r
             sm += 1
             scl = t
         elseif t != 0
-            sm += (t / scl)^2
+            r = t / scl
+            sm += r * r
         end
     end
     scl * sqrt(sm)
 end
+# Octave's `norm(x)` for what the Dynare code passes: a vector (liboctave's accumulator, which differs from Julia's norm in the last bit
+# for ~40 % of random vectors), a scalar; anything else (a matrix: Octave's SVD norm) is left to LinearAlgebra.
+_vnorm(x::AbstractVector{Float64}) = _onorm(x)
+_vnorm(x::Number) = abs(x)
+_vnorm(x) = norm(x)
 
 
 # Octave's A * x (reference dgemv 'N'); A' * x is _gemv_t; x' * y is _odot
@@ -92,6 +101,8 @@ _ogemv(A::AbstractMatrix{Float64}, x::AbstractVector{Float64}) = _gemv(A, x)
 _mpow(x::Float64, y::Float64) = (x < 0 && !isinteger(y)) ? Base.:^(x, y) : _gpow(x, y)
 _mexp(x::Float64) = _gexp(x)
 _mlog(x::Float64) = x < 0 ? Base.log(x) : _glog(x)
+_mlog10(x::Float64) = x < 0 ? Base.log10(x) : _glog10(x)
+_mlog2(x::Float64) = x < 0 ? Base.log2(x) : _glog2(x)
 _opow2(x::Float64) = _gpow(x, 2.0)          # Octave's x^2 of a scalar
 _opow2(x) = x^2
 # generic fallbacks (dual numbers, integers): Julia's functions

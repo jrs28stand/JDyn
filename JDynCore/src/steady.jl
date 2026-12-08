@@ -219,16 +219,16 @@ function _dogleg(r::AbstractMatrix, b::AbstractVector, d::AbstractVector, delta:
     catch
         pinv(r) * b
     end
-    qnorm = norm(d .* x)
+    qnorm = _vnorm(d .* x)
     qnorm <= delta && return x
     s = (r' * b) ./ d
-    gnorm = norm(s)
+    gnorm = _vnorm(s)
     if gnorm > 0
         s = (s ./ gnorm) ./ d
-        temp0 = norm(r * s)
+        temp0 = _vnorm(r * s)
         sgnorm = gnorm / (temp0 * temp0)
         if sgnorm < delta
-            bnorm = norm(b)
+            bnorm = _vnorm(b)
             temp1 = delta / qnorm
             temp2 = sgnorm / delta
             temp0 = bnorm * bnorm * temp2 / (gnorm * qnorm)
@@ -257,7 +257,7 @@ function _dynare_trust_region(fun, jac, x::Vector{Float64}, j1, j2; tolf, tolx, 
     xinit = copy(x)
     fval = fun(x)[j1]
     fjac = jac(x)[j1, j2]
-    fnorm = norm(fval)
+    fnorm = _vnorm(fval)
     (all(isfinite, fval) && all(isfinite, fjac)) || return x, true
     fnorm < tolf && return x, false
     fjacnorm_ = ones(length(j2))
@@ -267,14 +267,14 @@ function _dynare_trust_region(fun, jac, x::Vector{Float64}, j1, j2; tolf, tolx, 
         if iter == 1
             fjacnorm_ = copy(fjacnorm)
             fjacnorm_[fjacnorm .< eps(1.0)] .= 1.0
-            xnorm = norm(fjacnorm_ .* x[j2])
+            xnorm = _vnorm(fjacnorm_ .* x[j2])
             delta = xnorm > 0 ? xnorm * factor : factor
         else
             fjacnorm_ = max.(0.1 .* fjacnorm_, fjacnorm)
-            xnorm = norm(fjacnorm_ .* x[j2])
+            xnorm = _vnorm(fjacnorm_ .* x[j2])
         end
         p = _dogleg(fjac, fval, fjacnorm_, delta)
-        pnorm = norm(fjacnorm_ .* p)
+        pnorm = _vnorm(fjacnorm_ .* p)
         xx = copy(x); x0 = copy(x)
         xx[j2] .= x[j2] .- p
         ww = fval .- fjac * p
@@ -284,13 +284,13 @@ function _dynare_trust_region(fun, jac, x::Vector{Float64}, j1, j2; tolf, tolx, 
             iter += 1
             continue
         end
-        fnorm1 = norm(fval1)
+        fnorm1 = _vnorm(fval1)
         if fnorm1 < tolf
             x = xx; errorflag = false; info = 1
             continue
         end
         actualreduction = fnorm1 < fnorm ? 1.0 - (fnorm1 / fnorm)^2 : -1.0
-        tt = norm(ww)
+        tt = _vnorm(ww)
         predictedreduction = tt < fnorm ? 1.0 - (tt / fnorm)^2 : 0.0
         ratio = predictedreduction > 0 ? actualreduction / predictedreduction : 0.0
         iter == 1 && (delta = min(delta, pnorm))
@@ -307,7 +307,7 @@ function _dynare_trust_region(fun, jac, x::Vector{Float64}, j1, j2; tolf, tolx, 
         end
         if ratio > 1e-4
             x = xx; fval = fval1
-            xnorm = norm(fjacnorm_ .* x[j2])
+            xnorm = _vnorm(fjacnorm_ .* x[j2])
             fnorm = fnorm1
         end
         ncslow += 1
@@ -387,7 +387,7 @@ function _dynare_solve(fun, jac, x0::Vector{Float64}; tolf, tolx, maxit, rng=Ran
         blockcolumns = s[i+1] - s[i]
         if blockcolumns != blocklength
             fval_check = fun(x)
-            if norm(fval_check[j1[j]]) < tolf
+            if _vnorm(fval_check[j1[j]]) < tolf
                 continue
             end
         end

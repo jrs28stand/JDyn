@@ -1130,7 +1130,7 @@ function _setup_data!(est::Estimation, data)
     raw = load_data(data, est.varobs; base_dir=est.model.mod_dir)
     if o["loglinear"] && !o["logdata"]
         any(x -> !isnan(x) && x <= 0, raw) && throw(EstimationError("loglinear without logdata: the data contain non-positive values, whose logarithm is complex"))
-        raw = log.(raw)
+        raw = _mlog.(raw)
     end
     o["_alldata"] = copy(raw)                          # DSGE-VAR: observations before first_obs are initial conditions
     first = Int(o["first_obs"])

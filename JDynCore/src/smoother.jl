@@ -783,7 +783,7 @@ function _fis_state(m::Model, state_var, ys, params, loglinear)
         i = m.ie[d["var"]]
         i in states || continue
         val = Float64(_value(m, rstrip(string(d["value"]), ';'); locals=locals))
-        a[i] = loglinear ? log(val) - ys[i] : val - ys[i]
+        a[i] = loglinear ? _mlog(val) - ys[i] : val - ys[i]
     end
     a
 end
@@ -927,7 +927,7 @@ function _smooth_linear(m::Model, data=nothing; sol=nothing, estimation=nothing,
         end
         if loglinear && !opts["logdata"]
             any(x -> !isnan(x) && x <= 0, raw) && throw(SmootherError("loglinear without logdata: the data contain non-positive values"))
-            raw = log.(raw)
+            raw = _mlog.(raw)
         end
         nob = opts["nobs"] === nothing ? size(raw, 1) - first + 1 : opts["nobs"]
         (first < 1 || nob < 1 || first - 1 + nob > size(raw, 1)) &&
