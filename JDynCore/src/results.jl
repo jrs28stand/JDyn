@@ -183,7 +183,7 @@ the Model API (`set_param!(ws.model, ...)`) works too: whichever side changed si
 """
 function _sync_model!(ws)
     m = ws.model
-    pM = vec(Float64.(ws.M_.params))
+    pM = Float64[x for x in ws.M_.params]          # a one-parameter model: MATLAB hands back a scalar
     length(pM) == length(m.params) || throw(ModelError("M_.params has $(length(pM)) elements, the model has $(length(m.params)) parameters"))
     last = get(ws.state, :params, nothing)
     if last === nothing || !isequal(pM, last)
@@ -194,6 +194,7 @@ function _sync_model!(ws)
         ws.M_.params = _col(m.params)
     end
     S = ws.M_.Sigma_e
+    S isa Real && (S = fill(Float64(S), 1, 1); ws.M_.Sigma_e = S)      # one shock: MATLAB lines hand back a scalar
     size(S) == size(m.Sigma_e) || throw(ModelError("M_.Sigma_e has size $(size(S)), expected $(size(m.Sigma_e))"))
     lastS = get(ws.state, :Sigma_e, nothing)
     if lastS === nothing || !isequal(S, lastS)

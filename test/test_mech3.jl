@@ -66,8 +66,39 @@ end
     est.ub[3] = est.ub[3] - 0.1                           # an estimated_params upper bound inside the prior support
     ids(f) = (lg = Test.TestLogger(min_level=Logging.Debug); with_logger(f, lg); String[r.kwargs[:dynare_bug] for r in lg.logs if r.group == :dynare_bug])
     local b1, b2
+    C.reset_dynare_bug_warnings!()                        # one warning per bug and run
     @test ids(() -> (b1 = C._sampler_default_bounds(est, mlb, mub, false))) == ["mcmc-estimated-params-bounds"]
     C.reset_dynare_bug_warnings!()
     ids(() -> (b2 = C._sampler_default_bounds(est, mlb, mub, true)))
     @test b1[2] == mub && b2[2] == est.ub && b2[2] != mub
+end
+
+@testset "mode_compute=0 skips the whole optimisation block (additional_optimizer_steps left in options_)" begin
+    d = joinpath(@__DIR__, "data", "mech3")
+    w = mktempdir(); for f in ("fs2000_lyap_db.mod", "fsdat_simul.m"); cp(joinpath(d, f), joinpath(w, f)); end
+    m = with_logger(NullLogger()) do; JDyn.load(joinpath(w, "fs2000_lyap_db.mod")); end
+    est = with_logger(NullLogger()) do; JDyn.Estimation(m; additional_optimizer_steps=[4], mode_compute=0); end
+    md = with_logger(NullLogger()) do; JDyn.posterior_mode(est; mode_compute=0, compute_hessian=false); end
+    @test length(md.stages) == 1 && md.nfev == 0
+end
+
+@testset "B1: [info,oo_,options_,M_] = stoch_simul(M_,options_,oo_,var_list_) from the .mod file's MATLAB lines" begin
+    dir = mktempdir()
+    write(joinpath(dir, "fsf.mod"), """
+var y; varexo e; parameters rho;
+rho = 0.5;
+model; y = rho*y(-1) + e; end;
+shocks; var e; stderr 1; end;
+stoch_simul(order=1, noprint, nograph);
+r1 = oo_.var;
+M_.params(1) = 0.9;
+[info, oo_, options_, M_] = stoch_simul(M_, options_, oo_, var_list_);
+r2 = oo_.var;
+if abs(r1 - 1/(1-0.25)) > 1e-10 || abs(r2 - 1/(1-0.81)) > 1e-10
+    error('function form of stoch_simul did not re-solve');
+end
+""")
+    cd(dir) do
+        @test JDyn.dynare("fsf.mod") !== nothing
+    end
 end

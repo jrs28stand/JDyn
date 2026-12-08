@@ -610,9 +610,11 @@ end
 "`get_variables_list`: `options_.varlist`, or `options_.varobs` when it is empty (the variables whose moments are computed for every draw)."
 function _prior_varlist(ws, est::Estimation)
     v = _optf(ws, "varlist", nothing)
-    v === nothing && return String[x for x in est.varobs]
+    # dynare_estimation.m: options_.varlist = check_list_of_variables(...) (the list after `estimation`, or consider_all_endogenous & co)
+    dflt() = try moment_variable_list(est) catch; String[x for x in est.varobs] end
+    v === nothing && return dflt()
     l = v isa Cell ? String[String(x) for x in v.items] : v isa AbstractString ? String[v] : String[String(x) for x in v]
-    isempty(l) ? String[x for x in est.varobs] : l
+    isempty(l) ? dflt() : l
 end
 
 "The rows `ridx` and columns `cidx` of the first two dimensions of a family's arrays."

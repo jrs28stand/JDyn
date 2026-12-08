@@ -44,7 +44,7 @@ recording is active; without one the inverse-CDF draw is kept. Acceptance, singl
 - estimation/fs2000: still `Constant.Mean.*` 5e-3 / 1.8e-2 (posterior smoothed constants over the chain's draws): not traced.
 - estimation/fs2000_init_from_previous: not a port error of the replay: `mh_initialize_from_previous_mcmc` is refused (feature not implemented).
   It needs a port of posterior_sampler_initialization's previous-MCMC start; open.
-- moments/fs2000_post_moments: waits for B1.
+- moments/fs2000_post_moments: see B1 (match).
 
 ## B2 bugs registered
 - `mcmc-estimated-params-bounds` (Jacob, 8 Dec): sample_mcmc / sample_posterior use the prior support (`prior_bounds(prior, prior_trunc)`)
@@ -59,3 +59,14 @@ Tests that compare with Dynare's chains/statistics (test_samplers, test_posterio
 Not done, with the reason: `dsge-var-sample-size` (DSGE-VAR is the Opus agent's trace area), `posterior-measurement-error-cholesky`,
 `check-calibrated-covariances-no-correlation`, `dynare-solve-block-columns`, `cvd-me-nodecomposition`, `particle-*` (not examined); `cycle-reduction-check`,
 `csminwel-analytic-gradient`, `dseries-plot-xticks`, `ad-*` are not applicable (see PORTS2_PROGRESS.md).
+
+## A4 mode_compute=0
+The whole optimisation block is skipped (additional_optimizer_steps stay in options_); test in test/test_mech3.jl.
+
+## B1 function form of stoch_simul from the .mod file's MATLAB lines
+`[info, oo_, options_, M_] = stoch_simul(M_, options_, oo_, var_list_)` now runs for real under `dynare()` (the builtin in matlab_driver.jl finds the
+session's workspace via `_pf_host_ws`; while only loading, the statement is still skipped as before). The caller's M_/options_ copies go back
+unchanged, oo_ as a copy. Two fixes it needed: a one-parameter or one-shock model's M_ fields come back from MATLAB as scalars (`_sync_model!`),
+and `options_.varlist` (set by dynare_estimation.m to the checked list, so all endogenous variables under consider_all_endogenous) is now what
+`compute_moments_varendo('prior', ...)` uses by default instead of varobs. moments/fs2000_post_moments: match (single run, Octave RNG and exact mode).
+Tests: test_matlab, test_posterior, test_moments and test_mech3 pass.
