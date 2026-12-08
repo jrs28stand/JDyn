@@ -62,6 +62,47 @@ accept_known entries can go).
 - After: every trust_region iteration identical; oo_.steady_state and dr.ghx bit-identical for bkk_1992 and model_info/bkk.
   Acceptance: both match.
 
+## Item 4: prior quantiles -- DONE (port); slice files: OPEN
+- New src/octave_specfun.jl: the statistics package 1.6.3's betainv (Newton on betacdf/betapdf), gaminv, norminv, wblinv and
+  Octave 8.4's gammaincinv.m, gammainc.m, betainc.m, __gammainc__/__betainc__ (continued fractions) and erfcinv (lo-specfun.cc),
+  scalar, with glibc's pow/exp/log/log1p/expm1/erf/tgamma/lgamma and Octave's scalar `^` (pow). Checked against Octave on 672
+  (p, a, b) cases for each of betainv, gaminv, norminv, wblinv, gammaincinv, betainc, gammainc: all bit-identical (/tmp/fid3/q).
+  prior_bounds (truncated bounds: prior_trunc, the slice sampler's 1e-10, prior plots) uses them; JDyn's own inverse-CDF prior draws
+  on Julia's stream keep SpecialFunctions.
+- estimation/slice/fs2000_slice_use_prior is still wrong (the chain differs from early on; dr.* not produced); not traced further
+  this round.
+
+## Item 5: estimation set-up -- (a), (b), (c) DONE; (d) not applicable
+- (a) dynare_estimation_init.m (line 512): the steady state at the initial values (from oo_.steady_state) becomes oo_.steady_state
+  and the guess of every likelihood evaluation's numerical steady state (JDyn started each from the .mod file's initval).
+  estimation/no_init_estimation_check_first_obs/fs2000_init_check: partial -> match (acceptance).
+- (b) Octave mode: dsge_conditional_likelihood_1.m (chol(inv(Q)), [L,U] = lu(R(Z,:)) with L = P'*L, U\(L\Y) by Octave's dense
+  solve, sequential prod/sum, glibc log, reference dgemv/ddot). estimation/conditional-likelihood/1/fs2000_estimation_conditional:
+  every compared row matches (left: convergence.raftery_lewis not produced, not in my items).
+- (c) DSGE-VAR: the smoother after the estimation runs on the sample extended by dsge_varlag (makedataset with dsge_var*dsge_varlag
+  initial conditions): Smoother rows now 94 periods as Dynare's (values within 5e-14: the smoother's arithmetic, below). Mode
+  identical; posterior means 1e-15 relative off (draws not traced). The acceptance runner does not run the entry's data generator
+  (simul_hybrid.mod) with --ids/--only here (refused: data file missing) -- checked in the dev runner instead.
+- (d) discretionary_policy/dennis_1_estim is refused by JDyn at 15a7: nothing to compare.
+- Also: posterior_moments' mean/var are Octave's mean.m/var.m (sequential sums; Julia's `sum` is pairwise).
+
+## Diffuse filters and estimation paths (item 3's filter part, item 6)
+- Octave mode: compute_Pinf_Pstar.m statement for statement (schur/ordeig/ordschur, products in the m-file's order, Octave's inv
+  and `\`, liboctave vector norm); kalman_filter_d.m (rank by dgesvd, Octave's rcond/det/inv, reference products);
+  univariate_kalman_filter_d.m (Pstar's update associated as the m-file, outer products as single multiplications); after the diffuse
+  stage kalman_filter.m runs with Zflag = 1, so (K*Z)*P sums over the states in their order (`zflag` keyword).
+- Octave's inv of a matrix with NaN is all NaN, with Inf all Inf (checked in Octave 8.4); dynare_estimation_1.m inverts a non-finite
+  Hessian that way (std Inf), JDyn stored NaN.
+- disp_moments.m in Octave's operations (sequential means, `y.^3` = y.*y.*y and `y.^4` = pow as Octave's elem_xpow, dsyrk).
+- Prefilter: nanmean.m (dseries' version, Octave's mean: a sequential sum); JDyn used Julia's pairwise sum.
+- Recursive estimation: a 1x1 options_.first_obs was read as "not set" and reset to NaN after the first estimation, so the later
+  estimations started at observation 1; initial_estimation_checks evaluates at the mode-file values as Dynare.
+- Results (call-by-call against traced Octave, `dsge_likelihood.m` wrapper /tmp/fid3/dyn): kalman/likelihood_from_dynare/fs2000ns_uncorr_ME
+  all 373 optimiser calls identical (was 2), oo_ identical except smoother rows <= 1e-14 relative; recursive/ls2003 all 8766 calls
+  identical (was 11), oo_ identical except smoother rows <= 6e-15.
+- Not done: the smoothers (missing_DiffuseKalmanSmootherH1_Z.m / H3_Z.m) in Octave mode: the remaining 1e-15..1e-14 differences of
+  SmoothedVariables & co. (within the det tolerance); the OccBin piecewise filter in Octave mode (OPEN_TIES unchanged).
+
 ## Open / for the sweep
 - The driver change (no polishing of numerically solved steady states under dynare()) moves every such steady state to Dynare's
   tolf-stopped point (both modes); expected to fix more files than it breaks (it is Dynare's value), but only the sweep can tell.
