@@ -28,7 +28,8 @@ against Dynare 7.2; the Kalman smoother and shock decompositions are not yet. Se
 
 ## Requirements
 
-- Julia 1.10 or later (tested with 1.12).
+- Julia 1.11 or later (tested with 1.12). JDyn is two packages in this repository, `JDynCore` (all of the code) and `JDyn` (a thin wrapper that
+  re-exports it); the split needs `[sources]` in `Project.toml`, which Julia 1.10 does not read. See "Install" below.
 - The Dynare 7.2 preprocessor, built from the Dynare 7.2 sources without Octave or MATLAB:
 
 ```sh
@@ -40,22 +41,37 @@ export DYNARE_PREPROCESSOR=$PWD/../../pp/src/dynare-preprocessor
 
 (build dependencies on Ubuntu: `g++ meson ninja-build flex libfl-dev bison libboost-dev`).
 
+### Install
+
+`using JDyn` is all a user writes; the code lives in `JDynCore/` and `JDyn` re-exports every name of it (exported or not: `JDyn.<internal>` works).
+The two packages are precompiled one after the other, each in its own process, so installing needs about 2.9 GB of memory instead of 3.7 GB
+(`docs/BUILD_PERF.md`, section 10). Pkg ignores `[sources]` of a package added by URL, so add both packages in one call:
+
+```julia
+using Pkg
+Pkg.add([PackageSpec(url="https://github.com/jrs28stand/JDyn", subdir="JDynCore"),
+         PackageSpec(url="https://github.com/jrs28stand/JDyn")])
+```
+
+From a clone, `julia --project=. -e 'using Pkg; Pkg.instantiate()'` is enough (`[sources]` points JDyn at `JDynCore/`). Adding only the JDyn URL fails
+with "JDynCore has no known versions".
+
 ### Higher order (optional): Dynare's k-order library
 
 Decision rules at orders 2 and 3 are computed by Dynare's own C++ library (`libkorder`, the code behind
-`k_order_solver`), through a small C API in `deps/korder/` that is called with `ccall`.
+`k_order_solver`), through a small C API in `JDynCore/deps/korder/` that is called with `ccall`.
 
 **On x86_64 Windows and Linux (glibc 2.38 or newer) nothing needs building:** `Pkg.add` downloads a prebuilt copy
-with its own OpenBLAS (artifact `korder` in `Artifacts.toml`; tarballs on the repository's `binaries` branch).
+with its own OpenBLAS (artifact `korder` in `JDynCore/Artifacts.toml`; tarballs on the repository's `binaries` branch).
 Elsewhere, or to use your own build, build it once from the Dynare 7.2 source tree, without MATLAB or Octave:
 
 ```sh
-deps/korder/build.sh /path/to/dynare-7.2           # Linux/macOS: needs g++ >= 13 (C++20, OpenMP), BLAS and LAPACK
-deps/korder/build_windows.sh /path/to/dynare-7.2   # Windows (MSYS2 MINGW64 shell), or cross-compiled; see the script
+JDynCore/deps/korder/build.sh /path/to/dynare-7.2           # Linux/macOS: needs g++ >= 13 (C++20, OpenMP), BLAS and LAPACK
+JDynCore/deps/korder/build_windows.sh /path/to/dynare-7.2   # Windows (MSYS2 MINGW64 shell), or cross-compiled; see the script
 ```
 
 JDyn looks for the library at the `library=` keyword of `k_order`, then the environment variable `JDYN_KORDER_LIB`,
-then `deps/korder/`, then the downloaded copy, and raises a `KOrderError` with these instructions if none is found.
+then `JDynCore/deps/korder/`, then the downloaded copy, and raises a `KOrderError` with these instructions if none is found.
 Order 1 needs no library. To publish a new prebuilt version: `tools/make_korder_artifacts.jl`.
 
 **The preprocessor.** JDyn uses the `dynare-preprocessor` from your Dynare 7.2 install. It looks at
@@ -434,7 +450,7 @@ wall time. Numbers and the options that were measured and rejected are in `docs/
 
 ## Build time and the development loop
 
-JDyn is one package, so an edit under `src/` recompiles it. `JDYN_PRECOMPILE_WORKLOAD` (read when the image is built) chooses
+JDyn is two packages (`JDynCore/src/` holds the code; an edit there rebuilds both, an edit to `src/JDyn.jl` only the wrapper). `JDYN_PRECOMPILE_WORKLOAD` (read when the image is built) chooses
 how much is precompiled: `none` (about 20 s, first `dynare()` of a session about 2 minutes), `order1` (load, steady state,
 order-1 solution, IRFs and simulation: about 150 s, but a first `estimation` then takes about 70 s), `estimation` (the default:
 `order1` plus a posterior-mode estimation, about 270 s of precompile, first `estimation` about 10 s), `full` (also order 2).

@@ -1813,7 +1813,7 @@ function sample_posterior(est::Estimation; replic=nothing, nblocks=nothing, mode
         (mode isa ModeResult && mode.inv_hessian !== nothing) || throw(EstimationError("pass cov=... or a ModeResult with an inverse Hessian"))
         cov = mode.inv_hessian
     end
-    js, base = JDyn.jscale(est, jscale)
+    js, base = JDynCore.jscale(est, jscale)
     d = Matrix(cholesky(Symmetric(Matrix{Float64}(cov))).U)       # upper factor, d' d = cov
     chol_prop = d * Diagonal(js)
     lb, ub = prior_bounds(est.prior, o["prior_trunc"])

@@ -74,9 +74,9 @@ function sample_mcmc(est::Estimation; method=nothing, replic=nothing, nblocks=no
     is_bayesian(est.prior) || throw(EstimationError("the sampler needs priors"))
     method = String(method === nothing ? get(o, "posterior_sampling_method", RWMH) : method)
     method in SMC_METHODS && throw(EstimationError("$method is a sequential Monte Carlo sampler: use sample_smc"))
-    method in MCMC_METHODS || (JDyn.sampler_options(method, nothing); throw(EstimationError("unknown posterior_sampling_method $method")))
+    method in MCMC_METHODS || (JDynCore.sampler_options(method, nothing); throw(EstimationError("unknown posterior_sampling_method $method")))
     spec = sampler_options === nothing ? get(o, "posterior_sampler_options", nothing) : sampler_options
-    opts = JDyn.sampler_options(method, spec)
+    opts = JDynCore.sampler_options(method, spec)
     kind = _mcmc_kind(est, rng)
     replic = Int(replic === nothing ? o["mh_replic"] : replic)
     drop = drop === nothing ? o["mh_drop"] : Float64(drop)
@@ -101,7 +101,7 @@ function sample_mcmc(est::Estimation; method=nothing, replic=nothing, nblocks=no
     chain_rng, init_rng = _chain_sources(kind, Int(seed), nblocks; previous_seeds=kind == :octave ? pseeds : nothing, offset=nprev_draws)
     initial_seeds = kind == :octave ? ChainSeeds[seeds_of(r) for r in chain_rng] : nothing
     # jscale (set_prior.m), scale_file, mh_tune_jscale
-    js, base = JDyn.jscale(est, jscale)
+    js, base = JDynCore.jscale(est, jscale)
     if method in (RWMH, TARB) && haskey(opts, "scale_file")
         sc = _scale_file(est, String(opts["scale_file"]))
         js = fill(sc, npar); base = sc

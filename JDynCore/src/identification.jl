@@ -884,7 +884,7 @@ function _id_params_derivs(m::Model, indpmodel, indpstderr, indpcorr, Sigma, ys,
     y3 = vcat(ys, ys, ys)
     J = dynamic_jac(m, y3, x, params, ys)
     f0, fp, fu = J[:, n+1:2n], J[:, 2n+1:3n], J[:, 3n+1:end]
-    qzc = qz_criterium === nothing ? JDyn.qz_criterium(m, nothing) : qz_criterium
+    qzc = qz_criterium === nothing ? JDynCore.qz_criterium(m, nothing) : qz_criterium
     dJ = zeros(n, size(J, 2), nm)
     if numerical
         dys, dJ = _id_numerical_dys_dJ(m, indpmodel, params, x)

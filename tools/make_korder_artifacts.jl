@@ -5,7 +5,7 @@
 using Pkg.Artifacts, Pkg.BinaryPlatforms
 ver, lin, win, out = ARGS
 mkpath(out)
-toml = joinpath(@__DIR__, "..", "Artifacts.toml")
+toml = joinpath(@__DIR__, "..", "JDynCore", "Artifacts.toml")
 for (dir, plat, tag) in ((lin, Platform("x86_64", "linux"; libc="glibc"), "x86_64-linux-gnu"),
                          (win, Platform("x86_64", "windows"), "x86_64-w64-mingw32"))
     h = create_artifact() do art

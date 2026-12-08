@@ -109,7 +109,7 @@ function k_order(m::Model; order=nothing, ys=nothing, params=nothing, pruning=no
     loglinear && throw(KOrderError(order > 1 ? "Loglinear options currently only works at order 1" :   # Dynare's message
                                    "k_order does not do loglinear models: use first_order"))
     order in 1:3 || throw(KOrderError("order must be 1, 2 or 3"))
-    qz = JDyn.qz_criterium(m, qz_criterium)
+    qz = JDynCore.qz_criterium(m, qz_criterium)
     order > m.max_deriv_order && throw(KOrderError("the preprocessor output only has derivatives up to order " *
         "$(m.max_deriv_order); load the model with `JDyn.load(file; output=\"third\")` (or \"second\") or set order in the .mod file"))
     korder_library(library)

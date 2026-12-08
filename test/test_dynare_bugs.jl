@@ -3,7 +3,7 @@
 include("common.jl")
 using Test, Logging
 
-const _SRC = joinpath(@__DIR__, "..", "src")
+const _SRC = joinpath(@__DIR__, "..", "JDynCore", "src")      # the code lives in JDynCore (docs/BUILD_PERF.md, section 10)
 const _README = read(joinpath(@__DIR__, "..", "README.md"), String)
 
 "Records of group :dynare_bug logged while `f` runs, as a vector of ids."
