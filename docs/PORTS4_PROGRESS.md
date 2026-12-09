@@ -22,3 +22,6 @@ Branch ports4 from 175400c. Items per task list; status below.
 
 ## Item 6 (rbc_non_stationary_obs)
 - initial_condition_decomposition statement now stores oo_.initval_decomposition and shock_decomposition_info.initval_decomposition.parameter_set (results_shockdec.jl `_icd_statement!`). Acceptance: kalman_filter_smoother/rbc_non_stationary_obs match.
+
+## Item 7a (expectations/expectation_nested)
+- Cause: fill_auxiliary (steady.jl) assumed equation i defines auxiliary i and made two Gauss-Seidel sweeps; nested expectation() auxiliaries are listed against their dependency order and not in variable order, so AUX_EXPECT_LEAD_* stayed 0 in oo_.steady_state (Dynare: 1.3833, 0.6916, 0.6916). Now the defining equation is found by lhs name and sweeps run to convergence. Acceptance: expectation_nested match, expectation match.

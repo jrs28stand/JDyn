@@ -104,7 +104,14 @@ function fill_auxiliary(m::Model, ys, x, params)
         Int[Int(d["endo_index"]) for d in get_or(m.raw, "aux_vars", []) if get(d, "type", -1) != 6]    # Lagrange multipliers have no defining equation
     end::Vector{Int}
     rowof = get!(m.cache, :aux_rows) do
-        any(d -> get(d, "type", -1) == 6, get_or(m.raw, "aux_vars", [])) ? _aux_rows(m, aux) : copy(aux)
+        if any(d -> get(d, "type", -1) == 6, get_or(m.raw, "aux_vars", []))
+            _aux_rows(m, aux)
+        else
+            # the equation defining an auxiliary variable is the one whose left-hand side is its name (nested expectation(): the
+            # equations are not in the order of the variables)
+            eqs = get_or(m.raw, "model", [])
+            Int[let e = findfirst(q -> q isa AbstractDict && get(q, "lhs", nothing) == m.endo_names[i], eqs); e === nothing ? i : e end for i in aux]
+        end
     end::Vector{Int}
     ys = copy(ys)
     isempty(aux) && return ys
@@ -127,14 +134,19 @@ function fill_auxiliary(m::Model, ys, x, params)
     J = static_jac(m, ys, x, params)
     diagc = Float64[J[rowof[k], aux[k]] for k in eachindex(aux)]
     exact = all(isfinite, diagc) && all(!iszero, diagc)
-    for _ in 1:2
+    # The preprocessor orders the auxiliary equations by dependency (writeAuxVarInitval); a chain of auxiliaries listed against its
+    # direction (nested expectation(): AUX_EXPECT_LEAD_1 <- AUX_ENDO_LEAD <- AUX_EXPECT_LEAD_3 <- lags) needs more than two sweeps.
+    for sweep in 1:max(2, length(aux) + 1)
+        ch = 0.0
         for (k, i) in enumerate(aux)
             isfinite(ys[i]) || (ys[i] = 0.0)
             r = static_resid(m, ys, x, params)[rowof[k]]
             d = exact ? diagc[k] : static_jac(m, ys, x, params)[rowof[k], i]
             (isfinite(d) && d != 0) || continue          # equation without its own variable (a lead-lag auxiliary of a unit-root / MCE model): keep the start value
             ys[i] -= r / d
+            ch = max(ch, abs(r / d))
         end
+        sweep >= 2 && ch <= 1e-14 * max(1.0, maximum(abs, ys[aux])) && break
     end
     ys
 end
