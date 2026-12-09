@@ -31,3 +31,20 @@ lnprior per call) against JDyn's `_OBJ_TRACE` (/tmp/fid4w/tools/t.jl, align.jl),
 After: all 4622 Octave objective calls identical (JDyn has 4 more repeated evaluations of a point, skipped by the alignment).
 Acceptance: both ids wrong -> partial; every compared number matches, the only row left is convergence.raftery_lewis "no value from
 the port" (ports4's class). Tests: test_fidelity4.jl item 2 (normpdf bits, objective at x0 = Octave's 0xc07be82f41a28c8c).
+
+## Item 3: kalman_initial_state/fs2000_kalman_initial -- DONE; estimation/fs2000 -- in progress
+fs2000_kalman_initial (PosteriorTheoreticalMoments off): two causes, found by comparing the posterior_draws1.mat / Posterior2ndOrderMoments1.mat
+of a plain Octave run (/tmp/fid4w/kio) with JDyn's:
+1. `consider_only_observed` was ignored (accfix ebc2df3 believed the preprocessor always writes endo_vars_for_moment_computations_in_estimation;
+   Dynare 7.2's preprocessor writes it only when the statement has a consider_* option), and an empty list passed by dynare() counted as a
+   list, so the moments covered all variables. Fix: the option sets consider_only_observed; `moment_variable_list` treats [] as no list.
+2. The moments' sub-sample: JDyn used prior_posterior_statistics.m's rule (B equal to the kept draws of a chain -> the first B pooled draws);
+   posterior_analysis.m -> select_posterior_draws -> get_posterior_subsample.m always picks at random. Fix in posterior_stage.jl.
+After: the same 1001 draws in the same order; per-draw covariances equal to the last bits (869/1001 draws differ by 1-2 ulp in
+th_autocovariances: within det tolerance, not traced further). Acceptance: wrong -> partial (raftery_lewis "no value from the port" only).
+Regression: moments/fs2000_post_moments, estimation/fs2000_calibrated_covariance still match.
+estimation/fs2000 (Constant/Init_State/SmoothedShocks): Dynare's final values come from the file's MATLAB call
+`oo_=prior_posterior_statistics('prior',...)` with options_.smoother set (100 prior draws, smoother at each); JDyn's builtin refused that
+case, and the refusal inside the .mod lines left the posterior values. Port: `_prior_statistics_smoother!` (src/estimation_internals.jl):
+dprior draws (prior_draw_dynare) redrawn until the kernel is finite, posterior_smoother_statistics at the draws. Note: builtins registered by
+`_register_estimation_internals!()` are not refreshed by Revise; call it at the start of a runner job.

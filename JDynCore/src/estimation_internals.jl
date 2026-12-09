@@ -207,9 +207,17 @@ function _register_estimation_internals!()
         # With none of smoother, forecast, filter_step_ahead, filtered_vars, smoothed_state_uncertainty, filter_covariance the draws store nothing in oo_
         length(a) >= 8 && a[1] isa AbstractString && lowercase(String(a[1])) in ("prior", "posterior") && a[2] isa DynareOpaque && a[3] isa DynareOpaque &&
             a[5] isa MStruct && a[6] isa MStruct || _unsup("prior_posterior_statistics(type, dataset_, dataset_info, M_, oo_, options_, estim_params_, bayestopt_) with the Dynare globals as arguments is the only form implemented", "function")
-        on(k) = (v = get(a[6], k, 0.0); v isa Real ? v != 0 : v isa AbstractArray ? !isempty(v) && any(!=(0), v) : false)
-        any(on, ("smoother", "forecast", "filter_step_ahead", "filtered_vars", "smoothed_state_uncertainty", "filter_covariance")) &&
-            _unsup("prior_posterior_statistics with smoother, filtered_vars, filter_step_ahead, forecast, filter_covariance or smoothed_state_uncertainty set (the draws' smoothed and forecast distributions are computed by estimation(...) only)", "function")
+        # options_: the run's (the MATLAB lines' copy holds only the fields they assigned), with those assignments applied
+        ws = _pfo_ws(I)
+        _apply_matlab_options!(ws)
+        O = ws.options_
+        on(k) = (v = get(O, k, 0.0); v isa Real ? v != 0 : v isa AbstractArray ? !isempty(v) && any(!=(0), v) : false)
+        others = ("forecast", "filter_step_ahead", "filtered_vars", "smoothed_state_uncertainty", "filter_covariance")
+        if lowercase(String(a[1])) == "prior" && on("smoother") && !any(on, others)
+            return _prior_statistics_smoother!(ws, a[5], O)
+        end
+        any(on, ("smoother", others...)) &&
+            _unsup("prior_posterior_statistics with smoother, filtered_vars, filter_step_ahead, forecast, filter_covariance or smoothed_state_uncertainty set (only the 'prior' type with the smoother alone is implemented here; the posterior distributions are computed by estimation(...))", "function")
         a[5]
     end
     bi!("set_all_parameters") do I, a, nout
@@ -285,4 +293,43 @@ function _attach_prior_restrictions!(ws, est::Estimation)
         Float64(v isa AbstractArray ? only(v) : v)
     end
     est
+end
+
+"""
+prior_posterior_statistics('prior', ...) with options_.smoother (prior_posterior_statistics.m, _core.m, pm3.m): `options_.prior_draws` draws
+of dprior's draw() (`prior_draw_dynare` on the run's stream, bounds prior_bounds(prior_trunc)), each redrawn (up to 1000 tries) until
+evaluate_posterior_kernel is finite (dsge_likelihood with the prior bounds), then the smoother at every draw and pm3's statistics of the
+variables of options_.varlist (all original endogenous variables, sorted, when empty) written to oo_ as the posterior ones are.
+"""
+function _prior_statistics_smoother!(ws, oo::MStruct, O::MStruct)
+    e = get(ws.state, :est_last, nothing)
+    e === nothing && _unsup("prior_posterior_statistics('prior', ...) before an estimation", "function")
+    est = e.est
+    B = Int(_num_of(get(O, "prior_draws", 10000.0)))
+    lb, ub = prior_bounds(est.prior, est.options["prior_trunc"])
+    rng = dynare_rng(ws)
+    P = Matrix{Float64}(undef, B, est.n)
+    for b in 1:B
+        iter = 1
+        x = Float64[]
+        logpo = NaN; first = true
+        while (first || isinf(logpo)) && iter < 1000
+            first = false
+            x = prior_draw_dynare(est.prior, lb, ub, rng)
+            logpo = -_dsge_likelihood(est, x; bounds=(lb, ub))[1]
+            iter += 1
+        end
+        iter == 1000 && print("\nprior_posterior_statistics: unable to get a valid draw in 1000 tries. Giving up.")
+        P[b, :] = x
+    end
+    vl = get(O, "varlist", nothing)
+    names = vl isa Cell ? String[String(v) for v in vl.items] : vl isa AbstractVector ? String.(vl) : String[]
+    isempty(names) && (names = sort(orig_endo_names(est.model)))
+    sk = _smoother_kwargs(ws; full=false)
+    for k in (:filtered_vars, :filter_covariance, :smoothed_state_uncertainty, :filter_step_ahead, :occbin)
+        delete!(sk, k)
+    end
+    pss = posterior_smoother_statistics(est; params=P, var_list=names, smoother=true, filtered_vars=false, filter_step_ahead=Int[], sk...)
+    store_smoother_statistics!(oo, pss)
+    oo
 end
