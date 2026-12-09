@@ -32,6 +32,7 @@ mutable struct Host
     tainted::Set{Int}               # parameters whose value in Dynare is unknown to JDyn
     taint_why::String
     nwrites::Int
+    params_extra::Vector{Float64}   # elements of an M_.params assigned longer than the model's parameter vector (Octave keeps them; Dynare reads by index)
     M::HostM
     options::HostOptions
     oo::HostOO
@@ -39,7 +40,7 @@ end
 function Host(model; params=nothing, live=false)
     p = live ? model.params : Vector{Float64}(params === nothing ? model.params : params)
     s = live ? model.Sigma_e : copy(model.Sigma_e)
-    h = Host(model, p, s, false, false, false, Set{Int}(), "", 0, HostM(nothing, Dict{String,Cell}()),
+    h = Host(model, p, s, false, false, false, Set{Int}(), "", 0, Float64[], HostM(nothing, Dict{String,Cell}()),
              HostOptions(model.matlab_options, Set{String}(), true), HostOO(nothing))
     h.M.h = h
     h
@@ -121,6 +122,7 @@ function peek_field(M::HostM, name; raw=false)
             bad = [m.param_names[i] for i in sort(collect(h.tainted))][1:min(end, 5)]
             throw(Unsupported("M_.params: the value of $bad is unknown ($(h.taint_why))", "tainted"))
         end
+        isempty(h.params_extra) || return reshape(vcat(h.params, h.params_extra), :, 1)
         length(h.params) == 1 && return h.params[1]
         return h.params_row ? reshape(copy(h.params), 1, :) : reshape(copy(h.params), :, 1)
     end
@@ -176,9 +178,18 @@ function set_field!(M::HostM, name, value)
             h.params_row = true
         elseif size(v) == (n, 1) || (length(v) == 1 && n == 1)
             h.params_row = false
+        elseif size(v, 2) == 1 && size(v, 1) > n
+            # Octave's M_.params is a plain field: a longer column is stored whole, and Dynare's code reads the first param_nbr entries
+            # (tests/trend-component-and-var-models/tcm8.mod assigns the 62 parameters of tcm6.mod to a 58-parameter model)
+            h.params .= v[1:n, 1]
+            h.params_extra = Float64.(v[n+1:end, 1])
+            empty!(h.tainted)
+            h.nwrites += 1
+            return
         else
             merr("M_.params must remain a vector of $n elements (assigned $(size(v,1))x$(size(v,2)))")
         end
+        h.params_extra = Float64[]
         h.params .= vec(v)
         empty!(h.tainted)
         h.nwrites += 1
@@ -201,6 +212,7 @@ function assign_sub!(M::HostM, name, args, value)
     h.readonly && _unsup("a steady-state file or helper function writes to the global M_")
     if name == "params"
         n = length(h.params)
+        isempty(h.params_extra) || _unsup("an indexed assignment into an M_.params longer than the model's parameter vector")
         col = h.params_row ? reshape(copy(h.params), 1, :) : reshape(copy(h.params), :, 1)
         new = arr(assign_index(col, args, value))
         size(new) != size(col) && merr("M_.params must not change size")

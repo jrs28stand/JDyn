@@ -16,3 +16,17 @@ end
     ws = p4run("optimizers/fs2000_w.mod")
     @test all(isfinite, vec(ws.oo_.posterior.optimization.mode))
 end
+
+@testset "M_.params assigned a longer column (tcm8: the 62 parameters of tcm6 into a 58-parameter model)" begin
+    d = mktempdir(); f = joinpath(d, "t.mod")
+    write(f, """
+var y; varexo e; parameters a b;
+a = 0.5; b = 0.1;
+model; y = a*y(-1) + e; end;
+shocks; var e; stderr 1; end;
+M_.params = [0.7; 0.2; 9; 8];
+""")
+    ws = Logging.with_logger(Logging.NullLogger()) do; JDyn.dynare(f); end
+    @test ws.model.params[1:2] == [0.7, 0.2]
+    @test ws.M_.params == [0.7, 0.2, 9, 8]
+end
