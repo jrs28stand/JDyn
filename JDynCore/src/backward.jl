@@ -113,7 +113,7 @@ function _bwd_options(ws)
     _apply_matlab_options!(ws)
     o = _pfo_options(ws.model, ws.options_, false)
     algo = _opti(ws, "solve_algo", 4)
-    algo in (4, 9, 13, 14) || throw(Unsupported("solve_algo=$algo in the backward model routines (implemented: 4, 9, 13, 14)", "feature"))
+    algo in (4, 9, 12, 13, 14) || throw(Unsupported("solve_algo=$algo in the backward model routines (implemented: 4, 9, 12, 13, 14)", "feature"))
     o, algo
 end
 
@@ -252,6 +252,17 @@ function _bwd_core(ws, Y0, X0, X, linear::Bool)
     o, algo = _bwd_options(ws)
     tolf, tolx, maxit = o["dynatol.f"], o["dynatol.x"], o["simul.maxit"]
     z0 = zeros(n)
+    if algo in (12, 14)
+        # simul_nonlinear_model.m with solve_algo 12 or 14: the time-recursive blocks (src/time_recursive.jl)
+        B = time_recursive_blocks(m)
+        for it in n0+1:n0+T
+            ylag = Y[:, it-1]; x = Xall[it, :]
+            yd, failed = _trb_period(m, B, vcat(ylag, ylag, fill(NaN, n)), x, p, ss, 1, o, algo; stop=true)
+            isempty(failed) || return Y[:, 1:it-1], Xall, true, "Nonlinear solver routine failed in block $(failed[1]) and period $(it - n0)."
+            Y[:, it] = yd[n+1:2n]
+        end
+        return Y, Xall, false, ""
+    end
     for it in n0+1:n0+T
         ylag = Y[:, it-1]; x = Xall[it, :]
         fun = z -> dynamic_resid(m, vcat(ylag, z, z0), x, p, ss)
@@ -454,6 +465,66 @@ bi!("simul_backward_model") do I, a, nout
     Any[sim, err][1:max(nout, 1)]
 end
 
+# `decomposition = shock_decomposition_backward(simulations, initialconditions, shocklist[, endograph[, use_shock_groups]])`
+# (matlab/backward/shock_decomposition_backward.m, +backward_model/shock_decomposition.m): the shocks (or the groups of a `shock_groups` block)
+# are switched off one after the other, last of the list first, and the simulation is repeated from the same initial conditions; the
+# contribution of an entry is the change of the paths. Every repetition is a `simul_backward_model` call, so oo_.endo_simul and oo_.exo_simul
+# are left as the last call wrote them. Returns an array endo_nbr x length(shocklist) x periods. The figures of `endograph` (and the TeX file)
+# are not drawn.
+bi!("shock_decomposition_backward") do I, a, nout
+    _nargs(a, 3, 5, "shock_decomposition_backward")
+    ws = _pfo_ws(I)
+    m = ws.model
+    sims, init, shocklist = a[1], a[2], a[3]
+    (sims isa MDseries && init isa MDseries) || merr("shock_decomposition_backward: the first two arguments must be dseries objects")
+    shocklist isa Cell || merr("shock_decomposition_backward: the shock list must be a cell array of strings")
+    length(a) >= 4 && a[4] isa Cell && !isempty(a[4].items) &&
+        warn_once(m, "shock_decomposition_backward: the figures of the variables in the fourth argument are not drawn")
+    ugroups = length(a) >= 5 ? String(a[5]) : "default"
+    names = String.(shocklist.items)
+    n0 = size(init.data, 1)
+    nper = size(sims.data, 1) - n0
+    nper > 0 || merr("shock_decomposition_backward: the simulations do not extend the initial conditions")
+    innov = zeros(nper, m.n_exo)
+    for (i, nm) in enumerate(m.exo_names)
+        j = findfirst(==(nm), sims.name)
+        j === nothing && merr("shock_decomposition_backward: the exogenous variable $nm is not in the simulations")
+        innov[:, i] = sims.data[n0+1:end, j]
+    end
+    dec = fill(NaN, m.n_endo, length(names), nper)
+    endo_cols(d) = [(j = findfirst(==(nm), d.name); j === nothing ? merr("shock_decomposition_backward: the variable $nm is not in the simulations") : j) for nm in m.endo_names]
+    simulations = _ds_with_aux(ws, sims)
+    for i in length(names):-1:1
+        if names[i] in m.exo_names
+            innov[:, findfirst(==(names[i]), m.exo_names)] .= 0.0
+        else
+            grp = try
+                shock_groups(m, ugroups)
+            catch e
+                e isa SmootherError && merr("Unknown shock_groups block: $ugroups")
+                rethrow()
+            end
+            k = findfirst(p -> p.first == names[i], grp)
+            k === nothing && merr("Unknown shock group: $(names[i])")
+            for sh in grp[k].second
+                j = findfirst(==(sh), m.exo_names)
+                j === nothing && merr("shock_decomposition_backward: unknown shock $sh in group $(names[i])")
+                innov[:, j] .= 0.0
+            end
+        end
+        sim_new, err = try
+            simul_backward_model(ws, nper; innovations=copy(innov), initialconditions=init)
+        catch e
+            e isa BackwardError && merr(e.msg)
+            rethrow()
+        end
+        sim_new = _ds_with_aux(ws, sim_new)
+        dec[:, i, :] = (simulations.data[n0+1:end, endo_cols(simulations)] .- sim_new.data[n0+1:end, endo_cols(sim_new)])'
+        simulations = sim_new
+    end
+    Any[ndret(dec)][1:max(nout, 1)]
+end
+
 bi!("simul_backward_nonlinear_model", "simul_backward_linear_model") do I, a, nout
     length(a) in (5, 6) || merr("simul_backward_*_model: expected (initialconditions, samplesize, options_, M_, oo_[, innovations])")
     BUILTINS["simul_backward_model"](I, Any[a[1], a[2]], nout)
@@ -564,7 +635,7 @@ function model_inversion(ws::DynareWorkspace, constraints::MDseries, exogenousva
     initialconditions isa MDseries && (initialconditions = _ds_with_aux(ws, initialconditions))
     get(ENV,"BWDBG","")=="1" && (println("CONSTR ", constraints.name, size(constraints.data), constraints.data[1:3,:], constraints.dates.time[1:3]); println("INIT ", initialconditions.name, initialconditions.data[1:4,:], initialconditions.dates.time[1:4]))
     n, nx = m.n_endo, m.n_exo
-    get(m.info, "maximum_lead", 0) == 0 || throw(BackwardError("model_inversion: forward-looking models are not supported (deterministic inversion with perfect_foresight_solver_core)"))
+    get(m.info, "maximum_lead", 0) == 0 || return _model_inversion_forward(ws, constraints, exogenousvariables, initialconditions)
     static = Int(get(m.info, "maximum_lag", 0)) == 0
     crange = constraints.dates; T = size(constraints.data, 1)
     ex = exogenousvariables
@@ -631,6 +702,83 @@ function model_inversion(ws::DynareWorkspace, constraints::MDseries, exogenousva
     end
     mk(data, names) = MDseries(data, names, copy(names), MDates(crange.freq, copy(crange.time)), fill("", length(names)), Pair{String,Vector{Any}}[])
     mk(Matrix(Y[:, off+1:end]'), copy(m.endo_names)), mk(X[rows, :], copy(m.exo_names))
+end
+
+"""
+    _model_inversion_forward(ws, constraints, exogenousvariables, initialconditions)
+
+`model_inversion.m` for a model with leads: for each period `p` of the constraints, a perfect foresight problem over the remaining periods
+plus 25 extra ones in which only the first period has a controlled path (the constrained endogenous variables exogenized, the free
+innovations endogenized; `perfect_foresight_solver_core` with `controlled_paths_by_period`); the solution of one problem is the starting
+point of the next. Returns the endogenous and exogenous dseries over the constraint range preceded by `maximum_lag` periods.
+"""
+function _model_inversion_forward(ws::DynareWorkspace, constraints::MDseries, ex::MDseries, init)
+    m = ws.model
+    _apply_matlab_options!(ws)
+    nx = m.n_exo
+    lag, lead = Int(m.info["maximum_lag"]), Int(m.info["maximum_lead"])
+    crange = constraints.dates; ndat = size(constraints.data, 1)
+    ex.dates.freq == crange.freq || throw(BackwardError("model_inversion: frequencies differ"))
+    rows = [findfirst(==(t), ex.dates.time) for t in crange.time]
+    any(isnothing, rows) && throw(BackwardError("model_inversion: the exogenous dseries does not cover the range of the constraints"))
+    free = [ex.name[j] for j in 1:length(ex.name) if all(isnan, ex.data[rows, j])]
+    length(free) == size(constraints.data, 2) || throw(BackwardError("The number of instruments must be equal to the number of constrained variables!"))
+    observed_flag = length(ex.name) > size(constraints.data, 2)
+    xcols = [something(findfirst(==(nm), ex.name), 0) for nm in m.exo_names]
+    any(==(0), xcols) && throw(BackwardError("model_inversion: exogenous variable missing in the second argument"))
+    X = ex.data[:, xcols]
+    o = _pfo_options(m, ws.options_, false)
+    o["stack_solve_algo"] = 0; o["linear_approximation"] = false; o["endogenous_terminal_period"] = false
+    extra = 25
+    total = ndat + extra
+    ss = Float64.(vec(get(ws.oo_, "steady_state", nothing) isa AbstractArray ? ws.oo_["steady_state"] : zeros(m.n_endo)))
+    xss = let v = get(ws.oo_, "exo_steady_state", nothing); v isa AbstractArray && length(v) == nx ? Float64.(vec(v)) : zeros(nx) end
+    endo_simul = repeat(ss, 1, lag + total + lead)
+    exo_simul = repeat(xss, 1, lag + total + lead)         # n_exo x time (Dynare's exo_simul transposed)
+    init isa MDseries || throw(BackwardError("model_inversion: Third input argument must be a dseries object!"))
+    k0 = findfirst(==(crange.time[1] - lag), init.dates.time)
+    (k0 === nothing || k0 + ndat + lag - 1 > length(init.dates.time)) && throw(BackwardError("dseries::subsref: Indices are out of bounds!"))
+    nob = ndat + lag
+    for (j, nm) in enumerate(init.name)
+        col = init.data[k0:k0+nob-1, j]
+        iy = findfirst(==(nm), m.endo_names)
+        if iy !== nothing
+            endo_simul[iy, 1:nob] = col
+        else
+            ix = findfirst(==(nm), m.exo_names)
+            ix !== nothing && lag > 0 && (exo_simul[ix, 1:lag] = col[1:lag])
+        end
+    end
+    iyc = [findfirst(==(c), m.endo_names) for c in constraints.name]
+    any(isnothing, iyc) && throw(BackwardError("model_inversion: unknown constrained variable"))
+    ixf = [findfirst(==(f), m.exo_names) for f in free]
+    observed = observed_flag ? [j for j in 1:nx if !(m.exo_names[j] in free)] : Int[]
+    params = m.params
+    for p in 1:ndat
+        periods = total - p + 1
+        for j in observed
+            exo_simul[j, p+lag] = X[rows[p], j]
+        end
+        cp = [PFCP() for _ in 1:periods]
+        for i in eachindex(iyc)
+            push!(cp[1].exo_ids, iyc[i]); push!(cp[1].endo_ids, ixf[i]); push!(cp[1].values, constraints.data[p, i]); push!(cp[1].learnt_in, 1)
+        end
+        endo_tmp = endo_simul[:, p:end]; exo_tmp = exo_simul[:, p:end]
+        sim = PFSim(m, params, o, endo_tmp, exo_tmp, ss, xss, nothing, nothing, false)
+        sim.cp = cp
+        y, ok, _, _ = try
+            _pf_core(sim, endo_tmp, exo_tmp, ss, xss, periods, cp)
+        catch e
+            e isa PerfectForesightError && throw(BackwardError(e.msg))
+            rethrow()
+        end
+        ok || throw(BackwardError("model_inversion: inversion failure in period $p"))
+        endo_simul[:, p:end] = y
+        exo_simul[:, p:end] = exo_tmp
+    end
+    times = [crange.time[1] - lag + k for k in 0:nob-1]
+    mk(data, names) = MDseries(data, names, copy(names), MDates(crange.freq, times), fill("", length(names)), Pair{String,Vector{Any}}[])
+    mk(Matrix(endo_simul[:, 1:nob]'), copy(m.endo_names)), mk(Matrix(exo_simul[:, 1:nob]'), copy(m.exo_names))
 end
 
 bi!("model_inversion") do I, a, nout

@@ -524,7 +524,10 @@ function _estimation!(ws::DynareWorkspace, st, var_list, data, seed, options)
     # no estimated_params block and no optimisation (mode_compute=0): Dynare runs the smoother at the calibrated values, as calib_smoother
     if !any(s -> get(s, "statementName", "") == "estimated_params", m.statements) && _optf(ws, "mode_compute", 5.0) == 0 &&
        _optb(ws, "smoother", false)
-        return _calib_smoother!(ws, st, var_list, (;))
+        r_ = _calib_smoother!(ws, st, var_list, (;))
+        # dynare_estimation.m (mode_compute=0 with the smoother): options_.varlist = check_list_of_variables(options_, M_, var_list)
+        ws.options_.varlist = _cellcol(_check_list_of_variables(ws, nothing, String.(collect(var_list))))
+        return r_
     end
     vl = String.(collect(var_list))
     for v in vl
@@ -704,7 +707,7 @@ function _estimation!(ws::DynareWorkspace, st, var_list, data, seed, options)
     end
     _estimation_forecast!(ws, m, est, theta, res, vl)
     _set_estimation_options!(ws, m, nobs, est.n, _fsa(ws), early_return && isnan(first_obs0) ? 1.0 : first_obs0, lik_init)
-    O.varlist = _cellcol(isempty(vl) && (smoother_flag || wants_filter) ? orig_endo_names(m) : vl)
+    O.varlist = _cellcol(_check_list_of_variables(ws, est, vl))
     _gui!(oo, "ran_estimation")
     ws
 end
@@ -934,4 +937,30 @@ function _estimation_forecast!(ws, m, est, theta, res, vl)
     fc = forecast(sm, m; periods=nf, conf_sig=Float64(_optf(ws, "forecasts.conf_sig", 0.9)), var_list=String.(collect(vl)), replicate_dynare_bugs=_optb(ws, "replicate_dynare_bugs", false))
     ws.oo_.forecast = forecast_struct(fc)
     nothing
+end
+
+
+"""
+`options_.varlist = check_list_of_variables(options_, M_, var_list)` (dynare_estimation.m), run non-interactively: the list after the
+command (unique); with dsge_var and bayesian_irf the observed variables; without a list the consider_* option; otherwise all original
+endogenous variables when posterior IRFs, moments, smoothed or filtered variables or forecasts are asked for, else empty.
+"""
+function _check_list_of_variables(ws, est, vl::Vector{String})
+    m = ws.model
+    vl = unique(vl)
+    varobs = est === nothing ? String.(collect(_optf(ws, "varobs", String[]))) : copy(est.varobs)
+    (_optb(ws, "dsge_var", false) || (est !== nothing && dsge_var_active(est))) && _optb(ws, "bayesian_irf", false) && return varobs
+    isempty(vl) || return vl
+    flag = nothing
+    if est !== nothing
+        for (k, v) in (("consider_all_endogenous", :all), ("consider_all_endogenous_and_auxiliary", :aux), ("consider_only_observed", :obs))
+            _est_flag(get(est.options, k, false)) && (flag = v)
+        end
+    end
+    flag == :all && return orig_endo_names(m)
+    flag == :aux && return String.(m.endo_names)
+    flag == :obs && return varobs
+    wanted = _optb(ws, "bayesian_irf", false) || _optb(ws, "moments_varendo", false) || _optb(ws, "smoother", false) ||
+             !isempty(_fsa(ws)) || _opti(ws, "forecast", 0) != 0
+    wanted ? orig_endo_names(m) : String[]
 end

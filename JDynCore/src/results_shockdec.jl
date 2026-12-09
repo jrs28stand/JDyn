@@ -157,3 +157,48 @@ function _sd_statement!(ws, st)
     _gui!(oo, "ran_shock_decomposition")
     nothing
 end
+
+# initial_condition_decomposition statement: oo_.initval_decomposition (endo_nbr x endo_nbr+2 x T) and
+# oo_.shock_decomposition_info.initval_decomposition.parameter_set (Dynare's initial_condition_decomposition.m, lines 72-139).
+function _icd_statement!(ws, st)
+    m = _sync_model!(ws)
+    O, oo = ws.options_, ws.oo_
+    _optb(ws, "initial_condition_decomp.with_epilogue", false) &&
+        throw(Unsupported("initial_condition_decomposition with_epilogue", "option"))
+    pset = String(_optf(ws, "parameter_set", ""))
+    if isempty(pset)
+        pset = haskey(oo, "posterior_mean") ? "posterior_mean" : haskey(oo, "mle_mode") ? "mle_mode" :
+               haskey(oo, "posterior") ? "posterior_mode" :
+               merr("shock_decomposition: option parameter_set is not specified and posterior mode is not available")
+    end
+    (haskey(oo, "initval_decomposition")) && return nothing
+    saved = MStruct(); for k in keys(oo); saved[k] = deepcopy(oo[k]); end
+    ps_saved = get(O, "parameter_set", nothing)
+    O.parameter_set = pset
+    res = nothing
+    try
+        _calib_smoother!(ws, nothing, String[], Dict{Symbol,Any}(:parameter_set => pset))
+        res = ws.state[:last_smoother]
+    finally
+        for k in collect(keys(oo)); haskey(saved, k) || delete!(oo, k); end
+        for k in keys(saved); oo[k] = saved[k]; end
+        ps_saved === nothing || (O.parameter_set = ps_saved)
+    end
+    n = length(m.endo_names)
+    T = size(res.smoothed, 1)
+    z = zeros(n, n + 2, T)
+    z[:, n+2, :] = res.smoothed'
+    for i in 1:n
+        z[i, i, 1] = res.smoothed[1, i]
+    end
+    for t in 1:T
+        t > 1 && (z[:, 1:n, t] = res.G * z[:, 1:n, t-1])
+        z[:, n+1, t] = z[:, n+2, t] - vec(sum(z[:, 1:n, t]; dims=2))
+    end
+    oo.initval_decomposition = z
+    info = get(oo, "shock_decomposition_info", nothing)
+    info isa MStruct || (info = MStruct(); oo.shock_decomposition_info = info)
+    t = MStruct(); t.parameter_set = pset
+    info.initval_decomposition = t
+    nothing
+end
