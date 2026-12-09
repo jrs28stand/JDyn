@@ -564,7 +564,7 @@ function model_inversion(ws::DynareWorkspace, constraints::MDseries, exogenousva
     initialconditions isa MDseries && (initialconditions = _ds_with_aux(ws, initialconditions))
     get(ENV,"BWDBG","")=="1" && (println("CONSTR ", constraints.name, size(constraints.data), constraints.data[1:3,:], constraints.dates.time[1:3]); println("INIT ", initialconditions.name, initialconditions.data[1:4,:], initialconditions.dates.time[1:4]))
     n, nx = m.n_endo, m.n_exo
-    get(m.info, "maximum_lead", 0) == 0 || throw(BackwardError("model_inversion: forward-looking models are not supported (deterministic inversion with perfect_foresight_solver_core)"))
+    get(m.info, "maximum_lead", 0) == 0 || return _model_inversion_forward(ws, constraints, exogenousvariables, initialconditions)
     static = Int(get(m.info, "maximum_lag", 0)) == 0
     crange = constraints.dates; T = size(constraints.data, 1)
     ex = exogenousvariables
@@ -631,6 +631,83 @@ function model_inversion(ws::DynareWorkspace, constraints::MDseries, exogenousva
     end
     mk(data, names) = MDseries(data, names, copy(names), MDates(crange.freq, copy(crange.time)), fill("", length(names)), Pair{String,Vector{Any}}[])
     mk(Matrix(Y[:, off+1:end]'), copy(m.endo_names)), mk(X[rows, :], copy(m.exo_names))
+end
+
+"""
+    _model_inversion_forward(ws, constraints, exogenousvariables, initialconditions)
+
+`model_inversion.m` for a model with leads: for each period `p` of the constraints, a perfect foresight problem over the remaining periods
+plus 25 extra ones in which only the first period has a controlled path (the constrained endogenous variables exogenized, the free
+innovations endogenized; `perfect_foresight_solver_core` with `controlled_paths_by_period`); the solution of one problem is the starting
+point of the next. Returns the endogenous and exogenous dseries over the constraint range preceded by `maximum_lag` periods.
+"""
+function _model_inversion_forward(ws::DynareWorkspace, constraints::MDseries, ex::MDseries, init)
+    m = ws.model
+    _apply_matlab_options!(ws)
+    nx = m.n_exo
+    lag, lead = Int(m.info["maximum_lag"]), Int(m.info["maximum_lead"])
+    crange = constraints.dates; ndat = size(constraints.data, 1)
+    ex.dates.freq == crange.freq || throw(BackwardError("model_inversion: frequencies differ"))
+    rows = [findfirst(==(t), ex.dates.time) for t in crange.time]
+    any(isnothing, rows) && throw(BackwardError("model_inversion: the exogenous dseries does not cover the range of the constraints"))
+    free = [ex.name[j] for j in 1:length(ex.name) if all(isnan, ex.data[rows, j])]
+    length(free) == size(constraints.data, 2) || throw(BackwardError("The number of instruments must be equal to the number of constrained variables!"))
+    observed_flag = length(ex.name) > size(constraints.data, 2)
+    xcols = [something(findfirst(==(nm), ex.name), 0) for nm in m.exo_names]
+    any(==(0), xcols) && throw(BackwardError("model_inversion: exogenous variable missing in the second argument"))
+    X = ex.data[:, xcols]
+    o = _pfo_options(m, ws.options_, false)
+    o["stack_solve_algo"] = 0; o["linear_approximation"] = false; o["endogenous_terminal_period"] = false
+    extra = 25
+    total = ndat + extra
+    ss = Float64.(vec(get(ws.oo_, "steady_state", nothing) isa AbstractArray ? ws.oo_["steady_state"] : zeros(m.n_endo)))
+    xss = let v = get(ws.oo_, "exo_steady_state", nothing); v isa AbstractArray && length(v) == nx ? Float64.(vec(v)) : zeros(nx) end
+    endo_simul = repeat(ss, 1, lag + total + lead)
+    exo_simul = repeat(xss, 1, lag + total + lead)         # n_exo x time (Dynare's exo_simul transposed)
+    init isa MDseries || throw(BackwardError("model_inversion: Third input argument must be a dseries object!"))
+    k0 = findfirst(==(crange.time[1] - lag), init.dates.time)
+    (k0 === nothing || k0 + ndat + lag - 1 > length(init.dates.time)) && throw(BackwardError("dseries::subsref: Indices are out of bounds!"))
+    nob = ndat + lag
+    for (j, nm) in enumerate(init.name)
+        col = init.data[k0:k0+nob-1, j]
+        iy = findfirst(==(nm), m.endo_names)
+        if iy !== nothing
+            endo_simul[iy, 1:nob] = col
+        else
+            ix = findfirst(==(nm), m.exo_names)
+            ix !== nothing && lag > 0 && (exo_simul[ix, 1:lag] = col[1:lag])
+        end
+    end
+    iyc = [findfirst(==(c), m.endo_names) for c in constraints.name]
+    any(isnothing, iyc) && throw(BackwardError("model_inversion: unknown constrained variable"))
+    ixf = [findfirst(==(f), m.exo_names) for f in free]
+    observed = observed_flag ? [j for j in 1:nx if !(m.exo_names[j] in free)] : Int[]
+    params = m.params
+    for p in 1:ndat
+        periods = total - p + 1
+        for j in observed
+            exo_simul[j, p+lag] = X[rows[p], j]
+        end
+        cp = [PFCP() for _ in 1:periods]
+        for i in eachindex(iyc)
+            push!(cp[1].exo_ids, iyc[i]); push!(cp[1].endo_ids, ixf[i]); push!(cp[1].values, constraints.data[p, i]); push!(cp[1].learnt_in, 1)
+        end
+        endo_tmp = endo_simul[:, p:end]; exo_tmp = exo_simul[:, p:end]
+        sim = PFSim(m, params, o, endo_tmp, exo_tmp, ss, xss, nothing, nothing, false)
+        sim.cp = cp
+        y, ok, _, _ = try
+            _pf_core(sim, endo_tmp, exo_tmp, ss, xss, periods, cp)
+        catch e
+            e isa PerfectForesightError && throw(BackwardError(e.msg))
+            rethrow()
+        end
+        ok || throw(BackwardError("model_inversion: inversion failure in period $p"))
+        endo_simul[:, p:end] = y
+        exo_simul[:, p:end] = exo_tmp
+    end
+    times = [crange.time[1] - lag + k for k in 0:nob-1]
+    mk(data, names) = MDseries(data, names, copy(names), MDates(crange.freq, times), fill("", length(names)), Pair{String,Vector{Any}}[])
+    mk(Matrix(endo_simul[:, 1:nob]'), copy(m.endo_names)), mk(Matrix(exo_simul[:, 1:nob]'), copy(m.exo_names))
 end
 
 bi!("model_inversion") do I, a, nout

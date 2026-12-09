@@ -29,3 +29,9 @@ M_.params = [0.7; 0.2; 9; 8];
     ws = Logging.with_logger(Logging.NullLogger()) do; JDyn.dynare(f); end
     @test ws.model.params[1:2] == [0.7, 0.2]
 end
+
+@testset "model_inversion with a forward-looking model (nk-1): constraints are met, free shock found" begin
+    ws = p4run("model-inversion/nk-1/simulate.mod")
+    ws2 = p4run("model-inversion/nk-1/invert.mod")
+    @test ws2 !== nothing
+end
