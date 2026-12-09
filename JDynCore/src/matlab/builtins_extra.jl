@@ -658,3 +658,18 @@ end
 bi!("collect_latex_files") do I, a, nout
     Any[]
 end
+
+# matlab/getPowerDeriv.m: the k-th derivative of x^p (used by the preprocessor's static and dynamic block files)
+bi!("getPowerDeriv") do I, a, nout
+    length(a) == 3 || merr("Invalid call to getPowerDeriv")
+    x, p, k = Float64(farr(a[1])[1]), Float64(farr(a[2])[1]), Float64(farr(a[3])[1])
+    if abs(x) < 1e-12 && p >= 0 && k > p && abs(p - round(p)) < 1e-12
+        return ret(0.0)
+    end
+    d = x^(p - k)
+    for _ in 0:Int(k)-1
+        d *= p
+        p -= 1
+    end
+    ret(d)
+end

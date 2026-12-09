@@ -28,3 +28,6 @@ Branch ports4 from 175400c. Items per task list; status below.
 
 ## Item 7b (lmmcp/SMOPEC)
 - steady(solve_algo=10) was warned about and replaced by solve_algo 4 (no bounds): d ran to -3e6. Now `_solve_static` runs the lmmcp port on the static model with the complementarity bounds (evaluate_steady_state.m / static_mcp_problem), and the post-solve residual check ignores equations of variables at a bound (dynare_solve.m eq_to_ignore). Acceptance: lmmcp/SMOPEC match. solve_algo=11 (PATH) remains unavailable.
+
+## Item 7c (model_diagnostics/example2_block_model_diag)
+- model(block) without bytecode now follows evaluate_steady_state.m's block branch (time_recursive.jl `_block_steady`): dynare_solve per block on the preprocessor's +fname/+block/static_<b>.m, then the block evaluated; before, the whole static model went through solve_algo 4. Added the interpreter builtin getPowerDeriv (the block files call it). Acceptance: example2_block_model_diag match (y=0.07759, k=2.4055, b=0); regression matches: rbc_det1, ramst_block_mfs1, ramst_static_tag_block, walsh1_ssm_block, steady_state_operator/block.

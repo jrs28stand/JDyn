@@ -93,3 +93,59 @@ function _trb_period(m::Model, B::TRBlocks, y, x, params, ss, eval_type::Int, o,
     end
     y, failed
 end
+
+# ----------------------------------------------------------------------------------------------------------- static blocks
+"""
+The `~options_.bytecode && options_.block` branch of evaluate_steady_state.m: block after block (the static block decomposition of the
+preprocessor), a block that is not an evaluation block (Simulation_Type 1 or 2) is solved for its `mfs` feedback variables with
+dynare_solve on `+<fname>/+block/static_<b>.m` (`block_mfs_steadystate`), then evaluated for its recursive variables.
+Throws `SteadyStateError` where Dynare sets `check = 1`.
+"""
+function _block_steady(m::Model, y0, x, params; tolf, tolx, maxit, algo::Int, factor::Float64=1.0)
+    (0 <= algo <= 14) || throw(SteadyStateError("STEADY: solve_algo must be between 0 and 14"))
+    algo in (1, 2, 3, 4, 9, 12, 13, 14) ||
+        throw(Unsupported("solve_algo=$algo on a model(block) without the bytecode option (solve_one_boundary or dynare_solve algorithm not ported)", "option"))
+    st = bytecode_block_structure(m)["static"]
+    isempty(st["blocks"]) && throw(SteadyStateError("the preprocessor wrote no static block decomposition"))
+    caller = matlab_function_caller(_bytecode_scratch(m))
+    call(b, y, T, nout) = begin
+        blk = st["blocks"][b]
+        args = Any[reshape(copy(y), :, 1), reshape(Float64.(x), :, 1), reshape(Float64.(params), :, 1),
+                   reshape(Float64.(get(blk, "g1_sparse_rowval", Int[])), 1, :), reshape(Float64.(get(blk, "g1_sparse_colval", Int[])), 1, :),
+                   reshape(Float64.(get(blk, "g1_sparse_colptr", Int[])), 1, :), reshape(copy(T), :, 1)]
+        caller("$(m.name).block.static_$b", args, nout)
+    end
+    rng = dynare_rng(m); bugs = _model_replicate_bugs(m)
+    ys = Vector{Float64}(y0)
+    T = fill(NaN, st["tmp_nbr"])
+    for b in sort!(collect(keys(st["blocks"])))
+        blk = st["blocks"][b]
+        if blk["Simulation_Type"] != 1 && blk["Simulation_Type"] != 2
+            mfs = blk["mfs"]
+            idx = blk["variable"][blk["endo_nbr"]-mfs+1:end]
+            base = copy(ys); Tb = copy(T)
+            last = Ref{Any}(nothing)
+            function evb(z)
+                (last[] !== nothing && last[][1] == z) && return last[][2]
+                yall = copy(base); yall[idx] = z
+                o = call(b, yall, Tb, 4)
+                out = (vec(Float64.(farr(o[3]))), Matrix{Float64}(farr(o[4])))
+                last[] = (copy(z), out)
+                out
+            end
+            z, ok = try
+                r = _dynare_solve(z -> evb(z)[1], z -> (J = evb(z)[2]; size(J) == (mfs, mfs) ? J : reshape(J, mfs, mfs)), ys[idx];
+                                  tolf=tolf, tolx=tolx, maxit=maxit, rng=rng, algo=algo, factor=factor, bugs=bugs)
+                r[1], r[2]
+            catch e
+                e isa Union{LinearAlgebra.SingularException,LinearAlgebra.LAPACKException,DomainError} || rethrow()
+                ys[idx], false
+            end
+            ok || throw(SteadyStateError("steady state not found: block $b (solve_algo=$algo, Dynare's dynare_solve reports an error)"))
+            ys[idx] = z
+        end
+        o = call(b, ys, T, 2)
+        ys = vec(Float64.(farr(o[1]))); T = vec(Float64.(farr(o[2])))
+    end
+    ys
+end

@@ -242,6 +242,8 @@ function _steady_state(m::Model, params, guess, x; tolf=DYNARE_TOLF, algo=nothin
         asis = asis === nothing ? _dynare_asis(m) : asis
         if uses_bytecode(m)           # evaluate_steady_state.m, `options_.bytecode` branch: Dynare's bytecode MEX file (src/bytecode.jl)
             ys = _bytecode_steady(m, y0, x, params; tolf=tolf, tolx=tolx, maxit=maxit, algo=algo, factor=factor)
+        elseif uses_block(m) && !isempty(m.raw) && algo != 10
+            ys = _block_steady(m, y0, x, params; tolf=tolf, tolx=tolx, maxit=maxit, algo=algo, factor=factor)    # model(block) without bytecode
         else
             ys = _solve_static(m, y0, x, params; tolf=tolf, tolx=tolx, maxit=maxit, algo=algo, factor=factor, asis=asis)
         end
