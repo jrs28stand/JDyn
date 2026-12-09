@@ -109,3 +109,16 @@ oo_=prior_posterior_statistics('prior',dataset_,dataset_info,M_,oo_,options_,est
         JDyn.set_octave_exact!(prev)
     end
 end
+
+@testset "item 5: exist(name, 'file') of the Octave functions JDyn ports (optimizers/fs2000_7, fs2000_3)" begin
+    d = mktempdir()
+    write(joinpath(d, "ex.mod"), """
+var y; varexo e; parameters rho; rho = 0.5;
+model; y = rho*y(-1) + e; end;
+a = exist('fminsearch','file'); b = exist('fminunc','file'); c = exist('simulannealbnd','file');
+if a ~= 2 || b ~= 2 || c ~= 0
+    error('exist values differ from Octave 8.4');
+end
+""")
+    @test with_logger(NullLogger()) do; cd(() -> JDyn.dynare("ex.mod"), d); end !== nothing
+end
