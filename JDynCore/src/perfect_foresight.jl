@@ -142,7 +142,7 @@ const PF_DEFAULT_TOLF = 1e-5
 const PF_NOTES = Dict("markowitz" => "markowitz only matters for Dynare's bytecode solvers",
     "minimal_solving_periods" => "minimal_solving_periods only matters for Dynare's bytecode solvers",
     "simul.steady_markowitz" => "steady_markowitz only matters for Dynare's bytecode solvers",
-    "solve_algo" => "solve_algo: period-by-period problems are solved by Newton's method (then a trust-region method)")
+    "solve_algo" => "solve_algo: dynare_solve of the period-by-period problems of purely backward, forward and static models")
 
 _pf_statement_options(m::Model, name) = (out = Dict{String,Any}(); for st in m.statements
     st["statementName"] == name && (out = Dict{String,Any}(get_or(st, "options", Dict{String,Any}()))); end; out)
@@ -166,10 +166,13 @@ function _pf_resolve_options(m::Model, pfwee::Bool, kw)
             push!(given, key)
         end
     end
-    if uses_bytecode(m)                                        # options_.solve_algo as perfect_foresight_solver(solve_algo=...) sets it: read by the MEX file
-        for src in (setup, solver)
-            haskey(src, "solve_algo") && (o["solve_algo"] = Int(_pf_float(src["solve_algo"])))
-        end
+    # options_.solve_algo as perfect_foresight_solver(solve_algo=...) or the file's options_.solve_algo sets it: read by the MEX file and by
+    # dynare_solve in sim1_purely_backward/forward/static.m
+    let sa0 = get(m.matlab_options, "solve_algo", nothing)
+        sa0 isa Real && sa0 != 10 && sa0 != 11 && (o["solve_algo"] = Int(sa0))
+    end
+    for src in (setup, solver)
+        haskey(src, "solve_algo") && (o["solve_algo"] = Int(_pf_float(src["solve_algo"])))
     end
     sa = get(m.matlab_options, "solve_algo", nothing)          # options_.solve_algo = 10 in the file: lmmcp on the stacked problem
     if sa isa Real && sa == 10
@@ -1337,29 +1340,17 @@ function _pf_solve_period(m::Model, guess, fixed_lag, fixed_lead, x, params, ss,
     stack(z) = vcat(fixed_lag, z, fixed_lead)
     f(z) = dynamic_resid(m, stack(z), x, params, ss)
     jac(z) = dynamic_jac(m, stack(z), x, params, ss)[:, n+1:2n]
-    z = Vector{Float64}(guess)
-    r = f(z)
-    if all(isfinite, r) && maximum(abs, r) < tolf
-        return z, true
-    end
-    for _ in 1:maxit
-        all(isfinite, r) || break
-        F = lu(jac(z); check=false)
-        issuccess(F) || break
-        z = z - F \ r
-        r = f(z)
-        all(isfinite, r) && maximum(abs, r) < tolf && return z, true
-    end
-    sol = try
-        NLsolve.nlsolve((rr, zz) -> (rr .= f(zz)), (JJ, zz) -> (JJ .= jac(zz)), Vector{Float64}(guess);
-                        method=:trust_region, ftol=min(tolf, 1e-10), xtol=0.0, iterations=1000).zero
+    # sim1_purely_backward/forward/static.m: dynare_solve(..., options_.simul.maxit, options_.dynatol.f, options_.dynatol.x, options_, ...)
+    algo = Int(get(o, "solve_algo", 4))
+    tolx = Float64(get(o, "dynatol.x", 1e-5))
+    z0 = Vector{Float64}(guess)
+    r = try
+        _dynare_solve(f, jac, z0; tolf=tolf, tolx=tolx, maxit=maxit, algo=algo)
     catch e
-        e isa LinearAlgebra.SingularException || e isa LinearAlgebra.LAPACKException || e isa DomainError || rethrow()
-        Vector{Float64}(guess)
+        e isa Union{LinearAlgebra.SingularException,LinearAlgebra.LAPACKException,DomainError} || rethrow()
+        (z0, false)
     end
-    r = f(sol)
-    ok = all(isfinite, r) && maximum(abs, r) < tolf
-    ok ? (sol, true) : (Vector{Float64}(guess), false)
+    r[2] ? (r[1], true) : (z0, false)
 end
 
 "sim1_purely_backward.m, sim1_purely_forward.m, sim1_purely_static.m."
@@ -1370,6 +1361,35 @@ function _pf_sim1_recursive(m::Model, endo, exo, periods, params, ss, o)
     backward = m.info["maximum_endo_lag"] > 0
     forward = m.info["maximum_endo_lead"] > 0
     success = true
+    if Int(get(o, "solve_algo", 4)) in (12, 14)
+        # sim1_purely_*.m with solve_algo 12 or 14: the time-recursive blocks (src/time_recursive.jl); a failed block does not stop the loop
+        B = time_recursive_blocks(m)
+        algo = Int(o["solve_algo"])
+        if backward
+            for it in lag+1:lag+periods
+                y = endo[:, it-1]
+                yd, failed = _trb_period(m, B, vcat(y, y, nan), exo[:, it], params, ss, 1, o, algo)
+                endo[:, it] = yd[n+1:2n]
+                isempty(failed) || (success = false)
+            end
+        elseif forward
+            for it in lag+periods:-1:lag+1
+                yf = endo[:, it+1]
+                yd, failed = _trb_period(m, B, vcat(nan, yf, yf), exo[:, it], params, ss, 2, o, algo)
+                endo[:, it] = yd[n+1:2n]
+                isempty(failed) || (success = false)
+            end
+        else
+            y = endo[:, 1]
+            for it in 1:periods
+                yd, failed = _trb_period(m, B, vcat(nan, y, nan), exo[:, it], params, ss, 1, o, algo)
+                endo[:, it] = yd[n+1:2n]
+                isempty(failed) || (success = false)
+                y = endo[:, it]
+            end
+        end
+        return endo, success
+    end
     if backward
         for it in lag+1:lag+periods
             y = endo[:, it-1]

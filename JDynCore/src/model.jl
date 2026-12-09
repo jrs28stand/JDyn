@@ -954,6 +954,8 @@ function _shocks!(m::Model, st)
     ix, S = m.ix, m.Sigma_e
     if get(st, "overwrite", false) == true
         S .= 0
+        empty!(m.det_shocks)                                  # the driver's `M_.det_shocks = struct([])` (also the varexo_det entries)
+        haskey(m.cache, :det_shocks_exo_det) && empty!(m.cache[:det_shocks_exo_det])
         m.options["Correlation_matrix"] = Matrix{Float64}(LinearAlgebra.I, m.n_exo, m.n_exo)
         empty!(m.measurement_errors)
         empty!(me_offdiag(m)); empty!(me_corr_entries(m))

@@ -292,6 +292,9 @@ function _store_partial_dr!(ws, oo::MStruct, eigenvalues)
     crit isa Real || (crit = QZ_CRITERIUM)
     sdim = count(x -> abs(x) < crit, eigenvalues)
     D.sdim = Float64(sdim); D.edim = Float64(length(eigenvalues) - sdim)
+    # resol.m stores the steady state in dr.ys before the solver fails (the reference's is rounding noise of a steady-state solve, ~1e-9)
+    ss = try first(steady_state(m)) catch; nothing end
+    ss isa AbstractArray && length(ss) == m.n_endo && (D.ys = _col(Float64.(vec(ss))))
     oo.dr = D
 end
 
@@ -436,6 +439,8 @@ function stoch_simul!(ws::DynareWorkspace, var_list=String[]; shocks=nothing, rn
             ws.state[:stoch_simul_info] = e isa SteadyStateError ? 20 : occursin("0/0", e.msg) ? 7 :
                                           occursin("rank condition", e.msg) ? 5 : occursin("indeterminacy", e.msg) ? 4 : 3
             e isa BlanchardKahnError && !isempty(e.eigenvalues) && _store_partial_dr!(ws, oo, e.eigenvalues)
+            # stoch_simul.m has set oo_.var_list (check_list_of_variables) before the solver ran
+            haskey(oo, "var_list") || (oo.var_list = _cellcol(isempty(var_list) ? orig_endo_names(m) : String.(collect(var_list))))
         end
     end
     _figures_for_command!(ws, "stoch_simul", Dict{String,Any}("symbol_list" => String.(collect(var_list))), plots, display)     # src/plots_hooks.jl
@@ -574,6 +579,12 @@ function _stoch_simul(ws, m, oo, var_list, shocks, rng)
                 e
             end
             y = simulate(dr, ex; order=order, pruning=pruning, y0=y0)
+            if Int(m.info["maximum_lag"]) == 0 && size(y, 1) > 1
+                # simult_.m preallocates iter+maximum_lag columns and simult.m drops the first: without lags (purely forward and static models)
+                # that leaves periods-1 columns. At order 1 column i is ghu*ex(i) (columns 2..iter); at order >= 2 the loop's epsilon is ex(i-1)
+                # (columns 2..iter hold the responses to ex(1..iter-1))
+                y = order == 1 ? y[2:end, :] : y[1:end-1, :]
+            end
             ym = Matrix{Float64}(permutedims(y))         # n_endo x periods, as Dynare's simult
             rep == 1 && (yfirst = ym)
             io === nothing || write(io, ym)
@@ -582,9 +593,9 @@ function _stoch_simul(ws, m, oo, var_list, shocks, rng)
         oo.endo_simul = yfirst
         oo.exo_simul = ex
     end
-    if !_optb(ws, "nomoments", false) && (order <= 2 || (order == 3 && pruning && periods == 0))
+    if !_optb(ws, "nomoments", false) && (order <= 2 || (order == 3 && (periods > 0 || pruning)))
         mom = try
-            periods > 0 ? simulated_moments(permutedims(oo.endo_simul); ivar=ivar, shocks=oo.exo_simul, dr=dr, model=m, order=order, rng=(rng === nothing ? dynare_rng(ws) : rng),
+            periods > 0 ? simulated_moments(permutedims(oo.endo_simul); ivar=ivar, shocks=oo.exo_simul, dr=dr, model=m, order=order, rng=(rng === nothing ? dynare_rng(ws) : rng), y0=(periods > 0 ? y0 : nothing),
                                              H=_me_matrix(ws)) :
                           theoretical_moments(m, dr; var_list=var_list, order=order, pruning=pruning)
         catch e
@@ -617,11 +628,13 @@ function _stoch_simul(ws, m, oo, var_list, shocks, rng)
             if periods == 0
                 if !isempty(mom.gamma_y)
                     items = Any[g === nothing ? zeros(0, 0) : g for g in mom.gamma_y]
-                    # disp_th_moments_pruned_state_space.m only assigns gamma_y{1:ar+1} at order 3: the variance
+                    # disp_th_moments_pruned_state_space.m only assigns gamma_y{1:ar+1} at order 3 (and {1:ar+2} at order 2): the variance
                     # decomposition cell {ar+2} left by an earlier order-2 stoch_simul stays in oo_
-                    if mom.pruning && mom.order == 3 && haskey(oo, "gamma_y") && oo["gamma_y"] isa Cell
+                    # (cell elements are assigned one by one, so every later cell of an earlier run stays: the variance decomposition of an
+                    # order-2 run and, after a non-pruned order-2 run, the mean correction {ar+3})
+                    if mom.pruning && haskey(oo, "gamma_y") && oo["gamma_y"] isa Cell
                         old = oo["gamma_y"].items
-                        length(old) == length(items) + 1 && size(old[end], 1) == size(items[1], 1) && append!(items, old[length(items)+1:end])
+                        length(old) > length(items) && all(c -> size(c, 1) == size(items[1], 1), old[length(items)+1:end]) && append!(items, old[length(items)+1:end])
                     end
                     oo.gamma_y = Cell(items, (length(items), 1))   # column, as Dynare
                 end
@@ -637,8 +650,9 @@ function _stoch_simul(ws, m, oo, var_list, shocks, rng)
         irfs = get(oo, "irfs", MStruct())
         cs = get_lower_cholesky_covariance(m.Sigma_e)
         relative = _optb(ws, "relative_irf", false)
-        for sname in _shock_list(_getpath(ws.options_, "irf_shocks", nothing), m)
-            i = m.ix[sname]
+        # getIrfShocksIndx.m: the indices of irf_shocks, unique and so in declaration order (the order the GIRF draws are taken in)
+        for i in sort(unique(Int[m.ix[sn] for sn in _shock_list(_getpath(ws.options_, "irf_shocks", nothing), m)]))
+            sname = m.exo_names[i]
             cs[i, i] > 5e-7 || continue                           # stoch_simul.m: no IRF for (near) zero variance
             impulse = order > 1 && relative ? cs[:, i] ./ cs[i, i] ./ 100 : cs[:, i]   # GIRFs: shock normalised to 0.01
             y = order == 1 ? irf(dr, impulse; periods=nirf) :
@@ -1151,6 +1165,7 @@ function _run_in_place!(ws, st, nss, shocks, rng)
     end
     if kind in _PLOT_STATEMENT_KINDS && _figs_on(ws)       # decompositions and occbin_graph: only run for their figures (src/plots_hooks.jl)
         Base.invokelatest(_plot_statement!, ws, kind, st)
+        kind == "initial_condition_decomposition" && Base.invokelatest(_p2_statement!, ws, kind, st)
         return
     end
     kind in COMPUTE_KINDS || return
