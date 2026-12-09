@@ -1966,6 +1966,7 @@ function marginal_density_mhm(mc::MCMCResult; tolerance=0.01)
     lp = vec(permutedims(mc.log_posterior[:, first+1:end]))
     N = size(x, 1)
     lpost_mode = maximum(mc.log_posterior)
+    octave_exact() && return _marginal_density_mhm_octave(x, lp, lpost_mode, npar; tolerance=tolerance)
     MU = vec(sum(x; dims=1)) ./ N
     xc = x .- MU'
     SIGMA = (xc' * xc) / N
@@ -2009,6 +2010,56 @@ function marginal_density_mhm(mc::MCMCResult; tolerance=0.01)
         end
     end
     sum(marginal) / 9
+end
+
+# Octave mode: marginal_density.m with compute_mh_covariance_matrix.m's moments (recursive_moments.m, draw by draw, chain after chain):
+# with draws that hardly move (mh_jscale=1e-4) that covariance can have negative diagonal entries, Octave's chol fails and Dynare
+# carries on with logdetSIGMA = NaN (the estimate is then NaN); inv is Octave's
+function _marginal_density_mhm_octave(x, lp, lpost_mode, npar; tolerance=0.01)
+    N = size(x, 1)
+    m0 = zeros(npar); s0 = zeros(npar, npar)
+    for t in 1:N
+        d = x[t, :]
+        m1 = m0 .+ (d .- m0) ./ t
+        qq = m1 * m1'
+        s0 = s0 .+ ((d * d' .- qq .- s0) .+ (t - 1) .* (m0 * m0' .- qq')) ./ t
+        m0 = m1
+    end
+    MU, SIGMA = m0, s0
+    invS = oinv(SIGMA)
+    L = Matrix(LowerTriangular(SIGMA))
+    logdet = _ola_potrf2_lower!(L) == 0 ? 2 * _seqsum([_mlog(L[i, i]) for i in 1:npar]) : NaN
+    increase = 1.0
+    marginal = zeros(9)
+    while true
+        for (k, p) in enumerate(0.1:0.1:0.9)
+            critval = 2 * SpecialFunctions.gamma_inc_inv(npar / 2, p, 1 - p)
+            tmp = 0.0
+            cov = Float64[]
+            for i in 1:N
+                dv = x[i, :] .- MU
+                deviation = dot(dv, invS * dv) / increase
+                if deviation <= critval
+                    lft = -_mlog(p) - (npar * _mlog(2pi) + (npar * _mlog(increase) + logdet) + deviation) / 2
+                    tmp += _mexp(lft - lp[i] + lpost_mode)
+                    push!(cov, lft - lp[i] + lpost_mode)
+                end
+            end
+            norm_proba = 0.0
+            if isinf(tmp)
+                norm_proba = maximum(cov)
+                tmp = sum(_mexp.(cov .- norm_proba))
+            end
+            marginal[k] = lpost_mode - _mlog(tmp / N) - norm_proba
+        end
+        if abs((marginal[9] - marginal[1]) / marginal[9]) > tolerance || any(isinf, marginal)
+            increase *= 1.2
+            increase > 20 && break
+        else
+            break
+        end
+    end
+    _seqsum(marginal) / 9
 end
 
 # ====================================================================== what the .mod file asks for

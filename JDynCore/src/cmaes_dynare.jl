@@ -76,6 +76,9 @@ function cmaes(fcn, x0::AbstractVector, lb::AbstractVector, ub::AbstractVector; 
                maxfunevals=nothing, tolfun=1e-7, tolx=1e-7, tolhistfun=1e-11)
     LA = LinearAlgebra
     N = length(x0)
+    # cmaes.m: `definput.xstart = rand(10,1);` is evaluated on every call before anything else: ten uniforms leave the stream (a later
+    # csminwel's Hcliff draws are ten further on; found by pydyn's call-by-call comparison)
+    _urand(rng, 10)
     insigma = if sigma0 === nothing
         H0 = (ub .- lb) .* 0.2
         H0[.!isfinite.(H0)] .= 0.01
