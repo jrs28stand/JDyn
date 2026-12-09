@@ -1271,6 +1271,23 @@ function osr(m::Model; param_names=nothing, opt_algo=nothing, order=nothing, bou
             autoscale=lowercase(string(get(oo, "AutoScaling", "off"))) == "on")
         iters, nfev = out[1], out[3]
         msg = "fminunc"
+    elseif opt_algo == 1 && analytic
+        # dynare_minimize_objective.m case 1 under Octave with analytic_derivation: optimset('GradObj','on','TolX',1e-7) replaces
+        # Dynare's fmincon options (and Algorithm active-set), so the optim package's default backend lm_feasible runs with the
+        # gradient of analytic_gradient_wrapper (osr.objective's fourth output) and fmincon's TolFun 1e-6, lm_feasible's MaxIter 20.
+        # FiniteDifferenceType (MATLAB's name, unknown to optim's fmincon), TolX and MaxFunEvals are not used by lm_feasible
+        for k in keys(oo)
+            k in ("MaxIter", "TolFun", "TolX", "Display", "FiniteDifferenceType", "MaxFunEvals") ||
+                throw(OSRError("OSR: opt_algo=1 with analytic_derivation: optim option $k is not supported by JDyn's fmincon (lm_feasible) port"))
+        end
+        fcn = th -> prob(th)[1]
+        gfcn = th -> _osr_eval(prob, th; want_grad=true)[3]
+        lb = bnds === nothing ? fill(-Inf, length(x0)) : bnds[:, 1]
+        ub = bnds === nothing ? fill(Inf, length(x0)) : bnds[:, 2]
+        xh, fval, cvg, iters, nfev = fmincon_lm_feasible(fcn, gfcn, x0, lb, ub; ftol=Float64(get(oo, "TolFun", 1e-6)),
+                                                         maxiter=get(oo, "MaxIter", nothing))
+        exitflag = cvg
+        msg = "fmincon (lm_feasible): cvg $cvg"
     elseif opt_algo == 1
         @warn "osr opt_algo=1: Dynare uses fmincon (Octave: the optim package's active-set fmincon, MATLAB: the Optimization Toolbox); JDyn uses a BFGS quasi-Newton method of the same class, not a port: the path and possibly the local optimum differ"
         fcn = th -> prob(th)[1]

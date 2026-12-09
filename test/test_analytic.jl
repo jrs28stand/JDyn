@@ -160,3 +160,80 @@ end
         J.set_octave_exact!(prev)
     end
 end
+
+@testset "analytic_derivation: calibrated shock covariances (ad-calibrated-shock-covariance)" begin
+    d = mktempdir()
+    write(joinpath(d, "cc.mod"), """
+var y1 y2 y3; varexo e1 e2 e3; parameters r1 r2 r3;
+r1 = 0.5; r2 = 0.3; r3 = 0.7;
+model; y1 = r1*y1(-1) + 0.2*y2(+1) + e1; y2 = r2*y2(-1) + e2; y3 = r3*y3(-1) + 0.1*y1 + e3; end;
+steady_state_model; y1 = 0; y2 = 0; y3 = 0; end;
+shocks; var e1; stderr 0.1; var e2; stderr 0.2; var e3; stderr 0.3; var e1, e3 = 0.006; end;
+estimated_params; stderr e1, inv_gamma_pdf, 0.1, inf; stderr e3, inv_gamma_pdf, 0.3, inf; corr e1, e2, uniform_pdf, , , -1, 1;
+r1, beta_pdf, 0.5, 0.1; r3, beta_pdf, 0.6, 0.1; end;
+varobs y1 y2 y3;
+stoch_simul(order=1, periods=200, irf=0, nomoments, nocorr, nofunctions, noprint);
+datatomfile('ccdata', {'y1','y2','y3'});
+estimation(datafile=ccdata, mode_compute=0, mh_replic=0, analytic_derivation, nograph);
+""")
+    prev = J.set_octave_exact!(false)
+    try
+        ws = with_logger(NullLogger()) do; cd(() -> JDyn.dynare("cc.mod"; random=:octave), d); end
+        m = ws.model
+        est = with_logger(NullLogger()) do; J.Estimation(m; analytic_derivation=true, mode_compute=0, datafile=joinpath(d, "ccdata")); end
+        @test est.calibrated_cov == [(3, 1)]
+        x = copy(est.x0); x[3] = 0.2
+        Q, _ = J.covariances(est, x)
+        @test Q[3, 1] == 0.006                        # kept constant (set_all_parameters.m)
+        f(z) = J._dsge_likelihood(est, z)[1]
+        g = J.objective_score(est, x)[4]
+        for i in eachindex(x)
+            h = 1e-6 * max(abs(x[i]), 1e-2); e = zeros(length(x)); e[i] = h
+            @test isapprox((f(x + e) - f(x - e)) / (2h), g[i]; rtol=1e-5, atol=1e-6)
+        end
+        H = J.analytic_hessian_full(est, x)
+        for i in (1, 2)
+            h = 1e-5 * max(abs(x[i]), 1e-2); e = zeros(length(x)); e[i] = h
+            col = (J.objective_score(est, x + e)[4] - J.objective_score(est, x - e)[4]) / (2h)
+            @test maximum(abs.(col - H[:, i])) <= 1e-4 * maximum(abs.(H[:, i]))
+        end
+        m.matlab_options["replicate_dynare_bugs"] = true
+        gb = J.objective_score(est, x)[4]
+        @test gb[1] != g[1]                           # Dynare counts the calibrated covariance as moving
+    finally
+        J.set_octave_exact!(prev)
+    end
+end
+
+@testset "osr(analytic_derivation): gradient, opt_algo 1 (fmincon lm_feasible) and 4 (csminwel)" begin
+    d = mktempdir()
+    write(joinpath(d, "o.mod"), """
+var y i z; varexo e; parameters g;
+g = -0.5;
+model; y = 0.8*y(-1) + 0.5*i + e; i = g*y(-1); z = 0.5*z(+1) + y; end;
+shocks; var e; stderr 1; end;
+osr_params g;
+optim_weights; y 1; i 0.1; end;
+""")
+    prev = J.set_octave_exact!(false)
+    try
+        m = with_logger(NullLogger()) do; JDyn.load(joinpath(d, "o.mod")); end
+        pr = J.OSRProblem(m, ["g"], 1; analytic=true)
+        loss(gg) = (1 + 0.1gg^2) / (1 - (0.8 + 0.5gg)^2)      # closed form
+        for gg in (-0.5, -1.0, -1.5)
+            l, _, df = J._osr_eval(pr, [gg]; want_grad=true)
+            @test isapprox(l, loss(gg); rtol=1e-12)
+            h = 1e-6
+            @test isapprox(df[1], (loss(gg + h) - loss(gg - h)) / 2h; rtol=1e-7)
+        end
+        r1 = with_logger(NullLogger()) do; J.osr(m; opt_algo=1, options=Dict("analytic_derivation" => true), apply=false); end
+        r4 = with_logger(NullLogger()) do; J.osr(m; opt_algo=4, options=Dict("analytic_derivation" => true), apply=false); end
+        gstar = r4.x[1]
+        @test abs(loss(gstar + 1e-4) - loss(gstar)) > 0 && loss(gstar) <= loss(gstar + 1e-3) && loss(gstar) <= loss(gstar - 1e-3)
+        @test isapprox(r1.x[1], gstar; atol=1e-4)
+        @test occursin("lm_feasible", r1.message)
+        @test_throws J.OSRError J.osr(m; opt_algo=1, options=Dict("analytic_derivation" => true), optim_opt=Dict("Algorithm" => "sqp"), apply=false)
+    finally
+        J.set_octave_exact!(prev)
+    end
+end
