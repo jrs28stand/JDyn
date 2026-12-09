@@ -47,7 +47,8 @@ function _posterior_stage!(ws, m::Model, est::Estimation, mc::MCMCResult, vl)
     if flag("moments_varendo")
         # posterior_analysis.m: select_posterior_draws saves the sub-sample (and its decision rules) in <fname>_posterior_draws<k>.mat, then the moments
         # are computed from those draws
-        P = Matrix{Float64}(posterior_draws(est, mc; sub_draws=nothing, drop=mc.drop, rng=dynare_rng(m))[1])
+        # (get_posterior_subsample.m always picks the sub-sample at random: the "first B pooled draws" rule is prior_posterior_statistics.m's)
+        P = Matrix{Float64}(posterior_subsample(mc, number_of_subdraws(mc, est; drop=mc.drop); drop=mc.drop, rng=dynare_rng(m))[1])
         write_posterior_draws!(ws, est, P)
         store_moments!(oo, posterior_theoretical_moments(est, mc; params=P, var_list=vls))
     end

@@ -64,3 +64,22 @@ end
         JDyn.set_octave_exact!(prev)
     end
 end
+
+@testset "item 3: consider_only_observed selects the observed variables; an empty list is no list" begin
+    d = mktempdir()
+    write(joinpath(d, "co.mod"), """
+var y x; varexo e u; parameters rho;
+rho = 0.5;
+model; x = rho*x(-1) + u; y = x + e; end;
+shocks; var e; stderr 0.1; var u; stderr 0.1; end;
+varobs y;
+estimated_params; rho, beta_pdf, 0.5, 0.1; end;
+estimation(datafile=codata, mode_compute=0, consider_only_observed);
+""")
+    write(joinpath(d, "codata.m"), "y = [" * join(string.(0.1 .* sin.(1:30)), "; ") * "];\n")
+    m = with_logger(NullLogger()) do; JDyn.load(joinpath(d, "co.mod")); end
+    est = with_logger(NullLogger()) do; cd(() -> JDyn.Estimation(m), d); end
+    @test JDyn.JDynCore.moment_variable_list(est) == ["y"]
+    @test JDyn.JDynCore.moment_variable_list(est; var_list=String[]) == ["y"]     # dynare()'s statement without a list
+    @test JDyn.JDynCore.moment_variable_list(est; var_list=["x"]) == ["x"]
+end
