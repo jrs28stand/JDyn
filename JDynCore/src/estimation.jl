@@ -473,9 +473,13 @@ function dynare_inverse_hessian(hh::AbstractMatrix)
     all(isfinite, hh) || return nothing
     d = diag(hh)
     all(>(0), d) && return inverse_hessian(hh)
-    hsd = sqrt.(complex.(d))
-    s = hsd * hsd'
-    inv(hh ./ s) ./ s
+    # sqrt(diag(hh)) is real when no element is negative (a zero gives 0/0 = NaN below), complex otherwise
+    hsd = all(>=(0), d) ? sqrt.(d) : sqrt.(complex.(d))
+    s = hsd * hsd'                                     # Octave's hsd*hsd' (conjugate transpose)
+    S = hh ./ s
+    # Octave's inv of a matrix with a NaN is all NaN, with an Inf (and no NaN) all Inf
+    all(isfinite, S) || return fill(any(isnan, S) ? NaN : Inf, size(hh)) ./ s
+    inv(S) ./ s
 end
 
 # the inverse Hessian a mode carries (nothing where not usable) and Dynare's invhess for the cases it is not
@@ -1235,7 +1239,9 @@ function _consistent_covariances(C)
     end
     true
 end
-_ispd(A) = isempty(A) || (all(isfinite, A) && isposdef(Hermitian(A)))
+# ispd.m: `[~, info] = chol(A)`. Octave mode: Octave's chol (dpotrf 'U' on the upper triangle), whose success at a correlation of
+# exactly +-1 depends on the last bit (pydyn's finding, fs2000_analytic_derivation's CMA-ES at a bound); Julia's Cholesky otherwise
+_ispd(A) = isempty(A) || (all(isfinite, A) && (octave_exact() ? _rpotrf(Matrix{Float64}(A), 'U')[2] == 0 : isposdef(Hermitian(A))))
 function _ispd_penalty(A)
     _ispd(A) && return 0.0
     all(isfinite, A) || return 1.0
