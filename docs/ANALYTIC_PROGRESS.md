@@ -43,6 +43,14 @@ Tools: /tmp/ana/tools/cmpdump.jl (every analytic call of a dump), t3.jl (OSR cal
   lm_feasible backend (fmincon_lm_feasible in analytic_derivation.jl: __lm_feasible__.m, cpiv_bard.m, gjp.m; eig as dsyev /
   dgeevx). Without analytic_derivation (active-set, octave_sqp + __qp__) still refused.
 
+## analytic_derivatives/fs2000_analytic_derivation(_diag_H)
+- Call-by-call (/tmp/ana/tools/t9.jl: distinct objective points of a dynare() run vs the Octave dump): first divergences found and
+  fixed: (1) the analytic Hessian at the cmaes mode has an exact zero on the diagonal (corr gp_obs,gy_obs at its bound): JDyn's
+  dynare_inverse_hessian threw (complex sqrt, Julia inv of NaN); now Octave's real sqrt and NaN fill; (2) point 2169: corr at
+  exactly -1, Octave's chol (dpotrf 'U') fails, Julia's isposdef succeeded: ispd uses Octave's chol in Octave mode.
+- After: fs2000_analytic_derivation all 5290 distinct points identical (x, fval), _diag_H all 1976; the full Hessian at Octave
+  call 534 identical to the last bit.
+
 ## Open
 - Octave mode: Julia-output g2/g3/static g2 run with the translated (.m) first-order temporaries; equal for fs2000, a latent risk
   for models whose MATLAB/Julia temporaries differ.
