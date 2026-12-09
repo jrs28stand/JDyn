@@ -295,9 +295,9 @@ oo_.Smoother, oo_.SmoothedVariables, oo_.UpdatedVariables, oo_.FilteredVariables
 oo_.SmoothedShocks and oo_.SmoothedMeasurementErrors from a `SmootherResult` (store_smoother_results.m): every variable
 a (nobs x 1) column, fields created in decision-rule order as Dynare does, the smoother's own results removed first.
 """
-function _store_smoother_results!(oo::MStruct, m::Model, res::SmootherResult; only=nothing)
+function _store_smoother_results!(oo::MStruct, m::Model, res::SmootherResult; only=nothing, occbin_context::Symbol=:estimation)
     if res.occbin !== nothing                   # OccBin: oo_.occbin.smoother; nothing else is written if the smoother failed
-        _store_occbin_smoother!(oo, m, res)
+        _store_occbin_smoother!(oo, m, res; context=occbin_context)
         res.occbin.smoother.error_flag == 0 || return oo
     end
     for f in _SMOOTHER_FIELDS
@@ -609,14 +609,11 @@ function _estimation!(ws::DynareWorkspace, st, var_list, data, seed, options)
         if mc0
             if mcmc_wanted       # a sampler that needs no mode (slice from the prior mode, SMC)
                 mc, post, theta = _mcmc_block!(ws, m, est, nothing, vl, seed)
-                if sampling_method(est) in SMC_METHODS
-                    smoother_flag && !(o["mh_replic"] > 0 || load_mh) && (smooth_at = theta)
-                else
-                    # dynare_estimation_1.m: the frequentist smoother runs at the posterior mean unless the Bayesian smoother ran
-                    # over the draws (smoother with an MCMC run)
-                    _optb(ws, "frequentist_smoother", true) && !haskey(o, "nl") && !(smoother_flag && (o["mh_replic"] > 0 || load_mh)) &&
-                        (smooth_at = theta)
-                end
+                # dynare_estimation_1.m: the frequentist smoother runs at the posterior mean (get_posterior_parameters('mean'), also
+                # after an SMC sampler) unless the Bayesian smoother ran over the draws (smoother with mh_replic > 0 or load_mh_file:
+                # the test is the same for SMC, whose mh_replic keeps its default 20000); none with a particle filter
+                _optb(ws, "frequentist_smoother", true) && !haskey(o, "nl") && !(smoother_flag && (o["mh_replic"] > 0 || load_mh)) &&
+                    (smooth_at = theta)
             else
                 smoother_flag && (smooth_at = theta)
             end
@@ -903,7 +900,7 @@ function _calib_smoother!(ws::DynareWorkspace, st, var_list, options)
     oo.steady_state = _col(ys0)
     ws.state[:logged_ss] = false               # levels (evaluate_smoother does not touch options_.logged_steady_state)
     O.noconstant = 0.0
-    _store_smoother_results!(oo, m, res; only=_selected_only(ws, m, String.(collect(var_list))))
+    _store_smoother_results!(oo, m, res; only=_selected_only(ws, m, String.(collect(var_list))), occbin_context=:evaluate)
     _store_dr_estimation!(oo, m, res.solution)
     nobs = size(res.smoothed, 1)
     # evaluate_smoother.m does not reset first_obs to NaN as dynare_estimation_1.m does

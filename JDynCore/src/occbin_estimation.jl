@@ -334,10 +334,26 @@ oo_.occbin.smoother and oo_.occbin.linear_smoother as occbin.DSGE_smoother write
 error and warning flags, regime histories, the smoothed and updated variables and shocks of both smoothers (with Dynare's
 alphahat/etahat/ahat in decision-rule order), the simulation with the smoothed shocks and the regime matrices.
 """
-function _store_occbin_smoother!(oo::MStruct, m::Model, res::SmootherResult)
+function _store_occbin_smoother!(oo::MStruct, m::Model, res::SmootherResult; context::Symbol=:estimation)
     occ = get(oo, "occbin", nothing)
     occ isa MStruct || (occ = MStruct(); oo.occbin = occ)
     sm, lin = res.occbin.smoother, res.occbin.linear
+    if sm.inversion_filter
+        # The inversion filter's smoothed values go to oo_'s top-level fields only (store_smoother_results.m). In
+        # oo_.occbin.smoother Dynare writes one field and keeps the others (e.g. an earlier piecewise Kalman smoother's):
+        # dynare_estimation_1.m / save_display_classical_smoother_results.m the regime history of occbin.IVF_posterior,
+        # evaluate_smoother.m (calib_smoother) only error_flag (1 for IVF codes 303/304/306). oo_.occbin.linear_smoother
+        # is not touched.
+        S = get(occ, "smoother", nothing)
+        S isa MStruct || (S = MStruct())
+        if context === :evaluate
+            S.error_flag = sm.error_flag == 0 ? 0.0 : 1.0
+        else
+            S.regime_history = _regime_history_cell(sm.regime_history)
+        end
+        occ.smoother = S
+        return oo
+    end
     ov = res.solution.order_var
     S = MStruct()
     S.error_flag = Float64(sm.error_flag)
