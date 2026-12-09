@@ -493,6 +493,54 @@ Where Dynare 7.2 has what looks like a bug, JDyn gives the corrected result by d
 - **Evidence**: Dynare 7.2 source and manual; test/test_mech3.jl.
 - **Switch**: `replicate_dynare_bugs=true` reproduces Dynare; `false` (the default) corrects it.
 
+<a id="dynare-bug-csminwel-analytic-gradient"></a>
+### `csminwel-analytic-gradient`: csminwel with an analytic gradient re-evaluates the gradient at x1 instead of the point it just tried
+
+- **Dynare 7.2** (csminwel1.m lines 167, 200, 254): csminwel1.m with an analytic gradient (`analytic_derivation`) takes the gradients g2, g3 and gh from `penalty_objective_function(x1, ...)` instead of x2, x3 and xh (the gradient g1 is correctly taken at x1).
+- **JDyn by default**: evaluates the gradient at the point it belongs to.
+- **Evidence**: matlab/optimization/csminwel1.m:167, :200, :254 (`[~,cost_flag,g2] = penalty_objective_function(x1,...)`, same for g3 and gh); test/test_analytic.jl.
+- **Switch**: `replicate_dynare_bugs=true` reproduces Dynare; `false` (the default) corrects it.
+
+<a id="dynare-bug-ad-presample-score"></a>
+### `ad-presample-score`: analytic_derivation: the steady-state part of the derivative Kalman filters accumulates the score of the presample periods
+
+- **Dynare 7.2** (kalman_filter_ss.m, univariate_kalman_filter_ss.m): kalman_filter.m adds a period's score to DLIK only when t > presample, but once the gain has converged kalman_filter_ss.m (and univariate_kalman_filter_ss.m) add every period's score, presample periods included, so the score is not the derivative of the likelihood, which leaves them out.
+- **JDyn by default**: skips the presample periods in the steady-state part too (the score is the gradient of the objective).
+- **Evidence**: matlab/kalman/likelihood/kalman_filter_ss.m:99 and univariate_kalman_filter_ss.m:120 (`DLIK = DLIK + DLIKt;` without the `t>presample` test of kalman_filter.m:196 / univariate_kalman_filter.m:198); test/test_analytic.jl (score against central differences of the likelihood with presample).
+- **Switch**: `replicate_dynare_bugs=true` reproduces Dynare; `false` (the default) corrects it.
+
+<a id="dynare-bug-ad-initial-covariance"></a>
+### `ad-initial-covariance`: analytic_derivation: lik_init=2 with Harvey_scale_factor=0 drops the derivative of the initial covariance
+
+- **Dynare 7.2** (dsge_likelihood.m (compute_analytic_derivation_info)): with lik_init=2 and Harvey_scale_factor=0 the initial covariance is T*0*T' + R*Q*R', which depends on the parameters, but compute_analytic_derivation_info fills DP only for lik_init=1 (zero otherwise).
+- **JDyn by default**: uses DP = DOm, the derivative of R*Q*R'.
+- **Evidence**: matlab/estimation/dsge_likelihood.m:986 (`DP=zeros(...)`), :997, :1051, :1110 (DP set under `options_.lik_init==1` only), against :280-281 (`Pstar = T*Pstar*T' + R*Q*R'`); test/test_analytic.jl.
+- **Switch**: `replicate_dynare_bugs=true` reproduces Dynare; `false` (the default) corrects it.
+
+<a id="dynare-bug-ad-measurement-error-score"></a>
+### `ad-measurement-error-score`: analytic_derivation: the score for the standard deviation of a measurement error with calibrated covariances is wrong
+
+- **Dynare 7.2** (dsge_likelihood.m (compute_analytic_derivation_info), set_all_parameters.m): set_all_parameters.m keeps calibrated covariances of the measurement errors at their value (estim_params_.calibrated_covariances_ME), but compute_analytic_derivation_info differentiates H(k,:)/sigma_k for every off-diagonal entry, including those calibrated covariances that do not move.
+- **JDyn by default**: sets the derivative of the calibrated covariances to zero.
+- **Evidence**: matlab/estimation/dsge_likelihood.m:1021-1022 (`DH(k,:,i+offset) = H(k,:) / sigma_k;`) against matlab/set_all_parameters.m:136 (calibrated_covariances_ME kept); test/test_analytic.jl.
+- **Switch**: `replicate_dynare_bugs=true` reproduces Dynare; `false` (the default) corrects it.
+
+<a id="dynare-bug-ad-calibrated-shock-covariance"></a>
+### `ad-calibrated-shock-covariance`: analytic_derivation: the derivative for a shock standard deviation ignores that calibrated shock covariances stay constant
+
+- **Dynare 7.2** (get_perturbation_params_derivs.m, set_all_parameters.m): with estimated shock correlations, set_all_parameters.m keeps calibrated shock covariances constant, while get_perturbation_params_derivs.m differentiates the covariance matrix at constant correlations, so the derivative with respect to a shock standard deviation counts a covariance that does not move.
+- **JDyn by default**: removes that term (dSigma_e of the calibrated covariances is zero).
+- **Evidence**: matlab/+identification/get_perturbation_params_derivs.m:733 (`dSigma_e(indpstderr(jp), kk, jp) = Correlation_matrix(...)*sqrt(Sigma_e(kk,kk))`) against matlab/set_all_parameters.m:125 (`Sigma_e(calibrated_covariances.position)=cov_value`).
+- **Switch**: `replicate_dynare_bugs=true` reproduces Dynare; `false` (the default) corrects it.
+
+<a id="dynare-bug-ad-univariate-correlation"></a>
+### `ad-univariate-correlation`: analytic_derivation: the univariate filter drops the derivative for a measurement-error correlation that is exactly 0
+
+- **Dynare 7.2** (dsge_likelihood.m): dsge_likelihood.m takes the diagonal-H branch of the univariate filter whenever H is diagonal at the evaluation point; that branch keeps only the diagonal of DH, so the score of an estimated measurement-error correlation that happens to be exactly 0 is 0 instead of its true value.
+- **JDyn by default**: uses the augmented state (the correlated-errors branch) whenever a measurement-error correlation is estimated.
+- **Evidence**: matlab/estimation/dsge_likelihood.m:606-620 (`if all(all(abs(H-diag(diag(H)))<1e-14))` ... `tmp(j,:)=DH(j,j,:)`); test/test_analytic.jl.
+- **Switch**: `replicate_dynare_bugs=true` reproduces Dynare; `false` (the default) corrects it.
+
 ## Tests
 
 `julia --project=. test/runtests.jl` (about 4 minutes). The references are pydyn's (Dynare 7.2 run under
