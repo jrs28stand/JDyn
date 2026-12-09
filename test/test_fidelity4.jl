@@ -122,3 +122,21 @@ end
 """)
     @test with_logger(NullLogger()) do; cd(() -> JDyn.dynare("ex.mod"), d); end !== nothing
 end
+
+@testset "item 5: observation trends: Y = data - (constant + trend) as dsge_likelihood.m (kalman_filter_smoother/fs2000a)" begin
+    src = joinpath(FID4_TESTS, "kalman_filter_smoother")
+    d = mktempdir()
+    cp(joinpath(src, "fsdat_simul.m"), joinpath(d, "fsdat_simul.m"))
+    txt = read(joinpath(src, "fs2000a.mod"), String)
+    txt = replace(txt, "mode_compute=4" => "mode_compute=0")
+    write(joinpath(d, "fs2000a.mod"), txt)
+    prev = JDyn.set_octave_exact!(true)
+    try
+        ws = with_logger(NullLogger()) do; cd(() -> JDyn.dynare("fs2000a.mod"; replicate_dynare_bugs=true), d); end
+        est = ws.state[:est_last].est
+        # Dynare 7.2 under Octave (traced dsge_likelihood, first call): 0xc09192c24a0ea202
+        @test reinterpret(UInt64, JDyn.JDynCore._dsge_likelihood(est, est.x0)[1]) == 0xc09192c24a0ea202
+    finally
+        JDyn.set_octave_exact!(prev)
+    end
+end

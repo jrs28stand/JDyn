@@ -91,9 +91,8 @@ end
 
 "Observations minus the steady state (and trends) of the observed variables, (pp x T)."
 function _occbin_observations(est::Estimation, ob::Occbin)
-    Y = permutedims(est.data) .- ob.ys[est.obs_decl]
     trend = _trend(est, ob.params, est.nobs)
-    trend === nothing ? Y : Y .- trend
+    trend === nothing ? permutedims(est.data) .- ob.ys[est.obs_decl] : permutedims(est.data) .- (ob.ys[est.obs_decl] .+ trend)
 end
 
 """

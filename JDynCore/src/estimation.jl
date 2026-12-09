@@ -1312,9 +1312,9 @@ function _dsge_likelihood_body(est::Estimation, theta::AbstractVector; bounds=(e
     dsge_var_active(est) && return _dvar_likelihood(est, theta, ys, T, R, Q, z)
     mm = size(T, 1)
     pp = length(z)
-    Y = permutedims(est.data) .- ys[est.obs_decl]
+    # dsge_likelihood.m: trend = repmat(constant,1,nobs)+trend_addition; Y = transpose(dataset_.data)-trend (constant and trend first)
     trend = _trend(est, params, est.nobs)
-    trend === nothing || (Y = Y .- trend)
+    Y = trend === nothing ? permutedims(est.data) .- ys[est.obs_decl] : permutedims(est.data) .- (ys[est.obs_decl] .+ trend)
     o["conditional_likelihood"] && return _conditional_likelihood(est, theta, T, R, Q, Hm, z, Y, with_lik, reject)
     oct = octave_exact()
     QQ = oct ? omtimes(omtimes(R, Q), R; tb=true) : R * Q * R'
