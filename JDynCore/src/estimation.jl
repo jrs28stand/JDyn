@@ -632,9 +632,6 @@ mutable struct Estimation
     # `<fname>_prior_restrictions.m` (dynare_estimation_init.m sets options_.prior_restrictions): a function (est, theta) -> the routine's
     # value, which dsge_likelihood.m (and dsge_conditional_likelihood_1.m, OccBin's) subtract from fval; `nothing` without the file
     prior_restrictions::Any
-    # check_for_calibrated_covariances.m: with estimated shock correlations (ncx > 0), the calibrated off-diagonal entries of
-    # M_.Sigma_e that are not estimated keep their covariance (set_all_parameters.m), (i > j) pairs
-    calibrated_cov::Vector{Tuple{Int,Int}}
 end
 
 """
@@ -784,7 +781,7 @@ function Estimation(m::Model; data=nothing, allow_unsupported::Bool=false, state
     est = Estimation(m, opts, varobs, obs_decl, String[], Float64[], Float64[], Float64[], Prior(Int[], Float64[], Float64[]),
                      Float64[], 0, (vx=Any[], vn=Any[], cx=Any[], cn=Any[], p=Any[]), zeros(0, 0), zeros(0, 0), zeros(0, 0), zeros(0, 0), Tuple{Int,Int}[], zeros(0, 0), Tuple{Int,Int}[],
                      Int[], Int[], Int[], Int[], Int[], Int[], trues(0), nothing, zeros(0, 0), zeros(0, 0), 0, nothing, 1,
-                     unsupported, "", "", 0, nothing, nothing, Tuple{Int,Int}[])
+                     unsupported, "", "", 0, nothing, nothing)
     _setup_parameters!(est)
     _setup_state_space!(est)
     _setup_trends!(est)
@@ -990,11 +987,6 @@ function _setup_parameters!(est::Estimation)
     # check_for_calibrated_covariances.m: the calibrated off-diagonal entries of M_.H that are not estimated keep their value
     estimated_corrn = Set(Set(k) for (_, k, _) in est.groups.cn)
     est.calibrated_cov_ME = Tuple{Int,Int}[(i, j) for i in 1:pp for j in 1:i-1 if H[i, j] != 0 && !(Set((i, j)) in estimated_corrn)]
-    if !isempty(est.groups.cx)
-        estimated_corrx = Set(Set(k) for (_, k, _) in est.groups.cx)
-        nx = size(S, 1)
-        est.calibrated_cov = Tuple{Int,Int}[(i, j) for j in 1:nx for i in j+1:nx if S[i, j] != 0 && !(Set((i, j)) in estimated_corrx)]
-    end
     any(s -> occursin("structural shock and a measurement error", s), m.unhandled_statements) &&
         warn_once(m, "calibrated covariances between structural shocks and measurement errors are ignored by estimation")
     nz = .!vec(all(S .== 0; dims=1))
