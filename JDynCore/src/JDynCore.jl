@@ -132,6 +132,7 @@ include("smc.jl")
 include("mcmc_stage.jl")
 include("dsge_var.jl")
 include("identification.jl")
+include("analytic_derivation.jl")
 include("matlab_driver.jl")
 include("memory.jl")
 

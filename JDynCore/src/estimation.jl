@@ -305,16 +305,31 @@ const _CSMINWEL_MESSAGES = Dict(0 => "normal step", 1 => "zero gradient", 6 => "
 Sims' csminwel as Dynare's `csminwel1.m` (mode_compute=4) with numerical gradients (`gradient_method` 2 or 3,
 `gradient_epsilon`). `fcn(x)` returns `(fval, info, penalty)`.
 """
-function csminwel(fcn, x0::AbstractVector; H0=nothing, crit=1e-7, nit=1000, method=2, epsilon=1e-6, rng=Random.default_rng())
+function csminwel(fcn, x0::AbstractVector; H0=nothing, crit=1e-7, nit=1000, method=2, epsilon=1e-6, rng=Random.default_rng(),
+                  gradfcn=nothing, replicate_dynare_bugs::Bool=false)
     nx = length(x0)
     H0 = H0 === nothing ? 1e-4 * Matrix{Float64}(I, nx, nx) : H0
     penalty = 1e8
     fcount = 0
-    f0, ok = penalty_objective(fcn, x0, penalty)
-    fcount += 1
-    ok || return nothing, nothing, nothing, nothing, 0, fcount, -1, _CSMINWEL_MESSAGES[-1]
-    g, badg, fcg = _numgrad(method, fcn, f0, x0, penalty, epsilon)
-    fcount += fcg
+    # analytic gradient (csminwel1.m with grad = 1): `gradfcn(x) -> (fval, info, penalty, grad)` (dsge_likelihood's DLIK), and
+    # `[~,cost_flag,g] = penalty_objective_function(x, ...)` for a new gradient (badg = ~cost_flag); Dynare takes g2, g3 and gh at x1
+    # gradfcn may return a fifth element, badg itself (osr.objective's exit_flag is always 1); otherwise badg = (info != 0)
+    gbad(r) = length(r) >= 5 ? Bool(r[5]) : r[2] != 0
+    agrad(xg) = (r = gradfcn(xg); fcount += 1; (Vector{Float64}(vec(r[4])), gbad(r)))
+    gpt(xp) = (xp != x1 && dynare_bug("csminwel-analytic-gradient", replicate_dynare_bugs)) ? x1 : xp
+    x1 = x0
+    if gradfcn === nothing
+        f0, ok = penalty_objective(fcn, x0, penalty)
+        fcount += 1
+        ok || return nothing, nothing, nothing, nothing, 0, fcount, -1, _CSMINWEL_MESSAGES[-1]
+        g, badg, fcg = _numgrad(method, fcn, f0, x0, penalty, epsilon)
+        fcount += fcg
+    else
+        r0 = gradfcn(x0)
+        fcount += 1
+        gbad(r0) && return nothing, nothing, nothing, nothing, 0, fcount, -1, _CSMINWEL_MESSAGES[-1]
+        f0 = r0[2] != 0 ? penalty + r0[3] : r0[1]; g = Vector{Float64}(vec(r0[4])); badg = false
+    end
     x = Float64.(x0); f = f0; H = H0
     done = false
     itct = 0
@@ -330,6 +345,9 @@ function csminwel(fcn, x0::AbstractVector; H0=nothing, crit=1e-7, nit=1000, meth
         if retcode1 != 1
             if retcode1 == 2 || retcode1 == 4
                 wall1 = true; badg1 = true
+            elseif gradfcn !== nothing
+                g1, badg1 = agrad(x1)
+                wall1 = badg1
             else
                 g1, badg1, fcg = _numgrad(method, fcn, f1, x1, penalty, epsilon)
                 fcount += fcg
@@ -342,6 +360,9 @@ function csminwel(fcn, x0::AbstractVector; H0=nothing, crit=1e-7, nit=1000, meth
                 if f2 < f
                     if retcode2 == 2 || retcode2 == 4
                         wall2 = true; badg2 = true
+                    elseif gradfcn !== nothing
+                        g2, badg2 = agrad(gpt(x2))
+                        wall2 = badg2
                     else
                         g2, badg2, fcg = _numgrad(method, fcn, f2, x2, penalty, epsilon)
                         fcount += fcg
@@ -356,6 +377,8 @@ function csminwel(fcn, x0::AbstractVector; H0=nothing, crit=1e-7, nit=1000, meth
                             fcount += fc
                             if retcode3 == 2 || retcode3 == 4
                                 badg3 = true
+                            elseif gradfcn !== nothing
+                                g3, badg3 = agrad(gpt(x3))
                             else
                                 g3, badg3, fcg = _numgrad(method, fcn, f3, x3, penalty, epsilon)
                                 fcount += fcg
@@ -389,8 +412,12 @@ function csminwel(fcn, x0::AbstractVector; H0=nothing, crit=1e-7, nit=1000, meth
             retcodeh = (retcode1, retcode2, retcode3)[ih]
             badgh = true
             if gh === nothing                   # Dynare recomputes the gradient only when `gh` is empty (first iteration)
-                gh, badgh, fcg = _numgrad(method, fcn, fh, xh, penalty, epsilon)
-                fcount += fcg
+                if gradfcn !== nothing
+                    gh, badgh = agrad(gpt(xh))
+                else
+                    gh, badgh, fcg = _numgrad(method, fcn, fh, xh, penalty, epsilon)
+                    fcount += fcg
+                end
             end
         end
         stuck = abs(fh - f) < crit
@@ -547,7 +574,7 @@ const _HONOURED_EST = Set(["datafile", "first_obs", "nobs", "loglinear", "logdat
 const _EST_ALIASES = Dict("conditional_likelihood.status" => "conditional_likelihood", "posterior_sampler_options.posterior_sampling_method" => "posterior_sampling_method",
     "posterior_sampler_options.sampling_opt" => "posterior_sampler_options", "MCMC_jumping_covariance" => "mcmc_jumping_covariance",
     "mh_tune_jscale.target" => "mh_tune_jscale", "mh_tune_jscale.guess" => "mh_tune_guess")
-const _EST_DEFAULTS = Dict{String,Any}("datafile" => nothing, "first_obs" => 1, "nobs" => nothing, "loglinear" => false,
+const _EST_DEFAULTS = Dict{String,Any}("analytic_derivation" => false, "analytic_Hessian" => "", "datafile" => nothing, "first_obs" => 1, "nobs" => nothing, "loglinear" => false,
     "logdata" => false, "prefilter" => 0, "presample" => 0, "lik_init" => 1, "diffuse_filter" => false, "kalman_algo" => 0,
     "kalman_tol" => 1e-10, "diffuse_kalman_tol" => 1e-6, "riccati_tol" => 1e-6, "prior_trunc" => 0.0, "mode_compute" => 5,
     "mh_replic" => 20000, "mh_nblck" => 2, "mh_jscale" => nothing, "mh_drop" => 0.5, "mh_init_scale_factor" => 2.0, "order" => 1,
@@ -648,9 +675,15 @@ function Estimation(m::Model; data=nothing, allow_unsupported::Bool=false, state
             opts[sel[string(v)]] = true                  # written only when one of the consider_* options is given
             continue
         end
-        if k == "analytic_derivation" || k == "analytic_Hessian"
-            # Dynare's results do not depend on analytic derivatives beyond rounding of the optimiser's path: the numerical ones are used
-            _est_flag(v) && warn_once(m, "estimation: $k is honoured with numerical derivatives (the analytic derivatives of the likelihood are not implemented; the optimiser may stop at a slightly different point)")
+        if k == "analytic_derivation"
+            # src/analytic_derivation.jl: the analytic score for the optimisers that use a gradient (mode_compute 3, 4, 5, 101) and the
+            # analytic Hessian at the mode (analytic_Hessian = 'full', dynare_estimation_1.m)
+            opts[k] = _est_flag(v)
+            continue
+        elseif k == "analytic_Hessian"
+            v isa AbstractString || (v = string(v))
+            v in ("", "full", "opg", "asymptotic") || throw(EstimationError("options_.analytic_Hessian must be one of: '', 'full', 'opg', 'asymptotic'"))
+            opts[k] = String(v)
             continue
         end
         if k in _HONOURED_EST
@@ -1674,6 +1707,10 @@ function posterior_mode(est::Estimation; x0=est.x0, compute_hessian=nothing, mod
         v === nothing || (steps = Int.(round.(Float64.(v isa Real ? [v] : collect(v)))))
     end
     stages = mode_compute == 0 ? Int[mode_compute] : vcat(mode_compute, steps)
+    # analytic_derivation (dynare_estimation.m sets it for every mode_compute > 0): the optimisers that take a gradient use the
+    # analytic score (src/analytic_derivation.jl); the others call dsge_likelihood with one output, which switches it off
+    analytic = _est_flag(get(est.options, "analytic_derivation", false))
+    analytic && _ad_check_options(est)
     stage_info = NamedTuple[]
     nr_state = nothing
     nfev = 0; iters = 0; msg = "mode_compute=0: no optimisation"; success = true
@@ -1702,19 +1739,24 @@ function posterior_mode(est::Estimation; x0=est.x0, compute_hessian=nothing, mod
             end
         elseif mode_compute == 4
             fcn = th -> (r = _dsge_likelihood(est, th); (r[1], r[2], r[3]))
+            # analytic_derivation: csminwel1(..., analytic_grad = 1, ...): the gradient is dsge_likelihood's DLIK (src/analytic_derivation.jl)
+            gfcn = analytic ? (th -> (r = objective_score(est, th); (r[1], r[2], r[3], r[4]))) : nothing
             fh, xh, _, _, iters, nfev, retcode, msg = csminwel(fcn, x; crit=Float64(something(tol, get(opt, "TolFun", 1e-7))),
                 nit=Int(something(maxiter, get(opt, "MaxIter", 1000))), method=Int(get(opt, "NumgradAlgorithm", gradient_method)),
-                epsilon=Float64(something(epsilon, get(opt, "NumgradEpsilon", 1e-6))), rng=rng)
+                epsilon=Float64(something(epsilon, get(opt, "NumgradEpsilon", 1e-6))), rng=rng, gradfcn=gfcn,
+                replicate_dynare_bugs=replicate_dynare_bugs)
             xh === nothing && throw(EstimationError("csminwel: bad initial parameter"))
             x = xh
             success = retcode in (0, 1, 3, 6, 7)
         elseif mode_compute == 3
             # Dynare's case 3 under Octave: Octave's fminunc with optimset('MaxFunEvals',100000,'TolFun',1e-8,'TolX',1e-6) (src/fminunc_octave.jl)
             fcn = th -> _dsge_likelihood(est, th)[1]
+            # analytic_derivation: optimset(optim_options, 'GradObj', 'on') with analytic_gradient_wrapper (fval, DLIK')
+            gfcn = analytic ? (th -> (r = objective_score(est, th); (r[1], r[4]))) : nothing
             xh, _, info, out = fminunc_octave(fcn, x; maxiter=something(maxiter, get(opt, "MaxIter", 400)), maxfev=get(opt, "MaxFunEvals", 100000),
                 tolx=Float64(get(opt, "TolX", 1e-6)), tolf=Float64(something(tol, get(opt, "TolFun", 1e-8))),
                 central=lowercase(string(get(opt, "FinDiffType", "forward"))) == "central",
-                autoscale=lowercase(string(get(opt, "AutoScaling", "off"))) == "on")
+                autoscale=lowercase(string(get(opt, "AutoScaling", "off"))) == "on", gradfcn=gfcn)
             x = xh
             iters, nfev = out[1], out[3]
             success = info in (1, 2, 3)
@@ -1722,11 +1764,16 @@ function posterior_mode(est::Estimation; x0=est.x0, compute_hessian=nothing, mod
                        -3 => "trust region radius excessively small")[info]
             msg = "fminunc: " * msg
         elseif mode_compute == 5
-            newratflag = Int(get(opt, "Hessian", 1))
+            # analytic_derivation: newratflag 0 (analytic Hessian), crit = options_.newrat.tolerance.f_analytic, the optim 'Hessian' refused
+            newratflag = analytic ? 0 : Int(get(opt, "Hessian", 1))
+            (analytic && haskey(opt, "Hessian") && opt["Hessian"] != 0) &&
+                throw(EstimationError("newrat: analytic_derivation is incompatible with numerical Hessian. Using analytic Hessian"))
             newratflag in (0, 1, 2) || throw(EstimationError("newrat: optim 'Hessian' must be 0, 1 or 2"))
             # dsge_likelihood's fourth output: [-log prior; minus the log-likelihood contribution of each period]
             fcn = th -> (r = _dsge_likelihood(est, th; with_lik=:opg); (r[1], r[2], r[3], r[2] == 0 ? vcat(-r[5], r[6]) : Float64[]))
-            xh, hh_nr, _, fval_nr, _, iters, nfev, exitflag, msg, hi_nr = newrat(fcn, x, est.lb, est.ub; ftol=Float64(something(tol, get(opt, "TolFun", 1e-5))),
+            sfcn = analytic ? (th -> objective_score(est, th; hessian="opg")) : nothing
+            xh, hh_nr, _, fval_nr, _, iters, nfev, exitflag, msg, hi_nr = newrat(fcn, x, est.lb, est.ub; scorefcn=sfcn,
+                ftol=Float64(something(tol, get(opt, "TolFun", analytic ? 1e-7 : 1e-5))),
                 nit=Int(something(maxiter, get(opt, "MaxIter", 1000))), htol=Float64(get(opt, "TolGstep", NaN)),
                 htol_rel=Float64(get(opt, "TolGstepRel", NaN)), robust=get(opt, "robust", 0) in (1, 1.0, true, "true"),
                 gradient_epsilon=Float64(something(epsilon, 1e-6)))
@@ -1788,9 +1835,12 @@ function posterior_mode(est::Estimation; x0=est.x0, compute_hessian=nothing, mod
         elseif mode_compute == 101
             # solvopt (src/solvopt_dynare.jl): Dynare's options_.solveopt (minimizer), difference-approximated gradients
             fcn = th -> _dsge_likelihood(est, th)[1]
+            # analytic_derivation: solvopt(x, analytic_gradient_wrapper, 1, ...) (exact gradients; n_grad_evals - 1 in funcCount)
+            gfcn = analytic ? (th -> (r = objective_score(est, th); (r[1], r[4]))) : nothing
             xh, fh, exitflag_, nf_, ng_, it_, msg = solvopt(fcn, x; minimizer_indicator=-1.0, TolX=get(opt, "TolX", 1e-6), TolFun=get(opt, "TolFun", 1e-6),
                 MaxIter=get(opt, "MaxIter", 15000), SpaceDilation=get(opt, "SpaceDilation", 2.5), LBGradientStep=get(opt, "LBGradientStep", 1e-11),
-                verbosity=-1)
+                verbosity=-1, gradfcn=gfcn)
+            analytic && (ng_ -= 1)
             x = xh
             iters = it_; nfev = nf_ + ng_
             success = exitflag_ > 0
@@ -1808,7 +1858,10 @@ function posterior_mode(est::Estimation; x0=est.x0, compute_hessian=nothing, mod
     out.stages = stage_info
     if mode_compute != 0 && compute_hessian
         hh_given = nothing
-        if last(stages) == 5 && nr_state !== nothing && nr_state.flag != 1
+        if analytic
+            # dynare_estimation_1.m: with analytic_derivation the Hessian at the mode is dsge_likelihood's analytic_Hessian = 'full'
+            hh_given = analytic_hessian_full(est, x)
+        elseif last(stages) == 5 && nr_state !== nothing && nr_state.flag != 1
             # dynare_estimation_1.m, newrat with optim('Hessian', 0 or 2): the Hessian from mr_hessian.m run with the univariate filter
             # (kalman_algo 2, or 4 with lik_init=3), unless that filter was already in use and the flag is 0 (then the optimiser's outer product)
             ka0 = est.options["kalman_algo"]
