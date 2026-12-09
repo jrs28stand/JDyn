@@ -20,3 +20,13 @@ Not applicable in JDyn: cycle-reduction-check (JDyn always solves with QZ and wa
 particle-iterate-law-of-motion and particle-auxiliary-pruning (order > 3 / order 3 particle filters are refused), dseries-plot-xticks (no dseries plot).
 slice-init-state-missing-ys0: depends on estimate_initial_states_endogenous_prior (item 3).
 Skipped on instruction: ad-*, csminwel-analytic-gradient (analytic agent).
+
+## Item 3
+- check(markowitz=...): DONE. `_promote!("check", ["markowitz"])` (option_policy.jl); check's resol steady state reads options_.markowitz through the same bytecode path. Test test_ports6.jl (steady state of check(solve_algo=5, markowitz=50) and default equal to Octave 8.4's evaluate_steady_state to 1e-11, the two differ). NB `check` does not store the steady state in oo_; only eigenvalues move (1e-15).
+- DSGE-VAR posterior_mode fields (`_store_dsge_var!`, results_estimation.jl:688) and the posterior smoother keeping the classical oo_.Smoother fields (`store_smoother_statistics!`, `_struct_or_new`): already in the tree (fidelity5/ports5); NOT re-verified by acceptance this round (no worker run for them).
+- NOT done: estimate_initial_states_endogenous_prior (pydyn: init_states.py, 404 lines + hooks in samplers/smoother/results; slice-init-state-missing-ys0 depends on it); discretionary_policy persistent Hold: JDyn has no estimation with discretionary_policy at all (dennis_1_estim is refused by accident, "log posterior not finite": estimation solves the first-order model, ignoring the planner), so Hold is moot until that is ported.
+
+## Item 4 (single worker, tree = branch head at 13:15, acceptance 10 ids)
+match: Solow_no_varexo, simul_ZLB_purely_forward, solve_algo_12_14/{purely_backward_12, purely_backward_reference, purely_forward_12, purely_forward_reference, simul_backward_12}, stochastic_purely_forward/{stochastic_purely_forward, _with_static}.
+wrong: deterministic_simulations/pfwee_learnt_in_dseries (endo_simul 1.98e-5, pf class): not traced this round.
+NOT done: AnSchorfheide_pruned_state_space pruned.indx/indy/A-D (JDyn's pruned_state_space_system returns only moments; A,B,C,D,c,d,Varinov are built inside `_pruned_order2` (moments.jl) but not returned, order 3 likewise; pydyn/pruned_ss.py is the model), Ramsey_Example_estimation (identification parameter_set=posterior_mode), the ports5 regression checks by acceptance, item 5 (TeX).
