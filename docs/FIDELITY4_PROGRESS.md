@@ -100,3 +100,16 @@ compute_mh_covariance_matrix.m's recursive_moments over the draws (mh_jscale=1e-
 entries (-2e-16). JDyn used the two-pass covariance (positive). Fix (Octave mode): `_marginal_density_mhm_octave` with recursive_moments,
 Octave's inv and reference potrf, glibc log/exp. JDyn run of Trend_prefilter_MC: MHM NaN as the reference. Tests: both degenerate cases
 checked against Octave.
+
+## Post-merge check (after merging origin/main 8a87d67, single ids)
+ar_qz_test match; Gali_2015 partial (raftery_lewis only); fs2000_kalman_initial partial (raftery_lewis only); optimizers/fs2000_7 match;
+optimizers/fs2000_9 match (CMA-ES change neutral); kalman_filter_smoother/fs2000a match; fs2000_het_sample_restriction match;
+Trend_prefilter_MC match; Trend_prefilter_first_obs_MC match; estimation/fs2000 match. (likelihood_from_dynare/* need the entry's
+data-generating file in the same --ids run; checked before the merge: all 8 match.)
+
+## Not done this round (time)
+- Item 6 OccBin in Octave mode (occbin/filter/NKM_0_std_shocks), item 7 SMC (hssmc: pydyn's four last-bit sources: residuals from
+  the generated m-files, Prior.density arithmetic in the tempered likelihood, hssmc arithmetic, posterior_moments mean/var), item 9
+  (mh_initialize_from_previous_mcmc not ported; MH_recover files not rerun).
+- analytic_derivation (optimizers/fs2000_3, fs2000_4 and fs2000_101's final estimations): needs an Octave-exact port of the analytic
+  derivatives (pydyn: large). Decision for Jacob: port it, or accept as pydyn's analytic-score order difference was accepted (8 Dec).
