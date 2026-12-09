@@ -56,6 +56,7 @@ a `consider_*` option is an error, as in Dynare.
 """
 function moment_variable_list(est::Estimation; var_list=nothing, consider=nothing)
     m = est.model
+    var_list !== nothing && isempty(var_list) && (var_list = nothing)      # an empty list is no list: the consider_* options apply
     stmt = _estimation_var_list_est(est)       # the list after the estimation command in the .mod file
     given = var_list === nothing ? stmt : String.(collect(var_list))
     flag = consider
