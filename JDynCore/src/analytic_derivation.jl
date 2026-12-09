@@ -2088,14 +2088,15 @@ function _oeig_real(M::Matrix{Float64})
     A = copy(M); wr = zeros(n); wi = zeros(n); vl = zeros(1, 1); vr = zeros(n, n)
     ilo = Ref{Int32}(0); ihi = Ref{Int32}(0); scale = zeros(n); abnrm = Ref(0.0); rce = zeros(n); rcv = zeros(n)
     iwork = zeros(Int32, max(1, 2n - 2)); info = Ref{Int32}(0); wq = zeros(1)
-    sig = (Ref{UInt8}, Ref{UInt8}, Ref{UInt8}, Ref{UInt8}, _BI, Ptr{Float64}, _BI, Ptr{Float64}, Ptr{Float64}, Ptr{Float64}, _BI,
-           Ptr{Float64}, _BI, Ptr{Int32}, Ptr{Int32}, Ptr{Float64}, Ptr{Float64}, Ptr{Float64}, Ptr{Float64}, Ptr{Float64}, _BI,
-           Ptr{Int32}, Ptr{Int32}, Csize_t, Csize_t, Csize_t, Csize_t)
-    ccall(_rsym(:dgeevx_), Cvoid, sig, UInt8('B'), UInt8('N'), UInt8('V'), UInt8('N'), n, A, n, wr, wi, vl, 1, vr, n, ilo, ihi,
-          scale, abnrm, rce, rcv, wq, -1, iwork, info, 1, 1, 1, 1)
+    dgeevx(work, lw) = ccall(_rsym(:dgeevx_), Cvoid, (Ref{UInt8}, Ref{UInt8}, Ref{UInt8}, Ref{UInt8}, _BI, Ptr{Float64}, _BI, Ptr{Float64},
+                                                      Ptr{Float64}, Ptr{Float64}, _BI, Ptr{Float64}, _BI, Ptr{Int32}, Ptr{Int32}, Ptr{Float64},
+                                                      Ptr{Float64}, Ptr{Float64}, Ptr{Float64}, Ptr{Float64}, _BI, Ptr{Int32}, Ptr{Int32},
+                                                      Csize_t, Csize_t, Csize_t, Csize_t),
+                             UInt8('B'), UInt8('N'), UInt8('V'), UInt8('N'), n, A, n, wr, wi, vl, 1, vr, n, ilo, ihi,
+                             scale, abnrm, rce, rcv, work, lw, iwork, info, 1, 1, 1, 1)
+    dgeevx(wq, -1)
     lw = max(1, Int(wq[1]))
-    ccall(_rsym(:dgeevx_), Cvoid, sig, UInt8('B'), UInt8('N'), UInt8('V'), UInt8('N'), n, A, n, wr, wi, vl, 1, vr, n, ilo, ihi,
-          scale, abnrm, rce, rcv, zeros(lw), lw, iwork, info, 1, 1, 1, 1)
+    dgeevx(zeros(lw), lw)
     info[] == 0 || throw(EstimationError("fmincon: eig failed"))
     V = copy(vr)
     j = 1
