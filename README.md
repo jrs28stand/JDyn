@@ -573,7 +573,6 @@ Where Dynare 7.2 has what looks like a bug, JDyn gives the corrected result by d
 - **Evidence**: Dynare 7.2 source; pydyn's reference/ur_ss.mod (Octave 8.4); test/test_ports6.jl (both modes).
 - **Switch**: `replicate_dynare_bugs=true` reproduces Dynare; `false` (the default) corrects it.
 
-
 <a id="dynare-bug-csminwel-analytic-gradient"></a>
 ### `csminwel-analytic-gradient`: csminwel with an analytic gradient re-evaluates the gradient at x1 instead of the point it just tried
 
@@ -621,6 +620,7 @@ Where Dynare 7.2 has what looks like a bug, JDyn gives the corrected result by d
 - **JDyn by default**: uses the augmented state (the correlated-errors branch) whenever a measurement-error correlation is estimated.
 - **Evidence**: matlab/estimation/dsge_likelihood.m:606-620 (`if all(all(abs(H-diag(diag(H)))<1e-14))` ... `tmp(j,:)=DH(j,j,:)`); test/test_analytic.jl.
 - **Switch**: `replicate_dynare_bugs=true` reproduces Dynare; `false` (the default) corrects it.
+
 
 ## Tests
 

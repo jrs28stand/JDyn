@@ -1,6 +1,6 @@
 # ports6 (docs/PORTS6_PROGRESS.md)
 include("common.jl")
-using Test, Logging, MAT, Statistics, LinearAlgebra
+using Test, Logging, MAT, Statistics, LinearAlgebra, Random
 
 @testset "item 1: mh-init-previous-mcmc-multichain-seeds (posterior_sampler_initialization.m:314-320)" begin
     d = mktempdir()
