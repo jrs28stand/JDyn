@@ -292,6 +292,9 @@ function _store_partial_dr!(ws, oo::MStruct, eigenvalues)
     crit isa Real || (crit = QZ_CRITERIUM)
     sdim = count(x -> abs(x) < crit, eigenvalues)
     D.sdim = Float64(sdim); D.edim = Float64(length(eigenvalues) - sdim)
+    # resol.m stores the steady state in dr.ys before the solver fails (the reference's is rounding noise of a steady-state solve, ~1e-9)
+    ss = try first(steady_state(m)) catch; nothing end
+    ss isa AbstractArray && length(ss) == m.n_endo && (D.ys = _col(Float64.(vec(ss))))
     oo.dr = D
 end
 
@@ -433,6 +436,8 @@ function stoch_simul!(ws::DynareWorkspace, var_list=String[]; shocks=nothing, rn
             # without noprint; with it a failed steady state or Blanchard-Kahn check ends the command silently (example1_noprint)
             (e isa Union{SteadyStateError,BlanchardKahnError} && _optb(ws, "noprint", false)) || rethrow()
             e isa BlanchardKahnError && !isempty(e.eigenvalues) && _store_partial_dr!(ws, oo, e.eigenvalues)
+            # stoch_simul.m has set oo_.var_list (check_list_of_variables) before the solver ran
+            haskey(oo, "var_list") || (oo.var_list = _cellcol(isempty(var_list) ? orig_endo_names(m) : String.(collect(var_list))))
         end
     end
     _figures_for_command!(ws, "stoch_simul", Dict{String,Any}("symbol_list" => String.(collect(var_list))), plots, display)     # src/plots_hooks.jl
