@@ -32,7 +32,7 @@ After: all 4622 Octave objective calls identical (JDyn has 4 more repeated evalu
 Acceptance: both ids wrong -> partial; every compared number matches, the only row left is convergence.raftery_lewis "no value from
 the port" (ports4's class). Tests: test_fidelity4.jl item 2 (normpdf bits, objective at x0 = Octave's 0xc07be82f41a28c8c).
 
-## Item 3: kalman_initial_state/fs2000_kalman_initial -- DONE; estimation/fs2000 -- in progress
+## Item 3: kalman_initial_state/fs2000_kalman_initial, estimation/fs2000 -- DONE
 fs2000_kalman_initial (PosteriorTheoreticalMoments off): two causes, found by comparing the posterior_draws1.mat / Posterior2ndOrderMoments1.mat
 of a plain Octave run (/tmp/fid4w/kio) with JDyn's:
 1. `consider_only_observed` was ignored (accfix ebc2df3 believed the preprocessor always writes endo_vars_for_moment_computations_in_estimation;
@@ -48,3 +48,11 @@ estimation/fs2000 (Constant/Init_State/SmoothedShocks): Dynare's final values co
 case, and the refusal inside the .mod lines left the posterior values. Port: `_prior_statistics_smoother!` (src/estimation_internals.jl):
 dprior draws (prior_draw_dynare) redrawn until the kernel is finite, posterior_smoother_statistics at the draws. Note: builtins registered by
 `_register_estimation_internals!()` are not refreshed by Revise; call it at the start of a runner job.
+After the port: the 100 prior draws are those of the reference recording (gam/mst from the seeded randn, the betas and inverse gammas
+from the replayed randg: checked against the replay file), and the smoother at Octave's own draws of a plain Octave run equals JDyn's
+per draw within 1.4e-13 (/tmp/fid4w/tools/fsdraws.jl). NB: for replayed ids the comparator's reference is accept_ref_replay/<id>.mat
+(the recording's run), not accept_ref. Second fix: pm3.m writes oo_.(name3).Mean.(name) field by field, so earlier contents stay
+(oo_.Constant.*.y/m of the first estimation; Smoother.Trend's and SmoothedShocks' per-variable series of the frequentist smoother);
+JDyn replaced the whole struct (`store_smoother_statistics!` now merges). Acceptance: estimation/fs2000 wrong -> match;
+fs2000_kalman_initial still partial (raftery_lewis only). Test: test_fidelity4.jl item 3 (small model against Octave, rtol 1e-12:
+the smoother is not bit-exact in Octave mode, last bits).

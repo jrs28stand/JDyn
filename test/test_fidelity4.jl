@@ -83,3 +83,29 @@ estimation(datafile=codata, mode_compute=0, consider_only_observed);
     @test JDyn.JDynCore.moment_variable_list(est; var_list=String[]) == ["y"]     # dynare()'s statement without a list
     @test JDyn.JDynCore.moment_variable_list(est; var_list=["x"]) == ["x"]
 end
+
+@testset "item 3: prior_posterior_statistics('prior', ...) with the smoother from the .mod file's MATLAB lines" begin
+    d = mktempdir()
+    write(joinpath(d, "ppdata.m"), "y = [0.03464747365076739; 0.13893825701508647; -0.03144451228824713; -0.03348755159416822; -0.13387682310925492; 0.00507428559231142; 0.03831219686066549; 0.12014477502918804; 0.026604908087483854; -0.046689538594557774; -0.10066285801622332; -0.060055476281413736; 0.05534885030066096; 0.07906146982006948; 0.09129488345659817; -0.06079754863996652; -0.05903203934726656; -0.11656421632032513; 0.059981062314754925; 0.04367387605200495; 0.1329603929327331; -0.05086750372735789; -0.03495252143140349; -0.1389203656143565; 0.03285238847646016; 0.03336569038571088; 0.13447189194153186; -0.006910595948580036; -0.03787587170803115; -0.1212068432157447; -0.024532329456321424; 0.046121145659614865; 0.10198223003038366; 0.05798755379683346; -0.05486621941142517; -0.08040240545596097; -0.08948102929296921; 0.06061288849889902; 0.060174678793385096; 0.11522036457426298; -0.06026071221506368; -0.044452947833947674; -0.13223275039532922; 0.05169969613254092; 0.03528596069635259; 0.13886127941735682; -0.034228805812653605; -0.03326809608074951; -0.13503208623427113; 0.008725054953525883; 0.03745443337712123; 0.12224537388211548; 0.02246777606238807; -0.045554793418271074; -0.10329236415264317; -0.05591190475360885; 0.054371738962889556; 0.08174880914799719; 0.08764441628742989; -0.060404065563114576];\n")
+    write(joinpath(d, "pp3.mod"), """
+var y x; varexo e u; parameters rho;
+rho = 0.5;
+model; x = rho*x(-1) + u; y = x + e; end;
+shocks; var e; stderr 0.1; var u; stderr 0.1; end;
+varobs y;
+estimated_params; rho, normal_pdf, 0.5, 0.1; end;
+estimation(datafile=ppdata, mh_replic=0, smoother, mode_compute=4) y x;
+options_.prior_draws=5;
+oo_=prior_posterior_statistics('prior',dataset_,dataset_info,M_,oo_,options_,estim_params_,bayestopt_);
+""")
+    prev = JDyn.set_octave_exact!(true)
+    try
+        ws = with_logger(NullLogger()) do; cd(() -> JDyn.dynare("pp3.mod"; random=:octave, replicate_dynare_bugs=true), d); end
+        # Dynare 7.2 under Octave 8.4 (same file; the 5 prior draws are seeded randn draws)
+        @test isapprox(ws.oo_.SmoothedShocks.Mean.e[1:3], [0.00020189375234919599, 0.070923301398752761, -0.025672642058283991]; rtol=1e-12)
+        @test isapprox(ws.oo_.SmoothedVariables.Mean.x[1:3], [0.034445579898418198, 0.068014955616333694, -0.0057718702299631285]; rtol=1e-12)
+        @test isapprox(ws.oo_.SmoothedShocks.Var.u[1:2], [4.5281917031957209e-07, 2.2196807636152823e-05]; rtol=1e-12)
+    finally
+        JDyn.set_octave_exact!(prev)
+    end
+end

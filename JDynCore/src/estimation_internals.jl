@@ -322,6 +322,7 @@ function _prior_statistics_smoother!(ws, oo::MStruct, O::MStruct)
         iter == 1000 && print("\nprior_posterior_statistics: unable to get a valid draw in 1000 tries. Giving up.")
         P[b, :] = x
     end
+    ws.state[:prior_statistics_draws] = P
     vl = get(O, "varlist", nothing)
     names = vl isa Cell ? String[String(v) for v in vl.items] : vl isa AbstractVector ? String.(vl) : String[]
     isempty(names) && (names = sort(orig_endo_names(est.model)))
