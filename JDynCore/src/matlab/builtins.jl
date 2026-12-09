@@ -1294,13 +1294,18 @@ bi!("csolve") do I, a, nout
     length(a) < 5 && merr("csolve: five arguments are required")
     x0 = farr(a[2])
     crit = scalar(a[4])
+    itmax = Int(scalar(a[5]))
     F = _vector_fun(I, a[1], size(x0), Tuple(a[6:end]))
+    # csolve.m itself (Newton with backtracking, forward-difference gradient when gradfun is empty): Dynare's own csolve,
+    # not a generic root finder; the random search draws from the interpreter's stream
+    gradfun = a[3]
+    (isempty(gradfun) || gradfun === "") || throw(Unsupported("csolve with an analytic gradient function", "function"))
+    randfun = nv -> vec(farr(mcall(I, "randn", Any[Float64(nv), 1.0], 1, I.scope_stack[end])))
     x, rc = try
-        x, f = _root(F, vec(x0))
-        x, (sum(abs, f) < crit ? 0 : 4)
+        csolve(F, vec(Float64.(x0)), nothing, crit, itmax; randfun=randfun)
     catch e
         e isa SolverNaN || rethrow()
-        vec(x0), 4
+        vec(Float64.(x0)), 4
     end
     out = Any[ret(reshape(x, size(x0))), Float64(rc)]
     nout > 1 ? out[1:max(nout, 1)] : out[1]

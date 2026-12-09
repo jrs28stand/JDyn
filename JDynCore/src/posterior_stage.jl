@@ -37,7 +37,10 @@ function _posterior_stage!(ws, m::Model, est::Estimation, mc::MCMCResult, vl)
     nf = Int(get(o, "forecast", 0))
     isempty(m.occbin_constraints) || ((flag("bayesian_irf") || flag("moments_varendo") || wants_stats || nf > 0) &&
         throw(EstimationError("posterior IRFs, moments, smoothers and forecasts with OccBin are not supported")))
+    # PosteriorIRF.m, compute_moments_varendo.m and the posterior smoothers all take the list of dynare_estimation.m (options_.varlist):
+    # check_list_of_variables, i.e. every original endogenous variable (bayesian_irf, moments_varendo, ...) when no list is given
     vls = String.(collect(vl))
+    isempty(vls) && (vls = _check_list_of_variables(ws, est, vls))
     if flag("bayesian_irf")
         ir = posterior_irf(est, mc; var_list=vls)
         store_posterior_irf!(oo, ir)

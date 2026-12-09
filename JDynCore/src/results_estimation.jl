@@ -592,8 +592,9 @@ function _estimation!(ws::DynareWorkspace, st, var_list, data, seed, options)
         _store_prior!(oo, est)
         _store_dr_estimation!(oo, m)
         # dynare_estimation_1.m: oo_.posterior.optimization.{mode, Variance, log_density} = [] before anything fills them; an SMC sampler and
-        # mh_posterior_mode_estimation (the prior mode is used, no optimisation) leave them empty
-        if (skip_mode && sampling_method(est) in SMC_METHODS) || _est_flag(get(o, "mh_posterior_mode_estimation", false))
+        # mh_posterior_mode_estimation (the prior mode is used, no optimisation) and the slice sampler started from the prior (no mode,
+        # mode_compute = 0) leave them empty
+        if skip_mode || _est_flag(get(o, "mh_posterior_mode_estimation", false))
             P0 = get(oo, "posterior", nothing)
             P0 isa MStruct || (P0 = MStruct(); oo.posterior = P0)
             O0 = MStruct(); O0.mode = zeros(0, 0); O0.Variance = zeros(0, 0); O0.log_density = zeros(0, 0)
