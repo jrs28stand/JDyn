@@ -571,6 +571,12 @@ function _stoch_simul(ws, m, oo, var_list, shocks, rng)
                 e
             end
             y = simulate(dr, ex; order=order, pruning=pruning, y0=y0)
+            if Int(m.info["maximum_lag"]) == 0 && size(y, 1) > 1
+                # simult_.m preallocates iter+maximum_lag columns and simult.m drops the first: without lags (purely forward and static models)
+                # that leaves periods-1 columns. At order 1 column i is ghu*ex(i) (columns 2..iter); at order >= 2 the loop's epsilon is ex(i-1)
+                # (columns 2..iter hold the responses to ex(1..iter-1))
+                y = order == 1 ? y[2:end, :] : y[1:end-1, :]
+            end
             ym = Matrix{Float64}(permutedims(y))         # n_endo x periods, as Dynare's simult
             rep == 1 && (yfirst = ym)
             io === nothing || write(io, ym)

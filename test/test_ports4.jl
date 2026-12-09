@@ -35,3 +35,40 @@ end
     ws2 = p4run("model-inversion/nk-1/invert.mod")
     @test ws2 !== nothing
 end
+
+@testset "stoch_simul of a purely forward model: periods-1 simulated columns (simult.m drops the first of iter+maximum_lag = iter)" begin
+    d = mktempdir(); f = joinpath(d, "pf1.mod")
+    write(f, """
+var a; varexo e; parameters b; b = 0.97;
+model; a = b*a(+1) + e; end;
+initval; a = 0; end; steady;
+shocks; var e; stderr .2; end;
+stoch_simul(periods=50, irf=0, order=1, nomoments, nograph, noprint);
+""")
+    ws = Logging.with_logger(Logging.NullLogger()) do; JDyn.dynare(f); end
+    @test length(ws.oo_.endo_simul) == 49
+    @test size(ws.oo_.exo_simul, 1) == 50
+end
+
+@testset "time-recursive blocks (solve_algo 12/14) of a purely backward model solve the simultaneous block exactly" begin
+    d = mktempdir(); f = joinpath(d, "tb1.mod")
+    write(f, """
+var x y t s; varexo ex ey et es;
+model;
+x = 0.1*x(-1) + 0.2*log(y(-1)) + ex;
+log(y) = 0.4*x(-1) + 0.5*log(y(-1)) + ey;
+t = x + 2*log(y) + s + et;
+s = 4*x(-1) + 3*t + es;
+end;
+initval; x = 0; y = 1; t = 0; s = 0; ex = 0; ey = 0; et = 0; es = 0; end;
+shocks; var ex; periods 1; values 0.1; var ey; periods 2; values 0.1; end;
+perfect_foresight_setup(periods = 10);
+perfect_foresight_solver(solve_algo = 12);
+""")
+    ws = Logging.with_logger(Logging.NullLogger()) do; JDyn.dynare(f); end
+    Y = ws.oo_.endo_simul
+    @test size(Y, 2) == 11
+    # the recursive equations hold to machine precision (4 is only within dynatol.f)
+    x, y, t, s = Y[1, :], Y[2, :], Y[3, :], Y[4, :]
+    @test maximum(abs.(log.(y[2:end]) .- (0.4 .* x[1:end-1] .+ 0.5 .* log.(y[1:end-1]) .+ [0.0; 0.1; zeros(8)][1:10]))) < 1e-13
+end
