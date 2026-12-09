@@ -113,7 +113,7 @@ function _bwd_options(ws)
     _apply_matlab_options!(ws)
     o = _pfo_options(ws.model, ws.options_, false)
     algo = _opti(ws, "solve_algo", 4)
-    algo in (4, 9, 13, 14) || throw(Unsupported("solve_algo=$algo in the backward model routines (implemented: 4, 9, 13, 14)", "feature"))
+    algo in (4, 9, 12, 13, 14) || throw(Unsupported("solve_algo=$algo in the backward model routines (implemented: 4, 9, 12, 13, 14)", "feature"))
     o, algo
 end
 
@@ -252,6 +252,17 @@ function _bwd_core(ws, Y0, X0, X, linear::Bool)
     o, algo = _bwd_options(ws)
     tolf, tolx, maxit = o["dynatol.f"], o["dynatol.x"], o["simul.maxit"]
     z0 = zeros(n)
+    if algo in (12, 14)
+        # simul_nonlinear_model.m with solve_algo 12 or 14: the time-recursive blocks (src/time_recursive.jl)
+        B = time_recursive_blocks(m)
+        for it in n0+1:n0+T
+            ylag = Y[:, it-1]; x = Xall[it, :]
+            yd, failed = _trb_period(m, B, vcat(ylag, ylag, fill(NaN, n)), x, p, ss, 1, o, algo; stop=true)
+            isempty(failed) || return Y[:, 1:it-1], Xall, true, "Nonlinear solver routine failed in block $(failed[1]) and period $(it - n0)."
+            Y[:, it] = yd[n+1:2n]
+        end
+        return Y, Xall, false, ""
+    end
     for it in n0+1:n0+T
         ylag = Y[:, it-1]; x = Xall[it, :]
         fun = z -> dynamic_resid(m, vcat(ylag, z, z0), x, p, ss)
