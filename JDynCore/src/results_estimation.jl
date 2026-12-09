@@ -590,10 +590,17 @@ function _estimation!(ws::DynareWorkspace, st, var_list, data, seed, options)
         end
         O.noconstant = 0.0
         _store_prior!(oo, est)
+        # set_prior.m (dynare_estimation_init.m): <fname>/prior/definition.mat, read by a later mh_initialize_from_previous_mcmc
+        try
+            write_prior_definition!(est)
+        catch e
+            @warn "estimation: <fname>/prior/definition.mat could not be written" exception = e
+        end
         _store_dr_estimation!(oo, m)
         # dynare_estimation_1.m: oo_.posterior.optimization.{mode, Variance, log_density} = [] before anything fills them; an SMC sampler and
         # mh_posterior_mode_estimation (the prior mode is used, no optimisation) leave them empty
-        if (skip_mode && sampling_method(est) in SMC_METHODS) || _est_flag(get(o, "mh_posterior_mode_estimation", false))
+        # (the slice sampler without slice_initialize_with_mode: check_posterior_sampler_options.m sets mh_posterior_mode_estimation)
+        if (skip_mode && sampling_method(est) in (SMC_METHODS..., SLICE)) || _est_flag(get(o, "mh_posterior_mode_estimation", false))
             P0 = get(oo, "posterior", nothing)
             P0 isa MStruct || (P0 = MStruct(); oo.posterior = P0)
             O0 = MStruct(); O0.mode = zeros(0, 0); O0.Variance = zeros(0, 0); O0.log_density = zeros(0, 0)

@@ -38,7 +38,8 @@ const _SM_DEFAULTS = Dict{String,Any}("datafile" => nothing, "first_obs" => 1, "
 const _SINGULAR_F = Ref(false)
 const PARAMETER_SETS = ("calibration", "posterior_mode", "posterior_mean", "posterior_median", "mle_mode", "prior_mode", "prior_mean")
 # options of the estimation statement that concern the optimiser, the sampler or its output, not the smoother
-const _ESTIMATION_ONLY = Set(["mode_compute", "mode_file", "mode_check", "mode_check.status", "mh_replic", "mh_nblck", "mh_nblocks",
+const _ESTIMATION_ONLY = Set(["directory", "record", "prior", "status",   # mh_initialize_from_previous_mcmc.*
+    "mode_compute", "mode_file", "mode_check", "mode_check.status", "mh_replic", "mh_nblck", "mh_nblocks",
     "mh_jscale", "mh_drop", "mh_init_scale", "mh_init_scale_factor", "mh_tune_jscale", "optim", "cova_compute", "posterior_sampling_method",
     "bayesian_irf", "moments_varendo", "irf", "forecast", "conf_sig", "mh_conf_sig", "load_mh_file", "prior_trunc", "smoother", "order",
     "posterior_sampler_options", "additional_optimizer_steps", "nobs_vec", "lyapunov", "sub_draws", "mh_recover", "mcmc_jumping_covariance",

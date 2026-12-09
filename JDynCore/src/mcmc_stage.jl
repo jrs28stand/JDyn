@@ -54,6 +54,67 @@ function load_previous_mcmc(est::Estimation)
 end
 
 """
+posterior_sampler_initialization.m with `mh_initialize_from_previous_mcmc`: the record of an earlier MCMC (the last history file of
+`<directory>/metropolis`, or the `record` file named), the earlier run's prior definition (`<folder>/prior/definition.mat`, or the
+`prior` file named); its last parameters are placed on the parameters both runs estimate (by name), the others (and those outside the
+present bounds) are drawn as for a new chain; the chains continue from its last generator states. Paths are relative to the .mod file's
+folder (Dynare runs there).
+"""
+function _previous_mcmc_init(est::Estimation, nblck::Int)
+    o = est.options
+    m = est.model
+    disp = "Estimation::mcmc"
+    str(k) = (v = get(o, "mh_initialize_from_previous_mcmc." * k, ""); v === nothing ? "" : v isa AbstractArray ? (isempty(v) ? "" : string(first(v))) : string(v))
+    dir0, rec0, pri0 = str("directory"), str("record"), str("prior")
+    at(p) = (q = replace(p, '\\' => '/'); isabspath(q) ? q : joinpath(m.mod_dir, q))
+    if !isempty(rec0)
+        f = at(rec0)
+        isfile(f) || (println("$disp: Wrong value for mh_initialize_from_previous_mcmc_record option."); throw(EstimationError("$disp: Path to record file is not found!")))
+        record = _read_mh_history(f, 0)
+        metro_str = dirname(replace(rec0, '\\' => '/'))
+        folder = dirname(dirname(f))
+    else
+        folder = at(dir0)
+        metro_str = replace(dir0, '\\' => '/') * "/metropolis"
+        record = load_last_mh_history(m; dir=joinpath(folder, "metropolis"), name=basename(normpath(folder)),
+                                      msg="Estimation::load_mh_file: I cannot find any mh-history file in $(metro_str)!")
+    end
+    model0 = basename(normpath(folder))
+    (!isnan(record.concluded) && record.concluded == 0) &&
+        throw(EstimationError("$disp: You are trying to load an MCMC that did not finish successfully. Please use 'mh_recover'!"))
+    println("$disp: Initializing from past Metropolis-Hastings simulations...")
+    println("$disp: Past MH path $metro_str")
+    println("$disp: Past model name $model0")
+    if record.nblck != nblck
+        println("$disp: The specified number of blocks doesn't match with the previous number of blocks!")
+        println("$disp: You declared $nblck blocks, but the previous number of blocks was $(record.nblck).")
+        println("$disp: I will run the Metropolis-Hastings with $(record.nblck) block.")
+        nblck = record.nblck
+    end
+    pf = isempty(pri0) ? joinpath(folder, "prior", "definition.mat") : at(pri0)
+    if !isempty(pri0) && !isfile(pf)
+        print("$disp: Wrong value for mh_initialize_from_previous_mcmc_prior option.")
+        throw(EstimationError("$disp: Path to prior file is not found!"))
+    end
+    names0 = String[string(x) for x in vec(MAT.matread(pf)["bayestopt_"]["name"])]
+    lb, ub = prior_bounds(est.prior, o["prior_trunc"])                 # mh_bounds
+    new = BitVector([!(nm in names0) for nm in est.names])
+    ix2 = zeros(nblck, est.n)
+    last = record.last_parameters
+    for (i, nm) in enumerate(est.names)
+        k = findfirst(==(nm), names0)
+        k === nothing || (ix2[:, i] = last[:, k])
+    end
+    for j in 1:nblck
+        if !(all(ix2[j, :] .>= lb) && all(ix2[j, :] .<= ub))
+            new .|= (ix2[j, :] .< lb) .| (ix2[j, :] .> ub)
+        end
+    end
+    record.last_seeds === nothing && throw(EstimationError("$disp: the previous MCMC's history file has no generator states (LastSeeds)"))
+    (nblck=nblck, ix2=ix2, new=new, seeds=record.last_seeds, path=metro_str, model=model0)
+end
+
+"""
 Run the sampler of the estimation (`posterior_sampler`, or an SMC sampler), write Dynare's MH files, compute the posterior
 statistics, diagnostics and the posterior analyses of `_posterior_stage!`; returns `(mc, post, theta)` with `theta` the posterior mean.
 `mode` is nothing for samplers that do not start from a mode.
@@ -92,9 +153,11 @@ function _mcmc_block!(ws, m::Model, est::Estimation, mode, vl, seed)
             if load_mh
                 previous, rec = load_previous_mcmc(est)
             end
+            init_prev = (!load_mh && _est_flag(get(o, "mh_initialize_from_previous_mcmc.status", false))) ?
+                        _previous_mcmc_init(est, Int(o["mh_nblck"])) : nothing
             jcov = String(get(o, "mcmc_jumping_covariance", "hessian"))
             spec = _kv_dict(_estopt(est, "posterior_sampler_options", nothing))
-            plain = method == RWMH && kind == :julia && previous === nothing && jcov == "hessian" && mode isa ModeResult &&
+            plain = method == RWMH && kind == :julia && previous === nothing && init_prev === nothing && jcov == "hessian" && mode isa ModeResult &&
                     mode.inv_hessian !== nothing && _tune_target(o) === nothing && get(spec, "proposal_distribution", "rand_multivariate_normal") == "rand_multivariate_normal" &&
                     !_est_flag(get(spec, "use_mh_covariance_matrix", 0)) && !haskey(spec, "scale_file")
             plan = nothing
@@ -108,7 +171,8 @@ function _mcmc_block!(ws, m::Model, est::Estimation, mode, vl, seed)
                 mc.info[:proposal_chol] = Matrix(cholesky(Symmetric(Matrix{Float64}(mode.inv_hessian))).U)
             else
                 snapshots = replic == 0 ? nothing : plan === nothing ? takes(1, 1, replic) : [s[3] for s in plan.segs] |> cumsum
-                mc = sample_mcmc(est; mode=mode, previous=previous, seed=sd, rng=kind, snapshots=snapshots, replicate_dynare_bugs=bugs)
+                mc = sample_mcmc(est; mode=mode, previous=previous, seed=sd, rng=kind, snapshots=snapshots, replicate_dynare_bugs=bugs,
+                                 init_prev=init_prev, nblocks=init_prev === nothing ? nothing : init_prev.nblck)
                 # Dynare's chains draw from the global stream (re-seeded for each block): what follows the sampler (the sub-sample of draws,
                 # the forecast shocks of the posterior stage) continues from the state the last chain ended in
                 g = dynare_rng(ws)
@@ -122,7 +186,7 @@ function _mcmc_block!(ws, m::Model, est::Estimation, mode, vl, seed)
                     if load_mh
                         mh_write_load!(est, rec, mc, replic, plan)
                     else
-                        mh_write_new!(est, mc, replic, max_nruns)
+                        mh_write_new!(est, mc, replic, max_nruns; init_prev=init_prev)
                     end
                 catch e
                     @warn "estimation: the MH files could not be written" exception = e

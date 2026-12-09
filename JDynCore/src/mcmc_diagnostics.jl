@@ -301,16 +301,19 @@ function mcmc_diagnostics(est::Estimation, mc::MCMCResult; geweke_interval=nothi
     taper_steps = taper_steps === nothing ? get(o, "convergence.geweke.taper_steps", [4, 8, 15]) : taper_steps
     do_rl = raftery_lewis === nothing ? _est_flag(get(o, "convergence.rafterylewis.indicator", false)) : raftery_lewis
     qrs = raftery_lewis_qrs === nothing ? get(o, "convergence.rafterylewis.qrs", [0.025, 0.005, 0.95]) : raftery_lewis_qrs
-    mcmc_diagnostics(dynare_parameter_names(est), mc; geweke_interval, taper_steps, raftery_lewis_qrs=qrs, raftery_lewis=do_rl, drop)
+    mcmc_diagnostics(dynare_parameter_names(est), mc; geweke_interval, taper_steps, raftery_lewis_qrs=qrs, raftery_lewis=do_rl, drop,
+                     slice=sampling_method(est) == SLICE)
 end
 
+# `slice`: mcmc_diagnostics.m computes the Geweke (and Raftery-Lewis) diagnostics of a slice sampler whatever the number of draws;
+# for the other samplers only above 2000 draws per chain
 function mcmc_diagnostics(names::Vector{String}, mc::MCMCResult; geweke_interval=[0.2, 0.5], taper_steps=[4, 8, 15],
-                          raftery_lewis_qrs=[0.025, 0.005, 0.95], raftery_lewis::Bool=false, drop=nothing)
+                          raftery_lewis_qrs=[0.025, 0.005, 0.95], raftery_lewis::Bool=false, drop=nothing, slice::Bool=false)
     drop = drop === nothing ? mc.drop : Float64(drop)
     nb, T, n = size(mc.draws)
     ifac = inefficiency_factors(mc; drop=drop)
     taper = Int.(collect(taper_steps isa Real ? [taper_steps] : taper_steps))
-    T <= 2000 && return ConvergenceDiagnostics(names, ifac, nothing, nothing, nothing, nothing, taper)
+    !slice && T <= 2000 && return ConvergenceDiagnostics(names, ifac, nothing, nothing, nothing, nothing, taper)
     gi = Float64.(collect(geweke_interval))
     if length(gi) != 2 || any(<(0), gi) || any(>(1), gi) || gi[2] - gi[1] < 0
         @info "CONVERGENCE DIAGNOSTICS: Invalid option for geweke_interval. Using the default of [0.2 0.5]."
