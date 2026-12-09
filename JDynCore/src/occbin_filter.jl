@@ -237,7 +237,7 @@ end
 csolve.m (Sims): Newton steps with backtracking on sum(|f|). `gradfun(x)` returns (f, grad). Returns (x, rc), rc = 0 on
 success. The random search (when no progress is made) draws from `rng`.
 """
-function csolve(fun, x0::AbstractVector, gradfun, crit, itmax; rng=Random.default_rng())
+function csolve(fun, x0::AbstractVector, gradfun, crit, itmax; rng=Random.default_rng(), randfun=nothing)
     delta, alpha = 1e-6, 1e-3
     x = Vector{Float64}(x0)
     nv = length(x)
@@ -252,8 +252,15 @@ function csolve(fun, x0::AbstractVector, gradfun, crit, itmax; rng=Random.defaul
             randomize = true
             dx0 = zeros(nv)
         else
-            f0, grad = gradfun(x)
-            grad = Matrix{Float64}(grad)
+            if gradfun === nothing            # `gradfun = []`: forward differences, f0 kept
+                grad = zeros(nv, nv)
+                for i in 1:nv
+                    grad[:, i] = (fun(x + tvec[:, i]) - f0) / delta
+                end
+            else
+                f0, grad = gradfun(x)
+                grad = Matrix{Float64}(grad)
+            end
             randomize = false
             rc_ = all(isfinite, grad) ? _rcond(grad) : 0.0
             (!isfinite(rc_) || rc_ < 1e-12) && (grad = grad + tvec)
@@ -268,7 +275,7 @@ function csolve(fun, x0::AbstractVector, gradfun, crit, itmax; rng=Random.defaul
                 fill(NaN, nv)
             end
         end
-        randomize && (dx0 = _vnorm(x) ./ randn(rng, nv))
+        randomize && (dx0 = _vnorm(x) ./ (randfun === nothing ? randn(rng, nv) : randfun(nv)))
         lam = 1.0
         fmin, xmin, afmin = f0, x, af0
         dxsize = _vnorm(dx0)

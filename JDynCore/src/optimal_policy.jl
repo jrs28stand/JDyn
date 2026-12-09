@@ -169,6 +169,11 @@ end
 
 "MATLAB's `A \\ y`: LU for square matrices (least squares when singular), QR least squares otherwise."
 function _mldivide(A::AbstractMatrix, y::AbstractVector)
+    # Octave mode: dyn_ramsey_static's A is sparse (`sparse(rowval, colval, v, n, m)`), and Octave's sparse `\` of a rectangular
+    # matrix is dmsolve (CXSparse dmperm + SuiteSparseQR), not LAPACK
+    if octave_exact() && osparse_available() && size(A, 1) != size(A, 2)
+        return vec(_os_dmsolve(dropzeros(sparse(Matrix{Float64}(A))), reshape(Vector{Float64}(y), :, 1)))
+    end
     if size(A, 1) == size(A, 2)
         F = lu(A; check=false)
         issuccess(F) && rcond_ok(F, A) && return F \ y
@@ -200,7 +205,7 @@ function _ramsey_static_1(m::Model, ri::RamseyInfo, z::AbstractVector, x, ys_ini
     res = static_resid(m, xx, x, params)
     A = _multiplier_jacobian(m, ri, xx, x, params)
     y = res[1:ri.orig_endo_nbr]
-    mult = (all(isfinite, A) && all(isfinite, y)) ? -_mldivide(A, y) : fill(NaN, length(ri.mult))
+    mult = (all(isfinite, A) && all(isfinite, y)) ? _mldivide(-A, y) : fill(NaN, length(ri.mult))
     resids1 = y + A * mult
     if ri.inst_nbr == 1
         r1 = [sqrt(resids1' * resids1)]
@@ -235,20 +240,6 @@ function _numjac(fun, z::Vector{Float64}, f0)
         J[:, j] = (fun(zz) .- f0) ./ dh[j]
     end
     J
-end
-
-"csolve.m's numerical gradient (`gradfun = ''`)."
-function _csolve_numgrad(fun)
-    z -> begin
-        f0 = fun(z)
-        n = length(z)
-        g = zeros(length(f0), n)
-        for i in 1:n
-            e = zeros(n); e[i] = 1e-6
-            g[:, i] = (fun(z + e) - f0) / 1e-6
-        end
-        f0, g
-    end
 end
 
 """
@@ -310,7 +301,7 @@ function ramsey_steady_state(m::Model, params=nothing, guess=nothing, x=nothing;
                 throw(ModelError("$(length(ri.instruments)) instruments declared for $(ri.inst_nbr) missing equation(s), and the initial values of the instruments do not solve the Ramsey steady state: Dynare would run its solver on a non-square system"))
             z = z0
         elseif length(ri.instruments) == 1
-            z, rc = csolve(nl, z0, _csolve_numgrad(nl), tolf, maxit; rng=dynare_rng(m))
+            z, rc = csolve(nl, z0, nothing, tolf, maxit; rng=dynare_rng(m))
             (rc == 1 || rc == 3) && (check = 81)
             rc == 4 && (check = 87)
         else
