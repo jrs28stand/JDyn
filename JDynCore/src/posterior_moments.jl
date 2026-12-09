@@ -56,7 +56,8 @@ a `consider_*` option is an error, as in Dynare.
 """
 function moment_variable_list(est::Estimation; var_list=nothing, consider=nothing)
     m = est.model
-    var_list !== nothing && isempty(var_list) && (var_list = nothing)      # an empty list is no list: the consider_* options apply
+    # check_list_of_variables.m: an empty list (dynare()'s statement without variables) is no list: the consider_* option decides
+    var_list !== nothing && isempty(var_list) && (var_list = nothing)
     stmt = _estimation_var_list_est(est)       # the list after the estimation command in the .mod file
     given = var_list === nothing ? stmt : String.(collect(var_list))
     flag = consider
@@ -610,21 +611,25 @@ function _store_series!(S::MStruct, sd::SeriesDistribution; vector_density::Bool
 end
 
 "`oo_.SmoothedVariables`, `UpdatedVariables`, `SmoothedShocks`, `SmoothedMeasurementErrors`, `Constant`, `FilteredVariables`, `Filtered_Variables_<k>_step_ahead`, `FilteredVariablesKStepAhead(Variances)` and `oo_.Smoother.{Trend, TrendCoeff, Init_State}`."
+# pm3.m writes oo_.(name3).Mean.(name) & co. field by field: what the struct already holds (the frequentist smoother's per-variable
+# series, the statistics of other variables from an earlier call) stays
+_struct_or_new(S::MStruct, key) = (v = get(S, key, nothing); v isa MStruct ? v : MStruct())
 function store_smoother_statistics!(oo::MStruct, r::PosteriorSmootherStatistics)
     for (key, sd) in (("SmoothedVariables", r.smoothed_variables), ("UpdatedVariables", r.updated_variables),
                       ("SmoothedShocks", r.smoothed_shocks), ("SmoothedMeasurementErrors", r.smoothed_measurement_errors),
                       ("Constant", r.constant), ("FilteredVariables", r.filtered_variables))
-        sd === nothing || (oo[key] = _store_series!(MStruct(), sd))
+        sd === nothing || (oo[key] = _store_series!(_struct_or_new(oo, key), sd))
     end
     for k in sort(collect(keys(r.filtered_k_step_ahead)))
-        oo["Filtered_Variables_$(k)_step_ahead"] = _store_series!(MStruct(), r.filtered_k_step_ahead[k])
+        key = "Filtered_Variables_$(k)_step_ahead"
+        oo[key] = _store_series!(_struct_or_new(oo, key), r.filtered_k_step_ahead[k])
     end
     if any(x -> x !== nothing, (r.trend, r.trend_coeff, r.init_state))
         Sm = get(oo, "Smoother", nothing)
         Sm isa MStruct || (Sm = MStruct(); oo["Smoother"] = Sm)
         Sm["loglinear"] = r.loglinear          # prior_posterior_statistics.m (read by smoother2histval)
         for (key, sd) in (("Trend", r.trend), ("TrendCoeff", r.trend_coeff), ("Init_State", r.init_state))
-            sd === nothing || (Sm[key] = _store_series!(MStruct(), sd))
+            sd === nothing || (Sm[key] = _store_series!(_struct_or_new(Sm, key), sd))
         end
     end
     if r.filtered_k_step_ahead_mean !== nothing

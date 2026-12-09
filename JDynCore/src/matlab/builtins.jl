@@ -566,8 +566,12 @@ bi!("normpdf") do I, a, nout
     _nargs(a, 1, 3, "normpdf")
     mu = length(a) > 1 ? a[2] : 0.0
     sg = length(a) > 2 ? a[3] : 1.0
-    z = farr(rdivide(minus(a[1], mu), sg))
-    ret(exp.(-0.5 .* z .* z) ./ (farr(sg) .* sqrt(2pi)))
+    # the statistics package 1.6.3's normpdf.m (what Dynare uses under Octave): stdnormal_pdf((x - mu) / sigma) / sigma with
+    # stdnormal_pdf(x) = (2*pi)^(-1/2) * exp(-x.^2/2) (glibc pow and exp); NaN where mu is infinite or sigma not in (0, Inf)
+    x, m, s = farr(a[1]), farr(mu), farr(sg)
+    c = _mpow(2 * Float64(pi), -0.5)
+    f(xi, mi, si) = (isinf(mi) || !(si > 0) || !(si < Inf)) ? NaN : (c * _mexp(-(_mpow(Float64((xi - mi) / si), 2.0)) / 2)) / si
+    ret(length(m) == 1 && length(s) == 1 ? f.(x, m[1], s[1]) : f.(x, m, s))
 end
 bi!("norminv") do I, a, nout
     _nargs(a, 1, 3, "norminv")

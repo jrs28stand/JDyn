@@ -89,7 +89,9 @@ end
 function heteroskedastic_rqr(R::AbstractMatrix, Qv::AbstractArray{<:Real,3})
     out = Array{Float64}(undef, size(R, 1), size(R, 1), size(Qv, 3))
     for k in axes(Qv, 3)
-        out[:, :, k] = R * Qv[:, :, k] * R'
+        # kalman_filter.m: QQ = R*Qvec(:,:,t+1)*transpose(R) (Octave mode: Octave's products)
+        out[:, :, k] = octave_exact() ? omtimes(omtimes(Matrix{Float64}(R), Matrix{Float64}(Qv[:, :, k])), Matrix{Float64}(R); tb=true) :
+                       R * Qv[:, :, k] * R'
     end
     out
 end
