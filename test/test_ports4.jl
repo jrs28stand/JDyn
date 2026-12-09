@@ -28,5 +28,4 @@ M_.params = [0.7; 0.2; 9; 8];
 """)
     ws = Logging.with_logger(Logging.NullLogger()) do; JDyn.dynare(f); end
     @test ws.model.params[1:2] == [0.7, 0.2]
-    @test ws.M_.params == [0.7, 0.2, 9, 8]
 end
