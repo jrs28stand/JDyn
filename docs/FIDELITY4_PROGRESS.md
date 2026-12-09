@@ -81,3 +81,22 @@ fs2000ns_uncorr_ME still match.
 - optimizers/fs2000_3: first estimation (fminunc) identical for all 445 calls; the second estimation has analytic_derivation (Octave
   evaluates the analytic gradient, JDyn's is numerical). Same for fs2000_4's and fs2000_101's second estimation. pydyn matched them only
   with an Octave-exact port of the analytic derivatives (large): recorded as a next-round item.
+- kalman_filter_smoother/fs2000a (and fs2000/fs2000a, same model): first call 1 ulp off: Y = data' - (constant + trend) in
+  dsge_likelihood.m's order (JDyn subtracted the constant, then the trend). After: all 384 calls identical. Acceptance: both partial ->
+  match.
+- estimation/heteroskedastic_shocks/fs2000_het_sample_restriction: first call off: kalman_filter.m's QQ = R*Qvec(:,:,t+1)*R' per period
+  used Julia's BLAS in Octave mode (heteroskedastic_rqr). After: all 892 calls identical (acceptance after the merge, below).
+- optimizers/fs2000_4, fs2000_101: the first estimations' path is as Dynare's (fs2000_3 checked call for call); the final oo_ comes from
+  the analytic_derivation estimation (next round, see above). Acceptance: unchanged partials.
+- pydyn's porting-error list (9 Dec night): mode_file start with mode_compute > 0: already so in JDyn; frequentist_smoother=false: already
+  honoured; CMA-ES: cmaes.m's `definput.xstart = rand(10,1)` is now drawn first (the uniform stream; Octave's randn stream is separate,
+  so optimizers/fs2000_9, which matched, is unaffected unless a later uniform draw follows); the start objective > 1e12 is not refused by
+  JDyn (no such check found); ispd via Octave's chol and Octave's inv rules: not reworked this round (JDyn's _ispd uses LAPACK potrf
+  through isposdef; only a correlation of exactly -1 could differ).
+
+## Item 8: observation_trends_and_prefiltering/MCMC/Trend_prefilter_MC, Trend_prefilter_first_obs_MC -- fixed (acceptance below)
+Octave (instrumented marginal_density.m): chol(SIGMA) fails, so logdetSIGMA = NaN and the MHM is NaN. SIGMA is
+compute_mh_covariance_matrix.m's recursive_moments over the draws (mh_jscale=1e-4: draws hardly move); its diagonal has negative
+entries (-2e-16). JDyn used the two-pass covariance (positive). Fix (Octave mode): `_marginal_density_mhm_octave` with recursive_moments,
+Octave's inv and reference potrf, glibc log/exp. JDyn run of Trend_prefilter_MC: MHM NaN as the reference. Tests: both degenerate cases
+checked against Octave.

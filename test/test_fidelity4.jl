@@ -158,3 +158,26 @@ end
         JDyn.set_octave_exact!(prev)
     end
 end
+
+@testset "item 5: heteroskedastic filter's R*Qvec*R' in Octave's products (fs2000_het_sample_restriction)" begin
+    src = joinpath(FID4_TESTS, "estimation")
+    root = mktempdir()
+    d = joinpath(root, "heteroskedastic_shocks"); mkpath(d)
+    cp(joinpath(src, "fsdat_simul.m"), joinpath(root, "fsdat_simul.m"))
+    for f in readdir(joinpath(src, "heteroskedastic_shocks"))
+        endswith(f, ".inc") && cp(joinpath(src, "heteroskedastic_shocks", f), joinpath(d, f))
+    end
+    txt = read(joinpath(src, "heteroskedastic_shocks", "fs2000_het_sample_restriction.mod"), String)
+    txt = replace(txt, "mode_compute=5" => "mode_compute=0")
+    txt = txt[1:findfirst("heteroskedastic_filter);", txt)[end]] * "\n"
+    write(joinpath(d, "fs2000_het_sample_restriction.mod"), txt)
+    prev = JDyn.set_octave_exact!(true)
+    try
+        ws = with_logger(NullLogger()) do; cd(() -> JDyn.dynare("fs2000_het_sample_restriction.mod"; replicate_dynare_bugs=true), d); end
+        est = ws.state[:est_last].est
+        # Dynare 7.2 under Octave (traced dsge_likelihood, first call): 0xc08a0d89f38ff8af
+        @test reinterpret(UInt64, JDyn.JDynCore._dsge_likelihood(est, est.x0)[1]) == 0xc08a0d89f38ff8af
+    finally
+        JDyn.set_octave_exact!(prev)
+    end
+end
