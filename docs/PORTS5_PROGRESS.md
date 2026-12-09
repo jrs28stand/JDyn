@@ -18,3 +18,8 @@ Branch ports5 from 8a87d67 (includes ports4). Dev runner /tmp/jr-ports5, accepta
 - NOT done: bvar_density / bvar_forecast (toolbox +bvar, ~700 lines, no pydyn port either; statements still in UNIMPLEMENTED_STATEMENTS), rbc_occbin dr, dynrbc occbin.linear_smoother.*, simul_backward_12 exo/endo_simul, pfwee_learnt_in_dseries.
 ## Not done (time): item 6 pydyn bug ids (22 ids in pydyn's registry not in JDyn's: ad-*, particle-*, cvd-me-nodecomposition, check-calibrated-covariances-no-correlation, dsge-var-sample-size, posterior-measurement-error-cholesky, slice-init-state-missing-ys0, dynare-solve-block-columns ...), check(markowitz), estimate_initial_states_endogenous_prior, item 7.
 ## Acceptance: no acceptance worker was run after the ramsey batch (a fresh worker precompiles ~7 min; main asked to avoid it while fidelity4's suite precompiles). Verdicts pending: only the Ramsey id was run (before the csolve fix: still skewness 8.9e-6; after the fix the trace is bit-equal).
+
+## Acceptance verdicts (one worker, ids batch, Octave mode + octave RNG, tree 712ff50)
+match: ramsey_ex_aux, pfwee, pfwee_learnt_in (pfwee_* siblings share the code), fs2000_with_weibull_prior, fs2000_independent_mh, fs2000k3_m, example4_exp_histval, fs2000_k_order_simul, histval_predetermined, histval_sto, pruning/fs2000_pruning.
+partial: fs2000_slice_use_prior (only the 6 TracePlot .tex files Dynare writes with options_.TeX=1 remain).
+refused (unchanged): Ramsey_Example_estimation (identification parameter_set=posterior_mode not ported).
