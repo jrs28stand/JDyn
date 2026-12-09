@@ -215,21 +215,34 @@ bi!("stoch_simul") do I, a, nout
         end
         vl = _driver_varlist(a[4])
     elseif length(a) <= 1
+        # Dynare 7.2's stoch_simul.m has the signature (M_, options_, oo_, var_list): called with one argument from a .mod file's
+        # MATLAB lines it fails at its first use of options_ (tests/decision_rules/ar_qz_test.mod relies on that error inside a try);
+        # the one-argument form is JDyn's MATLAB-driver convenience only
+        indrv || merr("'options_' undefined")
         vl = isempty(a) ? String[] : _driver_varlist(a[1])
     else
         merr("stoch_simul: expected stoch_simul(var_list) or stoch_simul(M_, options_, oo_, var_list)")
     end
-    if indrv
-        kw = _DRIVER_KW[]
-        stoch_simul!(ws, vl; plots=get(kw, :plots, nothing), display=get(kw, :display, nothing))
-        _driver_sync_out!(I, ws)
-    else
-        _apply_matlab_options!(ws)
-        stoch_simul!(ws, vl; plots=false, display=false)
+    delete!(ws.state, :stoch_simul_info)
+    try
+        if indrv
+            kw = _DRIVER_KW[]
+            stoch_simul!(ws, vl; plots=get(kw, :plots, nothing), display=get(kw, :display, nothing))
+            _driver_sync_out!(I, ws)
+        else
+            _apply_matlab_options!(ws)
+            stoch_simul!(ws, vl; plots=false, display=false)
+        end
+    catch e
+        # stoch_simul.m: `if info(1); print_info(info, options_.noprint, options_); return; end`: print_info's error() is a MATLAB
+        # error the .mod file's try/catch sees
+        e isa Union{SteadyStateError,BlanchardKahnError} && merr(sprint(showerror, e))
+        rethrow()
     end
+    info = Float64(get(ws.state, :stoch_simul_info, 0))
     # under a .mod file the caller's M_ and options_ (the MATLAB lines' own copies) go back as they came, oo_ as a copy of the workspace's
-    out = indrv ? Any[0.0, ws.oo_, ws.options_, ws.M_] :
-          Any[0.0, deepcopy(ws.oo_), length(a) == 4 ? a[2] : ws.options_, length(a) == 4 ? a[1] : ws.M_]
+    out = indrv ? Any[info, ws.oo_, ws.options_, ws.M_] :
+          Any[info, deepcopy(ws.oo_), length(a) == 4 ? a[2] : ws.options_, length(a) == 4 ? a[1] : ws.M_]
     out[1:min(max(nout, 1), 4)]
 end
 
