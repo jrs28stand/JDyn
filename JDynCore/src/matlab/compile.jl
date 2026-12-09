@@ -126,6 +126,17 @@ function cx(n, c::CCtx)::Function
         _nat!(c)
         cl, cr = cx(n.l, c), cx(n.r, c)
         f = _BIN[op]
+        # Float64 op Float64 for + - * / .* ./ is `_ew(op, a, b)` = `op(Float64(a), Float64(b))` in values.jl: the same IEEE operation
+        fast = op == "+" ? (+) : op == "-" ? (-) : (op == "*" || op == ".*") ? (*) : (op == "/" || op == "./") ? (/) : nothing
+        if fast !== nothing
+            return function (I, sc)
+                l = cl(I, sc)
+                r = cr(I, sc)
+                (l isa Float64 && r isa Float64) && return fast(l, r)
+                (l isa MObject || r isa MObject) && return obj_binop(I, op, l, r)
+                f(l, r)
+            end
+        end
         return function (I, sc)
             l = cl(I, sc)
             r = cr(I, sc)
