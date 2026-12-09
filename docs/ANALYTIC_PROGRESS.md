@@ -51,6 +51,19 @@ Tools: /tmp/ana/tools/cmpdump.jl (every analytic call of a dump), t3.jl (OSR cal
 - After: fs2000_analytic_derivation all 5290 distinct points identical (x, fval), _diag_H all 1976; the full Hessian at Octave
   call 534 identical to the last bit.
 
+## Calibrated shock covariances (12:40-13:00)
+- Dynare's set_all_parameters.m:125 (check_for_calibrated_covariances): with estimated correlations, calibrated nonzero shock
+  covariances of other pairs are kept constant (not rebuilt from the stds). Estimation now has `calibrated_cov` (set next to
+  calibrated_cov_ME) and _covariances restores them. ad-calibrated-shock-covariance (Dynare's dSigma_e/d2Sigma_e still move
+  them) is corrected inside the derivatives via `fixed_cov`. Test: a 3-shock model, score and Hessian columns vs differences,
+  replicate_dynare_bugs differs.
+- OSR opt_algo=1 with analytic_derivation: Octave runs the lm_feasible fmincon (options replaced by GradObj/TolX), now the port
+  instead of the BFGS stand-in. optimal_policy/OSR/osr_example: excluded on main -> wrong (stand-in) -> match (32). Test added.
+- Regression batch (single ids, 12:35): osr_obj_corr_algo_4 match, fs2000_4_with_optim match, fs2000_9 match,
+  correlated_errors/fs2000_corr partial (as main), fs2000_1 refused (mode 1 without analytic, as before);
+  likelihood_from_dynare/fs2000(ns)_corr_ME refused only because a single-id run lacks the data file the chain's first mod writes
+  (no analytic_derivation in those mods; main: wrong on dr.ys, unrelated).
+
 ## Open
 - Octave mode: Julia-output g2/g3/static g2 run with the translated (.m) first-order temporaries; equal for fs2000, a latent risk
   for models whose MATLAB/Julia temporaries differ.
