@@ -911,6 +911,9 @@ function occbin_solver!(ws::DynareWorkspace; options...)
     _optb(ws, "loglinear", false) && throw(ModelError("occbin_solver with loglinear is not supported: Dynare 7.2 mixes the " *
         "level model with log-linearised rules here, and JDyn's piecewise-linear solution is in levels; drop the loglinear option"))
     ob = Occbin(ws.model)
+    # occbin.solver: [oo_.dr, oo_.occbin.simul] = ...; oo_.dr is resol's first-order rule of the reference regime
+    _store_dr!(ws.oo_, as_dr(ob.ref), ws.model.n_endo; sol=ob.ref)
+    ws.oo_.dr.eigval = _eigcol(ob.ref.eigenvalues)
     occ_opts = _getpath(ws.options_, "occbin", MStruct())
     flat = occ_opts isa MStruct ? _flat_options(occ_opts) : Dict{String,Any}()
     kw = Dict{Symbol,Any}()
