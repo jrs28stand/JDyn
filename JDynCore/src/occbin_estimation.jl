@@ -376,6 +376,7 @@ function _store_occbin_smoother!(oo::MStruct, m::Model, res::SmootherResult; con
         if !sm.inversion_filter
             S.epsilonhat = Matrix(res.measurement_errors')
             S.trend_coeff = zeros(length(res.varobs), 1)
+            S.aK = _occbin_aK(sm.filtered, ov)
             sm.TT === nothing || (S.T0 = cat([T[ov, ov] for T in sm.TT]...; dims=3); S.R0 = cat([R[ov, :] for R in sm.RR]...; dims=3);
                                   S.C0 = hcat([C[ov] for C in sm.CC]...))
             if sm.piecewise !== nothing
@@ -398,9 +399,29 @@ function _store_occbin_smoother!(oo::MStruct, m::Model, res::SmootherResult; con
         L.SteadyState = _col(lin.SteadyState)
         L.T0 = lin.G[ov, ov]
         L.R0 = lin.H[ov, :]
+        # DsgeSmoother's other outputs: the measurement errors (Y - Z*alphahat; rounding noise without measurement errors), the
+        # trend coefficients (none with OccBin), the one-step-ahead filtered states aK (1 x n x T+1, decision-rule order, deviations,
+        # aK(1,:,1) = 0) and the smoothed initial state alphahat0
+        obs = lin.obs_index
+        L.epsilonhat = isempty(lin.measurement_errors) ? Matrix((lin.data .- lin.smoothed[:, obs])') : Matrix(lin.measurement_errors')
+        L.trend_coeff = zeros(length(lin.varobs), 1)
+        if !isempty(lin.FilteredVariables)
+            ysl = lin.SteadyState
+            F = hcat([lin.FilteredVariables[v] .- ysl[i] for (i, v) in enumerate(lin.endo_names)]...)
+            L.aK = _occbin_aK(F, ov)
+        end
+        isempty(lin.init_state) || (L.alphahat0 = _col(lin.init_state[ov]))
         occ.linear_smoother = L
     end
     oo
+end
+
+"`aK` of DsgeSmoother / DSGE_smoother (1 x n x T+1): the one-step-ahead filtered deviations `F` (T x n, declaration order) in decision-rule order `ov`, the first period 0."
+function _occbin_aK(F::AbstractMatrix, ov)
+    T, n = size(F)
+    a = zeros(1, n, T + 1)
+    a[1, :, 2:T+1] = permutedims(F[:, ov])
+    a
 end
 
 "Regimes back from a regime_history Cell of structs (oo_.occbin.simul / smoother)."

@@ -179,6 +179,14 @@ end
     @test haskey(oo.occbin.smoother, "realtime_regime_history") && haskey(oo.occbin, "linear_smoother")
     @test length(oo.occbin.smoother.regime_history.items) == length(iv.occbin.smoother.regime_history)
     @test vec(oo.SmoothedVariables.yg) == iv.SmoothedVariables["yg"]
+    # DsgeSmoother's aK (one-step-ahead filtered deviations, decision-rule order, first period 0), epsilonhat, alphahat0
+    ovr = res.solution.order_var
+    LS = oo.occbin.linear_smoother
+    @test size(LS.aK) == (1, m.n_endo, size(res.smoothed, 1) + 1) && all(iszero, LS.aK[1, :, 1])
+    @test LS.aK[1, :, 2] ≈ [res.occbin.linear.FilteredVariables[v][1] for v in m.endo_names][ovr] .- res.occbin.linear.SteadyState[ovr]
+    @test size(LS.epsilonhat) == (length(res.varobs), size(res.smoothed, 1)) && maximum(abs, LS.epsilonhat) < 1e-10
+    @test vec(LS.alphahat0) == res.occbin.linear.init_state[ovr]
+    @test size(oo.occbin.smoother.aK) == size(LS.aK)
     oo2 = JDyn.JDynCore.MStruct()
     JDyn.JDynCore._store_smoother_results!(oo2, m, iv; occbin_context=:evaluate)
     @test collect(keys(oo2.occbin.smoother)) == ["error_flag"] && oo2.occbin.smoother.error_flag == 0
