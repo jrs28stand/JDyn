@@ -34,6 +34,7 @@ include("matlab/nd.jl")
 include("matlab/charmat.jl")
 include("matlab/rng.jl")
 include("matlab/interp.jl")
+include("matlab/compile.jl")
 include("matlab/extern.jl")
 include("matlab/dates.jl")
 include("matlab/dseries.jl")
@@ -171,6 +172,6 @@ export release!, posterior_irf_dsgevar, dsge_var_posterior, endogenous_log_prior
 
 include("precompile.jl")
 
-__init__() = (_LIBM[] = nothing; _LIBM_TGAMMA[] = C_NULL; _SS_LIBS[] = nothing; _LIBM_X[] = nothing; _init_octave_exact!(); _init_libm_lgamma(); nothing)
+__init__() = (_LIBM[] = nothing; _LIBM_TGAMMA[] = C_NULL; _SS_LIBS[] = nothing; _LIBM_X[] = nothing; _init_octave_exact!(); _init_compile!(); _init_libm_lgamma(); nothing)
 
 end

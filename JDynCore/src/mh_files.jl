@@ -163,11 +163,16 @@ function _history_files(dir, fname)
 end
 
 "The last MH history file (`load_last_mh_history_file.m`)."
-function load_last_mh_history(m::Model; dir=mh_directory(m))
-    ids = _history_files(dir, m.name)
-    isempty(ids) && throw(EstimationError("load_mh_file: I cannot find any MH history file in $dir"))
+function load_last_mh_history(m::Model; dir=mh_directory(m), name=m.name, msg=nothing)
+    ids = _history_files(dir, name)
+    isempty(ids) && throw(EstimationError(msg === nothing ? "load_mh_file: I cannot find any MH history file in $dir" : msg))
     id = ids[end]
-    d = MAT.matread(joinpath(dir, "$(m.name)_mh_history_$(id).mat"))
+    _read_mh_history(joinpath(dir, "$(name)_mh_history_$(id).mat"), id)
+end
+
+"The `record` of a history file (`load(RecordFile).record`); `id` is its number."
+function _read_mh_history(path::AbstractString, id::Int)
+    d = MAT.matread(path)
     r = d["record"]
     nb = Int(only(r["Nblck"]))
     getv(k, default=nothing) = haskey(r, k) ? r[k] : default

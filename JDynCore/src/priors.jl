@@ -469,6 +469,38 @@ function logpdf(p::Prior, x::AbstractVector)
     tot
 end
 
+"""
+Joint log prior density as dprior's `density` method (@dprior/density.m; Dynare's `Prior.density`, used by the SMC samplers'
+tempered_likelihood.m): uniform priors first as `-sum(log(p4-p3))`, then the normal, gamma, beta, inverse gamma 1, inverse gamma 2
+and Weibull groups, each summed sequentially and added to the total, returning at once when the total is infinite after any group
+but the normal one. Differs from `logpdf` (priordens.m) in the order of the groups and the uniform term.
+"""
+function dprior_logpdf(p::Prior, x::AbstractVector)
+    lpd = 0.0
+    iu = findall(==(5), p.shape)
+    if !isempty(iu)
+        any(i -> x[i] - p.p3[i] < 0 || x[i] - p.p4[i] > 0, iu) && return -Inf
+        s = 0.0
+        for i in iu
+            s += _glog(p.p4[i] - p.p3[i])
+        end
+        lpd = lpd - s
+    end
+    out = nothing
+    for sh in (3, 2, 1, 4, 6, 8)
+        idx = findall(==(sh), p.shape)
+        isempty(idx) && continue
+        out === nothing && (out = logpdf_each(p, x))
+        g = 0.0
+        for i in idx
+            g += out[i]
+        end
+        lpd = lpd + g
+        sh != 3 && isinf(lpd) && return lpd
+    end
+    lpd
+end
+
 # Octave's (statistics 1.6.3 / Octave 8.4) quantiles, ported in src/octave_specfun.jl: prior_bounds.m's truncated bounds
 _norminv(q, mu, sigma) = _o_norminv(Float64(q), Float64(mu), Float64(sigma))
 _gaminv(q, a, scale) = _o_gaminv(Float64(q), Float64(a), Float64(scale))

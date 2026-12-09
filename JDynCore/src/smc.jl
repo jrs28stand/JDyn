@@ -57,7 +57,7 @@ function _smc_setup(est::Estimation, kind::Symbol, seed::Integer, n::Int)
         catch
             -Inf
         end
-        lprior = log_prior(est, x)
+        lprior = dprior_logpdf(est.prior, x)             # tempered_likelihood.m: Prior.density (dprior), not priordens.m
         ll = lpk - lprior
         lam * ll + lprior, ll
     end
@@ -104,11 +104,35 @@ function sample_smc(est::Estimation; method=nothing, sampler_options=nothing, se
     method == HSSMC ? _hssmc(est, opts, Int(seed), kind, initial, verbose) : _dsmh(est, opts, Int(seed), kind, initial, verbose)
 end
 
+# Octave's elementwise `a .^ b` with a real scalar b (elem_xpow): products for b = 2 and 3, 1/a for -1, std::pow otherwise
+_oelpow(a::Float64, b::Float64) = b == 2 ? a * a : b == 3 ? a * a * a : b == -1 ? 1 / a : _gpow(a, b)
+
+# hssmc.m's arithmetic in Octave mode (`ex`): glibc exp/log, sequential sums, reference dgemv/dgemm, dpotrf 'L'
+function _hssmc_cov_chol(P::Matrix{Float64}, weights::Vector{Float64}, ex::Bool)
+    if ex
+        Pt = Matrix(P')
+        mu = _gemv(Pt, weights)                                  # particles*weights
+        Z = Pt .- mu
+        R = omtimes(Z, Matrix(Z') .* weights)                    # z*(z'.*weights)
+        R = 0.5 .* (R .+ R')
+        L, info = _rpotrf(Matrix(LowerTriangular(R)), 'L')       # chol(R, 'lower')
+        info == 0 || throw(LinearAlgebra.PosDefException(Int(info)))
+        return Matrix(LowerTriangular(L))
+    end
+    mu = P' * weights
+    Z = P' .- mu
+    R = Z * (Z' .* weights)
+    R = 0.5 .* (R .+ R')
+    Matrix(cholesky(Symmetric(R)).L)
+end
+
 function _hssmc(est::Estimation, opts, seed, kind, initial, verbose)
     N, steps = Int(opts["particles"]), Int(opts["steps"])
     lb, ub, tempered, r = _smc_setup(est, kind, seed, N)
     npar = est.n
-    phi = ((0:steps-1) ./ (steps - 1)) .^ opts["lambda"]
+    ex = octave_exact()
+    lam = Float64(opts["lambda"])
+    phi = ex ? [_oelpow(Float64(k) / (steps - 1), lam) for k in 0:steps-1] : ((0:steps-1) ./ (steps - 1)) .^ opts["lambda"]
     P, tlp, ll = _smc_init(est, N, lb, ub, tempered, kind, seed, initial)
     mdd = 0.0
     scl = zeros(steps); ess = zeros(steps); acpt_hist = zeros(steps)
@@ -117,31 +141,35 @@ function _hssmc(est::Estimation, opts, seed, kind, initial, verbose)
     stages = Dict{Symbol,Any}[Dict(:particles => copy(P), :log_posterior => copy(tlp), :log_likelihood => copy(ll))]
     resampled = false
     for i in 2:steps
-        weights = weights .* exp.((phi[i] - phi[i-1]) .* ll)
-        sw = sum(weights)
-        weights = weights ./ sw
-        mdd += log(sw)
-        ess[i] = 1.0 / sum(abs2, weights)
+        if ex
+            weights = weights .* _gexp.((phi[i] - phi[i-1]) .* ll)
+            sw = _ssum(weights)
+            weights = weights ./ sw
+            mdd += _glog(sw)
+            ess[i] = 1.0 / _ssum(weights .* weights)
+        else
+            weights = weights .* exp.((phi[i] - phi[i-1]) .* ll)
+            sw = sum(weights)
+            weights = weights ./ sw
+            mdd += log(sw)
+            ess[i] = 1.0 / sum(abs2, weights)
+        end
         if 2 * ess[i] < N
             resampled = true
             k = kitagawa(weights, rand(r))
             P = P[k, :]; ll = ll[k]; tlp = tlp[k]
             weights = fill(1.0 / N, N)
         end
-        scale *= 0.95 + 0.1 / (1 + exp(-16 * (acpt - target)))
+        scale *= 0.95 + 0.1 / (1 + (ex ? _gexp(-16 * (acpt - target)) : exp(-16 * (acpt - target))))
         scl[i] = scale
-        mu = P' * weights
-        Z = P' .- mu
-        R = Z * (Z' .* weights)
-        R = 0.5 .* (R .+ R')
-        RR = Matrix(cholesky(Symmetric(R)).L)
+        RR = _hssmc_cov_chol(P, weights, ex)
         tlp = tlp .+ (phi[i] - phi[i-1]) .* ll
         accepted = falses(N)
         for j in 1:N
-            cand = P[j, :] .+ scale .* (RR * _nrand(r, npar))
+            cand = P[j, :] .+ scale .* (ex ? _gemv(RR, _nrand(r, npar)) : RR * _nrand(r, npar))
             if all(cand .>= lb) && all(cand .<= ub)
                 tl, lk = tempered(cand, phi[i])
-                if isfinite(lk) && rand(r) < _sexp(tl - tlp[j])
+                if isfinite(lk) && rand(r) < (ex ? _gexp(tl - tlp[j]) : _sexp(tl - tlp[j]))
                     accepted[j] = true
                     P[j, :] = cand; ll[j] = lk; tlp[j] = tl
                 end
