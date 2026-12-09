@@ -5,3 +5,17 @@ Branch ports4 from 175400c. Items per task list; status below.
 - optimizers/fs2000_w: mode_compute = name of a user .m optimiser (estimation.jl: sentinel -1 + csminwel1 builtin with a JuliaObjective). Acceptance: match.
 - trend-component tcm8: M_.params assigned a longer column is kept whole (matlab/session.jl params_extra); Octave keeps 62x1 while param_nbr=58. Acceptance: match.
 - model-inversion nk-1/nk-2 invert: forward-looking model_inversion (backward.jl _model_inversion_forward, port of model_inversion.m / pydyn). Acceptance: match both.
+
+## Item 2 (perfect foresight 1e-5 differences)
+- Cause: the period-by-period solver of purely backward/forward/static models (perfect_foresight.jl `_pf_solve_period`) was a Newton + NLsolve fallback,
+  not Dynare's dynare_solve. Now `_dynare_solve` (options_.solve_algo, dynatol.f/x, simul.maxit). Reference files match exactly.
+- solve_algo 12/14: time-recursive block simulation (new src/time_recursive.jl: setup_time_recursive_block_simul, sim1_purely_*, simul_nonlinear_model;
+  block functions run by the MATLAB interpreter on the preprocessor's scratch `onlymodel` files). simul_backward_model accepts 12.
+- Acceptance: Solow_no_varexo, simul_ZLB_purely_forward, solve_algo_12_14/purely_backward_{12,14,reference}, purely_forward_{12,14,reference},
+  purely_static_{12,14}, simul_backward_{12,14,reference}: match.
+- OPEN: deterministic_simulations/pfwee_learnt_in_dseries (1.98e-5). Dynare's own pfwee_learnt_in (integer periods) and _dseries differ by 7e-6 in the
+  same first information-period solve (Octave: iteration 2 err 0.00232658 vs 0.00232856 with identical oo_ inputs I could dump) so the dates path
+  of Dynare takes a different route that I did not find; JDyn's dates variant also differs from JDyn's integer variant by 2.3e-5 (should be identical
+  by construction of the file). Not resolved within the time box.
+## Item 3: stochastic_purely_forward(+_with_static): simult.m drops the first of iter+maximum_lag columns -> periods-1 columns when maximum_lag=0
+  (results.jl). Acceptance: both match.

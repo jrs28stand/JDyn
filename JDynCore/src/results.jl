@@ -585,7 +585,7 @@ function _stoch_simul(ws, m, oo, var_list, shocks, rng)
         oo.endo_simul = yfirst
         oo.exo_simul = ex
     end
-    if !_optb(ws, "nomoments", false) && (order <= 2 || (order == 3 && pruning && periods == 0))
+    if !_optb(ws, "nomoments", false) && (order <= 2 || (order == 3 && (pruning ? periods == 0 : periods > 0)))
         mom = try
             periods > 0 ? simulated_moments(permutedims(oo.endo_simul); ivar=ivar, shocks=oo.exo_simul, dr=dr, model=m, order=order, rng=(rng === nothing ? dynare_rng(ws) : rng),
                                              H=_me_matrix(ws)) :
@@ -620,11 +620,13 @@ function _stoch_simul(ws, m, oo, var_list, shocks, rng)
             if periods == 0
                 if !isempty(mom.gamma_y)
                     items = Any[g === nothing ? zeros(0, 0) : g for g in mom.gamma_y]
-                    # disp_th_moments_pruned_state_space.m only assigns gamma_y{1:ar+1} at order 3: the variance
+                    # disp_th_moments_pruned_state_space.m only assigns gamma_y{1:ar+1} at order 3 (and {1:ar+2} at order 2): the variance
                     # decomposition cell {ar+2} left by an earlier order-2 stoch_simul stays in oo_
-                    if mom.pruning && mom.order == 3 && haskey(oo, "gamma_y") && oo["gamma_y"] isa Cell
+                    # (cell elements are assigned one by one, so every later cell of an earlier run stays: the variance decomposition of an
+                    # order-2 run and, after a non-pruned order-2 run, the mean correction {ar+3})
+                    if mom.pruning && haskey(oo, "gamma_y") && oo["gamma_y"] isa Cell
                         old = oo["gamma_y"].items
-                        length(old) == length(items) + 1 && size(old[end], 1) == size(items[1], 1) && append!(items, old[length(items)+1:end])
+                        length(old) > length(items) && all(c -> size(c, 1) == size(items[1], 1), old[length(items)+1:end]) && append!(items, old[length(items)+1:end])
                     end
                     oo.gamma_y = Cell(items, (length(items), 1))   # column, as Dynare
                 end
