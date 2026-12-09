@@ -77,3 +77,24 @@ perfect_foresight_solver(solve_algo = 12);
     x, y, t, s = Y[1, :], Y[2, :], Y[3, :], Y[4, :]
     @test maximum(abs.(log.(y[2:end]) .- (0.4 .* x[1:end-1] .+ 0.5 .* log.(y[1:end-1]) .+ [0.0; 0.1; zeros(8)][1:10]))) < 1e-13
 end
+
+@testset "nested expectation(): auxiliary variables in oo_.steady_state (expectation_nested)" begin
+    ws = p4run("expectation_nested.mod")
+    ss = vec(ws.oo_.steady_state)
+    @test ss[7] ≈ 1.3832736396246 rtol = 1e-9
+    @test ss[8] ≈ 0.6916368198123 rtol = 1e-9
+    @test ss[9] ≈ ss[8]
+end
+
+@testset "steady(solve_algo=10): lmmcp on the static model with complementarity conditions (SMOPEC)" begin
+    ws = p4run("SMOPEC.mod")
+    @test vec(ws.oo_.steady_state) ≈ [0.92, 2.0, 1.0] rtol = 1e-8
+end
+
+@testset "model(block) steady state without bytecode solves block by block (example2_block_model_diag)" begin
+    ws = p4run("example2_block_model_diag.mod")
+    ss = vec(ws.oo_.steady_state)
+    @test ss[1] ≈ 0.07759441866 rtol = 1e-6
+    @test ss[3] ≈ 2.40546834 rtol = 1e-6
+    @test ss[6] == 0
+end
