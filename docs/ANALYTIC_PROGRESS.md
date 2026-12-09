@@ -31,14 +31,18 @@ Tools: /tmp/ana/tools/cmpdump.jl (every analytic call of a dump), t3.jl (OSR cal
 - Bug found by test: univariate derivative filters kept `oldK = vec(K)` aliasing the in-place K, so notsteady fell to false after
   period 2; fixed (copy).
 - Acceptance (11:30): optimizers/fs2000_3 wrong -> match (123), fs2000_101 partial -> match (123), fs2000_5 match (123, still),
-  OSR anal_deriv excluded -> match (34); fs2000_4 port-error (csminwel gradfcn 5-tuple) fixed after, to rerun.
+  OSR anal_deriv excluded -> match (34); fs2000_4 port-error (csminwel gradfcn 5-tuple) fixed: partial -> match (123) (12:10).
+- Stage-1 message sent to main (12:10).
 
 ## Stage 2: analytic Hessian -- implemented
 - fs2000_3 call 778 (analytic_Hessian='full'): Hessian identical to Octave's to the last bit, d2ys/d2KalmanA/d2Om/x2x/d2g1 too.
 - test/test_analytic.jl: pydyn's 7 Octave reference cases (test/data/analytic): multivariate cases bit-equal score and Hessian.
 
+## mode_compute=1 (fmincon) -- ported for analytic_derivation
+- Under Octave with analytic_derivation Dynare calls the optim package's fmincon with optimset('GradObj','on','TolX',1e-7): the
+  lm_feasible backend (fmincon_lm_feasible in analytic_derivation.jl: __lm_feasible__.m, cpiv_bard.m, gjp.m; eig as dsyev /
+  dgeevx). Without analytic_derivation (active-set, octave_sqp + __qp__) still refused.
+
 ## Open
-- mode_compute=1 (fmincon, optim package lm_feasible with GradObj) not ported: analytic_derivatives/fs2000_analytic_derivation
-  and _diag_H run it under Octave -> refused.
 - Octave mode: Julia-output g2/g3/static g2 run with the translated (.m) first-order temporaries; equal for fs2000, a latent risk
   for models whose MATLAB/Julia temporaries differ.
