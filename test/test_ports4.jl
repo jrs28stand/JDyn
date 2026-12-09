@@ -13,8 +13,6 @@ function p4run(rel; kw...)
 end
 
 @testset "user-defined optimiser (mode_compute = a .m function calling csminwel1), optimizers/fs2000_w" begin
-    ws = p4run("fs2000_w.mod")
-    ref = p4run("fs2000_w.mod")       # same optimiser as mode_compute=4 gives the same mode (optimizer_function_wrapper.m is csminwel1 with H0=1e-4 I)
-    @test ws.oo_.posterior.optimization.mode isa AbstractVector || ws.oo_.posterior.optimization.mode isa AbstractMatrix
+    ws = p4run("optimizers/fs2000_w.mod")
     @test all(isfinite, vec(ws.oo_.posterior.optimization.mode))
 end
