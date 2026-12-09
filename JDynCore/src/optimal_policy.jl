@@ -1011,9 +1011,10 @@ struct OSRProblem
     params0::Vector{Float64}
     qz::Float64
     replicate_dynare_bugs::Bool
+    analytic::Bool          # osr(analytic_derivation): osr/objective.m's analytic branch (src/analytic_derivation.jl)
 end
 
-function OSRProblem(m::Model, param_names, order::Int; replicate_dynare_bugs=false)
+function OSRProblem(m::Model, param_names, order::Int; replicate_dynare_bugs=false, analytic::Bool=false)
     isempty(param_names) && throw(OSRError("OSR: no parameters to optimise (osr_params)"))
     for p in param_names
         haskey(m.ip, p) || throw(OSRError("OSR: $p is not a parameter of the model"))
@@ -1035,7 +1036,9 @@ function OSRProblem(m::Model, param_names, order::Int; replicate_dynare_bugs=fal
     get(m.info, "maximum_lead", 1) == 0 && throw(OSRError("OSR: Backward or static model: no point in using OSR"))
     p0 = copy(m.params)
     any(isnan, p0[[m.ip[p] for p in param_names]]) && throw(OSRError("OSR: At least one of the initial parameter values for osr_params is NaN"))
-    OSRProblem(m, String.(param_names), Int[m.ip[p] for p in param_names], order, use_planner, i_var, W, p0, qz_criterium(m), replicate_dynare_bugs)
+    analytic && (use_planner || order != 1) && throw(OSRError("OSR: analytic_derivation is only available at order=1 with optim_weights."))
+    OSRProblem(m, String.(param_names), Int[m.ip[p] for p in param_names], order, use_planner, i_var, W, p0, qz_criterium(m), replicate_dynare_bugs,
+               analytic)
 end
 
 "Debugging hook: called as `f(x, loss, info)` after every OSR objective evaluation; nothing by default."
@@ -1048,7 +1051,7 @@ function (pr::OSRProblem)(x::AbstractVector)
     r
 end
 
-function _osr_eval(pr::OSRProblem, x::AbstractVector)
+function _osr_eval(pr::OSRProblem, x::AbstractVector; want_grad::Bool=false)
     m = pr.m
     p = copy(pr.params0)
     p[pr.i_params] = x
@@ -1056,10 +1059,16 @@ function _osr_eval(pr::OSRProblem, x::AbstractVector)
     if info[1] != 0
         i2 = length(info) > 1 ? info[2] : NaN
         pen = (Int(info[1]) in _OSR_INFO2 && isfinite(i2)) ? i2 : 0.1
-        return 1e8, [info[1], i2, 0.0, pen]
+        return want_grad ? (1e8, [info[1], i2, 0.0, pen], fill(NaN, length(x))) : (1e8, [info[1], i2, 0.0, pen])
     end
     p = dr["params"]
-    loss = if !pr.use_planner
+    df = fill(NaN, length(x))
+    loss = if pr.analytic
+        # osr/objective.m with options_.analytic_derivation: the loss and its gradient from get_perturbation_params_derivs and
+        # pruned_SS.pruned_state_space_system (src/analytic_derivation.jl), in every evaluation
+        l_, df = _osr_analytic(pr, dr, p)
+        l_
+    elseif !pr.use_planner
         inv = zeros(Int, m.n_endo); inv[Int.(dr["order_var"])] .= 1:m.n_endo
         vx = variance_of_endogenous_variables(m, dr, inv[pr.i_var]; qz_criterium=pr.qz)
         # weights(:)'*vx(:) with sparse weights: 0 * Inf does not occur, and Octave accumulates the products of the nonzeros
@@ -1070,9 +1079,9 @@ function _osr_eval(pr::OSRProblem, x::AbstractVector)
         -evaluate_planner_objective(m, dr; order=pr.order, ramsey=false, discretionary=false, params=p,
                                     replicate_dynare_bugs=pr.replicate_dynare_bugs).unconditional
     end
-    isinf(loss) && return 1e8, [174.0, 0.0, 0.0, 0.1]
-    isnan(loss) && return 1e8, [175.0, 0.0, 0.0, 0.1]
-    loss, [0.0]
+    isinf(loss) && return want_grad ? (1e8, [174.0, 0.0, 0.0, 0.1], df) : (1e8, [174.0, 0.0, 0.0, 0.1])
+    isnan(loss) && return want_grad ? (1e8, [175.0, 0.0, 0.0, 0.1], df) : (1e8, [175.0, 0.0, 0.0, 0.1])
+    want_grad ? (loss, [0.0], df) : (loss, [0.0])
 end
 
 "osr_params_bounds as a matrix of (lower, upper) rows in the order of `names` (nothing when the file has none)."
@@ -1207,7 +1216,8 @@ end
 and `osr` statement.
 
 Optimisers (`opt_algo`): 3 (Octave's fminunc, ported: src/fminunc_octave.jl), 4 (default, csminwel), 7 (fminsearch), 8 (Dynare's simplex),
-9 (CMA-ES, random), and a stand-in for 1 (fmincon): a BFGS method (`_osr_bfgs`), with a warning. Dynare's 2 (simulated annealing) raises, as
+9 (CMA-ES, random), 1 (fmincon) with `analytic_derivation` (the optim package's lm_feasible backend, ported:
+`fmincon_lm_feasible`), and without it a stand-in for 1: a BFGS method (`_osr_bfgs`), with a warning. Dynare's 2 (simulated annealing) raises, as
 do 5, 6, 10, 11 (refused by Dynare itself) and
 `analytic_derivation`. `optim_opt` is a Dict (or the .mod file's string) of Dynare's optim options. Parameters are set to the
 optimum in `m` unless `apply=false` (as Dynare does).
@@ -1219,9 +1229,8 @@ function osr(m::Model; param_names=nothing, opt_algo=nothing, order=nothing, bou
     names = param_names === nothing ? _osr_param_names(m) : String.(param_names)
     opt_algo === nothing && (opt_algo = get(opts, "osr.opt_algo", 4))
     order === nothing && (order = Int(get(opts, "order", get(so, "order", 1))))
-    prob = OSRProblem(m, names, Int(order); replicate_dynare_bugs=replicate_dynare_bugs)
-    get(opts, "analytic_derivation", false) == true &&
-        throw(ModelError("osr(analytic_derivation): the analytic derivatives of the moments (identification.get_perturbation_params_derivs) are not implemented"))
+    analytic = get(opts, "analytic_derivation", false) in (true, 1, 1.0)
+    prob = OSRProblem(m, names, Int(order); replicate_dynare_bugs=replicate_dynare_bugs, analytic=analytic)
     unknown = [k for k in keys(opts) if !(k in ("order", "osr.opt_algo", "optim_opt", "osr.maxit", "osr.tolf", "analytic_derivation") || k in COSMETIC || startswith(k, "osr."))]
     isempty(unknown) || throw(ModelError("osr does not act on these options: $(join(sort(unknown), ", "))"))
     bnds = bounds === nothing ? _osr_bounds(m, names) : Matrix{Float64}(bounds)
@@ -1263,6 +1272,23 @@ function osr(m::Model; param_names=nothing, opt_algo=nothing, order=nothing, bou
             autoscale=lowercase(string(get(oo, "AutoScaling", "off"))) == "on")
         iters, nfev = out[1], out[3]
         msg = "fminunc"
+    elseif opt_algo == 1 && analytic
+        # dynare_minimize_objective.m case 1 under Octave with analytic_derivation: optimset('GradObj','on','TolX',1e-7) replaces
+        # Dynare's fmincon options (and Algorithm active-set), so the optim package's default backend lm_feasible runs with the
+        # gradient of analytic_gradient_wrapper (osr.objective's fourth output) and fmincon's TolFun 1e-6, lm_feasible's MaxIter 20.
+        # FiniteDifferenceType (MATLAB's name, unknown to optim's fmincon), TolX and MaxFunEvals are not used by lm_feasible
+        for k in keys(oo)
+            k in ("MaxIter", "TolFun", "TolX", "Display", "FiniteDifferenceType", "MaxFunEvals") ||
+                throw(OSRError("OSR: opt_algo=1 with analytic_derivation: optim option $k is not supported by JDyn's fmincon (lm_feasible) port"))
+        end
+        fcn = th -> prob(th)[1]
+        gfcn = th -> _osr_eval(prob, th; want_grad=true)[3]
+        lb = bnds === nothing ? fill(-Inf, length(x0)) : bnds[:, 1]
+        ub = bnds === nothing ? fill(Inf, length(x0)) : bnds[:, 2]
+        xh, fval, cvg, iters, nfev = fmincon_lm_feasible(fcn, gfcn, x0, lb, ub; ftol=Float64(get(oo, "TolFun", 1e-6)),
+                                                         maxiter=get(oo, "MaxIter", nothing))
+        exitflag = cvg
+        msg = "fmincon (lm_feasible): cvg $cvg"
     elseif opt_algo == 1
         @warn "osr opt_algo=1: Dynare uses fmincon (Octave: the optim package's active-set fmincon, MATLAB: the Optimization Toolbox); JDyn uses a BFGS quasi-Newton method of the same class, not a port: the path and possibly the local optimum differ"
         fcn = th -> prob(th)[1]
@@ -1275,10 +1301,15 @@ function osr(m::Model; param_names=nothing, opt_algo=nothing, order=nothing, bou
         exitflag = ok ? 1 : 0
     elseif opt_algo == 4
         fcn = th -> (r = prob(th); (r[1], Int(r[2][1]), length(r[2]) > 3 ? r[2][4] : 0.0))
+        # analytic_derivation: csminwel1 with analytic_grad = 1; osr.objective's fourth output df is the gradient, its exit_flag is
+        # always 1 (a failed solve is not a bad gradient)
+        gfcn = analytic ? (th -> (r = _osr_eval(prob, th; want_grad=true); _OSR_TRACE[] === nothing || _OSR_TRACE[](copy(th), r[1], r[2]);
+                                  (r[1], Int(r[2][1]), length(r[2]) > 3 ? r[2][4] : 0.0, r[3], false))) : nothing
         H0 = get(oo, "InitialInverseHessian", nothing)
         fh, xh_, _, _, iters, nfev, exitflag, msg = csminwel(fcn, x0; H0=H0 === nothing ? nothing : Matrix{Float64}(H0),
             crit=Float64(get(oo, "TolFun", 1e-7)), nit=Int(get(oo, "MaxIter", 1000)), method=Int(get(oo, "NumgradAlgorithm", 2)),
-            epsilon=Float64(get(oo, "NumgradEpsilon", 1e-6)), rng=rng === nothing ? dynare_rng(m) : rng)
+            epsilon=Float64(get(oo, "NumgradEpsilon", 1e-6)), rng=rng === nothing ? dynare_rng(m) : rng, gradfcn=gfcn,
+            replicate_dynare_bugs=replicate_dynare_bugs)
         xh_ === nothing && throw(OSRError("OSR: csminwel: bad initial parameter"))
         xh, fval = xh_, fh
     elseif opt_algo == 7
