@@ -1414,6 +1414,7 @@ function _dsge_likelihood_body(est::Estimation, theta::AbstractVector; bounds=(e
             P, _ = prepare_univariate!(P, nothing)
             expanded && length(a) == mm && (a = vcat(a, zeros(pp)))
         end
+        _KF_INPUT_TRACE[] === nothing || _KF_INPUT_TRACE[](Ys, a, P, Tu, QQu, Hdiag, Zu)
         LIK, lik, likm = univariate_kalman_filter(Ys, a, P, Tu, het ? QQu[:, :, dp+1:end] : QQu, Hdiag, Zu; kalman_tol=kt, riccati_tol=rt, presample=pre,
                                                   diffuse_periods=dp, data_index=di, no_more_missing=nmm)
     end

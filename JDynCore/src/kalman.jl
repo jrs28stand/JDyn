@@ -342,8 +342,9 @@ function kalman_filter(Y::AbstractMatrix, a::AbstractVector, P::AbstractMatrix, 
         if missing_obs
             d = data_index[t]
             if isempty(d)
-                a = T * a
-                P = T * P * Tt + _qq(QQ, t)
+                # missing_observations_kalman_filter.m: a = T*a+C; P = T*P*transpose(T)+QQ (Octave mode: Octave's products)
+                a = mv_(T, a)
+                P = (oct ? mm_(mm_(T, P), Tt) : T * P * Tt) + _qq(QQ, t)
                 t += 1
                 continue
             end
@@ -444,8 +445,10 @@ function kalman_filter_d(Y::AbstractMatrix, a::AbstractVector, Pinf::AbstractMat
                          T::AbstractMatrix, QQ::AbstractArray, H::AbstractMatrix, z::AbstractVector{<:Integer};
                          kalman_tol=1e-10, diffuse_kalman_tol=1e-6, presample=0, data_index=nothing)
     pp, smpl = size(Y)
-    (octave_exact() && data_index === nothing && !(QQ isa AbstractArray{<:Any,3})) &&
-        return _kalman_filter_d_octave(Y, a, Pinf, Pstar, T, QQ, H, z; kalman_tol=kalman_tol, diffuse_kalman_tol=diffuse_kalman_tol, presample=presample)
+    (octave_exact() && !(QQ isa AbstractArray{<:Any,3})) &&
+        return (data_index === nothing ?
+                _kalman_filter_d_octave(Y, a, Pinf, Pstar, T, QQ, H, z; kalman_tol=kalman_tol, diffuse_kalman_tol=diffuse_kalman_tol, presample=presample) :
+                _missing_kalman_filter_d_octave(Y, a, Pinf, Pstar, T, QQ, H, z, data_index; kalman_tol=kalman_tol, diffuse_kalman_tol=diffuse_kalman_tol, presample=presample))
     Tt = T'
     dlik = zeros(smpl)
     missing_obs = data_index !== nothing
@@ -560,6 +563,59 @@ function _kalman_filter_d_octave(Y, a, Pinf, Pstar, T, QQ, H, z; kalman_tol, dif
     _seqsum(@view dlik[presample+1:end]), dlik, a, Pstar
 end
 
+# Octave mode: missing_observations_kalman_filter_d.m statement for statement (rank of the whole Pinf, the per-period data_index,
+# length(d_index)*log(2*pi) inside the loop, an empty period propagates a, Pstar and Pinf), with the operations of
+# _kalman_filter_d_octave (Z is the selection matrix of dsge_likelihood.m's diffuse branch: its products are the slices)
+function _missing_kalman_filter_d_octave(Y, a, Pinf, Pstar, T, QQ, H, z, data_index; kalman_tol, diffuse_kalman_tol, presample)
+    pp, smpl = size(Y)
+    T = Matrix{Float64}(T); QQ = Matrix{Float64}(QQ); H = Matrix{Float64}(H)
+    a = Vector{Float64}(a); Pinf = Matrix{Float64}(Pinf); Pstar = Matrix{Float64}(Pstar)
+    mt(A, B; tb=false) = omtimes(Matrix{Float64}(A), Matrix{Float64}(B); tb=tb)
+    mv(A, x) = vec(omtimes(Matrix{Float64}(A), Vector{Float64}(x)))
+    l2pi = _mlog(2 * pi)
+    dlik = zeros(smpl)
+    t = 1; s = 0
+    while _orank(Pinf, diffuse_kalman_tol) > 0 && t <= smpl
+        s = t
+        d = data_index[t]
+        if isempty(d)
+            a = mv(T, a)
+            Pstar = mt(mt(T, Pstar), T; tb=true) .+ QQ
+            Pinf = mt(mt(T, Pinf), T; tb=true)
+        else
+            zt = z[d]
+            Hd = H[d, d]
+            v = Y[d, t] .- a[zt]
+            Finf = Pinf[zt, zt]
+            if octave_inv_det_rcond(Finf, false)[1] < diffuse_kalman_tol
+                all(x -> abs(x) < diffuse_kalman_tol, Finf) || return Inf, dlik[1:s], a, Pstar
+                Fstar = Pstar[zt, zt] .+ Hd
+                octave_inv_det_rcond(Fstar, false)[1] < kalman_tol && return Inf, dlik[1:s], a, Pstar
+                iFstar = octave_inv_det_rcond(Fstar, true)[3]
+                dFstar = octave_inv_det_rcond(Fstar, false)[2]
+                Kstar = mt(Pstar[:, zt], iFstar)
+                dlik[s] = _mlog(dFstar) + _oct_quad(v, iFstar) + length(d) * l2pi
+                Pinf = mt(mt(T, Pinf), T; tb=true)
+                Pstar = mt(mt(T, Pstar .- mt(Pstar[:, zt], Kstar; tb=true)), T; tb=true) .+ QQ
+                a = mv(T, a .+ mv(Kstar, v))
+            else
+                dlik[s] = _mlog(octave_inv_det_rcond(Finf, false)[2]) + length(d) * l2pi
+                iFinf = octave_inv_det_rcond(Finf, true)[3]
+                Kinf = mt(Pinf[:, zt], iFinf)
+                Fstar = Pstar[zt, zt] .+ Hd
+                Kstar = mt(Pstar[:, zt] .- mt(Kinf, Fstar), iFinf)
+                Pstar = mt(mt(T, Pstar .- mt(Pstar[:, zt], Kinf; tb=true) .- mt(Pinf[:, zt], Kstar; tb=true)), T; tb=true) .+ QQ
+                Pinf = mt(mt(T, Pinf .- mt(Pinf[:, zt], Kinf; tb=true)), T; tb=true)
+                a = mv(T, a .+ mv(Kinf, v))
+            end
+        end
+        t += 1
+    end
+    t == smpl + 1 && return NaN, dlik, a, Pstar
+    dlik = 0.5 .* dlik[1:s]
+    _seqsum(@view dlik[presample+1:end]), dlik, a, Pstar
+end
+
 """
     univariate_kalman_filter(Y, a, P, T, QQ, Hdiag, Z; kalman_tol, riccati_tol, presample, diffuse_periods, data_index, no_more_missing) -> (LIK, lik)
 
@@ -586,15 +642,17 @@ function univariate_kalman_filter(Y::AbstractMatrix, a::AbstractVector, P::Abstr
     while notsteady && t <= smpl
         d = data_index === nothing ? (1:pp) : data_index[t]
         P = (P + P') / 2
-        for di in d
+        # univariate_kalman_filter.m stores K(:,i) and lik(s,i) by the position i in data_index{t}, not by the observable: in a period
+        # with missing observations the terms sit in other columns, which sum(sum(lik)) adds in another order
+        for (ii, di) in enumerate(d)
             Zi = @view Z[di, :]
             err = Y[di, t] - _odot(Zi, a)
             PZ = _gemv(P, Zi)
             Fi = _odot(Zi, PZ) + Hdiag[di]
             if Fi > kalman_tol
                 Ki = PZ / Fi
-                t >= no_more_missing && (K[:, di] = Ki)
-                lik[t, di] = _mlog(Fi) + err * err / Fi + LOG2PI
+                t >= no_more_missing && (K[:, ii] = Ki)
+                lik[t, ii] = _mlog(Fi) + err * err / Fi + LOG2PI
                 a = a + Ki * err
                 P = P - PZ * Ki'
                 P = (P + P') / 2
