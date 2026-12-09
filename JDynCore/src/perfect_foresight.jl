@@ -1793,11 +1793,38 @@ function _pf_core_bytecode(s::PFSim, endo, exo, ss, xss, periods, cp)
     y, success, _pf_norm_inf(res), 0
 end
 
+"""
+perfect_foresight_solver_core.m for `model(block)` without the bytecode option: the checks Dynare makes, then
+`solve_block_decomposed_problem.m` (src/block_mfile.jl). Returns (endo, success, maxerror, iterations).
+"""
+function _pf_core_block(s::PFSim, endo, exo, ss, xss, periods, cp)
+    m, o = s.m, s.o
+    algo = o["lmmcp.status"] ? 7 : o["stack_solve_algo"]
+    if o["linear_approximation"]
+        algo in (0, 7) || throw(ArgumentError("perfect_foresight_solver: option linear_approximation is only available with stack_solve_algo option equal to 0 or 7"))
+        throw(ArgumentError("perfect_foresight_solver: option linear_approximation is not available with the block option"))
+    end
+    if o["endogenous_terminal_period"]
+        algo == 0 || throw(ArgumentError("perfect_foresight_solver: option endogenous_terminal_period is only available with stack_solve_algo option equal to 0"))
+        throw(ArgumentError("perfect_foresight_solver: option endogenous_terminal_period is not available with the block option"))
+    end
+    if _pf_cp_active(cp)
+        algo in vcat(0:3, 6:10) || throw(PerfectForesightError("perfect_foresight_controlled_paths or shock_paths+exogenize is only available with stack_solve_algo option equal to 0, 1, 2, 3, 6, 7, 8, 9, 10"))
+        throw(PerfectForesightError("perfect_foresight_controlled_paths or shock_paths+exogenize is not available with the block option"))
+    end
+    algo == 5 && throw(ArgumentError("PERFECT_FORESIGHT_SOLVER: you can't use stack_solve_algo = 5 without bytecode option"))
+    s.mcp === nothing || throw(Unsupported("lmmcp with a model(block): Dynare's solve_block_decomposed_problem.m does not handle complementarity conditions", "option"))
+    n_exo_det(m) > 0 && throw(Unsupported("the model has varexo_det variables: JDyn's block functions interface does not pass them", "option"))
+    s.solver = "block decomposed (stack_solve_algo=$algo)"
+    solve_block_decomposed_problem_mfile(s, endo, exo, ss, periods)
+end
+
 "perfect_foresight_solver_core.m: returns (endo, success, maxerror, iterations)."
 function _pf_core(s::PFSim, endo, exo, ss, xss, periods, cp=s.cp)
     m, o, info = s.m, s.o, s.m.info
     uses_bytecode(m) && return _pf_core_bytecode(s, endo, exo, ss, xss, periods, cp)
     has_lag, has_lead = info["maximum_endo_lag"] > 0, info["maximum_endo_lead"] > 0
+    uses_block(m) && return _pf_core_block(s, endo, exo, ss, xss, periods, cp)
     linear = o["linear_approximation"]
     if (linear || o["endogenous_terminal_period"]) && !(has_lag && has_lead)
         name = linear ? "linear_approximation" : "endogenous_terminal_period"

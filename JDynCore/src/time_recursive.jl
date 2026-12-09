@@ -107,13 +107,11 @@ function _block_steady(m::Model, y0, x, params; tolf, tolx, maxit, algo::Int, fa
         throw(Unsupported("solve_algo=$algo on a model(block) without the bytecode option (solve_one_boundary or dynare_solve algorithm not ported)", "option"))
     st = bytecode_block_structure(m)["static"]
     isempty(st["blocks"]) && throw(SteadyStateError("the preprocessor wrote no static block decomposition"))
-    caller = matlab_function_caller(_bytecode_scratch(m))
-    call(b, y, T, nout) = begin
-        blk = st["blocks"][b]
-        args = Any[reshape(copy(y), :, 1), reshape(Float64.(x), :, 1), reshape(Float64.(params), :, 1),
-                   reshape(Float64.(get(blk, "g1_sparse_rowval", Int[])), 1, :), reshape(Float64.(get(blk, "g1_sparse_colval", Int[])), 1, :),
-                   reshape(Float64.(get(blk, "g1_sparse_colptr", Int[])), 1, :), reshape(copy(T), :, 1)]
-        caller("$(m.name).block.static_$b", args, nout)
+    Bf = block_functions(m)
+    params_v, x_v = Vector{Float64}(params), Vector{Float64}(x)
+    call(b, y, T, nout) = begin                 # `[y, T, r, g1] = +fname/+block/static_<b>(...)`, compiled (src/block_compile.jl) or interpreted
+        yy, Tn, r, g1 = _bf_eval(Bf, :static, b, y, x_v, params_v, Float64[], T, nout)
+        Any[reshape(yy, :, 1), reshape(Tn, :, 1), reshape(r, :, 1), Matrix{Float64}(g1)]
     end
     rng = dynare_rng(m); bugs = _model_replicate_bugs(m)
     ys = Vector{Float64}(y0)
