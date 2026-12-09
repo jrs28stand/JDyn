@@ -252,3 +252,22 @@ steady;
     @test out[true] isa Vector && out[true][3] == 40.0
     @test !(out[false] isa Vector) || out[false] != out[true]
 end
+
+@testset "item 3: check(markowitz=...) is honoured (resol.m's steady state through the bytecode MEX file)" begin
+    base = read(joinpath(@__DIR__, "data", "bytecode", "bytecode_static_markowitz.mod"), String)
+    function ys_of(opt)
+        txt = replace(replace(base, "@#define pre = \"\"\n" => "", "@#define opt = \"\"\n" => "", "@{pre}\n" => ""), "steady(solve_algo=5@{opt});" => "check($opt);")
+        d = mktempdir(); write(joinpath(d, "mk.mod"), txt)
+        m = with_logger(NullLogger()) do
+            JDyn.load(joinpath(d, "mk.mod"))
+        end
+        JDyn.steady_state(m)[1]
+    end
+    # Octave 8.4 / Dynare 7.2: evaluate_steady_state after check(solve_algo=5, markowitz=50) and after check(solve_algo=5, markowitz default)
+    oct50 = [19.28171806591731, 1.6492973487489928, 0.3195597847169156, 1.2636629874306486, 1, 4.1053665947016125e-48, 0.93239973489245853]
+    oct05 = [19.281718065917435, 1.6492973487489977, 0.31955978471691654, 1.2636629874306473, 1, 4.1053665947016125e-48, 0.93239973489246031]
+    y50, y05 = ys_of("solve_algo=5, markowitz=50"), ys_of("solve_algo=5")
+    @test y50 ≈ oct50 rtol = 1e-11
+    @test y05 ≈ oct05 rtol = 1e-11
+    @test y50 != y05                                   # the value is read (Octave: 1.2e-13 apart)
+end
