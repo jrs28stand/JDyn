@@ -386,7 +386,7 @@ end
 """
 function _ad_perturbation_params_derivs(m::Model, ys::AbstractVector, params::AbstractVector, ghx::AbstractMatrix, ghu::AbstractMatrix,
                                        Sigma_e::AbstractMatrix, Corr::AbstractMatrix, indpmodel::Vector{Int}, indpstderr::Vector{Int},
-                                       indpcorr::Vector{Tuple{Int,Int}}; o::_ADOps=_ad_ops())
+                                       indpcorr::Vector{Tuple{Int,Int}}; o::_ADOps=_ad_ops(), fixed_cov=Tuple{Int,Int}[])
     n_exo_det(m) > 0 && throw(AnalyticDerivationError("get_perturbation_params_derivs: not compatible with deterministic exogenous variables, please declare as endogenous."))
     lli = m.lead_lag_incidence
     (any(!=(0), lli[:, 1]) && any(!=(0), lli[:, 3])) ||
@@ -471,6 +471,8 @@ function _ad_perturbation_params_derivs(m::Model, ys::AbstractVector, params::Ab
         if !isdiag_
             for kk in 1:nexo
                 kk == k && continue
+                # a calibrated covariance that set_all_parameters keeps constant (corrected Dynare, ad-calibrated-shock-covariance)
+                ((k, kk) in fixed_cov || (kk, k) in fixed_cov) && continue
                 dSigma_e[k, kk, jp] = Corr[k, kk] * sqrt(Sigma_e[kk, kk])
                 dSigma_e[kk, k, jp] = dSigma_e[k, kk, jp]
             end
@@ -523,6 +525,16 @@ end
 
 # ------------------------------------------------------------------------------------------ compute_analytic_derivation_info
 """
+The calibrated shock covariances whose derivative is zero (corrected Dynare): with estimated shock correlations set_all_parameters.m keeps
+them constant, while get_perturbation_params_derivs.m differentiates Sigma_e at constant correlations (ad-calibrated-shock-covariance).
+"""
+function _ad_fixed_cov(est::Estimation, bug::Bool)
+    isempty(est.calibrated_cov) && return Tuple{Int,Int}[]
+    any(kk in pr for (_, kk, _) in est.groups.vx for pr in est.calibrated_cov) || return Tuple{Int,Int}[]
+    dynare_bug("ad-calibrated-shock-covariance", bug) ? Tuple{Int,Int}[] : est.calibrated_cov
+end
+
+"""
 `compute_analytic_derivation_info` of dsge_likelihood.m (first derivatives): `DT`, `DOm`, `DP` (vectors of k matrices, mm x mm),
 `DYss` (mm x k), `DH` (k matrices, pp x pp), estimation order [stderr shocks, stderr measurement errors, corr shocks, corr
 measurement errors, model parameters]. `T`: the Kalman transition matrix; `Pstar`: the initial covariance of the filter (lik_init 1);
@@ -542,7 +554,8 @@ function _ad_derivative_info(est::Estimation, theta::AbstractVector, ys, params,
     for (i, (_, (k1, k2), _)) in enumerate(g.cx)
         C[k1, k2] = C[k2, k1] = theta[off0+i]
     end
-    D = _ad_perturbation_params_derivs(m, ys, params, ghx, ghu, Q, C, indparam, indexo, indpcorr; o=o)
+    fixcov = _ad_fixed_cov(est, bug)
+    D = _ad_perturbation_params_derivs(m, ys, params, ghx, ghu, Q, C, indparam, indexo, indpcorr; o=o, fixed_cov=fixcov)
     n = m.n_endo
     iv = sort(invperm(D.order_var)[est.restrict])                 # dr.restrict_var_list (DR positions, ascending)
     nd = size(D.dghx, 3)
@@ -1171,7 +1184,7 @@ The second-order part of `get_perturbation_params_derivs.m` (`d2flag`, analytic_
 pair (i <= j) in the order j = 1.., i = 1..j. `D` is the first-order result of `_ad_perturbation_params_derivs` for the same point.
 """
 function _ad_perturbation_params_derivs2(m::Model, ys, params, ghx, ghu, Sigma_e, Corr, indpmodel::Vector{Int}, indpstderr::Vector{Int},
-                                        indpcorr::Vector{Tuple{Int,Int}}, D; o::_ADOps=_ad_ops())
+                                        indpcorr::Vector{Tuple{Int,Int}}, D; o::_ADOps=_ad_ops(), fixed_cov=Tuple{Int,Int}[])
     lli = m.lead_lag_incidence
     n, nexo = m.n_endo, m.n_exo
     ys = Vector{Float64}(ys); params = Vector{Float64}(params)
@@ -1297,7 +1310,7 @@ function _ad_perturbation_params_derivs2(m::Model, ys, params, ghx, ghu, Sigma_e
         L = (jp - 1) * tp + ip
         if jp == ip
             getS(L)[indpstderr[jp], indpstderr[jp]] = 2
-        elseif !isdiag_
+        elseif !isdiag_ && !((indpstderr[jp], indpstderr[ip]) in fixed_cov || (indpstderr[ip], indpstderr[jp]) in fixed_cov)
             S = getS(L)
             S[indpstderr[jp], indpstderr[ip]] = Corr[indpstderr[jp], indpstderr[ip]]
             S[indpstderr[ip], indpstderr[jp]] = Corr[indpstderr[jp], indpstderr[ip]]
@@ -1948,7 +1961,8 @@ function analytic_hessian_full(est::Estimation, theta::AbstractVector; o::_ADOps
         C[k1, k2] = C[k2, k1] = theta[length(g.vx)+length(g.vn)+i]
     end
     PD2 = _ad_perturbation_params_derivs2(m, ys, params, ghx, ghu, Q, C, Int[kk for (_, kk, _) in g.p], Int[kk for (_, kk, _) in g.vx],
-                                          Tuple{Int,Int}[(Int(pr[1]), Int(pr[2])) for (_, pr, _) in g.cx], D.derivs; o=o)
+                                          Tuple{Int,Int}[(Int(pr[1]), Int(pr[2])) for (_, pr, _) in g.cx], D.derivs; o=o,
+                                          fixed_cov=_ad_fixed_cov(est, bug))
     D2 = _ad_derivative_info2(est, D, PD2, T, P0, Hm; o=o)
     k = D.k
     pre = Int(opts["presample"])
