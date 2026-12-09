@@ -30,6 +30,7 @@ function clear_caches!()
     empty!(_QMC_CACHE)
     empty!(_CUB_DIAG_CACHE)
     _LD_CACHE[] = nothing
+    clear_compiled_matlab!()
     nothing
 end
 

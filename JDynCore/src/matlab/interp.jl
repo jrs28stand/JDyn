@@ -117,8 +117,7 @@ function unit(I::Interp, name)
     u = nothing
     if p !== nothing
         try
-            body, funcs = mparse(read(p, String))
-            u = Unit(p, body, funcs)
+            u = parsed_unit(p)
         catch exc
             exc isa ParseError || rethrow()
             u = exc
@@ -192,9 +191,8 @@ function ev(I::Interp, n::EndKw, sc)
     nargs == 1 && return Float64(shp[1] * shp[2])
     k <= 2 ? Float64(shp[k]) : 1.0
 end
-function ev(I::Interp, n::Unop, sc)
-    v = ev(I, n.e, sc)
-    op = n.op
+ev(I::Interp, n::Unop, sc) = _unop(I, n.op, ev(I, n.e, sc))
+function _unop(I::Interp, op, v)
     op == "()" && return v
     v isa MObject && return obj_unop(I, op, v)
     op == "-" && return uminus(v)
@@ -302,8 +300,7 @@ function pkg_unit(I::Interp, sc, chain)
     u = nothing
     if isfile(p)
         try
-            body, funcs = mparse(read(p, String))
-            u = Unit(p, body, funcs)
+            u = parsed_unit(p)
         catch exc
             exc isa ParseError || rethrow()
             throw(Unsupported("$(join(chain, ".")) cannot be parsed: $(exc.msg)", "syntax"))
@@ -347,7 +344,13 @@ end
 function ev_arglist(I::Interp, argnodes, sc)
     out = Any[]
     for a in argnodes
-        a isa ColonAll ? push!(out, ":") : append!(out, ev_list(I, a, sc))
+        if a isa ColonAll
+            push!(out, ":")
+        elseif a isa IndexE && a.brace
+            append!(out, ev_list(I, a, sc))
+        else
+            push!(out, ev(I, a, sc))              # ev_list's one-element vector, without the allocation
+        end
     end
     out
 end
@@ -555,7 +558,7 @@ function call_user(I::Interp, f::FuncDef, funcs, args, nargout)
     end
     push!(I.scope_stack, sc)
     try
-        exec_block(I, f.body, sc)
+        run_body(I, f, sc)
     catch e
         if e isa ReturnSig
         elseif e isa BreakSig || e isa ContinueSig
@@ -590,7 +593,7 @@ function call_handle(I::Interp, h::Handle, args, nargout)
     end
     push!(I.scope_stack, sc)
     try
-        return ev_multi(I, h.body, sc, nargout)
+        return run_multi(I, h.body, sc, nargout)
     finally
         pop!(I.scope_stack)
     end
@@ -708,8 +711,8 @@ function mexec(I::Interp, s, sc)
     _unsup("statement $(typeof(s))")
 end
 
-function for_values(I::Interp, s, sc)
-    v = ev(I, s.e, sc)
+for_values(I::Interp, s, sc) = for_values_of(I, ev(I, s.e, sc))
+function for_values_of(I::Interp, v)
     I.empty_loop_value = (v isa AbstractMatrix && size(v) == (0, 0)) ? zeros(0, 0) : zeros(1, 0)
     if v isa Cell
         v.shape[1] <= 1 || _unsup("for over a cell matrix")
