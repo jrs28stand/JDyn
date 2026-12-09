@@ -56,3 +56,28 @@ per draw within 1.4e-13 (/tmp/fid4w/tools/fsdraws.jl). NB: for replayed ids the 
 JDyn replaced the whole struct (`store_smoother_statistics!` now merges). Acceptance: estimation/fs2000 wrong -> match;
 fs2000_kalman_initial still partial (raftery_lewis only). Test: test_fidelity4.jl item 3 (small model against Octave, rtol 1e-12:
 the smoother is not bit-exact in Octave mode, last bits).
+
+## Item 4: kalman/likelihood_from_dynare (corr_ME, missing) -- DONE
+Trace: traced Octave (/tmp/fid4w/dyn: fid3's tree plus dumps in missing_observations_kalman_filter.m and univariate_kalman_filter.m,
+KFWHO lines naming the filter of the dumped call; KF_DUMP_CALL/KF_DUMP_FILE), JDyn on the dumped inputs (/tmp/fid4w/tools/kfcmp.jl,
+kucmp.jl). NB the corr_ME data has NaN too (fs2000_uncorr_ME.mod adds the correlated noise after writing the NaN), so every corr file
+runs the missing-observation filters.
+1. fs2000_corr_ME call 285: period 200 after an empty period (199): missing_observations_kalman_filter's `P = T*P*transpose(T)+QQ` for
+   a period without observations used Julia's BLAS in Octave mode. Fix: Octave's products there.
+2. Call 782 (kalman_algo=2, univariate): univariate_kalman_filter.m stores lik(s,i) (and K(:,i)) by the position i in data_index{t},
+   not by the observable; in a period with one missing observation the term sits in column 1, and sum(sum(lik)) adds it in another
+   order (last bit). Fix: the same layout (both modes; it is Dynare's storage, not a defect: the per-period sums are equal).
+3. missing_observations_kalman_filter_d.m (lik_init=3 with missing data) had no Octave-mode port: `_missing_kalman_filter_d_octave`
+   (rank of the whole Pinf, per-period data_index, length(d_index)*log(2*pi) in the loop, empty periods).
+After: fs2000_corr_ME all calls equal in value (785 Octave calls; JDyn makes 3 evaluations per mode_compute=0 estimation where Dynare
+makes 1, same values: not a fidelity difference), fs2000ns_corr_ME all 1165 equal. Acceptance: fs2000_corr_ME, fs2000_corr_ME_missing,
+fs2000ns_corr_ME, fs2000ns_corr_ME_missing, fs2000ns_uncorr_ME_missing: wrong -> match; fs2000_uncorr_ME, fs2000_uncorr_ME_missing,
+fs2000ns_uncorr_ME still match.
+
+## Item 5: optimizers -- fs2000_7 fixed; fs2000_3/4/101 need analytic derivatives (next round)
+- optimizers/fs2000_7 (and fs2000_3's first block): the file runs estimation inside `if exist('fminsearch','file')`; JDyn's exist()
+  refused function names, so the block was skipped (dr.ys of the calibration). Fix: Octave 8.4's answers for the core m-files JDyn
+  ports (fminsearch, fminunc: 2) and simulannealbnd (0). fs2000_7: all 1754 objective calls identical.
+- optimizers/fs2000_3: first estimation (fminunc) identical for all 445 calls; the second estimation has analytic_derivation (Octave
+  evaluates the analytic gradient, JDyn's is numerical). Same for fs2000_4's and fs2000_101's second estimation. pydyn matched them only
+  with an Octave-exact port of the analytic derivatives (large): recorded as a next-round item.
