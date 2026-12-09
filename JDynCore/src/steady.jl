@@ -545,6 +545,7 @@ function _solve_static(m::Model, y0, x, params; tolf=DYNARE_TOLF, tolx=eps(Float
                 (all(isfinite, r) && maximum(abs, r[srows]) > 1e-14) || break
                 J = jac(ys)
                 Jb = J[srows, moved]
+                size(Jb, 1) == size(Jb, 2) || break          # a block with more unknowns than equations (the corrected column choice): no Newton polish
                 F = lu(Jb; check=false)
                 issuccess(F) || break
                 cand = copy(ys)
