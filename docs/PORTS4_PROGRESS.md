@@ -19,3 +19,6 @@ Branch ports4 from 175400c. Items per task list; status below.
   by construction of the file). Not resolved within the time box.
 ## Item 3: stochastic_purely_forward(+_with_static): simult.m drops the first of iter+maximum_lag columns -> periods-1 columns when maximum_lag=0
   (results.jl). Acceptance: both match.
+
+## Item 6 (rbc_non_stationary_obs)
+- initial_condition_decomposition statement now stores oo_.initval_decomposition and shock_decomposition_info.initval_decomposition.parameter_set (results_shockdec.jl `_icd_statement!`). Acceptance: kalman_filter_smoother/rbc_non_stationary_obs match.
