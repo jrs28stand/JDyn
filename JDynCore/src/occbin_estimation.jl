@@ -91,9 +91,8 @@ end
 
 "Observations minus the steady state (and trends) of the observed variables, (pp x T)."
 function _occbin_observations(est::Estimation, ob::Occbin)
-    Y = permutedims(est.data) .- ob.ys[est.obs_decl]
     trend = _trend(est, ob.params, est.nobs)
-    trend === nothing ? Y : Y .- trend
+    trend === nothing ? permutedims(est.data) .- ob.ys[est.obs_decl] : permutedims(est.data) .- (ob.ys[est.obs_decl] .+ trend)
 end
 
 """
@@ -176,7 +175,7 @@ function _occbin_likelihood(est::Estimation, theta::AbstractVector, with_lik)
         return Inf, info, ivf ? 1000.0 : 0.1, -LIK, lnprior, Float64[]
     end
     contrib = with_lik !== false ? res.lik[est.options["presample"]+1:end] : Float64[]
-    LIK - lnprior, 0, 0.0, -LIK, lnprior, contrib
+    _minus_prior_restrictions(est, theta, LIK - lnprior), 0, 0.0, -LIK, lnprior, contrib
 end
 
 # ====================================================================== smoother

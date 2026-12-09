@@ -118,6 +118,8 @@ function _prior_posterior_function!(ws, st)
         (e === nothing || e.mc === nothing) && throw(ModelError("posterior_function needs the MCMC draws of an estimation with mh_replic > 0 in the same file"))
         X, _ = posterior_draws(e.est, e.mc; sub_draws=n, rng=dynare_rng(ws))
     else
+        isfile(joinpath(I.dir, ws.model.name * "_prior_restrictions.m")) &&
+            @warn "prior_function currently does not support endogenous prior restrictions. They will be ignored. Consider using a posterior_function with nobs=1."
         mlb, mub = prior_bounds(est.prior, est.options["prior_trunc"])
         rng = dynare_rng(ws)
         X = Matrix{Float64}(undef, n, est.n)
@@ -205,9 +207,17 @@ function _register_estimation_internals!()
         # With none of smoother, forecast, filter_step_ahead, filtered_vars, smoothed_state_uncertainty, filter_covariance the draws store nothing in oo_
         length(a) >= 8 && a[1] isa AbstractString && lowercase(String(a[1])) in ("prior", "posterior") && a[2] isa DynareOpaque && a[3] isa DynareOpaque &&
             a[5] isa MStruct && a[6] isa MStruct || _unsup("prior_posterior_statistics(type, dataset_, dataset_info, M_, oo_, options_, estim_params_, bayestopt_) with the Dynare globals as arguments is the only form implemented", "function")
-        on(k) = (v = get(a[6], k, 0.0); v isa Real ? v != 0 : v isa AbstractArray ? !isempty(v) && any(!=(0), v) : false)
-        any(on, ("smoother", "forecast", "filter_step_ahead", "filtered_vars", "smoothed_state_uncertainty", "filter_covariance")) &&
-            _unsup("prior_posterior_statistics with smoother, filtered_vars, filter_step_ahead, forecast, filter_covariance or smoothed_state_uncertainty set (the draws' smoothed and forecast distributions are computed by estimation(...) only)", "function")
+        # options_: the run's (the MATLAB lines' copy holds only the fields they assigned), with those assignments applied
+        ws = _pfo_ws(I)
+        _apply_matlab_options!(ws)
+        O = ws.options_
+        on(k) = (v = get(O, k, 0.0); v isa Real ? v != 0 : v isa AbstractArray ? !isempty(v) && any(!=(0), v) : false)
+        others = ("forecast", "filter_step_ahead", "filtered_vars", "smoothed_state_uncertainty", "filter_covariance")
+        if lowercase(String(a[1])) == "prior" && on("smoother") && !any(on, others)
+            return _prior_statistics_smoother!(ws, a[5], O)
+        end
+        any(on, ("smoother", others...)) &&
+            _unsup("prior_posterior_statistics with smoother, filtered_vars, filter_step_ahead, forecast, filter_covariance or smoothed_state_uncertainty set (only the 'prior' type with the smoother alone is implemented here; the posterior distributions are computed by estimation(...))", "function")
         a[5]
     end
     bi!("set_all_parameters") do I, a, nout
@@ -251,3 +261,76 @@ function _register_estimation_internals!()
     nothing
 end
 _register_estimation_internals!()
+
+"""
+dynare_estimation_init.m: when `<M_.fname>_prior_restrictions.m` is a file of the .mod file's folder, `options_.prior_restrictions.status = 1`
+and dsge_likelihood.m (dsge_conditional_likelihood_1.m, OccBin's likelihood) subtract
+`feval(routine, M_, dr, endo_steady_state, exo_steady_state, exo_det_steady_state, options_, dataset_, dataset_info)` from fval, with
+M_.params those dynare_resolve returned. non_linear_dsge_likelihood.m and dsge_var_likelihood.m do not call it (JDyn's paths for them
+return before the subtraction). The routine runs in the MATLAB interpreter; `dr`, `dataset_` and `dataset_info` are opaque (a routine
+that reads them is refused, not given other values).
+"""
+function _attach_prior_restrictions!(ws, est::Estimation)
+    sess = ws.model.session
+    sess === nothing && return est
+    I = sess.I
+    name = ws.model.name * "_prior_restrictions"
+    isfile(joinpath(I.dir, name * ".m")) || return est
+    sc = sess.sc
+    O = ws.options_
+    pr = get(O, "prior_restrictions", nothing)
+    pr isa MStruct || (pr = MStruct(); O.prior_restrictions = pr)
+    pr.status = 1.0
+    g(k, why) = get(sc.vars, k, DynareOpaque(k, why))
+    dr = DynareOpaque("dr", "the decision rules are not passed to $name.m")
+    est.prior_restrictions = (e, th) -> begin
+        M = set_all_parameters_value(ws, e, th)
+        M.params = _col(Float64.(solve(e, th)[4]))      # dynare_resolve's M_.params (a steady-state file may update them)
+        oo = ws.oo_
+        out = mcall(I, name, Any[M, dr, oo.steady_state, get(oo, "exo_steady_state", zeros(0, 0)), get(oo, "exo_det_steady_state", zeros(0, 0)),
+                                 O, g("dataset_", _EST_WHY), g("dataset_info", _EST_WHY)], 1, sc)
+        v = out isa AbstractVector ? (isempty(out) ? merr("$name: the routine returned no value") : out[1]) : out
+        Float64(v isa AbstractArray ? only(v) : v)
+    end
+    est
+end
+
+"""
+prior_posterior_statistics('prior', ...) with options_.smoother (prior_posterior_statistics.m, _core.m, pm3.m): `options_.prior_draws` draws
+of dprior's draw() (`prior_draw_dynare` on the run's stream, bounds prior_bounds(prior_trunc)), each redrawn (up to 1000 tries) until
+evaluate_posterior_kernel is finite (dsge_likelihood with the prior bounds), then the smoother at every draw and pm3's statistics of the
+variables of options_.varlist (all original endogenous variables, sorted, when empty) written to oo_ as the posterior ones are.
+"""
+function _prior_statistics_smoother!(ws, oo::MStruct, O::MStruct)
+    e = get(ws.state, :est_last, nothing)
+    e === nothing && _unsup("prior_posterior_statistics('prior', ...) before an estimation", "function")
+    est = e.est
+    B = Int(_num_of(get(O, "prior_draws", 10000.0)))
+    lb, ub = prior_bounds(est.prior, est.options["prior_trunc"])
+    rng = dynare_rng(ws)
+    P = Matrix{Float64}(undef, B, est.n)
+    for b in 1:B
+        iter = 1
+        x = Float64[]
+        logpo = NaN; first = true
+        while (first || isinf(logpo)) && iter < 1000
+            first = false
+            x = prior_draw_dynare(est.prior, lb, ub, rng)
+            logpo = -_dsge_likelihood(est, x; bounds=(lb, ub))[1]
+            iter += 1
+        end
+        iter == 1000 && print("\nprior_posterior_statistics: unable to get a valid draw in 1000 tries. Giving up.")
+        P[b, :] = x
+    end
+    ws.state[:prior_statistics_draws] = P
+    vl = get(O, "varlist", nothing)
+    names = vl isa Cell ? String[String(v) for v in vl.items] : vl isa AbstractVector ? String.(vl) : String[]
+    isempty(names) && (names = sort(orig_endo_names(est.model)))
+    sk = _smoother_kwargs(ws; full=false)
+    for k in (:filtered_vars, :filter_covariance, :smoothed_state_uncertainty, :filter_step_ahead, :occbin)
+        delete!(sk, k)
+    end
+    pss = posterior_smoother_statistics(est; params=P, var_list=names, smoother=true, filtered_vars=false, filter_step_ahead=Int[], sk...)
+    store_smoother_statistics!(oo, pss)
+    oo
+end

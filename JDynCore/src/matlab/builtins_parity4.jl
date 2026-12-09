@@ -406,6 +406,7 @@ bi!("pwd") do I, a, nout
     (isempty(a) && I.dir !== nothing) || _unsup("pwd without a model folder", "file")
     realpath(I.dir)
 end
+const _OCTAVE_EXIST = Dict{String,Float64}("fminsearch" => 2.0, "fminunc" => 2.0, "simulannealbnd" => 0.0)
 let old = BUILTINS["exist"]
     bi!("exist") do I, a, nout
         name = _str(a[1], "exist")
@@ -414,6 +415,9 @@ let old = BUILTINS["exist"]
         has_var(I, sc, name) && return 1.0
         (kind == "var" && !I.open_world) && return 0.0
         kind in (nothing, "file", "dir", "var") || _unsup("exist(name, '$kind') depends on the MATLAB installation", "environment")
+        # Octave 8.4 (the reference): m-files of its core that JDyn ports (exist gives 2) and MATLAB toolbox functions it lacks (0);
+        # checked with exist(name, 'file') in Octave 8.4. tests/optimizers/fs2000_3.mod, fs2000_7.mod, fs2000_102.mod
+        kind in (nothing, "file") && haskey(_OCTAVE_EXIST, name) && !haskey(dir_files(I), name) && return _OCTAVE_EXIST[name]
         known_fn = haskey(BUILTINS, name) || haskey(LAZY, name) || haskey(dir_files(I), name)
         if kind in (nothing, "file", "dir") && I.dir !== nothing && !endswith(name, ".m")
             has_ext = occursin('/', name) || occursin('.', name)

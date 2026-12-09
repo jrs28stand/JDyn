@@ -594,6 +594,9 @@ mutable struct Estimation
     last_filter::String
     last_info_code::Int
     solve_cache::Any                   # `steady_state_reuse`: the last (key, steady state and first-order solution), see `solve`
+    # `<fname>_prior_restrictions.m` (dynare_estimation_init.m sets options_.prior_restrictions): a function (est, theta) -> the routine's
+    # value, which dsge_likelihood.m (and dsge_conditional_likelihood_1.m, OccBin's) subtract from fval; `nothing` without the file
+    prior_restrictions::Any
 end
 
 """
@@ -737,7 +740,7 @@ function Estimation(m::Model; data=nothing, allow_unsupported::Bool=false, state
     est = Estimation(m, opts, varobs, obs_decl, String[], Float64[], Float64[], Float64[], Prior(Int[], Float64[], Float64[]),
                      Float64[], 0, (vx=Any[], vn=Any[], cx=Any[], cn=Any[], p=Any[]), zeros(0, 0), zeros(0, 0), zeros(0, 0), zeros(0, 0), Tuple{Int,Int}[],
                      Int[], Int[], Int[], Int[], Int[], Int[], trues(0), nothing, zeros(0, 0), zeros(0, 0), 0, nothing, 1,
-                     unsupported, "", "", 0, nothing)
+                     unsupported, "", "", 0, nothing, nothing)
     _setup_parameters!(est)
     _setup_state_space!(est)
     _setup_trends!(est)
@@ -1314,9 +1317,9 @@ function _dsge_likelihood_body(est::Estimation, theta::AbstractVector; bounds=(e
     dsge_var_active(est) && return _dvar_likelihood(est, theta, ys, T, R, Q, z)
     mm = size(T, 1)
     pp = length(z)
-    Y = permutedims(est.data) .- ys[est.obs_decl]
+    # dsge_likelihood.m: trend = repmat(constant,1,nobs)+trend_addition; Y = transpose(dataset_.data)-trend (constant and trend first)
     trend = _trend(est, params, est.nobs)
-    trend === nothing || (Y = Y .- trend)
+    Y = trend === nothing ? permutedims(est.data) .- ys[est.obs_decl] : permutedims(est.data) .- (ys[est.obs_decl] .+ trend)
     o["conditional_likelihood"] && return _conditional_likelihood(est, theta, T, R, Q, Hm, z, Y, with_lik, reject)
     oct = octave_exact()
     QQ = oct ? omtimes(omtimes(R, Q), R; tb=true) : R * Q * R'
@@ -1416,6 +1419,7 @@ function _dsge_likelihood_body(est::Estimation, theta::AbstractVector; bounds=(e
             P, _ = prepare_univariate!(P, nothing)
             expanded && length(a) == mm && (a = vcat(a, zeros(pp)))
         end
+        _KF_INPUT_TRACE[] === nothing || _KF_INPUT_TRACE[](Ys, a, P, Tu, QQu, Hdiag, Zu)
         LIK, lik, likm = univariate_kalman_filter(Ys, a, P, Tu, het ? QQu[:, :, dp+1:end] : QQu, Hdiag, Zu; kalman_tol=kt, riccati_tol=rt, presample=pre,
                                                   diffuse_periods=dp, data_index=di, no_more_missing=nmm)
     end
@@ -1438,10 +1442,14 @@ function _dsge_likelihood_body(est::Estimation, theta::AbstractVector; bounds=(e
         o["lik_init"] == 1 || throw(EstimationError("Endogenous prior not supported with non-stationary models"))
         Pst = lyapunov_symm(T, QQ; qz_criterium=o["qz_criterium"], complex_threshold=o["lyapunov_complex_threshold"])[1]
         lnpriormom = endogenous_log_prior(Y[:, est.no_more_missing:end], Pst, z, Hm)
-        return LIK - lnprior - lnpriormom, 0, 0.0, -LIK, lnprior, contrib
+        return _minus_prior_restrictions(est, theta, LIK - lnprior - lnpriormom), 0, 0.0, -LIK, lnprior, contrib
     end
-    LIK - lnprior, 0, 0.0, -LIK, lnprior, contrib
+    _minus_prior_restrictions(est, theta, LIK - lnprior), 0, 0.0, -LIK, lnprior, contrib
 end
+
+"dsge_likelihood.m: `if options_.prior_restrictions.status, fval = fval - feval(options_.prior_restrictions.routine, ...)`."
+_minus_prior_restrictions(est::Estimation, theta, fval) =
+    est.prior_restrictions === nothing ? fval : fval - Float64(est.prior_restrictions(est, theta))
 
 """
 `dsge_conditional_likelihood_1.m`: the likelihood of the data conditional on a zero initial state, the shocks being recovered from the
@@ -1497,9 +1505,9 @@ function _conditional_likelihood(est::Estimation, theta, T, R, Q, Hm, z, Y, with
     if o["endogenous_prior"]
         Pst = lyapunov_symm(T, R * Q * R'; qz_criterium=o["qz_criterium"], complex_threshold=o["lyapunov_complex_threshold"])[1]
         lnpriormom = endogenous_log_prior(Y[:, est.no_more_missing:end], Pst, z, Hm)
-        return LIK - lnprior - lnpriormom, 0, 0.0, -LIK, lnprior, with_lik !== false ? -llik[pre+1:end] : Float64[]
+        return _minus_prior_restrictions(est, theta, LIK - lnprior - lnpriormom), 0, 0.0, -LIK, lnprior, with_lik !== false ? -llik[pre+1:end] : Float64[]
     end
-    LIK - lnprior, 0, 0.0, -LIK, lnprior, with_lik !== false ? -llik[pre+1:end] : Float64[]
+    _minus_prior_restrictions(est, theta, LIK - lnprior), 0, 0.0, -LIK, lnprior, with_lik !== false ? -llik[pre+1:end] : Float64[]
 end
 
 # Octave mode: dsge_conditional_likelihood_1.m in Octave's operations: chol(inv(Q)) (Octave's inv, dpotrf 'U'), [L,U] = lu(R(Z,:))
@@ -1997,6 +2005,7 @@ function marginal_density_mhm(mc::MCMCResult; tolerance=0.01)
     lp = vec(permutedims(mc.log_posterior[:, first+1:end]))
     N = size(x, 1)
     lpost_mode = maximum(mc.log_posterior)
+    octave_exact() && return _marginal_density_mhm_octave(x, lp, lpost_mode, npar; tolerance=tolerance)
     MU = vec(sum(x; dims=1)) ./ N
     xc = x .- MU'
     SIGMA = (xc' * xc) / N
@@ -2040,6 +2049,56 @@ function marginal_density_mhm(mc::MCMCResult; tolerance=0.01)
         end
     end
     sum(marginal) / 9
+end
+
+# Octave mode: marginal_density.m with compute_mh_covariance_matrix.m's moments (recursive_moments.m, draw by draw, chain after chain):
+# with draws that hardly move (mh_jscale=1e-4) that covariance can have negative diagonal entries, Octave's chol fails and Dynare
+# carries on with logdetSIGMA = NaN (the estimate is then NaN); inv is Octave's
+function _marginal_density_mhm_octave(x, lp, lpost_mode, npar; tolerance=0.01)
+    N = size(x, 1)
+    m0 = zeros(npar); s0 = zeros(npar, npar)
+    for t in 1:N
+        d = x[t, :]
+        m1 = m0 .+ (d .- m0) ./ t
+        qq = m1 * m1'
+        s0 = s0 .+ ((d * d' .- qq .- s0) .+ (t - 1) .* (m0 * m0' .- qq')) ./ t
+        m0 = m1
+    end
+    MU, SIGMA = m0, s0
+    invS = oinv(SIGMA)
+    L = Matrix(LowerTriangular(SIGMA))
+    logdet = _ola_potrf2_lower!(L) == 0 ? 2 * _seqsum([_mlog(L[i, i]) for i in 1:npar]) : NaN
+    increase = 1.0
+    marginal = zeros(9)
+    while true
+        for (k, p) in enumerate(0.1:0.1:0.9)
+            critval = 2 * SpecialFunctions.gamma_inc_inv(npar / 2, p, 1 - p)
+            tmp = 0.0
+            cov = Float64[]
+            for i in 1:N
+                dv = x[i, :] .- MU
+                deviation = dot(dv, invS * dv) / increase
+                if deviation <= critval
+                    lft = -_mlog(p) - (npar * _mlog(2pi) + (npar * _mlog(increase) + logdet) + deviation) / 2
+                    tmp += _mexp(lft - lp[i] + lpost_mode)
+                    push!(cov, lft - lp[i] + lpost_mode)
+                end
+            end
+            norm_proba = 0.0
+            if isinf(tmp)
+                norm_proba = maximum(cov)
+                tmp = sum(_mexp.(cov .- norm_proba))
+            end
+            marginal[k] = lpost_mode - _mlog(tmp / N) - norm_proba
+        end
+        if abs((marginal[9] - marginal[1]) / marginal[9]) > tolerance || any(isinf, marginal)
+            increase *= 1.2
+            increase > 20 && break
+        else
+            break
+        end
+    end
+    _seqsum(marginal) / 9
 end
 
 # ====================================================================== what the .mod file asks for

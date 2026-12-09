@@ -544,6 +544,7 @@ function _estimation!(ws::DynareWorkspace, st, var_list, data, seed, options)
     result = _with_options(ws, _SOLVE_KINDS) do
         kw = _estimation_kwargs(ws, keys(options))
         est = Estimation(m; data=data, statement=0, kw...)
+        _attach_prior_restrictions!(ws, est)          # <fname>_prior_restrictions.m (dynare_estimation_init.m)
         o = est.options
         haskey(o, "nl") && _check_nonlinear_options!(est; smoother=smoother_flag, filtered=wants_filter,
                                                      forecast=_opti(ws, "forecast", 0), mh=o["mh_replic"] > 0)

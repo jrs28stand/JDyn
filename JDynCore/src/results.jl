@@ -435,6 +435,9 @@ function stoch_simul!(ws::DynareWorkspace, var_list=String[]; shocks=nothing, rn
             # stoch_simul.m: `if info(1); print_info(info, options_.noprint, options_); return; end` -- print_info raises the error only
             # without noprint; with it a failed steady state or Blanchard-Kahn check ends the command silently (example1_noprint)
             (e isa Union{SteadyStateError,BlanchardKahnError} && _optb(ws, "noprint", false)) || rethrow()
+            # info(1) for the function form ([info, ...] = stoch_simul(...)): Dynare's codes as in the estimation objective
+            ws.state[:stoch_simul_info] = e isa SteadyStateError ? 20 : occursin("0/0", e.msg) ? 7 :
+                                          occursin("rank condition", e.msg) ? 5 : occursin("indeterminacy", e.msg) ? 4 : 3
             e isa BlanchardKahnError && !isempty(e.eigenvalues) && _store_partial_dr!(ws, oo, e.eigenvalues)
             # stoch_simul.m has set oo_.var_list (check_list_of_variables) before the solver ran
             haskey(oo, "var_list") || (oo.var_list = _cellcol(isempty(var_list) ? orig_endo_names(m) : String.(collect(var_list))))
