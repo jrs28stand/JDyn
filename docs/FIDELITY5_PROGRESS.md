@@ -54,3 +54,24 @@ Believed Dynare bug (decision for Jacob, not registered): posterior_sampler_init
 mh_nblck > 1 Dynare 7.2 stops ("invalid dot name structure assignment because the structure array is empty"; checked in Octave
 8.4 with a two-chain run). JDyn runs multiple chains (record.InitialSeeds = record0.LastSeeds per chain).
 MH_recover files: all match except fs2000_recover_2 (raftery_lewis only, ports5's).
+
+## Extra (item 1 family): examples/occbin/rbc_occbin -- DONE (match)
+`occbin_solver` writes `[oo_.dr, oo_.occbin.simul] = occbin.solver(...)`: oo_.dr is resol's first-order rule of the reference regime;
+JDyn wrote no oo_.dr. Fix in occbin_solver! (src/results.jl). Acceptance partial -> match; borrcon, borrcon_0_std_shocks still match.
+
+## Item 4: raftery_lewis rows (Gali_2015 both, fs2000_kalman_initial) -- resolved by ports5 (nothing left for fidelity5)
+After merging origin/main 815a74c (ports5): Gali_2015, examples/estimation/gali_2015, fs2000_kalman_initial, fs2000_init_from_previous,
+MH_recover/fs2000_recover_2 all match.
+
+## Item 5: ispd / Octave's inv rules -- not done
+No file compared this round reached them (no trace led there); left as before.
+
+## Item 6: wrong files of accept_main_787d_rng
+All fixed by fidelity4/ports4/ports5/fidelity5 except optimizers/fs2000_3 (analytic derivation: decision for Jacob) and
+deterministic_simulations/pfwee_learnt_in_dseries (pf class, ports5's area). Remaining partials are TeX/graphics files, the excluded
+BVAR toolbox and pruned.* of AnSchorfheide_pruned_state_space (not wrong files).
+
+## Post-merge check (after merging origin/main 815a74c, single ids)
+match: occbin/filter/NKM_0_std_shocks, estimation/hssmc/dsge_base_hssmc, particle/dsge_base_HSSMC, estimation/fs2000_init_from_previous,
+estimation/system_prior_restriction/Gali_2015, examples/estimation/gali_2015, kalman_initial_state/fs2000_kalman_initial,
+estimation/MH_recover/fs2000_recover_2.
