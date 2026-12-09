@@ -101,7 +101,9 @@ class Worker:
         env.setdefault("OPENBLAS_NUM_THREADS", "1")
         # Octave mode on in the regression check (Jacob, 3 Dec), off for users; JDYN_OCTAVE_EXACT=0 for a default-mode sweep
         env.setdefault("JDYN_OCTAVE_EXACT", "1")
-        cmd = ["nice", "-n", "10", "julia", f"--project={ROOT}", *self.jl_args, str(WORKER), str(self.dir)]
+        # Octave's generator replayed in the regression check (testing standard); JDYN_ACCEPT_RNG=julia for JDyn's own streams
+        env.setdefault("JDYN_ACCEPT_RNG", "octave")
+        cmd =["nice", "-n", "10", "julia", f"--project={ROOT}", *self.jl_args, str(WORKER), str(self.dir)]
         logf = open(self.dir.parent / f"{TAG}_worker{self.idx}.log", "ab")
         logf.write(f"\n=== {time.ctime()} starting worker\n".encode())
         t0 = time.time()
