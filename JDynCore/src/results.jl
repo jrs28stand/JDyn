@@ -585,9 +585,9 @@ function _stoch_simul(ws, m, oo, var_list, shocks, rng)
         oo.endo_simul = yfirst
         oo.exo_simul = ex
     end
-    if !_optb(ws, "nomoments", false) && (order <= 2 || (order == 3 && (pruning ? periods == 0 : periods > 0)))
+    if !_optb(ws, "nomoments", false) && (order <= 2 || (order == 3 && (periods > 0 || pruning)))
         mom = try
-            periods > 0 ? simulated_moments(permutedims(oo.endo_simul); ivar=ivar, shocks=oo.exo_simul, dr=dr, model=m, order=order, rng=(rng === nothing ? dynare_rng(ws) : rng),
+            periods > 0 ? simulated_moments(permutedims(oo.endo_simul); ivar=ivar, shocks=oo.exo_simul, dr=dr, model=m, order=order, rng=(rng === nothing ? dynare_rng(ws) : rng), y0=(periods > 0 ? y0 : nothing),
                                              H=_me_matrix(ws)) :
                           theoretical_moments(m, dr; var_list=var_list, order=order, pruning=pruning)
         catch e

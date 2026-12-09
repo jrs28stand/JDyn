@@ -735,7 +735,7 @@ end
 Moments of a simulated path as Dynare's `disp_moments.m` (`drop` rows discarded first).
 """
 function simulated_moments(y::AbstractMatrix; ivar=nothing, model=nothing, drop=nothing, var_names=nothing, shocks=nothing, dr=nothing,
-                           rng=nothing, H=nothing, options...)
+                           rng=nothing, H=nothing, y0=nothing, options...)
     o = _mom_options(model, Dict(string(k) => v for (k, v) in options))
     drop = drop === nothing ? Int(o["drop"]) : drop
     ivar = ivar === nothing ? collect(1:size(y, 2)) : ivar
@@ -798,7 +798,7 @@ function simulated_moments(y::AbstractMatrix; ivar=nothing, model=nothing, drop=
                   stationary=trues(nvar), ar=ar, mean=mu, std=s, variance=s2, var=var, corr=corr, autocorr=ac,
                   skewness=skew, kurtosis=kurt)
     if !(o["nodecomposition"] == true) && shocks !== nothing && model !== nothing
-        res.variance_decomposition = _simulated_vd(model, dr, shocks, ivar, drop, o, s2, zero_)
+        res.variance_decomposition = _simulated_vd(model, dr, shocks, ivar, drop, o, s2, zero_; y0=y0)
     end
     if ME !== nothing
         res.me_var_names = [model.endo_names[i] for i in ME.obs_pos]
@@ -828,7 +828,7 @@ function _simulated_vd_me!(res, ME, ys, drop, o, s2, zero_)
     res.variance_decomposition_me = out
 end
 
-function _simulated_vd(m, dr, shocks, ivar, drop, o, s2, zero_idx)
+function _simulated_vd(m, dr, shocks, ivar, drop, o, s2, zero_idx; y0=nothing)
     Sigma = m.Sigma_e
     nexo = size(Sigma, 1)
     nvar = length(ivar)
@@ -842,7 +842,8 @@ function _simulated_vd(m, dr, shocks, ivar, drop, o, s2, zero_idx)
         tmp = zeros(size(shocks))
         tmp[:, j] .= shock_mat[:, j]
         tmp[:, iv] .= tmp[:, iv] * chol_S
-        yo = simulate(_as_dr(dr), tmp; order=o["order"], pruning=o["pruning"] == true)[drop+1:end, ivar]
+        # disp_moments.m: every one-shock simulation starts from the same y0 as the simulation itself (M_.endo_histval, else the steady state)
+        yo = simulate(_as_dr(dr), tmp; order=o["order"], pruning=o["pruning"] == true, y0=y0)[drop+1:end, ivar]
         yo = get_filtered_time_series(yo, vec(sum(yo; dims=1)) ./ size(yo, 1), o)
         mu = sum(yo; dims=1) ./ size(yo, 1)
         out[:, j] .= vec(sum((yo .- mu) .^ 2; dims=1)) ./ (size(yo, 1) - 1) ./ s2 .* 100.0
