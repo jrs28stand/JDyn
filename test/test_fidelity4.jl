@@ -144,11 +144,16 @@ end
 @testset "item 8: modified harmonic mean with Dynare's recursive covariance (Octave mode): failed chol gives NaN" begin
     # draws that do not move: compute_mh_covariance_matrix.m's covariance is 0, chol fails, marginal_density.m carries on with
     # logdetSIGMA = NaN and the estimate is NaN (observation_trends_and_prefiltering/MCMC/Trend_prefilter_MC under Octave 8.4)
+    # identical draws: covariance 0, inv all Inf, every deviation NaN, no draw selected, +Inf for every p
     x = repeat([0.3 0.7 1.1], 50, 1)
     lp = fill(-10.0, 50)
+    # draws moving in the last bits: recursive_moments.m's covariance is not positive definite to Octave's chol (checked in Octave
+    # 8.4: chol fails), logdet NaN, estimate NaN
+    x2 = [0.3 0.7 1.1] .+ [((i % 3) - 1) * 1e-16 for i in 1:50, j in 1:3] .* [1 2 3]
     prev = JDyn.set_octave_exact!(true)
     try
-        @test isnan(JDyn.JDynCore._marginal_density_mhm_octave(x, lp, -10.0, 3))
+        @test isinf(JDyn.JDynCore._marginal_density_mhm_octave(x, lp, -10.0, 3))
+        @test isnan(JDyn.JDynCore._marginal_density_mhm_octave(x2, lp, -10.0, 3))
     finally
         JDyn.set_octave_exact!(prev)
     end
