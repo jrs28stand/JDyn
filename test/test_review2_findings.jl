@@ -62,6 +62,7 @@ w = [NaN; NaN; -1.02068155763; 0.981111876598; 0.840076435146; 1.88292275402; 2.
         shocks; var e = 0.01; end;
         steady;
         """)
+    m.matlab_options["replicate_dynare_bugs"] = true      # the values are Dynare's (dynare-solve-block-columns)
     ys, _ = steady_state(m)
     @test maximum(abs, JDyn.static_resid(m, ys)) < 1e-12          # a valid steady state (the problem has a continuum)
     @test isapprox(ys, [0.2, 0.7328416548961019]; rtol=1e-10)   # Dynare 7.2: y stays at initval (was y = 0.324)
@@ -75,6 +76,7 @@ w = [NaN; NaN; -1.02068155763; 0.981111876598; 0.840076435146; 1.88292275402; 2.
             shocks; var e = 0.01; var u = 0.01; end;
             steady;
             """)
+        m2.matlab_options["replicate_dynare_bugs"] = true
         @test isapprox(steady_state(m2)[1], want; atol=1e-12)
     end
     # JDyn.dmperm is CSparse's cs_dmperm (what MATLAB/Octave dmperm return): Octave 8.4 gives these for [0 0; 1 1]

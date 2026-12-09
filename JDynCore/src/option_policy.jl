@@ -42,7 +42,7 @@ const VALUE_OK = Dict{String,Function}(
     "dr_logarithmic_reduction_tol" => _at_most(1e-12), "dr_logarithmic_reduction_maxiter" => _at_least(100),
     # markowitz is read by the bytecode solvers only (mex/sources/bytecode: the pivot threshold of solve_algo=5); steady(solve_algo=5,
     # markowitz=50) moves Octave's steady state by 1.2e-13 (pydyn). `steady` honours it through the bytecode MEX file (src/bytecode.jl, `_promote!` below);
-    # in the other statements (`check`) any other value than the default is refused
+    # in the other statements any other value than the default is refused
     "markowitz" => (v -> (x = v isa Real ? Float64(v) : tryparse(Float64, string(v)); x !== nothing && x == 0.5)))
 "lyapunov=fixed_point at its default tolerance is 1.6e-8 away from the doubling algorithm (pydyn, Octave): refused. doubling and square_root_solver agree to 6e-13."
 const ALWAYS_REFUSED = ("lyapunov_fp", "lyapunov_fixed_point_tol")
@@ -80,6 +80,8 @@ _promote!("estimation", ["fast_kalman_filter", "conditional_likelihood.status", 
 
 # markowitz changes the static solve of a bytecode model (the MEX file's solve_algo=5 Markowitz pivoting): src/bytecode.jl reads it
 _promote!("steady", ["markowitz"])
+# check(markowitz=...) too: options_.markowitz persists in options_ and resol.m's steady state of check reads it through the same MEX file
+_promote!("check", ["markowitz"])
 # stack_solve_algo = 2 / 3 on the stacked system (src/iter_solvers.jl) read these
 for st in ("perfect_foresight_solver", "perfect_foresight_with_expectation_errors_solver")
     haskey(OPTION_SPECS, st) && _promote!(st, ["simul.iter_maxit", "simul.iter_tol", "simul.gmres_restart", "simul.preconditioner", "simul.block_diagonal_lu_maxlu",

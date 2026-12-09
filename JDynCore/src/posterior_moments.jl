@@ -200,7 +200,8 @@ or `consider_*`). Decompositions need more than one shock (Dynare skips them oth
 function posterior_theoretical_moments(est::Estimation, mc::Union{Nothing,MCMCResult}=nothing; params=nothing, var_list=nothing,
                                        sub_draws=nothing, ar=nothing, steps=nothing, nodecomposition=nothing,
                                        contemporaneous_correlation=nothing, mh_conf_sig=nothing, density=nothing, drop=nothing,
-                                       rng=nothing, keep_draws::Bool=false, consider=nothing, kind::String="Posterior")
+                                       rng=nothing, keep_draws::Bool=false, consider=nothing, kind::String="Posterior",
+                                       replicate_dynare_bugs::Bool=_model_replicate_bugs(est.model))
     m = est.model
     est.options["order"] == 1 || throw(EstimationError("posterior theoretical moments: only first-order models are supported"))
     vl = moment_variable_list(est; var_list=var_list, consider=consider)
@@ -247,6 +248,11 @@ function posterior_theoretical_moments(est::Estimation, mc::Union{Nothing,MCMCRe
             CV[k, :, :, :] = permutedims(r.conditional, (1, 3, 2))
             CVME === nothing || (CVME[k, :, :, :] = permutedims(r.conditional_me, (1, 3, 2)))
         end
+    end
+    # compute_moments_varendo.m defines observable_name_requested_vars (line 168) only inside `if ~NoDecomposition`; the conditional
+    # decomposition with measurement error uses it (line 260): with nodecomposition Dynare stops there (after the draws)
+    if CVME !== nothing && nodec && dynare_bug("cvd-me-nodecomposition", replicate_dynare_bugs)
+        throw(EstimationError("'observable_name_requested_vars' undefined (compute_moments_varendo with nodecomposition, conditional_variance_decomposition and a measurement error on a listed observed variable)"))
     end
     fam(x) = moment_family(x, conf; density=dens_on, gridpoints=gp)
     cov = _symmetrise(fam(V))

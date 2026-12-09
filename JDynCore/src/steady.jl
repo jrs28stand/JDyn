@@ -425,7 +425,8 @@ Dynare's `dynare_solve.m` for the default `solve_algo = 4` with a Jacobian: retu
 unknowns of the blocks that were actually solved, and why it failed (`:singular` for an over-determined block). The Jacobian at the initial guess is split with the
 Dulmage-Mendelsohn decomposition and the blocks are solved from the last to the first; a non-square block whose
 equations already hold at the initial guess is skipped (so the variables that only appear in identically satisfied
-equations stay at their initial values); `j2(j)` is indexed with the *row* positions of the block, as in Dynare.
+equations stay at their initial values); Dynare indexes the columns `j2(j)` with the *row* positions of the block (`dynare-solve-block-columns`:
+the block's own columns by default, Dynare's with `bugs`).
 """
 function _dynare_solve(fun, jac, x0::Vector{Float64}; tolf, tolx, maxit, rng=Random.default_rng(), jacflag::Bool=true, algo::Int=4, factor::Float64=1.0, bugs::Bool=false)
     x = copy(x0)
@@ -478,10 +479,14 @@ function _dynare_solve(fun, jac, x0::Vector{Float64}; tolf, tolx, maxit, rng=Ran
             end
         end
         if blockcolumns >= blocklength
-            x, errorflag = algo == 2 ? _dynare_solve1(fun, jac, x, j1[j], j2[j]; tolf=tolf, tolx=tolx, maxit=maxit) :
-                           _dynare_trust_region(fun, jac, x, j1[j], j2[j]; tolf=tolf, tolx=tolx, maxiter=maxit, factor=factor, sparsejac=jacflag)
+            # dynare_solve.m selects the columns j2(j) with the ROW positions j = r(i):r(i+1)-1 of the block, although the columns of block
+            # i are j2(s(i):s(i+1)-1); the two agree when every block is square. With a structurally singular Jacobian (a continuum of
+            # steady states) Dynare's solver runs on the wrong columns (`dynare-solve-block-columns`): corrected by default.
+            cj = (blockcolumns != blocklength && !dynare_bug("dynare-solve-block-columns", bugs)) ? j2[s[i]:s[i+1]-1] : j2[j]
+            x, errorflag = algo == 2 ? _dynare_solve1(fun, jac, x, j1[j], cj; tolf=tolf, tolx=tolx, maxit=maxit) :
+                           _dynare_trust_region(fun, jac, x, j1[j], cj; tolf=tolf, tolx=tolx, maxiter=maxit, factor=factor, sparsejac=jacflag)
             errorflag && return x, false, srows, moved, :failed
-            append!(srows, j1[j]); append!(moved, j2[j])
+            append!(srows, j1[j]); append!(moved, cj)
         else
             return x, false, srows, moved, :singular     # over-determined block: the Jacobian is singular
         end
@@ -540,6 +545,7 @@ function _solve_static(m::Model, y0, x, params; tolf=DYNARE_TOLF, tolx=eps(Float
                 (all(isfinite, r) && maximum(abs, r[srows]) > 1e-14) || break
                 J = jac(ys)
                 Jb = J[srows, moved]
+                size(Jb, 1) == size(Jb, 2) || break          # a block with more unknowns than equations (the corrected column choice): no Newton polish
                 F = lu(Jb; check=false)
                 issuccess(F) || break
                 cand = copy(ys)

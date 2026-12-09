@@ -5,8 +5,8 @@
 #
 # A model is a DSGE-VAR when the preprocessor added the parameter `dsge_prior_weight` (dsge_var=VALUE: calibrated, `dsge_var`
 # alone: to be estimated with an `estimated_params` line, `dsge_var=Inf`: the DSGE model alone). The VAR has `dsge_varlag` lags
-# and a constant. As in Dynare the sample size in the formulas is `nobs + dsge_varlag` (`dataset_.nobs` after makedataset added
-# the initial conditions), although the VAR is fitted on `nobs` observations.
+# and a constant. The sample size in the formulas is `nobs`, the observations the VAR is fitted on; Dynare uses `nobs + dsge_varlag`
+# (`dataset_.nobs` after makedataset added the initial conditions): `replicate_dynare_bugs` (`dsge-var-sample-size`).
 
 
 
@@ -33,6 +33,13 @@ function dsge_var_check(est::Estimation)
     haskey(o, "nl") && throw(EstimationError("DSGE-VAR with order=2 is not supported"))
     nothing
 end
+
+"""
+The sample size of the formulas of `dsge_var_likelihood.m`: Dynare takes `dataset_.nobs`, which makedataset has increased by the
+`dsge_varlag` initial conditions, although `var_sample_moments.m` fits the VAR on the observations after them (`nobs` rows)
+(`dsge-var-sample-size`); corrected by default: the number of observations the VAR is fitted on.
+"""
+_dvar_T(est::Estimation, nlag::Int) = dynare_bug("dsge-var-sample-size", _model_replicate_bugs(est.model)) ? est.nobs + nlag : est.nobs
 
 "`var_sample_moments.m` with a constant: `(mYY, mYX, mXX)` from `data` (T_all x n) whose first `nlag` rows are initial conditions."
 function dvar_sample_moments(data::AbstractMatrix, nlag::Int)
@@ -82,7 +89,7 @@ function _dvar_precheck(est::Estimation, theta)
     _dvar_moments(est)
     o = est.options
     n = length(est.varobs); k = n * Int(o["dsge_varlag"]) + 1
-    TT = est.nobs + Int(o["dsge_varlag"])
+    TT = _dvar_T(est, Int(o["dsge_varlag"]))
     lam = dvar_weight(est, theta)
     if lam < (k + n) / TT
         est.last_info = "dsge_prior_weight is below (number of VAR parameters + observables) / T (info 51)"
@@ -104,7 +111,7 @@ function dsge_var_terms(est::Estimation, theta, ys, T, R, Q, mf)
     mYY, mYX, mXX = _dvar_moments(est)
     nlag = Int(o["dsge_varlag"])
     n = length(mf); k = n * nlag + 1
-    TT = est.nobs + nlag
+    TT = _dvar_T(est, nlag)
     lam = dvar_weight(est, theta)
     c = ys[est.obs_decl]
     o["loglinear"] && (c = _mlog.(c))
@@ -294,7 +301,7 @@ function dsge_var_irf_draw(est::Estimation, theta::AbstractVector, rng, periods:
     nvobs = length(est.varobs)
     nexo = length(m.exo_names)
     k = nvobs * nlag + 1
-    TT = est.nobs + nlag
+    TT = _dvar_T(est, nlag)
     lam = dvar_weight(est, theta)
     r = dsge_var_posterior(est, theta)
     SIG, PHI, iXX = r.SIGMA_u_tilde, r.PHI_tilde, r.iXX

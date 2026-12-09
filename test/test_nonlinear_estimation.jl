@@ -300,6 +300,7 @@ end
         "estimation(order=2, datafile=nl_rbc_data, nobs=50, number_of_particles=1000, filter_algorithm=apf, resampling_method=stratified, particle_filter_options=('unscented_alpha', 0.5),")
     write(joinpath(d, "nl_rbc.mod"), txt)
     m = quiet(() -> J.Model(J.run_preprocessor(joinpath(d, "nl_rbc.mod"))))
+    m.matlab_options["replicate_dynare_bugs"] = true     # the reference is Dynare's (particle-apf-student-weights, particle-stratified-resampling)
     est = Estimation(m; particle_rng=:octave)
     po = est.options["particle"]
     @test (po.filter_algorithm, po.number_of_particles, po.resampling_method, po.unscented_alpha) == ("apf", 1000, "stratified", 0.5)

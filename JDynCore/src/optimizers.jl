@@ -295,7 +295,11 @@ in each iteration). `fcn(x) -> (fval, info, penalty, contributions)` where `cont
 `TolGstep` (NaN: `ftol`).
 """
 function newrat(fcn, x::AbstractVector, lb::AbstractVector, ub::AbstractVector; ftol=1e-5, nit=1000, htol=NaN, htol_rel=NaN,
-                robust=false, gradient_epsilon=1e-6)
+                robust=false, gradient_epsilon=1e-6, scorefcn=nothing)
+    # analytic_derivation (newrat.m with analytic_derivation = 1): `scorefcn(x) -> (fval, info, penalty, gg, hh)`, dsge_likelihood's
+    # analytic gradient and outer-product Hessian (analytic_Hessian = 'opg'), returned through penalty_objective_function
+    analytic = scorefcn !== nothing
+    apen(z, pen) = (r = scorefcn(z); (r[2] != 0 ? pen + r[3] : r[1], r[2] == 0 ? 1 : 0, Vector{Float64}(vec(r[4])), r[5]))
     penalty = 1e8
     fcount = 0
     nx = length(x)
@@ -305,17 +309,27 @@ function newrat(fcn, x::AbstractVector, lb::AbstractVector, ub::AbstractVector; 
     hi = _HessInfo(fill(Float64(gradient_epsilon), nx), gstep_crit, Float64(htol_rel), robust)
     htol_base = max(1e-7, gstep_crit)
     gtol = 1e-3
-    fval0, exit_flag, _ = _penalty_full(fcn, x, penalty)
+    if analytic
+        fval0, exit_flag, gg, hh = apen(x, penalty)
+    else
+        fval0, exit_flag, _ = _penalty_full(fcn, x, penalty)
+        hh = nothing
+    end
     fcount += 1
     exit_flag == 0 && return x, nothing, nothing, fval0, nothing, 0, fcount, -2, "Bad initial parameter.", hi
     opg = true
-    penalty = fval0
-    dum, gg, htol0, igg, hhg, h1, fc = _mr_hessian(fcn, x, penalty, 0, htol_base, hi, lb, ub)
-    fcount += fc
-    hh = hhg
-    if isempty(dum)
-        opg = false
-        igg = 1e-4 * Matrix{Float64}(I, nx, nx)
+    dum = Float64[]
+    if hh === nothing
+        penalty = fval0
+        dum, gg, htol0, igg, hhg, h1, fc = _mr_hessian(fcn, x, penalty, 0, htol_base, hi, lb, ub)
+        fcount += fc
+        hh = hhg
+        if isempty(dum)
+            opg = false
+            igg = 1e-4 * Matrix{Float64}(I, nx, nx)
+        end
+    else
+        hh = Matrix{Float64}(hh); hhg = hh; igg = oinv(hh); h1 = Float64[]; htol0 = htol_base
     end
     H = igg
     fvals = [fval0]
@@ -347,7 +361,7 @@ function newrat(fcn, x::AbstractVector, lb::AbstractVector, ub::AbstractVector; 
         if length(ig_pos) < nx
             ggx .= 0.0
             ggx[ig_pos] = gg[ig_pos]
-            hhx = opg ? reshape(dum, nx, nx) : hh
+            hhx = (analytic || !opg) ? hh : reshape(dum, nx, nx)
             iggx = Matrix{Float64}(I, nx, nx)
             iggx[ig_pos, ig_pos] = oinv(hhx[ig_pos, ig_pos])
             _, x0, fc, _ = _csminit(fcn, x0, penalty, fval, ggx, false, iggx)     # as Dynare: fval is not updated
@@ -385,8 +399,15 @@ function newrat(fcn, x::AbstractVector, lb::AbstractVector, ub::AbstractVector; 
         if fvals[icount] - fval < ftol
             message = "No further improvement is possible!"
             check = true
+            if analytic
+                _, _, gg, hh = apen(xparam1, penalty); fcount += 1
+                hhg = hh; H = oinv(hh)
+            end
         else
-            if _onorm(xs[icount] - xparam1) > 1e-12
+            if analytic
+                _, _, gg, hh = apen(xparam1, penalty); fcount += 1
+                hhg = hh; H = oinv(hh)
+            elseif _onorm(xs[icount] - xparam1) > 1e-12
                 dum, gg, htol0, igg, hhg, h1, fc = _mr_hessian(fcn, xparam1, penalty, 0, htol_base, hi, lb, ub)
                 fcount += fc
                 isempty(dum) && (opg = false)

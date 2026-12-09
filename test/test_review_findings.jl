@@ -36,6 +36,7 @@ end
             shocks; var e = 0.01; end;
             steady;
             """)
+        m.matlab_options["replicate_dynare_bugs"] = true      # Dynare's values (dynare-solve-block-columns)
         ys, _ = steady_state(m)
         @test isapprox(ys, [0.2, 0.7328416548961019]; rtol=1e-8)        # oo_.steady_state of Dynare 7.2
         sol = first_order(m)
