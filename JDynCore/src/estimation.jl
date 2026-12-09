@@ -578,6 +578,8 @@ mutable struct Estimation
     H0::Matrix{Float64}
     corrME0::Matrix{Float64}           # declared M_.Correlation_matrix_ME
     calibrated_cov_ME::Vector{Tuple{Int,Int}}   # calibrated off-diagonal entries of M_.H that are not estimated (i > j)
+    Corr_decl::Matrix{Float64}         # M_.Correlation_matrix as the preprocessor leaves it (identity plus `corr` statements)
+    calibrated_cov::Vector{Tuple{Int,Int}}      # estim_params_.calibrated_covariances: entries of Sigma_e kept at their value (i > j)
     Q_check::Vector{Int}
     H_check::Vector{Int}
     restrict::Vector{Int}              # declaration indices of the filter states
@@ -740,7 +742,7 @@ function Estimation(m::Model; data=nothing, allow_unsupported::Bool=false, state
     end
     obs_decl = Int[m.ie[v] for v in varobs]
     est = Estimation(m, opts, varobs, obs_decl, String[], Float64[], Float64[], Float64[], Prior(Int[], Float64[], Float64[]),
-                     Float64[], 0, (vx=Any[], vn=Any[], cx=Any[], cn=Any[], p=Any[]), zeros(0, 0), zeros(0, 0), zeros(0, 0), zeros(0, 0), Tuple{Int,Int}[],
+                     Float64[], 0, (vx=Any[], vn=Any[], cx=Any[], cn=Any[], p=Any[]), zeros(0, 0), zeros(0, 0), zeros(0, 0), zeros(0, 0), Tuple{Int,Int}[], zeros(0, 0), Tuple{Int,Int}[],
                      Int[], Int[], Int[], Int[], Int[], Int[], trues(0), nothing, zeros(0, 0), zeros(0, 0), 0, nothing, 1,
                      unsupported, "", "", 0, nothing, nothing)
     _setup_parameters!(est)
@@ -917,6 +919,23 @@ function _setup_parameters!(est::Estimation)
         C[i, i] = 1.0
     end
     est.Sigma_e0, est.corr0 = S, C
+    # check_for_calibrated_covariances.m (called with ncx > 0 only): the calibrated off-diagonal entries of Sigma_e that are not estimated
+    # keep their value; set_all_parameters.m rebuilds Sigma_e from the standard deviations and M_.Correlation_matrix (identity plus `corr`
+    # statements), so with only standard deviations estimated Dynare drops the covariances a `corr` statement did not set
+    # (`check-calibrated-covariances-no-correlation`): corrected by default, they keep their value
+    est.Corr_decl = copy(declared_correlation_matrix(m))
+    est.calibrated_cov = let est_cx = Set(Set(k) for (_, k, _) in cx),
+        calibrated = Tuple{Int,Int}[(i, j) for i in axes(S, 1) for j in 1:i-1 if S[i, j] != 0 && !(Set((i, j)) in est_cx)]
+        if !isempty(cx)
+            calibrated
+        elseif !isempty(vx)
+            sd0 = sqrt.(diag(S))
+            lost = Tuple{Int,Int}[(i, j) for (i, j) in calibrated if !isapprox(S[i, j], est.Corr_decl[i, j] * sd0[i] * sd0[j]; rtol=1e-12, atol=0)]
+            !isempty(lost) && !dynare_bug("check-calibrated-covariances-no-correlation", _model_replicate_bugs(m)) ? lost : Tuple{Int,Int}[]
+        else
+            Tuple{Int,Int}[]
+        end
+    end
     pp = length(est.varobs)
     for (name, _) in m.measurement_errors
         name in est.varobs || throw(EstimationError("measurement error on $name, which is not an observed variable"))
@@ -1015,7 +1034,7 @@ covariances(est::Estimation, theta::AbstractVector) = _covariances(est, theta)[1
 "`(Sigma_e, H, Correlation_matrix_ME)` implied by `theta` (the last as `set_all_parameters.m` stores it)."
 function _covariances(est::Estimation, theta::AbstractVector)
     g = est.groups
-    Q, C = copy(est.Sigma_e0), copy(est.corr0)
+    Q, C = copy(est.Sigma_e0), copy(est.Corr_decl)
     H, CH = copy(est.H0), copy(est.corrME0)
     o = 0
     # set_all_parameters.m: Sigma_e(k,k) = xparam1(i)^2 (Octave's scalar ^ is pow), then diag(sqrt(diag(Sigma_e)))*C*diag(sqrt(...)),
@@ -1038,6 +1057,9 @@ function _covariances(est::Estimation, theta::AbstractVector)
     if !isempty(g.vx) || !isempty(g.cx)
         sd = sqrt.(diag(Q))
         Q = (sd .* C) .* sd'
+        for (k1, k2) in est.calibrated_cov              # estim_params_.calibrated_covariances
+            Q[k1, k2] = Q[k2, k1] = est.Sigma_e0[k1, k2]
+        end
     end
     if !isempty(g.vn) || !isempty(g.cn)
         sd = sqrt.(diag(H))
