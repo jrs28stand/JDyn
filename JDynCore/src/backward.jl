@@ -465,6 +465,66 @@ bi!("simul_backward_model") do I, a, nout
     Any[sim, err][1:max(nout, 1)]
 end
 
+# `decomposition = shock_decomposition_backward(simulations, initialconditions, shocklist[, endograph[, use_shock_groups]])`
+# (matlab/backward/shock_decomposition_backward.m, +backward_model/shock_decomposition.m): the shocks (or the groups of a `shock_groups` block)
+# are switched off one after the other, last of the list first, and the simulation is repeated from the same initial conditions; the
+# contribution of an entry is the change of the paths. Every repetition is a `simul_backward_model` call, so oo_.endo_simul and oo_.exo_simul
+# are left as the last call wrote them. Returns an array endo_nbr x length(shocklist) x periods. The figures of `endograph` (and the TeX file)
+# are not drawn.
+bi!("shock_decomposition_backward") do I, a, nout
+    _nargs(a, 3, 5, "shock_decomposition_backward")
+    ws = _pfo_ws(I)
+    m = ws.model
+    sims, init, shocklist = a[1], a[2], a[3]
+    (sims isa MDseries && init isa MDseries) || merr("shock_decomposition_backward: the first two arguments must be dseries objects")
+    shocklist isa Cell || merr("shock_decomposition_backward: the shock list must be a cell array of strings")
+    length(a) >= 4 && a[4] isa Cell && !isempty(a[4].items) &&
+        warn_once(m, "shock_decomposition_backward: the figures of the variables in the fourth argument are not drawn")
+    ugroups = length(a) >= 5 ? String(a[5]) : "default"
+    names = String.(shocklist.items)
+    n0 = size(init.data, 1)
+    nper = size(sims.data, 1) - n0
+    nper > 0 || merr("shock_decomposition_backward: the simulations do not extend the initial conditions")
+    innov = zeros(nper, m.n_exo)
+    for (i, nm) in enumerate(m.exo_names)
+        j = findfirst(==(nm), sims.name)
+        j === nothing && merr("shock_decomposition_backward: the exogenous variable $nm is not in the simulations")
+        innov[:, i] = sims.data[n0+1:end, j]
+    end
+    dec = fill(NaN, m.n_endo, length(names), nper)
+    endo_cols(d) = [(j = findfirst(==(nm), d.name); j === nothing ? merr("shock_decomposition_backward: the variable $nm is not in the simulations") : j) for nm in m.endo_names]
+    simulations = _ds_with_aux(ws, sims)
+    for i in length(names):-1:1
+        if names[i] in m.exo_names
+            innov[:, findfirst(==(names[i]), m.exo_names)] .= 0.0
+        else
+            grp = try
+                shock_groups(m, ugroups)
+            catch e
+                e isa SmootherError && merr("Unknown shock_groups block: $ugroups")
+                rethrow()
+            end
+            k = findfirst(p -> p.first == names[i], grp)
+            k === nothing && merr("Unknown shock group: $(names[i])")
+            for sh in grp[k].second
+                j = findfirst(==(sh), m.exo_names)
+                j === nothing && merr("shock_decomposition_backward: unknown shock $sh in group $(names[i])")
+                innov[:, j] .= 0.0
+            end
+        end
+        sim_new, err = try
+            simul_backward_model(ws, nper; innovations=copy(innov), initialconditions=init)
+        catch e
+            e isa BackwardError && merr(e.msg)
+            rethrow()
+        end
+        sim_new = _ds_with_aux(ws, sim_new)
+        dec[:, i, :] = (simulations.data[n0+1:end, endo_cols(simulations)] .- sim_new.data[n0+1:end, endo_cols(sim_new)])'
+        simulations = sim_new
+    end
+    Any[ndret(dec)][1:max(nout, 1)]
+end
+
 bi!("simul_backward_nonlinear_model", "simul_backward_linear_model") do I, a, nout
     length(a) in (5, 6) || merr("simul_backward_*_model: expected (initialconditions, samplesize, options_, M_, oo_[, innovations])")
     BUILTINS["simul_backward_model"](I, Any[a[1], a[2]], nout)
