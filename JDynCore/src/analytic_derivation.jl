@@ -2006,3 +2006,248 @@ function analytic_hessian_full(est::Estimation, theta::AbstractVector; o::_ADOps
     _, d2lnprior = _ad_dlogprior(est.prior, theta; second=true)
     Hess - Matrix(Diagonal(d2lnprior))
 end
+
+# ------------------------------------------------------------------------------------------ fmincon (optim 1.6.2), lm_feasible backend
+# Dynare's mode_compute = 1 under Octave with analytic_derivation: dynare_minimize_objective.m replaces the options by
+# optimset('GradObj','on','TolX',1e-7) (then optim_opt), so fmincon (optim package 1.6.2) runs its default backend
+# __lm_feasible__ (Levenberg-Marquardt / BFGS with Bard's pivoting for the active bound constraints, TolFun 1e-6, MaxIter 20)
+# with the analytic gradient. Ported from fmincon.m, private/__lm_feasible__.m, cpiv_bard.m and gjp.m (Copyright (C) 2009-2018
+# Olaf Till and others, GPL-3.0-or-later) for bound constraints only; Octave's operations in Octave mode.
+
+"`gjp.m`: Gauss-Jordan pivot of `m` on element (k, l)."
+function _gjp(m::Matrix{Float64}, k::Int, l::Int=k)
+    m = copy(m)
+    p = m[k, l]
+    p == 0 && throw(EstimationError("fmincon (cpiv_bard): pivot is zero"))
+    cols = [j for j in axes(m, 2) if j != l]
+    rows = [i for i in axes(m, 1) if i != k]
+    m[k, cols] = m[k, cols] ./ p
+    m[rows, cols] = m[rows, cols] - m[rows, l] * m[k, cols]'          # outer product: single products
+    m[rows, l] = -m[rows, l] ./ p
+    m[k, l] = 1 / p
+    m
+end
+
+"`cpiv_bard.m` (`incl` a logical vector): returns (lb, idx, ridx, m)."
+function _cpiv_bard(v::Vector{Float64}, m::Matrix{Float64}, incl::AbstractVector{Bool})
+    n = length(v)
+    inc = findall(incl)
+    nincl = setdiff(1:n, inc)
+    sgn = ones(n)
+    if length(inc) == n
+        sgn = -sgn
+        m = _ad_inv_lm(m)
+        m = hcat(m, _sq(m, v))
+    else
+        m = hcat(m, v)
+        for id in inc
+            sgn[id] = -sgn[id]
+            m = _gjp(m, id)
+        end
+    end
+    nz = eps()
+    nl = 100 * n
+    ready = isempty(nincl)
+    while !ready && nl > 0
+        vals = sgn[nincl] .* m[nincl, end]
+        vm, idm = findmin(vals)
+        if vm >= -nz
+            ready = true
+        else
+            idm = nincl[idm]
+            sgn[idm] = -sgn[idm]
+            m = _gjp(m, idm)
+            nl -= 1
+        end
+    end
+    ready || throw(EstimationError("fmincon (cpiv_bard): not successful"))
+    idx = sgn .< 0
+    lb = -m[idx, end]
+    ridx = .!idx .& (abs.(m[:, end]) .<= nz)
+    lb, idx, ridx, m
+end
+_ad_inv_lm(m) = octave_exact() ? oinv(Matrix{Float64}(m)) : inv(Matrix{Float64}(m))
+
+"Octave's `[V, L] = eig (M)` of a real matrix, real parts: dsyev for an exactly symmetric M, else dgeevx with balancing."
+function _oeig_real(M::Matrix{Float64})
+    n = size(M, 1)
+    if !octave_exact() || !ref_available()
+        F = issymmetric(M) ? eigen(Symmetric(M)) : eigen(M)
+        return real.(F.values), real.(F.vectors)
+    end
+    if M == M'
+        A = copy(M); w = zeros(n); info = Ref{Int32}(0); wq = zeros(1)
+        ccall(_rsym(:dsyev_), Cvoid, (Ref{UInt8}, Ref{UInt8}, _BI, Ptr{Float64}, _BI, Ptr{Float64}, Ptr{Float64}, _BI, Ptr{Int32}, Csize_t, Csize_t),
+              UInt8('V'), UInt8('U'), n, A, n, w, wq, -1, info, 1, 1)
+        lw = max(1, Int(wq[1]))
+        ccall(_rsym(:dsyev_), Cvoid, (Ref{UInt8}, Ref{UInt8}, _BI, Ptr{Float64}, _BI, Ptr{Float64}, Ptr{Float64}, _BI, Ptr{Int32}, Csize_t, Csize_t),
+              UInt8('V'), UInt8('U'), n, A, n, w, zeros(lw), lw, info, 1, 1)
+        info[] == 0 || throw(EstimationError("fmincon: eig failed"))
+        return w, A
+    end
+    A = copy(M); wr = zeros(n); wi = zeros(n); vl = zeros(1, 1); vr = zeros(n, n)
+    ilo = Ref{Int32}(0); ihi = Ref{Int32}(0); scale = zeros(n); abnrm = Ref(0.0); rce = zeros(n); rcv = zeros(n)
+    iwork = zeros(Int32, max(1, 2n - 2)); info = Ref{Int32}(0); wq = zeros(1)
+    sig = (Ref{UInt8}, Ref{UInt8}, Ref{UInt8}, Ref{UInt8}, _BI, Ptr{Float64}, _BI, Ptr{Float64}, Ptr{Float64}, Ptr{Float64}, _BI,
+           Ptr{Float64}, _BI, Ptr{Int32}, Ptr{Int32}, Ptr{Float64}, Ptr{Float64}, Ptr{Float64}, Ptr{Float64}, Ptr{Float64}, _BI,
+           Ptr{Int32}, Ptr{Int32}, Csize_t, Csize_t, Csize_t, Csize_t)
+    ccall(_rsym(:dgeevx_), Cvoid, sig, UInt8('B'), UInt8('N'), UInt8('V'), UInt8('N'), n, A, n, wr, wi, vl, 1, vr, n, ilo, ihi,
+          scale, abnrm, rce, rcv, wq, -1, iwork, info, 1, 1, 1, 1)
+    lw = max(1, Int(wq[1]))
+    ccall(_rsym(:dgeevx_), Cvoid, sig, UInt8('B'), UInt8('N'), UInt8('V'), UInt8('N'), n, A, n, wr, wi, vl, 1, vr, n, ilo, ihi,
+          scale, abnrm, rce, rcv, zeros(lw), lw, iwork, info, 1, 1, 1, 1)
+    info[] == 0 || throw(EstimationError("fmincon: eig failed"))
+    V = copy(vr)
+    j = 1
+    while j <= n                       # a complex pair: v_j = vr(:,j) + i vr(:,j+1), v_{j+1} its conjugate; real parts
+        if wi[j] != 0 && j < n
+            V[:, j+1] = vr[:, j]
+            j += 2
+        else
+            j += 1
+        end
+    end
+    wr, V
+end
+
+"""
+    fmincon_lm_feasible(f, g, x0, lb, ub; ftol=1e-6, maxiter=20) -> (p, objf, cvg, niter, nobjf)
+
+The optim package's `fmincon(f, x0, [], [], [], [], lb, ub, [], optimset('GradObj','on', ...))` with its default backend
+`__lm_feasible__` (bound constraints only, the bounds' finite entries as linear constraints, lower first). `f(p)` the objective,
+`g(p)` its gradient.
+"""
+function fmincon_lm_feasible(f, g, x0::AbstractVector, lbound::AbstractVector, ubound::AbstractVector; ftol::Real=1e-6, maxiter=nothing)
+    oct = octave_exact()
+    mul(A, B) = oct ? _sq(Matrix{Float64}(A), B) : A * B
+    pin = Vector{Float64}(x0)
+    n = length(pin)
+    lbound = Vector{Float64}(lbound); ubound = Vector{Float64}(ubound)
+    any(lbound .> ubound) && throw(EstimationError("fmincon: some lower bounds larger than upper bounds"))
+    lidx = findall(!=(-Inf), lbound); uidx = findall(!=(Inf), ubound)
+    E = Matrix{Float64}(I, n, n)
+    mc = hcat(E[:, lidx], -E[:, uidx])                    # mc' * p + vc >= 0
+    vc = vcat(-lbound[lidx], ubound[uidx])
+    n_lcstr = length(vc)
+    eq_idx = falses(n_lcstr)
+    niter = maxiter === nothing ? 20 : Int(maxiter)
+    any((pin .< lbound) .| (pin .> ubound)) && throw(EstimationError("fmincon: Initial parameters violate constraints."))
+    fixed = lbound .== ubound
+    all(fixed) && throw(EstimationError("fmincon: no free parameters"))
+    nz = 200 * eps()
+    small = sqrt(eps())
+    p = copy(pin); pbest = copy(pin)
+    vf = fbest = Float64(f(pin))
+    it = 0; nobjf = 1; done = false
+    ll = 1.0
+    ltab = [0.1, 1, 1e2, 1e4, 1e6]
+    chgprev = fill(Inf, n)
+    df = Float64[]
+    c_act = falses(n_lcstr)
+    A = Matrix{Float64}(I, n, n); bfgsA = copy(A)
+    chg = zeros(n); lb = Float64[]; bidx = falses(0)
+    cvg = 0
+    skipped = false
+    vf_chg = NaN
+    dca = zeros(n, 0); dcat = zeros(0, n); a_eq_idx = falses(0)
+    l = ll
+    while !done
+        it += 1
+        old_df = df
+        df = Vector{Float64}(vec(g(p)))
+        v_cstr = n_lcstr > 0 ? (oct ? _sqvt(p, mc) : mc' * p) + vc : Float64[]
+        old_c_act = c_act; old_dca = dca
+        c_act = (v_cstr .< nz) .| eq_idx
+        if any(c_act)
+            dcat = Matrix(mc[:, c_act]'); dcat[:, fixed] .= 0
+            dca = Matrix(dcat')
+            a_eq_idx = eq_idx[c_act]
+        else
+            dca = zeros(n, 0)
+        end
+        if it > 1 && any(!=(0), chg)
+            y = df - old_df                                   # dch = 0: linear constraints have constant derivatives
+            sAs = oct ? _sqdot(_sqvt(chg, bfgsA), chg) : dot(chg, bfgsA * chg)
+            cy = oct ? _sqdot(chg, y) : dot(chg, y)
+            if cy >= 0.2 * sAs
+                th = 1.0
+            else
+                nom1 = 0.8 * sAs
+                den1 = sAs - cy
+                abs(den1) < nom1 * small && (cvg = -4; break)
+                th = nom1 / den1
+            end
+            Ac = mul(bfgsA, chg)
+            r = th .* y .+ (1 - th) .* Ac
+            nom2 = r * r'; nom3 = Ac * Ac'
+            den2 = oct ? _sqdot(chg, r) : dot(chg, r)
+            (all(abs(den2) .< nom2 .* small) || all(abs(sAs) .< nom3 .* small)) && (cvg = -4; break)
+            bfgsA = bfgsA + (nom2 ./ den2 - nom3 ./ sAs)
+            it > 2 && (A = bfgsA)
+        end
+        Binv = diag(A)
+        zi = Binv .== 0
+        Binv[.!zi] = 1 ./ sqrt.(abs.(Binv[.!zi]))
+        Binv[zi] .= 1
+        M = (Binv .* A) .* Binv'                              # diag * A * diag: one product per element, left to right
+        L, V = _oeig_real(Matrix{Float64}(M))
+        nminL = -minimum(L) * 1.1 / ltab[1]
+        G = Binv .* V
+        fgoal = vf - (abs(vf) + sqrt(eps())) * ftol
+        for lt in ltab
+            ll = max(ll, nminL)
+            l = max(1e-7, ll * lt)
+            R = mul(G .* (1 ./ (L .+ l))', Matrix(G'))
+            if any(c_act)
+                tp = mul(dcat, R)
+                lb, bidx, ridx, _ = _cpiv_bard(-mul(tp, df), mul(tp, dca), a_eq_idx)
+                chg = mul(R, mul(dca[:, bidx], lb) - df)
+                c_inact = .!c_act
+            else
+                chg = mul(-R, df)
+                lb = Float64[]; bidx = falses(0)
+                c_inact = trues(n_lcstr)
+            end
+            k = 1.0
+            mcit = Matrix(mc[:, c_inact]'); vci = vc[c_inact]
+            hstep = size(mcit, 1) > 0 ? mul(mcit, chg) : Float64[]
+            idx = hstep .< 0
+            if any(idx)
+                k = min(1.0, minimum(-(vci[idx] + mul(mcit[idx, :], p)) ./ hstep[idx]))
+            end
+            chg = k .* chg
+            aprec = zeros(n)                                  # fract_prec 0: aprec = 0 .* (abs(pbest) + 0)
+            if any(abs.(chg) .> 0.1 .* aprec)
+                skipped = false
+                p_chg = p + chg
+                li = p_chg .< lbound; ui = p_chg .> ubound
+                p_chg[li] = lbound[li]; p_chg[ui] = ubound[ui]
+                chg[li] = p_chg[li] - p[li]; chg[ui] = p_chg[ui] - p[ui]
+                vf_chg = Float64(f(p_chg))
+                nobjf += 1
+                vf_chg < fbest && (pbest = p_chg; fbest = vf_chg)
+                if vf_chg < fgoal
+                    p = p_chg; vf = vf_chg
+                    break
+                end
+            else
+                skipped = true
+                break
+            end
+        end
+        ll = l
+        aprec = zeros(n)
+        if skipped
+            cvg = 2; done = true
+        elseif vf_chg >= fgoal
+            cvg = 3; done = true
+        elseif all(abs.(chg) .<= aprec) && all(abs.(chgprev) .<= aprec)
+            cvg = 2; done = true
+        elseif it == niter
+            cvg = 0; done = true
+        else
+            chgprev = chg
+        end
+    end
+    pbest, fbest, cvg, it, nobjf
+end
