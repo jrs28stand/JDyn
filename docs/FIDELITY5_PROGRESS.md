@@ -71,6 +71,8 @@ All fixed by fidelity4/ports4/ports5/fidelity5 except optimizers/fs2000_3 (analy
 deterministic_simulations/pfwee_learnt_in_dseries (pf class, ports5's area). Remaining partials are TeX/graphics files, the excluded
 BVAR toolbox and pruned.* of AnSchorfheide_pruned_state_space (not wrong files).
 
+## Full suite (head 45ac92e + this log): all passed, SUITE-RC 0 (/tmp/fid5-suite.log)
+
 ## Post-merge check (after merging origin/main 815a74c, single ids)
 match: occbin/filter/NKM_0_std_shocks, estimation/hssmc/dsge_base_hssmc, particle/dsge_base_HSSMC, estimation/fs2000_init_from_previous,
 estimation/system_prior_restriction/Gali_2015, examples/estimation/gali_2015, kalman_initial_state/fs2000_kalman_initial,
