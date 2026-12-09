@@ -31,3 +31,7 @@ Branch ports4 from 175400c. Items per task list; status below.
 
 ## Item 7c (model_diagnostics/example2_block_model_diag)
 - model(block) without bytecode now follows evaluate_steady_state.m's block branch (time_recursive.jl `_block_steady`): dynare_solve per block on the preprocessor's +fname/+block/static_<b>.m, then the block evaluated; before, the whole static model went through solve_algo 4. Added the interpreter builtin getPowerDeriv (the block files call it). Acceptance: example2_block_model_diag match (y=0.07759, k=2.4055, b=0); regression matches: rbc_det1, ramst_block_mfs1, ramst_static_tag_block, walsh1_ssm_block, steady_state_operator/block.
+
+## Item 8 (Ramsey)
+- ramsey_histval: shocks(overwrite) did not clear M_.det_shocks (the driver writes `M_.det_shocks = struct([])`), so the later evaluate_planner_objective used the u(1)=1 of the first block as initial shock. Cleared in `_shocks!` (model.jl). Acceptance: match.
+- ramsey_ex_aux: NOT done (skewness 7.9e-6, kurtosis 8e-8, autocorr 7e-8 only; Octave SPQR path in the sparse solve of the aux variables; no first divergence located within the time box).
