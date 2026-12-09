@@ -224,6 +224,30 @@ function _pfo_solve!(m::Model, O::MStruct, oo::MStruct, params)
 end
 
 # ---------------------------------------------------------------------------------------------- expectation errors
+"""
+oo_.pfwee.controlled_paths_by_period: a `periods x periods` struct array (real time x informational time) of exogenize_id,
+endogenize_id, values and learnt_in; every element is stored, an empty one with 0x0 fields (setup.m's `struct(..., cell(periods, periods))`).
+"""
+function _pf_cp_grid(cps::Vector, T::Int)
+    g = Matrix{MStruct}(undef, T, T)
+    fld(v) = isempty(v) ? zeros(0, 0) : reshape(Float64.(v), 1, :)
+    for q in 1:T, p in 1:T
+        c = cps[q] === nothing ? PFCP() : cps[q][p]
+        e = MStruct()
+        e["exogenize_id"] = fld(c.exo_ids); e["endogenize_id"] = fld(c.endo_ids); e["values"] = fld(c.values); e["learnt_in"] = fld(c.learnt_in)
+        g[p, q] = e
+    end
+    g
+end
+
+"The solver's view of the grid (`cps[info_period][real_period]`), `nothing` when no element endogenizes anything."
+function _pf_cp_from_grid(g)
+    (g === nothing || !(g isa AbstractMatrix)) && return nothing
+    all(e -> isempty(e["endogenize_id"]), g) && return nothing
+    T = size(g, 1)
+    [[PFCP(Int.(vec(g[p, q]["exogenize_id"])), Int.(vec(g[p, q]["endogenize_id"])), Float64.(vec(g[p, q]["values"])), Int.(vec(g[p, q]["learnt_in"]))) for p in 1:T] for q in 1:T]
+end
+
 "perfect_foresight_with_expectation_errors_setup.m: oo_.pfwee and the initial guess."
 function _pfo_pfwee_setup!(m::Model, O::MStruct, oo::MStruct, params)
     T = _pfo_periods(O)
@@ -235,7 +259,7 @@ function _pfo_pfwee_setup!(m::Model, O::MStruct, oo::MStruct, params)
     info = MStruct()
     info["terminal_info"] = terminal
     info["shocks_info"] = shocks
-    info["controlled_paths_by_period"] = isempty(pws.cpaths) ? nothing : [_pf_cp_by_period(m, pws, T, ip) for ip in 1:T]
+    info["controlled_paths_by_period"] = _pf_cp_grid([_pf_cp_by_period(m, pws, T, ip) for ip in 1:T], T)
     oo["pfwee"] = info
     pws.det_shocks = []                       # the setup command builds the paths without the shocks
     endo, x = _pf_make_paths(m, pws, T)
@@ -271,7 +295,7 @@ function _pfo_pfwee_solve!(m::Model, O::MStruct, oo::MStruct, params; verbose::B
         oo["initial_steady_state"] = _col(ss0)
         oo["initial_exo_steady_state"] = _col(xss0)
     end
-    cps = oo["pfwee"]["controlled_paths_by_period"]
+    cps = _pf_cp_from_grid(oo["pfwee"]["controlled_paths_by_period"])
     cps === nothing || (const_len && merr("Options constant_simulation_length is incompatible with perfect_foresight_controlled_paths or shock_paths+exogenize block"))
     info_period, increment, share0 = 1, 0, nothing
     out = nothing

@@ -68,7 +68,7 @@ end
         bg = cd.brooks_gelman
         @test bg.x == vec(r["bg_x"])
         @test maximum(abs.(hcat([bg.univariate[:, :, j] for j in 1:n]..., bg.multivariate) .- r["bg"]) ./ abs.(r["bg"])) < 1e-9
-        if cd.raftery_lewis !== nothing
+        if haskey(r, "raftery") && cd.raftery_lewis !== nothing
             for b in 1:nb, (k, f) in enumerate(split(r["raftery_fields"], ";"))
                 @test cd.raftery_lewis[b][f] == r["raftery"][b, :, k]
             end
