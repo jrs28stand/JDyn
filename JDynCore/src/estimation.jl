@@ -672,7 +672,14 @@ function Estimation(m::Model; data=nothing, allow_unsupported::Bool=false, state
     opts["use_univariate_filters_if_singularity_is_detected"] = _est_flag(opts["use_univariate_filters_if_singularity_is_detected"])
     opts["lik_init"] = Int(opts["lik_init"])
     opts["kalman_algo"] = Int(opts["kalman_algo"])
-    opts["mode_compute"] = Int(opts["mode_compute"])
+    if opts["mode_compute"] isa AbstractString
+        # a user-defined optimiser (dynare_minimize_objective.m's `otherwise` branch): the .m file next to the .mod file; -1 stands for it
+        isfile(joinpath(m.mod_dir, opts["mode_compute"] * ".m")) || throw(EstimationError("mode_compute=$(opts["mode_compute"]): $(opts["mode_compute"]).m was not found next to the .mod file (Dynare: 'Optimization algorithm ... is unknown!')"))
+        opts["mode_compute_fun"] = String(opts["mode_compute"])
+        opts["mode_compute"] = -1
+    else
+        opts["mode_compute"] = Int(opts["mode_compute"])
+    end
     opts["presample"] = Int(opts["presample"])
     opts["mh_replic"] = Int(opts["mh_replic"])
     opts["mh_nblck"] = Int(opts["mh_nblck"])
@@ -1665,13 +1672,27 @@ function posterior_mode(est::Estimation; x0=est.x0, compute_hessian=nothing, mod
     for mode_compute in stages
         t_stage = time()
         stage_exit = NaN
-        allowed = get(_OPTIM_KEYS, mode_compute, nothing)
+        allowed = mode_compute == -1 ? String[] : get(_OPTIM_KEYS, mode_compute, nothing)
         allowed === nothing && throw(EstimationError("mode_compute=$mode_compute is not implemented (0, 2 annealing, 3 fminunc, 4 csminwel, 5 newrat, 7 fminsearch, 8 simplex, 9 cmaes, 10 simpsa, 101 solvopt are)"))
-        for k in keys(opt)
+        for k in (mode_compute == -1 ? () : keys(opt))
             # dynare_minimize_objective.m: an option the optimiser does not read (e.g. NumgradAlgorithm with newrat) only draws a warning
             k in allowed || @warn "optim option $k is not used by mode_compute=$mode_compute (Dynare warns 'Unknown option' and goes on; used: $(join(allowed, ", ")))"
         end
-        if mode_compute == 4
+        if mode_compute == -1
+            fcn = th -> (r = _dsge_likelihood(est, th); (r[1], r[2], r[3]))
+            call = matlab_function_caller(est.model.mod_dir)
+            outs = call(est.options["mode_compute_fun"], Any[JuliaObjective(fcn), ret(reshape(Float64.(x), :, 1))], 4)
+            xh = vec(Float64.(farr(outs[1])))
+            length(xh) == length(x) || throw(EstimationError("$(est.options["mode_compute_fun"]) returned $(length(xh)) parameters, expected $(length(x))"))
+            x = xh
+            ef = length(outs) >= 3 && !isempty(farr(outs[3])) ? Float64(scalar(outs[3])) : 0.0
+            success = ef in (0.0, 1.0, 3.0, 6.0, 7.0)
+            if length(outs) >= 4 && outs[4] isa MStruct
+                haskey(outs[4], "iterations") && (iters = Int(scalar(outs[4]["iterations"])))
+                haskey(outs[4], "funcCount") && (nfev = Int(scalar(outs[4]["funcCount"])))
+                msg = haskey(outs[4], "message") ? string(outs[4]["message"]) : "user optimiser"
+            end
+        elseif mode_compute == 4
             fcn = th -> (r = _dsge_likelihood(est, th); (r[1], r[2], r[3]))
             fh, xh, _, _, iters, nfev, retcode, msg = csminwel(fcn, x; crit=Float64(something(tol, get(opt, "TolFun", 1e-7))),
                 nit=Int(something(maxiter, get(opt, "MaxIter", 1000))), method=Int(get(opt, "NumgradAlgorithm", gradient_method)),
@@ -1805,6 +1826,26 @@ function posterior_mode(est::Estimation; x0=est.x0, compute_hessian=nothing, mod
         add_hessian!(est, out; hh=hh_given)
     end
     out
+end
+
+"The objective Dynare passes to a user-defined optimiser (`mode_compute` = a function name): `f(x) -> (fval, info, penalty)`."
+struct JuliaObjective
+    f::Function
+end
+
+# csminwel1.m as the MATLAB-level call of a user optimiser wrapper (tests/optimizers/optimizer_function_wrapper.m):
+# [fval, x, grad, hessian, itct, fcount, retcode, message] = csminwel1(objective, x0, H0, grad, crit, nit, numgrad, epsilon, verbose, save_files, ...)
+BUILTINS["csminwel1"] = function (I, a, nout)
+    length(a) >= 10 || merr("csminwel1: not enough input arguments")
+    obj = a[1]
+    obj isa JuliaObjective || throw(Unsupported("csminwel1 on an objective other than the estimation objective", "feature"))
+    isempty(farr(a[4])) || throw(Unsupported("csminwel1 with an analytic gradient (the user optimiser passes one)", "feature"))
+    x0 = vec(Float64.(farr(a[2])))
+    H0 = Matrix{Float64}(farr(a[3]))
+    fh, xh, gh, H, itct, fcount, retcode, msg = csminwel(obj.f, x0; H0=H0, crit=Float64(scalar(a[5])), nit=Int(scalar(a[6])),
+        method=Int(scalar(a[7])), epsilon=Float64(scalar(a[8])))
+    xh === nothing && return Any[ret(Float64(NaN)), ret(reshape(x0, :, 1)), ret(zeros(length(x0), 1)), ret(H0), 0.0, Float64(fcount), Float64(retcode), msg]
+    Any[ret(fh), ret(reshape(xh, :, 1)), ret(reshape(gh === nothing ? zeros(length(xh)) : gh, :, 1)), ret(H), Float64(itct), Float64(fcount), Float64(retcode), msg]
 end
 
 "Hessian, its inverse and the Laplace approximation at `mode.x`."
