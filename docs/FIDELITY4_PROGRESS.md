@@ -113,3 +113,6 @@ data-generating file in the same --ids run; checked before the merge: all 8 matc
   (mh_initialize_from_previous_mcmc not ported; MH_recover files not rerun).
 - analytic_derivation (optimizers/fs2000_3, fs2000_4 and fs2000_101's final estimations): needs an Octave-exact port of the analytic
   derivatives (pydyn: large). Decision for Jacob: port it, or accept as pydyn's analytic-score order difference was accepted (8 Dec).
+
+## Full suite (after the merge, head 16a67d0)
+`julia --project=. test/runtests.jl`: all passed, SUITE-RC 0 (/tmp/fid4-suite.log).
