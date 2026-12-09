@@ -173,13 +173,23 @@ function steady_state(m::Model; params=nothing, guess=nothing, tol=nothing, chec
     tol = tol === nothing ? Float64(get(so, "solve_tolf", DYNARE_TOLF)) : tol
     check = check === nothing ? !(get(so, "steadystate.nocheck", false) == true) : check
     honoured = Set(["solve_tolf", "steadystate.nocheck", "homotopy_mode", "homotopy_steps"])
-    Int(get(so, "solve_algo", 4)) in (2, 4, 9, 13, 14) && union!(honoured, ["solve_algo", "solve_tolx", "steady.maxit"])
+    Int(get(so, "solve_algo", 4)) in (2, 4, 9, 10, 13, 14) && union!(honoured, ["solve_algo", "solve_tolx", "steady.maxit"])
     warn_unused(m, "steady", honoured, "steady_state")
     params = params === nothing ? copy(m.params) : Vector{Float64}(params)
     x = exo === nothing ? exo_steady(m) : Vector{Float64}(exo)
     ys, params = _steady_state(m, params, guess, x; tolf=tol, algo=algo, tolx=tolx, maxit=maxit, asis=asis)
+    algo_used = algo === nothing ? Int(get(so, "solve_algo", solver_option(m, "solve_algo", 4))) : Int(algo)
     if check
-        res = maximum(abs, static_resid(m, ys, x, params); init=0.0)
+        r_chk = static_resid(m, ys, x, params)
+        if algo_used == 10 && has_complementarity(m)
+            # evaluate_steady_state.m: equations of variables sitting on a bound are not checked (fvec(eq_to_ignore) = 0)
+            lb, ub, ord = complementarity_conditions(m)
+            e = eps(Float64)
+            for i in 1:m.n_endo
+                (isfinite(lb[i]) || isfinite(ub[i])) && (ys[i] <= lb[i] + e || ys[i] >= ub[i] - e) && (r_chk[ord[i]] = 0.0)
+            end
+        end
+        res = maximum(abs, r_chk; init=0.0)
         res < tol || throw(SteadyStateError("steady state not found: max |residual| = $(round(res; sigdigits=4))"))
         res > 1e-8 && warn_once(m, "steady state accepted with max |residual| = $(round(res; sigdigits=2)) (tolerance $(round(tol; sigdigits=2)), as in Dynare); results are only that accurate")
     end
@@ -492,6 +502,16 @@ function _solve_static(m::Model, y0, x, params; tolf=DYNARE_TOLF, tolx=eps(Float
     f(y) = static_resid(m, y, x, params)
     jac(y) = static_jac(m, y, x, params)
     y0 = Vector{Float64}(y0)
+    if algo == 10
+        # options_.solve_algo = 10: Kanzow and Petra's lmmcp on the static model with the complementarity conditions
+        # (evaluate_steady_state.m, static_mcp_problem; the bounds come from static_complementarity_conditions)
+        lb, ub, ord = complementarity_conditions(m)
+        fun(z, jacflag) = (r = f(z); (r[ord], jacflag ? SparseArrays.sparse(jac(z)[ord, :]) : nothing))
+        z, F, flag, _ = lmmcp(fun, y0, lb, ub)
+        flag == 1 && all(isfinite, z) ||
+            throw(SteadyStateError("steady state not found with solve_algo=10 (lmmcp reports an error: Impossible to find the steady state)"))
+        return z
+    end
     if algo in (2, 9, 13, 14) || (asis && algo == 4)
         # Dynare's solvers as they are: no polishing, no fallback (an explicit solve_algo is the user's request)
         fs(y) = try; f(y); catch e; e isa DomainError ? fill(NaN, length(y)) : rethrow(); end

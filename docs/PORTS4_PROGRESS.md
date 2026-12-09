@@ -25,3 +25,6 @@ Branch ports4 from 175400c. Items per task list; status below.
 
 ## Item 7a (expectations/expectation_nested)
 - Cause: fill_auxiliary (steady.jl) assumed equation i defines auxiliary i and made two Gauss-Seidel sweeps; nested expectation() auxiliaries are listed against their dependency order and not in variable order, so AUX_EXPECT_LEAD_* stayed 0 in oo_.steady_state (Dynare: 1.3833, 0.6916, 0.6916). Now the defining equation is found by lhs name and sweeps run to convergence. Acceptance: expectation_nested match, expectation match.
+
+## Item 7b (lmmcp/SMOPEC)
+- steady(solve_algo=10) was warned about and replaced by solve_algo 4 (no bounds): d ran to -3e6. Now `_solve_static` runs the lmmcp port on the static model with the complementarity bounds (evaluate_steady_state.m / static_mcp_problem), and the post-solve residual check ignores equations of variables at a bound (dynare_solve.m eq_to_ignore). Acceptance: lmmcp/SMOPEC match. solve_algo=11 (PATH) remains unavailable.
