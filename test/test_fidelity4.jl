@@ -35,3 +35,32 @@ end
 """)
     @test with_logger(NullLogger()) do; cd(() -> JDyn.dynare("t.mod"), d); end !== nothing
 end
+
+@testset "item 2: <fname>_prior_restrictions.m in the objective, statistics-package normpdf (Gali_2015)" begin
+    # normpdf as the statistics package 1.6.3 computes it (Octave: num2hex(normpdf(kappa, 0.03, 0.02)) = 401ae52e0b4ab1e6)
+    kappa = reinterpret(Float64, 0x3fae761a8b3fa7fe)
+    r = JDyn.JDynCore.BUILTINS["normpdf"](nothing, Any[kappa, 0.03, 0.02], 1)
+    @test reinterpret(UInt64, only(JDyn.JDynCore.farr(r))) == 0x401ae52e0b4ab1e6
+    src = joinpath(FID4_TESTS, "estimation", "system_prior_restriction")
+    d = mktempdir()
+    for f in ("Gali_2015_prior_restrictions.m", "Gali_2015_PC_slope.m")
+        cp(joinpath(src, f), joinpath(d, f))
+    end
+    txt = read(joinpath(src, "Gali_2015.mod"), String)
+    txt = txt[1:findfirst("hh_fig=figure", txt)[1]-1] *
+          "estimation(datafile='sim_data',mode_compute=0,diffuse_filter,nobs=100,smoother);\n"
+    write(joinpath(d, "Gali_2015.mod"), txt)
+    prev = JDyn.set_octave_exact!(true)
+    try
+        ws = with_logger(NullLogger()) do
+            cd(() -> JDyn.dynare("Gali_2015.mod"; replicate_dynare_bugs=true, random=:octave), d)
+        end
+        est = ws.state[:est_last].est
+        @test est.prior_restrictions !== nothing
+        # Dynare 7.2 under Octave (traced dsge_likelihood, the second estimation's first call): fval at the initial values
+        fv = JDyn.JDynCore._dsge_likelihood(est, est.x0)[1]
+        @test reinterpret(UInt64, fv) == 0xc07be82f41a28c8c
+    finally
+        JDyn.set_octave_exact!(prev)
+    end
+end

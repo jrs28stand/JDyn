@@ -118,6 +118,8 @@ function _prior_posterior_function!(ws, st)
         (e === nothing || e.mc === nothing) && throw(ModelError("posterior_function needs the MCMC draws of an estimation with mh_replic > 0 in the same file"))
         X, _ = posterior_draws(e.est, e.mc; sub_draws=n, rng=dynare_rng(ws))
     else
+        isfile(joinpath(I.dir, ws.model.name * "_prior_restrictions.m")) &&
+            @warn "prior_function currently does not support endogenous prior restrictions. They will be ignored. Consider using a posterior_function with nobs=1."
         mlb, mub = prior_bounds(est.prior, est.options["prior_trunc"])
         rng = dynare_rng(ws)
         X = Matrix{Float64}(undef, n, est.n)
@@ -251,3 +253,36 @@ function _register_estimation_internals!()
     nothing
 end
 _register_estimation_internals!()
+
+"""
+dynare_estimation_init.m: when `<M_.fname>_prior_restrictions.m` is a file of the .mod file's folder, `options_.prior_restrictions.status = 1`
+and dsge_likelihood.m (dsge_conditional_likelihood_1.m, OccBin's likelihood) subtract
+`feval(routine, M_, dr, endo_steady_state, exo_steady_state, exo_det_steady_state, options_, dataset_, dataset_info)` from fval, with
+M_.params those dynare_resolve returned. non_linear_dsge_likelihood.m and dsge_var_likelihood.m do not call it (JDyn's paths for them
+return before the subtraction). The routine runs in the MATLAB interpreter; `dr`, `dataset_` and `dataset_info` are opaque (a routine
+that reads them is refused, not given other values).
+"""
+function _attach_prior_restrictions!(ws, est::Estimation)
+    sess = ws.model.session
+    sess === nothing && return est
+    I = sess.I
+    name = ws.model.name * "_prior_restrictions"
+    isfile(joinpath(I.dir, name * ".m")) || return est
+    sc = sess.sc
+    O = ws.options_
+    pr = get(O, "prior_restrictions", nothing)
+    pr isa MStruct || (pr = MStruct(); O.prior_restrictions = pr)
+    pr.status = 1.0
+    g(k, why) = get(sc.vars, k, DynareOpaque(k, why))
+    dr = DynareOpaque("dr", "the decision rules are not passed to $name.m")
+    est.prior_restrictions = (e, th) -> begin
+        M = set_all_parameters_value(ws, e, th)
+        M.params = _col(Float64.(solve(e, th)[4]))      # dynare_resolve's M_.params (a steady-state file may update them)
+        oo = ws.oo_
+        out = mcall(I, name, Any[M, dr, oo.steady_state, get(oo, "exo_steady_state", zeros(0, 0)), get(oo, "exo_det_steady_state", zeros(0, 0)),
+                                 O, g("dataset_", _EST_WHY), g("dataset_info", _EST_WHY)], 1, sc)
+        v = out isa AbstractVector ? (isempty(out) ? merr("$name: the routine returned no value") : out[1]) : out
+        Float64(v isa AbstractArray ? only(v) : v)
+    end
+    est
+end

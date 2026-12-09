@@ -14,3 +14,20 @@ Fix (src/matlab_driver.jl, src/results.jl): the builtin turns SteadyStateError/B
 under noprint it returns Dynare's info code (3/4/5/7, 20) as info(1) (was always 0); the one-argument form from a .mod file is an
 error as in Dynare 7.2 (`'options_' undefined`; the MATLAB driver keeps its one-argument convenience).
 Test: test/test_fidelity4.jl (item 1). Acceptance: decision_rules/ar_qz_test port-error -> match.
+
+## Item 2: estimation/system_prior_restriction/Gali_2015, examples/estimation/gali_2015 -- DONE
+Trace: traced Octave run (/tmp/fid4w/octrun.sh, fidelity3's dsge_likelihood wrapper in /tmp/fid3/dyn writing x, fval, likelihood,
+lnprior per call) against JDyn's `_OBJ_TRACE` (/tmp/fid4w/tools/t.jl, align.jl), the reference replay for the randg draws.
+1. Call 1: fval -10.7987 (JDyn) vs 10.7665 (Octave), likelihood and lnprior equal: JDyn ignored `Gali_2015_prior_restrictions.m`.
+   dynare_estimation_init.m sets options_.prior_restrictions when `<fname>_prior_restrictions.m` exists, and dsge_likelihood.m subtracts
+   the routine's value from fval (also dsge_conditional_likelihood_1.m and OccBin's path; not the nonlinear or DSGE-VAR likelihoods).
+   Fix: `Estimation.prior_restrictions` (src/estimation.jl `_minus_prior_restrictions`), attached under dynare() by
+   `_attach_prior_restrictions!` (src/estimation_internals.jl): the m-file runs in the interpreter with M_ at dynare_resolve's params,
+   oo_'s steady states, options_; dr/dataset_/dataset_info are opaque (a routine reading them is refused). prior_function prints
+   Dynare's warning that it ignores the restrictions.
+2. Then call 271/272: restriction value 1 ulp off: the interpreter's normpdf was exp(-z^2/2)/(sigma*sqrt(2pi)); the statistics package
+   1.6.3 computes (2*pi)^(-1/2)*exp(-x.^2/2)/sigma (glibc pow/exp). Fix: builtin normpdf as normpdf.m (both modes: the interpreter
+   follows Octave's operations).
+After: all 4622 Octave objective calls identical (JDyn has 4 more repeated evaluations of a point, skipped by the alignment).
+Acceptance: both ids wrong -> partial; every compared number matches, the only row left is convergence.raftery_lewis "no value from
+the port" (ports4's class). Tests: test_fidelity4.jl item 2 (normpdf bits, objective at x0 = Octave's 0xc07be82f41a28c8c).

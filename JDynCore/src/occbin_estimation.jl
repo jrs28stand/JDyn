@@ -176,7 +176,7 @@ function _occbin_likelihood(est::Estimation, theta::AbstractVector, with_lik)
         return Inf, info, ivf ? 1000.0 : 0.1, -LIK, lnprior, Float64[]
     end
     contrib = with_lik !== false ? res.lik[est.options["presample"]+1:end] : Float64[]
-    LIK - lnprior, 0, 0.0, -LIK, lnprior, contrib
+    _minus_prior_restrictions(est, theta, LIK - lnprior), 0, 0.0, -LIK, lnprior, contrib
 end
 
 # ====================================================================== smoother

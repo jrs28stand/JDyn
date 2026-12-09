@@ -594,6 +594,9 @@ mutable struct Estimation
     last_filter::String
     last_info_code::Int
     solve_cache::Any                   # `steady_state_reuse`: the last (key, steady state and first-order solution), see `solve`
+    # `<fname>_prior_restrictions.m` (dynare_estimation_init.m sets options_.prior_restrictions): a function (est, theta) -> the routine's
+    # value, which dsge_likelihood.m (and dsge_conditional_likelihood_1.m, OccBin's) subtract from fval; `nothing` without the file
+    prior_restrictions::Any
 end
 
 """
@@ -730,7 +733,7 @@ function Estimation(m::Model; data=nothing, allow_unsupported::Bool=false, state
     est = Estimation(m, opts, varobs, obs_decl, String[], Float64[], Float64[], Float64[], Prior(Int[], Float64[], Float64[]),
                      Float64[], 0, (vx=Any[], vn=Any[], cx=Any[], cn=Any[], p=Any[]), zeros(0, 0), zeros(0, 0), zeros(0, 0), zeros(0, 0), Tuple{Int,Int}[],
                      Int[], Int[], Int[], Int[], Int[], Int[], trues(0), nothing, zeros(0, 0), zeros(0, 0), 0, nothing, 1,
-                     unsupported, "", "", 0, nothing)
+                     unsupported, "", "", 0, nothing, nothing)
     _setup_parameters!(est)
     _setup_state_space!(est)
     _setup_trends!(est)
@@ -1431,10 +1434,14 @@ function _dsge_likelihood_body(est::Estimation, theta::AbstractVector; bounds=(e
         o["lik_init"] == 1 || throw(EstimationError("Endogenous prior not supported with non-stationary models"))
         Pst = lyapunov_symm(T, QQ; qz_criterium=o["qz_criterium"], complex_threshold=o["lyapunov_complex_threshold"])[1]
         lnpriormom = endogenous_log_prior(Y[:, est.no_more_missing:end], Pst, z, Hm)
-        return LIK - lnprior - lnpriormom, 0, 0.0, -LIK, lnprior, contrib
+        return _minus_prior_restrictions(est, theta, LIK - lnprior - lnpriormom), 0, 0.0, -LIK, lnprior, contrib
     end
-    LIK - lnprior, 0, 0.0, -LIK, lnprior, contrib
+    _minus_prior_restrictions(est, theta, LIK - lnprior), 0, 0.0, -LIK, lnprior, contrib
 end
+
+"dsge_likelihood.m: `if options_.prior_restrictions.status, fval = fval - feval(options_.prior_restrictions.routine, ...)`."
+_minus_prior_restrictions(est::Estimation, theta, fval) =
+    est.prior_restrictions === nothing ? fval : fval - Float64(est.prior_restrictions(est, theta))
 
 """
 `dsge_conditional_likelihood_1.m`: the likelihood of the data conditional on a zero initial state, the shocks being recovered from the
@@ -1490,9 +1497,9 @@ function _conditional_likelihood(est::Estimation, theta, T, R, Q, Hm, z, Y, with
     if o["endogenous_prior"]
         Pst = lyapunov_symm(T, R * Q * R'; qz_criterium=o["qz_criterium"], complex_threshold=o["lyapunov_complex_threshold"])[1]
         lnpriormom = endogenous_log_prior(Y[:, est.no_more_missing:end], Pst, z, Hm)
-        return LIK - lnprior - lnpriormom, 0, 0.0, -LIK, lnprior, with_lik !== false ? -llik[pre+1:end] : Float64[]
+        return _minus_prior_restrictions(est, theta, LIK - lnprior - lnpriormom), 0, 0.0, -LIK, lnprior, with_lik !== false ? -llik[pre+1:end] : Float64[]
     end
-    LIK - lnprior, 0, 0.0, -LIK, lnprior, with_lik !== false ? -llik[pre+1:end] : Float64[]
+    _minus_prior_restrictions(est, theta, LIK - lnprior), 0, 0.0, -LIK, lnprior, with_lik !== false ? -llik[pre+1:end] : Float64[]
 end
 
 # Octave mode: dsge_conditional_likelihood_1.m in Octave's operations: chol(inv(Q)) (Octave's inv, dpotrf 'U'), [L,U] = lu(R(Z,:))
