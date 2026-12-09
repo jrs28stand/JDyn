@@ -642,8 +642,9 @@ function _stoch_simul(ws, m, oo, var_list, shocks, rng)
         irfs = get(oo, "irfs", MStruct())
         cs = get_lower_cholesky_covariance(m.Sigma_e)
         relative = _optb(ws, "relative_irf", false)
-        for sname in _shock_list(_getpath(ws.options_, "irf_shocks", nothing), m)
-            i = m.ix[sname]
+        # getIrfShocksIndx.m: the indices of irf_shocks, unique and so in declaration order (the order the GIRF draws are taken in)
+        for i in sort(unique(Int[m.ix[sn] for sn in _shock_list(_getpath(ws.options_, "irf_shocks", nothing), m)]))
+            sname = m.exo_names[i]
             cs[i, i] > 5e-7 || continue                           # stoch_simul.m: no IRF for (near) zero variance
             impulse = order > 1 && relative ? cs[:, i] ./ cs[i, i] ./ 100 : cs[:, i]   # GIRFs: shock normalised to 0.01
             y = order == 1 ? irf(dr, impulse; periods=nirf) :
