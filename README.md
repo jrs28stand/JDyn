@@ -493,6 +493,15 @@ Where Dynare 7.2 has what looks like a bug, JDyn gives the corrected result by d
 - **Evidence**: Dynare 7.2 source and manual; test/test_mech3.jl.
 - **Switch**: `replicate_dynare_bugs=true` reproduces Dynare; `false` (the default) corrects it.
 
+<a id="dynare-bug-mh-init-previous-mcmc-multichain-seeds"></a>
+### `mh-init-previous-mcmc-multichain-seeds`: mh_initialize_from_previous_mcmc with several chains: Dynare stops on a struct-array field assignment
+
+- **Dynare 7.2** (posterior_sampler_initialization.m): posterior_sampler_initialization.m:314-320 sets record.InitialSeeds = record0.LastSeeds (a 1 x Nblck struct array) and then record.InitialSeeds.algo = record0.InitialSeeds.algo (and .global_stream) without an index; with Nblck > 1 Octave 8.4 stops ("invalid dot name structure assignment because the structure array is empty. Specify a subscript on the structure array to resolve."). Dynare first switches to the earlier run's Nblck when the declared number differs.
+- **JDyn by default**: assigns per chain, InitialSeeds(j).algo and .global_stream from record0.InitialSeeds(j), and continues the chains from the earlier run's last generator states.
+- **Evidence**: Octave 8.4 two-chain run of estimation/fs2000_init_from_previous's model (the message above); test/test_ports6.jl (both modes).
+- **Switch**: `replicate_dynare_bugs=true` reproduces Dynare; `false` (the default) corrects it.
+
+
 ## Tests
 
 `julia --project=. test/runtests.jl` (about 4 minutes). The references are pydyn's (Dynare 7.2 run under

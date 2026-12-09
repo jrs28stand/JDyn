@@ -60,7 +60,7 @@ posterior_sampler_initialization.m with `mh_initialize_from_previous_mcmc`: the 
 present bounds) are drawn as for a new chain; the chains continue from its last generator states. Paths are relative to the .mod file's
 folder (Dynare runs there).
 """
-function _previous_mcmc_init(est::Estimation, nblck::Int)
+function _previous_mcmc_init(est::Estimation, nblck::Int; replicate_dynare_bugs::Bool=false)
     o = est.options
     m = est.model
     disp = "Estimation::mcmc"
@@ -111,6 +111,12 @@ function _previous_mcmc_init(est::Estimation, nblck::Int)
         end
     end
     record.last_seeds === nothing && throw(EstimationError("$disp: the previous MCMC's history file has no generator states (LastSeeds)"))
+    # posterior_sampler_initialization.m:316/319: `record.InitialSeeds.algo = record0.InitialSeeds.algo` without an index (Dynare stops
+    # with more than one chain); the corrected form assigns per chain InitialSeeds(j).algo / .global_stream from record0.InitialSeeds(j)
+    # (the history files JDyn writes carry them for every chain).
+    if nblck > 1 && dynare_bug("mh-init-previous-mcmc-multichain-seeds", replicate_dynare_bugs)
+        throw(EstimationError("invalid dot name structure assignment because the structure array is empty.  Specify a subscript on the structure array to resolve."))
+    end
     (nblck=nblck, ix2=ix2, new=new, seeds=record.last_seeds, path=metro_str, model=model0)
 end
 
@@ -154,7 +160,7 @@ function _mcmc_block!(ws, m::Model, est::Estimation, mode, vl, seed)
                 previous, rec = load_previous_mcmc(est)
             end
             init_prev = (!load_mh && _est_flag(get(o, "mh_initialize_from_previous_mcmc.status", false))) ?
-                        _previous_mcmc_init(est, Int(o["mh_nblck"])) : nothing
+                        _previous_mcmc_init(est, Int(o["mh_nblck"]); replicate_dynare_bugs=bugs) : nothing
             jcov = String(get(o, "mcmc_jumping_covariance", "hessian"))
             spec = _kv_dict(_estopt(est, "posterior_sampler_options", nothing))
             plain = method == RWMH && kind == :julia && previous === nothing && init_prev === nothing && jcov == "hessian" && mode isa ModeResult &&
