@@ -31,9 +31,14 @@ M_.params = [0.7; 0.2; 9; 8];
 end
 
 @testset "model_inversion with a forward-looking model (nk-1): constraints are met, free shock found" begin
-    ws = p4run("model-inversion/nk-1/simulate.mod")
-    ws2 = p4run("model-inversion/nk-1/invert.mod")
-    @test ws2 !== nothing
+    d = mktempdir(); cp(P4, d; force=true)
+    Logging.with_logger(Logging.NullLogger()) do
+        cd(d) do
+            JDyn.dynare(joinpath(d, "model-inversion/nk-1/simulate.mod"))
+            ws2 = JDyn.dynare(joinpath(d, "model-inversion/nk-1/invert.mod"))
+            @test ws2 !== nothing          # the file's own check: the inverted path reproduces the simulated one
+        end
+    end
 end
 
 @testset "stoch_simul of a purely forward model: periods-1 simulated columns (simult.m drops the first of iter+maximum_lag = iter)" begin
