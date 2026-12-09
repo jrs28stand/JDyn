@@ -583,6 +583,13 @@ function mindex(v, args)
     v isa Tainted && arr(v)
     if v isa Cell
         items, shp = v.items, v.shape
+        if length(args) == 1 && args[1] isa Float64          # c(k): what _index_arr does for a scalar subscript, without the index array
+            ix = args[1]
+            (ix != round(ix) || ix < 1) && merr("subscript indices must be positive integers or logicals")
+            k = Int(ix)
+            k > length(items) && merr("index ($k) out of bounds (array has $(length(items)) element(s))")
+            return Cell(Any[items[k]], (1, 1))
+        end
         a = isempty(items) ? zeros(Int, shp) : reshape(collect(1:length(items)), shp)
         sub = _index_arr(a, args; keep=true)
         return Cell(Any[items[i] for i in vec(sub)], size(sub))
