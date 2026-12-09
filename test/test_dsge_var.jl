@@ -18,6 +18,7 @@ function dvload(mod, v; kw...)
     m = with_logger(NullLogger()) do
         JDyn.load(joinpath(d, mod * ".mod"); extra_args=["-DVARIANT=$v"])
     end
+    m.matlab_options["replicate_dynare_bugs"] = true        # the references are Dynare's (dsge-var-sample-size)
     est = with_logger(NullLogger()) do
         JDyn.Estimation(m; allow_unsupported=true, kw...)
     end
@@ -58,7 +59,7 @@ end
 
 @testset "DSGE-VAR and endogenous prior posterior modes (csminwel from the .mod file)" begin
     d = dvdir()
-    r1 = JDyn.dynare(joinpath(d, "est_dvar.mod"); extra_args=["-DVARIANT=1"])
+    r1 = JDyn.dynare(joinpath(d, "est_dvar.mod"); extra_args=["-DVARIANT=1"], replicate_dynare_bugs=true)
     ref = dvref("est_dvar_v1.mat")
     opt = r1.oo_["posterior"]["optimization"]
     # default arithmetic: csminwel's path parts from Dynare's at the first call (the objective's last bits); Octave mode below
@@ -68,7 +69,7 @@ end
     let prev = JDyn.set_octave_exact!(true)
         ro = try
             with_logger(NullLogger()) do
-                JDyn.dynare(joinpath(dvdir(), "est_dvar.mod"); extra_args=["-DVARIANT=1"])
+                JDyn.dynare(joinpath(dvdir(), "est_dvar.mod"); extra_args=["-DVARIANT=1"], replicate_dynare_bugs=true)
             end
         finally
             JDyn.set_octave_exact!(prev)
@@ -91,7 +92,7 @@ end
     pm = r1.oo_["dsge_var"]["posterior_mode"]
     @test maximum(abs.(pm["PHI_tilde"] .- b["PHI_tilde"])) < 1e-3                    # at JDyn's own mode (within csminwel's accuracy)
     @test r1.oo_["MarginalDensity"]["LaplaceApproximation"] ≈ oref["MarginalDensity"]["LaplaceApproximation"] atol = 1e-4
-    r2 = JDyn.dynare(joinpath(d, "est_endo.mod"); extra_args=["-DVARIANT=20"])
+    r2 = JDyn.dynare(joinpath(d, "est_endo.mod"); extra_args=["-DVARIANT=20"], replicate_dynare_bugs=true)
     ref = dvref("est_endo_v20.mat")
     @test maximum(abs.(vec(r2.oo_["posterior"]["optimization"]["mode"]) .- vec(ref["xmode"]))) < 1e-4
     @test abs(r2.oo_["posterior"]["optimization"]["log_density"] - ref["logpost_mode"]) < 1e-7
@@ -110,7 +111,7 @@ end
 @testset "dynare(): DSGE-VAR with MCMC and bayesian_irf" begin
     d = dvdir()
     r = with_logger(NullLogger()) do
-        JDyn.dynare(joinpath(d, "est_dvar.mod"); extra_args=["-DVARIANT=11"], mcmc_rng=:octave)
+        JDyn.dynare(joinpath(d, "est_dvar.mod"); extra_args=["-DVARIANT=11"], replicate_dynare_bugs=true, mcmc_rng=:octave)
     end
     for j in 1:2        # the chains follow Dynare's (the modes agree to csminwel's accuracy, 5e-5)
         f = matread(joinpath(d, "est_dvar", "metropolis", "est_dvar_mh1_blck$j.mat")); g = matread(joinpath(DV, "oct11", "est_dvar_mh1_blck$j.mat"))
