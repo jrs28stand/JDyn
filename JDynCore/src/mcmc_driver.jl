@@ -78,7 +78,7 @@ function sample_mcmc(est::Estimation; method=nothing, replic=nothing, nblocks=no
                      seed=0, x0=nothing, drop=nothing, init_scale_factor=nothing, jumping_covariance=nothing, previous=nothing,
                      rng=nothing, sampler_options=nothing, tune_jscale=nothing, tune_guess=nothing, tune_rng=nothing,
                      sampler_bounds=nothing, kernel_bounds=nothing, rotation=nothing, modes=nothing, mode_compute_ran=false, snapshots=nothing,
-                     replicate_dynare_bugs::Bool=false)
+                     replicate_dynare_bugs::Bool=false, init_prev=nothing)
     o = est.options
     is_bayesian(est.prior) || throw(EstimationError("the sampler needs priors"))
     method = String(method === nothing ? get(o, "posterior_sampling_method", RWMH) : method)
@@ -107,6 +107,8 @@ function sample_mcmc(est::Estimation; method=nothing, replic=nothing, nblocks=no
     nblocks = Int(nblocks === nothing ? o["mh_nblck"] : nblocks)
     # random sources
     pseeds = previous === nothing ? nothing : get(previous.info, :last_seeds, nothing)
+    # mh_initialize_from_previous_mcmc (`init_prev`, from _previous_mcmc_init): record.InitialSeeds = record0.LastSeeds
+    init_prev === nothing || (pseeds = init_prev.seeds)
     chain_rng, init_rng = _chain_sources(kind, Int(seed), nblocks; previous_seeds=kind == :octave ? pseeds : nothing, offset=nprev_draws)
     initial_seeds = kind == :octave ? ChainSeeds[seeds_of(r) for r in chain_rng] : nothing
     # jscale (set_prior.m), scale_file, mh_tune_jscale
@@ -213,7 +215,7 @@ function sample_mcmc(est::Estimation; method=nothing, replic=nothing, nblocks=no
             starts[j, :] = X0[j, :]; lp0[j] = logpost(X0[j, :])
             isfinite(lp0[j]) || throw(EstimationError("chain $j: the log posterior is not finite at the starting point"))
         end
-    elseif nblocks == 1
+    elseif nblocks == 1 && init_prev === nothing
         (all(xmode .>= mlb) && all(xmode .<= mub)) ||
             throw(EstimationError("Initialization failed: the $(prior_start ? "prior" : "posterior") mode lies outside the prior bounds"))
         starts[1, :] = xmode; lp0[1] = logpost(xmode)
@@ -225,6 +227,11 @@ function sample_mcmc(est::Estimation; method=nothing, replic=nothing, nblocks=no
                 cand = d === nothing ? (kind == :octave ? prior_draw_dynare : prior_draw)(est.prior, mlb, mub, init_rng) :
                        rand_multivariate_normal(init_rng, xmode, (d .* factor) .* base)     # d*mh_init_scale_factor*mh_jscale, left to right
                 if all(cand .>= mlb) && all(cand .<= mub)
+                    if init_prev !== nothing           # ix2(j,new_estimated_parameters) = candidate(new_estimated_parameters)
+                        full = Float64.(init_prev.ix2[j, :])
+                        full[init_prev.new] = cand[init_prev.new]
+                        cand = full
+                    end
                     lp = logpost(cand)
                     if isfinite(lp)
                         starts[j, :] = cand; lp0[j] = lp; valid = true

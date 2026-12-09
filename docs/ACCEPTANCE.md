@@ -20,6 +20,12 @@ keeps its compiled code across files (a lower cap made every file pay a fresh co
 draws are replayed for the test ids in pydyn's override list (`JDYN_ACCEPT_REPLAY_DIR`, `JDYN_ACCEPT_OVERRIDES`); compare with
 pydyn's current `tools/accept_compare.py` and `PYDYN_ACCEPT_REF_REPLAY` pointing at the same replay folder.
 
+**Excluded by decision.** `test/acceptance/accept_scope_jdyn.json` lists the files outside JDyn's scope, each with its reason;
+the comparator counts them as `excluded`, not as refusals. Toolboxes excluded by Jacob's decision rather than "not ported yet":
+- **BVAR à la Sims** (`bvar_density`, `bvar_forecast`; 9 Dec 2026): Dynare's `+bvar` toolbox is not ported. JDyn warns that
+  the statements are not run and leaves `oo_.bvar` empty; the rest of a `.mod` file (e.g. the DSGE part of
+  `bvar_a_la_sims/bvar_and_dsge`) runs normally. pydyn excludes the same files.
+
 ## Result
 
 | category | before | after | meaning |

@@ -305,6 +305,8 @@ function mcmc_diagnostics(est::Estimation, mc::MCMCResult; geweke_interval=nothi
     mcmc_diagnostics(dynare_parameter_names(est), mc; geweke_interval, taper_steps, raftery_lewis_qrs=qrs, raftery_lewis=do_rl, drop, slice)
 end
 
+# `slice`: mcmc_diagnostics.m computes the Geweke (and Raftery-Lewis) diagnostics of a slice sampler whatever the number of draws;
+# for the other samplers only above 2000 draws per chain
 function mcmc_diagnostics(names::Vector{String}, mc::MCMCResult; geweke_interval=[0.2, 0.5], taper_steps=[4, 8, 15],
                           raftery_lewis_qrs=[0.025, 0.005, 0.95], raftery_lewis::Bool=false, drop=nothing, slice::Bool=false)
     drop = drop === nothing ? mc.drop : Float64(drop)

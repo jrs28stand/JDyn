@@ -217,7 +217,7 @@ _max_nruns(o, npar) = Int(ceil(Float64(get(o, "MaxNumberOfBytes", 1e8)) / (npar 
 Writes the files of a new Metropolis-Hastings run (posterior_sampler_initialization.m, then posterior_sampler_core.m): the old files, log
 and history are deleted first. `mc` holds the draws, `info[:snapshots]` the generator states at the end of each file.
 """
-function mh_write_new!(est::Estimation, mc, replic::Int, max_nruns::Int; dir=mh_directory(est.model))
+function mh_write_new!(est::Estimation, mc, replic::Int, max_nruns::Int; dir=mh_directory(est.model), init_prev=nothing)
     m = est.model; name = m.name
     mkpath(dir)
     npar = est.n; nb = size(mc.draws, 1)
@@ -235,8 +235,9 @@ function mh_write_new!(est::Estimation, mc, replic::Int, max_nruns::Int; dir=mh_
                    Matrix{Float64}(d), Float64.(get(info, :jscale_vector, Float64[])), zeros(nb), fill(NaN, nb), 0.0, n_files, last_lines, 0,
                    nothing, nothing, true)
     log = _mh_log_header(nb, replic, 1)
+    init_prev === nothing || (log *= "  Loading initial values from previous MH\n  Past MH path: $(init_prev.path)\n  Past model name: $(init_prev.model)\n \n")
     log *= "  Initial values of the parameters:\n"
-    if nb > 1
+    if nb > 1 || init_prev !== nothing
         for j in 1:nb
             log *= "    Blck $j:\n" * join(("      params:$i: $(_num2str(x0[j, i]))\n" for i in 1:npar)) * "      logpo2: $(_num2str(lp0[j]))\n"
         end

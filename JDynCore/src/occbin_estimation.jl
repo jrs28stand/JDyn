@@ -334,10 +334,26 @@ oo_.occbin.smoother and oo_.occbin.linear_smoother as occbin.DSGE_smoother write
 error and warning flags, regime histories, the smoothed and updated variables and shocks of both smoothers (with Dynare's
 alphahat/etahat/ahat in decision-rule order), the simulation with the smoothed shocks and the regime matrices.
 """
-function _store_occbin_smoother!(oo::MStruct, m::Model, res::SmootherResult)
+function _store_occbin_smoother!(oo::MStruct, m::Model, res::SmootherResult; context::Symbol=:estimation)
     occ = get(oo, "occbin", nothing)
     occ isa MStruct || (occ = MStruct(); oo.occbin = occ)
     sm, lin = res.occbin.smoother, res.occbin.linear
+    if sm.inversion_filter
+        # The inversion filter's smoothed values go to oo_'s top-level fields only (store_smoother_results.m). In
+        # oo_.occbin.smoother Dynare writes one field and keeps the others (e.g. an earlier piecewise Kalman smoother's):
+        # dynare_estimation_1.m / save_display_classical_smoother_results.m the regime history of occbin.IVF_posterior,
+        # evaluate_smoother.m (calib_smoother) only error_flag (1 for IVF codes 303/304/306). oo_.occbin.linear_smoother
+        # is not touched.
+        S = get(occ, "smoother", nothing)
+        S isa MStruct || (S = MStruct())
+        if context === :evaluate
+            S.error_flag = sm.error_flag == 0 ? 0.0 : 1.0
+        else
+            S.regime_history = _regime_history_cell(sm.regime_history)
+        end
+        occ.smoother = S
+        return oo
+    end
     ov = res.solution.order_var
     S = MStruct()
     S.error_flag = Float64(sm.error_flag)
@@ -360,6 +376,7 @@ function _store_occbin_smoother!(oo::MStruct, m::Model, res::SmootherResult)
         if !sm.inversion_filter
             S.epsilonhat = Matrix(res.measurement_errors')
             S.trend_coeff = zeros(length(res.varobs), 1)
+            S.aK = _occbin_aK(sm.filtered, ov)
             sm.TT === nothing || (S.T0 = cat([T[ov, ov] for T in sm.TT]...; dims=3); S.R0 = cat([R[ov, :] for R in sm.RR]...; dims=3);
                                   S.C0 = hcat([C[ov] for C in sm.CC]...))
             if sm.piecewise !== nothing
@@ -382,9 +399,29 @@ function _store_occbin_smoother!(oo::MStruct, m::Model, res::SmootherResult)
         L.SteadyState = _col(lin.SteadyState)
         L.T0 = lin.G[ov, ov]
         L.R0 = lin.H[ov, :]
+        # DsgeSmoother's other outputs: the measurement errors (Y - Z*alphahat; rounding noise without measurement errors), the
+        # trend coefficients (none with OccBin), the one-step-ahead filtered states aK (1 x n x T+1, decision-rule order, deviations,
+        # aK(1,:,1) = 0) and the smoothed initial state alphahat0
+        obs = lin.obs_index
+        L.epsilonhat = isempty(lin.measurement_errors) ? Matrix((lin.data .- lin.smoothed[:, obs])') : Matrix(lin.measurement_errors')
+        L.trend_coeff = zeros(length(lin.varobs), 1)
+        if !isempty(lin.FilteredVariables)
+            ysl = lin.SteadyState
+            F = hcat([lin.FilteredVariables[v] .- ysl[i] for (i, v) in enumerate(lin.endo_names)]...)
+            L.aK = _occbin_aK(F, ov)
+        end
+        isempty(lin.init_state) || (L.alphahat0 = _col(lin.init_state[ov]))
         occ.linear_smoother = L
     end
     oo
+end
+
+"`aK` of DsgeSmoother / DSGE_smoother (1 x n x T+1): the one-step-ahead filtered deviations `F` (T x n, declaration order) in decision-rule order `ov`, the first period 0."
+function _occbin_aK(F::AbstractMatrix, ov)
+    T, n = size(F)
+    a = zeros(1, n, T + 1)
+    a[1, :, 2:T+1] = permutedims(F[:, ov])
+    a
 end
 
 "Regimes back from a regime_history Cell of structs (oo_.occbin.simul / smoother)."

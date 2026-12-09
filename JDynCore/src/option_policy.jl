@@ -51,7 +51,6 @@ const _REFUSAL_REASONS = (
     ("particle.", "particle filters need order=2 (nonlinear filters); at order 1 they have no meaning"),
     ("skewed_kalman.", "the skewed Kalman filter is not implemented"),
     ("irf_opt.", "generalised impulse responses (EM / analytical GIRF) are not implemented"),
-    ("mh_initialize_from_previous_mcmc.", "initialising the chains from a previous MCMC is not implemented"),
     ("shock_decomp.", "this realtime shock decomposition option is not implemented"),
     ("posterior_importance_sampling.", "importance sampling of the posterior is not implemented"))
 _reason(key) = (for (p, why) in _REFUSAL_REASONS; startswith(key, p) && return why; end; "JDyn does not implement it")
@@ -76,7 +75,8 @@ function _promote!(st, ks)
 end
 _promote!("estimation", ["fast_kalman_filter", "conditional_likelihood.status", "convergence.geweke.geweke_interval", "convergence.geweke.taper_steps",
                          "convergence.rafterylewis.indicator", "convergence.rafterylewis.qrs", "convergence.brooksgelman.plotrows", "additional_optimizer_steps", "no_init_estimation_check_first_obs",
-                         "lyapunov_db", "lyapunov_srs", "lyapunov_doubling_tol"])
+                         "lyapunov_db", "lyapunov_srs", "lyapunov_doubling_tol", "mh_initialize_from_previous_mcmc.status",
+                         "mh_initialize_from_previous_mcmc.directory", "mh_initialize_from_previous_mcmc.record", "mh_initialize_from_previous_mcmc.prior"])
 
 # markowitz changes the static solve of a bytecode model (the MEX file's solve_algo=5 Markowitz pivoting): src/bytecode.jl reads it
 _promote!("steady", ["markowitz"])
