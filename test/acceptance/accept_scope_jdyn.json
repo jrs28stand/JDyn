@@ -49,7 +49,7 @@
    "expect": "no Julia output from the preprocessor"
   },
   {
-   "feature": "Bayesian VAR a la Sims (bvar toolbox: bvar_density, bvar_forecast). JDyn warns that the statements are not run and leaves oo_.bvar empty; the DSGE part of bvar_and_dsge runs normally",
+   "feature": "Bayesian VAR a la Sims (bvar toolbox: bvar_density, bvar_forecast). JDyn refuses a file that reaches either statement",
    "reason": "excluded by decision (Jacob, 9 Dec 2026): the +bvar toolbox (~700 MATLAB lines) is not ported; pydyn excludes it too",
    "ids": [
     "bvar_a_la_sims/bvar_and_dsge",
