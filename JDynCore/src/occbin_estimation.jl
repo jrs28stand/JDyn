@@ -118,7 +118,7 @@ errors (`SteadyStateError`, `BlanchardKahnError`).
 # by default: each evaluation draws from a fresh generator seeded with the model's seed (set_dynare_seed), so the
 # likelihood is a function of the parameters. `replicate_dynare_bugs=true` draws from the shared stream, as Dynare does.
 function _ivf_rng(m::Model)
-    b = get(m.options, "replicate_dynare_bugs", false)
+    b = get(m.matlab_options, "replicate_dynare_bugs", get(m.options, "replicate_dynare_bugs", false))     # dynare(...; replicate_dynare_bugs=true) / options_.replicate_dynare_bugs
     dynare_bug("occbin-inversion-filter-rng", b === true || (b isa Real && b != 0)) && return dynare_rng(m)
     Random.Xoshiro(_streams(m).seed)
 end

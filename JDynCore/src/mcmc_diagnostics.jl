@@ -24,7 +24,7 @@ function dynare_parameter_names(est::Estimation)
         out[i] = grp == "parameters" ? nm :
                  grp == "shocks_std" ? "SE_" * nm :
                  grp == "measurement_errors_std" ? "SE_EOBS_" * nm :
-                 grp == "shocks_corr" ? "CC_" * nm : "CC_EOBS_" * nm
+                 grp == "shocks_corr" ? "CC_" * nm : grp == "init_state" ? "INIT_" * nm : "CC_EOBS_" * nm
     end
     out
 end

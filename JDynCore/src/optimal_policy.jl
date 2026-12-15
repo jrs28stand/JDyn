@@ -583,8 +583,20 @@ function _op_histval_vector(m::Model)
     ws.endo_histval
 end
 
+"""
+`planner-objective-det-shocks-empty-exo-simul`: get_initial_state tests `all(oo_.exo_simul(1,:)==0)` before it reads M_.det_shocks, and oo_.exo_simul is 0x0 until a
+simulation has run: with deterministic shocks and no earlier `stoch_simul`, Dynare stops. Corrected by default (the period-1 shocks are used, with a warning).
+"""
+function _check_det_shocks_exo_simul(m::Model, u, exo_simul_empty::Bool, replicate::Bool)
+    (u === nothing && exo_simul_empty && !isempty(m.det_shocks)) || return nothing
+    dynare_bug("planner-objective-det-shocks-empty-exo-simul", replicate) &&
+        throw(OptimalPolicyError("oo_(1,_): out of bound 0 (dimensions are 0x0)"))
+    nothing
+end
+
 "get_initial_state of evaluate_planner_objective.m: `(yhat_L_SS, yhat_L_0, u)`."
-function _initial_state(m::Model, ys, order_var, nstatic, nspred; histval=nothing, u=nothing)
+function _initial_state(m::Model, ys, order_var, nstatic, nspred; histval=nothing, u=nothing, exo_simul_empty::Bool=false, replicate_dynare_bugs::Bool=false)
+    _check_det_shocks_exo_simul(m, u, exo_simul_empty, replicate_dynare_bugs)
     mult = Int[Int(a["endo_index"]) for a in get_or(m.raw, "aux_vars", []) if get(a, "type", -1) == 6]
     nonmult = trues(m.n_endo); nonmult[mult] .= false
     y_ss = Vector{Float64}(ys)
@@ -637,7 +649,7 @@ Dynare 7.2 defect, corrected by default (see the head of this file); `replicate_
 """
 function evaluate_planner_objective(m::Model, dr=nothing; order=nothing, u=nothing, histval=nothing, ramsey=nothing, discretionary=nothing,
                                     params=nothing, Sigma_e=nothing, replicate_dynare_bugs::Bool=false, print_results::Bool=false,
-                                    rng=nothing, periods=nothing, drop=nothing, pruning=nothing)
+                                    rng=nothing, periods=nothing, drop=nothing, pruning=nothing, exo_simul_empty::Bool=false)
     ramsey = ramsey === nothing ? is_ramsey(m) : ramsey
     discretionary = discretionary === nothing ? is_discretionary(m) : discretionary
     so = stoch_options(m)
@@ -677,7 +689,7 @@ function evaluate_planner_objective(m::Model, dr=nothing; order=nothing, u=nothi
         Wbar = U / (1 - beta)
         Wy = (Uy * gy) / (I_ - beta * Gy)
         Wu = Uy * gu + beta * Wy * Gu
-        yss, y0, uu = _initial_state(m, ys, ov, nstatic, nspred; histval=histval, u=u)
+        yss, y0, uu = _initial_state(m, ys, ov, nstatic, nspred; histval=histval, u=u, exo_simul_empty=exo_simul_empty, replicate_dynare_bugs=replicate_dynare_bugs)
         W_SS = Wbar + (Wy * yss)[1] + (Wu * uu)[1]
         W_0 = Wbar + (Wy * y0)[1] + (Wu * uu)[1]
     elseif order == 2 || discretionary
@@ -743,7 +755,7 @@ function evaluate_planner_objective(m::Model, dr=nothing; order=nothing, u=nothi
             Wyu = Uyygugy + beta * (wyu_bug ? _akc(Wyy, Gu, Gy) : _akc(Wyy, Gy, Gu))
         end
         EW = Float64(EU isa AbstractArray ? EU[1] : EU) / (1 - beta)
-        yss, y0, uu = _initial_state(m, ys, ov, nstatic, nspred; histval=histval, u=u)
+        yss, y0, uu = _initial_state(m, ys, ov, nstatic, nspred; histval=histval, u=u, exo_simul_empty=exo_simul_empty, replicate_dynare_bugs=replicate_dynare_bugs)
         Wq(yh) = (Wbar + (Wy * yh)[1] + (Wu * uu)[1] + (_akc(Wyu, yh, uu) + 0.5 * (Wss + _akc(Wyy, yh, yh) + _akc(Wuu, uu, uu)))[1])
         Wq(yh::Vector) = begin
             yv = reshape(yh, :, 1); uv = reshape(uu, :, 1)
@@ -799,7 +811,7 @@ function _welfare_k_order(m, dr, order, params, Sigma, beta, po, nstatic, nspred
     try
         moment = mex_call("k_order_mean", 1, head..., Float64(drop), yhat_start, exo, ysteady, g)[1]
         EW = Float64(moment[end])
-        yhat_L_SS, yhat_L_0, uu = _initial_state(m, ys, ov, nstatic, nspred; histval=histval, u=u)
+        yhat_L_SS, yhat_L_0, uu = _initial_state(m, ys, ov, nstatic, nspred; histval=histval, u=u, exo_simul_empty=exo_simul_empty, replicate_dynare_bugs=replicate_dynare_bugs)
         yhat_start[nstatic+1:nstatic+nspred] = yhat_L_SS
         sim = mex_call("k_order_mean", 2, head..., 0.0, yhat_start, reshape(uu, :, 1), ysteady, g)[2]
         W_SS = Float64(sim[end, 1])
@@ -1296,7 +1308,7 @@ do 5, 6, 10, 11 (refused by Dynare itself) and
 optimum in `m` unless `apply=false` (as Dynare does).
 """
 function osr(m::Model; param_names=nothing, opt_algo=nothing, order=nothing, bounds=nothing, optim_opt=nothing, maxit=nothing, tolf=nothing,
-             rng=nothing, replicate_dynare_bugs::Bool=false, apply::Bool=true, options=nothing)
+             rng=nothing, replicate_dynare_bugs::Bool=false, apply::Bool=true, options=nothing, exo_simul_empty::Bool=false)
     opts = options === nothing ? Dict{String,Any}(string(k) => v for (k, v) in get(m.options, "osr", Dict{String,Any}())) : Dict{String,Any}(options)
     so = stoch_options(m)
     names = param_names === nothing ? _osr_param_names(m) : String.(param_names)
@@ -1304,6 +1316,7 @@ function osr(m::Model; param_names=nothing, opt_algo=nothing, order=nothing, bou
     order === nothing && (order = Int(get(opts, "order", get(so, "order", 1))))
     analytic = get(opts, "analytic_derivation", false) in (true, 1, 1.0)
     prob = OSRProblem(m, names, Int(order); replicate_dynare_bugs=replicate_dynare_bugs, analytic=analytic)
+    prob.use_planner && _check_det_shocks_exo_simul(m, nothing, exo_simul_empty, replicate_dynare_bugs)     # osr.objective -> evaluate_planner_objective
     unknown = [k for k in keys(opts) if !(k in ("order", "osr.opt_algo", "optim_opt", "osr.maxit", "osr.tolf", "analytic_derivation") || k in COSMETIC || startswith(k, "osr."))]
     isempty(unknown) || throw(ModelError("osr does not act on these options: $(join(sort(unknown), ", "))"))
     bnds = bounds === nothing ? _osr_bounds(m, names) : Matrix{Float64}(bounds)
