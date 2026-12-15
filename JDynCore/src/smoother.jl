@@ -198,12 +198,38 @@ _rank_(A::AbstractMatrix, tol) = isempty(A) ? 0 : count(>(tol), svdvals(A))
 _lowersym(A) = tril(A) + tril(A, -1)'
 
 """
+In Octave mode the multivariate smoother runs on the state vector in Dynare's decision-rule order (`dr.order_var`), as DsgeSmoother.m's
+T, R, Z, Pstar are, because the order fixes the summation order of every matrix product (declaration order gave 26-27 of 30 smoothed
+values bit for bit on the r6 lsConv model, the dr order 30 of 30); the results go back to declaration order (a re-indexing, exact).
+"""
+function _smoother_multivariate_dr(m::Model, T, Z, R, Q, H, Pinf1, Pstar1, Y, di, nk, ktol, dtol, want_V, want_PK, compat, a_pred, a_zero; want_decomp=false)
+    if !octave_exact() || Pinf1 !== nothing || size(T, 1) != m.n_endo || ndims(Q) == 3
+        return _smoother_multivariate(T, Z, R, Q, H, Pinf1, Pstar1, Y, di, nk, ktol, dtol, want_V, want_PK, compat, a_pred, a_zero; want_decomp)
+    end
+    p = collect(Int, dr_ordering(m.lead_lag_incidence)[1])
+    ip = invperm(p)
+    pv(x) = x === nothing ? nothing : x[p]
+    out = _smoother_multivariate(T[p, p], Z[:, p], R[p, :], Q, H, Pinf1, Pstar1[p, p], Y, di, nk, ktol, dtol, want_V, want_PK, compat, pv(a_pred), pv(a_zero); want_decomp)
+    out === nothing && return nothing
+    u(x, f) = x === nothing ? nothing : f(x)
+    (alphahat=out.alphahat[ip, :], etahat=out.etahat, updated=out.updated[ip, :], P=out.P[ip, ip, :], aK=out.aK[:, ip, :],
+     PK=u(out.PK, x -> x[:, ip, ip, :]), V=u(out.V, x -> x[ip, ip, :]), V0=u(out.V0, x -> x[ip, ip]), d=out.d,
+     alphahat0=u(out.alphahat0, x -> x[ip]), decomp=u(out.decomp, x -> x[:, ip, :, :]))
+end
+
+# Octave's A*B (reflapack dgemm/dgemv) in Octave mode, Julia's otherwise: the stationary part of DsgeSmoother's smoother (r6: first divergence
+# was P(:,:,2) = T*P*L' + QQ, 5e-15 relative, from OpenBLAS's summation order)
+_sm(A, B; ta=false, tb=false) = octave_exact() ? omtimes(Matrix{Float64}(A), Matrix{Float64}(B); ta=ta, tb=tb) : (ta ? A' : A) * (tb ? B' : B)
+_smv(A, x; ta=false) = octave_exact() ? vec(omtimes(Matrix{Float64}(A), Vector{Float64}(x); ta=ta)) : (ta ? A' : A) * x
+
+"""
 Port of `missing_DiffuseKalmanSmootherH1_Z`. `Y` is (n_obs, T), `di[t]` the observed rows of period t. Returns `nothing` when Dynare's
 routine reports a singular forecast-error variance (the caller then switches to the univariate smoother). `compat=true` reproduces
 three defects of Dynare 7.2 in the diffuse phase. `a_pred` is the state forecast of period 1, `a_zero` the mean of the period-0
 state (zero unless `filter_initial_state` is used).
 """
 function _smoother_multivariate(T, Z, R, Q, H, Pinf1, Pstar1, Y, di, nk, kalman_tol, dk_tol, want_V, want_PK, compat, a_pred, a_zero; want_decomp=false)
+    _SMOOTHER_TRACE[] === nothing || _SMOOTHER_TRACE[](T, Z, R, Q, H, Pinf1, Pstar1, Y, di, a_pred, a_zero)
     mm = size(T, 1)
     pp, smpl = size(Y)
     Tt = T'
@@ -323,12 +349,12 @@ function _smoother_multivariate(T, Z, R, Q, H, Pinf1, Pstar1, Y, di, nk, kalman_
         if isempty(d_)
             atilde[:, t] = a[:, t]
             L[t] = Matrix(T)
-            P[:, :, t+1] = T * P[:, :, t] * Tt + QQ
+            P[:, :, t+1] = _sm(_sm(T, P[:, :, t]), T; tb=true) + QQ
         else
             ZZ = Z[d_, :]
-            vt = Y[d_, t] - ZZ * a[:, t]
+            vt = Y[d_, t] - _smv(ZZ, a[:, t])
             v[d_, t] = vt
-            F = ZZ * P[:, :, t] * ZZ' + H[d_, d_]
+            F = _sm(_sm(ZZ, P[:, :, t]), ZZ; tb=true) + H[d_, d_]
             dF = diag(F)
             any(<(kalman_tol), dF) && (_SINGULAR_F[] = true; return nothing)      # error 422
             sig = sqrt.(dF)
@@ -337,12 +363,12 @@ function _smoother_multivariate(T, Z, R, Q, H, Pinf1, Pstar1, Y, di, nk, kalman_
             rc < kalman_tol && (_SINGULAR_F[] = true; return nothing)             # error 422
             iFt = iFs ./ ss
             iFv[t] = iFt
-            PZI = P[:, :, t] * ZZ' * iFt
-            atilde[:, t] = a[:, t] + PZI * vt
-            L[t] = T - T * PZI * ZZ
-            P[:, :, t+1] = T * P[:, :, t] * L[t]' + QQ
+            PZI = _sm(_sm(P[:, :, t], ZZ; tb=true), iFt)
+            atilde[:, t] = a[:, t] + _smv(PZI, vt)
+            L[t] = T - _sm(_sm(T, PZI), ZZ)
+            P[:, :, t+1] = _sm(_sm(T, P[:, :, t]), L[t]; tb=true) + QQ
         end
-        a[:, t+1] = T * atilde[:, t]
+        a[:, t+1] = _smv(T, atilde[:, t])
         Pf = P[:, :, t+1]
         aK[1, :, t+1] = a[:, t+1]
         for j in 0:nk-1
@@ -386,16 +412,16 @@ function _smoother_multivariate(T, Z, R, Q, H, Pinf1, Pstar1, Y, di, nk, kalman_
     for t in smpl:-1:d+1
         d_ = di[t]
         if isempty(d_)
-            r[:, t] = L[t]' * r[:, t+1]
+            r[:, t] = _smv(L[t], r[:, t+1]; ta=true)
             want_V && (N[t] = L[t]' * N[t+1] * L[t])
         else
             ZZ = Z[d_, :]
             iFt = iFv[t]
-            r[:, t] = ZZ' * iFt * v[d_, t] + L[t]' * r[:, t+1]
+            r[:, t] = _smv(_sm(ZZ, iFt; ta=true), v[d_, t]) + _smv(L[t], r[:, t+1]; ta=true)
             want_V && (N[t] = ZZ' * iFt * ZZ + L[t]' * N[t+1] * L[t])
         end
-        alphahat[:, t] = a[:, t] + P[:, :, t] * r[:, t]
-        etahat[:, t] = QRt_at(t) * r[:, t]
+        alphahat[:, t] = a[:, t] + _smv(P[:, :, t], r[:, t])
+        etahat[:, t] = _smv(QRt_at(t), r[:, t])
         want_V && (V[:, :, t] = P[:, :, t] - P[:, :, t] * N[t] * P[:, :, t])
     end
     if d == 0
@@ -1040,7 +1066,7 @@ function _smooth_linear(m::Model, data=nothing; sol=nothing, estimation=nothing,
     out = nothing
     if algo in (1, 3)
         _SINGULAR_F[] = false
-        out = _smoother_multivariate(G, Z, Hs, Qs, Hme, Pinf, Pstar, Yd, di, nk, ktol, dtol, want_V, want_PK, compat, a_pred, a_zero; want_decomp)
+        out = _smoother_multivariate_dr(m, G, Z, Hs, Qs, Hme, Pinf, Pstar, Yd, di, nk, ktol, dtol, want_V, want_PK, compat, a_pred, a_zero; want_decomp)
         if out === nothing
             # DsgeSmoother.m: stochastic singularity in a stationary period is an error (print_info) unless
             # use_univariate_smoother_if_singularity_is_detected is set (or noprint)

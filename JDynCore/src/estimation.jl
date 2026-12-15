@@ -176,8 +176,11 @@ end
 valued `base_penalty + penalty`.
 """
 function penalty_objective(fcn, x, base_penalty)
-    fval, info, pen = fcn(x)
-    info != 0 ? (base_penalty + pen, false) : (fval, true)
+    r = fcn(x)
+    fval, info, pen = r[1], r[2], r[3]
+    # an objective with its own exit_flag (osr.objective: always 1, also at a rejected point) passes it as a fourth element
+    ok = (length(r) >= 4 && r[4] isa Union{Bool,Real} && !(r[4] isa AbstractArray)) ? Bool(r[4]) : info == 0
+    info != 0 ? (base_penalty + pen, ok) : (fval, ok)
 end
 
 function _numgrad(method, fcn, f0, x0, penalty, epsilon)
@@ -1339,12 +1342,16 @@ function _dsge_likelihood(est::Estimation, theta::AbstractVector; bounds=(est.lb
     tr(est, theta, r)
     r
 end
-# Under discretion the value of the objective at the point an optimiser ends at is taken from the evaluation the optimiser made (Dynare
-# takes fval from the optimiser): evaluating again would move discretionary_policy_1.m's persistent Hold.
+# The value of the objective at the point an optimiser ends at is taken from the evaluation the optimiser made (Dynare takes fval from the
+# optimiser and never evaluates there again; under discretion an evaluation would also move discretionary_policy_1.m's persistent Hold).
 function _remember_evaluation!(est::Estimation, theta, r, with_lik)
-    is_discretionary(est.model) || return nothing
     r[2] == 0 || return nothing
     d = get!(() -> Dict{Vector{Float64},Float64}(), est.model.cache, :disc_evals)::Dict{Vector{Float64},Float64}
+    # the values belong to one Estimation (another data set or options at the same point gives another value)
+    if get(est.model.cache, :disc_evals_est, nothing) !== objectid(est)
+        empty!(d)
+        est.model.cache[:disc_evals_est] = objectid(est)
+    end
     length(d) > 20000 && empty!(d)
     d[Float64.(theta)] = r[1]
     nothing
@@ -1401,12 +1408,14 @@ function _dsge_likelihood_body(est::Estimation, theta::AbstractVector; bounds=(e
             cr === nothing || return reject(cr[1], isfinite(cr[2]) ? cr[2] : 0.1, "complex steady state or Jacobian (info $(cr[1]))")
         end
         if e isa SteadyStateError
-            return reject(e.code == 24 ? 24 : 22, 0.1, "steady state: $(e.msg)")
+            # dsge_likelihood.m: code 20 (the search failed) is penalised by info(2) = resid'*resid when finite, every other code by 0.1
+            return e.code == 20 && isfinite(e.penalty) ? reject(20, e.penalty, "steady state: $(e.msg)") :
+                   reject(e.code == 24 ? 24 : 22, 0.1, "steady state: $(e.msg)")
         elseif e isa BlanchardKahnError
             pen = isfinite(e.penalty) ? e.penalty : 0.1
             # Dynare's codes: 7 an eigenvalue close to 0/0, 5 the rank condition, 3/4 Blanchard-Kahn
-            code = e.code != 0 ? e.code : occursin("0/0", e.msg) ? 7 : occursin("rank condition", e.msg) ? 5 : occursin("indeterminacy", e.msg) ? 4 : 3
-            return reject(code, code == 7 ? 0.1 : pen, "solution: $(e.msg)")
+            code = Int(bk_info_vector(e)[1])
+            return reject(code, code in (2, 6, 7) ? 0.1 : pen, "solution: $(e.msg)")
         elseif e isa LoglinearError
             return reject(26, isfinite(e.penalty) ? e.penalty : 0.1, "steady state: $(e.msg)")
         elseif e isa DomainError || e isa LinearAlgebra.SingularException || e isa LinearAlgebra.LAPACKException
@@ -1725,12 +1734,12 @@ function inverse_hessian(hh::AbstractMatrix)
 end
 
 "Laplace approximation of the log marginal data density."
-function laplace(est::Estimation, theta::AbstractVector, invhess::AbstractMatrix)
+function laplace(est::Estimation, theta::AbstractVector, invhess::AbstractMatrix; lp=nothing)
     any(<=(0), diag(invhess)) && return NaN          # not a covariance matrix (a noisy Hessian, e.g. with a particle filter)
     stdh = sqrt.(diag(invhess))
     (any(!isfinite, stdh) || !_ispd(invhess)) && return NaN
     logdet_ = log(det(invhess ./ (stdh * stdh'))) + 2 * sum(log, stdh)
-    0.5 * est.n * log(2 * pi) + 0.5 * logdet_ + log_posterior(est, theta)
+    0.5 * est.n * log(2 * pi) + 0.5 * logdet_ + (lp === nothing ? log_posterior(est, theta) : lp)
 end
 
 # optim options of each mode_compute, as dynare_minimize_objective.m reads them ("verbosity"/"SaveFiles": display only)
@@ -1828,11 +1837,16 @@ function posterior_mode(est::Estimation; x0=est.x0, compute_hessian=nothing, mod
                         rng=Random.default_rng(), maxiter=nothing, tol=nothing, epsilon=nothing, gradient_method=2,
                         replicate_dynare_bugs::Bool=false)
     x = Float64.(x0)
-    # under discretion no evaluation may be made that Dynare does not make (it moves discretionary_policy_1.m's persistent Hold):
-    # initial_estimation_checks.m has just evaluated the likelihood at these values
+    # No evaluation may be made that Dynare does not make (under discretion each one moves discretionary_policy_1.m's persistent Hold,
+    # under a particle filter it draws random numbers, and every other one costs a likelihood): initial_estimation_checks.m has just
+    # evaluated the objective at these values (one evaluation, dynare_estimation_1.m line 164), and the optimiser evaluates its own
+    # start. The check's own verdict stands: Dynare stops on a failed evaluation there unless noprint (print_info), in which case the
+    # optimiser starts from the penalty. Called without a check at the same point (the API), the objective is evaluated here once.
     chk = get(est.model.cache, :initial_check, nothing)
-    ok_ = (is_discretionary(est.model) && chk !== nothing && chk[1] == x) ? (nothing, chk[2]) : _dsge_likelihood(est, x)
-    ok_[2] == 0 || throw(EstimationError("the log posterior is not finite at the initial values: $(est.last_info)"))
+    if chk === nothing || chk[1] != x
+        ok_ = _dsge_likelihood(est, x)
+        ok_[2] == 0 || throw(EstimationError("the log posterior is not finite at the initial values: $(est.last_info)"))
+    end
     compute_hessian = compute_hessian === nothing ? est.options["cova_compute"] != 0 : compute_hessian
     opt = _parse_optim_opt(est.options["optim_opt"])
     # additional_optimizer_steps (dynare_estimation_1.m): further optimisers from the previous optimiser's end point, same options_.optim_opt
@@ -1848,7 +1862,7 @@ function posterior_mode(est::Estimation; x0=est.x0, compute_hessian=nothing, mod
     stage_info = NamedTuple[]
     nr_state = nothing
     nfev = 0; iters = 0; msg = "mode_compute=0: no optimisation"; success = true
-    for mode_compute in stages
+    for (stage_k, mode_compute) in enumerate(stages)
         t_stage = time()
         stage_exit = NaN
         allowed = mode_compute == -1 ? String[] : get(_OPTIM_KEYS, mode_compute, nothing)
@@ -2021,6 +2035,11 @@ function posterior_mode(est::Estimation; x0=est.x0, compute_hessian=nothing, mod
         elseif mode_compute == 101
             # solvopt (src/solvopt_dynare.jl): Dynare's options_.solveopt (minimizer), difference-approximated gradients
             fcn = th -> _dsge_likelihood(est, th)[1]
+            if length(x) == 1 && dynare_bug("solvopt-one-parameter", _model_replicate_bugs(est.model))
+                # solvopt.m: disp(errmes); disp(error2); exitflag=-2; return -- before f is set, so the caller stops
+                println("SolvOpt error:"); println("Argument X has to be a row or column vector of dimension > 1.")
+                throw(EstimationError("'f' undefined near line 1, column 13"))
+            end
             # analytic_derivation: solvopt(x, analytic_gradient_wrapper, 1, ...) (exact gradients; n_grad_evals - 1 in funcCount)
             gfcn = analytic ? (th -> (r = objective_score(est, th); (r[1], r[4]))) : nothing
             xh, fh, exitflag_, nf_, ng_, it_, msg = solvopt(fcn, x; minimizer_indicator=-1.0, TolX=get(opt, "TolX", 1e-6), TolFun=get(opt, "TolFun", 1e-6),
@@ -2039,8 +2058,16 @@ function posterior_mode(est::Estimation; x0=est.x0, compute_hessian=nothing, mod
             x = xh
         end
         push!(stage_info, (mode_compute=mode_compute, runtime=time() - t_stage, iterations=iters, nfev=nfev, message=msg, success=success, exitflag=stage_exit))
+        # dynare_estimation_1.m computes the Hessian after EVERY optimiser (cova_compute = 1) and only the last one is kept, but the
+        # evaluations are made (under discretion they move discretionary_policy_1.m's persistent Hold, with a particle filter they draw
+        # random numbers). Reproduced, result discarded, for the numerical-Hessian branch: not mode 6, not newrat with its own outer-product
+        # Hessians, not analytic_derivation (whose Hessian comes from dsge_likelihood).
+        if stage_k < length(stages) && mode_compute != 0 && compute_hessian && !analytic && mode_compute != 6 &&
+           (mode_compute != 5 || (nr_state !== nothing && nr_state.flag == 1))
+            hessian(est, x)
+        end
     end
-    dev = get(est.model.cache, :disc_evals, nothing)
+    dev = get(est.model.cache, :disc_evals_est, nothing) === objectid(est) ? get(est.model.cache, :disc_evals, nothing) : nothing
     lp_mode = (dev !== nothing && haskey(dev, Float64.(x))) ? -dev[Float64.(x)] : log_posterior(est, x)
     out = ModeResult(copy(x), est.names, lp_mode, nothing, nothing, NaN, success, msg, nfev, iters)
     out.stages = stage_info
@@ -2102,7 +2129,7 @@ function add_hessian!(est::Estimation, mode::ModeResult; hh=nothing)
     hh === nothing && (hh = hessian(est, mode.x))
     mode.hessian = hh
     _set_inv_hessian!(mode, hh)
-    mode.inv_hessian !== nothing && is_bayesian(est.prior) && (mode.laplace = laplace(est, mode.x, mode.inv_hessian))
+    mode.inv_hessian !== nothing && is_bayesian(est.prior) && (mode.laplace = laplace(est, mode.x, mode.inv_hessian))   # dynare_estimation_1.m evaluates the likelihood once more here
     mode
 end
 
@@ -2394,13 +2421,15 @@ function estimate(m::Model; seed=nothing, rng=nothing, kw...)
         forecast=Int(something(get(o, "forecast", 0), 0)), mh=o["mh_replic"] > 0)
     initial_estimation_checks(est)
     mode = nothing
-    lp = log_posterior(est, est.x0)
+    lp = NaN
     if o["mode_compute"] != 0
         mode = posterior_mode(est; rng=rng)
         lp = mode.log_posterior
     elseif get(o, "mode_file", nothing) !== nothing && !samples_without_mode(est)
         mode = mode_from_file(est, String(o["mode_file"]))         # mode_compute=0 with mode_file: Dynare's mode and Hessian (src/mcmc_stage.jl)
         lp = mode.log_posterior
+    else
+        lp = log_posterior(est, est.x0)       # only here: with an optimiser the start was evaluated by the checks and the optimiser (one call each)
     end
     mc = nothing
     post = nothing
@@ -2463,8 +2492,9 @@ function initial_estimation_checks(est::Estimation, theta=est.x0)
     haskey(o, "nl") && return _initial_checks_nonlinear(est)
     old = o["use_univariate_filters_if_singularity_is_detected"]
     o["use_univariate_filters_if_singularity_is_detected"] = false
-    info = try
-        _dsge_likelihood(est, theta; bounds=(fill(-Inf, est.n), fill(Inf, est.n)))[2]
+    fval, info, pen = try
+        r = _dsge_likelihood(est, theta; bounds=(fill(-Inf, est.n), fill(Inf, est.n)))
+        (r[1], r[2], r[3])
     finally
         o["use_univariate_filters_if_singularity_is_detected"] = old
     end
@@ -2472,6 +2502,18 @@ function initial_estimation_checks(est::Estimation, theta=est.x0)
     info == 50 && throw(EstimationError("initial_estimation_checks: The forecast error variance in the multivariate Kalman filter became singular. " *
         "This is often a sign of stochastic singularity, but can also sometimes happen by chance for a particular combination of parameters and data realizations. " *
         "If you think the latter is the case, you should try with different initial values for the estimated parameters."))
+    # initial_estimation_checks.m: `if isnan(fval) error('The initial value of the likelihood is NaN')`, then, for info(1) > 0 (order 1),
+    # disp('Error in computing likelihood for initial parameter values') and print_info(info, options_.noprint, options_): Dynare's message
+    # of the code stops the run unless noprint (then the optimiser starts from the penalty)
+    isnan(fval) && throw(EstimationError("The initial value of the likelihood is NaN"))
+    if info > 0
+        println("Error in computing likelihood for initial parameter values")
+        # info(2) of the codes whose message quotes it (20: resid'*resid, which dsge_likelihood passes on as the penalty info(4))
+        infov = Float64[info, info == 20 ? pen : NaN]
+        _est_flag(get(o, "noprint", get(est.model.matlab_options, "noprint", false))) ||
+            throw(EstimationError(dynare_error_message(infov; linear=_est_flag(get(o, "linear", false)),
+                                                       qz_zero_threshold=Float64(get(o, "qz_zero_threshold", 1e-6)))))
+    end
     nothing
 end
 

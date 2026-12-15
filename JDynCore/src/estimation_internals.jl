@@ -178,6 +178,8 @@ function _register_estimation_internals!()
         _apply_matlab_options!(ws)
         _model_to_M!(ws)
         m = ws.model
+        logged_guess = _estimation_init_logged_ss!(ws)          # estimation-init-logged-steady-state (src/results.jl)
+        logged_guess || (a[5] isa MStruct && haskey(a[5], "logged_steady_state") && (a[5].logged_steady_state = ws.options_.logged_steady_state))    # undone: the options_ the call returns say so
         est = _with_options(ws, _SOLVE_KINDS) do
             Estimation(m; statement=0, _estimation_kwargs(ws, ())...)
         end
@@ -190,12 +192,18 @@ function _register_estimation_internals!()
             # non-stationary model, e.g. the fs2000 level model with observation_trends, does not solve its static equations)
             nochk = _optb(ws, "diffuse_filter", false) || _optb(ws, "steadystate.nocheck", false) ||
                     get(get(m.options, "steady", Dict{String,Any}()), "steadystate.nocheck", false) == true
-            first(steady_state(m; check=nochk ? false : nothing))
+            # a logged guess (estimation-init-logged-steady-state): the solve starts from oo_.steady_state as dynare_estimation_init.m does
+            first(steady_state(m; check=nochk ? false : nothing, guess=logged_guess ? Float64[get(m.oo, v, 0.0) for v in m.endo_names] : nothing))
         catch e
+            logged_guess && (err = _logged_guess_error(e)) !== nothing && throw(err)
             e isa SteadyStateError || rethrow()
             throw(ModelError("dynare_estimation_init: the steady state of the model at its calibrated parameters could not be computed ($(e.msg)); JDyn refuses rather than leave oo_.steady_state unset"))
         end
         oo.steady_state = _col(ys)
+        if logged_guess      # the solved levels replace the logs (oo_.steady_state); options_.logged_steady_state stays 1
+            for (i, v) in enumerate(m.endo_names); m.oo[v] = ys[i]; end
+            ws.state[:logged_ss] = false
+        end
         ws.options_.noconstant = 0.0; a[5].noconstant = 0.0
         _store_prior!(oo, est)
         _store_dr_estimation!(oo, m)
