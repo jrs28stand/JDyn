@@ -206,7 +206,6 @@ function _ep_state(ws, ep, ss, xss; periods=ep.periods)
     o["stack_solve_algo"] = ep.stack_solve_algo
     o["solve_algo"] = ep.solve_algo                    # options_.solve_algo = ep.solve_algo (extended_path_core.m): read by the bytecode MEX file
     ep.solve_algo == 10 && (o["lmmcp.status"] = true)
-    ep.solve_algo == 11 && throw(Unsupported("ep.solve_algo = 11 (the PATH solver)", "feature"))
     params = Vector{Float64}(m.params)
     sim = PFSim(m, params, o, zeros(m.n_endo, 0), zeros(m.n_exo, 0), ss, xss, nothing, nothing, false)
     nh = _optb(ws, "no_homotopy", false)
@@ -240,10 +239,8 @@ function _ep_core0(E::EPState, endo::Matrix{Float64}, exo::Matrix{Float64}, peri
         out[:, lag+1:lag+periods] = reshape(z, n, periods)
         return out, (!err) && all(isfinite, z)
     end
-    stack = E.ep.stack_solve_algo
-    if !(stack in (0, 7)) && !o["lmmcp.status"]
-        # Dynare's other stacked solvers (bytecode, LBJ, ...) are not ported: Newton on the stacked system
-    end
+    # every other ep.stack_solve_algo goes through perfect_foresight_solver_core as Dynare's extended_path_core.m calls it (src/perfect_foresight.jl:
+    # 0/2/3 Newton, 1/6 LBJ, 7 solve_stacked_problem.m with ep.solve_algo, 4/5 Dynare's "Invalid value" error, 8-10 refused)
     y, success, _, _ = _pf_core(E.sim, endo, exo, E.ss, E.xss, periods)
     y, success === true
 end

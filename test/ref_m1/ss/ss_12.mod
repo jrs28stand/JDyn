@@ -1,0 +1,16 @@
+var y c k l a;
+varexo e;
+parameters beta delta alpha rho theta psi;
+beta=0.99; delta=0.025; alpha=0.36; rho=0.95; theta=2.0; psi=1.5;
+model;
+1/c = beta*(1/c(+1))*(alpha*exp(a(+1))*k^(alpha-1)*l(+1)^(1-alpha)+1-delta);
+psi*c/(1-l) = (1-alpha)*exp(a)*k(-1)^alpha*l^(-alpha);
+c+k = exp(a)*k(-1)^alpha*l^(1-alpha)+(1-delta)*k(-1);
+y = exp(a)*k(-1)^alpha*l^(1-alpha);
+a = rho*a(-1)+e;
+end;
+initval;
+y=1.2; c=0.9; k=10; l=0.35; a=0; e=0;
+end;
+shocks; var e; stderr 0.01; end;
+steady(solve_algo=12);

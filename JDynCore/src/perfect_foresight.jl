@@ -141,8 +141,7 @@ const PF_DEFAULTS = Dict{String,Any}("dynatol.f" => nothing, "dynatol.x" => 1e-5
 const PF_DEFAULT_TOLF = 1e-5
 const PF_NOTES = Dict("markowitz" => "markowitz only matters for Dynare's bytecode solvers",
     "minimal_solving_periods" => "minimal_solving_periods only matters for Dynare's bytecode solvers",
-    "simul.steady_markowitz" => "steady_markowitz only matters for Dynare's bytecode solvers",
-    "solve_algo" => "solve_algo: dynare_solve of the period-by-period problems of purely backward, forward and static models")
+    "simul.steady_markowitz" => "steady_markowitz only matters for Dynare's bytecode solvers")
 
 _pf_statement_options(m::Model, name) = (out = Dict{String,Any}(); for st in m.statements
     st["statementName"] == name && (out = Dict{String,Any}(get_or(st, "options", Dict{String,Any}()))); end; out)
@@ -169,7 +168,7 @@ function _pf_resolve_options(m::Model, pfwee::Bool, kw)
     # options_.solve_algo as perfect_foresight_solver(solve_algo=...) or the file's options_.solve_algo sets it: read by the MEX file and by
     # dynare_solve in sim1_purely_backward/forward/static.m
     let sa0 = get(m.matlab_options, "solve_algo", nothing)
-        sa0 isa Real && sa0 != 10 && sa0 != 11 && (o["solve_algo"] = Int(sa0))
+        sa0 isa Real && sa0 != 10 && (o["solve_algo"] = Int(sa0))
     end
     for src in (setup, solver)
         haskey(src, "solve_algo") && (o["solve_algo"] = Int(_pf_float(src["solve_algo"])))
@@ -177,9 +176,7 @@ function _pf_resolve_options(m::Model, pfwee::Bool, kw)
     sa = get(m.matlab_options, "solve_algo", nothing)          # options_.solve_algo = 10 in the file: lmmcp on the stacked problem
     if sa isa Real && sa == 10
         o["lmmcp.status"] = true
-    elseif sa isa Real && sa == 11
-        throw(ModelError("solve_algo=11 (the PATH solver) is not available; use solve_algo=10 (lmmcp)"))
-    end
+    end                  # solve_algo = 11 (PATH) stays in o["solve_algo"]: dynare_solve.m's error is raised where Dynare reaches it (src/steady.jl)
     _pf_normalize_options!(m, o, given)
     for (st, src) in zip(names, (setup, solver))
         notes = ["$k ($(PF_NOTES[k]))" for k in keys(src) if haskey(PF_NOTES, k) && !(uses_bytecode(m) && k in ("solve_algo", "markowitz", "minimal_solving_periods", "simul.steady_markowitz"))]
@@ -230,8 +227,6 @@ function _pf_normalize_options!(m::Model, o, given)
         0 <= algo <= 10 || throw(ArgumentError("stack_solve_algo must be between 0 and 10"))
         uses_bytecode(m) || !(algo in (2, 3)) || warn_once(m, "stack_solve_algo=$algo: JDyn solves the linear systems of Newton's method with its own preconditioned " *
             (algo == 2 ? "GMRES" : "BiCGStab") * " (preconditioner $(o["simul.preconditioner"])), not Octave's gmres.m/bicgstab.m and ilu; the iterates differ slightly from Dynare's, the solution agrees within dynatol.f")
-        uses_bytecode(m) || uses_block(m) || algo in (2, 3) || warn_once(m, "stack_solve_algo=$algo: JDyn has one solver for the stacked system, Newton's method with a sparse LU " *
-                     "factorisation (Dynare's stack_solve_algo=0); every value of stack_solve_algo is solved that way")
     end
     o
 end
@@ -1367,7 +1362,7 @@ function _pf_solve_period(m::Model, guess, fixed_lag, fixed_lead, x, params, ss,
     tolx = Float64(get(o, "dynatol.x", 1e-5))
     z0 = Vector{Float64}(guess)
     r = try
-        _dynare_solve(f, jac, z0; tolf=tolf, tolx=tolx, maxit=maxit, algo=algo)
+        _dynare_solve(f, jac, z0; tolf=tolf, tolx=tolx, maxit=maxit, algo=algo, warn=msg -> warn_once(m, msg), ilu=_steady_ilu(m))
     catch e
         e isa Union{LinearAlgebra.SingularException,LinearAlgebra.LAPACKException,DomainError} || rethrow()
         (z0, false)
@@ -1875,13 +1870,64 @@ function _pf_core(s::PFSim, endo, exo, ss, xss, periods, cp=s.cp)
         y, success = _pf_sim1_recursive(m, endo, exo, periods, s.params, ss, o)
         return y, success, _pf_maxerror(m, P, y, exo, periods), 0
     end
+    # perfect_foresight_solver_core.m, `switch options_.stack_solve_algo` of the general case without bytecode and without block
+    algo in (4, 5) && throw(PerfectForesightError("Invalid value of stack_solve_algo option!", nothing))
+    algo in (8, 9, 10) && throw(Unsupported("stack_solve_algo=$algo (Dynare: " * (algo == 8 ? "ParU" : algo == 9 ? "PARDISO" : "PARDISO with CGS") *
+        " for the linear systems of Newton's method) is not ported; use stack_solve_algo=0 (the same Newton method with a sparse LU)", "option"))
     if linear
         s.solver = "linear"
         nocheck = get(get(m.options, "steady", Dict{String,Any}()), "steadystate.nocheck", false) == true
         return _pf_sim1_linear(m, P, endo, exo, periods, ss, xss, s.params, o, nocheck, cp)
     end
+    if algo == 7
+        s.solver = "dynare_solve on the stacked system"
+        return _pf_solve_stacked_problem(s, P, endo, exo, periods, cp)
+    end
     s.solver = "stacked Newton"
     _pf_sim1(m, P, endo, exo, periods, o, _pf_log(s), cp)
+end
+
+"""
+solve_stacked_problem.m (`stack_solve_algo = 7`, the non-complementarity case): `dynare_solve` on the stacked system `perfect_foresight_problem`
+with `options_.solve_algo`, `options_.simul.maxit`, `options_.dynatol.f` and `options_.dynatol.x`, the Jacobian being the sparse stacked
+one. Returns `(endo, success, maxerror, iter)`; `iter` is 0 (the solver reports none).
+"""
+function _pf_solve_stacked_problem(s::PFSim, P::PFStacked, endo, exo, periods, cp)
+    m, o = s.m, s.o
+    _pf_cp_active(cp) && throw(Unsupported("perfect_foresight_controlled_paths or shock_paths+exogenize with stack_solve_algo=7 (solve_stacked_problem.m's controlled_paths_wrapper) is not ported; use stack_solve_algo=0", "option"))
+    lag, n = m.info["maximum_lag"], m.n_endo
+    y0, yT = _pf_boundaries(m, endo, periods)
+    X = exo[:, lag+1:lag+periods]
+    fun = z -> copy(evaluate!(P, reshape(z, n, periods), y0, yT, X, false)[1])
+    jac = z -> (r = evaluate!(P, reshape(z, n, periods), y0, yT, X, true)[2]; SparseMatrixCSC(r.m, r.n, copy(r.colptr), copy(r.rowval), copy(r.nzval)))
+    algo = Int(get(o, "solve_algo", 4))
+    z0 = Vector{Float64}(vec(endo[:, lag+1:lag+periods]))
+    tolf, tolx, maxit = o["dynatol.f"], o["dynatol.x"], o["simul.maxit"]
+    z, ok = if algo == 9 && !octave_exact()
+        # trust_region.m on the whole sparse system (src/extended_path.jl: the same iterates without the dense detour; in Octave mode the
+        # generic dynare_solve path below runs it with Octave's operations)
+        f0 = fun(z0)
+        if all(isfinite, f0) && maximum(abs, f0) < tolf
+            z0, true
+        else
+            zz, err = _ep_trust_region(zz -> (r = evaluate!(P, reshape(zz, n, periods), y0, yT, X, true); (copy(r[1]), SparseMatrixCSC(r[2].m, r[2].n, copy(r[2].colptr), copy(r[2].rowval), copy(r[2].nzval)))),
+                                       copy(z0), tolf, tolx, maxit, Float64(get(o, "trust_region_initial_step_bound_factor", 1.0)))
+            zz, !err
+        end
+    else
+        r = try
+            _dynare_solve(fun, jac, z0; tolf=tolf, tolx=tolx, maxit=maxit, algo=algo, rng=dynare_rng(m), bugs=_model_replicate_bugs(m),
+                          warn=msg -> warn_once(m, msg), ilu=_steady_ilu(m))
+        catch e
+            e isa Union{LinearAlgebra.SingularException,LinearAlgebra.LAPACKException,DomainError} || rethrow()
+            (z0, false)
+        end
+        r[1], r[2]
+    end
+    out = copy(endo)
+    out[:, lag+1:lag+periods] .= reshape(z, n, periods)
+    res = try fun(z) catch; fill(NaN, length(z)) end
+    out, ok && all(isfinite, z), _pf_norm_inf(res), 0
 end
 
 function _pf_steady_at(s::PFSim, guess, x)
@@ -1905,7 +1951,7 @@ function _pf_steady_at(s::PFSim, guess, x)
         r_acc > 1e-8 && dynare_bug("homotopy-terminal-steady-state", true)
         return ys
     catch e
-        e isa InterruptException && rethrow()
+        (e isa InterruptException || e isa DynareSolveError) && rethrow()
         return nothing
     finally
         delete!(s.m.cache, :bytecode_steady_markowitz); delete!(s.m.cache, :bytecode_steady_algo)

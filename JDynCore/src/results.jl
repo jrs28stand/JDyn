@@ -844,15 +844,16 @@ function check!(ws::DynareWorkspace; options...)
     catch e
         e isa BlanchardKahnError || rethrow()
         # check.m: `if ~ismember(info(1),[0,2,3,4]) print_info(info, 0, options_)` stops with Dynare's message (rank failure 5, a Jacobian that
-        # is not finite 6, an eigenvalue close to 0/0 7, ...); the Blanchard-Kahn failures 3 and 4 are reported and the file goes on; a
+        # is not finite 6, an eigenvalue close to 0/0 7, ...); the Blanchard-Kahn failures 3 and 4 and the rank failure 5 (dyn_first_order_solver returns right after the BK test, printing
+        # "The rank condition is NOT verified.") are reported and the file goes on, with oo_.dr.eigval stored; a
         # failed QZ decomposition (2) is reported after the eigenvalues, which do not exist then
         iv = bk_info_vector(e)
         code = Int(iv[1])
-        if !(code in (3, 4)) || isempty(e.eigenvalues)
+        if !(code in (3, 4, 5)) || isempty(e.eigenvalues)
             qzt = get(ws.options_, "qz_zero_threshold", nothing)
             throw(BlanchardKahnError(dynare_error_message(iv; qz_zero_threshold=qzt isa Real ? Float64(qzt) : 1e-6), e.penalty, e.eigenvalues))
         end
-        @warn "check: $(dynare_error_message(iv)) (the order condition is NOT verified)"
+        @warn (code == 5 ? "check: The rank condition is NOT verified." : "check: $(dynare_error_message(iv)) (the order condition is NOT verified)")
         e.eigenvalues
     end
     # check.m calls resol: the whole first-order oo_.dr (ys, ordering, ghx, ghu, state_var, gx, Gy, sdim, edim), not only the eigenvalues
@@ -1211,6 +1212,16 @@ end
 
 "A Dynare statement of the file, where it stands: options into options_, then the command."
 function _run_in_place!(ws, st, nss, shocks, rng)
+    # options_.aim_solver persists from an earlier statement: the statements that solve through resol/dynare_resolve (stochastic_solvers.m,
+    # task 0) solve with the AIM port, as Dynare does (identification and stoch_simul read it themselves)
+    kind0 = st["statementName"]
+    if kind0 in _QZ_ONLY_STATEMENTS && kind0 != "identification"
+        v = _getpath(ws.options_, "aim_solver", nothing)
+        (v === true || (v isa Real && v != 0)) && return with_aim_solver(() -> _run_in_place_!(ws, st, nss, shocks, rng), true)
+    end
+    _run_in_place_!(ws, st, nss, shocks, rng)
+end
+function _run_in_place_!(ws, st, nss, shocks, rng)
     m = ws.model
     kind = st["statementName"]
     msg = option_policy_message(kind, get_or(st, "options", nothing))          # src/option_policy.jl: honoured or refused, never ignored

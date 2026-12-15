@@ -9,6 +9,12 @@ SteadyStateError(msg::AbstractString) = SteadyStateError(String(msg), 0, NaN)
 SteadyStateError(msg::AbstractString, code::Integer) = SteadyStateError(String(msg), Int(code), NaN)
 Base.showerror(io::IO, e::SteadyStateError) = print(io, "SteadyStateError: ", e.msg)
 
+"A MATLAB `error(...)` of Dynare's steady-state and solver routines (an invalid `solve_algo`, PATH not installed, ...): it stops the run; unlike a SteadyStateError it is no failed solve that a likelihood or a homotopy step may absorb."
+struct DynareSolveError <: Exception
+    msg::String
+end
+Base.showerror(io::IO, e::DynareSolveError) = print(io, "error: ", e.msg)
+
 # evaluate_steady_state.m, `if check`: info = [20, resid'*resid] with the residuals of the static model at the point dynare_solve returned
 # (info(1) = 22 if that is NaN); the message is get_error_message's (src/dynare_errors.jl)
 function _steady_search_failed(m, ys, x, params, what::AbstractString="")
@@ -212,12 +218,16 @@ function steady_state(m::Model; params=nothing, guess=nothing, tol=nothing, chec
     tol = tol === nothing ? Float64(get(so, "solve_tolf", DYNARE_TOLF)) : tol
     check = check === nothing ? !(get(so, "steadystate.nocheck", false) == true) : check
     honoured = Set(["solve_tolf", "steadystate.nocheck", "homotopy_mode", "homotopy_steps"])
-    Int(get(so, "solve_algo", 4)) in (2, 4, 9, 10, 13, 14) && union!(honoured, ["solve_algo", "solve_tolx", "steady.maxit"])
+    union!(honoured, ["solve_algo", "solve_tolx", "steady.maxit"])           # every solve_algo is dispatched as dynare_solve.m does
     warn_unused(m, "steady", honoured, "steady_state")
     params = params === nothing ? copy(m.params) : Vector{Float64}(params)
     x = exo === nothing ? exo_steady(m) : Vector{Float64}(exo)
     ys, params = _steady_state(m, params, guess, x; tolf=tol, algo=algo, tolx=tolx, maxit=maxit, asis=asis)
     algo_used = algo === nothing ? Int(get(so, "solve_algo", solver_option(m, "solve_algo", 4))) : Int(algo)
+    # evaluate_steady_state.m: a steady state that dynare_solve found is accepted on its own error flag (fsolve's scaled criterion, csolve's
+    # sum of |f|), with no second residual check; the check below is for files and the plain Model API
+    numeric = !is_ramsey(m) && m.steady_state_fn === nothing && m.steady_state_model === nothing && m.steady_state_file === nothing
+    (numeric && (asis === nothing ? _dynare_asis(m) : asis)) && (check = false)
     if check
         r_chk = static_resid(m, ys, x, params)
         if algo_used == 10 && has_complementarity(m)
@@ -240,6 +250,14 @@ end
 _dynare_asis(m::Model) = get(m.cache, :dynare_driver, false) === true
 
 function _steady_state(m::Model, params, guess, x; tolf=DYNARE_TOLF, algo=nothing, tolx=nothing, maxit=nothing, asis=nothing)
+    # evaluate_steady_state.m, first statements: they run whatever computes the steady state (a steady-state file or the Ramsey routine too)
+    let so = get(m.options, "steady", Dict{String,Any}()),
+        a0 = algo === nothing ? Int(get(so, "solve_algo", solver_option(m, "solve_algo", 4))) : Int(algo)
+        haskey(m.cache, :bytecode_steady_algo) && (a0 = Int(m.cache[:bytecode_steady_algo]))
+        (a0 < 0 || a0 > 14) && throw(DynareSolveError("STEADY: solve_algo must be between 0 and 14"))
+        !uses_bytecode(m) && uses_block(m) && a0 == 5 && throw(DynareSolveError("STEADY: you can't use solve_algo = 5 without bytecode option"))
+        a0 == 11 && throw(DynareSolveError("STEADY: you can't use solve_algo = 11 under Octave"))
+    end
     is_ramsey(m) && return ramsey_steady_state(m, params, guess, x; tolf=tolf)     # dyn_ramsey_static.m (src/optimal_policy.jl)
     fn = m.steady_state_fn
     if fn === nothing && m.steady_state_model === nothing && m.steady_state_file !== nothing
@@ -303,9 +321,14 @@ function _dogleg(r::AbstractMatrix, b::AbstractVector, d::AbstractVector, delta:
     octave_exact() && return _dogleg_octave(Matrix{Float64}(r), Vector{Float64}(b), Vector{Float64}(d), Float64(delta); sparsejac=sparsejac)
     x = try
         F = lu(r; check=false)
-        issuccess(F) && size(r, 1) == size(r, 2) && rcond_ok(F, r) ? F \ b : pinv(r) * b
+        if r isa SparseMatrixCSC          # the stacked Jacobian of solve_stacked_problem.m: sparse LU (UMFPACK), the dense pseudo-inverse only when it fails
+            xs = issuccess(F) ? F \ b : nothing
+            xs !== nothing && all(isfinite, xs) ? xs : pinv(Matrix(r)) * b
+        else
+            issuccess(F) && size(r, 1) == size(r, 2) && rcond_ok(F, r) ? F \ b : pinv(r) * b
+        end
     catch
-        pinv(r) * b
+        pinv(r isa SparseMatrixCSC ? Matrix(r) : r) * b
     end
     qnorm = norm(d .* x)
     qnorm <= delta && return x
@@ -472,12 +495,14 @@ equations already hold at the initial guess is skipped (so the variables that on
 equations stay at their initial values); Dynare indexes the columns `j2(j)` with the *row* positions of the block (`dynare-solve-block-columns`:
 the block's own columns by default, Dynare's with `bugs`).
 """
-function _dynare_solve(fun, jac, x0::Vector{Float64}; tolf, tolx, maxit, rng=Random.default_rng(), jacflag::Bool=true, algo::Int=4, factor::Float64=1.0, bugs::Bool=false)
+function _dynare_solve(fun, jac, x0::Vector{Float64}; tolf, tolx, maxit, rng=Random.default_rng(), jacflag::Bool=true, algo::Int=4, factor::Float64=1.0, bugs::Bool=false,
+                       warn=nothing, ilu=("ilutp", 1e-10), fsolve_options=nothing)
     x = copy(x0)
     nn = length(x)
     _pftrace(() -> "DS in algo=$algo maxit=$maxit tolf=$(_pfhex(tolf)) tolx=$(_pfhex(tolx)) x=$(_pfhex(x))")
     fvec = fun(x)
-    if all(isfinite, fvec) && maximum(abs, fvec; init=0.0) < tolf
+    # dynare_solve.m: an initial guess that solves the system is returned at once, except for the mixed complementarity solvers (10, 11)
+    if algo != 11 && all(isfinite, fvec) && maximum(abs, fvec; init=0.0) < tolf
         return x, true, Int[], Int[], :none
     end
     fjac = jacflag ? jac(x) : zeros(0, 0)          # Dynare without analytic Jacobian: only fvec decides whether to randomise
@@ -500,6 +525,25 @@ function _dynare_solve(fun, jac, x0::Vector{Float64}; tolf, tolx, maxit, rng=Ran
     end
     jacflag || (fjac = jac(x))
     _pftrace(() -> "DS start x=$(_pfhex(x))")
+    if algo == 0
+        # dynare_solve.m, solve_algo = 0: Octave's fsolve with options4fsolve (src/matlab/fsolve_octave.jl)
+        x, errorflag = _dynare_solve_fsolve(fun, jac, x; tolf=tolf, tolx=tolx, maxit=maxit, jacflag=jacflag, fsolve_options=fsolve_options)
+        return x, !errorflag, collect(1:nn), collect(1:nn), errorflag ? :failed : :none
+    elseif algo == 3
+        # csolve.m with the Jacobian function `f` itself (jacobian_flag) or a forward-difference gradient
+        x, rc = csolve(fun, x, jacflag ? (z -> (fun(z), jac(z))) : nothing, tolf, maxit; rng=rng)
+        return x, rc == 0, collect(1:nn), collect(1:nn), rc == 0 ? :none : :failed
+    elseif algo == 6 || algo == 7 || algo == 8
+        x, errorflag = _dynare_newton_solve(fun, jac, x; jacflag=jacflag, tolf=tolf, maxit=maxit, algo=algo, ilu=ilu, warn=warn)
+        return x, !errorflag, collect(1:nn), collect(1:nn), errorflag ? :failed : :none
+    elseif algo == 11
+        throw(DynareSolveError("PATH can't be provided with Dynare. You need to install it yourself and add its location to MATLAB/Octave path before running Dynare"))
+    elseif algo == 10
+        # dynare_solve.m reads options_.lmmcp.lb, which only the steady and stacked-problem callers set: Octave stops with this message
+        throw(DynareSolveError("structure has no member 'lb' (dynare_solve.m, solve_algo = 10: options_.lmmcp.lb is not set by this caller)"))
+    elseif !(algo in (1, 2, 4, 9, 12, 13, 14))
+        throw(DynareSolveError("DYNARE_SOLVE: option solve_algo must be one of [0:4,6:14]"))
+    end
     if algo == 1 || algo == 12
         x, errorflag = _dynare_solve1(fun, jac, x, collect(1:nn), collect(1:nn); tolf=tolf, tolx=tolx, maxit=maxit)
         return x, !errorflag, collect(1:nn), collect(1:nn), errorflag ? :failed : :none
@@ -548,6 +592,25 @@ end
 # options_.replicate_dynare_bugs as the .mod file's options_ lines or dynare(...; replicate_dynare_bugs=true) leave it on the model
 _model_replicate_bugs(m::Model) = (v = get(m.matlab_options, "replicate_dynare_bugs", false); v === true || (v isa Real && v != 0))
 
+# options_.steady.incomplete_lu (type, droptol) for newton_solve.m's ilu: default_option_values.m ('ilutp', 1e-10)
+_steady_ilu(m::Model) = (string(solver_option(m, "steady.incomplete_lu.type", "ilutp")), Float64(solver_option(m, "steady.incomplete_lu.droptol", 1e-10)))
+
+# options_.fsolve_options (`fsolve_options = ('AutoScaling','on')`: the preprocessor's text ''AutoScaling'',''on''), read by dynare_solve.m for solve_algo=0 only.
+# The option policy lets through the names that do not change Octave's fsolve (Display, Diagnostics, ...) and AutoScaling, which fsolve_octave applies.
+function _steady_fsolve_options(m::Model)
+    v = solver_option(m, "fsolve_options", nothing)
+    v === nothing && return nothing
+    v isa AbstractDict && return v
+    toks = String[strip(t) for t in split(string(v), ",")]
+    out = Dict{String,Any}()
+    for i in 1:2:length(toks)-1
+        k = replace(toks[i], "'" => "")
+        lowercase(k) == "autoscaling" || continue
+        out[lowercase(k)] = replace(toks[i+1], "'" => "")
+    end
+    isempty(out) ? nothing : out
+end
+
 function _solve_static(m::Model, y0, x, params; tolf=DYNARE_TOLF, tolx=eps(Float64)^(2 / 3), maxit=50, algo::Int=4, factor::Float64=1.0,
                        asis::Bool=false)
     f(y) = static_resid(m, y, x, params)
@@ -563,16 +626,17 @@ function _solve_static(m::Model, y0, x, params; tolf=DYNARE_TOLF, tolx=eps(Float
             throw(SteadyStateError("steady state not found with solve_algo=10 (lmmcp reports an error: Impossible to find the steady state)"))
         return z
     end
-    if algo in (2, 9, 13, 14) || (asis && algo == 4)
-        # Dynare's solvers as they are: no polishing, no fallback (an explicit solve_algo is the user's request)
+    if algo != 4 || asis
+        # Dynare's solvers as they are (dynare_solve.m's dispatch on solve_algo): no polishing, no fallback (an explicit solve_algo is the user's request)
         fs(y) = try; f(y); catch e; e isa DomainError ? fill(NaN, length(y)) : rethrow(); end
         js(y) = try; jac(y); catch e; e isa DomainError ? fill(NaN, length(y), length(y)) : rethrow(); end
-        ys, ok, = _dynare_solve(fs, js, y0; tolf=tolf, tolx=tolx, maxit=maxit, rng=dynare_rng(m), algo=algo, factor=factor, bugs=_model_replicate_bugs(m))
+        ys, ok, = _dynare_solve(fs, js, y0; tolf=tolf, tolx=tolx, maxit=maxit, rng=dynare_rng(m), algo=algo, factor=factor, bugs=_model_replicate_bugs(m),
+                                warn=msg -> warn_once(m, msg), ilu=_steady_ilu(m),
+                                fsolve_options=algo == 0 ? _steady_fsolve_options(m) : nothing)
         _pftrace(() -> "DS out err=$(Int(!ok)) x=$(_pfhex(ys))")
         ok || throw(_steady_search_failed(m, ys, x, params, "dynare_solve with solve_algo=$algo"))
         return ys
     end
-    algo in (2, 4, 9, 13, 14) || (algo = 4)          # other values were warned about by steady_state: the default solver is used
     # Dynare's solve_algo = 4 first; the old robust search below is only used where it fails
     ys, ok, srows, moved, why = try
         _dynare_solve(f, jac, y0; tolf=tolf, tolx=tolx, maxit=maxit, rng=dynare_rng(m), factor=factor, bugs=_model_replicate_bugs(m))

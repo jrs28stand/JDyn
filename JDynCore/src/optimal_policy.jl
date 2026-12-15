@@ -251,7 +251,7 @@ Steady state of a Ramsey model as Dynare's `evaluate_steady_state` computes it (
 * With a `steady_state_model` block, a `_steadystate.m` file or a `steady_state_fn`, the block gives the steady state
   conditional on the instruments (their starting values come from `initval`); the instruments are found by `csolve`
   (one instrument) or `dynare_solve` (several) so that the first-order conditions hold with least-squares multipliers.
-* Otherwise the original variables are solved for by `dynare_solve` (`solve_algo` 4 or 9; forward-difference Jacobian),
+* Otherwise the original variables are solved for by `dynare_solve` (any `solve_algo` as dynare_solve.m dispatches it; forward-difference Jacobian),
   the multipliers again by least squares; a starting point that already solves the whole static model is kept.
 """
 function ramsey_steady_state(m::Model, params=nothing, guess=nothing, x=nothing; tolf=nothing, tolx=nothing, solve_algo=nothing, maxit=nothing)
@@ -327,25 +327,19 @@ function ramsey_steady_state(m::Model, params=nothing, guess=nothing, x=nothing;
     ys, p_out
 end
 
-"`dynare_solve.m` with `options_.jacobian_flag = false` (as dyn_ramsey_static sets it): returns `(x, errorflag)`."
+"""
+`dynare_solve.m` with `options_.jacobian_flag = false` (as dyn_ramsey_static sets it): returns `(x, errorflag)`. Every `solve_algo`
+is dispatched as dynare_solve.m does, with the forward-difference Jacobian of dynare_solve/newton_solve (`dh = max(|x|, gstep(1)) * eps^(1/3)`).
+Probed against Octave 8.4 (Dynare 7.2, ramsey_ex_initval.mod with `options_.solve_algo = a; steady;`): 0, 1, 3, 4, 6, 9 solve it; 10 stops with
+Octave's "structure has no member 'lb'" (dynare_solve.m reads options_.lmmcp.lb, which nothing sets here); 11 with evaluate_steady_state.m's
+"you can't use solve_algo = 11 under Octave"; 5 with dynare_solve's "option solve_algo must be one of [0:4,6:14]"; 7 and 8 with ilu's "A must be a
+sparse square matrix" (the numerical Jacobian is dense).
+"""
 function _ramsey_dynare_solve(m::Model, fun, z0, tolf, tolx, maxit, solve_algo)
-    # solve_algo 10/11 (mixed complementarity solvers, used with ramsey_constraints) concern the perfect foresight problem;
-    # Dynare computes the Ramsey steady state before the file sets them, with the default algorithm
-    solve_algo in (10, 11) && (solve_algo = 4)
-    if solve_algo == 4
-        jac = z -> _numjac(fun, Vector{Float64}(z), fun(z))
-        z, ok, = _dynare_solve(fun, jac, Vector{Float64}(z0); tolf=tolf, tolx=tolx, maxit=maxit, rng=dynare_rng(m), jacflag=false, bugs=_model_replicate_bugs(m))
-        return z, !ok
-    elseif solve_algo == 9
-        jac = z -> _numjac(fun, Vector{Float64}(z), fun(z))
-        n = length(z0)
-        z0 = Vector{Float64}(z0)
-        f0 = fun(z0)
-        all(isfinite, f0) && maximum(abs, f0) < tolf && return z0, false
-        z, err = _dynare_trust_region(fun, jac, z0, collect(1:n), collect(1:n); tolf=tolf, tolx=tolx, maxiter=maxit)
-        return z, err
-    end
-    throw(ModelError("Ramsey steady state with solve_algo=$solve_algo: only solve_algo 4 and 9 are implemented for the Ramsey problem"))
+    jac = z -> _numjac(fun, Vector{Float64}(z), fun(z))
+    z, ok, = _dynare_solve(fun, jac, Vector{Float64}(z0); tolf=tolf, tolx=tolx, maxit=maxit, rng=dynare_rng(m), jacflag=false, algo=solve_algo,
+                           bugs=_model_replicate_bugs(m), warn=msg -> warn_once(m, msg), ilu=_steady_ilu(m))
+    z, !ok
 end
 
 # ---------------------------------------------------------------------- planner objective
@@ -1328,11 +1322,23 @@ function osr(m::Model; param_names=nothing, opt_algo=nothing, order=nothing, bou
     end
     x0 = prob.params0[prob.i_params]
     loss0, info0 = prob(x0)
-    # osr.run: `if info~=0 print_info(info, options_.noprint, options_)`. `info` is a vector here ([code, info(2), 0, info(4)] after osr.objective's
-    # `info(4) = ...`), and `if` on a vector is true only when every element is non-zero, so Octave 8.4 never reaches print_info for these codes: the
-    # run goes on from the penalty 1e8 (it prints "OSR: Initial value of the objective function: 1e+08", optimises a flat objective, and the final
-    # stoch_simul stops with the message). A believed Dynare bug (osr/run.m:136, test/test_r6.jl); JDyn does what Dynare does and says so.
-    info0[1] != 0 && @warn "OSR: the model cannot be solved at the initial values: $(dynare_error_message(Float64[info0[1], info0[2]])) (Dynare 7.2 goes on from the penalty 1e8: osr/run.m tests `if info~=0` on a vector)"
+    # osr.run (l.136): `if info~=0 print_info(info, options_.noprint, options_) else fprintf('OSR: Initial value of the objective function: %g') end`.
+    # `info` is a vector ([code, info(2), 0, info(4)] after osr.objective's `info(4) = ...`), and `if` on a vector is true only when every element is
+    # non-zero, so Octave 8.4 never reaches print_info for a failed solve: the run goes on from the penalty 1e8 (it prints "OSR: Initial value of the
+    # objective function: 1e+08", optimises the penalised objective, and the final stoch_simul stops with the message). `osr-initial-check-vector-info`:
+    # corrected by default (print_info stops the run, unless noprint), reproduced under replicate_dynare_bugs.
+    noprint = get(opts, "noprint", false) in (true, 1, 1.0)
+    if info0[1] != 0
+        if dynare_bug("osr-initial-check-vector-info", replicate_dynare_bugs)
+            noprint || println("\nOSR: Initial value of the objective function: ", Printf.@sprintf("%g", loss0), " \n")
+        else
+            try
+                print_info(Float64[info0[1], info0[2]]; noprint=noprint)
+            catch err
+                err isa DynareInfoError ? throw(OSRError("OSR: " * err.msg)) : rethrow()
+            end
+        end
+    end
     isinf(loss0) && throw(OSRError("OSR: Initial likelihood is infinite"))
     opt_algo in (5, 6, 10, 11) && throw(OSRError("OSR: OSR does not support opt_algo=$opt_algo."))
     if bnds !== nothing && !(opt_algo in (1, 2, 5, 9))

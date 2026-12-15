@@ -33,6 +33,7 @@ include("matlab/builtins_extra.jl")
 include("matlab/builtins_parity4.jl")
 include("matlab/builtins_parity6.jl")
 include("matlab/fsolve_octave.jl")
+include("matlab/builtins_m1.jl")
 include("matlab/nd.jl")
 include("matlab/charmat.jl")
 include("matlab/rng.jl")
@@ -152,7 +153,7 @@ include("memory.jl")
 
 export release!, posterior_irf_dsgevar, dsge_var_posterior, endogenous_log_prior, sample_mcmc, sample_smc, set_mcmc_rng!, mode_from_file, mcmc_diagnostics, posterior_irf, posterior_forecast, posterior_subsample, posterior_theoretical_moments,
        posterior_smoother_statistics,
-       run_preprocessor, load, Model, ModelError, steady_state, SteadyStateError, first_order, FirstOrderSolution,
+       run_preprocessor, load, Model, ModelError, steady_state, SteadyStateError, DynareSolveError, first_order, FirstOrderSolution,
        BlanchardKahnError, ghx, ghu, irf, simulate, set_param!, set_params!, get_param, set_shock_stderr!,
        stoch_simul_moments, theoretical_moments, k_order, KOrderError, korder_library, BytecodeError, BytecodeFailure, bytecode_library, bytecode_available, set_preprocessor, plot_irfs, irf_figures, Figure, Panel, Curve, figure_table, save_figures, arrange_figures, graphs_dir, to_figure,
        occbin_irf_figures, occbin_graph_figures, decomposition_figures, plot_shock_decomposition, prior_density, prior_figures, mode_check_data, mode_check_figures,

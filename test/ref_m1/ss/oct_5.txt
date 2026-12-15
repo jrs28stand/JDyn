@@ -1,0 +1,2 @@
+error: DYNARE_SOLVE: option solve_algo must be one of [0:4,6:14]
+error: called from

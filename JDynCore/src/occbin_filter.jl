@@ -260,14 +260,14 @@ function csolve(fun, x0::AbstractVector, gradfun, crit, itmax; rng=Random.defaul
                 end
             else
                 f0, grad = gradfun(x)
-                grad = Matrix{Float64}(grad)
+                grad isa SparseMatrixCSC || (grad = Matrix{Float64}(grad))       # a sparse Jacobian (stacked problem) keeps Octave's sparse backslash below
             end
             randomize = false
-            rc_ = all(isfinite, grad) ? _rcond(grad) : 0.0
+            rc_ = all(isfinite, grad) ? _rcond(grad isa SparseMatrixCSC ? Matrix(grad) : grad) : 0.0
             (!isfinite(rc_) || rc_ < 1e-12) && (grad = grad + tvec)
             dx0 = if all(isfinite, grad)
                 try
-                    -(grad \ f0)
+                    grad isa SparseMatrixCSC ? -_ns_backslash(grad, Vector{Float64}(f0)) : -(grad \ f0)
                 catch e
                     e isa LinearAlgebra.SingularException || rethrow()
                     -(pinv(grad) * f0)

@@ -77,7 +77,7 @@ function _trb_period(m::Model, B::TRBlocks, y, x, params, ss, eval_type::Int, o,
             jac = z -> (J = ev(z)[3]; size(J) == (nf, nf) ? J : reshape(J, nf, nf))
             z0 = y[fb]
             r = try
-                _dynare_solve(fun, jac, z0; tolf=tolf, tolx=tolx, maxit=maxit, algo=algo)
+                _dynare_solve(fun, jac, z0; tolf=tolf, tolx=tolx, maxit=maxit, algo=algo, warn=msg -> warn_once(m, msg), ilu=_steady_ilu(m))
             catch e
                 e isa Union{LinearAlgebra.SingularException,LinearAlgebra.LAPACKException,DomainError} || rethrow()
                 (z0, false)
@@ -102,9 +102,10 @@ dynare_solve on `+<fname>/+block/static_<b>.m` (`block_mfs_steadystate`), then e
 Throws `SteadyStateError` where Dynare sets `check = 1`.
 """
 function _block_steady(m::Model, y0, x, params; tolf, tolx, maxit, algo::Int, factor::Float64=1.0)
-    (0 <= algo <= 14) || throw(SteadyStateError("STEADY: solve_algo must be between 0 and 14"))
-    algo in (1, 2, 3, 4, 9, 12, 13, 14) ||
-        throw(Unsupported("solve_algo=$algo on a model(block) without the bytecode option (solve_one_boundary or dynare_solve algorithm not ported)", "option"))
+    (0 <= algo <= 14) || throw(DynareSolveError("STEADY: solve_algo must be between 0 and 14"))
+    # evaluate_steady_state.m: dynare_solve for solve_algo <= 4 or >= 9; 5 is refused above, 6-8 go to solve_one_boundary.m (the static case), not ported
+    algo in (0, 1, 2, 3, 4, 9, 12, 13, 14) ||
+        throw(Unsupported("solve_algo=$algo on a model(block) without the bytecode option (Dynare: solve_one_boundary.m for 6-8, lmmcp/PATH for 10/11 without bounds; not ported)", "option"))
     st = bytecode_block_structure(m)["static"]
     isempty(st["blocks"]) && throw(SteadyStateError("the preprocessor wrote no static block decomposition"))
     Bf = block_functions(m)
@@ -133,7 +134,8 @@ function _block_steady(m::Model, y0, x, params; tolf, tolx, maxit, algo::Int, fa
             end
             z, ok = try
                 r = _dynare_solve(z -> evb(z)[1], z -> (J = evb(z)[2]; size(J) == (mfs, mfs) ? J : reshape(J, mfs, mfs)), ys[idx];
-                                  tolf=tolf, tolx=tolx, maxit=maxit, rng=rng, algo=algo, factor=factor, bugs=bugs)
+                                  tolf=tolf, tolx=tolx, maxit=maxit, rng=rng, algo=algo, factor=factor, bugs=bugs,
+                                  warn=msg -> warn_once(m, msg), ilu=_steady_ilu(m))
                 r[1], r[2]
             catch e
                 e isa Union{LinearAlgebra.SingularException,LinearAlgebra.LAPACKException,DomainError} || rethrow()

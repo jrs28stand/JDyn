@@ -214,7 +214,7 @@ function solve_linear_re(fm, f0, fp, fu; qz_criterium=QZ_CRITERIUM, lag=nothing,
     if nsfwrd > 0
         Fw = lu(permutedims(w22); check=false)
         rc = issuccess(Fw) ? LinearAlgebra.LAPACK.gecon!('1', copy(Fw.factors), opnorm(permutedims(w22), 1)) : 0.0
-        rc < 1e-9 && throw(BlanchardKahnError("rank condition not satisfied", -log(rc)))
+        rc < 1e-9 && throw(BlanchardKahnError("rank condition not satisfied", -log(rc), ComplexF64.(eig)))
         full_rank = rc >= 1e-9
         gx = -(Fw \ permutedims(w12))                 # jumpers on states
     else
