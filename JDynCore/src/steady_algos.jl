@@ -324,7 +324,7 @@ function _dynare_solve_fsolve(fun, jac, x::Vector{Float64}; tolf, tolx, maxit, j
         end
     end
     F = z -> Vector{Float64}(fun(z))
-    J = jacflag ? (z -> (Vector{Float64}(fun(z)), Matrix{Float64}(jac(z)))) : nothing
+    J = jacflag ? (z -> (Vector{Float64}(fun(z)), (g = jac(z); g isa SparseMatrixCSC ? g : Matrix{Float64}(g)))) : nothing
     xs, fv, info, = fsolve_octave(F, x, o; J=J)
     errorflag = if info == 1
         false

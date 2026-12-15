@@ -33,11 +33,15 @@ _onoff(v) = v isa AbstractString && lowercase(strip(v)) == "on"
 _numopt(v) = v isa Real ? Float64(v) : Float64(scalar(v))
 
 "Octave's `__dogleg__`: the double-dogleg trust-region step for `min ||r x - b||` subject to `||d .* x|| <= delta`."
-function _fsolve_dogleg(r::Matrix{Float64}, b::Vector{Float64}, d::Vector{Float64}, delta::Float64)
+function _fsolve_dogleg(r::AbstractMatrix{Float64}, b::Vector{Float64}, d::Vector{Float64}, delta::Float64)
     ox = octave_exact()
     nrm(v) = ox ? _onorm(v) : LinearAlgebra.norm(v)
     sq(v) = ox ? _gpow(v, 2.0) : v^2
-    x = if ox
+    # a sparse Jacobian (fsolve.m disables updating then, so r is the Jacobian itself): `r \\ b` is Octave's sparse solve (UMFPACK), `r' * b` and
+    # `r * s` are the sparse products
+    x = if r isa SparseArrays.SparseMatrixCSC
+        ox ? osparse_mldivide(r, b) : (F = lu(r; check=false); issuccess(F) ? F \ b : pinv(Matrix(r)) * b)
+    elseif ox
         omldivide(r, b)
     else
         F = lu(r; check=false)
@@ -45,11 +49,11 @@ function _fsolve_dogleg(r::Matrix{Float64}, b::Vector{Float64}, d::Vector{Float6
     end
     xn = nrm(d .* x)
     if xn > delta
-        s = (ox ? vec(omtimes(r, b; ta=true)) : r' * b) ./ d
+        s = (ox && !(r isa SparseArrays.SparseMatrixCSC) ? vec(omtimes(r, b; ta=true)) : r' * b) ./ d
         sn = nrm(s)
         if sn > 0
             s = (s ./ sn) ./ d
-            tn = nrm(ox ? vec(omtimes(r, s)) : r * s)
+            tn = nrm(ox && !(r isa SparseArrays.SparseMatrixCSC) ? vec(omtimes(r, s)) : r * s)
             snm = (sn / tn) / tn
             if snm < delta
                 bn = nrm(b)
@@ -124,14 +128,19 @@ function fsolve_octave(F, x0::Vector{Float64}, o::Dict{String,Any}; J=nothing)
             fval, fjac = J(x)
             fval = Vector{Float64}(fval)
             size(fjac) == (m, n) || merr("fsolve: Jacobian size should be ($m,$n), not ($(size(fjac, 1)),$(size(fjac, 2)))")
-            fjac = Matrix{Float64}(fjac)
+            if fjac isa SparseArrays.SparseMatrixCSC
+                fjac = SparseArrays.SparseMatrixCSC{Float64,Int}(fjac)
+                updating = false                                  # fsolve.m: "If the Jacobian is sparse, disable Broyden updating."
+            else
+                fjac = Matrix{Float64}(fjac)
+            end
             nfev += 1
         else
             fjac = _fsolve_fdjac(Fc, x, fval, typicalx, cdif)
             nfev += (1 + cdif) * length(x)
         end
         if autoscale
-            jcn = [nrm(view(fjac, :, j)) for j in 1:n]          # norm (fjac, "columns").'
+            jcn = fjac isa SparseArrays.SparseMatrixCSC ? [nrm(SparseArrays.nonzeros(fjac[:, j])) for j in 1:n] : [nrm(view(fjac, :, j)) for j in 1:n]          # norm (fjac, "columns").'
             if niter == 1
                 dg = copy(jcn)
                 dg[dg .== 0] .= 1.0
@@ -155,7 +164,7 @@ function fsolve_octave(F, x0::Vector{Float64}, o::Dict{String,Any}; J=nothing)
                 break
             end
             s = -_fsolve_dogleg(fjac, fval, dg, delta)
-            w = fval .+ (ox ? vec(omtimes(fjac, s)) : fjac * s)
+            w = fval .+ (ox && !(fjac isa SparseArrays.SparseMatrixCSC) ? vec(omtimes(fjac, s)) : fjac * s)
             sn = nrm(dg .* s)
             niter == 1 && (delta = min(delta, sn))
             fval1 = Vector{Float64}(Fc(x .+ s))

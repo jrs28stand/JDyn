@@ -91,11 +91,10 @@ end
             @test r.oo_.deterministic_simulation.status == true
             @test same_bits(r.oo_.endo_simul, parse.(Float64, readlines(joinpath(M1_REF, "pf", "oct_pf7_$a.txt"))))
         end
-        # solve_algo=0 (fsolve on the sparse stacked Jacobian) converges to the same path but is 3.2e-14 away from Octave: Octave's sparse QR
-        # (SPQR) is not the dense Householder of the port. Recorded as an open item (docs/M1_PROGRESS.md), not accepted as noise.
+        # solve_algo=0: Octave's fsolve.m on the sparse stacked Jacobian: no Broyden updating, no QR, sparse `\` (UMFPACK) in __dogleg__
         r = m1_run(read(joinpath(M1_REF, "pf", "pf7_0.mod"), String))
         @test !(r isa Exception) && r.oo_.deterministic_simulation.status == true
-        r isa Exception || @test_broken same_bits(r.oo_.endo_simul, parse.(Float64, readlines(joinpath(M1_REF, "pf", "oct_pf7_0.txt"))))
+        r isa Exception || @test same_bits(r.oo_.endo_simul, parse.(Float64, readlines(joinpath(M1_REF, "pf", "oct_pf7_0.txt"))))
         base = read(joinpath(M1_REF, "pf", "pf7_4.mod"), String)
         # solve_algo=10 with stack_solve_algo=7: solve_stacked_problem.m's mixed-complementarity path (lmmcp, infinite bounds); the acceptance test
         # rbc_det_stack_solve_algo_7 runs it. The path agrees with the Newton one to solver accuracy (the Dynare test's tolerance is 1e-8).
