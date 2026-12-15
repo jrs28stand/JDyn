@@ -1281,7 +1281,9 @@ const _OSR_OPTIM_KEYS = Dict(1 => ["MaxIter", "MaxFunEvals", "TolFun", "TolX", "
                              4 => ["MaxIter", "TolFun", "InitialInverseHessian", "NumgradAlgorithm", "NumgradEpsilon", "verbosity", "SaveFiles"],
                              7 => ["MaxIter", "MaxFunEvals", "TolFun", "TolX", "Display"],
                              8 => ["MaxIter", "TolFun", "TolX", "MaxFunEvals", "MaxFunEvalFactor", "InitialSimplexSize", "verbosity"],
-                             9 => ["MaxIter", "TolFun", "TolX", "MaxFunEvals", "verbosity", "SaveFiles"])
+                             9 => ["MaxIter", "TolFun", "TolX", "MaxFunEvals", "verbosity", "SaveFiles"],
+                             2 => ["neps", "rt", "MaxIter", "TolFun", "verbosity", "initial_temperature", "ns", "nt", "step_length_c", "initial_step_length"],
+                             101 => ["TolX", "TolFun", "MaxIter", "verbosity", "SpaceDilation", "LBGradientStep"])
 
 """
     osr(m; param_names=nothing, opt_algo=nothing, order=nothing, bounds=nothing, optim_opt=nothing, maxit=nothing, tolf=nothing,
@@ -1338,8 +1340,8 @@ function osr(m::Model; param_names=nothing, opt_algo=nothing, order=nothing, bou
     if bnds !== nothing && !(opt_algo in (1, 2, 5, 9))
         throw(OSRError("OSR: OSR with bounds on parameters requires a constrained optimizer, i.e. opt_algo= 1,2 or 9."))
     end
-    opt_algo in (1, 3, 4, 7, 8, 9) ||
-        throw(ModelError("osr with opt_algo=$opt_algo is not implemented (JDyn has 1 fmincon, 3 fminunc, 4 csminwel, 7 fminsearch, 8 simplex and 9 CMA-ES)"))
+    opt_algo in (1, 2, 3, 4, 7, 8, 9, 101) ||
+        throw(ModelError("osr with opt_algo=$opt_algo is not implemented (JDyn has 1 fmincon, 2 simulated annealing, 3 fminunc, 4 csminwel, 7 fminsearch, 8 simplex, 9 CMA-ES and 101 solvopt)"))
     for k in keys(oo)
         k in _OSR_OPTIM_KEYS[Int(opt_algo)] || lowercase(k) == "useparallel" || throw(ModelError("osr optim option $k is not supported with opt_algo=$opt_algo (supported: $(join(_OSR_OPTIM_KEYS[Int(opt_algo)], ", ")))"))
     end
@@ -1430,6 +1432,27 @@ function osr(m::Model; param_names=nothing, opt_algo=nothing, order=nothing, bou
         iters, nfev = finfo.iterations, finfo.funcCount
         exitflag = exitflag == 1 ? 0 : exitflag
         msg = "fminsearch"
+    elseif opt_algo == 2
+        # dynare_minimize_objective.m case 2: simulated annealing (src/sa_dynare.jl) with the bounds made finite by options_.huge_number
+        huge = 1e7
+        sa = Dict{String,Any}(k => get(oo, k, v) for (k, v) in SAOPT_DYNARE_DEFAULTS)
+        sa["initial_step_length"] = fill(Float64(sa["initial_step_length"]), length(x0))
+        sa["step_length_c"] = fill(Float64(sa["step_length_c"]), length(x0))
+        fcn = th -> prob(th)[1]
+        lbf = bnds === nothing ? fill(-huge, length(x0)) : [isinf(v) ? -huge : v for v in bnds[:, 1]]
+        ubf = bnds === nothing ? fill(huge, length(x0)) : [isinf(v) ? huge : v for v in bnds[:, 2]]
+        xh, fval, exitflag_, n_acc, n_tot, n_oob, _, _, msg = simulated_annealing(fcn, x0, sa, lbf, ubf; rng=rng === nothing ? dynare_rng(m) : rng)
+        iters = nfev = n_tot
+        exitflag = exitflag_
+    elseif opt_algo == 101
+        # dynare_minimize_objective.m case 101: solvopt (src/solvopt_dynare.jl) with difference-approximated gradients
+        fcn = th -> prob(th)[1]
+        length(x0) == 1 && throw(OSRError("OSR: solvopt needs a vector of dimension > 1 (Argument X has to be a row or column vector of dimension > 1)"))
+        xh, fval, exitflag_, nf_, ng_, it_, msg = solvopt(fcn, x0; minimizer_indicator=-1.0, TolX=get(oo, "TolX", 1e-6), TolFun=get(oo, "TolFun", 1e-6),
+            MaxIter=get(oo, "MaxIter", 15000), SpaceDilation=get(oo, "SpaceDilation", 2.5), LBGradientStep=get(oo, "LBGradientStep", 1e-11),
+            verbosity=-1, gradfcn=nothing)
+        iters = it_; nfev = nf_ + ng_
+        exitflag = exitflag_ > 0 ? 1 : exitflag_
     elseif opt_algo == 8
         fcn = th -> (r = prob(th); (r[1], r[2][1] == 0))
         mf = get(oo, "MaxFunEvals", nothing)

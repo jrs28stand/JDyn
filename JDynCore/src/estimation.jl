@@ -1838,6 +1838,7 @@ end
 const _OPTIM_KEYS = Dict(0 => String[], 1 => ["MaxIter", "TolFun", "TolX", "Display", "GradObj", "MaxFunEvals", "Algorithm", "FinDiffType", "FinDiffRelStep", "TypicalX", "UseParallel"], 4 => ["MaxIter", "TolFun", "NumgradEpsilon", "NumgradAlgorithm", "verbosity", "SaveFiles"],
     5 => ["MaxIter", "Hessian", "robust", "TolFun", "TolGstep", "TolGstepRel", "verbosity", "SaveFiles"],
     3 => ["MaxIter", "MaxFunEvals", "TolFun", "TolX", "Display", "FinDiffType", "AutoScaling", "TypicalX", "FunValCheck"],
+    6 => ["NumberOfMh", "ncov-mh", "nscale-mh", "nclimb-mh", "InitialCovarianceMatrix", "AcceptanceRateTarget"],
     7 => ["MaxIter", "MaxFunEvals", "TolFun", "TolX", "Display"],
     8 => ["MaxIter", "TolFun", "TolX", "MaxFunEvals", "MaxFunEvalFactor", "InitialSimplexSize", "verbosity"],
     9 => ["MaxIter", "TolFun", "TolX", "MaxFunEvals", "verbosity", "SaveFiles"],
@@ -1953,12 +1954,13 @@ function posterior_mode(est::Estimation; x0=est.x0, compute_hessian=nothing, mod
     analytic && _ad_check_options(est)
     stage_info = NamedTuple[]
     nr_state = nothing
+    gm_hessian = nothing
     nfev = 0; iters = 0; msg = "mode_compute=0: no optimisation"; success = true
     for (stage_k, mode_compute) in enumerate(stages)
         t_stage = time()
         stage_exit = NaN
         allowed = mode_compute == -1 ? String[] : get(_OPTIM_KEYS, mode_compute, nothing)
-        allowed === nothing && throw(EstimationError("mode_compute=$mode_compute is not implemented (0, 1 fmincon, 2 annealing, 3 fminunc, 4 csminwel, 5 newrat, 7 fminsearch, 8 simplex, 9 cmaes, 10 simpsa, 101 solvopt are)"))
+        allowed === nothing && throw(EstimationError("mode_compute=$mode_compute is not implemented (0, 1 fmincon, 2 annealing, 3 fminunc, 4 csminwel, 5 newrat, 6 gmhmaxlik, 7 fminsearch, 8 simplex, 9 cmaes, 10 simpsa, 101 solvopt are)"))
         if mode_compute != 1
             try
                 refuse_useparallel(opt, mode_compute == -1 ? "a user optimiser (mode_compute=-1)" : "mode_compute=$mode_compute")
@@ -2073,6 +2075,22 @@ function posterior_mode(est::Estimation; x0=est.x0, compute_hessian=nothing, mod
             x = xh
             nr_state = (flag=newratflag, hh=hh_nr, fval=fval_nr, hi=hi_nr, fcn=fcn)
             success = exitflag in (1, -1)
+        elseif mode_compute == 6
+            # dynare_minimize_objective.m case 6: gmhmaxlik.m (src/gmhmaxlik.jl) on dsge_likelihood's fval with options_.gmhmaxlik, the mh_jscale and
+            # the prior standard deviations; it returns the inverse of the posterior covariance it estimated (no Hessian is computed afterwards)
+            stage_k == 1 || throw(EstimationError("mode_compute=6 after another optimiser (additional_optimizer_steps): the Hessian handed on to gmhmaxlik is not carried between stages here; run it first"))
+            gopts = Dict{String,Any}(GMHMAXLIK_DEFAULTS)
+            _est_flag(get(est.options, "silent_optimizer", false)) && (gopts["silent"] = true)
+            optkv = Dict{String,Any}(k => (v isa AbstractString ? strip(String(v), ['\'', '"']) : v) for (k, v) in opt)
+            jsc = est.options["mh_jscale"] === nothing ? 2.38 / sqrt(length(x)) : Float64(est.options["mh_jscale"])
+            fcn = th -> _dsge_likelihood(est, th)[1]
+            xh, hh6, scale6, fval6, nfev = gmhmaxlik(fcn, Vector{Float64}(x), nothing, jsc, hcat(est.lb, est.ub), Vector{Float64}(est.prior.p2), gopts, optkv, rng)
+            x = xh
+            est.options["mh_jscale"] = scale6
+            gm_hessian = hh6
+            iters = 0
+            success = true
+            msg = "Optimization successful."
         elseif mode_compute == 7
             # Dynare under Octave: Octave's fminsearch (src/fminsearch_octave.jl) with optimset('MaxFunEvals',1000000,'MaxIter',6000,'TolFun',1e-8,'TolX',1e-6)
             fcn = th -> _dsge_likelihood(est, th)[1]
@@ -2191,6 +2209,7 @@ function posterior_mode(est::Estimation; x0=est.x0, compute_hessian=nothing, mod
                 end
             end
         end
+        last(stages) == 6 && gm_hessian !== nothing && (hh_given = gm_hessian)       # gmhmaxlik always computes the covariance matrix
         add_hessian!(est, out; hh=hh_given)
     end
     out

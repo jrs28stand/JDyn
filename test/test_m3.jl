@@ -264,6 +264,57 @@ with_octave(f) = (prev = JDyn.set_octave_exact!(true); try f() finally JDyn.set_
         @test_logs Jm._pf_lin_solve_robust(A, b, false)
     end
 
+    @testset "11: mode_compute=6 (gmhmaxlik.m) is Octave's, run for run; TaRB block optimisers and osr opt_algo 2 and 101 run" begin
+        hexv(sv) = [reinterpret(Float64, parse(UInt64, sv[k:k+15]; base=16)) for k in 1:16:length(sv)]
+        A = [2.0 0.3 0.1; 0.3 1.5 0.2; 0.1 0.2 1.0]; mu = [0.4, -0.2, 0.7]
+        function fun(x)
+            d = x - mu; q = 0.0
+            for i in 1:3, j in 1:3; q = q + d[i] * A[i, j] * d[j]; end
+            d2 = d .* d
+            0.5 * q + 0.05 * ((d2[1] * d2[1] + d2[2] * d2[2]) + d2[3] * d2[3])
+        end
+        bounds = [-3.0 3.0; -3.0 1.0; -3.0 3.0]
+        gopts = Dict{String,Any}("iterations" => 2, "number" => 400, "nclimb" => 500, "nscale" => 1200, "target" => 1 / 3, "silent" => true)
+        cases = ((nothing, [0.5, Inf, 0.2], Dict{String,Any}()), (Jm.oinv(Matrix(A)), [0.5, 0.3, 0.2], Dict{String,Any}()),
+                 (nothing, [0.5, 0.3, 0.2], Dict{String,Any}("InitialCovarianceMatrix" => "identity", "AcceptanceRateTarget" => 0.25)))
+        L = readlines(joinpath(REF_M3, "gmh.txt"))
+        with_octave() do
+            for (k, (H0, pstd, oo)) in enumerate(cases)
+                ref = hexv(strip(L[2k]))
+                rng = Jm.OctaveRNG(7 + k)
+                pm, hm, sc, mv, fc = Jm.gmhmaxlik(fun, zeros(3), H0, 0.8, bounds, pstd, gopts, oo, rng)
+                got = vcat(pm, vec(hm), sc, mv, Float64(fc))
+                @test bitsm.(got) == bitsm.(ref)
+            end
+        end
+        @test_throws Jm.EstimationError Jm.gmhmaxlik(fun, zeros(3), nothing, 0.8, bounds, [1.0, 1.0, 1.0], gopts, Dict{String,Any}("InitialCovarianceMatrix" => "previous"), Jm.OctaveRNG(1))
+        @test_throws Jm.EstimationError Jm.gmhmaxlik(fun, zeros(3), nothing, 0.8, bounds, [1.0, 1.0, 1.0], gopts, Dict{String,Any}("AcceptanceRateTarget" => 2.0), Jm.OctaveRNG(1))
+        # the TaRB block optimisers: each finds the minimum of a smooth bowl on the block's bounds; the ones that do not exist are refused
+        bowl(v) = (v[1] - 0.3)^2 + 2 * (v[2] + 0.1)^2 + 0.5 * v[1] * v[2]
+        xstar = (let H = [2.0 0.5; 0.5 4.0]; H \ [0.6, -0.4] end)
+        for md in (1, 3, 7, 8, 9, 101)
+            xo = quietm(() -> Jm._tarb_block_optimiser(md, bowl, [1.0, 1.0], [-3.0, -3.0], [3.0, 3.0], Dict{String,Any}(), Random.Xoshiro(2)))
+            @test maximum(abs.(xo .- xstar)) < 1e-2
+        end
+        @test_throws Jm.EstimationError Jm._tarb_block_optimiser(5, bowl, [1.0, 1.0], [-3.0, -3.0], [3.0, 3.0], Dict{String,Any}(), Random.Xoshiro(2))
+        # osr with simulated annealing and solvopt reaches the csminwel optimum of Dynare's own OSR objective test
+        osrdir = joinpath("/root/ref/dynare-7.2", "tests", "optimal_policy", "OSR")
+        if isdir(osrdir)
+            fobj = Dict{Int,Float64}()
+            for k in (4, 101, 2)
+                d = mktempdir()
+                full = read(joinpath(osrdir, "osr_obj_corr_algo_4.mod"), String)
+                cut = findfirst("osr(opt_algo=4,silent_optimizer,order=1);", full)
+                txt = replace(replace(full[1:last(cut)], "opt_algo=4," => "opt_algo=$k,"), "options_.osr.tolf=1e-20;" => "")           # the file's own checks follow the call: not run
+                write(joinpath(d, "o.mod"), txt)
+                ws = quietm(() -> JDyn.dynare(joinpath(d, "o.mod")))
+                fobj[k] = only(ws.oo_.osr.objective_function)
+            end
+            @test fobj[101] ≈ fobj[4] rtol = 1e-3
+            @test fobj[2] ≈ fobj[4] rtol = 1e-2
+        end
+    end
+
     @testset "7: unseeded gamma/beta/inverse gamma/Weibull draws come from Distributions.jl's samplers, announced once" begin
         # shape codes: 1 beta (p6, p7 = a, b on [p3, p4]), 2 gamma (p6 shape, p7 scale, shifted by p3), 4 inverse gamma 1 (s, nu), 6 inverse gamma 2, 8 Weibull (shape p6, scale p7)
         n = 5
