@@ -366,7 +366,9 @@ _driver_cmd!(BUILTINS, "resol") do I, ws, a, nout
             pruning = _optb(ws, "pruning", false)
             kos = _optb(ws, "k_order_solver", false) || order >= 3
             _check_korder_varexo_det(ws, m, kos)
-            dr, p = (order == 1 && !kos) ? (as_dr(sol), sol.params) : (d = k_order(m; order=order, pruning=pruning); (d, d["params"]))
+            dr, p = (order == 1 && !kos) ? (as_dr(sol), sol.params) :
+                    (order == 2 && !kos) ? (d = second_order_dynare(m, sol); d["pruning"] = pruning; (d, d["params"])) :
+                    (d = k_order(m; order=order, pruning=pruning); (d, d["params"]))
             (loglin && order == 1 && !kos) && (dr["ys"] = sol.steady_state)
             _store_dr!(oo, dr, m.n_endo; sol=sol, kos=kos)
             order == 2 && !kos && (oo.dr.fuu = _col(_dr_fuu(m, dr, sol.jacobian)))

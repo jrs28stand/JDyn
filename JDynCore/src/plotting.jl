@@ -89,7 +89,7 @@ function irf_figures(m, sol=first_order(m); var_list=nothing, shocks=nothing, pe
     o = _stoch_simul_options(m)
     ord = order === nothing ? (try Int(_opt(o, "order", 1)) catch; 1 end) : Int(order)
     pruning = pruning === nothing ? _truthy(_opt(o, "pruning", false)) : pruning
-    dr = ord > 1 ? k_order(m; order=ord, pruning=pruning) : nothing
+    dr = ord > 1 ? solve_decision_rule(m, ord; pruning=pruning) : nothing
     rng = rng === nothing ? Random.MersenneTwister(0) : rng
     periods = Int(periods === nothing ? _opt(o, "irf", 40) : periods)
     threshold = Float64(threshold === nothing ? _opt(o, "impulse_responses.plot_threshold", 1e-10) : threshold)

@@ -654,7 +654,7 @@ function evaluate_planner_objective(m::Model, dr=nothing; order=nothing, u=nothi
     order === nothing && (order = dr !== nothing && haskey(dr, "order") ? Int(dr["order"]) : Int(get(so, "order", 2)))
     if dr === nothing
         dr = discretionary ? discretionary_policy(m; warm_start=false, store_hold=false).dr :
-             order == 1 ? as_dr(first_order(m; loglinear=false)) : k_order(m; order=order, loglinear=false)
+             order == 1 ? as_dr(first_order(m; loglinear=false)) : solve_decision_rule(m, order; loglinear=false)
     end
     params = Vector{Float64}(params === nothing ? (haskey(dr, "params") && dr["params"] !== nothing ? dr["params"] : m.params) : params)
     Sigma = Matrix{Float64}(Sigma_e === nothing ? m.Sigma_e : Sigma_e)
@@ -1145,8 +1145,9 @@ function _resol_dr(m::Model, params, order::Int)
             dr = if order == 1
                 d = as_dr(first_order(m; ys=ys, params=p, loglinear=false)); d["params"] = p; d
             else
+                _ambient_aim(m)                    # aim_solver at order >= 2: Dynare's error (stochastic_solvers.m l.60)
                 _ambient_reduction(m) === nothing || throw(ModelError("dr=cycle_reduction / logarithmic_reduction with order $order is only supported by stoch_simul in JDyn (no fallback to QZ or the k-order library)"))
-                k_order(m; order=order, ys=ys, params=p, loglinear=false)
+                solve_decision_rule(m, order; ys=ys, params=p, loglinear=false)
             end
             return dr, [0.0]
         end

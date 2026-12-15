@@ -319,7 +319,8 @@ function _store_dr!(oo::MStruct, dr::AbstractDict, n::Int; sol=nothing, kos::Boo
     D.order_var = _col(dr["order_var"])
     inv = zeros(Int, n); inv[Int.(dr["order_var"])] .= 1:n
     D.inv_order_var = _col(inv)
-    D.state_var = _row(dr["state_var"])
+    ex0 = sol === nothing ? (;) : sol.extra
+    haskey(ex0, :aim) || (D.state_var = _row(dr["state_var"]))       # AIM_first_order_solver.m does not set dr.state_var
     for k in ("ghx", "ghu", "ghxx", "ghxu", "ghuu", "ghxxx", "ghxxu", "ghxuu", "ghuuu", "ghxss", "ghuss")
         haskey(dr, k) && (D[k] = Matrix{Float64}(dr[k]))
     end
@@ -336,7 +337,7 @@ function _store_dr!(oo::MStruct, dr::AbstractDict, n::Int; sol=nothing, kos::Boo
             D.Gy = ex.hx
         end
         D.sdim = Float64(ex.sdim); D.edim = Float64(ex.edim)
-    elseif haskey(dr, "ghx") && haskey(dr, "state_var")      # dr.Gy: the transition matrix of the predetermined variables
+    elseif !haskey(ex, :aim) && haskey(dr, "ghx") && haskey(dr, "state_var")      # dr.Gy (the AIM solver sets neither gx nor Gy, sdim, edim): the transition matrix of the predetermined variables
         rows = findall(v -> Int(v) in Int.(dr["state_var"]), Int.(dr["order_var"]))
         length(rows) == size(dr["ghx"], 2) && (D.Gy = Matrix{Float64}(dr["ghx"])[rows, :])
     end
@@ -598,16 +599,20 @@ function _stoch_simul(ws, m, oo, var_list, shocks, rng)
     _undo_logged_ss!(ws)                       # "if options_.logged_steady_state: undo this"
     order >= 3 && _setpath!(ws.options_, "k_order_solver", true)   # the preprocessor: k_order_solver is implicit for order >= 3, and stays set in options_ for the rest of the file
     kos = _optb(ws, "k_order_solver", false) || order >= 3       # Dynare solves with the k-order library (g_0 ... g_k, no gx or Gy)
+    if solved === nothing && _optb(ws, "aim_solver", false)
+        # stochastic_solvers.m l.60 (order >= 2) and k_order_pert.m l.33 (k_order_solver): Dynare stops
+        order > 1 && throw(ModelError("Option \"aim_solver\" is incompatible with order >= 2"))
+        kos && throw(ModelError("Option aim_solver is not compatible with k_order_solver"))
+    end
     solved === nothing && _check_korder_varexo_det(ws, m, kos)
     sol = nothing
     if solved !== nothing
         dr, p, eigv = solved
     else
         red = _reduction_spec(ws, order)
-        red !== nothing && _optb(ws, "pruning", false) && order >= 2 && throw(ModelError("stoch_simul: pruning with dr=$(red.kind)_reduction at order 2 is not supported by JDyn"))
-        sol = first_order(m; reduction=red)       # also gives dr.eigval, which Dynare's resol stores at every order
+        sol = first_order(m; reduction=red, aim=_optb(ws, "aim_solver", false) && order == 1 && !kos)       # also gives dr.eigval, which Dynare's resol stores at every order
         dr, p = (order == 1 && !kos) ? (as_dr(sol), sol.params) :
-                red !== nothing ? (d = second_order_dynare(m, sol); (d, d["params"])) :       # Dynare's MATLAB path from the reduction's first-order solution
+                (order == 2 && !kos) ? (d = second_order_dynare(m, sol); d["pruning"] = pruning; (d, d["params"])) :      # dyn_second_order_solver.m: Dynare's default order-2 path
                 (d = k_order(m; order=order, pruning=pruning); (d, d["params"]))
         eigv = sol.eigenvalues
     end
@@ -622,14 +627,6 @@ function _stoch_simul(ws, m, oo, var_list, shocks, rng)
         for k in ("eigval", "sdim", "edim"); haskey(oo.dr, k) && delete!(oo.dr, k); end
     else
         oo.dr.eigval = _eigcol(eigv)
-    end
-    if _optb(ws, "aim_solver", false) && order == 1 && !kos && solved === nothing
-        # AIM_first_order_solver.m: dr.eigval = eig(kalman_transition_matrix(dr, nstatic+(1:nspred), 1:nspred)), the nspred
-        # eigenvalues of the state transition, not the generalised eigenvalues of the QZ problem
-        _, _, cnt = dr_ordering(m.lead_lag_incidence)
-        nspred = cnt.npred + cnt.nboth
-        G = Matrix{Float64}(dr["ghx"])[cnt.nstatic+1:cnt.nstatic+nspred, 1:nspred]
-        oo.dr.eigval = _eigcol(LinearAlgebra.eigvals(G))
     end
     # stoch_simul.m leaves oo_.steady_state alone (the initval values, or the last `steady`): resol only fills oo_.dr.ys. Under
     # loglinear it logs oo_.steady_state (log_variable) once and flags options_.logged_steady_state, undone at the next solve.

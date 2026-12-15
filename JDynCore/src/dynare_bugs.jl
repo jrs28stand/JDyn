@@ -285,6 +285,11 @@ const DYNARE_BUGS = DynareBug[
         "does not check the residual (the m-file's behaviour, which the documentation describes: a failed iteration, 401 or 402, returns at once); with replicate_dynare_bugs=true the mex's flow, with the check. The warning fires only when the residual exceeds the tolerance.",
         "mex/sources/cycle_reduction/mexFunction.f08, matlab/stochastic_solver/dyn_first_order_solver.m",
         "mex/sources/cycle_reduction/mexFunction.f08 (`max_it = int(mxGetScalar(prhs(5)))` and `if (nrhs == 5) ... check = .true.`), dyn_first_order_solver.m:161 (the five-argument call); the id and wording are pydyn's; test/test_r5.jl (a badly scaled model: corrected result, warning, replicated 403)."),
+    DynareBug("aim-code-to-info", "aim_solver: a failed AIM solution stops with \"'aimCode' undefined\" instead of returning info 102..105",
+        "AIM_first_order_solver.m ends a failed AIM run (aimcode 2 to 5, a Blanchard-Kahn failure of the Anderson-Moore algorithm) with `info(1) = convertAimCodeToInfo(aimCode)`, but the variable is `aimcode`: Octave (and MATLAB) stop with \"'aimCode' undefined\" instead of returning info 102 to 105 (and info(2) = 1e8), so the failure is an error even where the caller (an estimation's objective, the check of a model) would handle an info code.",
+        "returns the intended info code (aimcode 2 -> 102, 3 -> 103, 4 -> 104, 5 -> 105; 35 -> 135, 45 -> 145) with info(2) = 1e8, as a Blanchard-Kahn failure with that code; replicate_dynare_bugs=true stops with Dynare's error.",
+        "matlab/stochastic_solver/AIM_first_order_solver.m (`info(1) = convertAimCodeToInfo(aimCode);` l.137, `aimcode` l.96, local function `convertAimCodeToInfo` l.163)",
+        "test/test_m2.jl (a model whose AIM solution has too many roots, both settings); pydyn bug id of the same name."),
 ]
 
 const _BUG_INDEX = Dict{String,Int}(b.id => i for (i, b) in enumerate(DYNARE_BUGS))

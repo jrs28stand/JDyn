@@ -54,6 +54,8 @@ struct Arr
   size_t nel {1};          // number of elements of a struct array (1 for the 1x1 structs)
   std::vector<Arr*> cells;
   std::string s;
+  bool sparse {false};   // a real sparse matrix (class DOUBLE): values in d (nnz entries), 0-based row indices in ir, column pointers in jc
+  std::vector<size_t> ir, jc;
 };
 
 std::vector<std::unique_ptr<Arr>> arena;
@@ -157,10 +159,10 @@ extern "C"
   void* mxGetInt64s(const void*) { return nullptr; }
   void* mxGetComplexDoubles(const void*) { return nullptr; }
   void* mxCreateSparse_interleaved(size_t, size_t, size_t, int) { unsupported("mxCreateSparse"); }
-  bool mxIsSparse(const void*) { return false; }
-  size_t mxGetNzmax(const void*) { return 0; }
-  void* mxGetIr(const void*) { unsupported("mxGetIr"); }
-  void* mxGetJc(const void*) { unsupported("mxGetJc"); }
+  bool mxIsSparse(const void* p) { return A(p)->sparse; }
+  size_t mxGetNzmax(const void* p) { return A(p)->sparse ? A(p)->ir.size() : 0; }
+  void* mxGetIr(const void* p) { if (!A(p)->sparse) unsupported("mxGetIr (not a sparse matrix)"); return A(p)->ir.data(); }
+  void* mxGetJc(const void* p) { if (!A(p)->sparse) unsupported("mxGetJc (not a sparse matrix)"); return A(p)->jc.data(); }
   void*
   mxGetData(const void* p)
   {
@@ -407,6 +409,10 @@ extern "C"
   void jdyn_mex_folded_to_unfolded_dr(int, void**, int, const void**);
   void jdyn_mex_local_state_space_iteration_k(int, void**, int, const void**);
   void jdyn_mex_local_state_space_iteration_3(int, void**, int, const void**);
+  /* the second-order solver's MEX files (dyn_second_order_solver.m): gensylv and sparse_hessian_times_B_kronecker_C (C++), A_times_B_kronecker_C (Fortran) */
+  void jdyn_mex_gensylv(int, void**, int, const void**) __attribute__((weak));
+  void jdyn_mex_sparse_hessian_times_B_kronecker_C(int, void**, int, const void**) __attribute__((weak));
+  void jdyn_mex_A_times_B_kronecker_C(int, void**, int, const void**) __attribute__((weak));
 
   /* ---- the interface for Julia ---- */
   void
@@ -428,6 +434,17 @@ extern "C"
   jdyn_mx_logical(int v)
   {
     return mxCreateLogicalScalar_interleaved(v != 0);
+  }
+  /* a real sparse m x n matrix from 0-based column pointers (n + 1) and row indices (nnz) */
+  void*
+  jdyn_mx_sparse(int m, int n, long nnz, const long* colptr, const long* rowval, const double* v)
+  {
+    Arr* a = make(DOUBLE, m, n);
+    a->d.assign(v, v + nnz);
+    a->ir.assign(rowval, rowval + nnz);
+    a->jc.assign(colptr, colptr + n + 1);
+    a->sparse = true;
+    return a;
   }
   void* jdyn_mx_string(const char* s) { return mxCreateString(s); }
   void* jdyn_mx_cell(int m, int n) { return make(CELL, m, n); }
@@ -484,6 +501,9 @@ extern "C"
         {"folded_to_unfolded_dr", jdyn_mex_folded_to_unfolded_dr},
         {"local_state_space_iteration_k", jdyn_mex_local_state_space_iteration_k},
         {"local_state_space_iteration_3", jdyn_mex_local_state_space_iteration_3},
+        {"gensylv", jdyn_mex_gensylv},
+        {"sparse_hessian_times_B_kronecker_C", jdyn_mex_sparse_hessian_times_B_kronecker_C},
+        {"A_times_B_kronecker_C", jdyn_mex_A_times_B_kronecker_C},
         {"bytecode", jdyn_mex_bytecode}};
     auto it = table.find(name);
     if (it == table.end() || !it->second)

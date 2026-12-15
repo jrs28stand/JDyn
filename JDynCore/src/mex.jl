@@ -23,7 +23,11 @@ function mex_library()
             i = findfirst(isfile, cands)
             i === nothing && throw(KOrderError("the library with Dynare's Fortran MEX files was not found (looked for $(join(cands, ", "))); " *
                                                "build it with `deps/korder/build_mex.sh /path/to/dynare-7.2` (needs gfortran) or set JDYN_MEX_LIB"))
-            _mex_lib[] = Libdl.dlopen(cands[i], Libdl.RTLD_LAZY | Libdl.RTLD_LOCAL)
+            # Opened with dlmopen in a namespace of its own, like the reference LAPACK (reflapack.jl): in the process's base namespace
+            # the library's liblapack.so.3 / libblas.so.3 dependencies are satisfied by Julia's OpenBLAS (same SONAME, already loaded),
+            # and gensylv's Schur decomposition then differs from Octave's (netlib LAPACK) in the last bit.
+            h = ccall(:dlmopen, Ptr{Cvoid}, (Clong, Cstring, Cint), -1, cands[i], 1)      # LM_ID_NEWLM, RTLD_LAZY
+            _mex_lib[] = h != C_NULL ? h : Libdl.dlopen(cands[i], Libdl.RTLD_LAZY | Libdl.RTLD_LOCAL)
         end
         return "ok"
     end
@@ -42,8 +46,8 @@ _msym(name) = Libdl.dlsym(_mex_lib[], name)
 """
     mex_call(name, nlhs, args...) -> Vector
 
-Call Dynare's MEX file `name` as MATLAB would: `args` are numbers (double scalars), `Bool` (logical scalars), vectors (columns) and
-matrices (double), `AbstractDict`s (1x1 structs, recursively) and strings; returns the `nlhs` outputs as matrices (or Dicts for structs).
+Call Dynare's MEX file `name` as MATLAB would: `args` are numbers (double scalars), `Bool` (logical scalars), vectors (columns),
+matrices (double), sparse matrices (`SparseMatrixCSC`), `AbstractDict`s (1x1 structs, recursively) and strings; returns the `nlhs` outputs as matrices (or Dicts for structs).
 Throws `MexError` with the MEX file's own message when it calls `mexErrMsgTxt`.
 """
 function mex_call(name::AbstractString, nlhs::Integer, args...)
@@ -58,6 +62,11 @@ function mex_call(name::AbstractString, nlhs::Integer, args...)
                         ccall(_msym(:jdyn_mx_struct_set), Cvoid, (Ptr{Cvoid}, Cstring, Ptr{Cvoid}), st, String(k), to_mx(v))
                     end
                     st
+                elseif a isa SparseMatrixCSC
+                    S = dropzeros(SparseMatrixCSC{Float64,Int}(a))          # Octave stores no zeros
+                    cp, rv, vv = Int64.(S.colptr .- 1), Int64.(S.rowval .- 1), Vector{Float64}(S.nzval)
+                    ccall(_msym(:jdyn_mx_sparse), Ptr{Cvoid}, (Cint, Cint, Clong, Ptr{Clong}, Ptr{Clong}, Ptr{Float64}),
+                          size(S, 1), size(S, 2), length(vv), cp, isempty(rv) ? Int64[0] : rv, isempty(vv) ? Float64[0.0] : vv)
                 elseif a isa Bool
                     ccall(_msym(:jdyn_mx_logical), Ptr{Cvoid}, (Cint,), Int(a))
                 elseif a isa AbstractString

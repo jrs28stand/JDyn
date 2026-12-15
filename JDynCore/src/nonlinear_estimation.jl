@@ -257,10 +257,10 @@ function _nl_reduced_form(est::Estimation, theta::AbstractVector, Q::Matrix{Floa
         throw(_NLReject(24, 0.1, "the steady-state computation made a parameter NaN (info 24)"))
     local dr
     try
-        dr = k_order(m; order=nl.order, ys=Vector{Float64}(ys), params=params, pruning=false, loglinear=false,
-                     qz_criterium=o["qz_criterium"], Sigma_e=Q)
+        dr = solve_decision_rule(m, nl.order; kos=(nl.order >= 3 || get(o, "k_order_solver", false) == true), ys=Vector{Float64}(ys), params=params,
+                                 pruning=false, loglinear=false, qz_criterium=o["qz_criterium"], Sigma_e=Q)
     catch e
-        e isa KOrderError || rethrow()
+        e isa Union{KOrderError,BlanchardKahnError} || rethrow()
         pen = 0.1
         try                                                        # Dynare's penalty of the failed first-order solution
             first_order(m; params=model_params(est, theta), qz_criterium=o["qz_criterium"])
