@@ -53,6 +53,8 @@ isdefined(@__MODULE__, :REF) || include("common.jl")
         @test res.shocks ≈ Float64.(r["shocks"]) rtol = 1e-8 atol = 1e-9
         plain = JDyn.smooth(m; estimation=est, theta=est.x0, heteroskedastic_filter=false)
         @test maximum(abs.(plain.shocks .- Float64.(r["shocks"]))) > 0.1
-        @test_throws JDyn.SmootherError JDyn.smooth(m; estimation=est, theta=est.x0, kalman_algo=2)
+        # the univariate heteroskedastic smoother is ported (r4): same smoothed shocks as the multivariate one
+        uni = JDyn.smooth(m; estimation=est, theta=est.x0, kalman_algo=2)
+        @test uni.shocks ≈ res.shocks rtol = 1e-8 atol = 1e-9
     end
 end

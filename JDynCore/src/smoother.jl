@@ -27,13 +27,13 @@ end
 Base.showerror(io::IO, e::SmootherError) = print(io, "SmootherError: ", e.msg)
 
 # ====================================================================== options
-const _SM_DEFAULTS = Dict{String,Any}("datafile" => nothing, "first_obs" => 1, "nobs" => nothing, "prefilter" => 0,
+const _SM_DEFAULTS = Dict{String,Any}("datafile" => nothing, "xls_sheet" => nothing, "xls_range" => nothing, "first_date" => nothing, "first_obs" => 1, "nobs" => nothing, "prefilter" => 0,
     "loglinear" => false, "logdata" => false, "presample" => 0, "diffuse_filter" => false, "lik_init" => 1,
     "kalman_algo" => 0, "kalman_tol" => 1e-10, "diffuse_kalman_tol" => 1e-6, "qz_criterium" => nothing,
     "filtered_vars" => false, "filter_step_ahead" => nothing, "filter_covariance" => false,
     "smoothed_state_uncertainty" => false, "filter_decomposition" => false, "parameter_set" => "calibration", "varobs" => nothing,
-    "replicate_dynare_bugs" => false, "Harvey_scale_factor" => 10.0, "lyapunov_db" => false, "lyapunov_srs" => false, "lyapunov_doubling_tol" => 1e-16,
-    "use_univariate_smoother_if_singularity_is_detected" => false, "noprint" => false, "heteroskedastic_filter" => false)
+    "replicate_dynare_bugs" => false, "Harvey_scale_factor" => 10.0, "lyapunov_db" => false, "lyapunov_srs" => false, "lyapunov_doubling_tol" => 1e-16, "lyapunov_fp" => false, "lyapunov_fixed_point_tol" => 1e-10,
+    "use_univariate_smoother_if_singularity_is_detected" => false, "noprint" => false, "heteroskedastic_filter" => false, "smoother_redux" => false)
 "Set by `_smoother_multivariate` when it stops because F is singular in a stationary period (Dynare's error flag 422)."
 const _SINGULAR_F = Ref(false)
 const PARAMETER_SETS = ("calibration", "posterior_mode", "posterior_mean", "posterior_median", "mle_mode", "prior_mode", "prior_mean")
@@ -47,13 +47,13 @@ const _ESTIMATION_ONLY = Set(["directory", "record", "prior", "status",   # mh_i
     "lyapunov_complex_threshold", "use_univariate_smoother_if_singularity_is_detected", "dsge_var", "dsge_varlag", "endogenous_prior",
     "mh_tune_guess", "load_results_after_load_mh", "geweke.geweke_interval", "geweke.taper_steps", "rafterylewis.indicator",
     "rafterylewis.qrs", "brooksgelman.plotrows", "no_init_estimation_check_first_obs", "MCMC_jumping_covariance"])
-const _SM_COSMETIC = union(COSMETIC, Set(["xls_sheet", "xls_range", "use_univariate_smoother_if_singularity_is_detected",
+const _SM_COSMETIC = union(COSMETIC, Set(["use_univariate_smoother_if_singularity_is_detected",
     "consider_all_endogenous", "consider_only_observed", "selected_variables_only", "plot_priors"]))
 # options of the decomposition statements that only concern Dynare's figure files and menus
 const _DECOMP_COSMETIC = Set(["colormap", "fig_name", "graph_format", "nodisplay", "interactive", "nograph",
     "shock_decomposition", "plot_shock_decomposition"])
 # options the code cannot honour: refused rather than ignored
-const _SM_REFUSED = Dict("smoother_redux" => "smoother_redux",
+const _SM_REFUSED = Dict(
     "occbin" => "OccBin smoothing", "noconstant" => "noconstant (Dynare's store_smoother_results ignores it, so its output mixes two conventions)", "partial_information" => "partial information", "kalman_algo5" => "the pruned skewed filter")
 
 _unwrap1(v) = (v isa AbstractArray && length(v) == 1) ? v[1] : v
@@ -112,8 +112,9 @@ function _resolve_options(m::Model, user::Dict{String,Any}; extra_kinds=())
         opts[k] = _tonum(_unwrap1(opts[k]))
     end
     opts["lyapunov_doubling_tol"] = _tonum(_unwrap1(opts["lyapunov_doubling_tol"]))
-    for k in ("loglinear", "logdata", "diffuse_filter", "filtered_vars", "filter_covariance", "smoothed_state_uncertainty", "filter_decomposition",
-              "replicate_dynare_bugs", "lyapunov_db", "lyapunov_srs")
+    opts["lyapunov_fixed_point_tol"] = _tonum(_unwrap1(opts["lyapunov_fixed_point_tol"]))
+    for k in ("smoother_redux", "loglinear", "logdata", "diffuse_filter", "filtered_vars", "filter_covariance", "smoothed_state_uncertainty", "filter_decomposition",
+              "replicate_dynare_bugs", "lyapunov_db", "lyapunov_srs", "lyapunov_fp")
         opts[k] = _flag(_unwrap1(opts[k]))
     end
     opts["datafile"] = _unwrap1(opts["datafile"])
@@ -510,8 +511,16 @@ function _smoother_univariate(T, Z, R, Q, Hd, Pinf1, Pstar1, Y, di, nk, kalman_t
     Kstar = Dict{Int,Matrix{Float64}}(); Kinf = Dict{Int,Matrix{Float64}}()
     P = zeros(mm, mm, smpl + 1)
     P1 = zeros(mm, mm, smpl + 1)
+    # heteroskedastic_filter (missing_DiffuseKalmanSmootherH3_Z.m, isqvec): Q is (n_exo, n_exo, smpl + 1); the initial Pstar uses slice 1,
+    # the prediction of period t slice t + 1, and the smoothed shocks of period t slice t
+    qvec = ndims(Q) == 3
+    Qv = Q
+    qvec && (Q = Qv[:, :, 1])
+    qvec && want_decomp && throw(SmootherError("filter_decomposition with heteroskedastic_filter is not implemented"))
     QQ = R * Q * R'
     QRt = Q * R'
+    QQ_at(t) = qvec ? R * Qv[:, :, t+1] * R' : QQ
+    QRt_at(t) = qvec ? Qv[:, :, t] * R' : QRt
     a_pred === nothing || (a1[:, 1] = a_pred)
     ainit = a_zero === nothing ? a1[:, 1] : Vector{Float64}(a_zero)
     Pinit = copy(Pstar1)
@@ -556,7 +565,7 @@ function _smoother_univariate(T, Z, R, Q, Hd, Pinf1, Pstar1, Y, di, nk, kalman_t
         for j in 1:nk-1
             aK[j+1, :, t+1+j] = T * aK[j, :, t+j]
         end
-        Pstar[t+1] = T * Ps * Tt + QQ
+        Pstar[t+1] = T * Ps * Tt + QQ_at(t)
         Pinf[t+1] = T * Pi * Tt
         t += 1
         new_rank = _rank_(Z * Pinf[t] * Z', dk_tol)
@@ -580,13 +589,14 @@ function _smoother_univariate(T, Z, R, Q, Hd, Pinf1, Pstar1, Y, di, nk, kalman_t
             end
         end
         a1[:, t+1] = T * a[:, t]
-        P[:, :, t+1] = T * Pt * Tt + QQ
+        QQt = QQ_at(t)
+        P[:, :, t+1] = T * Pt * Tt + QQt
         P[:, :, t+1] = (P[:, :, t+1] + P[:, :, t+1]') / 2
         Pf = P[:, :, t+1]
         aK[1, :, t+1] = a1[:, t+1]
         for j in 0:nk-1
             if want_PK
-                j > 0 && (Pf = T * Pf * Tt + QQ)
+                j > 0 && (Pf = T * Pf * Tt + QQt)
                 PK[j+1, :, :, t+1+j] = Pf
             end
             j > 0 && (aK[j+1, :, t+1+j] = T * aK[j, :, t+j])
@@ -640,7 +650,7 @@ function _smoother_univariate(T, Z, R, Q, Hd, Pinf1, Pstar1, Y, di, nk, kalman_t
             end
         end
         alphahat[:, t] = a1[:, t] + P1[:, :, t] * ri
-        etahat[:, t] = QRt * ri
+        etahat[:, t] = QRt_at(t) * ri
         ri = Tt * ri
         if want_V
             V[:, :, t] = P1[:, :, t] - P1[:, :, t] * Ni * P1[:, :, t]
@@ -680,7 +690,7 @@ function _smoother_univariate(T, Z, R, Q, Hd, Pinf1, Pstar1, Y, di, nk, kalman_t
             end
             Ps, Pi = Pstar_pred[t], Pinf_pred[t]
             alphahat[:, t] = a1[:, t] + Ps * r0 + Pi * r1
-            etahat[:, t] = QRt * r0
+            etahat[:, t] = QRt_at(t) * r0
             if want_V
                 x = Pi * N1 * Ps
                 V[:, :, t] = Ps - Ps * N0 * Ps - x' - x - Pi * N2 * Pi
@@ -807,8 +817,16 @@ function _fis_state(m::Model, state_var, ys, params, loglinear)
     states = Set(state_var)
     locals = Dict{String,Float64}(zip(m.param_names, params))
     for st in blocks, d in get_or(st, "states", [])
-        Int(get(d, "lag", 0)) == 0 || throw(SmootherError("filter_initial_state on a lagged variable is not supported"))
+        lag = Int(get(d, "lag", 0))
         i = m.ie[d["var"]]
+        if lag < 0
+            # FilterInitialStateStatement::writeOutput: a lagged endogenous variable is replaced by its auxiliary variable (searchAuxiliaryVars)
+            k = findfirst(a -> get(a, "type", 0) == 1 && Int(a["orig_index"]) == i && Int(a["orig_lead_lag"]) == lag, get_or(m.raw, "aux_vars", []))
+            k === nothing && throw(SmootherError("filter_initial_state: internal error, no auxiliary variable for $(d["var"])($lag)"))
+            i = Int(get_or(m.raw, "aux_vars", [])[k]["endo_index"])
+        elseif lag > 0
+            throw(SmootherError("filter_initial_state on a lead variable is not supported"))
+        end
         i in states || continue
         val = Float64(_value(m, rstrip(string(d["value"]), ';'); locals=locals))
         a[i] = loglinear ? _mlog(val) - ys[i] : val - ys[i]
@@ -816,8 +834,9 @@ function _fis_state(m::Model, state_var, ys, params, loglinear)
     a
 end
 
-const _FROM_ESTIMATION = ("datafile", "first_obs", "nobs", "prefilter", "loglinear", "logdata", "presample", "lik_init",
-    "diffuse_filter", "kalman_algo", "kalman_tol", "diffuse_kalman_tol", "Harvey_scale_factor", "qz_criterium", "heteroskedastic_filter")
+const _FROM_ESTIMATION = ("datafile", "first_date", "xls_sheet", "xls_range", "first_obs", "nobs", "prefilter", "loglinear", "logdata", "presample", "lik_init",
+    "diffuse_filter", "kalman_algo", "kalman_tol", "diffuse_kalman_tol", "Harvey_scale_factor", "qz_criterium", "heteroskedastic_filter",
+    "lyapunov_fp", "lyapunov_fixed_point_tol")
 
 "select_qz_criterium_value.m"
 function _select_qz(m::Model, lik_init, user_qz)
@@ -866,7 +885,14 @@ inversion filter with `smoother_inversion_filter`); `res.occbin` holds its outpu
 the multivariate diffuse smoother (`kalman_algo=3`) when a period of the diffuse phase has no observation or a zero `F_inf`,
 and the `filter_initial_state` centring of `Init_State`.
 """
-smooth(m::Model, data=nothing; kw...) = isempty(m.occbin_constraints) ? _smooth_linear(m, data; kw...) : _occbin_smooth(m, data; kw...)
+function smooth(m::Model, data=nothing; kw...)
+    if haskey(kw, :data)                   # the data of the `data` command (series=...) come as a keyword from the statement drivers
+        data === nothing || throw(SmootherError("the data are given twice"))
+        data = kw[:data]
+        kw = pairs(NamedTuple(k => v for (k, v) in kw if k !== :data))
+    end
+    isempty(m.occbin_constraints) ? _smooth_linear(m, data; kw...) : _occbin_smooth(m, data; kw...)
+end
 
 function _smooth_linear(m::Model, data=nothing; sol=nothing, estimation=nothing, theta=nothing, mode=nothing, mcmc=nothing,
                         reuse=nothing, kw...)
@@ -886,6 +912,7 @@ function _smooth_linear(m::Model, data=nothing; sol=nothing, estimation=nothing,
         user["first_obs"] = Int(user["first_obs"]) - nl
         user["nobs"] = est.nobs + nl
     end
+    (est !== nothing && data === nothing && reuse === nothing && haskey(est.options, "_data_source")) && (data = est.options["_data_source"])
     reuse === nothing || (est = nothing)
     opts = _resolve_options(m, user)
     isempty(m.exo_names) && throw(SmootherError("the model has no shocks"))
@@ -956,7 +983,7 @@ function _smooth_linear(m::Model, data=nothing; sol=nothing, estimation=nothing,
         src = data === nothing ? opts["datafile"] : data
         src === nothing && throw(SmootherError("no data: pass data=... or a datafile option"))
         raw = try
-            load_data(src, varobs; base_dir=m.mod_dir)
+            load_data(src, varobs; base_dir=m.mod_dir, xls_sheet=_unwrap1(opts["xls_sheet"]), xls_range=_unwrap1(opts["xls_range"]))
         catch e
             e isa EstimationError ? throw(SmootherError(e.msg)) : rethrow()
         end
@@ -1000,6 +1027,7 @@ function _smooth_linear(m::Model, data=nothing; sol=nothing, estimation=nothing,
         algo = algo == 2 ? 2 : 1
         Pstar = lyapunov_solver(Matrix{Float64}(G), Matrix{Float64}(Hs), Matrix{Float64}(Q), Matrix{Float64}(Hs * Q * Hs');
                                 db=opts["lyapunov_db"], srs=opts["lyapunov_srs"], doubling_tol=opts["lyapunov_doubling_tol"], qz_criterium=qz,
+                                fp=opts["lyapunov_fp"], fp_tol=opts["lyapunov_fixed_point_tol"], fp_state=opts["lyapunov_fp"] ? lyapunov_fp_state(m) : nothing,
                                 lyapunov_complex_threshold=Float64(solver_option(m, "lyapunov_complex_threshold", 1e-15)), oct=false)
     elseif lik_init == 2
         opts["Harvey_scale_factor"] == 0 && throw(SmootherError("Harvey_scale_factor=0 is not implemented"))
@@ -1033,8 +1061,8 @@ function _smooth_linear(m::Model, data=nothing; sol=nothing, estimation=nothing,
 
     # heteroskedastic_filter (src/heteroskedastic.jl): time-varying Q, multivariate smoother only
     het = _flag(_unwrap1(opts["heteroskedastic_filter"]))
-    het && algo in (2, 4) && throw(SmootherError("heteroskedastic_filter: only the multivariate smoother is implemented"))
-    Qs = het ? heteroskedastic_qvec(Q, heteroskedastic_arrays(m, smpl, first)...) : Q
+    harr = het ? heteroskedastic_arrays(m, smpl, first; first_date=opts["first_date"]) : nothing
+    Qs = het ? heteroskedastic_qvec(Q, harr...) : Q
     out = nothing
     if algo in (1, 3)
         _SINGULAR_F[] = false
@@ -1050,7 +1078,6 @@ function _smooth_linear(m::Model, data=nothing; sol=nothing, estimation=nothing,
         end
     end
     if out === nothing
-        het && throw(SmootherError("heteroskedastic_filter: only the multivariate smoother is implemented (the filter needs the univariate one here)"))
         if !Hdiagonal && !expanded
             expanded = true
             Zx = [Z Matrix{Float64}(I, pp, pp)]
@@ -1067,6 +1094,18 @@ function _smooth_linear(m::Model, data=nothing; sol=nothing, estimation=nothing,
         Hd = expanded ? zeros(pp) : diag(Hme)
         ap = a_pred === nothing ? nothing : (expanded ? vcat(a_pred, zeros(pp)) : a_pred)
         az = a_zero === nothing ? nothing : (expanded ? vcat(a_zero, zeros(pp)) : a_zero)
+        if het && expanded && size(Qx, 1) > size(Q, 1)
+            # lik_init = 3 with kalman_algo = 4 and correlated measurement errors: DsgeSmoother.m expands Q = blkdiag(Q, H) first and then
+            # calls get_Qvec_heteroskedastic_filter on the expanded matrix (the shock scalings act on its first n_exo rows and columns)
+            Qx = heteroskedastic_qvec(Qx, harr...)
+        elseif het && expanded                   # DsgeSmoother.m: Q(:,:,k) = blkdiag(Qvec(:,:,k), H) for every period
+            Qx = zeros(size(Q, 1) + pp, size(Q, 1) + pp, size(Qs, 3))
+            for kv in axes(Qs, 3)
+                Qx[:, :, kv] = _blkdiag(Qs[:, :, kv], Hme)
+            end
+        elseif het
+            Qx = Qs
+        end
         out = _smoother_univariate(ST, Zx, R1, Qx, Hd, Pinf, Pstar, Yd, di, nk, ktol, dtol, want_V, want_PK, compat, ap, az; want_decomp)
     end
     alphahat, etahat, updated, aK, Pout = out.alphahat, out.etahat, out.updated, out.aK, out.P
@@ -1134,6 +1173,77 @@ function _smooth_linear(m::Model, data=nothing; sol=nothing, estimation=nothing,
         Trend=cols(full_trend, nm), TrendCoeffs=step,
         parameter_set=pset, theta=theta === nothing ? nothing : Vector{Float64}(theta), params=params,
         Sigma_e=Q, me_cov=Hme, solution=sol, sample=obs, first_obs=first)
+    opts["smoother_redux"] && _apply_redux!(m, res, mf, opts)
+    res
+end
+
+"Octave's `pinv`: SVD, singular values up to `max(size) * max(s) * eps` dropped."
+function _octave_pinv(A::AbstractMatrix)
+    F = svd(A)
+    tol = max(size(A)...) * (isempty(F.S) ? 0.0 : maximum(F.S)) * eps()
+    keep = F.S .> tol
+    (F.Vt[keep, :]' ./ F.S[keep]') * F.U[:, keep]'
+end
+
+"""
+`options_.smoother_redux` (`DsgeSmoother.m`, `missing_DiffuseKalmanSmootherH{1,3}_Z.m`; port of pydyn's `_apply_redux`): Dynare smooths the
+restricted state space (the observed variables and the predetermined ones, `dr.restrict_var_list`) and rebuilds the other (static)
+variables from it. The restricted block equals the smoother over all variables (the static variables do not feed back), and so do the
+static variables that depend on the current state and shocks only (`y = C a + D e`; Dynare's own test checks the equality to 1e-12).
+What the reconstruction leaves different, and what this reproduces: the smoothed period-0 state of every static variable is zero, and the
+variables that depend on the lagged state beyond the restricted one (`|C T - Tstar| > 1e-12`) get no rows or columns in the covariances.
+Cases whose reconstruction is not ported (a diffuse phase, `filter_decomposition`, `heteroskedastic_filter`, correlated measurement errors)
+with static variables outside the restricted state space are refused.
+"""
+function _apply_redux!(m::Model, res::SmootherResult, mf, opts)
+    n = length(res.endo_names)
+    ov, _sv, cnt = dr_ordering(m.lead_lag_incidence)
+    nst, npred, nboth = cnt.nstatic, cnt.npred, cnt.nboth
+    inv = invperm(ov)
+    iv = sort(union(inv[collect(Int, mf)], nst+1:nst+npred+nboth))
+    static = setdiff(1:n, iv)
+    isempty(static) && return res                # the restricted state space is the whole state vector
+    why = nothing
+    if res.diffuse_periods > 0
+        why = "a diffuse phase (the reconstruction of the diffuse periods)"
+    elseif _flag(_unwrap1(opts["filter_decomposition"]))
+        why = "filter_decomposition"
+    elseif _flag(_unwrap1(opts["heteroskedastic_filter"]))
+        why = "heteroskedastic_filter"
+    elseif any(abs.(res.me_cov .- Diagonal(diag(res.me_cov))) .>= 1e-14)
+        why = "correlated measurement errors"
+    end
+    why === nothing || throw(SmootherError("smoother_redux with $why and static variables outside the restricted state space is not supported (Dynare's reconstruction of that case is not ported)"))
+    Gd = res.G[ov, ov]
+    T, Tstar = Gd[iv, iv], Gd[static, iv]
+    C = Tstar * _octave_pinv(T)
+    ilagged = vec(any(abs.(C * T .- Tstar) .> 1e-12; dims=2))
+    names = res.endo_names
+    gone = ov[static]
+    for i in gone
+        res.Init_State[names[i]] -= res.init_state[i]
+    end
+    res.Init_State_Vector = copy(res.Init_State_Vector)
+    res.Init_State_Vector[gone] .-= res.init_state[gone]
+    res.init_state = copy(res.init_state)
+    res.init_state[gone] .= 0.0
+    lag = ov[static[ilagged]]
+    if !isempty(lag)
+        for fld in (:Variance, :State_uncertainty)
+            a = getfield(res, fld)
+            a === nothing && continue
+            a = copy(a); a[lag, :, :] .= 0.0; a[:, lag, :] .= 0.0
+            setfield!(res, fld, a)
+        end
+        if res.Init_State_uncertainty !== nothing
+            v0 = copy(res.Init_State_uncertainty); v0[lag, :] .= 0.0; v0[:, lag] .= 0.0
+            res.Init_State_uncertainty = v0
+        end
+        if res.FilteredVariablesKStepAheadVariances !== nothing
+            kv = copy(res.FilteredVariablesKStepAheadVariances); kv[:, lag, :, :] .= 0.0; kv[:, :, lag, :] .= 0.0
+            res.FilteredVariablesKStepAheadVariances = kv
+        end
+    end
     res
 end
 

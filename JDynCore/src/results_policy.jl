@@ -98,7 +98,8 @@ function discretionary_policy!(ws::DynareWorkspace, var_list=String[]; rng=nothi
     is_discretionary(m) || throw(OptimalPolicyError("the .mod file has no discretionary_policy statement"))
     _take_options!(ws, options)
     ws.options_.discretionary_policy = true
-    res = _with_options(() -> discretionary_policy(m; welfare=false, warm_start=false), ws, _SOLVE_KINDS)
+    # discretionary_policy_1.m starts every solve from its persistent `Hold` (the previous solution of this run): the command warm-starts too
+    res = _with_options(() -> discretionary_policy(m; welfare=false, warm_start=true), ws, _SOLVE_KINDS)
     dr = res.dr
     _, _, cnt = dr_ordering(m.lead_lag_incidence)
     nsp = cnt.npred + cnt.nboth

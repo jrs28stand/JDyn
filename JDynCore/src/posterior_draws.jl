@@ -141,7 +141,7 @@ function _posterior_draw_rules(ws, est::Estimation, P::AbstractMatrix{<:Real}, d
         tmp = MStruct()
         _store_dr!(tmp, as_dr(sol), m.n_endo; sol=sol)
         D = tmp.dr
-        D.eigval = _eigcol(sol.eigenvalues)
+        isempty(sol.eigenvalues) || (D.eigval = _eigcol(sol.eigenvalues))
         est.options["loglinear"] === true && (D.ys = exp.(D.ys))          # oo_.dr.ys is in levels here, as compute_decision_rules leaves it
         # dynare_estimation_init's set_state_space creates inv_order_var, order_var, restrict_var_list and restrict_columns (kept as they are);
         # compute_decision_rules then fills ys, ghx, ghu, state_var, eigval, sdim, edim, gx and Gy in this order

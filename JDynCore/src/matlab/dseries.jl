@@ -172,8 +172,17 @@ function ds_load_data(I, filename)
     elseif ext == ".csv"
         init, data, names = ds_read_csv(path)
         tex = nothing; ops = fill("", length(names)); tags = Pair{String,Vector{Any}}[]
-    elseif ext in (".xls", ".xlsx")
-        throw(Unsupported("dseries: reading spreadsheets ($(basename(path))) is not implemented", "file"))
+    elseif ext == ".xls"
+        merr("load_xls_file_data: XLS files not supported with Octave! Please use XLSX instead.")
+    elseif ext == ".xlsx"
+        # load_data.m reads options_.xls_sheet and options_.xls_range inside a Dynare session: the first sheet, whole, here
+        names, data, first = try
+            Base.invokelatest(read_xlsx, path, nothing, nothing)
+        catch e
+            e isa XlsxError ? merr("load_xls_file_data: " * e.msg) : rethrow()
+        end
+        init = first === nothing ? MDates(1, [1.0]) : MDates(first[1], [Float64(first[2])])
+        tex = nothing; ops = fill("", length(names)); tags = Pair{String,Vector{Any}}[]
     else
         dserr("I'm not able to load data from $filename!", "dseries:WrongInputArguments")
     end

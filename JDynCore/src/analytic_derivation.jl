@@ -971,6 +971,7 @@ function analytic_score(est::Estimation, theta::AbstractVector; hessian::Abstrac
     QQ = o.oct ? omtimes(omtimes(R, Q), R; tb=true) : R * Q * R'
     mm = size(T, 1); pp = length(z)
     lik_init = Int(opts["lik_init"])
+    _est_flag(get(opts, "lyapunov_fp", false)) && throw(AnalyticDerivationError("analytic_derivation with lyapunov=fixed_point is not supported"))
     P0 = if lik_init == 1
         lyapunov_solver(T, R, Q, QQ; db=opts["lyapunov_db"], srs=opts["lyapunov_srs"], doubling_tol=opts["lyapunov_doubling_tol"],
                         qz_criterium=opts["qz_criterium"], lyapunov_complex_threshold=opts["lyapunov_complex_threshold"], oct=o.oct)
@@ -1946,6 +1947,7 @@ function analytic_hessian_full(est::Estimation, theta::AbstractVector; o::_ADOps
     QQ = o.oct ? omtimes(omtimes(R, Q), R; tb=true) : R * Q * R'
     mm = size(T, 1); pp = length(z)
     lik_init = Int(opts["lik_init"])
+    _est_flag(get(opts, "lyapunov_fp", false)) && throw(AnalyticDerivationError("analytic_derivation with lyapunov=fixed_point is not supported"))
     P0 = if lik_init == 1
         lyapunov_solver(T, R, Q, QQ; db=opts["lyapunov_db"], srs=opts["lyapunov_srs"], doubling_tol=opts["lyapunov_doubling_tol"],
                         qz_criterium=opts["qz_criterium"], lyapunov_complex_threshold=opts["lyapunov_complex_threshold"], oct=o.oct)
@@ -2083,9 +2085,9 @@ end
 _ad_inv_lm(m) = octave_exact() ? oinv(Matrix{Float64}(m)) : inv(Matrix{Float64}(m))
 
 "Octave's `[V, L] = eig (M)` of a real matrix, real parts: dsyev for an exactly symmetric M, else dgeevx with balancing."
-function _oeig_real(M::Matrix{Float64})
+function _oeig_real(M::Matrix{Float64}; force::Bool=false)
     n = size(M, 1)
-    if !octave_exact() || !ref_available()
+    if !(force || octave_exact()) || !ref_available()
         F = issymmetric(M) ? eigen(Symmetric(M)) : eigen(M)
         return real.(F.values), real.(F.vectors)
     end

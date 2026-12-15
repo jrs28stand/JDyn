@@ -53,7 +53,7 @@ First date (freq, time) of a data file: INIT__ of a .m or .mat file, the first c
 starts in year one at annual frequency, as Dynare's load_m_file_data, load_mat_file_data and load_csv_file_data
 (`init = dates(1,1)`); `nothing` only for a file that cannot be read or has another extension.
 """
-function _data_start_date(path::AbstractString)
+function _data_start_date(path::AbstractString; xls_sheet=nothing, xls_range=nothing)
     isfile(path) || return nothing
     year_one() = string2date("1Y")
     ext = lowercase(splitext(path)[2])
@@ -69,6 +69,13 @@ function _data_start_date(path::AbstractString)
         length(rows) > 1 || return nothing
         first = String(strip(split(rows[2], ',')[1]))
         return _date_of(first) === nothing ? year_one() : string2date(first)
+    elseif ext == ".xlsx"
+        init = try
+            read_xlsx(path, xls_sheet, xls_range)[3]
+        catch e
+            e isa XlsxError ? throw(EstimationError("data file $path: $(e.msg)")) : rethrow()
+        end
+        return init === nothing ? year_one() : init
     end
     nothing
 end
@@ -77,20 +84,45 @@ end
 function _apply_dataset!(ws, kw)
     d = get(ws.state, :dataset, nothing)
     d === nothing && return
-    for k in ("series", "xls_sheet", "xls_range")
-        haskey(d, k) && throw(EstimationError("data($k=...) is not supported: use a .m, .mat or .csv file"))
+    xsheet, xrange = get(d, "xls_sheet", nothing), get(d, "xls_range", nothing)
+    start = nothing
+    if haskey(d, "series")
+        # makedataset.m: the dseries object named by the series option (a variable of the workspace)
+        haskey(d, "file") && throw(EstimationError("the data command needs a file or a series, not both"))
+        if haskey(kw, :datafile)
+            # Dynare 7.2 silently uses the datafile option and ignores data(series=...). JDyn refuses by default (an option is
+            # never silently ignored); in Octave mode (the testing standard) it reproduces Dynare, with a warning (README, "Data").
+            octave_exact() || throw(EstimationError("data(series=...) together with the datafile option: Dynare would silently use the datafile and ignore the series; JDyn refuses (remove one of the two)"))
+            @warn "data(series=...) is ignored because the datafile option is set (Dynare 7.2's behaviour, reproduced in Octave mode)" maxlog=1
+            return
+        end
+        sname = _unwrap1(d["series"])
+        sname isa AbstractString || throw(EstimationError("data(series=...): the name of a dseries object is expected"))
+        vars = ws.model.session.sc.vars
+        haskey(vars, sname) || throw(EstimationError("makedataset: $sname is unknown!"))
+        ds = vars[sname]
+        ds isa MDseries || throw(EstimationError("makedataset: $sname has to be a dseries object!"))
+        allunique(ds.name) || throw(EstimationError("makedataset: the data set must not contain two variables with the same name and must not contain empty/non-named columns."))
+        kw[:data] = Dict{String,Vector{Float64}}(String(n) => ds.data[:, j] for (j, n) in enumerate(ds.name))
+        delete!(kw, :datafile)
+        start = (ds.dates.freq, ds.dates.time[1])
+        nobs_ds = size(ds.data, 1)
+    else
+        haskey(d, "file") || throw(EstimationError("the data command needs a file"))
+        haskey(kw, :datafile) && String(kw[:datafile]) != String(d["file"]) &&
+            throw(EstimationError("You cannot simultaneously use the data command and the datafile option"))
+        file = String(d["file"])
+        kw[:datafile] = file
+        p = isabspath(file) ? file : joinpath(ws.model.mod_dir, file)
+        if !(lowercase(splitext(p)[2]) in (".m", ".mat", ".csv", ".xlsx", ".xls"))
+            found = [p * e for e in (".m", ".mat", ".csv", ".xls", ".xlsx") if isfile(p * e)]
+            length(found) == 1 && (p = found[1])
+        end
+        xsheet === nothing || (kw[:xls_sheet] = xsheet)
+        xrange === nothing || (kw[:xls_range] = xrange)
+        start = _data_start_date(p; xls_sheet=xsheet, xls_range=xrange)
+        nobs_ds = nothing
     end
-    haskey(d, "file") || throw(EstimationError("the data command needs a file"))
-    haskey(kw, :datafile) && String(kw[:datafile]) != String(d["file"]) &&
-        throw(EstimationError("You cannot simultaneously use the data command and the datafile option"))
-    file = String(d["file"])
-    kw[:datafile] = file
-    p = isabspath(file) ? file : joinpath(ws.model.mod_dir, file)
-    if !(lowercase(splitext(p)[2]) in (".m", ".mat", ".csv"))
-        found = [p * e for e in (".m", ".mat", ".csv") if isfile(p * e)]
-        length(found) == 1 && (p = found[1])
-    end
-    start = _data_start_date(p)
     # makedataset.m: a dataset that starts at the default dates(1,1) takes the initial period of set_time
     if (start === nothing || start == string2date("1Y")) && haskey(ws.state, :set_time)
         start = _date_of(String(ws.state[:set_time]))        # set_time: the first date of the sample
@@ -113,7 +145,10 @@ function _apply_dataset!(ws, kw)
         nobs !== nothing && last != first + nobs - 1 && throw(EstimationError("makedataset: Options last_obs, first_obs and nobs are not consistent!"))
         nobs = last - first + 1
     end
+    nobs_ds !== nothing && first - 1 + (nobs === nothing ? nobs_ds - first + 1 : nobs) > nobs_ds &&
+        throw(EstimationError("makedataset: last_obs cannot be greater than the last date in the dataset"))
     kw[:first_obs] = first
+    start === nothing || (kw[:first_date] = (start[1], start[2] + first - 1))
     nobs === nothing ? delete!(kw, :nobs) : (kw[:nobs] = nobs)
     nothing
 end
@@ -152,6 +187,7 @@ function _smoother_kwargs(ws; full::Bool)
                           :filter_covariance => _optb(ws, "filter_covariance", false),
                           :filter_decomposition => _optb(ws, "filter_decomposition", false),
                           :smoothed_state_uncertainty => _optb(ws, "smoothed_state_uncertainty", false),
+                          :smoother_redux => _optb(ws, "smoother_redux", false),
                           :filter_step_ahead => _fsa(ws))
     for k in ("replicate_dynare_bugs", "noprint", "use_univariate_smoother_if_singularity_is_detected")
         v = _optf(ws, k, nothing)
@@ -168,6 +204,20 @@ function _smoother_kwargs(ws; full::Bool)
         end
         df = _optf(ws, "datafile", nothing)
         df === nothing || (kw[:datafile] = String(df))
+        for k in ("xls_sheet", "xls_range")
+            v = _optf(ws, k, nothing)
+            v === nothing || (kw[Symbol(k)] = v)
+        end
+        if haskey(ws.state, :dataset)               # the `data` command (makedataset.m's new interface): file or series, first_obs, last_obs, nobs
+            ds = Dict{Symbol,Any}()
+            haskey(kw, :datafile) && (ds[:datafile] = kw[:datafile])
+            _apply_dataset!(ws, ds)
+            for k in (:data, :datafile, :first_obs, :xls_sheet, :xls_range)
+                haskey(ds, k) && (kw[k] = ds[k])
+            end
+            haskey(ds, :nobs) ? (kw[:nobs] = ds[:nobs]) : delete!(kw, :nobs)
+            haskey(ds, :data) && delete!(kw, :datafile)
+        end
     end
     (occ = _occbin_overrides(ws)) === nothing || (kw[:occbin] = occ)
     kw
@@ -271,7 +321,7 @@ function _store_dr_estimation!(oo::MStruct, m::Model, sol=nothing)
         D.state_var = _row(sol.state_var)
         ex = hasproperty(sol, :extra) ? sol.extra : (;)
         if haskey(ex, :gx)                        # the resolution's own QZ results (levels, as Dynare's dr)
-            D.eigval = _eigcol(sol.eigenvalues)
+            isempty(sol.eigenvalues) || (D.eigval = _eigcol(sol.eigenvalues))
             D.sdim = Float64(ex.sdim); D.edim = Float64(ex.edim)
             if ex.backward
                 D.full_rank = 1.0

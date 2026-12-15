@@ -20,16 +20,19 @@ end
     d = mktempdir()
     cp(DISC_DATA, d; force=true)
     log = joinpath(d, "jdyn_calls.log")
-    old = JDyn.octave_exact()
-    JDyn.set_octave_exact!(true)
-    withenv("JDYN_DP_LOG" => log) do
-        Logging.with_logger(Logging.NullLogger()) do
-            cd(d) do
-                JDyn.dynare(joinpath(d, "dennis_1_estim.mod"); random=:octave, particle_rng=:octave, mcmc_rng=:octave, replicate_dynare_bugs=true)
+    old = JDyn.JDynCore._OCTAVE_EXACT[]
+    try                                                   # restore Octave mode even if the run errors (it leaked into later tests)
+        JDyn.set_octave_exact!(true)
+        withenv("JDYN_DP_LOG" => log) do
+            Logging.with_logger(Logging.NullLogger()) do
+                cd(d) do
+                    JDyn.dynare(joinpath(d, "dennis_1_estim.mod"); random=:octave, particle_rng=:octave, mcmc_rng=:octave, replicate_dynare_bugs=true)
+                end
             end
         end
+    finally
+        JDyn.set_octave_exact!(old)
     end
-    JDyn.set_octave_exact!(old)
     ref, got = _read_calls(joinpath(d, "octave_calls.txt")), _read_calls(log)
     @test length(got) == length(ref)
     n = min(length(ref), length(got))

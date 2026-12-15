@@ -275,6 +275,11 @@ const DYNARE_BUGS = DynareBug[
         "makes the retry as intended (the same solve with the looser qz_criterium and the draw's steady state) and smooths the draw if it now solves; a draw that still fails stops as before (unable to smooth at draw k).",
         "estimation/prior_posterior_statistics_core.m:229-234, stochastic_solver/compute_decision_rules.m (signature)",
         "source reading (the signature has six arguments, line 233 passes three); the stop is reproduced under replicate_dynare_bugs on a draw with indeterminacy (test/test_r6.jl). Not run end to end in Octave 8.4."),
+    DynareBug("cycle-reduction-check", "dr=cycle_reduction: the mex always checks the residual and reports error 403 on a converged iteration",
+        "cycle_reduction.mex reads its fifth argument twice, as max_it and as the object `ch` whose presence switches the residual check on, so dyn_first_order_solver.m's call `cycle_reduction(A1, B1, C1, tol, maxiter)` (which passes no `ch`) always checks norm(A0 + A1 X + A2 X^2, 1) <= dr_cycle_reduction_tol and fails with error 403 (\"converged to a solution that does not solve the matrix equation\") where the residual exceeds the tolerance although the iteration converged (the check is not scale invariant: a model whose Jacobian has a large scale is enough); an exhausted iteration limit (401) or a NaN (402) is also reported as 403 when the residual is large.",
+        "does not check the residual (the m-file's behaviour, which the documentation describes: a failed iteration, 401 or 402, returns at once); with replicate_dynare_bugs=true the mex's flow, with the check. The warning fires only when the residual exceeds the tolerance.",
+        "mex/sources/cycle_reduction/mexFunction.f08, matlab/stochastic_solver/dyn_first_order_solver.m",
+        "mex/sources/cycle_reduction/mexFunction.f08 (`max_it = int(mxGetScalar(prhs(5)))` and `if (nrhs == 5) ... check = .true.`), dyn_first_order_solver.m:161 (the five-argument call); the id and wording are pydyn's; test/test_r5.jl (a badly scaled model: corrected result, warning, replicated 403)."),
 ]
 
 const _BUG_INDEX = Dict{String,Int}(b.id => i for (i, b) in enumerate(DYNARE_BUGS))

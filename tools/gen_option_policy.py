@@ -38,6 +38,7 @@ for k in sorted(allk):
     elif k in est['harmless']: to='harmless'
     else: to='refused'
     move('estimation',k,to)
+move('estimation','smoother_redux','honoured')      # r4: ported (src/smoother.jl _apply_redux!)
 def fmt(s): return "Set(["+", ".join('"%s"'%k for k in sorted(s))+"])"
 out=['# Generated from Dynare 7.2 preprocessor grammar (DynareBison.yy) by tools/gen_option_policy.py; classification reviewed by hand.',
      '# Do not edit the sets by hand without updating the generator inputs.','']

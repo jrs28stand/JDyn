@@ -213,6 +213,18 @@ end
 `Model(...; steady_state_fn=f)` and `functions=Dict("helper" => f)` replace a `_steadystate.m` file or
 MATLAB helper functions with Julia code when wanted.
 
+### Data files and `data(...)`: where JDyn differs from Dynare
+
+- **Spreadsheets (`.xlsx`).** JDyn reads `.xlsx` files with its own small reader (`JDynCore/src/xlsx.jl`: zip, inflate and
+  the workbook XML; no extra package), following Dynare's `load_xls_file_data.m` with Octave's `xlsread`: first column dates
+  if it holds text, first row names (else `Variable_i`); `xls_sheet` (number or name) and `xls_range` (e.g. `a1:b54`) are
+  honoured. Date-typed cells, unknown sheets, bad ranges and damaged files are refused with a message. The old binary `.xls`
+  format is refused ("not supported"), as in pydyn and Octave's io package. This is a custom implementation and may be replaced
+  by a package (e.g. XLSX.jl) later. `dseries('x.xlsx')` reads the first sheet whole.
+- **`data(series=...)` together with the `datafile` option.** Dynare 7.2 silently uses the datafile and ignores the series.
+  JDyn refuses this combination by default (an option is never silently ignored); in Octave mode (`JDYN_OCTAVE_EXACT=1`, the
+  testing standard) it reproduces Dynare's behaviour, with a warning.
+
 ### `<modname>_steadystate.jl`
 
 A file `<modname>_steadystate.jl` next to the `.mod` file is a Julia steady-state file, used wherever a
@@ -654,6 +666,14 @@ Where Dynare 7.2 has what looks like a bug, JDyn gives the corrected result by d
 - **Switch**: `replicate_dynare_bugs=true` reproduces Dynare; `false` (the default) corrects it.
 
 
+
+<a id="dynare-bug-cycle-reduction-check"></a>
+### `cycle-reduction-check`: dr=cycle_reduction: the mex always checks the residual and reports error 403 on a converged iteration
+
+- **Dynare 7.2** (mex/sources/cycle_reduction/mexFunction.f08, matlab/stochastic_solver/dyn_first_order_solver.m): cycle_reduction.mex reads its fifth argument twice, as max_it and as the object `ch` whose presence switches the residual check on, so dyn_first_order_solver.m's call `cycle_reduction(A1, B1, C1, tol, maxiter)` (which passes no `ch`) always checks norm(A0 + A1 X + A2 X^2, 1) <= dr_cycle_reduction_tol and fails with error 403 ("converged to a solution that does not solve the matrix equation") where the residual exceeds the tolerance although the iteration converged (the check is not scale invariant: a model whose Jacobian has a large scale is enough); an exhausted iteration limit (401) or a NaN (402) is also reported as 403 when the residual is large.
+- **JDyn by default**: does not check the residual (the m-file's behaviour, which the documentation describes: a failed iteration, 401 or 402, returns at once); with replicate_dynare_bugs=true the mex's flow, with the check. The warning fires only when the residual exceeds the tolerance.
+- **Evidence**: mex/sources/cycle_reduction/mexFunction.f08 (`max_it = int(mxGetScalar(prhs(5)))` and `if (nrhs == 5) ... check = .true.`), dyn_first_order_solver.m:161 (the five-argument call); the id and wording are pydyn's; test/test_r5.jl (a badly scaled model: corrected result, warning, replicated 403).
+- **Switch**: `replicate_dynare_bugs=true` reproduces Dynare; `false` (the default) corrects it.
 
 ## Tests
 

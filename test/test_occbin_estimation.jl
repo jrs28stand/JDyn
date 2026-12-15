@@ -311,10 +311,10 @@ end
     @test_throws EstimationError oest("occest_nkm", r; prefilter=1)
     @test_throws EstimationError oest("occest_nkm", r; kalman_algo=2)
     @test_throws EstimationError oest("occest_nkm", r; diffuse_filter=true)
-    # smoother options needing regime-dependent variances are refused
+    # smoothed_state_uncertainty in the OccBin smoother is ported (r4; checked against Octave in test_r4.jl, r4.4): it runs here
     s = oref("occest_nkm_smoother")
     est = oest("occest_nkm", r)
-    @test_throws SmootherError smooth(OMODELS["occest_nkm"], odata(r); estimation=est, theta=vec(s["x0"]), smoothed_state_uncertainty=true)
+    @test smooth(OMODELS["occest_nkm"], odata(r); estimation=est, theta=vec(s["x0"]), smoothed_state_uncertainty=true) !== nothing
 end
 
 @testset "regime table" begin

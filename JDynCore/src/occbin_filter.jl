@@ -83,7 +83,7 @@ const _OCC_SETUP_COPIED = Set(["simul.periods", "simul.curb_retrench", "simul.ma
 
 # options the filters accept only at their default value (Dynare acts on them; JDyn does not implement them)
 const _OCC_REFUSED = Dict{String,Any}(
-    "likelihood.restrict_state_space" => true, "filter.particle.status" => false, "filter.init_periods_using_particles" => false,
+    "filter.particle.status" => false, "filter.init_periods_using_particles" => false,
     "likelihood.init_regime_history" => nothing, "likelihood.init_binding_indicator" => nothing,
     "smoother.init_regime_history" => nothing, "smoother.init_binding_indicator" => nothing,
     "solver.solve_algo" => 3)
@@ -129,7 +129,8 @@ on but JDyn does not implement (particle filters, `init_regime_history`, ...) ra
 function occbin_filter_options(m::Model, overrides=nothing; what="OccBin filtering")
     o = copy(OCCBIN_FILTER_DEFAULTS)
     dropped = String[]
-    for st in m.statements
+    # inside the driver: the statements run so far (m.cache[:occbin_seen], src/results.jl); otherwise all of the file's
+    for st in (haskey(m.cache, :occbin_seen) ? m.cache[:occbin_seen] : m.statements)
         kind = get(st, "statementName", "")
         kind in ("occbin_setup", "occbin_solver") || continue
         for (k, v) in get_or(st, "options", Dict{String,Any}())
@@ -1128,24 +1129,38 @@ end
 
 # ====================================================================== OccBin smoother
 "Backward pass of missing_DiffuseKalmanSmootherH3_Z.m (non-diffuse part) with time-varying TT/RR (TT[t]: rule of period t)."
-function _univariate_backward(ctx::_PKFContext, a1, P1, v, Fi, Ki, TT, RR, data_index, ainit, Pinit)
+function _univariate_backward(ctx::_PKFContext, a1, P1, v, Fi, Ki, TT, RR, data_index, ainit, Pinit; want_V::Bool=false)
     Z, Q, tol = ctx.Z, ctx.Q, ctx.kalman_tol
     mm, T = size(a1, 1), length(data_index)
     alphahat = zeros(mm, T)
     etahat = zeros(ctx.nexo, T)
     ri = zeros(mm)
+    if want_V                                   # state_uncertainty_flag: V_t = P1_t - P1_t N_{t-1} P1_t (decision-rule order)
+        Ni = zeros(mm, mm)
+        V = [zeros(mm, mm) for _ in 1:T]
+        Id = Matrix{Float64}(I, mm, mm)
+    end
     for t in T:-1:1
         for i in reverse(data_index[t])
             if Fi[i, t] > tol
                 Zi = Z[i, :]
+                if want_V
+                    Li = Id - Ki[t][:, i] * Zi' / Fi[i, t]
+                    Ni = Zi * Zi' / Fi[i, t] + Li' * Ni * Li
+                end
                 ri = Zi * v[i, t] / Fi[i, t] + ri - Zi * dot(Ki[t][:, i], ri) / Fi[i, t]
             end
         end
         alphahat[:, t] = a1[:, t] + P1[t] * ri
         etahat[:, t] = Q * RR[t]' * ri
         ri = TT[t]' * ri
+        if want_V
+            V[t] = P1[t] - P1[t] * Ni * P1[t]
+            Ni = TT[t]' * Ni * TT[t]
+        end
     end
     alphahat0 = ainit + Pinit * ri
+    want_V && return alphahat, etahat, alphahat0, V, Pinit - Pinit * Ni * Pinit
     alphahat, etahat, alphahat0
 end
 
@@ -1220,6 +1235,12 @@ Base.@kwdef mutable struct OccbinSmootherResult
     inversion_filter::Bool = false
     endo_names::Vector{String} = String[]
     exo_names::Vector{String} = String[]
+    V::Union{Nothing,Vector{Matrix{Float64}}} = nothing      # smoothed state uncertainty (decision-rule order), with `want_V`
+    V0::Union{Nothing,Matrix{Float64}} = nothing
+    lin_V::Union{Nothing,Vector{Matrix{Float64}}} = nothing
+    lin_V0::Union{Nothing,Matrix{Float64}} = nothing
+    T0dr::Union{Nothing,Matrix{Float64}} = nothing           # the reference regime's transition (decision-rule order)
+    order_var::Vector{Int} = Int[]
 end
 Base.show(io::IO, r::OccbinSmootherResult) = print(io, "OccbinSmootherResult(", size(r.smoothed, 1), " periods, ",
     r.inversion_filter ? "inversion filter" : "piecewise Kalman smoother", ", error_flag ", r.error_flag, ", warning_flag ", r.warning_flag, ")")
@@ -1241,7 +1262,7 @@ the data minus the steady state of the observed variables, `Q` the shock covaria
 """
 function occbin_smoother(ob::Occbin, Y::AbstractMatrix, Q::AbstractMatrix, H::AbstractMatrix, obs_idx::AbstractVector{<:Integer},
                          options::Dict{String,Any}=copy(OCCBIN_FILTER_DEFAULTS); data_index=nothing, lik_init::Integer=1,
-                         qz_criterium::Real=1 - 1e-6, Harvey_scale_factor::Real=10.0, kalman_tol::Real=1e-10)
+                         qz_criterium::Real=1 - 1e-6, Harvey_scale_factor::Real=10.0, kalman_tol::Real=1e-10, want_V::Bool=false)
     o = options
     m = ob.model
     order_var, _, counts = dr_ordering(m.lead_lag_incidence)
@@ -1274,17 +1295,20 @@ function occbin_smoother(ob::Occbin, Y::AbstractMatrix, Q::AbstractMatrix, H::Ab
     RRl = [R0 for _ in 1:T+2]
     CCl = [zeros(n) for _ in 1:T+2]
     la, la1, lP1, lv, lFi, lKi = _tv_forward(ctx, Y, a_init, P_init, data_index, TTl, RRl, CCl)
-    lin_alpha, lin_eta, lin_alpha0 = _univariate_backward(ctx, la1, lP1, lv, lFi, lKi, TTl, RRl, data_index, a_init, P_init)
+    lin_alpha, lin_eta, lin_alpha0, lin_V, lin_V0 = _univariate_backward(ctx, la1, lP1, lv, lFi, lKi, TTl, RRl, data_index, a_init, P_init; want_V=want_V) |>
+        x -> length(x) == 3 ? (x..., nothing, nothing) : x
+    V = V0 = nothing
     # 2. real-time smoother
     rt = _pkf_forward(ctx, Y, a_init, P_init; data_index=data_index, univariate=true, check_inf=false, first_period_occbin_update=fpou_s)
     rt_ok = rt.error_code == 0
     if rt_ok
-        alphahat, etahat, alphahat0 = _univariate_backward(ctx, rt.a1, rt.P1, rt.v, rt.Fi, rt.Ki, rt.TT, rt.RR, data_index,
-                                                           rt.ainit, rt.Pinit)
+        alphahat, etahat, alphahat0, V, V0 = _univariate_backward(ctx, rt.a1, rt.P1, rt.v, rt.Fi, rt.Ki, rt.TT, rt.RR, data_index,
+                                                                  rt.ainit, rt.Pinit; want_V=want_V) |> x -> length(x) == 3 ? (x..., nothing, nothing) : x
         regime_history = rt.regimes[1:T+1]
         ahat, aK = rt.a0, rt.aK
     else
         alphahat, etahat, alphahat0 = lin_alpha, lin_eta, lin_alpha0
+        V, V0 = lin_V, lin_V0
         regime_history = OccRegime[base for _ in 1:T+1]
         ahat, aK = la, la1
     end
@@ -1316,7 +1340,7 @@ function occbin_smoother(ob::Occbin, Y::AbstractMatrix, Q::AbstractMatrix, H::Ab
     regime_history = new_regimes
     is_changed = regime_history0[1] != regime_history
     rt_converged = !(is_changed || error_flag != 0)
-    sto = (alphahat=alphahat, etahat=etahat, alphahat0=alphahat0, regime_history=copy(regime_history))
+    sto = (alphahat=alphahat, etahat=etahat, alphahat0=alphahat0, V=V, V0=V0, regime_history=copy(regime_history))
     sto_TT = (TT, RR, CC)
     cond_converged = false
     if !rt_converged && !(lik_init == 2 && Harvey_scale_factor == 0) && TT !== nothing
@@ -1349,6 +1373,10 @@ function occbin_smoother(ob::Occbin, Y::AbstractMatrix, Q::AbstractMatrix, H::Ab
                 cond_converged = true
                 TT, RR, CC = matrices(outc)
                 alphahat, etahat, alphahat0 = c_alpha, c_eta, c_alpha0
+                if want_V           # DsgeSmoother again with the conditional smoother's regime matrices and the original initial state
+                    pa = _tv_forward(ctx, Y, a_init, P_init, data_index, TT, RR, CC)
+                    V, V0 = _univariate_backward(ctx, pa[2], pa[3], pa[4], pa[5], pa[6], TT, RR, data_index, a_init, P_init; want_V=true)[4:5]
+                end
                 regime_history = c_regimes
             end
         end
@@ -1366,7 +1394,8 @@ function occbin_smoother(ob::Occbin, Y::AbstractMatrix, Q::AbstractMatrix, H::Ab
         end
         it += 1
         _, a1_, P1_, v_, Fi_, Ki_ = _tv_forward(ctx, Y, a_init, P_init, data_index, TT, RR, CC)
-        alphahat, etahat, alphahat0 = _univariate_backward(ctx, a1_, P1_, v_, Fi_, Ki_, TT, RR, data_index, a_init, P_init)
+        alphahat, etahat, alphahat0, V, V0 = _univariate_backward(ctx, a1_, P1_, v_, Fi_, Ki_, TT, RR, data_index, a_init, P_init; want_V=want_V) |>
+            x -> length(x) == 3 ? (x..., nothing, nothing) : x
         push!(regime_history0, copy(regime_history))
         sto_TT = (TT, RR, CC)
         flag, out2 = simulate_(etahat, alphahat0)
@@ -1410,6 +1439,7 @@ function occbin_smoother(ob::Occbin, Y::AbstractMatrix, Q::AbstractMatrix, H::Ab
     if rt_ok && !cond_converged && !rt_converged && !converged
         warning_flag, error_flag = 322, 0
         alphahat, etahat, alphahat0 = sto.alphahat, sto.etahat, sto.alphahat0
+        V, V0 = sto.V, sto.V0
         final_regimes = realtime_regimes
         is_changed = false
     end
@@ -1422,6 +1452,9 @@ function occbin_smoother(ob::Occbin, Y::AbstractMatrix, Q::AbstractMatrix, H::Ab
         realtime_regime_history=realtime_regimes, linear_smoothed=Matrix(to_decl(lin_alpha)'), linear_shocks=Matrix(lin_eta'),
         error_flag=error_flag, warning_flag=warning_flag, iterations=it, regime_history_iter=regime_history0, ys=copy(ob.ys),
         converged=converged, endo_names=copy(m.endo_names), exo_names=copy(m.exo_names))
+    if want_V
+        res.V, res.V0, res.lin_V, res.lin_V0, res.T0dr, res.order_var = V, V0, lin_V, lin_V0, T0, order_var
+    end
     if out !== nothing
         res.piecewise = out.piecewise[1:end-1, :]
         res.linear = out.linear[1:end-1, :]

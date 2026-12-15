@@ -153,7 +153,13 @@ function _sd_statement!(ws, st)
         f[ftype] = t
     end
     nog = _optb(ws, "no_graph.shock_decomposition", false)
-    nog || (psi = MStruct(); psi.i_var = reshape(Float64.(i_var), :, 1); oo.plot_shock_decomposition_info = psi)
+    if !nog
+        # plot_shock_decomposition.m: a second call merges the indices with those of the first, `unique` (sorted)
+        prev = get(oo, "plot_shock_decomposition_info", nothing)
+        iv = Float64.(vec(i_var))
+        (prev isa MStruct && haskey(prev, "i_var")) && (iv = sort(unique(vcat(iv, Float64.(vec(prev.i_var))))))
+        psi = MStruct(); psi.i_var = reshape(iv, :, 1); oo.plot_shock_decomposition_info = psi
+    end
     _gui!(oo, "ran_shock_decomposition")
     nothing
 end
