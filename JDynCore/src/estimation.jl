@@ -1381,7 +1381,7 @@ function _dsge_likelihood_body(est::Estimation, theta::AbstractVector; bounds=(e
         elseif e isa BlanchardKahnError
             pen = isfinite(e.penalty) ? e.penalty : 0.1
             # Dynare's codes: 7 an eigenvalue close to 0/0, 5 the rank condition, 3/4 Blanchard-Kahn
-            code = occursin("0/0", e.msg) ? 7 : occursin("rank condition", e.msg) ? 5 : occursin("indeterminacy", e.msg) ? 4 : 3
+            code = e.code != 0 ? e.code : occursin("0/0", e.msg) ? 7 : occursin("rank condition", e.msg) ? 5 : occursin("indeterminacy", e.msg) ? 4 : 3
             return reject(code, code == 7 ? 0.1 : pen, "solution: $(e.msg)")
         elseif e isa LoglinearError
             return reject(26, isfinite(e.penalty) ? e.penalty : 0.1, "steady state: $(e.msg)")

@@ -779,7 +779,7 @@ function check!(ws::DynareWorkspace; options...)
     _take_options!(ws, options)
     solved = nothing
     eig = try
-        sol = _with_options(() -> first_order(m), ws, _SOLVE_KINDS)
+        sol = _with_options(() -> first_order(m; reduction=nothing), ws, _SOLVE_KINDS)      # resol(1,...): task 1 keeps the QZ
         _store_params!(ws, sol.params)
         solved = sol
         sol.eigenvalues

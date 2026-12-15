@@ -470,7 +470,7 @@ function _register_pf_functions!()
         local ys, p, sol
         try
             ys, p = _pf_steady(m, params, guess, x; tol=DYNARE_TOLF, check=true)
-            sol = first_order(m; ys=ys, params=p, loglinear=loglin)
+            sol = first_order(m; ys=ys, params=p, loglinear=loglin, reduction=nothing)
         catch e
             e isa BlanchardKahnError && return Any[a[4], 3.0, ret(_col(params))][1:max(nout, 1)]
             e isa Union{SteadyStateError,LoglinearError} && merr("resol: $(e.msg)")
@@ -480,7 +480,7 @@ function _register_pf_functions!()
         drd = as_dr(sol)
         loglin && (drd["ys"] = sol.steady_state)          # resol.m: dr.ys stays in levels, ghx/ghu are converted
         _store_dr!(tmp, drd, m.n_endo; sol=sol)
-        tmp.dr.eigval = _eigcol(sol.eigenvalues)
+        isempty(sol.eigenvalues) || (tmp.dr.eigval = _eigcol(sol.eigenvalues))
         old = a[4]
         if old isa MStruct
             for k in ("restrict_var_list", "restrict_columns")

@@ -4,6 +4,8 @@ struct BlanchardKahnError <: Exception
     msg::String
     penalty::Float64          # Dynare's info(2) (a measure of the violation), NaN if not computed; used by estimation
     eigenvalues::Vector{ComplexF64}   # the generalised eigenvalues when the order condition failed (else empty)
+    code::Int                         # Dynare's info(1) when it is not one of the QZ ones (401-403 cycle, 411-413 logarithmic reduction); 0: not given
+    BlanchardKahnError(msg::String, penalty::Float64, eigenvalues::Vector{ComplexF64}, code::Int=0) = new(msg, penalty, eigenvalues, code)
 end
 BlanchardKahnError(msg::AbstractString) = BlanchardKahnError(String(msg), NaN, ComplexF64[])
 BlanchardKahnError(msg::AbstractString, penalty::Real) = BlanchardKahnError(String(msg), Float64(penalty), ComplexF64[])
@@ -273,16 +275,47 @@ function _first_order_discretion(m::Model, params, qz_criterium, store_hold::Boo
 end
 
 """
+`ReductionSpec` for the statement that is running (`dr=cycle_reduction` / `dr=logarithmic_reduction` in its options_ table, set by
+`_with_options`), or `nothing` for QZ. Same dispatch as dyn_first_order_solver.m and stochastic_solvers.m: cycle reduction wins if both flags
+are set; the AIM solver comes first at order 1; k_order_solver and order 3 stop (k_order_pert.m). Order 2 is only ported for stoch_simul:
+every other statement refuses rather than run QZ.
+"""
+function _ambient_reduction(m::Model)
+    for kind in ("stoch_simul", "estimation", "osr", "ramsey_policy", "calib_smoother")
+        o = get(m.options, kind, nothing)
+        o isa AbstractDict || continue
+        flag(k) = (v = get(o, k, false); v === true || (v isa Real && v != 0))
+        cr, lr = flag("dr_cycle_reduction"), flag("dr_logarithmic_reduction")
+        (cr || lr) || return nothing
+        ordr = get(o, "order", 1); ordr isa Real || (ordr = 1)
+        (ordr == 1 && flag("aim_solver")) && return nothing
+        k = cr ? :cycle : :logarithmic
+        if flag("k_order_solver") || ordr >= 3
+            throw(ModelError("Option dr=$(k)_reduction is not compatible with k_order_solver"))
+        end
+        ordr >= 2 && throw(ModelError("dr=$(k)_reduction with order $(Int(ordr)) is only supported by stoch_simul in JDyn (it does not fall back to QZ)"))
+        base = "dr_$(k)_reduction"
+        num(key, d) = (v = get(o, key, d); v isa Real ? Float64(v) : d)
+        return ReductionSpec(k, num(base * "_tol", k === :cycle ? 1e-7 : 1e-12), Int(num(base * "_maxiter", 100.0)),
+                             k === :cycle && get(o, "replicate_dynare_bugs", false) == true, k === :cycle)
+    end
+    nothing
+end
+
+"""
     first_order(m; ys=nothing, params=nothing, qz_criterium=nothing, loglinear=nothing) -> FirstOrderSolution
 
 First-order solution at the steady state (computed unless `ys` is given). `qz_criterium` and
 `loglinear` default to the values set in the .mod file (`stoch_simul`, `check`, `estimation`).
 """
-function first_order(m::Model; ys=nothing, params=nothing, qz_criterium=nothing, loglinear=nothing, store_hold::Bool=true, reduction=nothing)
+function first_order(m::Model; ys=nothing, params=nothing, qz_criterium=nothing, loglinear=nothing, store_hold::Bool=true, reduction=:ambient)
     # compute_decision_rules.m: options_.discretionary_policy replaces the solver by discretionary_policy_1 (which keeps the previous
     # solution as the starting point of the next one: no solve may be made that Dynare does not make)
     is_discretionary(m) && return _first_order_discretion(m, params, qz_criterium, store_hold)
     so = stoch_options(m)
+    # dr=cycle_reduction / logarithmic_reduction: `reduction=:ambient` is what the running statement's options_ say (dyn_first_order_solver.m
+    # reads options_ whoever calls resol); stoch_simul passes its own spec and check passes `nothing` (resol(1): task 1 keeps QZ)
+    reduction === :ambient && (reduction = _ambient_reduction(m))
     loglinear = loglinear === nothing ? get(so, "loglinear", false) == true : loglinear
     # solver choices: the preprocessor writes dr=cycle_reduction as dr_cycle_reduction=true, etc. (pydyn looked
     # for a "dr" key that the JSON never has, so it missed them). The solution is the same up to the
@@ -320,7 +353,11 @@ function first_order(m::Model; ys=nothing, params=nothing, qz_criterium=nothing,
         try
             solve_linear_re_reduction(fm, f0, fp, fu, lli, reduction)
         catch e
-            e isa ReductionError && throw(BlanchardKahnError(e.msg, NaN, ComplexF64[]))
+            if e isa ReductionError
+                # info(1) = 0: the error() of dyn_first_order_solver.m (current-variable matrix not invertible), not a return code
+                e.info[1] == 0 && throw(ModelError(e.msg))
+                throw(BlanchardKahnError(e.msg, e.info[2], ComplexF64[], e.info[1]))      # info(2) is the estimation's penalty
+            end
             rethrow()
         end
     elseif octave_exact()

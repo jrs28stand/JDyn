@@ -1031,12 +1031,13 @@ function _resol_dr(m::Model, params, order::Int)
             dr = if order == 1
                 d = as_dr(first_order(m; ys=ys, params=p, loglinear=false)); d["params"] = p; d
             else
+                _ambient_reduction(m) === nothing || throw(ModelError("dr=cycle_reduction / logarithmic_reduction with order $order is only supported by stoch_simul in JDyn (no fallback to QZ or the k-order library)"))
                 k_order(m; order=order, ys=ys, params=p, loglinear=false)
             end
             return dr, [0.0]
         end
     catch e
-        e isa BlanchardKahnError && return nothing, [3.0, e.penalty]
+        e isa BlanchardKahnError && return nothing, [Float64(e.code != 0 ? e.code : 3), e.penalty]       # code 401-403 / 411-413: the reductions' info(1)
         e isa OptimalPolicyError && return nothing, [Float64(something(e.info, 20)), NaN]
         (e isa SteadyStateError || e isa KOrderError || e isa LinearAlgebra.SingularException || e isa LinearAlgebra.LAPACKException ||
          e isa DomainError || e isa LoglinearError) && return nothing, [20.0, NaN]

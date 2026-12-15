@@ -1,6 +1,6 @@
 # Round r5 (docs/R5_PROGRESS.md): dr=cycle_reduction / logarithmic_reduction (src/reduction.jl), shock_paths in perfect foresight
 # (src/shock_paths.jl), the warm start of discretionary_policy. Reference numbers are Dynare 7.2 under Octave 8.4.
-include("common.jl")
+include(joinpath(@__DIR__, "common.jl"))
 using Test, Logging
 
 quiet5(f) = with_logger(f, NullLogger())
@@ -128,10 +128,50 @@ const GHX_LR200 = [0.03510112947605569, 1.0084749868172465, 0, 0.001626142658809
     @testset "refusals and errors" begin
         @test_throws Exception r5_run("order=3,dr=cycle_reduction")
         @test_throws Exception r5_run("order=1,dr=logarithmic_reduction,k_order_solver")
-        # the other solving statements refuse a persisted loose tolerance rather than solve with QZ
-        @test JDyn.persisted_reduction_refusal("estimation", k -> k == "dr_cycle_reduction" ? true : k == "dr_cycle_reduction_tol" ? 1e-1 : nothing) !== nothing
-        @test JDyn.persisted_reduction_refusal("estimation", k -> k == "dr_cycle_reduction" ? true : k == "dr_cycle_reduction_tol" ? 1e-9 : nothing) === nothing
+        # statements whose path is not ported refuse while a reduction is set (never QZ); the solving statements run the reductions (below)
+        flag(k) = k == "dr_cycle_reduction" ? true : nothing
+        @test JDyn.persisted_reduction_refusal("forecast", flag) !== nothing
+        @test JDyn.persisted_reduction_refusal("identification", flag) !== nothing
+        @test JDyn.persisted_reduction_refusal("forecast", k -> nothing) === nothing
+        @test JDyn.persisted_reduction_refusal("estimation", flag) === nothing
         @test JDyn.persisted_reduction_refusal("stoch_simul", k -> true) === nothing
+    end
+end
+
+@testset "r5: estimation, osr and ramsey_policy solve with the reductions (dyn_first_order_solver.m reads options_)" begin
+    src = joinpath(@__DIR__, "ref_r5")
+    d = mktempdir()
+    for f in ("rbc_est_cr.mod", "rbc_osr_cr.mod", "rbc_est_data.m"); cp(joinpath(src, f), joinpath(d, f)); end
+    cd(d) do
+        # estimation after stoch_simul(dr=cycle_reduction, tol=200): oo_.dr of Octave's Dynare 7.2 is the (coarse) reduction's, not the QZ one
+        ws = quiet5(() -> JDyn.dynare("rbc_est_cr.mod"))
+        g = vec(Matrix(drv(ws)["ghx"]))
+        @test g[[2, 4, 6, 8]] ≈ GHX_CR200[[2, 4, 6, 8]] rtol = 1e-13
+        @test !isapprox(g[2], GHX_QZ[2]; atol = 1e-2)
+        @test !haskey(ws.oo_.dr, "eigval") && !haskey(ws.oo_.dr, "sdim")      # dyn_first_order_solver.m's reduction branch stores neither
+        # osr with cycle_reduction, tol = 1 (Octave 8.4 / Dynare 7.2: rho = -0.06423409138618381, objective 0.0014224400193186273)
+        ws = quiet5(() -> JDyn.dynare("rbc_osr_cr.mod"))
+        @test ws.oo_.osr.optim_params.rho ≈ -0.06423409138618381 atol = 1e-8
+        @test ws.oo_.osr.objective_function ≈ 0.0014224400193186273 rtol = 1e-12
+        g = vec(Matrix(drv(ws)["ghx"]))
+        @test g[[2, 4, 6, 8]] ≈ [0.98582392274362585, 0.024277206732429731, -0.23216614849722672, -0.0057602485518426548] rtol = 1e-8
+    end
+    @testset "info codes of the reductions reach the estimation and osr penalties" begin
+        cd(d) do
+            ws = quiet5(() -> JDyn.dynare("rbc_est_cr.mod"))
+            m = ws.model
+            m.options["stoch_simul"] = Dict{String,Any}("dr_cycle_reduction" => true, "dr_cycle_reduction_maxiter" => 1.0, "dr_cycle_reduction_tol" => 1e-14)
+            dr, info = JDyn._resol_dr(m, copy(m.params), 1)
+            @test dr === nothing && info[1] == 401                       # the m-file flow: maximum iterations reached (code 401, not BK's 3)
+            e = try; JDyn.first_order(m); nothing; catch err; err; end
+            @test e isa JDyn.BlanchardKahnError && e.code == 401
+            m.options["stoch_simul"]["order"] = 2.0                      # no solve with QZ or k-order behind the user's back
+            @test_throws JDyn.ModelError JDyn.first_order(m)
+            m.options["stoch_simul"] = Dict{String,Any}("dr_logarithmic_reduction" => true, "dr_cycle_reduction" => true)
+            @test JDyn._ambient_reduction(m).kind === :cycle             # cycle wins when both are set
+            delete!(m.options, "stoch_simul")
+            @test JDyn._ambient_reduction(m) === nothing
+        end
     end
 end
 
