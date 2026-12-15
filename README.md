@@ -213,6 +213,18 @@ end
 `Model(...; steady_state_fn=f)` and `functions=Dict("helper" => f)` replace a `_steadystate.m` file or
 MATLAB helper functions with Julia code when wanted.
 
+### Data files and `data(...)`: where JDyn differs from Dynare
+
+- **Spreadsheets (`.xlsx`).** JDyn reads `.xlsx` files with its own small reader (`JDynCore/src/xlsx.jl`: zip, inflate and
+  the workbook XML; no extra package), following Dynare's `load_xls_file_data.m` with Octave's `xlsread`: first column dates
+  if it holds text, first row names (else `Variable_i`); `xls_sheet` (number or name) and `xls_range` (e.g. `a1:b54`) are
+  honoured. Date-typed cells, unknown sheets, bad ranges and damaged files are refused with a message. The old binary `.xls`
+  format is refused ("not supported"), as in pydyn and Octave's io package. This is a custom implementation and may be replaced
+  by a package (e.g. XLSX.jl) later. `dseries('x.xlsx')` reads the first sheet whole.
+- **`data(series=...)` together with the `datafile` option.** Dynare 7.2 silently uses the datafile and ignores the series.
+  JDyn refuses this combination by default (an option is never silently ignored); in Octave mode (`JDYN_OCTAVE_EXACT=1`, the
+  testing standard) it reproduces Dynare's behaviour, with a warning.
+
 ### `<modname>_steadystate.jl`
 
 A file `<modname>_steadystate.jl` next to the `.mod` file is a Julia steady-state file, used wherever a

@@ -88,7 +88,14 @@ function _apply_dataset!(ws, kw)
     start = nothing
     if haskey(d, "series")
         # makedataset.m: the dseries object named by the series option (a variable of the workspace)
-        (haskey(d, "file") || haskey(kw, :datafile)) && throw(EstimationError("the data command needs a file or a series, not both, and not together with the datafile option"))
+        haskey(d, "file") && throw(EstimationError("the data command needs a file or a series, not both"))
+        if haskey(kw, :datafile)
+            # Dynare 7.2 silently uses the datafile option and ignores data(series=...). JDyn refuses by default (an option is
+            # never silently ignored); in Octave mode (the testing standard) it reproduces Dynare, with a warning (README, "Data").
+            octave_exact() || throw(EstimationError("data(series=...) together with the datafile option: Dynare would silently use the datafile and ignore the series; JDyn refuses (remove one of the two)"))
+            @warn "data(series=...) is ignored because the datafile option is set (Dynare 7.2's behaviour, reproduced in Octave mode)" maxlog=1
+            return
+        end
         sname = _unwrap1(d["series"])
         sname isa AbstractString || throw(EstimationError("data(series=...): the name of a dseries object is expected"))
         vars = ws.model.session.sc.vars

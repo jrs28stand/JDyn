@@ -57,6 +57,19 @@ end
     JDyn._apply_dataset!(mk(Dict{Symbol,Any}(:dataset => Dict{String,Any}("series" => "ts", "nobs" => 4))), kw)
     @test kw[:first_obs] == 1 && kw[:nobs] == 4
     @test_throws JDyn.EstimationError JDyn._apply_dataset!(mk(Dict{Symbol,Any}(:dataset => Dict{String,Any}("series" => "ts", "first_obs" => "2000Q3", "nobs" => 4))), Dict{Symbol,Any}())   # past the end
+    # series + datafile option: refused by default; in Octave mode Dynare's behaviour (the datafile wins, the series is ignored)
+    @test_throws JDyn.EstimationError JDyn._apply_dataset!(mk(Dict{Symbol,Any}(:dataset => Dict{String,Any}("series" => "ts"))), Dict{Symbol,Any}(:datafile => "x.csv"))
+    let kwd = Dict{Symbol,Any}(:datafile => "x.csv"), prev = JDyn.JDynCore._OCTAVE_EXACT[]
+        try
+            JDyn.set_octave_exact!(true)
+            if JDyn.octave_exact()          # needs the reference LAPACK, as every Octave-mode test
+                JDyn._apply_dataset!(mk(Dict{Symbol,Any}(:dataset => Dict{String,Any}("series" => "ts"))), kwd)
+                @test kwd[:datafile] == "x.csv" && !haskey(kwd, :data)
+            end
+        finally
+            JDyn.set_octave_exact!(prev)
+        end
+    end
     @test_throws JDyn.EstimationError JDyn._apply_dataset!(mk(Dict{Symbol,Any}(:dataset => Dict{String,Any}("series" => "nothere"))), Dict{Symbol,Any}())
     @test_throws JDyn.EstimationError JDyn._apply_dataset!(mk(Dict{Symbol,Any}(:dataset => Dict{String,Any}("series" => "notds"))), Dict{Symbol,Any}())
     @test_throws JDyn.EstimationError JDyn._apply_dataset!(mk(Dict{Symbol,Any}(:dataset => Dict{String,Any}("series" => "ts", "first_obs" => "2000Y"))), Dict{Symbol,Any}())   # other frequency
