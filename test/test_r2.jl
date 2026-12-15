@@ -47,8 +47,8 @@ end
             @test haskey(dr, "_counts") && haskey(dr, "g_3")
             sh = 0.01 .* randn(Random.MersenneTwister(3), 300, size(m.Sigma_e, 1))
             y_mex = JDyn.JDynCore.simulate(dr, sh; order=3, pruning=false)                  # Dynare: iorder == 3 && ~pruning -> k_order_simul
-            y_jl = JDyn.JDynCore.simulate(filter(p -> p.first != "_counts", dr), sh; order=3, pruning=false)   # JDyn's own formula
-            @test isapprox(y_mex, y_jl; atol=1e-12)
+            # m2: JDyn's own order-3 formula is gone; a rule without the folded tensors is an error, as no Dynare path reaches it
+            @test_throws ArgumentError JDyn.JDynCore.simulate(filter(p -> p.first != "_counts", dr), sh; order=3, pruning=false)
             @test all(isfinite, y_mex)
         end
         @testset "order 7 (decision_rules/k_order/burnside_k_order)" begin

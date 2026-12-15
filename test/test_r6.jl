@@ -39,7 +39,7 @@ end
     calls = Vector{Float64}[]
     JDyn.JDynCore._OBJ_TRACE[] = (est, th, r) -> push!(calls, Float64.(th))
     old = JDyn.octave_exact(); JDyn.set_octave_exact!(true)
-    try
+    ws = try
         Logging.with_logger(Logging.NullLogger()) do
             cd(d) do
                 JDyn.dynare(joinpath(d, "fs_r6.mod"); random=:octave, replicate_dynare_bugs=true)
@@ -48,6 +48,11 @@ end
     finally
         JDyn.set_octave_exact!(old); JDyn.JDynCore._OBJ_TRACE[] = nothing
     end
+    # oo_.posterior.optimization.optimization_info.stage_<k>: one struct per optimiser stage, none of them the container itself
+    # (a closure in results_estimation.jl once made it contain itself: a cyclic oo_ and a stack overflow afterwards)
+    oi = ws.oo_.posterior.optimization.optimization_info
+    @test sort(collect(keys(oi))) == ["stage_1", "stage_2"]
+    @test oi["stage_1"] !== oi && oi["stage_2"] !== oi && oi["stage_1"] !== oi["stage_2"]
     @test callers[1] == "initial_estimation_checks"
     @test length(calls) == length(ox) == 533
     @test all(i -> calls[i] == ox[i], 1:min(length(calls), length(ox)))       # every call at the same point, bit for bit
