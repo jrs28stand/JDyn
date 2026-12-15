@@ -416,6 +416,61 @@ end
 
 planner_objective(m::Model) = get!(() -> _compile_objective(m), m.cache, :planner_objective)::PlannerObjective
 
+"Names the preprocessor gives the derivative blocks of the planner objective's `static_model_simple`, by order."
+_objective_block_name(k::Int) = k == 1 ? "jacobian" : k == 2 ? "hessian" : k == 3 ? "third_derivative" : "$(k)th_derivative"
+
+"""
+    objective_sparse_derivs(m, order, y, params) -> (cols, vals)
+
+The derivatives of order `order` of the planner objective as the preprocessor writes them (`objective_g<order>`): `cols` (nnz x
+order) are 1-based declaration-order indices of the endogenous variables, one row per non-zero symmetric element, `vals` their
+values. Order 1 drops explicit zeros (`objective_g1` is a sparse matrix in Dynare). Compiled from the `static_model_simple` block
+on first use; orders above the one the preprocessor computed (the file's `stoch_simul(order=)`) are refused.
+"""
+function objective_sparse_derivs(m::Model, order::Int, y, params)
+    ent = get!(m.cache, Symbol("objective_der_$order")) do
+        st = _statement(m, "planner_objective")
+        st === nothing && throw(OptimalPolicyError("there is no planner_objective statement in the .mod file"))
+        blk = get(st, "static_model_simple", nothing)
+        blk === nothing && throw(ModelError("planner_objective without the preprocessor's static_model_simple block"))
+        haskey(blk, _objective_block_name(order)) ||
+            throw(OptimalPolicyError("the preprocessor wrote no derivatives of order $order of the planner objective"))
+        isempty(get_or(blk, "external_functions_temporary_terms_", [])) || throw(ModelError("external functions in the planner objective are not supported"))
+        pre = String[]
+        for (i, nm) in enumerate(m.endo_names); push!(pre, "$nm = __y[$i]"); end
+        for (i, nm) in enumerate(m.param_names); push!(pre, "$nm = __p[$i]"); end
+        for nm in m.exo_names; push!(pre, "$nm = 0.0"); end
+        for d in get_or(blk, "model_local_variables", []); push!(pre, "$(d["variable"]) = $(d["value"])"); end
+        temps(key) = String["$(d["temporary_term"]) = $(d["value"])" for d in get_or(blk, key, [])]
+        body = String[]
+        append!(body, temps("temporary_terms_"))
+        for k in 1:order
+            append!(body, temps("temporary_terms_" * _objective_block_name(k)))
+        end
+        entries = get_or(get_or(blk, _objective_block_name(order), Dict()), "entries", [])
+        idx = Matrix{Int}(undef, length(entries), order)
+        for (r, e) in enumerate(entries)
+            idx[r, :] .= Int.(e["indices"][2:end])
+        end
+        vals = "Float64[" * join(("Float64($(e["val"]))" for e in entries), ", ") * "]"
+        src = "function (__y, __p)\n" * join(vcat(pre, body), "\n") * "\n" * vals * "\nend"
+        mod = get!(m.cache, :objective_module) do
+            md = _generating() ? _WorkloadModel : Module(gensym(:JDynObjective))
+            _generating() || Core.eval(md, MODEL_ARITH_DEFS)
+            Core.eval(md, RUNTIME_DEFS)
+            md
+        end
+        (idx, Core.eval(mod, _floatify(_matlab_comparisons(Meta.parse(src)))))
+    end
+    idx, fn = ent
+    v = Base.invokelatest(fn, Vector{Float64}(y), Vector{Float64}(params))
+    if order == 1
+        keep = v .!= 0
+        return idx[keep, :], v[keep]
+    end
+    idx, v
+end
+
 function _po_call(f, y, p)
     try
         Base.invokelatest(f, Vector{Float64}(y), Vector{Float64}(p))
@@ -574,7 +629,9 @@ _hessian_eq_zero(m::Model) = m.fns.dyn_g2 === nothing || isempty(m.fns.g2_idx) |
 
 Welfare as `evaluate_planner_objective.m` approximates it, from decision rules `dr` (the Dict of `k_order` / `as_dr(first_order(m))`
 or `discretionary_policy(m).dr`; solved at `order`, default the .mod file's `stoch_simul` order, else 2, when omitted). Orders
-1 and 2 (Dynare needs its `k_order_welfare` MEX file beyond). `u` is the shock vector of the first period of the conditional
+1 and 2 in MATLAB code; above (Ramsey models only, as Dynare) through Dynare's `k_order_welfare` and `k_order_mean`, where the unconditional
+welfare is the mean of a simulation of `periods` (`ramsey.periods`, 10000) periods after `drop` (`ramsey.drop`, 1000) with the shocks
+`chol(Sigma_e) * randn(nxs, periods)` drawn from `rng` (default a fresh Octave stream in its initial state). `u` is the shock vector of the first period of the conditional
 welfare: Dynare takes `oo_.exo_simul(1,:)`, which is the first *simulated* shock after a `stoch_simul` with `periods > 0`, else
 the exogenous steady state (the default here), or the deterministic shocks of period 1. `histval` (default the .mod file's
 `histval` block) sets the initial state.
@@ -585,7 +642,8 @@ Ramsey policy it is reported with the multipliers initially at their steady stat
 Dynare 7.2 defect, corrected by default (see the head of this file); `replicate_dynare_bugs=true` reproduces Dynare's value.
 """
 function evaluate_planner_objective(m::Model, dr=nothing; order=nothing, u=nothing, histval=nothing, ramsey=nothing, discretionary=nothing,
-                                    params=nothing, Sigma_e=nothing, replicate_dynare_bugs::Bool=false, print_results::Bool=false)
+                                    params=nothing, Sigma_e=nothing, replicate_dynare_bugs::Bool=false, print_results::Bool=false,
+                                    rng=nothing, periods=nothing, drop=nothing, pruning=nothing)
     ramsey = ramsey === nothing ? is_ramsey(m) : ramsey
     discretionary = discretionary === nothing ? is_discretionary(m) : discretionary
     so = stoch_options(m)
@@ -634,7 +692,7 @@ function evaluate_planner_objective(m::Model, dr=nothing; order=nothing, u=nothi
         Uyygygy, Uyygugu = _akc(Uyy, gy, gy), _akc(Uyy, gu, gu)
         # Dynare 7.2: kron(gu, gy) (u-major) where the layout of Wyu*kron(yhat, u) is y-major: kron(gy, gu) is the consistent one
         # the two layouts differ only with several shocks and several predetermined variables
-        wyu_bug = (nspred > 1 && nx > 1) ? dynare_bug("korder-welfare-index-order", replicate_dynare_bugs) : replicate_dynare_bugs
+        wyu_bug = (nspred > 1 && nx > 1) ? dynare_bug("planner-objective-order2-wyu-kron", replicate_dynare_bugs) : replicate_dynare_bugs
         Uyygugy = wyu_bug ? _akc(Uyy, gu, gy) : _akc(Uyy, gy, gu)
         var_list = [m.endo_names[i] for i in ov[nstatic+1:nstatic+nspred]]
         mom_order = lq ? 1 : 2
@@ -699,12 +757,68 @@ function evaluate_planner_objective(m::Model, dr=nothing; order=nothing, u=nothi
         end
         W_SS, W_0 = Wq(yss), Wq(y0)
     else
-        throw(ModelError("evaluate_planner_objective beyond order 2 needs Dynare's k_order_welfare (a MEX file JDyn does not have)"))
+        W_0, W_SS, EW = _welfare_k_order(m, dr, order, params, Sigma, beta, po, nstatic, nspred, cnt, histval, u, rng, periods, drop,
+                                         pruning, ramsey, replicate_dynare_bugs)
     end
     out = ramsey ? PlannerObjectiveValue(EW, (zero_initial_multiplier=Float64(W_0), steady_initial_multiplier=Float64(W_SS))) :
                    PlannerObjectiveValue(EW, Float64(W_SS))
     print_results && print(format_planner_objective(out; ramsey=ramsey, discretionary=discretionary))
     out
+end
+
+"""
+evaluate_planner_objective.m, `options_.order > 2 && ~options_.discretionary_policy`: `(W_0, W_SS, EW)` from Dynare's `k_order_welfare`
+(the welfare's own derivatives, appended to the rule's folded tensors) and `k_order_mean` (the simulated mean and the conditional welfare).
+"""
+function _welfare_k_order(m, dr, order, params, Sigma, beta, po, nstatic, nspred, cnt, histval, u, rng, periods, drop, pruning, ramsey,
+                          replicate_dynare_bugs)
+    so = stoch_options(m)
+    pruning === nothing && (pruning = get(so, "pruning", false) == true)
+    ramsey || throw(OptimalPolicyError("The considered model must be a Ramsey-typed model !"))      # k_order_welfare.cc
+    all(i -> haskey(dr, "g_$i"), 0:order) ||
+        throw(OptimalPolicyError("evaluate_planner_objective at order $order needs the folded tensors g_0 ... g_$order of the k-order solver"))
+    ys = Vector{Float64}(dr["ys"])
+    W = try
+        k_order_welfare(m; order=order, ys=ys, params=params, pruning=pruning, Sigma_e=Sigma, replicate_dynare_bugs=replicate_dynare_bugs)
+    catch e
+        e isa KOrderError ? throw(OptimalPolicyError("k_order_welfare: " * e.msg)) : rethrow()
+    end
+    g = Dict{String,Any}("g_$i" => vcat(Matrix{Float64}(dr["g_$i"]), W["W_$i"]) for i in 0:order)
+    ov = Vector{Int}(dr["order_var"])
+    U = objective_value(po, ys, params)
+    ysteady = vcat(ys[ov], U / (1 - beta))
+    periods = Int(periods === nothing ? get(get(m.options, "evaluate_planner_objective", Dict{String,Any}()), "ramsey.periods", 10000) : periods)
+    drop = Int(drop === nothing ? get(get(m.options, "evaluate_planner_objective", Dict{String,Any}()), "ramsey.drop", 1000) : drop)
+    active = findall(!=(0), diag(Sigma))
+    nxs = length(active)
+    exo = zeros(m.n_exo, periods)
+    if !isempty(Sigma) && nxs > 0
+        S = Sigma[active, active]
+        chol_S = octave_exact() ? ochol(S) : Matrix(cholesky(Symmetric(S)).U)
+        r = rng === nothing ? OctaveRNG(0) : rng
+        z = randn(r, nxs, periods)
+        exo[active, :] = octave_exact() ? omtimes(chol_S, z) : chol_S * z
+    end
+    yhat_start = zeros(m.n_endo + 1)
+    head = (Float64(order), Float64(cnt.nstatic), Float64(cnt.npred), Float64(cnt.nboth), Float64(cnt.nfwrd + 1), Float64(m.n_exo), 1.0)
+    local W_0, W_SS, EW
+    try
+        moment = mex_call("k_order_mean", 1, head..., Float64(drop), yhat_start, exo, ysteady, g)[1]
+        EW = Float64(moment[end])
+        yhat_L_SS, yhat_L_0, uu = _initial_state(m, ys, ov, nstatic, nspred; histval=histval, u=u)
+        yhat_start[nstatic+1:nstatic+nspred] = yhat_L_SS
+        sim = mex_call("k_order_mean", 2, head..., 0.0, yhat_start, reshape(uu, :, 1), ysteady, g)[2]
+        W_SS = Float64(sim[end, 1])
+        W_0 = W_SS
+        if ramsey
+            yhat_start[nstatic+1:nstatic+nspred] = yhat_L_0
+            sim = mex_call("k_order_mean", 2, head..., 0.0, yhat_start, reshape(uu, :, 1), ysteady, g)[2]
+            W_0 = Float64(sim[end, 1])
+        end
+    catch e
+        e isa MexError ? throw(OptimalPolicyError("k_order_mean: " * e.msg)) : rethrow()
+    end
+    W_0, W_SS, EW
 end
 
 "M_.hessian_eq_zero: the dynamic model has no second derivatives (a linear model)."

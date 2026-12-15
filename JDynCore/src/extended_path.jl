@@ -12,8 +12,7 @@
 # * order > 0 with the full tree of future innovations (`ep.stochastic.algo = 0`), integration by Tensor-Gaussian-Quadrature or
 #   Unscented, models with maximum lag and lead one.
 #
-# Refused: the sparse tree (`ep.stochastic.algo = 1`), hybrid (`ep.stochastic.hybrid_order > 1`), Stroud cubatures, calibrated
-# innovations, `ep.use_first_order_solution_as_initial_guess`, extended_path_mc.
+# Refused: calibrated innovations, `ep.use_first_order_solution_as_initial_guess`, extended_path_mc.
 #
 # Julia API: ts, status = extended_path(ws, samplesize; initialconditions=nothing, exogenousvariables=nothing)
 # fills `oo_.endo_simul` (`n_endo x (maximum_lag + samplesize)`), `oo_.exo_simul` and `oo_.extended_path.status`.
@@ -348,10 +347,45 @@ function _ep_integration_nodes(algorithm::AbstractString, nodes_per_shock::Int, 
         nodes = n == 0 ? zeros(1, 0) : vcat(zeros(1, n), -C, C)
         weights = vcat(k / (n + k), fill(1.0 / (2 * (n + k)), 2n))
         return nodes, weights
-    elseif algorithm in ("Stroud-Cubature-3", "Stroud-Cubature-5")
-        throw(Unsupported("the integration algorithm $algorithm of the stochastic extended path (implemented: Tensor-Gaussian-Quadrature, Unscented)", "feature"))
+    elseif algorithm == "Stroud-Cubature-3"
+        nodes0, weights0 = _ep_stroud(n, 3)
+        return permutedims(permutedims(Omega) * nodes0), weights0 ./ sum(weights0)
+    elseif algorithm == "Stroud-Cubature-5"
+        if n == 1       # exactly setup_integration_nodes.m: warning, then gauss_hermite_weights_and_nodes(3) with nodes = nodes*pfm.Omega (the weights are not renormalised)
+            @warn "Stroud-Cubature-5 is not defined for a single shock, falling back to Gaussian quadrature with 3 nodes."
+            nodes0, weights0 = _ep_gauss_hermite(3)
+            return reshape(nodes0, :, 1) * Omega, weights0
+        end
+        nodes0, weights0 = _ep_stroud(n, 5)
+        return permutedims(permutedims(Omega) * nodes0), weights0 ./ sum(weights0)
     end
     throw(EPError("Stochastic extended path:: Unknown integration algorithm $algorithm!"))
+end
+
+"cubature_with_gaussian_weight.m (method 'Stroud'): `(nodes (d x m), weights (m))` of the cubature of order `n` (3 or 5)."
+function _ep_stroud(d::Int, n::Int)
+    if n == 3
+        return sqrt(d) .* hcat(Matrix{Float64}(I, d, d), -Matrix{Float64}(I, d, d)), fill(1.0 / (2d), 2d)
+    end
+    n == 5 || throw(EPError("cubature_with_gaussian_weight:: Cubature (Stroud tables) is not yet implemented with n = $(n)!"))
+    r, s = sqrt(d + 2), sqrt((d + 2) / 2)
+    m = 2d^2 + 1
+    A, B, C = 2 / (n + 2), (4 - d) / (2 * (n + 2)^2), 1 / (n + 2)^2
+    nodes, weights = zeros(d, m), zeros(m)
+    weights[1] = A
+    skip = 1
+    nodes[:, skip+1:skip+d] = r * Matrix{Float64}(I, d, d); weights[skip+1:skip+d] .= B; skip += d
+    nodes[:, skip+1:skip+d] = -r * Matrix{Float64}(I, d, d); weights[skip+1:skip+d] .= B; skip += d
+    for i in 1:d-1, j in i+1:d
+        ei = zeros(d); ei[i] = 1.0
+        ej = zeros(d); ej[j] = 1.0
+        e = zeros(d, 4)
+        e[:, 1] = ei + ej; e[:, 2] = ei - ej; e[:, 3] = -e[:, 2]; e[:, 4] = -e[:, 1]
+        nodes[:, skip+1:skip+4] = s * e
+        weights[skip+1:skip+4] .= C
+        skip += 4
+    end
+    nodes, weights
 end
 
 # ------------------------------------------------------------------------------------------------ the full tree
@@ -379,10 +413,15 @@ mutable struct EPTree
     upd_r::Vector{Int}
     upd_y::Vector{Int}
     nblocks1::Int
+    algo::Int                                  # 0: the full tree (ep_problem_0), 1: the sparse tree (ep_problem_1)
+    hyb::Union{Nothing,Vector{Float64}}        # h_correction of the hybrid stochastic extended path (declaration order)
+    eqi::Vector{Int}                           # M_.dynamic_mcp_equations_reordering (identity without complementarity conditions)
 end
 
-function EPTree(m::Model, params, ss, Sigma_e, order::Int, periods::Int, nodes::Matrix{Float64}, weights::Vector{Float64})
+function EPTree(m::Model, params, ss, Sigma_e, order::Int, periods::Int, nodes::Matrix{Float64}, weights::Vector{Float64};
+                algo::Int=0, hyb=nothing)
     n = m.n_endo
+    eqi = has_complementarity(m) ? complementarity_conditions(m)[3] : collect(1:n)
     (m.info["maximum_lag"] == 1 && m.info["maximum_lead"] == 1) ||
         throw(Unsupported("the stochastic extended path for models whose maximum lag or lead differs from one", "feature"))
     L = m.lead_lag_incidence .> 0                                       # n x 3
@@ -393,12 +432,13 @@ function EPTree(m::Model, params, ss, Sigma_e, order::Int, periods::Int, nodes::
     perm = vcat(k0, setdiff(1:length(weights), k0))
     nodes, weights = nodes[perm, :], weights[perm]
     nn = length(weights)
-    W = nn^order
+    algo in (0, 1) || throw(EPError("get_block_world_nbr: This case is not supposed to happen. Please contact the developers."))
+    W = algo == 0 ? nn^order : 1 + (nn - 1) * order
     periods > order || throw(EPError("ep.periods ($periods) must exceed the order ($order) of the stochastic extended path"))
     flat = findall(vec(L))
     nyp, nyf = count(L[:, 1]), count(L[:, 3])
     S = sum(nn^i for i in 0:order-1)
-    dimension = n * (S + (periods - order) * W)
+    dimension = algo == 0 ? n * (S + (periods - order) * W) : n * (order + (nn - 1) * (order - 1) * order ÷ 2 + (periods - order) * W)
     dimension > 3_000_000 && throw(Unsupported("the tree of future innovations has $dimension unknowns ($nn nodes per period, order $order, $periods periods): too large", "feature"))
     icA = vcat(findall(L[:, 1]), findall(L[:, 2]) .+ W * n, findall(L[:, 3]) .+ 2 * W * n)
     upd_r = zeros(Int, dimension); upd_y = zeros(Int, dimension)
@@ -406,7 +446,7 @@ function EPTree(m::Model, params, ss, Sigma_e, order::Int, periods::Int, nodes::
     upd_y[1:n] = n .+ (1:n)
     i1, i2, n1, n2 = n + 1, 2n, n + 1, 2n
     for i in 2:periods
-        for j in 1:nn^min(i - 1, order)
+        for j in 1:(algo == 0 ? nn^min(i - 1, order) : 1 + (nn - 1) * min(i - 1, order))
             upd_r[i1:i2] = (n1:n2) .+ (j - 1) * n * periods
             upd_y[i1:i2] = (n1:n2) .+ n .+ (j - 1) * n * (periods + 2)
             i1 = i2 + 1
@@ -417,7 +457,7 @@ function EPTree(m::Model, params, ss, Sigma_e, order::Int, periods::Int, nodes::
     end
     EPTree(m, Vector{Float64}(params), Vector{Float64}(ss), n, order, periods, pos, nodes, weights, nn, W, S, dimension, flat,
            findall(vec(L[:, 2:3])) .+ n, findall(vec(L[:, 1:2])), flat[1:nyp], flat[nyp+1:nyp+n], flat[nyp+n+1:nyp+n+nyf] .- n,
-           icA, upd_r, upd_y, sum(nn^i for i in 0:order))
+           icA, upd_r, upd_y, sum(nn^i for i in 0:order), algo, hyb === nothing ? nothing : Vector{Float64}(hyb), eqi)
 end
 
 # ep_problem_0.m: residuals and Jacobian at the unknowns `y`. `endo_simul` is n x (periods+2), `x` is (periods+2) x n_exo.
@@ -439,7 +479,8 @@ function _ep_problem0(T::EPTree, y::Vector{Float64}, endo_simul::Matrix{Float64}
     i_rows = collect(1:n)
     Ap, As, Af = copy(T.Ap0), copy(T.As0), copy(T.Af0)
     n3 = 3n
-    evalz(z, xi) = (dynamic_resid(m, z, xi, params, ss), dynamic_jac(m, z, xi, params, ss)[:, 1:n3])
+    eqi, hyb = T.eqi, T.hyb
+    evalz(z, xi) = (dynamic_resid(m, z, xi, params, ss)[eqi], dynamic_jac(m, z, xi, params, ss)[eqi, 1:n3])
     for i in 1:order+1
         i_w_p = 1
         for j in 1:nn^(i - 1)
@@ -447,7 +488,9 @@ function _ep_problem0(T::EPTree, y::Vector{Float64}, endo_simul::Matrix{Float64}
             i > 1 && (innovation[i+1, T.pos] = nodes[mod(j - 1, nn)+1, :])
             if i <= order
                 for k in 1:nn
-                    z = vcat(Y[i_cols_p, i_w_p], Y[i_cols_s, j], Y[i_cols_f, (j-1)*nn+k])
+                    zf = Y[i_cols_f, (j-1)*nn+k]
+                    hyb !== nothing && i == order && (zf = zf .+ hyb)
+                    z = vcat(Y[i_cols_p, i_w_p], Y[i_cols_s, j], zf)
                     d1, jac = evalz(z, innovation[i+1, :])
                     if i == 1
                         put!(i_rows, vcat(As .- n, Af), weights[k] .* jac[:, T.i_cols_1])
@@ -501,12 +544,102 @@ function _ep_problem0(T::EPTree, y::Vector{Float64}, endo_simul::Matrix{Float64}
     vec(res)[T.upd_r], vcat(A1, A2)
 end
 
+# ep_problem_1.m: the sparse tree (after the first period one extra world per node of the first `order` periods). `endo_simul` is
+# n x (periods+2) (its first column is the initial condition), `x` is (periods+2) x n_exo.
+function _ep_problem1(T::EPTree, y::Vector{Float64}, endo_simul::Matrix{Float64}, x::Matrix{Float64})
+    m, n, order, P, N, W = T.m, T.n, T.order, T.periods, T.nnodes, T.W
+    params, ss, nodes, weights, hyb, eqi, pos = T.params, T.ss, T.nodes, T.weights, T.hyb, T.eqi, T.pos
+    Y = zeros(n * (P + 2), W)
+    Y[1:n, 1] = endo_simul[:, 1]
+    Y[end-n+1:end, :] .= ss
+    Y[T.upd_y] .= y
+    n3 = 3n
+    evalz(z, xi) = (dynamic_resid(m, z, xi, params, ss)[eqi], dynamic_jac(m, z, xi, params, ss)[eqi, 1:n3])
+    a1r, a1c, a1v = Int[], Int[], Float64[]
+    function put!(rows_, cols_, blk, w=1.0)
+        for ic in axes(blk, 2), ir in axes(blk, 1)
+            v = blk[ir, ic]
+            v == 0 && continue
+            push!(a1r, rows_[ir]); push!(a1c, cols_[ic]); push!(a1v, w * v)
+        end
+    end
+    res = zeros(n, P, W)
+    i_rows = collect(1:n)
+    i_cols_p = collect(1:n); i_cols_s = n .+ collect(1:n); i_cols_f = 2n .+ collect(1:n)
+    As = copy(T.As0)
+    offset_r0 = 0
+    for i in 1:order+1
+        for j in 1:(1+(N-1)*(i-1))
+            innovation = copy(x)
+            if i <= order && j == 1
+                for k in 1:N
+                    Ap = i >= 2 ? T.Ap0 .+ n * (i - 2 + (N - 1) * ((i - 2) * (i - 3) ÷ 2)) : Int[]
+                    Af = k == 1 ? T.Af0 .+ n * (i - 1 + (N - 1) * (i * (i - 1) ÷ 2)) :
+                                  T.Af0 .+ n * (i - 1 + (N - 1) * (i * (i - 1) ÷ 2) + (i - 1) * (N - 1) + k - 1)
+                    i > 1 && (innovation[i+1, pos] = nodes[k, :])
+                    k1 = k == 1 ? 1 : (N - 1) * (i - 1) + k
+                    zf = Y[i_cols_f, k1]
+                    hyb !== nothing && (k > 1 || i == order) && (zf = zf .+ hyb)
+                    z = vcat(Y[i_cols_p, 1], Y[i_cols_s, 1], zf)
+                    d1, jac = evalz(z, innovation[i+1, :])
+                    if i == 1
+                        put!(i_rows, vcat(As .- n, Af), jac[:, T.i_cols_1], weights[k])
+                    else
+                        put!(i_rows, vcat(Ap, As, Af), jac[:, T.i_cols_j], weights[k])
+                    end
+                    res[:, i, 1] .+= weights[k] .* d1
+                end
+            elseif j > 1 + (N - 1) * (i - 2)
+                Ap = T.Ap0 .+ n * (i - 2 + (N - 1) * ((i - 2) * (i - 3) ÷ 2))
+                Af = T.Af0 .+ n * (i + (N - 1) * (i * (i - 1) ÷ 2) + j - 2)
+                k = j - (N - 1) * (i - 2)
+                innovation[i+1, pos] = nodes[k, :]
+                z = vcat(Y[i_cols_p, 1], Y[i_cols_s, j], Y[i_cols_f, j])
+                d1, jac = evalz(z, innovation[i+1, :])
+                put!(i_rows, vcat(Ap, As, Af), jac[:, T.i_cols_j])
+                res[:, i, j] = d1
+            else
+                Ap = T.Ap0 .+ n * (i - 2 + (N - 1) * ((i - 2) * (i - 3) ÷ 2) + j - 1)
+                Af = T.Af0 .+ n * (i + (N - 1) * (i * (i - 1) ÷ 2) + j - 2)
+                z = vcat(Y[i_cols_p, j], Y[i_cols_s, j], Y[i_cols_f, j])
+                d1, jac = evalz(z, innovation[i+1, :])
+                put!(i_rows, vcat(Ap, As, Af), jac[:, T.i_cols_j])
+                res[:, i, j] = d1
+            end
+            i_rows = i_rows .+ n
+            i > 1 && (As = As .+ n)
+            offset_r0 += n
+        end
+        i_cols_p = i_cols_p .+ n; i_cols_s = i_cols_s .+ n; i_cols_f = i_cols_f .+ n
+    end
+    for j in 1:W
+        i_rows_y = collect(1:n3) .+ (order + 1) * n
+        offset_c = n * (order + (N - 1) * ((order - 1) * order ÷ 2) + j - 1)
+        offset_r = offset_r0 + (j - 1) * n
+        for i in order+2:P
+            d1, jac = evalz(Y[i_rows_y, j], x[i+1, :])
+            sub = i < P ? jac[:, T.i_cols_j] : jac[:, T.i_cols_T]
+            for ic in axes(sub, 2), ir in axes(sub, 1)
+                v = sub[ir, ic]
+                v == 0 && continue
+                push!(a1r, offset_r + ir); push!(a1c, offset_c + T.icA[ic]); push!(a1v, v)
+            end
+            res[:, i, j] = d1
+            i_rows_y = i_rows_y .+ n
+            offset_c += W * n
+            offset_r += W * n
+        end
+    end
+    A = sparse(a1r, a1c, a1v, T.dimension, T.dimension)
+    vec(res)[T.upd_r], A
+end
+
 "solve_stochastic_perfect_foresight_model_0.m: `(errorflag, endo_simul, y)`; only the second column of `endo_simul` is updated."
 function _ep_solve_tree(T::EPTree, endo_simul::Matrix{Float64}, exo::Matrix{Float64}, y::Union{Nothing,Vector{Float64}}, o, maxit::Int)
     n = T.n
     y === nothing && (y = repeat(T.ss, T.dimension ÷ n))
     tolf, tolx = o["dynatol.f"], o["dynatol.x"]
-    fun = z -> _ep_problem0(T, z, endo_simul, exo)
+    fun = T.algo == 0 ? (z -> _ep_problem0(T, z, endo_simul, exo)) : (z -> _ep_problem1(T, z, endo_simul, exo))
     f0 = _ep_safe(z -> fun(z)[1], y)
     ynew, err = y, true
     if f0 !== nothing && all(isfinite, f0) && maximum(abs, f0) < tolf
@@ -544,9 +677,8 @@ function extended_path(ws::DynareWorkspace, samplesize::Integer; initialconditio
     ep.order > 0 && uses_bytecode(m) && throw(EPError("extended path: order > 0 is not compatible with bytecode option."))
     ep.order > 0 && uses_block(m) && throw(EPError("extended path: order > 0 is not compatible with block option."))
     ep.first_order_guess && throw(Unsupported("ep.use_first_order_solution_as_initial_guess", "feature"))
-    ep.hybrid_order > 1 && throw(Unsupported("the hybrid stochastic extended path (ep.stochastic.hybrid_order > 1)", "feature"))
+    ep.hybrid_order < 0 && throw(EPError("extended_path: options_.ep.stochastic.hybrid_order must be non-negative"))
     ep.hybrid_order == 1 && @warn "extended_path:: hybrid=1 is equivalent to hybrid=0 (option value must be an integer greater than 1 to be effective)."
-    ep.order > 0 && ep.algo == 1 && throw(Unsupported("the stochastic extended path with the sparse tree (ep.stochastic.algo = 1, tree=sparse)", "feature"))
     ep.algo in (0, 1) || throw(EPError("extended_path_core: unknown ep.stochastic.algo = $(ep.algo)"))
     (ep.innovation_distribution in ("gaussian", "calibrated")) ||
         throw(EPError("extended_path:: $(ep.innovation_distribution) distribution for the structural innovations is not (yet) implemented!"))
@@ -594,7 +726,18 @@ function extended_path(ws::DynareWorkspace, samplesize::Integer; initialconditio
         o_tree["simul.maxit"] = ep.maxit
         ep.solve_algo == 9 || throw(Unsupported("ep.solve_algo = $(ep.solve_algo) in the stochastic extended path (implemented: 9)", "feature"))
         nodes, weights = _ep_integration_nodes(ep.integration, ep.nodes, Omega)
-        tree = EPTree(m, m.params, ss, m.Sigma_e, ep.order, ep.periods, nodes, weights)
+        hyb = nothing
+        if ep.hybrid_order > 1       # extended_path_initialization.m: the rule of order hybrid_order; oo_.dr = set_state_space(oo_.dr, M_)
+            hyb = _ep_hybrid_correction(m, ep.hybrid_order, ss, _getpath(options, "k_order_solver", false) == true)
+            ov, _, _ = dr_ordering(m.lead_lag_incidence)
+            inv = zeros(Int, n); inv[ov] .= 1:n
+            dr = get(oo, "dr", nothing)
+            dr = dr isa MStruct ? deepcopy(dr) : MStruct()
+            dr.order_var = _col(ov)
+            dr.inv_order_var = _row(inv)
+            oo.dr = dr
+        end
+        tree = EPTree(m, m.params, ss, m.Sigma_e, ep.order, ep.periods, nodes, weights; algo=ep.algo, hyb=hyb)
     end
     ytree = nothing
     endopath = zeros(n, 0)
@@ -626,6 +769,32 @@ function extended_path(ws::DynareWorkspace, samplesize::Integer; initialconditio
     paths, exo_sim, status
 end
 
+"""
+`pfm.h_correction` (solve_stochastic_perfect_foresight_model_{0,1}.m): the rule of order `hybrid_order` (`resol` with `options.order =
+hybrid_order`) at the steady state `ss`, then with `hybrid_order = 2` half its constant (`0.5*ghs2`) and above 2 its constant `g_0`
+(k-order solver), in declaration order. The order-2 rule comes from the k-order library once `options_.k_order_solver` is set (the
+preprocessor sets it for any `extended_path(hybrid > 2)` statement, for the rest of the file), else from Dynare's MATLAB solver.
+"""
+function _ep_hybrid_correction(m::Model, hybrid_order::Int, ss, kos::Bool)
+    hybrid_order > 2 && !kos && throw(EPError("You need to set k_order_solver for order>2"))          # stochastic_solvers.m
+    dr = try
+        Logging.with_logger(Logging.NullLogger()) do
+            if hybrid_order == 2 && !kos
+                second_order_dynare(m, first_order(m; ys=Vector{Float64}(ss), params=copy(m.params)))
+            else
+                k_order(m; order=hybrid_order, ys=Vector{Float64}(ss), params=copy(m.params), Sigma_e=Matrix{Float64}(m.Sigma_e), pruning=false)
+            end
+        end
+    catch e
+        e isa Union{KOrderError,BlanchardKahnError,ModelError} ||  rethrow()
+        throw(EPError("extended_path: the decision rule of order $hybrid_order (hybrid correction) cannot be computed: $(sprint(showerror, e))"))
+    end
+    h = zeros(m.n_endo)
+    ov = Vector{Int}(dr["order_var"])
+    h[ov] = hybrid_order == 2 ? 0.5 .* vec(Float64.(dr["ghs2"])) : vec(Float64.(dr["g_0"]))
+    h
+end
+
 "The dseries of an extended path: all the endogenous variables, from `initial_period` (default 1Y)."
 function _ep_dseries(m::Model, paths::Matrix{Float64})
     names = copy(m.endo_names)
@@ -646,6 +815,8 @@ function _extended_path_statement!(ws, st)
     o = get_or(st, "options", Dict{String,Any}())
     haskey(o, "periods") || throw(ModelError("the 'periods' option of 'extended_path' is mandatory"))
     T = Int(round(_pf_float(o["periods"])))
+    # the preprocessor writes options_.k_order_solver = true before the call of any extended_path(hybrid > 2) (it stays set afterwards)
+    Int(round(_pf_float(get(o, "ep.stochastic.hybrid_order", 0)))) > 2 && _setpath!(ws.options_, "k_order_solver", true)
     paths, exo_sim, status = try
         extended_path(ws, T)
     catch e

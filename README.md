@@ -255,7 +255,7 @@ Precedence: `steady_state_fn=` keyword, then a `steady_state_model` block, then 
 
 ## Dynare 7.2 bugs
 
-Where Dynare 7.2 has what looks like a bug, JDyn gives the corrected result by default, and `replicate_dynare_bugs=true`(a keyword of `dynare()`, `smooth` and the functions below, or `options_.replicate_dynare_bugs = true` in the `.mod` file) reproduces Dynare's outputinstead. A run that reaches one of these places logs one warning per bug (`@warn`, `_group = :dynare_bug`, `_id = :dynare-bug-<id>`)that names it, says what JDyn does and how to get the other behaviour. The ids are the ones pydyn uses for the same bugs.
+Where Dynare 7.2 has what looks like a bug, JDyn gives the corrected result by default, and `replicate_dynare_bugs=true`(a keyword of `dynare()`, `smooth` and the functions below, or `options_.replicate_dynare_bugs = true` in the `.mod` file) reproduces Dynare's outputinstead. A run that reaches one of these places logs one warning per bug (`@warn`, `_group = :dynare_bug`, `_id = :dynare-bug-<id>`)that names it, says what JDyn does and how to get the other behaviour. The ids are the ones pydyn uses for the same bugs (`planner-objective-order2-wyu-kron` is JDyn's own: pydyn does not have that bug).
 
 <a id="dynare-bug-smoother-multivariate-diffuse"></a>
 ### `smoother-multivariate-diffuse`: Multivariate diffuse smoother drops terms of the backward recursion
@@ -305,12 +305,20 @@ Where Dynare 7.2 has what looks like a bug, JDyn gives the corrected result by d
 - **Evidence**: test/test_parity_epilogue.jl (replicated series equal Dynare's, corrected ones agree to 1e-6); test/test_dynare_bugs.jl.
 - **Switch**: `replicate_dynare_bugs=true` reproduces Dynare; `false` (the default) corrects it.
 
-<a id="dynare-bug-korder-welfare-index-order"></a>
-### `korder-welfare-index-order`: evaluate_planner_objective at order 2: Wyu uses kron(u, y) where kron(y, u) is meant
+<a id="dynare-bug-planner-objective-order2-wyu-kron"></a>
+### `planner-objective-order2-wyu-kron`: evaluate_planner_objective at order 2: Wyu uses kron(u, y) where kron(y, u) is meant
 
 - **Dynare 7.2** (evaluate_planner_objective.m): builds Wyu from Uyy*kron(gu,gy) and Wyy*kron(Gu,Gy), which multiply kron(u, yhat), but evaluates Wyu*kron(yhat, u) (the layout of ghxu); with one shock or one predetermined variable the two agree, with several of both the conditional welfare mixes up the cross terms.
 - **JDyn by default**: uses kron(gy, gu) and kron(Gy, Gu), the layout of the evaluation.
 - **Evidence**: test/test_optimal_policy.jl (welf(bugs)); test/test_dynare_bugs.jl.
+- **Switch**: `replicate_dynare_bugs=true` reproduces Dynare; `false` (the default) corrects it.
+
+<a id="dynare-bug-korder-welfare-index-order"></a>
+### `korder-welfare-index-order`: k_order_welfare: objective_m.cc asserts that the mapped derivative index is sorted
+
+- **Dynare 7.2** (mex/sources/k_order_welfare/objective_m.cc (k_order_welfare.cc)): objective_m.cc (the C++ MEX behind k_order_welfare, used by evaluate_planner_objective at order > 2) asserts that the index of every planner-objective derivative, mapped to the decision-rule order, is sorted; with several variables in the objective whose decision-rule order differs from their declaration order the assertion fails and Octave aborts.
+- **JDyn by default**: sorts the (symmetric) index and goes on.
+- **Evidence**: test/test_r2.jl (neo_growth_ramsey_k_order does not reach the assertion); test/test_dynare_bugs.jl (registry).
 - **Switch**: `replicate_dynare_bugs=true` reproduces Dynare; `false` (the default) corrects it.
 
 <a id="dynare-bug-mh-posterior-mean-variance"></a>

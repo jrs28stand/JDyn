@@ -36,9 +36,10 @@ quiet(f) = with_logger(f, NullLogger())
     # every flag-taking src file has been through this: no `replicate_dynare_bugs ?` / `bugs ?` choice without a dynare_bug call nearby is checked by review;
     # the pydyn ids shared with JDyn keep their names
     for id in ("smoother-multivariate-diffuse", "smoother-univariate-uncertainty", "filter-initial-state", "simpsa-contraction",
-               "mh-posterior-mean-variance", "mh-recover-function-evals", "korder-welfare-index-order")
+               "mh-posterior-mean-variance", "mh-recover-function-evals", "korder-welfare-index-order", "planner-objective-order2-wyu-kron")
         @test id in ids
     end
+    @test length(unique(ids)) == length(ids)
 end
 
 @testset "dynare_bug helper" begin
@@ -144,17 +145,17 @@ end
         lg = Test.TestLogger(min_level=Logging.Debug)
         ws = _run_op("pol_nk_ramsey_2shocks"; rep=rep, logger=lg)
         ids = String[r.kwargs[:dynare_bug] for r in lg.logs if r.group == :dynare_bug]
-        @test count(==("korder-welfare-index-order"), ids) == 1
+        @test count(==("planner-objective-order2-wyu-kron"), ids) == 1
         # a second evaluation in the same run does not warn again
         @test isempty(bug_ids(() -> JDyn.evaluate_planner_objective!(ws; replicate_dynare_bugs=rep)))
         # a new dynare() run warns again
         lg2 = Test.TestLogger(min_level=Logging.Debug)
         _run_op("pol_nk_ramsey_2shocks"; rep=rep, logger=lg2)
-        @test count(r -> r.group == :dynare_bug && r.kwargs[:dynare_bug] == "korder-welfare-index-order", lg2.logs) == 1
+        @test count(r -> r.group == :dynare_bug && r.kwargs[:dynare_bug] == "planner-objective-order2-wyu-kron", lg2.logs) == 1
     end
     lg = Test.TestLogger(min_level=Logging.Debug)
     _run_op("pol_nk_ramsey"; defs=["-DORDER=2"], rep=true, logger=lg)     # one shock: the two layouts agree
-    @test !any(r -> r.group == :dynare_bug && r.kwargs[:dynare_bug] == "korder-welfare-index-order", lg.logs)
+    @test !any(r -> r.group == :dynare_bug && r.kwargs[:dynare_bug] == "planner-objective-order2-wyu-kron", lg.logs)
 end
 
 @testset "backward-initial-guess-redraw: which entries of a failed starting guess are redrawn" begin

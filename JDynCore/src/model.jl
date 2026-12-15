@@ -298,6 +298,7 @@ mutable struct ModelFunctions
     sg1_cols::Vector{Int}
     g2_idx::Matrix{Int}             # nnz x 3: (equation, column 1, column 2), each symmetric entry once
     g3_idx::Matrix{Int}             # nnz x 4
+    hi::Dict{Int,Tuple{Function,Function,Matrix{Int}}}      # derivatives of order 4 and above: (G!, GTT!, indices nnz x order)
 end
 
 function _csc_cols(colptr::Vector{Int})
@@ -388,7 +389,19 @@ function load_model_functions(json_dir::AbstractString, raw::Dict{String,Any}; h
                    req("SparseStaticResid!"), req("SparseStaticResidTT!"), req("SparseStaticG1!"), req("SparseStaticG1TT!"),
                    get("steady_state!", ssmod), dtmp, stmp, g1r, g1c, sg1r, sg1c,
                    _idx_matrix(get_or(raw, "dynamic_g2_sparse_indices", []), 3),
-                   _idx_matrix(get_or(raw, "dynamic_g3_sparse_indices", []), 4))
+                   _idx_matrix(get_or(raw, "dynamic_g3_sparse_indices", []), 4),
+                   _higher_derivs(raw, get))
+end
+
+"The preprocessor's derivatives of order 4 and above (written for `stoch_simul(order=k)`, `extended_path(hybrid=k)`: orders up to k)."
+function _higher_derivs(raw, get)
+    hi = Dict{Int,Tuple{Function,Function,Matrix{Int}}}()
+    for k in 4:20
+        g, tt = get("SparseDynamicG$(k)!"), get("SparseDynamicG$(k)TT!")
+        (g === nothing || tt === nothing) && break
+        hi[k] = (g, tt, _idx_matrix(get_or(raw, "dynamic_g$(k)_sparse_indices", []), k + 1))
+    end
+    hi
 end
 get_or(d, k, default) = haskey(d, k) && d[k] !== nothing ? d[k] : default
 
@@ -504,7 +517,7 @@ function Model(json_dir::AbstractString; functions=Dict{String,Any}(), steady_st
               fill(NaN, length(par)), Dict{String,Float64}(), Dict{String,Float64}(), Tuple{Int,Int,Int,Float64}[],
               zeros(length(exo), length(exo)), Dict{String,Float64}(), Any[], Dict{String,Any}(), MStruct(), Any[],
               String[], Dict{String,Float64}(), nothing, 0, Set{String}(),
-              1 + (fns.dyn_g2 !== nothing) + (fns.dyn_g3 !== nothing),
+              1 + (fns.dyn_g2 !== nothing) + (fns.dyn_g3 !== nothing) + length(fns.hi),
               nothing, Dict{Symbol,Any}())
     _semi_init!(m)                                       # src/pac.jl: M_.var, M_.pac, ... of the preprocessor's MATLAB output
     _run_statements!(m; on_command=on_command)
@@ -713,7 +726,7 @@ end
 """
     dynamic_sparse_derivs(m, order, yy, x, params, ss) -> (rows, cols, vals)
 
-Derivatives of order 1 to 3 of the dynamic model: `cols` is nnz x order, 1-based, columns ordered
+Derivatives of order 1 and above (as many as the preprocessor wrote) of the dynamic model: `cols` is nnz x order, 1-based, columns ordered
 [y(-1), y, y(+1), exogenous]; for order >= 2 each symmetric entry appears once.
 """
 function dynamic_sparse_derivs(m::Model, order::Int, yy, x=nothing, params=nothing, ss=nothing)
@@ -749,7 +762,13 @@ function _dynamic_sparse_derivs(m::Model, order::Int, yy, x=nothing, params=noth
         Base.invokelatest(f.dyn_g3, T, v, Vector{Float64}(yy), x, p, ss)
         return f.g3_idx[:, 1], f.g3_idx[:, 2:4], v
     end
-    throw(ArgumentError("derivatives above third order"))
+    haskey(f.hi, order) || throw(ModelError("derivatives of order $order were not computed by the preprocessor (the .mod file asks for $(m.max_deriv_order))"))
+    g, tt, idx = f.hi[order]
+    T = _tmp(sum(f.dyn_tmp[1:order+1]))
+    v = zeros(size(idx, 1))
+    Base.invokelatest(tt, T, Vector{Float64}(yy), x, p, ss)
+    Base.invokelatest(g, T, v, Vector{Float64}(yy), x, p, ss)
+    return idx[:, 1], idx[:, 2:order+1], v
 end
 
 # ---------------------------------------------------------------------- statements

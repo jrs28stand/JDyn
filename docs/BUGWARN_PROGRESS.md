@@ -24,7 +24,7 @@ Jacob's decision of 3 Dec 2026: a sharp warning wherever a run reaches a believe
 - `forecast-hpd-bands-trend` (JDyn-only): forecast after estimation: HPD bands lack the trend / data mean
 - `forecast-prefilter-var-list` (JDyn-only): forecast with prefilter: steady state taken at a position in var_list
 - `epilogue-six-decimal-rounding` (JDyn-only): epilogue block: results rounded to 6 decimals
-- `korder-welfare-index-order`: evaluate_planner_objective at order 2: Wyu uses kron(u, y) where kron(y, u) is meant
+- `planner-objective-order2-wyu-kron` (renamed in r2; was `korder-welfare-index-order`): evaluate_planner_objective at order 2: Wyu uses kron(u, y) where kron(y, u) is meant
 - `mh-posterior-mean-variance`: GetPosteriorMeanVariance: a one-draw file corrupts the posterior mean
 - `mh-recover-function-evals`: mh_recover: acceptance ratio stored as FunctionEvalPerIteration
 - `simpsa-contraction`: simpsa: multiple contraction recomputes the costs of vertices 2:NDIM only

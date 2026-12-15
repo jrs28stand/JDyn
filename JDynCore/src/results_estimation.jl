@@ -605,9 +605,14 @@ function _estimation!(ws::DynareWorkspace, st, var_list, data, seed, options)
         load_mh = _est_flag(get(o, "load_mh_file", false))
         skip_mode = bayes && samples_without_mode(est)
         mc0 = skip_mode || (o["mode_compute"] == 0 && isempty(mfile))
+        # a nonlinear filter (order > 1): dynare_estimation_1.m does not return after mode_compute=0 (that early return is for order 1 without
+        # a particle filter), so the sampler runs from the initial values (with cova_compute=0: no Hessian, MCMC_jumping_covariance decides)
+        nl_mc0 = haskey(o, "nl") && mc0 && !skip_mode
+        nl_mc0 && o["cova_compute"] != 0 && !_est_flag(get(o, "mh_posterior_mode_estimation", false)) &&
+            throw(Unsupported("estimation with a nonlinear filter and mode_compute=0 computes the Hessian at the initial values (cova_compute=1: Dynare's numerical Hessian of the particle-filter likelihood) and is not implemented; use cova_compute=0"))
         mcmc_wanted = bayes && (skip_mode ? (sampling_method(est) in SMC_METHODS || o["mh_replic"] > 0 || load_mh) :
-                                            (!mc0 && (o["mh_replic"] > 0 || load_mh)))
-        if mc0 && !skip_mode && (o["mh_replic"] > 0 || load_mh) && bayes
+                                            (nl_mc0 ? (o["mh_replic"] > 0 || load_mh) : (!mc0 && (o["mh_replic"] > 0 || load_mh))))
+        if mc0 && !skip_mode && !nl_mc0 && (o["mh_replic"] > 0 || load_mh) && bayes
             @warn "estimation: mode_compute=0 without a mode_file: Dynare returns before the Metropolis-Hastings run, so mh_replic=$(o["mh_replic"]) is not used"
         end
         # Dynare sets M_ to the initial values first; the steady state it stores is the one at those values
@@ -672,6 +677,19 @@ function _estimation!(ws::DynareWorkspace, st, var_list, data, seed, options)
                 # the test is the same for SMC, whose mh_replic keeps its default 20000); none with a particle filter
                 _optb(ws, "frequentist_smoother", true) && !haskey(o, "nl") && !(smoother_flag && (o["mh_replic"] > 0 || load_mh)) &&
                     (smooth_at = theta)
+            elseif nl_mc0
+                # dynare_estimation_1.m: oo_.posterior.optimization.mode = xparam1 (no fval, no Hessian: log_density and Variance stay empty),
+                # display_estimation_results_table.m: oo_.posterior_mode / posterior_std_at_mode (NaN: no Hessian) or the mle_ fields
+                P = get(oo, "posterior", nothing)
+                P isa MStruct || (P = MStruct(); oo.posterior = P)
+                O1 = MStruct(); O1.mode = _col(theta); O1.Variance = zeros(0, 0); O1.log_density = zeros(0, 0)
+                P.optimization = O1
+                tag = bayes ? "posterior" : "mle"
+                _fill_by_name!(oo, tag * "_mode", est, theta)
+                _fill_by_name!(oo, tag * "_std_at_mode", est, fill(NaN, est.n))
+                if mcmc_wanted
+                    mc, post, theta = _mcmc_block!(ws, m, est, nothing, vl, seed)
+                end
             else
                 smoother_flag && (smooth_at = theta)
             end

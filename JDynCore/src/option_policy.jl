@@ -78,6 +78,9 @@ _promote!("estimation", ["fast_kalman_filter", "conditional_likelihood.status", 
                          "lyapunov_db", "lyapunov_srs", "lyapunov_doubling_tol", "lyapunov_fp", "lyapunov_fixed_point_tol", "mh_initialize_from_previous_mcmc.status",
                          "mh_initialize_from_previous_mcmc.directory", "mh_initialize_from_previous_mcmc.record", "mh_initialize_from_previous_mcmc.prior"])
 
+# evaluate_planner_objective(ramsey.periods=, ramsey.drop=): the simulation of the unconditional welfare above order 2 (src/optimal_policy.jl)
+_promote!("evaluate_planner_objective", ["ramsey.periods", "ramsey.drop"])
+
 # markowitz changes the static solve of a bytecode model (the MEX file's solve_algo=5 Markowitz pivoting): src/bytecode.jl reads it
 _promote!("steady", ["markowitz"])
 # check(markowitz=...) too: options_.markowitz persists in options_ and resol.m's steady state of check reads it through the same MEX file
@@ -145,8 +148,8 @@ function refused_options(statement::AbstractString, options)
         c = classify_option(statement, key)
         if c === :honoured && statement == "estimation" && (startswith(key, "particle.") || key == "pruning")
             o = _num_of(get(options, "order", 1))
-            o == 2 && continue
-            push!(out, (key, "particle filters belong to order=2 estimation; at order $(isnan(o) ? 1 : Int(o)) the option has no effect and is refused"))
+            o in (2, 3) && continue
+            push!(out, (key, "particle filters belong to order=2 and 3 estimation; at order $(isnan(o) ? 1 : Int(o)) the option has no effect and is refused"))
         elseif c === :refused
             haskey(VALUE_OK, key) && VALUE_OK[key](v) && continue
             known = key in OPTION_SPECS[statement].refused

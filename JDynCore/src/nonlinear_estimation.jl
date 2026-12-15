@@ -33,6 +33,7 @@ struct NLSetup
     mf0::Vector{Int}                  # bayestopt_.mf0: the state variables in the restricted list
     mf1::Vector{Int}                  # bayestopt_.mf1: the observed variables in the restricted list
     order_var::Vector{Int}
+    order::Int                        # 2 or 3 (options_.order)
 end
 
 "Move the particle-filter options out of the raw option dictionary of an order-2 `Estimation`."
@@ -63,8 +64,6 @@ function _check_nonlinear_options!(est::Estimation; smoother=false, filtered=fal
     smoother && throw(EstimationError("Estimation:: Particle Smoothers are not yet implemented."))
     filtered && throw(EstimationError("estimation: filtered_vars / filter_step_ahead with a nonlinear filter: Particle Smoothers are not yet implemented."))
     forecast > 0 && throw(EstimationError("estimation: forecast with a nonlinear filter needs a smoother, which Dynare does not have for particle filters"))
-    mh && est.options["mode_compute"] == 0 && is_bayesian(est.prior) &&
-        throw(Unsupported("mode_compute=0 with mh_replic>0 and a nonlinear filter needs a mode_file (the proposal covariance); not implemented"))
     nothing
 end
 
@@ -171,8 +170,7 @@ function _check_particle_options(po::ParticleOptions)
         v in ("unscented", "cubature", "montecarlo") || throw(EstimationError("unknown $nm $v"))
     end
     po.cpf_weights in ("amisanotristani", "murrayjonesparslow") || throw(EstimationError("unknown cpf_weights $(po.cpf_weights)"))
-    po.initialization == 2 && throw(Unsupported("nonlinear_filter_initialization=2 (ergodic variance from a 5000-period simulation) is not implemented"))
-    po.initialization in (1, 3) || throw(EstimationError("Unknown initialization option!"))
+    po.initialization in (1, 2, 3) || throw(EstimationError("Unknown initialization option!"))
     po.number_of_particles >= 1 || throw(EstimationError("number_of_particles must be positive"))
     if po.pruning && po.filter_algorithm in ("gf", "nlkf", "cpf")
         nm = Dict("gf" => "gaussian_filter", "nlkf" => "nonlinear_kalman_filter", "cpf" => "conditional_particle_filter")[po.filter_algorithm]
@@ -192,6 +190,8 @@ select_qz_criterium_value.m, and the restricted variable lists of dynare_estimat
 function _setup_nonlinear!(est::Estimation, raw::Dict{String,Any})
     o = est.options
     m = est.model
+    ord = Int(o["order"])
+    ord == 3 && _est_flag(get(raw, "particle.pruning", false)) && throw(Unsupported("particle.pruning at order=3 (pruned third-order particle filters) is not implemented"))
     o["loglinear"] && throw(EstimationError("non_linear_dsge_likelihood: It is not possible to use a non linear filter with the option loglinear!"))
     o["prefilter"] == 1 && throw(EstimationError("initial_estimation_checks:: particle filtering does not support the prefilter option"))
     o["prefilter"] != 0 && throw(EstimationError("prefilter with a nonlinear filter is not supported"))
@@ -220,8 +220,8 @@ function _setup_nonlinear!(est::Estimation, raw::Dict{String,Any})
     mf0 = Int[findfirst(==(s), k2) for s in state_dr]
     mf1 = Int[findfirst(==(s), k2) for s in obs_dr]
     o["particle"] = po
-    o["nl"] = NLSetup(po, kind, seed, model_pruning, k2, mf0, mf1, order_var)
-    o["order"] = 2
+    ord = Int(o["order"])
+    o["nl"] = NLSetup(po, kind, seed, model_pruning, k2, mf0, mf1, order_var, ord)
     est.last_filter = "nonlinear ($(po.filter_algorithm))"
     est
 end
@@ -257,7 +257,7 @@ function _nl_reduced_form(est::Estimation, theta::AbstractVector, Q::Matrix{Floa
         throw(_NLReject(24, 0.1, "the steady-state computation made a parameter NaN (info 24)"))
     local dr
     try
-        dr = k_order(m; order=2, ys=Vector{Float64}(ys), params=params, pruning=false, loglinear=false,
+        dr = k_order(m; order=nl.order, ys=Vector{Float64}(ys), params=params, pruning=false, loglinear=false,
                      qz_criterium=o["qz_criterium"], Sigma_e=Q)
     catch e
         e isa KOrderError || rethrow()
@@ -277,8 +277,15 @@ function _nl_reduced_form(est::Estimation, theta::AbstractVector, Q::Matrix{Floa
         throw(_NLReject(6, 0.1, "the decision rule contains NaN or Inf"))
     ghs2 = Vector{Float64}(vec(dr["ghs2"])[k2])
     yss = Vector{Float64}(ys)[nl.order_var[k2]]
-    rf = NLReducedForm(ghx, ghu, ghxx, ghuu, ghxu, ghs2, yss, yss .+ 0.5 .* ghs2, yss[mf0], nl.mf0, nl.mf1, Q, H,
-                       Float64[], zeros(0, 0))
+    rf = if nl.order == 3
+        G3 = [G(nm) for nm in ("ghxxx", "ghuuu", "ghxxu", "ghxuu", "ghxss", "ghuss")]
+        all(A -> all(isfinite, A), G3) || throw(_NLReject(6, 0.1, "the decision rule contains NaN or Inf"))
+        NLReducedForm(ghx, ghu, ghxx, ghuu, ghxu, ghs2, yss, yss .+ 0.5 .* ghs2, yss[mf0], nl.mf0, nl.mf1, Q, H,
+                      Float64[], zeros(0, 0), 3, G3...)
+    else
+        NLReducedForm(ghx, ghu, ghxx, ghuu, ghxu, ghs2, yss, yss .+ 0.5 .* ghs2, yss[mf0], nl.mf0, nl.mf1, Q, H,
+                      Float64[], zeros(0, 0))
+    end
     rf.StateVectorMean = rf.constant[mf0]
     if po.initialization == 1
         # kalman_transition_matrix(dr, restrict_var_list, restrict_columns); lyapunov_symm
@@ -291,6 +298,8 @@ function _nl_reduced_form(est::Estimation, theta::AbstractVector, Q::Matrix{Floa
             throw(_NLReject(201, 0.1, "the initial state covariance matrix could not be computed (info 201)"))
         end
         rf.StateVectorVariance = Matrix{Float64}(V[mf0, mf0])
+    elseif po.initialization == 2
+        rf.StateVectorVariance = _nl_simulated_state_variance(est, rf, dr)
     else
         rf.StateVectorVariance = po.initial_state_prior_std * Matrix{Float64}(I, length(mf0), length(mf0))
     end
@@ -299,11 +308,77 @@ function _nl_reduced_form(est::Estimation, theta::AbstractVector, Q::Matrix{Floa
     rf
 end
 
+"The steady state (declaration order) at the initial values of the estimated parameters: the `endo_steady_state` the likelihood is called with."
+function _nl_start_steady(est::Estimation)
+    get!(est.options, "nl_ys_start") do
+        try
+            Vector{Float64}(steady_state(est.model; params=model_params(est, est.x0))[1])
+        catch e
+            e isa SteadyStateError && throw(_NLReject(20, 0.1, "steady state at the initial values: $(e.msg)"))
+            rethrow()
+        end
+    end
+end
+
+"Octave's cov(x') for the rows of x (variables): sequential sums, as Octave's cov."
+function _octave_cov(x::AbstractMatrix{Float64})
+    ns, cnt = size(x)
+    mu = Vector{Float64}(undef, ns)
+    for i in 1:ns
+        s = 0.0
+        for k in 1:cnt; s += x[i, k]; end
+        mu[i] = s / cnt
+    end
+    xc = x .- mu
+    C = Matrix{Float64}(undef, ns, ns)
+    for j in 1:ns, i in 1:j
+        s = 0.0
+        @inbounds for k in 1:cnt; s += xc[i, k] * xc[j, k]; end
+        C[i, j] = C[j, i] = s
+    end
+    C ./ (cnt - 1)
+end
+
+"""
+`nonlinear_filter_initialization=2` (non_linear_dsge_likelihood.m): `simult(endo_steady_state, dr, M_, options_)` over 5000 periods
+(pruned if `particle.pruning`; shocks `transpose(randn(nxs, 5000))*chol(Sigma_e)` drawn from the run's global random stream, which
+the filter itself leaves alone: Dynare saves and restores the generator state around it), and the covariance of the state variables
+over the periods 2001 to 5000. Throws `_NLReject` 202 when the simulation is not finite.
+"""
+function _nl_simulated_state_variance(est::Estimation, rf::NLReducedForm, dr)
+    nl::NLSetup = est.options["nl"]
+    m = est.model
+    Q = rf.Q
+    periods = 5000
+    pruning = nl.po.pruning
+    iv = findall(!=(0), diag(Q))
+    ex = zeros(periods, size(Q, 1))
+    if !isempty(iv)
+        U = octave_exact() ? ochol(Q[iv, iv]) : Matrix(cholesky(Symmetric(Q[iv, iv])).U)
+        draws = permutedims(randn(dynare_rng(m), length(iv), periods))
+        ex[:, iv] .= octave_exact() ? omtimes(draws, U) : draws * U
+    end
+    Int(m.info["maximum_lag"]) == 0 && throw(EstimationError("nonlinear_filter_initialization=2: a model without lagged variables gives a simulation with fewer than 5000 periods (Dynare stops with an index error)"))
+    y = simulate(dr, ex; order=nl.order, pruning=pruning, y0=_nl_start_steady(est))
+    cols = nl.order_var[nl.k2[nl.mf0]]                       # state variables, declaration order
+    ysim = permutedims(y[2001:5000, cols])                   # states x periods
+    (any(isnan, ysim) || (any(isinf, ysim) && !pruning)) && throw(_NLReject(202, 0.1, "the simulated initial state contains NaN or Inf (info 202)"))
+    V = _octave_cov(ysim)
+    Matrix{Float64}(V)
+end
+
 "The random-number stream of one likelihood evaluation (reset at every evaluation, as Dynare's filters reseed with 'default')."
 function _nl_stream(est::Estimation)
     nl::NLSetup = est.options["nl"]
     kind = nl.kind === nothing ? rng_kind(est.model) : nl.kind
-    make_stream(kind isa AbstractString ? Symbol(kind) : kind, nl.seed)
+    kind = kind isa AbstractString ? Symbol(kind) : kind
+    if nl.po.filter_algorithm == "gmf" && kind == :octave
+        # gaussian_mixture_filter.m does not reseed: it draws from the run's generators where they stand (non_linear_dsge_likelihood.m saves the state
+        # before the filter and restores it after, so every evaluation starts from the same state)
+        g = dynare_rng(est.model)
+        g isa OctaveRNG && return OctaveStream(deepcopy(g))
+    end
+    make_stream(kind, nl.seed)
 end
 
 """
@@ -357,6 +432,8 @@ function _nonlinear_dsge_likelihood(est::Estimation, theta::AbstractVector; boun
             throw(NonlinearFilterError("$(nl.po.filter_algorithm): $(sprint(showerror, e))"))
         rethrow()
     end
+    o["nl_last"] = (LIK=LIK, rf=rf)                      # the last filter run (diagnostics, tests)
+    haskey(o, "nl_record") && push!(o["nl_record"], LIK)   # est.options["nl_record"] = Float64[] records every filter run (tests)
     cplx && return reject(46, 0.1, "the likelihood is complex (info 46)")
     isnan(LIK) && return reject(45, 0.1, "the likelihood is NaN (info 45)")
     isinf(LIK) && return reject(50, 0.1, "the likelihood is Inf (info 50)")
@@ -423,4 +500,53 @@ function _initial_checks_nonlinear(est::Estimation)
         end
     end
     nothing
+end
+
+const _PARTICLE_ALGORITHMS = Dict("sis" => "sequential_importance_particle_filter", "apf" => "auxiliary_particle_filter", "gf" => "gaussian_filter",
+    "gmf" => "gaussian_mixture_filter", "cpf" => "conditional_particle_filter", "nlkf" => "nonlinear_kalman_filter")
+
+"""
+`options_.particle` as `check_particle_filter_options.m` leaves it (the fields of default_option_values.m with the statement's
+values, and `algorithm`), for the MATLAB lines of a .mod file that read it after an `estimation` statement.
+"""
+function _particle_struct(po::ParticleOptions)
+    flags(names, on) = (s = MStruct(); for n in names; s[n] = n == on; end; s)
+    P = MStruct()
+    P.status = true
+    P.initialization = Float64(po.initialization)
+    P.initial_state_prior_std = po.initial_state_prior_std
+    P.number_of_particles = Float64(po.number_of_particles)
+    P.smolyak_accuracy = 3.0
+    P.pruning = po.pruning
+    P.approximation_method = "unscented"
+    u = MStruct(); u.alpha = po.unscented_alpha; u.beta = po.unscented_beta; u.kappa = po.unscented_kappa
+    P.unscented = u
+    r = MStruct()
+    r.status = flags(["systematic", "none", "generic"], po.resampling)
+    r.threshold = po.resampling_threshold
+    r.method = flags(["kitagawa", "smooth", "stratified"], po.resampling_method)
+    r.number_of_partitions = 200.0
+    P.resampling = r
+    P.filter_algorithm = po.filter_algorithm
+    P.proposal_approximation = flags(["cubature", "unscented", "montecarlo"], po.proposal_approximation)
+    P.distribution_approximation = flags(["cubature", "unscented", "montecarlo"], po.distribution_approximation)
+    P.mixture_state_variables = Float64(po.mixture_state_variables)
+    P.mixture_structural_shocks = Float64(po.mixture_structural_shocks)
+    P.mixture_measurement_shocks = Float64(po.mixture_measurement_shocks)
+    P.cpf_weights_method = flags(["amisanotristani", "murrayjonesparslow"], po.cpf_weights)
+    P.particle_filter_options = ""
+    P.algorithm = _PARTICLE_ALGORITHMS[po.filter_algorithm]
+    P
+end
+
+"`options_.threads` (default_option_values.m, one thread everywhere)."
+function _threads_struct()
+    T = MStruct()
+    k = MStruct(); k.sparse_hessian_times_B_kronecker_C = 1.0
+    T.kronecker = k
+    for n in ("local_state_space_iteration_2", "local_state_space_iteration_3", "local_state_space_iteration_k", "perfect_foresight_problem",
+              "perfect_foresight_block_problem", "k_order_perturbation", "pardiso")
+        T[n] = 1.0
+    end
+    T
 end
