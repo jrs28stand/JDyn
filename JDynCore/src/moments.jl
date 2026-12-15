@@ -725,8 +725,8 @@ function theoretical_moments(m::Model, dr=nothing; var_list=nothing, Sigma_e=not
     res
 end
 
-"Decision rules at `order` (1 to 3) as a Dict: `first_order` at order 1, Dynare's k-order library above."
-solve_dr(m::Model, order::Integer) = order == 1 ? as_dr(first_order(m)) : k_order(m; order=order)
+"Decision rules at `order` (1 to 3) as a Dict (`solve_decision_rule`): `first_order` at order 1, Dynare's MATLAB solver at order 2, the k-order library at order 3 (or with k_order_solver)."
+solve_dr(m::Model, order::Integer) = order == 1 ? as_dr(first_order(m)) : solve_decision_rule(m, order)
 
 "get_filtered_time_series.m, plus the removal of the band-pass edge rows."
 function get_filtered_time_series(y, mean, o)

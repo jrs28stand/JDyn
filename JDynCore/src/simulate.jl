@@ -52,7 +52,7 @@ function _simulate_korder_mex(dr, shocks, order, pruning, y0)
     pre, first = pruning ? ("pruning_g_", 1) : ("g_", 0)
     cnt === nothing || all(i -> haskey(dr, "$pre$i"), first:order) ||
         throw(ArgumentError("simulation at order $order needs the folded tensors $(pre)$first ... $(pre)$order of the k-order solver"))
-    cnt === nothing && throw(ArgumentError("simulation at order $order needs a decision rule computed by the k-order solver"))
+    cnt === nothing && throw(ArgumentError("simulation at order $order needs a decision rule from the k-order solver (the folded tensors and the counts of static, predetermined, mixed and forward variables, as `k_order` returns them; simult_.m runs the k_order_simul MEX file on them)"))
     tens = Dict{String,Any}("g_$i" => Matrix{Float64}(dr["$pre$i"]) for i in first:order)
     drs = pruning ? Dict{String,Any}("pruning" => tens) : tens
     T, n = size(shocks, 1), length(ys)
@@ -77,9 +77,10 @@ function simulate(dr::AbstractDict, shocks::AbstractMatrix; order=nothing, pruni
     T, n = size(shocks, 1), length(ys)
     y0 = y0 === nothing ? copy(ys) : Float64.(y0)
     out = zeros(T, n)
-    # simult_.m: `iorder > 3 || (iorder == 3 && ~options_.pruning)`. Unpruned order 3 takes the MEX path when the rule carries the k-order
-    # solver's folded tensors (a rule from the third-order Taylor code of JDyn alone has none and keeps the Julia formula).
-    (order > 3 || (order == 3 && !pruning && get(dr, "_counts", nothing) !== nothing && haskey(dr, "g_3"))) &&
+    # simult_.m: `iorder > 3 || (iorder == 3 && ~options_.pruning)` is always Dynare's k_order_simul MEX file, over the folded tensors of the
+    # k-order solver; a rule without them (nothing in Dynare reaches that: order 3 is solved by the k-order library, whose oo_.dr carries
+    # g_0 ... g_3) is an error, not a Julia formula
+    (order > 3 || (order == 3 && !pruning)) &&
         return _simulate_korder_mex(dr, Matrix{Float64}(shocks), order, pruning, y0)
     ghx_, ghu_ = dr["ghx"], dr["ghu"]
     if order == 1 && octave_exact()

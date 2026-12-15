@@ -43,7 +43,7 @@ _norminv(p) = -sqrt(2.0) * SpecialFunctions.erfcinv(2.0 * p)
 _iround(x) = Int(_mround(Float64(x)))                                  # MATLAB round (half away from zero)
 
 "Decision rule (oo_.dr layout) from an MStruct `oo_.dr` (shapes as MATLAB's) or a Dict."
-function _dr_dict(D)
+function _dr_dict(D, m=nothing)
     D isa AbstractDict && return D
     get_f(k) = D[k]
     out = Dict{String,Any}("ys" => vec(Float64.(get_f("ys"))), "order_var" => Int.(vec(get_f("order_var"))),
@@ -53,6 +53,19 @@ function _dr_dict(D)
     end
     haskey(D, "ghs2") && (out["ghs2"] = vec(Float64.(D["ghs2"])))
     out["order"] = haskey(out, "ghxxx") ? 3 : haskey(out, "ghxx") ? 2 : 1
+    # the k-order solver's folded tensors (oo_.dr.g_i, oo_.dr.pruning.g_i) and the variable counts (M_.nstatic ...): simult_.m's k_order_simul
+    # MEX file (order 3 without pruning, order > 3) reads them from oo_.dr and M_
+    for i in 0:20
+        haskey(D, "g_$i") && (out["g_$i"] = Matrix{Float64}(D["g_$i"]))
+    end
+    if haskey(D, "pruning") && !(D["pruning"] isa Union{Bool,Real})
+        P = D["pruning"]
+        for i in 0:20
+            haskey(P, "g_$i") && (out["pruning_g_$i"] = Matrix{Float64}(P["g_$i"]))
+        end
+        out["pruning"] = true
+    end
+    m === nothing || (out["_counts"] = dr_ordering(m.lead_lag_incidence)[3])
     out
 end
 
@@ -246,9 +259,9 @@ function forecast(m::Model; periods::Integer=5, conf_sig::Real=0.9, var_list=Str
     rng === nothing && (rng = dynare_rng(m))      # the model's reproducible stream (set_dynare_seed / seed=)
     loglinear = loglinear === nothing ? get(stoch_options(m), "loglinear", false) == true : loglinear
     if dr === nothing
-        dr = order == 1 ? as_dr(first_order(m; loglinear=loglinear)) : k_order(m; order=order, pruning=pruning)
+        dr = order == 1 ? as_dr(first_order(m; loglinear=loglinear)) : solve_decision_rule(m, order; pruning=pruning, loglinear=loglinear)
     end
-    dr = _dr_dict(dr)
+    dr = _dr_dict(dr, m)
     if y0 === nothing
         h = histval ? _histval_vector(m) : nothing
         y0 = h === nothing ? copy(dr["ys"]) : (loglinear ? _log_histval(m, h) : h)
@@ -658,7 +671,7 @@ function forecast!(ws::DynareWorkspace, var_list=String[]; draws=nothing, me_dra
     D = get(oo, "dr", nothing)
     (D isa MStruct && haskey(D, "ghx")) || throw(ModelError("forecasts.run: the decision rules have not been computed. Did you forget a stoch_simul-command?"))
     _optb(ws, "prefilter", false) && throw(ModelError("forecasts.run: The prefiltering option is not allowed without providing a dataset"))
-    dr = _dr_dict(D)
+    dr = _dr_dict(D, m)
     order = _optb(ws, "linear", false) ? 1 : _opti(ws, "order", 2)
     order <= dr["order"] || throw(ModelError("forecast: options_.order=$order but oo_.dr holds a decision rule of order $(dr["order"])"))
     ml = Int(get(ws.M_, "maximum_lag", 1.0))

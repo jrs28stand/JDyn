@@ -23,7 +23,11 @@ function mex_library()
             i = findfirst(isfile, cands)
             i === nothing && throw(KOrderError("the library with Dynare's Fortran MEX files was not found (looked for $(join(cands, ", "))); " *
                                                "build it with `deps/korder/build_mex.sh /path/to/dynare-7.2` (needs gfortran) or set JDYN_MEX_LIB"))
-            _mex_lib[] = Libdl.dlopen(cands[i], Libdl.RTLD_LAZY | Libdl.RTLD_LOCAL)
+            # Opened with dlmopen in a namespace of its own, like the reference LAPACK (reflapack.jl): in the process's base namespace
+            # the library's liblapack.so.3 / libblas.so.3 dependencies are satisfied by Julia's OpenBLAS (same SONAME, already loaded),
+            # and gensylv's Schur decomposition then differs from Octave's (netlib LAPACK) in the last bit.
+            h = ccall(:dlmopen, Ptr{Cvoid}, (Clong, Cstring, Cint), -1, cands[i], 1)      # LM_ID_NEWLM, RTLD_LAZY
+            _mex_lib[] = h != C_NULL ? h : Libdl.dlopen(cands[i], Libdl.RTLD_LAZY | Libdl.RTLD_LOCAL)
         end
         return "ok"
     end

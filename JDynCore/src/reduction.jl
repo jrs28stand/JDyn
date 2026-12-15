@@ -262,6 +262,9 @@ end
 `A_times_B_kronecker_C`; the other products and solves are Octave's (`omtimes`, `omldivide`, sparse times full) in Octave mode.
 Without the library (`mex_available()` false) the dense Kronecker form of the ghxx equation is solved (up to 8000 unknowns) with a warning.
 """
+const _SO_TRACE = Ref{Any}(nothing)      # a Vector, to record the inputs and outputs of the MEX calls (call-by-call comparison with Octave)
+_so_trace(name, args, out) = (_SO_TRACE[] === nothing || push!(_SO_TRACE[], (name, deepcopy(args), deepcopy(out))); out)
+
 function second_order_dynare(m::Model, sol::FirstOrderSolution; Sigma_e=nothing, threads::Int=1)
     n, nx = m.n_endo, m.n_exo
     sol.loglinear && throw(KOrderError("Loglinear options currently only works at order 1"))
@@ -296,12 +299,12 @@ function second_order_dynare(m::Model, sol::FirstOrderSolution; Sigma_e=nothing,
     zu = vcat(zeros(nspred, nx), ghu[kcurr, :], mul(ghx[klead, :], ghu[klag, :]), Matrix{Float64}(I, nx, nx))
     use_mex = mex_available()
     use_mex || warn_once(m, "Dynare's MEX files of the second-order solver (gensylv, sparse_hessian_times_B_kronecker_C, A_times_B_kronecker_C) are not available (deps/korder/build_mex.sh): JDyn solves the second-order equations densely")
-    shk(S, Bm...) = use_mex ? mex_call("sparse_hessian_times_B_kronecker_C", 1, S, Bm..., threads)[1] : _dense_hessian_kron(S, Bm...)
-    akron(Am, Bm...) = use_mex ? mex_call("A_times_B_kronecker_C", 1, Am, Bm...)[1] : Am * (length(Bm) == 1 ? kron(Bm[1], Bm[1]) : kron(Bm[1], Bm[2]))
+    shk(S, Bm...) = _so_trace("sparse_hessian", (S, Bm...), use_mex ? mex_call("sparse_hessian_times_B_kronecker_C", 1, S, Bm..., threads)[1] : _dense_hessian_kron(S, Bm...))
+    akron(Am, Bm...) = _so_trace("A_times_B", (Am, Bm...), use_mex ? mex_call("A_times_B_kronecker_C", 1, Am, Bm...)[1] : Am * (length(Bm) == 1 ? kron(Bm[1], Bm[1]) : kron(Bm[1], Bm[2])))
     # ghxx = gensylv(2, A, B, C, -rhs)
     rhs = -shk(G1, zx)
     ghxx = if use_mex
-        mex_call("gensylv", 1, 2, A, B, C, rhs)[1]
+        _so_trace("gensylv", (A, B, C, rhs), mex_call("gensylv", 1, 2, A, B, C, rhs)[1])
     else
         K = kron(C, C)
         nunk = n * size(K, 1)
@@ -338,3 +341,39 @@ end
 # A * (B kron C) (or B kron B) for the dense fallback, A a sparse Hessian that is symmetric in the way the MEX file assumes
 _dense_hessian_kron(S, Bm) = Matrix(S) * kron(Bm, Bm)
 _dense_hessian_kron(S, Bm, Cm) = Matrix(S) * kron(Bm, Cm)
+
+"""
+    second_order_dr(m; ys=nothing, params=nothing, qz_criterium=nothing, loglinear=nothing, Sigma_e=nothing, pruning=nothing, sol=nothing) -> Dict
+
+Dynare's default order-2 decision rule (`options_.k_order_solver` unset): the first-order solution (given as `sol`, else computed as
+`first_order` does, with the statement's dr=/aim_solver options) and `second_order_dynare` on it, as a Dict that `simulate`, `irf`, the
+moments and the estimation take like `k_order`'s at order 2 (no folded tensors `g_i`).
+"""
+function second_order_dr(m::Model; ys=nothing, params=nothing, qz_criterium=nothing, loglinear=nothing, Sigma_e=nothing, pruning=nothing, sol=nothing)
+    so = stoch_options(m)
+    pruning === nothing && (pruning = get(so, "pruning", false) == true)
+    2 > m.max_deriv_order && throw(KOrderError("the preprocessor output only has derivatives up to order " *
+        "$(m.max_deriv_order); load the model with `JDyn.load(file; output=\"third\")` (or \"second\") or set order in the .mod file"))
+    sol === nothing && (sol = first_order(m; ys=ys, params=params, qz_criterium=qz_criterium, loglinear=loglinear))
+    d = second_order_dynare(m, sol; Sigma_e=Sigma_e)
+    d["pruning"] = pruning
+    d
+end
+
+"""
+    solve_decision_rule(m, order; pruning=nothing, kos=nothing, kw...) -> Dict
+
+The decision rule Dynare's `resol` gives at `order` (the Dict `simulate`, `irf` and the moments take): `as_dr(first_order(m))` at order 1,
+Dynare's MATLAB solver (`second_order_dr`, dyn_second_order_solver.m with gensylv) at order 2, and the k-order library
+(`k_order_solver` set, or order >= 3). `kos` defaults to the `k_order_solver` option of the model's statements.
+"""
+function solve_decision_rule(m::Model, order::Integer; pruning=nothing, kos=nothing, ys=nothing, params=nothing, qz_criterium=nothing,
+                             loglinear=nothing, Sigma_e=nothing)
+    kos === nothing && (kos = get(stoch_options(m), "k_order_solver", false) == true)
+    if order == 1 && !kos
+        return as_dr(first_order(m; ys=ys, params=params, qz_criterium=qz_criterium, loglinear=loglinear))
+    elseif order == 2 && !kos
+        return second_order_dr(m; ys=ys, params=params, qz_criterium=qz_criterium, loglinear=loglinear, Sigma_e=Sigma_e, pruning=pruning)
+    end
+    k_order(m; order=order, ys=ys, params=params, qz_criterium=qz_criterium, loglinear=loglinear, Sigma_e=Sigma_e, pruning=pruning)
+end

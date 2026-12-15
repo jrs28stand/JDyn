@@ -319,7 +319,8 @@ function _store_dr!(oo::MStruct, dr::AbstractDict, n::Int; sol=nothing, kos::Boo
     D.order_var = _col(dr["order_var"])
     inv = zeros(Int, n); inv[Int.(dr["order_var"])] .= 1:n
     D.inv_order_var = _col(inv)
-    D.state_var = _row(dr["state_var"])
+    ex0 = sol === nothing ? (;) : sol.extra
+    haskey(ex0, :aim) || (D.state_var = _row(dr["state_var"]))       # AIM_first_order_solver.m does not set dr.state_var
     for k in ("ghx", "ghu", "ghxx", "ghxu", "ghuu", "ghxxx", "ghxxu", "ghxuu", "ghuuu", "ghxss", "ghuss")
         haskey(dr, k) && (D[k] = Matrix{Float64}(dr[k]))
     end

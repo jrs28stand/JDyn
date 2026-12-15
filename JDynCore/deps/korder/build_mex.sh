@@ -31,13 +31,13 @@ done
 # jdyn_mex_capi.cc) with the entry point renamed by -DmexFunction=jdyn_mex_<name>. The sylv objects keep their symbols hidden, so that
 # they do not interpose the copy inside libjdyn_korder.so (built against the aborting stub header).
 L=$S/libkorder
-CXXFLAGS="-std=gnu++20 -O2 -fPIC -fopenmp -DOCTAVE_MEX_FILE -DPACKAGE_VERSION=\"7.2\" -I$HERE/mexshim -I$S -I$L/sylv -I$L/utils"
+CXXFLAGS="-std=gnu++20 -O3 -fPIC -DOCTAVE_MEX_FILE -DPACKAGE_VERSION=\"7.2\" -I$HERE/mexshim -I$S -I$L/sylv -I$L/utils"
 mkdir -p "$OBJ/sylv"
 for f in $L/sylv/*.cc $L/utils/int_power.cc $L/utils/pascal_triangle.cc; do
   g++ $CXXFLAGS -fvisibility=hidden -c "$f" -o "$OBJ/sylv/$(basename "$f" .cc).o"
 done
 g++ $CXXFLAGS -DmexFunction=jdyn_mex_gensylv -c "$S/gensylv/gensylv.cc" -o "$OBJ/gensylv.o"
-g++ $CXXFLAGS -DmexFunction=jdyn_mex_sparse_hessian_times_B_kronecker_C -c "$S/kronecker/sparse_hessian_times_B_kronecker_C.cc" \
+g++ $CXXFLAGS -fopenmp -DmexFunction=jdyn_mex_sparse_hessian_times_B_kronecker_C -c "$S/kronecker/sparse_hessian_times_B_kronecker_C.cc" \
     -o "$OBJ/sparse_hessian_times_B_kronecker_C.o"
 g++ -shared -fopenmp "$OBJ"/*.o "$OBJ"/sylv/*.o -o "$HERE/libjdyn_mex.so" -lgfortran -llapack -lblas -lpthread
 echo "built $HERE/libjdyn_mex.so"
