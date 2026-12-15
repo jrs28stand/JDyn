@@ -460,16 +460,11 @@ function _th_autocovariances(R::Rules, Sigma, ivar, o)
                 W = hcat(aa .* tneg[g], b2 === nothing ? bb : b2)
                 f_hp[g, :, :] .= gain[g]^2 .* (W * f_om * W')
             end
-            # real(ifft over frequencies) * 2 pi: out[t] = Re(sum_k f[k] exp(+2 pi i k t / ngrid)) / ngrid * 2 pi, by FFT
-            out = zeros(ngrid, nvar, nvar)
-            scale = 2pi / ngrid
-            for a in 1:nvar, b in 1:nvar
-                s = _dft(view(f_hp, :, a, b), +1)
-                for t in 1:ngrid
-                    out[t, a, b] = real(s[t]) * scale
-                end
-            end
-            out
+            # th_autocovariances.m: real(ifft(mathp_col))*(2*pi), the inverse FFT of every column along the frequency grid. FFTW's backward
+            # transform (the library Octave's ifft calls; FFTW_ESTIMATE, Octave's default planner) divided by the length, as liboctave scales it
+            Fm = reshape(f_hp, ngrid, nvar * nvar)
+            S = FFTW.plan_bfft(Fm, 1; flags=FFTW.ESTIMATE) * Fm
+            reshape(real.(S) ./ ngrid .* (2 * pi), ngrid, nvar, nvar)
         end
         imv = filtered_acov(Sigma, ghu_s, nothing)
         gamma[1] = imv[1, :, :]

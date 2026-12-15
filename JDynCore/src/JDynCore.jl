@@ -22,6 +22,9 @@ import TOML
 import Artifacts
 import NLsolve
 import SpecialFunctions
+import FFTW
+import Distributions
+import MatrixEquations
 
 include("glibc_math.jl")
 include("dynare_bugs.jl")
@@ -60,7 +63,6 @@ include("simulate.jl")
 include("korder.jl")
 include("mex.jl")
 include("bytecode.jl")
-include("fft.jl")
 include("moments.jl")
 include("moments_order3.jl")
 include("octave_arith.jl")

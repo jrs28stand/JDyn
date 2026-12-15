@@ -180,4 +180,20 @@ with_octave(f) = (prev = JDyn.set_octave_exact!(true); try f() finally JDyn.set_
         @test_logs (:warn, r"complex intermediate value") Jm._complex_nan_notice("residuals")
         @test_logs Jm._complex_nan_notice("residuals")
     end
+
+    @testset "6: the inverse FFT of the filtered theoretical moments is FFTW's (Octave's ifft): same algorithm family, last-bit differences of the bundled build" begin
+        # FFTW.jl bundles its own build of FFTW (FFTW_jll), Octave calls the system's libfftw3: the two pick different codelets for some sizes and
+        # differ by rounding (measured: at most 2 eps of the largest element, in 3 to 100 % of the elements); the bound below is 4 eps
+        L = readlines(joinpath(REF_M3, "fft.txt")); k = 1; ncase = 0; worst = 0.0
+        while k <= length(L)
+            h = split(L[k]); ng, nc = parse(Int, h[2]), parse(Int, h[3])
+            v = parse.(Float64, split(L[k+1])); w = parse.(Float64, split(L[k+2])); k += 3
+            X = reshape(complex.(v[1:ng*nc], v[ng*nc+1:end]), ng, nc)
+            got = real.(Jm.FFTW.plan_bfft(X, 1; flags=Jm.FFTW.ESTIMATE) * X) ./ ng .* (2 * pi)
+            worst = max(worst, maximum(abs.(vec(got) .- w)) / maximum(abs.(w)) / eps())
+            ncase += 1
+        end
+        @test ncase == 6
+        @test worst <= 4
+    end
 end
