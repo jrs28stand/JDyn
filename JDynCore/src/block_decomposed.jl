@@ -56,6 +56,17 @@ function _bd_det(A::SparseMatrixCSC)
         0.0
     end
 end
+"""
+`lin_solve.m` for a Newton step of a block: LU (`stack_solve_algo` 0, 1, 4, 6, or `force_lu`) or, for 2 and 3, JDyn's own preconditioned
+GMRES/BiCGStab (src/iter_solvers.jl, not Octave's gmres/bicgstab/ilu; the warning is given once by the option check). `state` holds first_iter_lu.
+"""
+function _bd_lin_step(A, b::AbstractVector{Float64}, o, algo::Int, state::Base.RefValue, periods::Int, force_lu::Bool)
+    if algo in (2, 3) && !force_lu && A isa SparseMatrixCSC
+        return _pf_lin_solve_iter(A, b, o, state, periods, o["dynatol.f"])
+    end
+    _bd_lin_solve(A, b, o)
+end
+
 # the plain `A \ b` of a sparse matrix (Octave's UMFPACK path in Octave mode)
 _bd_backslash(A::SparseMatrixCSC, b::AbstractVector) =
     (octave_exact() && osparse_available()) ? osparse_mldivide(A, b) : _pf_lu_solve(A, b)
@@ -87,6 +98,9 @@ function _bd_solve_one_boundary(fh, y::Matrix{Float64}, x::Matrix{Float64}, T::M
     correcting_factor = 0.01
     max_resa = 1e100
     lambda = 1.0
+    first_iter_lu = Ref{Any}(nothing)
+    # Block diagonal LU preconditioner and LBJ do not make sense for one boundary problems, hence LU (solve_one_boundary.m)
+    force_lu = (algo in (2, 3) && o["simul.preconditioner"] == "block_diagonal_lu") || algo in (1, 6)
     rng = is_forward ? (lag+1:lag+periods) : (lag+periods:-1:lag+1)
     max_res, iter = NaN, 0
     ya_save, g1a, dx = Float64[], zeros(0, 0), Float64[]
@@ -155,7 +169,7 @@ function _bd_solve_one_boundary(fh, y::Matrix{Float64}, x::Matrix{Float64}, T::M
                     _, Tc2, _, _ = fh(_bd_dynendo(y, it_, n), x[:, it_], T[:, it_])   # recompute the temporary terms
                     T[:, it_] = Tc2
                 else
-                    dx = _bd_lin_solve(g1, r, o)
+                    dx = _bd_lin_step(g1, r, o, algo, first_iter_lu, periods, force_lu)
                     ya = ya - lambda * dx
                     y[y_index, it_] = ya
                 end

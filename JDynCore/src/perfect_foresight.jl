@@ -230,7 +230,7 @@ function _pf_normalize_options!(m::Model, o, given)
         0 <= algo <= 10 || throw(ArgumentError("stack_solve_algo must be between 0 and 10"))
         uses_bytecode(m) || !(algo in (2, 3)) || warn_once(m, "stack_solve_algo=$algo: JDyn solves the linear systems of Newton's method with its own preconditioned " *
             (algo == 2 ? "GMRES" : "BiCGStab") * " (preconditioner $(o["simul.preconditioner"])), not Octave's gmres.m/bicgstab.m and ilu; the iterates differ slightly from Dynare's, the solution agrees within dynatol.f")
-        uses_bytecode(m) || algo in (2, 3) || warn_once(m, "stack_solve_algo=$algo: JDyn has one solver for the stacked system, Newton's method with a sparse LU " *
+        uses_bytecode(m) || uses_block(m) || algo in (2, 3) || warn_once(m, "stack_solve_algo=$algo: JDyn has one solver for the stacked system, Newton's method with a sparse LU " *
                      "factorisation (Dynare's stack_solve_algo=0); every value of stack_solve_algo is solved that way")
     end
     o

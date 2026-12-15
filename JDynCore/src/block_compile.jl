@@ -244,7 +244,21 @@ end
 The compiled Julia function of block `blk` of `B` (`f(y, x, params, ss, T, want_g1) -> (y, T, residual, g1)` or `nothing` when the arguments
 are too short, in which case the interpreter must run), or `nothing` when the block's file is not straight-line code the translator knows.
 """
+const _BLOCK_COMPILE_CACHE = Dict{Any,Any}()       # (file text, rowval, colval) -> wrapper function or nothing; shared by every model in the process
+const _BLOCK_COMPILE_LOCK = ReentrantLock()
+
 function block_compile_function(B, blk::Int, kind::Symbol=:dynamic)
+    path = joinpath(B.dir, "+" * B.fname, "+block", "$(kind)_$blk.m")
+    isfile(path) || return nothing
+    ro, co, _ = B.pattern[(kind, blk)]
+    key = (read(path, String), Int.(vec(ro)), Int.(vec(co)))
+    lock(_BLOCK_COMPILE_LOCK) do
+        haskey(_BLOCK_COMPILE_CACHE, key) && return _BLOCK_COMPILE_CACHE[key]
+        _BLOCK_COMPILE_CACHE[key] = _block_compile_function(B, blk, kind)
+    end
+end
+
+function _block_compile_function(B, blk::Int, kind::Symbol=:dynamic)
     get(ENV, "JDYN_BLOCK_COMPILE", "1") == "0" && return nothing
     path = joinpath(B.dir, "+" * B.fname, "+block", "$(kind)_$blk.m")
     isfile(path) || return nothing

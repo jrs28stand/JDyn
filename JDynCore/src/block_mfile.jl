@@ -18,16 +18,6 @@
 # period for one-boundary blocks), 4 (line search `lnsrch1`) are ported; 7 is Dynare's own error for a block that has to be solved;
 # 2, 3 (GMRES/BiCGStab with `ilu`) and 8-10 (ParU, PARDISO) are refused.
 
-const BLOCK_TIMERS = Dict{Symbol,Float64}()
-macro _btime(key, ex)
-    quote
-        local t0 = time_ns()
-        local v = $(esc(ex))
-        BLOCK_TIMERS[$key] = get(BLOCK_TIMERS, $key, 0.0) + (time_ns() - t0) / 1e9
-        v
-    end
-end
-
 "The block functions of a `model(block)` model (without the bytecode option), cached on the model."
 struct BlockFunctions
     fname::String
@@ -70,7 +60,7 @@ function _bf_eval(B::BlockFunctions, kind::Symbol, blk::Int, y3n::AbstractVector
     key = (kind, blk)
     cf = get(B.compiled, key, missing)
     if cf === missing
-        cf = @_btime(:compile, block_compile_function(B, blk, kind))
+        cf = block_compile_function(B, blk, kind)
         B.compiled[key] = cf
     end
     if cf !== nothing
@@ -150,7 +140,7 @@ function _bd_block_problem(B::BlockFunctions, blk::Int, yy::Matrix{Float64}, y0:
     for t in 1:periods
         y3n = _bd_fill_dynamic_endogenous(t, periods, n, y, y0, yT)
         compute = jac && !(linear && G0 !== nothing)
-        yo, Tn, r, G = @_btime(:fh, fh(y3n, view(x, :, t + lag), view(TT, :, t + lag), compute ? 4 : 3))
+        yo, Tn, r, G = fh(y3n, view(x, :, t + lag), view(TT, :, t + lag), compute ? 4 : 3)
         res[(t-1)*mfs+1:t*mfs] = r
         y[:, t] = yo[n+1:2n]
         TT[:, t+lag] = Tn
@@ -173,7 +163,7 @@ function _bd_block_problem(B::BlockFunctions, blk::Int, yy::Matrix{Float64}, y0:
         end
     end
     jac || return y, TT, res, nothing
-    @_btime(:assemble, sparse(rows, cols, vals, periods * mfs, periods * mfs)) |> A -> (y, TT, res, A)
+    y, TT, res, sparse(rows, cols, vals, periods * mfs, periods * mfs)
 end
 
 # ------------------------------------------------------------------------------------------- solve_two_boundaries_stacked.m
@@ -184,7 +174,8 @@ function _bd_solve_two_boundaries_stacked(B::BlockFunctions, y::Matrix{Float64},
     Blck_size = b["mfs"]
     y_index = b["variable"][end-Blck_size+1:end]
     ssa = o["stack_solve_algo"]
-    ssa in (0, 4) || throw(Unsupported("stack_solve_algo=$ssa on a block solved over all periods (Dynare: GMRES/BiCGStab with ilu, ParU, PARDISO) is not ported", "option"))
+    ssa in (0, 2, 3, 4) || throw(Unsupported("stack_solve_algo=$ssa on a block solved over all periods (Dynare: ParU, PARDISO) is not ported", "option"))
+    first_iter_lu = Ref{Any}(nothing)
     y0 = lag > 0 ? y[:, lag] : fill(NaN, n)
     yT = lead > 0 ? y[:, lag+periods+1] : fill(NaN, n)
     yy = y[:, lag+1:lag+periods]
@@ -196,7 +187,7 @@ function _bd_solve_two_boundaries_stacked(B::BlockFunctions, y::Matrix{Float64},
     max_res = NaN
     ya_save, ra_save, g1aa, dx = Float64[], Float64[], spzeros(0, 0), Float64[]
     while !(cvg || iter > maxit)
-        yy, T, ra, g1a = @_btime(:block_problem, _bd_block_problem(B, blk, yy, y0, yT, x, params, ss, T, periods, lag, n))
+        yy, T, ra, g1a = _bd_block_problem(B, blk, yy, y0, yT, x, params, ss, T, periods, lag, n)
         ya = vec(yy[y_index, :])
         max_res = _pf_norm_inf(ra)
         nanjac = any(isnan, nonzeros(g1a))
@@ -238,8 +229,11 @@ function _bd_solve_two_boundaries_stacked(B::BlockFunctions, y::Matrix{Float64},
             ya_save = ya
             ra_save = ra
             g1aa = g1a
-            if ssa == 0
-                mdx = @_btime(:lin_solve, _bd_lin_solve(g1a, ra, o))
+            if ssa in (0, 2, 3)
+                # fall back to LU if the block is too small for block_diagonal_lu
+                force_lu = ssa in (2, 3) && o["simul.preconditioner"] == "block_diagonal_lu" && o["simul.block_diagonal_lu_nperiods"] == 0 &&
+                           o["simul.block_diagonal_lu_nlu"] == 0 && size(g1a, 1) < o["simul.block_diagonal_lu_maxlu"]
+                mdx = ssa == 0 ? _bd_lin_solve(g1a, ra, o) : _bd_lin_step(g1a, ra, o, ssa, first_iter_lu, periods, force_lu)
                 dx = -mdx
                 ya = ya + lambda * dx
                 yy[y_index, :] = reshape(ya, length(y_index), periods)
@@ -279,9 +273,9 @@ solve_block_decomposed_problem.m without the bytecode option: block after block 
 function solve_block_decomposed_problem_mfile(s::PFSim, endo, exo, ss, periods)
     m, o = s.m, s.o
     algo = Int(o["stack_solve_algo"])
-    algo in (0, 1, 4, 6, 7) ||
-        throw(Unsupported("stack_solve_algo=$algo with a model(block) without the bytecode option: Dynare's GMRES/BiCGStab with ilu (2, 3), ParU (8), " *
-                          "PARDISO (9, 10) are not ported (0, 1, 4, 6 are)", "option"))
+    algo in (0, 1, 2, 3, 4, 6, 7) ||
+        throw(Unsupported("stack_solve_algo=$algo with a model(block) without the bytecode option: Dynare's ParU (8) and PARDISO (9, 10) are not ported " *
+                          "(0, 1, 2, 3, 4, 6 are; 2 and 3 with JDyn's own GMRES/BiCGStab)", "option"))
     B = block_functions(m)
     B.time_recursive && throw(PerfectForesightError("Internal error: can't perform stacked perfect foresight simulation with time-recursive block decomposition", nothing))
     n, lag, lead = m.n_endo, m.info["maximum_lag"], m.info["maximum_lead"]
@@ -294,10 +288,10 @@ function solve_block_decomposed_problem_mfile(s::PFSim, endo, exo, ss, periods)
     success = true
     log = _pf_log(s)
     verbose = s.verbose
+    # lnsrch1 (stack_solve_algo 4) takes options_.solve_tolx, as in Dynare 7.2's solve_one_boundary.m / solve_two_boundaries_stacked.m; pydyn passes dynatol.x here
     solve_tolx = Float64(solver_option(m, "solve_tolx", eps(Float64)^(2 / 3)))
     s.verbose && println("MODEL SIMULATION (method=", algo == 0 ? "Sparse LU on stacked system, using mldivide" : algo in (1, 6) ? "LBJ with LU solver" :
                          algo == 4 ? "Sparse LU solver with optimal path length on stacked system" : "Solver from solve_algo option on stacked system", "):\n")
-    empty!(BLOCK_TIMERS)
     for blk in sort!(collect(keys(B.blocks)))
         b = B.blocks[blk]
         st = b["Simulation_Type"]
@@ -316,15 +310,15 @@ function solve_block_decomposed_problem_mfile(s::PFSim, endo, exo, ss, periods)
             fh = _bd_mfile_function(B, blk, s.params, ss)
             is_forward = st == 3 || st == 6
             y_index = b["variable"][end-b["mfs"]+1:end]
-            y, T, success, maxblkerror, _ = @_btime(:one_boundary, _bd_solve_one_boundary(fh, y, x, T, y_index, periods, get(b, "is_linear", false), blk, lag, o["simul.maxit"],
-                                                                   o["dynatol.f"], cutoff, o, is_forward, n, verbose; algo=algo, solve_tolx=solve_tolx))
+            y, T, success, maxblkerror, _ = _bd_solve_one_boundary(fh, y, x, T, y_index, periods, get(b, "is_linear", false), blk, lag, o["simul.maxit"],
+                                                                   o["dynatol.f"], cutoff, o, is_forward, n, verbose; algo=algo, solve_tolx=solve_tolx)
         elseif st in (5, 8)                                 # solveTwoBoundaries{Simple,Complete}
             if algo in (1, 6)
                 fh = _bd_mfile_function(B, blk, s.params, ss; dense=true)
                 y, T, success, maxblkerror, _ = _bd_solve_two_boundaries_lbj(fh, y, x, T, b, periods, lag, o["simul.maxit"], o["dynatol.x"], n, verbose, log)
             else
                 algo == 7 && throw(PerfectForesightError("Unsupported stack_solve_algo value", nothing))
-                y, T, success, maxblkerror, _ = @_btime(:two_boundaries, _bd_solve_two_boundaries_stacked(B, y, x, s.params, ss, T, blk, cutoff, o, periods, lag, lead, solve_tolx, verbose, log))
+                y, T, success, maxblkerror, _ = _bd_solve_two_boundaries_stacked(B, y, x, s.params, ss, T, blk, cutoff, o, periods, lag, lead, solve_tolx, verbose, log)
             end
         else
             throw(PerfectForesightError("block $blk has Simulation_Type=$st, which Dynare's solve_block_decomposed_problem.m does not know", nothing))
