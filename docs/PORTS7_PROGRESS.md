@@ -31,4 +31,5 @@
 
 ## 7. LaTeX outputs (partial)
 `JDynCore/src/latex_outputs.jl`: identification collinearity tables (`identification(tex)`), `collect_latex_files` binder.
-Not done: generate_trace_plots TeX loaders, gsa/ls2003prior dyn_latex_table outputs, estimate_initial_states_endogenous_prior.
+Verified: identification/as2007/as2007 and identification/correlated_errors/fs2000_corr match; all 10 .tex files each are identical to the Octave references (time stamp line aside).
+Not done: generate_trace_plots TeX loaders, gsa/ls2003prior dyn_latex_table outputs, estimate_initial_states_endogenous_prior. No unit test for the tex writers (covered by the two acceptance ids).
