@@ -971,6 +971,7 @@ function analytic_score(est::Estimation, theta::AbstractVector; hessian::Abstrac
     QQ = o.oct ? omtimes(omtimes(R, Q), R; tb=true) : R * Q * R'
     mm = size(T, 1); pp = length(z)
     lik_init = Int(opts["lik_init"])
+    _est_flag(get(opts, "lyapunov_fp", false)) && throw(AnalyticDerivationError("analytic_derivation with lyapunov=fixed_point is not supported"))
     P0 = if lik_init == 1
         lyapunov_solver(T, R, Q, QQ; db=opts["lyapunov_db"], srs=opts["lyapunov_srs"], doubling_tol=opts["lyapunov_doubling_tol"],
                         qz_criterium=opts["qz_criterium"], lyapunov_complex_threshold=opts["lyapunov_complex_threshold"], oct=o.oct)
@@ -1946,6 +1947,7 @@ function analytic_hessian_full(est::Estimation, theta::AbstractVector; o::_ADOps
     QQ = o.oct ? omtimes(omtimes(R, Q), R; tb=true) : R * Q * R'
     mm = size(T, 1); pp = length(z)
     lik_init = Int(opts["lik_init"])
+    _est_flag(get(opts, "lyapunov_fp", false)) && throw(AnalyticDerivationError("analytic_derivation with lyapunov=fixed_point is not supported"))
     P0 = if lik_init == 1
         lyapunov_solver(T, R, Q, QQ; db=opts["lyapunov_db"], srs=opts["lyapunov_srs"], doubling_tol=opts["lyapunov_doubling_tol"],
                         qz_criterium=opts["qz_criterium"], lyapunov_complex_threshold=opts["lyapunov_complex_threshold"], oct=o.oct)

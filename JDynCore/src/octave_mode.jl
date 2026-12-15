@@ -644,15 +644,79 @@ function lyapunov_srs(T::AbstractMatrix{Float64}, R::AbstractMatrix{Float64}, Q:
 end
 
 """
+Dynare's persistent variables of `lyapunov_symm.m` with `method = 3` (`X`, `method1`): the fixed-point iterate the last call left and whether
+a call has fallen back to the Schur method. Dynare clears them when a run starts (`clear_persistent_variables`); here one per model run
+(`model.cache[:lyapunov_fp]`, see `lyapunov_fp_state`).
+"""
+mutable struct LyapunovFPState
+    X::Union{Nothing,Matrix{Float64}}
+    method::Int
+    last::Tuple{Int,Int,Float64}          # iterations, maximum allowed, final norm of the last call (diagnostics)
+    calls::Vector{Int}                    # iterations of every call, in order (the sequence Octave's is compared with)
+end
+LyapunovFPState() = LyapunovFPState(nothing, 3, (0, 0, 0.0), Int[])
+"Iterations of every fixed-point call of the process, in order (diagnostics: the sequence is compared with Octave's)."
+const LYAPUNOV_FP_LOG = Int[]
+"The persistent state of the model's run (a fresh one per `Model`, as `clear_persistent_variables` gives a run)."
+lyapunov_fp_state(m) = get!(() -> LyapunovFPState(), m.cache, :lyapunov_fp)::LyapunovFPState
+
+"""
+`lyapunov_symm.m`, `method == 3`: fixed-point iterations `X = a*X*a' + b` from the persistent `X` (from `b` and at most 2000 iterations on the first
+call or one with a matrix of another size, else at most 300), convergence test `max(sum(abs(X - X_old)))` (the 1-norm of the change). Returns the
+solution, or `nothing` when the iterations do not converge (Dynare prints a message and switches to the Schur method for this and every later
+call, which the caller then runs).
+"""
+function lyapunov_fixed_point!(st::LyapunovFPState, a::Matrix{Float64}, b::Matrix{Float64}; tol::Real, oct::Bool=octave_exact(), debug::Bool=false)
+    st.method == 3 || return nothing
+    X = st.X
+    if X === nothing || max(size(X)...) != max(size(b)...)
+        X, max_it = copy(b), 2000
+    else
+        max_it = 300
+    end
+    it, evol = 0, 100.0
+    at = Matrix{Float64}(a')
+    while evol > tol && it < max_it
+        X_old = X
+        X = oct ? omtimes(omtimes(a, X), at) .+ b : a * X * at .+ b
+        evol = NaN
+        for j in axes(X, 2)               # Octave: max(sum(abs(X - X_old))); sum runs sequentially down a column, max skips NaN
+            c = 0.0
+            for i in axes(X, 1)
+                c += abs(X[i, j] - X_old[i, j])
+            end
+            (isnan(evol) || c > evol) && !isnan(c) && (evol = c)
+        end
+        it += 1
+    end
+    st.X = X
+    st.last = (it, max_it, evol)
+    push!(st.calls, it)
+    length(LYAPUNOV_FP_LOG) < 100_000 && push!(LYAPUNOV_FP_LOG, it)
+    debug && println("lyapunov_symm:: lyapunov fixed_point iterations=$it norm=$(evol)")
+    if it >= max_it
+        println("lyapunov_symm:: convergence not achieved in solution of Lyapunov equation after $it iterations, switching method from 3 to 0")
+        st.method = 0
+        return nothing
+    end
+    X
+end
+
+"""
     lyapunov_solver(T, R, Q, QQ; db, srs, doubling_tol, qz_criterium, lyapunov_complex_threshold, oct) -> P
 
 `matrix_solver/lyapunov_solver.m` in the order Dynare tests the options: `lyapunov_db` (doubling, the Schur method when it fails),
-`lyapunov_srs` (square root solver), else `lyapunov_symm.m`. `QQ` is `R*Q*R'` as the caller formed it. `lyapunov_fp` is refused earlier.
+`lyapunov_srs` (square root solver), else `lyapunov_symm.m`; with `fp` (`lyapunov_fp`, tolerance `fp_tol`) first the fixed point of
+`lyapunov_fixed_point!` with the run's persistent `fp_state`. `QQ` is `R*Q*R'` as the caller formed it.
 """
 function lyapunov_solver(T::AbstractMatrix{Float64}, R::AbstractMatrix{Float64}, Q::AbstractMatrix{Float64}, QQ::AbstractMatrix{Float64};
                          db::Bool=false, srs::Bool=false, doubling_tol::Real=1e-16, qz_criterium::Real, lyapunov_complex_threshold::Real=1e-15,
-                         oct::Bool=octave_exact())
-    if db
+                         oct::Bool=octave_exact(), fp::Bool=false, fp_tol::Real=1e-10, fp_state=nothing)
+    if fp
+        fp_state === nothing && throw(EstimationError("lyapunov=fixed_point needs the persistent state of the run (internal error)"))
+        X = lyapunov_fixed_point!(fp_state, Matrix{Float64}(T), Matrix{Float64}(QQ); tol=fp_tol, oct=oct)
+        X === nothing || return X
+    elseif db
         P, err = oct ? disclyap_fast_octave(T, QQ, doubling_tol) : disclyap_fast(T, QQ; tol=doubling_tol)
         err || return P
     elseif srs

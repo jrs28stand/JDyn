@@ -187,6 +187,7 @@ function _smoother_kwargs(ws; full::Bool)
                           :filter_covariance => _optb(ws, "filter_covariance", false),
                           :filter_decomposition => _optb(ws, "filter_decomposition", false),
                           :smoothed_state_uncertainty => _optb(ws, "smoothed_state_uncertainty", false),
+                          :smoother_redux => _optb(ws, "smoother_redux", false),
                           :filter_step_ahead => _fsa(ws))
     for k in ("replicate_dynare_bugs", "noprint", "use_univariate_smoother_if_singularity_is_detected")
         v = _optf(ws, k, nothing)

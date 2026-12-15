@@ -570,14 +570,13 @@ round_half_up(x) = Int(floor(x + 0.5))
 # ====================================================================== the estimation object
 const _COSMETIC_EST = Set(["nograph", "nodisplay", "graph_format", "TeX", "tex", "nodiagnostic", "console_mode", "silent_optimizer",
     "plot_priors", "debug", "noprint", "no_graph.posterior", "graph_save_formats", "dirname", "verbosity", "mode_check.nolik",
-    "mode_check.neighbourhood_size", "mode_check.symmetric_plots",
-    "lyapunov_fp"])      # fixed point: refused by the option policy (it is 1.6e-8 away from the Schur solution)
+    "mode_check.neighbourhood_size", "mode_check.symmetric_plots"])
 # options the code acts on
 const _HONOURED_EST = Set(["datafile", "xls_sheet", "xls_range", "first_date", "first_obs", "nobs", "loglinear", "logdata", "prefilter", "presample", "lik_init",
     "diffuse_filter", "kalman_algo", "kalman_tol", "diffuse_kalman_tol", "riccati_tol", "prior_trunc", "mode_compute", "mh_replic",
     "mh_nblck", "mh_jscale", "mh_drop", "mh_init_scale_factor", "order", "use_univariate_filters_if_singularity_is_detected",
     "rescale_prediction_error_covariance", "cova_compute", "mh_conf_sig", "optim_opt", "gstep", "Harvey_scale_factor",
-    "lyapunov_complex_threshold", "lyapunov_db", "lyapunov_srs", "lyapunov_doubling_tol", "mode_check.status", "nodiagnostic",
+    "lyapunov_complex_threshold", "lyapunov_db", "lyapunov_srs", "lyapunov_doubling_tol", "lyapunov_fp", "lyapunov_fixed_point_tol", "mode_check.status", "nodiagnostic",
     "smoother", "filtered_vars", "filter_step_ahead", "filter_covariance", "smoothed_state_uncertainty", "filter_decomposition", "forecast", "forecasts.conf_sig",
     "sub_draws", "nodecomposition", "ar", "conditional_variance_decomposition", "contemporaneous_correlation", "moments_varendo",
     "bayesian_irf", "irf", "irf_shocks", "relative_irf", "consider_all_endogenous", "consider_all_endogenous_and_auxiliary",
@@ -600,7 +599,7 @@ const _EST_DEFAULTS = Dict{String,Any}("analytic_derivation" => false, "analytic
     "use_univariate_filters_if_singularity_is_detected" => true, "rescale_prediction_error_covariance" => false,
     "cova_compute" => 1, "mh_conf_sig" => 0.9, "optim_opt" => "", "gstep" => (1e-2, 1.0), "Harvey_scale_factor" => 10.0,
     "lyapunov_complex_threshold" => 1e-15, "qz_criterium" => nothing, "heteroskedastic_filter" => false,
-    "lyapunov_db" => false, "lyapunov_srs" => false, "lyapunov_doubling_tol" => 1e-16)
+    "lyapunov_db" => false, "lyapunov_srs" => false, "lyapunov_doubling_tol" => 1e-16, "lyapunov_fp" => false, "lyapunov_fixed_point_tol" => 1e-10)
 
 _est_flag(v) = !(v === false || v === 0 || v === 0.0 || v === nothing || v == "")
 
@@ -780,6 +779,8 @@ function Estimation(m::Model; data=nothing, allow_unsupported::Bool=false, state
     opts["Harvey_scale_factor"] = Float64(solver_option(m, "Harvey_scale_factor", opts["Harvey_scale_factor"]))
     opts["lyapunov_complex_threshold"] = Float64(solver_option(m, "lyapunov_complex_threshold", opts["lyapunov_complex_threshold"]))
     opts["lyapunov_db"] = _est_flag(opts["lyapunov_db"]); opts["lyapunov_srs"] = _est_flag(opts["lyapunov_srs"])
+    opts["lyapunov_fp"] = _est_flag(opts["lyapunov_fp"])
+    opts["lyapunov_fixed_point_tol"] = Float64(opts["lyapunov_fixed_point_tol"] isa AbstractString ? parse(Float64, opts["lyapunov_fixed_point_tol"]) : _unwrap1(opts["lyapunov_fixed_point_tol"]))
     opts["lyapunov_doubling_tol"] = Float64(opts["lyapunov_doubling_tol"] isa AbstractString ? parse(Float64, opts["lyapunov_doubling_tol"]) : opts["lyapunov_doubling_tol"])
     if opts["gstep"] isa AbstractVector
         opts["gstep"] = Tuple(Float64.(opts["gstep"]))
@@ -1427,7 +1428,8 @@ function _dsge_likelihood_body(est::Estimation, theta::AbstractVector; bounds=(e
     QQ = oct ? omtimes(omtimes(R, Q), R; tb=true) : R * Q * R'
     # heteroskedastic_filter (src/heteroskedastic.jl): the path of R Q_t R'; the initial covariance and the diffuse setup use the constant QQ
     het = _est_flag(o["heteroskedastic_filter"])
-    QQf = het ? heteroskedastic_rqr(R, heteroskedastic_qvec(Q, heteroskedastic_arrays(est.model, est.nobs, Int(o["first_obs"]); first_date=get(o, "first_date", nothing))...)) : QQ
+    Qvec = het ? heteroskedastic_qvec(Q, heteroskedastic_arrays(est.model, est.nobs, Int(o["first_obs"]); first_date=get(o, "first_date", nothing))...) : nothing
+    QQf = het ? heteroskedastic_rqr(R, Qvec) : QQ
     a = zeros(mm)
     # filter_initial_state (set_Kalman_starting_values.m): the prescribed period-0 state a0 enters the likelihood as the first prediction T a0
     a0 = get!(() -> !isempty(_statements_of(est.model, "filter_initial_state")), est.model.cache, :has_filter_initial_state)::Bool ?
@@ -1453,16 +1455,26 @@ function _dsge_likelihood_body(est::Estimation, theta::AbstractVector; bounds=(e
             Zu, Tu, Qu, Ru, QQu, Hdiag = _measurement_matrix(est, mm), T, Q, R, QQf, diag(Hm)
             return P_, Pinf_
         end
-        het && throw(EstimationError("heteroskedastic_filter with correlated measurement errors is not supported"))
         Z, Te, Qe, Re, Pe, Pie = _expand_for_univariate(T, R, Q, P_, Pinf_, _measurement_matrix(est, mm), Hm)
         expanded = true
-        Zu, Tu, Qu, Ru, QQu, Hdiag = Z, Te, Qe, Re, (oct ? omtimes(omtimes(Re, Qe), Re; tb=true) : Re * Qe * Re'), zeros(pp)
+        QQe = if het       # dsge_likelihood.m: Q(:,:,kv) = blkdiag(Qvec(:,:,kv), H) for every period, then R*Q(:,:,t+1)*R' in the filter
+            Qe3 = zeros(size(Q, 1) + pp, size(Q, 1) + pp, size(Qvec, 3))
+            for kv in axes(Qvec, 3)
+                Qe3[1:size(Q, 1), 1:size(Q, 1), kv] = Qvec[:, :, kv]
+                Qe3[size(Q, 1)+1:end, size(Q, 1)+1:end, kv] = Hm
+            end
+            heteroskedastic_rqr(Re, Qe3)
+        else
+            oct ? omtimes(omtimes(Re, Qe), Re; tb=true) : Re * Qe * Re'
+        end
+        Zu, Tu, Qu, Ru, QQu, Hdiag = Z, Te, Qe, Re, QQe, zeros(pp)
         Pe, Pie
     end
     if o["lik_init"] == 1
         algo = algo == 2 ? 2 : 1
         P = lyapunov_solver(T, R, Q, QQ; db=o["lyapunov_db"], srs=o["lyapunov_srs"], doubling_tol=o["lyapunov_doubling_tol"],
-                            qz_criterium=o["qz_criterium"], lyapunov_complex_threshold=o["lyapunov_complex_threshold"], oct=oct)
+                            qz_criterium=o["qz_criterium"], lyapunov_complex_threshold=o["lyapunov_complex_threshold"], oct=oct,
+                            fp=o["lyapunov_fp"], fp_tol=o["lyapunov_fixed_point_tol"], fp_state=o["lyapunov_fp"] ? lyapunov_fp_state(est.model) : nothing)
     elseif o["lik_init"] == 2
         algo = algo == 2 ? 2 : 1
         P = o["Harvey_scale_factor"] * Matrix{Float64}(I, mm, mm)
@@ -1542,6 +1554,7 @@ function _dsge_likelihood_body(est::Estimation, theta::AbstractVector; bounds=(e
     if o["endogenous_prior"]
         # dsge_likelihood.m: endogenous_prior.m on the data from the last missing observation (stationary models only)
         o["lik_init"] == 1 || throw(EstimationError("Endogenous prior not supported with non-stationary models"))
+        o["lyapunov_fp"] && throw(EstimationError("lyapunov=fixed_point with endogenous_prior is not supported: Dynare reuses the Pstar of the likelihood evaluation, and a second fixed-point solve would change its warm start"))
         Pst = lyapunov_symm(T, QQ; qz_criterium=o["qz_criterium"], complex_threshold=o["lyapunov_complex_threshold"])[1]
         lnpriormom = endogenous_log_prior(Y[:, est.no_more_missing:end], Pst, z, Hm)
         return _minus_prior_restrictions(est, theta, LIK - lnprior - lnpriormom), 0, 0.0, -LIK, lnprior, contrib

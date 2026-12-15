@@ -1151,6 +1151,8 @@ function _run_in_place!(ws, st, nss, shocks, rng)
     msg = persisted_reduction_refusal(kind, k -> (v = _getpath(ws.options_, k, nothing); v isa AbstractMatrix && isempty(v) ? nothing : v))
     msg === nothing || throw(ModelError("$kind: $msg"))
     _apply_matlab_options!(ws)
+    # Dynare applies each occbin_setup / occbin_solver to options_.occbin when it reaches it: a later filter or smoother sees the ones before it
+    kind in ("occbin_setup", "occbin_solver") && push!(get!(() -> Any[], m.cache, :occbin_seen)::Vector{Any}, st)
     if kind == "set_time"
         ws.state[:set_time] = string(get(st, "period", ""))
         return
