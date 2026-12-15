@@ -29,3 +29,53 @@ Done in JDyn:
 - stoch_simul at order > 3: simulated moments when `periods > 0`, none otherwise (as Dynare); the first simulated column is not trimmed
   for models without lags (k_order_simul returns iter+1 columns).
 - After a command given `order=`, `options_.order` is known to the file's MATLAB lines again (`_sync_host_order!`).
+
+Single-id acceptance (Octave random replay, dev-env flags, `--jobs 1`), all **match** (before: refused):
+
+| Id | Verdict | Rows |
+|---|---|---|
+| decision_rules/k_order/burnside_k_order | match | 34 |
+| optimal_policy/neo_growth_k_order | match | 26 |
+| optimal_policy/neo_growth_ramsey_k_order | match | 29 |
+| ep/burnside | match | 31 (also needs B) |
+
+Unconditional welfare of neo_growth_ramsey_k_order: 128.06553392902606 (Octave 128.06553392902208, 4e-12).
+
+## B. Stochastic extended path
+
+Refused before: `ep/hybrid/rs`, `ep/integration/burnside`, `ep/zeroshocks/rs`, `ep/zeroshocks/rstrue`, plus the sparse-tree and hybrid
+parts of `ep/burnside`.
+
+Done in `src/extended_path.jl` (ports of Dynare 7.2's matlab/ep):
+- `ep.stochastic.algo = 1`: `ep_problem_1.m` (sparse tree, `world_nbr = 1+(N-1)*order`, `block_nbr` as `get_block_world_nbr.m`),
+  `_ep_problem1`; `_ep_solve_tree` dispatches on `algo`.
+- Hybrid correction (`hybrid > 1`): `_ep_hybrid_correction` takes the decision rule of order `hybrid` at the steady state; order 2 gives
+  `0.5*ghs2`, above 2 `g_0` (needs `options_.k_order_solver`, which the preprocessor sets for `hybrid > 2` and for `stoch_simul(order>=3)`
+  and which then persists: JDyn now stores it in options_ too); added to the residuals at the last order of the tree (`i == order`, and
+  for algo 1 `k > 1 || i == order`), in `ep_problem_0/1`'s equation order (`dynamic_mcp_equations_reordering`).
+- Integration `stroud` (`Stroud-Cubature-3` / `-5`, `cubature_with_gaussian_weight`); with one shock Dynare's table has no node set:
+  a 3-node Gauss-Hermite rule is used with a once-per-run warning.
+- `options_.ep.*` follow every `extended_path` statement for the file's MATLAB checks (the files test `options_.ep.stochastic.hybrid_order`).
+
+Single-id acceptance, all **match** (before: refused):
+
+| Id | Verdict | Rows |
+|---|---|---|
+| ep/hybrid/rs | match | 7 |
+| ep/integration/burnside | match | 6 |
+| ep/zeroshocks/rs | match | 7 |
+| ep/zeroshocks/rstrue | match | 7 |
+
+(rs reads files written by rstrue: the harness runs them as one entry.) Octave's random stream is replayed, so the paths agree to rounding.
+Because every file matched, no call-by-call trace was needed.
+
+## Tests
+
+`test/test_r2.jl` (15 tests, in runtests.jl): libraries, Stroud nodes, orders 6 and 7 (Dynare fixtures from `$JDYN_DYNARE_SRC/tests`, run
+in temp copies), Ramsey welfare at order 6, `ep/burnside` and `ep/integration/burnside`. Also green: test_gaps_ep (one refusal now
+a run), test_korder, test_option_policy, test_optimal_policy, test_moments_order2.
+
+## Build notes for the merge
+
+`libjdyn_korder.so` (deps/korder/build.sh) and the new `libjdyn_mex.so` (build_mex.sh, needs gfortran) are build products, not tracked;
+rebuild them and refresh the prebuilt artifact.
