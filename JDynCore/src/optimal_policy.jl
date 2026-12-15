@@ -595,7 +595,7 @@ function evaluate_planner_objective(m::Model, dr=nothing; order=nothing, u=nothi
     end
     order === nothing && (order = dr !== nothing && haskey(dr, "order") ? Int(dr["order"]) : Int(get(so, "order", 2)))
     if dr === nothing
-        dr = discretionary ? discretionary_policy(m; warm_start=false).dr :
+        dr = discretionary ? discretionary_policy(m; warm_start=false, store_hold=false).dr :
              order == 1 ? as_dr(first_order(m; loglinear=false)) : k_order(m; order=order, loglinear=false)
     end
     params = Vector{Float64}(params === nothing ? (haskey(dr, "params") && dr["params"] !== nothing ? dr["params"] : m.params) : params)
@@ -747,6 +747,16 @@ end
 
 function _sylvester_doubling(d, g, h, tol, maxit)
     v = copy(d)
+    if octave_exact()                      # SylvesterDoubling of discretionary_policy_engine.m with Octave's operations
+        for _ in 1:maxit
+            vadd = omtimes(omtimes(g, v), h)
+            v = v + vadd
+            onorm1(vadd) <= tol * onorm1(v) && break
+            g = omtimes(g, g)
+            h = omtimes(h, h)
+        end
+        return v
+    end
     for _ in 1:maxit
         vadd = g * v * h
         v = v + vadd
@@ -795,19 +805,37 @@ function discretionary_policy_engine(AAlag, AA0, AAlead, BB, bigw, instr_id, bet
     it = 0
     H1, F1 = H10, F10
     local A3DPD, Dinv, rcode
+    exact = octave_exact()
+    mt = omtimes
     while true
         it += 1
-        P = _sylvester_doubling(WW + beta * transpose(F1) * Q * F1, beta * transpose(H1), H1, tol, maxit)
-        if !all(isfinite, P)
-            P = _sylvester_direct(WW + beta * transpose(F1) * Q * F1, beta * transpose(H1), H1)
-            all(isfinite, P) || return nothing, nothing, 2, it
+        if exact                         # the loop below with Octave's operations, in the m-file's association order
+            WQ = WW + mt(mt(beta * transpose(F1), Q), F1)
+            P = _sylvester_doubling(WQ, beta * transpose(H1), H1, tol, maxit)
+            if !all(isfinite, P)
+                P = _sylvester_direct(WQ, beta * transpose(H1), H1)
+                all(isfinite, P) || return nothing, nothing, 2, it
+            end
+            D = A00 - mt(A22, H1) - mt(A44, F1)
+            Dinv = oinv(D)
+            A3DPD = mt(mt(mt(A33, Dinv; ta=true, tb=true), P), Dinv)
+            F1 = omldivide(-(Q + mt(A3DPD, A33)), mt(A3DPD, A11))
+            H1 = mt(Dinv, A11 + mt(A33, F1))
+            dQ = abs.(vcat(H1, F1) - vcat(H10, F10))
+            NQ = all(isnan, dQ) ? NaN : maximum(x -> isnan(x) ? -Inf : x, dQ)       # Octave's max skips NaNs
+        else
+            P = _sylvester_doubling(WW + beta * transpose(F1) * Q * F1, beta * transpose(H1), H1, tol, maxit)
+            if !all(isfinite, P)
+                P = _sylvester_direct(WW + beta * transpose(F1) * Q * F1, beta * transpose(H1), H1)
+                all(isfinite, P) || return nothing, nothing, 2, it
+            end
+            D = A00 - A22 * H1 - A44 * F1
+            Dinv = inv(D)
+            A3DPD = transpose(A33) * transpose(Dinv) * P * Dinv
+            F1 = -((Q + A3DPD * A33) \ (A3DPD * A11))
+            H1 = Dinv * (A11 + A33 * F1)
+            NQ = maximum(abs, vcat(H1, F1) - vcat(H10, F10))
         end
-        D = A00 - A22 * H1 - A44 * F1
-        Dinv = inv(D)
-        A3DPD = transpose(A33) * transpose(Dinv) * P * Dinv
-        F1 = -((Q + A3DPD * A33) \ (A3DPD * A11))
-        H1 = Dinv * (A11 + A33 * F1)
-        NQ = maximum(abs, vcat(H1, F1) - vcat(H10, F10))
         rcode = isnan(NQ) ? 3 : it > maxit ? 2 : NQ < tol ? 1 : 0
         rcode != 0 && break
         H10, F10 = H1, F1
@@ -815,8 +843,13 @@ function discretionary_policy_engine(AAlag, AA0, AAlead, BB, bigw, instr_id, bet
     rcode == 3 && return nothing, nothing, 63, it
     rcode == 2 && return nothing, nothing, 61, it
     maximum(abs, eigvals(H1)) > qz_criterium && return nothing, nothing, 62, it
-    F2 = -((Q + A3DPD * A33) \ (A3DPD * A55))
-    H2 = Dinv * (A55 + A33 * F2)
+    if exact
+        F2 = omldivide(-(Q + mt(A3DPD, A33)), mt(A3DPD, A55))
+        H2 = mt(Dinv, A55 + mt(A33, F2))
+    else
+        F2 = -((Q + A3DPD * A33) \ (A3DPD * A55))
+        H2 = Dinv * (A55 + A33 * F2)
+    end
     H = zeros(endo_nbr + naux, endo_nbr + naux)
     G = zeros(endo_nbr + naux, exo_nbr)
     H[endo_augm_id, endo_augm_id] = H1
@@ -850,7 +883,7 @@ previous solution of the same model starts the iterations (`warm_start=false`, o
 `evaluate_planner_objective` (`u`: see there).
 """
 function discretionary_policy(m::Model; params=nothing, tol=nothing, maxit=nothing, qz_criterium=nothing, H0=nothing, welfare::Bool=true, u=nothing,
-                              warm_start::Bool=true, Sigma_e=nothing)
+                              warm_start::Bool=true, Sigma_e=nothing, store_hold::Bool=true)
     opts = get(m.options, "discretionary_policy", Dict{String,Any}())
     so = stoch_options(m)
     (get(opts, "loglinear", false) == true || get(so, "loglinear", false) == true) &&
@@ -902,8 +935,19 @@ function discretionary_policy(m::Model; params=nothing, tol=nothing, maxit=nothi
     J = dynamic_jac(m, repeat(ys, 3), zeros(nx), params, ys)[1:neq, :]
     Hold = H0 === nothing && warm_start ? get(m.cache, :dp_Hold, nothing) : H0
     H, G, info, it = discretionary_policy_engine(J[:, 1:n], J[:, n+1:2n], J[:, 2n+1:3n], J[:, 3n+1:end], Wm, instr_id, beta, maxit, tol, qz, Hold)
+    if store_hold && (lf = get(ENV, "JDYN_DP_LOG", "")) != ""          # call-by-call trace against a shadow discretionary_policy_1.m (tests, docs/DISCRETION_PROGRESS.md)
+        fmt(v) = join((Printf.@sprintf("%.17g", x) for x in vec(v)), " ")
+        open(lf, "a") do io
+            println(io, info, " | ", fmt(params), " | ", fmt(H), " | ", fmt(G))
+        end
+        if get(ENV, "JDYN_DP_TRACE", "") != ""
+            open(lf * ".trace", "a") do io
+                println(io, "call: ", join([string(f.func) for f in stacktrace()[2:min(end, 30)]], " < "))
+            end
+        end
+    end
     info != 0 && throw(DiscretionaryPolicyError(get(_DP_MESSAGES, info, "discretionary_policy failed (info $info)"), info))
-    m.cache[:dp_Hold] = H
+    store_hold && (m.cache[:dp_Hold] = H)
     order_var, state_var, _ = dr_ordering(m.lead_lag_incidence)
     ghx = get(m.info, "maximum_endo_lag", 0) > 0 ? H[order_var, state_var] : zeros(n, 0)
     dr = Dict{String,Any}("ys" => ys, "order_var" => order_var, "state_var" => state_var, "ghx" => ghx, "ghu" => G[order_var, :],
