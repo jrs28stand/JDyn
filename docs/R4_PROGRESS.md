@@ -1,6 +1,22 @@
 # R4 progress
 
-Branch r4 from origin/main bbfd4ce. Checks below ran in the dev runner (Octave mode, replicate_dynare_bugs, Octave RNG) with the acceptance comparator against accept_ref; the real single-id precompiled acceptance runner has not been run yet.
+Branch r4 from origin/main bbfd4ce.
+
+## Acceptance (real single-id runner, `--jobs 1`, compared with accept_ref; before = the 6592 sweep)
+
+| id | before | after | rows | largest inexact |
+|---|---|---|---|---|
+| kalman_filter_smoother/fs2000_smoother_redux | refused | match | 124 | 1.8e-14 (SmoothedVariables.k) |
+| kalman_filter_smoother/trend_cycle_smoother_redux | refused | match | 51 | 1.8e-15 |
+| estimation/heteroskedastic_shocks/fs2000_het | refused | match | 225 | 7.1e-15 |
+| estimation/heteroskedastic_shocks/fs2000_het_corr | refused | match | 232 | 2.8e-14 |
+| kalman_initial_state/fs2000_kalman_initial_2_lag | refused | match | 403 | 4.1e-10, kernel densities and posterior moments of the 2001 MH draws; mode, Variance and log density bit-identical; not traced draw by draw |
+| occbin/filter/NKM_calib_smoother | refused | match | 246 | 2.4e-12 |
+| occbin/filter/NKM_non_restrict_state_space | refused | match | 296 | 3.6e-13 |
+| kalman/lyapunov/fs2000_lyap | refused | partial | 125 | the mode differs by 6e-8: JDyn makes one more call at the start point than Dynare (the extra `1` in the lyapunov iteration counts); r6 removes it, re-check after merging origin/main |
+| optimizers/fs2000_1 | refused | match | 125 | 2.2e-13 (UpdatedVariables.k); both estimations (numerical, analytic) run; the numerical one is bit-identical iterate by iterate (below) |
+
+Scope file test/acceptance/accept_scope_jdyn.json lists none of these ids: nothing to remove.
 
 ## Items 1-5
 
