@@ -940,6 +940,33 @@ function _ad_check_options(est::Estimation)
     est.data_index === nothing || throw(AnalyticDerivationError("missing observations: Dynare's missing_observations_kalman_filter has no derivative recursion (Dynare stops with an indexing error)"))
     est.trend_expr === nothing || throw(AnalyticDerivationError("observation_trends: Dynare ignores the dependence of the trends on the parameters (a wrong score)"))
     est.prior_restrictions === nothing || throw(AnalyticDerivationError("a prior restrictions file: Dynare subtracts its value but not its derivative"))
+    _ad_check_steady_state_params(est)
+    nothing
+end
+
+"""
+dynare_estimation_init.m (lines 437-455): with estimated parameters, Dynare evaluates the steady state at the estimated parameters times 1.01;
+if the steady-state file or `steady_state_model` block changes a parameter value it prints "The derivatives of Jacobian and steady-state will be
+computed numerically" and switches to `analytic_derivation_mode = -2` (numerical `dYss` and `dg1`). JDyn has no mode -2 yet: it refuses.
+"""
+function _ad_check_steady_state_params(est::Estimation)
+    m = est.model
+    isempty(est.groups.p) && return
+    get!(m.cache, :ad_ss_params_checked) do
+        (m.steady_state_fn !== nothing || m.steady_state_model !== nothing || m.steady_state_file !== nothing) || return true
+        p = copy(m.params)
+        for (_, k, _) in est.groups.p
+            p[k] = m.params[k] * 1.01
+        end
+        chk = !(_est_flag(get(est.options, "diffuse_filter", false)) ||
+                get(get(m.options, "steady", Dict{String,Any}()), "steadystate.nocheck", false) == true)
+        _, p1 = steady_state(m; params=copy(p), check=chk)
+        changed = [j for j in eachindex(p) if !(p1[j] == p[j])]          # NaN counts as changed: Dynare's any(find(params - M_local.params))
+        isempty(changed) || throw(AnalyticDerivationError("the steady-state file changes the values of the parameters " *
+            "$(join(m.param_names[changed], ", ")): Dynare then switches to analytic_derivation_mode = -2 (the derivatives of the Jacobian and of the steady state are " *
+            "computed numerically), which JDyn has not ported yet; use a numerical gradient (mode_compute other than the gradient-based ones with analytic_derivation) or remove analytic_derivation"))
+        true
+    end
     nothing
 end
 

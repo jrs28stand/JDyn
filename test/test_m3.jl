@@ -161,4 +161,23 @@ with_octave(f) = (prev = JDyn.set_octave_exact!(true); try f() finally JDyn.set_
         @test seen == [2, 3, 5, 13, 15]
         @test_throws Jm.EstimationError Jm.csminwel(obj, [0.3, -0.4, 1.1, 0.7]; method=7)
     end
+
+    @testset "12: analytic_derivation with a steady-state function that changes parameters is refused (Dynare: analytic_derivation_mode = -2)" begin
+        d = mktempdir(); AD = joinpath(@__DIR__, "data", "analytic")
+        for f in readdir(AD); (endswith(f, ".mod") || endswith(f, ".m")) && cp(joinpath(AD, f), joinpath(d, f)); end
+        m = quietm(() -> JDyn.load(joinpath(d, "ad_fs2000.mod")))
+        est = quietm(() -> Jm.Estimation(m; analytic_derivation=true))
+        ys0 = Jm.steady_state(m)[1]
+        m.options["steady"] = Dict{String,Any}("steadystate.nocheck" => true)       # the stand-in function returns the unperturbed steady state
+        m.steady_state_fn = (mm, p, x) -> (ys0, copy(p))                      # a function that leaves the parameters alone
+        @test Jm._ad_check_options(est) === nothing
+        delete!(m.cache, :ad_ss_params_checked)
+        m.steady_state_fn = (mm, p, x) -> (q = copy(p); q[1] += 1e-3; (ys0, q))    # ... and one that changes alp
+        e = try; Jm._ad_check_options(est); nothing; catch ex; ex; end
+        @test e isa Jm.AnalyticDerivationError && occursin("analytic_derivation_mode = -2", e.msg) && occursin("alp", e.msg)
+        # a complex intermediate value is announced once per run (the NaN substitution is no longer silent)
+        Jm._COMPLEX_NAN_WARNED[] = false
+        @test_logs (:warn, r"complex intermediate value") Jm._complex_nan_notice("residuals")
+        @test_logs Jm._complex_nan_notice("residuals")
+    end
 end

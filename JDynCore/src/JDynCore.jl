@@ -186,6 +186,6 @@ export release!, posterior_irf_dsgevar, dsge_var_posterior, endogenous_log_prior
 
 include("precompile.jl")
 
-__init__() = (_LIBM[] = nothing; _LIBM_TGAMMA[] = C_NULL; _SS_LIBS[] = nothing; _init_glibc!(); _init_octave_exact!(); _init_compile!(); _init_libm_lgamma(); nothing)
+__init__() = (_LIBM[] = nothing; _LIBM_TGAMMA[] = C_NULL; _SS_LIBS[] = nothing; _init_glibc!(); _COMPLEX_NAN_WARNED[] = false; _init_octave_exact!(); _init_compile!(); _init_libm_lgamma(); nothing)
 
 end
