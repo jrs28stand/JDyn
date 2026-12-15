@@ -68,6 +68,7 @@ function posterior_forecast(est::Estimation, mc::Union{Nothing,MCMCResult}=nothi
     mean_d = point_d = me_d = nothing
     any_me = false
     for b in 1:B
+        smoothers === nothing && _presolve_draw(est, P[b, :])
         res = smoothers === nothing ? smooth(m; estimation=est, theta=P[b, :], smoother_kw...) : smoothers[b]
         G, Hr, Sigma = res.G, res.H, res.Sigma_e
         n = size(G, 1)

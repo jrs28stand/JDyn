@@ -1,0 +1,44 @@
+{"dynamic_model": {"model_local_variables": [], "external_functions_temporary_terms_": [], "temporary_terms_": [{"temporary_term": "T17", "value": "k(-1)^alph"}
+, {"temporary_term": "T30", "value": "(1+bet)^(-1)"}
+, {"temporary_term": "T35", "value": "k^(alph-1)"}
+, {"temporary_term": "T41", "value": "c(1)^(-gam)"}
+, {"temporary_term": "T67", "value": "T30*(1+T35*aa*alph*AUX_EXO_LEAD_32(1)-delt)"}
+], 
+"residuals":[
+{"residual": {"lhs": "c+k-aa*x*k(-1)^alph-k(-1)*(1-delt)", "rhs": "0"}}
+, {"residual": {"lhs": "c^(-gam)-c(1)^(-gam)*(1+bet)^(-1)*(1+k^(alph-1)*aa*alph*AUX_EXO_LEAD_32(1)-delt)", "rhs": "0"}}
+, {"residual": {"lhs": "a", "rhs": "tau*b+e"}}
+, {"residual": {"lhs": "b", "rhs": "a*tau+rho*b(-1)+u"}}
+, {"residual": {"lhs": "AUX_EXO_LEAD_32", "rhs": "x"}}
+
+]
+, "external_functions_temporary_terms_jacobian": [], "temporary_terms_jacobian": [{"temporary_term": "T72", "value": "get_power_deriv(c(1),(-gam),1)"}
+, {"temporary_term": "T75", "value": "get_power_deriv(k(-1),alph,1)"}
+, {"temporary_term": "T79", "value": "get_power_deriv(k,alph-1,1)"}
+, {"temporary_term": "T81", "value": "T30*aa*alph*AUX_EXO_LEAD_32(1)*T79"}
+], "jacobian": {"dims": [5, 18], "entries": [{"indices": [1, 6], "eq": 1, "var": "c", "shift": 0, "val": "1"}
+, {"indices": [1, 2], "eq": 1, "var": "k", "shift": -1, "val": "(-(aa*x*T75))-(1-delt)"}
+, {"indices": [1, 7], "eq": 1, "var": "k", "shift": 0, "val": "1"}
+, {"indices": [1, 16], "eq": 1, "var": "x", "shift": 0, "val": "(-(aa*T17))"}
+, {"indices": [2, 6], "eq": 2, "var": "c", "shift": 0, "val": "get_power_deriv(c,(-gam),1)"}
+, {"indices": [2, 11], "eq": 2, "var": "c", "shift": 1, "val": "(-(T67*T72))"}
+, {"indices": [2, 7], "eq": 2, "var": "k", "shift": 0, "val": "(-(T41*T81))"}
+, {"indices": [2, 15], "eq": 2, "var": "AUX_EXO_LEAD_32", "shift": 1, "val": "(-(T41*T30*aa*alph*T35))"}
+, {"indices": [3, 8], "eq": 3, "var": "a", "shift": 0, "val": "1"}
+, {"indices": [3, 9], "eq": 3, "var": "b", "shift": 0, "val": "(-tau)"}
+, {"indices": [3, 17], "eq": 3, "var": "e", "shift": 0, "val": "(-1)"}
+, {"indices": [4, 8], "eq": 4, "var": "a", "shift": 0, "val": "(-tau)"}
+, {"indices": [4, 4], "eq": 4, "var": "b", "shift": -1, "val": "(-rho)"}
+, {"indices": [4, 9], "eq": 4, "var": "b", "shift": 0, "val": "1"}
+, {"indices": [4, 18], "eq": 4, "var": "u", "shift": 0, "val": "(-1)"}
+, {"indices": [5, 16], "eq": 5, "var": "x", "shift": 0, "val": "(-1)"}
+, {"indices": [5, 10], "eq": 5, "var": "AUX_EXO_LEAD_32", "shift": 0, "val": "1"}
+]}, "external_functions_temporary_terms_hessian": [], "temporary_terms_hessian": [], "hessian": {"dims": [5, 18, 18], "entries": [{"indices": [1, 2, 2], "eq": 1, "var1": "k", "shift1": -1, "var2": "k", "shift2": -1, "val": "(-(aa*x*get_power_deriv(k(-1),alph,2)))"}
+, {"indices": [1, 2, 16], "eq": 1, "var1": "k", "shift1": -1, "var2": "x", "shift2": 0, "val": "(-(aa*T75))"}
+, {"indices": [2, 6, 6], "eq": 2, "var1": "c", "shift1": 0, "var2": "c", "shift2": 0, "val": "get_power_deriv(c,(-gam),2)"}
+, {"indices": [2, 11, 11], "eq": 2, "var1": "c", "shift1": 1, "var2": "c", "shift2": 1, "val": "(-(T67*get_power_deriv(c(1),(-gam),2)))"}
+, {"indices": [2, 11, 7], "eq": 2, "var1": "c", "shift1": 1, "var2": "k", "shift2": 0, "val": "(-(T72*T81))"}
+, {"indices": [2, 11, 15], "eq": 2, "var1": "c", "shift1": 1, "var2": "AUX_EXO_LEAD_32", "shift2": 1, "val": "(-(T72*T30*aa*alph*T35))"}
+, {"indices": [2, 7, 7], "eq": 2, "var1": "k", "shift1": 0, "var2": "k", "shift2": 0, "val": "(-(T41*T30*aa*alph*AUX_EXO_LEAD_32(1)*get_power_deriv(k,alph-1,2)))"}
+, {"indices": [2, 7, 15], "eq": 2, "var1": "k", "shift1": 0, "var2": "AUX_EXO_LEAD_32", "shift2": 1, "val": "(-(T41*T30*aa*alph*T79))"}
+]}, "external_functions_temporary_terms_third_derivative": [], "temporary_terms_third_derivative": [], "third_derivative": {"dims": [5, 18, 18, 18], "entries": []}}}

@@ -663,13 +663,6 @@ end
 bi!("getPowerDeriv") do I, a, nout
     length(a) == 3 || merr("Invalid call to getPowerDeriv")
     x, p, k = Float64(farr(a[1])[1]), Float64(farr(a[2])[1]), Float64(farr(a[3])[1])
-    if abs(x) < 1e-12 && p >= 0 && k > p && abs(p - round(p)) < 1e-12
-        return ret(0.0)
-    end
-    d = x^(p - k)
-    for _ in 0:Int(k)-1
-        d *= p
-        p -= 1
-    end
-    ret(d)
+    # the file's own operations: MATLAB's round, `^` as the interpreter's (glibc pow; a complex result is refused), as the compiled block functions
+    ret(_bf_get_power_deriv(x, p, Int(k)))
 end

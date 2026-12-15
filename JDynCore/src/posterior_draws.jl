@@ -134,6 +134,7 @@ fields it computes replace those of the dr it is given, the others of the estima
 function _posterior_draw_rules(ws, est::Estimation, P::AbstractMatrix{<:Real}, dr0)
     m = est.model
     out = MStruct[]
+    sols = FirstOrderSolution[]
     for k in axes(P, 1)
         theta = Vector{Float64}(P[k, :])
         sol = first_order(m; params=model_params(est, theta), qz_criterium=est.options["qz_criterium"], loglinear=est.options["loglinear"])
@@ -158,7 +159,11 @@ function _posterior_draw_rules(ws, est::Estimation, P::AbstractMatrix{<:Real}, d
             for key in keys(dr0); haskey(ordered, key) || (ordered[key] = dr0[key]); end
         end
         push!(out, ordered)
+        push!(sols, sol)
     end
+    # the moments read these rules instead of solving again (dsge_simulated_theoretical_covariance.m: `dr = temp.pdraws{linee,2}`)
+    # where a solution depends on the previous ones (discretionary_policy_1.m's persistent starting point)
+    ws.state[:draw_rules] = is_discretionary(m) ? sols : nothing
     out
 end
 

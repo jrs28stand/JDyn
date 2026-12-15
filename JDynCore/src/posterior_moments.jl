@@ -121,10 +121,10 @@ function theoretical_moments_at(est::Estimation, theta::AbstractVector; var_list
     _moments_one(est, Float64.(theta), ivar, _moment_options(est, ar), ar, st, nodecomposition)
 end
 
-function _moments_one(est::Estimation, theta::Vector{Float64}, ivar::Vector{Int}, o, ar::Int, steps::Vector{Int}, nodecomposition::Bool)
+function _moments_one(est::Estimation, theta::Vector{Float64}, ivar::Vector{Int}, o, ar::Int, steps::Vector{Int}, nodecomposition::Bool; stored=nothing)
     m = est.model
     n, nexo = length(ivar), length(m.exo_names)
-    sol = first_order(m; params=model_params(est, theta), qz_criterium=est.options["qz_criterium"], loglinear=est.options["loglinear"])
+    sol = stored !== nothing ? stored : first_order(m; params=model_params(est, theta), qz_criterium=est.options["qz_criterium"], loglinear=est.options["loglinear"])
     Sigma, Hm = covariances(est, theta)
     Hd = Float64.(diag(Hm))
     R = Rules(m, as_dr(sol))
@@ -200,7 +200,7 @@ end
 
 `moments_varendo`: the model is solved at `sub_draws` parameter vectors drawn from the kept draws of `mc` (or at the rows of
 `params`), the first-order theoretical moments of the variables of the list computed at each, and the distribution of every moment
-over the draws summarised as `posterior_moments.m` does. Defaults come from the `estimation` statement (`ar` 5,
+over the draws summarised as `posterior_moments.m` does. `stored_rules` (one `FirstOrderSolution` per draw, in order): the rules `select_posterior_draws` stored with the draws, read instead of solving again. Defaults come from the `estimation` statement (`ar` 5,
 `conditional_variance_decomposition`, `nodecomposition`, `contemporaneous_correlation`, `mh_conf_sig`, `sub_draws`, the variable list
 or `consider_*`). Decompositions need more than one shock (Dynare skips them otherwise) and are given for stationary variables.
 """
@@ -208,7 +208,7 @@ function posterior_theoretical_moments(est::Estimation, mc::Union{Nothing,MCMCRe
                                        sub_draws=nothing, ar=nothing, steps=nothing, nodecomposition=nothing,
                                        contemporaneous_correlation=nothing, mh_conf_sig=nothing, density=nothing, drop=nothing,
                                        rng=nothing, keep_draws::Bool=false, consider=nothing, kind::String="Posterior",
-                                       replicate_dynare_bugs::Bool=_model_replicate_bugs(est.model))
+                                       replicate_dynare_bugs::Bool=_model_replicate_bugs(est.model), stored_rules=nothing)
     m = est.model
     est.options["order"] == 1 || throw(EstimationError("posterior theoretical moments: only first-order models are supported"))
     vl = moment_variable_list(est; var_list=var_list, consider=consider)
@@ -240,7 +240,7 @@ function posterior_theoretical_moments(est::Estimation, mc::Union{Nothing,MCMCRe
     CVME = (CV !== nothing && me_present) ? zeros(nd, length(obs_pos), nexo + 1, length(st)) : nothing
     for k in 1:nd
         r = try
-            _moments_one(est, theta[k, :], ivar, o, ar, st, nodec)
+            _moments_one(est, theta[k, :], ivar, o, ar, st, nodec; stored=stored_rules === nothing ? nothing : stored_rules[k])
         catch e
             e isa InterruptException && rethrow()
             throw(EstimationError("posterior moments: unable to compute the moments at draw $k ($(sprint(showerror, e)))"))
@@ -474,6 +474,21 @@ function _memtrace(tag)
 end
 
 """
+prior_posterior_statistics_core.m solves the model at the draw (`compute_decision_rules`) before DsgeSmoother solves it again
+(`dynare_resolve`): under discretion each solution starts from the previous one (discretionary_policy_1.m's persistent Hold), so the
+first solve matters. A failure is left to the second solve.
+"""
+function _presolve_draw(est::Estimation, theta::AbstractVector)
+    is_discretionary(est.model) || return nothing
+    try
+        first_order(est.model; params=model_params(est, theta), qz_criterium=est.options["qz_criterium"], loglinear=est.options["loglinear"])
+    catch e
+        e isa Union{BlanchardKahnError,SteadyStateError,LoglinearError} || rethrow()
+    end
+    nothing
+end
+
+"""
     posterior_smoother_statistics(est, mc=nothing; params=nothing, var_list, sub_draws, smoother, filtered_vars, filter_step_ahead,
         mh_conf_sig, density, drop, rng, keep_draws=false, smoother_kw...) -> PosteriorSmootherStatistics
 
@@ -518,6 +533,7 @@ function posterior_smoother_statistics(est::Estimation, mc::Union{Nothing,MCMCRe
     _mt("smoother start")
     for k in 1:nd
         k % 10 == 0 && _mt("draw $k")
+        _presolve_draw(est, theta[k, :])
         res = try
             smooth(m; estimation=est, theta=theta[k, :], kw...)
         catch e

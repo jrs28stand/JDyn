@@ -1,0 +1,25 @@
+{"static_model": {"model_local_variables": [], "external_functions_temporary_terms_": [], "temporary_terms_": [{"temporary_term": "T26", "value": "c^(-gam)"}
+, {"temporary_term": "T29", "value": "(1+bet)^(-1)"}
+, {"temporary_term": "T31", "value": "k^(alph-1)"}
+, {"temporary_term": "T38", "value": "T29*(1+T31*aa*alph*AUX_EXO_LEAD_32-delt)"}
+], 
+"residuals":[
+{"residual": {"lhs": "c+k-aa*x*k^alph-k*(1-delt)", "rhs": "0"}}
+, {"residual": {"lhs": "c^(-gam)-c^(-gam)*(1+bet)^(-1)*(1+k^(alph-1)*aa*alph*AUX_EXO_LEAD_32-delt)", "rhs": "0"}}
+, {"residual": {"lhs": "a", "rhs": "tau*b+e"}}
+, {"residual": {"lhs": "b", "rhs": "a*tau+b*rho+u"}}
+, {"residual": {"lhs": "AUX_EXO_LEAD_32", "rhs": "x"}}
+
+]
+, "external_functions_temporary_terms_jacobian": [], "temporary_terms_jacobian": [{"temporary_term": "T57", "value": "get_power_deriv(c,(-gam),1)"}
+], "jacobian": {"dims": [5, 5], "entries": [{"indices": [1, 1], "eq": 1, "var": "c", "val": "1"}
+, {"indices": [1, 2], "eq": 1, "var": "k", "val": "1-aa*x*get_power_deriv(k,alph,1)-(1-delt)"}
+, {"indices": [2, 1], "eq": 2, "var": "c", "val": "T57-T38*T57"}
+, {"indices": [2, 2], "eq": 2, "var": "k", "val": "(-(T26*T29*aa*alph*AUX_EXO_LEAD_32*get_power_deriv(k,alph-1,1)))"}
+, {"indices": [2, 5], "eq": 2, "var": "AUX_EXO_LEAD_32", "val": "(-(T26*T29*T31*aa*alph))"}
+, {"indices": [3, 3], "eq": 3, "var": "a", "val": "1"}
+, {"indices": [3, 4], "eq": 3, "var": "b", "val": "(-tau)"}
+, {"indices": [4, 3], "eq": 4, "var": "a", "val": "(-tau)"}
+, {"indices": [4, 4], "eq": 4, "var": "b", "val": "1-rho"}
+, {"indices": [5, 5], "eq": 5, "var": "AUX_EXO_LEAD_32", "val": "1"}
+]}, "external_functions_temporary_terms_hessian": [], "temporary_terms_hessian": [], "hessian": {"dims": [5, 5, 5], "entries": []}, "external_functions_temporary_terms_third_derivative": [], "temporary_terms_third_derivative": [], "third_derivative": {"dims": [5, 5, 5, 5], "entries": []}}}
