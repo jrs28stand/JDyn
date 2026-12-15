@@ -16,7 +16,7 @@ or refuses clearly; never a silent substitution. Tests: `test/test_m1.jl` (Octav
 6. `_SO_TRACE` removed.
 
 ## Open
-- solve_algo=0 inside stack_solve_algo=7 (fsolve on the sparse stacked Jacobian): same path, 3.2e-14 from Octave (hypothesis: SPQR vs dense Householder; not traced). `@test_broken` in test_m1.
+- (closed) solve_algo=0 inside stack_solve_algo=7 was 3.2e-14 off because fsolve_octave densified the sparse Jacobian; it now follows fsolve.m for a sparse Jacobian (no updating, no QR, sparse backslash) and is bit-identical to Octave.
 - Block steady with solve_algo 6-8 stays refused (`solve_one_boundary` not ported). Controlled paths with stack_solve_algo=7 refused. Stochastic EP with ep.solve_algo != 9 refused (row 59).
 - `check` on info 5 end to end not exercised (no small model found that fails the rank test while passing the BK counts).
 - AIM actually being used inside estimation was not separately instrumented (the decision rules agree with QZ).
