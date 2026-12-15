@@ -566,7 +566,7 @@ function _estimation!(ws::DynareWorkspace, st, var_list, data, seed, options)
         # (initial_estimation_checks.m evaluates it once more from that point, which returns it unchanged)
         x_init = isempty(mfile) ? est.x0 : match_mode_file(est, read_mode_file(m, mfile); mode_compute=o["mode_compute"])[1]
         sol0 = try
-            first_order(m; params=model_params(est, x_init), qz_criterium=o["qz_criterium"], loglinear=o["loglinear"])
+            first_order(m; params=model_params(est, x_init), qz_criterium=o["qz_criterium"], loglinear=o["loglinear"], store_hold=false)
         catch e
             e isa Union{SteadyStateError,BlanchardKahnError,LoglinearError} || rethrow()
             nothing
@@ -893,7 +893,7 @@ function _calib_smoother!(ws::DynareWorkspace, st, var_list, options)
     ys0 = res.solution.steady_state
     if est !== nothing
         sol0 = try
-            first_order(m; params=model_params(est, est.x0), qz_criterium=est.options["qz_criterium"], loglinear=est.options["loglinear"])
+            first_order(m; params=model_params(est, est.x0), qz_criterium=est.options["qz_criterium"], loglinear=est.options["loglinear"], store_hold=false)
         catch e
             e isa Union{SteadyStateError,BlanchardKahnError,LoglinearError} || rethrow()
             nothing
