@@ -93,7 +93,7 @@ keeps using the model's Xoshiro stream. There is no smoother or forecast with a 
 ## Performance notes
 
 * Filtered theoretical moments (`hp_filter`, `bandpass_filter` with theoretical moments) transform the spectral
-  density to autocovariances with an FFT (`src/fft.jl`; radix 2 and Bluestein for other grid lengths). It was a direct
+  density to autocovariances with an inverse FFT (FFTW.jl since m3; it was `src/fft.jl`, radix 2 and Bluestein). It was a direct
   O(grid^2) sum: with `filtered_theoretical_moments_grid=8192` Dynare's `tests/moments/example1_hp_test.mod` took 835 s;
   it takes about 6 s now (the first call in a session adds Julia's compilation, see below).
 * The first `dynare()` call in a Julia session compiles most of JDyn; later calls are fast (collard: 0.5 s).

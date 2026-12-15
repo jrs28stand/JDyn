@@ -86,7 +86,12 @@ end
 
 # ------------------------------------------------------------------------------------ filters
 "Dynare's sample_hp_filter.m: returns (trend, cycle) for a (T, n) array."
+const _HP_FILTER_WARNED = Ref(false)
 function hp_filter(y::AbstractMatrix, lamb=1600.0)
+    if !_HP_FILTER_WARNED[]
+        _HP_FILTER_WARNED[] = true
+        @warn "hp_filter (sample_hp_filter.m): the pentadiagonal system is solved by a dense LU factorisation; Octave's sparse dispatch uses the banded Cholesky factorisation (dpbtrf/dpbtrs). The system is well conditioned, so the trend and cycle agree to rounding, but not bit for bit"
+    end
     T = size(y, 1); s = Float64(lamb)
     D = zeros(T, T)
     for t in 1:T

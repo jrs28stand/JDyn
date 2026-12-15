@@ -253,6 +253,40 @@ Precedence: `steady_state_fn=` keyword, then a `steady_state_model` block, then 
 `_steadystate.m` (when both files exist the `.jl` is used and one warning names both). An error in the file is a
 `SteadyStateError` naming the file and line.
 
+## Numerical methods: what runs where Dynare picks one
+
+Where Dynare 7.2 chooses a numerical method (an option value, or an Octave routine it calls), JDyn runs the same method, or runs the same
+algorithm in an approved equivalent implementation and says so once per run, or stops with an error. The list below is the part of
+`docs/METHODS_AUDIT.md` a user is likely to meet. Warnings appear once per run.
+
+**Equivalent implementations, announced by a warning**
+
+| Where | JDyn runs | Dynare / Octave runs |
+|---|---|---|
+| `lik_init=4` | MatrixEquations.jl `ared` | SLICOT `SB02OD` (`kalman_steady_state.mex`): same Riccati equation, extended pencil and ordered generalised Schur form; the likelihood agrees to about 1e-12 |
+| `simul.robust_lin_solve` Krylov steps | JDyn's own BiCGStab and GMRES loops, unpreconditioned, tolerance 1e-6, Octave's iteration caps | Octave's `bicgstab.m`, `gmres.m` |
+| `stack_solve_algo=2/3`, `incomplete_lu` (type `ilutp` or `crout`) | UMFPACK LU with the entries of L and U below `droptol` dropped (`ilu0`: JDyn's own ILU(0)) | Octave's `ilu` |
+| unseeded gamma, beta, inverse gamma and Weibull prior draws | Distributions.jl's samplers | Octave's `gamrnd`, `betarnd`, `wblrnd`, whose generator Dynare does not seed: Dynare's own runs are not reproducible either |
+| `hp_filter` (`sample_hp_filter.m`) | dense LU | banded Cholesky (`dpbtrf`) |
+| Gauss-Hermite nodes (stochastic extended path) | LAPACK MRRR for the tridiagonal Jacobi matrix | `eig` of the full matrix (`dsyev`) |
+| complex intermediate values in compiled model code | NaN, so a solver rejects the step and an estimation rejects the point | Octave continues in complex arithmetic |
+
+**Same library family, separate build.** The inverse FFT of the filtered theoretical moments uses FFTW.jl (planner `ESTIMATE`, scaled as
+liboctave's `ifft`). Octave calls the system's libfftw3, FFTW.jl its own build of the same library: the two choose different codelets for
+some sizes and differ in the last bit (measured: at most 2 eps of the largest element). No warning is given.
+
+**Documented, no warning.** The default path (when `octave_exact` is off) uses Julia's UMFPACK settings, OpenBLAS, the smoother's own ordering of
+states, SpecialFunctions' `erfcinv` in forecast intervals and Julia's random generators; results agree with Dynare's to rounding. The
+octave-exact mode (`JDyn.set_octave_exact!(true)`, used by the acceptance tests) runs Octave's own ports of these (the reference BLAS and
+LAPACK, glibc's `libm`, Octave's Mersenne twisters). The elementary functions of the interpreter, of compiled residuals and derivatives and
+of `steady_state_model` call glibc's `libm` through `ccall` in both modes (Julia's own functions where it cannot be loaded; a warning says so).
+
+`optim('UseParallel', true)` is read by fmincon only (`mode_compute=1`, `osr` `opt_algo=1`), where the finite-difference points are
+evaluated in parallel. For every other optimiser it is a no-op, as in Dynare (Octave's other optimisers do not read it).
+
+`analytic_derivation` with a steady-state function that changes parameters is refused: Dynare switches to `analytic_derivation_mode=-2`
+there, which is not ported.
+
 ## Dynare 7.2 bugs
 
 Where Dynare 7.2 has what looks like a bug, JDyn gives the corrected result by default, and `replicate_dynare_bugs=true`(a keyword of `dynare()`, `smooth` and the functions below, or `options_.replicate_dynare_bugs = true` in the `.mod` file) reproduces Dynare's outputinstead. A run that reaches one of these places logs one warning per bug (`@warn`, `_group = :dynare_bug`, `_id = :dynare-bug-<id>`)that names it, says what JDyn does and how to get the other behaviour. The ids are the ones pydyn uses for the same bugs (`planner-objective-order2-wyu-kron` is JDyn's own: pydyn does not have that bug).

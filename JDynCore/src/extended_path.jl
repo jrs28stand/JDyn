@@ -313,8 +313,13 @@ function _ep_homotopy0(E::EPState, endo::Matrix{Float64}, exo::Matrix{Float64}, 
 end
 
 # ------------------------------------------------------------------------------------------------ integration nodes
+const _GH_WARNED = Ref(false)
 function _ep_gauss_hermite(n::Int)
     n == 1 && return [0.0], [1.0]
+    if !_GH_WARNED[]
+        _GH_WARNED[] = true
+        @warn "Gauss-Hermite nodes and weights: the eigenvalues and eigenvectors of the Jacobi matrix are computed by LAPACK's MRRR routine for symmetric tridiagonal matrices (Julia's eigen(SymTridiagonal)); Dynare's gauss_hermite_weights_and_nodes.m calls eig on the full matrix (dsyev). Both give the same nodes and weights to rounding, but not bit for bit"
+    end
     b = sqrt.((1:n-1) ./ 2)
     E = eigen(SymTridiagonal(zeros(n), collect(Float64, b)))
     idx = sortperm(E.values)
