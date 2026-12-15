@@ -1,0 +1,17 @@
+var y x;
+varexo e;
+parameters a rho;
+a = 2; rho = 0.7;
+model;
+y = a*y(+1) + x;
+x = rho*x(-1) + e;
+end;
+shocks;
+var e; stderr 1;
+end;
+steady;
+osr_params a;
+optim_weights;
+y 1;
+end;
+osr(order=1,nograph);

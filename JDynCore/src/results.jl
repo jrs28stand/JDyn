@@ -755,8 +755,17 @@ function check!(ws::DynareWorkspace; options...)
         solved = sol
         sol.eigenvalues
     catch e
-        (e isa BlanchardKahnError && !isempty(e.eigenvalues)) || rethrow()
-        @warn "check: $(e.msg) (the order condition is NOT verified)"
+        e isa BlanchardKahnError || rethrow()
+        # check.m: `if ~ismember(info(1),[0,2,3,4]) print_info(info, 0, options_)` stops with Dynare's message (rank failure 5, a Jacobian that
+        # is not finite 6, an eigenvalue close to 0/0 7, ...); the Blanchard-Kahn failures 3 and 4 are reported and the file goes on; a
+        # failed QZ decomposition (2) is reported after the eigenvalues, which do not exist then
+        iv = bk_info_vector(e)
+        code = Int(iv[1])
+        if !(code in (3, 4)) || isempty(e.eigenvalues)
+            qzt = get(ws.options_, "qz_zero_threshold", nothing)
+            throw(BlanchardKahnError(dynare_error_message(iv; qz_zero_threshold=qzt isa Real ? Float64(qzt) : 1e-6), e.penalty, e.eigenvalues))
+        end
+        @warn "check: $(dynare_error_message(iv)) (the order condition is NOT verified)"
         e.eigenvalues
     end
     # check.m calls resol: the whole first-order oo_.dr (ys, ordering, ghx, ghu, state_var, gx, Gy, sdim, edim), not only the eigenvalues

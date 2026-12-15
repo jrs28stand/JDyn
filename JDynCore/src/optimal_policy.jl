@@ -1035,8 +1035,10 @@ function _resol_dr(m::Model, params, order::Int)
             return dr, [0.0]
         end
     catch e
-        e isa BlanchardKahnError && return nothing, [3.0, e.penalty]
+        e isa BlanchardKahnError && return nothing, bk_info_vector(e)[1:2]
         e isa OptimalPolicyError && return nothing, [Float64(something(e.info, 20)), NaN]
+        e isa SteadyStateError && return nothing, [Float64(e.code in (20, 22, 24) ? e.code : 20), e.code == 20 ? e.penalty : NaN]    # evaluate_steady_state.m's info
+        e isa LoglinearError && return nothing, [26.0, e.penalty]
         (e isa SteadyStateError || e isa KOrderError || e isa LinearAlgebra.SingularException || e isa LinearAlgebra.LAPACKException ||
          e isa DomainError || e isa LoglinearError) && return nothing, [20.0, NaN]
         rethrow()
@@ -1295,7 +1297,11 @@ function osr(m::Model; param_names=nothing, opt_algo=nothing, order=nothing, bou
     end
     x0 = prob.params0[prob.i_params]
     loss0, info0 = prob(x0)
-    info0[1] != 0 && @warn "OSR: the model cannot be solved at the initial values (Dynare's error $(Int(info0[1])))"
+    # osr.run: `if info~=0 print_info(info, options_.noprint, options_)`. `info` is a vector here ([code, info(2), 0, info(4)] after osr.objective's
+    # `info(4) = ...`), and `if` on a vector is true only when every element is non-zero, so Octave 8.4 never reaches print_info for these codes: the
+    # run goes on from the penalty 1e8 (it prints "OSR: Initial value of the objective function: 1e+08", optimises a flat objective, and the final
+    # stoch_simul stops with the message). A believed Dynare bug (osr/run.m:136, test/test_r6.jl); JDyn does what Dynare does and says so.
+    info0[1] != 0 && @warn "OSR: the model cannot be solved at the initial values: $(dynare_error_message(Float64[info0[1], info0[2]])) (Dynare 7.2 goes on from the penalty 1e8: osr/run.m tests `if info~=0` on a vector)"
     isinf(loss0) && throw(OSRError("OSR: Initial likelihood is infinite"))
     opt_algo in (5, 6, 10, 11) && throw(OSRError("OSR: OSR does not support opt_algo=$opt_algo."))
     if bnds !== nothing && !(opt_algo in (1, 2, 5, 9))
@@ -1344,7 +1350,7 @@ function osr(m::Model; param_names=nothing, opt_algo=nothing, order=nothing, bou
                                                    central=central, maxfun=mf === nothing ? typemax(Int) : Int(mf))
         exitflag = ok ? 1 : 0
     elseif opt_algo == 4
-        fcn = th -> (r = prob(th); (r[1], Int(r[2][1]), length(r[2]) > 3 ? r[2][4] : 0.0))
+        fcn = th -> (r = prob(th); (r[1], Int(r[2][1]), length(r[2]) > 3 ? r[2][4] : 0.0, true))     # osr.objective's exit_flag is always 1
         # analytic_derivation: csminwel1 with analytic_grad = 1; osr.objective's fourth output df is the gradient, its exit_flag is
         # always 1 (a failed solve is not a bad gradient)
         gfcn = analytic ? (th -> (r = _osr_eval(prob, th; want_grad=true); _OSR_TRACE[] === nothing || _OSR_TRACE[](copy(th), r[1], r[2]);

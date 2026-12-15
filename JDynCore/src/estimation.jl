@@ -163,8 +163,11 @@ end
 valued `base_penalty + penalty`.
 """
 function penalty_objective(fcn, x, base_penalty)
-    fval, info, pen = fcn(x)
-    info != 0 ? (base_penalty + pen, false) : (fval, true)
+    r = fcn(x)
+    fval, info, pen = r[1], r[2], r[3]
+    # an objective with its own exit_flag (osr.objective: always 1, also at a rejected point) passes it as a fourth element
+    ok = length(r) >= 4 ? Bool(r[4]) : info == 0
+    info != 0 ? (base_penalty + pen, ok) : (fval, ok)
 end
 
 function _numgrad(method, fcn, f0, x0, penalty, epsilon)
@@ -1381,12 +1384,14 @@ function _dsge_likelihood_body(est::Estimation, theta::AbstractVector; bounds=(e
             cr === nothing || return reject(cr[1], isfinite(cr[2]) ? cr[2] : 0.1, "complex steady state or Jacobian (info $(cr[1]))")
         end
         if e isa SteadyStateError
-            return reject(e.code == 24 ? 24 : 22, 0.1, "steady state: $(e.msg)")
+            # dsge_likelihood.m: code 20 (the search failed) is penalised by info(2) = resid'*resid when finite, every other code by 0.1
+            return e.code == 20 && isfinite(e.penalty) ? reject(20, e.penalty, "steady state: $(e.msg)") :
+                   reject(e.code == 24 ? 24 : 22, 0.1, "steady state: $(e.msg)")
         elseif e isa BlanchardKahnError
             pen = isfinite(e.penalty) ? e.penalty : 0.1
             # Dynare's codes: 7 an eigenvalue close to 0/0, 5 the rank condition, 3/4 Blanchard-Kahn
-            code = occursin("0/0", e.msg) ? 7 : occursin("rank condition", e.msg) ? 5 : occursin("indeterminacy", e.msg) ? 4 : 3
-            return reject(code, code == 7 ? 0.1 : pen, "solution: $(e.msg)")
+            code = Int(bk_info_vector(e)[1])
+            return reject(code, code in (2, 6, 7) ? 0.1 : pen, "solution: $(e.msg)")
         elseif e isa LoglinearError
             return reject(26, isfinite(e.penalty) ? e.penalty : 0.1, "steady state: $(e.msg)")
         elseif e isa DomainError || e isa LinearAlgebra.SingularException || e isa LinearAlgebra.LAPACKException
@@ -2362,8 +2367,9 @@ function initial_estimation_checks(est::Estimation, theta=est.x0)
     haskey(o, "nl") && return _initial_checks_nonlinear(est)
     old = o["use_univariate_filters_if_singularity_is_detected"]
     o["use_univariate_filters_if_singularity_is_detected"] = false
-    info = try
-        _dsge_likelihood(est, theta; bounds=(fill(-Inf, est.n), fill(Inf, est.n)))[2]
+    fval, info, pen = try
+        r = _dsge_likelihood(est, theta; bounds=(fill(-Inf, est.n), fill(Inf, est.n)))
+        (r[1], r[2], r[3])
     finally
         o["use_univariate_filters_if_singularity_is_detected"] = old
     end
@@ -2371,6 +2377,18 @@ function initial_estimation_checks(est::Estimation, theta=est.x0)
     info == 50 && throw(EstimationError("initial_estimation_checks: The forecast error variance in the multivariate Kalman filter became singular. " *
         "This is often a sign of stochastic singularity, but can also sometimes happen by chance for a particular combination of parameters and data realizations. " *
         "If you think the latter is the case, you should try with different initial values for the estimated parameters."))
+    # initial_estimation_checks.m: `if isnan(fval) error('The initial value of the likelihood is NaN')`, then, for info(1) > 0 (order 1),
+    # disp('Error in computing likelihood for initial parameter values') and print_info(info, options_.noprint, options_): Dynare's message
+    # of the code stops the run unless noprint (then the optimiser starts from the penalty)
+    isnan(fval) && throw(EstimationError("The initial value of the likelihood is NaN"))
+    if info > 0
+        println("Error in computing likelihood for initial parameter values")
+        # info(2) of the codes whose message quotes it (20: resid'*resid, which dsge_likelihood passes on as the penalty info(4))
+        infov = Float64[info, info == 20 ? pen : NaN]
+        _est_flag(get(o, "noprint", get(est.model.matlab_options, "noprint", false))) ||
+            throw(EstimationError(dynare_error_message(infov; linear=_est_flag(get(o, "linear", false)),
+                                                       qz_zero_threshold=Float64(get(o, "qz_zero_threshold", 1e-6)))))
+    end
     nothing
 end
 

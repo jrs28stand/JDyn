@@ -1,0 +1,12 @@
+{
+"model":[
+{"lhs": "y", "rhs": "0.9*c(1)+e", "line": 6}
+, {"lhs": "c", "rhs": "y^2+b", "line": 7}
+
+]
+, "abstract_syntax_tree":[
+{ "number":0, "line":6, "tags": {}, "AST": {"node_type" : "BinaryOpNode", "op" : "=", "arg1" : {"node_type" : "VariableNode", "name" : "y", "type" : "endogenous", "lag" : 0}, "arg2" : {"node_type" : "BinaryOpNode", "op" : "+", "arg1" : {"node_type" : "BinaryOpNode", "op" : "*", "arg1" : {"node_type" : "NumConstNode", "value" : 0.9}, "arg2" : {"node_type" : "VariableNode", "name" : "c", "type" : "endogenous", "lag" : 1}}, "arg2" : {"node_type" : "VariableNode", "name" : "e", "type" : "exogenous", "lag" : 0}}}}, { "number":1, "line":7, "tags": {}, "AST": {"node_type" : "BinaryOpNode", "op" : "=", "arg1" : {"node_type" : "VariableNode", "name" : "c", "type" : "endogenous", "lag" : 0}, "arg2" : {"node_type" : "BinaryOpNode", "op" : "+", "arg1" : {"node_type" : "BinaryOpNode", "op" : "^", "arg1" : {"node_type" : "VariableNode", "name" : "y", "type" : "endogenous", "lag" : 0}, "arg2" : {"node_type" : "NumConstNode", "value" : 2}}, "arg2" : {"node_type" : "VariableNode", "name" : "b", "type" : "parameter", "lag" : 0}}}}]
+, "statements": [
+{"statementName": "param_init", "name": "b", "value": "1"},
+{"statementName": "initval", "vals": [{"name": "y", "value": "1"}, {"name": "c", "value": "1"}, {"name": "e", "value": "0"}]}]
+}

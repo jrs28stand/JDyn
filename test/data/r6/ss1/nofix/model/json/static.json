@@ -1,0 +1,11 @@
+{"static_model": {"model_local_variables": [], "external_functions_temporary_terms_": [], "temporary_terms_": [], 
+"residuals":[
+{"residual": {"lhs": "y", "rhs": "0.9*c+e"}}
+, {"residual": {"lhs": "c", "rhs": "y^2+b"}}
+
+]
+, "external_functions_temporary_terms_jacobian": [], "temporary_terms_jacobian": [], "jacobian": {"dims": [2, 2], "entries": [{"indices": [1, 1], "eq": 1, "var": "y", "val": "1"}
+, {"indices": [1, 2], "eq": 1, "var": "c", "val": "(-0.9)"}
+, {"indices": [2, 1], "eq": 2, "var": "y", "val": "(-(2*y))"}
+, {"indices": [2, 2], "eq": 2, "var": "c", "val": "1"}
+]}, "external_functions_temporary_terms_hessian": [], "temporary_terms_hessian": [], "hessian": {"dims": [2, 2, 2], "entries": []}, "external_functions_temporary_terms_third_derivative": [], "temporary_terms_third_derivative": [], "third_derivative": {"dims": [2, 2, 2, 2], "entries": []}}}
