@@ -18,3 +18,11 @@ Branch `datainputs` from local main 2fdc4f4. Dev runner /tmp/jr-data; acceptance
 - `dseries('x.xlsx')` reads the first sheet whole (Dynare's load_data.m takes options_.xls_sheet/xls_range from the base workspace: not
   mirrored), `.xls` refused.
 - Tests: test/test_datainputs.jl (fixtures test/data/datainputs).
+- `heteroskedastic_shocks` with periods given as dates (needed by fs2000_het_dates): located from the date of the first observation used
+  (`first_date`, dataset_.dates(1), set by the data command or the datafile's first date; frequency check as dynare_estimation_init.m).
+- `oo_.plot_shock_decomposition_info.i_var`: a second shock_decomposition merges with the first, `unique` (sorted), as plot_shock_decomposition.m
+  line 126 (this was the one difference of dates/dseries_interact).
+
+## Acceptance (single ids, runner defaults, ACCEPT_TAG=data; before = refused in the 787d sweep)
+All seven: match (comparator report /home/claude/accept_data/report.md, _verdicts.json): data/mod1a, dates/dseries_interact, dates/fs2000,
+estimation/heteroskedastic_shocks/fs2000_het_dates, fs2000/fs2000_calib_dseries, fs2000/fs2000_dseries_b, recursive/ls2003_bayesian_xls.
