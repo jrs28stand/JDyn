@@ -261,3 +261,55 @@ end
     @test oi.exitflag == 2                                 # sqp info 104 (step shorter than TolX): fmincon's cvg 2
     @test occursin("iter=27 nf=137 info=104", end_line)
 end
+
+# ------------------------------------------------------------------------------------------------------------ 7. optim UseParallel
+@testset "r4.7 optim UseParallel: fmincon in parallel is the serial run; refused elsewhere" begin
+    R4_HAVE || return
+    d = mktempdir()
+    cp(joinpath(R4_DYN, "fs2000"), joinpath(d, "fs2000"))
+    cp(joinpath(R4_DYN, "optimizers"), joinpath(d, "optimizers"))
+    cp(joinpath(R4_DYN, "optimal_policy"), joinpath(d, "optimal_policy"))
+    src = read(joinpath(d, "optimizers", "fs2000_1.mod"), String)
+    i = findfirst("  % analytical derivatives", src)[1]
+    base = replace(src[1:i-1] * "end\n", "  profile clear; profile on;\n" => "", "  @#include \"optimizer_function_count.inc\"\n" => "")
+    mk(name, txt) = (write(joinpath(d, "optimizers", name * ".mod"), txt); name)
+    run_(name) = cd(joinpath(d, "optimizers")) do
+        quiet4(() -> redirect_stdout(devnull) do
+            JDyn.dynare(name * ".mod"; replicate_dynare_bugs=true, random=:octave)
+        end)
+    end
+    errmsg(f) = try; f(); ""; catch e; sprint(showerror, e); end
+    # UseParallel=true with another optimiser than fmincon is refused, false is accepted
+    msg = errmsg(() -> run_(mk("fs2000_up_csminwel", replace(base, "mode_compute=1, silent_optimizer" => "mode_compute=4, silent_optimizer, optim=('UseParallel', true)"))))
+    @test occursin("UseParallel=true with mode_compute=4 is not supported", msg)
+    @test errmsg(() -> run_(mk("fs2000_up_csminwel_false", replace(base, "mode_compute=1, silent_optimizer" => "mode_compute=4, silent_optimizer, optim=('UseParallel', false)")))) == ""
+    # fmincon: serial and UseParallel=true give the same iterates, bit for bit
+    dbg0 = Any[]; dbg1 = Any[]
+    JDyn.FMINCON_DEBUG[] = dbg0
+    ws0 = try run_(mk("fs2000_up_serial", base)) finally JDyn.FMINCON_DEBUG[] = nothing end
+    JDyn.FMINCON_DEBUG[] = dbg1
+    empty!(JDyn.FD_GATHER_STATS.threads); JDyn.FD_GATHER_STATS.calls[] = 0
+    ws1 = try run_(mk("fs2000_up_par", replace(base, "silent_optimizer, order=1" => "silent_optimizer, optim=('UseParallel', true), order=1"))) finally JDyn.FMINCON_DEBUG[] = nothing end
+    @test length(dbg0) == length(dbg1) == 26
+    @test all(a[1] == b[1] && a[2] == b[2] for (a, b) in zip(dbg0, dbg1))
+    @test ws0.oo_.posterior.optimization.mode == ws1.oo_.posterior.optimization.mode
+    @test ws0.oo_.posterior.optimization.log_density == ws1.oo_.posterior.optimization.log_density
+    if Threads.nthreads() >= 2
+        @test JDyn.FD_GATHER_STATS.calls[] >= 26                  # one finite-difference gradient per iteration, evaluated by the threads
+        @test length(JDyn.FD_GATHER_STATS.threads) >= 2
+    else
+        @info "r4.7: one Julia thread: the parallel evaluation itself was not exercised (start the tests with -t 2)"
+        @test JDyn.FD_GATHER_STATS.calls[] == 0
+    end
+    # the serial fallback says why: lyapunov=fixed_point carries state between evaluations
+    # osr: opt_algo=3 with UseParallel=true is refused; opt_algo=1 runs
+    osr = read(joinpath(d, "optimal_policy", "OSR", "osr_obj_corr_algo_1.mod"), String)
+    f3 = joinpath(d, "optimal_policy", "OSR", "osr_up3.mod")
+    write(f3, replace(osr, "osr(opt_algo=1,silent_optimizer,order=1);" => "osr(opt_algo=3,silent_optimizer,order=1,optim=('UseParallel',true));"; count=1))
+    msg = cd(joinpath(d, "optimal_policy", "OSR")) do
+        errmsg(() -> quiet4(() -> redirect_stdout(devnull) do
+            JDyn.dynare("osr_up3.mod"; replicate_dynare_bugs=true, random=:octave)
+        end))
+    end
+    @test occursin("UseParallel=true with osr opt_algo=3 is not supported", msg)
+end

@@ -1744,6 +1744,53 @@ const _OPTIM_KEYS = Dict(0 => String[], 1 => ["MaxIter", "TolFun", "TolX", "Disp
     10 => ["MaxIter", "TolFun", "TolX", "EndTemperature", "MaxFunEvals", "verbosity"],
     101 => ["TolX", "TolFun", "MaxIter", "verbosity", "SpaceDilation", "LBGradientStep"])
 
+"""
+Why an objective that solves `m` cannot be evaluated by several threads at once with the serial results (it carries state from one
+evaluation to the next, or runs code that is not known to be reentrant); empty when it can.
+"""
+function model_parallel_objections(m::Model)
+    r = String[]
+    is_discretionary(m) && push!(r, "discretionary_policy (the solution carries its Hold matrix from one evaluation to the next)")
+    is_ramsey(m) && push!(r, "a Ramsey planner model")
+    isdefined(m.fns.mod, :_EXT) && push!(r, "external functions")
+    ssm_pure = m.steady_state_model === nothing ||
+        (m.ssm_compiled_ok && m.fns.steady_state !== nothing && !_ssm_assigns_params(m) && !_ssm_multi_output(m))
+    (m.steady_state_fn !== nothing || m.steady_state_file !== nothing || !ssm_pure || !isempty(m.matlab_functions)) &&
+        push!(r, "steady-state or MATLAB function code that is not known to be reentrant")
+    !isempty(m.occbin_constraints) && push!(r, "OccBin (the regime guess carries over)")
+    r
+end
+
+"The same for the objective of an estimation (`optim=('UseParallel', true)` with fmincon): also the options that make it stateful."
+function parallel_objections(est)
+    r = model_parallel_objections(est.model)
+    _est_flag(get(est.options, "lyapunov_fp", false)) && push!(r, "lyapunov=fixed_point (the warm start carries the last solution)")
+    est.prior_restrictions !== nothing && push!(r, "prior restrictions (the user's routine)")
+    o = get(est.options, "order", 1)
+    (o isa Real ? o != 1 : false) && push!(r, "order > 1 (nonlinear filters draw random numbers)")
+    r
+end
+
+"""
+The `gather` function for fmincon's finite-difference gradient (`UseParallel = true`) or `nothing` to stay serial, with the once-per-run warning
+that says why. `worker(k)` makes the objective of thread `k` (`k == 1`: the caller's own).
+"""
+function _fmincon_gather(m::Model, why::Vector{String}, worker, x::Vector{Float64}; gradient_analytic::Bool=false)
+    if gradient_analytic
+        warn_once(m, "optim UseParallel=true: the gradient is analytic (analytic_derivation), there are no finite-difference points to evaluate in parallel; nothing is run in parallel")
+        return nothing
+    end
+    if !isempty(why)
+        warn_once(m, "optim UseParallel=true: the objective is evaluated serially, because it $(join(why, "; ")); the results are the serial ones")
+        return nothing
+    end
+    if Threads.nthreads() < 2
+        warn_once(m, "optim UseParallel=true: Julia was started with one thread, so the finite-difference points are evaluated serially (start Julia with -t N or JULIA_NUM_THREADS=N); the results are the same")
+        return nothing
+    end
+    fd_parallel_gather(worker, x)
+end
+
 function _parse_optim_opt(s)
     out = Dict{String,Any}()
     s = strip(String(s))
@@ -1806,6 +1853,13 @@ function posterior_mode(est::Estimation; x0=est.x0, compute_hessian=nothing, mod
         stage_exit = NaN
         allowed = mode_compute == -1 ? String[] : get(_OPTIM_KEYS, mode_compute, nothing)
         allowed === nothing && throw(EstimationError("mode_compute=$mode_compute is not implemented (0, 1 fmincon, 2 annealing, 3 fminunc, 4 csminwel, 5 newrat, 7 fminsearch, 8 simplex, 9 cmaes, 10 simpsa, 101 solvopt are)"))
+        if mode_compute != 1
+            try
+                refuse_useparallel(opt, mode_compute == -1 ? "a user optimiser (mode_compute=-1)" : "mode_compute=$mode_compute")
+            catch err
+                err isa FminconError ? throw(EstimationError(err.msg)) : rethrow()
+            end
+        end
         for k in (mode_compute == -1 ? () : keys(opt))
             # dynare_minimize_objective.m: an option the optimiser does not read (e.g. NumgradAlgorithm with newrat) only draws a warning
             k in allowed || @warn "optim option $k is not used by mode_compute=$mode_compute (Dynare warns 'Unknown option' and goes on; used: $(join(allowed, ", ")))"
@@ -1839,8 +1893,13 @@ function posterior_mode(est::Estimation; x0=est.x0, compute_hessian=nothing, mod
             fcn = th -> _dsge_likelihood(est, th)[1]
             if fm_algo == "active-set"
                 gfcn = analytic ? (th -> objective_score(est, th)[4]) : nothing
+                gather = nothing
+                if optim_useparallel(fm_opts)
+                    gather = _fmincon_gather(est.model, parallel_objections(est),
+                        k -> k == 1 ? fcn : (e2 = deepcopy(est); th -> _dsge_likelihood(e2, th)[1]), x; gradient_analytic=analytic)
+                end
                 xh, fh, cvg, outp = try
-                    fmincon_octave(fcn, x, est.lb, est.ub; options=fm_opts, grad=gfcn)
+                    fmincon_octave(fcn, x, est.lb, est.ub; options=fm_opts, grad=gfcn, gather=gather)
                 catch err
                     err isa FminconError ? throw(EstimationError(err.msg)) : rethrow()
                 end
@@ -1850,6 +1909,7 @@ function posterior_mode(est::Estimation; x0=est.x0, compute_hessian=nothing, mod
                 stage_exit = Float64(cvg)
                 msg = "fmincon (octave_sqp): cvg $cvg"
             else
+                optim_useparallel(fm_opts) && warn_once(est.model, "optim UseParallel=true: the gradient is analytic (analytic_derivation), there are no finite-difference points to evaluate in parallel; nothing is run in parallel")
                 analytic || throw(EstimationError("mode_compute=1 with Algorithm '$fm_algo': only 'active-set' (octave_sqp) and, with analytic_derivation, the default lm_feasible backend are supported"))
                 for k in keys(fm_opts)
                     k in ("MaxIter", "TolFun", "TolX", "Display", "GradObj", "Algorithm", "UseParallel") || throw(EstimationError("mode_compute=1: optim option $k is not supported by JDyn's fmincon (lm_feasible) port"))
