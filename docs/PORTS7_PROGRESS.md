@@ -12,3 +12,12 @@
 - `steady_state_introduced_nan` in steady.jl, applied after the steady-state file / steady_state_model (as evaluate_steady_state_file.m, before the residual check); `SteadyStateError.code == 24` -> linear reject(24, 0.1), nonlinear _NLReject(24, 0.1), prior command info 24. The old "any non-finite parameter" check in `solve` and the nonlinear path is gone.
 - Test: test/test_ports7.jl.
 - acceptance (single id, tag ports7): moments/fs2000_post_moments match (worker load 390 s after source change)
+
+## 3. pruned_state_space_system (AnSchorfheide_pruned_state_space)
+- `_pruned_order2/3(...; sysout)` return A,B,c,C,D,d,Varinov,Var_yi; `_p2_pruned_state_space_system` builds oo/ws struct (indx, indy, A-D, c, d, Varinov, Var_y, Var_yi, E_y, and Corr_y/Corr_yi with useautocorr); order 1 inline. Compare: acceptance run below.
+
+## 4. identification parameter_set posterior_mode/mean/median
+- `_IdCtx.posterior` getter (`_xparam_from_oo`), Ramsey_Example_estimation runs in the dev runner and writes <name>_posterior_mode_identif.mat.
+
+## 5. pfwee_learnt_in_dseries
+- First divergence (call-by-call trace against Octave, shadow sim1.m / evaluate_steady_state.m): Octave's iterate 2 of the first solve differed (c(1) 1.602799 vs 1.602783) from identical iteration-1 residual: the terminal steady state. Octave's evaluate_steady_state.m line 69-71 sets the auxiliary variables of the guess from exo_ss (guess x_aux = 1.05) before dynare_solve; JDyn's `_steady_state` did this only without a guess. With the guess aux = 1.0 the trust-region solve stopped at c = 1.687477 (|F| < tolf) instead of 1.6875 (Octave 1.687499995749786). Fix in steady.jl; dates variant now equals Octave's endo_simul to the last digit.

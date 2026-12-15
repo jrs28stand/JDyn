@@ -45,3 +45,25 @@ end
     @test (fval, info, pen) == (Inf, 24, 0.1)
     @test JDyn.log_posterior(eb, eb.x0) == -Inf
 end
+
+# evaluate_steady_state.m sets the auxiliary variables of a guess from the exogenous values before solving: the terminal steady state of
+# perfect_foresight_with_expectation_errors with dates (no bare endval block, so the guess is the initial steady state) then agrees with Octave
+@testset "pfwee with dates: the terminal steady state starts from auxiliary variables set from the exogenous" begin
+    dir = joinpath(DYNARE_SRC, "tests", "deterministic_simulations")
+    if isfile(joinpath(dir, "pfwee_learnt_in_dseries.mod"))
+        d = mktempdir()
+        for f in ("pfwee_learnt_in.inc", "pfwee_learnt_in_dseries.mod", "pfwee_learnt_in.mod")
+            cp(joinpath(dir, f), joinpath(d, f))
+        end
+        cd(d) do
+            ws = quiet(() -> JDyn.dynare("pfwee_learnt_in_dseries.mod"))
+            e = ws.oo_["endo_simul"]
+            # Octave 8.4 / Dynare 7.2 (sim1.m trace)
+            @test e[1, 2] ≈ 1.607243248235492 rtol = 1e-13
+            @test e[1, 3] ≈ 1.740382040522102 rtol = 1e-13
+            @test e[2, 2] ≈ 13.03561389462165 rtol = 1e-13
+            ws = quiet(() -> JDyn.dynare("pfwee_learnt_in.mod"))
+            @test ws.oo_["endo_simul"][1, 2] ≈ 1.607249228394059 rtol = 1e-12
+        end
+    end
+end

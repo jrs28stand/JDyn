@@ -257,7 +257,9 @@ function _steady_state(m::Model, params, guess, x; tolf=DYNARE_TOLF, algo=nothin
             throw(SteadyStateError("steady_state_model gives non-finite values for: $bad"))
         end
     else
-        y0 = guess === nothing ? fill_auxiliary(m, _initval_vector(m), x, params) : Vector{Float64}(guess)
+        # evaluate_steady_state.m (line 69): the auxiliary variables of the guess are set from the others (and the exogenous) before solving,
+        # also for a guess handed in (the terminal steady state of a perfect foresight simulation starts from the previous path's)
+        y0 = fill_auxiliary(m, guess === nothing ? _initval_vector(m) : Vector{Float64}(guess), x, params)
         all(isfinite, y0) || throw(SteadyStateError("initial guess for the steady state is not finite"))
         so = get(m.options, "steady", Dict{String,Any}())
         algo = algo === nothing ? Int(get(so, "solve_algo", solver_option(m, "solve_algo", 4))) : Int(algo)
