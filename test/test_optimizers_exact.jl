@@ -85,7 +85,7 @@ end
     @test mode.success && occursin("fminunc", mode.message)
     @test abs(mode.log_posterior - ref["log_density"]) < 1e-4
     @test maximum(abs.(mode.x - vec(ref["mode"]))) < 1e-2
-    @test_throws JDyn.EstimationError JDyn.posterior_mode(est; mode_compute=1)
+    # mode_compute=1 (the optim package's fmincon, active-set) is ported: test_r4.jl
 end
 
 @testset "osr opt_algo=3 (fminunc): same iteration and call counts as Dynare" begin

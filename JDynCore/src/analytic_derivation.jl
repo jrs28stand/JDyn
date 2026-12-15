@@ -2085,9 +2085,9 @@ end
 _ad_inv_lm(m) = octave_exact() ? oinv(Matrix{Float64}(m)) : inv(Matrix{Float64}(m))
 
 "Octave's `[V, L] = eig (M)` of a real matrix, real parts: dsyev for an exactly symmetric M, else dgeevx with balancing."
-function _oeig_real(M::Matrix{Float64})
+function _oeig_real(M::Matrix{Float64}; force::Bool=false)
     n = size(M, 1)
-    if !octave_exact() || !ref_available()
+    if !(force || octave_exact()) || !ref_available()
         F = issymmetric(M) ? eigen(Symmetric(M)) : eigen(M)
         return real.(F.values), real.(F.vectors)
     end

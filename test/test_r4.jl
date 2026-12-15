@@ -173,3 +173,91 @@ end
         @test JDyn.LYAPUNOV_FP_LOG == OCT
     end
 end
+
+# ----------------------------------------------------------------------------------------------- 6. fmincon (octave_sqp / __qp__)
+hexf(s) = reinterpret(Float64, parse(UInt64, s, base=16))
+hexvec(s) = [hexf(s[i:i+15]) for i in 1:16:length(s)-15]
+
+@testset "r4.6 fmincon: Octave's qp / sqp / glpk start, bit for bit" begin
+    dir = joinpath(@__DIR__, "ref_r4")
+    # qp_octave.m: 200 random bound-constrained QPs in the form sqp poses them (qp (x, B, c, F, g, [], [], d, C, Inf (size (d)), struct ("TolX", tol)));
+    # Octave 8.4's qp results (the __qp__ builtin, with qp.m's glpk phase 1 where the start is infeasible), as hex
+    L = readlines(joinpath(dir, "qp_cases.txt"))
+    pos = Ref(1)
+    function rdm()
+        h = split(L[pos[]]); pos[] += 1
+        r, c = parse(Int, h[2]), parse(Int, h[3])
+        A = zeros(r, c)
+        for a in 1:r
+            t = split(L[pos[]]); pos[] += 1
+            for b in 1:c
+                A[a, b] = hexf(t[b])
+            end
+        end
+        A
+    end
+    nc = parse(Int, L[1]); pos[] = 2
+    nbad = 0; maxiter = 0
+    pos[] = 2
+    for k in 1:nc
+        x = vec(rdm()); B = rdm(); c = vec(rdm()); d = vec(rdm()); C = rdm(); pO = vec(rdm()); lamO = vec(rdm())
+        h = split(L[pos[]]); pos[] += 1
+        infoO, itO = parse(Int, h[2]), parse(Int, h[3])
+        objO = rdm()[1]
+        p_, obj_, info_, lam_, it_ = JDyn.qp_octave(x, B, c, C, d)
+        ok = info_ == infoO && p_ == pO && it_ == itO && lam_ == lamO && obj_ == objO
+        nbad += !ok
+        maxiter = max(maxiter, it_)
+    end
+    @test nbad == 0
+    @test maxiter > 5                                    # the cases exercise the active-set changes, not only the first step
+    # glpk_patterns.m: the start point Octave's glpk returns for the phase-1 LP of qp.m, for random patterns of lower-only, upper-only, two-sided
+    # and absent bounds (GLPK with its presolver)
+    G = readlines(joinpath(dir, "glpk_patterns.txt"))
+    i = 1; ng = 0; bad = 0
+    while i < length(G)
+        n = parse(Int, G[i]); lo = hexvec(strip(G[i+1])); hi = hexvec(strip(G[i+2])); P = hexvec(strip(G[i+3])); i += 4
+        E = Matrix{Float64}(I, n, n)
+        lidx = findall(!=(-Inf), lo); uidx = findall(!=(Inf), hi)
+        Ain = vcat(E[lidx, :], -E[uidx, :]); bin = vcat(lo[lidx], -hi[uidx])
+        isempty(bin) && continue
+        ng += 1
+        bad += JDyn.JDynCore._fm_glpk_start(Ain, bin) == P ? 0 : 1
+    end
+    @test ng > 300 && bad == 0
+end
+
+@testset "r4.6 fmincon: mode_compute=1 (fs2000_1, numerical derivatives) follows Octave's sqp iterate by iterate" begin
+    R4_HAVE || return
+    # fs2000_1.mod's first estimation (numerical derivatives); sqp.m of Octave 8.4 traced (sqp_traced.m: x and the objective after every iteration)
+    d = mktempdir()
+    cp(joinpath(R4_DYN, "fs2000"), joinpath(d, "fs2000"))
+    cp(joinpath(R4_DYN, "optimizers"), joinpath(d, "optimizers"))
+    src = read(joinpath(d, "optimizers", "fs2000_1.mod"), String)
+    i = findfirst("  % analytical derivatives", src)[1]
+    write(joinpath(d, "optimizers", "fs2000_1num.mod"), replace(src[1:i-1] * "end\n", "  profile clear; profile on;\n" => "", "  @#include \"optimizer_function_count.inc\"\n" => ""))
+    tr = readlines(joinpath(@__DIR__, "ref_r4", "fs2000_1num_sqp_trace.txt"))
+    iters = [split(l) for l in tr if !startswith(l, "SQPEND") && !startswith(l, "MODE")]
+    end_line = first(l for l in tr if startswith(l, "SQPEND"))
+    dbg = Any[]
+    JDyn.JDynCore.FMINCON_DEBUG[] = dbg
+    ws = try
+        cd(joinpath(d, "optimizers")) do
+            quiet4(() -> redirect_stdout(devnull) do
+                JDyn.dynare("fs2000_1num.mod"; replicate_dynare_bugs=true, random=:octave)
+            end)
+        end
+    finally
+        JDyn.JDynCore.FMINCON_DEBUG[] = nothing
+    end
+    @test length(dbg) == length(iters) == 26
+    for (k, (x, obj, B, alpha, qinfo)) in enumerate(dbg)
+        @test x == hexvec(iters[k][1])
+        @test obj == hexf(iters[k][2])
+        qinfo == 0 || @test false
+    end
+    @test vec(ws.oo_.posterior.optimization.mode) == hexvec(iters[end][1])      # sqp stops at info 104 before accepting its last trial point
+    oi = ws.oo_.posterior.optimization.optimization_info
+    @test oi.exitflag == 2                                 # sqp info 104 (step shorter than TolX): fmincon's cvg 2
+    @test occursin("iter=27 nf=137 info=104", end_line)
+end

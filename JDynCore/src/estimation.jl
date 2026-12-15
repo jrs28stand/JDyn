@@ -1734,7 +1734,7 @@ function laplace(est::Estimation, theta::AbstractVector, invhess::AbstractMatrix
 end
 
 # optim options of each mode_compute, as dynare_minimize_objective.m reads them ("verbosity"/"SaveFiles": display only)
-const _OPTIM_KEYS = Dict(0 => String[], 1 => ["MaxIter", "TolFun", "TolX", "Display", "GradObj"], 4 => ["MaxIter", "TolFun", "NumgradEpsilon", "NumgradAlgorithm", "verbosity", "SaveFiles"],
+const _OPTIM_KEYS = Dict(0 => String[], 1 => ["MaxIter", "TolFun", "TolX", "Display", "GradObj", "MaxFunEvals", "Algorithm", "FinDiffType", "FinDiffRelStep", "TypicalX", "UseParallel"], 4 => ["MaxIter", "TolFun", "NumgradEpsilon", "NumgradAlgorithm", "verbosity", "SaveFiles"],
     5 => ["MaxIter", "Hessian", "robust", "TolFun", "TolGstep", "TolGstepRel", "verbosity", "SaveFiles"],
     3 => ["MaxIter", "MaxFunEvals", "TolFun", "TolX", "Display", "FinDiffType", "AutoScaling", "TypicalX", "FunValCheck"],
     7 => ["MaxIter", "MaxFunEvals", "TolFun", "TolX", "Display"],
@@ -1768,11 +1768,13 @@ Laplace approximation as `dynare_estimation_1.m`. `mode_compute=0` only evaluate
 - 4: `csminwel` (numerical gradient, BFGS, the penalty objective of `penalty_objective_function.m`, `csminwel.tolerance.f`
   1e-7, `gradient_epsilon` 1e-6, initial inverse Hessian 1e-4 I);
 - 5 (Dynare's default): `newrat` (src/optimizers.jl), Dynare's iterates;
+- 1: the optim package's `fmincon` with Algorithm active-set (Octave's `sqp` / `__qp__`, src/fmincon_octave.jl), or with analytic_derivation its default
+  backend lm_feasible (src/analytic_derivation.jl);
 - 3: Octave's `fminunc` (src/fminunc_octave.jl; Dynare's options MaxFunEvals 100000, TolFun 1e-8, TolX 1e-6);
 - 7: Octave's `fminsearch` (src/fminsearch_octave.jl; Dynare's options MaxIter 6000, MaxFunEvals 1e6, TolFun 1e-8, TolX 1e-6);
 - 8: Dynare's `simplex_optimization_routine`;
 - 9: Dynare's `cmaes.m` (src/cmaes_dynare.jl; random: `rng`, with an `OctaveRNG` seeded as Dynare's it replays Dynare's run under Octave).
-Other values (1: Octave's optim `fmincon`, 12, 13: MATLAB toolboxes; Dynare's 2, 6, 10, 101, 102) raise an `EstimationError`.
+Other values (12, 13: MATLAB toolboxes; Dynare's 2, 6, 10, 101, 102) raise an `EstimationError`.
 `maxiter`, `tol` and `epsilon` override the optimiser's `MaxIter`, `TolFun` and gradient step.
 """
 function posterior_mode(est::Estimation; x0=est.x0, compute_hessian=nothing, mode_compute=est.options["mode_compute"],
@@ -1803,7 +1805,7 @@ function posterior_mode(est::Estimation; x0=est.x0, compute_hessian=nothing, mod
         t_stage = time()
         stage_exit = NaN
         allowed = mode_compute == -1 ? String[] : get(_OPTIM_KEYS, mode_compute, nothing)
-        allowed === nothing && throw(EstimationError("mode_compute=$mode_compute is not implemented (0, 1 fmincon with analytic_derivation, 2 annealing, 3 fminunc, 4 csminwel, 5 newrat, 7 fminsearch, 8 simplex, 9 cmaes, 10 simpsa, 101 solvopt are)"))
+        allowed === nothing && throw(EstimationError("mode_compute=$mode_compute is not implemented (0, 1 fmincon, 2 annealing, 3 fminunc, 4 csminwel, 5 newrat, 7 fminsearch, 8 simplex, 9 cmaes, 10 simpsa, 101 solvopt are)"))
         for k in (mode_compute == -1 ? () : keys(opt))
             # dynare_minimize_objective.m: an option the optimiser does not read (e.g. NumgradAlgorithm with newrat) only draws a warning
             k in allowed || @warn "optim option $k is not used by mode_compute=$mode_compute (Dynare warns 'Unknown option' and goes on; used: $(join(allowed, ", ")))"
@@ -1823,22 +1825,44 @@ function posterior_mode(est::Estimation; x0=est.x0, compute_hessian=nothing, mod
                 msg = haskey(outs[4], "message") ? string(outs[4]["message"]) : "user optimiser"
             end
         elseif mode_compute == 1
-            # Dynare under Octave: the optim package's fmincon. With analytic_derivation dynare_minimize_objective.m replaces the
-            # options by optimset('GradObj','on','TolX',1e-7): the default backend lm_feasible with the analytic gradient
-            # (src/analytic_derivation.jl); without it the active-set backend (octave_sqp / __qp__), which is not ported
-            analytic || throw(EstimationError("mode_compute=1 without analytic_derivation (the optim package's fmincon with Algorithm active-set, octave_sqp) is not supported"))
-            for k in keys(opt)
-                k in ("MaxIter", "TolFun", "TolX", "Display") || throw(EstimationError("mode_compute=1: optim option $k is not supported by JDyn's fmincon (lm_feasible) port"))
+            # Dynare under Octave (dynare_minimize_objective.m, case 1): the optim package's fmincon with optimset('display','iter',
+            # 'MaxFunEvals',100000,'TolFun',1e-8,'TolX',1e-6,'Algorithm','active-set') = the octave_sqp backend (Octave's sqp / __qp__ and
+            # __dfdp__'s finite differences: src/fmincon_octave.jl). With analytic_derivation the options are replaced by
+            # optimset('GradObj','on','TolX',1e-7), so the default backend lm_feasible runs with the analytic gradient (src/analytic_derivation.jl);
+            # the user's optim_opt are merged in either way (Algorithm 'active-set' then selects octave_sqp with the analytic gradient)
+            fm_opts = analytic ? Dict{String,Any}("GradObj" => "on", "TolX" => 1e-7) :
+                Dict{String,Any}("Display" => "iter", "MaxFunEvals" => 100000, "TolFun" => 1e-8, "TolX" => 1e-6, "Algorithm" => "active-set")
+            for (k, v) in opt
+                fm_opts[k] = v
             end
+            fm_algo = lowercase(string(get(fm_opts, "Algorithm", "lm_feasible")))
             fcn = th -> _dsge_likelihood(est, th)[1]
-            gfcn = th -> objective_score(est, th)[4]
-            xh, fh, cvg, it_, nobjf_ = fmincon_lm_feasible(fcn, gfcn, x, est.lb, est.ub; ftol=Float64(get(opt, "TolFun", 1e-6)),
-                maxiter=get(opt, "MaxIter", nothing))
-            x = xh
-            iters = it_; nfev = nobjf_
-            success = cvg > 0
-            stage_exit = Float64(cvg)
-            msg = "fmincon (lm_feasible): cvg $cvg"
+            if fm_algo == "active-set"
+                gfcn = analytic ? (th -> objective_score(est, th)[4]) : nothing
+                xh, fh, cvg, outp = try
+                    fmincon_octave(fcn, x, est.lb, est.ub; options=fm_opts, grad=gfcn)
+                catch err
+                    err isa FminconError ? throw(EstimationError(err.msg)) : rethrow()
+                end
+                x = xh
+                iters = outp.niter; nfev = outp.nobjf
+                success = cvg > 0
+                stage_exit = Float64(cvg)
+                msg = "fmincon (octave_sqp): cvg $cvg"
+            else
+                analytic || throw(EstimationError("mode_compute=1 with Algorithm '$fm_algo': only 'active-set' (octave_sqp) and, with analytic_derivation, the default lm_feasible backend are supported"))
+                for k in keys(fm_opts)
+                    k in ("MaxIter", "TolFun", "TolX", "Display", "GradObj", "Algorithm", "UseParallel") || throw(EstimationError("mode_compute=1: optim option $k is not supported by JDyn's fmincon (lm_feasible) port"))
+                end
+                gfcn = th -> objective_score(est, th)[4]
+                xh, fh, cvg, it_, nobjf_ = fmincon_lm_feasible(fcn, gfcn, x, est.lb, est.ub; ftol=Float64(get(fm_opts, "TolFun", 1e-6)),
+                    maxiter=get(fm_opts, "MaxIter", nothing))
+                x = xh
+                iters = it_; nfev = nobjf_
+                success = cvg > 0
+                stage_exit = Float64(cvg)
+                msg = "fmincon (lm_feasible): cvg $cvg"
+            end
         elseif mode_compute == 4
             fcn = th -> (r = _dsge_likelihood(est, th); (r[1], r[2], r[3]))
             # analytic_derivation: csminwel1(..., analytic_grad = 1, ...): the gradient is dsge_likelihood's DLIK (src/analytic_derivation.jl)
