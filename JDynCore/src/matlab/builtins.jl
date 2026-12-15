@@ -46,26 +46,24 @@ function _mround(x::Float64)
     t = trunc(x)
     t + sign(x) * (abs(x - t) >= 0.5)
 end
-_mgamma(x::Float64) = (x <= 0 && x == round(x)) ? (x == 0 ? Inf : NaN) : SpecialFunctions.gamma(x)
-_mgammaln(x::Float64) = x < 0 ? _cplx() : (x == 0 ? Inf : SpecialFunctions.loggamma(x))
+# Octave 8.4's gamma (lo-specfun.cc xgamma: +-Inf at +-0, Inf at the negative integers and at +-Inf, else std::tgamma) and gammaln (std::lgamma)
+_mgamma(x::Float64) = _ogamma(x)
+_mgammaln(x::Float64) = x < 0 ? _cplx() : (x == 0 ? Inf : _glgamma(x))
 _ndtri(p::Float64) = (p < 0 || p > 1) ? NaN : sqrt(2.0) * SpecialFunctions.erfinv(2p - 1)
 _msign(x::Float64) = isnan(x) ? NaN : Float64(sign(x))
 "Julia's sin/cos/tan throw a DomainError at ±Inf; MATLAB returns NaN (a real result, not a complex one)."
 _periodic(f) = x -> isinf(x) ? NaN : f(x)
 # Octave's sin/cos/tan are glibc's; Julia's differ in the last bit for some arguments (traced in fsolve with Updating on, r6)
-_gsin(x::Float64) = ccall(:sin, Float64, (Float64,), x)
-_gcos(x::Float64) = ccall(:cos, Float64, (Float64,), x)
-_gtan(x::Float64) = ccall(:tan, Float64, (Float64,), x)
-_gsin(x) = sin(x); _gcos(x) = cos(x); _gtan(x) = tan(x)
+# _gsin, _gcos, _gtan and the other elementary functions: src/glibc_math.jl
 
 # exp, log, log2, log10 are glibc's, as Octave's (src/octave_arith.jl); Julia's differ in the last bit for some arguments
 for (n, f) in Dict("exp" => (x -> _mexp(x)), "log" => (x -> _mlog(x)), "log2" => (x -> _mlog2(x)), "log10" => (x -> _mlog10(x)), "sqrt" => sqrt, "abs" => abs,
                    "sign" => _msign, "floor" => floor, "ceil" => ceil, "fix" => trunc, "round" => _mround,
-                   "sin" => _periodic(_gsin), "cos" => _periodic(_gcos), "tan" => _periodic(_gtan), "asin" => asin, "acos" => acos, "atan" => atan,
-                   "sinh" => sinh, "cosh" => cosh, "tanh" => tanh, "asinh" => asinh, "acosh" => acosh,
-                   "atanh" => atanh, "gamma" => _mgamma, "gammaln" => _mgammaln,
-                   "erf" => SpecialFunctions.erf, "erfc" => SpecialFunctions.erfc,
-                   "log1p" => log1p, "expm1" => expm1,
+                   "sin" => _periodic(_msin), "cos" => _periodic(_mcos), "tan" => _periodic(_mtan), "asin" => _masin, "acos" => _macos, "atan" => _matan,
+                   "sinh" => _msinh, "cosh" => _mcosh, "tanh" => _mtanh, "asinh" => _masinh, "acosh" => _macosh,
+                   "atanh" => _matanh, "gamma" => _mgamma, "gammaln" => _mgammaln,
+                   "erf" => _merf, "erfc" => _merfc,
+                   "log1p" => _mlog1p, "expm1" => _mexpm1,
                    "real" => identity, "conj" => identity, "uplus" => identity,
                    "factorial" => (x -> round(_mgamma(x + 1))))
     _elem!(n, f)
@@ -76,7 +74,7 @@ end
 for (n, f) in Dict("plus" => plus, "minus" => minus, "times" => times, "rdivide" => rdivide, "ldivide" => ldivide,
                    "power" => power, "mtimes" => mtimes, "mrdivide" => mrdivide, "mldivide" => mldivide, "mpower" => mpower,
                    "lt" => mlt, "gt" => mgt, "le" => mle, "ge" => mge, "eq" => meq, "ne" => mne, "and" => el_and, "or" => el_or,
-                   "atan2" => ((a, b) -> _ew(atan, a, b)), "hypot" => ((a, b) -> _ew(hypot, a, b)))
+                   "atan2" => ((a, b) -> _ew(_gatan2, a, b)), "hypot" => ((a, b) -> _ew(_ghypot, a, b)))
     BUILTINS[n] = (I, a, nout) -> (_nargs(a, 2, 2, n); f(a[1], a[2]))
 end
 
@@ -173,7 +171,7 @@ bi!("rem") do I, a, nout
 end
 BUILTINS["lgamma"] = BUILTINS["gammaln"]
 BUILTINS["ln"] = BUILTINS["log"]
-BUILTINS["cbrt"] = (I, a, nout) -> _apply_elem(cbrt, a[1])
+BUILTINS["cbrt"] = (I, a, nout) -> _apply_elem(_mcbrt, a[1])
 BUILTINS["beta"] = (I, a, nout) -> _ew((p, q) -> SpecialFunctions.beta(p, q), a[1], a[2])
 BUILTINS["betaln"] = (I, a, nout) -> _ew((p, q) -> SpecialFunctions.logbeta(p, q), a[1], a[2])
 
@@ -188,12 +186,39 @@ bi!("run") do I, a, nout
     Any[]
 end
 
+# Octave 8.4's nthroot.m, statement for statement (cbrt for 3 and -3, the power formula, and its "correction" step
+# y = ((n-1)*y + x ./ y.^(n-1)) / n with non-finite results replaced by x)
+function _nthroot(x, n::Float64)
+    if n == 3
+        return _apply_elem(_mcbrt, x)
+    elseif n == -3
+        return rdivide(1.0, _apply_elem(_mcbrt, x))
+    elseif n < 0
+        return rdivide(1.0, _nthroot(x, -n))
+    end
+    integer_n = n == trunc(n)
+    if integer_n && mod(n, 2) == 1
+        y = times(power(_apply_elem(abs, x), 1 / n), _apply_elem(_msign, x))
+    elseif any(<(0), farr(x))
+        merr("nthroot: N must be an odd integer if X contains negative values")
+    else
+        y = power(x, 1 / n)
+    end
+    if integer_n && n > 0 && isfinite(n)
+        yv = farr(y)
+        if length(yv) == 1 && yv[1] == 0
+            # no correction (it would divide by zero, bug #43492)
+        else
+            y = rdivide(plus(times(n - 1, y), rdivide(x, power(y, n - 1))), n)
+            y = _ew((yy, xx) -> isfinite(yy) ? yy : xx, y, x)
+        end
+    end
+    y
+end
 bi!("nthroot") do I, a, nout
     _nargs(a, 2, 2, "nthroot")
-    x, n = farr(a[1]), scalar(a[2])
-    n != round(n) && merr("nthroot: N must be an integer")
-    (mod(n, 2) == 0 && any(<(0), x)) && merr("nthroot: negative X with even N")
-    ret(sign.(x) .* abs.(x) .^ (1.0 / n))
+    (length(farr(a[2])) == 1 && scalar(a[2]) != 0) || merr("nthroot: N must be a real nonzero scalar")
+    _nthroot(a[1], Float64(scalar(a[2])))
 end
 
 "Dimension to reduce along (1 or 2): argument k if given, else the first non-singleton one; nothing if > 2."
@@ -574,8 +599,7 @@ bi!("normpdf") do I, a, nout
     # the statistics package 1.6.3's normpdf.m (what Dynare uses under Octave): stdnormal_pdf((x - mu) / sigma) / sigma with
     # stdnormal_pdf(x) = (2*pi)^(-1/2) * exp(-x.^2/2) (glibc pow and exp); NaN where mu is infinite or sigma not in (0, Inf)
     x, m, s = farr(a[1]), farr(mu), farr(sg)
-    c = _mpow(2 * Float64(pi), -0.5)
-    f(xi, mi, si) = (isinf(mi) || !(si > 0) || !(si < Inf)) ? NaN : (c * _mexp(-(_mpow(Float64((xi - mi) / si), 2.0)) / 2)) / si
+    f(xi, mi, si) = (isinf(mi) || !(si > 0) || !(si < Inf)) ? NaN : _std_normpdf(Float64((xi - mi) / si)) / si
     ret(length(m) == 1 && length(s) == 1 ? f.(x, m[1], s[1]) : f.(x, m, s))
 end
 bi!("norminv") do I, a, nout
