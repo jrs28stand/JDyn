@@ -187,7 +187,7 @@ function solve_linear_re_reduction(fm, f0, fp, fu, lli::AbstractMatrix{<:Integer
     oct = octave_exact()
     local Q = nothing
     if ns > 0
-        Q = oct ? oqr_q(jac[:, S.index_s]) : Matrix{Float64}(qr(jac[:, S.index_s]).Q)
+        Q = oct ? oqr_q(jac[:, S.index_s]) : qr(jac[:, S.index_s]).Q
         aa = oct ? omtimes(Q, jac; ta=true) : Q' * jac
     else
         aa = jac
@@ -230,4 +230,75 @@ function solve_linear_re_reduction(fm, f0, fp, fu, lli::AbstractMatrix{<:Integer
     end
     G[ov, sv] = ghx
     G, H, ComplexF64[], (gx=Matrix{Float64}(gx), hx=Matrix{Float64}(hx), sdim=0, edim=0, nd=S.nd, full_rank=true, backward=false, reduced=true)
+end
+
+# ------------------------------------------------------------------------------------------ order 2 on Dynare's MATLAB path
+"""
+    second_order_dynare(m, sol::FirstOrderSolution) -> Dict
+
+`dyn_second_order_solver.m`: the second-order terms `ghxx`, `ghxu`, `ghuu`, `ghs2` and `fuu` from a first-order solution (here the one of the
+cycle / logarithmic reduction; Dynare's MATLAB path, which the k-order library cannot start from). The Hessian is dense in the
+decision-rule order, and `ghxx` solves `A X + B X (C kron C) = rhs` (Dynare's `gensylv(2, A, B, C, rhs)`) as one dense linear system.
+"""
+function second_order_dynare(m::Model, sol::FirstOrderSolution)
+    n, nx = m.n_endo, m.n_exo
+    n_exo_det(m) > 0 && throw(ModelError("stoch_simul: dr=cycle_reduction / logarithmic_reduction at order 2 is not ported with varexo_det"))
+    lli = m.lead_lag_incidence
+    any(>(0), lli[:, 1]) || throw(ModelError("2nd and 3rd order approximation not implemented for purely forward models (to circumvent this restriction, add a backward-looking dummy equation of the form: junk=0.9*junk(-1))"))
+    any(>(0), lli[:, 3]) || throw(ModelError("2nd and 3rd order approximation not implemented for purely backward models (to circumvent this restriction, add a forward-looking dummy equation of the form: junk=0.9*junk(+1))"))
+    ov, sv, cnt = dr_ordering(lli)
+    nstatic, npred, nboth, nfwrd = cnt.nstatic, cnt.npred, cnt.nboth, cnt.nfwrd
+    nspred, nsfwrd = npred + nboth, nboth + nfwrd
+    ghx = Matrix{Float64}(sol.G[ov, sv]); ghu = Matrix{Float64}(sol.H[ov, :])
+    g1 = sol.jacobian
+    klag = nstatic .+ (1:nspred)
+    kcurr = findall(>(0), lli[ov, 2])
+    klead = nstatic + npred .+ (1:nsfwrd)
+    ilag, icurr, ilead = ov[klag], n .+ ov[kcurr], 2n .+ ov[klead]
+    kk1 = vcat(ilag, icurr, ilead, 3n .+ (1:nx))
+    # the Hessian as dense matrices of the model's columns [y(-1), y, y(+1), u]: H[eq] (nk x nk), symmetric
+    nk = 3n + nx
+    r, c, v = dynamic_sparse_derivs(m, 2, repeat(sol.ys, 3), exo_steady(m), sol.params, sol.ys)
+    all(isfinite, v) || throw(ModelError("The Hessian of the dynamic model used for second order solutions must not contain Inf or NaN"))
+    Hs = [zeros(nk, nk) for _ in 1:n]
+    for k in eachindex(r)
+        a, b = c[k, 1], c[k, 2]
+        Hs[r[k]][a, b] += v[k]
+        a != b && (Hs[r[k]][b, a] += v[k])
+    end
+    quad(Z1, Z2, rows) = [Z1' * Hs[eq][rows, rows] * Z2 for eq in 1:n]      # Z1' H Z2 per equation
+    A = zeros(n, n)
+    A[:, kcurr] = g1[:, icurr]
+    A[:, klag] += g1[:, ilead] * ghx[klead, :]
+    B = zeros(n, n)
+    B[:, nstatic+npred+1:end] = g1[:, ilead]
+    C = ghx[klag, :]
+    zx = vcat(Matrix{Float64}(I, nspred, nspred), ghx[kcurr, :], ghx[klead, :] * ghx[klag, :], zeros(nx, nspred))
+    zu = vcat(zeros(nspred, nx), ghu[kcurr, :], ghx[klead, :] * ghu[klag, :], Matrix{Float64}(I, nx, nx))
+    # ghxx: A X + B X kron(C, C) = -rhs
+    rhs = -reduce(vcat, [permutedims(vec(M)) for M in quad(zx, zx, kk1)])
+    K = kron(C, C)
+    nunk = n * size(K, 1)
+    nunk > 8000 && throw(ModelError("stoch_simul: dr=cycle_reduction / logarithmic_reduction at order 2: the second-order system has $nunk unknowns, more than JDyn's dense solver of dyn_second_order_solver.m's gensylv takes (8000)"))
+    Mx = kron(Matrix{Float64}(I, size(K, 1), size(K, 1)), A) + kron(permutedims(K), B)
+    ghxx = reshape(Mx \ vec(rhs), n, size(K, 1))
+    # ghxu
+    abc = ghxx * kron(ghx[klag, :], ghu[klag, :])
+    rhs0 = reduce(vcat, [permutedims(vec(permutedims(M))) for M in quad(zx, zu, kk1)])
+    ghxu = A \ (-rhs0 - B * abc)
+    # ghuu
+    rhsuu = reduce(vcat, [permutedims(vec(M)) for M in quad(zu, zu, kk1)])
+    B1 = (B * ghxx) * kron(ghu[klag, :], ghu[klag, :])
+    ghuu = A \ (-rhsuu - B1)
+    # ghs2
+    LHS = zeros(n, n)
+    LHS[:, kcurr] = g1[:, icurr]
+    E = Matrix{Float64}(I, n, n)
+    O1 = zeros(n, nstatic); O2 = zeros(n, nfwrd)
+    RHS = g1[:, ilead] * ghuu[klead, :] + reduce(vcat, [permutedims(vec(M)) for M in quad(ghu[klead, :], ghu[klead, :], ilead)])
+    LHS += g1[:, ilead] * (E[klead, :] + hcat(O1[klead, :], ghx[klead, :], O2[klead, :]))
+    fuu = RHS * vec(m.Sigma_e)
+    ghs2 = LHS \ (-fuu)
+    Dict{String,Any}("ys" => sol.ys, "order_var" => ov, "state_var" => sv, "ghx" => ghx, "ghu" => ghu, "ghxx" => ghxx, "ghxu" => ghxu,
+                     "ghuu" => ghuu, "ghs2" => ghs2, "fuu" => fuu, "order" => 2, "params" => copy(sol.params))
 end

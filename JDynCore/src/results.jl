@@ -543,16 +543,17 @@ function _stoch_simul(ws, m, oo, var_list, shocks, rng)
         dr, p, eigv = solved
     else
         red = _reduction_spec(ws, order)
-        red !== nothing && order >= 2 && throw(ModelError("stoch_simul: dr=$(red.kind)_reduction at order $order needs Dynare's MATLAB second-order solver (dyn_second_order_solver.m), which JDyn has not ported; the command is refused rather than solved with QZ"))
+        red !== nothing && _optb(ws, "pruning", false) && order >= 2 && throw(ModelError("stoch_simul: pruning with dr=$(red.kind)_reduction at order 2 is not supported by JDyn"))
         sol = first_order(m; reduction=red)       # also gives dr.eigval, which Dynare's resol stores at every order
         dr, p = (order == 1 && !kos) ? (as_dr(sol), sol.params) :
+                red !== nothing ? (d = second_order_dynare(m, sol); (d, d["params"])) :       # Dynare's MATLAB path from the reduction's first-order solution
                 (d = k_order(m; order=order, pruning=pruning); (d, d["params"]))
         eigv = sol.eigenvalues
     end
     _store_params!(ws, p)
     _store_dr!(oo, dr, m.n_endo; sol=sol, kos=kos && solved === nothing)
     if solved === nothing && !kos
-        order == 2 && (oo.dr.fuu = _col(_dr_fuu(m, dr, sol.jacobian)))
+        order == 2 && (oo.dr.fuu = _col(haskey(dr, "fuu") ? dr["fuu"] : _dr_fuu(m, dr, sol.jacobian)))
         n_exo_det(m) > 0 && _store_exo_det_dr!(oo.dr, m, dr)
     end
     if sol !== nothing && get(sol.extra, :reduced, false) === true
