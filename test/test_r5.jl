@@ -176,3 +176,28 @@ end
         end
     end
 end
+
+# discretionary_policy_1.m starts every solve from its persistent Hold: two successive statements (the second converges in 1 iteration from
+# the first one's solution and differs from it by rounding of 1e-8, as in Octave), then another parameterisation (Octave 8.4 / Dynare 7.2, the
+# engine instrumented to print `iter`; test/ref_r5/dennis_dp_twice.mod)
+@testset "r5: discretionary_policy warm start (Hold)" begin
+    d = mktempdir()
+    cd(d) do
+        cp(joinpath(@__DIR__, "ref_r5", "dennis_dp_twice.mod"), "dp.mod")
+        ws = quiet5(() -> JDyn.dynare("dp.mod"))
+        @test ws.model.cache[:dp_iterations] == [11, 1, 9]
+        ref = Dict(
+            "d1" => ([-0.22752321254235566, -0.41332201860982498, 0.18527192644102877, 0.30878654406838135, 0.12983003042948921],
+                     [0.53314598001840119, -0.25031897651851209, -0.43414024304843679, 0.27643292825260529, 0.039107852180445782]),
+            "d2" => ([-0.2275232080134082, -0.41332201246586642, 0.18527192780189541, 0.30878654633649238, 0.12983003566620344],
+                     [0.53314596237342593, -0.25031898308481726, -0.43414024051076305, 0.27643293248206147, 0.039107843922358124]),
+            "d3" => ([-0.22701293874845163, -0.39659095782275378, 0.18780193850226123, 0.31300323083710202, 0.14487441650907212],
+                     [0.52324652197671495, -0.24483606864906299, -0.43286832760964518, 0.27855278731725786, 0.043742816424033937]))
+        for k in ("d1", "d2", "d3")
+            dr = ws.vars[k]
+            @test vec(dr["ghx"]) ≈ ref[k][1] rtol = 1e-14
+            @test vec(dr["ghu"])[1:5] ≈ ref[k][2] rtol = 1e-14
+        end
+        @test !isapprox(vec(ws.vars["d2"]["ghx"]), vec(ws.vars["d1"]["ghx"]); rtol=1e-12)      # the warm start is visible: the second differs from the first by ~1e-8
+    end
+end

@@ -904,6 +904,7 @@ function discretionary_policy(m::Model; params=nothing, tol=nothing, maxit=nothi
     H, G, info, it = discretionary_policy_engine(J[:, 1:n], J[:, n+1:2n], J[:, 2n+1:3n], J[:, 3n+1:end], Wm, instr_id, beta, maxit, tol, qz, Hold)
     info != 0 && throw(DiscretionaryPolicyError(get(_DP_MESSAGES, info, "discretionary_policy failed (info $info)"), info))
     m.cache[:dp_Hold] = H
+    push!(get!(() -> Int[], m.cache, :dp_iterations), it)          # the iterations of each solve (discretionary_policy_engine.m's iter), for tests
     order_var, state_var, _ = dr_ordering(m.lead_lag_incidence)
     ghx = get(m.info, "maximum_endo_lag", 0) > 0 ? H[order_var, state_var] : zeros(n, 0)
     dr = Dict{String,Any}("ys" => ys, "order_var" => order_var, "state_var" => state_var, "ghx" => ghx, "ghu" => G[order_var, :],
