@@ -302,26 +302,63 @@ function _ambient_reduction(m::Model)
     nothing
 end
 
+# identification (and any other statement that is not run under `_with_options`) reads the persisted options_.aim_solver through this
+# override (set by the statement, `with_aim_solver`): Dynare's resol reads the global options_ whoever calls it.
+const _AIM_OVERRIDE = Ref{Union{Nothing,Bool}}(nothing)
+function with_aim_solver(f, on::Bool)
+    prev = _AIM_OVERRIDE[]
+    _AIM_OVERRIDE[] = on
+    try
+        return f()
+    finally
+        _AIM_OVERRIDE[] = prev
+    end
+end
+
+"""
+Whether the statement that is running solves with the AIM solver (options_.aim_solver, `dr=aim`; stochastic_solvers.m calls
+AIM_first_order_solver.m in place of dyn_first_order_solver.m at order 1, except for `check`). Dynare's errors come with it: aim_solver at
+order >= 2 (stochastic_solvers.m l.60; a linear model, whose Hessian is zero, is solved at order 1) and with k_order_solver (k_order_pert.m l.33).
+"""
+function _ambient_aim(m::Model)
+    ov = _AIM_OVERRIDE[]
+    ov === nothing || return ov
+    for kind in ("stoch_simul", "estimation", "osr", "ramsey_policy", "calib_smoother")
+        o = get(m.options, kind, nothing)
+        o isa AbstractDict || continue
+        flag(k) = (v = get(o, k, false); v === true || (v isa Real && v != 0))
+        flag("aim_solver") || return false
+        ordr = get(o, "order", 1); ordr isa Real || (ordr = 1)
+        local_order = (ordr != 1 && _hessian_eq_zero_dynare(m)) ? 1 : ordr
+        local_order > 1 && throw(ModelError("Option \"aim_solver\" is incompatible with order >= 2"))
+        flag("k_order_solver") && throw(ModelError("Option aim_solver is not compatible with k_order_solver"))
+        return true
+    end
+    false
+end
+
 """
     first_order(m; ys=nothing, params=nothing, qz_criterium=nothing, loglinear=nothing) -> FirstOrderSolution
 
 First-order solution at the steady state (computed unless `ys` is given). `qz_criterium` and
 `loglinear` default to the values set in the .mod file (`stoch_simul`, `check`, `estimation`).
 """
-function first_order(m::Model; ys=nothing, params=nothing, qz_criterium=nothing, loglinear=nothing, store_hold::Bool=true, reduction=:ambient)
+function first_order(m::Model; ys=nothing, params=nothing, qz_criterium=nothing, loglinear=nothing, store_hold::Bool=true, reduction=:ambient, aim=:auto)
     # compute_decision_rules.m: options_.discretionary_policy replaces the solver by discretionary_policy_1 (which keeps the previous
     # solution as the starting point of the next one: no solve may be made that Dynare does not make)
     is_discretionary(m) && return _first_order_discretion(m, params, qz_criterium, store_hold)
     so = stoch_options(m)
     # dr=cycle_reduction / logarithmic_reduction: `reduction=:ambient` is what the running statement's options_ say (dyn_first_order_solver.m
     # reads options_ whoever calls resol); stoch_simul passes its own spec and check passes `nothing` (resol(1): task 1 keeps QZ)
+    # aim_solver: `aim=:auto` follows the statement's options_ when the reduction does (`check` and the QZ-only callers pass reduction=nothing)
+    aim === :auto && (aim = reduction === :ambient ? _ambient_aim(m) : false)
     reduction === :ambient && (reduction = _ambient_reduction(m))
     loglinear = loglinear === nothing ? get(so, "loglinear", false) == true : loglinear
     # solver choices: the preprocessor writes dr=cycle_reduction as dr_cycle_reduction=true, etc. (pydyn looked
     # for a "dr" key that the JSON never has, so it missed them). The solution is the same up to the
     # solver's tolerance, except for partial_information, which solves a different problem.
     # (dr=cycle_reduction / logarithmic_reduction are honoured by stoch_simul through `reduction=`; other callers solve with QZ)
-    for key in ("partial_information", "aim_solver", "dr", "sylvester", "sylvester_fixed_point_tol")
+    for key in ("partial_information", "dr", "sylvester", "sylvester_fixed_point_tol")
         (haskey(so, key) && so[key] !== false) && warn_once(m, "the .mod file sets $key: JDyn always uses its QZ-based solver")
     end
     if ys === nothing
@@ -348,7 +385,11 @@ function first_order(m::Model; ys=nothing, params=nothing, qz_criterium=nothing,
     lli = m.lead_lag_incidence
     dflt() = solve_linear_re(fm, f0, fp, fu; qz_criterium=JDynCore.qz_criterium(m, qz_criterium),
                              qz_zero_threshold=JDynCore.qz_zero_threshold(m), lag=lli[:, 1] .> 0, lead=lli[:, 3] .> 0)
-    G, H, eig, extra = if reduction !== nothing
+    G, H, eig, extra = if aim === true
+        # AIM_first_order_solver.m (src/aim.jl); the preprocessor's aim_solver is always at order 1 here (errors above)
+        n_exo_det(m) > 0 && throw(ModelError("aim_solver with varexo_det: stochastic_solvers.m reads dr.gx, which the AIM solver does not set (invalid use of undefined value)"))
+        aim_first_order(fm, f0, fp, fu, lli, JDynCore.qz_criterium(m, qz_criterium); replicate=any(k -> (o = get(m.options, k, nothing); o isa AbstractDict && get(o, "replicate_dynare_bugs", false) == true), ("stoch_simul", "estimation", "osr", "ramsey_policy", "calib_smoother", "options_")))
+    elseif reduction !== nothing
         # dr=cycle_reduction / logarithmic_reduction (src/reduction.jl): no QZ, no eigenvalues
         try
             solve_linear_re_reduction(fm, f0, fp, fu, lli, reduction)

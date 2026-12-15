@@ -2442,7 +2442,17 @@ function _identification_statement!(ws, st, rng)
     end
     r = rng === nothing ? dynare_rng(ws) : rng
     texon = (haskey(opts, "tex") ? _mval(opts["tex"]) : haskey(opts, "TeX") ? _mval(opts["TeX"]) : _optb(ws, "TeX", false)) != false
-    _identification_run!(m, st; rng=r, warn=msg -> warn_once(m, "identification: " * msg), tex=texon,
-                         posterior=(kind, est) -> _xparam_from_oo(ws, est, "posterior_", kind))
+    # dynare_resolve -> resol reads the persisted options_.aim_solver, so identification solves with AIM when it is set (and stops at order >= 2
+    # or with k_order_solver, stochastic_solvers.m l.60 and k_order_pert.m l.33; run.m sets k_order_solver for order = 3)
+    aim = _optb(ws, "aim_solver", false)
+    if aim
+        ord = _num_of(get(opts, "order", 1))
+        (isnan(ord) ? 1 : ord) > 1 && throw(ModelError("Option \"aim_solver\" is incompatible with order >= 2"))
+        _optb(ws, "k_order_solver", false) && throw(ModelError("Option aim_solver is not compatible with k_order_solver"))
+    end
+    with_aim_solver(aim) do
+        _identification_run!(m, st; rng=r, warn=msg -> warn_once(m, "identification: " * msg), tex=texon,
+                             posterior=(kind, est) -> _xparam_from_oo(ws, est, "posterior_", kind))
+    end
     nothing
 end

@@ -1145,6 +1145,7 @@ function _resol_dr(m::Model, params, order::Int)
             dr = if order == 1
                 d = as_dr(first_order(m; ys=ys, params=p, loglinear=false)); d["params"] = p; d
             else
+                _ambient_aim(m)                    # aim_solver at order >= 2: Dynare's error (stochastic_solvers.m l.60)
                 _ambient_reduction(m) === nothing || throw(ModelError("dr=cycle_reduction / logarithmic_reduction with order $order is only supported by stoch_simul in JDyn (no fallback to QZ or the k-order library)"))
                 k_order(m; order=order, ys=ys, params=p, loglinear=false)
             end

@@ -657,6 +657,15 @@ Where Dynare 7.2 has what looks like a bug, JDyn gives the corrected result by d
 - **Evidence**: mex/sources/cycle_reduction/mexFunction.f08 (`max_it = int(mxGetScalar(prhs(5)))` and `if (nrhs == 5) ... check = .true.`), dyn_first_order_solver.m:161 (the five-argument call); the id and wording are pydyn's; test/test_r5.jl (a badly scaled model: corrected result, warning, replicated 403).
 - **Switch**: `replicate_dynare_bugs=true` reproduces Dynare; `false` (the default) corrects it.
 
+<a id="dynare-bug-aim-code-to-info"></a>
+### `aim-code-to-info`: aim_solver: a failed AIM solution stops with "'aimCode' undefined" instead of returning info 102..105
+
+- **Dynare 7.2** (matlab/stochastic_solver/AIM_first_order_solver.m (`info(1) = convertAimCodeToInfo(aimCode);` l.137, `aimcode` l.96, local function `convertAimCodeToInfo` l.163)): AIM_first_order_solver.m ends a failed AIM run (aimcode 2 to 5, a Blanchard-Kahn failure of the Anderson-Moore algorithm) with `info(1) = convertAimCodeToInfo(aimCode)`, but the variable is `aimcode`: Octave (and MATLAB) stop with "'aimCode' undefined" instead of returning info 102 to 105 (and info(2) = 1e8), so the failure is an error even where the caller (an estimation's objective, the check of a model) would handle an info code.
+- **JDyn by default**: returns the intended info code (aimcode 2 -> 102, 3 -> 103, 4 -> 104, 5 -> 105; 35 -> 135, 45 -> 145) with info(2) = 1e8, as a Blanchard-Kahn failure with that code; replicate_dynare_bugs=true stops with Dynare's error.
+- **Evidence**: test/test_m2.jl (a model whose AIM solution has too many roots, both settings); pydyn bug id of the same name.
+- **Switch**: `replicate_dynare_bugs=true` reproduces Dynare; `false` (the default) corrects it.
+
+
 ## Tests
 
 `julia --project=. test/runtests.jl` (about 4 minutes). The references are pydyn's (Dynare 7.2 run under

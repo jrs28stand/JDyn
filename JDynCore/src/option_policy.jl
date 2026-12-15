@@ -113,6 +113,12 @@ Message (or `nothing`) when `statement` would solve with QZ while options_ holds
 """
 function persisted_reduction_refusal(statement::AbstractString, get)
     statement in _QZ_ONLY_STATEMENTS || return nothing
+    # options_.aim_solver (stochastic_solvers.m solves with AIM_first_order_solver.m): identification runs it, the others are not ported
+    if statement != "identification"
+        v = get("aim_solver")
+        (v === true || (v isa Real && v != 0)) &&
+            return "options_.aim_solver is set (by an earlier statement): Dynare's $statement would solve with the AIM solver; JDyn has not ported that statement's path and refuses rather than solve with QZ"
+    end
     for kind in ("cycle", "logarithmic")
         v = get("dr_$(kind)_reduction")
         (v === true || (v isa Real && v != 0)) || continue
