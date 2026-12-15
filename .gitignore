@@ -14,3 +14,4 @@ src/precompile_fixture/e/Output/
 /JDynCore/src/precompile_fixture/e/Output/
 JDynCore/deps/bytecode/build/
 JDynCore/deps/bytecode/*.so
+JDynCore/deps/korder/build_mex/

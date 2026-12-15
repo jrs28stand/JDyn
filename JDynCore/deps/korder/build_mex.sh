@@ -1,0 +1,29 @@
+#!/bin/sh
+# Build Dynare 7.2's Fortran MEX files (k_order_simul, k_order_mean, folded_to_unfolded_dr, local_state_space_iteration_k and
+# local_state_space_iteration_3, with mex/sources/libkordersim) as one shared library for ccall, unchanged: their entry point is
+# renamed mexFunction -> jdyn_mex_<name> and jdyn_mex_capi.cc supplies the part of the MEX API they use (derived from pydyn's
+# mex_capi.cc). Usage: deps/korder/build_mex.sh [/path/to/dynare-7.2]   Needs gfortran >= 13, g++, BLAS and LAPACK.
+# Output: deps/korder/libjdyn_mex.so
+set -e
+DYNARE=${1:-${JDYN_DYNARE_SRC:-/root/ref/dynare-7.2}}
+HERE=$(cd "$(dirname "$0")" && pwd)
+S=$DYNARE/mex/sources
+FFLAGS="-std=f2018 -O3 -fPIC -fexceptions -DOCTAVE_MEX_FILE -DMX_HAS_INTERLEAVED_COMPLEX=1 -DSIZEOF_PTHREAD_T=8"
+OBJ="$HERE/build_mex"
+rm -rf "$OBJ"; mkdir -p "$OBJ"
+g++ -std=gnu++20 -O2 -fPIC -c "$HERE/jdyn_mex_capi.cc" -o "$OBJ/jdyn_mex_capi.o"
+for f in $S/matlab_mex.F08 $S/blas.F08 $S/pthread.F08 $S/libkordersim/pascal.f08 $S/libkordersim/sort.f08 \
+         $S/libkordersim/partitions.f08 $S/libkordersim/tensors.f08 $S/libkordersim/struct.f08 \
+         $S/libkordersim/simulation.f08; do
+  gfortran $FFLAGS -J"$OBJ" -I"$OBJ" -c "$f" -o "$OBJ/$(basename "$f").o"
+done
+for m in k_order_simul/mexFunction.f08:k_order_simul k_order_mean/mexFunction.f08:k_order_mean \
+         folded_to_unfolded_dr/mexFunction.f08:folded_to_unfolded_dr \
+         local_state_space_iterations/local_state_space_iteration_k.f08:local_state_space_iteration_k \
+         local_state_space_iterations/local_state_space_iteration_3.f08:local_state_space_iteration_3; do
+  src=${m%%:*}; name=${m##*:}
+  sed "s/name='mexFunction'/name='jdyn_mex_$name'/" "$S/$src" > "$OBJ/$name.f08"
+  gfortran $FFLAGS -J"$OBJ" -I"$OBJ" -c "$OBJ/$name.f08" -o "$OBJ/$name.o"
+done
+g++ -shared "$OBJ"/*.o -o "$HERE/libjdyn_mex.so" -lgfortran -llapack -lblas -lpthread
+echo "built $HERE/libjdyn_mex.so"

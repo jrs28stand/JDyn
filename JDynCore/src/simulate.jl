@@ -42,6 +42,28 @@ _as_dr(dr::FirstOrderSolution) = as_dr(dr)
 _as_dr(dr::AbstractDict) = dr
 
 """
+simult_.m's branch `iorder > 3`: Dynare's `k_order_simul` MEX file (Fortran, compiled unchanged into libjdyn_mex), pruned or not,
+over the folded tensors `g_0 ... g_k` (`pruning_g_1 ... pruning_g_k` with pruning) of the k-order solver. Row t of the result is the
+response to `shocks[t, :]` (the columns 2 to T+1 of Dynare's `y_`, `simult.m` dropping the first).
+"""
+function _simulate_korder_mex(dr, shocks, order, pruning, y0)
+    ys, ov = Vector{Float64}(dr["ys"]), Vector{Int}(dr["order_var"])
+    cnt = get(dr, "_counts", nothing)
+    pre, first = pruning ? ("pruning_g_", 1) : ("g_", 0)
+    cnt === nothing || all(i -> haskey(dr, "$pre$i"), first:order) ||
+        throw(ArgumentError("simulation at order $order needs the folded tensors $(pre)$first ... $(pre)$order of the k-order solver"))
+    cnt === nothing && throw(ArgumentError("simulation at order $order needs a decision rule computed by the k-order solver"))
+    tens = Dict{String,Any}("g_$i" => Matrix{Float64}(dr["$pre$i"]) for i in first:order)
+    drs = pruning ? Dict{String,Any}("pruning" => tens) : tens
+    T, n = size(shocks, 1), length(ys)
+    y = mex_call("k_order_simul", 1, Float64(order), Float64(cnt.nstatic), Float64(cnt.npred), Float64(cnt.nboth),
+                 Float64(cnt.nfwrd), Float64(size(shocks, 2)), y0[ov], permutedims(shocks), ys[ov], drs, pruning)[1]
+    out = zeros(T, n)
+    out[:, ov] .= permutedims(y[:, 2:end])
+    out
+end
+
+"""
     simulate(dr, shocks; order=dr order, pruning=false, y0=steady state) -> (T, n) levels
 
 Simulate for a (T, n_exo) shock array, variables in declaration order. At order 2 with `pruning` this is
@@ -55,6 +77,7 @@ function simulate(dr::AbstractDict, shocks::AbstractMatrix; order=nothing, pruni
     T, n = size(shocks, 1), length(ys)
     y0 = y0 === nothing ? copy(ys) : Float64.(y0)
     out = zeros(T, n)
+    order > 3 && return _simulate_korder_mex(dr, Matrix{Float64}(shocks), order, pruning, y0)
     ghx_, ghu_ = dr["ghx"], dr["ghu"]
     if order == 1 && octave_exact()
         return _simulate1_octave(Matrix{Float64}(ghx_), Matrix{Float64}(ghu_), Matrix{Float64}(shocks), Vector{Float64}(ys),

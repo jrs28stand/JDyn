@@ -14,6 +14,7 @@
    Replaces the MEX gateway mex/sources/k_order_perturbation/k_order_perturbation.cc:
    model derivatives are passed in precomputed instead of being obtained by calling MATLAB. */
 #include <algorithm>
+#include <cmath>
 #include <map>
 #include <memory>
 #include <string>
@@ -26,6 +27,8 @@
 #include "k_ord_dynare.hh"
 #include "kord_exception.hh"
 #include "SylvException.hh"
+#include "approximation_welfare.hh"
+#include "k_ord_objective.hh"
 #include "thread_pool.hh"
 #include "tl_exception.hh"
 
@@ -94,15 +97,41 @@ store_deriv(Result& r, const Symmetry& sym, const FGSContainer& derivs, const st
 }
 }
 
+extern "C" void jdyn_objective_set(double resid, int order, const int* nnz, const int* cols,
+                                    const double* vals, int sort_keys);
+
 extern "C"
 {
   /* Returns an opaque handle (never null). Check jdyn_korder_error() before reading results.
      cols[] for order o holds nnz[o-1]*o entries; rows/cols/vals are concatenated over orders. */
+  void* jdyn_korder_welfare(int order, int nstat, int npred, int nboth, int nfwrd, int nexo, int npar,
+                             const double* ys, const double* sigma_e, const double* params,
+                             const int* dr_order, const int* nnz, const int* rows, const int* cols,
+                             const double* vals, double qz_criterium, int pruning, int num_threads,
+                             double discount_factor, double obj_resid, const int* obj_nnz,
+                             const int* obj_cols, const double* obj_vals, int sort_keys);
+
   void*
   jdyn_korder_solve(int order, int nstat, int npred, int nboth, int nfwrd, int nexo, int npar,
                      const double* ys, const double* sigma_e, const double* params,
                      const int* dr_order, const int* nnz, const int* rows, const int* cols,
                      const double* vals, double qz_criterium, int pruning, int num_threads)
+  {
+    return jdyn_korder_welfare(order, nstat, npred, nboth, nfwrd, nexo, npar, ys, sigma_e, params,
+                                dr_order, nnz, rows, cols, vals, qz_criterium, pruning, num_threads,
+                                0., 0., nullptr, nullptr, nullptr, 1);
+  }
+
+  /* jdyn_korder_solve, then (if obj_nnz is not null) k_order_welfare.cc: the derivatives of the conditional welfare
+     W_0 ... W_order (folded, as the MEX file's output), from the planner objective's residual and derivatives
+     (obj_nnz[o-1] entries of order o; obj_cols holds o declaration-order indices per entry, concatenated). */
+  void*
+  jdyn_korder_welfare(int order, int nstat, int npred, int nboth, int nfwrd, int nexo, int npar,
+                       const double* ys, const double* sigma_e, const double* params,
+                       const int* dr_order, const int* nnz, const int* rows, const int* cols,
+                       const double* vals, double qz_criterium, int pruning, int num_threads,
+                       double discount_factor, double obj_resid, const int* obj_nnz,
+                       const int* obj_cols, const double* obj_vals, int sort_keys)
   {
     auto res = new Result;
     try
@@ -179,6 +208,23 @@ extern "C"
             store_deriv(*res, Symmetry {1, 2, 0, 0}, d, "gyuu");
             store_deriv(*res, Symmetry {1, 0, 0, 2}, d, "gyss");
             store_deriv(*res, Symmetry {0, 1, 0, 2}, d, "guss");
+          }
+        if (obj_nnz)
+          {
+            // k_order_welfare.cc after walkStochSteady()
+            jdyn_objective_set(obj_resid, order, obj_nnz, obj_cols, obj_vals, sort_keys);
+            auto objectiveFile = std::make_unique<ObjectiveMFile>(
+                "jdyn", order, nullptr, nullptr, nullptr, std::vector<const mxArray*> {});
+            KordwDynare welfare(dynare, journal, modParams, std::move(objectiveFile), drOrder);
+            ApproximationWelfare appwel(welfare, discount_factor, app.get_rule_ders(),
+                                        app.get_rule_ders_s(), journal);
+            appwel.approxAtSteady();
+            const FoldDecisionRule& cond_fdr = appwel.getFoldCondWel();
+            for (int i {0}; i <= order; i++)
+              {
+                const FFSTensor& t = cond_fdr.get(Symmetry {i});
+                store(*res, "W_" + std::to_string(i), t.nrows(), t.ncols(), t.getData().base());
+              }
           }
       }
     catch (const KordException& e)
