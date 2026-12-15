@@ -549,10 +549,9 @@ function _stoch_simul(ws, m, oo, var_list, shocks, rng)
         dr, p, eigv = solved
     else
         red = _reduction_spec(ws, order)
-        red !== nothing && _optb(ws, "pruning", false) && order >= 2 && throw(ModelError("stoch_simul: pruning with dr=$(red.kind)_reduction at order 2 is not supported by JDyn"))
         sol = first_order(m; reduction=red, aim=_optb(ws, "aim_solver", false) && order == 1 && !kos)       # also gives dr.eigval, which Dynare's resol stores at every order
         dr, p = (order == 1 && !kos) ? (as_dr(sol), sol.params) :
-                red !== nothing ? (d = second_order_dynare(m, sol); (d, d["params"])) :       # Dynare's MATLAB path from the reduction's first-order solution
+                (order == 2 && !kos) ? (d = second_order_dynare(m, sol); d["pruning"] = pruning; (d, d["params"])) :      # dyn_second_order_solver.m: Dynare's default order-2 path
                 (d = k_order(m; order=order, pruning=pruning); (d, d["params"]))
         eigv = sol.eigenvalues
     end

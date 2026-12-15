@@ -234,21 +234,47 @@ end
 
 # ------------------------------------------------------------------------------------------ order 2 on Dynare's MATLAB path
 """
-    second_order_dynare(m, sol::FirstOrderSolution) -> Dict
-
-`dyn_second_order_solver.m`: the second-order terms `ghxx`, `ghxu`, `ghuu`, `ghs2` and `fuu` from a first-order solution (here the one of the
-cycle / logarithmic reduction; Dynare's MATLAB path, which the k-order library cannot start from). The Hessian is dense in the
-decision-rule order, and `ghxx` solves `A X + B X (C kron C) = rhs` (Dynare's `gensylv(2, A, B, C, rhs)`) as one dense linear system.
+The model's Hessian as the sparse matrix `g2(:, kk2(idx, idx))` of dyn_second_order_solver.m: `n x length(idx)^2`, the symmetric entries
+(`build_two_dim_hessian.m` stores both orderings), in Octave's compressed-column order, for the columns `idx` of the model's
+`[y(-1), y, y(+1), u]` layout.
 """
-function second_order_dynare(m::Model, sol::FirstOrderSolution)
+function _hessian_columns(r, c, v, n::Int, nk::Int, idx::AbstractVector{<:Integer})
+    pos = zeros(Int, nk); for (p, i) in enumerate(idx); pos[i] = p; end
+    ni = length(idx)
+    I = Int[]; Jc = Int[]; V = Float64[]
+    for k in eachindex(r)
+        p, q = pos[c[k, 1]], pos[c[k, 2]]
+        (p == 0 || q == 0) && continue
+        push!(I, r[k]); push!(Jc, (q - 1) * ni + p); push!(V, v[k])
+        if c[k, 1] != c[k, 2]
+            push!(I, r[k]); push!(Jc, (p - 1) * ni + q); push!(V, v[k])
+        end
+    end
+    sparse(I, Jc, V, n, ni * ni)
+end
+
+"""
+    second_order_dynare(m, sol::FirstOrderSolution; Sigma_e=nothing, threads=1) -> Dict
+
+`dyn_second_order_solver.m` (stochastic_solver/), Dynare's default order-2 path (k_order_solver unset): the second-order terms `ghxx`,
+`ghxu`, `ghuu`, `ghs2` and `fuu` from a first-order solution, by Dynare's own MEX files compiled unchanged into libjdyn_mex
+(deps/korder/build_mex.sh): `gensylv` (the Sylvester equation of ghxx, libkorder's sylv), `sparse_hessian_times_B_kronecker_C` and
+`A_times_B_kronecker_C`; the other products and solves are Octave's (`omtimes`, `omldivide`, sparse times full) in Octave mode.
+Without the library (`mex_available()` false) the dense Kronecker form of the ghxx equation is solved (up to 8000 unknowns) with a warning.
+"""
+function second_order_dynare(m::Model, sol::FirstOrderSolution; Sigma_e=nothing, threads::Int=1)
     n, nx = m.n_endo, m.n_exo
-    n_exo_det(m) > 0 && throw(ModelError("stoch_simul: dr=cycle_reduction / logarithmic_reduction at order 2 is not ported with varexo_det"))
+    sol.loglinear && throw(KOrderError("Loglinear options currently only works at order 1"))
     lli = m.lead_lag_incidence
     any(>(0), lli[:, 1]) || throw(ModelError("2nd and 3rd order approximation not implemented for purely forward models (to circumvent this restriction, add a backward-looking dummy equation of the form: junk=0.9*junk(-1))"))
     any(>(0), lli[:, 3]) || throw(ModelError("2nd and 3rd order approximation not implemented for purely backward models (to circumvent this restriction, add a forward-looking dummy equation of the form: junk=0.9*junk(+1))"))
     ov, sv, cnt = dr_ordering(lli)
     nstatic, npred, nboth, nfwrd = cnt.nstatic, cnt.npred, cnt.nboth, cnt.nfwrd
     nspred, nsfwrd = npred + nboth, nboth + nfwrd
+    oct = octave_exact()
+    mul(A, B) = oct ? omtimes(A, B) : A * B                                   # Octave's full * full (dgemm, dgemv)
+    ldiv(A, B) = oct ? omldivide(A, B) : A \ B
+    spmul(S, B) = oct ? _aim_spmul(S, B) : S * B                              # g1 is sparse in Dynare: sparse * full
     ghx = Matrix{Float64}(sol.G[ov, sv]); ghu = Matrix{Float64}(sol.H[ov, :])
     g1 = sol.jacobian
     klag = nstatic .+ (1:nspred)
@@ -256,49 +282,59 @@ function second_order_dynare(m::Model, sol::FirstOrderSolution)
     klead = nstatic + npred .+ (1:nsfwrd)
     ilag, icurr, ilead = ov[klag], n .+ ov[kcurr], 2n .+ ov[klead]
     kk1 = vcat(ilag, icurr, ilead, 3n .+ (1:nx))
-    # the Hessian as dense matrices of the model's columns [y(-1), y, y(+1), u]: H[eq] (nk x nk), symmetric
     nk = 3n + nx
     r, c, v = dynamic_sparse_derivs(m, 2, repeat(sol.ys, 3), exo_steady(m), sol.params, sol.ys)
     all(isfinite, v) || throw(ModelError("The Hessian of the dynamic model used for second order solutions must not contain Inf or NaN"))
-    Hs = [zeros(nk, nk) for _ in 1:n]
-    for k in eachindex(r)
-        a, b = c[k, 1], c[k, 2]
-        Hs[r[k]][a, b] += v[k]
-        a != b && (Hs[r[k]][b, a] += v[k])
-    end
-    quad(Z1, Z2, rows) = [Z1' * Hs[eq][rows, rows] * Z2 for eq in 1:n]      # Z1' H Z2 per equation
+    G1 = _hessian_columns(r, c, v, n, nk, kk1)                                 # g2(:, kk2(kk1, kk1))
     A = zeros(n, n)
     A[:, kcurr] = g1[:, icurr]
-    A[:, klag] += g1[:, ilead] * ghx[klead, :]
+    A[:, klag] = A[:, klag] + spmul(g1[:, ilead], ghx[klead, :])
     B = zeros(n, n)
     B[:, nstatic+npred+1:end] = g1[:, ilead]
     C = ghx[klag, :]
-    zx = vcat(Matrix{Float64}(I, nspred, nspred), ghx[kcurr, :], ghx[klead, :] * ghx[klag, :], zeros(nx, nspred))
-    zu = vcat(zeros(nspred, nx), ghu[kcurr, :], ghx[klead, :] * ghu[klag, :], Matrix{Float64}(I, nx, nx))
-    # ghxx: A X + B X kron(C, C) = -rhs
-    rhs = -reduce(vcat, [permutedims(vec(M)) for M in quad(zx, zx, kk1)])
-    K = kron(C, C)
-    nunk = n * size(K, 1)
-    nunk > 8000 && throw(ModelError("stoch_simul: dr=cycle_reduction / logarithmic_reduction at order 2: the second-order system has $nunk unknowns, more than JDyn's dense solver of dyn_second_order_solver.m's gensylv takes (8000)"))
-    Mx = kron(Matrix{Float64}(I, size(K, 1), size(K, 1)), A) + kron(permutedims(K), B)
-    ghxx = reshape(Mx \ vec(rhs), n, size(K, 1))
+    zx = vcat(Matrix{Float64}(I, nspred, nspred), ghx[kcurr, :], mul(ghx[klead, :], ghx[klag, :]), zeros(nx, nspred))
+    zu = vcat(zeros(nspred, nx), ghu[kcurr, :], mul(ghx[klead, :], ghu[klag, :]), Matrix{Float64}(I, nx, nx))
+    use_mex = mex_available()
+    use_mex || warn_once(m, "Dynare's MEX files of the second-order solver (gensylv, sparse_hessian_times_B_kronecker_C, A_times_B_kronecker_C) are not available (deps/korder/build_mex.sh): JDyn solves the second-order equations densely")
+    shk(S, Bm...) = use_mex ? mex_call("sparse_hessian_times_B_kronecker_C", 1, S, Bm..., threads)[1] : _dense_hessian_kron(S, Bm...)
+    akron(Am, Bm...) = use_mex ? mex_call("A_times_B_kronecker_C", 1, Am, Bm...)[1] : Am * (length(Bm) == 1 ? kron(Bm[1], Bm[1]) : kron(Bm[1], Bm[2]))
+    # ghxx = gensylv(2, A, B, C, -rhs)
+    rhs = -shk(G1, zx)
+    ghxx = if use_mex
+        mex_call("gensylv", 1, 2, A, B, C, rhs)[1]
+    else
+        K = kron(C, C)
+        nunk = n * size(K, 1)
+        nunk > 8000 && throw(ModelError("the second-order system has $nunk unknowns, more than JDyn's dense solver takes (8000) without Dynare's gensylv"))
+        reshape((kron(Matrix{Float64}(I, size(K, 1), size(K, 1)), A) + kron(permutedims(K), B)) \ vec(rhs), n, size(K, 1))
+    end
     # ghxu
-    abc = ghxx * kron(ghx[klag, :], ghu[klag, :])
-    rhs0 = reduce(vcat, [permutedims(vec(permutedims(M))) for M in quad(zx, zu, kk1)])
-    ghxu = A \ (-rhs0 - B * abc)
+    rhs = shk(G1, zx, zu)
+    abcOut = akron(ghxx, ghx[klag, :], ghu[klag, :])
+    rhs = -rhs - mul(B, abcOut)
+    ghxu = ldiv(A, rhs)
     # ghuu
-    rhsuu = reduce(vcat, [permutedims(vec(M)) for M in quad(zu, zu, kk1)])
-    B1 = (B * ghxx) * kron(ghu[klag, :], ghu[klag, :])
-    ghuu = A \ (-rhsuu - B1)
+    rhs = shk(G1, zu)
+    B1 = akron(mul(B, ghxx), ghu[klag, :])
+    rhs = -rhs - B1
+    ghuu = ldiv(A, rhs)
     # ghs2
+    O1 = zeros(n, nstatic); O2 = zeros(n, nfwrd)
     LHS = zeros(n, n)
     LHS[:, kcurr] = g1[:, icurr]
     E = Matrix{Float64}(I, n, n)
-    O1 = zeros(n, nstatic); O2 = zeros(n, nfwrd)
-    RHS = g1[:, ilead] * ghuu[klead, :] + reduce(vcat, [permutedims(vec(M)) for M in quad(ghu[klead, :], ghu[klead, :], ilead)])
-    LHS += g1[:, ilead] * (E[klead, :] + hcat(O1[klead, :], ghx[klead, :], O2[klead, :]))
-    fuu = RHS * vec(m.Sigma_e)
-    ghs2 = LHS \ (-fuu)
+    Gl = _hessian_columns(r, c, v, n, nk, ilead)                               # g2(:, kk2(ilead, ilead))
+    B1 = shk(Gl, ghu[klead, :])
+    RHS = zeros(n, nx^2)
+    RHS = RHS + spmul(g1[:, ilead], ghuu[klead, :]) + B1
+    LHS = LHS + spmul(g1[:, ilead], E[klead, :] + hcat(O1[klead, :], ghx[klead, :], O2[klead, :]))
+    Sg = Sigma_e === nothing ? m.Sigma_e : Sigma_e
+    fuu = vec(mul(RHS, reshape(vec(Matrix{Float64}(Sg)), :, 1)))
+    ghs2 = vec(ldiv(LHS, reshape(-fuu, :, 1)))
     Dict{String,Any}("ys" => sol.ys, "order_var" => ov, "state_var" => sv, "ghx" => ghx, "ghu" => ghu, "ghxx" => ghxx, "ghxu" => ghxu,
-                     "ghuu" => ghuu, "ghs2" => ghs2, "fuu" => fuu, "order" => 2, "params" => copy(sol.params))
+                     "ghuu" => ghuu, "ghs2" => ghs2, "fuu" => fuu, "order" => 2, "params" => copy(sol.params), "_counts" => cnt)
 end
+
+# A * (B kron C) (or B kron B) for the dense fallback, A a sparse Hessian that is symmetric in the way the MEX file assumes
+_dense_hessian_kron(S, Bm) = Matrix(S) * kron(Bm, Bm)
+_dense_hessian_kron(S, Bm, Cm) = Matrix(S) * kron(Bm, Cm)

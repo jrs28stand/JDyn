@@ -42,8 +42,8 @@ _msym(name) = Libdl.dlsym(_mex_lib[], name)
 """
     mex_call(name, nlhs, args...) -> Vector
 
-Call Dynare's MEX file `name` as MATLAB would: `args` are numbers (double scalars), `Bool` (logical scalars), vectors (columns) and
-matrices (double), `AbstractDict`s (1x1 structs, recursively) and strings; returns the `nlhs` outputs as matrices (or Dicts for structs).
+Call Dynare's MEX file `name` as MATLAB would: `args` are numbers (double scalars), `Bool` (logical scalars), vectors (columns),
+matrices (double), sparse matrices (`SparseMatrixCSC`), `AbstractDict`s (1x1 structs, recursively) and strings; returns the `nlhs` outputs as matrices (or Dicts for structs).
 Throws `MexError` with the MEX file's own message when it calls `mexErrMsgTxt`.
 """
 function mex_call(name::AbstractString, nlhs::Integer, args...)
@@ -58,6 +58,11 @@ function mex_call(name::AbstractString, nlhs::Integer, args...)
                         ccall(_msym(:jdyn_mx_struct_set), Cvoid, (Ptr{Cvoid}, Cstring, Ptr{Cvoid}), st, String(k), to_mx(v))
                     end
                     st
+                elseif a isa SparseMatrixCSC
+                    S = dropzeros(SparseMatrixCSC{Float64,Int}(a))          # Octave stores no zeros
+                    cp, rv, vv = Int64.(S.colptr .- 1), Int64.(S.rowval .- 1), Vector{Float64}(S.nzval)
+                    ccall(_msym(:jdyn_mx_sparse), Ptr{Cvoid}, (Cint, Cint, Clong, Ptr{Clong}, Ptr{Clong}, Ptr{Float64}),
+                          size(S, 1), size(S, 2), length(vv), cp, isempty(rv) ? Int64[0] : rv, isempty(vv) ? Float64[0.0] : vv)
                 elseif a isa Bool
                     ccall(_msym(:jdyn_mx_logical), Ptr{Cvoid}, (Cint,), Int(a))
                 elseif a isa AbstractString
