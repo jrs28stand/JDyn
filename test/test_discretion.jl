@@ -49,11 +49,12 @@ end
     end
     m = ws.model
     hold = copy(m.cache[:dp_Hold])
-    sol = JDynCore.first_order(m; params=m.params .* [1.1, 1, 1, 1, 1], store_hold=false)    # only a steady state wanted: Hold stays
+    p2 = copy(m.params); p2[1] *= 1.1                     # omega (the preprocessor appends optimal_policy_discount_factor)
+    sol = JDyn.JDynCore.first_order(m; params=p2, store_hold=false)    # only a steady state wanted: Hold stays
     @test m.cache[:dp_Hold] == hold
     @test size(sol.G) == (5, 5) && all(isfinite, sol.G)
-    JDynCore.evaluate_planner_objective(m; order=1, print_results=false)                     # Dynare's reads oo_.dr and solves nothing
+    JDyn.JDynCore.evaluate_planner_objective(m; order=1, print_results=false)                     # Dynare's reads oo_.dr and solves nothing
     @test m.cache[:dp_Hold] == hold
-    JDynCore.first_order(m; params=m.params .* [1.1, 1, 1, 1, 1])                            # a solve Dynare makes moves it
+    JDyn.JDynCore.first_order(m; params=p2)                            # a solve Dynare makes moves it
     @test m.cache[:dp_Hold] != hold
 end

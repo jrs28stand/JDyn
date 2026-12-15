@@ -13,8 +13,9 @@ const BLK_MOD = joinpath(@__DIR__, "data", "blocks", "ramst_block_mfs1.mod")
 
 @testset "blocks" begin
     ws = with_logger(NullLogger()) do
-        cd(dirname(BLK_MOD)) do
-            JDyn.dynare(BLK_MOD)
+        d = mktempdir(); f = joinpath(d, basename(BLK_MOD)); cp(BLK_MOD, f)    # run in a copy: the fixture directory stays clean
+        cd(d) do
+            JDyn.dynare(f)
         end
     end
     E = ws.oo_.endo_simul
