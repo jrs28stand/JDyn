@@ -27,7 +27,7 @@ end
 Base.showerror(io::IO, e::SmootherError) = print(io, "SmootherError: ", e.msg)
 
 # ====================================================================== options
-const _SM_DEFAULTS = Dict{String,Any}("datafile" => nothing, "first_obs" => 1, "nobs" => nothing, "prefilter" => 0,
+const _SM_DEFAULTS = Dict{String,Any}("datafile" => nothing, "xls_sheet" => nothing, "xls_range" => nothing, "first_obs" => 1, "nobs" => nothing, "prefilter" => 0,
     "loglinear" => false, "logdata" => false, "presample" => 0, "diffuse_filter" => false, "lik_init" => 1,
     "kalman_algo" => 0, "kalman_tol" => 1e-10, "diffuse_kalman_tol" => 1e-6, "qz_criterium" => nothing,
     "filtered_vars" => false, "filter_step_ahead" => nothing, "filter_covariance" => false,
@@ -47,7 +47,7 @@ const _ESTIMATION_ONLY = Set(["directory", "record", "prior", "status",   # mh_i
     "lyapunov_complex_threshold", "use_univariate_smoother_if_singularity_is_detected", "dsge_var", "dsge_varlag", "endogenous_prior",
     "mh_tune_guess", "load_results_after_load_mh", "geweke.geweke_interval", "geweke.taper_steps", "rafterylewis.indicator",
     "rafterylewis.qrs", "brooksgelman.plotrows", "no_init_estimation_check_first_obs", "MCMC_jumping_covariance"])
-const _SM_COSMETIC = union(COSMETIC, Set(["xls_sheet", "xls_range", "use_univariate_smoother_if_singularity_is_detected",
+const _SM_COSMETIC = union(COSMETIC, Set(["use_univariate_smoother_if_singularity_is_detected",
     "consider_all_endogenous", "consider_only_observed", "selected_variables_only", "plot_priors"]))
 # options of the decomposition statements that only concern Dynare's figure files and menus
 const _DECOMP_COSMETIC = Set(["colormap", "fig_name", "graph_format", "nodisplay", "interactive", "nograph",
@@ -790,7 +790,7 @@ function _fis_state(m::Model, state_var, ys, params, loglinear)
     a
 end
 
-const _FROM_ESTIMATION = ("datafile", "first_obs", "nobs", "prefilter", "loglinear", "logdata", "presample", "lik_init",
+const _FROM_ESTIMATION = ("datafile", "xls_sheet", "xls_range", "first_obs", "nobs", "prefilter", "loglinear", "logdata", "presample", "lik_init",
     "diffuse_filter", "kalman_algo", "kalman_tol", "diffuse_kalman_tol", "Harvey_scale_factor", "qz_criterium", "heteroskedastic_filter")
 
 "select_qz_criterium_value.m"
@@ -840,7 +840,14 @@ inversion filter with `smoother_inversion_filter`); `res.occbin` holds its outpu
 the multivariate diffuse smoother (`kalman_algo=3`) when a period of the diffuse phase has no observation or a zero `F_inf`,
 and the `filter_initial_state` centring of `Init_State`.
 """
-smooth(m::Model, data=nothing; kw...) = isempty(m.occbin_constraints) ? _smooth_linear(m, data; kw...) : _occbin_smooth(m, data; kw...)
+function smooth(m::Model, data=nothing; kw...)
+    if haskey(kw, :data)                   # the data of the `data` command (series=...) come as a keyword from the statement drivers
+        data === nothing || throw(SmootherError("the data are given twice"))
+        data = kw[:data]
+        kw = pairs(NamedTuple(k => v for (k, v) in kw if k !== :data))
+    end
+    isempty(m.occbin_constraints) ? _smooth_linear(m, data; kw...) : _occbin_smooth(m, data; kw...)
+end
 
 function _smooth_linear(m::Model, data=nothing; sol=nothing, estimation=nothing, theta=nothing, mode=nothing, mcmc=nothing,
                         reuse=nothing, kw...)
@@ -860,6 +867,7 @@ function _smooth_linear(m::Model, data=nothing; sol=nothing, estimation=nothing,
         user["first_obs"] = Int(user["first_obs"]) - nl
         user["nobs"] = est.nobs + nl
     end
+    (est !== nothing && data === nothing && reuse === nothing && haskey(est.options, "_data_source")) && (data = est.options["_data_source"])
     reuse === nothing || (est = nothing)
     opts = _resolve_options(m, user)
     isempty(m.exo_names) && throw(SmootherError("the model has no shocks"))
@@ -930,7 +938,7 @@ function _smooth_linear(m::Model, data=nothing; sol=nothing, estimation=nothing,
         src = data === nothing ? opts["datafile"] : data
         src === nothing && throw(SmootherError("no data: pass data=... or a datafile option"))
         raw = try
-            load_data(src, varobs; base_dir=m.mod_dir)
+            load_data(src, varobs; base_dir=m.mod_dir, xls_sheet=_unwrap1(opts["xls_sheet"]), xls_range=_unwrap1(opts["xls_range"]))
         catch e
             e isa EstimationError ? throw(SmootherError(e.msg)) : rethrow()
         end
