@@ -36,7 +36,8 @@ Forecasts over posterior draws. `params` (rows ordered as `est.names`) or the ch
 smoother runs and, from the smoothed state of the last period, `horizon` periods are forecast. `rng` supplies the normals in Dynare's
 order: per draw the shocks `randn(nshocks, horizon)`, then the measurement errors; with `OctaveRNG(seed)` Dynare's numbers under
 Octave are reproduced. Dynare draws the measurement errors as `chol(H) * randn` (the upper factor), so their covariance is
-`chol(H) chol(H)'`, which is `H` only for a diagonal `H` (reproduced, with a warning otherwise). `smoothers` may carry ready
+`chol(H) chol(H)'`, which is `H` only for a diagonal `H` (`posterior-measurement-error-cholesky`: the lower factor is used by default,
+Dynare's draw with `replicate_dynare_bugs`). `smoothers` may carry ready
 `SmootherResult`s. First-order models only.
 """
 function posterior_forecast(est::Estimation, mc::Union{Nothing,MCMCResult}=nothing; params=nothing, horizon=nothing, var_list=nothing,
@@ -60,6 +61,7 @@ function posterior_forecast(est::Estimation, mc::Union{Nothing,MCMCResult}=nothi
         haskey(m.ie, v) || throw(EstimationError("posterior_forecast: $v is not an endogenous variable"))
     end
     rng === nothing && (rng = dynare_rng(m))
+    rep_me = Bool(get(smoother_kw, :replicate_dynare_bugs, _model_replicate_bugs(m)))
     B = size(P, 1)
     obs = collect(String, est.varobs)
     nobs_ = length(obs)
@@ -106,7 +108,9 @@ function posterior_forecast(est::Estimation, mc::Union{Nothing,MCMCResult}=nothi
         if !isempty(iz)
             any_me = true
             ch = Matrix(cholesky(Symmetric(Hme[iz, iz])).U)
-            isdiag(ch) || warn_once(m, "posterior_forecast: correlated measurement errors; Dynare draws them as chol(H)*randn, whose covariance is chol(H)*chol(H)', not H (reproduced here)")
+            # prior_posterior_statistics_core.m:475-477 draws chol(M_.H)*randn: the upper factor U (U'U = H), whose draws have covariance
+            # U U', not H, when H is not diagonal; corrected by default: U' (posterior-measurement-error-cholesky)
+            (!isdiag(ch) && !dynare_bug("posterior-measurement-error-cholesky", rep_me)) && (ch = Matrix(ch'))
             me_shocks[iz, :] = ch * randn(rng, length(iz), h)
         end
         me_d[b, :, :] = point_d[b, :, mf] .+ me_shocks'

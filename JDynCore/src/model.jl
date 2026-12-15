@@ -901,6 +901,10 @@ function _exec_statement!(m::Model, st)
     elseif kind == "prior_posterior_function"
         # prior_function / posterior_function run where they stand under dynare() (src/estimation_internals.jl); the plain Model API cannot
         (m.session !== nothing && m.session.on_command !== nothing) || push!(m.unhandled_statements, kind)
+    elseif kind in ("bvar_density", "bvar_forecast")
+        # excluded by decision (Jacob, 9 Dec 2026): Dynare's +bvar toolbox is not ported, so the file is refused rather than run
+        # without its BVAR results (docs/ACCEPTANCE.md, "Excluded by decision"; pydyn refuses the same statements)
+        throw(ModelError("$kind is not supported: Dynare's BVAR toolbox (bvar_density, bvar_forecast) is not ported (excluded by decision)"))
     elseif kind in ("native", "verbatim", "perfect_foresight_controlled_paths", "initval_file") || kind in _LATEX_KINDS || kind in _SEMI_KINDS
         # native lines are run by the MATLAB session
     else

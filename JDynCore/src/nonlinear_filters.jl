@@ -22,12 +22,10 @@
 # Dynare's behaviour is reproduced including what looks like slips in its code (NONLINEAR_FILTER_QUIRKS); cases where
 # Dynare's code stops with an error throw `NonlinearFilterError`.
 
-#: behaviour of Dynare 7.2 that is reproduced although it looks unintended
+#: behaviour of Dynare 7.2 that is reproduced although it looks unintended (the four particle-* slips that have a switch
+#: (`particle-resampling-threshold`, `particle-sis-generic-no-resampling`, `particle-stratified-resampling`, `particle-apf-student-weights`)
+#: are corrected by default and reproduced with replicate_dynare_bugs; see dynare_bugs.jl)
 const NONLINEAR_FILTER_QUIRKS = (
-    "resampling=generic resamples when neff < resampling_threshold * (number of periods), not * (number of particles) (sis, apf, cpf, gf with Monte Carlo distribution approximation)",
-    "sis with resampling=generic: in a period without resampling the particles are not moved forward (the state vectors stay those of the previous period)",
-    "resampling_method=stratified: noise.^(1./(N:-1:1)) broadcasts to an N x N matrix, so the sorted uniforms are the cumulative products of the uniforms and nearly all particles get index 1",
-    "apf: the first-stage Student-t weights use z.^2 where z is already a squared Mahalanobis distance",
     "gf and nlkf with sigma points: no resampling options are used; gf adds 1e-6 to every weight",
 )
 
@@ -94,8 +92,15 @@ end
 
 neff(w::AbstractVector{Float64}) = 1.0 / _sdot(w, w)
 
-must_resample(o::ParticleOptions, weights, sample_size) =
-    (o.resampling == "generic" && neff(weights) < o.resampling_threshold * sample_size) || o.resampling == "systematic"
+function must_resample(o::ParticleOptions, weights, sample_size)
+    o.resampling == "systematic" && return true
+    o.resampling == "generic" || return false
+    # the manual: resample when the effective number of particles is below resampling_threshold times the number of particles;
+    # Dynare (sis line 113, apf, cpf, gf) multiplies by the number of PERIODS (`particle-resampling-threshold`)
+    e = neff(weights)
+    dynare, fixed = e < o.resampling_threshold * sample_size, e < o.resampling_threshold * length(weights)
+    dynare != fixed && dynare_bug("particle-resampling-threshold", o.replicate_dynare_bugs) ? dynare : fixed
+end
 
 _finite(A) = all(isfinite, A)
 
@@ -380,20 +385,29 @@ function kitagawa_indices!(idx::Vector{Int}, c::Vector{Float64}, weights::Abstra
     idx
 end
 
-"Dynare's \"stratified\" variant: one uniform per particle; the sorted uniforms are their cumulative products (a slip of Dynare's code)."
-function stratified_indices!(idx::Vector{Int}, c::Vector{Float64}, weights::AbstractVector{Float64}, noise::AbstractVector{Float64})
+"""
+The \"stratified\" variant: one uniform per particle. Dynare computes the sorted uniforms as fliplr(cumprod(noise.^(1./(N:-1:1)))) with
+`noise` a column, so the power broadcasts to an N x N matrix and the sorted uniforms are the cumulative products of the uniforms
+(`dynare=true`, `particle-stratified-resampling`); `dynare=false` takes the power element by element (the order statistics).
+"""
+function stratified_indices!(idx::Vector{Int}, c::Vector{Float64}, weights::AbstractVector{Float64}, noise::AbstractVector{Float64}; dynare::Bool=true)
     N = length(weights)
     s = 0.0
     @inbounds for i in 1:N
         s += weights[i]
         c[i] = s
     end
-    rv = 1.0
+    rv = ones(N)
+    r = 1.0
     @inbounds for i in 1:N
-        rv *= noise[i]
+        r *= dynare ? noise[i] : noise[i]^(1.0 / (N - i + 1))
+        rv[i] = r
+    end
+    dynare || reverse!(rv)
+    @inbounds for i in 1:N
         k = 1
         if !isnan(c[N])
-            k = searchsortedfirst(c, rv)               # 1 + sum(rv > c)
+            k = searchsortedfirst(c, rv[i])               # 1 + sum(rv > c)
         end
         k > N && throw(NonlinearFilterError("resampling: index out of bound (the cumulated weights do not reach the resampling threshold; Dynare stops here too)"))
         idx[i] = k
@@ -491,7 +505,8 @@ function resample_indices!(idx::Vector{Int}, c::Vector{Float64}, weights::Abstra
     if m == "kitagawa"
         kitagawa_indices!(idx, c, weights, stream_rand1(stream))
     elseif m == "stratified"
-        stratified_indices!(idx, c, weights, vec(stream_rand(stream, length(weights), 1)))
+        stratified_indices!(idx, c, weights, vec(stream_rand(stream, length(weights), 1));
+                            dynare=dynare_bug("particle-stratified-resampling", opts.replicate_dynare_bugs))
     elseif m == "smooth"
         throw(NonlinearFilterError("Particle = 0 is incompatible with the resampling_method=smooth method!"))
     else
@@ -580,7 +595,9 @@ function sequential_importance_particle_filter(rf::NLReducedForm, Y::AbstractMat
                 SV, SVn = SVn, SV
             end
             fill!(weights, 1.0 / N)
-        elseif opts.resampling == "none"
+        elseif opts.resampling == "none" || (opts.resampling == "generic" && !dynare_bug("particle-sis-generic-no-resampling", opts.replicate_dynare_bugs))
+            # sequential_importance_particle_filter.m moves the particles only when resampling.status.none: with generic and no resampling
+            # in the period the state vectors stay those of the previous period (the corrected filter moves them)
             @inbounds for j in 1:N, a in 1:n
                 SV[a, j] = tmp[mf0[a], j]
             end
@@ -616,6 +633,7 @@ function auxiliary_particle_filter(rf::NLReducedForm, Y::AbstractMatrix{Float64}
     tr = Transition(rf, N)
     weights = fill(1.0 / N, N)
     ddl = 3.0
+    apf_bug = dynare_bug("particle-apf-student-weights", opts.replicate_dynare_bugs)
     cst = exp(SpecialFunctions.loggamma((ddl + 1) / 2) - SpecialFunctions.loggamma(ddl / 2))
     tau = Vector{Float64}(undef, N)
     w1 = Vector{Float64}(undef, N)
@@ -643,7 +661,9 @@ function auxiliary_particle_filter(rf::NLReducedForm, Y::AbstractMatrix{Float64}
                 PE[i, j] = Y[i, t] - tmp[mf1[i], j]
             end
             z = _quadform(hs, PE, j, buf)
-            tau[j] = weights[j] * (cst / (sqrt(ddl * pi) * (1 + (z^2) / ddl)^((ddl + 1) / 2)) + 1e-99)
+            # z is already a squared Mahalanobis distance; Dynare squares it again in the Student-t density (`particle-apf-student-weights`)
+            zt = apf_bug ? z^2 : z
+            tau[j] = weights[j] * (cst / (sqrt(ddl * pi) * (1 + (zt) / ddl)^((ddl + 1) / 2)) + 1e-99)
         end
         st = _ssum(tau)
         @inbounds for j in 1:N

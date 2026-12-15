@@ -493,6 +493,135 @@ Where Dynare 7.2 has what looks like a bug, JDyn gives the corrected result by d
 - **Evidence**: Dynare 7.2 source and manual; test/test_mech3.jl.
 - **Switch**: `replicate_dynare_bugs=true` reproduces Dynare; `false` (the default) corrects it.
 
+<a id="dynare-bug-mh-init-previous-mcmc-multichain-seeds"></a>
+### `mh-init-previous-mcmc-multichain-seeds`: mh_initialize_from_previous_mcmc with several chains: Dynare stops on a struct-array field assignment
+
+- **Dynare 7.2** (posterior_sampler_initialization.m): posterior_sampler_initialization.m:314-320 sets record.InitialSeeds = record0.LastSeeds (a 1 x Nblck struct array) and then record.InitialSeeds.algo = record0.InitialSeeds.algo (and .global_stream) without an index; with Nblck > 1 Octave 8.4 stops ("invalid dot name structure assignment because the structure array is empty. Specify a subscript on the structure array to resolve."). Dynare first switches to the earlier run's Nblck when the declared number differs.
+- **JDyn by default**: assigns per chain, InitialSeeds(j).algo and .global_stream from record0.InitialSeeds(j), and continues the chains from the earlier run's last generator states.
+- **Evidence**: Octave 8.4 two-chain run of estimation/fs2000_init_from_previous's model (the message above); test/test_ports6.jl (both modes).
+- **Switch**: `replicate_dynare_bugs=true` reproduces Dynare; `false` (the default) corrects it.
+
+<a id="dynare-bug-cvd-me-nodecomposition"></a>
+### `cvd-me-nodecomposition`: Conditional decomposition with measurement error under nodecomposition
+
+- **Dynare 7.2** (moments/compute_moments_varendo.m): compute_moments_varendo.m defines observable_name_requested_vars (the listed observed variables) at line 168, inside `if ~NoDecomposition`, but the conditional variance decomposition with measurement error uses it at line 260. With `nodecomposition`, `conditional_variance_decomposition` and a non-zero measurement error on a listed observed variable, Dynare 7.2 stops with "'observable_name_requested_vars' undefined" after the posterior or prior draws.
+- **JDyn by default**: computes the decomposition with measurement error as the other branches define it.
+- **Evidence**: Dynare 7.2 source (lines 168, 260); test/test_ports6.jl (both modes; pydyn's id and finding).
+- **Switch**: `replicate_dynare_bugs=true` reproduces Dynare; `false` (the default) corrects it.
+
+<a id="dynare-bug-particle-resampling-threshold"></a>
+### `particle-resampling-threshold`: Particle filters: resampling_threshold is multiplied by the number of periods
+
+- **Dynare 7.2** (nonlinear-filters/sequential_importance_particle_filter.m, auxiliary_particle_filter.m, conditional_particle_filter.m, gaussian_filter.m): the manual says that with `resampling=generic` resampling is triggered when the effective number of particles is less than `resampling_threshold` times the total number of particles. sequential_importance_particle_filter.m (line 113), auxiliary_particle_filter.m, conditional_particle_filter.m and gaussian_filter.m compare it with `resampling_threshold*sample_size`, the number of periods of the sample.
+- **JDyn by default**: uses the number of particles (resamples when the two thresholds decide alike either way; the warning fires when they differ).
+- **Evidence**: Dynare 7.2 source and manual; test/test_ports6.jl; test/test_nonlinear_estimation.jl (replicated = Dynare's per-period likelihoods).
+- **Switch**: `replicate_dynare_bugs=true` reproduces Dynare; `false` (the default) corrects it.
+
+<a id="dynare-bug-particle-sis-generic-no-resampling"></a>
+### `particle-sis-generic-no-resampling`: sis with resampling=generic: particles not moved in a period without resampling
+
+- **Dynare 7.2** (nonlinear-filters/sequential_importance_particle_filter.m): sequential_importance_particle_filter.m moves the particles to `tmp(mf0,:)` only in the branch `elseif ParticleOptions.resampling.status.none`: with `resampling=generic` and no resampling in a period (the effective number of particles above the threshold) the state vectors stay those of the previous period, so the next period's prediction starts from the old states.
+- **JDyn by default**: moves the particles in every period.
+- **Evidence**: Dynare 7.2 source; test/test_ports6.jl; test/test_nonlinear_estimation.jl (sis_generic cases, replicated).
+- **Switch**: `replicate_dynare_bugs=true` reproduces Dynare; `false` (the default) corrects it.
+
+<a id="dynare-bug-particle-stratified-resampling"></a>
+### `particle-stratified-resampling`: resampling_method=stratified: the sorted uniforms are cumulative products of the uniforms
+
+- **Dynare 7.2** (nonlinear-filters/resample.m, traditional_resampling.m): resample.m calls traditional_resampling(particles, weights, rand(size(weights))) with `weights` a column, and traditional_resampling.m computes fliplr(cumprod(noise.^(1./(number_of_particles:-1:1)))): a column to the power of a row is an N x N matrix, so the sorted uniforms are the cumulative products of the uniforms and nearly all particles receive index 1.
+- **JDyn by default**: takes the power element by element (the order statistics of N uniforms).
+- **Evidence**: Dynare 7.2 source; test/test_ports6.jl; test/test_nonlinear_estimation.jl (stratified cases, replicated).
+- **Switch**: `replicate_dynare_bugs=true` reproduces Dynare; `false` (the default) corrects it.
+
+<a id="dynare-bug-particle-apf-student-weights"></a>
+### `particle-apf-student-weights`: apf: first-stage Student-t weights use the squared Mahalanobis distance squared again
+
+- **Dynare 7.2** (nonlinear-filters/auxiliary_particle_filter.m): auxiliary_particle_filter.m computes z = sum(PredictionError.*(H\PredictionError),1), a squared Mahalanobis distance, and then uses (z.^2)./ddl in the Student-t density of the first-stage weights: the distance enters to the fourth power.
+- **JDyn by default**: uses z/ddl.
+- **Evidence**: Dynare 7.2 source; test/test_ports6.jl; test/test_nonlinear_estimation.jl (apf cases, replicated).
+- **Switch**: `replicate_dynare_bugs=true` reproduces Dynare; `false` (the default) corrects it.
+
+<a id="dynare-bug-check-calibrated-covariances-no-correlation"></a>
+### `check-calibrated-covariances-no-correlation`: Calibrated shock covariances are dropped when only standard deviations are estimated
+
+- **Dynare 7.2** (check_for_calibrated_covariances.m, set_all_parameters.m): check_for_calibrated_covariances.m looks for the calibrated off-diagonal entries of M_.Sigma_e inside `if estim_params_.ncx` (the block that removes the estimated correlations), whereas the measurement-error entries are looked for after the matching `if estim_params_.ncn` block, whatever ncn is. With only standard deviations estimated, set_all_parameters.m rebuilds Sigma_e from the standard deviations and M_.Correlation_matrix (which only `corr` statements set) and drops the covariances that were calibrated another way (`var e, u = 0.06;`).
+- **JDyn by default**: keeps their value (the warning fires only when such a covariance exists).
+- **Evidence**: Dynare 7.2 source; test/test_ports6.jl (both modes).
+- **Switch**: `replicate_dynare_bugs=true` reproduces Dynare; `false` (the default) corrects it.
+
+<a id="dynare-bug-dsge-var-sample-size"></a>
+### `dsge-var-sample-size`: DSGE-VAR: the sample size counts the dsge_varlag initial conditions
+
+- **Dynare 7.2** (dsge_var_likelihood.m, var_sample_moments.m): dsge_var_likelihood.m takes NumberOfObservations = dataset_.nobs, but makedataset has added the dsge_varlag initial conditions to the dataset it hands over, while var_sample_moments.m fits the VAR on the observations after them (FirstObservation = dataset_.dates(1)+nlag, so Y has nobs - nlag rows of that dataset). The prior sample size dsge_prior_weight*T, the degrees of freedom and the divisor of SIGMA_u_tilde therefore count nlag observations the sums of cross products do not contain.
+- **JDyn by default**: uses the number of observations the VAR is fitted on.
+- **Evidence**: Dynare 7.2 source; test/test_dsge_var.jl (replicated = Dynare's likelihoods and modes); test/test_ports6.jl.
+- **Switch**: `replicate_dynare_bugs=true` reproduces Dynare; `false` (the default) corrects it.
+
+<a id="dynare-bug-posterior-measurement-error-cholesky"></a>
+### `posterior-measurement-error-cholesky`: Posterior forecasts: correlated measurement errors drawn with the upper Cholesky factor
+
+- **Dynare 7.2** (prior_posterior_statistics_core.m): prior_posterior_statistics_core.m (lines 475-477) draws the measurement errors of the posterior forecast as chol(M_.H)*randn(nxs,horizon); chol is the upper factor U with U'U = H, so the draws have covariance U*U', which is not H when the measurement errors are correlated (its structural-shock twin at line 714 uses chol_S', and +forecasts/stochastic_classical.m draws randn'*chol(H), both right).
+- **JDyn by default**: uses U' (the warning fires only when the measurement errors are correlated).
+- **Evidence**: Dynare 7.2 source; test/test_ports6.jl (sample covariance of the draws, both modes).
+- **Switch**: `replicate_dynare_bugs=true` reproduces Dynare; `false` (the default) corrects it.
+
+<a id="dynare-bug-dynare-solve-block-columns"></a>
+### `dynare-solve-block-columns`: dynare_solve: blocks of a structurally singular system get the wrong columns
+
+- **Dynare 7.2** (dynare_solve.m): with solve_algo=2 or 4 (the default), dynare_solve.m decomposes the Jacobian with [j1,j2,r,s] = dmperm(fjac) and solves the blocks from the last to the first; for block i it computes blockcolumns = s(i+1)-s(i) but then passes j1(j) and j2(j) with j = r(i):r(i+1)-1: the columns of the block are j2(s(i):s(i+1)-1). The two agree when every block is square. When the static Jacobian is structurally singular (a continuum of steady states, e.g. a unit root whose static equation is 0 = 0) the leading block has more columns than rows, so Dynare's solver runs on its first columns only and the blocks after it get columns shifted by the difference (the steady state then stays at the initial value of some variables, or Dynare fails).
+- **JDyn by default**: selects each block's own columns (the warning fires when a non-square block is solved).
+- **Evidence**: Dynare 7.2 source; pydyn's reference/ur_ss.mod (Octave 8.4); test/test_ports6.jl (both modes).
+- **Switch**: `replicate_dynare_bugs=true` reproduces Dynare; `false` (the default) corrects it.
+
+<a id="dynare-bug-csminwel-analytic-gradient"></a>
+### `csminwel-analytic-gradient`: csminwel with an analytic gradient re-evaluates the gradient at x1 instead of the point it just tried
+
+- **Dynare 7.2** (csminwel1.m lines 167, 200, 254): csminwel1.m with an analytic gradient (`analytic_derivation`) takes the gradients g2, g3 and gh from `penalty_objective_function(x1, ...)` instead of x2, x3 and xh (the gradient g1 is correctly taken at x1).
+- **JDyn by default**: evaluates the gradient at the point it belongs to.
+- **Evidence**: matlab/optimization/csminwel1.m:167, :200, :254 (`[~,cost_flag,g2] = penalty_objective_function(x1,...)`, same for g3 and gh); test/test_analytic.jl.
+- **Switch**: `replicate_dynare_bugs=true` reproduces Dynare; `false` (the default) corrects it.
+
+<a id="dynare-bug-ad-presample-score"></a>
+### `ad-presample-score`: analytic_derivation: the steady-state part of the derivative Kalman filters accumulates the score of the presample periods
+
+- **Dynare 7.2** (kalman_filter_ss.m, univariate_kalman_filter_ss.m): kalman_filter.m adds a period's score to DLIK only when t > presample, but once the gain has converged kalman_filter_ss.m (and univariate_kalman_filter_ss.m) add every period's score, presample periods included, so the score is not the derivative of the likelihood, which leaves them out.
+- **JDyn by default**: skips the presample periods in the steady-state part too (the score is the gradient of the objective).
+- **Evidence**: matlab/kalman/likelihood/kalman_filter_ss.m:99 and univariate_kalman_filter_ss.m:120 (`DLIK = DLIK + DLIKt;` without the `t>presample` test of kalman_filter.m:196 / univariate_kalman_filter.m:198); test/test_analytic.jl (score against central differences of the likelihood with presample).
+- **Switch**: `replicate_dynare_bugs=true` reproduces Dynare; `false` (the default) corrects it.
+
+<a id="dynare-bug-ad-initial-covariance"></a>
+### `ad-initial-covariance`: analytic_derivation: lik_init=2 with Harvey_scale_factor=0 drops the derivative of the initial covariance
+
+- **Dynare 7.2** (dsge_likelihood.m (compute_analytic_derivation_info)): with lik_init=2 and Harvey_scale_factor=0 the initial covariance is T*0*T' + R*Q*R', which depends on the parameters, but compute_analytic_derivation_info fills DP only for lik_init=1 (zero otherwise).
+- **JDyn by default**: uses DP = DOm, the derivative of R*Q*R'.
+- **Evidence**: matlab/estimation/dsge_likelihood.m:986 (`DP=zeros(...)`), :997, :1051, :1110 (DP set under `options_.lik_init==1` only), against :280-281 (`Pstar = T*Pstar*T' + R*Q*R'`); test/test_analytic.jl.
+- **Switch**: `replicate_dynare_bugs=true` reproduces Dynare; `false` (the default) corrects it.
+
+<a id="dynare-bug-ad-measurement-error-score"></a>
+### `ad-measurement-error-score`: analytic_derivation: the score for the standard deviation of a measurement error with calibrated covariances is wrong
+
+- **Dynare 7.2** (dsge_likelihood.m (compute_analytic_derivation_info), set_all_parameters.m): set_all_parameters.m keeps calibrated covariances of the measurement errors at their value (estim_params_.calibrated_covariances_ME), but compute_analytic_derivation_info differentiates H(k,:)/sigma_k for every off-diagonal entry, including those calibrated covariances that do not move.
+- **JDyn by default**: sets the derivative of the calibrated covariances to zero.
+- **Evidence**: matlab/estimation/dsge_likelihood.m:1021-1022 (`DH(k,:,i+offset) = H(k,:) / sigma_k;`) against matlab/set_all_parameters.m:136 (calibrated_covariances_ME kept); test/test_analytic.jl.
+- **Switch**: `replicate_dynare_bugs=true` reproduces Dynare; `false` (the default) corrects it.
+
+<a id="dynare-bug-ad-calibrated-shock-covariance"></a>
+### `ad-calibrated-shock-covariance`: analytic_derivation: the derivative for a shock standard deviation ignores that calibrated shock covariances stay constant
+
+- **Dynare 7.2** (get_perturbation_params_derivs.m, set_all_parameters.m): with estimated shock correlations, set_all_parameters.m keeps calibrated shock covariances constant, while get_perturbation_params_derivs.m differentiates the covariance matrix at constant correlations, so the derivative with respect to a shock standard deviation counts a covariance that does not move.
+- **JDyn by default**: removes that term (dSigma_e of the calibrated covariances is zero).
+- **Evidence**: matlab/+identification/get_perturbation_params_derivs.m:733 (`dSigma_e(indpstderr(jp), kk, jp) = Correlation_matrix(...)*sqrt(Sigma_e(kk,kk))`) against matlab/set_all_parameters.m:125 (`Sigma_e(calibrated_covariances.position)=cov_value`).
+- **Switch**: `replicate_dynare_bugs=true` reproduces Dynare; `false` (the default) corrects it.
+
+<a id="dynare-bug-ad-univariate-correlation"></a>
+### `ad-univariate-correlation`: analytic_derivation: the univariate filter drops the derivative for a measurement-error correlation that is exactly 0
+
+- **Dynare 7.2** (dsge_likelihood.m): dsge_likelihood.m takes the diagonal-H branch of the univariate filter whenever H is diagonal at the evaluation point; that branch keeps only the diagonal of DH, so the score of an estimated measurement-error correlation that happens to be exactly 0 is 0 instead of its true value.
+- **JDyn by default**: uses the augmented state (the correlated-errors branch) whenever a measurement-error correlation is estimated.
+- **Evidence**: matlab/estimation/dsge_likelihood.m:606-620 (`if all(all(abs(H-diag(diag(H)))<1e-14))` ... `tmp(j,:)=DH(j,j,:)`); test/test_analytic.jl.
+- **Switch**: `replicate_dynare_bugs=true` reproduces Dynare; `false` (the default) corrects it.
+
+
 ## Tests
 
 `julia --project=. test/runtests.jl` (about 4 minutes). The references are pydyn's (Dynare 7.2 run under

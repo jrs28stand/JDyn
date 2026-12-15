@@ -3,7 +3,8 @@
 # GPL-3.0-or-later), for the unconstrained problem with difference-approximated gradients, which is how
 # `dynare_minimize_objective.m` calls it (Dynare's `options_.solveopt`, minimizer_indicator = -1). The dot products, norms and matrix
 # products are Octave's (sequential sums, norm_accumulator_2), so that the iterates replay Dynare's under Octave up to the rounding of the
-# likelihood. SolvOpt draws no random numbers. Constrained problems and analytic gradients (grad given) are not ported.
+# likelihood, and with exact gradients (`gradfcn`, grad = 1: Dynare's analytic_derivation). SolvOpt draws no random numbers.
+# Constrained problems are not ported.
 
 _sv_dot(a, b) = (s = 0.0; for i in eachindex(a); s += a[i] * b[i]; end; s)
 
@@ -71,7 +72,9 @@ const _SV_ENDWARN = ["Premature stop is possible. Try to re-run the routine from
 `exitflag` is the number of iterations if positive, or the code of an abnormal stop.
 """
 function solvopt(fun, x0::AbstractVector; minimizer_indicator=-1.0, TolX=1e-6, TolFun=1e-6, MaxIter=15000, SpaceDilation=2.5,
-                 LBGradientStep=1e-11, verbosity=1)
+                 LBGradientStep=1e-11, verbosity=1, gradfcn=nothing)
+    # gradfcn(x) -> (f, g): exact gradients (solvopt(x, fun, grad=1, ...), Dynare's analytic_gradient_wrapper); app = 0 in solvopt.m
+    app = gradfcn === nothing
     errmes = "SolvOpt error:"; wrnmes = "SolvOpt warning:"
     error31 = "Function value does not exist (NaN is returned)."
     error32 = "Function equals infinity at the point."
@@ -107,7 +110,7 @@ function solvopt(fun, x0::AbstractVector; minimizer_indicator=-1.0, TolX=1e-6, T
     dq = 5.1
     du20 = 2.0; du10 = 1.5; du03 = 1.05
     kstore = 3; nsteps = zeros(kstore)
-    des = 6.3
+    des = app ? 6.3 : 3.3
     mxtc = 3
     termx = 0; limxterm = 50
     ddx = max(1e-11, lbgs)
@@ -123,7 +126,12 @@ function solvopt(fun, x0::AbstractVector; minimizer_indicator=-1.0, TolX=1e-6, T
     kflat = 0
     stepvanish = 0
     stopf = false
-    f = Float64(fun(x))
+    if app
+        f = Float64(fun(x))
+    else
+        f, g = gradfcn(x); f = Float64(f); g = Vector{Float64}(vec(g))
+        n_g += 1
+    end
     n_f += 1
     if isnan(f)
         return x, f, -3, n_f, n_g, k, errmes * " " * error31 * " " * error6
@@ -132,8 +140,10 @@ function solvopt(fun, x0::AbstractVector; minimizer_indicator=-1.0, TolX=1e-6, T
     end
     xrec = copy(x); frec = f
     deltax = h1 * ddx * ones(n)
-    g, fc_ = _apprgrdn(x, f, fun, deltax, true)
-    n_f += fc_
+    if app
+        g, fc_ = _apprgrdn(x, f, fun, deltax, true)
+        n_f += fc_
+    end
     ng = _onorm(g)
     if isnan(ng)
         return x, f, -4, n_f, n_g, k, errmes * " " * error41 * " " * error6
@@ -305,10 +315,14 @@ function solvopt(fun, x0::AbstractVector; minimizer_indicator=-1.0, TolX=1e-6, T
                 h = h * sqrt(kk / des)
             end
             stepvanish += ksm
-            deltax = [(s_ = sign(g0[i])) == 0 ? 1.0 : s_ for i in 1:n]
-            deltax = h1 * ddx .* deltax
-            g, fcnt = _apprgrdn(x, f, fun, deltax, true)
-            n_f += fcnt
+            if app
+                deltax = [(s_ = sign(g0[i])) == 0 ? 1.0 : s_ for i in 1:n]
+                deltax = h1 * ddx .* deltax
+                g, fcnt = _apprgrdn(x, f, fun, deltax, true)
+                n_f += fcnt
+            else
+                g = Vector{Float64}(vec(gradfcn(x)[2])); n_g += 1
+            end
             ng = _onorm(g)
             if isnan(ng)
                 return x, f, -4, n_f, n_g, k, errmes * " " * error41
@@ -354,8 +368,11 @@ function solvopt(fun, x0::AbstractVector; minimizer_indicator=-1.0, TolX=1e-6, T
                                 if warnno == 1 && ng < sqrt(tolfun)
                                     warnno = 0
                                 end
+                                if !app && any(abs.(g) .<= epsnorm2)
+                                    warnno = 3
+                                end
                                 if warnno != 0
-                                    message = termwarn1 * " " * _SV_ENDWARN[warnno] * " " * appwarn
+                                    message = termwarn1 * " " * _SV_ENDWARN[warnno] * (app ? " " * appwarn : "")
                                     return x, f, -warnno - 10, n_f, n_g, k, message
                                 else
                                     return x, f, k, n_f, n_g, k, termwarn0
@@ -365,7 +382,7 @@ function solvopt(fun, x0::AbstractVector; minimizer_indicator=-1.0, TolX=1e-6, T
                             stopf = true
                         end
                     elseif dx < 1e-12 * max(_onorm(x), 1.0) && termx >= limxterm
-                        return xrec, frec, -14, n_f, n_g, k, termwarn1 * " " * _SV_ENDWARN[4] * " " * appwarn
+                        return xrec, frec, -14, n_f, n_g, k, termwarn1 * " " * _SV_ENDWARN[4] * (app ? " " * appwarn : "")
                     else
                         stopf = false
                     end
@@ -389,10 +406,14 @@ function solvopt(fun, x0::AbstractVector; minimizer_indicator=-1.0, TolX=1e-6, T
                     elseif isnan(f)
                         return x, f, -3, n_f, n_g, k, errmes * " " * error31
                     end
-                    deltax = [(s_ = sign(g0[i])) == 0 ? 1.0 : s_ for i in 1:n]
-                    deltax = h1 * ddx .* deltax
-                    g, fcnt = _apprgrdn(x, f, fun, deltax, true)
-                    n_f += fcnt
+                    if app
+                        deltax = [(s_ = sign(g0[i])) == 0 ? 1.0 : s_ for i in 1:n]
+                        deltax = h1 * ddx .* deltax
+                        g, fcnt = _apprgrdn(x, f, fun, deltax, true)
+                        n_f += fcnt
+                    else
+                        g = Vector{Float64}(vec(gradfcn(x)[2])); n_g += 1
+                    end
                     ng = _onorm(g)
                     if ng == Inf
                         return x, f, -4, n_f, n_g, k, errmes * " " * error42
@@ -442,9 +463,13 @@ function solvopt(fun, x0::AbstractVector; minimizer_indicator=-1.0, TolX=1e-6, T
                         x1[j] = y
                     end
                     if h1 * fm > h1 * f
-                        deltax = h1 * ddx * ones(length(deltax))
-                        gt, fcnt = _apprgrdn(x1, fm, fun, deltax, true)
-                        n_f += fcnt
+                        if app
+                            deltax = h1 * ddx * ones(length(deltax))
+                            gt, fcnt = _apprgrdn(x1, fm, fun, deltax, true)
+                            n_f += fcnt
+                        else
+                            gt = Vector{Float64}(vec(gradfcn(x1)[2])); n_g += 1
+                        end
                         ngt = _onorm(gt)
                         if !isnan(ngt) && ngt > epsnorm2
                             tolfun = tolfun / 5
