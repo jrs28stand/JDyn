@@ -2,10 +2,26 @@
 
 struct SteadyStateError <: Exception
     msg::String
-    code::Int                    # Dynare's info(1) where it is a particular one (24: the steady-state file made a parameter NaN), else 0
+    code::Int                    # Dynare's info(1) where it is a particular one (24: the steady-state file made a parameter NaN; 20 or 22: the search failed), else 0
+    penalty::Float64             # evaluate_steady_state.m's info(2) for code 20: resid'*resid of the static equations at the point the solver returned (NaN: not available)
 end
-SteadyStateError(msg::AbstractString) = SteadyStateError(String(msg), 0)
+SteadyStateError(msg::AbstractString) = SteadyStateError(String(msg), 0, NaN)
+SteadyStateError(msg::AbstractString, code::Integer) = SteadyStateError(String(msg), Int(code), NaN)
 Base.showerror(io::IO, e::SteadyStateError) = print(io, "SteadyStateError: ", e.msg)
+
+# evaluate_steady_state.m, `if check`: info = [20, resid'*resid] with the residuals of the static model at the point dynare_solve returned
+# (info(1) = 22 if that is NaN); the message is get_error_message's (src/dynare_errors.jl)
+function _steady_search_failed(m, ys, x, params, what::AbstractString="")
+    pen = try
+        r = static_resid(m, Vector{Float64}(ys), x, params)
+        sum(abs2, r)
+    catch
+        NaN
+    end
+    code = isnan(pen) ? 22 : 20
+    msg = dynare_error_message([Float64(code), pen]; linear=false)
+    SteadyStateError(msg, code, pen)
+end
 
 "Dynare's default tolerance on the steady-state residuals (options_.solve_tolf = eps^(1/3))."
 const DYNARE_TOLF = eps(Float64)^(1 / 3)
@@ -553,7 +569,7 @@ function _solve_static(m::Model, y0, x, params; tolf=DYNARE_TOLF, tolx=eps(Float
         js(y) = try; jac(y); catch e; e isa DomainError ? fill(NaN, length(y), length(y)) : rethrow(); end
         ys, ok, = _dynare_solve(fs, js, y0; tolf=tolf, tolx=tolx, maxit=maxit, rng=dynare_rng(m), algo=algo, factor=factor, bugs=_model_replicate_bugs(m))
         _pftrace(() -> "DS out err=$(Int(!ok)) x=$(_pfhex(ys))")
-        ok || throw(SteadyStateError("steady state not found with solve_algo=$algo (Dynare's dynare_solve reports an error: Impossible to find the steady state; the guess values may be too far from the solution)"))
+        ok || throw(_steady_search_failed(m, ys, x, params, "dynare_solve with solve_algo=$algo"))
         return ys
     end
     algo in (2, 4, 9, 13, 14) || (algo = 4)          # other values were warned about by steady_state: the default solver is used

@@ -10,6 +10,23 @@ end
 BlanchardKahnError(msg::AbstractString) = BlanchardKahnError(String(msg), NaN, ComplexF64[])
 BlanchardKahnError(msg::AbstractString, penalty::Real) = BlanchardKahnError(String(msg), Float64(penalty), ComplexF64[])
 Base.showerror(io::IO, e::BlanchardKahnError) = print(io, "BlanchardKahnError: ", e.msg)
+"""
+    bk_info_vector(e::BlanchardKahnError) -> [code, info(2), info(3)]
+
+The `info` vector resol.m returns for a failure of the first-order solution: 2 the QZ decomposition failed (dgges info, n), 3 no stable
+equilibrium, 4 indeterminacy, 5 rank failure (info(2) = the penalty), 6 a Jacobian that is not finite, 7 an eigenvalue close to 0/0.
+"""
+function bk_info_vector(e::BlanchardKahnError)
+    e.code != 0 && return [Float64(e.code), e.penalty, NaN]          # the reductions' info(1): 401-403 cycle, 411-413 logarithmic
+    msg = e.msg
+    mt = match(r"dgges info=(-?\d+)(?:, n=(\d+))?", msg)
+    mt !== nothing && return [2.0, parse(Float64, mt.captures[1]), mt.captures[2] === nothing ? NaN : parse(Float64, mt.captures[2])]
+    occursin("NaN or Inf", msg) && return [6.0, NaN, NaN]
+    occursin("0/0", msg) && return [7.0, NaN, NaN]
+    code = occursin("rank condition", msg) ? 5.0 : occursin("indeterminacy", msg) ? 4.0 : 3.0
+    [code, e.penalty, NaN]
+end
+
 struct LoglinearError <: Exception
     msg::String
     penalty::Float64          # resol.m's info(2) = sum(ys(ys < 1e-16).^2) (NaN if not computed)

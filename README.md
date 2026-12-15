@@ -641,6 +641,30 @@ Where Dynare 7.2 has what looks like a bug, JDyn gives the corrected result by d
 - **Evidence**: test/test_dynare_bugs.jl and test/test_posterior_density_repeats.jl (corrected and replicated densities against Dynare's rule on values; groups by value in any order); pydyn dennis_1_estim check: 1,590 of 1,592 densities widen by 27-42% under discretionary_policy, none at all for AR(1) (pydyn docs/reports/2026-12-09-kernel-density-correction.md).
 - **Switch**: `replicate_dynare_bugs=true` reproduces Dynare; `false` (the default) corrects it.
 
+<a id="dynare-bug-estimation-init-logged-steady-state"></a>
+### `estimation-init-logged-steady-state`: calib_smoother, prior and a direct dynare_estimation_init call after stoch_simul(loglinear): the steady-state solve starts from the logged steady state
+
+- **Dynare 7.2** (dynare_estimation_init.m, evaluate_smoother.m (calib_smoother), prior.m, dynare_estimation.m (the undo)): stoch_simul with loglinear replaces oo_.steady_state by its logarithm and sets options_.logged_steady_state = 1; only dynare_estimation.m (so `estimation`) undoes that (lines 73-77). calib_smoother (evaluate_smoother.m), the `prior` command and a direct call of dynare_estimation_init.m do not: dynare_estimation_init.m (line 512, `evaluate_steady_state(oo_.steady_state, ...)`) solves the steady state from the logs as the initial guess and leaves options_.logged_steady_state = 1. For a model whose steady state is a = 1 the guess is log(1) = 0 and Dynare stops with "The steady state has NaNs or Inf." (info 22); a guess that is too far from the solution gives "Impossible to find the steady state" (info 20), and where the solve converges its iterates (so its last digits) are those of the logged start. The flag also stays 1 after the command, so the smoother's own steady-state logic (DsgeSmoother.m lines 842-857, set_Kalman_starting_values.m) takes the branch for a logged steady state.
+- **JDyn by default**: undoes the logged steady state first (exp, flag 0), as dynare_estimation.m does, so the solve starts from the levels, with this warning.
+- **Evidence**: matlab/estimation/dynare_estimation.m:73-77 (`if options_.logged_steady_state ... exp(oo_.steady_state) ... options_.logged_steady_state=0`) against matlab/estimation/dynare_estimation_init.m:512 and matlab/kalman/evaluate_smoother.m (no such undo); Octave 8.4 on test/data/r6/logss (a = 1 model: "The steady state has NaNs or Inf."; a far guess: info 20, sum of squared residuals 7.8779; a converging model: oo_.steady_state [1.0761132988939022 13.225475910968608 0.60000000280285415], options_.logged_steady_state still 1); test/test_r6.jl; pydyn's id.
+- **Switch**: `replicate_dynare_bugs=true` reproduces Dynare; `false` (the default) corrects it.
+
+<a id="dynare-bug-solvopt-one-parameter"></a>
+### `solvopt-one-parameter`: mode_compute=101 (solvopt) with one estimated parameter: solvopt refuses n = 1 and returns before it sets f
+
+- **Dynare 7.2** (optimization/solvopt.m (STARTING POINT block), estimation/dynare_estimation_1.m (the solvopt call)): solvopt.m rejects a starting point with max(size(x)) <= 1 ("Argument X has to be a row or column vector of dimension > 1"), prints the message and returns with exitflag = -2 before the output f is assigned; the caller (dynare_estimation_1.m) then stops with "'f' undefined" (Octave 8.4: `'f' undefined near line 1, column 13`).
+- **JDyn by default**: reports solvopt's message ("SolvOpt error: Argument X has to be a row or column vector of dimension > 1.") with this warning, skips the optimisation (the mode stays at the starting value, exit flag -2) and goes on.
+- **Evidence**: Octave 8.4 / Dynare 7.2 on test/data/r6/solvopt1/sv.mod (one estimated parameter, mode_compute=101): prints the two SolvOpt lines and stops with `'f' undefined near line 1, column 13`; test/test_r6.jl.
+- **Switch**: `replicate_dynare_bugs=true` reproduces Dynare; `false` (the default) corrects it.
+
+<a id="dynare-bug-posterior-draw-qz-retry"></a>
+### `posterior-draw-qz-retry`: prior_posterior_statistics (smoother draws): the retry with a looser qz_criterium after Blanchard-Kahn info 3 or 4 calls compute_decision_rules with three arguments
+
+- **Dynare 7.2** (estimation/prior_posterior_statistics_core.m:229-234, stochastic_solver/compute_decision_rules.m (signature)): prior_posterior_statistics_core.m (run_smoother) loosens qz_criterium to 1 + (qz_criterium - 1)*10 after info 3 or 4 at a draw and calls compute_decision_rules(M_, opts_local, oo_), whereas the function takes (M_, options_, dr, endo_steady_state, exo_steady_state, exo_det_steady_state): the call stops with "'endo_steady_state' undefined".
+- **JDyn by default**: makes the retry as intended (the same solve with the looser qz_criterium and the draw's steady state) and smooths the draw if it now solves; a draw that still fails stops as before (unable to smooth at draw k).
+- **Evidence**: source reading (the signature has six arguments, line 233 passes three); the stop is reproduced under replicate_dynare_bugs on a draw with indeterminacy (test/test_r6.jl). Not run end to end in Octave 8.4.
+- **Switch**: `replicate_dynare_bugs=true` reproduces Dynare; `false` (the default) corrects it.
+
 <a id="dynare-bug-cycle-reduction-check"></a>
 ### `cycle-reduction-check`: dr=cycle_reduction: the mex always checks the residual and reports error 403 on a converged iteration
 
@@ -648,6 +672,8 @@ Where Dynare 7.2 has what looks like a bug, JDyn gives the corrected result by d
 - **JDyn by default**: does not check the residual (the m-file's behaviour, which the documentation describes: a failed iteration, 401 or 402, returns at once); with replicate_dynare_bugs=true the mex's flow, with the check. The warning fires only when the residual exceeds the tolerance.
 - **Evidence**: mex/sources/cycle_reduction/mexFunction.f08 (`max_it = int(mxGetScalar(prhs(5)))` and `if (nrhs == 5) ... check = .true.`), dyn_first_order_solver.m:161 (the five-argument call); the id and wording are pydyn's; test/test_r5.jl (a badly scaled model: corrected result, warning, replicated 403).
 - **Switch**: `replicate_dynare_bugs=true` reproduces Dynare; `false` (the default) corrects it.
+
+
 
 ## Tests
 

@@ -1,0 +1,11 @@
+var y c;
+varexo e;
+parameters b;
+b = 1;
+model;
+y = 0.9*c(+1) + e;
+c = y^2 + b;
+end;
+initval;
+y = 1; c = 1; e = 0;
+end;

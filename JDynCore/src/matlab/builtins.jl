@@ -52,11 +52,16 @@ _ndtri(p::Float64) = (p < 0 || p > 1) ? NaN : sqrt(2.0) * SpecialFunctions.erfin
 _msign(x::Float64) = isnan(x) ? NaN : Float64(sign(x))
 "Julia's sin/cos/tan throw a DomainError at ±Inf; MATLAB returns NaN (a real result, not a complex one)."
 _periodic(f) = x -> isinf(x) ? NaN : f(x)
+# Octave's sin/cos/tan are glibc's; Julia's differ in the last bit for some arguments (traced in fsolve with Updating on, r6)
+_gsin(x::Float64) = ccall(:sin, Float64, (Float64,), x)
+_gcos(x::Float64) = ccall(:cos, Float64, (Float64,), x)
+_gtan(x::Float64) = ccall(:tan, Float64, (Float64,), x)
+_gsin(x) = sin(x); _gcos(x) = cos(x); _gtan(x) = tan(x)
 
 # exp, log, log2, log10 are glibc's, as Octave's (src/octave_arith.jl); Julia's differ in the last bit for some arguments
 for (n, f) in Dict("exp" => (x -> _mexp(x)), "log" => (x -> _mlog(x)), "log2" => (x -> _mlog2(x)), "log10" => (x -> _mlog10(x)), "sqrt" => sqrt, "abs" => abs,
                    "sign" => _msign, "floor" => floor, "ceil" => ceil, "fix" => trunc, "round" => _mround,
-                   "sin" => _periodic(sin), "cos" => _periodic(cos), "tan" => _periodic(tan), "asin" => asin, "acos" => acos, "atan" => atan,
+                   "sin" => _periodic(_gsin), "cos" => _periodic(_gcos), "tan" => _periodic(_gtan), "asin" => asin, "acos" => acos, "atan" => atan,
                    "sinh" => sinh, "cosh" => cosh, "tanh" => tanh, "asinh" => asinh, "acosh" => acosh,
                    "atanh" => atanh, "gamma" => _mgamma, "gammaln" => _mgammaln,
                    "erf" => SpecialFunctions.erf, "erfc" => SpecialFunctions.erfc,
@@ -1101,6 +1106,8 @@ end
 bi!("optimset", "optimoptions") do I, a, nout
     s = MStruct()
     a = collect(Any, a)
+    # optimset("fsolve"): the default options of Octave's fsolve (dynare_solve.m starts from it for solve_algo = 0)
+    length(a) == 1 && a[1] isa AbstractString && lowercase(strip(a[1])) == "fsolve" && return _fsolve_default_options()
     if !isempty(a) && a[1] isa MStruct
         for k in keys(a[1]); s[k] = a[1][k]; end
         a = a[2:end]
@@ -1245,51 +1252,7 @@ function _vector_fun(I, fh, shape, extra=())
     end
 end
 
-"Solve F(x) = 0 from x0 (trust-region dogleg, as MINPACK's hybrd); returns (x, f)."
-function _root(F, x0)
-    function f!(r, x)
-        r .= F(x)
-    end
-    function j!(J, x)                     # central differences (NLsolve's own default no longer works with NLSolversBase)
-        xp = copy(x)
-        for k in eachindex(x)
-            h = cbrt(eps(Float64)) * max(abs(x[k]), 1.0)
-            xp[k] = x[k] + h; fp = F(xp)
-            xp[k] = x[k] - h; fm = F(xp)
-            xp[k] = x[k]
-            J[:, k] .= (fp .- fm) ./ (2h)
-        end
-        J
-    end
-    sol = NLsolve.nlsolve(f!, j!, Float64.(x0); method=:trust_region, ftol=1e-14, xtol=0.0, iterations=2000)
-    x = sol.zero
-    fx = F(x)
-    x, fx
-end
-
-bi!("fsolve") do I, a, nout
-    _nargs(a, 2, 3, "fsolve")
-    opts = _options(length(a) > 2 ? a[3] : nothing)
-    x0 = farr(a[2])
-    F = _vector_fun(I, a[1], size(x0))
-    f0 = try
-        F(vec(x0))
-    catch e
-        e isa SolverNaN && merr("fsolve: the objective function returns undefined values at the initial point")
-        rethrow()
-    end
-    length(f0) != length(x0) && _unsup("fsolve for a non-square system")
-    tolfun = something(_opt_num(opts, "TolFun", "FunctionTolerance"), 1e-6)
-    x, f, flag = try
-        x, f = _root(F, vec(x0))
-        x, f, (LinearAlgebra.dot(f, f) <= sqrt(tolfun) ? 1 : -2)
-    catch e
-        e isa SolverNaN || rethrow()
-        vec(x0), f0, -2
-    end
-    out = Any[ret(reshape(x, size(x0))), ret(reshape(f, :, 1)), Float64(flag), MStruct()]
-    nout > 1 ? out[1:max(nout, 1)] : out[1]
-end
+# fsolve: Octave 8.4's fsolve.m, in src/matlab/fsolve_octave.jl
 bi!("csolve") do I, a, nout
     length(a) < 5 && merr("csolve: five arguments are required")
     x0 = farr(a[2])

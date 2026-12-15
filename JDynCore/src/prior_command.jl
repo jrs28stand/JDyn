@@ -67,10 +67,12 @@ end
 Dynare's `INFO(1)` of `dynare_resolve` at the parameter vector `theta` (0 when the model solves): 20 / 21 / 24 / 26 for the steady state,
 3 / 4 / 5 / 7 for Blanchard-Kahn, 6 for a decision rule that is NaN or Inf (and the complex steady state or Jacobian codes of Octave mode).
 """
-function _prior_solve_info(est::Estimation, theta::AbstractVector)
+_prior_solve_info(est::Estimation, theta::AbstractVector) = Int(_prior_solve_infovec(est, theta)[1])
+"The `info` vector of `dynare_resolve`/`evaluate_steady_state` at `theta`: `[code, info(2)]` (info(2) is resid'*resid for code 20, NaN where JDyn has no value)."
+function _prior_solve_infovec(est::Estimation, theta::AbstractVector)
     try
         solve(est, theta)
-        return 0
+        return [0.0, NaN]
     catch e
         m = est.model
         if octave_exact() && (e isa SteadyStateError || e isa DomainError || (e isa BlanchardKahnError && occursin("NaN or Inf", e.msg)))
@@ -78,17 +80,18 @@ function _prior_solve_info(est::Estimation, theta::AbstractVector)
             cr = _octave_complex_reject(m, model_params(est, theta), Vector{Float64}(exo_steady(m)), _initval_vector(m);
                                         solve_tolf=Float64(get(get(m.options, "steady", Dict{String,Any}()), "solve_tolf", DYNARE_TOLF)), check=chk,
                                         loglinear=_est_flag(est.options["loglinear"]))
-            cr === nothing || return Int(cr[1])
+            cr === nothing || return [Float64(cr[1]), isfinite(cr[2]) ? Float64(cr[2]) : NaN]
         end
         if e isa SteadyStateError
-            return (e.code == 24 || occursin("NaN or Inf", e.msg)) ? 24 : occursin("strictly positive", e.msg) ? 26 : 20
+            c = (e.code == 24 || occursin("NaN or Inf", e.msg)) ? 24 : occursin("strictly positive", e.msg) ? 26 : e.code == 22 ? 22 : 20
+            return [Float64(c), c == 20 ? e.penalty : NaN]
         elseif e isa LoglinearError
-            return 26
+            return [26.0, isfinite(e.penalty) ? e.penalty : NaN]
         elseif e isa BlanchardKahnError
-            occursin("NaN or Inf", e.msg) && return 6
-            return occursin("0/0", e.msg) ? 7 : occursin("rank condition", e.msg) ? 5 : occursin("indeterminacy", e.msg) ? 4 : 3
+            occursin("NaN or Inf", e.msg) && return [6.0, NaN]
+            return [occursin("0/0", e.msg) ? 7.0 : occursin("rank condition", e.msg) ? 5.0 : occursin("indeterminacy", e.msg) ? 4.0 : 3.0, isfinite(e.penalty) ? e.penalty : NaN]
         elseif e isa DomainError || e isa LinearAlgebra.SingularException || e isa LinearAlgebra.LAPACKException
-            return 20
+            return [20.0, NaN]
         end
         rethrow()
     end
@@ -356,28 +359,19 @@ function _prior_th_moments(est::Estimation, theta::AbstractVector, ivar::Vector{
     mean_, Matrix{Float64}(gamma[1]), sol, Sigma
 end
 
-"`get_error_message.m` for the codes `_prior_solve_info` returns (the residuals of codes 20 and 21 are not available here)."
-function _info_message(info::Int, est::Estimation)
-    info == 3 ? "Blanchard & Kahn conditions are not satisfied: no stable equilibrium." :
-    info == 4 ? "Blanchard & Kahn conditions are not satisfied: indeterminacy." :
-    info == 5 ? "Blanchard & Kahn conditions are not satisfied: indeterminacy due to rank failure." :
-    info == 6 ? "The Jacobian matrix evaluated at the steady state contains elements that are not real or are infinite." :
-    info == 7 ? "One of the eigenvalues is close to 0/0 (the absolute value of numerator and denominator is smaller than qz_zero_threshold). If you believe that the model has a unique solution you can try to reduce the value of qz_zero_threshold." :
-    info == 20 ? "Impossible to find the steady state. Either the model doesn't have a steady state, there are an infinity of steady states, or the guess values are too far from the solution" :
-    info == 21 ? "The steady state is complex" :
-    info == 22 ? "The steady state has NaNs or Inf." :
-    info == 24 ? "Parameters have been updated in the steadystate routine and some are NaNs or Inf." :
-    info == 26 ? "The loglinearization of the model cannot be performed, because the steady state is not strictly positive." : "see get_error_message.m"
-end
+"`get_error_message.m` (src/dynare_errors.jl) for the `info` vector `_prior_solve_infovec` returns."
+_info_message(info::AbstractVector, est::Estimation) = dynare_error_message(info; linear=_est_flag(get(est.options, "linear", false)),
+                                                                               qz_zero_threshold=Float64(get(est.options, "qz_zero_threshold", 1e-6)))
 
 function _prior_moments_at_mode(ws, est::Estimation)
     x = prior_mode(est.prior)
     k = isnan.(x)
     x[k] = est.prior.p1[k]
-    info = _prior_solve_info(est, x)
+    infov = _prior_solve_infovec(est, x)
+    info = Int(infov[1])
     if info != 0
         println()
-        println("Cannot solve the model on the prior mode (info = $info, $(_info_message(info, est)))")
+        println("Cannot solve the model on the prior mode (info = $info, $(_info_message(infov, est)))")
         println()
         return true                                      # prior.m returns here: the rest of the command is skipped
     end
@@ -603,7 +597,13 @@ bi!("prior") do I, a, nout
     ws = _pfo_ws(I)
     _apply_matlab_options!(ws)
     _model_to_M!(ws)
-    _prior_command!(ws, String[String(x) for x in a])
+    logged_guess = _estimation_init_logged_ss!(ws)          # estimation-init-logged-steady-state (src/results.jl): prior.m calls dynare_estimation_init
+    try
+        logged_guess && _logged_guess_init_solve!(ws)
+        _prior_command!(ws, String[String(x) for x in a])
+    catch e
+        (logged_guess && (err = _logged_guess_error(e)) !== nothing) ? throw(err) : rethrow()
+    end
     Any[]
 end
 

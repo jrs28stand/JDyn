@@ -1,0 +1,21 @@
+var y x;
+varexo e;
+parameters a rho;
+a = 0.5; rho = 0.7;
+model;
+y = a*y(+1) + x;
+x = rho*x(-1) + e;
+end;
+shocks;
+var e; stderr 1;
+end;
+steady;
+varobs y;
+estimated_params;
+a, 2.0, 0, 10, normal_pdf, 0.5, 0.3;
+rho, 0.7, beta_pdf, 0.7, 0.1;
+stderr e, 1, inv_gamma_pdf, 1, inf;
+end;
+options_.noprint = 1;
+estimation(datafile=ydata,mode_compute=4,mh_replic=0,silent_optimizer) ;
+

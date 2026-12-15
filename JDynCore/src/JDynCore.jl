@@ -24,6 +24,7 @@ import NLsolve
 import SpecialFunctions
 
 include("dynare_bugs.jl")
+include("dynare_errors.jl")
 include("repeated_draws.jl")
 include("matlab/values.jl")
 include("matlab/parser.jl")
@@ -31,6 +32,7 @@ include("matlab/builtins.jl")
 include("matlab/builtins_extra.jl")
 include("matlab/builtins_parity4.jl")
 include("matlab/builtins_parity6.jl")
+include("matlab/fsolve_octave.jl")
 include("matlab/nd.jl")
 include("matlab/charmat.jl")
 include("matlab/rng.jl")
