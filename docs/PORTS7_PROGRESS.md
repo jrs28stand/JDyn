@@ -11,3 +11,4 @@
 ## 2. steady_state_introduced_nan (Dynare info 24)
 - `steady_state_introduced_nan` in steady.jl, applied after the steady-state file / steady_state_model (as evaluate_steady_state_file.m, before the residual check); `SteadyStateError.code == 24` -> linear reject(24, 0.1), nonlinear _NLReject(24, 0.1), prior command info 24. The old "any non-finite parameter" check in `solve` and the nonlinear path is gone.
 - Test: test/test_ports7.jl.
+- acceptance (single id, tag ports7): moments/fs2000_post_moments match (worker load 390 s after source change)

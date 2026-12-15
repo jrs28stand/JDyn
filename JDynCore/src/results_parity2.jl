@@ -116,9 +116,9 @@ end
 # ---------------------------------------------------------------------------------------------- pruned_SS.pruned_state_space_system
 """
 `pruned_SS.pruned_state_space_system(M_, options_, dr, indy, nlags, useautocorr, compute_derivs)` of Dynare 7.2: the moments fields of
-the pruned state space (`E_y`, `Var_y`, `Corr_y`, `Corr_yi`, plus `Var_yi` is not filled) of the control variables `indy` (all, in
-decision-rule order, when empty) at `options_.order` (1 to 3). The state-space matrices (A, B, C, D, c, d, Var_z, ...) and the parameter
-derivatives (`compute_derivs`) are not produced: a reference to them raises Octave's "non-existent field" error.
+the pruned state space of the control variables `indy` (all, in decision-rule order, when empty) at `options_.order` (1 to 3): `indx`,
+`indy`, the state-space matrices `A, B, C, D, c, d, Varinov`, and `E_y`, `Var_y`, `Var_yi` (plus `Corr_y`, `Corr_yi` with `useautocorr`).
+The parameter derivatives (`compute_derivs`) are not produced (refused).
 """
 function _p2_pruned_state_space_system(II, a, nout)
     _nargs(a, 7, 7, "pruned_SS.pruned_state_space_system")
@@ -138,6 +138,7 @@ function _p2_pruned_state_space_system(II, a, nout)
     R = Rules(m, dr)
     ivar_dr = isempty(a[4]) ? collect(1:R.n) : Int.(vec(farr(a[4])))          # indices in DR order
     ivar = R.order_var[ivar_dr]                                               # declaration indices; rows come back in DR order
+    sysout = Dict{Symbol,Any}()
     if order == 1
         x = R.nspred
         hx, hu = R.ghx[R.index_states, :], R.ghu[R.index_states, :]
@@ -156,27 +157,40 @@ function _p2_pruned_state_space_system(II, a, nout)
         tmp = hx * Var_z * gx[stat, :]' + hu * Sigma * gu[stat, :]'
         Ai = Matrix{Float64}(I, x, x)
         Corr_yi = Matrix{Float64}[]
+        Var_yi = Matrix{Float64}[]
         for _ in 1:nlags
             c = fill(NaN, ny, ny)
-            c[stat, stat] = (gx[stat, :] * Ai * tmp) ./ sy[stat, stat]
+            v = fill(NaN, ny, ny)
+            v[stat, stat] = gx[stat, :] * Ai * tmp
+            c[stat, stat] = v[stat, stat] ./ sy[stat, stat]
+            push!(Var_yi, v)
             push!(Corr_yi, c)
             Ai = Ai * hx
         end
         E_y = R.ys[ivar]
         E_y[setdiff(1:ny, stat)] .= NaN
+        merge!(sysout, Dict{Symbol,Any}(:A => hx, :B => hu, :c => zeros(x), :C => gx, :D => gu, :d => zeros(ny), :Varinov => Matrix{Float64}(Sigma), :Var_yi => Var_yi))
     else
-        E_y, Var_y, Corr_y, Corr_yi = order == 3 ? Base.invokelatest(_pruned_order3, R, dr, Sigma, ivar, o) : _pruned_order2(R, Sigma, ivar, o)
+        E_y, Var_y, Corr_y, Corr_yi = order == 3 ? Base.invokelatest(_pruned_order3, R, dr, Sigma, ivar, o; sysout=sysout) : _pruned_order2(R, Sigma, ivar, o; sysout=sysout)
     end
     out = MStruct()
-    out.E_y = reshape(Float64.(E_y), :, 1)
-    out.Var_y = Matrix{Float64}(Var_y)
-    out.Corr_y = Matrix{Float64}(Corr_y)
     ny = length(ivar)
-    out.Corr_yi = nlags == 1 ? Matrix{Float64}(Corr_yi[1]) : (C3 = zeros(ny, ny, nlags); for i in 1:nlags; C3[:, :, i] = Corr_yi[i]; end; C3)
-    # the state-space matrices themselves are not computed: using them taints the statement
-    for k in ("c", "A", "B", "d", "C", "D")
-        out[k] = Tainted("pruned_SS.pruned_state_space_system: the matrix $k of the pruned state space is not computed by JDyn")
+    stack3(L) = nlags == 1 ? Matrix{Float64}(L[1]) : (C3 = zeros(ny, ny, nlags); for i in 1:nlags; C3[:, :, i] = L[i]; end; C3)
+    out.indx = reshape(Float64.(R.index_states), :, 1)                 # [nstatic+(1:nspred) endo_nbr+(1:size(ghx,2)-nspred)]'
+    out.indy = reshape(Float64.(ivar_dr), :, 1)
+    for k in (:A, :B, :C, :D)
+        out[String(k)] = Matrix{Float64}(sysout[k])
     end
+    out.c = reshape(Float64.(sysout[:c]), :, 1)
+    out.d = reshape(Float64.(sysout[:d]), :, 1)
+    out.Varinov = Matrix{Float64}(sysout[:Varinov])
+    out.Var_y = Matrix{Float64}(Var_y)
+    out.Var_yi = stack3(sysout[:Var_yi])
+    if scalar(a[6]) != 0
+        out.Corr_y = Matrix{Float64}(Corr_y)
+        out.Corr_yi = stack3(Corr_yi)
+    end
+    out.E_y = reshape(Float64.(E_y), :, 1)
     Any[out][1:max(nout, 1)]
 end
 

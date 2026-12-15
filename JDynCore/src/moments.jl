@@ -526,9 +526,10 @@ end
 
 """
 Order-2 pruned-state-space moments (Dynare's pruned_state_space_system.m with order 2; port of pydyn's
-`_pruned_order2`). Returns `(E_y, Var_y, Corr_y, Corr_yi)` for the variables `ivar`.
+`_pruned_order2`). Returns `(E_y, Var_y, Corr_y, Corr_yi)` for the variables `ivar`; with a `Dict` as `sysout` it also receives the
+state space (`:A, :B, :c, :C, :D, :d, :Varinov`) and `:Var_yi` (a vector over the lags).
 """
-function _pruned_order2(R::Rules, Sigma, ivar, o)
+function _pruned_order2(R::Rules, Sigma, ivar, o; sysout::Union{Nothing,AbstractDict}=nothing)
     nar = o["ar"]
     R.has2 || throw(ArgumentError("second-order decision rules (ghxx, ghxu, ghuu, ghs2) are needed"))
     x, u = R.nspred, R.nexo
@@ -602,12 +603,18 @@ function _pruned_order2(R::Rules, Sigma, ivar, o)
     tmp = A * Var_z * C' + B * Varinov * D'
     Ai = Matrix{Float64}(I, nz, nz)
     Corr_yi = Matrix{Float64}[]
+    Var_yi = Matrix{Float64}[]
     for _ in 1:nar
+        push!(Var_yi, C * Ai * tmp)
         push!(Corr_yi, (C * Ai * tmp) ./ sy)
         Ai = Ai * A
     end
     E_z = vcat(zeros(x), E_xs, vec(E_xfxf))
     E_y = Yss[indy] .+ C * E_z .+ d
+    if sysout !== nothing
+        cc = zeros(nz); cc[id2] = c2; cc[id3] = hu_hu * vS
+        merge!(sysout, Dict{Symbol,Any}(:A => A, :B => B, :c => cc, :C => C, :D => D, :d => d, :Varinov => Varinov, :Var_yi => Var_yi))
+    end
     E_y, Var_y, Corr_y, Corr_yi
 end
 

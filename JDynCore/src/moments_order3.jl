@@ -44,7 +44,7 @@ const _THIRD_ORDER_KEYS = ("ghxx", "ghxu", "ghuu", "ghs2", "ghxxx", "ghxxu", "gh
 Order-3 pruned-state-space moments for the variables `ivar`: `(E_y, Var_y, Corr_y, Corr_yi)`. `dr` holds the third-order
 decision rules (`ghxxx`, `ghxxu`, `ghxuu`, `ghuuu`, `ghxss`, `ghuss` besides the second-order ones).
 """
-function _pruned_order3(R::Rules, dr, Sigma, ivar, o)
+function _pruned_order3(R::Rules, dr, Sigma, ivar, o; sysout::Union{Nothing,AbstractDict}=nothing)
     nar = o["ar"]
     dr = _as_dr(dr)
     all(k -> haskey(dr, k), _THIRD_ORDER_KEYS) || throw(ArgumentError("third-order decision rules (ghxxx, ghxxu, ghxuu, ghuuu, ghxss, ghuss) are needed"))
@@ -260,6 +260,7 @@ function _pruned_order3(R::Rules, dr, Sigma, ivar, o)
     sy = sd * sd'
     Corr_y = Var_y ./ sy
     Corr_yi = Matrix{Float64}[]
+    Var_yi_l = Matrix{Float64}[]
     tmp = A * E_inovzlag1' * D' + B * Varinov * D'
     Ai = Matrix{Float64}(I, nz, nz)
     hxi = Matrix{Float64}(I, x, x)
@@ -270,10 +271,15 @@ function _pruned_order3(R::Rules, dr, Sigma, ivar, o)
         hxi = hx * hxi
         E_inovzlagi = inovzlag(hxi)
         Var_yi = C * Var_zi * C' + C * Ai * tmp + D * E_inovzlagi * C'
+        push!(Var_yi_l, Var_yi)
         push!(Corr_yi, Var_yi ./ sy)
         Ai = Ai * A
     end
     E_z = vcat(zeros(x), E_xs, vE_xfxf, zeros(x), zeros(x * x), zeros(x^3))
     E_y = Yss[indy] .+ C * E_z .+ d
+    if sysout !== nothing
+        cc = zeros(nz); cc[i2] = c_xs; cc[i3] = hu_hu * vE_uu
+        merge!(sysout, Dict{Symbol,Any}(:A => A, :B => B, :c => cc, :C => C, :D => D, :d => d, :Varinov => Varinov, :Var_yi => Var_yi_l))
+    end
     E_y, Var_y, Corr_y, Corr_yi
 end
