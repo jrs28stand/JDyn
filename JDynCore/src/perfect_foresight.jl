@@ -103,7 +103,7 @@ function paths(r::PerfectForesightResult; deviation=nothing, exo::Bool=false, si
 end
 
 # ------------------------------------------------------------------------------------------ options
-const PF_SOLVER_KEYS = Dict("tolf" => "dynatol.f", "tolx" => "dynatol.x", "maxit" => "simul.maxit",
+const PF_SOLVER_KEYS = Dict("solve_algo" => "solve_algo", "tolf" => "dynatol.f", "tolx" => "dynatol.x", "maxit" => "simul.maxit",
     "stack_solve_algo" => "stack_solve_algo", "no_homotopy" => "no_homotopy",
     "linear_approximation" => "linear_approximation", "endogenous_terminal_period" => "endogenous_terminal_period",
     "lmmcp" => "lmmcp.status", "homotopy_initial_step_size" => "simul.homotopy_initial_step_size",
@@ -173,11 +173,19 @@ function _pf_resolve_options(m::Model, pfwee::Bool, kw)
     for src in (setup, solver)
         haskey(src, "solve_algo") && (o["solve_algo"] = Int(_pf_float(src["solve_algo"])))
     end
+    # the driver passes options_.solve_algo as it stands at this statement (a keyword): it wins over the model-level merge of the file's statements
+    # (last statement wins there), which would otherwise give the first of several solver statements the options of the last
+    for (k, v) in kw
+        String(k) == "solve_algo" && v !== nothing && (o["solve_algo"] = Int(_pf_float(v)))
+    end
     sa = get(m.matlab_options, "solve_algo", nothing)          # options_.solve_algo = 10 in the file: lmmcp on the stacked problem
     if sa isa Real && sa == 10
         o["lmmcp.status"] = true
     end                  # solve_algo = 11 (PATH) stays in o["solve_algo"]: dynare_solve.m's error is raised where Dynare reaches it (src/steady.jl)
+    # stack_solve_algo=7 with solve_algo=10 is the mixed-complementarity path of solve_stacked_problem.m (lmmcp on the stacked system with the model's
+    # complementarity bounds, infinite when it has none)
     _pf_normalize_options!(m, o, given)
+    get(o, "stack_solve_algo", 0) == 7 && get(o, "solve_algo", 4) == 10 && (o["lmmcp.status"] = true)
     for (st, src) in zip(names, (setup, solver))
         notes = ["$k ($(PF_NOTES[k]))" for k in keys(src) if haskey(PF_NOTES, k) && !(uses_bytecode(m) && k in ("solve_algo", "markowitz", "minimal_solving_periods", "simul.steady_markowitz"))]
         other = sort([k for k in keys(src) if !haskey(PF_DEFAULTS, k) && !haskey(PF_NOTES, k) && !(k in COSMETIC) && k != "stack_solve_algo"])

@@ -97,6 +97,11 @@ end
         @test !(r isa Exception) && r.oo_.deterministic_simulation.status == true
         r isa Exception || @test_broken same_bits(r.oo_.endo_simul, parse.(Float64, readlines(joinpath(M1_REF, "pf", "oct_pf7_0.txt"))))
         base = read(joinpath(M1_REF, "pf", "pf7_4.mod"), String)
+        # solve_algo=10 with stack_solve_algo=7: solve_stacked_problem.m's mixed-complementarity path (lmmcp, infinite bounds); the acceptance test
+        # rbc_det_stack_solve_algo_7 runs it. The path agrees with the Newton one to solver accuracy (the Dynare test's tolerance is 1e-8).
+        r = m1_run(replace(base, "solve_algo=4" => "solve_algo=10"))
+        @test !(r isa Exception) && r.oo_.deterministic_simulation.status == true
+        r isa Exception || @test maximum(abs.(vec(r.oo_.endo_simul) .- parse.(Float64, readlines(joinpath(M1_REF, "pf", "oct_pf7_4.txt"))))) < 1e-10
         for a in (4, 5)      # perfect_foresight_solver_core.m: 4 and 5 need the block / bytecode options
             r = m1_run(replace(base, "stack_solve_algo=7" => "stack_solve_algo=$a"))
             @test r isa Exception
