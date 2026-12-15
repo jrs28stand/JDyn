@@ -118,7 +118,7 @@ function solve_linear_re_octave(fm, f0, fp, fu, lli::AbstractMatrix{<:Integer}; 
     if nsfwrd > 0
         minus_gx = omldivide(Z22, Z21)
         rc = orcond(Z22)
-        rc < 1e-9 && throw(BlanchardKahnError("rank condition not satisfied", rc > 0 ? -_mlog(rc) : Inf))
+        rc < 1e-9 && throw(BlanchardKahnError("rank condition not satisfied", rc > 0 ? -_mlog(rc) : Inf, ComplexF64.(eig)))
         gx = -minus_gx
     else
         gx = zeros(0, nspred)

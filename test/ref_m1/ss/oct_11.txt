@@ -1,0 +1,2 @@
+error: STEADY: you can't use solve_algo = 11 under Octave
+error: called from

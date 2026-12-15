@@ -279,16 +279,18 @@ function _dynare_solve1(fun, jac, x::Vector{Float64}, j1, j2; tolf, tolx, maxit)
     norm(fvec, Inf) < tolf * tolf && return x, false            # the initial guess is a solution (errorcode -1)
     stpmax = stpmx * max(sqrt(dot(x, x)), nn)
     for _ in 1:maxit
-        fjac = Matrix(jac(x)[j1, j2]); fvec = fun(x)[j1]
+        J0 = jac(x)[j1, j2]
+        fjac = J0 isa SparseMatrixCSC ? J0 : Matrix(J0)          # a sparse Jacobian (the stacked system of solve_stacked_problem.m) stays sparse, as in Octave
+        fvec = fun(x)[j1]
         g = fjac' * fvec
-        rc = try; 1 / cond(fjac, 1); catch; 0.0; end
+        rc = try; 1 / cond(Matrix(fjac), 1); catch; 0.0; end
         if rc < sqrt(eps())
             fj2 = fjac' * fjac
             temp = maximum(sum(abs, fj2; dims=1))
             temp > 0 || return x, true                           # zero Jacobian
             p = -((fj2 + sqrt(nn * eps()) * temp * I) \ (fjac' * fvec))
         else
-            p = -(fjac \ fvec)
+            p = fjac isa SparseMatrixCSC ? -_ns_backslash(fjac, fvec) : -(fjac \ fvec)
         end
         xold = x; fold = f
         x, f, fvec, lnsearchflag = _lnsrch1(xold, fold, g, p, stpmax, fun, j1, j2, tolx)
@@ -304,4 +306,101 @@ function _dynare_solve1(fun, jac, x::Vector{Float64}, j1, j2; tolf, tolx, maxit)
         end
     end
     x, true                                                      # maxit reached
+end
+
+# ------------------------------------------------------------------------------------------------ dynare_solve.m: solve_algo 0, 6, 7, 8
+"""
+`solve_algo = 0` of dynare_solve.m: Octave's `fsolve` (src/matlab/fsolve_octave.jl) with `options4fsolve` = `optimset('fsolve')` plus
+MaxFunEvals = 50000, MaxIter = maxit, TolFun = tolf, TolX = tolx, Jacobian on/off, then `options_.fsolve_options` (a Dict with lowercase keys,
+applied last so that the user can override Dynare). Exit code 1 is success; a code above 1 is success only when `norm(fvec, Inf) <= tolf`.
+Returns `(x, errorflag)`.
+"""
+function _dynare_solve_fsolve(fun, jac, x::Vector{Float64}; tolf, tolx, maxit, jacflag::Bool, fsolve_options=nothing)
+    o = Dict{String,Any}("maxfunevals" => 50000.0, "maxiter" => Float64(maxit), "tolfun" => Float64(tolf), "tolx" => Float64(tolx),
+                         "jacobian" => jacflag ? "on" : "off")
+    if fsolve_options !== nothing
+        for (k, v) in fsolve_options
+            o[lowercase(String(k))] = v
+        end
+    end
+    F = z -> Vector{Float64}(fun(z))
+    J = jacflag ? (z -> (Vector{Float64}(fun(z)), Matrix{Float64}(jac(z)))) : nothing
+    xs, fv, info, = fsolve_octave(F, x, o; J=J)
+    errorflag = if info == 1
+        false
+    elseif info > 1
+        (octave_exact() ? _onorm_inf(fv) : maximum(abs, fv; init=0.0)) > tolf
+    else
+        true
+    end
+    xs, errorflag
+end
+_onorm_inf(v) = maximum(abs, v; init=0.0)
+
+"`A \\ b` of newton_solve.m's `p = fjac\\fvec` (a sparse Jacobian in Dynare): Octave's sparse dispatch in Octave mode, Julia's sparse LU otherwise."
+function _ns_backslash(A::AbstractMatrix, b::Vector{Float64})
+    S = A isa SparseMatrixCSC ? A : sparse(Matrix{Float64}(A))
+    (octave_exact() && osparse_available()) ? osparse_mldivide(S, b) : _pf_lu_solve(S, b)
+end
+
+"""
+`newton_solve.m` (dynare_solve.m, `solve_algo` 6, 7, 8): Newton's method with a sparse LU (6), GMRES (7) or BiCGStab (8) on
+the Jacobian preconditioned by `ilu(fjac, options_.steady.incomplete_lu)`. For 7 and 8 JDyn's own preconditioned GMRES/BiCGStab
+(src/iter_solvers.jl; the approved category-2 equivalents of Octave's `gmres`/`bicgstab` with the defaults tol = 1e-6, maxit = min(n, 10) /
+min(n, 20), a non-zero exit flag only a warning in Octave) run with a once-per-run warning (`warn`); the ILU factor is `_pf_incomplete_lu`
+(UMFPACK LU with entries below droptol dropped for `ilutp`). Returns `(x, errorflag)`.
+"""
+function _dynare_newton_solve(fun, jac, x0::Vector{Float64}; jacflag::Bool, tolf, maxit, algo::Int, ilu=("ilutp", 1e-10), warn=nothing, gstep1::Float64=GSTEP1)
+    x = copy(x0)
+    nn = length(x)
+    fvec = Float64[]; fjac = zeros(0, 0)
+    function update!()
+        if jacflag
+            fvec = Vector{Float64}(fun(x)); fjac = Matrix{Float64}(jac(x))
+        else
+            fvec = Vector{Float64}(fun(x))
+            dh = max.(abs.(x), gstep1) .* eps(Float64)^(1 / 3)
+            fjac = zeros(nn, nn)
+            for j in 1:nn
+                xdh = copy(x); xdh[j] += dh[j]
+                fjac[:, j] = (Vector{Float64}(fun(xdh)) .- fvec) ./ dh[j]
+            end
+        end
+    end
+    update!()
+    if any(isinf, fvec)
+        println("newton_solve: during the resolution of the non-linear system, the evaluation of the following equation(s) resulted in a non-finite number:")
+        println(join(Int.(isinf.(fvec)), " "))
+        return x, true
+    end
+    if any(isnan, fvec)
+        println("newton_solve: during the resolution of the non-linear system, the evaluation of the following equation(s) resulted in a nan:")
+        println(join(Int.(isnan.(fvec)), " "))
+        return x, true
+    end
+    maximum(abs, fvec; init=0.0) < tolf && return x, false          # errorcode -1: the initial guess is a solution
+    if algo != 6 && warn !== nothing
+        warn("solve_algo=$algo (newton_solve.m): JDyn's own preconditioned " * (algo == 7 ? "GMRES" : "BiCGStab") * " on the Jacobian with " *
+             (ilu[1] == "ilu0" ? "an ILU(0)" : "UMFPACK LU factors with entries below droptol dropped") * " preconditioner replaces Octave's " *
+             (algo == 7 ? "gmres" : "bicgstab") * " and ilu(" * string(ilu[1]) * "): the same Krylov method, numerically equivalent but not bit-identical")
+    end
+    # without an analytic Jacobian newton_solve.m builds a full matrix and ilu errors on it (Octave 8.4: "ilu: A must be a sparse square matrix")
+    (algo != 6 && !jacflag) && throw(DynareSolveError("ilu: A must be a sparse square matrix (newton_solve.m, solve_algo = $algo, numerical Jacobian)"))
+    for _ in 1:maxit
+        p = if algo == 6
+            _ns_backslash(fjac, fvec)
+        else
+            A = sparse(fjac)
+            M = _pf_incomplete_lu(A, Dict{String,Any}("simul.incomplete_lu.type" => ilu[1], "simul.incomplete_lu.droptol" => Float64(ilu[2])))
+            if algo == 7
+                _pf_gmres_prec(A, fvec, M, nn, 1e-6, 1)[1]            # gmres(A, b, [], [], [], L1, U1): no restart, tol 1e-6, maxit = min(n, 10)
+            else
+                _pf_bicgstab_prec(A, fvec, M, 1e-6, min(nn, 20))[1]
+            end
+        end
+        x = x .- p
+        update!()
+        maximum(abs, fvec; init=0.0) < tolf && return x, false
+    end
+    x, true
 end

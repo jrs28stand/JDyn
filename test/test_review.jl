@@ -120,7 +120,8 @@ end
     @test JDyn.ghx(sol) ≈ JDyn.ghx(ref)                        # same solution whatever the algorithm
     m = build(TWO * "model; c = a*c(-1) + e; k = 0.5*k(-1) + c; end;\nsteady(solve_algo=0, maxit=7);")
     _, w = warnings_of(() -> JDyn.steady_state(m))
-    @test any(s -> occursin("solve_algo", s) && occursin("maxit", s), w)
+    # m1: solve_algo (Octave's fsolve, ported) and steady.maxit are acted on, so nothing is warned about them any more
+    @test !any(s -> occursin("solve_algo", s) && occursin("maxit", s), w)
 end
 
 @testset "qz_zero_threshold honoured" begin
