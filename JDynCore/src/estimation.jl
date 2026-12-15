@@ -784,7 +784,7 @@ function Estimation(m::Model; data=nothing, allow_unsupported::Bool=false, state
         throw(EstimationError("estimation option conflict: \"heteroskedastic_filter\" incompatible with \"fast_kalman_filter\""))
     opts["kalman_algo"] in (0, 1, 2, 3, 4) || throw(EstimationError("kalman_algo=$(opts["kalman_algo"]) is not implemented"))
     (opts["kalman_algo"] in (1, 2) && opts["lik_init"] == 3) && throw(EstimationError("the diffuse filter needs kalman_algo 0, 3 or 4"))
-    opts["lik_init"] in (1, 2, 3) || throw(EstimationError("lik_init=$(opts["lik_init"]) is not implemented"))
+    opts["lik_init"] in (1, 2, 3, 4, 5) || throw(EstimationError("dsge_likelihood:: Unknown initialization approach for the Kalman filter! (lik_init=$(opts["lik_init"]))"))
     # select_qz_criterium_value.m (qz_criterium is a global option, not an estimation option)
     qz = solver_option(m, "qz_criterium", nothing)
     qz = qz === nothing ? nothing : Float64(qz)
@@ -1340,6 +1340,62 @@ function _measurement_matrix(est::Estimation, mm)
     Z
 end
 
+# lik_init = 4 and 5 (dsge_likelihood.m, DsgeSmoother.m).
+# kalman_steady_state.mex calls SLICOT's SB02OD for the filtering Riccati equation P = T P T' + R Q R' - T P Z' (Z P Z' + H)^-1 Z P T'
+# (A = T', B = Z', jobb 'B', R = H, tolerance 1e-16); MatrixEquations.jl's `ared` solves the same equation with the same extended-pencil
+# (generalised Schur) method. It is not SLICOT's code: a documented equivalent with a once-per-run warning (methods audit rule).
+const _ARED_WARNED = Ref(false)
+function _ared_notice()
+    _ARED_WARNED[] && return
+    _ARED_WARNED[] = true
+    @warn "lik_init=4: the steady-state Riccati equation is solved by MatrixEquations.jl's ared; Dynare's kalman_steady_state.mex uses SLICOT's SB02OD. Both solve the same discrete algebraic Riccati equation by the extended matrix pencil and ordered generalised Schur form, so the solutions agree to rounding (about 1e-12 on the likelihood), but they are different codes"
+    nothing
+end
+
+"kalman_steady_state(T', R Q R', Z', H) of Dynare's mex file: the stabilising solution of the filtering Riccati equation (an exception when none exists)."
+function _kalman_steady_state(T::AbstractMatrix, R::AbstractMatrix, Q::AbstractMatrix, mf::AbstractVector{<:Integer}, H::AbstractMatrix)
+    _ared_notice()
+    mm, p = size(T, 1), length(mf)
+    B = zeros(mm, p)
+    for (i, k) in enumerate(mf)
+        B[k, i] = 1.0
+    end
+    QQ = Matrix{Float64}(R * Q * R')
+    QQ = (QQ + QQ') / 2
+    Hs = (Matrix{Float64}(H) + Matrix{Float64}(H)') / 2
+    Matrix{Float64}(MatrixEquations.ared(Matrix{Float64}(T'), B, Hs, QQ)[1])
+end
+
+"""
+lik_init = 5 initial covariance (dsge_likelihood.m case 5; DsgeSmoother.m with `smoother=true`): eigenvectors of the unit-root eigenvalues
+mark the unstable states, `stable` the states they do not load on, and the Lyapunov solution of the stable block is written into
+`Harvey*eye(nunit)` (dsge_likelihood.m; `nunit` = number of unit roots) or `Harvey*eye(np)` (DsgeSmoother.m). Octave's indexed assignment
+grows the matrix when an index is beyond its size, which is reproduced; a result that is not np x np makes the filter fail on a
+nonconformant product, so that is an error here.
+"""
+function _lik_init5_pstar(T::AbstractMatrix, R::AbstractMatrix, Q::AbstractMatrix, harvey::Real, lyap::Function; smoother::Bool=false)
+    np = size(T, 1)
+    F = eigen(Matrix{Float64}(T))
+    ev = F.values
+    unit = abs.(abs.(ev) .- 1) .< 1e-7
+    V = F.vectors[:, unit]
+    stable = findall(vec(sum(abs.(V); dims=2)) .< 1e-5)
+    nstable = count(x -> abs(abs(x) - 1) > 1e-7, ev)
+    n0 = smoother ? np : length(ev) - nstable
+    Pstar = harvey * Matrix{Float64}(I, n0, n0)
+    Pt = lyap(Matrix{Float64}(T[stable, stable]), Matrix{Float64}(R[stable, :]), Q)
+    nr = isempty(stable) ? n0 : max(n0, maximum(stable))
+    if nr > n0
+        P2 = zeros(nr, nr)
+        P2[1:n0, 1:n0] = Pstar
+        Pstar = P2
+    end
+    Pstar[stable, stable] = Pt
+    size(Pstar) == (np, np) ||
+        throw(EstimationError("lik_init=5: the initial covariance matrix is $(size(Pstar, 1))x$(size(Pstar, 2)) for $np states (Octave: operator *: nonconformant arguments in the Kalman filter); Dynare 7.2 builds it as Harvey_scale_factor*eye(nunit) before filling in the stable block"))
+    Pstar
+end
+
 """
     _dsge_likelihood(est, theta; bounds=(est.lb, est.ub), with_lik=false) -> (fval, info, penalty, loglik, logprior, lik)
 
@@ -1505,6 +1561,25 @@ function _dsge_likelihood_body(est::Estimation, theta::AbstractVector; bounds=(e
         algo = algo == 2 ? 2 : 1
         P = o["Harvey_scale_factor"] * Matrix{Float64}(I, mm, mm)
         o["Harvey_scale_factor"] == 0 && (P = T * P * T' + QQ)
+    elseif o["lik_init"] == 4
+        # dsge_likelihood.m case 4: the steady state of the Riccati equation; when it cannot be solved Dynare says so and uses lik_init=1
+        algo = algo == 2 ? 2 : 1
+        P = try
+            _kalman_steady_state(T, R, Q, z, Hm)
+        catch e
+            e isa InterruptException && rethrow()
+            println(e isa ErrorException ? e.msg : sprint(showerror, e))
+            println("dsge_likelihood:: I am not able to solve the Riccati equation, so I switch to lik_init=1!")
+            lyapunov_solver(T, R, Q, QQ; db=o["lyapunov_db"], srs=o["lyapunov_srs"], doubling_tol=o["lyapunov_doubling_tol"],
+                            qz_criterium=o["qz_criterium"], lyapunov_complex_threshold=o["lyapunov_complex_threshold"], oct=oct,
+                            fp=o["lyapunov_fp"], fp_tol=o["lyapunov_fixed_point_tol"], fp_state=o["lyapunov_fp"] ? lyapunov_fp_state(est.model) : nothing)
+        end
+    elseif o["lik_init"] == 5
+        algo = algo == 2 ? 2 : 1
+        P = _lik_init5_pstar(T, R, Q, o["Harvey_scale_factor"],
+                (Tt, Rt, Qt) -> lyapunov_solver(Tt, Rt, Qt, Rt * Qt * Rt'; db=o["lyapunov_db"], srs=o["lyapunov_srs"], doubling_tol=o["lyapunov_doubling_tol"],
+                            qz_criterium=o["qz_criterium"], lyapunov_complex_threshold=o["lyapunov_complex_threshold"], oct=oct,
+                            fp=o["lyapunov_fp"], fp_tol=o["lyapunov_fixed_point_tol"], fp_state=o["lyapunov_fp"] ? lyapunov_fp_state(est.model) : nothing))
     else
         algo = algo == 0 ? 3 : algo
         Pstar, Pinf = compute_Pinf_Pstar(z, T, R, Q, o["qz_criterium"], est.restrict_columns)

@@ -263,7 +263,12 @@ function _register_estimation_internals!()
         ws = _pfo_ws(I)
         est = get(ws.state, :est_init, nothing)
         est === nothing && merr("initial_estimation_checks: dynare_estimation_init has not been called")
-        initial_estimation_checks(est)
+        # options_.lik_init set after dynare_estimation_init (as the kalman/lik_init tests do) is what the likelihood uses
+        li = get(ws.options_, "lik_init", nothing)
+        li isa Number && isfinite(li) && Int(li) != est.options["lik_init"] && (est.options["lik_init"] = Int(li))
+        _with_options(ws, _SOLVE_KINDS) do          # the solvers read options_ (steadystate.nocheck, solve_tolf, ...) as dynare_estimation_init's do
+            initial_estimation_checks(est)
+        end
         a[10]
     end
     nothing

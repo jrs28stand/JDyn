@@ -199,6 +199,71 @@ with_octave(f) = (prev = JDyn.set_octave_exact!(true); try f() finally JDyn.set_
         @test worst <= 4
     end
 
+    @testset "9: lik_init 4 (Riccati steady state) and 5 (unit roots only) give Octave's log likelihood (Dynare 7.2 dsge_likelihood on fs2000)" begin
+        # references: Dynare 7.2 in Octave 8.4 (kalman/lik_init fs2000 and fs2000_ns models, dsge_likelihood called after options_.lik_init = k)
+        d = mktempdir()
+        for f in ("lik_fs2000.mod", "lik_fs2000_ns.mod", "fsdat_simul.m"); cp(joinpath(REF_M3, f), joinpath(d, f)); end
+        octv = Dict(("fs", 1) => 373.27762176545144, ("fs", 2) => 379.21302198393778, ("fs", 3) => 373.27762176545144, ("fs", 4) => 373.27761946723916,
+                    ("fs", 5) => 373.27762176545144, ("ns", 2) => 396.9817185562739, ("ns", 3) => 390.65222115712862, ("ns", 5) => 390.62737573797801)
+        Jm._ARED_WARNED[] = false
+        with_octave() do
+            for (tag, f, ks, dif) in (("fs", "lik_fs2000.mod", 1:5, false), ("ns", "lik_fs2000_ns.mod", (2, 3, 5), true))
+                m = quietm(() -> JDyn.load(joinpath(d, f)))
+                m.options["steady"] = Dict{String,Any}("steadystate.nocheck" => true)
+                for k in ks
+                    est = quietm(() -> Jm.Estimation(m; datafile=joinpath(d, "fsdat_simul"), diffuse_filter=dif, mode_compute=0))
+                    est.options["lik_init"] = k
+                    r = k == 4 && !Jm._ARED_WARNED[] ?
+                        @test_logs((:warn, r"MatrixEquations.jl's ared"), Jm._dsge_likelihood(est, est.x0; bounds=(fill(-Inf, est.n), fill(Inf, est.n)))) :
+                        Jm._dsge_likelihood(est, est.x0; bounds=(fill(-Inf, est.n), fill(Inf, est.n)))
+                    @test r[2] == 0
+                    @test bitsm(r[1]) == bitsm(octv[(tag, k)])
+                end
+            end
+        end
+        # the smoother (DsgeSmoother.m): smoothed capital at periods 1 and 100 of Dynare's run with estimation(..., smoother, lik_init=k)
+        with_octave() do
+            m = quietm(() -> JDyn.load(joinpath(d, "lik_fs2000.mod")))
+            for (k, v1, v100) in ((1, 9.117247244931848, 9.1214090400158465), (4, 9.117246552834203, 9.1214090302365758), (5, 9.117247244931848, 9.1214090400158465))
+                est = quietm(() -> Jm.Estimation(m; datafile=joinpath(d, "fsdat_simul"), mode_compute=0, lik_init=k))
+                r = quietm(() -> Jm.smooth(m; estimation=est, theta=est.x0, datafile=joinpath(d, "fsdat_simul"), lik_init=k))
+                @test bitsm(r.SmoothedVariables["k"][1]) == bitsm(v1)
+                @test bitsm(r.SmoothedVariables["k"][100]) == bitsm(v100)
+            end
+        end
+        # an unknown initialisation is Dynare's error
+        m = quietm(() -> JDyn.load(joinpath(d, "lik_fs2000.mod")))
+        @test_throws Jm.EstimationError quietm(() -> Jm.Estimation(m; datafile=joinpath(d, "fsdat_simul"), lik_init=6))
+        # lik_init=5 with an initial matrix that is not np x np is refused (Octave: nonconformant arguments)
+        T = [1.0 0.0 0.0; 0.0 0.5 0.0; 0.0 0.0 0.2]; Rm = Matrix(1.0I, 3, 3); Qm = Matrix(0.1I, 3, 3)
+        lyap = (Tt, Rt, Qt) -> Jm.lyapunov_solver(Tt, Rt, Qt, Rt * Qt * Rt'; qz_criterium=1 - 1e-6, oct=false)
+        @test Jm._lik_init5_pstar(T, Rm, Qm, 1e6, lyap) isa Matrix
+        T2 = [0.5 0.0 0.0; 0.0 0.2 0.0; 0.0 0.0 1.0]
+        @test_throws Jm.EstimationError Jm._lik_init5_pstar(T2, Rm, Qm, 1e6, lyap; smoother=false)   # the unit root is the last state: the 1x1 matrix only grows to 2x2
+    end
+
+    @testset "8: the robust linear solve's A\\b is Octave's sparse dispatch with dmsolve for singular matrices; the Krylov steps are announced" begin
+        # reference: Octave 8.4, sparse singular square A and b, x = A\b (test/ref_m3/gen_sing.m)
+        hexv(sv) = [reinterpret(Float64, parse(UInt64, sv[k:k+15]; base=16)) for k in 1:16:length(sv)]
+        L = readlines(joinpath(REF_M3, "sing.txt")); k = 1; ncase = 0
+        if Jm.osparse_available()
+            while k <= length(L)
+                h = split(L[k]); n = parse(Int, h[3])
+                I = parse.(Int, split(L[k+1])); J = parse.(Int, split(L[k+2]))
+                A = Jm.sparse(I, J, hexv(strip(L[k+3])), n, n); b = hexv(strip(L[k+4])); x = hexv(strip(L[k+5])); k += 6
+                got = Jm._pf_backslash(A, b)
+                @test bitsm.(got) == bitsm.(x)
+                ncase += 1
+            end
+            @test ncase == 4
+        end
+        # the Krylov steps of the robust solve are announced once per run (own loops, category 2)
+        Jm._PF_ROBUST_WARNED[] = false
+        A = Jm.sparse([1.0 2.0 0.0; 2.0 4.0 0.0; 0.0 0.0 1.0]); b = [1.0, 3.0, 1.0]       # inconsistent: the direct solve leaves a residual
+        @test_logs (:warn, r"BiCGStab and GMRES steps use JDyn's own loops") match_mode=:any Jm._pf_lin_solve_robust(A, b, false)
+        @test_logs Jm._pf_lin_solve_robust(A, b, false)
+    end
+
     @testset "7: unseeded gamma/beta/inverse gamma/Weibull draws come from Distributions.jl's samplers, announced once" begin
         # shape codes: 1 beta (p6, p7 = a, b on [p3, p4]), 2 gamma (p6 shape, p7 scale, shifted by p3), 4 inverse gamma 1 (s, nu), 6 inverse gamma 2, 8 Weibull (shape p6, scale p7)
         n = 5

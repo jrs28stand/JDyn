@@ -938,7 +938,7 @@ function _smooth_linear(m::Model, data=nothing; sol=nothing, estimation=nothing,
         lik_init == 2 && throw(SmootherError("options diffuse_filter, lik_init and/or kalman_algo have contradictory settings"))
         lik_init = 3
     end
-    lik_init in (1, 2, 3) || throw(SmootherError("lik_init=$lik_init is not implemented (1, 2 and 3 are)"))
+    lik_init in (1, 2, 3, 4, 5) || throw(SmootherError("lik_init=$lik_init is not a Dynare initialization approach (1 to 5)"))
     algo in (0, 1, 2, 3, 4) || throw(SmootherError("kalman_algo=$algo is not implemented"))
     qz = (est !== nothing && !haskey(kw_qz, "qz_criterium") && lik_init == est.options["lik_init"]) ? est.options["qz_criterium"] :
          _select_qz(m, lik_init, get(kw_qz, "qz_criterium", nothing))
@@ -1050,6 +1050,22 @@ function _smooth_linear(m::Model, data=nothing; sol=nothing, estimation=nothing,
         opts["Harvey_scale_factor"] == 0 && throw(SmootherError("Harvey_scale_factor=0 is not implemented"))
         algo = algo == 2 ? 2 : 1
         Pstar = opts["Harvey_scale_factor"] * Matrix{Float64}(I, n, n)
+    elseif lik_init == 4
+        # DsgeSmoother.m: Pstar = kalman_steady_state(T', R*Q*R', build_selection_matrix(mf,np,vobs)', H) (no fall-back to lik_init=1 here)
+        algo = algo == 2 ? 2 : 1
+        Pstar = try
+            _kalman_steady_state(G, Hs, Q, mf, Hme)
+        catch e
+            e isa InterruptException && rethrow()
+            throw(SmootherError("lik_init=4: " * (e isa ErrorException ? e.msg : sprint(showerror, e))))
+        end
+    elseif lik_init == 5
+        algo = algo == 2 ? 2 : 1
+        Pstar = _lik_init5_pstar(Matrix{Float64}(G), Matrix{Float64}(Hs), Matrix{Float64}(Q), opts["Harvey_scale_factor"],
+                (Tt, Rt, Qt) -> lyapunov_solver(Tt, Rt, Qt, Rt * Qt * Rt'; db=opts["lyapunov_db"], srs=opts["lyapunov_srs"], doubling_tol=opts["lyapunov_doubling_tol"],
+                                qz_criterium=qz, fp=opts["lyapunov_fp"], fp_tol=opts["lyapunov_fixed_point_tol"],
+                                fp_state=opts["lyapunov_fp"] ? lyapunov_fp_state(m) : nothing,
+                                lyapunov_complex_threshold=Float64(solver_option(m, "lyapunov_complex_threshold", 1e-15)), oct=false); smoother=true)
     else
         my_mf = mf
         if algo != 4
