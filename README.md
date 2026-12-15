@@ -665,8 +665,6 @@ Where Dynare 7.2 has what looks like a bug, JDyn gives the corrected result by d
 - **Evidence**: source reading (the signature has six arguments, line 233 passes three); the stop is reproduced under replicate_dynare_bugs on a draw with indeterminacy (test/test_r6.jl). Not run end to end in Octave 8.4.
 - **Switch**: `replicate_dynare_bugs=true` reproduces Dynare; `false` (the default) corrects it.
 
-
-
 <a id="dynare-bug-cycle-reduction-check"></a>
 ### `cycle-reduction-check`: dr=cycle_reduction: the mex always checks the residual and reports error 403 on a converged iteration
 
@@ -674,6 +672,8 @@ Where Dynare 7.2 has what looks like a bug, JDyn gives the corrected result by d
 - **JDyn by default**: does not check the residual (the m-file's behaviour, which the documentation describes: a failed iteration, 401 or 402, returns at once); with replicate_dynare_bugs=true the mex's flow, with the check. The warning fires only when the residual exceeds the tolerance.
 - **Evidence**: mex/sources/cycle_reduction/mexFunction.f08 (`max_it = int(mxGetScalar(prhs(5)))` and `if (nrhs == 5) ... check = .true.`), dyn_first_order_solver.m:161 (the five-argument call); the id and wording are pydyn's; test/test_r5.jl (a badly scaled model: corrected result, warning, replicated 403).
 - **Switch**: `replicate_dynare_bugs=true` reproduces Dynare; `false` (the default) corrects it.
+
+
 
 ## Tests
 

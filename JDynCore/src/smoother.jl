@@ -220,6 +220,13 @@ end
 # Octave's A*B (reflapack dgemm/dgemv) in Octave mode, Julia's otherwise: the stationary part of DsgeSmoother's smoother (r6: first divergence
 # was P(:,:,2) = T*P*L' + QQ, 5e-15 relative, from OpenBLAS's summation order)
 _sm(A, B; ta=false, tb=false) = octave_exact() ? omtimes(Matrix{Float64}(A), Matrix{Float64}(B); ta=ta, tb=tb) : (ta ? A' : A) * (tb ? B' : B)
+# rcond(F./(sig*sig')) and inv(F./(sig*sig')) of DsgeSmoother's stationary step: two expressions on a temporary, so rcond and inv factorise
+# independently (Octave's rcond/inv, src/octave_la.jl) in Octave mode; a scalar is 1/x
+function _sm_inv_rcond(A::AbstractMatrix)
+    (octave_exact() && size(A, 1) > 1 && all(isfinite, A)) || return _inv_rcond(A)
+    rc, _, iF = octave_inv_det_rcond(Matrix{Float64}(A), true, false)
+    iF === nothing ? (nothing, 0.0) : (iF, rc)
+end
 _smv(A, x; ta=false) = octave_exact() ? vec(omtimes(Matrix{Float64}(A), Vector{Float64}(x); ta=ta)) : (ta ? A' : A) * x
 
 """
@@ -359,7 +366,7 @@ function _smoother_multivariate(T, Z, R, Q, H, Pinf1, Pstar1, Y, di, nk, kalman_
             any(<(kalman_tol), dF) && (_SINGULAR_F[] = true; return nothing)      # error 422
             sig = sqrt.(dF)
             ss = sig * sig'
-            iFs, rc = _inv_rcond(F ./ ss)
+            iFs, rc = _sm_inv_rcond(F ./ ss)
             rc < kalman_tol && (_SINGULAR_F[] = true; return nothing)             # error 422
             iFt = iFs ./ ss
             iFv[t] = iFt
@@ -1025,10 +1032,20 @@ function _smooth_linear(m::Model, data=nothing; sol=nothing, estimation=nothing,
     expanded = false
     if lik_init == 1
         algo = algo == 2 ? 2 : 1
+        if octave_exact() && !opts["lyapunov_fp"] && size(G, 1) == m.n_endo && ndims(Q) == 2
+            # DsgeSmoother.m: Pstar = lyapunov_solver(T, R, Q, options_) on the decision-rule-ordered T and R, in Octave's arithmetic
+            po = collect(Int, dr_ordering(m.lead_lag_incidence)[1])
+            Gd, Hd = Matrix{Float64}(G[po, po]), Matrix{Float64}(Hs[po, :])
+            Pd = lyapunov_solver(Gd, Hd, Matrix{Float64}(Q), omtimes(omtimes(Hd, Matrix{Float64}(Q)), Hd; tb=true);
+                                 db=opts["lyapunov_db"], srs=opts["lyapunov_srs"], doubling_tol=opts["lyapunov_doubling_tol"], qz_criterium=qz,
+                                 lyapunov_complex_threshold=Float64(solver_option(m, "lyapunov_complex_threshold", 1e-15)), oct=true)
+            Pstar = Pd[invperm(po), invperm(po)]
+        else
         Pstar = lyapunov_solver(Matrix{Float64}(G), Matrix{Float64}(Hs), Matrix{Float64}(Q), Matrix{Float64}(Hs * Q * Hs');
                                 db=opts["lyapunov_db"], srs=opts["lyapunov_srs"], doubling_tol=opts["lyapunov_doubling_tol"], qz_criterium=qz,
                                 fp=opts["lyapunov_fp"], fp_tol=opts["lyapunov_fixed_point_tol"], fp_state=opts["lyapunov_fp"] ? lyapunov_fp_state(m) : nothing,
                                 lyapunov_complex_threshold=Float64(solver_option(m, "lyapunov_complex_threshold", 1e-15)), oct=false)
+        end
     elseif lik_init == 2
         opts["Harvey_scale_factor"] == 0 && throw(SmootherError("Harvey_scale_factor=0 is not implemented"))
         algo = algo == 2 ? 2 : 1
