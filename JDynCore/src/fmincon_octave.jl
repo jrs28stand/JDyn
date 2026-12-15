@@ -634,3 +634,74 @@ function fmincon_octave(fun, x0::AbstractVector, lb::AbstractVector, ub::Abstrac
     cv = isempty(vc) ? 0.0 : max(0.0, maximum(-(_fm_mv(mcT, x) .+ vc)))
     x, objf, cvg, (niter=niter, nobjf=nobjf, lambda=lam, constrviolation=cv)
 end
+
+# ------------------------------------------------------------------------------------------------------------- UseParallel
+# The compiled model functions (module-level functions of generated code that take their temporaries as arguments) are shared by the
+# copies of an objective that `fd_parallel_gather` makes; `deepcopy` cannot copy a Module and need not.
+Base.deepcopy_internal(x::ModelFunctions, d::IdDict) = (d[x] = x)
+
+"Development aid: the number of gradients `fd_parallel_gather` evaluated and the thread ids that evaluated points."
+const FD_GATHER_STATS = (calls=Ref(0), threads=Set{Int}(), lock=ReentrantLock())
+
+"""
+    fd_parallel_gather(worker, x_warm) -> gather
+
+The `gather` argument of [`fmincon_octave`](@ref) for `optim=('UseParallel', true)`: the points of one finite-difference gradient are
+evaluated by the Julia threads, one independent copy of the objective per thread (`worker(k)` returns the objective of thread `k`; `worker(1)`
+is the caller's own), and the values come back in the order of the points, so that the gradient is assembled by `_fm_dfdp` with the
+serial arithmetic and is bit for bit the serial one. The copies are made on first use and evaluated once at `x_warm` (the lazily filled
+shared caches are populated before the threads run). If a point raises, the error of the first such point in serial order is thrown.
+Only for objectives that do not carry state from one evaluation to the next (see `parallel_objections`).
+"""
+function fd_parallel_gather(worker, x_warm::Vector{Float64})
+    nt = Threads.maxthreadid()
+    fns = Vector{Any}(undef, nt)
+    ready = falses(nt)
+    fns[1] = worker(1); ready[1] = true
+    function gather(pts)
+        vals = Vector{Float64}(undef, length(pts))
+        errs = Vector{Any}(nothing, length(pts))
+        for k in 2:nt
+            ready[k] && continue
+            fns[k] = worker(k)
+            with_logger(NullLogger()) do
+                fns[k](x_warm)
+            end
+            ready[k] = true
+        end
+        FD_GATHER_STATS.calls[] += 1
+        Threads.@threads :static for i in eachindex(pts)
+            try
+                lock(FD_GATHER_STATS.lock) do
+                    push!(FD_GATHER_STATS.threads, Threads.threadid())
+                end
+                vals[i] = Float64(fns[Threads.threadid()](pts[i]))
+            catch e
+                errs[i] = e
+            end
+        end
+        for e in errs
+            e === nothing || throw(e)
+        end
+        vals
+    end
+end
+
+"`optim`'s UseParallel as a Bool (MATLAB option names are not case sensitive; `true`, `false`, 1, 0, or their text)."
+function optim_useparallel(opt::AbstractDict)
+    for (k, v) in opt
+        lowercase(string(k)) == "useparallel" || continue
+        s = lowercase(strip(string(v)))
+        s in ("true", "1", "1.0", "on") && return true
+        s in ("false", "0", "0.0", "off") && return false
+        throw(FminconError("optim: UseParallel must be true or false, not $(repr(v))"))
+    end
+    false
+end
+
+"Refuse `UseParallel = true` for an optimiser other than fmincon (the only one JDyn evaluates in parallel)."
+function refuse_useparallel(opt::AbstractDict, what::AbstractString)
+    optim_useparallel(opt) &&
+        throw(FminconError("optim UseParallel=true with $what is not supported: JDyn evaluates the finite-difference gradient points in parallel for fmincon only (mode_compute=1, osr opt_algo=1); use UseParallel=false"))
+    nothing
+end

@@ -527,6 +527,7 @@ function _prior_optimize(ws, est::Estimation)
         (v, 0, 0.0, Float64[])
     end
     opt = _parse_optim_opt(est.options["optim_opt"])
+    try; refuse_useparallel(opt, "the prior optimisation (mode_compute=$mc)"); catch err; err isa FminconError ? throw(EstimationError(err.msg)) : rethrow(); end
     local xp
     if mc == 5
         crit = Float64(get(opt, "TolFun", 1e-5))

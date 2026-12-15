@@ -1159,7 +1159,7 @@ function osr_objective(m::Model, values, param_names=nothing; order=nothing, rep
     OSRProblem(m, names, order; replicate_dynare_bugs=replicate_dynare_bugs)(Vector{Float64}(values))[1]
 end
 
-const _OSR_OPTIM_KEYS = Dict(1 => ["MaxIter", "MaxFunEvals", "TolFun", "TolX", "Display", "FiniteDifferenceType", "Algorithm", "FinDiffType", "FinDiffRelStep", "TypicalX", "GradObj", "verbosity", "SaveFiles"],
+const _OSR_OPTIM_KEYS = Dict(1 => ["MaxIter", "MaxFunEvals", "TolFun", "TolX", "Display", "FiniteDifferenceType", "Algorithm", "FinDiffType", "FinDiffRelStep", "TypicalX", "GradObj", "UseParallel", "verbosity", "SaveFiles"],
                              3 => ["MaxIter", "MaxFunEvals", "TolFun", "TolX", "Display", "FinDiffType", "AutoScaling", "TypicalX", "FunValCheck"],
                              4 => ["MaxIter", "TolFun", "InitialInverseHessian", "NumgradAlgorithm", "NumgradEpsilon", "verbosity", "SaveFiles"],
                              7 => ["MaxIter", "MaxFunEvals", "TolFun", "TolX", "Display"],
@@ -1220,9 +1220,16 @@ function osr(m::Model; param_names=nothing, opt_algo=nothing, order=nothing, bou
     opt_algo in (1, 3, 4, 7, 8, 9) ||
         throw(ModelError("osr with opt_algo=$opt_algo is not implemented (JDyn has 1 fmincon, 3 fminunc, 4 csminwel, 7 fminsearch, 8 simplex and 9 CMA-ES)"))
     for k in keys(oo)
-        k in _OSR_OPTIM_KEYS[Int(opt_algo)] || throw(ModelError("osr optim option $k is not supported with opt_algo=$opt_algo (supported: $(join(_OSR_OPTIM_KEYS[Int(opt_algo)], ", ")))"))
+        k in _OSR_OPTIM_KEYS[Int(opt_algo)] || lowercase(k) == "useparallel" || throw(ModelError("osr optim option $k is not supported with opt_algo=$opt_algo (supported: $(join(_OSR_OPTIM_KEYS[Int(opt_algo)], ", ")))"))
     end
     xh = x0; fval = loss0; iters = 0; nfev = 0; exitflag = 0; msg = ""
+    if !(opt_algo == 1)
+        try
+            refuse_useparallel(oo, "osr opt_algo=$opt_algo")
+        catch err
+            err isa FminconError ? throw(OSRError("OSR: " * err.msg)) : rethrow()
+        end
+    end
     if opt_algo == 3
         # Octave's fminunc (src/fminunc_octave.jl) with Dynare's options MaxFunEvals 100000, TolFun 1e-8, TolX 1e-6
         fcn = th -> prob(th)[1]
@@ -1238,9 +1245,10 @@ function osr(m::Model; param_names=nothing, opt_algo=nothing, order=nothing, bou
         # gradient of analytic_gradient_wrapper (osr.objective's fourth output) and fmincon's TolFun 1e-6, lm_feasible's MaxIter 20.
         # FiniteDifferenceType (MATLAB's name, unknown to optim's fmincon), TolX and MaxFunEvals are not used by lm_feasible
         for k in keys(oo)
-            k in ("MaxIter", "TolFun", "TolX", "Display", "FiniteDifferenceType", "MaxFunEvals") ||
+            k in ("MaxIter", "TolFun", "TolX", "Display", "FiniteDifferenceType", "MaxFunEvals", "UseParallel") ||
                 throw(OSRError("OSR: opt_algo=1 with analytic_derivation: optim option $k is not supported by JDyn's fmincon (lm_feasible) port"))
         end
+        optim_useparallel(oo) && warn_once(m, "optim UseParallel=true: the gradient is analytic (analytic_derivation), there are no finite-difference points to evaluate in parallel; nothing is run in parallel")
         fcn = th -> prob(th)[1]
         gfcn = th -> _osr_eval(prob, th; want_grad=true)[3]
         lb = bnds === nothing ? fill(-Inf, length(x0)) : bnds[:, 1]
@@ -1266,8 +1274,14 @@ function osr(m::Model; param_names=nothing, opt_algo=nothing, order=nothing, bou
         ub = bnds === nothing ? fill(Inf, length(x0)) : bnds[:, 2]
         fm_algo = lowercase(string(fm_opts["Algorithm"]))
         fm_algo == "active-set" || throw(OSRError("OSR: opt_algo=1 with Algorithm '$(fm_opts["Algorithm"])': only 'active-set' (octave_sqp) is supported"))
+        gather = nothing
+        if optim_useparallel(fm_opts)
+            why = model_parallel_objections(m)
+            prob.use_planner && push!(why, "osr with a planner objective (evaluate_planner_objective)")
+            gather = _fmincon_gather(m, why, k -> k == 1 ? fcn : (pr2 = deepcopy(prob); th -> pr2(th)[1]), Vector{Float64}(x0))
+        end
         xh, fval, cvg, outp = try
-            fmincon_octave(fcn, x0, lb, ub; options=fm_opts)
+            fmincon_octave(fcn, x0, lb, ub; options=fm_opts, gather=gather)
         catch err
             err isa FminconError ? throw(OSRError("OSR: " * err.msg)) : rethrow()
         end

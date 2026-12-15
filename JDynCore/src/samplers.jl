@@ -684,6 +684,7 @@ function tarb_block(est::Estimation, current0, last_posterior, idx, lb, ub, mlb,
     start = current[idx]
     wrap(v) = (x = copy(current); x[idx] = v; x)
     opt = _parse_optim_opt(get(opts, "optim_opt", "") == "" ? est.options["optim_opt"] : opts["optim_opt"])
+    try; refuse_useparallel(opt, "the TaRB block mode search (csminwel)"); catch err; err isa FminconError ? throw(EstimationError(err.msg)) : rethrow(); end
     Int(opts["mode_compute"]) == 4 || throw(EstimationError("TaRB with mode_compute=$(Int(opts["mode_compute"])): only 4 (csminwel, Dynare's default for TaRB) is available for the block mode search"))
     fcn = v -> (counter[1] += 1; rr = _dsge_likelihood(est, wrap(v); bounds=(mlb, mub)); (rr[1], rr[2], rr[3]))
     H0 = nothing
