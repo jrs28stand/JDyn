@@ -720,21 +720,25 @@ function _estimation!(ws::DynareWorkspace, st, var_list, data, seed, options)
             haskey(P, "optimization") && delete!(P, "optimization")
             opt = MStruct()
             if !from_file          # no optimisation, no optimization_info with a mode file (mode_compute=0)
+                # NB: the helper's struct must be its own local: a closure that assigns a name also used in the enclosing scope
+                # (it was `inf` in both) captures and overwrites the outer variable, which made optimization_info contain itself
+                # with additional_optimizer_steps (a cyclic oo_ and a stack overflow in whatever walked it next)
                 function mkinfo(rt, it, nf, msg, ef=NaN)
-                    inf = MStruct()
-                    inf.runtime = rt; inf.iterations = Float64(it); inf.funcCount = Float64(nf)
-                    inf.exitflag = isnan(ef) ? _csminwel_exitflag(msg) : ef; inf.message = msg
-                    inf
+                    let s = MStruct()
+                        s.runtime = rt; s.iterations = Float64(it); s.funcCount = Float64(nf)
+                        s.exitflag = isnan(ef) ? _csminwel_exitflag(msg) : ef; s.message = msg
+                        s
+                    end
                 end
                 if length(mode.stages) > 1          # additional_optimizer_steps: oo_.posterior.optimization.optimization_info.stage_<k>
-                    inf = MStruct()
+                    oinfo = MStruct()
                     for (k, sg) in enumerate(mode.stages)
-                        inf["stage_$k"] = mkinfo(sg.runtime, sg.iterations, sg.nfev, sg.message, sg.exitflag)
+                        oinfo["stage_$k"] = mkinfo(sg.runtime, sg.iterations, sg.nfev, sg.message, sg.exitflag)
                     end
                 else
-                    inf = mkinfo(runtime, mode.iterations, mode.nfev, mode.message, isempty(mode.stages) ? NaN : mode.stages[end].exitflag)
+                    oinfo = mkinfo(runtime, mode.iterations, mode.nfev, mode.message, isempty(mode.stages) ? NaN : mode.stages[end].exitflag)
                 end
-                opt.optimization_info = inf
+                opt.optimization_info = oinfo
             end
             cova = o["cova_compute"] != 0
             opt.mode = _col(mode.x)
