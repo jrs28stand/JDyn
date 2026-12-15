@@ -141,6 +141,7 @@ function _apply_dataset!(ws, kw)
     nobs_ds !== nothing && first - 1 + (nobs === nothing ? nobs_ds - first + 1 : nobs) > nobs_ds &&
         throw(EstimationError("makedataset: last_obs cannot be greater than the last date in the dataset"))
     kw[:first_obs] = first
+    start === nothing || (kw[:first_date] = (start[1], start[2] + first - 1))
     nobs === nothing ? delete!(kw, :nobs) : (kw[:nobs] = nobs)
     nothing
 end

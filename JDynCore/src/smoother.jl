@@ -27,7 +27,7 @@ end
 Base.showerror(io::IO, e::SmootherError) = print(io, "SmootherError: ", e.msg)
 
 # ====================================================================== options
-const _SM_DEFAULTS = Dict{String,Any}("datafile" => nothing, "xls_sheet" => nothing, "xls_range" => nothing, "first_obs" => 1, "nobs" => nothing, "prefilter" => 0,
+const _SM_DEFAULTS = Dict{String,Any}("datafile" => nothing, "xls_sheet" => nothing, "xls_range" => nothing, "first_date" => nothing, "first_obs" => 1, "nobs" => nothing, "prefilter" => 0,
     "loglinear" => false, "logdata" => false, "presample" => 0, "diffuse_filter" => false, "lik_init" => 1,
     "kalman_algo" => 0, "kalman_tol" => 1e-10, "diffuse_kalman_tol" => 1e-6, "qz_criterium" => nothing,
     "filtered_vars" => false, "filter_step_ahead" => nothing, "filter_covariance" => false,
@@ -790,7 +790,7 @@ function _fis_state(m::Model, state_var, ys, params, loglinear)
     a
 end
 
-const _FROM_ESTIMATION = ("datafile", "xls_sheet", "xls_range", "first_obs", "nobs", "prefilter", "loglinear", "logdata", "presample", "lik_init",
+const _FROM_ESTIMATION = ("datafile", "first_date", "xls_sheet", "xls_range", "first_obs", "nobs", "prefilter", "loglinear", "logdata", "presample", "lik_init",
     "diffuse_filter", "kalman_algo", "kalman_tol", "diffuse_kalman_tol", "Harvey_scale_factor", "qz_criterium", "heteroskedastic_filter")
 
 "select_qz_criterium_value.m"
@@ -1016,7 +1016,7 @@ function _smooth_linear(m::Model, data=nothing; sol=nothing, estimation=nothing,
     # heteroskedastic_filter (src/heteroskedastic.jl): time-varying Q, multivariate smoother only
     het = _flag(_unwrap1(opts["heteroskedastic_filter"]))
     het && algo in (2, 4) && throw(SmootherError("heteroskedastic_filter: only the multivariate smoother is implemented"))
-    Qs = het ? heteroskedastic_qvec(Q, heteroskedastic_arrays(m, smpl, first)...) : Q
+    Qs = het ? heteroskedastic_qvec(Q, heteroskedastic_arrays(m, smpl, first; first_date=opts["first_date"])...) : Q
     out = nothing
     if algo in (1, 3)
         _SINGULAR_F[] = false

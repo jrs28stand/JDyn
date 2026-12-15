@@ -81,3 +81,20 @@ end
     end
     @test length(ws1.oo_.SmoothedVariables.k) == 84
 end
+
+@testset "heteroskedastic_shocks periods given as dates" begin
+    dir = mktempdir()
+    for f in ("fs2000_het_dates.mod", "fs2000_het_model.inc")
+        cp(joinpath(_DI, f), joinpath(dir, f))
+    end
+    m = cd(() -> JDyn.load(joinpath(dir, "fs2000_het_dates.mod")), dir)
+    Qv, Qs = JDyn.heteroskedastic_arrays(m, 192, 1; first_date=(1, 1901.0))     # the dataset starts in 1901Y
+    ib, ia = m.ix["e_b"], m.ix["e_a"]
+    @test size(Qv, 2) == 193 && all(isnan, Qv[ib, 1:99]) && all(==(0.01^2), Qv[ib, 100:120]) && all(isnan, Qv[ib, 121:end])
+    @test all(==(0.0), Qs[ia, 100:120]) && all(isnan, Qs[ia, 1:99])
+    # a window that starts later (first_obs / data command): the date is located from the first observation used
+    Qv, _ = JDyn.heteroskedastic_arrays(m, 90, 11; first_date=(1, 1911.0))
+    @test all(==(0.01^2), Qv[ib, 90:90]) && all(isnan, Qv[ib, 1:89])
+    @test_throws JDyn.ModelError JDyn.heteroskedastic_arrays(m, 192, 1)
+    @test_throws JDyn.ModelError JDyn.heteroskedastic_arrays(m, 192, 1; first_date=(4, 7601.0))
+end
