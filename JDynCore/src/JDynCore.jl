@@ -22,7 +22,11 @@ import TOML
 import Artifacts
 import NLsolve
 import SpecialFunctions
+import FFTW
+import Distributions
+import MatrixEquations
 
+include("glibc_math.jl")
 include("dynare_bugs.jl")
 include("dynare_errors.jl")
 include("repeated_draws.jl")
@@ -60,7 +64,6 @@ include("simulate.jl")
 include("korder.jl")
 include("mex.jl")
 include("bytecode.jl")
-include("fft.jl")
 include("moments.jl")
 include("moments_order3.jl")
 include("octave_arith.jl")
@@ -78,6 +81,7 @@ include("nonlinear_filters.jl")
 include("nonlinear_mex_functions.jl")
 include("xlsx.jl")
 include("estimation.jl")
+include("gmhmaxlik.jl")
 include("nonlinear_estimation.jl")
 include("optimizers.jl")
 include("smoother.jl")
@@ -186,6 +190,6 @@ export release!, posterior_irf_dsgevar, dsge_var_posterior, endogenous_log_prior
 
 include("precompile.jl")
 
-__init__() = (_LIBM[] = nothing; _LIBM_TGAMMA[] = C_NULL; _SS_LIBS[] = nothing; _LIBM_X[] = nothing; _init_octave_exact!(); _init_compile!(); _init_libm_lgamma(); nothing)
+__init__() = (_LIBM[] = nothing; _LIBM_TGAMMA[] = C_NULL; _SS_LIBS[] = nothing; _init_glibc!(); _COMPLEX_NAN_WARNED[] = false; _UNSEEDED_DRAWS_WARNED[] = false; _ARED_WARNED[] = false; _HP_FILTER_WARNED[] = false; _GH_WARNED[] = false; _PF_ROBUST_WARNED[] = false; _PF_ROBUST_SPARSE_WARNED[] = false; _init_octave_exact!(); _init_compile!(); _init_libm_lgamma(); nothing)
 
 end

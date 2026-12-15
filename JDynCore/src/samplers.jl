@@ -320,7 +320,7 @@ end
     prior_draw(prior, lb, ub, r) -> Vector
 
 One draw from the priors truncated to [lb, ub] (`@dprior/draw.m`): uniform priors from `rand`, normal priors from `randn` (Dynare's
-numbers with an OctaveRNG), the others by the inverse CDF of one uniform each (Dynare uses `gamrnd` etc., which cannot be replayed).
+numbers with an OctaveRNG), the others with Distributions.jl's samplers (Dynare uses `gamrnd` etc., whose generator it does not seed: approved equivalent, warned once).
 """
 function prior_draw(p::Prior, lb::AbstractVector, ub::AbstractVector, r)
     # a recording of Octave's randg/rande is active (src/replay.jl): Dynare's own call order and shapes (@dprior/draw.m)
@@ -360,11 +360,13 @@ function prior_draw(p::Prior, lb::AbstractVector, ub::AbstractVector, r)
             bad = oob(idx)
         end
     end
-    fill_group!(findall(==(2), p.shape), i -> _sf_gaminv(rand(r), p.p6[i], p.p7[i]) + p.p3[i])
-    fill_group!(findall(==(1), p.shape), i -> (p.p4[i] - p.p3[i]) * _sf_betainv(rand(r), p.p6[i], p.p7[i]) + p.p3[i])
-    fill_group!(findall(==(4), p.shape), i -> sqrt(1 / _sf_gaminv(rand(r), p.p7[i] / 2, 2 / p.p6[i])) + p.p3[i])
-    fill_group!(findall(==(6), p.shape), i -> 1 / _sf_gaminv(rand(r), p.p7[i] / 2, 2 / p.p6[i]) + p.p3[i])
-    fill_group!(findall(==(8), p.shape), i -> _sf_wblinv(rand(r), p.p7[i], p.p6[i]) + p.p3[i])
+    # Distributions.jl's samplers (src/replay.jl: warned once per run), the groups in the order of draw.m; the inverse gamma draws are
+    # sqrt(1/gamrnd(nu/2, 2/s)) and 1/gamrnd(nu/2, 2/s) as in draw.m
+    fill_group!(findall(==(2), p.shape), i -> p.p7[i] * _gamma_draw(r, p.p6[i]) + p.p3[i])
+    fill_group!(findall(==(1), p.shape), i -> (p.p4[i] - p.p3[i]) * _beta_draw(r, p.p6[i], p.p7[i]) + p.p3[i])
+    fill_group!(findall(==(4), p.shape), i -> sqrt(1 / (2 / p.p6[i] * _gamma_draw(r, p.p7[i] / 2))) + p.p3[i])
+    fill_group!(findall(==(6), p.shape), i -> 1 / (2 / p.p6[i] * _gamma_draw(r, p.p7[i] / 2)) + p.p3[i])
+    fill_group!(findall(==(8), p.shape), i -> _weibull_draw(r, p.p6[i], p.p7[i]) + p.p3[i])
     x
 end
 
@@ -674,6 +676,62 @@ function tarb_blocks(npar::Int, p_new, r)
 end
 
 """
+The block mode search of TaRB with `sampler_options.mode_compute` other than 4 (`dynare_minimize_objective.m` on `TaRB_optimizer_wrapper`, whose
+only output is the objective): the optimisers JDyn has that need nothing but the objective, with the settings of the estimation stage loop
+(src/estimation.jl). `bl`, `bu` are the block's mh bounds. newrat (5) needs the gradient outputs the wrapper does not have, gmhmaxlik (6)
+is the sampler's own scale search, and Dynare's other values are optimisers JDyn does not have: those are refused.
+"""
+function _tarb_block_optimiser(mode::Int, f, start::Vector{Float64}, bl::Vector{Float64}, bu::Vector{Float64}, opt, r; huge::Float64=1e7, replicate_dynare_bugs::Bool=false)
+    fin(v, big) = [isinf(t) ? big : t for t in v]
+    if mode == 1
+        fm = Dict{String,Any}("Display" => "iter", "MaxFunEvals" => 100000, "TolFun" => 1e-8, "TolX" => 1e-6, "Algorithm" => "active-set")
+        for (k, v) in opt; fm[k] = v; end
+        lowercase(string(fm["Algorithm"])) == "active-set" ||
+            throw(EstimationError("TaRB with mode_compute=1: only the 'active-set' algorithm is supported for the block search"))
+        xh, _, cvg, _ = try
+            fmincon_octave(f, start, bl, bu; options=fm, grad=nothing, gather=nothing)
+        catch err
+            err isa FminconError ? throw(EstimationError(err.msg)) : rethrow()
+        end
+        return xh
+    elseif mode == 2
+        sa = Dict{String,Any}(k => get(opt, k, v) for (k, v) in SAOPT_DYNARE_DEFAULTS)
+        sa["initial_step_length"] = fill(Float64(sa["initial_step_length"]), length(start))
+        sa["step_length_c"] = fill(Float64(sa["step_length_c"]), length(start))
+        return simulated_annealing(f, start, sa, fin(bl, -huge), fin(bu, huge); rng=r)[1]
+    elseif mode == 3
+        return fminunc_octave(f, start; maxiter=get(opt, "MaxIter", 400), maxfev=get(opt, "MaxFunEvals", 100000), tolx=Float64(get(opt, "TolX", 1e-6)),
+            tolf=Float64(get(opt, "TolFun", 1e-8)), central=lowercase(string(get(opt, "FinDiffType", "forward"))) == "central",
+            autoscale=lowercase(string(get(opt, "AutoScaling", "off"))) == "on", gradfcn=nothing)[1]
+    elseif mode == 7
+        return fminsearch_octave(f, start; max_iter=Int(get(opt, "MaxIter", 6000)), max_fun_evals=Int(get(opt, "MaxFunEvals", 1_000_000)),
+            tol_x=Float64(get(opt, "TolX", 1e-6)), tol_f=Float64(get(opt, "TolFun", 1e-8)))[1]
+    elseif mode == 8
+        mf = get(opt, "MaxFunEvals", nothing)
+        return simplex_optimization(v -> (f(v), true), start; maxiter=Int(get(opt, "MaxIter", 10000)), tolx=Float64(get(opt, "TolX", 1e-4)),
+            tolf=Float64(get(opt, "TolFun", 1e-4)), maxfcall=mf === nothing ? nothing : Int(mf), maxfcallfactor=Float64(get(opt, "MaxFunEvalFactor", 500)),
+            delta_factor=Float64(get(opt, "InitialSimplexSize", 0.05)))[1]
+    elseif mode == 9
+        return cmaes(f, start, bl, bu; rng=r, maxiter=get(opt, "MaxIter", nothing), tolfun=Float64(get(opt, "TolFun", 1e-7)),
+            tolx=Float64(get(opt, "TolX", 1e-7)), maxfunevals=get(opt, "MaxFunEvals", nothing))[1]
+    elseif mode == 10
+        so = Dict{String,Any}(k => v for (k, v) in SIMPSA_DEFAULTS)
+        haskey(opt, "MaxIter") && (so["MAX_ITER_TOTAL"] = opt["MaxIter"])
+        haskey(opt, "TolFun") && (so["TOLFUN"] = opt["TolFun"])
+        haskey(opt, "TolX") && (so["TOLX"] = opt["TolX"] < 0 ? 1e-6 : opt["TolX"])
+        haskey(opt, "EndTemperature") && (so["TEMP_END"] = opt["EndTemperature"])
+        haskey(opt, "MaxFunEvals") && (so["MAX_FUN_EVALS"] = opt["MaxFunEvals"])
+        return simpsa(f, start, fin(bl, -huge), fin(bu, huge), so; rng=r, replicate_dynare_bugs=replicate_dynare_bugs)[1]
+    elseif mode == 101
+        length(start) == 1 && throw(EstimationError("TaRB with mode_compute=101: solvopt needs a vector of dimension > 1, the block has one parameter"))
+        return solvopt(f, start; minimizer_indicator=-1.0, TolX=get(opt, "TolX", 1e-6), TolFun=get(opt, "TolFun", 1e-6),
+            MaxIter=get(opt, "MaxIter", 15000), SpaceDilation=get(opt, "SpaceDilation", 2.5), LBGradientStep=get(opt, "LBGradientStep", 1e-11),
+            verbosity=-1, gradfcn=nothing)[1]
+    end
+    throw(EstimationError("TaRB with mode_compute=$mode is not supported for the block mode search (supported: 1, 2, 3, 4, 7, 8, 9, 10, 101)"))
+end
+
+"""
 One block of a TaRB-MH iteration (`posterior_sampler_iteration.m`): the block's conditional mode from `current` by csminwel, the
 proposal from the inverse Hessian there, Chib and Ramamurthy's acceptance. `kernel(x)` is the log posterior kernel,
 `objective(x)` its negative with Dynare's penalty convention `(fval, info, penalty)`.
@@ -685,13 +743,18 @@ function tarb_block(est::Estimation, current0, last_posterior, idx, lb, ub, mlb,
     wrap(v) = (x = copy(current); x[idx] = v; x)
     opt = _parse_optim_opt(get(opts, "optim_opt", "") == "" ? est.options["optim_opt"] : opts["optim_opt"])
     try; refuse_useparallel(opt, "the TaRB block mode search (csminwel)"); catch err; err isa FminconError ? throw(EstimationError(err.msg)) : rethrow(); end
-    Int(opts["mode_compute"]) == 4 || throw(EstimationError("TaRB with mode_compute=$(Int(opts["mode_compute"])): only 4 (csminwel, Dynare's default for TaRB) is available for the block mode search"))
+    tmode = Int(opts["mode_compute"])
     fcn = v -> (counter[1] += 1; rr = _dsge_likelihood(est, wrap(v); bounds=(mlb, mub)); (rr[1], rr[2], rr[3]))
     H0 = nothing
-    fh, xh, _, _, iters, nfev, retcode, msg = csminwel(fcn, start; crit=Float64(get(opt, "TolFun", 1e-7)), nit=Int(get(opt, "MaxIter", 1000)),
-        method=Int(get(opt, "NumgradAlgorithm", 2)), epsilon=Float64(get(opt, "NumgradEpsilon", 1e-6)), rng=r)
-    xh === nothing && throw(EstimationError("TaRB: csminwel: bad initial parameter"))
-    xopt = xh
+    if tmode == 4
+        fh, xh, _, _, iters, nfev, retcode, msg = csminwel(fcn, start; crit=Float64(get(opt, "TolFun", 1e-7)), nit=Int(get(opt, "MaxIter", 1000)),
+            method=Int(get(opt, "NumgradAlgorithm", 2)), epsilon=Float64(get(opt, "NumgradEpsilon", 1e-6)), rng=r)
+        xh === nothing && throw(EstimationError("TaRB: csminwel: bad initial parameter"))
+        xopt = xh
+    else
+        xopt = _tarb_block_optimiser(tmode, v -> fcn(v)[1], start, mlb[idx], mub[idx], opt, r; huge=Float64(get(est.options, "huge_number", 1e7)),
+                                     replicate_dynare_bugs=_model_replicate_bugs(est.model))
+    end
     fneg(v) = (counter[1] += 1; -log_posterior(est, wrap(v); bounds=(mlb, mub)))
     hmat = reshape(hessian(fneg, xopt, est.options["gstep"]), nx, nx)
     if any(!isfinite, hmat)

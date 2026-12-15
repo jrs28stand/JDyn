@@ -46,26 +46,23 @@ function _mround(x::Float64)
     t = trunc(x)
     t + sign(x) * (abs(x - t) >= 0.5)
 end
-_mgamma(x::Float64) = (x <= 0 && x == round(x)) ? (x == 0 ? Inf : NaN) : SpecialFunctions.gamma(x)
-_mgammaln(x::Float64) = x < 0 ? _cplx() : (x == 0 ? Inf : SpecialFunctions.loggamma(x))
-_ndtri(p::Float64) = (p < 0 || p > 1) ? NaN : sqrt(2.0) * SpecialFunctions.erfinv(2p - 1)
+# Octave 8.4's gamma (lo-specfun.cc xgamma: +-Inf at +-0, Inf at the negative integers and at +-Inf, else std::tgamma) and gammaln (std::lgamma)
+_mgamma(x::Float64) = _ogamma(x)
+_mgammaln(x::Float64) = x < 0 ? _cplx() : (x == 0 ? Inf : _glgamma(x))
 _msign(x::Float64) = isnan(x) ? NaN : Float64(sign(x))
 "Julia's sin/cos/tan throw a DomainError at ±Inf; MATLAB returns NaN (a real result, not a complex one)."
 _periodic(f) = x -> isinf(x) ? NaN : f(x)
 # Octave's sin/cos/tan are glibc's; Julia's differ in the last bit for some arguments (traced in fsolve with Updating on, r6)
-_gsin(x::Float64) = ccall(:sin, Float64, (Float64,), x)
-_gcos(x::Float64) = ccall(:cos, Float64, (Float64,), x)
-_gtan(x::Float64) = ccall(:tan, Float64, (Float64,), x)
-_gsin(x) = sin(x); _gcos(x) = cos(x); _gtan(x) = tan(x)
+# _gsin, _gcos, _gtan and the other elementary functions: src/glibc_math.jl
 
 # exp, log, log2, log10 are glibc's, as Octave's (src/octave_arith.jl); Julia's differ in the last bit for some arguments
 for (n, f) in Dict("exp" => (x -> _mexp(x)), "log" => (x -> _mlog(x)), "log2" => (x -> _mlog2(x)), "log10" => (x -> _mlog10(x)), "sqrt" => sqrt, "abs" => abs,
                    "sign" => _msign, "floor" => floor, "ceil" => ceil, "fix" => trunc, "round" => _mround,
-                   "sin" => _periodic(_gsin), "cos" => _periodic(_gcos), "tan" => _periodic(_gtan), "asin" => asin, "acos" => acos, "atan" => atan,
-                   "sinh" => sinh, "cosh" => cosh, "tanh" => tanh, "asinh" => asinh, "acosh" => acosh,
-                   "atanh" => atanh, "gamma" => _mgamma, "gammaln" => _mgammaln,
-                   "erf" => SpecialFunctions.erf, "erfc" => SpecialFunctions.erfc,
-                   "log1p" => log1p, "expm1" => expm1,
+                   "sin" => _periodic(_msin), "cos" => _periodic(_mcos), "tan" => _periodic(_mtan), "asin" => _masin, "acos" => _macos, "atan" => _matan,
+                   "sinh" => _msinh, "cosh" => _mcosh, "tanh" => _mtanh, "asinh" => _masinh, "acosh" => _macosh,
+                   "atanh" => _matanh, "gamma" => _mgamma, "gammaln" => _mgammaln,
+                   "erf" => _merf, "erfc" => _merfc,
+                   "log1p" => _mlog1p, "expm1" => _mexpm1,
                    "real" => identity, "conj" => identity, "uplus" => identity,
                    "factorial" => (x -> round(_mgamma(x + 1))))
     _elem!(n, f)
@@ -76,7 +73,7 @@ end
 for (n, f) in Dict("plus" => plus, "minus" => minus, "times" => times, "rdivide" => rdivide, "ldivide" => ldivide,
                    "power" => power, "mtimes" => mtimes, "mrdivide" => mrdivide, "mldivide" => mldivide, "mpower" => mpower,
                    "lt" => mlt, "gt" => mgt, "le" => mle, "ge" => mge, "eq" => meq, "ne" => mne, "and" => el_and, "or" => el_or,
-                   "atan2" => ((a, b) -> _ew(atan, a, b)), "hypot" => ((a, b) -> _ew(hypot, a, b)))
+                   "atan2" => ((a, b) -> _ew(_gatan2, a, b)), "hypot" => ((a, b) -> _ew(_ghypot, a, b)))
     BUILTINS[n] = (I, a, nout) -> (_nargs(a, 2, 2, n); f(a[1], a[2]))
 end
 
@@ -173,7 +170,7 @@ bi!("rem") do I, a, nout
 end
 BUILTINS["lgamma"] = BUILTINS["gammaln"]
 BUILTINS["ln"] = BUILTINS["log"]
-BUILTINS["cbrt"] = (I, a, nout) -> _apply_elem(cbrt, a[1])
+BUILTINS["cbrt"] = (I, a, nout) -> _apply_elem(_mcbrt, a[1])
 BUILTINS["beta"] = (I, a, nout) -> _ew((p, q) -> SpecialFunctions.beta(p, q), a[1], a[2])
 BUILTINS["betaln"] = (I, a, nout) -> _ew((p, q) -> SpecialFunctions.logbeta(p, q), a[1], a[2])
 
@@ -188,12 +185,39 @@ bi!("run") do I, a, nout
     Any[]
 end
 
+# Octave 8.4's nthroot.m, statement for statement (cbrt for 3 and -3, the power formula, and its "correction" step
+# y = ((n-1)*y + x ./ y.^(n-1)) / n with non-finite results replaced by x)
+function _nthroot(x, n::Float64)
+    if n == 3
+        return _apply_elem(_mcbrt, x)
+    elseif n == -3
+        return rdivide(1.0, _apply_elem(_mcbrt, x))
+    elseif n < 0
+        return rdivide(1.0, _nthroot(x, -n))
+    end
+    integer_n = n == trunc(n)
+    if integer_n && mod(n, 2) == 1
+        y = times(power(_apply_elem(abs, x), 1 / n), _apply_elem(_msign, x))
+    elseif any(<(0), farr(x))
+        merr("nthroot: N must be an odd integer if X contains negative values")
+    else
+        y = power(x, 1 / n)
+    end
+    if integer_n && n > 0 && isfinite(n)
+        yv = farr(y)
+        if length(yv) == 1 && yv[1] == 0
+            # no correction (it would divide by zero, bug #43492)
+        else
+            y = rdivide(plus(times(n - 1, y), rdivide(x, power(y, n - 1))), n)
+            y = _ew((yy, xx) -> isfinite(yy) ? yy : xx, y, x)
+        end
+    end
+    y
+end
 bi!("nthroot") do I, a, nout
     _nargs(a, 2, 2, "nthroot")
-    x, n = farr(a[1]), scalar(a[2])
-    n != round(n) && merr("nthroot: N must be an integer")
-    (mod(n, 2) == 0 && any(<(0), x)) && merr("nthroot: negative X with even N")
-    ret(sign.(x) .* abs.(x) .^ (1.0 / n))
+    (length(farr(a[2])) == 1 && scalar(a[2]) != 0) || merr("nthroot: N must be a real nonzero scalar")
+    _nthroot(a[1], Float64(scalar(a[2])))
 end
 
 "Dimension to reduce along (1 or 2): argument k if given, else the first non-singleton one; nothing if > 2."
@@ -574,15 +598,25 @@ bi!("normpdf") do I, a, nout
     # the statistics package 1.6.3's normpdf.m (what Dynare uses under Octave): stdnormal_pdf((x - mu) / sigma) / sigma with
     # stdnormal_pdf(x) = (2*pi)^(-1/2) * exp(-x.^2/2) (glibc pow and exp); NaN where mu is infinite or sigma not in (0, Inf)
     x, m, s = farr(a[1]), farr(mu), farr(sg)
-    c = _mpow(2 * Float64(pi), -0.5)
-    f(xi, mi, si) = (isinf(mi) || !(si > 0) || !(si < Inf)) ? NaN : (c * _mexp(-(_mpow(Float64((xi - mi) / si), 2.0)) / 2)) / si
+    f(xi, mi, si) = (isinf(mi) || !(si > 0) || !(si < Inf)) ? NaN : _std_normpdf(Float64((xi - mi) / si)) / si
     ret(length(m) == 1 && length(s) == 1 ? f.(x, m[1], s[1]) : f.(x, m, s))
 end
 bi!("norminv") do I, a, nout
     _nargs(a, 1, 3, "norminv")
+    # the statistics package 1.6.3's norminv.m (what Dynare uses under Octave): mu + sigma * (-sqrt(2) * erfcinv(2 * p)) with liboctave's
+    # erfcinv (Acklam's approximation and one Halley step: _o_norminv); NaN unless mu is finite and 0 < sigma < Inf
     mu = length(a) > 1 ? a[2] : 0.0
     sg = length(a) > 2 ? a[3] : 1.0
-    plus(mu, times(sg, _apply_elem(_ndtri, a[1])))
+    p, m, s = farr(a[1]), farr(mu), farr(sg)
+    lens = filter(!=(1), [length(p), length(m), length(s)])
+    (isempty(lens) || all(==(lens[1]), lens)) || merr("norminv: P, MU, and SIGMA must be of common size or scalars.")
+    shape = length(p) != 1 ? p : (length(m) != 1 ? m : s)
+    at(v, i) = length(v) == 1 ? v[1] : v[i]
+    out = similar(shape, Float64)
+    for i in eachindex(out)
+        out[i] = _o_norminv(Float64(at(p, i)), Float64(at(m, i)), Float64(at(s, i)))
+    end
+    length(out) == 1 ? out[1] : ret(out)
 end
 bi!("sub2ind") do I, a, nout
     _nargs(a, 3, 3, "sub2ind")
@@ -1135,106 +1169,31 @@ function _callable(I, f)
     merr("a function handle or function name is required")
 end
 
-"Brent's method on [a, b] (scipy.optimize.brentq)."
-function _brentq(f, a, b; xtol=2e-12, rtol=8.9e-16, maxiter=1000)
-    fa, fb = f(a), f(b)
-    fa == 0 && return a
-    fb == 0 && return b
-    (fa > 0) == (fb > 0) && throw(ArgumentError("no sign change"))
-    xpre, xcur, fpre, fcur = a, b, fa, fb
-    xblk, fblk, spre, scur = 0.0, 0.0, 0.0, 0.0
-    for _ in 1:maxiter
-        if fpre * fcur < 0
-            xblk, fblk = xpre, fpre
-            spre = scur = xcur - xpre
-        end
-        if abs(fblk) < abs(fcur)
-            xpre, xcur, xblk = xcur, xblk, xcur
-            fpre, fcur, fblk = fcur, fblk, fcur
-        end
-        delta = (xtol + rtol * abs(xcur)) / 2
-        sbis = (xblk - xcur) / 2
-        (fcur == 0 || abs(sbis) < delta) && return xcur
-        if abs(spre) > delta && abs(fcur) < abs(fpre)
-            if xpre == xblk
-                stry = -fcur * (xcur - xpre) / (fcur - fpre)
-            else
-                dpre = (fpre - fcur) / (xpre - xcur)
-                dblk = (fblk - fcur) / (xblk - xcur)
-                stry = -fcur * (fblk * dblk - fpre * dpre) / (dblk * dpre * (fblk - fpre))
-            end
-            if 2 * abs(stry) < min(abs(spre), 3 * abs(sbis) - delta)
-                spre, scur = scur, stry
-            else
-                spre, scur = sbis, sbis
-            end
-        else
-            spre, scur = sbis, sbis
-        end
-        xpre, fpre = xcur, fcur
-        xcur += abs(scur) > delta ? scur : (sbis > 0 ? delta : -delta)
-        fcur = f(xcur)
-    end
-    throw(ErrorException("brentq: no convergence"))
-end
-
+# fzero: Octave 8.4's fzero.m (src/priors.jl `_octave_fzero_full`, statement for statement) with its options TolX, MaxIter, MaxFunEvals and
+# FunValCheck; Display only controls what fzero prints (the interpreter prints no MATLAB output); an OutputFcn is refused
 bi!("fzero") do I, a, nout
     _nargs(a, 2, 3, "fzero")
     f = _callable(I, a[1])
     opts = _options(length(a) > 2 ? a[3] : nothing)
     tolx = _opt_num(opts, "TolX")
-    function F(x)
-        v = try
-            scalar(f(Float64(x)), "fzero: function value")
-        catch e
-            (e isa Unsupported && e.kind == "complex") && return NaN
-            rethrow()
-        end
-        Float64(v)
-    end
-    outs(x, fx, flag) = nout > 1 ? Any[x, fx, Float64(flag), MStruct()][1:max(nout, 1)] : x
-    fail(flag) = outs(NaN, NaN, flag)
+    maxit = _opt_num(opts, "MaxIter")
+    maxfev = _opt_num(opts, "MaxFunEvals")
+    fvc = get(opts, "funvalcheck", nothing)
+    funvalcheck = fvc isa AbstractString && lowercase(fvc) == "on"
+    of = get(opts, "outputfcn", nothing)
+    (of === nothing || _isemptyarr(of)) || throw(Unsupported("fzero with an OutputFcn", "feature"))
+    # fcn(x): the first element of a vector value, as guarded_eval does; a complex value is refused
+    F(x) = (v = f(Float64(x)); v isa Real ? Float64(v) : (length(farr(v)) >= 1 ? Float64(farr(v)[1]) : merr("fzero: function value is empty")))
     x0 = vec(farr(a[2]))
-    local lo, hi
-    if length(x0) == 2
-        lo, hi = x0[1], x0[2]
-        flo, fhi = F(lo), F(hi)
-        (isfinite(flo) && isfinite(fhi)) || merr("fzero: function values at the interval endpoints must be finite and real")
-        if flo == 0 || fhi == 0
-            x = flo == 0 ? lo : hi
-            return outs(x, 0.0, 1)
-        end
-        (flo > 0) == (fhi > 0) && merr("fzero: the function values at the interval endpoints must differ in sign")
-    elseif length(x0) == 1
-        x = x0[1]
-        fx = F(x)
-        isfinite(fx) || merr("fzero: function value at starting guess must be finite and real")
-        fx == 0 && return outs(x, 0.0, 1)
-        dx = x != 0 ? x / 50 : 1 / 50
-        lo = hi = x
-        flo = fhi = fx
-        while (flo > 0) == (fhi > 0)
-            dx *= sqrt(2)
-            lo = x - dx
-            flo = F(lo)
-            (!isfinite(flo) || !isfinite(lo)) && return fail(isnan(flo) || isinf(flo) ? -3 : -6)
-            (flo > 0) != (fhi > 0) && break
-            hi = x + dx
-            fhi = F(hi)
-            (!isfinite(fhi) || !isfinite(hi)) && return fail(-3)
-        end
-    else
-        merr("fzero: second argument must be a scalar or a two-element vector")
-    end
-    G(x) = (v = F(x); isnan(v) && throw(SolverNaN()); v)
-    x = try
-        _brentq(G, lo, hi; xtol=tolx !== nothing && tolx > 0 ? tolx : 4e-16 * max(abs(lo), abs(hi), 1e-300), rtol=8.9e-16)
-    catch e
-        e isa SolverNaN && return fail(-3)
-        (e isa ErrorException || e isa ArgumentError) && return fail(-5)
-        rethrow()
-    end
-    outs(x, F(x), 1)
+    isempty(x0) && merr("fzero: X0 must not be empty")
+    r = _octave_fzero_full(F, Float64.(x0); tolx=tolx === nothing ? eps(Float64) : tolx, maxiter=maxit === nothing ? Inf : maxit,
+                           maxfev=maxfev === nothing ? Inf : maxfev, funvalcheck=funvalcheck, err=merr)
+    x, fval, info, o = r
+    nout > 1 || return x
+    out = MStruct()
+    out["iterations"] = Float64(o.iterations); out["funcCount"] = Float64(o.funcCount); out["algorithm"] = o.algorithm
+    out["bracketx"] = reshape(o.bracketx, 1, 2); out["brackety"] = reshape(o.brackety, 1, 2)
+    Any[x, fval, Float64(info), out][1:nout]
 end
 
 function _vector_fun(I, fh, shape, extra=())

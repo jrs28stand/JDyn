@@ -24,8 +24,6 @@ _glog(x::Float64) = (l = _libm(); l === false ? log(x) : ccall(l[2], Float64, (F
 _gpow(x::Float64, y::Float64) = (l = _libm(); l === false ? x^y : ccall(l[3], Float64, (Float64, Float64), x, y))
 _glog10(x::Float64) = (l = _libm(); l === false ? log10(x) : ccall(l[5], Float64, (Float64,), x))
 _glog2(x::Float64) = (l = _libm(); l === false ? log2(x) : ccall(l[6], Float64, (Float64,), x))
-"Octave's gammaln of a positive double: glibc's lgamma (std::lgamma)."
-_glgamma(x::Float64) = (l = _libm(); l === false ? SpecialFunctions.loggamma(x) : ccall(l[4], Float64, (Float64,), x))
 
 # Octave's sum of a vector (sequential), and the reference-BLAS dgemv / dgemm loops Octave's `*` calls on this system
 _ssum(x) = (a = 0.0; for v in x; a += v; end; a)
@@ -105,6 +103,9 @@ _mlog10(x::Float64) = x < 0 ? Base.log10(x) : _glog10(x)
 _mlog2(x::Float64) = x < 0 ? Base.log2(x) : _glog2(x)
 _opow2(x::Float64) = _gpow(x, 2.0)          # Octave's x^2 of a scalar
 _opow2(x) = x^2
+"Octave's statistics-package stdnormal_pdf: (2*pi)^(-1/2) * exp(-z^2/2) in glibc's pow and exp."
+_std_normpdf(z::Float64) = _mpow(2 * Float64(pi), -0.5) * _mexp(-(_mpow(z, 2.0)) / 2)
+_std_normpdf(z) = (2 * Float64(pi))^(-0.5) * exp(-(z^2) / 2)
 # generic fallbacks (dual numbers, integers): Julia's functions
 _mpow(x, y) = x^y
 _mexp(x) = exp(x)

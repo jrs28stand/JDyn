@@ -297,20 +297,28 @@ function mtimes(a, b)
     ret(x * y)
 end
 
-function _solve(A, B)
-    F = lu(A; check=false)
-    issuccess(F) || _unsup("linear system with a singular matrix")
-    F \ B
+# Octave's warning for a singular matrix in `\` and `/` (the text of liboctave's warn_singular_matrix); JDyn prints it once per run
+const _SING_WARNED = Set{Bool}()
+function _singular_warn(rc)
+    (rc === nothing) in _SING_WARNED && return
+    push!(_SING_WARNED, rc === nothing)
+    rc === nothing ? @warn("MATLAB code: warning: matrix singular to machine precision") :
+                     @warn("MATLAB code: warning: matrix singular to machine precision, rcond = $(_g_fmt(rc))")
+    nothing
 end
+_g_fmt(x) = isnan(x) ? "NaN" : Printf.@sprintf("%g", x)
+
+"Octave's dense `A \\ B` (xdiv.cc / Matrix::solve: matrix-type probe, LU/Cholesky/triangular solve, dgelsd least squares for a non-square or exactly singular A)."
+_solve(A, B) = omldivide(A, B; warn=_singular_warn)
 
 function mrdivide(a, b)
     b isa Real && return rdivide(a, b)
     (is_nd(a) || is_nd(b)) && return nd_mdivide(a, b, "/")
     x, y = farr(a), farr(b)
     length(y) == 1 && return ret(x ./ y[1])
-    size(x, 2) != size(y, 2) && merr("operator /: nonconformant arguments")
-    size(y, 1) != size(y, 2) && _unsup("least-squares solution with a non-square matrix")
-    ret(permutedims(_solve(permutedims(y), permutedims(x))))
+    size(x, 2) != size(y, 2) && merr("operator /: nonconformant arguments (op1 is $(size(x,1))x$(size(x,2)), op2 is $(size(y,1))x$(size(y,2)))")
+    # xdiv: a / b = (b.' \ a.').' (a triangular b: dtrtrs with 'T')
+    ret(omrdivide(x, y; warn=_singular_warn))
 end
 
 function mldivide(a, b)
@@ -318,8 +326,7 @@ function mldivide(a, b)
     (is_nd(a) || is_nd(b)) && return nd_mdivide(a, b, "\\")
     x, y = farr(a), farr(b)
     length(x) == 1 && return ret(y ./ x[1])
-    size(x, 1) != size(y, 1) && merr("operator \\: nonconformant arguments")
-    size(x, 1) != size(x, 2) && _unsup("least-squares solution with a non-square matrix")
+    size(x, 1) != size(y, 1) && merr("operator \\: nonconformant arguments (op1 is $(size(x,1))x$(size(x,2)), op2 is $(size(y,1))x$(size(y,2)))")
     ret(_solve(x, y))
 end
 

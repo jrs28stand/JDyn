@@ -26,17 +26,26 @@
 #   missing from var_list); JDyn uses the observed variable's own steady state.
 
 # ====================================================================== helpers
-"Quantiles as MATLAB's `quantile` and Octave's statistics package (method 5, piecewise linear with p = (i - 0.5)/n)."
+"""
+Octave 8.4's `quantile(x, p)` (method 5, the default; `__quantile__` in scripts/statistics/quantile.m, statement for statement) of a vector:
+the sample is sorted (NaNs last), m = the number of non-NaN values, `p = p*m + 0.5`, `pi = max(min(floor(p), m-1), 1)`,
+`pr = max(min(p - pi, 1), 0)` and the result is `(1-pr)*x(pi) + pr*x(pi+1)`; one value is returned for any p, a single non-NaN value
+is duplicated, p < 0 gives -Inf and p > 1 gives Inf.
+"""
 function quantile_r5(x::AbstractVector, p::Real)
-    xs = sort(filter(!isnan, collect(Float64, x)))
-    N = length(xs)
-    N == 0 && return NaN
-    N == 1 && return xs[1]
-    p < 0.5 / N && return xs[1]
-    p >= (N - 0.5) / N && return xs[N]
-    h = N * p + 0.5
-    f = floor(Int, h)
-    xs[f] + (h - f) * (xs[f+1] - xs[f])
+    xs = sort(collect(Float64, x))
+    xr = length(xs)
+    m = count(!isnan, xs)
+    p < 0 && return -Inf
+    p > 1 && return Inf
+    isnan(p) && return NaN
+    xr == 1 && return xs[1]
+    m == 1 && (xs[2] = xs[1])
+    q = p * m + 0.5
+    pi = max(min(floor(q), m - 1), 1)
+    pr = max(min(q - pi, 1.0), 0.0)
+    i = Int(pi)
+    (1 - pr) * xs[i] + pr * xs[i+1]
 end
 
 _norminv(p) = -sqrt(2.0) * SpecialFunctions.erfcinv(2.0 * p)

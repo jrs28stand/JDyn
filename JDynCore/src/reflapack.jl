@@ -273,10 +273,13 @@ end
 """
     omldivide(A, B) -> X
 
-Octave's `A \\ B` (Matrix::solve), operation for operation; a singular matrix draws no warning here (Octave warns). Falls back to
-`_octave_solve` (Julia's `\\`) when the reference libraries are not available.
+Octave's `A \\ B` (Matrix::solve), operation for operation. Octave's warning for a singular matrix ("matrix singular to machine
+precision", with ", rcond = ..." when the condition estimate is what flagged it) goes to `warn(rcond_or_nothing)` when that is given (it
+costs the condition estimate of the triangular and LU routes); the result is Octave's (the solution of the factorisation when only the
+estimate is negligible, the minimum-norm least-squares solution after an exact zero pivot). Falls back to `_octave_solve` (Julia's
+`\\`) when the reference libraries are not available.
 """
-function omldivide(A::AbstractMatrix{Float64}, B::AbstractVecOrMat{Float64})
+function omldivide(A::AbstractMatrix{Float64}, B::AbstractVecOrMat{Float64}; warn=nothing)
     isvec = B isa AbstractVector
     Bm = isvec ? reshape(Vector{Float64}(B), :, 1) : Matrix{Float64}(B)
     out(X) = isvec ? vec(X) : X
@@ -291,6 +294,10 @@ function omldivide(A::AbstractMatrix{Float64}, B::AbstractVecOrMat{Float64})
         Af = Matrix{Float64}(A); X = copy(Bm); info = Ref{Int32}(0)
         ccall(_rsym(:dtrtrs_), Cvoid, (Ref{UInt8}, Ref{UInt8}, Ref{UInt8}, _BI, _BI, Ptr{Float64}, _BI, Ptr{Float64}, _BI, Ptr{Int32}, Csize_t, Csize_t, Csize_t),
               UInt8(t === :upper ? 'U' : 'L'), UInt8('N'), UInt8('N'), n, nrhs, Af, max(1, n), X, max(1, n), info, 1, 1, 1)
+        if warn !== nothing
+            rc = _rtrcon(A, t === :upper ? 'U' : 'L')
+            (rc + 1.0 == 1.0 || isnan(rc)) && warn(rc)
+        end
         return out(X)
     end
     anorm = onorm1(Matrix{Float64}(A))
@@ -298,7 +305,7 @@ function omldivide(A::AbstractMatrix{Float64}, B::AbstractVecOrMat{Float64})
         L, info = _rpotrf(A, 'L')
         # a Cholesky factor whose condition estimate is negligible (rcond + 1 == 1) sends Octave's fsolve to the LU route (checked
         # against Octave 8.4 on a singular outer-product Hessian of newrat: the result is the LU solution, not the Cholesky one)
-        if info == 0 && (rc = _rpocon(L, 'L', anorm); !(rc + 1.0 == 1.0 || isnan(rc)))
+        if info == 0 && (rc = _rpocon(L, 'L', anorm); !(rc + 1.0 == 1.0 || isnan(rc)) || (warn !== nothing && (warn(rc); false)))
             X = copy(Bm); inf2 = Ref{Int32}(0)
             ccall(_rsym(:dpotrs_), Cvoid, (Ref{UInt8}, _BI, _BI, Ptr{Float64}, _BI, Ptr{Float64}, _BI, Ptr{Int32}, Csize_t),
                   UInt8('L'), n, nrhs, L, max(1, n), X, max(1, n), inf2, 1)
@@ -306,11 +313,42 @@ function omldivide(A::AbstractMatrix{Float64}, B::AbstractVecOrMat{Float64})
         end
     end
     LU, ipiv, info = _rgetrf(A)
-    info != 0 && return out(_rlssolve(A, Bm))
+    if info != 0
+        warn === nothing || warn(nothing)
+        return out(_rlssolve(A, Bm))
+    end
+    if warn !== nothing
+        rc = _rgecon(LU, anorm)
+        (rc + 1.0 == 1.0 || isnan(rc)) && warn(rc)
+    end
     X = copy(Bm); inf2 = Ref{Int32}(0)
     ccall(_rsym(:dgetrs_), Cvoid, (Ref{UInt8}, _BI, _BI, Ptr{Float64}, _BI, Ptr{Int32}, Ptr{Float64}, _BI, Ptr{Int32}, Csize_t),
           UInt8('N'), n, nrhs, LU, max(1, n), ipiv, X, max(1, n), inf2, 1)
     out(X)
+end
+
+"""
+    omrdivide(C, A; warn=nothing) -> X
+
+Octave's `C / A` (xdiv.cc: `A.solve (typ, C.', info, rcond, ..., blas_trans)'`): a triangular `A` is solved with dtrtrs 'T' on A itself,
+every other type through the transposed matrix, `(A.' \\ C.').'` by `omldivide`.
+"""
+function omrdivide(C::AbstractMatrix{Float64}, A::AbstractMatrix{Float64}; warn=nothing)
+    n = size(A, 1)
+    if length(A) != 1 && n == size(A, 2) && ref_available() && size(C, 2) == n
+        t = omatrix_type(A)
+        if t === :upper || t === :lower
+            Ct = Matrix{Float64}(permutedims(C)); Af = Matrix{Float64}(A); info = Ref{Int32}(0)
+            ccall(_rsym(:dtrtrs_), Cvoid, (Ref{UInt8}, Ref{UInt8}, Ref{UInt8}, _BI, _BI, Ptr{Float64}, _BI, Ptr{Float64}, _BI, Ptr{Int32}, Csize_t, Csize_t, Csize_t),
+                  UInt8(t === :upper ? 'U' : 'L'), UInt8('T'), UInt8('N'), n, size(Ct, 2), Af, max(1, n), Ct, max(1, n), info, 1, 1, 1)
+            if warn !== nothing
+                rc = _rtrcon(A, t === :upper ? 'U' : 'L')
+                (rc + 1.0 == 1.0 || isnan(rc)) && warn(rc)
+            end
+            return Matrix{Float64}(permutedims(Ct))
+        end
+    end
+    Matrix{Float64}(permutedims(omldivide(Matrix{Float64}(permutedims(A)), Matrix{Float64}(permutedims(C)); warn=warn)))
 end
 
 """
