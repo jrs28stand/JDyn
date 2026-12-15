@@ -598,7 +598,8 @@ _steady_ilu(m::Model) = (string(solver_option(m, "steady.incomplete_lu.type", "i
 # options_.fsolve_options (`fsolve_options = ('AutoScaling','on')`: the preprocessor's text ''AutoScaling'',''on''), read by dynare_solve.m for solve_algo=0 only.
 # The option policy lets through the names that do not change Octave's fsolve (Display, Diagnostics, ...) and AutoScaling, which fsolve_octave applies.
 function _steady_fsolve_options(m::Model)
-    v = solver_option(m, "fsolve_options", nothing)
+    so = get(m.options, "steady", Dict{String,Any}())
+    v = haskey(so, "fsolve_options") ? so["fsolve_options"] : solver_option(m, "fsolve_options", nothing)
     v === nothing && return nothing
     v isa AbstractDict && return v
     toks = String[strip(t) for t in split(string(v), ",")]
