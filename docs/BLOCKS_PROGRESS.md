@@ -46,3 +46,13 @@ Task (Jacob, 9 Dec 12:45): handle `model(block)` WITHOUT bytecode as pydyn does 
   example2_block_model_diag, kalman/block/fs2000*, ireland), tests/test_blocks.jl + runtests.jl entry, second-call timings of lola and _mfs3, the suite.
 - Remove the temporary @_btime timers before merging. Decisions for Jacob: refusing algo 2/3 on block models (pydyn runs them via scipy); lnsrch1 uses
   options_.solve_tolx (pydyn passes dynatol.x); complex values in one-boundary/LBJ paths are refused (only the stacked MEX path emulates cmplxToReal).
+
+## State after the resume (15 Dec)
+
+- stack_solve_algo 2/3 on block models are NOT refused: they use JDyn's own GMRES/BiCGStab with lin_solve.m's preconditioners (`_bd_lin_step`), with the once-per-run "not Octave's solver" warning. Algo 5, 7 (and 8) are refused as in Dynare.
+- The algo-4 line search keeps `options_.solve_tolx` as in Dynare 7.2 (pydyn passes dynatol.x); see the comment in `solve_block_decomposed_problem_mfile`.
+- Compiled block functions are cached globally, keyed by (file text, sparsity pattern): a second `dynare()` reuses them. Chunk functions have a fixed concretely typed signature (no splat dispatch).
+- Timers removed. `test/test_blocks.jl` added (32 tests) and listed in `test/runtests.jl`.
+- Second `dynare()` timings (acceptance worker, `second_s`): lola_solve_one_boundary_mfs3 12.1 s (first 48.5 s); ramst_block_mfs1 0.24 s; ireland 0.26 s; kalman/block/fs2000 2.7 s. Before: lola ~24 s with the full stacked system (~50 s with the first uncached compiled version). Remaining cost: UMFPACK emulation (`osparse_mldivide`, ~4 s), model load, Dynare's own homotopy repeats.
+- Single-id acceptance (Octave mode): all `match` for ramst_block_mfs1, ramst_static_tag_block, walsh1_ssm_block, steady_state_operator/block, example2_block_model_diag (closed), initval_endval_test, histval_initval_test, block_bytecode/ireland, block_bytecode/lola_solve_one_boundary_mfs3 entry, kalman/block/fs2000, fs2000_missing_data, example1_block_trust_region (only ignored rows: dr.sdim noise, optimiser bookkeeping).
+- Open: lola mfs3's complex-prone blocks were not checked bitwise on random inputs (Octave itself goes complex); only through the path result (match).
