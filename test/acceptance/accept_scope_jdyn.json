@@ -35,8 +35,8 @@
    "ids": [
     "analytic_derivatives/BrockMirman_PertParamsDerivs",
     "analytic_derivatives/burnside_3_order_PertParamsDerivs",
-    "optimal_policy/OSR/osr_example",
-    "optimal_policy/OSR/osr_objective_correctness_anal_deriv"
+    "identification/as2007/as2007_order3_no_stoch_simul",
+    "identification/as2007/as2007_order_1_2_3"
    ],
    "expect": "analytic|identification|orders|set_prior|cannot be interpreted"
   },
@@ -61,7 +61,9 @@
    "feature": "method of moments estimation (Dynare's method_of_moments toolbox: method_of_moments command with matched_moments and matched_irfs blocks; GMM, SMM, IRF matching)",
    "reason": "toolbox not ported (yet)",
    "ids": [
-    "estimation/method_of_moments/*"
+    "estimation/method_of_moments/*",
+    "discretionary_policy/dennis_1_estim_MoM",
+    "examples/estimation/rbc_irf_matching"
    ],
    "expect": "matched_moments|matched_irfs|method_of_moments|non-existent field 'mom'"
   },
@@ -80,6 +82,14 @@
     "kalman_skewed/*"
    ],
    "expect": "skewed_kalman|set_shock_skew_value|skewness|skew_exo"
+  },
+  {
+   "feature": "Dynare's online particle estimation (posterior_sampling_method='online', the Liu-West sampler)",
+   "reason": "excluded by decision (Jacob, 15 Dec 2026, as pydyn)",
+   "ids": [
+    "particle/dsge_base_Liu_West"
+   ],
+   "expect": "particle.filter_algorithm|online|Liu"
   }
  ]
 }
