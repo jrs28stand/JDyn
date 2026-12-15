@@ -1152,7 +1152,9 @@ function solve(est::Estimation, theta::AbstractVector)
     # step) reuses the previous solution bit for bit. The key holds everything the solution reads; arrays are returned as stored.
     pm = model_params(est, theta)
     key = nothing
-    if STEADY_STATE_REUSE[]
+    # discretionary_policy_1.m starts from the previous solution (persistent Hold): the solution at given parameters depends on the calls
+    # before, so every evaluation solves again, as in Dynare
+    if STEADY_STATE_REUSE[] && !is_discretionary(m)
         key = (pm, exo_steady(m), _initval_vector(m), o["qz_criterium"], o["loglinear"], qz_zero_threshold(m))
         c = est.solve_cache
         if c !== nothing && isequal(c[1], key)
@@ -1303,10 +1305,25 @@ point is rejected, `info` Dynare's code (0 = fine; 41/42 bounds, 43/44 covarianc
 """
 function _dsge_likelihood(est::Estimation, theta::AbstractVector; bounds=(est.lb, est.ub), with_lik=false)
     tr = _OBJ_TRACE[]
-    tr === nothing && return _dsge_likelihood_body(est, theta; bounds=bounds, with_lik=with_lik)
+    if tr === nothing
+        r = _dsge_likelihood_body(est, theta; bounds=bounds, with_lik=with_lik)
+        _remember_evaluation!(est, theta, r, with_lik)
+        return r
+    end
     r = _dsge_likelihood_body(est, theta; bounds=bounds, with_lik=with_lik)
+    _remember_evaluation!(est, theta, r, with_lik)
     tr(est, theta, r)
     r
+end
+# Under discretion the value of the objective at the point an optimiser ends at is taken from the evaluation the optimiser made (Dynare
+# takes fval from the optimiser): evaluating again would move discretionary_policy_1.m's persistent Hold.
+function _remember_evaluation!(est::Estimation, theta, r, with_lik)
+    is_discretionary(est.model) || return nothing
+    r[2] == 0 || return nothing
+    d = get!(() -> Dict{Vector{Float64},Float64}(), est.model.cache, :disc_evals)::Dict{Vector{Float64},Float64}
+    length(d) > 20000 && empty!(d)
+    d[Float64.(theta)] = r[1]
+    nothing
 end
 # Debugging hook (fidelity3): a function (Y, a, P, T, QQ, H, z) called with the inputs of the multivariate Kalman filter of the likelihood
 const _KF_INPUT_TRACE = Ref{Any}(nothing)
@@ -1726,7 +1743,10 @@ function posterior_mode(est::Estimation; x0=est.x0, compute_hessian=nothing, mod
                         rng=Random.default_rng(), maxiter=nothing, tol=nothing, epsilon=nothing, gradient_method=2,
                         replicate_dynare_bugs::Bool=false)
     x = Float64.(x0)
-    ok_ = _dsge_likelihood(est, x)
+    # under discretion no evaluation may be made that Dynare does not make (it moves discretionary_policy_1.m's persistent Hold):
+    # initial_estimation_checks.m has just evaluated the likelihood at these values
+    chk = get(est.model.cache, :initial_check, nothing)
+    ok_ = (is_discretionary(est.model) && chk !== nothing && chk[1] == x) ? (nothing, chk[2]) : _dsge_likelihood(est, x)
     ok_[2] == 0 || throw(EstimationError("the log posterior is not finite at the initial values: $(est.last_info)"))
     compute_hessian = compute_hessian === nothing ? est.options["cova_compute"] != 0 : compute_hessian
     opt = _parse_optim_opt(est.options["optim_opt"])
@@ -1900,7 +1920,9 @@ function posterior_mode(est::Estimation; x0=est.x0, compute_hessian=nothing, mod
         end
         push!(stage_info, (mode_compute=mode_compute, runtime=time() - t_stage, iterations=iters, nfev=nfev, message=msg, success=success, exitflag=stage_exit))
     end
-    out = ModeResult(copy(x), est.names, log_posterior(est, x), nothing, nothing, NaN, success, msg, nfev, iters)
+    dev = get(est.model.cache, :disc_evals, nothing)
+    lp_mode = (dev !== nothing && haskey(dev, Float64.(x))) ? -dev[Float64.(x)] : log_posterior(est, x)
+    out = ModeResult(copy(x), est.names, lp_mode, nothing, nothing, NaN, success, msg, nfev, iters)
     out.stages = stage_info
     if mode_compute != 0 && compute_hessian
         hh_given = nothing
@@ -2326,6 +2348,7 @@ function initial_estimation_checks(est::Estimation, theta=est.x0)
     finally
         o["use_univariate_filters_if_singularity_is_detected"] = old
     end
+    est.model.cache[:initial_check] = (Float64.(theta), info)
     info == 50 && throw(EstimationError("initial_estimation_checks: The forecast error variance in the multivariate Kalman filter became singular. " *
         "This is often a sign of stochastic singularity, but can also sometimes happen by chance for a particular combination of parameters and data realizations. " *
         "If you think the latter is the case, you should try with different initial values for the estimated parameters."))
@@ -2346,7 +2369,9 @@ function apply_estimates!(m::Model, est::Estimation, theta::AbstractVector)
         m.measurement_errors[est.varobs[k]] = H[k, k]
     end
     ssf = pop!(m.cache, :ssfile, nothing)               # the steady-state file stays loaded (a _steadystate.jl is included once per Model)
+    hold = pop!(m.cache, :dp_Hold, nothing)             # discretionary_policy_1.m's persistent Hold survives
     empty!(m.cache)
     ssf === nothing || (m.cache[:ssfile] = ssf)
+    hold === nothing || (m.cache[:dp_Hold] = hold)
     m
 end

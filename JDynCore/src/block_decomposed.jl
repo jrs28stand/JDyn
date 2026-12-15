@@ -46,6 +46,34 @@ function _bd_block_function(m::Model, blk::Int, b::Dict{String,Any}, params, ss)
 end
 
 _bd_det(A::AbstractMatrix) = isempty(A) ? 1.0 : det(A)
+# det of a sparse matrix (Octave: UMFPACK's factorisation; a singular matrix has det 0)
+function _bd_det(A::SparseMatrixCSC)
+    isempty(A) && return 1.0
+    try
+        det(lu(A; check=false))
+    catch e
+        e isa Union{LinearAlgebra.SingularException,LinearAlgebra.LAPACKException,ArgumentError} || rethrow()
+        0.0
+    end
+end
+"""
+`lin_solve.m` for a Newton step of a block: LU (`stack_solve_algo` 0, 1, 4, 6, or `force_lu`) or, for 2 and 3, JDyn's own preconditioned
+GMRES/BiCGStab (src/iter_solvers.jl, not Octave's gmres/bicgstab/ilu; the warning is given once by the option check). `state` holds first_iter_lu.
+"""
+function _bd_lin_step(A, b::AbstractVector{Float64}, o, algo::Int, state::Base.RefValue, periods::Int, force_lu::Bool)
+    if algo in (2, 3) && !force_lu && A isa SparseMatrixCSC
+        return _pf_lin_solve_iter(A, b, o, state, periods, o["dynatol.f"])
+    end
+    _bd_lin_solve(A, b, o)
+end
+
+# the plain `A \ b` of a sparse matrix (Octave's UMFPACK path in Octave mode)
+_bd_backslash(A::SparseMatrixCSC, b::AbstractVector) =
+    (octave_exact() && osparse_available()) ? osparse_mldivide(A, b) : _pf_lu_solve(A, b)
+_bd_backslash(A::AbstractMatrix, b::AbstractVector) = Matrix{Float64}(A) \ b
+
+# lin_solve.m for a sparse matrix (the block functions of a model without the bytecode option return sparse Jacobians)
+_bd_lin_solve(A::SparseMatrixCSC{Float64}, b::AbstractVector{Float64}, o) = _pf_lin_solve(A, b, o["simul.allow_nonfinite_values"])
 
 "lin_solve.m for `force_lu` (stack_solve_algo 1 and 6): `A \\ b`, a vanishing `b` giving 0, non-finite values set to 0."
 function _bd_lin_solve(A::AbstractMatrix{Float64}, b::AbstractVector{Float64}, o)
@@ -66,10 +94,13 @@ solve_one_boundary.m for the dynamic problem (`is_dynamic = true`) with `stack_s
 """
 function _bd_solve_one_boundary(fh, y::Matrix{Float64}, x::Matrix{Float64}, T::Matrix{Float64}, y_index::Vector{Int}, periods::Int,
                                 is_linear::Bool, blk::Int, lag::Int, maxit::Int, solve_tolf::Float64, cutoff::Float64, o, is_forward::Bool,
-                                n::Int, verbose::Bool)
+                                n::Int, verbose::Bool; algo::Int=1, solve_tolx::Float64=eps(Float64)^(2 / 3))
     correcting_factor = 0.01
     max_resa = 1e100
     lambda = 1.0
+    first_iter_lu = Ref{Any}(nothing)
+    # Block diagonal LU preconditioner and LBJ do not make sense for one boundary problems, hence LU (solve_one_boundary.m)
+    force_lu = (algo in (2, 3) && o["simul.preconditioner"] == "block_diagonal_lu") || algo in (1, 6)
     rng = is_forward ? (lag+1:lag+periods) : (lag+periods:-1:lag+1)
     max_res, iter = NaN, 0
     ya_save, g1a, dx = Float64[], zeros(0, 0), Float64[]
@@ -97,7 +128,7 @@ function _bd_solve_one_boundary(fh, y::Matrix{Float64}, x::Matrix{Float64}, T::M
                                 max_factor = maximum(abs, g1a)
                                 if correcting_factor < max_factor
                                     correcting_factor *= 4
-                                    dx = Matrix{Float64}(g1 + correcting_factor * I) \ r
+                                    dx = _bd_backslash(g1 + correcting_factor * I, r)
                                     y[y_index, it_] = ya_save - lambda * dx
                                     continue
                                 else
@@ -118,9 +149,30 @@ function _bd_solve_one_boundary(fh, y::Matrix{Float64}, x::Matrix{Float64}, T::M
                 ya = y[y_index, it_]
                 ya_save = ya
                 g1a = g1
-                dx = _bd_lin_solve(g1, r, o)
-                ya = ya - lambda * dx
-                y[y_index, it_] = ya
+                if algo == 4
+                    nb = length(y_index)
+                    stpmax = 100 * max(sqrt(dot(ya, ya)), Float64(nb))
+                    g = g1' * r                                         # (r'*g1)'
+                    f = 0.5 * dot(r, r)
+                    p = -_bd_backslash(g1, r)
+                    xcol, Tcol = x[:, it_], T[:, it_]
+                    nn = 1:nb
+                    function lnsrch1_wrapper_one_boundary(z)           # the residuals at a trial point (y(y_index, it_) = z)
+                        y3 = _bd_dynendo(y, it_, n)
+                        y3[n .+ y_index] = z
+                        _, _, rr, _ = fh(y3, xcol, Tcol)
+                        rr
+                    end
+                    yn = _lnsrch1(ya, f, g, p, stpmax, lnsrch1_wrapper_one_boundary, nn, nn, solve_tolx)[1]
+                    dx = yn - y[y_index, it_]
+                    y[y_index, it_] = yn
+                    _, Tc2, _, _ = fh(_bd_dynendo(y, it_, n), x[:, it_], T[:, it_])   # recompute the temporary terms
+                    T[:, it_] = Tc2
+                else
+                    dx = _bd_lin_step(g1, r, o, algo, first_iter_lu, periods, force_lu)
+                    ya = ya - lambda * dx
+                    y[y_index, it_] = ya
+                end
                 iter += 1
                 max_resa = max_res
             end

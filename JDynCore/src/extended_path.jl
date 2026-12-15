@@ -221,7 +221,7 @@ function _ep_core0(E::EPState, endo::Matrix{Float64}, exo::Matrix{Float64}, peri
     lag = Int(m.info["maximum_lag"])
     two_sided = m.info["maximum_endo_lag"] > 0 && m.info["maximum_endo_lead"] > 0
     linear = get(o, "linear", false) === true || o["linear_approximation"]
-    if !uses_bytecode(m) && E.ep.stack_solve_algo == 7 && E.ep.solve_algo == 9 && two_sided && !linear && !o["lmmcp.status"]
+    if !uses_bytecode(m) && !uses_block(m) && E.ep.stack_solve_algo == 7 && E.ep.solve_algo == 9 && two_sided && !linear && !o["lmmcp.status"]
         y0, yT = _pf_boundaries(m, endo, periods)
         X = exo[:, lag+1:lag+periods]
         fun = function (z)

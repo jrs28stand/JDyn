@@ -1253,6 +1253,10 @@ function _id_context(m::Model, raw::AbstractDict; rng=nothing, no_priors::Bool=f
                length(indpstderr), length(indpcorr), order_var, indvobs, cnt.nstatic, cnt.npred + cnt.nboth, rng,
                Dict{Symbol,Any}(), nothing, false, String[], posterior, tex, "")
     _id_set_derivation_mode!(c, haskey(raw, "analytic_derivation_mode"))
+    if (is_discretionary(m) || is_ramsey(m)) && c.opts["analytic_derivation_mode"] != -1       # +identification/run.m
+        c.opts["analytic_derivation_mode"] = -1
+        push!(c.messages_init, "identification.run: discretionary_policy and ramsey_policy require analytic_derivation_mode=-1. Resetting the option.")
+    end
     (prior_exist && !is_bayesian(est.prior)) && (c.opts["prior_mc"] = 1)
     c.opts["order"] == 1 || throw(IdentificationError("identification: orders 2 and 3 are not supported (not ported; order=1 only)"))
     c.opts["analytic_derivation_mode"] in (0, 1, -1, -2) || throw(IdentificationError("identification: analytic_derivation_mode must be 0, 1, -1 or -2"))
@@ -1380,6 +1384,10 @@ function _id_fjaco(c::_IdCtx, f, x)
     h = 1e-5 .* max.(abs.(x), 1.0)
     xh1, xh0 = x .+ h, x .- h
     hh = xh1 .- xh0
+    # fjaco.m evaluates the function at x first (`ff = feval(f,x)`) and again after the loop: each evaluation is a solve that moves
+    # discretionary_policy_1.m's persistent Hold
+    disc = is_discretionary(c.m)
+    disc && f(x)
     cols = Vector{Any}(undef, length(x))
     for j in eachindex(x)
         vals = Any[]
@@ -1395,6 +1403,7 @@ function _id_fjaco(c::_IdCtx, f, x)
         end
         cols[j] = (vals[1] - vals[2]) / hh[j]
     end
+    disc && f(x)
     reduce(hcat, cols)
 end
 
@@ -1430,6 +1439,12 @@ function _id_solve_fd(c::_IdCtx, theta, ys, pp, pvec, Sigma)
     for jp in 1:nm
         q = ns + nco + jp
         dOm[:, :, q] = dghu[:, :, q] * Sig * ghu_' + ghu_ * Sig * dghu[:, :, q]'
+    end
+    if is_discretionary(m)
+        # get_perturbation_params_derivs.m line 351: fjaco of the 'dynamic_model' output over the model parameters alone, each point a
+        # compute_decision_rules (the values are the derivatives of the dynamic model, taken below without solving)
+        xm = x0[c.nsc+1:end]
+        _id_fjaco(c, xm_ -> (th = copy(x0); th[c.nsc+1:end] = xm_; _id_fd_point(c, th); [0.0]), xm)
     end
     dys, dJ = _id_numerical_dys_dJ(m, c.indpmodel, pp, exo_steady(m))
     d = Dict{Symbol,Any}(:indpmodel => c.indpmodel, :indpstderr => c.indpstderr, :indpcorr => c.indpcorr,
@@ -1795,6 +1810,16 @@ function _id_strength(c::_IdCtx, theta, sol, J, si_dMOMENTS, si_dREDUCEDFORM, si
     tol_rank, tol_deriv = o["tol_rank"], o["tol_deriv"]
     params = Vector{Float64}(theta)
     normaliz_prior_std = c.prior_exist ? Vector{Float64}(c.est.prior.p2) : fill(NaN, tot)
+    if is_discretionary(c.m)
+        # analysis.m: stoch_simul (line 299) solves the model once to simulate the data, then dsge_likelihood (line 313) once more
+        for _ in 1:2
+            try
+                first_order(c.m; params=_id_params_sigma(c, theta)[1], loglinear=false)
+            catch e
+                e isa Union{BlanchardKahnError,SteadyStateError} || rethrow()
+            end
+        end
+    end
     data = _id_simulate_data(c, sol, o["periods"])
     AHess = _id_try_asymptotic_hessian(c, theta, sol, data)
     ide_hess = Dict{String,Any}()

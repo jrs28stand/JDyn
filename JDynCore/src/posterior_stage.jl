@@ -52,8 +52,9 @@ function _posterior_stage!(ws, m::Model, est::Estimation, mc::MCMCResult, vl)
         # are computed from those draws
         # (get_posterior_subsample.m always picks the sub-sample at random: the "first B pooled draws" rule is prior_posterior_statistics.m's)
         P = Matrix{Float64}(posterior_subsample(mc, number_of_subdraws(mc, est; drop=mc.drop); drop=mc.drop, rng=dynare_rng(m))[1])
+        ws.state[:draw_rules] = nothing
         write_posterior_draws!(ws, est, P)
-        store_moments!(oo, posterior_theoretical_moments(est, mc; params=P, var_list=vls))
+        store_moments!(oo, posterior_theoretical_moments(est, mc; params=P, var_list=vls, stored_rules=get(ws.state, :draw_rules, nothing)))
     end
     if wants_stats || nf > 0
         sk = _smoother_kwargs(ws; full=false)

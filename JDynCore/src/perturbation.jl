@@ -254,12 +254,34 @@ function loglinearize(ys, G, H, mask)
 end
 
 """
+The rules of `discretionary_policy_1` as a `FirstOrderSolution` (declaration order: `y_t = G y_{t-1} + H u_t`, the columns of the
+non-state variables of `G` zero), for the callers of `first_order` under `discretionary_policy` (estimation, posterior draws ...).
+"""
+function _first_order_discretion(m::Model, params, qz_criterium, store_hold::Bool=true)
+    dp = try
+        discretionary_policy(m; params=params === nothing ? copy(m.params) : Vector{Float64}(params), welfare=false, qz_criterium=qz_criterium, store_hold=store_hold)
+    catch e
+        e isa DiscretionaryPolicyError || rethrow()
+        throw(BlanchardKahnError("discretionary_policy: " * e.msg))
+    end
+    n = m.n_endo
+    nonstate = trues(n); nonstate[dp.dr["state_var"]] .= false
+    G = copy(dp.H); G[:, nonstate] .= 0.0
+    ys = Vector{Float64}(dp.dr["ys"])
+    FirstOrderSolution(ys, G, copy(dp.G), Vector{Int}(dp.dr["order_var"]), Vector{Int}(dp.dr["state_var"]), ComplexF64[], zeros(0, 0),
+                       Vector{Float64}(dp.dr["params"]), false, copy(ys))
+end
+
+"""
     first_order(m; ys=nothing, params=nothing, qz_criterium=nothing, loglinear=nothing) -> FirstOrderSolution
 
 First-order solution at the steady state (computed unless `ys` is given). `qz_criterium` and
 `loglinear` default to the values set in the .mod file (`stoch_simul`, `check`, `estimation`).
 """
-function first_order(m::Model; ys=nothing, params=nothing, qz_criterium=nothing, loglinear=nothing, reduction=nothing)
+function first_order(m::Model; ys=nothing, params=nothing, qz_criterium=nothing, loglinear=nothing, store_hold::Bool=true, reduction=nothing)
+    # compute_decision_rules.m: options_.discretionary_policy replaces the solver by discretionary_policy_1 (which keeps the previous
+    # solution as the starting point of the next one: no solve may be made that Dynare does not make)
+    is_discretionary(m) && return _first_order_discretion(m, params, qz_criterium, store_hold)
     so = stoch_options(m)
     loglinear = loglinear === nothing ? get(so, "loglinear", false) == true : loglinear
     # solver choices: the preprocessor writes dr=cycle_reduction as dr_cycle_reduction=true, etc. (pydyn looked
