@@ -535,9 +535,22 @@ function posterior_smoother_statistics(est::Estimation, mc::Union{Nothing,MCMCRe
         k % 10 == 0 && _mt("draw $k")
         _presolve_draw(est, theta[k, :])
         res = try
-            smooth(m; estimation=est, theta=theta[k, :], kw...)
+            try
+                smooth(m; estimation=est, theta=theta[k, :], kw...)
+            catch e0
+                # prior_posterior_statistics_core.m (run_smoother): after info 3 or 4 at a draw the retry loosens qz_criterium to
+                # 1 + (qz_criterium - 1)*10 and calls compute_decision_rules(M_, opts_local, oo_) with three arguments instead of six: the
+                # call stops with "'endo_steady_state' undefined" (`posterior-draw-qz-retry`). Corrected: the retry is made properly.
+                ((e0 isa BlanchardKahnError && Int(bk_info_vector(e0)[1]) in (3, 4)) || (e0 isa SmootherError && occursin("Blanchard-Kahn conditions not satisfied", e0.msg))) || rethrow()
+                dynare_bug("posterior-draw-qz-retry", rep) && throw(EstimationError("'endo_steady_state' undefined"))
+                q = get(kw, :qz_criterium, nothing)
+                q = q === nothing ? Float64(est.options["qz_criterium"]) : Float64(q)
+                kw2_ = copy(kw); kw2_[:qz_criterium] = 1 + (q - 1) * 10
+                smooth(m; estimation=est, theta=theta[k, :], kw2_...)
+            end
         catch e
             e isa InterruptException && rethrow()
+            e isa EstimationError && occursin("'endo_steady_state' undefined", e.msg) && rethrow()
             throw(EstimationError("posterior smoother: unable to smooth at draw $k ($(sprint(showerror, e)))"))
         end
         push!(stores, _draw_series(est, res, srt))

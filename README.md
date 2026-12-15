@@ -637,6 +637,22 @@ Where Dynare 7.2 has what looks like a bug, JDyn gives the corrected result by d
 - **Evidence**: matlab/estimation/dynare_estimation.m:73-77 (`if options_.logged_steady_state ... exp(oo_.steady_state) ... options_.logged_steady_state=0`) against matlab/estimation/dynare_estimation_init.m:512 and matlab/kalman/evaluate_smoother.m (no such undo); Octave 8.4 on test/data/r6/logss (a = 1 model: "The steady state has NaNs or Inf."; a far guess: info 20, sum of squared residuals 7.8779; a converging model: oo_.steady_state [1.0761132988939022 13.225475910968608 0.60000000280285415], options_.logged_steady_state still 1); test/test_r6.jl; pydyn's id.
 - **Switch**: `replicate_dynare_bugs=true` reproduces Dynare; `false` (the default) corrects it.
 
+<a id="dynare-bug-solvopt-one-parameter"></a>
+### `solvopt-one-parameter`: mode_compute=101 (solvopt) with one estimated parameter: solvopt refuses n = 1 and returns before it sets f
+
+- **Dynare 7.2** (optimization/solvopt.m (STARTING POINT block), estimation/dynare_estimation_1.m (the solvopt call)): solvopt.m rejects a starting point with max(size(x)) <= 1 ("Argument X has to be a row or column vector of dimension > 1"), prints the message and returns with exitflag = -2 before the output f is assigned; the caller (dynare_estimation_1.m) then stops with "'f' undefined" (Octave 8.4: `'f' undefined near line 1, column 13`).
+- **JDyn by default**: reports solvopt's message ("SolvOpt error: Argument X has to be a row or column vector of dimension > 1.") with this warning, skips the optimisation (the mode stays at the starting value, exit flag -2) and goes on.
+- **Evidence**: Octave 8.4 / Dynare 7.2 on test/data/r6/solvopt1/sv.mod (one estimated parameter, mode_compute=101): prints the two SolvOpt lines and stops with `'f' undefined near line 1, column 13`; test/test_r6.jl.
+- **Switch**: `replicate_dynare_bugs=true` reproduces Dynare; `false` (the default) corrects it.
+
+<a id="dynare-bug-posterior-draw-qz-retry"></a>
+### `posterior-draw-qz-retry`: prior_posterior_statistics (smoother draws): the retry with a looser qz_criterium after Blanchard-Kahn info 3 or 4 calls compute_decision_rules with three arguments
+
+- **Dynare 7.2** (estimation/prior_posterior_statistics_core.m:229-234, stochastic_solver/compute_decision_rules.m (signature)): prior_posterior_statistics_core.m (run_smoother) loosens qz_criterium to 1 + (qz_criterium - 1)*10 after info 3 or 4 at a draw and calls compute_decision_rules(M_, opts_local, oo_), whereas the function takes (M_, options_, dr, endo_steady_state, exo_steady_state, exo_det_steady_state): the call stops with "'endo_steady_state' undefined".
+- **JDyn by default**: makes the retry as intended (the same solve with the looser qz_criterium and the draw's steady state) and smooths the draw if it now solves; a draw that still fails stops as before (unable to smooth at draw k).
+- **Evidence**: source reading (the signature has six arguments, line 233 passes three); the stop is reproduced under replicate_dynare_bugs on a draw with indeterminacy (test/test_r6.jl). Not run end to end in Octave 8.4.
+- **Switch**: `replicate_dynare_bugs=true` reproduces Dynare; `false` (the default) corrects it.
+
 
 
 ## Tests

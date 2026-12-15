@@ -177,10 +177,9 @@ end
     ws = runmod("lsConv.mod"; rep=true)
     for (v, key) in (("c", "smooth_c"), ("k", "smooth_k"), ("a", "smooth_a"))
         got = vec(Float64.(getproperty(ws.oo_.SmoothedVariables, Symbol(v))))
-        @test length(got) == length(ref[key])
-        @test maximum(abs.(got .- ref[key])) < 1e-12                       # in logs; last digits of the smoother differ (not traced here: the smoother is not part of r6)
+        @test got == ref[key]                                              # in logs, bit for bit (the smoother runs in dr order with Octave's products)
     end
-    @test maximum(abs.(vec(Float64.(ws.oo_.SmoothedShocks.e)) .- ref["smooth_e"])) < 1e-12
+    @test vec(Float64.(ws.oo_.SmoothedShocks.e)) == ref["smooth_e"]
     # corrected (the default): the logged steady state is undone first, so the solves start from the levels and succeed where Dynare stops
     for f in ("lsNaN.mod", "lsFar2.mod", "priNaN.mod", "priNaNd.mod")
         @test msg(f; rep=false) == "completed"
@@ -220,4 +219,31 @@ end
     finally
         JDyn.set_octave_exact!(old)
     end
+end
+
+@testset "dynare bugs from pydyn: solvopt-one-parameter, posterior-draw-qz-retry; stoch_simul uses Dynare's texts" begin
+    # solvopt-one-parameter: Octave 8.4 / Dynare 7.2 (data/r6/solvopt1/sv.mod: one estimated parameter, mode_compute=101) prints
+    # "SolvOpt error:" / "Argument X has to be a row or column vector of dimension > 1." and stops with `'f' undefined near line 1, column 13`
+    d = mktempdir(); cp(joinpath(@__DIR__, "data", "r6", "solvopt1"), d; force=true)
+    msg(f; rep) = try; cd(() -> Logging.with_logger(Logging.NullLogger()) do
+            JDyn.dynare(joinpath(d, f); random=:octave, replicate_dynare_bugs=rep); end, d); "completed"; catch e; sprint(showerror, e); end
+    @test occursin("'f' undefined near line 1, column 13", msg("sv.mod"; rep=true))
+    @test msg("sv.mod"; rep=false) == "completed"
+    @test "solvopt-one-parameter" in JDyn.dynare_bug_ids() && "posterior-draw-qz-retry" in JDyn.dynare_bug_ids()
+    # posterior-draw-qz-retry: a draw with indeterminacy (a = 2) at the smoother: Dynare's retry stops with "'endo_steady_state' undefined"
+    d2 = mktempdir(); cp(joinpath(@__DIR__, "data", "r6", "ic2"), d2; force=true)
+    m = cd(() -> JDyn.load(joinpath(d2, "ok.mod")), d2)
+    est = Logging.with_logger(Logging.NullLogger()) do
+        JDyn.Estimation(m; datafile=joinpath(d2, "ydata.m"), allow_unsupported=true)
+    end
+    P = reshape([2.0, 0.7, 1.0], 1, 3)
+    run_ps(rep) = try; Logging.with_logger(Logging.NullLogger()) do
+            JDyn.posterior_smoother_statistics(est; params=P, smoother=true, replicate_dynare_bugs=rep); end; "completed"; catch e; sprint(showerror, e); end
+    @test occursin("'endo_steady_state' undefined", run_ps(true))
+    @test occursin("unable to smooth at draw 1", run_ps(false))
+    # stoch_simul stops with get_error_message's text (Octave 8.4: "Blanchard & Kahn conditions are not satisfied: indeterminacy.")
+    okm = read(joinpath(d2, "ok.mod"), String)
+    write(joinpath(d2, "ss.mod"), replace(okm[1:first(findfirst("steady;", okm))-1], "a = 0.5;" => "a = 2;") * "stoch_simul(order=1,nograph);\n")
+    e = try; cd(() -> JDyn.dynare(joinpath(d2, "ss.mod"); random=:octave), d2); nothing; catch err; err; end
+    @test e !== nothing && occursin("Blanchard & Kahn conditions are not satisfied: indeterminacy.", sprint(showerror, e))
 end
