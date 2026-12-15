@@ -152,7 +152,7 @@ and `decomposition_plot_data` / `decomposition_table` (CSV through `write_csv`) 
   smoother, not a Dynare reference.
 - Smets-Wouters scale (sw_* references): see the timing lines of test/test_smoother.jl output (about 0.02 s for the stationary
   cases including the first-order solve; diffuse cases use the univariate filter and match both Dynare algorithms).
-- Refused with an error: `heteroskedastic_filter`, `smoother_redux`, `noconstant`, `partial_information`,
+- Refused with an error: `noconstant`, `partial_information`,
   `kalman_algo=5`, `lik_init` 4/5, `Harvey_scale_factor=0`, `filter_initial_state` with the diffuse filter. Variable lists of
   decomposition statements are ignored with a warning; the drawn-figure references (drawn_*) are not compared.
 - `Init_State_uncertainty` is trimmed to the state (Dynare leaves it untrimmed under the expanded state).
@@ -165,7 +165,7 @@ and `decomposition_plot_data` / `decomposition_table` (CSV through `write_csv`) 
   `mode_compute` 0, 3 (fminunc), 4 (csminwel), 5 (newrat), 7 (fminsearch), 8 (simplex), 9 (CMA-ES), `forecast`, `mh_replic`/`mh_nblck`/`mh_jscale`/`mh_drop`
   (random-walk Metropolis-Hastings), Laplace and modified-harmonic-mean marginal densities, posterior moments.
   `estimate(m)` runs what the `.mod` file's `estimation` statement asks. Unsupported options raise an
-  `EstimationError` (or warn once with `allow_unsupported=true`); other `mode_compute` values (1: Dynare under Octave runs optim's active-set fmincon, not ported; 12, 13: MATLAB toolboxes;
+  `EstimationError` (or warn once with `allow_unsupported=true`); other `mode_compute` values (12, 13: MATLAB toolboxes;
   2, 6, 10, 101, 102: Dynare's own, not ported yet) raise an `EstimationError`, as do newrat's `optim('Hessian', 0 or 2)`.
 - Posterior analyses over the MCMC draws (convergence diagnostics, posterior IRFs, moments, smoothed variables, forecasts) are in
   docs/POSTERIOR_PROGRESS.md. Not implemented: recursive estimation, other samplers, orders above 1,

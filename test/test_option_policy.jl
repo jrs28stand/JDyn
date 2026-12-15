@@ -36,7 +36,7 @@ using JDyn: OPTION_SPECS, GRAMMAR_OPTIONS, UNIMPLEMENTED_STATEMENTS, classify_op
         end
         @test isempty(refused_options("estimation", Dict{String,Any}("lyapunov_db" => "true")))
         @test isempty(refused_options("estimation", Dict{String,Any}("lyapunov_srs" => "true")))
-        @test !isempty(refused_options("estimation", Dict{String,Any}("lyapunov_fp" => "true")))      # 1.6e-8 off at the default tolerance
+        @test isempty(refused_options("estimation", Dict{String,Any}("lyapunov_fp" => "true")))       # ported exactly (r4): persistent warm start, Octave iteration counts
         @test isempty(refused_options("steady", Dict{String,Any}("fsolve_options" => "''Display'',''iter'',''AutoScaling'',''on''")))
         @test !isempty(refused_options("steady", Dict{String,Any}("fsolve_options" => "''TolFun'',1e-3")))
         @test !isempty(refused_options("check", Dict{String,Any}("fsolve_options" => "''Display'',''iter'',''MaxIter'',3")))

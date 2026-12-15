@@ -24,7 +24,7 @@ Effort weights for the sort: S 0.5, S-M 1, M 2, M-L 3, L 5 days.
 | 2 | data_readers | 7 | S-M | dseries/data readers: .xlsx/.xls data files (data/mod1a, dates/dseries_interact, recursive/ls2003_bayesian_xls), `data(series=ds)` with a dseries of the workspace (dates/fs2000, fs2000_dseries_b, fs2000_calib_dseries, fs2000_het_dates), `set_time` |
 | 3 | estimation_options | 7 | S-M | estimation options JDyn refuses: conditional_likelihood (1, M; DONE in parity5 a7233ae, fast_kalman_filter too), convergence.geweke / rafterylewis / additional_optimizer_steps (estimation/fs2000, S), no_init_estimation_check_first_obs (S), estimate_initial_states_endogenous_prior (2, M), estimated_params_remove (S); fs2000_MCMC_jumping_covariance needs the `hh` variable of the mode file (S) **refusals2: DONE except estimate_initial_states_endogenous_prior (needs estimated initial states; open); see docs/REFUSALS2_PROGRESS.md** |
 | 4 | pfwee_learnt_in | 2 | S | **DONE (refusals1, e354ea1): both files partial (same 5.6e-06 deviation as their integer-period twins).** `learnt_in` given as a date with perfect_foresight_setup called without first/last_simulation_period: take the period from the shocks block as Dynare does |
-| 5 | osr_opt_algo | 2 | S | `osr` with opt_algo 1 (Octave optim's active-set fmincon): projected-BFGS stand-in with a warning; opt_algo 3 is now a port of Octave's fminunc (optim branch: same iterations/function count as Octave on osr_obj_corr_algo_3, 52/239). mode_compute=1 stays refused |
+| 5 | osr_opt_algo | 2 | S | `osr` with opt_algo 1 (Octave optim's active-set fmincon): ported in r4 (src/fmincon_octave.jl, bit-identical SQP iterates; mode_compute=1 too); opt_algo 3 is a port of Octave's fminunc (same iterations/function count as Octave on osr_obj_corr_algo_3, 52/239). **Resolved (r4)** |
 | 6 | initval_histval_series | 3 | S-M | **DONE (refusals1, d98cf9d): 2 match; smoother2histval/fs2000_simul wrong, cause proven (JDyn's own fs2000_smooth mode differs from Octave's; with Octave's params and histval file it equals the reference to 2.7e-14).** `initval_file(series=, first_obs=, last_obs=, first_simulation_period=...)` and `histval_file` in perfect foresight |
 | 7 | mh_recover | 6 | M | `mh_recover` option: recover a crashed Metropolis run from its temporary files (the files copy the finished run in the .mod file, or ship the tmp files) |
 | 8 | var_trend_models | 5 | M | **DONE (refusals1, 68f9fbf): all 5 match, legacy tcm2-5 and vm4 partial -> match; tcm7 kept by `save` of 3-D arrays.** var_model / trend_component_model results (oo_.var.<name>.ar, oo_.var.<name>.CompanionMatrix, oo_.trend_component.<name>.ar) (tcm1, vm1-3 legacy) and the generated <fname>.trend_component_ar_a0 function (tcm6) |
@@ -36,9 +36,9 @@ Effort weights for the sort: S 0.5, S-M 1, M 2, M-L 3, L 5 days.
 | 14 | particle_init2 | 3 | M | `nonlinear_filter_initialization=2` (ergodic variance from a 5000-period simulation) **refusals2: not done in refusals2** |
 | 15 | prior_posterior_function | 3 | M | `prior_function` / `posterior_function` statements and oo_.prior_function_results / oo_.posterior_function_results **refusals2: DONE (fs2000_prior_posterior_function; Gali_2015 files run, their kernel-density plot lines are skipped)** |
 | 16 | shock_paths | 2 | M | `shock_paths` statement (controlled / anticipated shock paths) in perfect foresight |
-| 17 | heteroskedastic_filter | 2 | M | heteroskedastic_filter: univariate smoother, correlated measurement errors |
-| 18 | smoother_redux | 2 | M | `smoother_redux` (reduced-state smoother) |
-| 19 | smoother_misc | 2 | M | occbin smoother `smoothed_state_uncertainty` (NKM_calib_smoother); `filter_initial_state` on a lagged variable (fs2000_kalman_initial_2_lag) |
+| 17 | heteroskedastic_filter | 2 | M | heteroskedastic_filter: univariate smoother, correlated measurement errors **Resolved (r4)** |
+| 18 | smoother_redux | 2 | M | `smoother_redux` (reduced-state smoother) **Resolved (r4)** |
+| 19 | smoother_misc | 2 | M | occbin smoother `smoothed_state_uncertainty` (NKM_calib_smoother); `filter_initial_state` on a lagged variable (fs2000_kalman_initial_2_lag) **Resolved (r4)** |
 | 20 | particle_other | 3 | M-L | particle filters: filter_algorithm=gmf (M); estimation at order 3 with particle options (Liu_West, local_state_space_iteration_3_test; L) |
 | 21 | prior_command | 2 | M | the `prior` command (plot, table, moments, simulate, optimize) |
 | 22 | order_gt3 | 4 | L | stochastic simulation at order > 3 (burnside_k_order 7, ep/burnside 4, neo_growth_k_order 6): the preprocessor output stops at order 3; neo_growth_ramsey_k_order fails earlier (invalid JSON read from the preprocessor at that order: a bug) |
@@ -46,7 +46,7 @@ Effort weights for the sort: S 0.5, S-M 1, M 2, M-L 3, L 5 days.
 | 24 | homotopy_exclude_varexo | 1 | M | perfect_foresight_solver(homotopy_exclude_varexo, homotopy_max_completion_share, homotopy_linearization_fallback): option and oo_.deterministic_simulation.sim1 field |
 | 25 | pruned_oo | 1 | M | oo_.pruned / pruned_SS results of `stoch_simul(pruning)` (the file reloads another test's results) |
 | 26 | model_inversion_leads | 1 | M-L | `model_inversion` for models with leads (deterministic inversion) |
-| 27 | occbin_restrict_state_space | 1 | L | OccBin estimation with likelihood.restrict_state_space=false |
+| 27 | occbin_restrict_state_space | 1 | L | OccBin estimation with likelihood.restrict_state_space=false **Resolved (r4)** |
 
 ### Files per group
 
@@ -336,7 +336,7 @@ Scope entries in `test/acceptance/accept_scope_jdyn.json` (feature, reason `tool
 
 - **depends_on_other_test** (1): file loads the output of another test (tcm6 results; tcm8 follows tcm6, which JDyn refuses)
   - `trend-component-and-var-models/tcm8`
-- **env_branch** (1): chooses a branch with user_has_octave_package(...): depends on the Octave packages of the reference (here lyapunov_fp)
+- **env_branch** (1): chooses a branch with user_has_octave_package(...): depends on the Octave packages of the reference (here lyapunov_fp; lyapunov=fixed_point is ported in r4)
   - `kalman/lyapunov/fs2000_lyap`
 
 The other files that pydyn lists as D (`mode_file` consumers, `MH_recover`, `var-expectations/4`) are not D here: the entries run in order in one scratch folder, so the producing test runs first. MH_recover is an F item because JDyn lacks the option. `optimizers/fs2000_1/3/7` run in JDyn (the branch on the Octave package is taken) and are `wrong` against a reference that chose the other branch.

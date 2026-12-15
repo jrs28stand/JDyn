@@ -44,7 +44,7 @@ const VALUE_OK = Dict{String,Function}(
     # markowitz=50) moves Octave's steady state by 1.2e-13 (pydyn). `steady` honours it through the bytecode MEX file (src/bytecode.jl, `_promote!` below);
     # in the other statements any other value than the default is refused
     "markowitz" => (v -> (x = v isa Real ? Float64(v) : tryparse(Float64, string(v)); x !== nothing && x == 0.5)))
-"lyapunov=fixed_point at its default tolerance is 1.6e-8 away from the doubling algorithm (pydyn, Octave): refused. doubling and square_root_solver agree to 6e-13."
+"lyapunov=fixed_point at its default tolerance is 1.6e-8 away from the doubling algorithm (pydyn, Octave): it is run exactly (Dynare's persistent warm start, src/octave_mode.jl) where JDyn implements it (estimation) and refused elsewhere."
 const ALWAYS_REFUSED = ("lyapunov_fp", "lyapunov_fixed_point_tol")
 
 const _REFUSAL_REASONS = (
@@ -75,7 +75,7 @@ function _promote!(st, ks)
 end
 _promote!("estimation", ["fast_kalman_filter", "conditional_likelihood.status", "convergence.geweke.geweke_interval", "convergence.geweke.taper_steps",
                          "convergence.rafterylewis.indicator", "convergence.rafterylewis.qrs", "convergence.brooksgelman.plotrows", "additional_optimizer_steps", "no_init_estimation_check_first_obs",
-                         "lyapunov_db", "lyapunov_srs", "lyapunov_doubling_tol", "mh_initialize_from_previous_mcmc.status",
+                         "lyapunov_db", "lyapunov_srs", "lyapunov_doubling_tol", "lyapunov_fp", "lyapunov_fixed_point_tol", "mh_initialize_from_previous_mcmc.status",
                          "mh_initialize_from_previous_mcmc.directory", "mh_initialize_from_previous_mcmc.record", "mh_initialize_from_previous_mcmc.prior"])
 
 # markowitz changes the static solve of a bytecode model (the MEX file's solve_algo=5 Markowitz pivoting): src/bytecode.jl reads it

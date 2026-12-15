@@ -570,14 +570,13 @@ round_half_up(x) = Int(floor(x + 0.5))
 # ====================================================================== the estimation object
 const _COSMETIC_EST = Set(["nograph", "nodisplay", "graph_format", "TeX", "tex", "nodiagnostic", "console_mode", "silent_optimizer",
     "plot_priors", "debug", "noprint", "no_graph.posterior", "graph_save_formats", "dirname", "verbosity", "mode_check.nolik",
-    "mode_check.neighbourhood_size", "mode_check.symmetric_plots",
-    "lyapunov_fp"])      # fixed point: refused by the option policy (it is 1.6e-8 away from the Schur solution)
+    "mode_check.neighbourhood_size", "mode_check.symmetric_plots"])
 # options the code acts on
 const _HONOURED_EST = Set(["datafile", "xls_sheet", "xls_range", "first_date", "first_obs", "nobs", "loglinear", "logdata", "prefilter", "presample", "lik_init",
     "diffuse_filter", "kalman_algo", "kalman_tol", "diffuse_kalman_tol", "riccati_tol", "prior_trunc", "mode_compute", "mh_replic",
     "mh_nblck", "mh_jscale", "mh_drop", "mh_init_scale_factor", "order", "use_univariate_filters_if_singularity_is_detected",
     "rescale_prediction_error_covariance", "cova_compute", "mh_conf_sig", "optim_opt", "gstep", "Harvey_scale_factor",
-    "lyapunov_complex_threshold", "lyapunov_db", "lyapunov_srs", "lyapunov_doubling_tol", "mode_check.status", "nodiagnostic",
+    "lyapunov_complex_threshold", "lyapunov_db", "lyapunov_srs", "lyapunov_doubling_tol", "lyapunov_fp", "lyapunov_fixed_point_tol", "mode_check.status", "nodiagnostic",
     "smoother", "filtered_vars", "filter_step_ahead", "filter_covariance", "smoothed_state_uncertainty", "filter_decomposition", "forecast", "forecasts.conf_sig",
     "sub_draws", "nodecomposition", "ar", "conditional_variance_decomposition", "contemporaneous_correlation", "moments_varendo",
     "bayesian_irf", "irf", "irf_shocks", "relative_irf", "consider_all_endogenous", "consider_all_endogenous_and_auxiliary",
@@ -600,7 +599,7 @@ const _EST_DEFAULTS = Dict{String,Any}("analytic_derivation" => false, "analytic
     "use_univariate_filters_if_singularity_is_detected" => true, "rescale_prediction_error_covariance" => false,
     "cova_compute" => 1, "mh_conf_sig" => 0.9, "optim_opt" => "", "gstep" => (1e-2, 1.0), "Harvey_scale_factor" => 10.0,
     "lyapunov_complex_threshold" => 1e-15, "qz_criterium" => nothing, "heteroskedastic_filter" => false,
-    "lyapunov_db" => false, "lyapunov_srs" => false, "lyapunov_doubling_tol" => 1e-16)
+    "lyapunov_db" => false, "lyapunov_srs" => false, "lyapunov_doubling_tol" => 1e-16, "lyapunov_fp" => false, "lyapunov_fixed_point_tol" => 1e-10)
 
 _est_flag(v) = !(v === false || v === 0 || v === 0.0 || v === nothing || v == "")
 
@@ -780,6 +779,8 @@ function Estimation(m::Model; data=nothing, allow_unsupported::Bool=false, state
     opts["Harvey_scale_factor"] = Float64(solver_option(m, "Harvey_scale_factor", opts["Harvey_scale_factor"]))
     opts["lyapunov_complex_threshold"] = Float64(solver_option(m, "lyapunov_complex_threshold", opts["lyapunov_complex_threshold"]))
     opts["lyapunov_db"] = _est_flag(opts["lyapunov_db"]); opts["lyapunov_srs"] = _est_flag(opts["lyapunov_srs"])
+    opts["lyapunov_fp"] = _est_flag(opts["lyapunov_fp"])
+    opts["lyapunov_fixed_point_tol"] = Float64(opts["lyapunov_fixed_point_tol"] isa AbstractString ? parse(Float64, opts["lyapunov_fixed_point_tol"]) : _unwrap1(opts["lyapunov_fixed_point_tol"]))
     opts["lyapunov_doubling_tol"] = Float64(opts["lyapunov_doubling_tol"] isa AbstractString ? parse(Float64, opts["lyapunov_doubling_tol"]) : opts["lyapunov_doubling_tol"])
     if opts["gstep"] isa AbstractVector
         opts["gstep"] = Tuple(Float64.(opts["gstep"]))
@@ -1427,7 +1428,8 @@ function _dsge_likelihood_body(est::Estimation, theta::AbstractVector; bounds=(e
     QQ = oct ? omtimes(omtimes(R, Q), R; tb=true) : R * Q * R'
     # heteroskedastic_filter (src/heteroskedastic.jl): the path of R Q_t R'; the initial covariance and the diffuse setup use the constant QQ
     het = _est_flag(o["heteroskedastic_filter"])
-    QQf = het ? heteroskedastic_rqr(R, heteroskedastic_qvec(Q, heteroskedastic_arrays(est.model, est.nobs, Int(o["first_obs"]); first_date=get(o, "first_date", nothing))...)) : QQ
+    Qvec = het ? heteroskedastic_qvec(Q, heteroskedastic_arrays(est.model, est.nobs, Int(o["first_obs"]); first_date=get(o, "first_date", nothing))...) : nothing
+    QQf = het ? heteroskedastic_rqr(R, Qvec) : QQ
     a = zeros(mm)
     # filter_initial_state (set_Kalman_starting_values.m): the prescribed period-0 state a0 enters the likelihood as the first prediction T a0
     a0 = get!(() -> !isempty(_statements_of(est.model, "filter_initial_state")), est.model.cache, :has_filter_initial_state)::Bool ?
@@ -1453,16 +1455,26 @@ function _dsge_likelihood_body(est::Estimation, theta::AbstractVector; bounds=(e
             Zu, Tu, Qu, Ru, QQu, Hdiag = _measurement_matrix(est, mm), T, Q, R, QQf, diag(Hm)
             return P_, Pinf_
         end
-        het && throw(EstimationError("heteroskedastic_filter with correlated measurement errors is not supported"))
         Z, Te, Qe, Re, Pe, Pie = _expand_for_univariate(T, R, Q, P_, Pinf_, _measurement_matrix(est, mm), Hm)
         expanded = true
-        Zu, Tu, Qu, Ru, QQu, Hdiag = Z, Te, Qe, Re, (oct ? omtimes(omtimes(Re, Qe), Re; tb=true) : Re * Qe * Re'), zeros(pp)
+        QQe = if het       # dsge_likelihood.m: Q(:,:,kv) = blkdiag(Qvec(:,:,kv), H) for every period, then R*Q(:,:,t+1)*R' in the filter
+            Qe3 = zeros(size(Q, 1) + pp, size(Q, 1) + pp, size(Qvec, 3))
+            for kv in axes(Qvec, 3)
+                Qe3[1:size(Q, 1), 1:size(Q, 1), kv] = Qvec[:, :, kv]
+                Qe3[size(Q, 1)+1:end, size(Q, 1)+1:end, kv] = Hm
+            end
+            heteroskedastic_rqr(Re, Qe3)
+        else
+            oct ? omtimes(omtimes(Re, Qe), Re; tb=true) : Re * Qe * Re'
+        end
+        Zu, Tu, Qu, Ru, QQu, Hdiag = Z, Te, Qe, Re, QQe, zeros(pp)
         Pe, Pie
     end
     if o["lik_init"] == 1
         algo = algo == 2 ? 2 : 1
         P = lyapunov_solver(T, R, Q, QQ; db=o["lyapunov_db"], srs=o["lyapunov_srs"], doubling_tol=o["lyapunov_doubling_tol"],
-                            qz_criterium=o["qz_criterium"], lyapunov_complex_threshold=o["lyapunov_complex_threshold"], oct=oct)
+                            qz_criterium=o["qz_criterium"], lyapunov_complex_threshold=o["lyapunov_complex_threshold"], oct=oct,
+                            fp=o["lyapunov_fp"], fp_tol=o["lyapunov_fixed_point_tol"], fp_state=o["lyapunov_fp"] ? lyapunov_fp_state(est.model) : nothing)
     elseif o["lik_init"] == 2
         algo = algo == 2 ? 2 : 1
         P = o["Harvey_scale_factor"] * Matrix{Float64}(I, mm, mm)
@@ -1542,6 +1554,7 @@ function _dsge_likelihood_body(est::Estimation, theta::AbstractVector; bounds=(e
     if o["endogenous_prior"]
         # dsge_likelihood.m: endogenous_prior.m on the data from the last missing observation (stationary models only)
         o["lik_init"] == 1 || throw(EstimationError("Endogenous prior not supported with non-stationary models"))
+        o["lyapunov_fp"] && throw(EstimationError("lyapunov=fixed_point with endogenous_prior is not supported: Dynare reuses the Pstar of the likelihood evaluation, and a second fixed-point solve would change its warm start"))
         Pst = lyapunov_symm(T, QQ; qz_criterium=o["qz_criterium"], complex_threshold=o["lyapunov_complex_threshold"])[1]
         lnpriormom = endogenous_log_prior(Y[:, est.no_more_missing:end], Pst, z, Hm)
         return _minus_prior_restrictions(est, theta, LIK - lnprior - lnpriormom), 0, 0.0, -LIK, lnprior, contrib
@@ -1721,7 +1734,7 @@ function laplace(est::Estimation, theta::AbstractVector, invhess::AbstractMatrix
 end
 
 # optim options of each mode_compute, as dynare_minimize_objective.m reads them ("verbosity"/"SaveFiles": display only)
-const _OPTIM_KEYS = Dict(0 => String[], 1 => ["MaxIter", "TolFun", "TolX", "Display", "GradObj"], 4 => ["MaxIter", "TolFun", "NumgradEpsilon", "NumgradAlgorithm", "verbosity", "SaveFiles"],
+const _OPTIM_KEYS = Dict(0 => String[], 1 => ["MaxIter", "TolFun", "TolX", "Display", "GradObj", "MaxFunEvals", "Algorithm", "FinDiffType", "FinDiffRelStep", "TypicalX", "UseParallel"], 4 => ["MaxIter", "TolFun", "NumgradEpsilon", "NumgradAlgorithm", "verbosity", "SaveFiles"],
     5 => ["MaxIter", "Hessian", "robust", "TolFun", "TolGstep", "TolGstepRel", "verbosity", "SaveFiles"],
     3 => ["MaxIter", "MaxFunEvals", "TolFun", "TolX", "Display", "FinDiffType", "AutoScaling", "TypicalX", "FunValCheck"],
     7 => ["MaxIter", "MaxFunEvals", "TolFun", "TolX", "Display"],
@@ -1730,6 +1743,53 @@ const _OPTIM_KEYS = Dict(0 => String[], 1 => ["MaxIter", "TolFun", "TolX", "Disp
     2 => ["neps", "rt", "MaxIter", "TolFun", "verbosity", "initial_temperature", "ns", "nt", "step_length_c", "initial_step_length"],
     10 => ["MaxIter", "TolFun", "TolX", "EndTemperature", "MaxFunEvals", "verbosity"],
     101 => ["TolX", "TolFun", "MaxIter", "verbosity", "SpaceDilation", "LBGradientStep"])
+
+"""
+Why an objective that solves `m` cannot be evaluated by several threads at once with the serial results (it carries state from one
+evaluation to the next, or runs code that is not known to be reentrant); empty when it can.
+"""
+function model_parallel_objections(m::Model)
+    r = String[]
+    is_discretionary(m) && push!(r, "discretionary_policy (the solution carries its Hold matrix from one evaluation to the next)")
+    is_ramsey(m) && push!(r, "a Ramsey planner model")
+    isdefined(m.fns.mod, :_EXT) && push!(r, "external functions")
+    ssm_pure = m.steady_state_model === nothing ||
+        (m.ssm_compiled_ok && m.fns.steady_state !== nothing && !_ssm_assigns_params(m) && !_ssm_multi_output(m))
+    (m.steady_state_fn !== nothing || m.steady_state_file !== nothing || !ssm_pure || !isempty(m.matlab_functions)) &&
+        push!(r, "steady-state or MATLAB function code that is not known to be reentrant")
+    !isempty(m.occbin_constraints) && push!(r, "OccBin (the regime guess carries over)")
+    r
+end
+
+"The same for the objective of an estimation (`optim=('UseParallel', true)` with fmincon): also the options that make it stateful."
+function parallel_objections(est)
+    r = model_parallel_objections(est.model)
+    _est_flag(get(est.options, "lyapunov_fp", false)) && push!(r, "lyapunov=fixed_point (the warm start carries the last solution)")
+    est.prior_restrictions !== nothing && push!(r, "prior restrictions (the user's routine)")
+    o = get(est.options, "order", 1)
+    (o isa Real ? o != 1 : false) && push!(r, "order > 1 (nonlinear filters draw random numbers)")
+    r
+end
+
+"""
+The `gather` function for fmincon's finite-difference gradient (`UseParallel = true`) or `nothing` to stay serial, with the once-per-run warning
+that says why. `worker(k)` makes the objective of thread `k` (`k == 1`: the caller's own).
+"""
+function _fmincon_gather(m::Model, why::Vector{String}, worker, x::Vector{Float64}; gradient_analytic::Bool=false)
+    if gradient_analytic
+        warn_once(m, "optim UseParallel=true: the gradient is analytic (analytic_derivation), there are no finite-difference points to evaluate in parallel; nothing is run in parallel")
+        return nothing
+    end
+    if !isempty(why)
+        warn_once(m, "optim UseParallel=true: the objective is evaluated serially, because it $(join(why, "; ")); the results are the serial ones")
+        return nothing
+    end
+    if Threads.nthreads() < 2
+        warn_once(m, "optim UseParallel=true: Julia was started with one thread, so the finite-difference points are evaluated serially (start Julia with -t N or JULIA_NUM_THREADS=N); the results are the same")
+        return nothing
+    end
+    fd_parallel_gather(worker, x)
+end
 
 function _parse_optim_opt(s)
     out = Dict{String,Any}()
@@ -1755,11 +1815,13 @@ Laplace approximation as `dynare_estimation_1.m`. `mode_compute=0` only evaluate
 - 4: `csminwel` (numerical gradient, BFGS, the penalty objective of `penalty_objective_function.m`, `csminwel.tolerance.f`
   1e-7, `gradient_epsilon` 1e-6, initial inverse Hessian 1e-4 I);
 - 5 (Dynare's default): `newrat` (src/optimizers.jl), Dynare's iterates;
+- 1: the optim package's `fmincon` with Algorithm active-set (Octave's `sqp` / `__qp__`, src/fmincon_octave.jl), or with analytic_derivation its default
+  backend lm_feasible (src/analytic_derivation.jl);
 - 3: Octave's `fminunc` (src/fminunc_octave.jl; Dynare's options MaxFunEvals 100000, TolFun 1e-8, TolX 1e-6);
 - 7: Octave's `fminsearch` (src/fminsearch_octave.jl; Dynare's options MaxIter 6000, MaxFunEvals 1e6, TolFun 1e-8, TolX 1e-6);
 - 8: Dynare's `simplex_optimization_routine`;
 - 9: Dynare's `cmaes.m` (src/cmaes_dynare.jl; random: `rng`, with an `OctaveRNG` seeded as Dynare's it replays Dynare's run under Octave).
-Other values (1: Octave's optim `fmincon`, 12, 13: MATLAB toolboxes; Dynare's 2, 6, 10, 101, 102) raise an `EstimationError`.
+Other values (12, 13: MATLAB toolboxes; Dynare's 2, 6, 10, 101, 102) raise an `EstimationError`.
 `maxiter`, `tol` and `epsilon` override the optimiser's `MaxIter`, `TolFun` and gradient step.
 """
 function posterior_mode(est::Estimation; x0=est.x0, compute_hessian=nothing, mode_compute=est.options["mode_compute"],
@@ -1790,7 +1852,14 @@ function posterior_mode(est::Estimation; x0=est.x0, compute_hessian=nothing, mod
         t_stage = time()
         stage_exit = NaN
         allowed = mode_compute == -1 ? String[] : get(_OPTIM_KEYS, mode_compute, nothing)
-        allowed === nothing && throw(EstimationError("mode_compute=$mode_compute is not implemented (0, 1 fmincon with analytic_derivation, 2 annealing, 3 fminunc, 4 csminwel, 5 newrat, 7 fminsearch, 8 simplex, 9 cmaes, 10 simpsa, 101 solvopt are)"))
+        allowed === nothing && throw(EstimationError("mode_compute=$mode_compute is not implemented (0, 1 fmincon, 2 annealing, 3 fminunc, 4 csminwel, 5 newrat, 7 fminsearch, 8 simplex, 9 cmaes, 10 simpsa, 101 solvopt are)"))
+        if mode_compute != 1
+            try
+                refuse_useparallel(opt, mode_compute == -1 ? "a user optimiser (mode_compute=-1)" : "mode_compute=$mode_compute")
+            catch err
+                err isa FminconError ? throw(EstimationError(err.msg)) : rethrow()
+            end
+        end
         for k in (mode_compute == -1 ? () : keys(opt))
             # dynare_minimize_objective.m: an option the optimiser does not read (e.g. NumgradAlgorithm with newrat) only draws a warning
             k in allowed || @warn "optim option $k is not used by mode_compute=$mode_compute (Dynare warns 'Unknown option' and goes on; used: $(join(allowed, ", ")))"
@@ -1810,22 +1879,50 @@ function posterior_mode(est::Estimation; x0=est.x0, compute_hessian=nothing, mod
                 msg = haskey(outs[4], "message") ? string(outs[4]["message"]) : "user optimiser"
             end
         elseif mode_compute == 1
-            # Dynare under Octave: the optim package's fmincon. With analytic_derivation dynare_minimize_objective.m replaces the
-            # options by optimset('GradObj','on','TolX',1e-7): the default backend lm_feasible with the analytic gradient
-            # (src/analytic_derivation.jl); without it the active-set backend (octave_sqp / __qp__), which is not ported
-            analytic || throw(EstimationError("mode_compute=1 without analytic_derivation (the optim package's fmincon with Algorithm active-set, octave_sqp) is not supported"))
-            for k in keys(opt)
-                k in ("MaxIter", "TolFun", "TolX", "Display") || throw(EstimationError("mode_compute=1: optim option $k is not supported by JDyn's fmincon (lm_feasible) port"))
+            # Dynare under Octave (dynare_minimize_objective.m, case 1): the optim package's fmincon with optimset('display','iter',
+            # 'MaxFunEvals',100000,'TolFun',1e-8,'TolX',1e-6,'Algorithm','active-set') = the octave_sqp backend (Octave's sqp / __qp__ and
+            # __dfdp__'s finite differences: src/fmincon_octave.jl). With analytic_derivation the options are replaced by
+            # optimset('GradObj','on','TolX',1e-7), so the default backend lm_feasible runs with the analytic gradient (src/analytic_derivation.jl);
+            # the user's optim_opt are merged in either way (Algorithm 'active-set' then selects octave_sqp with the analytic gradient)
+            fm_opts = analytic ? Dict{String,Any}("GradObj" => "on", "TolX" => 1e-7) :
+                Dict{String,Any}("Display" => "iter", "MaxFunEvals" => 100000, "TolFun" => 1e-8, "TolX" => 1e-6, "Algorithm" => "active-set")
+            for (k, v) in opt
+                fm_opts[k] = v
             end
+            fm_algo = lowercase(string(get(fm_opts, "Algorithm", "lm_feasible")))
             fcn = th -> _dsge_likelihood(est, th)[1]
-            gfcn = th -> objective_score(est, th)[4]
-            xh, fh, cvg, it_, nobjf_ = fmincon_lm_feasible(fcn, gfcn, x, est.lb, est.ub; ftol=Float64(get(opt, "TolFun", 1e-6)),
-                maxiter=get(opt, "MaxIter", nothing))
-            x = xh
-            iters = it_; nfev = nobjf_
-            success = cvg > 0
-            stage_exit = Float64(cvg)
-            msg = "fmincon (lm_feasible): cvg $cvg"
+            if fm_algo == "active-set"
+                gfcn = analytic ? (th -> objective_score(est, th)[4]) : nothing
+                gather = nothing
+                if optim_useparallel(fm_opts)
+                    gather = _fmincon_gather(est.model, parallel_objections(est),
+                        k -> k == 1 ? fcn : (e2 = deepcopy(est); th -> _dsge_likelihood(e2, th)[1]), x; gradient_analytic=analytic)
+                end
+                xh, fh, cvg, outp = try
+                    fmincon_octave(fcn, x, est.lb, est.ub; options=fm_opts, grad=gfcn, gather=gather)
+                catch err
+                    err isa FminconError ? throw(EstimationError(err.msg)) : rethrow()
+                end
+                x = xh
+                iters = outp.niter; nfev = outp.nobjf
+                success = cvg > 0
+                stage_exit = Float64(cvg)
+                msg = "fmincon (octave_sqp): cvg $cvg"
+            else
+                optim_useparallel(fm_opts) && warn_once(est.model, "optim UseParallel=true: the gradient is analytic (analytic_derivation), there are no finite-difference points to evaluate in parallel; nothing is run in parallel")
+                analytic || throw(EstimationError("mode_compute=1 with Algorithm '$fm_algo': only 'active-set' (octave_sqp) and, with analytic_derivation, the default lm_feasible backend are supported"))
+                for k in keys(fm_opts)
+                    k in ("MaxIter", "TolFun", "TolX", "Display", "GradObj", "Algorithm", "UseParallel") || throw(EstimationError("mode_compute=1: optim option $k is not supported by JDyn's fmincon (lm_feasible) port"))
+                end
+                gfcn = th -> objective_score(est, th)[4]
+                xh, fh, cvg, it_, nobjf_ = fmincon_lm_feasible(fcn, gfcn, x, est.lb, est.ub; ftol=Float64(get(fm_opts, "TolFun", 1e-6)),
+                    maxiter=get(fm_opts, "MaxIter", nothing))
+                x = xh
+                iters = it_; nfev = nobjf_
+                success = cvg > 0
+                stage_exit = Float64(cvg)
+                msg = "fmincon (lm_feasible): cvg $cvg"
+            end
         elseif mode_compute == 4
             fcn = th -> (r = _dsge_likelihood(est, th); (r[1], r[2], r[3]))
             # analytic_derivation: csminwel1(..., analytic_grad = 1, ...): the gradient is dsge_likelihood's DLIK (src/analytic_derivation.jl)

@@ -92,7 +92,7 @@ end
         @test dlp < 1e-3 && ds < 0.05
     end
     # options and refusals
-    @test_throws JDyn.EstimationError JDyn.posterior_mode(est; mode_compute=1)
+    # mode_compute=1 (the optim package's fmincon, active-set) is ported: test_r4.jl
     @test_throws JDyn.EstimationError JDyn.posterior_mode(est; mode_compute=6)
     # an optim key the optimiser does not use is warned about, not refused (Dynare ignores it)
     @test JDyn.posterior_mode(JDyn.Estimation(m; optim_opt="'NumgradEpsilon',1e-6"); mode_compute=8, maxiter=1) isa Any

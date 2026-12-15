@@ -66,12 +66,22 @@ occbin_at(est::Estimation, theta::AbstractVector) = Occbin(est.model; params=mod
 "PKF state space at `theta`: `_PKFContext` on the filter states (`est.restrict`, Dynare's restrict_var_list)."
 function _pkf_context(est::Estimation, ob::Occbin, Q, Hm)
     oc = occbin_options(est)
-    mm = length(est.restrict)
+    r, mf = est.restrict, est.mf
+    if !Bool(oc["likelihood.restrict_state_space"])
+        # dsge_likelihood.m: dr.restrict_var_list = bayestopt_.smoother_var_list while the model is solved, bayestopt_.mf = smoother_var_list(smoother_mf):
+        # the filter runs on all endogenous variables (the smoother's variable list is all of them unless selected_variables_only is set)
+        _flag(get(est.options, "selected_variables_only", false)) &&
+            throw(EstimationError("OccBin likelihood.restrict_state_space = false with selected_variables_only is not implemented"))
+        r = dr_ordering(est.model.lead_lag_incidence)[1]
+        inv = invperm(r)
+        mf = Int[inv[o] for o in est.obs_decl]
+    end
+    mm = length(r)
     Z = zeros(length(est.varobs), mm)
-    for (i, k) in enumerate(est.mf)
+    for (i, k) in enumerate(mf)
         Z[i, k] = 1.0
     end
-    _PKFContext(ob, est.restrict, Z, Hm, Q, oc; kalman_tol=est.options["kalman_tol"],
+    _PKFContext(ob, r, Z, Hm, Q, oc; kalman_tol=est.options["kalman_tol"],
                 rescale=est.options["rescale_prediction_error_covariance"])
 end
 
@@ -120,6 +130,8 @@ function occbin_filter(est::Estimation, theta::AbstractVector; rng=nothing)
     Q, Hm = covariances(est, theta)
     ob = occbin_at(est, theta)
     if Bool(oc["likelihood.inversion_filter"])
+        Bool(oc["likelihood.restrict_state_space"]) ||
+            throw(EstimationError("OccBin likelihood.restrict_state_space = false with the inversion filter is not implemented"))
         err = oc["likelihood.IVF_shock_observable_mapping"]
         st = obc_settings(est)
         st.last_failure = nothing
@@ -189,8 +201,9 @@ struct OccbinSmoothing
     options::Dict{String,Any}
 end
 
-# smoother options that need the regime-dependent variances, not implemented with OccBin
-const _OCC_SMOOTHER_REFUSED = ("filter_covariance", "smoothed_state_uncertainty")
+# smoother options that need the regime-dependent variances, not implemented with OccBin (smoothed_state_uncertainty is: the piecewise
+# Kalman smoother's backward pass carries N_t)
+const _OCC_SMOOTHER_REFUSED = ("filter_covariance",)
 
 """
 `smooth` for a model with occbin_constraints (Dynare's evaluate_smoother / dynare_estimation_1 with
@@ -206,7 +219,7 @@ function _occbin_smooth(m::Model, data=nothing; occbin=nothing, estimation=nothi
     oc = (est !== nothing && occbin === nothing && occbin_options(est) !== nothing) ? occbin_options(est) :
          occbin_filter_options(m, occbin; what="OccBin smoother")
     lin = _smooth_linear(m, data; estimation=est, kw...)
-    for (k, v) in (("filter_covariance", lin.FilteredVariablesKStepAheadVariances), ("smoothed_state_uncertainty", lin.State_uncertainty))
+    for (k, v) in (("filter_covariance", lin.FilteredVariablesKStepAheadVariances),)
         v === nothing || throw(SmootherError("$k is not implemented for the OccBin smoother"))
     end
     lin.loglinear && throw(SmootherError("loglinear is not available with OccBin (the piecewise-linear solution is in levels)"))
@@ -223,6 +236,7 @@ function _occbin_smooth(m::Model, data=nothing; occbin=nothing, estimation=nothi
         throw(SmootherError("the steady state of the reference regime differs from the linear smoother's (occbin_X_bind parameters set?)"))
     n, T = m.n_endo, size(lin.data, 1)
     obs = lin.obs_index
+    want_V = lin.State_uncertainty !== nothing
     if Bool(oc["smoother.inversion_filter"])
         err = (est !== nothing && haskey(oc, "likelihood.IVF_shock_observable_mapping") && oc["likelihood.IVF_shock_observable_mapping"] !== nothing) ?
               oc["likelihood.IVF_shock_observable_mapping"] : findall(diag(lin.Sigma_e) .!= 0)
@@ -241,11 +255,32 @@ function _occbin_smooth(m::Model, data=nothing; occbin=nothing, estimation=nothi
             throw(SmootherError(_PKF_NEWS_MSG))
         ktol = Float64(something(get(lin.options, "kalman_tol", nothing), 1e-10))
         sm = occbin_smoother(ob, permutedims(lin.data), lin.Sigma_e, lin.me_cov, obs, oc; lik_init=lik_init, qz_criterium=qz,
-                             Harvey_scale_factor=Float64(something(get(lin.options, "Harvey_scale_factor", nothing), 10.0)), kalman_tol=ktol)
+                             Harvey_scale_factor=Float64(something(get(lin.options, "Harvey_scale_factor", nothing), 10.0)), kalman_tol=ktol, want_V=want_V)
     end
     res = deepcopy(lin)
     res.occbin = OccbinSmoothing(sm, lin, oc)
     sm.error_flag == 0 || return res              # Dynare writes nothing to oo_ (store_smoother_results is skipped)
+    res.State_uncertainty = res.Init_State_uncertainty = nothing
+    if want_V && sm.V !== nothing
+        # the uncertainty of the OccBin smoother's last backward pass, in decision-rule order; with smoother_redux that of the restricted
+        # state space (observed and predetermined variables) embedded in zeros (port of pydyn's _smooth_occbin)
+        ov = sm.order_var
+        _, _, cnt = dr_ordering(m.lead_lag_incidence)
+        keepm = trues(n, n)
+        if _flag(_unwrap1(get(lin.options, "smoother_redux", false)))
+            inv = invperm(ov)
+            keep = falses(n)
+            keep[union(inv[collect(Int, obs)], cnt.nstatic+1:cnt.nstatic+cnt.npred+cnt.nboth)] .= true
+            keepm = keep .& keep'
+        end
+        Vd = zeros(n, n, T)
+        for t in 1:T
+            Vd[ov, ov, t] = sm.V[t] .* keepm
+        end
+        V0d = zeros(n, n)
+        V0d[ov, ov] = sm.V0 .* keepm
+        res.State_uncertainty, res.Init_State_uncertainty = Vd, V0d
+    end
     nm = m.endo_names
     cols(M, names) = Dict{String,Vector{Float64}}(v => M[:, i] for (i, v) in enumerate(names))
     ys = ob.ys
@@ -411,6 +446,7 @@ function _store_occbin_smoother!(oo::MStruct, m::Model, res::SmootherResult; con
             L.aK = _occbin_aK(F, ov)
         end
         isempty(lin.init_state) || (L.alphahat0 = _col(lin.init_state[ov]))
+        lin.Init_State_uncertainty === nothing || (L.state_uncertainty0 = lin.Init_State_uncertainty[ov, ov])      # smoothed_state_uncertainty (decision-rule order)
         occ.linear_smoother = L
     end
     oo
