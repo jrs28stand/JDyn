@@ -9,21 +9,7 @@
 # Used for the truncated prior bounds (prior_trunc > 0: the slice sampler's default 1e-10) in both modes: free, and a logic match
 # (the values are Octave's, not more accurate ones).
 
-const _LIBM_X = Ref{Any}(nothing)
-function _libmx()
-    if _LIBM_X[] === nothing
-        _LIBM_X[] = try
-            h = Libdl.dlopen("libm.so.6")
-            (log1p=Libdl.dlsym(h, :log1p), expm1=Libdl.dlsym(h, :expm1), erf=Libdl.dlsym(h, :erf))
-        catch
-            false
-        end
-    end
-    _LIBM_X[]
-end
-_glog1p(x::Float64) = (l = _libmx(); l === false ? log1p(x) : ccall(l.log1p, Float64, (Float64,), x))
-_gexpm1(x::Float64) = (l = _libmx(); l === false ? expm1(x) : ccall(l.expm1, Float64, (Float64,), x))
-_gerf(x::Float64) = (l = _libmx(); l === false ? SpecialFunctions.erf(x) : ccall(l.erf, Float64, (Float64,), x))
+# _glog1p, _gexpm1, _gerf: src/glibc_math.jl
 _opow(x::Float64, y::Real) = _gpow(x, Float64(y))
 _ogamma(x::Float64) = x == 0 ? (signbit(x) ? -Inf : Inf) : ((x < 0 && round(x) == x) || isinf(x)) ? Inf : isnan(x) ? NaN : _otgamma(x)
 

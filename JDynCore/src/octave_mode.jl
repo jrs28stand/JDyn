@@ -255,7 +255,8 @@ function _octave_m_prepare(exe, modfile, extra_args, jd)
     nothing
 end
 
-const _OCTM_ALLOWED = Set(["exp", "log", "log10", "sqrt", "abs", "sign", "max", "min", "get_power_deriv", "erf", "erfc", "__mnormcdf", "__mnormpdf"])
+const _OCTM_ALLOWED = Set(["exp", "log", "log10", "sqrt", "abs", "sign", "max", "min", "get_power_deriv", "erf", "erfc", "__mnormcdf", "__mnormpdf",
+                     "sin", "cos", "tan", "asin", "acos", "atan", "sinh", "cosh", "tanh", "asinh", "acosh", "atanh", "expm1", "log1p", "cbrt"])
 
 "Translate the assignment lines of one generated .m file (`T(k) = ...;`, `residual(k) = ...;`, `g1_v(k)=...;`) to Julia; nothing if unsure."
 function _octm_lines(path)
@@ -299,7 +300,7 @@ function _octave_m_source(dir)
     body(ls) = "@inbounds begin\n" * join(ls, "\n") * "\nend\n"
     io = IOBuffer()
     println(io, "__mnormcdf(x, mu=0.0, sigma=1.0) = 0.5 * erfc(-((x - mu) / sigma) / sqrt(2.0))")
-    println(io, "__mnormpdf(x, mu=0.0, sigma=1.0) = exp(-0.5 * ((x - mu) / sigma)^2) / (sqrt(2pi) * sigma)")
+    println(io, "__mnormpdf(x, mu=0.0, sigma=1.0) = normpdf(mu, sigma, x)")
     println(io, "function SparseDynamicResidTT!(T::Vector{<: Real}, y::Vector{<: Real}, x::Vector{<: Real}, params::Vector{<: Real}, steady_state::Vector{<: Real})\n",
             body(L["dynamic_resid_tt.m"]), "return nothing\nend")
     println(io, "function SparseDynamicResid!(T::Vector{<: Real}, residual::AbstractVector{<: Real}, y::Vector{<: Real}, x::Vector{<: Real}, params::Vector{<: Real}, steady_state::Vector{<: Real})\n",

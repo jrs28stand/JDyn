@@ -310,6 +310,9 @@ end
 
 Random.rand(r::OctaveRNG, ::Type{Float64}) = isempty(r.old) ? _u53(r.u) : Float64(_old_ranf!(r.old))
 Random.rand(r::OctaveRNG, ::Random.SamplerTrivial{Random.CloseOpen01{Float64}}) = isempty(r.old) ? _u53(r.u) : Float64(_old_ranf!(r.old))
+# the exponential numbers Distributions.jl's Weibull and Exponential samplers ask for
+Random.randexp(r::OctaveRNG) = -log1p(-rand(r))
+Random.randexp(r::OctaveRNG, ::Type{Float64}) = -log1p(-rand(r))
 Random.randn(r::OctaveRNG) = isempty(r.old) ? _normal(r.n) : Float64(_old_snorm!(r.old))
 Random.randn(r::OctaveRNG, ::Type{Float64}) = isempty(r.old) ? _normal(r.n) : Float64(_old_snorm!(r.old))
 

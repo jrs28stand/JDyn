@@ -183,23 +183,40 @@ function penalty_objective(fcn, x, base_penalty)
     info != 0 ? (base_penalty + pen, ok) : (fval, ok)
 end
 
+# csminwel1.m's get_num_grad: numgrad2 (one-sided), numgrad3 and numgrad5 (central, 2 and 4 points), numgrad3_ and numgrad5_ (as numgrad3 and
+# numgrad5, but a component whose point is a local minimum of the objective on the sampled points gets the derivative 0). Ports of
+# Dynare 7.2's matlab/optimization/numgrad{2,3,5,3_,5_}.m (step_length_correction with rescale_step_length = 0 is 1: the step is epsilon).
+# numgrad5_.m does not restore x(i) at the end of the loop: every later component is differentiated at a point shifted by -2h in the earlier
+# ones (reproduced as Dynare has it, as pydyn does).
 function _numgrad(method, fcn, f0, x0, penalty, epsilon)
+    method in (2, 3, 5, 13, 15) || throw(EstimationError("csminwel1: Unknown method for gradient evaluation!"))
     n = length(x0)
     g = zeros(n)
     badg = false
     x = copy(x0)
+    h = epsilon
+    fv(x) = penalty_objective(fcn, x, penalty)[1]
     for i in 1:n
         xi = x[i]
         if method == 2
-            x[i] = xi + epsilon
-            fh = penalty_objective(fcn, x, penalty)[1]
-            g0 = (fh - f0) / epsilon
+            x[i] = xi + h
+            g0 = (fv(x) - f0) / h
+        elseif method == 3 || method == 13
+            x[i] = xi + h
+            f1 = fv(x)
+            x[i] = xi - h
+            f2 = fv(x)
+            g0 = (method == 13 && f0 < f1 && f0 < f2) ? 0.0 : (f1 - f2) / (2 * h)
         else
-            x[i] = xi + epsilon
-            f1 = penalty_objective(fcn, x, penalty)[1]
-            x[i] = xi - epsilon
-            f2 = penalty_objective(fcn, x, penalty)[1]
-            g0 = (f1 - f2) / (2 * epsilon)
+            x[i] = xi + h
+            f1 = fv(x)
+            x[i] = xi - h
+            f2 = fv(x)
+            x[i] = xi + 2 * h
+            f3 = fv(x)
+            x[i] = xi - 2 * h
+            f4 = fv(x)
+            g0 = (method == 15 && f0 < f1 && f1 < f3 && f0 < f2 && f2 < f4) ? 0.0 : (8 * (f1 - f2) + f4 - f3) / (12 * h)
         end
         if abs(g0) < 1e15
             g[i] = g0
@@ -207,9 +224,9 @@ function _numgrad(method, fcn, f0, x0, penalty, epsilon)
             g[i] = 0.0
             badg = true
         end
-        x[i] = xi
+        method == 15 || (x[i] = xi)
     end
-    g, badg, (method == 2 ? n : 2n)
+    g, badg, (method == 2 ? n : (method == 3 || method == 13) ? 2n : 4n)
 end
 
 # bfgsi1.m. Products as Octave computes them (reference dgemv/ddot, src/octave_arith.jl): the path of csminwel depends on their last bits.
@@ -769,7 +786,7 @@ function Estimation(m::Model; data=nothing, allow_unsupported::Bool=false, state
         throw(EstimationError("estimation option conflict: \"heteroskedastic_filter\" incompatible with \"fast_kalman_filter\""))
     opts["kalman_algo"] in (0, 1, 2, 3, 4) || throw(EstimationError("kalman_algo=$(opts["kalman_algo"]) is not implemented"))
     (opts["kalman_algo"] in (1, 2) && opts["lik_init"] == 3) && throw(EstimationError("the diffuse filter needs kalman_algo 0, 3 or 4"))
-    opts["lik_init"] in (1, 2, 3) || throw(EstimationError("lik_init=$(opts["lik_init"]) is not implemented"))
+    opts["lik_init"] in (1, 2, 3, 4, 5) || throw(EstimationError("dsge_likelihood:: Unknown initialization approach for the Kalman filter! (lik_init=$(opts["lik_init"]))"))
     # select_qz_criterium_value.m (qz_criterium is a global option, not an estimation option)
     qz = solver_option(m, "qz_criterium", nothing)
     qz = qz === nothing ? nothing : Float64(qz)
@@ -1325,6 +1342,62 @@ function _measurement_matrix(est::Estimation, mm)
     Z
 end
 
+# lik_init = 4 and 5 (dsge_likelihood.m, DsgeSmoother.m).
+# kalman_steady_state.mex calls SLICOT's SB02OD for the filtering Riccati equation P = T P T' + R Q R' - T P Z' (Z P Z' + H)^-1 Z P T'
+# (A = T', B = Z', jobb 'B', R = H, tolerance 1e-16); MatrixEquations.jl's `ared` solves the same equation with the same extended-pencil
+# (generalised Schur) method. It is not SLICOT's code: a documented equivalent with a once-per-run warning (methods audit rule).
+const _ARED_WARNED = Ref(false)
+function _ared_notice()
+    _ARED_WARNED[] && return
+    _ARED_WARNED[] = true
+    @warn "lik_init=4: the steady-state Riccati equation is solved by MatrixEquations.jl's ared; Dynare's kalman_steady_state.mex uses SLICOT's SB02OD. Both solve the same discrete algebraic Riccati equation by the extended matrix pencil and ordered generalised Schur form, so the solutions agree to rounding (about 1e-12 on the likelihood), but they are different codes"
+    nothing
+end
+
+"kalman_steady_state(T', R Q R', Z', H) of Dynare's mex file: the stabilising solution of the filtering Riccati equation (an exception when none exists)."
+function _kalman_steady_state(T::AbstractMatrix, R::AbstractMatrix, Q::AbstractMatrix, mf::AbstractVector{<:Integer}, H::AbstractMatrix)
+    _ared_notice()
+    mm, p = size(T, 1), length(mf)
+    B = zeros(mm, p)
+    for (i, k) in enumerate(mf)
+        B[k, i] = 1.0
+    end
+    QQ = Matrix{Float64}(R * Q * R')
+    QQ = (QQ + QQ') / 2
+    Hs = (Matrix{Float64}(H) + Matrix{Float64}(H)') / 2
+    Matrix{Float64}(MatrixEquations.ared(Matrix{Float64}(T'), B, Hs, QQ)[1])
+end
+
+"""
+lik_init = 5 initial covariance (dsge_likelihood.m case 5; DsgeSmoother.m with `smoother=true`): eigenvectors of the unit-root eigenvalues
+mark the unstable states, `stable` the states they do not load on, and the Lyapunov solution of the stable block is written into
+`Harvey*eye(nunit)` (dsge_likelihood.m; `nunit` = number of unit roots) or `Harvey*eye(np)` (DsgeSmoother.m). Octave's indexed assignment
+grows the matrix when an index is beyond its size, which is reproduced; a result that is not np x np makes the filter fail on a
+nonconformant product, so that is an error here.
+"""
+function _lik_init5_pstar(T::AbstractMatrix, R::AbstractMatrix, Q::AbstractMatrix, harvey::Real, lyap::Function; smoother::Bool=false)
+    np = size(T, 1)
+    F = eigen(Matrix{Float64}(T))
+    ev = F.values
+    unit = abs.(abs.(ev) .- 1) .< 1e-7
+    V = F.vectors[:, unit]
+    stable = findall(vec(sum(abs.(V); dims=2)) .< 1e-5)
+    nstable = count(x -> abs(abs(x) - 1) > 1e-7, ev)
+    n0 = smoother ? np : length(ev) - nstable
+    Pstar = harvey * Matrix{Float64}(I, n0, n0)
+    Pt = lyap(Matrix{Float64}(T[stable, stable]), Matrix{Float64}(R[stable, :]), Q)
+    nr = isempty(stable) ? n0 : max(n0, maximum(stable))
+    if nr > n0
+        P2 = zeros(nr, nr)
+        P2[1:n0, 1:n0] = Pstar
+        Pstar = P2
+    end
+    Pstar[stable, stable] = Pt
+    size(Pstar) == (np, np) ||
+        throw(EstimationError("lik_init=5: the initial covariance matrix is $(size(Pstar, 1))x$(size(Pstar, 2)) for $np states (Octave: operator *: nonconformant arguments in the Kalman filter); Dynare 7.2 builds it as Harvey_scale_factor*eye(nunit) before filling in the stable block"))
+    Pstar
+end
+
 """
     _dsge_likelihood(est, theta; bounds=(est.lb, est.ub), with_lik=false) -> (fval, info, penalty, loglik, logprior, lik)
 
@@ -1490,6 +1563,25 @@ function _dsge_likelihood_body(est::Estimation, theta::AbstractVector; bounds=(e
         algo = algo == 2 ? 2 : 1
         P = o["Harvey_scale_factor"] * Matrix{Float64}(I, mm, mm)
         o["Harvey_scale_factor"] == 0 && (P = T * P * T' + QQ)
+    elseif o["lik_init"] == 4
+        # dsge_likelihood.m case 4: the steady state of the Riccati equation; when it cannot be solved Dynare says so and uses lik_init=1
+        algo = algo == 2 ? 2 : 1
+        P = try
+            _kalman_steady_state(T, R, Q, z, Hm)
+        catch e
+            e isa InterruptException && rethrow()
+            println(e isa ErrorException ? e.msg : sprint(showerror, e))
+            println("dsge_likelihood:: I am not able to solve the Riccati equation, so I switch to lik_init=1!")
+            lyapunov_solver(T, R, Q, QQ; db=o["lyapunov_db"], srs=o["lyapunov_srs"], doubling_tol=o["lyapunov_doubling_tol"],
+                            qz_criterium=o["qz_criterium"], lyapunov_complex_threshold=o["lyapunov_complex_threshold"], oct=oct,
+                            fp=o["lyapunov_fp"], fp_tol=o["lyapunov_fixed_point_tol"], fp_state=o["lyapunov_fp"] ? lyapunov_fp_state(est.model) : nothing)
+        end
+    elseif o["lik_init"] == 5
+        algo = algo == 2 ? 2 : 1
+        P = _lik_init5_pstar(T, R, Q, o["Harvey_scale_factor"],
+                (Tt, Rt, Qt) -> lyapunov_solver(Tt, Rt, Qt, Rt * Qt * Rt'; db=o["lyapunov_db"], srs=o["lyapunov_srs"], doubling_tol=o["lyapunov_doubling_tol"],
+                            qz_criterium=o["qz_criterium"], lyapunov_complex_threshold=o["lyapunov_complex_threshold"], oct=oct,
+                            fp=o["lyapunov_fp"], fp_tol=o["lyapunov_fixed_point_tol"], fp_state=o["lyapunov_fp"] ? lyapunov_fp_state(est.model) : nothing))
     else
         algo = algo == 0 ? 3 : algo
         Pstar, Pinf = compute_Pinf_Pstar(z, T, R, Q, o["qz_criterium"], est.restrict_columns)
@@ -1748,6 +1840,7 @@ end
 const _OPTIM_KEYS = Dict(0 => String[], 1 => ["MaxIter", "TolFun", "TolX", "Display", "GradObj", "MaxFunEvals", "Algorithm", "FinDiffType", "FinDiffRelStep", "TypicalX", "UseParallel"], 4 => ["MaxIter", "TolFun", "NumgradEpsilon", "NumgradAlgorithm", "verbosity", "SaveFiles"],
     5 => ["MaxIter", "Hessian", "robust", "TolFun", "TolGstep", "TolGstepRel", "verbosity", "SaveFiles"],
     3 => ["MaxIter", "MaxFunEvals", "TolFun", "TolX", "Display", "FinDiffType", "AutoScaling", "TypicalX", "FunValCheck"],
+    6 => ["NumberOfMh", "ncov-mh", "nscale-mh", "nclimb-mh", "InitialCovarianceMatrix", "AcceptanceRateTarget"],
     7 => ["MaxIter", "MaxFunEvals", "TolFun", "TolX", "Display"],
     8 => ["MaxIter", "TolFun", "TolX", "MaxFunEvals", "MaxFunEvalFactor", "InitialSimplexSize", "verbosity"],
     9 => ["MaxIter", "TolFun", "TolX", "MaxFunEvals", "verbosity", "SaveFiles"],
@@ -1863,12 +1956,13 @@ function posterior_mode(est::Estimation; x0=est.x0, compute_hessian=nothing, mod
     analytic && _ad_check_options(est)
     stage_info = NamedTuple[]
     nr_state = nothing
+    gm_hessian = nothing
     nfev = 0; iters = 0; msg = "mode_compute=0: no optimisation"; success = true
     for (stage_k, mode_compute) in enumerate(stages)
         t_stage = time()
         stage_exit = NaN
         allowed = mode_compute == -1 ? String[] : get(_OPTIM_KEYS, mode_compute, nothing)
-        allowed === nothing && throw(EstimationError("mode_compute=$mode_compute is not implemented (0, 1 fmincon, 2 annealing, 3 fminunc, 4 csminwel, 5 newrat, 7 fminsearch, 8 simplex, 9 cmaes, 10 simpsa, 101 solvopt are)"))
+        allowed === nothing && throw(EstimationError("mode_compute=$mode_compute is not implemented (0, 1 fmincon, 2 annealing, 3 fminunc, 4 csminwel, 5 newrat, 6 gmhmaxlik, 7 fminsearch, 8 simplex, 9 cmaes, 10 simpsa, 101 solvopt are)"))
         if mode_compute != 1
             try
                 refuse_useparallel(opt, mode_compute == -1 ? "a user optimiser (mode_compute=-1)" : "mode_compute=$mode_compute")
@@ -1983,6 +2077,22 @@ function posterior_mode(est::Estimation; x0=est.x0, compute_hessian=nothing, mod
             x = xh
             nr_state = (flag=newratflag, hh=hh_nr, fval=fval_nr, hi=hi_nr, fcn=fcn)
             success = exitflag in (1, -1)
+        elseif mode_compute == 6
+            # dynare_minimize_objective.m case 6: gmhmaxlik.m (src/gmhmaxlik.jl) on dsge_likelihood's fval with options_.gmhmaxlik, the mh_jscale and
+            # the prior standard deviations; it returns the inverse of the posterior covariance it estimated (no Hessian is computed afterwards)
+            stage_k == 1 || throw(EstimationError("mode_compute=6 after another optimiser (additional_optimizer_steps): the Hessian handed on to gmhmaxlik is not carried between stages here; run it first"))
+            gopts = Dict{String,Any}(GMHMAXLIK_DEFAULTS)
+            _est_flag(get(est.options, "silent_optimizer", false)) && (gopts["silent"] = true)
+            optkv = Dict{String,Any}(k => (v isa AbstractString ? strip(String(v), ['\'', '"']) : v) for (k, v) in opt)
+            jsc = est.options["mh_jscale"] === nothing ? 2.38 / sqrt(length(x)) : Float64(est.options["mh_jscale"])
+            fcn = th -> _dsge_likelihood(est, th)[1]
+            xh, hh6, scale6, fval6, nfev = gmhmaxlik(fcn, Vector{Float64}(x), nothing, jsc, hcat(est.lb, est.ub), Vector{Float64}(est.prior.p2), gopts, optkv, rng)
+            x = xh
+            est.options["mh_jscale"] = scale6
+            gm_hessian = hh6
+            iters = 0
+            success = true
+            msg = "Optimization successful."
         elseif mode_compute == 7
             # Dynare under Octave: Octave's fminsearch (src/fminsearch_octave.jl) with optimset('MaxFunEvals',1000000,'MaxIter',6000,'TolFun',1e-8,'TolX',1e-6)
             fcn = th -> _dsge_likelihood(est, th)[1]
@@ -2101,6 +2211,7 @@ function posterior_mode(est::Estimation; x0=est.x0, compute_hessian=nothing, mod
                 end
             end
         end
+        last(stages) == 6 && gm_hessian !== nothing && (hh_given = gm_hessian)       # gmhmaxlik always computes the covariance matrix
         add_hessian!(est, out; hh=hh_given)
     end
     out

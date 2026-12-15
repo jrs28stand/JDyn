@@ -83,16 +83,21 @@ function replay_using(f::Function, path)
     end
 end
 
-_gamma_draw(rng, a::Real) = a < 1 ? _gamma_draw(rng, a + 1) * rand(rng)^(1 / a) : _marsaglia(rng, Float64(a))
-function _marsaglia(rng, a)
-    d = a - 1 / 3; c = 1 / sqrt(9d)
-    while true
-        x = randn(rng); v = (1 + c * x)^3
-        v > 0 || continue
-        u = rand(rng)
-        (log(u) < x^2 / 2 + d - d * v + d * log(v)) && return d * v
-    end
+# Unseeded gamma / beta / inverse gamma / Weibull draws (SMC's initial draws, prior_function, identification's prior_mc, the prior command):
+# Dynare calls Octave's gamrnd / betarnd / wblrnd (randg, rande), whose streams it never seeds, so no run of Dynare can be replayed (without a
+# recording, src/replay.jl); JDyn draws with Distributions.jl's samplers (approved equivalent, audit row 160: the same distributions), and says
+# so once per run.
+const _UNSEEDED_DRAWS_WARNED = Ref(false)
+function _unseeded_draws_notice()
+    _UNSEEDED_DRAWS_WARNED[] && return
+    _UNSEEDED_DRAWS_WARNED[] = true
+    @warn "gamma, beta, inverse gamma and Weibull draws are made with Distributions.jl's samplers: Dynare uses Octave's gamrnd, betarnd and wblrnd (randg, rande), whose generator it does not seed, so its draws cannot be reproduced either; the distribution is the same, the numbers are not Dynare's (replay a recording of Octave's draws, src/replay.jl, to reproduce a run)"
+    nothing
 end
+_gamma_draw(rng, a::Real) = (_unseeded_draws_notice(); rand(rng, Distributions.Gamma(Float64(a), 1.0)))
+_beta_draw(rng, a::Real, b::Real) = (_unseeded_draws_notice(); rand(rng, Distributions.Beta(Float64(a), Float64(b))))
+_weibull_draw(rng, shape::Real, scale::Real) = (_unseeded_draws_notice(); rand(rng, Distributions.Weibull(Float64(shape), Float64(scale))))
+_exponential_draw(rng) = (_unseeded_draws_notice(); rand(rng, Distributions.Exponential(1.0)))
 
 "Octave's `randg(a, sz, cls)` (`sz` `nothing` or a size tuple): the recording's numbers when one is active, else gamma numbers of a Julia generator."
 function replay_randg(a, sz=nothing, cls::String="double")
@@ -115,7 +120,7 @@ function replay_rande(sz, cls::String="double")
     if r !== nothing
         return reshape(replay_next!(r, "rande", Any[Float64[sz...]', cls]), shape)
     end
-    reshape(-log.(rand(_REPLAY_RNG[], prod(shape))), shape)
+    reshape([_exponential_draw(_REPLAY_RNG[]) for _ in 1:prod(shape)], shape)
 end
 
 _rp_col(x) = reshape(x isa Number ? [Float64(x)] : Float64.(vec(x)), :, 1)

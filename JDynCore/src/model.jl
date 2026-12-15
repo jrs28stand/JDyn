@@ -171,13 +171,21 @@ end
 "Functions the preprocessor's Julia output refers to."
 # Octave's scalar power, exp and log (glibc; src/octave_arith.jl) for Float64 operands, as in the preprocessor's .m files: defined in the
 # model's module before its generated functions (the steady-state module has its own, SSM_NAMES)
-const MODEL_ARITH_DEFS = quote
-    ^(x::Union{Float64,Int}, y::Union{Float64,Int}) = $(GlobalRef(@__MODULE__, :_mpow))(Float64(x), Float64(y))
-    ^(x, y) = $(Base.:^)(x, y)
-    exp(x::Float64) = $(GlobalRef(@__MODULE__, :_mexp))(x)
-    exp(x) = $(Base.exp)(x)
-    log(x::Float64) = $(GlobalRef(@__MODULE__, :_mlog))(x)
-    log(x) = $(Base.log)(x)
+# and glibc's elementary functions (src/glibc_math.jl: sin, cos, tan, asin, ..., atanh, expm1, log1p, cbrt) for Float64 arguments
+const MODEL_ARITH_DEFS = let
+    ex = quote
+        ^(x::Union{Float64,Int}, y::Union{Float64,Int}) = $(GlobalRef(@__MODULE__, :_mpow))(Float64(x), Float64(y))
+        ^(x, y) = $(Base.:^)(x, y)
+        exp(x::Float64) = $(GlobalRef(@__MODULE__, :_mexp))(x)
+        exp(x) = $(Base.exp)(x)
+        log(x::Float64) = $(GlobalRef(@__MODULE__, :_mlog))(x)
+        log(x) = $(Base.log)(x)
+    end
+    for nm in (:sin, :cos, :tan, :asin, :acos, :atan, :sinh, :cosh, :tanh, :asinh, :acosh, :atanh, :expm1, :log1p, :cbrt)
+        push!(ex.args, :($nm(x::Float64) = $(GlobalRef(@__MODULE__, Symbol("_m", nm)))(x)))
+        push!(ex.args, :($nm(x) = $(GlobalRef(Base, nm))(x)))
+    end
+    ex
 end
 
 const RUNTIME_DEFS = quote
@@ -194,16 +202,18 @@ const RUNTIME_DEFS = quote
         end
         dxp
     end
-    normcdf(x::Real) = 0.5 * $(SpecialFunctions.erfc)(-x / sqrt(2.0))
+    normcdf(x::Real) = 0.5 * $(GlobalRef(@__MODULE__, :_merfc))(Float64(-x / sqrt(2.0)))
     # the 7.2 preprocessor's Julia output writes the three-argument forms as normcdf(mu, sigma, x)
     # (ExprNode.cc: "Julia API is normcdf(mu, sigma, x)"), not MATLAB's normcdf(x, mu, sigma)
     normcdf(mu::Real, sigma::Real, x::Real) = normcdf((x - mu) / sigma)
-    normpdf(x::Real) = exp(-0.5 * x * x) / sqrt(2pi)
-    normpdf(mu::Real, sigma::Real, x::Real) = normpdf((x - mu) / sigma) / sigma
-    erf(x::Real) = $(SpecialFunctions.erf)(x)
-    erfc(x::Real) = $(SpecialFunctions.erfc)(x)
+    # Octave's statistics package normpdf (stdnormal_pdf((x - mu) / sigma) / sigma, stdnormal_pdf(z) = (2*pi)^(-1/2) * exp(-z^2/2) in glibc's
+    # pow and exp, the operation order of src/matlab/builtins.jl's normpdf)
+    normpdf(x::Real) = $(GlobalRef(@__MODULE__, :_std_normpdf))(Float64(x))
+    normpdf(mu::Real, sigma::Real, x::Real) = (isinf(mu) || !(sigma > 0) || !(sigma < Inf)) ? NaN : $(GlobalRef(@__MODULE__, :_std_normpdf))(Float64((x - mu) / sigma)) / sigma
+    erf(x::Real) = $(GlobalRef(@__MODULE__, :_merf))(x)
+    erfc(x::Real) = $(GlobalRef(@__MODULE__, :_merfc))(x)
     ln(x::Real) = log(x)
-    cbrt(x::Real) = $(Base.cbrt)(x)
+    cbrt(x::Real) = $(GlobalRef(@__MODULE__, :_mcbrt))(x)
 end
 
 # While the package is precompiled (src/precompile.jl) a model may only be loaded into modules of the package itself:
@@ -236,7 +246,7 @@ _ssm_log(x) = Base.log(x)
 _ssm_periodic(f) = x -> (y = Float64(x); isinf(y) ? NaN : f(y))
 _ssm_gamma(x::Real) = _mgamma(Float64(x))
 _ssm_gammaln(x::Real) = _mgammaln(Float64(x))
-_ssm_atan2(y::Real, x::Real) = Base.atan(Float64(y), Float64(x))
+_ssm_atan2(y::Real, x::Real) = _gatan2(Float64(y), Float64(x))
 _ssm_fix(x::Real) = Base.trunc(Float64(x))
 
 const SSM_NAMES = Dict{Symbol,Any}(
@@ -246,14 +256,14 @@ const SSM_NAMES = Dict{Symbol,Any}(
     :! => Base.:!, :Real => Base.Real, :Vector => Base.Vector, :Inf => Base.Inf, :NaN => Base.NaN, :pi => Base.pi,
     :Integer => Base.Integer, :Bool => Base.Bool, :Float64 => Base.Float64, :Int => Base.Int,
     # MATLAB functions: the same on real arguments in Julia (a complex result is a DomainError: the interpreter decides)
-    :exp => _ssm_exp, :log => _ssm_log, :log10 => Base.log10, :log2 => Base.log2, :log1p => Base.log1p,
-    :expm1 => Base.expm1, :sqrt => Base.sqrt, :cbrt => Base.cbrt, :abs => Base.abs, :asin => Base.asin,
-    :acos => Base.acos, :atan => Base.atan, :sinh => Base.sinh, :cosh => Base.cosh, :tanh => Base.tanh,
-    :asinh => Base.asinh, :acosh => Base.acosh, :atanh => Base.atanh, :floor => Base.floor, :ceil => Base.ceil,
-    :hypot => Base.hypot, :isnan => Base.isnan, :isinf => Base.isinf, :isfinite => Base.isfinite,
+    :exp => _ssm_exp, :log => _ssm_log, :log10 => Base.log10, :log2 => Base.log2, :log1p => _mlog1p,
+    :expm1 => _mexpm1, :sqrt => Base.sqrt, :cbrt => _mcbrt, :abs => Base.abs, :asin => _masin,
+    :acos => _macos, :atan => _matan, :sinh => _msinh, :cosh => _mcosh, :tanh => _mtanh,
+    :asinh => _masinh, :acosh => _macosh, :atanh => _matanh, :floor => Base.floor, :ceil => Base.ceil,
+    :hypot => ((x, y) -> _ghypot(Float64(x), Float64(y))), :isnan => Base.isnan, :isinf => Base.isinf, :isfinite => Base.isfinite,
     # MATLAB's own semantics where Julia differs
     :round => _ssm_round, :fix => _ssm_fix, :sign => _ssm_sign, :mod => _ssm_mod, :rem => _ssm_rem,
-    :sin => _ssm_periodic(Base.sin), :cos => _ssm_periodic(Base.cos), :tan => _ssm_periodic(Base.tan),
+    :sin => _ssm_periodic(_msin), :cos => _ssm_periodic(_mcos), :tan => _ssm_periodic(_mtan),
     :gamma => _ssm_gamma, :lgamma => _ssm_gammaln, :gammaln => _ssm_gammaln, :atan2 => _ssm_atan2,
     :power => _ssm_pow)
 
@@ -623,12 +633,26 @@ end
 # ---------------------------------------------------------------------- evaluation
 _tmp(n::Int) = zeros(max(n, 1))
 
+# A complex intermediate value of the model code (a negative base with a fractional exponent, the log of a negative number): Octave goes on in
+# complex arithmetic (a product with an exact 0 narrows back to a real; Dynare's solvers and rejection codes see the complex numbers), which
+# JDyn does not reproduce in compiled code. The evaluation gives NaN, which makes a solver reject the step or the point, and the first time
+# that happens in a run the substitution is announced (audit row 157; the complex steady states of prior draws and estimation points have
+# their own emulation in Octave mode, src/octave_mode.jl).
+const _COMPLEX_NAN_WARNED = Ref(false)
+function _complex_nan_notice(what::AbstractString)
+    _COMPLEX_NAN_WARNED[] && return
+    _COMPLEX_NAN_WARNED[] = true
+    @warn "a complex intermediate value arises in the model's $what (a negative base with a fractional exponent, or the log or square root of a negative number). Octave/Dynare goes on in complex arithmetic; JDyn does not reproduce that: the evaluation is NaN, so a solver rejects the step and an estimation rejects the point. A steady-state search or a solution that depends on such points can end differently from Dynare's."
+    nothing
+end
+
 "Call a generated function; a DomainError (log of a negative number, ...) gives NaN values, as in MATLAB."
 function _safe!(f, out, args...)
     try
         Base.invokelatest(f, args...)
     catch e
         e isa DomainError || rethrow()
+        _complex_nan_notice("functions")
         fill!(out, NaN)
     end
     out
@@ -647,6 +671,7 @@ function static_resid(m::Model, y::AbstractVector, x=nothing, params=nothing)
         Base.invokelatest(f.sta_resid, T, r, y, x, p)
     catch e
         e isa DomainError || rethrow()
+        _complex_nan_notice("residuals")
         fill!(r, NaN)
     end
     neq == m.n_endo ? r : vcat(r, zeros(m.n_endo - neq))
@@ -666,6 +691,7 @@ function static_jac(m::Model, y::AbstractVector, x=nothing, params=nothing)
         Base.invokelatest(f.sta_g1, T, v, y, x, p)
     catch e
         e isa DomainError || rethrow()
+        _complex_nan_notice("Jacobian")
         fill!(v, NaN)
     end
     J = zeros(m.n_endo, m.n_endo)
@@ -688,6 +714,7 @@ function dynamic_resid(m::Model, yy::AbstractVector, x=nothing, params=nothing, 
         Base.invokelatest(f.dyn_resid, T, r, Vector{Float64}(yy), x, p, ss)
     catch e
         e isa DomainError || rethrow()
+        _complex_nan_notice("residuals")
         fill!(r, NaN)
     end
     neq == m.n_endo ? r : vcat(r, zeros(m.n_endo - neq))
@@ -706,6 +733,7 @@ function dynamic_jac_values(m::Model, yy::AbstractVector, x=nothing, params=noth
         Base.invokelatest(f.dyn_g1, T, v, Vector{Float64}(yy), x, p, ss)
     catch e
         e isa DomainError || rethrow()
+        _complex_nan_notice("Jacobian")
         fill!(v, NaN)
     end
     v

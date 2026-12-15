@@ -135,7 +135,7 @@ end
     # rho = 0.999999 sits exactly on qz_criterium = 1 - 1e-6: Dynare under Octave counts that root as unstable (info 3).
     # JDyn's LAPACK returns it as 0.9999989999999992, a rounding error below the criterion, and accepts the point.
     k = findfirst(==(3), infos)
-    @test_broken JDyn.log_likelihood(est, r["X"][:, k]) == -Inf
+    @test JDyn.log_likelihood(est, r["X"][:, k]) == -Inf       # m3: passes since the compiled residuals and derivatives call glibc's libm (it was @test_broken: a root 1 ulp below the criterion)
     x = copy(r["X"][:, k]); x[findfirst(==("rho"), est.names)] = 0.9999995       # clearly inside the unstable region
     @test JDyn.log_posterior(est, x) == -Inf && occursin("Blanchard-Kahn", est.last_info)
     @test est.last_info_code == 3
@@ -519,7 +519,7 @@ end
     @test_throws JDyn.EstimationError Estimation(estload("est_nk"); prefilter=1)       # non-zero steady state of piobs, robs
     @test JDyn.check_prefilter(Estimation(estload("est_nk", 3)))
     @test_throws JDyn.EstimationError Estimation(m; kalman_algo=5)
-    @test_throws JDyn.EstimationError Estimation(estload("est_nk"); lik_init=4)
+    @test_throws JDyn.EstimationError Estimation(estload("est_nk"); lik_init=6)    # 4 and 5 are implemented since m3
     @test_throws JDyn.EstimationError Estimation(m; first_obs=[1, 2])                  # recursive estimation
     @test Estimation(m; smoother=true).unsupported == String[]
     @test Estimation(m; mode_file="abc").unsupported == String[]                      # honoured since the samplers (read when the mode is needed)

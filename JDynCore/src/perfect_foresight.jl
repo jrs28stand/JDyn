@@ -234,7 +234,10 @@ function _pf_normalize_options!(m::Model, o, given)
     if "stack_solve_algo" in given
         0 <= algo <= 10 || throw(ArgumentError("stack_solve_algo must be between 0 and 10"))
         uses_bytecode(m) || !(algo in (2, 3)) || warn_once(m, "stack_solve_algo=$algo: JDyn solves the linear systems of Newton's method with its own preconditioned " *
-            (algo == 2 ? "GMRES" : "BiCGStab") * " (preconditioner $(o["simul.preconditioner"])), not Octave's gmres.m/bicgstab.m and ilu; the iterates differ slightly from Dynare's, the solution agrees within dynatol.f")
+            (algo == 2 ? "GMRES" : "BiCGStab") * " (preconditioner $(o["simul.preconditioner"])), not Octave's gmres.m/bicgstab.m and ilu; the iterates differ slightly from Dynare's, the solution agrees within dynatol.f" *
+            (o["simul.preconditioner"] == "incomplete_lu" ?
+                (o["simul.incomplete_lu.type"] == "ilu0" ? "; incomplete_lu with type ilu0 is JDyn's own ILU(0)" :
+                 "; incomplete_lu with type $(o["simul.incomplete_lu.type"]) is a UMFPACK LU factorisation with the entries of L and U below droptol=$(o["simul.incomplete_lu.droptol"]) dropped, not Octave's ilu (ilutp/crout), which has no Julia counterpart") : ""))
     end
     o
 end
@@ -1062,6 +1065,13 @@ stacked Jacobian of Dynare's Irreversible_investment test).
 """
 function _pf_backslash(A::SparseMatrixCSC, b::AbstractVector)
     n = length(b)
+    # lin_solve_robust's `A\b` is Octave's sparse dispatch: UMFPACK, and for a matrix it marks singular dmsolve's least-squares solution
+    # (octave_sparse.jl, a port of sparse-dmsolve.cc); only where the SuiteSparse libraries cannot be loaded is the substitute below used
+    if osparse_available()
+        x = osparse_mldivide(A, b)
+        return x isa AbstractVector ? x : vec(x)
+    end
+    _pf_robust_notice(:nosparse)
     try
         F = lu(A; check=false)
         if issuccess(F)
@@ -1146,6 +1156,21 @@ function _pf_gmres(A, b, x0, tol, restart)
     x + V[:, 1:k] * y
 end
 
+const _PF_ROBUST_WARNED = Ref(false)
+const _PF_ROBUST_SPARSE_WARNED = Ref(false)
+function _pf_robust_notice(kind::Symbol)
+    if kind === :krylov
+        _PF_ROBUST_WARNED[] && return
+        _PF_ROBUST_WARNED[] = true
+        @warn "simul.robust_lin_solve: the BiCGStab and GMRES steps use JDyn's own loops (unpreconditioned, tolerance 1e-6, Octave's iteration caps min(n,20) and min(n,10)) in place of Octave's bicgstab.m and gmres.m: the same algorithms, so the solutions agree within the tolerance, but the iterates are not Octave's bit for bit"
+    else
+        _PF_ROBUST_SPARSE_WARNED[] && return
+        _PF_ROBUST_SPARSE_WARNED[] = true
+        @warn "simul.robust_lin_solve: the SuiteSparse libraries Octave's sparse A\\b uses could not be loaded; a singular system is solved by a regularised LU and a dense pivoted QR instead of Octave's dmsolve, so its solution can differ from Dynare's"
+    end
+    nothing
+end
+
 "lin_solve_robust of sim1.m: A\\b, BiCGSTAB from it, from zero, GMRES from the better of the two, from zero, then the pseudo-inverse."
 function _pf_lin_solve_robust(A::SparseMatrixCSC, b::AbstractVector, allow_nonfinite::Bool)
     n = length(b)
@@ -1156,6 +1181,7 @@ function _pf_lin_solve_robust(A::SparseMatrixCSC, b::AbstractVector, allow_nonfi
     tol = 1e-6
     x = clean(_pf_backslash(A, b))
     relres(x) <= tol && return x
+    _pf_robust_notice(:krylov)
     x = _pf_bicgstab(A, b, x, tol, min(n, 20))
     relres(x) <= tol && return x
     old_x, old_r = x, relres(x)

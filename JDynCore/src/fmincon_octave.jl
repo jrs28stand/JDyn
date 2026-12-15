@@ -699,9 +699,9 @@ function optim_useparallel(opt::AbstractDict)
     false
 end
 
-"Refuse `UseParallel = true` for an optimiser other than fmincon (the only one JDyn evaluates in parallel)."
+"`UseParallel` outside fmincon: a documented no-op (kept under its old name; it used to refuse)."
 function refuse_useparallel(opt::AbstractDict, what::AbstractString)
-    optim_useparallel(opt) &&
-        throw(FminconError("optim UseParallel=true with $what is not supported: JDyn evaluates the finite-difference gradient points in parallel for fmincon only (mode_compute=1, osr opt_algo=1); use UseParallel=false"))
+    # m3 (audit decision B27): outside fmincon the option is a documented no-op, as in Dynare: Octave's other optimisers (fminunc,
+    # fminsearch, csminwel, ...) do not read optim's UseParallel. JDyn evaluates the finite-difference points in parallel for fmincon only
     nothing
 end

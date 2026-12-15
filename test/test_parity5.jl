@@ -169,7 +169,7 @@ end
             @test fobj[3] ≈ fobj[4] rtol = 1e-4
         end
         @test_throws Exception let d = mktempdir()
-            write(joinpath(d, "o.mod"), "var y; varexo e; parameters a; a=0.5; model; y=a*y(-1)+e; end; shocks; var e; stderr 1; end; osr_params a; optim_weights; y 1; end; osr(opt_algo=2) y;")
+            write(joinpath(d, "o.mod"), "var y; varexo e; parameters a; a=0.5; model; y=a*y(-1)+e; end; shocks; var e; stderr 1; end; osr_params a; optim_weights; y 1; end; osr(opt_algo=12) y;")
             with_logger(NullLogger()) do; JDyn.dynare(joinpath(d, "o.mod")); end
         end
     end
