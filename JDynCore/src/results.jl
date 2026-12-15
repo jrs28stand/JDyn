@@ -528,7 +528,7 @@ function _stoch_simul(ws, m, oo, var_list, shocks, rng)
         ws.options_.order = 1.0
     end
     pruning = _optb(ws, "pruning", false)
-    order > 1 && m.max_deriv_order < order && throw(ModelError("stoch_simul(order=$order) needs derivatives of order $order: run dynare(...; output=\"$(order == 2 ? "second" : "third")\")"))
+    order > 1 && m.max_deriv_order < order && throw(ModelError("stoch_simul(order=$order) needs derivatives of order $order: run dynare(...; output=\"$(order == 2 ? "second" : order == 3 ? "third" : "third")\") (orders above 3 come from the .mod file's own order option)"))
     solved = pop!(ws.state, :solved_dr, nothing)        # discretionary_policy: the rules are not the perturbation solution
     # stoch_simul.m: oo_.exo_simul is filled with the exogenous steady state over max(periods,1) + lags + leads before anything is solved
     if m.n_exo > 0
@@ -536,6 +536,7 @@ function _stoch_simul(ws, m, oo, var_list, shocks, rng)
         oo.exo_simul = repeat(permutedims(Float64.(exo_steady(m))), nper, 1)
     end
     _undo_logged_ss!(ws)                       # "if options_.logged_steady_state: undo this"
+    order >= 3 && _setpath!(ws.options_, "k_order_solver", true)   # the preprocessor: k_order_solver is implicit for order >= 3, and stays set in options_ for the rest of the file
     kos = _optb(ws, "k_order_solver", false) || order >= 3       # Dynare solves with the k-order library (g_0 ... g_k, no gx or Gy)
     solved === nothing && _check_korder_varexo_det(ws, m, kos)
     sol = nothing
@@ -608,7 +609,7 @@ function _stoch_simul(ws, m, oo, var_list, shocks, rng)
                 e
             end
             y = simulate(dr, ex; order=order, pruning=pruning, y0=y0)
-            if Int(m.info["maximum_lag"]) == 0 && size(y, 1) > 1
+            if Int(m.info["maximum_lag"]) == 0 && size(y, 1) > 1 && order <= 3      # (k_order_simul, order > 3, returns iter+1 columns whatever the lags)
                 # simult_.m preallocates iter+maximum_lag columns and simult.m drops the first: without lags (purely forward and static models)
                 # that leaves periods-1 columns. At order 1 column i is ghu*ex(i) (columns 2..iter); at order >= 2 the loop's epsilon is ex(i-1)
                 # (columns 2..iter hold the responses to ex(1..iter-1))
@@ -622,7 +623,7 @@ function _stoch_simul(ws, m, oo, var_list, shocks, rng)
         oo.endo_simul = yfirst
         oo.exo_simul = ex
     end
-    if !_optb(ws, "nomoments", false) && (order <= 2 || (order == 3 && (periods > 0 || pruning)))
+    if !_optb(ws, "nomoments", false) && (order <= 2 || periods > 0 || (order == 3 && pruning))       # stoch_simul.m: disp_moments whenever periods > 0, theoretical moments only at orders 1 to 3 (pruned at 3)
         mom = try
             periods > 0 ? simulated_moments(permutedims(oo.endo_simul); ivar=ivar, shocks=oo.exo_simul, dr=dr, model=m, order=order, rng=(rng === nothing ? dynare_rng(ws) : rng), y0=(periods > 0 ? y0 : nothing),
                                              H=_me_matrix(ws)) :
@@ -1064,7 +1065,7 @@ function _dynare(modfile::AbstractString, @nospecialize(output), @nospecialize(s
         ws.state[:plots] = plots; ws.state[:plots_backend] = plots_backend
         ws.state[:display] = dispres
         wsref[] = ws
-        st -> _run_in_place!(ws, st, nss, shocks, rng)
+        st -> (r = _run_in_place!(ws, st, nss, shocks, rng); _sync_host_order!(ws, st); r)
     end
     allow0 = ALLOW_RANDOM[]; ALLOW_RANDOM[] = true         # as in MATLAB, the file's rand/randn calls draw numbers
     gmode0 = GFX_MODE[]
@@ -1318,6 +1319,32 @@ function _hv_file_statement!(ws, kind, st)
         ws.M_.exo_histval = copy(r.exo)
         ws.options_.histval_file = true
     end
+    nothing
+end
+
+"""
+After a Dynare command given `order=` ran in place, the MATLAB lines of the file see `options_.order` as the workspace holds it (the
+session's host options forget every field a command was given, because the value a command leaves is not known while loading; under
+`dynare()` it is). The k-order files read it back (`for i = 1:options_.order`, `eval(['oo_.dr.g_' num2str(i)])`).
+"""
+function _sync_host_order!(ws, st)
+    sess = ws.model.session
+    sess === nothing && return
+    h = sess.host.options
+    if get(st, "statementName", "") == "extended_path"      # options_.ep: the file checks options_.ep.stochastic.hybrid_order after the call
+        v = get(ws.options_, "ep", nothing)
+        if v isa MStruct
+            vc = deepcopy(v)
+            h.store["ep"] = vc
+            haskey(ws.state, :matlab_options) && (ws.state[:matlab_options]["ep"] = vc)      # not a file assignment to merge back at the next statement
+            delete!(h.unknown, "ep")
+        end
+    end
+    haskey(get_or(st, "options", Dict()), "order") || return
+    v = get(ws.options_, "order", nothing)
+    v isa Real || return
+    h.store["order"] = Float64(v)
+    delete!(h.unknown, "order")
     nothing
 end
 

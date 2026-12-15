@@ -1,6 +1,6 @@
 # Extended path (order 0 with the stacked trust region; stochastic full tree with Gaussian quadrature and unscented nodes)
 # against Octave 8.4 / Dynare 7.2 (ep/rbc2, ep/ar_backward; rbc2 with order 2 and 3 integration rules).
-using Test, MAT
+using Test, MAT, Logging
 import JDyn
 @testset "extended path" begin
     dir = joinpath(@__DIR__, "ref_gaps", "ep"); ref = matread(joinpath(dir, "ref.mat"))
@@ -20,6 +20,7 @@ import JDyn
         ws = run(base * call * "\n", "rbc2o")
         @test maximum(abs.(ws.oo_.endo_simul .- ref[k])) < 1e-9            # measured 1e-15
     end
-    # refused rather than guessed
-    @test_throws JDyn.ModelError run(base * "extended_path(periods=5, order=2, integration=stroud);\n", "rbc2o")
+    # Stroud cubature (cubature_with_gaussian_weight) is ported in round r2 (test_r2.jl); it ran as a refusal before
+    ws = with_logger(NullLogger()) do; run(base * "extended_path(periods=5, order=2, integration=stroud);\n", "rbc2o"); end
+    @test ws.oo_.extended_path.status == 1
 end

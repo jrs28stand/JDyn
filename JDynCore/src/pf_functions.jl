@@ -428,6 +428,30 @@ function _register_pf_functions!()
         end
         Any[ret(_col(ys)), ret(_col(p)), info][1:max(nout, 1)]
     end
+    bi!("k_order_welfare") do I, a, nout
+        # W = k_order_welfare(dr, M_, options_): Dynare 7.2's MEX file (the derivatives W_0 ... W_order of the conditional welfare of a
+        # Ramsey model) at the steady state dr.ys, the parameters of the M_ passed and its options_ (order, pruning)
+        _nargs(a, 3, 3, "k_order_welfare")
+        ws = _pfo_ws(I)
+        m = ws.model
+        (a[1] isa MStruct && haskey(a[1], "ys")) || merr("k_order_welfare: the first argument must be the decision rule structure (dr.ys is missing)")
+        a[2] isa MStruct || merr("k_order_welfare: M_ must be a struct")
+        Ost = a[3]
+        optv(k, d) = (Ost isa MStruct && haskey(Ost, k) && !(Ost[k] isa AbstractArray && isempty(Ost[k]))) ? Ost[k] : d
+        ord = optv("order", 2); ord = Int(ord isa AbstractArray ? first(ord) : ord)
+        prn = optv("pruning", false); prn = prn isa AbstractArray ? first(prn) != 0 : (prn == true || prn == 1)
+        W = try
+            k_order_welfare(m; order=ord, ys=Float64.(vec(farr(a[1]["ys"]))), params=_pfo_params(m, a[2]), pruning=prn,
+                            Sigma_e=Matrix{Float64}(farr(a[2]["Sigma_e"])), replicate_dynare_bugs=_optb(ws, "replicate_dynare_bugs", false))
+        catch e
+            e isa KOrderError ? merr(e.msg) : rethrow()
+        end
+        S = MStruct()
+        for i in 0:ord
+            S["W_$i"] = W["W_$i"]
+        end
+        Any[S]
+    end
     for kind in ("static", "dynamic")
         bi!("print_bytecode_$(kind)_model") do I, a, nout
             isempty(a) || merr("Invalid call to print_bytecode_$(kind)_model")

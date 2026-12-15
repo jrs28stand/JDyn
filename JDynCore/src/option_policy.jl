@@ -78,6 +78,9 @@ _promote!("estimation", ["fast_kalman_filter", "conditional_likelihood.status", 
                          "lyapunov_db", "lyapunov_srs", "lyapunov_doubling_tol", "lyapunov_fp", "lyapunov_fixed_point_tol", "mh_initialize_from_previous_mcmc.status",
                          "mh_initialize_from_previous_mcmc.directory", "mh_initialize_from_previous_mcmc.record", "mh_initialize_from_previous_mcmc.prior"])
 
+# evaluate_planner_objective(ramsey.periods=, ramsey.drop=): the simulation of the unconditional welfare above order 2 (src/optimal_policy.jl)
+_promote!("evaluate_planner_objective", ["ramsey.periods", "ramsey.drop"])
+
 # markowitz changes the static solve of a bytecode model (the MEX file's solve_algo=5 Markowitz pivoting): src/bytecode.jl reads it
 _promote!("steady", ["markowitz"])
 # check(markowitz=...) too: options_.markowitz persists in options_ and resol.m's steady state of check reads it through the same MEX file

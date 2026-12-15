@@ -22,6 +22,9 @@ function _dr_from_oo(ws)
         haskey(D, k) && (d[k] = Matrix{Float64}(D[k]))
     end
     haskey(D, "ghs2") && (d["ghs2"] = vec(Float64.(D.ghs2)))
+    for i in 0:20          # the folded tensors of the k-order solver (k_order_welfare reads g_0 ... g_order)
+        haskey(D, "g_$i") && (d["g_$i"] = Matrix{Float64}(D["g_$i"]))
+    end
     d
 end
 
@@ -68,7 +71,8 @@ function evaluate_planner_objective!(ws::DynareWorkspace; options...)
     bugs = _optb(ws, "replicate_dynare_bugs", false)
     v = _with_options(ws, _SOLVE_KINDS) do
         evaluate_planner_objective(m, dr; order=order, u=u, histval=isempty(hv) ? nothing : vec(Float64.(hv[:, end])),
-                                   replicate_dynare_bugs=bugs, print_results=!_optb(ws, "noprint", false))
+                                   replicate_dynare_bugs=bugs, print_results=!_optb(ws, "noprint", false),
+                                   rng=order > 2 ? dynare_rng(ws) : nothing, pruning=_optb(ws, "pruning", false))
     end
     oo.planner_objective_value = _pov_struct(v)
     ws
