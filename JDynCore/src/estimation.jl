@@ -166,7 +166,7 @@ function penalty_objective(fcn, x, base_penalty)
     r = fcn(x)
     fval, info, pen = r[1], r[2], r[3]
     # an objective with its own exit_flag (osr.objective: always 1, also at a rejected point) passes it as a fourth element
-    ok = length(r) >= 4 ? Bool(r[4]) : info == 0
+    ok = (length(r) >= 4 && r[4] isa Union{Bool,Real} && !(r[4] isa AbstractArray)) ? Bool(r[4]) : info == 0
     info != 0 ? (base_penalty + pen, ok) : (fval, ok)
 end
 
