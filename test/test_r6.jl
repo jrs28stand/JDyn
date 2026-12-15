@@ -86,7 +86,8 @@ end
     # [ys,p,info] = evaluate_steady_state(oo_.steady_state, ..., M_, options_, 1): b = 1: info = [20, 1.01], ys = the initial guess (1, 1);
     # b = 1.5: info = [20, 2.2599999999999998]; get_error_message: "Impossible to find the steady state (the sum of squared residuals of the
     # static equations is 1.0100). Either the model doesn't have a steady state, there are an infinity of steady states, or the guess values are too far from the solution"
-    m = JDyn.load(joinpath(@__DIR__, "data", "r6", "ss1", "nofix.mod"))
+    ssd = mktempdir(); cp(joinpath(@__DIR__, "data", "r6", "ss1", "nofix.mod"), joinpath(ssd, "nofix.mod"))
+    m = cd(() -> JDyn.load(joinpath(ssd, "nofix.mod")), ssd)
     m.cache[:dynare_driver] = true
     for (b, pen) in ((1.0, 1.01), (1.5, 2.2599999999999998))
         e = try; JDyn.steady_state(m; params=[b]); nothing; catch err; err; end
@@ -133,4 +134,90 @@ end
     e = try; run("osr.mod"); nothing; catch err; err; end
     @test e isa JDyn.BlanchardKahnError && occursin("indeterminacy", e.msg)       # JDyn's own text for Dynare's info 4
     @test run("osrn.mod") !== nothing
+end
+
+@testset "a: estimation-init-logged-steady-state (calib_smoother, prior, dynare_estimation_init after stoch_simul(loglinear))" begin
+    # data/r6/logss, Octave 8.4 / Dynare 7.2 (lsConv_octave.txt: oo_.steady_state, options_.logged_steady_state and the smoothed variables after calib_smoother):
+    #   lsNaN  (a = 1 model)       -> error "The steady state has NaNs or Inf." (the guess log(1) = 0)
+    #   lsFar2 (a far guess)       -> stoch_simul passes; the solve from the logged guess ends at a root that is not positive: info 26,
+    #                                 "The loglinearization of the model cannot be performed, because the steady state is not strictly positive."
+    #   lsConv (a converging one)  -> completes, oo_.steady_state = [1.0761132988939022 13.225475910968608 0.60000000280285415], options_.logged_steady_state = 1,
+    #                                 smoothed variables in logs (c about 0.183 = log 1.2): calib_smoother inherits options_.loglinear
+    #   priNaN/priConv (`prior table;`) and priNaNd/priConvd (a direct dynare_estimation_init call) behave the same way.
+    D = joinpath(@__DIR__, "data", "r6", "logss")
+    ref = Dict(split(l)[1] => parse.(Float64, split(l)[2:end]) for l in eachline(joinpath(D, "lsConv_octave.txt")))
+    function runmod(f; rep)
+        d = mktempdir(); cp(D, d; force=true)
+        old = JDyn.octave_exact(); JDyn.set_octave_exact!(true)
+        try
+            Logging.with_logger(Logging.NullLogger()) do
+                cd(d) do
+                    JDyn.dynare(joinpath(d, f); random=:octave, replicate_dynare_bugs=rep)
+                end
+            end
+        finally
+            JDyn.set_octave_exact!(old)
+        end
+    end
+    msg(f; rep) = try; runmod(f; rep=rep); "completed"; catch e; sprint(showerror, e); end
+    # replicate_dynare_bugs: Dynare's behaviour
+    @test occursin("The steady state has NaNs or Inf.", msg("lsNaN.mod"; rep=true))
+    # lsFar2 (Octave: info 26 after the solve from the logged guess wandered to the spurious root [7219 -288760 0]) is not reproduced: the first
+    # trust-region block lands on a = 0 and the residuals at k < 0 are complex numbers times exactly 0, which Octave narrows to real
+    # (finite) while JDyn's compiled residuals give NaN for a negative base with a fractional exponent. Traced to that evaluation (first
+    # divergence: iteration 1 of the second block, xx = [1.76 -70.49 0]); JDyn stops with "Impossible to find the steady state" instead.
+    @test occursin("Impossible to find the steady state", msg("lsFar2.mod"; rep=true))
+    @test occursin("The steady state has NaNs or Inf.", msg("priNaN.mod"; rep=true))
+    @test occursin("The steady state has NaNs or Inf.", msg("priNaNd.mod"; rep=true))
+    for f in ("lsConv.mod", "priConv.mod", "priConvd.mod")
+        ws = runmod(f; rep=true)
+        @test vec(Float64.(ws.oo_.steady_state)) == ref["ss"]              # bit for bit
+        @test ws.options_.logged_steady_state == 1                         # the flag stays 1 (Dynare: options_.logged_steady_state = 1 after the command)
+    end
+    ws = runmod("lsConv.mod"; rep=true)
+    for (v, key) in (("c", "smooth_c"), ("k", "smooth_k"), ("a", "smooth_a"))
+        got = vec(Float64.(getproperty(ws.oo_.SmoothedVariables, Symbol(v))))
+        @test length(got) == length(ref[key])
+        @test maximum(abs.(got .- ref[key])) < 1e-12                       # in logs; last digits of the smoother differ (not traced here: the smoother is not part of r6)
+    end
+    @test maximum(abs.(vec(Float64.(ws.oo_.SmoothedShocks.e)) .- ref["smooth_e"])) < 1e-12
+    # corrected (the default): the logged steady state is undone first, so the solves start from the levels and succeed where Dynare stops
+    for f in ("lsNaN.mod", "lsFar2.mod", "priNaN.mod", "priNaNd.mod")
+        @test msg(f; rep=false) == "completed"
+    end
+    ws = runmod("lsConv.mod"; rep=false)
+    @test ws.options_.logged_steady_state == 0
+    # the same steady state as Dynare's solve from the logged guess, each solved only to the solver's residual tolerance (solve_tolf 1.5e-5): 3.6e-4 apart
+    @test maximum(abs.(vec(Float64.(ws.oo_.steady_state)) .- ref["ss"])) < 1e-3
+    @test maximum(abs.(vec(Float64.(ws.oo_.SmoothedVariables.c)) .- ref["smooth_c"])) < 1e-4    # also smoothed in logs
+    @test "estimation-init-logged-steady-state" in JDyn.dynare_bug_ids()
+end
+
+@testset "d: fsolve is Octave 8.4's fsolve.m (calls, results, refusals)" begin
+    d = joinpath(@__DIR__, "data", "r6", "fsolve")
+    run_text(code, dir) = JDyn.mrun(code; directory=dir)
+    old = JDyn.octave_exact()
+    try
+        # 9 problems/option sets; the lines hold iterations, successful iterations, function calls (fcn and finite-difference) and the %.17g values
+        JDyn.set_octave_exact!(true)
+        v = run_text("global OUTTXT; OUTTXT=''; r6probe(); t=OUTTXT;", d)
+        got = [l for l in split(String(v["t"]), '\n') if !isempty(l)]
+        ref = readlines(joinpath(d, "octave_probe.txt"))
+        @test length(got) == length(ref) == 9
+        @test got == ref                                                   # bit for bit, including Updating = on (sin is glibc's)
+        # steady-state helpers of Dynare's examples/tests (collard, example3 are the same problem; RBC_MoM's helper with a non-closed form)
+        rd = joinpath(d, "real")
+        oref = readlines(joinpath(rd, "octave_calls.txt"))
+        v1 = run_text("global R6LOG R6N; h = collard_2001_analytical_steady_state_helper(0.36,0.99,0.025,0,2.95); h = collard_2001_analytical_steady_state_helper(0.30,0.96,0.05,0.5,3.5); t=R6LOG;", rd)
+        v2 = run_text("global R6LOG R6N; h = example3_steady_state_helper(0.36,0.99,0.025,0,2.95); h = example3_steady_state_helper(0.30,0.96,0.05,0.5,3.5); [N,i] = RBC_MoM_steady_helper(2.5,1.2,1.5,0.99,0.6,0.8,1.5); [N,i] = RBC_MoM_steady_helper(3.5,0.8,2,0.98,0.4,1.1,1.7); [N,i] = RBC_MoM_steady_helper(2.5,1.2,1.5,0.99,0.6,0.8,1.5); t=R6LOG;", rd)
+        @test [l for l in split(String(v1["t"]), '\n') if !isempty(l)] == oref[1:2]
+        @test [l for l in split(String(v2["t"]), '\n') if !isempty(l)] == oref[3:7]
+        # options that fsolve.m does not know are refused, never ignored
+        for opt in ("'Algorithm','levenberg-marquardt'", "'MaxFunctionEvaluations',10", "'SpecifyObjectiveGradient',true", "'OptimalityTolerance',1e-8")
+            e = try; run_text("x = fsolve(@(x) x^2-4, 1, optimset('Display','off')); o = struct($opt); y = fsolve(@(x) x^2-4, 1, o);", d); nothing; catch err; err; end
+            @test e !== nothing
+        end
+    finally
+        JDyn.set_octave_exact!(old)
+    end
 end

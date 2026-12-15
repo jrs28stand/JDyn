@@ -468,6 +468,55 @@ function _undo_logged_ss!(ws)
     ws
 end
 
+"""
+The commands that run `dynare_estimation_init` without `dynare_estimation.m` (`calib_smoother`, `prior`, a direct call of `dynare_estimation_init`)
+meet a logged steady state (`stoch_simul(loglinear)` before them) as `estimation-init-logged-steady-state`: only dynare_estimation.m undoes it,
+dynare_estimation_init.m (line 512) solves the steady state from `oo_.steady_state`, which still holds the logs, and `options_.logged_steady_state`
+stays 1. Corrected (default): undo it first, so the solve starts from the levels. `replicate_dynare_bugs`: keep the logged guess (the model's solves
+start from log(ys); a model with a = 1 gets the guess 0 and stops with "The steady state has NaNs or Inf.", a far guess with "Impossible to find the
+steady state") and the flag. Returns whether the logged guess is in force; `_logged_guess_error` turns the solver's failure into Dynare's message.
+"""
+function _estimation_init_logged_ss!(ws)
+    get(ws.state, :logged_ss, false) === true || return false
+    rep = _optb(ws, "replicate_dynare_bugs", false)
+    dynare_bug("estimation-init-logged-steady-state", rep)
+    if !rep
+        _undo_logged_ss!(ws)
+        return false
+    end
+    m = ws.model
+    g = vec(Float64.(get(ws.oo_, "steady_state", zeros(m.n_endo))))
+    length(g) == m.n_endo && (for (i, v) in enumerate(m.endo_names); m.oo[v] = g[i]; end)    # `_with_options` starts the solves from m.oo
+    true
+end
+
+"""
+The steady-state solve of dynare_estimation_init.m (line 512) from the logged guess: `oo_.steady_state` becomes the steady state in levels (the
+guess of the later solves, `m.oo`), a failure stops with Dynare's message (`_logged_guess_error`). The flag `options_.logged_steady_state` stays 1.
+"""
+function _logged_guess_init_solve!(ws)
+    m = ws.model
+    g = Float64[get(m.oo, v, 0.0) for v in m.endo_names]
+    ys = try
+        first(_with_options(ws, _SOLVE_KINDS) do
+            steady_state(m; guess=g)
+        end)
+    catch e
+        (err = _logged_guess_error(e)) === nothing ? rethrow() : throw(err)
+    end
+    for (i, v) in enumerate(m.endo_names); m.oo[v] = ys[i]; end
+    ws.oo_.steady_state = _col(ys)
+    ws.state[:logged_ss] = false                     # levels again; options_.logged_steady_state stays 1
+    ys
+end
+
+"`print_info` of the failed steady-state solve of dynare_estimation_init.m (info 20 with resid'*resid, or 22 for NaN residuals)."
+function _logged_guess_error(e)
+    e isa SteadyStateError || return nothing
+    code = e.code in (20, 22) ? e.code : 22
+    EstimationError(dynare_error_message(Float64[code, code == 20 ? e.penalty : NaN]))
+end
+
 "`options_.logged_steady_state` in options_ and where the file's MATLAB lines read it."
 function _set_logged_flag!(ws, v::Float64)
     ws.options_.logged_steady_state = v

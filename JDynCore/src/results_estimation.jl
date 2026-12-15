@@ -521,6 +521,7 @@ function _estimation!(ws::DynareWorkspace, st, var_list, data, seed, options)
     end
     # EstimationStatement::writeOutput: options_.order = 1 unless the statement gives an order
     (haskey(stopts, "order") || haskey(options, :order)) || (O.order = 1.0)
+    _undo_logged_ss!(ws)                       # dynare_estimation.m: a steady state logged by stoch_simul(loglinear) is undone (before everything else)
     # no estimated_params block and no optimisation (mode_compute=0): Dynare runs the smoother at the calibrated values, as calib_smoother
     if !any(s -> get(s, "statementName", "") == "estimated_params", m.statements) && _optf(ws, "mode_compute", 5.0) == 0 &&
        _optb(ws, "smoother", false)
@@ -841,6 +842,18 @@ function _calib_smoother!(ws::DynareWorkspace, st, var_list, options)
     m = _sync_model!(ws)
     O, oo = ws.options_, ws.oo_
     _take_options!(ws, options)
+    logged_guess = _estimation_init_logged_ss!(ws)          # estimation-init-logged-steady-state (src/results.jl)
+    if logged_guess
+        try
+            return _calib_smoother_body!(ws, m, O, oo, st, var_list, options)
+        catch e
+            (err = _logged_guess_error(e)) === nothing ? rethrow() : throw(err)
+        end
+    end
+    _calib_smoother_body!(ws, m, O, oo, st, var_list, options)
+end
+
+function _calib_smoother_body!(ws::DynareWorkspace, m, O, oo, st, var_list, options)
     stopts = st === nothing ? Dict{String,Any}() : (o = get_or(st, "options", nothing); o isa AbstractDict ? o : Dict{String,Any}())
     # CalibSmootherStatement::writeOutput
     (haskey(stopts, "parameter_set") || haskey(options, :parameter_set)) || (O.parameter_set = "calibration")

@@ -629,6 +629,16 @@ Where Dynare 7.2 has what looks like a bug, JDyn gives the corrected result by d
 - **Evidence**: test/test_dynare_bugs.jl and test/test_posterior_density_repeats.jl (corrected and replicated densities against Dynare's rule on values; groups by value in any order); pydyn dennis_1_estim check: 1,590 of 1,592 densities widen by 27-42% under discretionary_policy, none at all for AR(1) (pydyn docs/reports/2026-12-09-kernel-density-correction.md).
 - **Switch**: `replicate_dynare_bugs=true` reproduces Dynare; `false` (the default) corrects it.
 
+<a id="dynare-bug-estimation-init-logged-steady-state"></a>
+### `estimation-init-logged-steady-state`: calib_smoother, prior and a direct dynare_estimation_init call after stoch_simul(loglinear): the steady-state solve starts from the logged steady state
+
+- **Dynare 7.2** (dynare_estimation_init.m, evaluate_smoother.m (calib_smoother), prior.m, dynare_estimation.m (the undo)): stoch_simul with loglinear replaces oo_.steady_state by its logarithm and sets options_.logged_steady_state = 1; only dynare_estimation.m (so `estimation`) undoes that (lines 73-77). calib_smoother (evaluate_smoother.m), the `prior` command and a direct call of dynare_estimation_init.m do not: dynare_estimation_init.m (line 512, `evaluate_steady_state(oo_.steady_state, ...)`) solves the steady state from the logs as the initial guess and leaves options_.logged_steady_state = 1. For a model whose steady state is a = 1 the guess is log(1) = 0 and Dynare stops with "The steady state has NaNs or Inf." (info 22); a guess that is too far from the solution gives "Impossible to find the steady state" (info 20), and where the solve converges its iterates (so its last digits) are those of the logged start. The flag also stays 1 after the command, so the smoother's own steady-state logic (DsgeSmoother.m lines 842-857, set_Kalman_starting_values.m) takes the branch for a logged steady state.
+- **JDyn by default**: undoes the logged steady state first (exp, flag 0), as dynare_estimation.m does, so the solve starts from the levels, with this warning.
+- **Evidence**: matlab/estimation/dynare_estimation.m:73-77 (`if options_.logged_steady_state ... exp(oo_.steady_state) ... options_.logged_steady_state=0`) against matlab/estimation/dynare_estimation_init.m:512 and matlab/kalman/evaluate_smoother.m (no such undo); Octave 8.4 on test/data/r6/logss (a = 1 model: "The steady state has NaNs or Inf."; a far guess: info 20, sum of squared residuals 7.8779; a converging model: oo_.steady_state [1.0761132988939022 13.225475910968608 0.60000000280285415], options_.logged_steady_state still 1); test/test_r6.jl; pydyn's id.
+- **Switch**: `replicate_dynare_bugs=true` reproduces Dynare; `false` (the default) corrects it.
+
+
+
 ## Tests
 
 `julia --project=. test/runtests.jl` (about 4 minutes). The references are pydyn's (Dynare 7.2 run under

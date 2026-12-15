@@ -596,7 +596,13 @@ bi!("prior") do I, a, nout
     ws = _pfo_ws(I)
     _apply_matlab_options!(ws)
     _model_to_M!(ws)
-    _prior_command!(ws, String[String(x) for x in a])
+    logged_guess = _estimation_init_logged_ss!(ws)          # estimation-init-logged-steady-state (src/results.jl): prior.m calls dynare_estimation_init
+    try
+        logged_guess && _logged_guess_init_solve!(ws)
+        _prior_command!(ws, String[String(x) for x in a])
+    catch e
+        (logged_guess && (err = _logged_guess_error(e)) !== nothing) ? throw(err) : rethrow()
+    end
     Any[]
 end
 
