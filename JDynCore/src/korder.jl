@@ -1,4 +1,4 @@
-# Higher-order perturbation (orders 1 to 3) through Dynare's own C++ k-order library (libkorder), called with
+# Higher-order perturbation (any order) through Dynare's own C++ k-order library (libkorder), called with
 # `ccall` (port of pydyn/korder.py). The library is built as a plain shared library by deps/korder/build.sh;
 # Dynare's model derivatives (the preprocessor's G1-G3, sparse, symmetric entries once) are passed in.
 using Libdl
@@ -93,7 +93,7 @@ _ksym(name) = Libdl.dlsym(_korder_lib[], name)
     k_order(m; order=nothing, ys=nothing, params=nothing, pruning=nothing, threads=1, library=nothing,
             qz_criterium=nothing) -> Dict{String,Any}
 
-Solve the model by perturbation at `order` (1 to 3) with Dynare's C++ solver (`order` and `pruning` default to the
+Solve the model by perturbation at `order` (any order) with Dynare's C++ solver (`order` and `pruning` default to the
 `stoch_simul` options of the `.mod` file, Dynare's default order being 2). Returns Dynare's `oo_.dr` fields as a Dict:
 `ghx`, `ghu`, `ghxx`, `ghxu`, `ghuu`, `ghs2` (order 2) and `ghxxx`, `ghxxu`, `ghxuu`, `ghuuu`, `ghxss`, `ghuss`
 (order 3), with rows in decision-rule order and state columns (state variables, then shocks) as in Dynare, plus
@@ -108,7 +108,7 @@ function k_order(m::Model; order=nothing, ys=nothing, params=nothing, pruning=no
     loglinear === nothing && (loglinear = get(so, "loglinear", false) == true)
     loglinear && throw(KOrderError(order > 1 ? "Loglinear options currently only works at order 1" :   # Dynare's message
                                    "k_order does not do loglinear models: use first_order"))
-    order in 1:3 || throw(KOrderError("order must be 1, 2 or 3"))
+    order >= 1 || throw(KOrderError("order must be at least 1"))
     qz = JDynCore.qz_criterium(m, qz_criterium)
     order > m.max_deriv_order && throw(KOrderError("the preprocessor output only has derivatives up to order " *
         "$(m.max_deriv_order); load the model with `JDyn.load(file; output=\"third\")` (or \"second\") or set order in the .mod file"))
@@ -159,7 +159,7 @@ function k_order(m::Model; order=nothing, ys=nothing, params=nothing, pruning=no
     end
     if cached !== nothing
         res = Dict{String,Any}(k => (v isa AbstractArray ? copy(v) : v) for (k, v) in cached)
-        res["ys"] = ys; res["order_var"] = order_var; res["state_var"] = state_var; res["params"] = copy(params)
+        res["ys"] = ys; res["order_var"] = order_var; res["state_var"] = state_var; res["params"] = copy(params); res["_counts"] = cnt
         return res
     end
     h = lock(_korder_lock) do
@@ -181,7 +181,7 @@ function k_order(m::Model; order=nothing, ys=nothing, params=nothing, pruning=no
             out
         end
         res = Dict{String,Any}("ys" => ys, "order_var" => order_var, "state_var" => state_var, "order" => order,
-                               "pruning" => pruning, "params" => copy(params))
+                               "pruning" => pruning, "params" => copy(params), "_counts" => cnt)
         for (nm, dn) in _KORDER_NAMES
             a = fetch(nm)
             a === nothing && continue
@@ -198,5 +198,93 @@ function k_order(m::Model; order=nothing, ys=nothing, params=nothing, pruning=no
         return res
     finally
         ccall(_ksym(:jdyn_korder_free), Cvoid, (Ptr{Cvoid},), h)
+    end
+end
+
+"""
+    k_order_welfare(m; order=nothing, ys=nothing, params=nothing, pruning=nothing, qz_criterium=nothing, Sigma_e=nothing,
+                    threads=1, replicate_dynare_bugs=false) -> Dict{String,Matrix{Float64}}
+
+Dynare's `k_order_welfare` MEX file (mex/sources/k_order_welfare, Dynare's own C++ classes in libjdyn_korder): the k-order rule,
+then the derivatives of the conditional welfare of a Ramsey model, `Dict("W_0" => ..., ..., "W_order" => ...)` (folded tensors, one
+row, as the MEX file returns them), from the planner objective's derivatives and the planner discount factor (the
+`optimal_policy_discount_factor` parameter). Only for Ramsey models (Dynare: "The considered model must be a Ramsey-typed model !").
+`replicate_dynare_bugs` reproduces Dynare 7.2's assertion failure when the planner objective depends on several variables whose
+decision-rule order differs from their declaration order (objective_m.cc asserts that the mapped index is sorted).
+"""
+function k_order_welfare(m::Model; order=nothing, ys=nothing, params=nothing, pruning=nothing, qz_criterium=nothing, Sigma_e=nothing,
+                         threads=1, library=nothing, replicate_dynare_bugs::Bool=false)
+    is_ramsey(m) || throw(KOrderError("The considered model must be a Ramsey-typed model !"))
+    so = stoch_options(m)
+    order === nothing && (order = Int(get(so, "order", 2)))
+    order >= 1 || throw(KOrderError("options_.order must be at least 1"))
+    pruning === nothing && (pruning = get(so, "pruning", false) == true)
+    qz = JDynCore.qz_criterium(m, qz_criterium)
+    order > m.max_deriv_order && throw(KOrderError("the preprocessor output only has derivatives up to order $(m.max_deriv_order)"))
+    korder_library(library)
+    Libdl.dlsym(_korder_lib[], :jdyn_korder_welfare; throw_error=false) === nothing &&
+        throw(KOrderError("the k-order library was built without k_order_welfare; rebuild it with deps/korder/build.sh"))
+    if ys === nothing
+        ys, params = steady_state(m; params=params)
+    end
+    params = Vector{Float64}(params === nothing ? m.params : params)
+    ys = Vector{Float64}(ys)
+    all(isfinite, params) || throw(KOrderError("M_.params contains NaN or Inf"))
+    sigma = Matrix{Float64}(Sigma_e === nothing ? m.Sigma_e : Sigma_e)
+    all(isfinite, sigma) || throw(KOrderError("M_.Sigma_e contains NaN or Inf"))
+    all(isfinite, ys) || throw(KOrderError("dr.ys contains NaN or Inf"))
+    beta = planner_discount(m, params)
+    order_var, _, cnt = dr_ordering(m.lead_lag_incidence)
+    nx = m.n_exo
+    yy, x0 = repeat(ys, 3), exo_steady(m)
+    nnz = Int32[]; rows = Int32[]; cols = Int32[]; vals = Float64[]
+    for o in 1:order
+        r, c, v = dynamic_sparse_derivs(m, o, yy, x0, params, ys)
+        push!(nnz, length(r)); append!(rows, Int32.(r .- 1)); append!(cols, Int32.(vec(permutedims(c .- 1)))); append!(vals, v)
+    end
+    all(isfinite, vals) || throw(KOrderError("the derivatives of the model contain NaN or Inf"))
+    po = planner_objective(m)
+    onnz = Int32[]; ocols = Int32[]; ovals = Float64[]
+    for o in 1:order
+        c, v = objective_sparse_derivs(m, o, ys, params)
+        push!(onnz, length(v)); append!(ocols, Int32.(vec(permutedims(c .- 1)))); append!(ovals, v)
+    end
+    U = objective_value(po, ys, params)
+    dr = Int32.(order_var .- 1)
+    call(sort_keys) = lock(_korder_lock) do
+        ccall(_ksym(:jdyn_korder_welfare), Ptr{Cvoid},
+              (Cint, Cint, Cint, Cint, Cint, Cint, Cint, Ptr{Float64}, Ptr{Float64}, Ptr{Float64}, Ptr{Cint},
+               Ptr{Cint}, Ptr{Cint}, Ptr{Cint}, Ptr{Float64}, Float64, Cint, Cint, Float64, Float64, Ptr{Cint}, Ptr{Cint},
+               Ptr{Float64}, Cint),
+              order, cnt.nstatic, cnt.npred, cnt.nboth, cnt.nfwrd, nx, length(params), ys, sigma, params, dr,
+              nnz, rows, cols, vals, qz, Int(pruning), threads, beta, U, onnz, ocols, ovals, sort_keys)
+    end
+    err_of(h) = unsafe_string(ccall(_ksym(:jdyn_korder_error), Cstring, (Ptr{Cvoid},), h))
+    free(h) = ccall(_ksym(:jdyn_korder_free), Cvoid, (Ptr{Cvoid},), h)
+    # strict first (Dynare's objective_m.cc asserts that every mapped derivative index is sorted); only a model that reaches the
+    # assertion is a case of the Dynare bug, and then the index is sorted unless the bug is replicated
+    h = call(0)
+    if occursin("isSorted", err_of(h))
+        if dynare_bug("korder-welfare-index-order", replicate_dynare_bugs)
+            msg = err_of(h); free(h)
+            throw(KOrderError(msg))
+        end
+        free(h)
+        h = call(1)
+    end
+    try
+        err = err_of(h)
+        isempty(err) || throw(KOrderError(err))
+        out = Dict{String,Matrix{Float64}}()
+        for i in 0:order
+            nr, nc = Ref{Cint}(0), Ref{Cint}(0)
+            ccall(_ksym(:jdyn_korder_dims), Cint, (Ptr{Cvoid}, Cstring, Ptr{Cint}, Ptr{Cint}), h, "W_$i", nr, nc)
+            a = Matrix{Float64}(undef, nr[], nc[])
+            ccall(_ksym(:jdyn_korder_copy), Cvoid, (Ptr{Cvoid}, Cstring, Ptr{Float64}), h, "W_$i", a)
+            out["W_$i"] = a
+        end
+        return out
+    finally
+        free(h)
     end
 end

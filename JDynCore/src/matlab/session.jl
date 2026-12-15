@@ -83,7 +83,7 @@ const _M_NAMES = ["param_names", "endo_names", "exo_names"]
 "M_ fields of the declaration-order counts (dr_ordering): nstatic, npred, nboth, nfwrd, nspred = npred + nboth, nsfwrd = nfwrd + nboth."
 const _M_COUNTS = ("nstatic", "npred", "nboth", "nfwrd", "nspred", "nsfwrd")
 const _M_HISTVAL = ("endo_histval", "exo_histval")
-field_names(M::HostM) = vcat(["params", "Sigma_e", "fname", "dname"], _M_SCALARS, _M_NAMES)
+field_names(M::HostM) = vcat(["params", "Sigma_e", "fname", "dname"], _M_SCALARS, collect(_M_COUNTS), _M_NAMES)
 function snapshot(M::HostM)
     s = MStruct()
     s._kind = "M_"

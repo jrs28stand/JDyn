@@ -51,6 +51,9 @@ Base.@kwdef mutable struct ParticleOptions
     cpf_weights::String = "amisanotristani"         # amisanotristani | murrayjonesparslow
     initialization::Int = 1
     initial_state_prior_std::Float64 = 0.1
+    mixture_state_variables::Int = 5                # gmf: size of the mixtures (options_.particle.mixture_*)
+    mixture_structural_shocks::Int = 1
+    mixture_measurement_shocks::Int = 1
     replicate_dynare_bugs::Bool = false             # options_.replicate_dynare_bugs (gf-weight-floor)
 end
 
@@ -71,6 +74,23 @@ mutable struct NLReducedForm
     H::Matrix{Float64}
     StateVectorMean::Vector{Float64}
     StateVectorVariance::Matrix{Float64}
+    # order 3 (Dynare's local_state_space_iteration_3 MEX file): the third-order terms, non_linear_dsge_likelihood.m
+    order::Int
+    ghxxx::Matrix{Float64}
+    ghuuu::Matrix{Float64}
+    ghxxu::Matrix{Float64}
+    ghxuu::Matrix{Float64}
+    ghxss::Matrix{Float64}
+    ghuss::Matrix{Float64}
+    function NLReducedForm(ghx, ghu, ghxx, ghuu, ghxu, ghs2, steadystate, constant, sss, mf0, mf1, Q, H, mean, var)
+        z = zeros(0, 0)
+        new(ghx, ghu, ghxx, ghuu, ghxu, ghs2, steadystate, constant, sss, mf0, mf1, Q, H, mean, var, 2, z, z, z, z, z, z)
+    end
+    function NLReducedForm(ghx, ghu, ghxx, ghuu, ghxu, ghs2, steadystate, constant, sss, mf0, mf1, Q, H, mean, var,
+                           order, ghxxx, ghuuu, ghxxu, ghxuu, ghxss, ghuss)
+        new(ghx, ghu, ghxx, ghuu, ghxu, ghs2, steadystate, constant, sss, mf0, mf1, Q, H, mean, var,
+            order, ghxxx, ghuuu, ghxxu, ghxuu, ghxss, ghuss)
+    end
 end
 
 # ---------------------------------------------------------------------------------------------------- small helpers
@@ -107,6 +127,14 @@ _finite(A) = all(isfinite, A)
 "MATLAB's `chol(X)` (upper factor from the upper triangle); `nothing` if X is not positive definite."
 function _chol_upper(X::AbstractMatrix{Float64})
     _finite(X) || return nothing
+    if octave_exact()                                   # Octave's chol: the reference dpotrf on the upper triangle
+        try
+            return ochol(X)
+        catch e
+            e isa LinearAlgebra.PosDefException && return nothing
+            rethrow()
+        end
+    end
     F = cholesky(Symmetric(X, :U); check=false)
     issuccess(F) ? Matrix(F.U) : nothing
 end
@@ -151,7 +179,7 @@ end
 
 "R factor of `qr2(A, 0)`: economy QR with a non-negative diagonal."
 function qr2_r(A::AbstractMatrix{Float64})
-    R = Matrix(qr(A).R)
+    R = octave_exact() && ref_available() ? oqr_r(A) : Matrix(qr(A).R)
     for i in 1:min(size(R)...)
         R[i, i] < 0 && (R[i, :] .*= -1)
     end
@@ -273,6 +301,11 @@ end
 function Transition(rf::NLReducedForm, N::Int)
     m, n = size(rf.ghx)
     q = size(rf.ghu, 2)
+    if rf.order == 3
+        # no workspace: iterate_law_of_motion! calls local_state_space_iteration_3 (the MEX file)
+        return Transition(rf, N, m, n, q, zeros(0, 0), zeros(0, 0), Matrix{Float64}(undef, m, N),
+                          Matrix{Float64}(undef, 0, 0), rf.state_variables_steady_state)
+    end
     size(rf.ghxx, 2) == n * n && size(rf.ghuu, 2) == q * q && size(rf.ghxu, 2) == n * q ||
         throw(NonlinearFilterError("the second-order decision rule has inconsistent dimensions"))
     G = hcat(rf.ghx, rf.ghu, 0.5 .* rf.ghxx, 0.5 .* rf.ghuu, rf.ghxu)
@@ -290,6 +323,13 @@ function iterate_law_of_motion!(tr::Transition, SV::AbstractMatrix{Float64}, eps
                                 SVp::Union{Nothing,AbstractMatrix{Float64}}=nothing)
     n, q, N, Z, ssv = tr.n, tr.q, tr.N, tr.Z, tr.ssv
     size(eps, 2) == N || throw(DimensionMismatch("iterate_law_of_motion: $(size(eps, 2)) shock columns for a workspace of $N"))
+    if tr.rf.order == 3
+        SVp === nothing || throw(NonlinearFilterError("iterate_law_of_motion: pruning is not ported at order 3 (particle.pruning with order=3)"))
+        return _iterate_order3!(tr, SV, eps)
+    end
+    if octave_exact()
+        return _iterate_mex_loops!(tr, SV, eps, SVp)
+    end
     bc = size(SV, 2) == 1 && N > 1
     o2 = n + q
     o3 = o2 + n * n
@@ -350,6 +390,95 @@ function iterate_law_of_motion!(tr::Transition, SV::AbstractMatrix{Float64}, eps
         end
     end
     out
+end
+
+"""
+Octave mode: Dynare's `local_state_space_iteration_2` MEX file (C++) loop for loop (mex/sources/local_state_space_iterations/
+local_state_space_iteration_2.cc, `ss2Iteration`): per particle and variable, the constant, then `ghx*yhat` and `ghu*eps` summed column by
+column, the quadratic terms over the upper triangle of `yhat (x) yhat` (`.5*g*y_i*y_i` on the diagonal, `g*y_i*y_j` off it, left to right) and of
+`eps (x) eps`, then `ghxu*(yhat (x) eps)`. The pruned first-order state is the formula of `tr.pr` (the MEX loops of that part assume q <= n).
+"""
+function _iterate_mex_loops!(tr::Transition, SV::AbstractMatrix{Float64}, eps::AbstractMatrix{Float64}, SVp)
+    N, m, n, q, ssv = tr.N, tr.m, tr.n, tr.q, tr.ssv
+    rf = tr.rf
+    ghx, ghu, ghxx, ghuu, ghxu, cst = rf.ghx, rf.ghu, rf.ghxx, rf.ghuu, rf.ghxu, rf.constant
+    out = tr.out
+    bc = size(SV, 2) == 1 && N > 1
+    SQ = SVp === nothing ? SV : SVp
+    bcq = size(SQ, 2) == 1 && N > 1
+    yh = Vector{Float64}(undef, n); yq = Vector{Float64}(undef, n)
+    @inbounds for j in 1:N
+        sj = bc ? 1 : j
+        sq = bcq ? 1 : j
+        for a in 1:n
+            yh[a] = SV[a, sj] - ssv[a]
+            yq[a] = SQ[a, sq] - ssv[a]
+        end
+        for v in 1:m
+            y = cst[v]
+            for c in 1:n
+                y += ghx[v, c] * yh[c]
+            end
+            for c in 1:q
+                y += ghu[v, c] * eps[c, j]
+            end
+            for a in 1:n, b in a:n
+                g = ghxx[v, (a - 1) * n + b]
+                y += a == b ? 0.5 * g * yq[a] * yq[a] : g * yq[a] * yq[b]
+            end
+            for a in 1:q, b in a:q
+                g = ghuu[v, (a - 1) * q + b]
+                y += a == b ? 0.5 * g * eps[a, j] * eps[a, j] : g * eps[a, j] * eps[b, j]
+            end
+            i = 0
+            for a in 1:n, b in 1:q
+                i += 1
+                y += ghxu[v, i] * eps[b, j] * yq[a]
+            end
+            out[v, j] = y
+        end
+    end
+    if SVp !== nothing
+        size(tr.pr, 2) == N || (tr.pr = Matrix{Float64}(undef, m, N))
+        ss = rf.steadystate
+        @inbounds for j in 1:N
+            sq = bcq ? 1 : j
+            for i in 1:m
+                s = 0.0
+                for a in 1:n
+                    s += ghx[i, a] * (SVp[a, sq] - ssv[a])
+                end
+                for a in 1:q
+                    s += ghu[i, a] * eps[a, j]
+                end
+                tr.pr[i, j] = s + ss[i]
+            end
+        end
+    end
+    out
+end
+
+"""
+Order 3, not pruned: `iterate_law_of_motion.m` calls Dynare's `local_state_space_iteration_3` MEX file (compiled unchanged into
+libjdyn_mex.so, src/mex.jl) on the deviations of the states from their steady state.
+"""
+function _iterate_order3!(tr::Transition, SV::AbstractMatrix{Float64}, eps::AbstractMatrix{Float64})
+    rf, N = tr.rf, tr.N
+    yhat = Matrix{Float64}(undef, size(SV, 1), N)
+    bc = size(SV, 2) == 1 && N > 1
+    @inbounds for j in 1:N, a in 1:size(SV, 1)
+        yhat[a, j] = SV[a, bc ? 1 : j] - tr.ssv[a]
+    end
+    y = try
+        mex_call("local_state_space_iteration_3", 1, yhat, Matrix{Float64}(eps), rf.ghx, rf.ghu, rf.ghxx, rf.ghuu, rf.ghxu,
+                 reshape(rf.ghs2, :, 1), rf.ghxxx, rf.ghuuu, rf.ghxxu, rf.ghxuu, rf.ghxss, rf.ghuss, reshape(rf.steadystate, :, 1),
+                 1.0, false)[1]
+    catch e
+        e isa MexError && throw(NonlinearFilterError("local_state_space_iteration_3: $(e.msg)"))
+        rethrow()
+    end
+    copyto!(tr.out, y)
+    tr.out
 end
 
 "Observables at the given states with zero shocks (Dynare's measurement_equations)."
@@ -1157,6 +1286,241 @@ function nonlinear_kalman_filter(rf::NLReducedForm, Y::AbstractMatrix{Float64}, 
     -_ssum(@view lik[start:end]), lik, false
 end
 
+
+# ---------------------------------------------------------------------------------------------------- Gaussian mixture filter
+"Sequential row sums, as Octave's sum(X, 2)."
+function _seq_rowsum(X::AbstractMatrix{Float64})
+    out = zeros(size(X, 1))
+    @inbounds for j in axes(X, 2), i in axes(X, 1)
+        out[i] += X[i, j]
+    end
+    out
+end
+
+"""
+`probability.m`'s `likelihood` (with its 1e-99) of the columns of `X` under every component N(mu[:,k], sqrtP[:,:,k] sqrtP[:,:,k]'):
+`M x N`.
+"""
+function _gm_likelihood(mu::AbstractMatrix{Float64}, sqrtP::AbstractArray{Float64,3}, X::AbstractMatrix{Float64})
+    M = size(mu, 2)
+    L = Matrix{Float64}(undef, M, size(X, 2))
+    for k in 1:M
+        L[k, :] = probability2(mu[:, k], sqrtP[:, :, k], X)       # exp(-0.5 sum(foo.^2)) / abs(normfact prod(diag(S))) + 1e-99
+    end
+    L
+end
+
+"The mixture density `C` of `probability.m` (`prior*likelihood + 1e-99`) at the columns of X."
+function _gm_density(mu, sqrtP, weights::AbstractVector{Float64}, X)
+    L = _gm_likelihood(mu, sqrtP, X)
+    out = zeros(size(X, 2))
+    @inbounds for j in axes(L, 2)
+        s = 0.0
+        for k in axes(L, 1)
+            s += weights[k] * L[k, j]
+        end
+        out[j] = s + 1e-99
+    end
+    out
+end
+
+"""
+`gaussian_mixture_densities.m`: incremental weights (likelihood x prior / proposal) of the particles, the prior and the proposal being
+Gaussian mixtures.
+"""
+function gaussian_mixture_densities(obs, MuPrior, SqrtPPrior, WPrior, MuPost, SqrtPPost, WPost, particles, sqrtH, rf::NLReducedForm)
+    prior = _gm_density(MuPrior, SqrtPPrior, WPrior, particles)
+    proposal = _gm_density(MuPost, SqrtPPost, WPost, particles)
+    likelihood = probability2(Vector{Float64}(obs), sqrtH, measurement_equations(particles, rf))
+    likelihood .* prior ./ proposal
+end
+
+"""
+`gaussian_mixture_filter_bank.m` (sigma-point proposals, cubature or unscented): the Gaussian prior and posterior components of one
+mixture component, with their weights.
+"""
+function gaussian_mixture_filter_bank(rf::NLReducedForm, obs, mu, sqrtP, weight, ss_mu, ss_sqrtP, ss_weight, os_weight, H, Hc, normfactO,
+                                      opts::ParticleOptions)
+    mf0, mf1 = rf.mf0, rf.mf1
+    n, p, q = length(mf0), length(mf1), size(rf.Q, 1)
+    pa = opts.proposal_approximation
+    local nodes3, w3, wc3
+    if pa == "cubature"
+        nodes3, w3 = spherical_radial_sigma_points(n + q)
+        wc3 = w3
+    elseif pa == "unscented"
+        nodes3, w3, wc3 = unscented_sigma_points(n + q, opts.unscented_alpha, opts.unscented_beta, opts.unscented_kappa)
+    elseif pa == "montecarlo"
+        throw(NonlinearFilterError("The montecarlo approximation for the proposal is not implemented."))
+    else
+        throw(NonlinearFilterError("This approximation for the proposal is unknown."))
+    end
+    ox = octave_exact()
+    mm(A, B; tb::Bool=false) = ox ? omtimes(A, B; tb=tb) : (tb ? A * B' : A * B)       # Octave's operators in Octave mode
+    eps = mm(ss_sqrtP, nodes3[:, n+1:n+q]; tb=true) .+ ss_mu
+    sv = mm(sqrtP, nodes3[:, 1:n]; tb=true) .+ mu
+    tr = Transition(rf, size(sv, 2))
+    iterate_law_of_motion!(tr, sv, eps)
+    tmp = tr.out
+    tS, tO = tmp[mf0, :], tmp[mf1, :]
+    local PSM, POM, PSV, SVM, SVVSR, iPOV, sqrdet, PE
+    if pa == "cubature"
+        PSM = _seq_rowsum(tS .* w3)
+        POM = _seq_rowsum(tO .* w3)
+        dState = (tS .- PSM)' .* sqrt(w3)
+        dObs = (tO .- POM)' .* sqrt(w3)
+        PSV = ox ? omtimes(dState, dState; ta=true, same=true) : dState' * dState
+        big = vcat(hcat(dObs, dState), hcat(Hc, zeros(p, n)))
+        mat = Matrix(qr2_r(big)')
+        POVSR = mat[1:p, 1:p]
+        COSSR = mat[p+1:p+n, 1:p]
+        SVVSR = mat[p+1:p+n, p+1:p+n]
+        iPOVSR = ox ? oinv(POVSR) : inv(POVSR)
+        iPOV = ox ? omtimes(iPOVSR, iPOVSR; ta=true, same=true) : iPOVSR' * iPOVSR
+        sqrdet = 1 / sqrt(ox ? octave_inv_det_rcond(iPOV, false)[2] : det(iPOV))
+        PE = reshape(obs .- POM, :, 1)
+        SVM = PSM .+ vec(mm(mm(COSSR, iPOVSR), PE))
+    else
+        PSM = vec(mm(tS, reshape(w3, :, 1)))
+        POM = vec(mm(tO, reshape(w3, :, 1)))
+        dState = tS .- PSM
+        dObs = tO .- POM
+        PSV = mm(dState .* wc3', dState; tb=true)
+        POV = mm(dObs .* wc3', dObs; tb=true) + H
+        PSOC = mm(dState .* wc3', dObs; tb=true)
+        if ox
+            _, dt, _ = octave_inv_det_rcond(POV, false)
+            sqrdet = sqrt(dt)
+            iPOV = oinv(POV)
+        else
+            sqrdet = sqrt(det(POV))
+            iPOV = inv(POV)
+        end
+        PE = reshape(obs .- POM, :, 1)
+        K = mm(PSOC, iPOV)
+        SVM = PSM .+ vec(mm(K, PE))
+        SVV = PSV - mm(mm(K, POV), K; tb=true)
+        SVV = 0.5 .* (SVV + SVV')
+        SVVSR = Matrix(reduced_rank_cholesky(SVV)')
+    end
+    # exp(-0.5*PE'*iPOV*PE) = (PE' * iPOV) * PE
+    quad = ox ? omtimes(omtimes(PE, iPOV; ta=true), PE)[1] : (PE' * iPOV * PE)[1]
+    dlik = exp(-0.5 * quad) / abs(normfactO * sqrdet) + 1e-99
+    WPrior = weight * ss_weight
+    PSM, Matrix(reduced_rank_cholesky(PSV)'), WPrior, SVM, SVVSR, WPrior * os_weight * dlik
+end
+
+"""
+    gaussian_mixture_filter(rf, Y, start, opts, stream) -> (LIK, lik, complex)
+
+`gaussian_mixture_filter.m` (`filter_algorithm = gmf`): the state density is a mixture of `mixture_state_variables` Gaussians; each
+component (times the structural-shock mixture) goes through a sigma-point Kalman step (`proposal_approximation`), the resulting
+posterior mixture is integrated by sigma points (`distribution_approximation` cubature or unscented), and `mixture_state_variables`
+components are drawn by resampling. Dynare does not reseed the generator for this filter: `stream` should continue the run's stream.
+"""
+function gaussian_mixture_filter(rf::NLReducedForm, Y::AbstractMatrix{Float64}, start::Int, opts::ParticleOptions, stream::ParticleStream)
+    opts.pruning && throw(NonlinearFilterError("gaussian_mixture_filter: pruning is not yet implemented."))
+    da = opts.distribution_approximation
+    da == "montecarlo" && throw(Unsupported("gaussian_mixture_filter with distribution_approximation=montecarlo (importance sampling and the EM fit of the mixture) is not implemented"))
+    T = size(Y, 2)
+    mf0, mf1 = rf.mf0, rf.mf1
+    n, p, q = length(mf0), length(mf1), size(rf.Q, 1)
+    G = opts.mixture_state_variables
+    local nodes, weights
+    if da == "cubature"
+        nodes, w1 = spherical_radial_sigma_points(n)
+        weights = fill(w1, size(nodes, 1))
+    elseif da == "unscented"
+        nodes, weights, _ = unscented_sigma_points(n, opts.unscented_alpha, opts.unscented_beta, opts.unscented_kappa)
+    else
+        throw(NonlinearFilterError("This approximation for the distribution is unknown."))
+    end
+    Q = rf.Q
+    if isempty(rf.H)
+        H, Hc = zeros(1, 1), zeros(1, 1)
+    else
+        H = rf.H
+        H == Diagonal(diag(H)) || throw(Unsupported("gaussian_mixture_filter with correlated measurement errors: Dynare takes sqrt(H) element by element (complex numbers); not reproduced"))
+        Hc = Matrix(reduced_rank_cholesky(H)')
+    end
+    sqrtH = sqrt.(H)
+    Qc = Matrix(reduced_rank_cholesky(Q)')
+    StateWeights = fill(1.0 / G, G)
+    temp = Matrix(reduced_rank_cholesky(rf.StateVectorVariance)')
+    offs = [-(G - 1) / 2 + k for k in 0:G-1]
+    StateMu = rf.StateVectorMean .+ (diag(temp) * offs') ./ 10
+    StateSqrtP = Array{Float64,3}(undef, n, n, G)
+    for g in 1:G
+        StateSqrtP[:, :, g] = temp ./ sqrt(G)
+    end
+    mix = opts.mixture_structural_shocks
+    local SSMu, SSW, SSSqrt
+    if mix == 0
+        SSMu = Qc * zeros(q, 1)
+        SSW = [1.0]
+        SSSqrt = reshape(copy(Qc), q, q, 1)
+    else
+        pa = opts.proposal_approximation
+        local nd
+        if pa == "cubature"
+            nd, w1 = spherical_radial_sigma_points(q)
+            SSW = fill(w1, size(nd, 1))
+        elseif pa == "unscented"
+            nd, SSW, _ = unscented_sigma_points(q, opts.unscented_alpha, opts.unscented_beta, opts.unscented_kappa)
+        elseif pa == "montecarlo"
+            throw(NonlinearFilterError("The montecarlo approximation for the proposal is not implemented."))
+        else
+            throw(NonlinearFilterError("This approximation for the proposal is unknown."))
+        end
+        SSMu = Qc * nd'
+        I0 = length(SSW)
+        SSSqrt = Array{Float64,3}(undef, q, q, I0)
+        for i in 1:I0
+            SSSqrt[:, :, i] = mix == 1 ? Qc : Qc ./ sqrt(SSW[i])
+        end
+    end
+    I = length(SSW)
+    Gp = G * I
+    Gs = Gp
+    SampleWeights = fill(1.0 / Gs, Gs)
+    WPrior = zeros(Gp)
+    MuPrior = zeros(n, Gp)
+    SqrtPPrior = zeros(n, n, Gp)
+    WPost = zeros(Gs)
+    MuPost = zeros(n, Gs)
+    SqrtPPost = zeros(n, n, Gs)
+    const_lik = (2 * pi)^(0.5 * p)
+    lik = fill(NaN, T)
+    c = Vector{Float64}(undef, Gs); idx = Vector{Int}(undef, Gs)
+    for t in 1:T
+        obs = Vector{Float64}(Y[:, t])
+        for i in 1:I, g in 1:G
+            gp = g + (i - 1) * G
+            MuPrior[:, gp], SqrtPPrior[:, :, gp], WPrior[gp], MuPost[:, gp], SqrtPPost[:, :, gp], WPost[gp] =
+                gaussian_mixture_filter_bank(rf, obs, StateMu[:, g], StateSqrtP[:, :, g], StateWeights[g], SSMu[:, i], SSSqrt[:, :, i],
+                                             SSW[i], 1.0, H, Hc, const_lik, opts)
+        end
+        WPrior = WPrior ./ _ssum(WPrior)
+        WPost = WPost ./ _ssum(WPost)
+        for i in 1:Gs
+            particles = MuPost[:, i] .+ SqrtPPost[:, :, i] * nodes'
+            IW = gaussian_mixture_densities(obs, MuPrior, SqrtPPrior, WPrior, MuPost, SqrtPPost, WPost, particles, sqrtH, rf)
+            SampleWeights[i] = _ssum(WPost[i] .* weights .* IW)
+        end
+        tot = _ssum(SampleWeights)
+        lik[t] = log(tot)
+        SampleWeights ./= tot
+        order = sortperm(vec(stream_rand(stream, 1, Gs)); alg=MergeSort)[1:G]
+        resample_indices!(idx, c, SampleWeights, opts, stream)
+        sel = idx[order]
+        StateMu = MuPost[:, sel]
+        StateSqrtP = SqrtPPost[:, :, sel]
+        StateWeights = fill(1.0 / G, G)
+    end
+    -_ssum(@view lik[start:end]), lik, false
+end
+
 "Dynare's filter_algorithm names."
 const NONLINEAR_FILTERS = Dict{String,Function}("sis" => sequential_importance_particle_filter, "apf" => auxiliary_particle_filter,
-    "cpf" => conditional_particle_filter, "gf" => gaussian_filter, "nlkf" => nonlinear_kalman_filter)
+    "cpf" => conditional_particle_filter, "gf" => gaussian_filter, "nlkf" => nonlinear_kalman_filter,
+    "gmf" => gaussian_mixture_filter)
