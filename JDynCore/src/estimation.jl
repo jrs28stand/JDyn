@@ -607,7 +607,7 @@ const _HONOURED_EST = Set(["datafile", "xls_sheet", "xls_range", "first_date", "
     "convergence.geweke.geweke_interval", "convergence.geweke.taper_steps", "convergence.rafterylewis.indicator", "convergence.rafterylewis.qrs",
     "convergence.brooksgelman.plotrows", "additional_optimizer_steps", "no_init_estimation_check_first_obs",
     "mh_initialize_from_previous_mcmc.status", "mh_initialize_from_previous_mcmc.directory", "mh_initialize_from_previous_mcmc.record",
-    "mh_initialize_from_previous_mcmc.prior",
+    "mh_initialize_from_previous_mcmc.prior", "estimate_initial_states_endogenous_prior",
     # read through the statement's options_ (stoch_options): first_order's QZ threshold, steady-state solver and AIM switch; the smoother's singularity rule
     "qz_zero_threshold", "solve_algo", "aim_solver", "use_univariate_smoother_if_singularity_is_detected"])
 # preprocessor option names -> the names used here
@@ -621,7 +621,8 @@ const _EST_DEFAULTS = Dict{String,Any}("analytic_derivation" => false, "analytic
     "use_univariate_filters_if_singularity_is_detected" => true, "rescale_prediction_error_covariance" => false,
     "cova_compute" => 1, "mh_conf_sig" => 0.9, "optim_opt" => "", "gstep" => (1e-2, 1.0), "Harvey_scale_factor" => 10.0,
     "lyapunov_complex_threshold" => 1e-15, "qz_criterium" => nothing, "heteroskedastic_filter" => false,
-    "lyapunov_db" => false, "lyapunov_srs" => false, "lyapunov_doubling_tol" => 1e-16, "lyapunov_fp" => false, "lyapunov_fixed_point_tol" => 1e-10)
+    "lyapunov_db" => false, "lyapunov_srs" => false, "lyapunov_doubling_tol" => 1e-16, "lyapunov_fp" => false, "lyapunov_fixed_point_tol" => 1e-10,
+    "estimate_initial_states_endogenous_prior" => false)
 
 _est_flag(v) = !(v === false || v === 0 || v === 0.0 || v === nothing || v == "")
 
@@ -773,6 +774,26 @@ function Estimation(m::Model; data=nothing, allow_unsupported::Bool=false, state
         throw(EstimationError("the mh_tune_jscale and mh_jscale options are incompatible"))
     end
     get(opts, "posterior_sampling_method", "random_walk_metropolis_hastings") == "slice" && opts["prior_trunc"] == 0 && (opts["prior_trunc"] = 1e-10)
+    opts["estimate_initial_states_endogenous_prior"] = _est_flag(opts["estimate_initial_states_endogenous_prior"])
+    if opts["estimate_initial_states_endogenous_prior"]
+        # dynare_estimation_init.m lines 95-107
+        opts["analytic_derivation"] && throw(EstimationError("estimation option conflict: estimate_initial_states_endogenous_prior isn't available for analytic_derivation"))
+        get(opts, "posterior_sampling_method", "random_walk_metropolis_hastings") == "slice" ||
+            throw(EstimationError("Init state estimation with endogenous prior is only compatible with slice sampler"))
+        opts["Harvey_scale_factor"] = 0.0
+        opts["lik_init"] = 2
+        # what was compared with Dynare 7.2 (test/test_o1.jl): the multivariate filter on a level model; the rest is refused, not run unchecked
+        for (what, bad) in (("loglinear", _est_flag(opts["loglinear"])), ("conditional_likelihood", _est_flag(get(opts, "conditional_likelihood", false))),
+                            ("dsge_var", haskey(m.ip, "dsge_prior_weight")),
+                            ("heteroskedastic_filter", _est_flag(opts["heteroskedastic_filter"])),
+                            ("kalman_algo other than 0 or 1", !(opts["kalman_algo"] in (0, 1))),
+                            ("diffuse_filter", _est_flag(opts["diffuse_filter"])), ("endogenous_prior", opts["endogenous_prior"]),
+                            ("order other than 1", _est_order(raw) != 1),
+                            ("a filter_initial_state block", !isempty(_statements_of(m, "filter_initial_state"))),
+                            ("occbin constraints", !isempty(m.occbin_constraints)))
+            bad && throw(EstimationError("estimate_initial_states_endogenous_prior with $what is not supported: the estimated initial states are only compared with Dynare 7.2 for level models with the multivariate Kalman filter"))
+        end
+    end
     if _est_flag(opts["diffuse_filter"]) || opts["kalman_algo"] in (3, 4)
         opts["lik_init"] == 2 && throw(EstimationError("options diffuse_filter, lik_init and/or kalman_algo have contradictory settings"))
         opts["lik_init"] = 3
@@ -799,6 +820,7 @@ function Estimation(m::Model; data=nothing, allow_unsupported::Bool=false, state
     end
     opts["qz_criterium"] = qz
     opts["Harvey_scale_factor"] = Float64(solver_option(m, "Harvey_scale_factor", opts["Harvey_scale_factor"]))
+    opts["estimate_initial_states_endogenous_prior"] && (opts["Harvey_scale_factor"] = 0.0)
     opts["lyapunov_complex_threshold"] = Float64(solver_option(m, "lyapunov_complex_threshold", opts["lyapunov_complex_threshold"]))
     opts["lyapunov_db"] = _est_flag(opts["lyapunov_db"]); opts["lyapunov_srs"] = _est_flag(opts["lyapunov_srs"])
     opts["lyapunov_fp"] = _est_flag(opts["lyapunov_fp"])
@@ -815,7 +837,7 @@ function Estimation(m::Model; data=nothing, allow_unsupported::Bool=false, state
     end
     obs_decl = Int[m.ie[v] for v in varobs]
     est = Estimation(m, opts, varobs, obs_decl, String[], Float64[], Float64[], Float64[], Prior(Int[], Float64[], Float64[]),
-                     Float64[], 0, (vx=Any[], vn=Any[], cx=Any[], cn=Any[], p=Any[]), zeros(0, 0), zeros(0, 0), zeros(0, 0), zeros(0, 0), Tuple{Int,Int}[], zeros(0, 0), Tuple{Int,Int}[],
+                     Float64[], 0, (vx=Any[], vn=Any[], cx=Any[], cn=Any[], i=Any[], p=Any[]), zeros(0, 0), zeros(0, 0), zeros(0, 0), zeros(0, 0), Tuple{Int,Int}[], zeros(0, 0), Tuple{Int,Int}[],
                      Int[], Int[], Int[], Int[], Int[], Int[], trues(0), nothing, zeros(0, 0), zeros(0, 0), 0, nothing, 1,
                      unsupported, "", "", 0, nothing, nothing)
     _setup_parameters!(est)
@@ -936,8 +958,18 @@ function _setup_parameters!(est::Estimation)
             throw(EstimationError("estimated_params entry not supported: $e"))
         end
     end
-    est.groups = (vx=vx, vn=vn, cx=cx, cn=cn, p=p)
-    ordered = vcat(vx, vn, cx, cn, p)
+    # dynare_estimation_init.m lines 107-122 (estimate_initial_states_endogenous_prior): one 'init <state>' parameter per state variable, in the
+    # decision rule's order (oo_.dr.state_var), initialised at the steady state, flat (uniform) prior on [-1e8, 1e8]
+    ini = Any[]
+    if est.options["estimate_initial_states_endogenous_prior"]
+        ys0, _ = steady_state(m)
+        for k in dr_ordering(m.lead_lag_incidence)[2]
+            push!(ini, (Dict{String,Any}("init_val" => Float64(ys0[k]), "lower_bound" => -Inf, "upper_bound" => Inf, "prior_distribution" => 5,
+                                         "mean" => NaN, "std" => NaN, "p3" => -1e8, "p4" => 1e8, "jscale" => NaN), k, "init $(m.endo_names[k])"))
+        end
+    end
+    est.groups = (vx=vx, vn=vn, cx=cx, cn=cn, i=ini, p=p)
+    ordered = vcat(vx, vn, cx, cn, ini, p)
     est.names = String[o[3] for o in ordered]
     get_(key) = Float64[_num(est, o[1][key]) for o in ordered]
     init, lb, ub = get_("init_val"), get_("lower_bound"), get_("upper_bound")
@@ -1094,6 +1126,9 @@ function _calibrated_values(est::Estimation)
     end
     for (_, (k1, k2), _) in est.groups.cn
         out[o+1] = est.corrME0[k1, k2]; o += 1
+    end
+    for _ in est.groups.i
+        o += 1                                  # an 'init' parameter has no calibrated value (NaN)
     end
     for (_, k, _) in est.groups.p
         out[o+1] = m.params[k]; o += 1
@@ -1522,6 +1557,16 @@ function _dsge_likelihood_body(est::Estimation, theta::AbstractVector; bounds=(e
         o["lik_init"] == 3 && throw(EstimationError("filter_initial_state with the diffuse filter is not supported (Dynare 7.2 applies the transition matrix twice to the prescribed state there)"))
         a = T * a0[r]
     end
+    a_tm0 = nothing
+    if !isempty(est.groups.i)
+        # set_Kalman_starting_values.m with M_.endo_initial_state.status (estimate_initial_states_endogenous_prior): the estimated initial states
+        # (the 'init' entries of the parameter vector) are the period-0 state; a_0_given_tm0 is kept for init_state_endogenous_prior.m
+        with_lik === false || throw(EstimationError("the per-observation likelihood with estimated initial states is not supported"))
+        a0i = _init_state_deviation(est, theta, ys)
+        a_tm0 = zeros(mm)
+        a_tm0[est.restrict_columns] = a0i[est.state_var]
+        a = oct ? vec(omtimes(T, a0i[r])) : T * a0i[r]
+    end
     pre = o["presample"]
     kt, rt = o["kalman_tol"], o["riccati_tol"]
     di_all = est.data_index
@@ -1654,6 +1699,13 @@ function _dsge_likelihood_body(est::Estimation, theta::AbstractVector; bounds=(e
     # dsge_likelihood.m: DLIK = [-lnprior; lik(:)], where lik is the (period, observable) matrix of the univariate filter
     # (with_lik = :opg, newrat's outer-product Hessian); with_lik = true gives the per-period terms
     contrib = with_lik === false ? Float64[] : (with_lik === :opg && likm !== nothing && dp == 0) ? vec(likm[pre+1:end, :]) : vcat(dlik, lik)[pre+1:end]
+    if a_tm0 !== nothing
+        # dsge_likelihood.m: fval = likelihood - lnpriorendoinitstate - (lnprior - lnpriorinitstate): the declared prior of the 'init' parameters is
+        # replaced by the endogenous prior of the initial state
+        est.prior_restrictions === nothing || throw(EstimationError("prior_restrictions with estimated initial states is not supported"))
+        lnendo, lninit = _init_state_endogenous_prior(est, a_tm0, T, R, Q, theta)
+        return LIK - lnendo - (lnprior - lninit), 0, 0.0, -LIK, lnprior, contrib
+    end
     if o["endogenous_prior"]
         # dsge_likelihood.m: endogenous_prior.m on the data from the last missing observation (stationary models only)
         o["lik_init"] == 1 || throw(EstimationError("Endogenous prior not supported with non-stationary models"))

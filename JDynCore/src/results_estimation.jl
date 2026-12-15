@@ -227,10 +227,13 @@ end
 "The estimated parameters as Dynare names them in oo_: (group, field name, position in theta), group by group."
 function _slots(est::Estimation)
     m, g = est.model, est.groups
-    nvx, nvn, ncx, ncn = length(g.vx), length(g.vn), length(g.cx), length(g.cn)
+    nvx, nvn, ncx, ncn, ni = length(g.vx), length(g.vn), length(g.cx), length(g.cn), length(g.i)
     out = Tuple{String,String,Int}[]
     for (i, (_, k, _)) in enumerate(g.p)
-        push!(out, ("parameters", m.param_names[k], nvx + nvn + ncx + ncn + i))
+        push!(out, ("parameters", m.param_names[k], nvx + nvn + ncx + ncn + ni + i))
+    end
+    for (i, (_, k, _)) in enumerate(g.i)                       # oo_.<field>.init_state.<variable> (estimated initial states)
+        push!(out, ("init_state", m.endo_names[k], nvx + nvn + ncx + ncn + i))
     end
     for (i, (_, k, _)) in enumerate(g.vx)
         push!(out, ("shocks_std", m.exo_names[k], i))

@@ -157,8 +157,8 @@ function sampler_options(method::AbstractString, spec=nothing; warn::Bool=true)
     end
     if method == SLICE
         opts["mode"] !== nothing && !isempty(opts["mode"]) && (opts["rotated"] = 1.0; opts["WR"] = nothing)
-        (_est_flag(opts["draw_init_state_from_smoother"]) || _est_flag(opts["draw_init_state_with_rotated_slice"])) &&
-            throw(EstimationError("slice: draw_init_state_from_smoother / draw_init_state_with_rotated_slice act on estimated initial states, which JDyn does not support"))
+        _est_flag(opts["draw_init_state_with_rotated_slice"]) &&
+            throw(EstimationError("slice: draw_init_state_with_rotated_slice (rotated_slice_sampler.m with estimated initial states, get_init_state_prior.m) is not supported"))
         (_est_flag(opts["maximize"]) || _est_flag(opts["maximize_using_mh_bounds"])) &&
             throw(EstimationError("slice: the maximize options (an optimiser in place of the slice draws) are not implemented"))
         _est_flag(opts["fast_likelihood_evaluation_for_rejection"]) &&
@@ -457,9 +457,22 @@ One iteration of Dynare's univariate slice sampler (`slice_sampler.m`) through e
 posterior kernel (-Inf where it is not defined), [lb, ub] the sampling box, `W1` the initial interval widths, `r` the random
 source. Returns `(theta, fxsim, neval, use_prior_draws)`.
 """
-function slice_iteration(logpost, theta0::AbstractVector, lb, ub, W1, r, prior_draw_fn, use_prior_draws::Bool, last_posterior)
+function slice_iteration(logpost, theta0::AbstractVector, lb, ub, W1, r, prior_draw_fn, use_prior_draws::Bool, last_posterior;
+                         init_states=nothing, replicate_bugs::Bool=false)
     theta = Float64.(theta0)
     npar = length(theta)
+    # estimated initial states (`estimate_initial_states_endogenous_prior`, src/init_states.jl): the box is closed on the 'init' parameters (the
+    # slice steps do not move them), every trial point goes through set_init_state and the states are drawn from the smoother
+    endo = init_states !== nothing
+    icheck = false
+    idx0 = 1
+    ys0 = Float64[]
+    if endo
+        lb = Float64.(collect(lb)); ub = Float64.(collect(ub))
+        idx0 = isempty(init_states.index) ? 1 : init_states.index[1]
+        lb[init_states.index] = theta[init_states.index]      # thetaprior(index_init_state,:) = theta(index_init_state)
+        ub[init_states.index] = theta[init_states.index]
+    end
     neval = zeros(npar)
     fxsim = NaN
     if use_prior_draws
@@ -493,9 +506,11 @@ function slice_iteration(logpost, theta0::AbstractVector, lb, ub, W1, r, prior_d
         neval[it] = 0
         W = W1[it]
         xold = theta[it]
+        th0 = copy(theta)
         XLB, XUB = lb[it], ub[it]
         XLB == XUB && continue
         fxold = logpost(theta)
+        endo && (ys0 = ys_of(init_states, theta))
         if !isfinite(fxold)
             @info "slice_sampler:: Iteration $it started with bad parameter set (fval is inf or nan)"
             icount = 0
@@ -515,17 +530,25 @@ function slice_iteration(logpost, theta0::AbstractVector, lb, ub, W1, r, prior_d
         R = min(XUB, L + W)
         while L > XLB
             theta[it] = L
+            if endo; th0[it] = L; (theta, icheck) = set_init_state(init_states, th0, ys0); end
             fxl = logpost(theta)
             neval[it] += 1
             fxl <= Z && break
             L = max(XLB, L - W)
             if neval[it] > 30
                 L = XLB; theta[it] = L
+                if endo
+                    # slice_sampler.m (Dynare 7.2) calls set_init_state(theta0, varargin{3:end}) without ys0 here and in the loop below, so
+                    # the arguments shift and Octave stops with an error; ys0 is passed (a believed Dynare bug, see docs/O1_PROGRESS.md)
+                    @warn "slice sampler with estimated initial states: Dynare 7.2's slice_sampler.m omits ys0 in set_init_state after 30 evaluations of the left end (Octave stops with an error there); JDyn passes ys0" maxlog=1
+                    th0[it] = L; theta, icheck = set_init_state(init_states, th0, ys0)
+                end
                 fxl = logpost(theta)
                 icount = 0
                 while (isinf(fxl) || isnan(fxl)) && icount < 300
                     icount += 1
                     L += sqrt(eps()); theta[it] = L
+                    if endo; th0[it] = L; (theta, icheck) = set_init_state(init_states, th0, ys0); end
                     fxl = logpost(theta)
                 end
             end
@@ -533,17 +556,20 @@ function slice_iteration(logpost, theta0::AbstractVector, lb, ub, W1, r, prior_d
         neval1 = neval[it]
         while R < XUB
             theta[it] = R
+            if endo; th0[it] = R; (theta, icheck) = set_init_state(init_states, th0, ys0); end
             fxr = logpost(theta)
             neval[it] += 1
             fxr <= Z && break
             R = min(XUB, R + W)
             if neval[it] > neval1 + 30
                 R = XUB; theta[it] = R
+                if endo; th0[it] = R; (theta, icheck) = set_init_state(init_states, th0, ys0); end
                 fxr = logpost(theta)
                 icount = 0
                 while (isinf(fxr) || isnan(fxr)) && icount < 300
                     icount += 1
                     R -= sqrt(eps()); theta[it] = R
+                    if endo; th0[it] = R; (theta, icheck) = set_init_state(init_states, th0, ys0); end
                     fxr = logpost(theta)
                 end
             end
@@ -553,6 +579,7 @@ function slice_iteration(logpost, theta0::AbstractVector, lb, ub, W1, r, prior_d
             u = rand(r)
             xsim = L + u * (R - L)
             theta[it] = xsim
+            if endo; th0[it] = xsim; (theta, icheck) = set_init_state(init_states, th0, ys0); end
             fxsim = logpost(theta)
             neval[it] += 1
             xsim > xold ? (R = xsim) : (L = xsim)
@@ -569,6 +596,15 @@ function slice_iteration(logpost, theta0::AbstractVector, lb, ub, W1, r, prior_d
             fxsim = fxold
             @info "SLICE: posterior density is infinite. Reset values at initial ones."
         end
+        if endo && icheck
+            theta, fxsim, neval_init = draw_init_state(init_states, (false, 1), theta, fxsim, r)
+            neval[idx0] += neval_init
+            if isinf(fxsim) || isnan(fxsim)
+                theta[it] = xold
+                fxsim = fxold
+                @info "SLICE: posterior density is infinite. Reset values at initial ones."
+            end
+        end
     end
     if any(islow)
         fxsim = logpost(theta)
@@ -582,6 +618,7 @@ function slice_iteration(logpost, theta0::AbstractVector, lb, ub, W1, r, prior_d
                 mine = prior_draw_fn()
                 cand[islow] = mine[islow]
                 if all(cand[islow] .>= lb[islow]) && all(cand[islow] .<= ub[islow])
+                    endo && (cand = draw_init_state(init_states, true, cand, NaN, r)[1])
                     itest = logpost(cand)
                     isfinite(itest) && break
                 end
@@ -593,6 +630,10 @@ function slice_iteration(logpost, theta0::AbstractVector, lb, ub, W1, r, prior_d
         if ilogpo2 > Z1
             theta = best; fxsim = ilogpo2
         end
+    end
+    if endo
+        theta, fxsim, neval_init = draw_init_state(init_states, (false, 5), theta, fxsim, r)
+        neval[idx0] += neval_init
     end
     theta, fxsim, neval, use_prior_draws
 end

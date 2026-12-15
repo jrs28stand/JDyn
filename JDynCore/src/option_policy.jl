@@ -76,7 +76,8 @@ end
 _promote!("estimation", ["fast_kalman_filter", "conditional_likelihood.status", "convergence.geweke.geweke_interval", "convergence.geweke.taper_steps",
                          "convergence.rafterylewis.indicator", "convergence.rafterylewis.qrs", "convergence.brooksgelman.plotrows", "additional_optimizer_steps", "no_init_estimation_check_first_obs",
                          "lyapunov_db", "lyapunov_srs", "lyapunov_doubling_tol", "lyapunov_fp", "lyapunov_fixed_point_tol", "mh_initialize_from_previous_mcmc.status",
-                         "mh_initialize_from_previous_mcmc.directory", "mh_initialize_from_previous_mcmc.record", "mh_initialize_from_previous_mcmc.prior"])
+                         "mh_initialize_from_previous_mcmc.directory", "mh_initialize_from_previous_mcmc.record", "mh_initialize_from_previous_mcmc.prior",
+                         "estimate_initial_states_endogenous_prior"])
 
 # evaluate_planner_objective(ramsey.periods=, ramsey.drop=): the simulation of the unconditional welfare above order 2 (src/optimal_policy.jl)
 _promote!("evaluate_planner_objective", ["ramsey.periods", "ramsey.drop"])

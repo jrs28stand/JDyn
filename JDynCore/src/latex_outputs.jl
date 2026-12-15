@@ -120,3 +120,193 @@ function _register_latex_outputs!()
     nothing
 end
 _register_latex_outputs!()
+
+# ------------------------------------------------------------------------------------------------ dyn_latex_table.m and its callers
+_tex_maxlen(strs) = isempty(strs) ? 0 : maximum(length, strs)
+
+"The TeX names of the endogenous (`kind = :endo`) or exogenous (`:exo`) variables of the model (`M_.endo_names_tex`, `M_.exo_names_tex`)."
+function _tex_var_names(m::Model, kind::Symbol)
+    names, raw = kind === :endo ? (m.endo_names, m.raw["endogenous"]) : (m.exo_names, m.raw["exogenous"])
+    String[(i = findfirst(==(v), String[String(r["name"]) for r in raw]); i === nothing ? v : String(get(raw[i], "texName", v))) for v in names]
+end
+
+"""
+`dyn_latex_table(M_, options_, title, LaTeXtitle, headers, labels, values, label_width, val_width, val_precis[, optional_header])`: the longtable
+`<fname>/latex/<fname>_<LaTeXtitle>.tex`, text and column widths as Dynare's (`caller` is the routine named in the first line). The caller tests
+`noprint`. `header_cols_one` is true where Dynare's `headers` is a row cell array (the multicolumn of the footer then spans `size(headers, 1) = 1`).
+"""
+function dyn_latex_table(m::Model, title::AbstractString, latex_title::AbstractString, headers::AbstractVector{<:AbstractString},
+                         labels::AbstractVector{<:AbstractString}, values::AbstractMatrix, label_width, val_width, val_precis::Integer;
+                         optional_header=nothing, caller::AbstractString="disp_th_moments", header_cols_one::Bool=false)
+    length(headers) < 2 && throw(ArgumentError("headers length must be >= 2"))
+    dd(xs) = (all(x -> startswith(x, "\$"), xs) && all(x -> endswith(x, "\$"), xs)) ? String[x[nextind(x, 1):prevind(x, lastindex(x) + 1)] for x in xs] : String.(xs)
+    labels = dd(labels)
+    headers = dd(headers)
+    values = Matrix{Float64}(values)
+    base_w = _tex_maxlen(vcat(headers[1], labels)) + 2
+    label_width = label_width === nothing ? base_w : max(base_w, label_width)
+    fin = filter(isfinite, vec(values))
+    values_length = isempty(fin) ? 4 : max(ceil(maximum(log10.(abs.(fin)))), 1) + val_precis + 1
+    any(<(0), values) && (values_length += 1)
+    headers_length = _tex_maxlen(headers[2:end])
+    val_width = val_width === nothing ? max(headers_length, values_length) + 4 : max(max(headers_length, values_length) + 4, val_width)
+    val_width = Int(val_width)
+    fmt_label = Printf.Format("\$%-" * string(Int(label_width)) * "s\$")
+    fmt_value = Printf.Format("%" * string(val_width) * "." * string(val_precis) * "f")
+    fmt_head = Printf.Format("\$%" * string(val_width) * "s\$")
+    dbl(s) = replace(s, "\\" => "\\\\")                             # strrep(h, '\', '\\'): the sprintf argument keeps the doubled backslashes
+    header_string = Printf.format(fmt_label, dbl(headers[1]))
+    for h in headers[2:end]
+        header_string *= "\t & \t " * Printf.format(fmt_head, dbl(h))
+    end
+    header_string = replace(header_string, "\\\\" => "\\") * "\\\\\n"      # the string is then the format of fprintf: its escapes are processed
+    dir = joinpath(m.mod_dir, m.name, "latex")
+    mkpath(dir)
+    open(joinpath(dir, string(m.name, "_", latex_title, ".tex")), "w") do io
+        print(io, "% ", _tex_datestr(), ", created by ", caller, " \n \n")
+        print(io, "\\begin{center}\n")
+        print(io, "\\begin{longtable}{", "l" * "c"^(length(headers) - 1), "} \n")
+        print(io, "\\caption{", title, "}\\\\\n ")
+        print(io, "\\label{Table:", latex_title, "}\\\\\n")
+        print(io, "\\toprule \n")
+        optional_header === nothing || for h in optional_header; print(io, h, "\n"); end
+        print(io, header_string)
+        print(io, "\\midrule \\endfirsthead \n")
+        print(io, "\\caption{(continued)}\\\\\n ")
+        print(io, "\\toprule \\\\ \n")
+        optional_header === nothing || for h in optional_header; print(io, h, "\n"); end
+        print(io, header_string)
+        print(io, "\\midrule \\endhead \n")
+        print(io, "\\midrule \\multicolumn{", header_cols_one ? 1 : length(headers), "}{r}{(Continued on next page)} \\\\ \\bottomrule \\endfoot \n")
+        print(io, "\\bottomrule \\endlastfoot \n")
+        for i in 1:size(values, 1)
+            i <= length(labels) || throw(ArgumentError("index ($i,_): out of bound $(length(labels))"))
+            print(io, Printf.format(fmt_label, labels[i]))
+            for j in 1:size(values, 2)
+                print(io, "\t & \t", Printf.format(fmt_value, values[i, j]))
+            end
+            print(io, " \\\\ \n")
+        end
+        print(io, "\\end{longtable}\n ")
+        print(io, "\\end{center}\n")
+        print(io, "% End of TeX file.\n")
+    end
+    nothing
+end
+
+"""
+The tables of `disp_th_moments.m` (and `display_unconditional_variance_decomposition.m`) written with `options_.TeX`: `th_moments`,
+`th_var_decomp_uncond` (several shocks, no `nodecomposition`), `th_corr_matrix` and `th_autocorr_matrix`, for the first-order moments `mom`.
+"""
+function tex_theoretical_moments(m::Model, mom; loglinear::Bool=false)
+    mom.kind == "theoretical" && mom.order == 1 || throw(ArgumentError("tex_theoretical_moments: only first-order theoretical moments are written"))
+    mom.filter in ("none", "") || throw(ArgumentError("tex_theoretical_moments: filtered moments are not written"))
+    endo_tex = _tex_var_names(m, :endo)
+    exo_tex = _tex_var_names(m, :exo)
+    ivar = mom.var_index
+    lab(idx, tex) = String[(loglinear ? "\\log(" : "") * endo_tex[i] * (loglinear ? ")" : "") for i in idx]
+    stationary = findall(mom.stationary)
+    if !isempty(stationary)
+        z = hcat(mom.mean, mom.std, mom.variance)
+        labels = lab(ivar, true)
+        dyn_latex_table(m, "THEORETICAL MOMENTS", "th_moments", ["VARIABLE", "MEAN", "STD. DEV.", "VARIANCE"], labels, z, _tex_maxlen(labels) + 2, 11, 4)
+        if length(exo_tex) > 1 && mom.variance_decomposition !== nothing
+            labs = lab(ivar[stationary], true)
+            dyn_latex_table(m, "VARIANCE DECOMPOSITION (in percent)", "th_var_decomp_uncond", vcat(" ", exo_tex), labs, mom.variance_decomposition[stationary, :],
+                            _tex_maxlen(labs) + 2, 8, 2; caller="display_unconditional_variance_decomposition")
+        end
+    end
+    i1 = findall(x -> abs(x) > 1e-12, mom.variance)
+    isempty(i1) && return nothing
+    if mom.corr !== nothing && !isempty(stationary)
+        labels = lab(ivar[i1], true)
+        dyn_latex_table(m, "MATRIX OF CORRELATIONS", "th_corr_matrix", vcat("Variables", labels), labels, mom.corr[i1, i1], _tex_maxlen(labels) + 2, 8, 4)
+    end
+    if mom.ar > 0 && !isempty(stationary) && !isempty(mom.autocorr)
+        z = hcat([diag(a)[i1] for a in mom.autocorr]...)
+        labels = lab(ivar[i1], true)
+        dyn_latex_table(m, "COEFFICIENTS OF AUTOCORRELATION", "th_autocorr_matrix", vcat("Order ", String[string(i) for i in 1:mom.ar]), labels, z, _tex_maxlen(labels) + 2, 8, 4)
+    end
+    nothing
+end
+
+"""
+The eps-loader of `plot_priors.m` (`<fname>/latex/<fname>_Priors.tex`), written with `options_.TeX` when `graph_format` contains eps: one figure per
+page of `pltorg(npar)`, the width `textwidth * min(index / nc, 1)` with `index` the panels on the page.
+"""
+function tex_priors_loader(m::Model, npar::Integer; textwidth::Real=0.8)
+    nbplt, _, nc, _, _, nstar = pltorg(npar)
+    dir = joinpath(m.mod_dir, m.name, "latex")
+    mkpath(dir)
+    open(joinpath(dir, string(m.name, "_Priors.tex")), "w") do io
+        print(io, "% TeX eps-loader file generated by plot_priors.m (Dynare).\n% ", _tex_datestr(), "\n \n")
+        for plt in 1:nbplt
+            index = min(nstar, npar - (plt - 1) * nstar)
+            print(io, "\\begin{figure}[H]\n\\centering\n")
+            print(io, "\\includegraphics[width=", Printf.format(Printf.Format("%.2f"), textwidth * min(index / nc, 1)), "\\textwidth]{", m.name, "/graphs/", m.name, "_Priors", plt, "}\n")
+            print(io, "\\caption{Priors.}\\label{Fig:Priors:", plt, "}\n\\end{figure}\n")
+        end
+        print(io, " \n% End of TeX file.\n")
+    end
+    nothing
+end
+
+# ------------------------------------------------------------------------------------------------ generate_trace_plots.m / trace_plot.m: the TeX loaders
+"""
+    tex_trace_plots(ws, est, chains)
+
+The `options_.TeX` part of `generate_trace_plots.m` / `trace_plot.m`: `<dname>/graphs/<fname>_TracePlot_<name>_blck_<k>.tex` for the posterior density and every estimated
+parameter (the figures themselves come from `trace_figures`). `chains` are the chain numbers asked for; they are checked against the last MH history file.
+"""
+function tex_trace_plots(ws, est::Estimation, chains::AbstractVector{<:Integer})
+    m = est.model
+    isempty(est.groups.i) || throw(Unsupported("generate_trace_plots with estimated initial states", "results"))
+    nblck_rec = load_last_mh_history(m).nblck
+    maximum(chains) > nblck_rec && throw(EstimationError("generate_trace_plots:: chain number is bigger than existing number of chains"))
+    nplot = length(chains)
+    par_tex = String[String(get(d, "texName", d["name"])) for d in m.raw["parameters"]]
+    exo_tex, endo_tex = _tex_var_names(m, :exo), _tex_var_names(m, :endo)
+    tex_of(names, texs, v) = (i = findfirst(==(v), names); i === nothing ? v : texs[i])
+    nblck_opt = Int(get(est.options, "mh_nblck", 2))
+    tail = nplot == 1 ? (nblck_opt > 1 ? string(" (block number ", chains[1], ").") : "") : string(" (blocks ", join(chains, ", "), ").")
+    suffix = nplot == 1 ? string("_blck_", chains[1]) : string("_blck_", join(chains, "_"))
+    dir = joinpath(m.mod_dir, m.name, "graphs")
+    mkpath(dir)
+    function write_one(plot_name, caption)
+        open(joinpath(dir, string(m.name, "_TracePlot_", plot_name, suffix, ".tex")), "w") do io
+            print(io, "\\begin{figure}[H]\n\\centering\n")
+            print(io, "  \\includegraphics[width=0.8\\textwidth]{", m.name, "/graphs/TracePlot_", plot_name, suffix, "}\\\\\n")
+            print(io, "    \\caption{", caption, tail, "}\n\\end{figure}\n")
+        end
+    end
+    write_one("Posterior", "Trace plot for the posterior density")
+    for k in 1:est.n
+        nm = est.names[k]
+        pname = dynare_parameter_name(est, k)
+        if (mt = match(r"^stderr (.+)$", nm)) !== nothing
+            v = String(mt.captures[1])
+            cap = haskey(m.ix, v) ? string("Trace plot for the standard deviation of structural shock \$", tex_of(m.exo_names, exo_tex, v), "\$") :
+                  string("Trace plot for the standard deviation of measurement error \$", tex_of(m.endo_names, endo_tex, v), "\$")
+        elseif (mt = match(r"^corr (.+), (.+)$", nm)) !== nothing
+            a, b = String(mt.captures[1]), String(mt.captures[2])
+            cap = haskey(m.ix, a) ?
+                string("Trace plot for the correlation between structural shocks \$", tex_of(m.exo_names, exo_tex, a), "\$ and \$", tex_of(m.exo_names, exo_tex, b), "\$") :
+                string("Trace plot for the correlation between measurement errors \$", tex_of(m.endo_names, endo_tex, a), "\$ and \$", tex_of(m.endo_names, endo_tex, b), "\$")
+        else
+            cap = string("Trace plot for parameter \$", tex_of(m.param_names, par_tex, nm), "\$")
+        end
+        write_one(pname, cap)
+    end
+    nothing
+end
+
+bi!("generate_trace_plots") do I, a, nout
+    length(a) == 1 || _unsup("generate_trace_plots takes one argument (the chain numbers)", "function")
+    ws = _pfo_ws(I)
+    est = (get(ws.state, :est_last, nothing) !== nothing || get(ws.state, :est_init, nothing) !== nothing) ? _pp_est(ws) : nothing
+    est isa Estimation || _unsup("generate_trace_plots needs an estimation run in this session", "function")
+    chains = Int[round(Int, x) for x in vec(Float64.(a[1]))]
+    _apply_matlab_options!(ws)                                  # options_.TeX = 1 written by the file's MATLAB lines
+    _optb(ws, "TeX", false) && tex_trace_plots(ws, est, chains)
+    Any[]
+end
