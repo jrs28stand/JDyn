@@ -115,7 +115,7 @@ end
     m = build(TWO * "model; c = a*c(-1) + 0.1*c(+1) + e; k = 0.5*k(-1) + c; end;\nshocks; var e; stderr 1; end;\n" *
               "stoch_simul(order=1, dr=cycle_reduction, irf=0, nograph);")
     sol, w = warnings_of(() -> JDyn.first_order(m))
-    @test any(s -> occursin("dr", s) && occursin("QZ", s), w)
+    @test !any(s -> occursin("QZ", s), w)                      # dr=cycle_reduction is ported (r5): no QZ substitution
     ref = JDyn.first_order(build(TWO * "model; c = a*c(-1) + 0.1*c(+1) + e; k = 0.5*k(-1) + c; end;\nshocks; var e; stderr 1; end;"))
     @test JDyn.ghx(sol) ≈ JDyn.ghx(ref)                        # same solution whatever the algorithm
     m = build(TWO * "model; c = a*c(-1) + e; k = 0.5*k(-1) + c; end;\nsteady(solve_algo=0, maxit=7);")

@@ -32,7 +32,7 @@ using JDyn: OPTION_SPECS, GRAMMAR_OPTIONS, UNIMPLEMENTED_STATEMENTS, classify_op
                               "dr_logarithmic_reduction" => "true", "dr_logarithmic_reduction_tol" => "1e-12")
         @test isempty(refused_options("stoch_simul", ok))
         for (k, v) in ("dr_cycle_reduction_tol" => "1e-6", "dr_cycle_reduction_maxiter" => 50, "dr_logarithmic_reduction_tol" => "1e-8")
-            @test [x[1] for x in refused_options("stoch_simul", Dict{String,Any}(k => v))] == [k]
+            @test isempty(refused_options("stoch_simul", Dict{String,Any}(k => v)))     # the reductions are ported (r5): any value honoured
         end
         @test isempty(refused_options("estimation", Dict{String,Any}("lyapunov_db" => "true")))
         @test isempty(refused_options("estimation", Dict{String,Any}("lyapunov_srs" => "true")))
