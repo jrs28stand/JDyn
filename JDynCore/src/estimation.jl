@@ -88,23 +88,36 @@ end
     load_data(source, varobs; base_dir=nothing) -> Matrix (periods x length(varobs))
 
 `source` may be a Dict `name => series`, a matrix whose columns follow `varobs`, or the name of a `.m`, `.mat` or
-`.csv` file (extension optional, as in Dynare; relative names are looked up in `base_dir`).
+`.csv` or `.xlsx` file (extension optional, as in Dynare; relative names are looked up in `base_dir`; `xls_sheet` and `xls_range`
+select what is read from a spreadsheet, src/xlsx.jl).
 """
-function load_data(source, varobs::AbstractVector{<:AbstractString}; base_dir=nothing)
+function load_data(source, varobs::AbstractVector{<:AbstractString}; base_dir=nothing, xls_sheet=nothing, xls_range=nothing)
     local table
     if source isa AbstractDict
         table = Dict{String,Vector{Float64}}(String(k) => Float64.(vec(v)) for (k, v) in source)
     elseif source isa AbstractString
         p = String(source)
         (!isabspath(p) && base_dir !== nothing) && (p = joinpath(base_dir, p))
-        if !(lowercase(splitext(p)[2]) in (".m", ".mat", ".csv"))
-            found = [p * e for e in (".m", ".mat", ".csv") if isfile(p * e)]
-            length(found) == 1 || throw(EstimationError("data file $p: $(isempty(found) ? "no" : "more than one") file with extension .m, .mat or .csv"))
+        if !(lowercase(splitext(p)[2]) in (".m", ".mat", ".csv", ".xlsx", ".xls"))
+            found = [p * e for e in (".m", ".mat", ".csv", ".xls", ".xlsx") if isfile(p * e)]
+            length(found) == 1 || throw(EstimationError("data file $p: $(isempty(found) ? "no" : "more than one") file with extension .m, .mat, .csv, .xls or .xlsx"))
             p = found[1]
         end
         isfile(p) || throw(EstimationError("data file $p not found"))
         ext = lowercase(splitext(p)[2])
-        table = ext == ".m" ? read_m_data(p) : ext == ".mat" ? _read_mat(p) : _read_csv(p)
+        table = if ext == ".m"
+            read_m_data(p)
+        elseif ext == ".mat"
+            _read_mat(p)
+        elseif ext in (".xlsx", ".xls")
+            try
+                read_xlsx_table(p, xls_sheet, xls_range)
+            catch e
+                e isa XlsxError ? throw(EstimationError("data file $p: $(e.msg)")) : rethrow()
+            end
+        else
+            _read_csv(p)
+        end
     elseif source isa AbstractMatrix
         size(source, 2) == length(varobs) || throw(EstimationError("data array must have one column per observed variable ($(length(varobs)))"))
         return Matrix{Float64}(source)
@@ -557,10 +570,10 @@ round_half_up(x) = Int(floor(x + 0.5))
 # ====================================================================== the estimation object
 const _COSMETIC_EST = Set(["nograph", "nodisplay", "graph_format", "TeX", "tex", "nodiagnostic", "console_mode", "silent_optimizer",
     "plot_priors", "debug", "noprint", "no_graph.posterior", "graph_save_formats", "dirname", "verbosity", "mode_check.nolik",
-    "mode_check.neighbourhood_size", "mode_check.symmetric_plots", "xls_sheet", "xls_range",
+    "mode_check.neighbourhood_size", "mode_check.symmetric_plots",
     "lyapunov_fp"])      # fixed point: refused by the option policy (it is 1.6e-8 away from the Schur solution)
 # options the code acts on
-const _HONOURED_EST = Set(["datafile", "first_obs", "nobs", "loglinear", "logdata", "prefilter", "presample", "lik_init",
+const _HONOURED_EST = Set(["datafile", "xls_sheet", "xls_range", "first_date", "first_obs", "nobs", "loglinear", "logdata", "prefilter", "presample", "lik_init",
     "diffuse_filter", "kalman_algo", "kalman_tol", "diffuse_kalman_tol", "riccati_tol", "prior_trunc", "mode_compute", "mh_replic",
     "mh_nblck", "mh_jscale", "mh_drop", "mh_init_scale_factor", "order", "use_univariate_filters_if_singularity_is_detected",
     "rescale_prediction_error_covariance", "cova_compute", "mh_conf_sig", "optim_opt", "gstep", "Harvey_scale_factor",
@@ -1209,17 +1222,27 @@ function _setup_data!(est::Estimation, data)
         o["datafile"] === nothing && throw(EstimationError("no data: pass data=... or set the datafile option"))
         data = o["datafile"]
     end
-    raw = load_data(data, est.varobs; base_dir=est.model.mod_dir)
+    raw = load_data(data, est.varobs; base_dir=est.model.mod_dir, xls_sheet=get(o, "xls_sheet", nothing), xls_range=get(o, "xls_range", nothing))
     if o["loglinear"] && !o["logdata"]
         any(x -> !isnan(x) && x <= 0, raw) && throw(EstimationError("loglinear without logdata: the data contain non-positive values, whose logarithm is complex"))
         raw = _mlog.(raw)
     end
+    data isa AbstractDict && (o["_data_source"] = data)           # the smoother after this estimation reads the same dataset (the data command's series=...)
     o["_alldata"] = copy(raw)                          # DSGE-VAR: observations before first_obs are initial conditions
     first = Int(o["first_obs"])
     nobs = o["nobs"] === nothing ? size(raw, 1) - first + 1 : Int(o["nobs"])
     (first < 1 || nobs < 1 || first - 1 + nobs > size(raw, 1)) &&
         throw(EstimationError("first_obs=$first and nobs=$nobs are not consistent with the $(size(raw, 1)) observations in the data"))
     raw = raw[first:first+nobs-1, :]
+    if !haskey(o, "first_date") || o["first_date"] === nothing
+        # dataset_.dates(1): the date of the first observation used (for heteroskedastic_shocks periods given as dates)
+        st0 = nothing
+        if data isa AbstractString && lowercase(splitext(data)[2]) in (".m", ".mat", ".csv", ".xlsx")
+            p0 = isabspath(data) ? data : joinpath(est.model.mod_dir, data)
+            st0 = try _data_start_date(p0; xls_sheet=get(o, "xls_sheet", nothing), xls_range=get(o, "xls_range", nothing)) catch; nothing end
+        end
+        o["first_date"] = st0 === nothing ? nothing : (st0[1], st0[2] + first - 1)
+    end
     est.rawdata = copy(raw)
     if o["prefilter"] != 0
         for j in axes(raw, 2)
@@ -1404,7 +1427,7 @@ function _dsge_likelihood_body(est::Estimation, theta::AbstractVector; bounds=(e
     QQ = oct ? omtimes(omtimes(R, Q), R; tb=true) : R * Q * R'
     # heteroskedastic_filter (src/heteroskedastic.jl): the path of R Q_t R'; the initial covariance and the diffuse setup use the constant QQ
     het = _est_flag(o["heteroskedastic_filter"])
-    QQf = het ? heteroskedastic_rqr(R, heteroskedastic_qvec(Q, heteroskedastic_arrays(est.model, est.nobs, Int(o["first_obs"]))...)) : QQ
+    QQf = het ? heteroskedastic_rqr(R, heteroskedastic_qvec(Q, heteroskedastic_arrays(est.model, est.nobs, Int(o["first_obs"]); first_date=get(o, "first_date", nothing))...)) : QQ
     a = zeros(mm)
     # filter_initial_state (set_Kalman_starting_values.m): the prescribed period-0 state a0 enters the likelihood as the first prediction T a0
     a0 = get!(() -> !isempty(_statements_of(est.model, "filter_initial_state")), est.model.cache, :has_filter_initial_state)::Bool ?
