@@ -23,3 +23,14 @@ for k=1:numel(fns)
 end
 zz = y+1; wr(fid, 'acosh', zz, zz, acosh(zz)); wr(fid, 'atanh', x, x, atanh(x));
 fclose(fid);
+fid = fopen('norminv.txt','w');
+pp = [1e-12 1e-9 1e-6 0.001 0.02 0.0485 0.0486 0.3 0.5 0.7 0.95 0.9515 0.999 1-1e-9 1-1e-12 0 1 -0.1 1.1 NaN];
+for sg = [1 2.5]
+  for mu = [0 -1.3]
+    r = norminv(pp, mu, sg);
+    for i=1:numel(pp), fprintf(fid, '%.17g %.17g %.17g %.17g\n', pp(i), mu, sg, r(i)); end
+  end
+end
+r = norminv(pp); for i=1:numel(pp), fprintf(fid, '%.17g 0 1 %.17g\n', pp(i), r(i)); end
+r = norminv(pp, 0, 0); for i=1:numel(pp), fprintf(fid, '%.17g 0 0 %.17g\n', pp(i), r(i)); end
+fclose(fid);

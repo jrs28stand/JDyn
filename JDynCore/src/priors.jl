@@ -158,25 +158,42 @@ function _octave_fminbnd(fcn, a::Float64, b::Float64; tolx=1e-4, maxiter=500, ma
     x, fval, info
 end
 
+# Octave's max/min of two values ignore a NaN operand (Julia's propagate it)
+_onanmax(a::Float64, b::Float64) = isnan(a) ? b : (isnan(b) ? a : max(a, b))
+_onanmin(a::Float64, b::Float64) = isnan(a) ? b : (isnan(b) ? a : min(a, b))
+"length (unique (v)) of Octave: every NaN is a distinct value."
+_ounique_len(v) = (nn = count(isnan, v); nn + length(unique(filter(!isnan, v))))
+
 """
-Octave 8.4's fzero.m from one starting point with its default options (Alefeld, Potra and Shi's algorithm 4.2; TolX eps), statement
-for statement: (x, fval, info). GPL-3.0-or-later, Copyright (C) 2008-2023 The Octave Project Developers.
+Octave 8.4's fzero.m (Alefeld, Potra and Shi's algorithm 748 as modified there), statement for statement, with its options: `x0` is one
+starting point (the bracket search of fzero.m) or a bracket [a b]; `tolx` TolX, `maxiter` MaxIter, `maxfev` MaxFunEvals, `funvalcheck`
+FunValCheck = "on" (a NaN value is an error), `outfcn(x, optv, state)` OutputFcn (true stops: info = -1), `err(msg)` raises the errors
+(`fzero: not a valid initial bracketing`, `fzero: zero point is not bracketed`, `fzero: NaN value encountered`). Returns
+(x, fval, info, output) with output = (iterations, funcCount, algorithm, bracketx, brackety). GPL-3.0-or-later, Copyright (C) 2008-2023
+The Octave Project Developers.
 """
-function _octave_fzero(fcn, x0::Float64; tolx=eps(Float64), maxiter=Inf, maxfev=Inf)
+function _octave_fzero_full(fcn0, x0::AbstractVector{Float64}; tolx=eps(Float64), maxiter=Inf, maxfev=Inf, funvalcheck=false, outfcn=nothing,
+                            err=msg -> throw(PriorError(msg)))
+    fcn = funvalcheck ? (x -> (fx = Float64(fcn0(x)); isnan(fx) && err("fzero: NaN value encountered"); fx)) : (x -> Float64(fcn0(x)))
     mu = 0.5
-    info = 0; niter = 0
-    a = x0; fa = fcn(a); nfev = 1
-    aa = abs(a) < 0.001 ? (a == 0 ? 0.1 : _osign(a) * 0.1) : a
-    b = fb = NaN
-    for srch in (-0.01, +0.025, -0.05, +0.10, -0.25, +0.50, -1.0, +2.5, -5.0, +10.0, -50.0, +100.0, -500.0, +1000.0)
-        b = aa + aa * srch
-        fb = fcn(b); nfev += 1
-        _osign(fa) * _osign(fb) <= 0 && break
+    info = 0; niter = 0; nfev = 0
+    x = fval = NaN
+    a = x0[1]; fa = fcn(a); nfev = 1
+    if length(x0) > 1
+        b = x0[2]; fb = fcn(b); nfev += 1
+    else
+        aa = abs(a) < 0.001 ? (a == 0 ? 0.1 : _osign(a) * 0.1) : a
+        b = fb = NaN
+        for srch in (-0.01, +0.025, -0.05, +0.10, -0.25, +0.50, -1.0, +2.5, -5.0, +10.0, -50.0, +100.0, -500.0, +1000.0)
+            b = aa + aa * srch
+            fb = fcn(b); nfev += 1
+            _osign(fa) * _osign(fb) <= 0 && break
+        end
     end
     if b < a
         a, b, fa, fb = b, a, fb, fa
     end
-    _osign(fa) * _osign(fb) <= 0 || throw(PriorError("fzero: not a valid initial bracketing"))
+    _osign(fa) * _osign(fb) <= 0 || err("fzero: not a valid initial bracketing")
     slope0 = (fb - fa) / (b - a)
     if fa == 0
         b = a; fb = fa
@@ -189,7 +206,7 @@ function _octave_fzero(fcn, x0::Float64; tolx=eps(Float64), maxiter=Inf, maxfev=
     d = e = u
     fd = fe = fu
     mba = mu * (b - a)
-    x = fval = c = NaN
+    c = NaN
     while niter < maxiter && nfev < maxfev
         if itype == 1
             if b - a <= 2 * (2 * abs(u) * macheps + tolx)
@@ -200,7 +217,7 @@ function _octave_fzero(fcn, x0::Float64; tolx=eps(Float64), maxiter=Inf, maxfev=
             d = u; fd = fu
             itype = 5
         elseif itype == 2 || itype == 3
-            l = length(unique([fa, fb, fd, fe]))
+            l = _ounique_len([fa, fb, fd, fe])
             if l == 4
                 q11 = (d - e) * fd / (fe - fd)
                 q21 = (b - d) * fb / (fd - fb)
@@ -241,7 +258,7 @@ function _octave_fzero(fcn, x0::Float64; tolx=eps(Float64), maxiter=Inf, maxfev=
             itype = 2
         end
         delta = 2 * 0.7 * (2 * abs(u) * macheps + tolx)
-        c = (b - a) <= 2 * delta ? (a + b) / 2 : max(a + delta, min(b - delta, c))
+        c = (b - a) <= 2 * delta ? (a + b) / 2 : _onanmax(a + delta, _onanmin(b - delta, c))
         x = c
         fval = fc = fcn(c)
         niter += 1; nfev += 1
@@ -261,7 +278,11 @@ function _octave_fzero(fcn, x0::Float64; tolx=eps(Float64), maxiter=Inf, maxfev=
             info = 1
             break
         else
-            throw(PriorError("fzero: zero point is not bracketed"))
+            err("fzero: zero point is not bracketed")
+        end
+        if outfcn !== nothing && outfcn(x, (funccount=nfev, fval=fval, iteration=niter), "iter")
+            info = -1
+            break
         end
         u, fu = abs(fa) < abs(fb) ? (a, fa) : (b, fb)
         if b - a <= 2 * (2 * abs(u) * macheps + tolx)
@@ -274,7 +295,12 @@ function _octave_fzero(fcn, x0::Float64; tolx=eps(Float64), maxiter=Inf, maxfev=
     if info == 1 && (b - a) != 0 && abs((fb - fa) / (b - a) / slope0) > max(1e6, 0.5 / (macheps + tolx))
         info = -5
     end
-    x, fval, info
+    x, fval, info, (iterations=niter, funcCount=nfev, algorithm="bisection, interpolation", bracketx=[a, b], brackety=[fa, fb])
+end
+"fzero.m from one starting point with its default options: (x, fval, info)."
+function _octave_fzero(fcn, x0::Float64; tolx=eps(Float64), maxiter=Inf, maxfev=Inf)
+    r = _octave_fzero_full(fcn, [x0]; tolx=tolx, maxiter=maxiter, maxfev=maxfev)
+    r[1], r[2], r[3]
 end
 
 const _LIBM_TGAMMA = Ref{Ptr{Cvoid}}(C_NULL)

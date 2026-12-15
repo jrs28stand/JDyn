@@ -72,4 +72,69 @@ with_octave(f) = (prev = JDyn.set_octave_exact!(true); try f() finally JDyn.set_
         end
         @test nchecked == 12 * 12
     end
+
+    @testset "4: the interpreter's norminv is the statistics package's (erfcinv), bit for bit" begin
+        for l in eachline(joinpath(REF_M3, "norminv.txt"))
+            p, mu, sg, w = parse.(Float64, split(l))
+            ws = Jm.mrun("y = norminv(p, mu, sg);"; variables=Dict{String,Any}("p" => p, "mu" => mu, "sg" => sg))
+            got = Float64(ws["y"])
+            @test (isnan(w) && isnan(got)) || bitsm(got) == bitsm(w)
+        end
+        ws = Jm.mrun("y = norminv([0.1 0.9]);")
+        @test Float64.(vec(Jm.farr(ws["y"]))) ≈ [-1.2815515655446004, 1.2815515655446004] atol = 1e-15
+    end
+
+    @testset "5: the interpreter's \\ and / are Octave's dense dispatch (triangular, Cholesky, LU, dgelsd), bit for bit" begin
+        L = readlines(joinpath(REF_M3, "div.txt")); k = 1; ncase = 0
+        function rd()
+            h = split(L[k]); nr = parse(Int, h[2]); nc = parse(Int, h[3])
+            v = parse.(Float64, split(L[k+1])); k += 2
+            reshape(v, nr, nc)
+        end
+        with_logger(NullLogger()) do
+            while k <= length(L)
+                A = rd(); B = rd(); X = rd(); C = rd(); Y = rd()
+                ws = Jm.mrun("X = A \\ B; Y = C / A;"; variables=Dict{String,Any}("A" => A, "B" => B, "C" => C))
+                @test bitsm.(vec(Float64.(Jm.farr(ws["X"])))) == bitsm.(vec(X))
+                @test bitsm.(vec(Float64.(Jm.farr(ws["Y"])))) == bitsm.(vec(Y))
+                ncase += 1
+            end
+        end
+        @test ncase == 19
+        # Octave's warning for a singular matrix is printed (once per run), not swallowed
+        empty!(Jm._SING_WARNED)
+        @test_logs (:warn, r"matrix singular to machine precision, rcond = 1.54198e-18") Jm.mrun("x = [1 2 3;4 5 6;7 8 9] \\ [1;2;3]; y = [1 2 3;4 5 6;7 8 9] \\ [1;2;3];")
+    end
+
+    @testset "3: fzero is Octave's fzero.m (interpreter builtin and prior code), bit for bit" begin
+        fs = ["@(x) x.^3 - 2*x - 5", "@cos", "@(x) exp(x) - 3", "@(x) x.^(1/3) - 1e-3", "@(x) (x-1).^3", "@(x) tanh(x-0.3)", "@(x) sin(x) + 0.5", "@(x) x - 2", "@(x) log(x) - 1.2"]
+        x0s = ["2", "[0 3]", "1", "[0 1]", "0", "5", "0.5", "-3", "3", "[1 5]", "0.0004", "100"]
+        opts = ["struct()", "optimset('TolX', 1e-9)", "optimset('TolX', 0, 'MaxIter', 7)"]
+        nok = nerr = nskip = 0
+        with_logger(NullLogger()) do
+            for l in eachline(joinpath(REF_M3, "fzero.txt"))
+                t = split(l); i, j, o = parse(Int, t[1]), parse(Int, t[2]), parse(Int, t[3])
+                code = "f = $(fs[i]); [x, fv, info, out] = fzero(f, $(x0s[j]), $(opts[o])); bx = out.bracketx; by = out.brackety; it = out.iterations; nf = out.funcCount;"
+                if t[4] == "ERR"
+                    e = try; Jm.mrun(code); nothing; catch ex; ex; end
+                    e isa Jm.Unsupported && (nskip += 1; continue)          # complex values (log of a negative number): refused
+                    @test e isa Jm.MatlabError && occursin("not a valid initial bracketing", e.msg)
+                    nerr += 1; continue
+                end
+                ws = try; Jm.mrun(code); catch ex; ex; end
+                if ws isa Jm.Unsupported            # the function went complex (log of a negative number): refused, as documented
+                    nskip += 1; continue
+                end
+                v = parse.(Float64, t[4:end])
+                got = [Float64(ws["x"]), Float64(ws["fv"]), Float64(ws["info"]), Float64(ws["it"]), Float64(ws["nf"]), Float64.(vec(Jm.farr(ws["bx"])))..., Float64.(vec(Jm.farr(ws["by"])))...]
+                @test bitsm.(got) == bitsm.(v)
+                nok += 1
+            end
+        end
+        @test nok > 250 && nerr + nskip >= 39
+        # the prior code's Weibull hyper-parameters use the same function
+        x, fv, info, out = Jm._octave_fzero_full(x -> x^3 - 2x - 5, [2.0])
+        @test info == 1 && out.algorithm == "bisection, interpolation"
+        @test_throws Jm.PriorError Jm._octave_fzero_full(x -> x^2 + 1, [2.0])
+    end
 end
