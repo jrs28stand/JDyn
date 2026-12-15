@@ -21,3 +21,14 @@
 
 ## 5. pfwee_learnt_in_dseries
 - First divergence (call-by-call trace against Octave, shadow sim1.m / evaluate_steady_state.m): Octave's iterate 2 of the first solve differed (c(1) 1.602799 vs 1.602783) from identical iteration-1 residual: the terminal steady state. Octave's evaluate_steady_state.m line 69-71 sets the auxiliary variables of the guess from exo_ss (guess x_aux = 1.05) before dynare_solve; JDyn's `_steady_state` did this only without a guess. With the guess aux = 1.0 the trust-region solve stopped at c = 1.687477 (|F| < tolf) instead of 1.6875 (Octave 1.687499995749786). Fix in steady.jl; dates variant now equals Octave's endo_simul to the last digit.
+
+## 6. Single-id acceptance after items 3-6 (comparator, ref = accept_ref_replay for override ids)
+- stochastic_simulations/pruning/AnSchorfheide_pruned_state_space: match (46 rows, pruned.* rows included)
+- optimal_policy/Ramsey/Ramsey_Example_estimation: match (166 rows; ignored: dr.sdim, optimization_info)
+- deterministic_simulations/pfwee_learnt_in_dseries: match (8 rows)
+- estimation/fs2000_init_from_previous: match (342 rows; selected without --all now)
+- moments/fs2000_post_moments: match
+
+## 7. LaTeX outputs (partial)
+`JDynCore/src/latex_outputs.jl`: identification collinearity tables (`identification(tex)`), `collect_latex_files` binder.
+Not done: generate_trace_plots TeX loaders, gsa/ls2003prior dyn_latex_table outputs, estimate_initial_states_endogenous_prior.
