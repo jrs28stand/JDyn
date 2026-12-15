@@ -88,6 +88,36 @@ for st in ("perfect_foresight_solver", "perfect_foresight_with_expectation_error
                                                "simul.block_diagonal_lu_nlu", "simul.block_diagonal_lu_nperiods", "simul.block_diagonal_lu_relu"])
 end
 
+# dr=cycle_reduction / dr=logarithmic_reduction: every statement that solves the model reads them (dyn_first_order_solver.m takes them
+# from options_): stoch_simul, estimation, osr, ramsey_policy, ... run the ported reductions (src/reduction.jl, `first_order(reduction=:ambient)`).
+# discretionary_policy has its own solver (discretionary_policy_1.m) that never reads them. The method of moments has its own options_mom_.
+const _DR_REDUCTION_KEYS = ["dr_cycle_reduction", "dr_cycle_reduction_tol", "dr_cycle_reduction_maxiter", "dr_logarithmic_reduction",
+                            "dr_logarithmic_reduction_tol", "dr_logarithmic_reduction_maxiter"]
+for (st, s) in collect(OPTION_SPECS)
+    st in ("method_of_moments", "prior_posterior_function") && continue
+    ks = [k for k in _DR_REDUCTION_KEYS if k in s.honoured || k in s.harmless || k in s.refused]
+    isempty(ks) || _promote!(st, ks)
+end
+_promote!("stoch_simul", _DR_REDUCTION_KEYS)
+
+# Statements that solve the model with JDyn's QZ code outside the ported dispatch (they do not go through `first_order`'s ambient reduction,
+# or Dynare's use of the reduction there is not ported): refused while dr=cycle_reduction / logarithmic_reduction is set, not run with QZ.
+const _QZ_ONLY_STATEMENTS = ("forecast", "conditional_forecast", "plot_conditional_forecast", "identification", "extended_path",
+                             "occbin_solver", "shock_decomposition", "initial_condition_decomposition", "smoother_2_histval", "smoother2histval")
+"""
+Message (or `nothing`) when `statement` would solve with QZ while options_ holds `dr=cycle_reduction` / `logarithmic_reduction`
+(Dynare would use the reduction, JDyn has not ported that statement's path). `get(name)` reads options_ (`nothing` if unset).
+"""
+function persisted_reduction_refusal(statement::AbstractString, get)
+    statement in _QZ_ONLY_STATEMENTS || return nothing
+    for kind in ("cycle", "logarithmic")
+        v = get("dr_$(kind)_reduction")
+        (v === true || (v isa Real && v != 0)) || continue
+        return "options_.dr_$(kind)_reduction is set (by an earlier statement): Dynare's $statement would solve with the $(kind) reduction; JDyn has not ported that path and refuses rather than solve with QZ"
+    end
+    nothing
+end
+
 # prior_function / posterior_function (src/estimation_internals.jl)
 OPTION_SPECS["prior_posterior_function"] = (honoured=Set(GRAMMAR_OPTIONS["prior_posterior_function"]), harmless=Set{String}(), refused=Set{String}())
 

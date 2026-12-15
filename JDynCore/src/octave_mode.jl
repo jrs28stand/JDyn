@@ -42,7 +42,7 @@ function _octave_structure(lli::AbstractMatrix{<:Integer}, k::Int)
     index_e2 = nspred .+ (1:nboth)
     innov = nspred + n_current + nsfwrd .+ (1:k)
     st = (ov=ov, ns=ns, npred=npred, nboth=nboth, nfwrd=nfwrd, nspred=nspred, nsfwrd=nsfwrd, ndyn=ndyn, nd=nd, cols_b=cols_b,
-          n_current=n_current, index_s=collect(index_s), index_m=index_m, index_p=collect(index_p), index_c=collect(index_c), innov=collect(innov),
+          n_current=n_current, index_0m=collect(index_0m), index_0p=collect(index_0p), index_s=collect(index_s), index_m=index_m, index_p=collect(index_p), index_c=collect(index_c), innov=collect(innov),
           jcols=(ov[ns+1:ns+nspred], ov[cols_b], ov[ns+npred+1:end]), row_indx=collect(row_indx), index_d=index_d, index_d1=index_d1,
           index_d2=collect(index_d2), index_e=index_e, index_e1=collect(index_e1), index_e2=collect(index_e2))
     length(_OCT_STRUCT) > 64 && empty!(_OCT_STRUCT)

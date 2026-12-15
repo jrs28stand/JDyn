@@ -1,0 +1,17 @@
+var y c k a; varexo e;
+parameters alpha beta delta rho;
+alpha=0.36;beta=0.99;delta=0.025;rho=0.9;
+model;
+c^(-1)=beta*c(+1)^(-1)*(alpha*a(+1)*k^(alpha-1)+1-delta);
+k=a*k(-1)^alpha+(1-delta)*k(-1)-c;
+y=a*k(-1)^alpha;
+log(a)=rho*log(a(-1))+e;
+end;
+initval; k=30;c=2.5;a=1;y=3;e=0;end;
+steady;
+shocks; var e; stderr 0.01; end;
+optim_weights; y 1; end;
+osr_params rho;
+stoch_simul(order=1,irf=0,nomoments,noprint,dr=cycle_reduction,dr_cycle_reduction_tol=1);
+osr(opt_algo=4,nograph,noprint) y;
+dr_end = oo_.dr; par_end = M_.params; obj_end = oo_.osr.objective_function;

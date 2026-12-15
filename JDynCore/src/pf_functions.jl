@@ -141,7 +141,17 @@ function _pfo_make_paths!(m::Model, O::MStruct, oo::MStruct, params; ex::Bool=tr
     pws = _pfo_workspace(m, oo, params)
     saved = pws.det_shocks
     y && !ex && (pws.det_shocks = [])
+    sp = ex && !isempty(pws.sblocks)
+    if sp && y && any(e -> e.contains_endval, pws.sblocks)
+        # perfect_foresight_setup.m: a shock_paths block with a permanent shock recreates the variables of the legacy endval block
+        pws.ss0 === nothing && ((pws.ss0, pws.xss0) = (copy(pws.ss), copy(pws.xss)))
+        oo["initial_steady_state"] = _col(pws.ss0); oo["initial_exo_steady_state"] = _col(pws.xss0)
+    end
     ys, xs = _pf_make_paths(m, pws, T)
+    if sp                                # make_ex_.m: the shock_paths blocks (src/shock_paths.jl); a permanent shock sets oo_.exo_steady_state
+        xs = _pf_sp_make_ex(m, pws, xs, T)
+        any(e -> e.contains_endval, pws.sblocks) && (oo["exo_steady_state"] = _col(pws.xss))
+    end
     pws.det_shocks = saved
     ex && (oo["exo_simul"] = Matrix{Float64}(permutedims(xs)))
     y && (oo["endo_simul"] = Matrix{Float64}(ys))
@@ -215,8 +225,11 @@ function _pfo_solve!(m::Model, O::MStruct, oo::MStruct, params)
     xss === nothing && (xss = zeros(m.n_exo))
     ss0, xss0 = _pfo_vec(oo, "initial_steady_state"), _pfo_vec(oo, "initial_exo_steady_state")
     (ss0 === nothing) == (xss0 === nothing) || (ss0 === nothing ? (xss0 = nothing) : (xss0 = copy(xss)))
+    rws = _pf_replay(m, params, nothing, (), ())
+    # perfect_foresight_solver.m: the final steady state is recomputed whenever M_.shock_paths is not empty
+    !isempty(rws.sblocks) && m.info["maximum_lead"] > 0 && (o["simul.endval_steady"] = true)
     sim = PFSim(m, params, o, endo, exo, ss, xss, ss0, xss0, false)
-    sim.cp = _pf_cp_by_period(m, _pf_replay(m, params, nothing, (), ()), T)
+    sim.cp = _pf_cp_by_period(m, rws, T)
     out = _pf_solve(sim, T)
     _pfo_store!(oo, out, m)
     out["solver"] = sim.solver
@@ -457,7 +470,7 @@ function _register_pf_functions!()
         local ys, p, sol
         try
             ys, p = _pf_steady(m, params, guess, x; tol=DYNARE_TOLF, check=true)
-            sol = first_order(m; ys=ys, params=p, loglinear=loglin)
+            sol = first_order(m; ys=ys, params=p, loglinear=loglin, reduction=nothing)
         catch e
             e isa BlanchardKahnError && return Any[a[4], 3.0, ret(_col(params))][1:max(nout, 1)]
             e isa Union{SteadyStateError,LoglinearError} && merr("resol: $(e.msg)")
@@ -467,7 +480,7 @@ function _register_pf_functions!()
         drd = as_dr(sol)
         loglin && (drd["ys"] = sol.steady_state)          # resol.m: dr.ys stays in levels, ghx/ghu are converted
         _store_dr!(tmp, drd, m.n_endo; sol=sol)
-        tmp.dr.eigval = _eigcol(sol.eigenvalues)
+        isempty(sol.eigenvalues) || (tmp.dr.eigval = _eigcol(sol.eigenvalues))
         old = a[4]
         if old isa MStruct
             for k in ("restrict_var_list", "restrict_columns")

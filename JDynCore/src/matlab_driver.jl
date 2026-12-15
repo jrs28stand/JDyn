@@ -361,7 +361,7 @@ _driver_cmd!(BUILTINS, "resol") do I, ws, a, nout
         params = _col(sol.params)
         if check_flag
             oo.dr = MStruct()
-            oo.dr.eigval = _eigcol(sol.eigenvalues)
+            isempty(sol.eigenvalues) || (oo.dr.eigval = _eigcol(sol.eigenvalues))
         else
             pruning = _optb(ws, "pruning", false)
             kos = _optb(ws, "k_order_solver", false) || order >= 3
@@ -370,7 +370,7 @@ _driver_cmd!(BUILTINS, "resol") do I, ws, a, nout
             (loglin && order == 1 && !kos) && (dr["ys"] = sol.steady_state)
             _store_dr!(oo, dr, m.n_endo; sol=sol, kos=kos)
             order == 2 && !kos && (oo.dr.fuu = _col(_dr_fuu(m, dr, sol.jacobian)))
-            oo.dr.eigval = _eigcol(sol.eigenvalues)
+            isempty(sol.eigenvalues) || (oo.dr.eigval = _eigcol(sol.eigenvalues))
         end
     catch e
         e isa BlanchardKahnError || rethrow()
