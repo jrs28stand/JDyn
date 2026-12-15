@@ -2339,8 +2339,14 @@ function perfect_foresight(m::Model; periods=nothing, params=nothing, exo=nothin
         out = _pf_solve_pfwee(m, ws, T, o, verbose, o["datafile"])
         ss0, xss0 = out["ss0"], out["xss0"]
     else
-        isempty(ws.sblocks) || throw(PerfectForesightError("shock_paths blocks with expressions (var ...; periods ...; values ...) are implemented for perfect_foresight_with_expectation_errors_setup only; perfect_foresight_setup (make_ex_.m) is not ported"))
+        # shock_paths blocks with expressions: perfect_foresight_setup recreates the initial steady state of a permanent shock (the legacy endval)
+        # before make_y_ / make_ex_, which then run the blocks (src/shock_paths.jl); the final steady state is always recomputed
+        isempty(ws.sblocks) || any(e -> e.contains_endval, ws.sblocks) && ws.ss0 === nothing && ((ws.ss0, ws.xss0) = (copy(ws.ss), copy(ws.xss)))
         endo, x = _pf_make_paths(m, ws, T)
+        if !isempty(ws.sblocks)
+            x = _pf_sp_make_ex(m, ws, x, T)
+            lead > 0 && (o["simul.endval_steady"] = true)
+        end
         rows = lag + T + lead
         if exo !== nothing
             size(exo) == (rows, m.n_exo) || throw(ArgumentError("exo must have size ($rows, $(m.n_exo))"))

@@ -832,7 +832,11 @@ function perfect_foresight_setup!(ws::DynareWorkspace; options...)
     T = _pf_T(ws)
     T > 0 || throw(ArgumentError("perfect_foresight_setup: options_.periods must be positive"))
     pws = _pf_replay(m, nothing, nothing, (), ())
+    # shock_paths blocks with expressions (src/shock_paths.jl): a permanent shock recreates the initial steady state of the legacy endval
+    # block before make_y_ / make_ex_, which then run the blocks
+    isempty(pws.sblocks) || any(e -> e.contains_endval, pws.sblocks) && pws.ss0 === nothing && ((pws.ss0, pws.xss0) = (copy(pws.ss), copy(pws.xss)))
     endo, x = _pf_make_paths(m, pws, T)
+    isempty(pws.sblocks) || (x = _pf_sp_make_ex(m, pws, x, T))
     ws.oo_.endo_simul = Matrix{Float64}(endo)
     ws.oo_.exo_simul = Matrix{Float64}(permutedims(x))
     ws.oo_.steady_state = _col(pws.ss)

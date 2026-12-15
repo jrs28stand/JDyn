@@ -100,6 +100,39 @@ function _sp_feval(m::Model, e::SPEntry, paths::Array{Float64,3}, p::Int, period
 end
 
 """
+make_ex_.m with `shock_paths` blocks: `x` (n_exo x (lag + periods + lead), the exogenous path of the setup) gets the blocks' paths; a block with a
+permanent shock (`contains_endval`) also sets the terminal exogenous steady state (`ws.xss`) and the leads.
+"""
+function _pf_sp_make_ex(m::Model, ws, x::Matrix{Float64}, periods::Int)
+    lag, lead = m.info["maximum_lag"], m.info["maximum_lead"]
+    ctx = _pf_date_context(m)
+    first = ctx.first
+    if first === nothing && any(e -> e.contains_date, ws.sblocks)
+        throw(PerfectForesightError("perfect_foresight_setup: the shock_paths block contains dates but neither first_simulation_period nor last_simulation_period option was passed"))
+    end
+    lit = first === nothing ? nothing : "dates('" * date2string(first[2], first[1]) * "')"
+    endval = any(e -> e.contains_endval, ws.sblocks)
+    ne = endval ? 1 : 0
+    paths = Array{Float64}(undef, m.n_exo, periods + ne, 1)
+    for t in 1:periods + ne
+        paths[:, t, 1] = lag + t <= size(x, 2) ? x[:, lag+t] : ws.xss
+    end
+    for e in ws.sblocks
+        (e.learnt_in isa Integer && e.learnt_in == 1) || throw(PerfectForesightError("shock_paths(learnt_in=...) is only available with perfect_foresight_with_expectation_errors_setup"))
+        for p in 1:(periods + (e.contains_endval ? 1 : 0))
+            paths = _sp_feval(m, e, paths, p, periods, lit, ws.xss)
+        end
+    end
+    x = copy(x)
+    x[:, lag+1:lag+periods] = paths[:, 1:periods, 1]
+    if endval
+        ws.xss = Vector{Float64}(paths[:, periods+1, 1])
+        lead > 0 && (x[:, lag+periods+1:end] .= ws.xss)
+    end
+    x
+end
+
+"""
 The information sets from the `shock_paths` blocks (the `else` branch of perfect_foresight_with_expectation_errors_setup.m):
 `(shocks_info[exo, real time, information time], terminal_info[exo, information time])`. `first` is the `(frequency, time)` of
 first_simulation_period (or nothing), `first_literal` its `dates('...')` text.

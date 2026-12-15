@@ -160,13 +160,19 @@ end
             @test e[1, end-1:end] ≈ [1.592447839871494, 1.592447668771536] rtol = 1e-12
             @test x[1:12] ≈ [1, 1.2, 1.24, 1.02, 1.02, 1.02, 1.02, 1.02, 1.02, 1.06, 1.21, 1.02] rtol = 1e-14
             @test x[3] == 1.2 + 0.01 + 0.03 && all(x[4:9] .== 1 + 0.02) && x[10] == 1 + 0.02 + 0.04 && x[11] == 1.2 + 0.01 && all(x[12:202] .== 1 + 0.02)   # the .mod file's own asserts
-            # plain perfect_foresight_setup with expressions (make_ex_.m) is not ported: refused, never run without the block
+            # plain perfect_foresight_setup with expressions (make_ex_.m; the permanent shock initval.x + 0.02 sets the terminal steady state)
             txt = read("ramst_shock_paths_pfwee.mod", String)
             txt = txt[1:first(findfirst("shock_paths(learnt_in = 2)", txt))-1] *
                   "perfect_foresight_setup(periods=200, first_simulation_period = 2018Y);\nperfect_foresight_solver;\n"
             write("plain.mod", txt)
-            err = try; quiet5(() -> JDyn.dynare("plain.mod")); nothing; catch e; e; end
-            @test err !== nothing && occursin("make_ex_", sprint(showerror, err))
+            ws = quiet5(() -> JDyn.dynare("plain.mod"))
+            e, x = ws.oo_["endo_simul"], ws.oo_["exo_simul"]
+            @test e[1, 1:5] ≈ [1.530612244897959, 1.56671952049613, 1.607731160628604, 1.606735080777109, 1.605804066859733] rtol = 1e-13
+            @test e[2, 1:5] ≈ [12.75510204081632, 13.07613762236101, 13.39462073314934, 13.38652501336722, 13.37895807063328] rtol = 1e-13
+            @test e[1, end-1:end] ≈ [1.592446891132327, 1.592447668771536] rtol = 1e-12
+            @test x[1:12] ≈ [1, 1.2, 1.21, 1.02, 1.02, 1.02, 1.02, 1.02, 1.02, 1.02, 1.02, 1.02] rtol = 1e-14
+            @test vec(ws.oo_["exo_steady_state"]) ≈ [1.02]
+            @test vec(ws.oo_["steady_state"]) ≈ [1.592447668771536, 13.27036540999086, 1.02] rtol = 1e-12
         end
     end
 end
