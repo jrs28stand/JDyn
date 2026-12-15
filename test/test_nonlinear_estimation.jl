@@ -316,8 +316,7 @@ end
 
 @testset "options that are refused" begin
     refused = [
-        (; order=3) => ErrorException, (; loglinear=true) => J.EstimationError, (; filter_algorithm="gmf") => J.Unsupported,
-        (; nonlinear_filter_initialization=2) => J.Unsupported, (; resampling_method="residual") => J.Unsupported,
+        (; order=4) => ErrorException, (; loglinear=true) => J.EstimationError, (; resampling_method="residual") => J.Unsupported,
         (; filter_algorithm="cpf", pruning=true) => J.Unsupported, (; filter_algorithm="gf", particle_pruning=true) => J.Unsupported,
         (; filter_algorithm="apf", resampling_method="smooth") => J.Unsupported,
         (; filter_algorithm="cpf", proposal_approximation="cubature", cpf_weights="murrayjonesparslow") => J.Unsupported,

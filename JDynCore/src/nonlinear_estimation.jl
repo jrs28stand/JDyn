@@ -363,7 +363,7 @@ function _nl_simulated_state_variance(est::Estimation, rf::NLReducedForm, dr)
     cols = nl.order_var[nl.k2[nl.mf0]]                       # state variables, declaration order
     ysim = permutedims(y[2001:5000, cols])                   # states x periods
     (any(isnan, ysim) || (any(isinf, ysim) && !pruning)) && throw(_NLReject(202, 0.1, "the simulated initial state contains NaN or Inf (info 202)"))
-    V = octave_exact() ? _octave_cov(ysim) : Matrix{Float64}(cov(ysim; dims=2))
+    V = _octave_cov(ysim)
     Matrix{Float64}(V)
 end
 
