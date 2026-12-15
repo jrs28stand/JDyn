@@ -3,6 +3,7 @@
 # correction of order 2 and above, Stroud cubature). The Dynare fixtures run from temporary copies, so no folder is dirtied.
 # The .mod files carry their own accuracy checks (1e-10 .. 1e-14), which raise a MATLAB error when they fail.
 include("common.jl")
+using Random
 
 const TESTS_SRC = joinpath(DYNARE_SRC, "tests")
 const have_tests = isdir(TESTS_SRC)
@@ -37,6 +38,19 @@ end
     end
 
     if have_tests
+        @testset "unpruned order 3 simulation follows simult_.m (k_order_simul)" begin
+            d = mktempdir()
+            t = read(joinpath(TESTS_SRC, "decision_rules/k_order/fs2000k3_m.mod"), String)
+            write(joinpath(d, "fs.mod"), t[1:first(findfirst("if ~isfile", t))-1])
+            m = with_logger(NullLogger()) do; JDyn.load(joinpath(d, "fs.mod"); output="third"); end
+            dr = JDyn.k_order(m; order=3)
+            @test haskey(dr, "_counts") && haskey(dr, "g_3")
+            sh = 0.01 .* randn(Random.MersenneTwister(3), 300, size(m.Sigma_e, 1))
+            y_mex = JDyn.JDynCore.simulate(dr, sh; order=3, pruning=false)                  # Dynare: iorder == 3 && ~pruning -> k_order_simul
+            y_jl = JDyn.JDynCore.simulate(filter(p -> p.first != "_counts", dr), sh; order=3, pruning=false)   # JDyn's own formula
+            @test isapprox(y_mex, y_jl; atol=1e-12)
+            @test all(isfinite, y_mex)
+        end
         @testset "order 7 (decision_rules/k_order/burnside_k_order)" begin
             ws = run_copy("decision_rules/k_order/burnside_k_order.mod")         # checks the rule against Burnside's closed form, 1e-14
             @test haskey(ws.oo_.dr, "g_7")

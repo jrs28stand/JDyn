@@ -79,3 +79,20 @@ a run), test_korder, test_option_policy, test_optimal_policy, test_moments_order
 
 `libjdyn_korder.so` (deps/korder/build.sh) and the new `libjdyn_mex.so` (build_mex.sh, needs gfortran) are build products, not tracked;
 rebuild them and refresh the prebuilt artifact.
+
+## Follow-up (coordinator's answers)
+
+- Bug ids: `korder-welfare-index-order` now means pydyn's bug (objective_m.cc asserts the mapped planner-objective derivative index is sorted;
+  JDyn sorts it, `replicate_dynare_bugs=true` reproduces the abort; `k_order_welfare` calls it). The older JDyn entry (evaluate_planner_objective
+  at order 2: Wyu built from kron(u,y), evaluated on kron(y,u)) is renamed `planner-objective-order2-wyu-kron` (registry, call site in
+  optimal_policy.jl, test_dynare_bugs.jl, docs/BUGWARN_PROGRESS.md, README section regenerated with `dynare_bugs_markdown()`).
+  **User-visible rename**: the warning `[korder-welfare-index-order]` / `_id = :dynare-bug-korder-welfare-index-order` of the order-2 welfare
+  defect is now `planner-objective-order2-wyu-kron`; the old id is a different bug.
+- Order 3: `simulate` follows simult_.m line 48 (`iorder > 3 || (iorder == 3 && ~options_.pruning)`): unpruned order 3 runs Dynare's
+  `k_order_simul` when the rule carries the k-order solver's folded tensors (always the case for rules from `stoch_simul`/`k_order`); pruned
+  order 3 and rules without those tensors keep JDyn's path. Measured on fs2000k3_m with Octave's own tensors (oo_.dr.g_0..g_3, exo_simul)
+  against Octave's `oo_.endo_simul`: the MEX path is bit-exact for the first 7 periods and then differs in 376 of 15000 entries (max 8.9e-16);
+  JDyn's formula: 417 entries, max 8.9e-16. Identical with -O2/-O3/-mfma builds of the MEX files, so the compile flags are not the cause; the
+  residual is not explained (the reference's gfortran/libm is the candidate) and no tolerance was touched.
+- Stroud-Cubature-5 with one shock: the code already followed setup_integration_nodes.m (same warning text, `gauss_hermite_weights_and_nodes(3)`,
+  `nodes*Omega`, weights not renormalised); the comment now says so.

@@ -351,7 +351,7 @@ function _ep_integration_nodes(algorithm::AbstractString, nodes_per_shock::Int, 
         nodes0, weights0 = _ep_stroud(n, 3)
         return permutedims(permutedims(Omega) * nodes0), weights0 ./ sum(weights0)
     elseif algorithm == "Stroud-Cubature-5"
-        if n == 1       # setup_integration_nodes.m: not defined for a single shock, Gaussian quadrature with 3 nodes
+        if n == 1       # exactly setup_integration_nodes.m: warning, then gauss_hermite_weights_and_nodes(3) with nodes = nodes*pfm.Omega (the weights are not renormalised)
             @warn "Stroud-Cubature-5 is not defined for a single shock, falling back to Gaussian quadrature with 3 nodes."
             nodes0, weights0 = _ep_gauss_hermite(3)
             return reshape(nodes0, :, 1) * Omega, weights0

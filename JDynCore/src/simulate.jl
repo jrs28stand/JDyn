@@ -42,7 +42,7 @@ _as_dr(dr::FirstOrderSolution) = as_dr(dr)
 _as_dr(dr::AbstractDict) = dr
 
 """
-simult_.m's branch `iorder > 3`: Dynare's `k_order_simul` MEX file (Fortran, compiled unchanged into libjdyn_mex), pruned or not,
+simult_.m's branch `iorder > 3 || (iorder == 3 && ~pruning)`: Dynare's `k_order_simul` MEX file (Fortran, compiled unchanged into libjdyn_mex), pruned or not,
 over the folded tensors `g_0 ... g_k` (`pruning_g_1 ... pruning_g_k` with pruning) of the k-order solver. Row t of the result is the
 response to `shocks[t, :]` (the columns 2 to T+1 of Dynare's `y_`, `simult.m` dropping the first).
 """
@@ -77,7 +77,10 @@ function simulate(dr::AbstractDict, shocks::AbstractMatrix; order=nothing, pruni
     T, n = size(shocks, 1), length(ys)
     y0 = y0 === nothing ? copy(ys) : Float64.(y0)
     out = zeros(T, n)
-    order > 3 && return _simulate_korder_mex(dr, Matrix{Float64}(shocks), order, pruning, y0)
+    # simult_.m: `iorder > 3 || (iorder == 3 && ~options_.pruning)`. Unpruned order 3 takes the MEX path when the rule carries the k-order
+    # solver's folded tensors (a rule from the third-order Taylor code of JDyn alone has none and keeps the Julia formula).
+    (order > 3 || (order == 3 && !pruning && get(dr, "_counts", nothing) !== nothing && haskey(dr, "g_3"))) &&
+        return _simulate_korder_mex(dr, Matrix{Float64}(shocks), order, pruning, y0)
     ghx_, ghu_ = dr["ghx"], dr["ghu"]
     if order == 1 && octave_exact()
         return _simulate1_octave(Matrix{Float64}(ghx_), Matrix{Float64}(ghu_), Matrix{Float64}(shocks), Vector{Float64}(ys),

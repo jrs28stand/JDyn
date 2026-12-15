@@ -692,7 +692,7 @@ function evaluate_planner_objective(m::Model, dr=nothing; order=nothing, u=nothi
         Uyygygy, Uyygugu = _akc(Uyy, gy, gy), _akc(Uyy, gu, gu)
         # Dynare 7.2: kron(gu, gy) (u-major) where the layout of Wyu*kron(yhat, u) is y-major: kron(gy, gu) is the consistent one
         # the two layouts differ only with several shocks and several predetermined variables
-        wyu_bug = (nspred > 1 && nx > 1) ? dynare_bug("korder-welfare-index-order", replicate_dynare_bugs) : replicate_dynare_bugs
+        wyu_bug = (nspred > 1 && nx > 1) ? dynare_bug("planner-objective-order2-wyu-kron", replicate_dynare_bugs) : replicate_dynare_bugs
         Uyygugy = wyu_bug ? _akc(Uyy, gu, gy) : _akc(Uyy, gy, gu)
         var_list = [m.endo_names[i] for i in ov[nstatic+1:nstatic+nspred]]
         mom_order = lq ? 1 : 2
