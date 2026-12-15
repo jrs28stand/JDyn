@@ -247,13 +247,14 @@ function _nl_reduced_form(est::Estimation, theta::AbstractVector, Q::Matrix{Floa
     try
         ys, params = steady_state(m; params=model_params(est, theta))
     catch e
-        e isa SteadyStateError && throw(_NLReject(20, 0.1, "steady state: $(e.msg)"))
+        e isa SteadyStateError && throw(_NLReject(e.code == 24 ? 24 : 20, 0.1, "steady state: $(e.msg)"))
         (e isa DomainError || e isa LinearAlgebra.SingularException || e isa LinearAlgebra.LAPACKException) &&
             throw(_NLReject(20, 0.1, "steady state: $(sprint(showerror, e))"))
         rethrow()
     end
     params = Vector{Float64}(params)
-    all(isfinite, params) || throw(_NLReject(20, 0.1, "parameters are NaN or Inf after the steady-state computation"))
+    steady_state_introduced_nan(m, model_params(est, theta), params) &&
+        throw(_NLReject(24, 0.1, "the steady-state computation made a parameter NaN (info 24)"))
     local dr
     try
         dr = k_order(m; order=2, ys=Vector{Float64}(ys), params=params, pruning=false, loglinear=false,

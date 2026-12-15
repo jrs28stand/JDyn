@@ -32,7 +32,7 @@ ROOT = HERE.parent.parent
 PYDYN_TOOLS = os.environ.get("PYDYN_ACCEPT_TOOLS", "/home/claude/work/pydyn-rl/tools")
 sys.path.insert(0, PYDYN_TOOLS)
 from accept_manifest import load_manifest  # noqa: E402
-from accept_octave import cost, prepare_scratch, relid  # noqa: E402
+from accept_octave import cost, keep_tex, prepare_scratch, relid, tex_snapshot  # noqa: E402
 
 # Octave's unseeded randg/rande draws, recorded (pydyn's accept-ref-octave branch: accept_ref_replay.tar.gz and
 # accept_ref_overrides.json; agreed by both ports, 8 Dec): for the test ids in the override list, the worker replays
@@ -263,6 +263,7 @@ def run_entry(w, entry, mods, out, ref, timeout, ref_artifacts):
             if ref_artifacts:                  # legacy: the file's OWN Dynare outputs (diagnosis only)
                 copy_ref_artifacts(ref, m, scratch)
             path = os.path.normpath(scratch / "tests" / m)
+            tex_before = tex_snapshot(Path(path).parent)           # the .tex files of this run are kept for the comparator (<out>/_tex/<id>/..., pydyn's docs/LATEX.md)
             t = time.time()
             cmd = {"rel": rel, "path": path, "mat": str(mat), "dynare_args": entry.get("dynare_args", []), "second_limit_s": 120.0}
             rp = replay_file_for(rel)
@@ -274,6 +275,7 @@ def run_entry(w, entry, mods, out, ref, timeout, ref_artifacts):
                 return
             except Exception as e:  # noqa: BLE001
                 info, how = {"status": "error", "message": f"driver: {type(e).__name__}: {e}"}, "driver"
+            keep_tex(Path(path).parent, Path(out) / "_tex" / rel, tex_before)
             if info.get("status") != "ok" and mat.exists():
                 mat.unlink()
             if info.get("status") == "ok" and not mat.exists():
@@ -302,6 +304,8 @@ def build_jobs(a, out, ref):
             if a.ids and rel not in a.ids:
                 continue
             rj = ref / (rel + ".json")
+            if replay_file_for(rel) is not None and (Path(_REPLAY_DIR) / (rel + ".json")).is_file():
+                rj = Path(_REPLAY_DIR) / (rel + ".json")      # an overridden test: its reference is the replay run (Dynare's plain run may have failed: estimation/fs2000_init_from_previous)
             if not rj.exists() or (not a.all and json.loads(rj.read_text())["status"] != "ok"):
                 continue
             if (out / (rel + ".json")).exists() and not a.force:

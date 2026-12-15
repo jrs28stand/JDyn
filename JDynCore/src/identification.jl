@@ -1213,9 +1213,12 @@ mutable struct _IdCtx
     gen::Any
     not_replayed::Bool
     messages_init::Vector{String}
+    posterior::Any               # (kind, est) -> estimated parameters from oo_.posterior_<kind> (get_posterior_parameters.m), or nothing
+    tex::Bool                    # options_.TeX: bruteforce.m writes <fname>_collin_patterns_<title>_<k>.tex
+    tittxt::String               # title text of the analysis (the parameter set, 'Draw with HIGHEST condition number', ...)
 end
 
-function _id_context(m::Model, raw::AbstractDict; rng=nothing, no_priors::Bool=false)
+function _id_context(m::Model, raw::AbstractDict; rng=nothing, no_priors::Bool=false, posterior=nothing, tex::Bool=false)
     isempty(m.varobs) && throw(IdentificationError("identification: the model has no varobs statement (Dynare stops there too)"))
     est = nothing
     if !no_priors && any(st -> get(st, "statementName", "") == "estimated_params", m.statements)
@@ -1248,7 +1251,7 @@ function _id_context(m::Model, raw::AbstractDict; rng=nothing, no_priors::Bool=f
     opts = _id_options(Dict{String,Any}(raw), tot, prior_exist)
     c = _IdCtx(m, Dict{String,Any}(raw), opts, est, prior_exist, indpmodel, indpstderr, indpcorr, names, nsc, tot, length(indpmodel),
                length(indpstderr), length(indpcorr), order_var, indvobs, cnt.nstatic, cnt.npred + cnt.nboth, rng,
-               Dict{Symbol,Any}(), nothing, false, String[])
+               Dict{Symbol,Any}(), nothing, false, String[], posterior, tex, "")
     _id_set_derivation_mode!(c, haskey(raw, "analytic_derivation_mode"))
     (prior_exist && !is_bayesian(est.prior)) && (c.opts["prior_mc"] = 1)
     c.opts["order"] == 1 || throw(IdentificationError("identification: orders 2 and 3 are not supported (not ported; order=1 only)"))
@@ -1301,7 +1304,11 @@ function _id_point(c::_IdCtx)
     is_bayesian(e.prior) || return copy(e.x0), "ML_Starting_value"
     ps == "calibration" && return _id_calibration(c), "calibration"
     ps == "prior_mean" && return copy(e.prior.p1), "prior_mean"
-    throw(IdentificationError("identification: parameter_set=$ps is not supported (not ported; calibration and prior_mean are)"))
+    if ps in ("posterior_mode", "posterior_mean", "posterior_median")
+        c.posterior === nothing && throw(IdentificationError("identification: parameter_set=$ps needs the results of an estimation in the .mod file"))
+        return Vector{Float64}(c.posterior(ps[11:end], e)), ps
+    end
+    throw(IdentificationError("identification: parameter_set=$ps is not supported (not ported; calibration, prior_mean and posterior_mode, posterior_mean and posterior_median are)"))
 end
 
 # ------------------------------------------------------------------------------------------------ solution at a point
@@ -1611,6 +1618,7 @@ function _id_analysis(c::_IdCtx, theta; init::Bool=true)
             "dMOMENTS" => dMOMENTS, "MOMENTS" => MOMENTS))
         if o["advanced"] != 0
             ide_moments["pars"], ide_moments["cosndMOMENTS"] = _id_bruteforce(dMOMENTS[ind_dMOMENTS, :], o["max_dim_cova_group"], tol_deriv)
+            c.tex && _id_write_collin_tex(c, ide_moments["pars"], ide_moments["cosndMOMENTS"], c.tittxt)
         end
         S, V = _id_svd_SV(dMOMENTS[ind_dMOMENTS, :], tot)
         ide_moments["S"], ide_moments["V"] = S, V
@@ -2266,6 +2274,7 @@ function _id_monte_carlo!(c::_IdCtx, out, point_res)
                 c.opts = opts_rerun
                 try
                     for (tag, j) in (("max", jmax), ("min", jmin))
+                        c.tittxt = tag == "max" ? "Draw with HIGHEST condition number" : "Draw with SMALLEST condition number"
                         r = _id_analysis(c, pdraws[j, :]; init=true)
                         out[:extra]["ide_hess_$tag"] = r[:ide_hess]; out[:extra]["ide_moments_$tag"] = r[:ide_moments]
                         out[:extra]["ide_spectrum_$tag"] = r[:ide_spectrum]; out[:extra]["ide_minimal_$tag"] = r[:ide_minimal]
@@ -2293,6 +2302,7 @@ end
 function _id_run(c::_IdCtx)
     o = c.opts
     theta, label = _id_point(c)
+    c.tittxt = label
     messages = copy(c.messages_init)
     res = nothing
     try
@@ -2371,9 +2381,9 @@ function _id_no_priors(m::Model)
 end
 
 "The `identification` statement: runs the analysis and writes `<fname>/identification/*_identif.mat` (nothing is changed in `oo_`)."
-function _identification_run!(m::Model, st; rng=nothing, warn=nothing)
+function _identification_run!(m::Model, st; rng=nothing, warn=nothing, posterior=nothing, tex::Bool=false)
     raw = Dict{String,Any}(string(k) => v for (k, v) in get_or(st, "options", Dict{String,Any}()))
-    c = _id_context(m, raw; rng=rng, no_priors=_id_no_priors(m))
+    c = _id_context(m, raw; rng=rng, no_priors=_id_no_priors(m), posterior=posterior, tex=tex)
     out = _id_run(c)
     out === nothing && return nothing
     for msg in out[:messages]
@@ -2406,6 +2416,8 @@ function _identification_statement!(ws, st, rng)
         haskey(opts, k) && (ws.options_[k] = _mval(opts[k]))
     end
     r = rng === nothing ? dynare_rng(ws) : rng
-    _identification_run!(m, st; rng=r, warn=msg -> warn_once(m, "identification: " * msg))
+    texon = (haskey(opts, "tex") ? _mval(opts["tex"]) : haskey(opts, "TeX") ? _mval(opts["TeX"]) : _optb(ws, "TeX", false)) != false
+    _identification_run!(m, st; rng=r, warn=msg -> warn_once(m, "identification: " * msg), tex=texon,
+                         posterior=(kind, est) -> _xparam_from_oo(ws, est, "posterior_", kind))
     nothing
 end

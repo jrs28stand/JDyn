@@ -2,7 +2,9 @@
 
 struct SteadyStateError <: Exception
     msg::String
+    code::Int                    # Dynare's info(1) where it is a particular one (24: the steady-state file made a parameter NaN), else 0
 end
+SteadyStateError(msg::AbstractString) = SteadyStateError(String(msg), 0)
 Base.showerror(io::IO, e::SteadyStateError) = print(io, "SteadyStateError: ", e.msg)
 
 "Dynare's default tolerance on the steady-state residuals (options_.solve_tolf = eps^(1/3))."
@@ -160,6 +162,27 @@ _pfhex(v::AbstractVector) = join(_pfhex.(v), ",")
 _pftrace(f) = (_PF_TRACE[] === nothing || _PF_TRACE[](f()); nothing)
 
 """
+    steady_state_introduced_nan(model, p_in, p_out) -> Bool
+
+`evaluate_steady_state_file.m` (lines 61-70, info 24): the steady-state computation rejects a parameter vector only when it changed
+the parameters (`max |p_out - p_in| > 1e-12` over the non-NaN differences, or a changed NaN pattern) and made NaN a parameter that was
+not NaN before (`isnan(p_in(~isnan(p_in)) - p_out(~isnan(p_in)))`). Parameters that were NaN from the start and that the model does not
+use (Smets-Wouters 2007's `ccs`, `cinvs`) are no error. `dsge_prior_weight` is left out: `dsge_var=Inf` makes it infinite on purpose.
+"""
+function steady_state_introduced_nan(m::Model, p_in::AbstractVector, p_out::AbstractVector)
+    length(p_in) == length(p_out) || return true
+    keep = trues(length(p_in))
+    haskey(m.ip, "dsge_prior_weight") && (keep[m.ip["dsge_prior_weight"]] = false)
+    p, p1 = Float64.(p_in[keep]), Float64.(p_out[keep])
+    isempty(p) && return false
+    d = abs.(p1 .- p)
+    dm = filter(!isnan, d)
+    updated = (!isempty(dm) && maximum(dm) > 1e-12) || isnan.(p1) != isnan.(p)
+    updated || return false
+    any(k -> !isnan(p[k]) && isnan(p[k] - p1[k]), eachindex(p))
+end
+
+"""
     steady_state(m; params=m.params, guess=nothing, tol=nothing, check=nothing, exo=nothing) -> (ys, params)
 
 Use a Julia steady-state function, the `steady_state_model` block or a `_steadystate.m` file when the
@@ -206,6 +229,7 @@ function _steady_state(m::Model, params, guess, x; tolf=DYNARE_TOLF, algo=nothin
     if fn === nothing && m.steady_state_model === nothing && m.steady_state_file !== nothing
         fn = steady_state_file_fn(m)
     end
+    p_in = copy(params)
     if fn !== nothing
         out = try
             fn(m, copy(params), x)
@@ -223,15 +247,19 @@ function _steady_state(m::Model, params, guess, x; tolf=DYNARE_TOLF, algo=nothin
             ys = vcat(ys, fill(NaN, m.n_endo - no))
         end
         length(ys) == m.n_endo || throw(SteadyStateError("steady_state_fn returned $(length(ys)) values, expected $no or $(m.n_endo)"))
+        steady_state_introduced_nan(m, p_in, params) && throw(SteadyStateError("the steady-state file made a parameter NaN (info 24)", 24))
         ys = fill_auxiliary(m, ys, x, params)
     elseif m.steady_state_model !== nothing
         ys, params = _from_steady_state_model(m, params, x)
+        steady_state_introduced_nan(m, p_in, params) && throw(SteadyStateError("the steady-state computation made a parameter NaN (info 24)", 24))
         if !all(isfinite, ys)
             bad = [v for (v, y) in zip(m.endo_names, ys) if !isfinite(y)]
             throw(SteadyStateError("steady_state_model gives non-finite values for: $bad"))
         end
     else
-        y0 = guess === nothing ? fill_auxiliary(m, _initval_vector(m), x, params) : Vector{Float64}(guess)
+        # evaluate_steady_state.m (line 69): the auxiliary variables of the guess are set from the others (and the exogenous) before solving,
+        # also for a guess handed in (the terminal steady state of a perfect foresight simulation starts from the previous path's)
+        y0 = fill_auxiliary(m, guess === nothing ? _initval_vector(m) : Vector{Float64}(guess), x, params)
         all(isfinite, y0) || throw(SteadyStateError("initial guess for the steady state is not finite"))
         so = get(m.options, "steady", Dict{String,Any}())
         algo = algo === nothing ? Int(get(so, "solve_algo", solver_option(m, "solve_algo", 4))) : Int(algo)

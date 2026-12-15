@@ -110,18 +110,21 @@ end
 """
     series_stats(x::AbstractMatrix, mh_conf_sig; density=false, gridpoints=512) -> SeriesStats
 
-`x` is (draws x series).
+`x` is (draws x series). `repeats` are the identical parameter draws behind the rows (bug `kernel-density-repeated-draws-tolerance`);
+`skip[j]` leaves column `j` NaN.
 """
-function series_stats(x::AbstractMatrix, mh_conf_sig::Real; density::Bool=false, gridpoints::Int=512)
+function series_stats(x::AbstractMatrix, mh_conf_sig::Real; density::Bool=false, gridpoints::Int=512,
+                      repeats::Union{Nothing,RepeatedDraws}=nothing, skip=nothing)
     ns = size(x, 2)
     mu, med, v, hi, hs = (fill(NaN, ns) for _ in 1:5)
     dec = fill(NaN, 9, ns)
     dens = density ? fill(NaN, gridpoints, 2, ns) : nothing
     for j in 1:ns
+        skip !== nothing && skip[j] && continue          # a column nobody asks for (the lower triangle of a symmetric family)
         a, b, c, hpd, d = posterior_moments(view(x, :, j), mh_conf_sig)
         mu[j], med[j], v[j], hi[j], hs[j] = a, b, c, hpd[1], hpd[2]
         dec[:, j] = d
-        density && (dens[:, :, j] = _posterior_density(view(x, :, j); ngrid=gridpoints))
+        density && (dens[:, :, j] = _posterior_density(view(x, :, j); ngrid=gridpoints, repeats=repeats))
     end
     SeriesStats(mu, med, v, hi, hs, dec, dens)
 end

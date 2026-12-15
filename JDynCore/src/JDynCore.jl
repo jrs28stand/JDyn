@@ -24,6 +24,7 @@ import NLsolve
 import SpecialFunctions
 
 include("dynare_bugs.jl")
+include("repeated_draws.jl")
 include("matlab/values.jl")
 include("matlab/parser.jl")
 include("matlab/builtins.jl")
@@ -124,6 +125,7 @@ include("plots_estimation.jl")
 include("plots_occbin.jl")
 include("plots_forecast.jl")
 include("plots_hooks.jl")
+include("latex_outputs.jl")
 include("matv5.jl")
 include("mh_files.jl")
 include("mh_session.jl")

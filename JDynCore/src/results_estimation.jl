@@ -718,27 +718,22 @@ function _estimation!(ws::DynareWorkspace, st, var_list, data, seed, options)
 end
 
 """
-    _posterior_density(draws; ngrid=512) -> (ngrid x 2) [abscissa density]
+    _posterior_density(draws; ngrid=512, repeats=nothing) -> (ngrid x 2) [abscissa density]
 
 The Gaussian-kernel density estimate of `posterior_moments.m` (kernel_density_estimate.m with the rule-of-thumb bandwidth of
 mh_optimal_bandwidth.m, bandwidth option 0, corrected for repeated draws), on a grid of `ngrid` points; NaN for a variance
-below 1e-12. The FFT convolution of Dynare is done directly.
+below 1e-12. The FFT convolution of Dynare is done directly. The correction for repeated draws is Dynare's count of sorted values
+within `2*eps` of one another when `repeats` is `nothing` (what the MATLAB-callable `mh_optimal_bandwidth` receives: values only);
+with `repeats` (a [`RepeatedDraws`](@ref) of the parameter draws behind the values) it is the corrected one unless
+`replicate_dynare_bugs` (bug `kernel-density-repeated-draws-tolerance`).
 """
-function _posterior_density(draws::AbstractVector; ngrid::Int=512)
+function _posterior_density(draws::AbstractVector; ngrid::Int=512, repeats::Union{Nothing,RepeatedDraws}=nothing)
     xx = sort(Float64.(draws))
     n = length(xx)
     mu = sum(xx) / n
     v = sum(abs2, xx .- mu) / (n - 1)
     v > 1e-12 || return fill(NaN, ngrid, 2)
-    corr = 0.0                                              # correction_for_repeated_draws
-    for i in 1:n
-        j = i
-        while j <= n && xx[j] - xx[i] < 2 * eps()
-            j += 1
-        end
-        corr += 2 * (j - i) - 1
-    end
-    corr /= n
+    corr = _repeated_draws_correction(xx, repeats)
     mu02, mu21 = 1 / (2 * sqrt(pi)), 1.0
     h = 2 * sqrt(v) * (sqrt(pi) * mu02 / (12 * mu21^2 * n))^(1 / 5) * corr^(1 / 5)
     lo = xx[1] - (xx[end] - xx[1]) / 3
@@ -811,7 +806,8 @@ function _store_posterior_statistics!(oo::MStruct, est::Estimation, mc::MCMCResu
     _fill_by_name!(oo, "posterior_std", est, nm(p -> p.std))
     _fill_by_name!(oo, "posterior_deciles", est, [post[n].deciles for n in names]; f=_col)
     X = kept_draws(mc)
-    _fill_by_name!(oo, "posterior_density", est, [_posterior_density(X[:, j]) for j in 1:est.n])
+    rd = RepeatedDraws(X; replicate=bugs)                 # the pooled kept draws behind every parameter density
+    _fill_by_name!(oo, "posterior_density", est, [_posterior_density(X[:, j]; repeats=rd) for j in 1:est.n])
     MD = get(oo, "MarginalDensity", nothing)
     MD isa MStruct || (MD = MStruct(); oo.MarginalDensity = MD)
     MD.ModifiedHarmonicMean = mhm

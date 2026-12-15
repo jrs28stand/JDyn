@@ -81,7 +81,7 @@ function _prior_solve_info(est::Estimation, theta::AbstractVector)
             cr === nothing || return Int(cr[1])
         end
         if e isa SteadyStateError
-            return occursin("NaN or Inf", e.msg) ? 24 : occursin("strictly positive", e.msg) ? 26 : 20
+            return (e.code == 24 || occursin("NaN or Inf", e.msg)) ? 24 : occursin("strictly positive", e.msg) ? 26 : 20
         elseif e isa LoglinearError
             return 26
         elseif e isa BlanchardKahnError
