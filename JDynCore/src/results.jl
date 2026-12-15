@@ -499,6 +499,27 @@ function _check_korder_varexo_det(ws, m, kos::Bool)
     nothing
 end
 
+"""
+`dr=cycle_reduction` / `dr=logarithmic_reduction` (options_.dr_cycle_reduction, options_.dr_logarithmic_reduction and their `_tol` and
+`_maxiter`) as a `ReductionSpec` for `first_order`, or `nothing` for QZ. As in dyn_first_order_solver.m the cycle reduction wins if both
+flags are set (the flags persist from one stoch_simul to the next); aim_solver is tried first at order 1 (stochastic_solvers.m).
+With k_order_solver (or order 3) Dynare stops (k_order_pert.m). Dynare 7.2's mex cycle_reduction checks the residual whenever it is
+given max_it, which dyn_first_order_solver.m always does (bug `cycle-reduction-check`): reproduced only under replicate_dynare_bugs.
+"""
+function _reduction_spec(ws, order::Int)
+    cr, lr = _optb(ws, "dr_cycle_reduction", false), _optb(ws, "dr_logarithmic_reduction", false)
+    (cr || lr) || return nothing
+    (order == 1 && _optb(ws, "aim_solver", false)) && return nothing
+    kind = cr ? :cycle : :logarithmic
+    if _optb(ws, "k_order_solver", false) || order >= 3
+        throw(ModelError("stoch_simul: Option dr=$(kind)_reduction is not compatible with k_order_solver"))
+    end
+    base = "dr_$(kind)_reduction"
+    tol = _optf(ws, base * "_tol", kind === :cycle ? 1e-7 : 1e-12)
+    maxit = _optf(ws, base * "_maxiter", 100.0)
+    ReductionSpec(kind, Float64(tol), Int(maxit), kind === :cycle && _optb(ws, "replicate_dynare_bugs", false), kind === :cycle)
+end
+
 function _stoch_simul(ws, m, oo, var_list, shocks, rng)
     order = _opti(ws, "order", 2)
     if order != 1 && _hessian_eq_zero_dynare(m)           # stoch_simul.m: M_.hessian_eq_zero (a linear model) forces order 1
@@ -521,7 +542,9 @@ function _stoch_simul(ws, m, oo, var_list, shocks, rng)
     if solved !== nothing
         dr, p, eigv = solved
     else
-        sol = first_order(m)                      # also gives dr.eigval, which Dynare's resol stores at every order
+        red = _reduction_spec(ws, order)
+        red !== nothing && order >= 2 && throw(ModelError("stoch_simul: dr=$(red.kind)_reduction at order $order needs Dynare's MATLAB second-order solver (dyn_second_order_solver.m), which JDyn has not ported; the command is refused rather than solved with QZ"))
+        sol = first_order(m; reduction=red)       # also gives dr.eigval, which Dynare's resol stores at every order
         dr, p = (order == 1 && !kos) ? (as_dr(sol), sol.params) :
                 (d = k_order(m; order=order, pruning=pruning); (d, d["params"]))
         eigv = sol.eigenvalues
@@ -532,7 +555,12 @@ function _stoch_simul(ws, m, oo, var_list, shocks, rng)
         order == 2 && (oo.dr.fuu = _col(_dr_fuu(m, dr, sol.jacobian)))
         n_exo_det(m) > 0 && _store_exo_det_dr!(oo.dr, m, dr)
     end
-    oo.dr.eigval = _eigcol(eigv)
+    if sol !== nothing && get(sol.extra, :reduced, false) === true
+        # dyn_first_order_solver.m's reduction branch computes no eigenvalues, sdim or edim
+        for k in ("eigval", "sdim", "edim"); haskey(oo.dr, k) && delete!(oo.dr, k); end
+    else
+        oo.dr.eigval = _eigcol(eigv)
+    end
     if _optb(ws, "aim_solver", false) && order == 1 && !kos && solved === nothing
         # AIM_first_order_solver.m: dr.eigval = eig(kalman_transition_matrix(dr, nstatic+(1:nspred), 1:nspred)), the nspred
         # eigenvalues of the state transition, not the generalised eigenvalues of the QZ problem
@@ -1114,6 +1142,8 @@ function _run_in_place!(ws, st, nss, shocks, rng)
     m = ws.model
     kind = st["statementName"]
     msg = option_policy_message(kind, get_or(st, "options", nothing))          # src/option_policy.jl: honoured or refused, never ignored
+    msg === nothing || throw(ModelError("$kind: $msg"))
+    msg = persisted_reduction_refusal(kind, k -> (v = _getpath(ws.options_, k, nothing); v isa AbstractMatrix && isempty(v) ? nothing : v))
     msg === nothing || throw(ModelError("$kind: $msg"))
     _apply_matlab_options!(ws)
     if kind == "set_time"

@@ -273,8 +273,9 @@ mutable struct PFWorkspace
     cpaths::Vector{Any}                       # M_.perfect_foresight_controlled_paths / shock_paths+exogenize: Dicts exogenize_id, endogenize_id, periods, value, learnt_in
     iseries::Any                              # oo_.initval_series: nothing or (data = rows x variables, names, p = periods the selection gives)
     hv::Any                                   # histval_file: nothing or (endo = n_endo x maximum_lag, exo = n_exo x maximum_lag): M_.endo_histval and M_.exo_histval
+    sblocks::Vector{Any}                      # M_.shock_paths: the SPEntry of every shock_paths block with expressions (src/shock_paths.jl)
 end
-PFWorkspace(a, b, c, d, e, f, g, h, i, j, k, l, mm) = PFWorkspace(a, b, c, d, e, f, g, h, i, j, k, l, mm, Any[], nothing, nothing)
+PFWorkspace(a, b, c, d, e, f, g, h, i, j, k, l, mm) = PFWorkspace(a, b, c, d, e, f, g, h, i, j, k, l, mm, Any[], nothing, nothing, Any[])
 
 """
 Controlled path of one period (controlled_paths_by_period.m): the endogenous variables held at `values`
@@ -570,6 +571,7 @@ function _pf_replay(m::Model, params=nothing, steady=nothing, extra_learnt_shock
     never = steady === false
     ie, ix = m.ie, m.ix
     dctx = _pf_date_context(m)
+    nsp = 0                                   # shock_paths statements met so far (the k-th is the k-th entry of the driver's M_.shock_paths)
     counts = Dict{Tuple{String,String},Int}()
     for st in sts[1:last]
         if st["statementName"] in ("initval", "endval")
@@ -678,7 +680,27 @@ function _pf_replay(m::Model, params=nothing, steady=nothing, extra_learnt_shock
             catch e
                 (e isa ModelError && occursin("of the MATLAB workspace", e.msg)) || rethrow()
             end
-        elseif kind in ("shock_paths", "smoother2histval")
+        elseif kind == "shock_paths"
+            # a shock_paths block: its exogenize / endogenize paths are M_.perfect_foresight_controlled_paths entries with the block's learnt_in;
+            # the expressions (var ...; periods ...; values ...) are the preprocessor's generated function shock_paths_<n> (src/shock_paths.jl)
+            get(st, "overwrite", false) == true && throw(ModelError("shock_paths(overwrite) is not supported in JDyn's perfect foresight"))
+            nsp += 1
+            lin = haskey(st, "learnt_in") ? _pf_period(st["learnt_in"], "learnt_in", dctx) : 1
+            for d in get_or(st, "controlled_paths", [])
+                haskey(ie, d["exogenize"]) || throw(ModelError("shock_paths: $(d["exogenize"]) is not an endogenous variable"))
+                haskey(ix, d["endogenize"]) || throw(ModelError("shock_paths: $(d["endogenize"]) is not an exogenous variable"))
+                for v in d["values"]
+                    p1, p2 = _pf_period(v["period1"], "period", dctx), _pf_period(v["period2"], "period", dctx)
+                    push!(ws.cpaths, Dict{String,Any}("exogenize_id" => ie[d["exogenize"]], "endogenize_id" => ix[d["endogenize"]],
+                          "periods" => collect(p1:p2), "value" => Float64(_value(m, v["value"])), "learnt_in" => lin))
+                end
+            end
+            if !isempty(get_or(st, "exo_paths", []))
+                ents = _sp_entries(m)
+                nsp <= length(ents) || throw(ModelError("shock_paths: the second run of the preprocessor does not give this block"))
+                push!(ws.sblocks, ents[nsp])
+            end
+        elseif kind == "smoother2histval"
             throw(ModelError("$kind is not implemented in JDyn's perfect foresight"))
         elseif _pf_is_setup(st)
             ws.pfwee = kind != "perfect_foresight_setup"
@@ -2085,6 +2107,14 @@ function _pf_pfwee_information(m::Model, ws::PFWorkspace, periods, datafile)
         end
         return shocks, terminal
     end
+    if !isempty(ws.sblocks)
+        first = _pf_date_context(m).first
+        lit = nothing
+        if first !== nothing
+            lit = "dates('" * date2string(first[2], first[1]) * "')"
+        end
+        return _pf_pfwee_sp_information(m, ws, periods, first, lit)
+    end
     terminal[:, 1] = ws.xss
     for p in 1:periods
         shocks[:, p, 1] = ws.xss
@@ -2309,6 +2339,7 @@ function perfect_foresight(m::Model; periods=nothing, params=nothing, exo=nothin
         out = _pf_solve_pfwee(m, ws, T, o, verbose, o["datafile"])
         ss0, xss0 = out["ss0"], out["xss0"]
     else
+        isempty(ws.sblocks) || throw(PerfectForesightError("shock_paths blocks with expressions (var ...; periods ...; values ...) are implemented for perfect_foresight_with_expectation_errors_setup only; perfect_foresight_setup (make_ex_.m) is not ported"))
         endo, x = _pf_make_paths(m, ws, T)
         rows = lag + T + lead
         if exo !== nothing

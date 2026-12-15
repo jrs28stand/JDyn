@@ -88,6 +88,31 @@ for st in ("perfect_foresight_solver", "perfect_foresight_with_expectation_error
                                                "simul.block_diagonal_lu_nlu", "simul.block_diagonal_lu_nperiods", "simul.block_diagonal_lu_relu"])
 end
 
+# dr=cycle_reduction / dr=logarithmic_reduction: stoch_simul solves with the ported reductions (src/reduction.jl); the other solving
+# statements still use QZ, which is the same solution at Dynare's default tolerance or tighter (VALUE_OK above)
+_promote!("stoch_simul", ["dr_cycle_reduction", "dr_cycle_reduction_tol", "dr_cycle_reduction_maxiter", "dr_logarithmic_reduction",
+                          "dr_logarithmic_reduction_tol", "dr_logarithmic_reduction_maxiter"])
+
+const _SOLVING_WITH_QZ = ("estimation", "osr", "ramsey_policy", "discretionary_policy")
+"""
+Message (or `nothing`) when options_ still holds `dr=cycle_reduction` / `logarithmic_reduction` settings of an earlier stoch_simul that
+make Dynare's solution of this `statement` differ from JDyn's QZ one (a tolerance looser or fewer iterations than Dynare's defaults).
+`get(name)` reads options_ (`nothing` if unset).
+"""
+function persisted_reduction_refusal(statement::AbstractString, get)
+    statement in _SOLVING_WITH_QZ || return nothing
+    for kind in ("cycle", "logarithmic")
+        v = get("dr_$(kind)_reduction")
+        (v === true || (v isa Real && v != 0)) || continue
+        for key in ("dr_$(kind)_reduction_tol", "dr_$(kind)_reduction_maxiter")
+            x = get(key)
+            x === nothing && continue
+            VALUE_OK[key](x) || return "options_.$key = $x (left by an earlier stoch_simul with dr=$(kind)_reduction) is looser than Dynare's default and Dynare's $statement would solve with it; JDyn solves with QZ here and refuses rather than differ"
+        end
+    end
+    nothing
+end
+
 # prior_function / posterior_function (src/estimation_internals.jl)
 OPTION_SPECS["prior_posterior_function"] = (honoured=Set(GRAMMAR_OPTIONS["prior_posterior_function"]), harmless=Set{String}(), refused=Set{String}())
 

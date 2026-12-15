@@ -259,15 +259,14 @@ end
 First-order solution at the steady state (computed unless `ys` is given). `qz_criterium` and
 `loglinear` default to the values set in the .mod file (`stoch_simul`, `check`, `estimation`).
 """
-function first_order(m::Model; ys=nothing, params=nothing, qz_criterium=nothing, loglinear=nothing)
+function first_order(m::Model; ys=nothing, params=nothing, qz_criterium=nothing, loglinear=nothing, reduction=nothing)
     so = stoch_options(m)
     loglinear = loglinear === nothing ? get(so, "loglinear", false) == true : loglinear
     # solver choices: the preprocessor writes dr=cycle_reduction as dr_cycle_reduction=true, etc. (pydyn looked
     # for a "dr" key that the JSON never has, so it missed them). The solution is the same up to the
     # solver's tolerance, except for partial_information, which solves a different problem.
-    for key in ("partial_information", "aim_solver", "dr", "dr_cycle_reduction", "dr_logarithmic_reduction",
-                "dr_cycle_reduction_tol", "dr_cycle_reduction_maxiter", "dr_logarithmic_reduction_tol",
-                "dr_logarithmic_reduction_maxiter", "sylvester", "sylvester_fixed_point_tol")
+    # (dr=cycle_reduction / logarithmic_reduction are honoured by stoch_simul through `reduction=`; other callers solve with QZ)
+    for key in ("partial_information", "aim_solver", "dr", "sylvester", "sylvester_fixed_point_tol")
         (haskey(so, key) && so[key] !== false) && warn_once(m, "the .mod file sets $key: JDyn always uses its QZ-based solver")
     end
     if ys === nothing
@@ -294,7 +293,15 @@ function first_order(m::Model; ys=nothing, params=nothing, qz_criterium=nothing,
     lli = m.lead_lag_incidence
     dflt() = solve_linear_re(fm, f0, fp, fu; qz_criterium=JDynCore.qz_criterium(m, qz_criterium),
                              qz_zero_threshold=JDynCore.qz_zero_threshold(m), lag=lli[:, 1] .> 0, lead=lli[:, 3] .> 0)
-    G, H, eig, extra = if octave_exact()
+    G, H, eig, extra = if reduction !== nothing
+        # dr=cycle_reduction / logarithmic_reduction (src/reduction.jl): no QZ, no eigenvalues
+        try
+            solve_linear_re_reduction(fm, f0, fp, fu, lli, reduction)
+        catch e
+            e isa ReductionError && throw(BlanchardKahnError(e.msg, NaN, ComplexF64[]))
+            rethrow()
+        end
+    elseif octave_exact()
         try
             solve_linear_re_octave(fm, f0, fp, fu, lli; qz_criterium=JDynCore.qz_criterium(m, qz_criterium), qz_zero_threshold=JDynCore.qz_zero_threshold(m))
         catch e
