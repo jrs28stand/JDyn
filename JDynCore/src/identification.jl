@@ -1213,9 +1213,10 @@ mutable struct _IdCtx
     gen::Any
     not_replayed::Bool
     messages_init::Vector{String}
+    posterior::Any               # (kind, est) -> estimated parameters from oo_.posterior_<kind> (get_posterior_parameters.m), or nothing
 end
 
-function _id_context(m::Model, raw::AbstractDict; rng=nothing, no_priors::Bool=false)
+function _id_context(m::Model, raw::AbstractDict; rng=nothing, no_priors::Bool=false, posterior=nothing)
     isempty(m.varobs) && throw(IdentificationError("identification: the model has no varobs statement (Dynare stops there too)"))
     est = nothing
     if !no_priors && any(st -> get(st, "statementName", "") == "estimated_params", m.statements)
@@ -1248,7 +1249,7 @@ function _id_context(m::Model, raw::AbstractDict; rng=nothing, no_priors::Bool=f
     opts = _id_options(Dict{String,Any}(raw), tot, prior_exist)
     c = _IdCtx(m, Dict{String,Any}(raw), opts, est, prior_exist, indpmodel, indpstderr, indpcorr, names, nsc, tot, length(indpmodel),
                length(indpstderr), length(indpcorr), order_var, indvobs, cnt.nstatic, cnt.npred + cnt.nboth, rng,
-               Dict{Symbol,Any}(), nothing, false, String[])
+               Dict{Symbol,Any}(), nothing, false, String[], posterior)
     _id_set_derivation_mode!(c, haskey(raw, "analytic_derivation_mode"))
     (prior_exist && !is_bayesian(est.prior)) && (c.opts["prior_mc"] = 1)
     c.opts["order"] == 1 || throw(IdentificationError("identification: orders 2 and 3 are not supported (not ported; order=1 only)"))
@@ -1301,7 +1302,11 @@ function _id_point(c::_IdCtx)
     is_bayesian(e.prior) || return copy(e.x0), "ML_Starting_value"
     ps == "calibration" && return _id_calibration(c), "calibration"
     ps == "prior_mean" && return copy(e.prior.p1), "prior_mean"
-    throw(IdentificationError("identification: parameter_set=$ps is not supported (not ported; calibration and prior_mean are)"))
+    if ps in ("posterior_mode", "posterior_mean", "posterior_median")
+        c.posterior === nothing && throw(IdentificationError("identification: parameter_set=$ps needs the results of an estimation in the .mod file"))
+        return Vector{Float64}(c.posterior(ps[11:end], e)), ps
+    end
+    throw(IdentificationError("identification: parameter_set=$ps is not supported (not ported; calibration, prior_mean and posterior_mode, posterior_mean and posterior_median are)"))
 end
 
 # ------------------------------------------------------------------------------------------------ solution at a point
@@ -2371,9 +2376,9 @@ function _id_no_priors(m::Model)
 end
 
 "The `identification` statement: runs the analysis and writes `<fname>/identification/*_identif.mat` (nothing is changed in `oo_`)."
-function _identification_run!(m::Model, st; rng=nothing, warn=nothing)
+function _identification_run!(m::Model, st; rng=nothing, warn=nothing, posterior=nothing)
     raw = Dict{String,Any}(string(k) => v for (k, v) in get_or(st, "options", Dict{String,Any}()))
-    c = _id_context(m, raw; rng=rng, no_priors=_id_no_priors(m))
+    c = _id_context(m, raw; rng=rng, no_priors=_id_no_priors(m), posterior=posterior)
     out = _id_run(c)
     out === nothing && return nothing
     for msg in out[:messages]
@@ -2406,6 +2411,7 @@ function _identification_statement!(ws, st, rng)
         haskey(opts, k) && (ws.options_[k] = _mval(opts[k]))
     end
     r = rng === nothing ? dynare_rng(ws) : rng
-    _identification_run!(m, st; rng=r, warn=msg -> warn_once(m, "identification: " * msg))
+    _identification_run!(m, st; rng=r, warn=msg -> warn_once(m, "identification: " * msg),
+                         posterior=(kind, est) -> _xparam_from_oo(ws, est, "posterior_", kind))
     nothing
 end
