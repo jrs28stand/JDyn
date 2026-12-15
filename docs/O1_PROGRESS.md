@@ -62,3 +62,15 @@ a planner objective. A 1x1 `oo_.exo_simul = [x]` assigned in the .mod file is no
 - OccBin inversion filter (`_ivf_rng`): read `replicate_dynare_bugs` from `m.options`, where `dynare(...; replicate_dynare_bugs=true)` never puts it
   (it is in `m.matlab_options`): the replicated path was never taken and the warning said `replicate = false`. Both fixed.
 - `@test_broken`: the two left (test_occbin_estimation.jl, OPEN ties of 3 Dec) still fail, so they stay; the m3 one in test_estimation.jl is already a `@test`.
+
+## Results (single-id acceptance, `ACCEPT_TAG=o1`, Octave mode, against `/home/claude/accept_main_6592`)
+
+| id | before (6592) | after |
+|---|---|---|
+| estimation/slice/fs2000_estimate_initial_states | refused | match |
+| estimation/slice/fs2000_slice_use_prior | partial (10 TracePlot tex not produced) | match |
+| gsa/ls2003prior | partial (tex files not produced) | match |
+| occbin/filter/NKM_calib_smoother | refused (m1/m3 merges move it; the `replicate = false` warning is fixed by this round) | match |
+| optimal_policy/OSR/osr_example | match | match |
+
+Tests: `test/test_o1.jl` (new: 25 checks, all pass), `test_dynare_bugs.jl`, `test_optimal_policy.jl`, `test_occbin_estimation.jl` pass. The full suite was not run (machine rule).
