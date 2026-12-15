@@ -183,23 +183,40 @@ function penalty_objective(fcn, x, base_penalty)
     info != 0 ? (base_penalty + pen, ok) : (fval, ok)
 end
 
+# csminwel1.m's get_num_grad: numgrad2 (one-sided), numgrad3 and numgrad5 (central, 2 and 4 points), numgrad3_ and numgrad5_ (as numgrad3 and
+# numgrad5, but a component whose point is a local minimum of the objective on the sampled points gets the derivative 0). Ports of
+# Dynare 7.2's matlab/optimization/numgrad{2,3,5,3_,5_}.m (step_length_correction with rescale_step_length = 0 is 1: the step is epsilon).
+# numgrad5_.m does not restore x(i) at the end of the loop: every later component is differentiated at a point shifted by -2h in the earlier
+# ones (reproduced as Dynare has it, as pydyn does).
 function _numgrad(method, fcn, f0, x0, penalty, epsilon)
+    method in (2, 3, 5, 13, 15) || throw(EstimationError("csminwel1: Unknown method for gradient evaluation!"))
     n = length(x0)
     g = zeros(n)
     badg = false
     x = copy(x0)
+    h = epsilon
+    fv(x) = penalty_objective(fcn, x, penalty)[1]
     for i in 1:n
         xi = x[i]
         if method == 2
-            x[i] = xi + epsilon
-            fh = penalty_objective(fcn, x, penalty)[1]
-            g0 = (fh - f0) / epsilon
+            x[i] = xi + h
+            g0 = (fv(x) - f0) / h
+        elseif method == 3 || method == 13
+            x[i] = xi + h
+            f1 = fv(x)
+            x[i] = xi - h
+            f2 = fv(x)
+            g0 = (method == 13 && f0 < f1 && f0 < f2) ? 0.0 : (f1 - f2) / (2 * h)
         else
-            x[i] = xi + epsilon
-            f1 = penalty_objective(fcn, x, penalty)[1]
-            x[i] = xi - epsilon
-            f2 = penalty_objective(fcn, x, penalty)[1]
-            g0 = (f1 - f2) / (2 * epsilon)
+            x[i] = xi + h
+            f1 = fv(x)
+            x[i] = xi - h
+            f2 = fv(x)
+            x[i] = xi + 2 * h
+            f3 = fv(x)
+            x[i] = xi - 2 * h
+            f4 = fv(x)
+            g0 = (method == 15 && f0 < f1 && f1 < f3 && f0 < f2 && f2 < f4) ? 0.0 : (8 * (f1 - f2) + f4 - f3) / (12 * h)
         end
         if abs(g0) < 1e15
             g[i] = g0
@@ -207,9 +224,9 @@ function _numgrad(method, fcn, f0, x0, penalty, epsilon)
             g[i] = 0.0
             badg = true
         end
-        x[i] = xi
+        method == 15 || (x[i] = xi)
     end
-    g, badg, (method == 2 ? n : 2n)
+    g, badg, (method == 2 ? n : (method == 3 || method == 13) ? 2n : 4n)
 end
 
 # bfgsi1.m. Products as Octave computes them (reference dgemv/ddot, src/octave_arith.jl): the path of csminwel depends on their last bits.

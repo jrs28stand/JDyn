@@ -3,6 +3,7 @@
 # Progress log: docs/M3_PROGRESS.md.
 include("common.jl")
 const Jm = JDyn.JDynCore
+using LinearAlgebra: I
 const REF_M3 = joinpath(@__DIR__, "ref_m3")
 quietm(f) = with_logger(f, NullLogger())
 bitsm(x) = reinterpret(UInt64, Float64(x))
@@ -136,5 +137,28 @@ with_octave(f) = (prev = JDyn.set_octave_exact!(true); try f() finally JDyn.set_
         x, fv, info, out = Jm._octave_fzero_full(x -> x^3 - 2x - 5, [2.0])
         @test info == 1 && out.algorithm == "bisection, interpolation"
         @test_throws Jm.PriorError Jm._octave_fzero_full(x -> x^2 + 1, [2.0])
+    end
+
+    @testset "10: csminwel NumgradAlgorithm 2, 3, 5, 13, 15 (numgrad2/3/5/3_/5_.m) against Octave's csminwel1, bit for bit" begin
+        P(x, y) = Jm._mpow(Float64(x), Float64(y))
+        function obj(x)
+            (x[3] > 2.5 || x[1] < -2) && return (NaN, 1, 7.5)
+            (100 * P(x[2] - P(x[1], 2), 2) + P(1 - x[1], 2) + 10 * P(x[3] - P(x[2], 2), 2) + P(x[4] - 0.2, 4) + 0.5 * P(abs(x[3] - 1.3), 1.5), 0, 0.0)
+        end
+        L = readlines(joinpath(REF_M3, "numgrad.txt")); k = 1; seen = Int[]
+        with_octave() do
+            while k <= length(L)
+                h = split(L[k]); method = parse(Int, h[2])
+                fh, itct, fcount, rc = parse(Float64, h[3]), parse(Int, h[4]), parse(Int, h[5]), parse(Int, h[6])
+                xh = parse.(Float64, split(L[k+1])); gh = parse.(Float64, split(L[k+2])); k += 3
+                r = quietm(() -> Jm.csminwel(obj, [0.3, -0.4, 1.1, 0.7]; H0=1e-4 * Matrix(1.0I, 4, 4), crit=1e-7, nit=60, method=method, epsilon=1e-5))
+                @test bitsm(r[1]) == bitsm(fh)
+                @test bitsm.(r[2]) == bitsm.(xh)
+                @test r[5] == itct && r[6] == fcount && r[7] == rc
+                push!(seen, method)
+            end
+        end
+        @test seen == [2, 3, 5, 13, 15]
+        @test_throws Jm.EstimationError Jm.csminwel(obj, [0.3, -0.4, 1.1, 0.7]; method=7)
     end
 end
