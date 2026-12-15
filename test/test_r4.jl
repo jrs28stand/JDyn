@@ -284,7 +284,7 @@ end
 end
 
 # ------------------------------------------------------------------------------------------------------------ 7. optim UseParallel
-@testset "r4.7 optim UseParallel: fmincon in parallel is the serial run; refused elsewhere" begin
+@testset "r4.7 optim UseParallel: fmincon in parallel is the serial run; a no-op elsewhere" begin
     R4_HAVE || return
     d = mktempdir()
     cp(joinpath(R4_DYN, "fs2000"), joinpath(d, "fs2000"))
@@ -300,9 +300,9 @@ end
         end)
     end
     errmsg(f) = try; f(); ""; catch e; sprint(showerror, e); end
-    # UseParallel=true with another optimiser than fmincon is refused, false is accepted
+    # UseParallel=true with another optimiser than fmincon is a no-op (m3, audit decision B27), as is false
     msg = errmsg(() -> run_(mk("fs2000_up_csminwel", replace(base, "mode_compute=1, silent_optimizer" => "mode_compute=4, silent_optimizer, optim=('UseParallel', true)"))))
-    @test occursin("UseParallel=true with mode_compute=4 is not supported", msg)
+    @test msg == ""      # m3 (audit decision B27): UseParallel outside fmincon is a documented no-op (Octave's other optimisers do not read it)
     @test errmsg(() -> run_(mk("fs2000_up_csminwel_false", replace(base, "mode_compute=1, silent_optimizer" => "mode_compute=4, silent_optimizer, optim=('UseParallel', false)")))) == ""
     # fmincon: serial and UseParallel=true give the same iterates, bit for bit
     dbg0 = Any[]; dbg1 = Any[]
@@ -322,7 +322,7 @@ end
         @info "r4.7: one Julia thread: the parallel evaluation itself was not exercised (start the tests with -t 2)"
         @test JDyn.FD_GATHER_STATS.calls[] == 0
     end
-    # osr: opt_algo=3 with UseParallel=true is refused
+    # osr: opt_algo=3 with UseParallel=true is a no-op
     osr = read(joinpath(d, "optimal_policy", "OSR", "osr_obj_corr_algo_3.mod"), String)
     f3 = joinpath(d, "optimal_policy", "OSR", "osr_up3.mod")
     write(f3, replace(osr, "osr(opt_algo=3,silent_optimizer,order=1);" => "osr(opt_algo=3,silent_optimizer,order=1,optim=('UseParallel',true));"; count=1))
@@ -331,7 +331,7 @@ end
             JDyn.dynare("osr_up3.mod"; replicate_dynare_bugs=true, random=:octave)
         end))
     end
-    @test occursin("UseParallel=true with osr opt_algo=3 is not supported", msg)
+    @test msg == ""      # m3 (audit decision B27): a no-op outside fmincon
 end
 
 @testset "r4.6 fmincon: osr opt_algo=1 follows Octave's sqp iterate by iterate" begin
