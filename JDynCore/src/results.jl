@@ -536,6 +536,7 @@ function _stoch_simul(ws, m, oo, var_list, shocks, rng)
         oo.exo_simul = repeat(permutedims(Float64.(exo_steady(m))), nper, 1)
     end
     _undo_logged_ss!(ws)                       # "if options_.logged_steady_state: undo this"
+    order >= 3 && _setpath!(ws.options_, "k_order_solver", true)   # the preprocessor: k_order_solver is implicit for order >= 3, and stays set in options_ for the rest of the file
     kos = _optb(ws, "k_order_solver", false) || order >= 3       # Dynare solves with the k-order library (g_0 ... g_k, no gx or Gy)
     solved === nothing && _check_korder_varexo_det(ws, m, kos)
     sol = nothing
@@ -1327,10 +1328,19 @@ session's host options forget every field a command was given, because the value
 function _sync_host_order!(ws, st)
     sess = ws.model.session
     sess === nothing && return
+    h = sess.host.options
+    if get(st, "statementName", "") == "extended_path"      # options_.ep: the file checks options_.ep.stochastic.hybrid_order after the call
+        v = get(ws.options_, "ep", nothing)
+        if v isa MStruct
+            vc = deepcopy(v)
+            h.store["ep"] = vc
+            haskey(ws.state, :matlab_options) && (ws.state[:matlab_options]["ep"] = vc)      # not a file assignment to merge back at the next statement
+            delete!(h.unknown, "ep")
+        end
+    end
     haskey(get_or(st, "options", Dict()), "order") || return
     v = get(ws.options_, "order", nothing)
     v isa Real || return
-    h = sess.host.options
     h.store["order"] = Float64(v)
     delete!(h.unknown, "order")
     nothing
