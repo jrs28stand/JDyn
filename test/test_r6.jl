@@ -131,13 +131,17 @@ end
     # tests `if info~=0` where info = [4 pen 0 pen], a vector with a zero, so print_info is not called), optimises the flat objective and the
     # final stoch_simul stops with "Blanchard & Kahn conditions are not satisfied: indeterminacy."; with options_.noprint = 1 the file completes.
     d = mktempdir(); cp(joinpath(@__DIR__, "data", "r6", "osr"), d; force=true)
-    run(f) = Logging.with_logger(Logging.NullLogger()) do
+    run(f; kw...) = Logging.with_logger(Logging.NullLogger()) do
         cd(d) do
-            JDyn.dynare(joinpath(d, f); random=:octave)
+            JDyn.dynare(joinpath(d, f); random=:octave, kw...)
         end
     end
-    e = try; run("osr.mod"); nothing; catch err; err; end
+    # m1: the bug is registered (`osr-initial-check-vector-info`): Dynare's behaviour under replicate_dynare_bugs, the corrected one (print_info stops
+    # the run at the failed initial evaluation) by default
+    e = try; run("osr.mod"; replicate_dynare_bugs=true); nothing; catch err; err; end
     @test e isa JDyn.BlanchardKahnError && occursin("indeterminacy", e.msg)       # JDyn's own text for Dynare's info 4
+    e = try; run("osr.mod"); nothing; catch err; err; end
+    @test e isa JDyn.OSRError && occursin("indeterminacy", e.msg)
     @test run("osrn.mod") !== nothing
 end
 

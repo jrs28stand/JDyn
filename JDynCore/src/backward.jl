@@ -113,7 +113,6 @@ function _bwd_options(ws)
     _apply_matlab_options!(ws)
     o = _pfo_options(ws.model, ws.options_, false)
     algo = _opti(ws, "solve_algo", 4)
-    algo in (4, 9, 12, 13, 14) || throw(Unsupported("solve_algo=$algo in the backward model routines (implemented: 4, 9, 12, 13, 14)", "feature"))
     o, algo
 end
 
@@ -268,7 +267,7 @@ function _bwd_core(ws, Y0, X0, X, linear::Bool)
         fun = z -> dynamic_resid(m, vcat(ylag, z, z0), x, p, ss)
         jac = z -> dynamic_jac(m, vcat(ylag, z, z0), x, p, ss)[:, n+1:2n]
         z, ok = try
-            r = _dynare_solve(fun, jac, _bwd_repair_guess(ws, fun, jac, copy(ylag)); tolf=tolf, tolx=tolx, maxit=maxit, rng=dynare_rng(ws), algo=algo, bugs=_optb(ws, "replicate_dynare_bugs", false))
+            r = _dynare_solve(fun, jac, _bwd_repair_guess(ws, fun, jac, copy(ylag)); tolf=tolf, tolx=tolx, maxit=maxit, rng=dynare_rng(ws), algo=algo, bugs=_optb(ws, "replicate_dynare_bugs", false), warn=msg -> warn_once(ws.model, msg), ilu=_steady_ilu(ws.model))
             r[1], r[2]
         catch e
             e isa Union{LinearAlgebra.SingularException,DomainError} || rethrow()
@@ -337,7 +336,7 @@ function simul_static_model(ws::DynareWorkspace, periods::Integer; innovations=n
         x = X[t, :]
         fun = z -> static_resid(m, z, x, m.params)
         jac = z -> static_jac(m, z, x, m.params)
-        r = try _dynare_solve(fun, jac, _bwd_repair_guess(ws, fun, jac, zeros(n)); tolf=o["dynatol.f"], tolx=o["dynatol.x"], maxit=o["simul.maxit"], rng=dynare_rng(ws), algo=algo, bugs=_optb(ws, "replicate_dynare_bugs", false)) catch e
+        r = try _dynare_solve(fun, jac, _bwd_repair_guess(ws, fun, jac, zeros(n)); tolf=o["dynatol.f"], tolx=o["dynatol.x"], maxit=o["simul.maxit"], rng=dynare_rng(ws), algo=algo, bugs=_optb(ws, "replicate_dynare_bugs", false), warn=msg -> warn_once(ws.model, msg), ilu=_steady_ilu(ws.model)) catch e
             e isa Union{LinearAlgebra.SingularException,DomainError} || rethrow(); (nothing, false) end
         r[2] ? (Y[:, t] = r[1]) : (@warn "simul_static_model: nonlinear solver failed in period $t"; Y[:, t] .= NaN)
     end
@@ -690,7 +689,7 @@ function model_inversion(ws::DynareWorkspace, constraints::MDseries, exogenousva
         fun = z -> (let (y, x) = build(z); dynamic_resid(m, y, x, m.params, ss) end)
         jac = z -> (let (y, x) = build(z); dynamic_jac(m, y, x, m.params, ss)[:, Jid] end)
         r = try
-            _dynare_solve(fun, jac, _bwd_repair_guess(ws, fun, jac, z0); tolf=o["dynatol.f"], tolx=o["dynatol.x"], maxit=o["simul.maxit"], rng=dynare_rng(ws), algo=algo, bugs=_optb(ws, "replicate_dynare_bugs", false))
+            _dynare_solve(fun, jac, _bwd_repair_guess(ws, fun, jac, z0); tolf=o["dynatol.f"], tolx=o["dynatol.x"], maxit=o["simul.maxit"], rng=dynare_rng(ws), algo=algo, bugs=_optb(ws, "replicate_dynare_bugs", false), warn=msg -> warn_once(ws.model, msg), ilu=_steady_ilu(ws.model))
         catch e
             e isa Union{LinearAlgebra.SingularException,DomainError} || rethrow()
             (nothing, false)

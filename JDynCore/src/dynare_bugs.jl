@@ -290,6 +290,11 @@ const DYNARE_BUGS = DynareBug[
         "returns the intended info code (aimcode 2 -> 102, 3 -> 103, 4 -> 104, 5 -> 105; 35 -> 135, 45 -> 145) with info(2) = 1e8, as a Blanchard-Kahn failure with that code; replicate_dynare_bugs=true stops with Dynare's error.",
         "matlab/stochastic_solver/AIM_first_order_solver.m (`info(1) = convertAimCodeToInfo(aimCode);` l.137, `aimcode` l.96, local function `convertAimCodeToInfo` l.163)",
         "test/test_m2.jl (a model whose AIM solution has too many roots, both settings); pydyn bug id of the same name."),
+    DynareBug("osr-initial-check-vector-info", "osr: the initial check tests `if info~=0` on a vector, so a model that cannot be solved at the initial values is not reported",
+        "osr/run.m:136 calls `[loss,info] = osr.objective(...)` and tests `if info~=0 print_info(...) else fprintf('OSR: Initial value of the objective function: %g')`; for a failed solve info is the 4-vector [code, info(2), 0, info(4)] (osr.objective), and `if` on a vector is true only when every element is non-zero, so with info(3) = 0 print_info is never reached: Dynare prints `OSR: Initial value of the objective function: 1e+08`, runs csminwel on the penalised objective (osr.objective keeps exit_flag = 1 on failure, so csminwel starts from 1e8 + info(4) instead of rejecting the start) and stops only in the final stoch_simul.",
+        "stops at the failed initial evaluation with print_info's message for the info code (unless `noprint`, where print_info is silent and the run goes on); replicate_dynare_bugs=true prints the initial value 1e+08, optimises the penalised objective and stops where Dynare stops.",
+        "matlab/optimal_policy/+osr/run.m (l.136), +osr/objective.m (exit_flag = 1, info(4))",
+        "source reading, Octave 8.4 run of a model that is indeterminate at the initial parameters (test/test_r6.jl, test/test_m1.jl); pydyn bug id of the same name."),
 ]
 
 const _BUG_INDEX = Dict{String,Int}(b.id => i for (i, b) in enumerate(DYNARE_BUGS))

@@ -262,9 +262,6 @@ end
 `A_times_B_kronecker_C`; the other products and solves are Octave's (`omtimes`, `omldivide`, sparse times full) in Octave mode.
 Without the library (`mex_available()` false) the dense Kronecker form of the ghxx equation is solved (up to 8000 unknowns) with a warning.
 """
-const _SO_TRACE = Ref{Any}(nothing)      # a Vector, to record the inputs and outputs of the MEX calls (call-by-call comparison with Octave)
-_so_trace(name, args, out) = (_SO_TRACE[] === nothing || push!(_SO_TRACE[], (name, deepcopy(args), deepcopy(out))); out)
-
 function second_order_dynare(m::Model, sol::FirstOrderSolution; Sigma_e=nothing, threads::Int=1)
     n, nx = m.n_endo, m.n_exo
     sol.loglinear && throw(KOrderError("Loglinear options currently only works at order 1"))
@@ -299,12 +296,12 @@ function second_order_dynare(m::Model, sol::FirstOrderSolution; Sigma_e=nothing,
     zu = vcat(zeros(nspred, nx), ghu[kcurr, :], mul(ghx[klead, :], ghu[klag, :]), Matrix{Float64}(I, nx, nx))
     use_mex = mex_available()
     use_mex || warn_once(m, "Dynare's MEX files of the second-order solver (gensylv, sparse_hessian_times_B_kronecker_C, A_times_B_kronecker_C) are not available (deps/korder/build_mex.sh): JDyn solves the second-order equations densely")
-    shk(S, Bm...) = _so_trace("sparse_hessian", (S, Bm...), use_mex ? mex_call("sparse_hessian_times_B_kronecker_C", 1, S, Bm..., threads)[1] : _dense_hessian_kron(S, Bm...))
-    akron(Am, Bm...) = _so_trace("A_times_B", (Am, Bm...), use_mex ? mex_call("A_times_B_kronecker_C", 1, Am, Bm...)[1] : Am * (length(Bm) == 1 ? kron(Bm[1], Bm[1]) : kron(Bm[1], Bm[2])))
+    shk(S, Bm...) = use_mex ? mex_call("sparse_hessian_times_B_kronecker_C", 1, S, Bm..., threads)[1] : _dense_hessian_kron(S, Bm...)
+    akron(Am, Bm...) = use_mex ? mex_call("A_times_B_kronecker_C", 1, Am, Bm...)[1] : Am * (length(Bm) == 1 ? kron(Bm[1], Bm[1]) : kron(Bm[1], Bm[2]))
     # ghxx = gensylv(2, A, B, C, -rhs)
     rhs = -shk(G1, zx)
     ghxx = if use_mex
-        _so_trace("gensylv", (A, B, C, rhs), mex_call("gensylv", 1, 2, A, B, C, rhs)[1])
+        mex_call("gensylv", 1, 2, A, B, C, rhs)[1]
     else
         K = kron(C, C)
         nunk = n * size(K, 1)
