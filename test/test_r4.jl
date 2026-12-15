@@ -7,7 +7,16 @@
 include(joinpath(@__DIR__, "common.jl"))
 using Test, Logging, Random
 
-quiet4(f) = with_logger(f, NullLogger())
+# every run here under the testing standard's Octave mode (the references are Octave 8.4 traces); restored even on error
+function quiet4(f)
+    o = JDyn.JDynCore._OCTAVE_EXACT[]
+    try
+        JDyn.set_octave_exact!(true)
+        with_logger(f, NullLogger())
+    finally
+        JDyn.set_octave_exact!(o)
+    end
+end
 const R4_DYN = get(ENV, "DYNARE_TESTS", "/root/ref/dynare-7.2/tests")
 const R4_HAVE = isdir(R4_DYN) && haskey(ENV, "DYNARE_PREPROCESSOR") && isfile(ENV["DYNARE_PREPROCESSOR"])
 const R4_TREE = Ref("")
@@ -20,8 +29,16 @@ function r4_dynare(id; kw...)
         end
     end
     p = joinpath(R4_TREE[], id * ".mod")
-    cd(dirname(p)) do
-        quiet4(() -> JDyn.dynare(basename(p); replicate_dynare_bugs=true, random=:octave, kw...))
+    # the testing standard (Octave mode, Dynare's bugs, Octave RNG): the reference numbers are Octave 8.4's, and estimation
+    # amplifies last-digit differences of the default (OpenBLAS) path through the optimiser
+    old = JDyn.JDynCore._OCTAVE_EXACT[]
+    try
+        JDyn.set_octave_exact!(true)
+        cd(dirname(p)) do
+            quiet4(() -> JDyn.dynare(basename(p); replicate_dynare_bugs=true, random=:octave, kw...))
+        end
+    finally
+        JDyn.set_octave_exact!(old)
     end
 end
 relerr(a, b) = abs(a - b) / max(abs(b), 1e-300)
@@ -250,6 +267,8 @@ end
     end_line = first(l for l in tr if startswith(l, "SQPEND"))
     dbg = Any[]
     JDyn.JDynCore.FMINCON_DEBUG[] = dbg
+    old_oct = JDyn.JDynCore._OCTAVE_EXACT[]
+    JDyn.set_octave_exact!(true)                          # the trace is Octave 8.4's: the testing standard (Octave mode)
     ws = try
         cd(joinpath(d, "optimizers")) do
             quiet4(() -> redirect_stdout(devnull) do
@@ -258,6 +277,7 @@ end
         end
     finally
         JDyn.JDynCore.FMINCON_DEBUG[] = nothing
+        JDyn.set_octave_exact!(old_oct)
     end
     @test length(dbg) == length(iters) == 26
     for (k, (x, obj, B, alpha, qinfo)) in enumerate(dbg)
