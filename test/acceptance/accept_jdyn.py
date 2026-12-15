@@ -302,6 +302,8 @@ def build_jobs(a, out, ref):
             if a.ids and rel not in a.ids:
                 continue
             rj = ref / (rel + ".json")
+            if replay_file_for(rel) is not None and (Path(_REPLAY_DIR) / (rel + ".json")).is_file():
+                rj = Path(_REPLAY_DIR) / (rel + ".json")      # an overridden test: its reference is the replay run (Dynare's plain run may have failed: estimation/fs2000_init_from_previous)
             if not rj.exists() or (not a.all and json.loads(rj.read_text())["status"] != "ok"):
                 continue
             if (out / (rel + ".json")).exists() and not a.force:
