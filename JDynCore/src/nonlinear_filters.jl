@@ -51,6 +51,9 @@ Base.@kwdef mutable struct ParticleOptions
     cpf_weights::String = "amisanotristani"         # amisanotristani | murrayjonesparslow
     initialization::Int = 1
     initial_state_prior_std::Float64 = 0.1
+    mixture_state_variables::Int = 5                # gmf: size of the mixtures (options_.particle.mixture_*)
+    mixture_structural_shocks::Int = 1
+    mixture_measurement_shocks::Int = 1
     replicate_dynare_bugs::Bool = false             # options_.replicate_dynare_bugs (gf-weight-floor)
 end
 
@@ -71,6 +74,23 @@ mutable struct NLReducedForm
     H::Matrix{Float64}
     StateVectorMean::Vector{Float64}
     StateVectorVariance::Matrix{Float64}
+    # order 3 (Dynare's local_state_space_iteration_3 MEX file): the third-order terms, non_linear_dsge_likelihood.m
+    order::Int
+    ghxxx::Matrix{Float64}
+    ghuuu::Matrix{Float64}
+    ghxxu::Matrix{Float64}
+    ghxuu::Matrix{Float64}
+    ghxss::Matrix{Float64}
+    ghuss::Matrix{Float64}
+    function NLReducedForm(ghx, ghu, ghxx, ghuu, ghxu, ghs2, steadystate, constant, sss, mf0, mf1, Q, H, mean, var)
+        z = zeros(0, 0)
+        new(ghx, ghu, ghxx, ghuu, ghxu, ghs2, steadystate, constant, sss, mf0, mf1, Q, H, mean, var, 2, z, z, z, z, z, z)
+    end
+    function NLReducedForm(ghx, ghu, ghxx, ghuu, ghxu, ghs2, steadystate, constant, sss, mf0, mf1, Q, H, mean, var,
+                           order, ghxxx, ghuuu, ghxxu, ghxuu, ghxss, ghuss)
+        new(ghx, ghu, ghxx, ghuu, ghxu, ghs2, steadystate, constant, sss, mf0, mf1, Q, H, mean, var,
+            order, ghxxx, ghuuu, ghxxu, ghxuu, ghxss, ghuss)
+    end
 end
 
 # ---------------------------------------------------------------------------------------------------- small helpers
@@ -273,6 +293,11 @@ end
 function Transition(rf::NLReducedForm, N::Int)
     m, n = size(rf.ghx)
     q = size(rf.ghu, 2)
+    if rf.order == 3
+        # no workspace: iterate_law_of_motion! calls local_state_space_iteration_3 (the MEX file)
+        return Transition(rf, N, m, n, q, zeros(0, 0), zeros(0, 0), Matrix{Float64}(undef, m, N),
+                          Matrix{Float64}(undef, 0, 0), rf.state_variables_steady_state)
+    end
     size(rf.ghxx, 2) == n * n && size(rf.ghuu, 2) == q * q && size(rf.ghxu, 2) == n * q ||
         throw(NonlinearFilterError("the second-order decision rule has inconsistent dimensions"))
     G = hcat(rf.ghx, rf.ghu, 0.5 .* rf.ghxx, 0.5 .* rf.ghuu, rf.ghxu)
@@ -290,6 +315,10 @@ function iterate_law_of_motion!(tr::Transition, SV::AbstractMatrix{Float64}, eps
                                 SVp::Union{Nothing,AbstractMatrix{Float64}}=nothing)
     n, q, N, Z, ssv = tr.n, tr.q, tr.N, tr.Z, tr.ssv
     size(eps, 2) == N || throw(DimensionMismatch("iterate_law_of_motion: $(size(eps, 2)) shock columns for a workspace of $N"))
+    if tr.rf.order == 3
+        SVp === nothing || throw(NonlinearFilterError("iterate_law_of_motion: pruning is not ported at order 3 (particle.pruning with order=3)"))
+        return _iterate_order3!(tr, SV, eps)
+    end
     bc = size(SV, 2) == 1 && N > 1
     o2 = n + q
     o3 = o2 + n * n
@@ -350,6 +379,29 @@ function iterate_law_of_motion!(tr::Transition, SV::AbstractMatrix{Float64}, eps
         end
     end
     out
+end
+
+"""
+Order 3, not pruned: `iterate_law_of_motion.m` calls Dynare's `local_state_space_iteration_3` MEX file (compiled unchanged into
+libjdyn_mex.so, src/mex.jl) on the deviations of the states from their steady state.
+"""
+function _iterate_order3!(tr::Transition, SV::AbstractMatrix{Float64}, eps::AbstractMatrix{Float64})
+    rf, N = tr.rf, tr.N
+    yhat = Matrix{Float64}(undef, size(SV, 1), N)
+    bc = size(SV, 2) == 1 && N > 1
+    @inbounds for j in 1:N, a in 1:size(SV, 1)
+        yhat[a, j] = SV[a, bc ? 1 : j] - tr.ssv[a]
+    end
+    y = try
+        mex_call("local_state_space_iteration_3", 1, yhat, Matrix{Float64}(eps), rf.ghx, rf.ghu, rf.ghxx, rf.ghuu, rf.ghxu,
+                 reshape(rf.ghs2, :, 1), rf.ghxxx, rf.ghuuu, rf.ghxxu, rf.ghxuu, rf.ghxss, rf.ghuss, reshape(rf.steadystate, :, 1),
+                 1.0, false)[1]
+    catch e
+        e isa MexError && throw(NonlinearFilterError("local_state_space_iteration_3: $(e.msg)"))
+        rethrow()
+    end
+    copyto!(tr.out, y)
+    tr.out
 end
 
 "Observables at the given states with zero shocks (Dynare's measurement_equations)."

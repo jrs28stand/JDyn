@@ -1340,6 +1340,15 @@ function _sync_host_order!(ws, st)
             delete!(h.unknown, "ep")
         end
     end
+    if get(st, "statementName", "") == "estimation" && haskey(ws.state, :est_last)
+        # the MATLAB lines after an order > 1 estimation read options_.particle and options_.threads (tests/particle/local_state_space_iteration_*_test.mod)
+        el = ws.state[:est_last]
+        if haskey(el.est.options, "nl")
+            h.store["particle"] = _particle_struct(el.est.options["nl"].po)
+            h.store["threads"] = _threads_struct()
+            delete!(h.unknown, "particle"); delete!(h.unknown, "threads")
+        end
+    end
     haskey(get_or(st, "options", Dict()), "order") || return
     v = get(ws.options_, "order", nothing)
     v isa Real || return

@@ -148,8 +148,8 @@ function refused_options(statement::AbstractString, options)
         c = classify_option(statement, key)
         if c === :honoured && statement == "estimation" && (startswith(key, "particle.") || key == "pruning")
             o = _num_of(get(options, "order", 1))
-            o == 2 && continue
-            push!(out, (key, "particle filters belong to order=2 estimation; at order $(isnan(o) ? 1 : Int(o)) the option has no effect and is refused"))
+            o in (2, 3) && continue
+            push!(out, (key, "particle filters belong to order=2 and 3 estimation; at order $(isnan(o) ? 1 : Int(o)) the option has no effect and is refused"))
         elseif c === :refused
             haskey(VALUE_OK, key) && VALUE_OK[key](v) && continue
             known = key in OPTION_SPECS[statement].refused

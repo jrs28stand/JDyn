@@ -675,7 +675,7 @@ function Estimation(m::Model; data=nothing, allow_unsupported::Bool=false, state
     opts = copy(_EST_DEFAULTS)
     tune_status = false
     unsupported = String[]
-    nlraw = _est_order(raw) == 2 ? _pop_particle_options!(raw) : nothing      # order 2: the nonlinear filters (src/nonlinear_estimation.jl)
+    nlraw = _est_order(raw) in (2, 3) ? _pop_particle_options!(raw) : nothing      # order 2: the nonlinear filters (src/nonlinear_estimation.jl)
     for (k, v) in raw
         k == "mh_nblocks" && (k = "mh_nblck")
         k == "optim" && (k = "optim_opt")
@@ -721,7 +721,7 @@ function Estimation(m::Model; data=nothing, allow_unsupported::Bool=false, state
         allow_unsupported ? warn_once(m, msg) : throw(EstimationError(msg))
     end
     haskey(raw, "mode_check.status") && _est_flag(raw["mode_check.status"]) && warn_once(m, "estimation: mode_check draws plots only; no plots are made")
-    Int(opts["order"]) in (1, 2) || throw(EstimationError("estimation is implemented for order=1 (Kalman filter) and order=2 (nonlinear filters) only"))
+    Int(opts["order"]) in (1, 2, 3) || throw(EstimationError("estimation is implemented for order=1 (Kalman filter) and order=2 or 3 (nonlinear filters) only"))
     opts["loglinear"] = _est_flag(opts["loglinear"])
     opts["logdata"] = _est_flag(opts["logdata"])
     opts["rescale_prediction_error_covariance"] = _est_flag(opts["rescale_prediction_error_covariance"])
