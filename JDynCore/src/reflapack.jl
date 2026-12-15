@@ -326,6 +326,14 @@ function oinv(A::AbstractMatrix{Float64})
     # Octave 8.4 (checked): inv of a matrix with a NaN is all NaN, with an Inf (and no NaN) all Inf (rcond 0)
     all(isfinite, A) || return fill(any(isnan, A) ? NaN : Inf, size(A))
     n < _OLA_KMAX + 1 || return inv(A)
+    if _ola_classify(A) === :lower && ref_available()
+        # Matrix::inverse: a lower triangular matrix goes to tinverse (dtrtri 'L'), not to the LU route of octave_inv_det_rcond (checked against Octave 8.4)
+        X = Matrix(LowerTriangular(A)); info = Ref{Int32}(0)
+        ccall(_rsym(:dtrtri_), Cvoid, (Ref{UInt8}, Ref{UInt8}, _BI, Ptr{Float64}, _BI, Ptr{Int32}, Csize_t, Csize_t),
+              UInt8('L'), UInt8('N'), n, X, max(1, n), info, 1, 1)
+        info[] == 0 && return X
+        return fill(Inf, size(A))
+    end
     iA = octave_inv_det_rcond(A, true)[3]
     iA === nothing ? fill(Inf, size(A)) : iA
 end
@@ -374,6 +382,20 @@ function oqr_q(A::AbstractMatrix{Float64})
         ccall(_rsym(:dorgqr_), Cvoid, (_BI, _BI, _BI, Ptr{Float64}, _BI, Ptr{Float64}, Ptr{Float64}, _BI, Ptr{Int32}), m, k, minmn, q, m, tau, zeros(lw), lw, info)
     end
     q
+end
+
+"R of `[Q, R] = qr (A, 0)` (economy size): the upper triangle left by dgeqrf with Octave's workspace query."
+function oqr_r(A::AbstractMatrix{Float64})
+    m, n = size(A)
+    af = Matrix{Float64}(A)
+    minmn = min(m, n); tau = zeros(max(1, minmn)); info = Ref{Int32}(0)
+    if m > 0 && n > 0
+        wq = zeros(1)
+        ccall(_rsym(:dgeqrf_), Cvoid, (_BI, _BI, Ptr{Float64}, _BI, Ptr{Float64}, Ptr{Float64}, _BI, Ptr{Int32}), m, n, af, m, tau, wq, -1, info)
+        lw = max(1, Int(wq[1]))
+        ccall(_rsym(:dgeqrf_), Cvoid, (_BI, _BI, Ptr{Float64}, _BI, Ptr{Float64}, Ptr{Float64}, _BI, Ptr{Int32}), m, n, af, m, tau, zeros(lw), lw, info)
+    end
+    Matrix(UpperTriangular(af[1:minmn, 1:n]))
 end
 
 "`[U, S] = schur (A)` of a real square matrix: dgeesx with jobvs 'V', no ordering, sense 'N', lwork = 8n (Octave's schur)."

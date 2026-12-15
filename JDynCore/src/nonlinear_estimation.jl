@@ -371,7 +371,14 @@ end
 function _nl_stream(est::Estimation)
     nl::NLSetup = est.options["nl"]
     kind = nl.kind === nothing ? rng_kind(est.model) : nl.kind
-    make_stream(kind isa AbstractString ? Symbol(kind) : kind, nl.seed)
+    kind = kind isa AbstractString ? Symbol(kind) : kind
+    if nl.po.filter_algorithm == "gmf" && kind == :octave
+        # gaussian_mixture_filter.m does not reseed: it draws from the run's generators where they stand (non_linear_dsge_likelihood.m saves the state
+        # before the filter and restores it after, so every evaluation starts from the same state)
+        g = dynare_rng(est.model)
+        g isa OctaveRNG && return OctaveStream(deepcopy(g))
+    end
+    make_stream(kind, nl.seed)
 end
 
 """
@@ -425,6 +432,8 @@ function _nonlinear_dsge_likelihood(est::Estimation, theta::AbstractVector; boun
             throw(NonlinearFilterError("$(nl.po.filter_algorithm): $(sprint(showerror, e))"))
         rethrow()
     end
+    o["nl_last"] = (LIK=LIK, rf=rf)                      # the last filter run (diagnostics, tests)
+    haskey(o, "nl_record") && push!(o["nl_record"], LIK)   # est.options["nl_record"] = Float64[] records every filter run (tests)
     cplx && return reject(46, 0.1, "the likelihood is complex (info 46)")
     isnan(LIK) && return reject(45, 0.1, "the likelihood is NaN (info 45)")
     isinf(LIK) && return reject(50, 0.1, "the likelihood is Inf (info 50)")
