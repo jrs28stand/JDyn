@@ -1160,9 +1160,8 @@ function solve(est::Estimation, theta::AbstractVector)
         end
     end
     sol = first_order(m; params=pm, qz_criterium=o["qz_criterium"], loglinear=o["loglinear"])
-    pfin = isfinite.(sol.params)
-    haskey(m.ip, "dsge_prior_weight") && (pfin[m.ip["dsge_prior_weight"]] = true)      # dsge_var=Inf: an infinite weight is legitimate
-    all(pfin) || throw(SteadyStateError("parameters are NaN or Inf after the steady-state computation"))
+    steady_state_introduced_nan(m, pm, sol.params) &&
+        throw(SteadyStateError("the steady-state computation made a parameter NaN (info 24)", 24))
     (all(isfinite, sol.G) && all(isfinite, sol.H)) || throw(BlanchardKahnError("the decision rule contains NaN or Inf"))
     out = (sol.ys, sol.G, sol.H, sol.params)
     key === nothing || (est.solve_cache = (key, out))
@@ -1361,7 +1360,7 @@ function _dsge_likelihood_body(est::Estimation, theta::AbstractVector; bounds=(e
             cr === nothing || return reject(cr[1], isfinite(cr[2]) ? cr[2] : 0.1, "complex steady state or Jacobian (info $(cr[1]))")
         end
         if e isa SteadyStateError
-            return reject(22, 0.1, "steady state: $(e.msg)")
+            return reject(e.code == 24 ? 24 : 22, 0.1, "steady state: $(e.msg)")
         elseif e isa BlanchardKahnError
             pen = isfinite(e.penalty) ? e.penalty : 0.1
             # Dynare's codes: 7 an eigenvalue close to 0/0, 5 the rank condition, 3/4 Blanchard-Kahn

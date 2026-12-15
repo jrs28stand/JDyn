@@ -20,10 +20,17 @@ struct MomentFamily
 end
 
 "`posterior_moments.m` of every series of `x` (draws first, any trailing shape `S`)."
-function moment_family(x::AbstractArray, mh_conf_sig::Real; density::Bool=true, gridpoints::Int=512)
+function moment_family(x::AbstractArray, mh_conf_sig::Real; density::Bool=true, gridpoints::Int=512,
+                       repeats::Union{Nothing,RepeatedDraws}=nothing, pair_only::Bool=false)
     nd = size(x, 1)
     S = size(x)[2:end]
-    st = series_stats(reshape(Float64.(x), nd, :), mh_conf_sig; density=density, gridpoints=gridpoints)
+    # pair_only: a symmetric family (covariances): only the pairs i <= j are computed (covariance_mc_analysis.m), _symmetrise copies them
+    skip = nothing
+    if pair_only
+        ci = CartesianIndices(S)
+        skip = [ci[c][1] > ci[c][2] for c in 1:length(ci)]
+    end
+    st = series_stats(reshape(Float64.(x), nd, :), mh_conf_sig; density=density, gridpoints=gridpoints, repeats=repeats, skip=skip)
     rs(v) = reshape(v, S...)
     dec = reshape(permutedims(st.deciles), S..., 9)
     dens = st.density === nothing ? nothing : reshape(permutedims(st.density, (3, 1, 2)), S..., gridpoints, 2)
@@ -254,14 +261,15 @@ function posterior_theoretical_moments(est::Estimation, mc::Union{Nothing,MCMCRe
     if CVME !== nothing && nodec && dynare_bug("cvd-me-nodecomposition", replicate_dynare_bugs)
         throw(EstimationError("'observable_name_requested_vars' undefined (compute_moments_varendo with nodecomposition, conditional_variance_decomposition and a measurement error on a listed observed variable)"))
     end
-    fam(x) = moment_family(x, conf; density=dens_on, gridpoints=gp)
-    cov = _symmetrise(fam(V))
+    rd = RepeatedDraws(theta; replicate=replicate_dynare_bugs)       # the draws behind every density
+    fam(x; kw...) = moment_family(x, conf; density=dens_on, gridpoints=gp, repeats=rd, kw...)
+    cov = _symmetrise(fam(V; pair_only=true))
     cc = nothing
     if ccorr
         sd = [sqrt(V[k, i, i]) for k in 1:nd, i in 1:n]
         c = V ./ reshape(sd, nd, n, 1) ./ reshape(sd, nd, 1, n)
         c[V .== 0] .= 0.0                     # covariance_mc_analysis: 0 correlations where the covariance is 0
-        cc = _symmetrise(fam(c))
+        cc = _symmetrise(fam(c; pair_only=true))
     end
     PosteriorTheoreticalMoments(var_names=vl, exo_names=copy(m.exo_names), me_var_names=me_names, steps=st, ar=ar, mh_conf_sig=conf,
         n_draws=nd, covariance=cov, contemporaneous_correlation=cc, correlation=ar > 0 ? fam(AC) : nothing,
@@ -354,7 +362,9 @@ variable stay ordinary arrays.
 struct LazyDensity <: AbstractArray{Float64,3}
     sample::Matrix{Float64}          # draws x periods
     gridpoints::Int
+    repeats::Union{Nothing,RepeatedDraws}
 end
+LazyDensity(sample, gridpoints) = LazyDensity(sample, gridpoints, nothing)
 const LAZY_DENSITY_MIN = 2_000_000
 const _LD_CACHE = Ref{Any}(nothing)
 Base.size(a::LazyDensity) = (a.gridpoints, 2, size(a.sample, 2))
@@ -366,7 +376,7 @@ function materialize(a::LazyDensity)
     _LD_CACHE[] = nothing
     out = fill(NaN, size(a))
     for t in 1:size(a.sample, 2)
-        out[:, :, t] = _posterior_density(view(a.sample, :, t); ngrid=a.gridpoints)
+        out[:, :, t] = _posterior_density(view(a.sample, :, t); ngrid=a.gridpoints, repeats=a.repeats)
     end
     _LD_CACHE[] = (a, out)
     out
@@ -377,11 +387,12 @@ Base.copy(a::LazyDensity) = copy(materialize(a))
 clear_lazy_density_cache!() = (_LD_CACHE[] = nothing; nothing)
 
 "`x` is (draws, periods, series)."
-function series_distribution(names, x::AbstractArray{Float64,3}, mh_conf_sig::Real; density::Bool=true, gridpoints::Int=512)
+function series_distribution(names, x::AbstractArray{Float64,3}, mh_conf_sig::Real; density::Bool=true, gridpoints::Int=512,
+                             repeats::Union{Nothing,RepeatedDraws}=nothing)
     lazy = density && 2 * gridpoints * size(x, 2) >= LAZY_DENSITY_MIN
-    f = moment_family(x, mh_conf_sig; density=density && !lazy, gridpoints=gridpoints)
+    f = moment_family(x, mh_conf_sig; density=density && !lazy, gridpoints=gridpoints, repeats=repeats)
     dens = f.density === nothing ? nothing : permutedims(f.density, (3, 4, 1, 2))
-    lazy && (dens = [LazyDensity(Matrix{Float64}(x[:, :, i]), gridpoints) for i in 1:size(x, 3)])
+    lazy && (dens = [LazyDensity(Matrix{Float64}(x[:, :, i]), gridpoints, repeats) for i in 1:size(x, 3)])
     SeriesDistribution(String.(names), f.mean, f.median, f.variance, f.hpd_inf, f.hpd_sup, permutedims(f.deciles, (3, 1, 2)), dens)
 end
 
@@ -541,7 +552,8 @@ function posterior_smoother_statistics(est::Estimation, mc::Union{Nothing,MCMCRe
         end
         out
     end
-    SD(nms, x) = series_distribution(nms, x, conf; density=dens_on, gridpoints=gp)
+    rd = RepeatedDraws(theta; replicate=rep)                  # the B sub-draws (or prior draws) behind every density
+    SD(nms, x) = series_distribution(nms, x, conf; density=dens_on, gridpoints=gp, repeats=rd)
     kw2 = Dict{Symbol,Any}(:var_names => names, :mh_conf_sig => conf, :n_draws => nd, :params => theta, :filter_step_ahead => fsa)
     if smo
         _mt("before SD")

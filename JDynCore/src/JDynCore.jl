@@ -24,6 +24,7 @@ import NLsolve
 import SpecialFunctions
 
 include("dynare_bugs.jl")
+include("repeated_draws.jl")
 include("matlab/values.jl")
 include("matlab/parser.jl")
 include("matlab/builtins.jl")

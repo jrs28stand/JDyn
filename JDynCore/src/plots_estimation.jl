@@ -154,7 +154,8 @@ dashed vertical segment at the posterior mode up to `1.1 max`; 9 panels per figu
 """
 function prior_posterior_figures(est, mc; mode=nothing, drop=mc.drop)
     X, _ = pooled_draws(mc; drop=drop)
-    st = series_stats(X, Float64(est.options["mh_conf_sig"]); density=true)
+    st = series_stats(X, Float64(est.options["mh_conf_sig"]); density=true,
+                      repeats=RepeatedDraws(X; replicate=_model_replicate_bugs(est.model)))
     xm = mode === nothing ? nothing : Float64.(mode isa ModeResult ? mode.x : mode)
     panels = Panel[]
     for k in 1:est.n
