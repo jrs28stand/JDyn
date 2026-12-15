@@ -1,0 +1,17 @@
+var y x;
+varexo e;
+parameters a rho;
+a = 0.5; rho = 0.7;
+model;
+y = a*y(+1) + x;
+x = rho*x(-1) + e;
+end;
+shocks;
+var e; stderr 1;
+end;
+steady;
+varobs y;
+estimated_params;
+rho, 0.7, beta_pdf, 0.7, 0.1;
+end;
+estimation(datafile=ydata,mode_compute=101,mh_replic=0,nograph);

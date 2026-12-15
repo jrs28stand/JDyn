@@ -1915,6 +1915,11 @@ function posterior_mode(est::Estimation; x0=est.x0, compute_hessian=nothing, mod
         elseif mode_compute == 101
             # solvopt (src/solvopt_dynare.jl): Dynare's options_.solveopt (minimizer), difference-approximated gradients
             fcn = th -> _dsge_likelihood(est, th)[1]
+            if length(x) == 1 && dynare_bug("solvopt-one-parameter", _model_replicate_bugs(est.model))
+                # solvopt.m: disp(errmes); disp(error2); exitflag=-2; return -- before f is set, so the caller stops
+                println("SolvOpt error:"); println("Argument X has to be a row or column vector of dimension > 1.")
+                throw(EstimationError("'f' undefined near line 1, column 13"))
+            end
             # analytic_derivation: solvopt(x, analytic_gradient_wrapper, 1, ...) (exact gradients; n_grad_evals - 1 in funcCount)
             gfcn = analytic ? (th -> (r = objective_score(est, th); (r[1], r[4]))) : nothing
             xh, fh, exitflag_, nf_, ng_, it_, msg = solvopt(fcn, x; minimizer_indicator=-1.0, TolX=get(opt, "TolX", 1e-6), TolFun=get(opt, "TolFun", 1e-6),
