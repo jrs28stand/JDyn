@@ -320,7 +320,7 @@ end
     prior_draw(prior, lb, ub, r) -> Vector
 
 One draw from the priors truncated to [lb, ub] (`@dprior/draw.m`): uniform priors from `rand`, normal priors from `randn` (Dynare's
-numbers with an OctaveRNG), the others by the inverse CDF of one uniform each (Dynare uses `gamrnd` etc., which cannot be replayed).
+numbers with an OctaveRNG), the others with Distributions.jl's samplers (Dynare uses `gamrnd` etc., whose generator it does not seed: approved equivalent, warned once).
 """
 function prior_draw(p::Prior, lb::AbstractVector, ub::AbstractVector, r)
     # a recording of Octave's randg/rande is active (src/replay.jl): Dynare's own call order and shapes (@dprior/draw.m)
@@ -360,11 +360,13 @@ function prior_draw(p::Prior, lb::AbstractVector, ub::AbstractVector, r)
             bad = oob(idx)
         end
     end
-    fill_group!(findall(==(2), p.shape), i -> _sf_gaminv(rand(r), p.p6[i], p.p7[i]) + p.p3[i])
-    fill_group!(findall(==(1), p.shape), i -> (p.p4[i] - p.p3[i]) * _sf_betainv(rand(r), p.p6[i], p.p7[i]) + p.p3[i])
-    fill_group!(findall(==(4), p.shape), i -> sqrt(1 / _sf_gaminv(rand(r), p.p7[i] / 2, 2 / p.p6[i])) + p.p3[i])
-    fill_group!(findall(==(6), p.shape), i -> 1 / _sf_gaminv(rand(r), p.p7[i] / 2, 2 / p.p6[i]) + p.p3[i])
-    fill_group!(findall(==(8), p.shape), i -> _sf_wblinv(rand(r), p.p7[i], p.p6[i]) + p.p3[i])
+    # Distributions.jl's samplers (src/replay.jl: warned once per run), the groups in the order of draw.m; the inverse gamma draws are
+    # sqrt(1/gamrnd(nu/2, 2/s)) and 1/gamrnd(nu/2, 2/s) as in draw.m
+    fill_group!(findall(==(2), p.shape), i -> p.p7[i] * _gamma_draw(r, p.p6[i]) + p.p3[i])
+    fill_group!(findall(==(1), p.shape), i -> (p.p4[i] - p.p3[i]) * _beta_draw(r, p.p6[i], p.p7[i]) + p.p3[i])
+    fill_group!(findall(==(4), p.shape), i -> sqrt(1 / (2 / p.p6[i] * _gamma_draw(r, p.p7[i] / 2))) + p.p3[i])
+    fill_group!(findall(==(6), p.shape), i -> 1 / (2 / p.p6[i] * _gamma_draw(r, p.p7[i] / 2)) + p.p3[i])
+    fill_group!(findall(==(8), p.shape), i -> _weibull_draw(r, p.p6[i], p.p7[i]) + p.p3[i])
     x
 end
 

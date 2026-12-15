@@ -4,6 +4,8 @@
 include("common.jl")
 const Jm = JDyn.JDynCore
 using LinearAlgebra: I
+using Statistics: mean
+using Random
 const REF_M3 = joinpath(@__DIR__, "ref_m3")
 quietm(f) = with_logger(f, NullLogger())
 bitsm(x) = reinterpret(UInt64, Float64(x))
@@ -195,5 +197,32 @@ with_octave(f) = (prev = JDyn.set_octave_exact!(true); try f() finally JDyn.set_
         end
         @test ncase == 6
         @test worst <= 4
+    end
+
+    @testset "7: unseeded gamma/beta/inverse gamma/Weibull draws come from Distributions.jl's samplers, announced once" begin
+        # shape codes: 1 beta (p6, p7 = a, b on [p3, p4]), 2 gamma (p6 shape, p7 scale, shifted by p3), 4 inverse gamma 1 (s, nu), 6 inverse gamma 2, 8 Weibull (shape p6, scale p7)
+        n = 5
+        pr = Jm.Prior([1, 2, 4, 6, 8], zeros(n), zeros(n), [0.1, 0.5, 0.0, 0.0, 0.0], [0.9, Inf, Inf, Inf, Inf], [4.0, 3.0, 0.5, 2.0, 2.5], [2.0, 0.4, 6.0, 8.0, 1.5], string.(1:n))
+        lb, ub = Jm.prior_bounds(pr, 0.0)
+        Jm._UNSEEDED_DRAWS_WARNED[] = false
+        rng = Random.Xoshiro(11)
+        first = @test_logs (:warn, r"Distributions.jl's samplers") Jm.prior_draw(pr, lb, ub, rng)
+        @test all(lb .<= first .<= ub)
+        N = 40000
+        D = Matrix{Float64}(undef, N, n)
+        quietm(() -> for i in 1:N; D[i, :] = Jm.prior_draw(pr, lb, ub, rng); end)
+        # means against the priors' (Dynare's moments: beta a/(a+b) scaled, gamma shape*scale + shift, inverse gamma 1/2, Weibull)
+        sg(a) = Jm.SpecialFunctions.gamma(a)
+        want = [0.1 + 0.8 * 4 / 6, 0.5 + 3 * 0.4, 0.5 * sg(0.5 / 2), 2.0 / (8 - 2), 1.5 * sg(1 + 1 / 2.5)]
+        @test D[:, 1] |> mean ≈ want[1] atol = 0.01
+        @test mean(D[:, 2]) ≈ want[2] rtol = 0.02
+        @test mean(D[:, 4]) ≈ want[4] rtol = 0.03
+        @test mean(D[:, 5]) ≈ want[5] rtol = 0.02
+        # the sampler is Distributions.jl's: the same stream gives Distributions.jl's number
+        r1 = Random.Xoshiro(3); r2 = Random.Xoshiro(3)
+        @test Jm._gamma_draw(r1, 2.5) == rand(r2, Jm.Distributions.Gamma(2.5, 1.0))
+        # an OctaveRNG (random=:octave) works with the samplers too
+        ro = Jm.OctaveRNG(3)
+        @test all(isfinite, [Jm._gamma_draw(ro, 0.7), Jm._beta_draw(ro, 2.0, 3.0), Jm._weibull_draw(ro, 2.0, 1.5), Jm._exponential_draw(ro)])
     end
 end
