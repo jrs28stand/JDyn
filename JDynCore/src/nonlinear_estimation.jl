@@ -389,6 +389,19 @@ end
 Dynare's `non_linear_dsge_likelihood` with the layout of `_dsge_likelihood`.
 """
 function _nonlinear_dsge_likelihood(est::Estimation, theta::AbstractVector; bounds=(est.lb, est.ub), with_lik=false, rf_out=nothing)
+    f = get(ENV, "JDYN_DBG_LIK", "")
+    isempty(f) && return _nonlinear_dsge_likelihood_body(est, theta; bounds=bounds, with_lik=with_lik, rf_out=rf_out)
+    g = dynare_rng(est.model); st = octave_state(g.n)
+    open(f, "a") do io; println(io, "CALL x=", repr(theta[1]), " stsum=", sum(st), " st1=", st[1]); end
+    rfo = Ref{Any}(nothing)
+    r = _nonlinear_dsge_likelihood_body(est, theta; bounds=bounds, with_lik=with_lik, rf_out=rfo)
+    rf_out === nothing || (rf_out[] = rfo[])
+    open(f, "a") do io; rfo[] === nothing || (println(io, "SVV ", join(repr.(vec(rfo[].StateVectorVariance)), " ")); println(io, "SVM ", join(repr.(rfo[].StateVectorMean), " "))); end
+    st2 = octave_state(dynare_rng(est.model).n)
+    open(f, "a") do io; println(io, "  RET fval=", repr(r[1]), " info=", r[2], " stsum_after=", sum(st2)); end
+    r
+end
+function _nonlinear_dsge_likelihood_body(est::Estimation, theta::AbstractVector; bounds=(est.lb, est.ub), with_lik=false, rf_out=nothing)
     o = est.options
     nl::NLSetup = o["nl"]
     theta = Float64.(theta)
