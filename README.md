@@ -355,6 +355,14 @@ Where Dynare 7.2 has what looks like a bug, JDyn gives the corrected result by d
 - **Evidence**: test/test_o1.jl (both modes); Octave 8.4 message checked on an empty oo_.exo_simul.
 - **Switch**: `replicate_dynare_bugs=true` reproduces Dynare; `false` (the default) corrects it.
 
+<a id="dynare-bug-slice-init-state-missing-ys0"></a>
+### `slice-init-state-missing-ys0`: slice sampler with estimated initial states: set_init_state called without ys0 after 30 evaluations of the left end
+
+- **Dynare 7.2** (estimation/slice_sampler.m, estimation/set_init_state.m): slice_sampler.m (the `neval(it)>30` branch, lines 245 and 256: `L=XLB` and the `while (isinf(fxl)||isnan(fxl))` loop after it) calls set_init_state(theta0,varargin{3:end}) without ys0, so the arguments shift (options_ is read as ys0, M_ as options_, ...) and Octave 8.4 stops in set_all_parameters.m line 39 with "structure has no member 'nvx'"; every other call in the file passes ys0.
+- **JDyn by default**: passes ys0, as the other calls do; replicate_dynare_bugs=true stops with Dynare's message.
+- **Evidence**: Octave 8.4 run of estimation/slice/fs2000_estimate_initial_states with the threshold lowered to neval(it)>1 (the message above, set_init_state.m line 55); test/test_r3b.jl (both modes). Same id as pydyn.
+- **Switch**: `replicate_dynare_bugs=true` reproduces Dynare; `false` (the default) corrects it.
+
 <a id="dynare-bug-korder-welfare-index-order"></a>
 ### `korder-welfare-index-order`: k_order_welfare: objective_m.cc asserts that the mapped derivative index is sorted
 
