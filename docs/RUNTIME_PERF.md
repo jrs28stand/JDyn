@@ -110,3 +110,60 @@ text, so they are now kept and reused:
 Tests: test/test_model_cache.jl (hit, miss on an equation edit, a parameter-only edit hits and gives the new results, Octave mode cached
 apart, sizes 0 / 1 (a second model evicts the first) / 32, shrinking evicts, `release!()`, a helper .m edit is seen, results bit for bit
 those of an uncached run in both modes).
+
+## Fixes 1-7 (one commit each)
+1. **libm** (src/octave_arith.jl): `_gexp/_glog/_gpow/_glog10/_glog2` call glibc through typed `Ref{Ptr{Cvoid}}` pointers set in `__init__`
+   (`_init_libm!`), instead of a `Ref{Any}` tuple read and a generic `ccall` per call (263 ns -> 9.7 ns for pow). Same glibc functions in
+   both modes (Jacob, 16 Dec: Julia's Base functions were measured slower than typed glibc, pow 19-24 ns vs 9.7 ns, so glibc stays the
+   default). Follow-up commit: the wrappers are `@noinline`, because inlined `ccall`s at every exp/log/pow of the generated derivatives
+   made them slower to compile (FV2011 +0.36 s per load) without a run-time gain.
+2. **`@nospecialize`** on the generated-function arguments of `_pf_eval_periods!` and `_po_call`: no recompilation of these helpers for
+   every model load (the generated functions are still called once per period; the dynamic call costs far less than their evaluation).
+3. **Reduction solvers** (src/reduction.jl, src/reflapack.jl): `cycle_reduction` and `logarithmic_reduction` work in place (views of
+   column blocks, `mul!`/`ldiv!`/`_rdgemm!` into buffers swapped between iterations, `lu!` + `getrs` as `lu` + `\` did, the block norm on a
+   copied `Matrix` as before so the reduction order of `sum(abs, ...; dims=1)` is unchanged). `_rdgemm`, `_rdgemv`, `_rdgemm_acc` no longer
+   copy a `Matrix{Float64}` operand; `_rdgemm`'s output is `undef` (the reference dgemm with beta = 0 sets C to zero itself, also for k = 0).
+4. **Identification spectrum** (`_id_get_jacobians`): the `[:, :, j]` slices of dA, dB, dC, dD, dVarinov (and `-dA`) are taken once,
+   outside the frequency loop; `-inv_` once per frequency. The expressions (and Julia's three-factor `*` association) are unchanged.
+5. **Conditional forecasts**: `k`, `inv(A)`, `mv[k, :]`, `mu[:, k]` and the targets of each constrained period are computed once per
+   forecast (`_cf_period_data`) instead of once per replication.
+6. **MEX marshalling** (src/mex.jl): `_msym` caches the `dlsym` pointers per library handle; `Vector/Matrix{Float64}` arguments are passed
+   to `jdyn_mx_double` (which copies) without a Julia-side copy. The fixed `ghx`, `ghu` of `_simulate2_octave`'s matrix-vector products are
+   no longer copied per period either (fix 3's `_rdgemv`).
+7. **`disclyap_fast`** (both modes): buffers swapped each sweep, `mul!(AP, A0, P0); mul!(APA, AP, A0')` = Julia's `(A0*P0)*A0'`,
+   `max |P1 - P0|` without the temporary (NaN-propagating as `maximum`); Octave mode: `_rdgemm!`/`_rdgemm_acc!` into buffers.
+
+Not done (next week): tiered compilation of generated code, the interpreter's `oo_` deepcopy, the persistent arithmetic module.
+
+## Measurements (perf1)
+**Bit identity.** (a) Old-vs-new on the functions themselves, the base commit's definitions evaluated under other names in the same session
+and the same inputs, compared with `reinterpret(UInt64, ...)`: cycle and logarithmic reduction (n = 1, 2, 3, 5, 17, 60, 180, three seeds,
+`check` on and off, a singular A1, a max_it stop, both modes) plus `_rdgemm`/`_rdgemm_acc`/`_rdgemm!`/`_rdgemv` on 28 shapes: 348/348;
+`disclyap_fast`/`disclyap_fast_octave` (n = 1-120, three tolerances, NaN input, both modes): 135/135; `_conditional_forecast_core`
+(4 random problems, 50 replications, NaN targets): 28/28 outputs; glibc wrappers against direct glibc calls on 1e5 draws x 5 functions
+(edge cases: negative bases, infinities, NaN, signed zeros), both modes: identical. (b) End to end: `oo_`, `M_.params` and every
+`.mat` file the run writes (the identification files, including `dSPECTRUM` and `STO_dSPECTRUM`) of the 10 flagged files, default mode
+and Octave mode with Dynare's bugs reproduced, before (af16917) and after: all entries bit-identical (with fixes 1-7; again with fix 8,
+first call = cache miss and second call = cache hit; again with the fix-1 follow-up on 6 files).
+
+**Warm calls** (median of 3-7 after one warm-up, dev runner, 2-core machine otherwise idle; one session for the first five columns;
+walsh from earlier sessions). "f1" = fix 1 only (its first, inlined form: compile of FV2011/example2 inflated); "1-7" = fixes 1-7 with
+the model cache off; "cache" = all fixes, cache hit.
+
+| file (mode) | base | f1 | 1-7 | cache | main effect |
+|---|---|---|---|---|---|
+| ep/rbc2 (default) | 1.442 s | 0.813 | 0.924 | 0.617 | fix 1: -44%; fix 8 |
+| ep/rbc2 (Octave) | 1.509 | 0.921 | 0.915 | 0.627 | fix 1: -39% |
+| steady_state_operator/use_dll | 0.298 | 0.283 | 0.226 | 0.061 | fix 2: compile 0.20 -> 0.12 s; fix 8 |
+| discretionary_policy/dennis_1 | 0.182 | 0.166 | 0.189 | 0.057 | fix 2 no change (objective compile); fix 8 |
+| stochastic_simulations/pruning/fs2000k3_p | 1.618 | 1.668 | 1.635 | 0.125 | fix 8 (G3 compile 1.2 s) |
+| identification/.../forward_looking_varobs_x | 1.474 | 1.462 | 1.139 | 1.004 | fix 4: -22%, 631 -> 488 MB |
+| identification/.../fs2000_corr (Octave) | 10.54 | 11.01 | 8.50 | 6.97 | fix 4: -20%, 8.47 -> 7.55 GB |
+| conditional_forecasts/6/fs2000_cal | 1.183 | 1.153 | 1.141 | 0.511 | fix 5: within noise (816 -> 733 MB); fix 8 |
+| stochastic_simulations/example2_simul_replic (Octave) | 1.424 | 1.525 | 1.236 | 0.834 | fix 6 (+3): -13%, 1300 -> 1057 MB |
+| decision_rules/third_order/FV2011 | 1.685 | 1.938 | 1.528 | 1.003 | fix 7: -9%, 948 -> 739 MB; fix 8 |
+| decision_rules/first_order/walsh (default) | 43.2 | 45.1 | 23.9 | 19.8 | fix 3: -45%, 27.6 -> 9.3 GB |
+| decision_rules/first_order/walsh (Octave) | 99.6 | | 65.9 | | fix 3: -34%, 40.6 -> 10.4 GB |
+| steady_state/fs2000_ssfile (default / Octave) | | | 0.721 / 0.977 | 0.093 / 0.261 | fix 8 |
+
+Compile share on the third call (cache off -> on): fs2000_ssfile 56% -> 0% (Octave mode 46% -> 0%), fs2000k3_p 79% -> 0%, use_dll 55% -> 0%.
