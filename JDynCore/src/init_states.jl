@@ -31,9 +31,13 @@ function _init_state_deviation(est::Estimation, theta::AbstractVector, ys::Abstr
     end
     a0 = zeros(m.n_endo)
     st = est.state_var
-    a0[st] = values[st] .- ys[st]
+    # loglinear: `ys` is the log steady state (solve's), Dynare's log(dr.ys)
+    a0[st] = _est_flag(est.options["loglinear"]) ? _mlog.(values[st]) .- ys[st] : values[st] .- ys[st]
     a0
 end
+
+"The steady state in levels at `theta` (Dynare's dr.ys / evaluate_steady_state; `ys_of` is in logs under loglinear)."
+ys_levels_of(is, theta::AbstractVector) = Vector{Float64}(steady_state(is.est.model; params=model_params(is.est, theta))[1])
 
 # `lyapunov_solver(T, R, Q, options_)` of the estimation's options
 function _est_pstar(est::Estimation, T, R, Q)
@@ -106,18 +110,58 @@ mutable struct InitStates
     index::Vector{Int}
     kalman_tol::Float64
     n_calls::Dict{Symbol,Int}
+    fast_rejection::Bool                 # sampler option fast_likelihood_evaluation_for_rejection
+    replicate_bugs::Bool
+    occbin::Bool                         # OccBin's piecewise Kalman filter is the likelihood (options_.occbin.likelihood.status)
+    last_occbin_smoother::Any
+    rotated_draws::Bool                  # sampler option draw_init_state_with_rotated_slice (else draw_init_state_from_smoother)
 end
 
-function InitStates(est::Estimation, kernel_bounds, sampler_bounds)
+function InitStates(est::Estimation, kernel_bounds, sampler_bounds; fast_rejection::Bool=false, replicate_bugs::Bool=false, rotated_draws::Bool=false)
     o = est.options
     isempty(est.groups.i) && throw(EstimationError("InitStates: the estimation has no 'init' parameters"))
-    _est_flag(o["loglinear"]) && throw(EstimationError("estimate_initial_states_endogenous_prior with loglinear is not supported"))
     est.data_index === nothing || throw(EstimationError("estimate_initial_states_endogenous_prior with missing observations is not supported: draw_init_state_from_smoother's unconditional smoother is only ported for complete data"))
     est.trend_expr === nothing || throw(EstimationError("estimate_initial_states_endogenous_prior with observation_trends is not supported"))
     off = _init_offset(est)
     InitStates(est, Float64.(kernel_bounds[1]), Float64.(kernel_bounds[2]), Float64.(sampler_bounds[1]), Float64.(sampler_bounds[2]),
                est.state_var, est.restrict_columns, collect(off+1:off+length(est.groups.i)), Float64(o["kalman_tol"]),
-               Dict(:pstar => 0, :set_init_state => 0, :draw => 0, :smoother => 0))
+               Dict(:pstar => 0, :set_init_state => 0, :draw => 0, :smoother => 0), fast_rejection, replicate_bugs,
+               occbin_options(est) !== nothing && !Bool(occbin_options(est)["likelihood.inversion_filter"]), nothing, rotated_draws)
+end
+
+"""
+`[UP, XP] = get_init_state_prior(xparam1, ...)`: the eigenvectors (columns of `UP`, the restricted states in the order of `dr.state_var`) and the
+variances (`XP`, a vector) of the unconditional covariance of the states, the directions above `kalman_tol` only.
+"""
+function get_init_state_prior(is::InitStates, theta::AbstractVector)
+    Pstar, info = get_pstar(is, theta)
+    info == 0 || throw(InitStateError("get_init_state_prior.m: the model cannot be solved at the current draw (info $info): its outputs are undefined"))
+    P0 = Pstar[is.mf0, is.mf0]
+    UP, sv = _isvd(0.5 .* (P0 .+ P0'))
+    isp = findall(>(is.kalman_tol), sv)
+    isempty(isp) && throw(InitStateError("index (_,1): out of bound; value 1 out of bound 0 (get_init_state_prior.m: no singular value above kalman_tol)"))
+    dd = sv[isp]
+    isp = isp[1:count(x -> x > eps(), dd ./ dd[1])]
+    UP[:, isp], sv[isp]
+end
+
+"""
+slice_sampler.m with draw_init_state_with_rotated_slice: the initial states are drawn by the rotated slice sampler along the eigenvectors of their
+unconditional covariance (3 standard deviations as the step, the 1e-10 quantiles of the normal as the bounds), the other parameters fixed.
+`logpost`/`rejection` as for `rotated_slice_iteration`. Returns `(theta, fxsim, neval)` (neval over the parameters).
+"""
+function rotated_init_state_draw(is::InitStates, logpost, theta::AbstractVector, lb, ub, r; rejection=nothing, rejection_penalty::Real=10.0)
+    V, D = get_init_state_prior(is, theta)
+    nslice = size(V, 2)
+    V1 = zeros(length(theta), nslice)
+    V1[is.index, :] = V                 # V(IS,:): the 'init' parameters are in the order of the restricted states
+    sd = sqrt.(D)
+    WR = sd .* 3
+    rth = hcat([_o_norminv(1e-10, 0.0, s_) for s_ in sd], [_o_norminv(1 - 1e-10, 0.0, s_) for s_ in sd])
+    th, fx, nev = rotated_slice_iteration(logpost, theta, lb, ub, V1, WR, r; rejection=rejection, rejection_penalty=rejection_penalty, rthetaprior=rth)
+    neval = zeros(length(theta))
+    neval[is.index[1:nslice]] = nev[1:nslice]
+    th, fx, neval
 end
 
 "`evaluate_steady_state` at the parameters of `theta` (`set_all_parameters` first)."
@@ -193,7 +237,9 @@ function set_init_state(is::InitStates, xparam1::AbstractVector, ys0::AbstractVe
     sv_ = is.state_var
     # a = get_init_state(zeros, ...) + dr.ys - ys0, restricted to the states (in decision-rule order)
     values = x[is.index]
-    a = ((values .- ys[sv_]) .+ ys[sv_]) .- ys0[sv_]
+    loglin = _est_flag(est.options["loglinear"])
+    # get_init_state.m, then + dr.ys - ys0 (loglinear: logs of both; `ys` and `ys0` are solve's log steady states there)
+    a = loglin ? ((_mlog.(values) .- ys[sv_]) .+ ys[sv_]) .- ys0[sv_] : ((values .- ys[sv_]) .+ ys[sv_]) .- ys0[sv_]
     nn == 0 && return x, false
     im = Int[argmax(abs.(view(UPN, :, k))) for k in 1:nn]                # [~, im] = max(abs(UPN)): the first maximum of each column
     if length(unique(im)) < length(im)
@@ -229,7 +275,8 @@ function set_init_state(is::InitStates, xparam1::AbstractVector, ys0::AbstractVe
     rhs = vec(_imt(UPN[rest, :], a[rest]; ta=true))
     sol = octave_exact() ? omldivide(-A, rhs) : (-A) \ rhs
     a1[im] = vec(sol)
-    x[is.index] = a1 .+ ys[sv_]
+    # xparam1(IB) = exp(alphahat01(dr.state_var)).*dr.ys(dr.state_var) under loglinear (dr.ys in levels)
+    x[is.index] = loglin ? _mexp.(a1) .* ys_levels_of(is, x)[sv_] : a1 .+ ys[sv_]
     x, true
 end
 
@@ -261,6 +308,17 @@ function _smoothed_initial_state(is::InitStates, theta::AbstractVector)
     mt = _imt
     QQ = mt(mt(R, Q), R; tb=true)                                   # QQ = R*Q*transpose(R)
     a = zeros(mm)                                                   # a_initial = T*zeros
+    a0 = zeros(mm)
+    # a filter_initial_state block (set_Kalman_starting_values.m, M_.endo_initial_state.status off here): a_initial = T*a_fis is the first prediction
+    # and, in missing_DiffuseKalmanSmootherH1_Z.m, also the period-0 state a0 (Dynare bug filter-initial-state: corrected, a0 = a_fis)
+    fis = _statements_of(est.model, "filter_initial_state")
+    if !isempty(fis)
+        afis = _fis_state(est.model, est.state_var, ys, params, _est_flag(est.options["loglinear"]))[est.restrict]
+        if any(!iszero, afis)
+            a = vec(mt(T, afis))
+            a0 = dynare_bug("filter-initial-state", is.replicate_bugs) ? copy(a) : afis
+        end
+    end
     P = copy(P0)
     H = Matrix{Float64}(Hm)
     vs = Vector{Vector{Float64}}(undef, smpl); iFs = Vector{Matrix{Float64}}(undef, smpl); Ls = Vector{Matrix{Float64}}(undef, smpl)
@@ -291,7 +349,7 @@ function _smoothed_initial_state(is::InitStates, theta::AbstractVector)
         N = mt(ZiF, Z) .+ mt(mt(Ls[t], N; ta=true), Ls[t])
     end
     r0 = vec(mt(T, r; ta=true))                                     # L0'*r(:,1)
-    alphahat0 = zeros(mm) .+ vec(mt(P0, r0))                        # a0 + P0*r0
+    alphahat0 = a0 .+ vec(mt(P0, r0))                               # a0 + P0*r0
     N0 = mt(mt(T, N; ta=true), T)                                   # L0'*N(:,:,1)*L0
     RQ = mt(R, Q)
     ptmp = [P0 RQ; RQ' Q]
@@ -303,13 +361,46 @@ function _smoothed_initial_state(is::InitStates, theta::AbstractVector)
     alphahat0[mf0], Vs[mf0, mf0]
 end
 
+"""
+`occbin.DSGE_smoother` at `theta` as draw_init_state_from_smoother.m runs it (lik_init = 1, the estimated initial states off, smoothed state
+uncertainty on): the smoothed period-0 state and its covariance restricted to the states, in the order of `dr.state_var`.
+"""
+function _occbin_smoothed_initial_state(is::InitStates, theta::AbstractVector)
+    is.n_calls[:smoother] += 1
+    est = is.est
+    o = est.options
+    Q, Hm = covariances(est, theta)
+    ob = occbin_at(est, theta)
+    oc = occbin_options(est)
+    Y = _occbin_observations(est, ob)
+    di = est.data_index === nothing ? nothing : est.data_index
+    sm = occbin_smoother(ob, Y, Q, Hm, est.obs_decl, oc; data_index=di, lik_init=1, qz_criterium=o["qz_criterium"],
+                         Harvey_scale_factor=Float64(o["Harvey_scale_factor"]), kalman_tol=Float64(o["kalman_tol"]), want_V=true)
+    is.last_occbin_smoother = sm
+    _, _, cnt = dr_ordering(est.model.lead_lag_incidence)
+    sdr = collect(cnt.nstatic+1:cnt.nstatic+cnt.npred+cnt.nboth)      # positions of dr.state_var in decision-rule order
+    sm.smoothed0[is.state_var], Matrix{Float64}(sm.V0[sdr, sdr])
+end
+
 # ------------------------------------------------------------------------------------------------ draw_init_state_from_smoother.m
 """
 `[xparam1, logpost0, neval] = draw_init_state_from_smoother(init, ...)`: a Metropolis-Hastings draw of the initial states around the smoothed (or
 the previous) ones. `init`: `true` (initialisation: one draw, no acceptance step) or `(false, n)` / `false` (`n` accepted draws, default 5).
 `r` is the random source (Dynare's global stream); `logpost0` the log posterior at `xparam1`. Returns `(xparam1, logpost0, neval)`.
 """
+# Debugging hook (call-by-call comparison with Octave): a function (event::Symbol, data::NamedTuple) called at the end of draw_init_state
+# (:draw) and after each smoother of it (:smoother)
+const _DIS_TRACE = Ref{Any}(nothing)
+
 function draw_init_state(is::InitStates, init, xparam1::AbstractVector, logpost0::Real, r)
+    tr = _DIS_TRACE[]
+    tr === nothing && return _draw_init_state(is, init, xparam1, logpost0, r)
+    out = _draw_init_state(is, init, xparam1, logpost0, r)
+    tr(:draw, (init=init, x_in=copy(Float64.(xparam1)), lp_in=logpost0, x_out=copy(out[1]), lp_out=out[2], neval=out[3]))
+    out
+end
+
+function _draw_init_state(is::InitStates, init, xparam1::AbstractVector, logpost0::Real, r)
     is.n_calls[:draw] += 1
     est = is.est
     target = 5
@@ -321,17 +412,29 @@ function draw_init_state(is::InitStates, init, xparam1::AbstractVector, logpost0
     neval = 0
     sv_, IB, mf0 = is.state_var, is.index, is.mf0
     ys0 = ys_of(is, x)
-    ys_s = ys0[sv_]
+    ys_s = ys0[sv_]                                           # log(dr.ys) of the states under loglinear
+    loglin = _est_flag(est.options["loglinear"])
+    ysl_s = loglin ? ys_levels_of(is, x)[sv_] : ys_s          # dr.ys (levels)
     slb, sub = is.slb, is.sub
     sqrt_eps = sqrt(eps())
     store = x[IB]                                             # store_endo_initial_state.values(dr.state_var)
     if init
-        # the Pstar and the zero smoothed state set here are only used by the OccBin smoother: for the linear one (the only one ported)
-        # DsgeSmoother runs in either case and overwrites alphahat0 and state_uncertainty0
+        # the Pstar and the zero smoothed state set here are overwritten by the linear DsgeSmoother, which runs in either case at the
+        # initialisation (OccBin: "use linear smoother to initialize")
         _, info = get_pstar(is, x)
         info == 0 || return x, logpost0, neval
     end
-    alphahat0, V0 = _smoothed_initial_state(is, x)
+    lp_(xp) = log_posterior(est, xp; bounds=(is.mlb, is.mub))
+    alphahat0, V0 = if is.occbin && !init
+        # OccBin: first check that the PKF with latent states (lik_init = 1, rejection threshold logpost0 - 10) gives a sensible likelihood,
+        # then the OccBin smoother; the linear smoother when the check fails (error 313)
+        logpost2 = rejection_log_posterior(est, x, logpost0 - 10; bounds=(is.mlb, is.mub), unconditional=true)
+        neval += 1
+        (logpost0 - logpost2) < 1e3 ? _occbin_smoothed_initial_state(is, x) : _smoothed_initial_state(is, x)
+    else
+        _smoothed_initial_state(is, x)
+    end
+    _DIS_TRACE[] === nothing || _DIS_TRACE[](:smoother, (x=copy(x), alphahat0=copy(alphahat0), V0=copy(V0)))
     U, sv = _isvd(0.5 .* (V0 .+ V0'))
     isel = findall(>(is.kalman_tol), sv)
     S = zeros(0, 0)
@@ -355,12 +458,13 @@ function draw_init_state(is::InitStates, init, xparam1::AbstractVector, logpost0
         xp
     end
     inside(xp) = all(xp .>= slb) && all(xp .<= sub)
-    logpost(xp) = log_posterior(est, xp; bounds=(is.mlb, is.mub))
+    logpost = lp_
     smooth_optimal = true
     logpostSMO = NaN
     if !init
         xproposal = copy(x)
-        xproposal[IB] = alphahat0 .+ ys_s                      # alphahat01(dr.state_var) + dr.ys(dr.state_var)
+        # alphahat01(dr.state_var) + dr.ys(dr.state_var); loglinear: exp(alphahat01(dr.state_var)).*dr.ys(dr.state_var)
+        xproposal[IB] = loglin ? _mexp.(alphahat0) .* ysl_s : alphahat0 .+ ys_s
         xproposal = clip(xproposal)
         xcheck, icheck = set_init_state(is, xproposal, ys0)
         icheck && (xproposal = xcheck)
@@ -368,7 +472,7 @@ function draw_init_state(is::InitStates, init, xparam1::AbstractVector, logpost0
         neval += 1
         logpost1 < logpost0 && (smooth_optimal = false)
         logpostSMO = logpost1
-        smooth_optimal || (alphahat0 = store .- ys_s)           # store_endo_initial_state.values - dr.ys
+        smooth_optimal || (alphahat0 = loglin ? _mlog.(store) .- ys_s : store .- ys_s)     # store_endo_initial_state.values - dr.ys (logs: log - log)
     end
     naccepted = 0
     nattempts = 0
@@ -385,7 +489,8 @@ function draw_init_state(is::InitStates, init, xparam1::AbstractVector, logpost0
                 draw_base = Random.randn(r, rank)
                 yhat = isempty(isel) ? copy(alphahat0) : vec(_imt(_imt(U, S), draw_base)) .+ alphahat0
                 xproposal = copy(x)
-                xproposal[IB] = ys_s .+ yhat
+                # update_parameters_filter_initial_state: dr.ys + alphahat01, or exp(log(dr.ys) + alphahat01) under loglinear
+                xproposal[IB] = loglin ? _mexp.(ys_s .+ yhat) : ys_s .+ yhat
                 inside(xproposal) && (out_of_bounds = false)
             end
             out_of_bounds && (xproposal = clip(xproposal))
@@ -397,8 +502,19 @@ function draw_init_state(is::InitStates, init, xparam1::AbstractVector, logpost0
                 break
             end
             lnrand = log(rand(r))
-            logpost1 = logpost(xproposal)
-            neval += 1
+            if is.fast_rejection
+                # fast_likelihood_evaluation_for_rejection: the likelihood with an early-rejection threshold, recomputed in full when it passes
+                fval = lnrand + logpost0 - 10
+                logpost1 = rejection_log_posterior(est, xproposal, fval; bounds=(is.mlb, is.mub))
+                neval += 1
+                if logpost1 >= fval
+                    logpost1 = logpost(xproposal)
+                    neval += 1
+                end
+            else
+                logpost1 = logpost(xproposal)
+                neval += 1
+            end
             local accepted
             if logpost1 < logpost0
                 rr = logpost1 - logpost0
@@ -418,7 +534,12 @@ function draw_init_state(is::InitStates, init, xparam1::AbstractVector, logpost0
                 naccepted += 1
                 store = x[IB]
                 logpostSMO < logpost0 && (smooth_optimal = false)
-                smooth_optimal || (alphahat0 = store .- ys_s)
+                if !smooth_optimal
+                    # draw_init_state_from_smoother.m line 314: alphahat0 = store_endo_initial_state.values - dr.ys, in levels also under loglinear
+                    # (lines 216-220 take logs): Dynare 7.2 centres the next proposals on a level deviation where the states are log deviations
+                    alphahat0 = (loglin && !dynare_bug("draw-init-state-loglinear-rw-center", is.replicate_bugs)) ? _mlog.(store) .- ys_s :
+                                (loglin ? store .- ysl_s : store .- ys_s)
+                end
             end
         end
         init && break

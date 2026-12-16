@@ -789,14 +789,12 @@ function Estimation(m::Model; data=nothing, allow_unsupported::Bool=false, state
         get(opts, "posterior_sampling_method", "random_walk_metropolis_hastings") == "slice" ||
             throw(EstimationError("Init state estimation with endogenous prior is only compatible with slice sampler"))
         # what was compared with Dynare 7.2 (test/test_o1.jl): the multivariate filter on a level model; the rest is refused, not run unchecked
-        for (what, bad) in (("loglinear", _est_flag(opts["loglinear"])), ("conditional_likelihood", _est_flag(get(opts, "conditional_likelihood", false))),
+        for (what, bad) in (("conditional_likelihood", _est_flag(get(opts, "conditional_likelihood", false))),
                             ("dsge_var", haskey(m.ip, "dsge_prior_weight")),
                             ("heteroskedastic_filter", _est_flag(opts["heteroskedastic_filter"])),
                             ("kalman_algo other than 0 or 1", !(opts["kalman_algo"] in (0, 1))),
                             ("diffuse_filter", _est_flag(opts["diffuse_filter"])), ("endogenous_prior", opts["endogenous_prior"]),
-                            ("order other than 1", _est_order(raw) != 1),
-                            ("a filter_initial_state block", !isempty(_statements_of(m, "filter_initial_state"))),
-                            ("occbin constraints", !isempty(m.occbin_constraints)))
+                            ("order other than 1", _est_order(raw) != 1))
             bad || continue
             emsg = "estimate_initial_states_endogenous_prior with $what is not supported: the estimated initial states are only compared with Dynare 7.2 for level models with the multivariate Kalman filter"
             allow_unsupported || throw(EstimationError(emsg))
@@ -1460,18 +1458,22 @@ Dynare's `dsge_likelihood`: `fval` is minus the log posterior kernel (minus the 
 point is rejected, `info` Dynare's code (0 = fine; 41/42 bounds, 43/44 covariance not positive definite, 3/4/5 Blanchard-Kahn,
 20-22 steady state, 45/46/50 likelihood, 40/47 prior), `penalty` Dynare's `info(4)`.
 """
-function _dsge_likelihood(est::Estimation, theta::AbstractVector; bounds=(est.lb, est.ub), with_lik=false)
+function _dsge_likelihood(est::Estimation, theta::AbstractVector; bounds=(est.lb, est.ub), with_lik=false, base_value=nothing, unconditional::Bool=false)
     tr = _OBJ_TRACE[]
+    special = base_value !== nothing || unconditional
     if tr === nothing
-        r = _dsge_likelihood_body(est, theta; bounds=bounds, with_lik=with_lik)
-        _remember_evaluation!(est, theta, r, with_lik)
+        r = _dsge_likelihood_body(est, theta; bounds=bounds, with_lik=with_lik, base_value=base_value, unconditional=unconditional)
+        special || _remember_evaluation!(est, theta, r, with_lik)
         return r
     end
-    r = _dsge_likelihood_body(est, theta; bounds=bounds, with_lik=with_lik)
-    _remember_evaluation!(est, theta, r, with_lik)
+    r = _dsge_likelihood_body(est, theta; bounds=bounds, with_lik=with_lik, base_value=base_value, unconditional=unconditional)
+    special || _remember_evaluation!(est, theta, r, with_lik)
+    _OBJ_TRACE_CTX[] = (base_value, unconditional)
     tr(est, theta, r)
     r
 end
+# the likelihood_base_value and `unconditional` of the evaluation `_OBJ_TRACE` is called for
+const _OBJ_TRACE_CTX = Ref{Any}((nothing, false))
 # The value of the objective at the point an optimiser ends at is taken from the evaluation the optimiser made (Dynare takes fval from the
 # optimiser and never evaluates there again; under discretion an evaluation would also move discretionary_policy_1.m's persistent Hold).
 function _remember_evaluation!(est::Estimation, theta, r, with_lik)
@@ -1492,7 +1494,7 @@ const _KF_INPUT_TRACE = Ref{Any}(nothing)
 # optimiser's path call by call for the comparison with Dynare's under Octave. `nothing` (the default) costs one load.
 const _OBJ_TRACE = Ref{Any}(nothing)
 
-function _dsge_likelihood_body(est::Estimation, theta::AbstractVector; bounds=(est.lb, est.ub), with_lik=false)
+function _dsge_likelihood_body(est::Estimation, theta::AbstractVector; bounds=(est.lb, est.ub), with_lik=false, base_value=nothing, unconditional::Bool=false)
     o = est.options
     theta = Float64.(theta)
     est.last_info = ""
@@ -1519,7 +1521,10 @@ function _dsge_likelihood_body(est::Estimation, theta::AbstractVector; bounds=(e
         return reject(72, 2 * sum(Hm[i, j]^2 for (i, j) in est.calibrated_cov_ME),
                       "the calibrated covariances of the measurement errors are inconsistent with their variances (info 72)")
     end
-    get(o, "occbin", nothing) === nothing || return _occbin_likelihood(est, theta, with_lik)    # src/occbin_estimation.jl
+    get(o, "occbin", nothing) === nothing ||                                                     # src/occbin_estimation.jl
+        return _occbin_likelihood(est, theta, with_lik; base_value=base_value, unconditional=unconditional)
+    # options_.likelihood_base_value only acts on the piecewise Kalman filter; the unconditional likelihood is only asked for with OccBin
+    unconditional && throw(EstimationError("the unconditional likelihood (draw_init_state_from_smoother.m) is only evaluated for OccBin models"))
     if dsge_var_active(est)                                                                      # src/dsge_var.jl
         rj = _dvar_precheck(est, theta)
         rj === nothing || return rj
@@ -1873,9 +1878,18 @@ Log posterior kernel, minus the value of Dynare's `dsge_likelihood`: `-Inf` outs
 solved, or when the prior density is zero. `bounds=(lb, ub)` replaces the bounds of the mode search (the sampler passes
 the prior support alone, as Dynare's Metropolis-Hastings does).
 """
-function log_posterior(est::Estimation, theta::AbstractVector; bounds=nothing)
-    fval, info, _ = _dsge_likelihood(est, theta; bounds=bounds === nothing ? (est.lb, est.ub) : bounds)
+function log_posterior(est::Estimation, theta::AbstractVector; bounds=nothing, base_value=nothing, unconditional::Bool=false)
+    fval, info, _ = _dsge_likelihood(est, theta; bounds=bounds === nothing ? (est.lb, est.ub) : bounds, base_value=base_value, unconditional=unconditional)
     info == 0 ? -fval : -Inf
+end
+
+"""
+`-rejection_objective_function(@dsge_likelihood, x, threshold_val, ...)`: the log posterior with options_.likelihood_base_value =
+threshold_val - lnprior (the piecewise Kalman filter stops early when an upper bound of the likelihood is below it; other filters ignore it).
+"""
+function rejection_log_posterior(est::Estimation, theta::AbstractVector, threshold::Real; bounds=nothing, unconditional::Bool=false)
+    lnprior = logpdf(est.prior, Float64.(theta))
+    log_posterior(est, theta; bounds=bounds, base_value=threshold - lnprior, unconditional=unconditional)
 end
 
 "Log density of each observation after the presample."

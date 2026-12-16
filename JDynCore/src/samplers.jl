@@ -157,12 +157,8 @@ function sampler_options(method::AbstractString, spec=nothing; warn::Bool=true)
     end
     if method == SLICE
         opts["mode"] !== nothing && !isempty(opts["mode"]) && (opts["rotated"] = 1.0; opts["WR"] = nothing)
-        _est_flag(opts["draw_init_state_with_rotated_slice"]) &&
-            throw(EstimationError("slice: draw_init_state_with_rotated_slice (rotated_slice_sampler.m with estimated initial states, get_init_state_prior.m) is not supported"))
         (_est_flag(opts["maximize"]) || _est_flag(opts["maximize_using_mh_bounds"])) &&
             throw(EstimationError("slice: the maximize options (an optimiser in place of the slice draws) are not implemented"))
-        _est_flag(opts["fast_likelihood_evaluation_for_rejection"]) &&
-            throw(EstimationError("slice: fast_likelihood_evaluation_for_rejection is not implemented"))
     end
     if method == DSMH
         mod(opts["N"] * opts["G"], opts["M"]) == 0 ||
@@ -458,7 +454,10 @@ posterior kernel (-Inf where it is not defined), [lb, ub] the sampling box, `W1`
 source. Returns `(theta, fxsim, neval, use_prior_draws)`.
 """
 function slice_iteration(logpost, theta0::AbstractVector, lb, ub, W1, r, prior_draw_fn, use_prior_draws::Bool, last_posterior;
-                         init_states=nothing, replicate_bugs::Bool=false)
+                         init_states=nothing, replicate_bugs::Bool=false, rejection=nothing, rejection_penalty::Real=10.0)
+    # fast_likelihood_evaluation_for_rejection: `rejection(x, threshold)` is -rejection_objective_function(objective_function, x, threshold, ...)
+    # (the PKF stops early once an upper bound of the likelihood is below the threshold)
+    rlogpost(x, Zt) = rejection === nothing ? logpost(x) : rejection(x, Zt - rejection_penalty)
     theta = Float64.(theta0)
     npar = length(theta)
     # estimated initial states (`estimate_initial_states_endogenous_prior`, src/init_states.jl): the box is closed on the 'init' parameters (the
@@ -485,7 +484,12 @@ function slice_iteration(logpost, theta0::AbstractVector, lb, ub, W1, r, prior_d
             while true
                 cand = prior_draw_fn()
                 if all(cand .>= lb) && all(cand .<= ub)
-                    itest = logpost(cand)
+                    if rejection !== nothing
+                        # slice_sampler.m (Dynare 7.2) evaluates the current point theta, not the candidate, with the rejection threshold
+                        itest = rlogpost(dynare_bug("slice-prior-draws-rejection-theta", replicate_bugs) ? theta : cand, Z1)
+                    else
+                        itest = logpost(cand)
+                    end
                     isfinite(itest) && break
                 end
             end
@@ -531,7 +535,7 @@ function slice_iteration(logpost, theta0::AbstractVector, lb, ub, W1, r, prior_d
         while L > XLB
             theta[it] = L
             if endo; th0[it] = L; (theta, icheck) = set_init_state(init_states, th0, ys0); end
-            fxl = logpost(theta)
+            fxl = rlogpost(theta, Z)
             neval[it] += 1
             fxl <= Z && break
             L = max(XLB, L - W)
@@ -558,7 +562,7 @@ function slice_iteration(logpost, theta0::AbstractVector, lb, ub, W1, r, prior_d
         while R < XUB
             theta[it] = R
             if endo; th0[it] = R; (theta, icheck) = set_init_state(init_states, th0, ys0); end
-            fxr = logpost(theta)
+            fxr = rlogpost(theta, Z)
             neval[it] += 1
             fxr <= Z && break
             R = min(XUB, R + W)
@@ -581,7 +585,7 @@ function slice_iteration(logpost, theta0::AbstractVector, lb, ub, W1, r, prior_d
             xsim = L + u * (R - L)
             theta[it] = xsim
             if endo; th0[it] = xsim; (theta, icheck) = set_init_state(init_states, th0, ys0); end
-            fxsim = logpost(theta)
+            fxsim = rlogpost(theta, Z)
             neval[it] += 1
             xsim > xold ? (R = xsim) : (L = xsim)
             if (R - L) < 1e-6 && fxsim < Z
@@ -633,8 +637,15 @@ function slice_iteration(logpost, theta0::AbstractVector, lb, ub, W1, r, prior_d
         end
     end
     if endo
-        theta, fxsim, neval_init = draw_init_state(init_states, (false, 5), theta, fxsim, r)
-        neval[idx0] += neval_init
+        if init_states.rotated_draws
+            theta, fxsim, nev_r = rotated_init_state_draw(init_states, logpost, theta, lb, ub, r; rejection=rejection, rejection_penalty=rejection_penalty)
+            for k in init_states.index
+                nev_r[k] == 0 || (neval[k] = nev_r[k])        # neval(index_init_state(1:nslice)) = neval1(1:nslice)
+            end
+        else
+            theta, fxsim, neval_init = draw_init_state(init_states, (false, 5), theta, fxsim, r)
+            neval[idx0] += neval_init
+        end
     end
     theta, fxsim, neval, use_prior_draws
 end
@@ -643,39 +654,59 @@ end
 `rotated_slice_sampler.m` (no initial-state estimation): a slice step along every column of `V1` in turn, within the part of the
 line that stays in the box [lb, ub]; `W1` the initial widths (`nothing`: the whole feasible segment).
 """
-function rotated_slice_iteration(logpost, theta0::AbstractVector, lb, ub, V1::AbstractMatrix, W1, r)
+function rotated_slice_iteration(logpost, theta0::AbstractVector, lb, ub, V1::AbstractMatrix, W1, r; rejection=nothing, rejection_penalty::Real=10.0,
+                                 init_states=nothing, rthetaprior=nothing)
+    rlogpost(x, Zt) = rejection === nothing ? logpost(x) : rejection(x, Zt - rejection_penalty)
     theta = Float64.(theta0)
     npar = size(V1, 2)
-    neval = zeros(npar)
+    neval = zeros(length(theta))
     fxsim = NaN
+    # estimated initial states (sampler_options.endo_init_state): the directions move the other parameters (IP) only, every trial point goes
+    # through set_init_state, and the states are drawn from the smoother after a direction whose last point was projected
+    endo = init_states !== nothing
+    IP = endo ? setdiff(1:length(theta), init_states.index) : collect(1:length(theta))
+    icheck = false
+    ys0 = Float64[]
+    function trial(base, xs, v)
+        th = base .+ xs .* v
+        endo || return th
+        th1 = copy(base); th1[IP] = th[IP]
+        th2, icheck = set_init_state(init_states, th1, ys0)
+        th2
+    end
     for it in 1:npar
         base = copy(theta)
         v = V1[:, it]
         xold = 0.0
-        # tb = sort([(lb - theta)./v (ub - theta)./v], 2); MATLAB's max/min ignore NaN
-        lo = Float64[]; hi = Float64[]
-        for k in eachindex(v)
-            a = (lb[k] - theta[k]) / v[k]; b = (ub[k] - theta[k]) / v[k]
-            push!(lo, min(a, b)); push!(hi, max(a, b))
+        if rthetaprior !== nothing
+            XLB, XUB = rthetaprior[it, 1], rthetaprior[it, 2]
+        else
+            # tb = sort([(lb - theta)./v (ub - theta)./v], 2) over IP; MATLAB's max/min ignore NaN
+            lo = Float64[]; hi = Float64[]
+            for k in IP
+                a = (lb[k] - theta[k]) / v[k]; b = (ub[k] - theta[k]) / v[k]
+                push!(lo, min(a, b)); push!(hi, max(a, b))
+            end
+            XLB = maximum(filter(!isnan, lo)); XUB = minimum(filter(!isnan, hi))
         end
-        XLB = maximum(filter(!isnan, lo)); XUB = minimum(filter(!isnan, hi))
         W = W1 === nothing ? XUB - XLB : W1[it]
         fxold = logpost(theta)
+        endo && (ys0 = ys_of(init_states, theta))
         neval[it] += 1
         Z = fxold + log(rand(r))
         u = rand(r)
         L = max(XLB, xold - W * u)
         R = min(XUB, L + W)
         while L > XLB
-            theta = base .+ L .* v
-            fxl = logpost(theta)
+            theta = trial(base, L, v)
+            fxl = rlogpost(theta, Z)
             neval[it] += 1
             fxl <= Z && break
             L = max(XLB, L - W)
         end
         while R < XUB
-            theta = base .+ R .* v
-            fxr = logpost(theta)
+            theta = trial(base, R, v)
+            fxr = rlogpost(theta, Z)
             neval[it] += 1
             fxr <= Z && break
             R = min(XUB, R + W)
@@ -684,10 +715,14 @@ function rotated_slice_iteration(logpost, theta0::AbstractVector, lb, ub, V1::Ab
         while fxsim < Z
             u = rand(r)
             xsim = L + u * (R - L)
-            theta = base .+ xsim .* v
-            fxsim = logpost(theta)
+            theta = trial(base, xsim, v)
+            fxsim = rlogpost(theta, Z)
             neval[it] += 1
             xsim > xold ? (R = xsim) : (L = xsim)
+        end
+        if endo && icheck
+            theta, fxsim, neval_init = draw_init_state(init_states, (false, 1), theta, fxsim, r)
+            neval[it] += neval_init
         end
     end
     theta, fxsim, neval

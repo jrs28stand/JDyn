@@ -86,9 +86,9 @@ function _pkf_context(est::Estimation, ob::Occbin, Q, Hm)
 end
 
 "Initial prediction and covariance of the PKF (dsge_likelihood.m, lik_init 1 and 2)."
-function _pkf_initial_state(est::Estimation, ctx::_PKFContext)
+function _pkf_initial_state(est::Estimation, ctx::_PKFContext; lik_init::Integer=est.options["lik_init"])
     o, oc = est.options, ctx.o
-    P = if o["lik_init"] == 1
+    P = if lik_init == 1
         lyapunov_symm(ctx.T0, ctx.R0 * ctx.Q * ctx.R0'; qz_criterium=o["qz_criterium"], complex_threshold=o["lyapunov_complex_threshold"])[1]
     else
         Ph = o["Harvey_scale_factor"] * Matrix{Float64}(I, ctx.mm, ctx.mm)
@@ -123,7 +123,7 @@ function _ivf_rng(m::Model)
     Random.Xoshiro(_streams(m).seed)
 end
 
-function occbin_filter(est::Estimation, theta::AbstractVector; rng=nothing)
+function occbin_filter(est::Estimation, theta::AbstractVector; rng=nothing, base_value=nothing, unconditional::Bool=false, endo_prior=nothing)
     oc = occbin_options(est)
     oc === nothing && throw(EstimationError("the model has no occbin_constraints block"))
     theta = Float64.(theta)
@@ -148,19 +148,49 @@ function occbin_filter(est::Estimation, theta::AbstractVector; rng=nothing)
     end
     obc_settings(est).method == :occbin || throw(EstimationError(_PKF_NEWS_MSG))
     ctx = _pkf_context(est, ob, Q, Hm)
-    a, P = _pkf_initial_state(est, ctx)
+    o = est.options
+    # `unconditional` (draw_init_state_from_smoother.m: M_.endo_initial_state.status = false and options_.lik_init = 1 around the
+    # rejection check of the unconditional likelihood)
+    lik_init = unconditional ? 1 : Int(o["lik_init"])
+    a, P = _pkf_initial_state(est, ctx; lik_init=lik_init)
+    if !isempty(est.groups.i) && !unconditional
+        # estimate_initial_states_endogenous_prior (dsge_likelihood.m, lik_init = 2): set_Kalman_starting_values.m puts the estimated period-0
+        # state in a (a_0_given_tm0); with first_period_occbin_update = 1 it is the PKF's first prediction, otherwise T*a
+        Bool(oc["likelihood.restrict_state_space"]) ||
+            throw(EstimationError("estimate_initial_states_endogenous_prior with OccBin likelihood.restrict_state_space = false is not supported: Dynare 7.2 " *
+                                  "writes the initial states at the positions of the restricted state vector (bayestopt_.mf0) into the full one"))
+        a_tm0 = zeros(ctx.mm)
+        a_tm0[est.restrict_columns] = _init_state_deviation(est, theta, ob.ys)[est.state_var]
+        endo_prior === nothing || (endo_prior[] = (a_tm0, ctx.T0, ctx.R0, ctx.Q))
+        a = Int(oc["likelihood.first_period_occbin_update"]) == 1 ? a_tm0 :
+            (octave_exact() ? vec(omtimes(ctx.T0, a_tm0)) : ctx.T0 * a_tm0)
+        if base_value !== nothing && endo_prior !== nothing
+            # dsge_likelihood.m (likelihood_base_value with the option): the base value of the early rejection is that of the conditional likelihood
+            lnendo, lninit = _init_state_endogenous_prior(est, a_tm0, ctx.T0, ctx.R0, ctx.Q, theta)
+            endo_prior[] = (lnendo, lninit)
+            base_value = base_value - lnendo + lninit
+        end
+    end
     di = est.data_index === nothing ? nothing : est.data_index
-    piecewise_kalman_filter(ctx, _occbin_observations(est, ob), a, P; data_index=di, presample=est.options["presample"])
+    piecewise_kalman_filter(ctx, _occbin_observations(est, ob), a, P; data_index=di, presample=o["presample"],
+                            base_value=base_value, lik_init=lik_init, Harvey_scale_factor=Float64(o["Harvey_scale_factor"]),
+                            riccati_tol=Float64(o["riccati_tol"]), no_more_missing=est.no_more_missing)
 end
 
-"dsge_likelihood.m / IVF_posterior.m for an OccBin model, after the bounds and covariance checks; same outputs as `_dsge_likelihood`."
-function _occbin_likelihood(est::Estimation, theta::AbstractVector, with_lik)
+"""
+dsge_likelihood.m / IVF_posterior.m for an OccBin model, after the bounds and covariance checks; same outputs as `_dsge_likelihood`.
+`base_value`: options_.likelihood_base_value (rejection_objective_function.m: the threshold minus the log prior), with which the PKF stops as
+soon as an upper bound of the likelihood falls below it; `unconditional`: the likelihood without the estimated initial states (lik_init = 1).
+"""
+function _occbin_likelihood(est::Estimation, theta::AbstractVector, with_lik; base_value=nothing, unconditional::Bool=false)
     oc = occbin_options(est)
     reject(info, pen, msg) = (est.last_info = msg; est.last_info_code = info; (Inf, info, pen, NaN, NaN, Float64[]))
     ivf = Bool(oc["likelihood.inversion_filter"])
     est.last_filter = ivf ? "inversion filter" : "piecewise Kalman filter"
+    endo_init = !ivf && !isempty(est.groups.i) && !unconditional
+    endo_prior = endo_init ? Ref{Any}(nothing) : nothing
     res = try
-        occbin_filter(est, theta)
+        ivf ? occbin_filter(est, theta) : occbin_filter(est, theta; base_value=base_value, unconditional=unconditional, endo_prior=endo_prior)
     catch e
         if e isa SteadyStateError
             return reject(22, 0.1, "steady state: $(e.msg)")
@@ -187,6 +217,14 @@ function _occbin_likelihood(est::Estimation, theta::AbstractVector, with_lik)
         return Inf, info, ivf ? 1000.0 : 0.1, -LIK, lnprior, Float64[]
     end
     contrib = with_lik !== false ? res.lik[est.options["presample"]+1:end] : Float64[]
+    if endo_init
+        # dsge_likelihood.m: fval = likelihood - lnpriorendoinitstate - (lnprior - lnpriorinitstate)
+        with_lik === false || throw(EstimationError("the per-observation likelihood with estimated initial states is not supported"))
+        est.prior_restrictions === nothing || throw(EstimationError("prior_restrictions with estimated initial states is not supported"))
+        ep = endo_prior[]
+        lnendo, lninit = length(ep) == 2 ? ep : _init_state_endogenous_prior(est, ep[1], ep[2], ep[3], ep[4], theta)
+        return LIK - lnendo - (lnprior - lninit), 0, 0.0, -LIK, lnprior, contrib
+    end
     _minus_prior_restrictions(est, theta, LIK - lnprior), 0, 0.0, -LIK, lnprior, contrib
 end
 

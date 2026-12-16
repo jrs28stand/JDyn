@@ -1102,7 +1102,7 @@ function _smooth_linear(m::Model, data=nothing; sol=nothing, estimation=nothing,
     end
     P0_init = nothing
     if endo_init
-        a_init = _init_state_deviation(est, theta, ys_level)
+        a_init = _init_state_deviation(est, theta, const_all)           # log(dr.ys) under loglinear
         a_pred = G * a_init
         a_zero = a_init
         P0_init = zeros(n, n)
