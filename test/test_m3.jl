@@ -177,10 +177,8 @@ with_octave(f) = (prev = JDyn.set_octave_exact!(true); try f() finally JDyn.set_
         m.steady_state_fn = (mm, p, x) -> (q = copy(p); q[1] += 1e-3; (ys0, q))    # ... and one that changes alp
         e = try; Jm._ad_check_options(est); nothing; catch ex; ex; end
         @test e isa Jm.AnalyticDerivationError && occursin("analytic_derivation_mode = -2", e.msg) && occursin("alp", e.msg)
-        # a complex intermediate value is announced once per run (the NaN substitution is no longer silent)
-        Jm._COMPLEX_NAN_WARNED[] = false
-        @test_logs (:warn, r"complex intermediate value") Jm._complex_nan_notice("residuals")
-        @test_logs Jm._complex_nan_notice("residuals")
+        # (round eis, 16 Dec: the once-per-run warning on complex intermediate values was dropped, as pydyn has none: Dynare's checkpoints
+        # evaluate the complex values instead, test/test_complex.jl)
     end
 
     @testset "6: the inverse FFT of the filtered theoretical moments is FFTW's (Octave's ifft): same algorithm family, last-bit differences of the bundled build" begin

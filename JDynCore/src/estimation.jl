@@ -1530,24 +1530,18 @@ function _dsge_likelihood_body(est::Estimation, theta::AbstractVector; bounds=(e
     try
         ys, G, Hs, params = solve(est, theta)
     catch e
-        # Octave mode: a complex steady state or Jacobian is rejected as Dynare does, with the penalty of the complex values
-        if octave_exact() && (e isa SteadyStateError || e isa DomainError || (e isa BlanchardKahnError && occursin("NaN or Inf", e.msg)))
-            m_ = est.model
-            chk = !(get(get(m_.options, "steady", Dict{String,Any}()), "steadystate.nocheck", false) == true)
-            cr = _octave_complex_reject(m_, model_params(est, theta), Vector{Float64}(exo_steady(m_)), _initval_vector(m_);
-                                        solve_tolf=Float64(get(get(m_.options, "steady", Dict{String,Any}()), "solve_tolf", DYNARE_TOLF)), check=chk,
-                                        loglinear=_est_flag(est.options["loglinear"]))
-            cr === nothing || return reject(cr[1], isfinite(cr[2]) ? cr[2] : 0.1, "complex steady state or Jacobian (info $(cr[1]))")
-        end
         if e isa SteadyStateError
-            # dsge_likelihood.m: code 20 (the search failed) is penalised by info(2) = resid'*resid when finite, every other code by 0.1
-            return e.code == 20 && isfinite(e.penalty) ? reject(20, e.penalty, "steady state: $(e.msg)") :
-                   reject(e.code == 24 ? 24 : 22, 0.1, "steady state: $(e.msg)")
+            # dsge_likelihood.m: codes 19, 20, 21, 23 are penalised by info(2) when it is finite (residuals'*residuals, the squared imaginary parts),
+            # every other code by 0.1; a failure without one of Dynare's codes counts as 22 (src/steady.jl: the complex and NaN checkpoints)
+            c = e.code in (19, 20, 21, 22, 23, 24) ? e.code : 22
+            return reject(c, (c in (19, 20, 21, 23) && isfinite(e.penalty)) ? e.penalty : 0.1, "steady state: $(e.msg)")
         elseif e isa BlanchardKahnError
-            pen = isfinite(e.penalty) ? e.penalty : 0.1
-            # Dynare's codes: 7 an eigenvalue close to 0/0, 5 the rank condition, 3/4 Blanchard-Kahn
-            code = Int(bk_info_vector(e)[1])
-            return reject(code, code in (2, 6, 7) ? 0.1 : pen, "solution: $(e.msg)")
+            iv = bk_info_vector(e)
+            # Dynare's codes: 7 an eigenvalue close to 0/0, 5 the rank condition, 3/4 Blanchard-Kahn, 6 a complex Jacobian (info(2): the squared
+            # imaginary parts), 8 / 10 NaN / Inf in the Jacobian; dsge_likelihood.m penalises 3, 4, 5, 6 and the reductions' codes by info(2)
+            code = Int(iv[1])
+            pen = (code in (3, 4, 5, 6) || 401 <= code <= 413) && isfinite(iv[2]) ? iv[2] : 0.1
+            return reject(code, pen, "solution: $(e.msg)")
         elseif e isa LoglinearError
             return reject(26, isfinite(e.penalty) ? e.penalty : 0.1, "steady state: $(e.msg)")
         elseif e isa DomainError || e isa LinearAlgebra.SingularException || e isa LinearAlgebra.LAPACKException

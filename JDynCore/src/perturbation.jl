@@ -398,6 +398,8 @@ function first_order(m::Model; ys=nothing, params=nothing, qz_criterium=nothing,
     end
     n = m.n_endo
     J = dynamic_jac(m, vcat(ys, ys, ys), exo_steady(m), params, ys)
+    # stochastic_solvers.m's checks of g1 (Inf: info 10, complex: 6, NaN: 8), with Octave's complex values where the real Jacobian is not finite
+    all(isfinite, J) || (J = _dynare_jacobian_check(m, ys, params, J))
     fm, f0, fp, fu = J[:, 1:n], J[:, n+1:2n], J[:, 2n+1:3n], J[:, 3n+1:end]
     lli = m.lead_lag_incidence
     dflt() = solve_linear_re(fm, f0, fp, fu; qz_criterium=JDynCore.qz_criterium(m, qz_criterium),

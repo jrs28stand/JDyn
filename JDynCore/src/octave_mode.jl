@@ -320,14 +320,15 @@ function _octave_m_source(dir)
     String(take!(io))
 end
 
-# ------------------------------------------------------------------------------------------ complex steady states (Octave mode)
-# Where the steady state or the Jacobian is complex (a negative base with a fractional exponent, the log of a negative number), Dynare
-# under Octave goes on in complex arithmetic and rejects the point with a penalty computed from the complex values: info 19 with
-# r'*r of the static residuals, 21 with sum(imag(ys).^2), 6 with sum(sum(imag(g1).^2)) (evaluate_steady_state_file.m,
-# evaluate_steady_state.m, stochastic_solvers.m; dsge_likelihood.m takes info(2) as the penalty). JDyn's real arithmetic throws a
-# DomainError there; in Octave mode the model's MATLAB functions are evaluated again with `_OC` numbers, whose operations follow
-# Octave (libstdc++'s std::complex on GCC 13 with glibc's clog/cexp/cpow, libgcc's __divdc3, narrowing to real when the imaginary
-# part is zero).
+# ------------------------------------------------------------------------------------------ complex values at Dynare's checkpoints (both modes)
+# Where the steady state or the Jacobian is complex (a negative base with a fractional exponent, the log or square root of a negative number),
+# Dynare under Octave goes on in complex arithmetic and rejects the point with a code and a penalty computed from the complex values
+# (evaluate_steady_state_file.m: 19 with r'*r of the static residuals, 22, 23, 24; evaluate_steady_state.m: 21 with sum(imag(ys).^2), 22;
+# stochastic_solvers.m: 10, 6 with sum(sum(imag(g1).^2)), 8; dsge_likelihood.m takes info(2) as the penalty). JDyn's ordinary evaluation stays
+# real (NaN, no warning); at these checkpoints only (src/steady.jl `_dynare_ssm_steady`, src/perturbation.jl `first_order`) the model's MATLAB
+# functions are evaluated again with `_OC` numbers, whose operations follow Octave 8.4 (xpow, libstdc++'s std::complex on GCC 13 with glibc's
+# clog/cexp/cpow/csqrt, libgcc's __divdc3, narrowing to real when the imaginary part is zero). Solvers (steady-state search, perfect foresight)
+# stay real; a block function (model(block)) that computes a complex number is refused (src/block_mfile.jl).
 struct _OC <: Number
     re::Float64
     im::Float64
@@ -447,8 +448,9 @@ function _octm_steadystate_lines(path)
         end
         rhs = replace(rhs, r"\b(ys_|exo_|params)\((\d+)\)" => s"\1[\2]")
         occursin(r"[~'\"{}]|\.\^|\.\*|\./", rhs) && return nothing
+        rhs = replace(rhs, r"\bgetPowerDeriv\(" => "get_power_deriv(", "~=" => "!=")
         for f in eachmatch(r"\b([A-Za-z_]\w*)\s*\(", rhs)
-            f.captures[1] in ("exp", "log", "sqrt") || return nothing
+            f.captures[1] in _OCTM_ALLOWED || return nothing
         end
         push!(out, "$lhs = $rhs")
     end
@@ -468,6 +470,13 @@ function _octave_complex_module(m::Model)
         L = Dict(f => _octm_lines(joinpath(dir, f)) for f in _OCTAVE_M_FILES)
         (ss === nothing || aux === nothing || any(isnothing, values(L))) && return nothing
         g(ls) = join(ls, "\n")
+        # the number of temporary terms (T[k]) the files use
+        nT = 1
+        for ls in values(L), l in ls, mt in eachmatch(r"\bT\[(\d+)\]", l)
+            nT = max(nT, parse(Int, mt.captures[1]))
+        end
+        maxidx(ls, v) = maximum((parse(Int, mt.captures[1]) for l in ls for mt in eachmatch(Regex("^" * v * "\\[(\\d+)\\]"), l)); init=0)
+        nres = maxidx(L["static_resid.m"], "residual"); ng1 = maxidx(L["dynamic_g1.m"], "g1_v")
         src = """
         function steady_state_c!(ys_, exo_, params)
         $(g(ss))
@@ -478,13 +487,13 @@ function _octave_complex_module(m::Model)
         return nothing
         end
         function static_resid_c(y, x, params)
-        T = Vector{Any}(fill(NaN, 1000)); residual = Vector{Any}(fill(NaN, $(length(L["static_resid.m"]))))
+        T = Vector{Any}(fill(NaN, $nT)); residual = Vector{Any}(fill(NaN, $nres))
         $(g(L["static_resid_tt.m"]))
         $(g(L["static_resid.m"]))
         return residual
         end
         function dynamic_g1_c(y, x, params, steady_state)
-        T = Vector{Any}(fill(NaN, 1000)); g1_v = Vector{Any}(fill(NaN, $(length(L["dynamic_g1.m"]))))
+        T = Vector{Any}(fill(NaN, $nT)); g1_v = Vector{Any}(fill(NaN, $ng1))
         $(g(L["dynamic_resid_tt.m"]))
         $(g(L["dynamic_g1_tt.m"]))
         $(g(L["dynamic_g1.m"]))
@@ -514,7 +523,7 @@ function _octm_aux_lines(path)
         mt === nothing && return nothing
         rhs = replace(mt.captures[2], r"\b(y|x|params)\((\d+)\)" => s"\1[\2]")
         for f in eachmatch(r"\b([A-Za-z_]\w*)\s*\(", rhs)
-            f.captures[1] in ("exp", "log", "sqrt") || return nothing
+            f.captures[1] in _OCTM_ALLOWED || return nothing
         end
         push!(out, "y[$(mt.captures[1])] = $rhs")
     end
@@ -522,71 +531,113 @@ function _octm_aux_lines(path)
 end
 
 """
-    _octave_complex_reject(m, params, exo, ys_init; solve_tolf, check) -> (info, penalty) or nothing
+    _ensure_octave_m(m) -> Bool
 
-Dynare's verdict on a point whose steady state or Jacobian is complex (see above); nothing when the complex evaluation is not
-available or finds nothing to reject (the caller then keeps its own rejection).
+The model's MATLAB-output files (<name>/model/octave_m: the eight model functions, steadystate.m, set_auxiliary_variables.m). Octave mode
+makes them when the model is loaded; in the default mode they are made the first time a Dynare checkpoint needs Octave's complex
+evaluation (one more run of the preprocessor, with the arguments of the first).
 """
-function _octave_complex_reject(m::Model, params::Vector{Float64}, exo::Vector{Float64}, ys_init::Vector{Float64}; solve_tolf=DYNARE_TOLF, check=true, loglinear=false)
+function _ensure_octave_m(m::Model)
+    dir = joinpath(dirname(m.json_dir), "octave_m")
+    isdir(dir) && return true
+    a = get(_PP_ARGS, m.json_dir, nothing)
+    a === nothing && (a = get(_PP_ARGS, abspath(m.json_dir), nothing))
+    a === nothing && return false
+    try
+        _octave_m_prepare(a[1], a[2], a[3], m.json_dir)
+    catch e
+        e isa InterruptException && rethrow()
+        @debug "complex evaluation: no MATLAB model files" e
+    end
+    isdir(dir)
+end
+
+_ocvec(v) = Any[x isa Complex ? _ocn(Float64(real(x)), Float64(imag(x))) : Float64(x) for x in v]
+
+"""
+    _oc_call(m, fname, args...) -> result or nothing
+
+A function of the model's complex evaluation module (Octave's scalar semantics, `_OC` values), or nothing when the module cannot be built
+or the code calls something it does not evaluate in complex (a function of `_OCTM_ALLOWED` with a complex argument, an external
+function): the caller then keeps its real verdict.
+"""
+function _oc_call(m::Model, fname::Symbol, args...)
+    _ensure_octave_m(m) || return nothing
     mod = _octave_complex_module(m)
     mod === nothing && return nothing
     try
-        ys = Vector{Any}(ys_init); p = Vector{Any}(params); x = Vector{Any}(exo)
-        Base.invokelatest(Base.invokelatest(getfield, mod, :steady_state_c!), ys, x, p)
-        Base.invokelatest(Base.invokelatest(getfield, mod, :set_aux_c!), ys, x, p)
-        if check
-            r = Base.invokelatest(Base.invokelatest(getfield, mod, :static_resid_c), ys, x, p)
-            mx = 0.0; anynan = false
-            for v in r
-                a = abs(v); isnan(a) && (anynan = true); mx = max(mx, a)
-            end
-            if mx > solve_tolf
-                s = 0.0
-                for v in r
-                    s += _ocre(v) * _ocre(v) + _ocim(v) * _ocim(v)
-                end
-                return 19, s
-            end
-            anynan && return 22, 0.1
-        end
-        if any(v -> v isa _OC, ys)
-            s = 0.0
-            for v in ys
-                s += _ocim(v) * _ocim(v)
-            end
-            s >= 1e-7 && return 21, s
-        end
-        ysr = Float64[_ocre(v) for v in ys]
-        any(isnan, ysr) && return 22, 0.1
-        if loglinear                                             # resol.m: info 26 before stochastic_solvers
-            mask = log_mask(m)
-            if any(.!(ysr[mask] .>= 1e-16))
-                pen = 0.0
-                for v in ysr; v < 1e-16 && (pen += v * v); end
-                return 26, pen
-            end
-        end
-        yy = Vector{Any}(vcat(ysr, ysr, ysr))
-        gv = Base.invokelatest(Base.invokelatest(getfield, mod, :dynamic_g1_c), yy, x, p, Vector{Any}(ysr))
-        if any(v -> v isa _OC, gv)
-            # sum(sum(imag(g1).^2)) of the sparse g1: column sums over the stored entries, then the sum of the column sums
-            f = m.fns
-            mxim = maximum(abs(_ocim(v)) for v in gv)
-            if mxim >= 1e-15
-                ncol = maximum(f.g1_cols)
-                cs = zeros(ncol)
-                for k in eachindex(gv)
-                    im_ = _ocim(gv[k]); cs[f.g1_cols[k]] += im_ * im_
-                end
-                return 6, _seqsum(cs)
-            end
-        end
-        return nothing
+        return Base.invokelatest(Base.invokelatest(getfield, mod, fname), args...)
     catch e
         e isa InterruptException && rethrow()
-        @debug "Octave mode: complex evaluation failed" e
+        @debug "complex evaluation failed" fname e
         return nothing
     end
+end
+
+"steadystate.m (the steady_state_model block) and set_auxiliary_variables.m in complex: `(ys, params)` as `_OC`/Float64 values, or nothing."
+function _oc_steady_state(m::Model, params::AbstractVector, x::AbstractVector, ys_init::AbstractVector)
+    ys = _ocvec(ys_init); p = _ocvec(params); xx = _ocvec(x)
+    _oc_call(m, :steady_state_c!, ys, xx, p) === nothing && return nothing
+    _oc_call(m, :set_aux_c!, ys, xx, p) === nothing && return nothing
+    ys, p
+end
+
+"static_resid.m in complex at `y` (real or complex values): the residuals as `_OC`/Float64 values, or nothing."
+function _oc_static_resid(m::Model, y::AbstractVector, x::AbstractVector, params::AbstractVector)
+    r = _oc_call(m, :static_resid_c, _ocvec(y), _ocvec(_xfull(m, x)), _ocvec(params))
+    r === nothing ? nothing : r
+end
+
+"dynamic_g1.m in complex at the steady state `ys`: the stored values (the order of the sparse layout, m.fns.g1_rows/g1_cols), or nothing."
+function _oc_dynamic_g1(m::Model, ys::AbstractVector, params::AbstractVector)
+    x = _xfull(m, exo_steady(m))
+    y3 = vcat(ys, ys, ys)
+    gv = _oc_call(m, :dynamic_g1_c, _ocvec(y3), _ocvec(x), _ocvec(params), _ocvec(ys))
+    (gv === nothing || length(gv) != length(m.fns.g1_rows)) && return nothing
+    gv
+end
+
+"""
+    _dynare_jacobian_check(m, ys, params, J) -> J
+
+stochastic_solvers.m on a dynamic Jacobian that is not finite in real arithmetic (where Octave's is complex, JDyn's evaluation gives NaN):
+the Jacobian as Octave computes it, then Dynare's tests in its order: Inf (info 10), complex with an imaginary part of at least 1e-15
+(info 6, info(2) = sum(sum(imag(g1).^2)) over the sparse matrix, column by column), NaN (info 8). A complex Jacobian with smaller imaginary
+parts is replaced by its real part, as Dynare does, and returned (dense, `dynamic_jac`'s layout). Without the complex evaluation: Dynare's
+tests on the real values. Both modes.
+"""
+function _dynare_jacobian_check(m::Model, ys::AbstractVector, params::AbstractVector, J::AbstractMatrix)
+    err(code, pen, what) = BlanchardKahnError("the Jacobian of the dynamic model $what (info $code)", Float64(pen), ComplexF64[], code)
+    gv = _oc_dynamic_g1(m, ys, params)
+    if gv === nothing
+        any(isinf, J) && throw(err(10, NaN, "contains Inf"))
+        throw(err(8, NaN, "contains NaN"))
+    end
+    any(v -> isinf(_ocre(v)) || isinf(_ocim(v)), gv) && throw(err(10, NaN, "contains Inf"))
+    f = m.fns
+    if any(v -> v isa _OC, gv)
+        mxim = maximum(abs(_ocim(v)) for v in gv)
+        if !(mxim < 1e-15)
+            # sum(sum(imag(g1).^2)) of the sparse g1: column sums over the stored entries (column by column, rows ascending: the order of
+            # the stored values), then the sum of the column sums
+            cs = zeros(maximum(f.g1_cols; init=0))
+            for k in eachindex(gv)
+                im_ = _ocim(gv[k]); cs[f.g1_cols[k]] += im_ * im_
+            end
+            s = 0.0
+            for c in cs
+                s += c
+            end
+            throw(err(6, s, "is complex"))
+        end
+    end
+    any(v -> isnan(_ocre(v)) || isnan(_ocim(v)), gv) && throw(err(8, NaN, "contains NaN"))
+    Jr = zeros(size(J))
+    for k in eachindex(gv)
+        f.g1_cols[k] > size(Jr, 2) && continue
+        Jr[f.g1_rows[k], f.g1_cols[k]] += _ocre(gv[k])
+    end
+    Jr
 end
 
 # ------------------------------------------------------------------------------------------ lyapunov_solver.m (db / srs)

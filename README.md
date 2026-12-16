@@ -269,7 +269,16 @@ algorithm in an approved equivalent implementation and says so once per run, or 
 | unseeded gamma, beta, inverse gamma and Weibull prior draws | Distributions.jl's samplers | Octave's `gamrnd`, `betarnd`, `wblrnd`, whose generator Dynare does not seed: Dynare's own runs are not reproducible either |
 | `hp_filter` (`sample_hp_filter.m`) | dense LU | banded Cholesky (`dpbtrf`) |
 | Gauss-Hermite nodes (stochastic extended path) | LAPACK MRRR for the tridiagonal Jacobi matrix | `eig` of the full matrix (`dsyev`) |
-| complex intermediate values in compiled model code | NaN, so a solver rejects the step and an estimation rejects the point | Octave continues in complex arithmetic |
+
+**Complex intermediate values in model code** (a negative base with a fractional exponent, the log or square root of a negative number).
+Octave goes on in complex arithmetic; JDyn's ordinary evaluation is real (NaN, so a solver rejects the step), without a warning, as pydyn.
+At Dynare's checkpoints, where the complex values decide an error code and the penalty an optimiser sees, JDyn evaluates the model's
+generated MATLAB code again with Octave 8.4's scalar semantics (xpow, GCC's complex product and quotient, glibc's clog/cexp/csqrt/cabs,
+narrowing of a zero imaginary part), in the default mode and in Octave mode: the steady_state_model block and the static residuals of its
+steady state (evaluate_steady_state_file.m / evaluate_steady_state.m: info 19 with the residuals' sum of squares, 21 with the squared
+imaginary parts, 22, 23, 24) and the dynamic Jacobian (stochastic_solvers.m: 6 with the squared imaginary parts, 10, 8). The steady-state
+search, perfect foresight and a `_steadystate.m` file stay real; a block function (`model(block)`) that computes a complex number is
+refused. In the default mode the MATLAB output is made by a second run of the preprocessor the first time a checkpoint needs it.
 
 **Same library family, separate build.** The inverse FFT of the filtered theoretical moments uses FFTW.jl (planner `ESTIMATE`, scaled as
 liboctave's `ifft`). Octave calls the system's libfftw3, FFTW.jl its own build of the same library: the two choose different codelets for

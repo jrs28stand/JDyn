@@ -121,3 +121,26 @@ bf.mod, whose tests evaluate the filters at pydyn's 5-parameter vectors).
   runs to the end in 17 min (/tmp/eis/bf1). Traced copy (shadow wrappers of dsge_likelihood, draw_init_state_from_smoother,
   occbin.DSGE_smoother, DsgeSmoother, with an mlock'ed store): /tmp/eis/bft.
 - JDyn's initial log posterior of bf.mod: 573.5022029524675 (Dynare prints 573.5022).
+
+## Complex intermediate values (added to the round by Jacob, 16 Dec): JDyn level with pydyn
+
+Written during the acceptance-sweep PAUSE (no execution yet; to be run after RESUME):
+- JDynCore/src/octave_mode.jl: the complex evaluation (`_OC`, Octave 8.4 scalar semantics) is no longer Octave-mode only. `_ensure_octave_m`
+  makes the MATLAB-output model files on demand in the default mode (second preprocessor run, arguments recorded by `run_preprocessor` in
+  `_PP_ARGS`); `_oc_steady_state`, `_oc_static_resid`, `_oc_dynamic_g1` evaluate steadystate.m / set_auxiliary_variables.m /
+  static_resid.m / dynamic_g1.m with `_OC` values (steadystate.m and set_auxiliary_variables.m now accept every function the model files
+  do; a function without a complex version falls back to the real verdict); temporaries sized from the files. `_octave_complex_reject`
+  (estimation and prior draws, Octave mode only) is replaced by the checkpoints below.
+- src/steady.jl `_dynare_ssm_steady`: evaluate_steady_state_file.m / evaluate_steady_state.m for the steady_state_model block in both modes:
+  24 and 23 (parameters), 19 (residuals'*residuals, NaN ignored by max, complex residuals through the complex evaluation), 22 (NaN), 21 (sum of
+  the squared imaginary parts, the real part kept below 1e-7). A steady-state file or function: 19 with residuals'*residuals and 22 in
+  Dynare's order (they were a code-less "not found").
+- src/perturbation.jl `first_order` -> `_dynare_jacobian_check`: stochastic_solvers.m's 10 / 6 (squared imaginary parts, column by column) /
+  8 where the real Jacobian is not finite; a complex Jacobian with imaginary parts below 1e-15 is replaced by its real part.
+- estimation.jl / prior_command.jl: the codes and penalties as dsge_likelihood.m takes them (19, 20, 21, 23 and 3, 4, 5, 6 penalised by info(2)).
+- model(block): a block function that computes a complex number was already refused (src/block_mfile.jl).
+- The once-per-run warning on complex intermediate values (model.jl) is dropped, as pydyn has none; README ("Complex intermediate values in
+  model code") and METHODS_AUDIT row 157 rewritten.
+- Not done: pydyn's "loglinear: residual test redone in complex" (the 26 check is before the Jacobian, as resol.m); pydyn's reply note
+  (claude/pydyn-reply-to-jdyn-16dec-am.md) was not available locally, so that item was not checked against it.
+- Tests: test/test_complex.jl with test/ref_complex (cplx1.mod, cplx2.mod; make_ref.m produces octave_info.mat, to run after RESUME).

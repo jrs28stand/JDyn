@@ -222,6 +222,17 @@ function steady_state(m::Model; params=nothing, guess=nothing, tol=nothing, chec
     warn_unused(m, "steady", honoured, "steady_state")
     params = params === nothing ? copy(m.params) : Vector{Float64}(params)
     x = exo === nothing ? exo_steady(m) : Vector{Float64}(exo)
+    if !is_ramsey(m) && m.steady_state_fn === nothing && m.steady_state_model !== nothing
+        # evaluate_steady_state_file.m / evaluate_steady_state.m for the steady_state_model block, with Octave's complex values where the
+        # block's real arithmetic is not finite (both modes)
+        let a0 = algo === nothing ? Int(get(so, "solve_algo", solver_option(m, "solve_algo", 4))) : Int(algo)
+            haskey(m.cache, :bytecode_steady_algo) && (a0 = Int(m.cache[:bytecode_steady_algo]))
+            (a0 < 0 || a0 > 14) && throw(DynareSolveError("STEADY: solve_algo must be between 0 and 14"))
+            !uses_bytecode(m) && uses_block(m) && a0 == 5 && throw(DynareSolveError("STEADY: you can't use solve_algo = 5 without bytecode option"))
+            a0 == 11 && throw(DynareSolveError("STEADY: you can't use solve_algo = 11 under Octave"))
+        end
+        return _dynare_ssm_steady(m, params, x, check, tol)
+    end
     ys, params = _steady_state(m, params, guess, x; tolf=tol, algo=algo, tolx=tolx, maxit=maxit, asis=asis)
     algo_used = algo === nothing ? Int(get(so, "solve_algo", solver_option(m, "solve_algo", 4))) : Int(algo)
     # evaluate_steady_state.m: a steady state that dynare_solve found is accepted on its own error flag (fsolve's scaled criterion, csolve's
@@ -238,11 +249,125 @@ function steady_state(m::Model; params=nothing, guess=nothing, tol=nothing, chec
                 (isfinite(lb[i]) || isfinite(ub[i])) && (ys[i] <= lb[i] + e || ys[i] >= ub[i] - e) && (r_chk[ord[i]] = 0.0)
             end
         end
-        res = maximum(abs, r_chk; init=0.0)
-        res < tol || throw(SteadyStateError("steady state not found: max |residual| = $(round(res; sigdigits=4))"))
+        if numeric || is_ramsey(m)
+            res = maximum(abs, r_chk; init=0.0)
+            res < tol || throw(SteadyStateError("steady state not found: max |residual| = $(round(res; sigdigits=4))"))
+        else
+            # evaluate_steady_state_file.m (a steady-state file or function): max(abs(residuals)) ignores NaN; above solve_tolf info 19 with
+            # residuals'*residuals, then any NaN info 22
+            res = _nanmax_abs(r_chk)
+            res > tol && throw(SteadyStateError("steady state not found: max |residual| = $(round(res; sigdigits=4)) (info 19)", 19, _seqdot(r_chk)))
+            any(isnan, r_chk) && throw(SteadyStateError("the static residuals at the steady state contain NaN (info 22)", 22))
+        end
         res > 1e-8 && warn_once(m, "steady state accepted with max |residual| = $(round(res; sigdigits=2)) (tolerance $(round(tol; sigdigits=2)), as in Dynare); results are only that accurate")
     end
     ys, params
+end
+
+"Octave's max(abs(v)) of a vector: NaN only if every element is NaN (-Inf for an empty vector, as max([]) is empty: no test)."
+function _nanmax_abs(v)
+    mx = -Inf; seen = false
+    for a in v
+        b = abs(a)
+        isnan(b) && continue
+        seen = true
+        b > mx && (mx = b)
+    end
+    seen ? mx : (isempty(v) ? -Inf : NaN)
+end
+"r'*r of a real vector (ddot: sequential, NaN propagates)."
+_seqdot(v) = (s = 0.0; for a in v; s += a * a; end; s)
+
+"""
+    _dynare_ssm_steady(m, params, x, check, tol) -> (ys, params)
+
+evaluate_steady_state_file.m and the end of evaluate_steady_state.m for a `steady_state_model` block, as Dynare 7.2 runs them under Octave,
+the block's arithmetic included: where the block's real values are not finite (in Octave: complex or NaN) the block and the static residuals
+are evaluated with Octave's scalar semantics (src/octave_mode.jl). Returns `(ys, params)` (real; a complex steady state whose squared
+imaginary parts sum to less than 1e-7 is replaced by its real part, as Dynare does) or throws a `SteadyStateError` with Dynare's code and
+info(2): 24 (NaN parameters written by the block), 23 (complex parameters; info(2) = 0, the imaginary parts of the parameters before the
+update), 19 (residuals above solve_tolf; info(2) = their sum of squares), 22 (NaN residuals or steady state), 21 (complex steady state;
+info(2) = the sum of the squared imaginary parts).
+"""
+function _dynare_ssm_steady(m::Model, p_in::Vector{Float64}, x::Vector{Float64}, check::Bool, tol::Real)
+    ys = nothing; p1 = nothing; err = nothing
+    try
+        ys, p1 = _from_steady_state_model(m, copy(p_in), x)
+    catch e
+        (e isa SteadyStateError || e isa DomainError) || rethrow()
+        err = e
+    end
+    real_ok = ys !== nothing && all(isfinite, ys) && all(isfinite, p1)
+    cv = real_ok ? nothing : _oc_steady_state(m, p_in, x, _initval_vector(m))
+    n = m.n_endo
+    if cv === nothing
+        err isa SteadyStateError && throw(err)
+        err === nothing || throw(SteadyStateError("steady_state_model: $(sprint(showerror, err))"))
+        yre, yim, pre, pim = Vector{Float64}(ys), zeros(n), Vector{Float64}(p1), zeros(length(p1))
+        if !real_ok && !any(isnan, yre) && !any(isnan, pre)
+            bad = [v for (v, y) in zip(m.endo_names, ys) if !isfinite(y)]
+            throw(SteadyStateError("steady_state_model gives non-finite values for: $bad"))
+        end
+    else
+        yc, pc = cv
+        yre, yim = Float64[_ocre(v) for v in yc], Float64[_ocim(v) for v in yc]
+        pre, pim = Float64[_ocre(v) for v in pc], Float64[_ocim(v) for v in pc]
+    end
+    # evaluate_steady_state_file.m: parameters updated by the block (max(abs(params1 - params)) > 1e-12 or a changed NaN pattern)
+    if !isempty(p_in)
+        dmax = -Inf
+        for k in eachindex(p_in)
+            d = pim[k] == 0 ? abs(pre[k] - p_in[k]) : hypot(pre[k] - p_in[k], pim[k])
+            isnan(d) || (dmax = max(dmax, d))
+        end
+        upd = dmax > 1e-12 || isnan.(p_in) != (isnan.(pre) .| isnan.(pim))
+    else
+        upd = false
+    end
+    if upd
+        steady_state_introduced_nan(m, p_in, pre) && throw(SteadyStateError("steady_state_model: the parameters it computes contain NaN (info 24)", 24))
+        # info(2) = sum(imag(params).^2, 'omitnan') of the parameters before the update, which are real: 0
+        any(!=(0), pim) && throw(SteadyStateError("steady_state_model: the parameters it computes are complex (info 23)", 23, 0.0))
+    end
+    params = upd ? pre : copy(p_in)
+    if check
+        rre = rim = nothing
+        if cv === nothing
+            rre = static_resid(m, yre, x, params); rim = zeros(length(rre))
+            if !all(isfinite, rre)                  # in Octave the residual of a log of a negative variable is complex, not NaN
+                rc = _oc_static_resid(m, yre, x, params)
+                rc === nothing || (rre = Float64[_ocre(v) for v in rc]; rim = Float64[_ocim(v) for v in rc])
+            end
+        else
+            rc = _oc_static_resid(m, any(!=(0), yim) ? complex.(yre, yim) : yre, x, params)
+            if rc === nothing
+                rre = static_resid(m, yre, x, params); rim = zeros(length(rre))
+            else
+                rre = Float64[_ocre(v) for v in rc]; rim = Float64[_ocim(v) for v in rc]
+            end
+        end
+        absr = [rim[k] == 0 ? abs(rre[k]) : abs(_OC(rre[k], rim[k])) for k in eachindex(rre)]
+        mx = _nanmax_abs(absr)
+        if mx > tol
+            ss2 = 0.0
+            for k in eachindex(rre)                  # residuals'*residuals (zdotc / ddot: sequential)
+                ss2 += rre[k] * rre[k] - (-rim[k]) * rim[k]
+            end
+            throw(SteadyStateError("steady state not found: max |residual| = $(round(mx; sigdigits=4)) (info 19)", 19, ss2))
+        end
+        any(k -> isnan(rre[k]) || isnan(rim[k]), eachindex(rre)) && throw(SteadyStateError("the static residuals at the steady state contain NaN (info 22)", 22))
+        mx > 1e-8 && all(==(0), rim) &&
+            warn_once(m, "steady state accepted with max |residual| = $(round(mx; sigdigits=2)) (tolerance $(round(tol; sigdigits=2)), as in Dynare); results are only that accurate")
+    end
+    if any(!=(0), yim)
+        s2 = 0.0
+        for v in yim
+            s2 += v * v
+        end
+        s2 < 1e-7 || throw(SteadyStateError("the steady state is complex (info 21): sum of squared imaginary parts $(round(s2; sigdigits=4))", 21, s2))
+    end
+    any(isnan, yre) && throw(SteadyStateError("the steady state contains NaN (info 22)", 22))
+    yre, params
 end
 
 # dynare() (the driver) marks its model: every numerical steady state is then Dynare's dynare_solve as it is (no polishing of the
