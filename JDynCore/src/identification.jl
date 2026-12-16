@@ -1064,19 +1064,29 @@ function _id_get_jacobians(m::Model, ghx, ghu, ys, pp, Sigma, derivs, indvobs, n
         IA = Matrix{Float64}(I, size(A, 1), size(A, 1))
         S = zeros(ComplexF64, totparam, totparam)
         Sig, dSig = pr[:Varinov], pr[:dVarinov]
+        # the parameter slices do not depend on the frequency: taken (and dA negated) once, outside the frequency loop; the products
+        # below are the same expressions on the same matrices as before
+        dSig_j = [dSig[:, :, j] for j in 1:totparam]
+        pdA, pdB, pdC, pdD = pr[:dA], pr[:dB], pr[:dC], pr[:dD]
+        mdA_j = [-pdA[:, :, j] for j in nsc+1:totparam]
+        dB_j = [pdB[:, :, j] for j in nsc+1:totparam]
+        dC_j = [pdC[:, :, j] for j in nsc+1:totparam]
+        dD_j = [pdD[:, :, j] for j in nsc+1:totparam]
         for (ig, fr) in enumerate(freqs)
             z = exp(1im * fr)
             inv_ = _id_mldivide(z * IA - A, IA)
             T = D + C * inv_ * B
             Th = T'
+            minv = -inv_
             dO = zeros(ComplexF64, obs_nbr^2, totparam)
             for j in 1:totparam
                 if j <= nsc
-                    t = T * dSig[:, :, j] * Th
+                    t = T * dSig_j[j] * Th
                 else
-                    dinv = -inv_ * (-pr[:dA][:, :, j]) * inv_
-                    dT = pr[:dD][:, :, j] + pr[:dC][:, :, j] * inv_ * B + C * dinv * B + C * inv_ * pr[:dB][:, :, j]
-                    t = dT * Sig * Th + T * dSig[:, :, j] * Th + T * Sig * dT'
+                    q = j - nsc
+                    dinv = minv * mdA_j[q] * inv_
+                    dT = dD_j[q] + dC_j[q] * inv_ * B + C * dinv * B + C * inv_ * dB_j[q]
+                    t = dT * Sig * Th + T * dSig_j[j] * Th + T * Sig * dT'
                 end
                 dO[:, j] = (1 / (2π)) * vec(t)
             end
