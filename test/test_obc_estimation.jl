@@ -17,12 +17,16 @@ odata(r) = (d = r["data"]; d isa AbstractVector ? reshape(Float64.(d), :, 1) : M
 opoints(r, n) = (X = r["X"]; X isa AbstractVector ? reshape(X, n, :) : (size(X, 1) == n ? X : Matrix(X')))
 # NKM and NKMS have a constraint of the approximate complementarity class: the default obc_formulation (auto) is the regime formulation there. The tests of this
 # file that check the LCP solver (`LCPFilterSolver`, its statistics, selection) ask for it explicitly; the default is tested in test_obc_formulation.jl.
+# Dynare's bf.mod (test/obc/est) estimates its initial states (estimate_initial_states_endogenous_prior, with the slice sampler): these tests
+# evaluate the filters at 5-parameter vectors (pydyn's references), so the option is switched off for it (the option itself: test/test_eis.jl)
+_no_init_states(m, kw) = (m.name == "bf" && !haskey(kw, :estimate_initial_states_endogenous_prior)) ? (; kw..., estimate_initial_states_endogenous_prior=false) : kw
 function mkest(m, data; occbin=IVF, kw...)
     if (m === NKM || m === NKMS) && haskey(kw, :obc_method) && !haskey(kw, :obc_formulation)
         kw = (; kw..., obc_formulation="lcp")
     end
+    kw = _no_init_states(m, kw)
     with_logger(NullLogger()) do
-        JDyn.Estimation(m; data=data, nobs=size(data, 1), first_obs=1, mode_compute=0, mh_replic=0, allow_unsupported=true, occbin=occbin, kw...)
+        JDyn.Estimation(m; data=data, nobs=size(data, 1), first_obs=1, mode_compute=0, mh_replic=0, occbin=occbin, kw...)
     end
 end
 "The model with extra lines in front of its text (native `options_.occbin.obc_*` lines)."

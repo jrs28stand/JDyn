@@ -269,7 +269,16 @@ algorithm in an approved equivalent implementation and says so once per run, or 
 | unseeded gamma, beta, inverse gamma and Weibull prior draws | Distributions.jl's samplers | Octave's `gamrnd`, `betarnd`, `wblrnd`, whose generator Dynare does not seed: Dynare's own runs are not reproducible either |
 | `hp_filter` (`sample_hp_filter.m`) | dense LU | banded Cholesky (`dpbtrf`) |
 | Gauss-Hermite nodes (stochastic extended path) | LAPACK MRRR for the tridiagonal Jacobi matrix | `eig` of the full matrix (`dsyev`) |
-| complex intermediate values in compiled model code | NaN, so a solver rejects the step and an estimation rejects the point | Octave continues in complex arithmetic |
+
+**Complex intermediate values in model code** (a negative base with a fractional exponent, the log or square root of a negative number).
+Octave goes on in complex arithmetic; JDyn's ordinary evaluation is real (NaN, so a solver rejects the step), without a warning, as pydyn.
+At Dynare's checkpoints, where the complex values decide an error code and the penalty an optimiser sees, JDyn evaluates the model's
+generated MATLAB code again with Octave 8.4's scalar semantics (xpow, GCC's complex product and quotient, glibc's clog/cexp/csqrt/cabs,
+narrowing of a zero imaginary part), in the default mode and in Octave mode: the steady_state_model block and the static residuals of its
+steady state (evaluate_steady_state_file.m / evaluate_steady_state.m: info 19 with the residuals' sum of squares, 21 with the squared
+imaginary parts, 22, 23, 24) and the dynamic Jacobian (stochastic_solvers.m: 6 with the squared imaginary parts, 10, 8). The steady-state
+search, perfect foresight and a `_steadystate.m` file stay real; a block function (`model(block)`) that computes a complex number is
+refused. In the default mode the MATLAB output is made by a second run of the preprocessor the first time a checkpoint needs it.
 
 **Same library family, separate build.** The inverse FFT of the filtered theoretical moments uses FFTW.jl (planner `ESTIMATE`, scaled as
 liboctave's `ifft`). Octave calls the system's libfftw3, FFTW.jl its own build of the same library: the two choose different codelets for
@@ -286,10 +295,6 @@ evaluated in parallel. For every other optimiser it is a no-op, as in Dynare (Oc
 
 `analytic_derivation` with a steady-state function that changes parameters is refused: Dynare switches to `analytic_derivation_mode=-2`
 there, which is not ported.
-
-## Dynare 7.2 bugs
-
-Where Dynare 7.2 has what looks like a bug, JDyn gives the corrected result by default, and `replicate_dynare_bugs=true`(a keyword of `dynare()`, `smooth` and the functions below, or `options_.replicate_dynare_bugs = true` in the `.mod` file) reproduces Dynare's outputinstead. A run that reaches one of these places logs one warning per bug (`@warn`, `_group = :dynare_bug`, `_id = :dynare-bug-<id>`)that names it, says what JDyn does and how to get the other behaviour. The ids are the ones pydyn uses for the same bugs (`planner-objective-order2-wyu-kron` is JDyn's own: pydyn does not have that bug).
 
 ## Dynare 7.2 bugs
 
@@ -365,6 +370,30 @@ Where Dynare 7.2 has what looks like a bug, JDyn gives the corrected result by d
 - **Dynare 7.2** (estimation/slice_sampler.m, estimation/set_init_state.m): slice_sampler.m (the `neval(it)>30` branch, lines 245 and 256: `L=XLB` and the `while (isinf(fxl)||isnan(fxl))` loop after it) calls set_init_state(theta0,varargin{3:end}) without ys0, so the arguments shift (options_ is read as ys0, M_ as options_, ...) and Octave 8.4 stops in set_all_parameters.m line 39 with "structure has no member 'nvx'"; every other call in the file passes ys0.
 - **JDyn by default**: passes ys0, as the other calls do; replicate_dynare_bugs=true stops with Dynare's message.
 - **Evidence**: Octave 8.4 run of estimation/slice/fs2000_estimate_initial_states with the threshold lowered to neval(it)>1 (the message above, set_init_state.m line 55); test/test_r3b.jl (both modes). Same id as pydyn.
+- **Switch**: `replicate_dynare_bugs=true` reproduces Dynare; `false` (the default) corrects it.
+
+<a id="dynare-bug-slice-prior-draws-rejection-theta"></a>
+### `slice-prior-draws-rejection-theta`: slice sampler, use_prior_draws with fast_likelihood_evaluation_for_rejection: the current point is evaluated instead of the prior draw
+
+- **Dynare 7.2** (estimation/slice_sampler.m): slice_sampler.m (line 146, the use_prior_draws loop) evaluates `rejection_objective_function(objective_function,theta,Z1-rejection_penalty,...)` with the current point `theta`, while the branch without the fast rejection evaluates the prior draw `candidate`; the draw is then kept (best_candidate = candidate) on the strength of the current point's posterior.
+- **JDyn by default**: evaluates the candidate, as the branch without the fast rejection does; replicate_dynare_bugs=true evaluates the current point as Dynare does.
+- **Evidence**: test/test_eis.jl (both modes).
+- **Switch**: `replicate_dynare_bugs=true` reproduces Dynare; `false` (the default) corrects it.
+
+<a id="dynare-bug-draw-init-state-loglinear-rw-center"></a>
+### `draw-init-state-loglinear-rw-center`: draw_init_state_from_smoother under loglinear: after an accepted draw the proposal is centred on a level deviation
+
+- **Dynare 7.2** (estimation/draw_init_state_from_smoother.m): draw_init_state_from_smoother.m (line 314, after an accepted draw) sets alphahat0 = store_endo_initial_state.values - dr.ys with no loglinear branch, while lines 216-220 (and update_parameters_filter_initial_state) treat alphahat0 as a log deviation under loglinear; the next random-walk proposals are then centred on exp(level deviation) times the steady state.
+- **JDyn by default**: uses log(values) - log(dr.ys) under loglinear, as lines 216-220 do; replicate_dynare_bugs=true uses Dynare's level deviation.
+- **Evidence**: test/test_eis.jl (both modes).
+- **Switch**: `replicate_dynare_bugs=true` reproduces Dynare; `false` (the default) corrects it.
+
+<a id="dynare-bug-mode-hessian-init-states"></a>
+### `mode-hessian-init-states`: the Hessian at the mode leaves out the estimated initial states
+
+- **Dynare 7.2** (estimation/dynare_estimation_1.m): dynare_estimation_1.m (line 288) reshapes the numerical Hessian at the mode with nx = nvx+nvn+ncx+ncn+nsx+np (line 153), which does not count the estimated initial states (estim_params_.nendoinit), so with estimate_initial_states_endogenous_prior any mode_compute > 0 with cova_compute stops with "reshape: can't reshape 1xN^2 array to nx x nx array".
+- **JDyn by default**: computes the Hessian over all estimated parameters, initial states included; replicate_dynare_bugs=true stops with Dynare's message.
+- **Evidence**: Octave 8.4 run of fs2000_estimate_initial_states with mode_compute=4 and slice_initialize_with_mode (reshape: can't reshape 1x169 array to 9x9 array); test/test_eis.jl (both modes).
 - **Switch**: `replicate_dynare_bugs=true` reproduces Dynare; `false` (the default) corrects it.
 
 <a id="dynare-bug-numgrad5-unrestored-x"></a>

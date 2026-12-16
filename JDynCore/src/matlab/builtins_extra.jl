@@ -374,7 +374,12 @@ function _load_to_struct(I, a)
     name = String(a[1])
     cands = isabspath(name) ? [name, name * ".mat"] : [joinpath(I.dir === nothing ? pwd() : I.dir, name), joinpath(I.dir === nothing ? pwd() : I.dir, name * ".mat"), name, name * ".mat"]
     path = findfirst(isfile, cands)
-    path === nothing && throw(Unsupported("load: unable to find file $name (it may be written by another run)", "file"))
+    if path === nothing
+        # run by dynare(): Octave's error, which stops the file as in Dynare (a later file must not go on without what an earlier run
+        # did not write); while a file is only loaded the file may be written by a run that has not happened yet
+        ALLOW_RANDOM[] && merr("load: unable to find file $name")
+        throw(Unsupported("load: unable to find file $name (it may be written by another run)", "file"))
+    end
     p = cands[path]
     data = try
         MAT.matread(p)

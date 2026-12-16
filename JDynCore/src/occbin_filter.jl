@@ -968,6 +968,7 @@ Base.@kwdef mutable struct PKFResult
     Pinit::Matrix{Float64} = zeros(0, 0)
     aK::Matrix{Float64} = zeros(0, 0)
     occbin::Union{Nothing,Occbin} = nothing
+    rejected_at::Int = 0            # likelihood_base_value: the period after which the upper bound fell below the base value (0: not stopped)
 end
 
 _all_index(Y) = [findall(!isnan, view(Y, :, t)) for t in 1:size(Y, 2)]
@@ -978,7 +979,8 @@ likelihood) or the forward loop of missing_DiffuseKalmanSmootherH3_Z.m with OccB
 `Y` (pp x T) observations minus their steady state (and trends); `a`, `P` the initial prediction and covariance.
 """
 function _pkf_forward(ctx::_PKFContext, Y::AbstractMatrix, a::AbstractVector, P::AbstractMatrix; data_index=nothing, presample::Int=0,
-                      univariate::Bool=false, regimes_init=nothing, first_period_occbin_update=nothing, check_inf::Bool=true)
+                      univariate::Bool=false, regimes_init=nothing, first_period_occbin_update=nothing, check_inf::Bool=true,
+                      base_value=nothing, lik_init::Integer=1, Harvey_scale_factor::Real=10.0, riccati_tol::Real=1e-6, no_more_missing::Integer=1)
     o = ctx.o
     Z, H, Q = ctx.Z, ctx.H, ctx.Q
     pp, last = size(Y)
@@ -1012,7 +1014,18 @@ function _pkf_forward(ctx::_PKFContext, Y::AbstractMatrix, a::AbstractVector, P:
     fail(code, t) = PKFResult(LIK=Inf, lik=lik, a0=a0, a1=a1, P0=P0, P1=P1, regimes=regimes_[1:last], error_code=code,
                               error_period=t, TT=TT, RR=RR, CC=CC, v=vv, Fi=Fi, Ki=Ki)
     ainit, Pinit = zeros(mm), zeros(mm, mm)
+    # options_.likelihood_base_value (rejection_objective_function.m): an upper bound of the likelihood, updated with each period's term, stops the
+    # filter once it falls below the base value
+    likUB = base_value === nothing ? nothing :
+            _max_data_density(ctx, P, data_index, fpou, lik_init, Harvey_scale_factor, riccati_tol, no_more_missing)
     for t in 1:last
+        if likUB !== nothing && t > 1
+            likUB[t-1] = lik[t-1]
+            if -_seqsum_half(likUB, presample) < base_value
+                return PKFResult(LIK=_seqsum_half(likUB, presample), lik=0.5 .* likUB, a0=a0, a1=a1, P0=P0, P1=P1, regimes=regimes_[1:last+1], TT=TT, RR=RR, CC=CC, v=vv,
+                                 Fi=Fi, Ki=Ki, ainit=ainit, Pinit=Pinit, aK=aK, rejected_at=t - 1)
+            end
+        end
         a1[:, t] = a
         P1[t] = P
         C, R, T = CC[t+1], RR[t+1], TT[t+1]
@@ -1106,6 +1119,13 @@ function _pkf_forward(ctx::_PKFContext, Y::AbstractMatrix, a::AbstractVector, P:
             P = res.P[2]
         end
     end
+    if likUB !== nothing
+        likUB[last] = lik[last]
+        if -_seqsum_half(likUB, presample) < base_value
+            return PKFResult(LIK=_seqsum_half(likUB, presample), lik=0.5 .* likUB, a0=a0, a1=a1, P0=P0, P1=P1, regimes=regimes_[1:last+1],
+                             TT=TT, RR=RR, CC=CC, v=vv, Fi=Fi, Ki=Ki, ainit=ainit, Pinit=Pinit, aK=aK, rejected_at=last)
+        end
+    end
     a1[:, last+1] = a
     lik .*= 0.5
     LIK = sum(lik[presample+1:end])
@@ -1120,11 +1140,79 @@ missing_observations_kalman_filter.m with `occbin_.status` (the likelihood of ds
 observations minus their steady state (and trends), `a`/`P` the initial prediction and covariance (period 1). `LIK` is
 minus the log likelihood; `regimes` has one entry per period.
 """
-function piecewise_kalman_filter(ctx::_PKFContext, Y::AbstractMatrix, a, P; data_index=nothing, presample::Integer=0)
-    res = _pkf_forward(ctx, Y, a, P; data_index=data_index, presample=Int(presample))
+function piecewise_kalman_filter(ctx::_PKFContext, Y::AbstractMatrix, a, P; data_index=nothing, presample::Integer=0, kw...)
+    res = _pkf_forward(ctx, Y, a, P; data_index=data_index, presample=Int(presample), kw...)
     res.error_code == 0 && (res.regimes = res.regimes[1:size(Y, 2)])
     res.occbin = ctx.ob
     res
+end
+
+# sum(0.5*x(presample+1:end)) in Octave's order (left to right)
+_seqsum_half(x, presample) = (acc = 0.0; for i in presample+1:length(x); acc += 0.5 * x[i]; end; acc)
+
+"""
+`max_data_density` (subfunction of missing_observations_kalman_filter.m): for each period, the log determinant term of the likelihood with the
+base-regime filter covariances (the density at its maximum), from the initial covariance `P` (pp x T observations, `data_index` the observed
+rows of each period). With lik_init = 2, Harvey_scale_factor = 0 and first_period_occbin_update = 1, the first covariance is T P T' + R Q R'.
+"""
+function _max_data_density(ctx::_PKFContext, P0::AbstractMatrix, data_index, fpou::Integer, lik_init::Integer, harvey::Real, riccati_tol::Real,
+                           no_more_missing::Integer)
+    T, R, Q, Z, H = ctx.T0, ctx.R0, ctx.Q, ctx.Z, ctx.H
+    oct = octave_exact()          # Octave mode: Octave's products, det and inv (the log determinants of a nearly singular F carry the rounding)
+    mt(A, B; tb=false) = oct ? omtimes(Matrix{Float64}(A), Matrix{Float64}(B); tb=tb) : (tb ? A * B' : A * B)
+    last = length(data_index)
+    lik = zeros(last)
+    P = Matrix{Float64}(tril(P0) + tril(P0, -1)')              # missing_observations_kalman_filter.m: P = tril(P) + tril(P,-1)'
+    QQ = mt(mt(R, Q), R; tb=true)
+    (lik_init == 2 && harvey == 0 && fpou == 1) && (P = mt(mt(T, P), T; tb=true) .+ QQ)
+    oldK = fill(Inf, 0)
+    notsteady = true
+    log_dF = 0.0
+    for t in 1:last
+        di = data_index[t]
+        if !notsteady
+            lik[t] = log_dF + length(di) * LOG2PI
+        elseif isempty(di)
+            P = mt(mt(T, P), T; tb=true) .+ QQ
+        else
+            z = Z[di, :]
+            F = mt(mt(z, P), z; tb=true) .+ H[di, di]
+            if ctx.rescale
+                sig = sqrt.(diag(F))
+                ss = sig * sig'
+                lsig = 0.0
+                for v in sig
+                    lsig += _mlog(v)
+                end
+                if oct && size(F, 1) <= _OLA_KMAX && all(isfinite, F)
+                    _, dFs, _ = octave_inv_det_rcond(F ./ ss, false, false)
+                    _, _, iFs = octave_inv_det_rcond(F ./ ss, true, false)
+                    log_dF = _mlog(dFs) + 2 * lsig
+                    iF = (iFs === nothing ? fill(Inf, size(F)) : iFs) ./ ss
+                else
+                    log_dF = log(det(F ./ ss)) + 2 * lsig
+                    iF = inv(F ./ ss) ./ ss
+                end
+            else
+                if oct && size(F, 1) <= _OLA_KMAX && all(isfinite, F)
+                    _, dF, iF0 = octave_inv_det_rcond(F, true, true)        # rcond(F), det(F), inv(F) of one variable
+                    log_dF = _mlog(dF)
+                    iF = iF0 === nothing ? fill(Inf, size(F)) : iF0
+                else
+                    log_dF = log(det(F))
+                    iF = inv(F)
+                end
+            end
+            lik[t] = log_dF + length(di) * LOG2PI
+            K = mt(mt(P, z; tb=true), iF)
+            P = mt(mt(T, P .- mt(mt(K, z), P)), T; tb=true) .+ QQ
+            if t >= no_more_missing
+                notsteady = isempty(oldK) || maximum(abs.(vec(K) .- oldK)) > riccati_tol
+                oldK = vec(K)
+            end
+        end
+    end
+    lik
 end
 
 # ====================================================================== OccBin smoother
@@ -1262,7 +1350,8 @@ the data minus the steady state of the observed variables, `Q` the shock covaria
 """
 function occbin_smoother(ob::Occbin, Y::AbstractMatrix, Q::AbstractMatrix, H::AbstractMatrix, obs_idx::AbstractVector{<:Integer},
                          options::Dict{String,Any}=copy(OCCBIN_FILTER_DEFAULTS); data_index=nothing, lik_init::Integer=1,
-                         qz_criterium::Real=1 - 1e-6, Harvey_scale_factor::Real=10.0, kalman_tol::Real=1e-10, want_V::Bool=false)
+                         qz_criterium::Real=1 - 1e-6, Harvey_scale_factor::Real=10.0, kalman_tol::Real=1e-10, want_V::Bool=false,
+                         initial_state=nothing)
     o = options
     m = ob.model
     order_var, _, counts = dr_ordering(m.lead_lag_incidence)
@@ -1286,7 +1375,9 @@ function occbin_smoother(ob::Occbin, Y::AbstractMatrix, Q::AbstractMatrix, H::Ab
     else
         throw(EstimationError("the OccBin smoother is available for lik_init = 1, 2"))
     end
-    a_init = zeros(n)
+    # initial_state (estimate_initial_states_endogenous_prior, lik_init = 2 with Harvey_scale_factor = 0): the period-0 state, deviations from the
+    # steady state in declaration order (set_Kalman_starting_values.m with M_.endo_initial_state.status)
+    a_init = initial_state === nothing ? zeros(n) : Vector{Float64}(initial_state)[order_var]
     base = ctx.base
     to_decl(x::AbstractMatrix) = x[inv, :]
     to_decl(x::AbstractVector) = x[inv]

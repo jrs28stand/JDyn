@@ -75,19 +75,14 @@ function _prior_solve_infovec(est::Estimation, theta::AbstractVector)
         return [0.0, NaN]
     catch e
         m = est.model
-        if octave_exact() && (e isa SteadyStateError || e isa DomainError || (e isa BlanchardKahnError && occursin("NaN or Inf", e.msg)))
-            chk = !(get(get(m.options, "steady", Dict{String,Any}()), "steadystate.nocheck", false) == true)
-            cr = _octave_complex_reject(m, model_params(est, theta), Vector{Float64}(exo_steady(m)), _initval_vector(m);
-                                        solve_tolf=Float64(get(get(m.options, "steady", Dict{String,Any}()), "solve_tolf", DYNARE_TOLF)), check=chk,
-                                        loglinear=_est_flag(est.options["loglinear"]))
-            cr === nothing || return [Float64(cr[1]), isfinite(cr[2]) ? Float64(cr[2]) : NaN]
-        end
         if e isa SteadyStateError
-            c = (e.code == 24 || occursin("NaN or Inf", e.msg)) ? 24 : occursin("strictly positive", e.msg) ? 26 : e.code == 22 ? 22 : 20
-            return [Float64(c), c == 20 ? e.penalty : NaN]
+            c = e.code in (19, 21, 22, 23, 24) ? e.code :
+                (e.code == 24 || occursin("NaN or Inf", e.msg)) ? 24 : occursin("strictly positive", e.msg) ? 26 : e.code == 22 ? 22 : 20
+            return [Float64(c), c in (19, 20, 21, 23) ? e.penalty : NaN]
         elseif e isa LoglinearError
             return [26.0, isfinite(e.penalty) ? e.penalty : NaN]
         elseif e isa BlanchardKahnError
+            e.code in (6, 8, 10) && return [Float64(e.code), e.penalty]                  # stochastic_solvers.m's Jacobian checks
             occursin("NaN or Inf", e.msg) && return [6.0, NaN]
             return [occursin("0/0", e.msg) ? 7.0 : occursin("rank condition", e.msg) ? 5.0 : occursin("indeterminacy", e.msg) ? 4.0 : 3.0, isfinite(e.penalty) ? e.penalty : NaN]
         elseif e isa DomainError || e isa LinearAlgebra.SingularException || e isa LinearAlgebra.LAPACKException

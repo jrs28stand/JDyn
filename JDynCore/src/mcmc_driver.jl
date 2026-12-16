@@ -44,11 +44,19 @@ end
 
 "Mean and covariance of the kept draws of an earlier run (`compute_mh_covariance_matrix.m`)."
 function _mh_covariance(prev::MCMCResult)
+    # compute_mh_covariance_matrix.m: recursive_moments.m over the kept draws, block after block (Dynare's arithmetic, so that the rotated slice's
+    # directions, the eigenvectors of this matrix, are Octave's)
     X = kept_draws(prev)
-    N = size(X, 1)
-    mu = vec(sum(X; dims=1)) ./ N
-    Xc = X .- mu'
-    mu, (Xc' * Xc) ./ N
+    n = size(X, 2)
+    m0 = zeros(n); s0 = zeros(n, n)
+    for t in 1:size(X, 1)
+        x = X[t, :]
+        m1 = m0 .+ (x .- m0) ./ t
+        qq = m1 * m1'                                 # outer products: one multiplication per element, as Octave's
+        s0 = s0 .+ (((x * x' .- qq) .- s0) .+ (t - 1) .* (m0 * m0' .- qq')) ./ t
+        m0 = m1
+    end
+    m0, s0
 end
 
 # The bounds the samplers check proposals against when none are given: the prior support (`set_mcmc_prior_bounds`, what the manual says); with
@@ -57,6 +65,24 @@ function _sampler_default_bounds(est::Estimation, mlb, mub, replicate::Bool)
     differs = any(est.lb .!= mlb) || any(est.ub .!= mub)
     differs && dynare_bug("mcmc-estimated-params-bounds", replicate)
     replicate ? (copy(est.lb), copy(est.ub)) : (copy(mlb), copy(mub))
+end
+
+"""
+slice_sampler.m after the rotated slice directions with estimated initial states: the initial states are drawn from the smoother
+(draw_init_state_from_smoother), or by the rotated slice along the eigenvectors of their prior (draw_init_state_with_rotated_slice). Updates `nev`.
+"""
+function _rotated_init_draws!(istates, logpost, x, lp, nev, slb, sub, r, rejpost, rej_pen, replicate_bugs)
+    if istates.rotated_draws
+        x, lp, nev_r = rotated_init_state_draw(istates, logpost, x, slb, sub, r; rejection=rejpost, rejection_penalty=rej_pen)
+        nev[istates.index] .= nev_r[istates.index]
+        # slice_sampler.m line 359 calls set_init_state(theta, varargin{3:end}) without ys0 (its result is not used): the arguments shift and
+        # Octave stops in set_all_parameters.m ("structure has no member 'nvx'")
+        dynare_bug("slice-init-state-missing-ys0", replicate_bugs) && throw(EstimationError("structure has no member 'nvx'"))
+    else
+        x, lp, nev_i = draw_init_state(istates, (false, 5), x, lp, r)
+        nev[istates.index[1]] += nev_i
+    end
+    x, lp
 end
 
 """
@@ -97,21 +123,48 @@ function sample_mcmc(est::Estimation; method=nothing, replic=nothing, nblocks=no
     if !isempty(est.groups.i)
         # estimate_initial_states_endogenous_prior: check_posterior_sampler_options.m makes draw_init_state_from_smoother the default
         method == SLICE || throw(EstimationError("Init state estimation with endogenous prior is only compatible with slice sampler"))
-        for (what, bad) in (("several chains", Int(nblocks === nothing ? o["mh_nblck"] : nblocks) != 1), ("x0", x0 !== nothing),
-                            ("load_mh_file / mh_recover (continuing chains)", previous !== nothing),
-                            ("mh_initialize_from_previous_mcmc", init_prev !== nothing), ("rotated slice", _est_flag(get(opts, "rotated", 0))),
-                            ("slice_initialize_with_mode", _est_flag(get(opts, "slice_initialize_with_mode", 0))))
-            bad && throw(EstimationError("estimate_initial_states_endogenous_prior with $what is not supported (only one new chain of the plain slice sampler started at the prior mode)"))
+        # several chains, slice_initialize_with_mode and mh_initialize_from_previous_mcmc start as Dynare's (posterior_sampler_initialization.m: the
+        # initial states of each starting point are drawn from the smoother); load_mh_file / mh_recover continue the stored chains; `x0` (JDyn's
+        # own starting points, no Dynare counterpart) is taken as given
+        istates = InitStates(est, (mlb, mub), (slb, sub); fast_rejection=_est_flag(get(opts, "fast_likelihood_evaluation_for_rejection", false)),
+                             replicate_bugs=replicate_dynare_bugs, rotated_draws=_est_flag(get(opts, "draw_init_state_with_rotated_slice", false)) &&
+                                                                                !_est_flag(get(opts, "draw_init_state_from_smoother", false)))
+        # use_prior_draws: slice_sampler.m keeps a prior draw only inside thetaprior0, whose rows for the initial states are the current values (a
+        # zero-width interval, set at the top of the function), so no draw is ever valid and Dynare 7.2 loops for ever (Octave probe of 16 Dec)
+        _est_flag(get(opts, "use_prior_draws", false)) &&
+            throw(EstimationError("slice: use_prior_draws with estimate_initial_states_endogenous_prior is not supported: Dynare 7.2 never finds a valid prior draw (slice_sampler.m fixes the bounds of the initial states at their current values) and does not finish"))
+        if !istates.rotated_draws
+            # posterior_sampler_iteration.m: with draw_init_state_from_smoother the objective must be dsge_likelihood (the smoother's arguments are
+            # dsge_likelihood's); dsge_conditional_likelihood_1, dsge_var_likelihood, non_linear_dsge_likelihood and occbin.IVF_posterior stop here
+            oc = occbin_options(est)
+            other = _est_flag(get(o, "conditional_likelihood", false)) || dsge_var_active(est) || haskey(o, "nl") ||
+                    (oc !== nothing && Bool(oc["likelihood.inversion_filter"]))
+            other && throw(EstimationError("draw_init_state_from_smoother:: I cannot determine the input arguments for DsgeSmoother"))
+        elseif _est_flag(get(o, "conditional_likelihood", false)) || dsge_var_active(est) || haskey(o, "nl") ||
+               (occbin_options(est) !== nothing && Bool(occbin_options(est)["likelihood.inversion_filter"]))
+            # draw_init_state_with_rotated_slice with another objective function: Dynare 7.2 draws the initial states along the prior of the Kalman
+            # filter's state while the chain's posterior is that other function, and still calls draw_init_state_from_smoother (dsge_likelihood and
+            # the Kalman smoother) after projected slice steps
+            throw(EstimationError("draw_init_state_with_rotated_slice with an objective function other than dsge_likelihood (conditional_likelihood, " *
+                                  "dsge_var, order 2, the inversion filter) is not supported"))
         end
-        istates = InitStates(est, (mlb, mub), (slb, sub))
-    elseif _est_flag(get(opts, "draw_init_state_from_smoother", false))
-        throw(EstimationError("slice: draw_init_state_from_smoother without estimate_initial_states_endogenous_prior is not supported"))
+    elseif _est_flag(get(opts, "draw_init_state_from_smoother", false)) || _est_flag(get(opts, "draw_init_state_with_rotated_slice", false))
+        # without the option, slice_sampler.m still projects every slice step on the initial states: set_init_state.m -> get_init_state.m reads
+        # M_.endo_initial_state.values, which only dynare_estimation_init.m creates
+        throw(EstimationError("structure has no member 'values' (get_init_state.m: draw_init_state_from_smoother / draw_init_state_with_rotated_slice need estimate_initial_states_endogenous_prior)"))
     end
     logpost(x) = try
         Float64(log_posterior(est, x; bounds=(mlb, mub)))
     catch
         -Inf
     end
+    # slice: fast_likelihood_evaluation_for_rejection (rejection_objective_function.m)
+    rejpost = (method == SLICE && _est_flag(get(opts, "fast_likelihood_evaluation_for_rejection", false))) ? ((x, thr) -> try
+        Float64(rejection_log_posterior(est, x, thr; bounds=(mlb, mub)))
+    catch
+        -Inf
+    end) : nothing
+    rej_pen = Float64(get(opts, "fast_likelihood_evaluation_for_rejection_penalty", 10.0))
     npar = est.n
     nprev_draws = previous === nothing ? 0 : size(previous.draws, 2)
     if previous !== nothing
@@ -182,8 +235,17 @@ function sample_mcmc(est::Estimation; method=nothing, replic=nothing, nblocks=no
             elseif V === nothing
                 throw(EstimationError("check_posterior_sampler_options:: Rotated slice cannot start: there is no previous MCMC to load (with use_mh_covariance_matrix) or the Hessian at the mode is not computed (use slice_initialize_with_mode)"))
             else
-                # Octave's eig of a symmetric matrix is LAPACK dsyev (upper triangle): the eigenvector signs are dsyev's (eigen(Symmetric) uses dsyevr)
-                w, V1 = LinearAlgebra.LAPACK.syev!('V', 'U', Matrix{Float64}((V .+ V') ./ 2))
+                # Octave's eig of a symmetric matrix is LAPACK dsyev (upper triangle): the eigenvector signs are dsyev's (eigen(Symmetric) uses dsyevr).
+                # Octave mode: check_posterior_sampler_options.m's eig(invhess) as Octave runs it (reference dsyev for an exactly symmetric matrix,
+                # dgeevx otherwise)
+                if octave_exact()
+                    wc, Vc = _aim_eig(Matrix{Float64}(V); vectors=true)
+                    (all(iszero, imag.(wc)) && all(iszero, imag.(Vc))) ||
+                        throw(EstimationError("rotated slice: the covariance matrix has complex eigenvalues"))
+                    w, V1 = real.(wc), real.(Vc)
+                else
+                    w, V1 = LinearAlgebra.LAPACK.syev!('V', 'U', Matrix{Float64}((V .+ V') ./ 2))
+                end
                 WR = 3 .* sqrt.(w)
             end
         end
@@ -241,12 +303,21 @@ function sample_mcmc(est::Estimation; method=nothing, replic=nothing, nblocks=no
     else
         factor = init_scale_factor === nothing ? o["mh_init_scale_factor"] : Float64(init_scale_factor)
         kind == :octave && (NL_ACTIVE_STREAM[] = init_rng)         # the starting points and their likelihood evaluations share Dynare's global stream
+        # posterior_sampler_initialization.m: starting points drawn from the prior with OccBin's likelihood switch off
+        # options_.occbin.likelihood.brute_force_extra_regime_guess for the evaluations of the starting points (a local copy of options_)
+        occ_o = occbin_options(est)
+        brute0 = occ_o === nothing ? nothing : occ_o["likelihood.brute_force_extra_regime_guess"]
+        (d === nothing && occ_o !== nothing) && (occ_o["likelihood.brute_force_extra_regime_guess"] = false)
+        try
         for j in 1:nblocks
             valid = false; init_iter = 0; trial = 1
             while !valid && trial <= 10
                 cand = d === nothing ? (kind == :octave ? prior_draw_dynare : prior_draw)(est.prior, mlb, mub, init_rng) :
                        rand_multivariate_normal(init_rng, xmode, (d .* factor) .* base)     # d*mh_init_scale_factor*mh_jscale, left to right
                 if all(cand .>= mlb) && all(cand .<= mub)
+                    # estimated initial states: draw_init_state_from_smoother(init=true) on the candidate, from Dynare's global stream
+                    # (case 1 of posterior_sampler_initialization.m reseeds the global stream first: init_rng)
+                    istates === nothing || (cand = draw_init_state(istates, true, cand, NaN, init_rng)[1])
                     if init_prev !== nothing           # ix2(j,new_estimated_parameters) = candidate(new_estimated_parameters)
                         full = Float64.(init_prev.ix2[j, :])
                         full[init_prev.new] = cand[init_prev.new]
@@ -264,6 +335,9 @@ function sample_mcmc(est::Estimation; method=nothing, replic=nothing, nblocks=no
                 end
             end
             valid || throw(EstimationError("I'm unable to find a starting value for block $j."))
+        end
+        finally
+            brute0 === nothing || (occ_o["likelihood.brute_force_extra_regime_guess"] = brute0)
         end
         NL_ACTIVE_STREAM[] = nothing
     end
@@ -294,15 +368,19 @@ function sample_mcmc(est::Estimation; method=nothing, replic=nothing, nblocks=no
                 if _est_flag(opts["rotated"])
                     if modes_list !== nothing
                         Vm = multimodal_directions(x, modes_list, r)
-                        x, lp, nev = rotated_slice_iteration(logpost, x, slb, sub, Vm, nothing, r)
-                        x, lp, nev2, prior_flags[j] = slice_iteration(logpost, x, slb, sub, W1, r, pdraw, prior_flags[j], lp)
+                        x, lp, nev = rotated_slice_iteration(logpost, x, slb, sub, Vm, nothing, r; rejection=rejpost, rejection_penalty=rej_pen, init_states=istates)
+                        istates === nothing || ((x, lp) = _rotated_init_draws!(istates, logpost, x, lp, nev, slb, sub, r, rejpost, rej_pen, replicate_dynare_bugs))
+                        x, lp, nev2, prior_flags[j] = slice_iteration(logpost, x, slb, sub, W1, r, pdraw, prior_flags[j], lp; init_states=istates,
+                                                                      replicate_bugs=replicate_dynare_bugs, rejection=rejpost, rejection_penalty=rej_pen)
                         ne = sum(nev) + sum(nev2)
                     else
-                        x, lp, nev = rotated_slice_iteration(logpost, x, slb, sub, V1, WR, r)
+                        x, lp, nev = rotated_slice_iteration(logpost, x, slb, sub, V1, WR, r; rejection=rejpost, rejection_penalty=rej_pen, init_states=istates)
+                        istates === nothing || ((x, lp) = _rotated_init_draws!(istates, logpost, x, lp, nev, slb, sub, r, rejpost, rej_pen, replicate_dynare_bugs))
                         ne = sum(nev)
                     end
                 else
-                    x, lp, nev, prior_flags[j] = slice_iteration(logpost, x, slb, sub, W1, r, pdraw, prior_flags[j], lp; init_states=istates, replicate_bugs=replicate_dynare_bugs)
+                    x, lp, nev, prior_flags[j] = slice_iteration(logpost, x, slb, sub, W1, r, pdraw, prior_flags[j], lp; init_states=istates,
+                                                                 replicate_bugs=replicate_dynare_bugs, rejection=rejpost, rejection_penalty=rej_pen)
                     ne = sum(nev)
                 end
                 a = 1.0

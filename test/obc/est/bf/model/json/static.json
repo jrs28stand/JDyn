@@ -1,0 +1,21 @@
+{"static_model": {"model_local_variables": [], "external_functions_temporary_terms_": [], "temporary_terms_": [], 
+"residuals":[
+{"residual": {"lhs": "q", "rhs": "q*betap*(1-rhop)+q*rhop-sigmap*r+u"}}
+, {"residual": {"lhs": "u", "rhs": "u*rhou+epsu"}}
+, {"residual": {"lhs": "rnot", "rhs": "q*(1-rhor)*phip+rhor*rlag"}}
+, {"residual": {"lhs": "r-(rnot+epsr)", "rhs": "0"}}
+, {"residual": {"lhs": "rlag-r", "rhs": "0"}}
+
+]
+, "external_functions_temporary_terms_jacobian": [], "temporary_terms_jacobian": [], "jacobian": {"dims": [5, 5], "entries": [{"indices": [1, 1], "eq": 1, "var": "q", "val": "1-(rhop+betap*(1-rhop))"}
+, {"indices": [1, 2], "eq": 1, "var": "r", "val": "sigmap"}
+, {"indices": [1, 5], "eq": 1, "var": "u", "val": "(-1)"}
+, {"indices": [2, 5], "eq": 2, "var": "u", "val": "1-rhou"}
+, {"indices": [3, 1], "eq": 3, "var": "q", "val": "(-((1-rhor)*phip))"}
+, {"indices": [3, 3], "eq": 3, "var": "rlag", "val": "(-rhor)"}
+, {"indices": [3, 4], "eq": 3, "var": "rnot", "val": "1"}
+, {"indices": [4, 2], "eq": 4, "var": "r", "val": "1"}
+, {"indices": [4, 4], "eq": 4, "var": "rnot", "val": "(-1)"}
+, {"indices": [5, 2], "eq": 5, "var": "r", "val": "(-1)"}
+, {"indices": [5, 3], "eq": 5, "var": "rlag", "val": "1"}
+]}, "external_functions_temporary_terms_hessian": [], "temporary_terms_hessian": [], "hessian": {"dims": [5, 5, 5], "entries": []}, "external_functions_temporary_terms_third_derivative": [], "temporary_terms_third_derivative": [], "third_derivative": {"dims": [5, 5, 5, 5], "entries": []}}}

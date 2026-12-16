@@ -98,8 +98,12 @@ function run_preprocessor(modfile::AbstractString; preprocessor=nothing, output=
     _surprise_overwrite_sidecar(exe, modfile, extra_args, jd)
     _semi_prepare(exe, modfile, extra_args, jd)       # src/pac.jl: MATLAB-mode output for var_model / pac_model / ... (a no-op otherwise)
     octave_exact() ? _octave_m_prepare(exe, modfile, extra_args, jd) : rm(joinpath(dirname(jd), "octave_m"); recursive=true, force=true)
+    # the MATLAB-output model files are made later when a Dynare checkpoint needs Octave's complex evaluation (src/octave_mode.jl)
+    _PP_ARGS[jd] = (exe, modfile, copy(extra_args))
     jd
 end
+"How each JSON folder was preprocessed (preprocessor, .mod file, extra arguments): the MATLAB output can be made on demand."
+const _PP_ARGS = Dict{String,Any}()
 
 
 """
@@ -633,18 +637,11 @@ end
 # ---------------------------------------------------------------------- evaluation
 _tmp(n::Int) = zeros(max(n, 1))
 
-# A complex intermediate value of the model code (a negative base with a fractional exponent, the log of a negative number): Octave goes on in
-# complex arithmetic (a product with an exact 0 narrows back to a real; Dynare's solvers and rejection codes see the complex numbers), which
-# JDyn does not reproduce in compiled code. The evaluation gives NaN, which makes a solver reject the step or the point, and the first time
-# that happens in a run the substitution is announced (audit row 157; the complex steady states of prior draws and estimation points have
-# their own emulation in Octave mode, src/octave_mode.jl).
-const _COMPLEX_NAN_WARNED = Ref(false)
-function _complex_nan_notice(what::AbstractString)
-    _COMPLEX_NAN_WARNED[] && return
-    _COMPLEX_NAN_WARNED[] = true
-    @warn "a complex intermediate value arises in the model's $what (a negative base with a fractional exponent, or the log or square root of a negative number). Octave/Dynare goes on in complex arithmetic; JDyn does not reproduce that: the evaluation is NaN, so a solver rejects the step and an estimation rejects the point. A steady-state search or a solution that depends on such points can end differently from Dynare's."
-    nothing
-end
+# A complex intermediate value of the model code (a negative base with a fractional exponent, the log or square root of a negative number): Octave
+# goes on in complex arithmetic; JDyn's ordinary evaluation is real and gives NaN (a solver rejects the step, as pydyn's does), without a warning.
+# Dynare's checkpoints, where the complex values decide an error code and its penalty (the steady state of a steady_state_model block, its
+# static residuals, the dynamic Jacobian of stochastic_solvers.m), evaluate the model's MATLAB functions again with Octave's complex semantics
+# (src/octave_mode.jl, docs/METHODS_AUDIT.md row 157).
 
 "Call a generated function; a DomainError (log of a negative number, ...) gives NaN values, as in MATLAB."
 function _safe!(f, out, args...)
@@ -652,7 +649,6 @@ function _safe!(f, out, args...)
         Base.invokelatest(f, args...)
     catch e
         e isa DomainError || rethrow()
-        _complex_nan_notice("functions")
         fill!(out, NaN)
     end
     out
@@ -671,7 +667,6 @@ function static_resid(m::Model, y::AbstractVector, x=nothing, params=nothing)
         Base.invokelatest(f.sta_resid, T, r, y, x, p)
     catch e
         e isa DomainError || rethrow()
-        _complex_nan_notice("residuals")
         fill!(r, NaN)
     end
     neq == m.n_endo ? r : vcat(r, zeros(m.n_endo - neq))
@@ -691,7 +686,6 @@ function static_jac(m::Model, y::AbstractVector, x=nothing, params=nothing)
         Base.invokelatest(f.sta_g1, T, v, y, x, p)
     catch e
         e isa DomainError || rethrow()
-        _complex_nan_notice("Jacobian")
         fill!(v, NaN)
     end
     J = zeros(m.n_endo, m.n_endo)
@@ -714,7 +708,6 @@ function dynamic_resid(m::Model, yy::AbstractVector, x=nothing, params=nothing, 
         Base.invokelatest(f.dyn_resid, T, r, Vector{Float64}(yy), x, p, ss)
     catch e
         e isa DomainError || rethrow()
-        _complex_nan_notice("residuals")
         fill!(r, NaN)
     end
     neq == m.n_endo ? r : vcat(r, zeros(m.n_endo - neq))
@@ -733,7 +726,6 @@ function dynamic_jac_values(m::Model, yy::AbstractVector, x=nothing, params=noth
         Base.invokelatest(f.dyn_g1, T, v, Vector{Float64}(yy), x, p, ss)
     catch e
         e isa DomainError || rethrow()
-        _complex_nan_notice("Jacobian")
         fill!(v, NaN)
     end
     v

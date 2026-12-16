@@ -788,23 +788,9 @@ function Estimation(m::Model; data=nothing, allow_unsupported::Bool=false, state
         opts["analytic_derivation"] && throw(EstimationError("estimation option conflict: estimate_initial_states_endogenous_prior isn't available for analytic_derivation"))
         get(opts, "posterior_sampling_method", "random_walk_metropolis_hastings") == "slice" ||
             throw(EstimationError("Init state estimation with endogenous prior is only compatible with slice sampler"))
-        # what was compared with Dynare 7.2 (test/test_o1.jl): the multivariate filter on a level model; the rest is refused, not run unchecked
-        for (what, bad) in (("loglinear", _est_flag(opts["loglinear"])), ("conditional_likelihood", _est_flag(get(opts, "conditional_likelihood", false))),
-                            ("dsge_var", haskey(m.ip, "dsge_prior_weight")),
-                            ("heteroskedastic_filter", _est_flag(opts["heteroskedastic_filter"])),
-                            ("kalman_algo other than 0 or 1", !(opts["kalman_algo"] in (0, 1))),
-                            ("diffuse_filter", _est_flag(opts["diffuse_filter"])), ("endogenous_prior", opts["endogenous_prior"]),
-                            ("order other than 1", _est_order(raw) != 1),
-                            ("a filter_initial_state block", !isempty(_statements_of(m, "filter_initial_state"))),
-                            ("occbin constraints", !isempty(m.occbin_constraints)))
-            bad || continue
-            emsg = "estimate_initial_states_endogenous_prior with $what is not supported: the estimated initial states are only compared with Dynare 7.2 for level models with the multivariate Kalman filter"
-            allow_unsupported || throw(EstimationError(emsg))
-            # allow_unsupported: as for every unsupported option, one warning and the option is not acted on
-            warn_once(m, emsg * " (allow_unsupported=true: the option is ignored)")
-            opts["estimate_initial_states_endogenous_prior"] = false
-            break
-        end
+        # combinations Dynare 7.2 stops on (docs/EIS_PROGRESS.md, Octave probes of 16 Dec): its message. The diffuse filter (diffuse_filter, kalman_algo
+        # 3, 4) reaches the "contradictory settings" check below once lik_init is 2. The objective functions other than dsge_likelihood
+        # (conditional_likelihood, the inversion filter, ...) stop at the first slice iteration (src/mcmc_driver.jl).
         if opts["estimate_initial_states_endogenous_prior"]
             opts["Harvey_scale_factor"] = 0.0
             opts["lik_init"] = 2
@@ -813,6 +799,15 @@ function Estimation(m::Model; data=nothing, allow_unsupported::Bool=false, state
     if _est_flag(opts["diffuse_filter"]) || opts["kalman_algo"] in (3, 4)
         opts["lik_init"] == 2 && throw(EstimationError("options diffuse_filter, lik_init and/or kalman_algo have contradictory settings"))
         opts["lik_init"] = 3
+    end
+    if opts["estimate_initial_states_endogenous_prior"]
+        # (after dynare_estimation_init.m's checks, at initial_estimation_checks.m's evaluation of the likelihood)
+        # dsge_likelihood.m checks endogenous_prior before the initial states, with lik_init = 2 (initial_estimation_checks.m's evaluation)
+        opts["endogenous_prior"] && throw(EstimationError("Endogenous prior not supported with non-stationary models"))
+        # dsge_likelihood.m (line 845) passes the heteroskedastic Qvec (n_exo x n_exo x nobs+1) to init_state_endogenous_prior.m, whose lyapunov_solver
+        # stops on R*Q*R' (initial_estimation_checks.m's evaluation)
+        _est_flag(opts["heteroskedastic_filter"]) &&
+            throw(EstimationError("operator *: nonconformant arguments (lyapunov_solver.m: Dynare 7.2's init_state_endogenous_prior.m receives the 3-D Qvec of the heteroskedastic_filter)"))
     end
     opts["fast_kalman_filter"] = _est_flag(get(opts, "fast_kalman_filter", false))
     opts["conditional_likelihood"] = _est_flag(get(opts, "conditional_likelihood", false))
@@ -1460,18 +1455,22 @@ Dynare's `dsge_likelihood`: `fval` is minus the log posterior kernel (minus the 
 point is rejected, `info` Dynare's code (0 = fine; 41/42 bounds, 43/44 covariance not positive definite, 3/4/5 Blanchard-Kahn,
 20-22 steady state, 45/46/50 likelihood, 40/47 prior), `penalty` Dynare's `info(4)`.
 """
-function _dsge_likelihood(est::Estimation, theta::AbstractVector; bounds=(est.lb, est.ub), with_lik=false)
+function _dsge_likelihood(est::Estimation, theta::AbstractVector; bounds=(est.lb, est.ub), with_lik=false, base_value=nothing, unconditional::Bool=false)
     tr = _OBJ_TRACE[]
+    special = base_value !== nothing || unconditional
     if tr === nothing
-        r = _dsge_likelihood_body(est, theta; bounds=bounds, with_lik=with_lik)
-        _remember_evaluation!(est, theta, r, with_lik)
+        r = _dsge_likelihood_body(est, theta; bounds=bounds, with_lik=with_lik, base_value=base_value, unconditional=unconditional)
+        special || _remember_evaluation!(est, theta, r, with_lik)
         return r
     end
-    r = _dsge_likelihood_body(est, theta; bounds=bounds, with_lik=with_lik)
-    _remember_evaluation!(est, theta, r, with_lik)
+    r = _dsge_likelihood_body(est, theta; bounds=bounds, with_lik=with_lik, base_value=base_value, unconditional=unconditional)
+    special || _remember_evaluation!(est, theta, r, with_lik)
+    _OBJ_TRACE_CTX[] = (base_value, unconditional)
     tr(est, theta, r)
     r
 end
+# the likelihood_base_value and `unconditional` of the evaluation `_OBJ_TRACE` is called for
+const _OBJ_TRACE_CTX = Ref{Any}((nothing, false))
 # The value of the objective at the point an optimiser ends at is taken from the evaluation the optimiser made (Dynare takes fval from the
 # optimiser and never evaluates there again; under discretion an evaluation would also move discretionary_policy_1.m's persistent Hold).
 function _remember_evaluation!(est::Estimation, theta, r, with_lik)
@@ -1492,7 +1491,7 @@ const _KF_INPUT_TRACE = Ref{Any}(nothing)
 # optimiser's path call by call for the comparison with Dynare's under Octave. `nothing` (the default) costs one load.
 const _OBJ_TRACE = Ref{Any}(nothing)
 
-function _dsge_likelihood_body(est::Estimation, theta::AbstractVector; bounds=(est.lb, est.ub), with_lik=false)
+function _dsge_likelihood_body(est::Estimation, theta::AbstractVector; bounds=(est.lb, est.ub), with_lik=false, base_value=nothing, unconditional::Bool=false)
     o = est.options
     theta = Float64.(theta)
     est.last_info = ""
@@ -1519,7 +1518,10 @@ function _dsge_likelihood_body(est::Estimation, theta::AbstractVector; bounds=(e
         return reject(72, 2 * sum(Hm[i, j]^2 for (i, j) in est.calibrated_cov_ME),
                       "the calibrated covariances of the measurement errors are inconsistent with their variances (info 72)")
     end
-    get(o, "occbin", nothing) === nothing || return _occbin_likelihood(est, theta, with_lik)    # src/occbin_estimation.jl
+    get(o, "occbin", nothing) === nothing ||                                                     # src/occbin_estimation.jl
+        return _occbin_likelihood(est, theta, with_lik; base_value=base_value, unconditional=unconditional)
+    # options_.likelihood_base_value only acts on the piecewise Kalman filter; the unconditional likelihood is only asked for with OccBin
+    unconditional && throw(EstimationError("the unconditional likelihood (draw_init_state_from_smoother.m) is only evaluated for OccBin models"))
     if dsge_var_active(est)                                                                      # src/dsge_var.jl
         rj = _dvar_precheck(est, theta)
         rj === nothing || return rj
@@ -1528,24 +1530,18 @@ function _dsge_likelihood_body(est::Estimation, theta::AbstractVector; bounds=(e
     try
         ys, G, Hs, params = solve(est, theta)
     catch e
-        # Octave mode: a complex steady state or Jacobian is rejected as Dynare does, with the penalty of the complex values
-        if octave_exact() && (e isa SteadyStateError || e isa DomainError || (e isa BlanchardKahnError && occursin("NaN or Inf", e.msg)))
-            m_ = est.model
-            chk = !(get(get(m_.options, "steady", Dict{String,Any}()), "steadystate.nocheck", false) == true)
-            cr = _octave_complex_reject(m_, model_params(est, theta), Vector{Float64}(exo_steady(m_)), _initval_vector(m_);
-                                        solve_tolf=Float64(get(get(m_.options, "steady", Dict{String,Any}()), "solve_tolf", DYNARE_TOLF)), check=chk,
-                                        loglinear=_est_flag(est.options["loglinear"]))
-            cr === nothing || return reject(cr[1], isfinite(cr[2]) ? cr[2] : 0.1, "complex steady state or Jacobian (info $(cr[1]))")
-        end
         if e isa SteadyStateError
-            # dsge_likelihood.m: code 20 (the search failed) is penalised by info(2) = resid'*resid when finite, every other code by 0.1
-            return e.code == 20 && isfinite(e.penalty) ? reject(20, e.penalty, "steady state: $(e.msg)") :
-                   reject(e.code == 24 ? 24 : 22, 0.1, "steady state: $(e.msg)")
+            # dsge_likelihood.m: codes 19, 20, 21, 23 are penalised by info(2) when it is finite (residuals'*residuals, the squared imaginary parts),
+            # every other code by 0.1; a failure without one of Dynare's codes counts as 22 (src/steady.jl: the complex and NaN checkpoints)
+            c = e.code in (19, 20, 21, 22, 23, 24) ? e.code : 22
+            return reject(c, (c in (19, 20, 21, 23) && isfinite(e.penalty)) ? e.penalty : 0.1, "steady state: $(e.msg)")
         elseif e isa BlanchardKahnError
-            pen = isfinite(e.penalty) ? e.penalty : 0.1
-            # Dynare's codes: 7 an eigenvalue close to 0/0, 5 the rank condition, 3/4 Blanchard-Kahn
-            code = Int(bk_info_vector(e)[1])
-            return reject(code, code in (2, 6, 7) ? 0.1 : pen, "solution: $(e.msg)")
+            iv = bk_info_vector(e)
+            # Dynare's codes: 7 an eigenvalue close to 0/0, 5 the rank condition, 3/4 Blanchard-Kahn, 6 a complex Jacobian (info(2): the squared
+            # imaginary parts), 8 / 10 NaN / Inf in the Jacobian; dsge_likelihood.m penalises 3, 4, 5, 6 and the reductions' codes by info(2)
+            code = Int(iv[1])
+            pen = (code in (3, 4, 5, 6) || 401 <= code <= 413) && isfinite(iv[2]) ? iv[2] : 0.1
+            return reject(code, pen, "solution: $(e.msg)")
         elseif e isa LoglinearError
             return reject(26, isfinite(e.penalty) ? e.penalty : 0.1, "steady state: $(e.msg)")
         elseif e isa DomainError || e isa LinearAlgebra.SingularException || e isa LinearAlgebra.LAPACKException
@@ -1873,9 +1869,18 @@ Log posterior kernel, minus the value of Dynare's `dsge_likelihood`: `-Inf` outs
 solved, or when the prior density is zero. `bounds=(lb, ub)` replaces the bounds of the mode search (the sampler passes
 the prior support alone, as Dynare's Metropolis-Hastings does).
 """
-function log_posterior(est::Estimation, theta::AbstractVector; bounds=nothing)
-    fval, info, _ = _dsge_likelihood(est, theta; bounds=bounds === nothing ? (est.lb, est.ub) : bounds)
+function log_posterior(est::Estimation, theta::AbstractVector; bounds=nothing, base_value=nothing, unconditional::Bool=false)
+    fval, info, _ = _dsge_likelihood(est, theta; bounds=bounds === nothing ? (est.lb, est.ub) : bounds, base_value=base_value, unconditional=unconditional)
     info == 0 ? -fval : -Inf
+end
+
+"""
+`-rejection_objective_function(@dsge_likelihood, x, threshold_val, ...)`: the log posterior with options_.likelihood_base_value =
+threshold_val - lnprior (the piecewise Kalman filter stops early when an upper bound of the likelihood is below it; other filters ignore it).
+"""
+function rejection_log_posterior(est::Estimation, theta::AbstractVector, threshold::Real; bounds=nothing, unconditional::Bool=false)
+    lnprior = logpdf(est.prior, Float64.(theta))
+    log_posterior(est, theta; bounds=bounds, base_value=threshold - lnprior, unconditional=unconditional)
 end
 
 "Log density of each observation after the presample."
@@ -2248,6 +2253,7 @@ function posterior_mode(est::Estimation; x0=est.x0, compute_hessian=nothing, mod
         # Hessians, not analytic_derivation (whose Hessian comes from dsge_likelihood).
         if stage_k < length(stages) && mode_compute != 0 && compute_hessian && !analytic && mode_compute != 6 &&
            (mode_compute != 5 || (nr_state !== nothing && nr_state.flag == 1))
+            _mode_hessian_init_states_bug(est)
             hessian(est, x)
         end
     end
@@ -2309,9 +2315,21 @@ BUILTINS["csminwel1"] = function (I, a, nout)
     Any[ret(fh), ret(reshape(xh, :, 1)), ret(reshape(gh === nothing ? zeros(length(xh)) : gh, :, 1)), ret(H), Float64(itct), Float64(fcount), Float64(retcode), msg]
 end
 
+"""
+dynare_estimation_1.m reshapes the numerical Hessian at the mode with nx = nvx+nvn+ncx+ncn+nsx+np, which leaves out the estimated initial states
+(estim_params_.nendoinit): with estimate_initial_states_endogenous_prior Octave stops there.
+"""
+function _mode_hessian_init_states_bug(est::Estimation)
+    isempty(est.groups.i) && return
+    if dynare_bug("mode-hessian-init-states", _model_replicate_bugs(est.model))
+        n = length(est.x0); nx = n - length(est.groups.i)
+        throw(EstimationError("reshape: can't reshape 1x$(n * n) array to $(nx)x$(nx) array (dynare_estimation_1.m: the Hessian at the mode with estimated initial states)"))
+    end
+end
+
 "Hessian, its inverse and the Laplace approximation at `mode.x`."
 function add_hessian!(est::Estimation, mode::ModeResult; hh=nothing)
-    hh === nothing && (hh = hessian(est, mode.x))
+    hh === nothing && (_mode_hessian_init_states_bug(est); hh = hessian(est, mode.x))
     mode.hessian = hh
     _set_inv_hessian!(mode, hh)
     mode.inv_hessian !== nothing && is_bayesian(est.prior) && (mode.laplace = laplace(est, mode.x, mode.inv_hessian))   # dynare_estimation_1.m evaluates the likelihood once more here
