@@ -824,13 +824,15 @@ end
 function _simulated_vd_me!(res, ME, ys, drop, o, s2, zero_)
     ydrop = ME.shock_mat[drop+1:end, ME.iobs]
     y_ME = ys[:, ME.isub] .+ ydrop
-    y_ME = get_filtered_time_series(y_ME, vec(sum(y_ME; dims=1)) ./ size(y_ME, 1), o)
-    y_me_only = get_filtered_time_series(ydrop, vec(sum(ydrop; dims=1)) ./ size(ydrop, 1), o)
-    s2_ME = vec(sum(y_ME .* y_ME; dims=1)) ./ size(y_ME, 1)
+    # Octave mode: mean/var are sequential sums (Julia's sum(; dims=1) reorders the additions; first_spec: 1.4e-14 in variance_decomposition_ME)
+    colmean(x) = octave_exact() ? _ocolmean(Matrix{Float64}(x)) : vec(sum(x; dims=1)) ./ size(x, 1)
+    y_ME = get_filtered_time_series(y_ME, colmean(y_ME), o)
+    y_me_only = get_filtered_time_series(ydrop, colmean(ydrop), o)
+    s2_ME = colmean(y_ME .* y_ME)
     zME = ME.isub[findall(<(1e-10), abs.(sqrt.(s2_ME)))]
     vd = res.variance_decomposition[ME.isub, :] .* (s2[ME.isub] ./ s2_ME)
     n = size(y_me_only, 1)
-    var1(x) = vec(sum((x .- sum(x; dims=1) ./ n) .^ 2; dims=1)) ./ (n - 1)
+    var1(x) = octave_exact() ? _ocolvar(Matrix{Float64}(x)) : vec(sum((x .- sum(x; dims=1) ./ n) .^ 2; dims=1)) ./ (n - 1)
     out = hcat(vd, var1(y_me_only) ./ s2_ME .* 100.0)
     zv = zero_
     both = [i for (i, p) in enumerate(ME.isub) if p in zv && p in zME]
