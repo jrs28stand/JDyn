@@ -186,9 +186,10 @@ end
 # csminwel1.m's get_num_grad: numgrad2 (one-sided), numgrad3 and numgrad5 (central, 2 and 4 points), numgrad3_ and numgrad5_ (as numgrad3 and
 # numgrad5, but a component whose point is a local minimum of the objective on the sampled points gets the derivative 0). Ports of
 # Dynare 7.2's matlab/optimization/numgrad{2,3,5,3_,5_}.m (step_length_correction with rescale_step_length = 0 is 1: the step is epsilon).
-# numgrad5_.m does not restore x(i) at the end of the loop: every later component is differentiated at a point shifted by -2h in the earlier
-# ones (reproduced as Dynare has it, as pydyn does).
-function _numgrad(method, fcn, f0, x0, penalty, epsilon)
+# numgrad5_.m does not restore x(i) at the end of the loop (numgrad5.m does, line 57): every later component is differentiated at a point
+# shifted by -2h in the earlier ones. Believed Dynare bug `numgrad5-unrestored-x` (pydyn's id): restored by default, as Dynare has it with
+# replicate_dynare_bugs.
+function _numgrad(method, fcn, f0, x0, penalty, epsilon; replicate_dynare_bugs::Bool=false)
     method in (2, 3, 5, 13, 15) || throw(EstimationError("csminwel1: Unknown method for gradient evaluation!"))
     n = length(x0)
     g = zeros(n)
@@ -224,7 +225,8 @@ function _numgrad(method, fcn, f0, x0, penalty, epsilon)
             g[i] = 0.0
             badg = true
         end
-        method == 15 || (x[i] = xi)
+        # numgrad5_ (method 15) leaves x(i) at xi - 2h: it matters for the components after i only
+        (method == 15 && i < n && dynare_bug("numgrad5-unrestored-x", replicate_dynare_bugs)) || (x[i] = xi)
     end
     g, badg, (method == 2 ? n : (method == 3 || method == 13) ? 2n : 4n)
 end
@@ -355,7 +357,7 @@ function csminwel(fcn, x0::AbstractVector; H0=nothing, crit=1e-7, nit=1000, meth
         f0, ok = penalty_objective(fcn, x0, penalty)
         fcount += 1
         ok || return nothing, nothing, nothing, nothing, 0, fcount, -1, _CSMINWEL_MESSAGES[-1]
-        g, badg, fcg = _numgrad(method, fcn, f0, x0, penalty, epsilon)
+        g, badg, fcg = _numgrad(method, fcn, f0, x0, penalty, epsilon; replicate_dynare_bugs=replicate_dynare_bugs)
         fcount += fcg
     else
         r0 = gradfcn(x0)
@@ -382,7 +384,7 @@ function csminwel(fcn, x0::AbstractVector; H0=nothing, crit=1e-7, nit=1000, meth
                 g1, badg1 = agrad(x1)
                 wall1 = badg1
             else
-                g1, badg1, fcg = _numgrad(method, fcn, f1, x1, penalty, epsilon)
+                g1, badg1, fcg = _numgrad(method, fcn, f1, x1, penalty, epsilon; replicate_dynare_bugs=replicate_dynare_bugs)
                 fcount += fcg
                 wall1 = badg1
             end
@@ -397,7 +399,7 @@ function csminwel(fcn, x0::AbstractVector; H0=nothing, crit=1e-7, nit=1000, meth
                         g2, badg2 = agrad(gpt(x2))
                         wall2 = badg2
                     else
-                        g2, badg2, fcg = _numgrad(method, fcn, f2, x2, penalty, epsilon)
+                        g2, badg2, fcg = _numgrad(method, fcn, f2, x2, penalty, epsilon; replicate_dynare_bugs=replicate_dynare_bugs)
                         fcount += fcg
                         wall2 = badg2
                     end
@@ -413,7 +415,7 @@ function csminwel(fcn, x0::AbstractVector; H0=nothing, crit=1e-7, nit=1000, meth
                             elseif gradfcn !== nothing
                                 g3, badg3 = agrad(gpt(x3))
                             else
-                                g3, badg3, fcg = _numgrad(method, fcn, f3, x3, penalty, epsilon)
+                                g3, badg3, fcg = _numgrad(method, fcn, f3, x3, penalty, epsilon; replicate_dynare_bugs=replicate_dynare_bugs)
                                 fcount += fcg
                             end
                         end
@@ -448,7 +450,7 @@ function csminwel(fcn, x0::AbstractVector; H0=nothing, crit=1e-7, nit=1000, meth
                 if gradfcn !== nothing
                     gh, badgh = agrad(gpt(xh))
                 else
-                    gh, badgh, fcg = _numgrad(method, fcn, fh, xh, penalty, epsilon)
+                    gh, badgh, fcg = _numgrad(method, fcn, fh, xh, penalty, epsilon; replicate_dynare_bugs=replicate_dynare_bugs)
                     fcount += fcg
                 end
             end
@@ -1410,7 +1412,8 @@ mark the unstable states, `stable` the states they do not load on, and the Lyapu
 grows the matrix when an index is beyond its size, which is reproduced; a result that is not np x np makes the filter fail on a
 nonconformant product, so that is an error here.
 """
-function _lik_init5_pstar(T::AbstractMatrix, R::AbstractMatrix, Q::AbstractMatrix, harvey::Real, lyap::Function; smoother::Bool=false)
+function _lik_init5_pstar(T::AbstractMatrix, R::AbstractMatrix, Q::AbstractMatrix, harvey::Real, lyap::Function; smoother::Bool=false,
+                          replicate_dynare_bugs::Bool=false)
     np = size(T, 1)
     F = eigen(Matrix{Float64}(T))
     ev = F.values
@@ -1419,6 +1422,9 @@ function _lik_init5_pstar(T::AbstractMatrix, R::AbstractMatrix, Q::AbstractMatri
     stable = findall(vec(sum(abs.(V); dims=2)) .< 1e-5)
     nstable = count(x -> abs(abs(x) - 1) > 1e-7, ev)
     n0 = smoother ? np : length(ev) - nstable
+    # believed Dynare bug `lik-init-5-pstar-nunit`: dsge_likelihood.m builds Harvey*eye(nunit) where DsgeSmoother.m has eye(np); by default
+    # the likelihood takes the smoother's, whenever the two differ (some state is not a unit root)
+    n0 != np && !dynare_bug("lik-init-5-pstar-nunit", replicate_dynare_bugs) && (n0 = np)
     Pstar = harvey * Matrix{Float64}(I, n0, n0)
     Pt = lyap(Matrix{Float64}(T[stable, stable]), Matrix{Float64}(R[stable, :]), Q)
     nr = isempty(stable) ? n0 : max(n0, maximum(stable))
@@ -1626,7 +1632,7 @@ function _dsge_likelihood_body(est::Estimation, theta::AbstractVector; bounds=(e
         P = _lik_init5_pstar(T, R, Q, o["Harvey_scale_factor"],
                 (Tt, Rt, Qt) -> lyapunov_solver(Tt, Rt, Qt, Rt * Qt * Rt'; db=o["lyapunov_db"], srs=o["lyapunov_srs"], doubling_tol=o["lyapunov_doubling_tol"],
                             qz_criterium=o["qz_criterium"], lyapunov_complex_threshold=o["lyapunov_complex_threshold"], oct=oct,
-                            fp=o["lyapunov_fp"], fp_tol=o["lyapunov_fixed_point_tol"], fp_state=o["lyapunov_fp"] ? lyapunov_fp_state(est.model) : nothing))
+                            fp=o["lyapunov_fp"], fp_tol=o["lyapunov_fixed_point_tol"], fp_state=o["lyapunov_fp"] ? lyapunov_fp_state(est.model) : nothing), replicate_dynare_bugs=_model_replicate_bugs(est.model))
     else
         algo = algo == 0 ? 3 : algo
         Pstar, Pinf = compute_Pinf_Pstar(z, T, R, Q, o["qz_criterium"], est.restrict_columns)
@@ -2138,7 +2144,7 @@ function posterior_mode(est::Estimation; x0=est.x0, compute_hessian=nothing, mod
             optkv = Dict{String,Any}(k => (v isa AbstractString ? strip(String(v), ['\'', '"']) : v) for (k, v) in opt)
             jsc = est.options["mh_jscale"] === nothing ? 2.38 / sqrt(length(x)) : Float64(est.options["mh_jscale"])
             fcn = th -> _dsge_likelihood(est, th)[1]
-            xh, hh6, scale6, fval6, nfev = gmhmaxlik(fcn, Vector{Float64}(x), nothing, jsc, hcat(est.lb, est.ub), Vector{Float64}(est.prior.p2), gopts, optkv, rng)
+            xh, hh6, scale6, fval6, nfev = gmhmaxlik(fcn, Vector{Float64}(x), nothing, jsc, hcat(est.lb, est.ub), Vector{Float64}(est.prior.p2), gopts, optkv, rng; replicate_dynare_bugs=replicate_dynare_bugs)
             x = xh
             est.options["mh_jscale"] = scale6
             gm_hessian = hh6

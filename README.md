@@ -363,6 +363,30 @@ Where Dynare 7.2 has what looks like a bug, JDyn gives the corrected result by d
 - **Evidence**: Octave 8.4 run of estimation/slice/fs2000_estimate_initial_states with the threshold lowered to neval(it)>1 (the message above, set_init_state.m line 55); test/test_r3b.jl (both modes). Same id as pydyn.
 - **Switch**: `replicate_dynare_bugs=true` reproduces Dynare; `false` (the default) corrects it.
 
+<a id="dynare-bug-numgrad5-unrestored-x"></a>
+### `numgrad5-unrestored-x`: numgrad5_ (csminwel gradient_method 15): x(i) is not restored after each coordinate
+
+- **Dynare 7.2** (optimization/numgrad5_.m (csminwel1.m with NumgradAlgorithm 15)): numgrad5_.m leaves x(i) at xi - 2h at the end of coordinate i's loop (numgrad5.m ends it with `x(i) = xiold`, line 57), so the components after i are differentiated at a point shifted by -2h in every earlier coordinate.
+- **JDyn by default**: restores x(i), as numgrad5.m does; replicate_dynare_bugs=true reproduces Dynare's shifted points.
+- **Evidence**: test/test_r3b.jl (both modes, against numgrad5.m's restoring loop and Dynare's shifted one). Same id as pydyn.
+- **Switch**: `replicate_dynare_bugs=true` reproduces Dynare; `false` (the default) corrects it.
+
+<a id="dynare-bug-gmhmaxlik-restarts-from-initial-point"></a>
+### `gmhmaxlik-restarts-from-initial-point`: gmhmaxlik (mode_compute=6): every outer pass restarts from the initial point and mean
+
+- **Dynare 7.2** (optimization/gmhmaxlik.m): gmhmaxlik.m never updates OldPostMode and MeanPar in its loop over the NumberOfMh passes (OldPostMean is updated but never passed: gmhmaxlik_core receives MeanPar), so every pass restarts from xinit and the initial mean and only the covariance and the scale are carried over.
+- **JDyn by default**: starts each pass from the previous pass's PostMode with MeanPar = the previous PostMean; replicate_dynare_bugs=true reproduces Dynare.
+- **Evidence**: test/test_r3b.jl (both modes; the second pass starts from the first pass's mode only by default). Same id as pydyn.
+- **Switch**: `replicate_dynare_bugs=true` reproduces Dynare; `false` (the default) corrects it.
+
+<a id="dynare-bug-lik-init-5-pstar-nunit"></a>
+### `lik-init-5-pstar-nunit`: lik_init=5: the likelihood's initial covariance is built as Harvey*eye(nunit), the smoother's as Harvey*eye(np)
+
+- **Dynare 7.2** (dsge_likelihood.m (lik_init=5), DsgeSmoother.m): dsge_likelihood.m (case 5) builds Pstar = Harvey_scale_factor*eye(nunit) (nunit = the number of unit roots) and then assigns the stable block with a growing indexed assignment, so the result is not np x np unless the indices happen to fill it (Octave: nonconformant product in the Kalman filter) and the unit-root states beyond nunit lack the Harvey diagonal; DsgeSmoother.m uses eye(np).
+- **JDyn by default**: uses Harvey_scale_factor*eye(np) in the likelihood as well, as the smoother does; replicate_dynare_bugs=true reproduces Dynare (the error when the result is not np x np, the missing diagonal where sizes conform).
+- **Evidence**: test/test_r3b.jl (both modes). Same id as pydyn.
+- **Switch**: `replicate_dynare_bugs=true` reproduces Dynare; `false` (the default) corrects it.
+
 <a id="dynare-bug-korder-welfare-index-order"></a>
 ### `korder-welfare-index-order`: k_order_welfare: objective_m.cc asserts that the mapped derivative index is sorted
 

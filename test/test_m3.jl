@@ -153,7 +153,7 @@ with_octave(f) = (prev = JDyn.set_octave_exact!(true); try f() finally JDyn.set_
                 h = split(L[k]); method = parse(Int, h[2])
                 fh, itct, fcount, rc = parse(Float64, h[3]), parse(Int, h[4]), parse(Int, h[5]), parse(Int, h[6])
                 xh = parse.(Float64, split(L[k+1])); gh = parse.(Float64, split(L[k+2])); k += 3
-                r = quietm(() -> Jm.csminwel(obj, [0.3, -0.4, 1.1, 0.7]; H0=1e-4 * Matrix(1.0I, 4, 4), crit=1e-7, nit=60, method=method, epsilon=1e-5))
+                r = quietm(() -> Jm.csminwel(obj, [0.3, -0.4, 1.1, 0.7]; H0=1e-4 * Matrix(1.0I, 4, 4), crit=1e-7, nit=60, method=method, epsilon=1e-5, replicate_dynare_bugs=true))
                 @test bitsm(r[1]) == bitsm(fh)
                 @test bitsm.(r[2]) == bitsm.(xh)
                 @test r[5] == itct && r[6] == fcount && r[7] == rc
@@ -210,6 +210,7 @@ with_octave(f) = (prev = JDyn.set_octave_exact!(true); try f() finally JDyn.set_
             for (tag, f, ks, dif) in (("fs", "lik_fs2000.mod", 1:5, false), ("ns", "lik_fs2000_ns.mod", (2, 3, 5), true))
                 m = quietm(() -> JDyn.load(joinpath(d, f)))
                 m.options["steady"] = Dict{String,Any}("steadystate.nocheck" => true)
+                m.matlab_options["replicate_dynare_bugs"] = true      # lik-init-5-pstar-nunit: Octave's reference is Dynare's own initial matrix
                 for k in ks
                     est = quietm(() -> Jm.Estimation(m; datafile=joinpath(d, "fsdat_simul"), diffuse_filter=dif, mode_compute=0))
                     est.options["lik_init"] = k
@@ -237,9 +238,9 @@ with_octave(f) = (prev = JDyn.set_octave_exact!(true); try f() finally JDyn.set_
         # lik_init=5 with an initial matrix that is not np x np is refused (Octave: nonconformant arguments)
         T = [1.0 0.0 0.0; 0.0 0.5 0.0; 0.0 0.0 0.2]; Rm = Matrix(1.0I, 3, 3); Qm = Matrix(0.1I, 3, 3)
         lyap = (Tt, Rt, Qt) -> Jm.lyapunov_solver(Tt, Rt, Qt, Rt * Qt * Rt'; qz_criterium=1 - 1e-6, oct=false)
-        @test Jm._lik_init5_pstar(T, Rm, Qm, 1e6, lyap) isa Matrix
+        @test Jm._lik_init5_pstar(T, Rm, Qm, 1e6, lyap; replicate_dynare_bugs=true) isa Matrix
         T2 = [0.5 0.0 0.0; 0.0 0.2 0.0; 0.0 0.0 1.0]
-        @test_throws Jm.EstimationError Jm._lik_init5_pstar(T2, Rm, Qm, 1e6, lyap; smoother=false)   # the unit root is the last state: the 1x1 matrix only grows to 2x2
+        @test_throws Jm.EstimationError Jm._lik_init5_pstar(T2, Rm, Qm, 1e6, lyap; smoother=false, replicate_dynare_bugs=true)   # the unit root is the last state: the 1x1 matrix only grows to 2x2
     end
 
     @testset "8: the robust linear solve's A\\b is Octave's sparse dispatch with dmsolve for singular matrices; the Krylov steps are announced" begin
@@ -282,7 +283,7 @@ with_octave(f) = (prev = JDyn.set_octave_exact!(true); try f() finally JDyn.set_
             for (k, (H0, pstd, oo)) in enumerate(cases)
                 ref = hexv(strip(L[2k]))
                 rng = Jm.OctaveRNG(7 + k)
-                pm, hm, sc, mv, fc = Jm.gmhmaxlik(fun, zeros(3), H0, 0.8, bounds, pstd, gopts, oo, rng)
+                pm, hm, sc, mv, fc = Jm.gmhmaxlik(fun, zeros(3), H0, 0.8, bounds, pstd, gopts, oo, rng; replicate_dynare_bugs=true)
                 got = vcat(pm, vec(hm), sc, mv, Float64(fc))
                 @test bitsm.(got) == bitsm.(ref)
             end
