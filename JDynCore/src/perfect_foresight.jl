@@ -1909,6 +1909,8 @@ function _pf_core(s::PFSim, endo, exo, ss, xss, periods, cp=s.cp)
     algo in (8, 9, 10) && throw(Unsupported("stack_solve_algo=$algo (Dynare: " * (algo == 8 ? "ParU" : algo == 9 ? "PARDISO" : "PARDISO with CGS") *
         " for the linear systems of Newton's method) is not ported; use stack_solve_algo=0 (the same Newton method with a sparse LU)", "option"))
     if linear
+        # perfect_foresight_solver_core.m, case 7 with linear_approximation
+        algo == 7 && _pf_cp_active(cp) && throw(PerfectForesightError("The combination of the linear or linear_approximation option, stack_solve_algo=7 and perfect_foresight_controlled_paths or shock_paths+exogenize is not supported"))
         s.solver = "linear"
         nocheck = get(get(m.options, "steady", Dict{String,Any}()), "steadystate.nocheck", false) == true
         return _pf_sim1_linear(m, P, endo, exo, periods, ss, xss, s.params, o, nocheck, cp)
@@ -1925,17 +1927,50 @@ end
 solve_stacked_problem.m (`stack_solve_algo = 7`, the non-complementarity case): `dynare_solve` on the stacked system `perfect_foresight_problem`
 with `options_.solve_algo`, `options_.simul.maxit`, `options_.dynatol.f` and `options_.dynatol.x`, the Jacobian being the sparse stacked
 one. Returns `(endo, success, maxerror, iter)`; `iter` is 0 (the solver reports none).
+
+With controlled paths (perfect_foresight_controlled_paths or shock_paths+exogenize) it is solve_stacked_problem.m's third branch: the
+unknowns `z` hold, in each controlled period, the endogenized exogenous variables in the places of the exogenized endogenous ones (their
+starting values are the exogenous paths); `controlled_paths_wrapper` puts them into the exogenous paths and the controlled values into the
+endogenous ones before `perfect_foresight_problem`, and `controlled_paths_substitute_stacked_jacobian` replaces the Jacobian's columns.
+After the solve the exogenous paths are written back into `exo` (in place) and the controlled values into the endogenous paths. The
+maximum error is that of the wrapper's residuals at the solver's `z`, as Dynare's `res`.
 """
 function _pf_solve_stacked_problem(s::PFSim, P::PFStacked, endo, exo, periods, cp)
     m, o = s.m, s.o
-    _pf_cp_active(cp) && throw(Unsupported("perfect_foresight_controlled_paths or shock_paths+exogenize with stack_solve_algo=7 (solve_stacked_problem.m's controlled_paths_wrapper) is not ported; use stack_solve_algo=0", "option"))
+    cp = _pf_cp_active(cp) ? cp : nothing
     lag, n = m.info["maximum_lag"], m.n_endo
     y0, yT = _pf_boundaries(m, endo, periods)
-    X = exo[:, lag+1:lag+periods]
-    fun = z -> copy(evaluate!(P, reshape(z, n, periods), y0, yT, X, false)[1])
-    jac = z -> (r = evaluate!(P, reshape(z, n, periods), y0, yT, X, true)[2]; SparseMatrixCSC(r.m, r.n, copy(r.colptr), copy(r.rowval), copy(r.nzval)))
-    algo = Int(get(o, "solve_algo", 4))
+    X = Matrix{Float64}(exo[:, lag+1:lag+periods])
     z0 = Vector{Float64}(vec(endo[:, lag+1:lag+periods]))
+    if cp !== nothing
+        for p in 1:periods
+            c = cp[p]
+            isempty(c.exo_ids) && continue
+            z0[(p-1)*n .+ c.exo_ids] = X[c.endo_ids, p]
+        end
+    end
+    # controlled_paths_wrapper: (y, exogenous paths) of the unknowns z
+    function unwrap(z)
+        cp === nothing && return z, X
+        y, Xw = copy(z), copy(X)
+        for p in 1:periods
+            c = cp[p]
+            isempty(c.exo_ids) && continue
+            Xw[c.endo_ids, p] = z[(p-1)*n .+ c.exo_ids]
+            y[(p-1)*n .+ c.exo_ids] = c.values
+        end
+        y, Xw
+    end
+    fun = z -> (yx = unwrap(z); copy(evaluate!(P, reshape(yx[1], n, periods), y0, yT, yx[2], false)[1]))
+    function funjac(z)
+        y, Xw = unwrap(z)
+        r = evaluate!(P, reshape(y, n, periods), y0, yT, Xw, true)
+        A = SparseMatrixCSC(r[2].m, r[2].n, copy(r[2].colptr), copy(r[2].rowval), copy(r[2].nzval))
+        cp === nothing || (A = _pf_cp_substitute(m, P, A, reshape(y, n, periods), y0, yT, Xw, cp))
+        copy(r[1]), A
+    end
+    jac = z -> funjac(z)[2]
+    algo = Int(get(o, "solve_algo", 4))
     tolf, tolx, maxit = o["dynatol.f"], o["dynatol.x"], o["simul.maxit"]
     z, ok = if algo == 9 && !octave_exact()
         # trust_region.m on the whole sparse system (src/extended_path.jl: the same iterates without the dense detour; in Octave mode the
@@ -1944,8 +1979,7 @@ function _pf_solve_stacked_problem(s::PFSim, P::PFStacked, endo, exo, periods, c
         if all(isfinite, f0) && maximum(abs, f0) < tolf
             z0, true
         else
-            zz, err = _ep_trust_region(zz -> (r = evaluate!(P, reshape(zz, n, periods), y0, yT, X, true); (copy(r[1]), SparseMatrixCSC(r[2].m, r[2].n, copy(r[2].colptr), copy(r[2].rowval), copy(r[2].nzval)))),
-                                       copy(z0), tolf, tolx, maxit, Float64(get(o, "trust_region_initial_step_bound_factor", 1.0)))
+            zz, err = _ep_trust_region(funjac, copy(z0), tolf, tolx, maxit, Float64(get(o, "trust_region_initial_step_bound_factor", 1.0)))
             zz, !err
         end
     else
@@ -1958,9 +1992,11 @@ function _pf_solve_stacked_problem(s::PFSim, P::PFStacked, endo, exo, periods, c
         end
         r[1], r[2]
     end
-    out = copy(endo)
-    out[:, lag+1:lag+periods] .= reshape(z, n, periods)
     res = try fun(z) catch; fill(NaN, length(z)) end
+    y, Xw = unwrap(z)
+    cp === nothing || (exo[:, lag+1:lag+periods] .= Xw)
+    out = copy(endo)
+    out[:, lag+1:lag+periods] .= reshape(y, n, periods)
     out, ok && all(isfinite, z), _pf_norm_inf(res), 0
 end
 

@@ -1,6 +1,7 @@
 # Round m1 (methods-audit fixes): wherever Dynare picks a numerical method JDyn runs it, or an approved equivalent with a once-per-run warning,
 # or refuses with Dynare's own error. Progress log: docs/M1_PROGRESS.md. References: Octave 8.4 + Dynare 7.2 (test/ref_m1).
 using Test, JDyn, Logging
+import MAT as M1_MAT
 
 const M1_REF = joinpath(@__DIR__, "ref_m1")
 const M1_J = JDyn.JDynCore
@@ -110,6 +111,43 @@ end
             @test r isa Exception && occursin("stack_solve_algo=$a", errtext(r)) && occursin("not ported", errtext(r))
         end
     end
+end
+
+@testset "m1: stack_solve_algo=7 with controlled paths (solve_stacked_problem.m's controlled_paths_wrapper) against Octave" begin
+    # pf/cp7/cp7.mod: Dynare's tests/deterministic_simulations/ramst_pf_controlled_paths_ssa7.mod (exogenize c, k, y; endogenize x, e_y) with
+    # solve_algo=a; octave_cp7.mat: Octave 8.4 + Dynare 7.2 (make_ref.m), oo_.endo_simul and oo_.exo_simul (the endogenized exogenous paths)
+    cpdir = joinpath(M1_REF, "pf", "cp7")
+    ref = M1_MAT.matread(joinpath(cpdir, "octave_cp7.mat"))
+    src = read(joinpath(cpdir, "cp7.mod"), String)
+    m1_exact() do
+        for a in (0, 1, 2, 3, 4, 9)
+            o = ref["cp7_$a"]
+            r = m1_run(replace(src, "SOLVE_ALGO" => string(a)))
+            if o["status"] < 0                  # Octave stopped: JDyn stops too
+                @test r isa Exception
+                continue
+            end
+            @test !(r isa Exception)
+            r isa Exception && continue
+            @test r.oo_.deterministic_simulation.status == (o["status"] == 1)
+            @test same_bits(r.oo_.endo_simul, o["endo_simul"])
+            @test same_bits(r.oo_.exo_simul, o["exo_simul"])
+        end
+    end
+    # perfect_foresight_solver_core.m: linear_approximation with stack_solve_algo=7 and controlled paths is Dynare's error, and (as Dynare's
+    # driver, whose save comes last) a run that stops writes no <fname>/Output/<fname>_results.mat
+    d = mktempdir()
+    write(joinpath(d, "cplin.mod"), replace(replace(src, "SOLVE_ALGO" => "4"), "stack_solve_algo=7" => "stack_solve_algo=7, linear_approximation"))
+    e = try; Logging.with_logger(Logging.NullLogger()) do; JDyn.dynare(joinpath(d, "cplin.mod")); end; nothing; catch err; err; end
+    ol = ref["cp7_lin"]
+    @test ol["status"] < 0 && ol["results_mat"] == 0
+    @test e !== nothing && occursin(ol["message"], errtext(e))
+    @test !isfile(joinpath(d, "cplin", "Output", "cplin_results.mat"))
+    # a later file that loads those results stops on Octave's error (ramst_pf_controlled_paths_check.mod reads ..._ssa7_results.mat); JDyn used
+    # to skip the statement and the checks after it and report the file as run
+    write(joinpath(d, "cpload.mod"), replace(src, "SOLVE_ALGO" => "4") * "\nS7 = load('cplin/Output/cplin_results.mat');\n")
+    e = try; Logging.with_logger(Logging.NullLogger()) do; JDyn.dynare(joinpath(d, "cpload.mod")); end; nothing; catch err; err; end
+    @test e !== nothing && occursin("load: unable to find file cplin/Output/cplin_results.mat", errtext(e))
 end
 
 @testset "m1: fminsearch / fminunc / fmincon from MATLAB code are the Octave ports; lsqnonlin is refused" begin

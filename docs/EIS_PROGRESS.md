@@ -144,3 +144,28 @@ Written during the acceptance-sweep PAUSE (no execution yet; to be run after RES
 - Not done: pydyn's "loglinear: residual test redone in complex" (the 26 check is before the Jacobian, as resol.m); pydyn's reply note
   (claude/pydyn-reply-to-jdyn-16dec-am.md) was not available locally, so that item was not checked against it.
 - Tests: test/test_complex.jl with test/ref_complex (cplx1.mod, cplx2.mod; make_ref.m produces octave_info.mat, to run after RESUME).
+- After RESUME: make_ref.m run under Octave 8.4 (octave_info.mat); test_complex.jl 17/17 in Octave mode and in the default mode.
+
+## stack_solve_algo=7 with controlled paths (added to the round by Jacob, 16 Dec 10:56)
+
+Sweep on 0bf9e24: deterministic_simulations/ramst_pf_controlled_paths_ssa7 refused ("... with stack_solve_algo=7 (solve_stacked_problem.m's
+controlled_paths_wrapper) is not ported"), ramst_pf_controlled_paths_check WRONG (exo_simul 0.566 away).
+- (a) Ported: `_pf_solve_stacked_problem` (src/perfect_foresight.jl) runs solve_stacked_problem.m's third branch. The unknowns z take, in each
+  controlled period, the endogenized exogenous values in the exogenized endogenous places; `controlled_paths_wrapper` (put z into the exogenous
+  paths, the controlled values into y, `perfect_foresight_problem`, then `controlled_paths_substitute_stacked_jacobian` = the existing
+  `_pf_cp_substitute`) goes to the round-m1 `_dynare_solve` dispatch with options_.solve_algo; after the solve the exogenous paths are written
+  back and the controlled values put into the endogenous paths; maxerror from the wrapper's residuals at the solver's z (Dynare's `res`).
+  perfect_foresight_solver_core.m's error for linear_approximation + stack_solve_algo=7 + controlled paths added (it was missing).
+- (b) What Dynare does with _results.mat when a run stops: the driver's `save(..._results.mat)` is its last statement and dynare.m only rethrows
+  (no try/catch saving anything), so a run that errors writes no _results.mat (a stale one from an earlier run stays). JDyn already did the same
+  (`save_results_mat` only after the file ran; checked: a refused run leaves none). The WRONG verdict came from the next file instead:
+  `S7 = load('..._ssa7_results.mat')` on a missing file was an `Unsupported` statement, which JDyn's MATLAB layer skips (the variable tainted),
+  so the check skipped its `if ... error(...)` tests and reported the file as run, with the steady-state exo_simul. Fixed: under dynare() a
+  `load` of a missing file (function and command forms) is Octave's error "load: unable to find file <name>", which stops the file as in
+  Dynare; while a file is only loaded (no execution) it stays `Unsupported` (the file may be written by a run that has not happened yet).
+- Evidence: the four ids in one call (ACCEPT_TAG=eis, /home/claude/accept_eis_before, run on the port): 4 match, all bit-identical. Reproduced
+  the check problem (ssa7 made to refuse, then the check): before the fix the check ran "ok" with exo_simul all ones; after it the check
+  stops on "load: unable to find file ramst_pf_controlled_paths_ssa7/Output/...".
+- Tests: test_m1.jl "stack_solve_algo=7 with controlled paths": test/ref_m1/pf/cp7 (cp7.mod = the ssa7 test with solve_algo=a; make_ref.m;
+  octave_cp7.mat) for solve_algo 0 1 2 3 4 9, endo_simul and exo_simul bit for bit; the linear_approximation error with Octave's message and no
+  _results.mat; the load error (28/28).
