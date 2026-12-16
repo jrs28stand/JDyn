@@ -525,6 +525,11 @@ end
     m = estload("est_ur")
     @test_throws JDyn.EstimationError Estimation(m; diffuse_filter=true, lik_init=2)
     @test_throws JDyn.EstimationError Estimation(m; order=4)                         # nonlinear filters run up to order 3 (r3)
+    # samplers that are not ported (online/Liu-West: excluded by decision; DIME) are refused when the estimation is built, before any mode search
+    for psm in ("online", "dime_mcmc")
+        e = try Estimation(m; posterior_sampling_method=psm); nothing catch err; err end
+        @test e isa JDyn.EstimationError && occursin("posterior_sampling_method=$psm", e.msg)
+    end
     @test_throws JDyn.EstimationError Estimation(estload("est_nk"); prefilter=1)       # non-zero steady state of piobs, robs
     @test JDyn.check_prefilter(Estimation(estload("est_nk", 3)))
     @test_throws JDyn.EstimationError Estimation(m; kalman_algo=5)

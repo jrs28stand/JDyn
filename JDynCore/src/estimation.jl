@@ -782,6 +782,11 @@ function Estimation(m::Model; data=nothing, allow_unsupported::Bool=false, state
         throw(EstimationError("the mh_tune_jscale and mh_jscale options are incompatible"))
     end
     get(opts, "posterior_sampling_method", "random_walk_metropolis_hastings") == "slice" && opts["prior_trunc"] == 0 && (opts["prior_trunc"] = 1e-10)
+    # a sampler that is not ported (online/Liu-West, excluded by decision; DIME) is refused here, before the mode search: Dynare always
+    # goes on to it after the mode (dynare_estimation_1.m l.417/493), so stopping later only wastes the mode search (order 3: hours)
+    let psm = get(opts, "posterior_sampling_method", "random_walk_metropolis_hastings")
+        psm isa AbstractString && haskey(_NOT_PORTED, psm) && throw(EstimationError("posterior_sampling_method=$psm: $(_NOT_PORTED[psm])"))
+    end
     opts["estimate_initial_states_endogenous_prior"] = _est_flag(opts["estimate_initial_states_endogenous_prior"])
     if opts["estimate_initial_states_endogenous_prior"]
         # dynare_estimation_init.m lines 95-107
