@@ -718,6 +718,12 @@ function Estimation(m::Model; data=nothing, allow_unsupported::Bool=false, state
             opts[sel[string(v)]] = true                  # written only when one of the consider_* options is given
             continue
         end
+        if k == "k_order_solver"
+            # options_.k_order_solver (the global flag the preprocessor leaves set after a stoch_simul of order >= 3, or the option itself): the
+            # order-2 reduced form of a nonlinear filter then comes from the k-order library (nonlinear_estimation.jl, _nl_reduced_form)
+            opts[k] = _est_flag(v)
+            continue
+        end
         if k == "analytic_derivation"
             # src/analytic_derivation.jl: the analytic score for the optimisers that use a gradient (mode_compute 3, 4, 5, 101) and the
             # analytic Hessian at the mode (analytic_Hessian = 'full', dynare_estimation_1.m)

@@ -23,6 +23,40 @@ function _simulate1!(out, ghx, ghu, shocks, ys, ov, sv, y0)    # function barrie
 end
 
 """
+Octave mode: simult_.m at order 2 as Octave computes it: per period `constant + ghx*yhat + ghu*epsilon + abcOut1 + abcOut2 + abcOut3` (left to
+right) with the three Kronecker products of Dynare's A_times_B_kronecker_C MEX file (`.5*ghxx`, `.5*ghuu`, `ghxu`) and Octave's matrix-vector
+products; with pruning the second state `y__` follows the first-order recursion as in simult_.m. Returns the (T, n) levels after the initial value.
+"""
+function _simulate2_octave(ghx, ghu, ghxx, ghxu, ghuu, ghs2, shocks, ys, ov, sv, y0, pruning)
+    n = length(ys); T = size(shocks, 1)
+    constant = ys[ov] .+ 0.5 .* ghs2
+    gxx5 = 0.5 .* ghxx; guu5 = 0.5 .* ghuu
+    y = zeros(n, T + 1)
+    y[:, 1] = y0
+    ysv = ys[sv]
+    y__ = copy(y0)
+    mv(A, x) = vec(omtimes(A, reshape(x, :, 1)))
+    for i in 2:T+1
+        eps = shocks[i-1, :]
+        yhat = y[sv, i-1] .- ysv
+        if pruning
+            yhat1 = y__[sv] .- ysv
+            abc1 = vec(mex_call("A_times_B_kronecker_C", 1, gxx5, yhat1)[1])
+            abc3 = vec(mex_call("A_times_B_kronecker_C", 1, ghxu, yhat1, eps)[1])
+            abc2 = vec(mex_call("A_times_B_kronecker_C", 1, guu5, eps)[1])
+            y[ov, i] = constant .+ mv(ghx, yhat) .+ mv(ghu, eps) .+ abc1 .+ abc2 .+ abc3
+            y__[ov] = ys[ov] .+ mv(ghx, yhat1) .+ mv(ghu, eps)
+        else
+            abc1 = vec(mex_call("A_times_B_kronecker_C", 1, gxx5, yhat)[1])
+            abc2 = vec(mex_call("A_times_B_kronecker_C", 1, guu5, eps)[1])
+            abc3 = vec(mex_call("A_times_B_kronecker_C", 1, ghxu, yhat, eps)[1])
+            y[ov, i] = constant .+ mv(ghx, yhat) .+ mv(ghu, eps) .+ abc1 .+ abc2 .+ abc3
+        end
+    end
+    permutedims(y[:, 2:end])
+end
+
+"""
 Octave mode: simult_.m at order 1 as Octave computes it: deviations from the steady state, epsilon = ghu*ex' (dgemm),
 y(order_var, t) = ghx*yhat + epsilon(:, t-1) (dgemv), the steady state added at the end (bsxfun).
 """
@@ -95,6 +129,11 @@ function simulate(dr::AbstractDict, shocks::AbstractMatrix; order=nothing, pruni
         return out
     end
     ghxx, ghxu, ghuu, ghs2 = dr["ghxx"], dr["ghxu"], dr["ghuu"], vec(dr["ghs2"])
+    if order == 2 && octave_exact() && !isempty(sv) && mex_available()
+        return _simulate2_octave(Matrix{Float64}(ghx_), Matrix{Float64}(ghu_), Matrix{Float64}(ghxx), Matrix{Float64}(ghxu),
+                                 Matrix{Float64}(ghuu), Vector{Float64}(ghs2), Matrix{Float64}(shocks), Vector{Float64}(ys),
+                                 Vector{Int}(ov), Vector{Int}(sv), Vector{Float64}(y0), pruning)
+    end
     if order == 2
         cst = ys[ov] .+ 0.5 .* ghs2
         x = y0[sv] - ys[sv]

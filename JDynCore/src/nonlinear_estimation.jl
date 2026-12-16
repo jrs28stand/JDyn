@@ -386,6 +386,10 @@ end
 
 Dynare's `non_linear_dsge_likelihood` with the layout of `_dsge_likelihood`.
 """
+# The last run of a nonlinear filter in this process, `(LIK, rf)` (diagnostics and tests; `nothing` before the first).
+const _NL_LAST = Ref{Any}(nothing)
+nl_last_run() = _NL_LAST[]
+
 function _nonlinear_dsge_likelihood(est::Estimation, theta::AbstractVector; bounds=(est.lb, est.ub), with_lik=false, rf_out=nothing)
     o = est.options
     nl::NLSetup = o["nl"]
@@ -433,6 +437,7 @@ function _nonlinear_dsge_likelihood(est::Estimation, theta::AbstractVector; boun
         rethrow()
     end
     o["nl_last"] = (LIK=LIK, rf=rf)                      # the last filter run (diagnostics, tests)
+    _NL_LAST[] = o["nl_last"]
     haskey(o, "nl_record") && push!(o["nl_record"], LIK)   # est.options["nl_record"] = Float64[] records every filter run (tests)
     cplx && return reject(46, 0.1, "the likelihood is complex (info 46)")
     isnan(LIK) && return reject(45, 0.1, "the likelihood is NaN (info 45)")

@@ -252,10 +252,14 @@ function _smoother_multivariate(T, Z, R, Q, H, Pinf1, Pstar1, Y, di, nk, kalman_
     qvec = ndims(Q) == 3
     Qv = Q
     qvec && (Q = Qv[:, :, 1])
-    QQ = R * Q * R'
-    QRt = Q * R'
-    QQ_at(t) = qvec ? R * Qv[:, :, t+1] * R' : QQ
-    QRt_at(t) = qvec ? Qv[:, :, t] * R' : QRt
+    # Octave mode: `R*Q*transpose(R)` and `Q*transpose(R)` as Octave's dgemm sequence (the first divergence of the smoother of SW_2007:
+    # QQ differed from Octave's in the last bit in 426 of 1600 entries and every P(t+1) inherited it)
+    QQp(Rm, Qm) = octave_exact() ? _sm(_sm(Rm, Qm), Rm; tb=true) : Rm * Qm * Rm'
+    QRtp(Qm, Rm) = octave_exact() ? _sm(Qm, Rm; tb=true) : Qm * Rm'
+    QQ = QQp(R, Q)
+    QRt = QRtp(Q, R)
+    QQ_at(t) = qvec ? QQp(R, Qv[:, :, t+1]) : QQ
+    QRt_at(t) = qvec ? QRtp(Qv[:, :, t], R) : QRt
     a0 = a_zero === nothing ? zeros(mm) : Vector{Float64}(a_zero)
     P0 = P0 === nothing ? copy(Pstar1) : copy(P0)             # estimated initial states: the period-0 state has no uncertainty
     a_pred === nothing || (a[:, 1] = a_pred)
@@ -524,10 +528,12 @@ function _smoother_univariate(T, Z, R, Q, Hd, Pinf1, Pstar1, Y, di, nk, kalman_t
     Qv = Q
     qvec && (Q = Qv[:, :, 1])
     qvec && want_decomp && throw(SmootherError("filter_decomposition with heteroskedastic_filter is not implemented"))
-    QQ = R * Q * R'
-    QRt = Q * R'
-    QQ_at(t) = qvec ? R * Qv[:, :, t+1] * R' : QQ
-    QRt_at(t) = qvec ? Qv[:, :, t] * R' : QRt
+    QQp(Rm, Qm) = octave_exact() ? _sm(_sm(Rm, Qm), Rm; tb=true) : Rm * Qm * Rm'      # as in the multivariate smoother above
+    QRtp(Qm, Rm) = octave_exact() ? _sm(Qm, Rm; tb=true) : Qm * Rm'
+    QQ = QQp(R, Q)
+    QRt = QRtp(Q, R)
+    QQ_at(t) = qvec ? QQp(R, Qv[:, :, t+1]) : QQ
+    QRt_at(t) = qvec ? QRtp(Qv[:, :, t], R) : QRt
     a_pred === nothing || (a1[:, 1] = a_pred)
     ainit = a_zero === nothing ? a1[:, 1] : Vector{Float64}(a_zero)
     Pinit = copy(Pstar1)

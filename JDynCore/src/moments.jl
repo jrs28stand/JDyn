@@ -307,13 +307,13 @@ end
 function _compute_variance_decomposition(R::Rules, Sigma, o, A, aa, ghu_s, stationary, idx_stat, nvars, var_stationary)
     R.nexo == 1 && return ones(size(R.ghu, 1), 1)         # compute_variance_decomposition.m: ones(size(ghu,1),1), all endo_nbr rows, not only the requested ones
     cs = get_lower_cholesky_covariance(Sigma; add_tiny=o["add_tiny_number_to_cholesky"])
-    b1 = ghu_s * cs
-    b2 = R.ghu[idx_stat, :] * cs
+    b1 = _om(ghu_s, cs)
+    b2 = _om(R.ghu[idx_stat, :], cs)
     out = fill(NaN, nvars, R.nexo)
     total = zeros(length(stationary))
     for i in 1:R.nexo
-        Vx, _ = lyapunov_symm(A, b1[:, i] * b1[:, i]'; qz_criterium=o["qz_criterium"], complex_threshold=o["lyapunov_complex_threshold"])
-        vx2 = diag(aa * Vx * aa' + b2[:, i] * b2[:, i]')
+        Vx, _ = lyapunov_symm(A, _om(b1[:, i:i], permutedims(b1[:, i:i])); qz_criterium=o["qz_criterium"], complex_threshold=o["lyapunov_complex_threshold"])
+        vx2 = diag(_om3t(aa, Vx, aa) + _om(b2[:, i:i], permutedims(b2[:, i:i])))
         out[stationary, i] .= vx2
         total .+= vx2
     end
@@ -375,6 +375,12 @@ function conditional_variance_decomposition(m, dr, steps; var_list=nothing, Sigm
     cvd, cvd_me
 end
 
+# Octave evaluates a*b*c' left to right with dgemm (transpose flag for c'); Julia's generic products differ in the last bit
+# (traced on AIM/fs2000_b1L1L: th_autocovariances' v = aa*V*aa' + bb*Sigma*bb' and compute_variance_decomposition's vx2).
+_om(a, b) = (octave_exact() && eltype(a) == Float64 && eltype(b) == Float64 && !isempty(a) && !isempty(b)) ? omtimes(Matrix{Float64}(a), b isa AbstractVector ? Vector{Float64}(b) : Matrix{Float64}(b)) : a * b
+_om3t(a, b, c) = (octave_exact() && eltype(a) == Float64 && eltype(b) == Float64 && eltype(c) == Float64 && !isempty(a) && !isempty(b) && !isempty(c)) ?
+    omtimes(omtimes(Matrix{Float64}(a), Matrix{Float64}(b)), Matrix{Float64}(c); tb=true) : a * b * c'
+
 "th_autocovariances.m at first order. Returns (gamma, stationary positions)."
 function _th_autocovariances(R::Rules, Sigma, ivar, o)
     nar = o["ar"]
@@ -393,7 +399,7 @@ function _th_autocovariances(R::Rules, Sigma, ivar, o)
     idx_stat = inv[ivar]
     Vx = nothing
     if !filtered
-        Vx, u = lyapunov_symm(A, ghu_s * Sigma * ghu_s'; qz_criterium=o["qz_criterium"], complex_threshold=o["lyapunov_complex_threshold"])
+        Vx, u = lyapunov_symm(A, _om3t(ghu_s, Sigma, ghu_s); qz_criterium=o["qz_criterium"], complex_threshold=o["lyapunov_complex_threshold"])
         if size(u, 2) > 0
             x = abs.(ghx_ * u)
             stationary = findall(vec(all(x[inv[ivar], :] .< o["schur_vec_tol"]; dims=2)))
@@ -423,18 +429,18 @@ function _th_autocovariances(R::Rules, Sigma, ivar, o)
     bb = ghu_[idx_stat, :]
     if !filtered
         v = fill(NaN, nvar, nvar)
-        v[stationary, stationary] .= aa * Vx * aa' + bb * Sigma * bb'
+        v[stationary, stationary] .= _om3t(aa, Vx, aa) + _om3t(bb, Sigma, bb)
         v[abs.(v) .< 1e-12] .= 0.0
         gamma[1] = v
         if nar > 0
-            vxy = A * Vx * aa' + ghu_s * Sigma * bb'
+            vxy = _om3t(A, Vx, aa) + _om3t(ghu_s, Sigma, bb)
             sy = _sqrt_nan(diag(v))[stationary]
             sy = sy * sy'
             for i in 1:nar
                 g = fill(NaN, nvar, nvar)
-                g[stationary, stationary] .= (aa * vxy) ./ sy
+                g[stationary, stationary] .= _om(aa, vxy) ./ sy
                 gamma[i+1] = g
-                vxy = A * vxy
+                vxy = _om(A, vxy)
             end
         end
         if !(o["nodecomposition"] == true) && R.nexo > 0 && !isempty(stationary)
@@ -818,13 +824,15 @@ end
 function _simulated_vd_me!(res, ME, ys, drop, o, s2, zero_)
     ydrop = ME.shock_mat[drop+1:end, ME.iobs]
     y_ME = ys[:, ME.isub] .+ ydrop
-    y_ME = get_filtered_time_series(y_ME, vec(sum(y_ME; dims=1)) ./ size(y_ME, 1), o)
-    y_me_only = get_filtered_time_series(ydrop, vec(sum(ydrop; dims=1)) ./ size(ydrop, 1), o)
-    s2_ME = vec(sum(y_ME .* y_ME; dims=1)) ./ size(y_ME, 1)
+    # Octave mode: mean/var are sequential sums (Julia's sum(; dims=1) reorders the additions; first_spec: 1.4e-14 in variance_decomposition_ME)
+    colmean(x) = octave_exact() ? _ocolmean(Matrix{Float64}(x)) : vec(sum(x; dims=1)) ./ size(x, 1)
+    y_ME = get_filtered_time_series(y_ME, colmean(y_ME), o)
+    y_me_only = get_filtered_time_series(ydrop, colmean(ydrop), o)
+    s2_ME = colmean(y_ME .* y_ME)
     zME = ME.isub[findall(<(1e-10), abs.(sqrt.(s2_ME)))]
     vd = res.variance_decomposition[ME.isub, :] .* (s2[ME.isub] ./ s2_ME)
     n = size(y_me_only, 1)
-    var1(x) = vec(sum((x .- sum(x; dims=1) ./ n) .^ 2; dims=1)) ./ (n - 1)
+    var1(x) = octave_exact() ? _ocolvar(Matrix{Float64}(x)) : vec(sum((x .- sum(x; dims=1) ./ n) .^ 2; dims=1)) ./ (n - 1)
     out = hcat(vd, var1(y_me_only) ./ s2_ME .* 100.0)
     zv = zero_
     both = [i for (i, p) in enumerate(ME.isub) if p in zv && p in zME]
@@ -833,6 +841,36 @@ function _simulated_vd_me!(res, ME, ys, drop, o, s2, zero_)
     out[only_var, 1:end-1] .= 0.0
     out[only_var, end] .= 1.0
     res.variance_decomposition_me = out
+end
+
+"Octave's `mean(x)` of the columns of a matrix: the sequential sum over the rows divided by the number of rows."
+function _ocolmean(x::AbstractMatrix{Float64})
+    n = size(x, 1)
+    out = zeros(size(x, 2))
+    for c in 1:size(x, 2)
+        t = 0.0
+        for i in 1:n
+            t += x[i, c]
+        end
+        out[c] = t / n
+    end
+    out
+end
+
+"Octave's `var(x)` of the columns of a matrix: `sumsq(x - mean(x)) / (n - 1)` with sequential sums."
+function _ocolvar(x::AbstractMatrix{Float64})
+    n = size(x, 1)
+    mu = _ocolmean(x)
+    out = zeros(size(x, 2))
+    for c in 1:size(x, 2)
+        t = 0.0
+        for i in 1:n
+            d = x[i, c] - mu[c]
+            t += d * d
+        end
+        out[c] = t / (n - 1)
+    end
+    out
 end
 
 function _simulated_vd(m, dr, shocks, ivar, drop, o, s2, zero_idx; y0=nothing)
@@ -851,6 +889,13 @@ function _simulated_vd(m, dr, shocks, ivar, drop, o, s2, zero_idx; y0=nothing)
         tmp[:, iv] .= tmp[:, iv] * chol_S
         # disp_moments.m: every one-shock simulation starts from the same y0 as the simulation itself (M_.endo_histval, else the steady state)
         yo = simulate(_as_dr(dr), tmp; order=o["order"], pruning=o["pruning"] == true, y0=y0)[drop+1:end, ivar]
+        if octave_exact()
+            # Octave's mean and var: sequential column sums (`sum`, `sumsq` loops), not Julia's reordered `sum(; dims=1)`; the first
+            # divergence of the variance decomposition of decision_rules/k_order/fs2000k3_m (22 entries up to 1.7e-13)
+            yo = get_filtered_time_series(yo, _ocolmean(yo), o)
+            out[:, j] .= _ocolvar(yo) ./ s2 .* 100.0
+            continue
+        end
         yo = get_filtered_time_series(yo, vec(sum(yo; dims=1)) ./ size(yo, 1), o)
         mu = sum(yo; dims=1) ./ size(yo, 1)
         out[:, j] .= vec(sum((yo .- mu) .^ 2; dims=1)) ./ (size(yo, 1) - 1) ./ s2 .* 100.0

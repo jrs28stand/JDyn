@@ -1,0 +1,50 @@
+This patch to Dynare 7.2's mex/sources/libkorder/utils/thread_pool.cc (applied by build.sh to a copy of the file, which build.sh compiles in
+place of the original) makes the order in which the thread pool starts the jobs of a group deterministic.
+
+Dynare's thread pool keeps the jobs of a group in a `std::map<job*, status>`, so the pool starts them in the order of the jobs' ADDRESSES.
+The jobs are heap objects (make_unique, one per Faa di Bruno term), and every job adds its term into the same output tensor, so the order
+in which floating-point terms are summed depends on how malloc happens to hand out the chunks: the solution of the k-order solver
+(oo_.dr.g_1 ... g_3, ghxx ..., any order >= 2) varies in the last bits from one run, library build and process to another (measured: the
+same library on the same inputs gives 12 to 16 differing entries of g_1 in successive runs). In Octave's process the chunks come out in
+the REVERSE of the order the jobs were created in (LIFO reuse of the chunks the previous group freed), and the solution of Octave 8.4
+(fs2000k3_m, order 3: g_0 ... g_3, all ghx..., 0 of ~700 entries differ) is reproduced bit for bit by running the jobs in reverse creation order.
+Keying the map by the reverse creation index does that, independently of the heap.
+
+--- a/thread_pool.cc
++++ b/thread_pool.cc
+@@ -45,7 +45,7 @@
+ std::mutex global_mut;                   // Protects the modification of the variables below
+ std::condition_variable_any thread_cv;   // Threads wait on this one
+ std::condition_variable_any director_cv; // The director waits on this one
+-std::map<job*, status> job_group_status;
++std::map<std::pair<size_t, job*>, status> job_group_status;
+ std::mutex job_group_mut; // Shared by jobs in the job group
+ 
+ std::vector<std::jthread> threads;
+@@ -100,10 +100,10 @@
+       status* selected_job_status;
+ 
+       auto pick_job = [&selected_job, &selected_job_status] {
+-        for (auto& [job, job_status] : job_group_status)
++        for (auto& [jkey, job_status] : job_group_status)
+           if (job_status == status::waiting)
+             {
+-              selected_job = job;
++              selected_job = jkey.second;
+               selected_job_status = &job_status;
+               job_status = status::ongoing;
+               return true;
+@@ -145,8 +145,12 @@
+ 
+   std::unique_lock lk {global_mut};
+ 
++  size_t seq {0};
+   for (auto& job : job_group)
+-    job_group_status.try_emplace(job.get(), status::waiting);
++    {
++      job_group_status.try_emplace({job_group.size() - 1 - seq, job.get()}, status::waiting);
++      seq++;
++    }
+ 
+   thread_cv.notify_all();
+ 
