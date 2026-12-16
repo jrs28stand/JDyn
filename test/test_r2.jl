@@ -57,13 +57,18 @@ end
             @test !isempty(ws.oo_.dr["g_7"]) && all(isfinite, ws.oo_.dr["g_7"])
         end
         @testset "order 6 welfare (optimal_policy/neo_growth_k_order, ramsey)" begin
-            prev = JDyn.JDynCore.set_octave_exact!(true)     # the reference value is Octave's stream, with its BLAS where available
-            d = mktempdir()                                  # the Ramsey file reads the results of the first one
-            ws = run_copy("optimal_policy/neo_growth_k_order.mod"; extra=["optimal_policy/neo_growth_common.inc"], d)
-            @test haskey(ws.oo_.dr, "g_6")
-            ws = run_copy("optimal_policy/neo_growth_ramsey_k_order.mod"; extra=["optimal_policy/neo_growth_ramsey_common.inc"], d)
-            pov = ws.oo_.planner_objective_value
-            JDyn.JDynCore.set_octave_exact!(prev)
+            prev = JDyn.JDynCore._OCTAVE_EXACT[]
+            local pov
+            try
+                JDyn.JDynCore.set_octave_exact!(true)        # the reference value is Octave's stream, with its BLAS where available
+                d = mktempdir()                              # the Ramsey file reads the results of the first one
+                ws = run_copy("optimal_policy/neo_growth_k_order.mod"; extra=["optimal_policy/neo_growth_common.inc"], d)
+                @test haskey(ws.oo_.dr, "g_6")
+                ws = run_copy("optimal_policy/neo_growth_ramsey_k_order.mod"; extra=["optimal_policy/neo_growth_ramsey_common.inc"], d)
+                pov = ws.oo_.planner_objective_value
+            finally
+                JDyn.JDynCore.set_octave_exact!(prev)        # restored even on error (a leaked Octave mode broke test_r3)
+            end
             tol = JDyn.JDynCore.ref_available() ? 1e-7 : 1.0                      # the simulated mean depends on the rounding of the stream
             @test isapprox(pov.unconditional, 128.06553392902208; atol=tol)             # Dynare 7.2 / Octave 8.4
             @test isapprox(pov.conditional.zero_initial_multiplier, 126.82429131; atol=1e-7)   # not simulated

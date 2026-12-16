@@ -764,7 +764,7 @@ function evaluate_planner_objective(m::Model, dr=nothing; order=nothing, u=nothi
         W_SS, W_0 = Wq(yss), Wq(y0)
     else
         W_0, W_SS, EW = _welfare_k_order(m, dr, order, params, Sigma, beta, po, nstatic, nspred, cnt, histval, u, rng, periods, drop,
-                                         pruning, ramsey, replicate_dynare_bugs)
+                                         pruning, ramsey, replicate_dynare_bugs; exo_simul_empty=exo_simul_empty)
     end
     out = ramsey ? PlannerObjectiveValue(EW, (zero_initial_multiplier=Float64(W_0), steady_initial_multiplier=Float64(W_SS))) :
                    PlannerObjectiveValue(EW, Float64(W_SS))
@@ -777,7 +777,7 @@ evaluate_planner_objective.m, `options_.order > 2 && ~options_.discretionary_pol
 (the welfare's own derivatives, appended to the rule's folded tensors) and `k_order_mean` (the simulated mean and the conditional welfare).
 """
 function _welfare_k_order(m, dr, order, params, Sigma, beta, po, nstatic, nspred, cnt, histval, u, rng, periods, drop, pruning, ramsey,
-                          replicate_dynare_bugs)
+                          replicate_dynare_bugs; exo_simul_empty::Bool=false)
     so = stoch_options(m)
     pruning === nothing && (pruning = get(so, "pruning", false) == true)
     ramsey || throw(OptimalPolicyError("The considered model must be a Ramsey-typed model !"))      # k_order_welfare.cc
