@@ -93,7 +93,8 @@ end
     end
     # options and refusals
     # mode_compute=1 (the optim package's fmincon, active-set) is ported: test_r4.jl
-    @test_throws JDyn.EstimationError JDyn.posterior_mode(est; mode_compute=6)
+    # mode_compute=6 (gmhmaxlik) is ported since m3 (test_m3.jl); an unknown mode_compute is refused
+    @test_throws JDyn.EstimationError JDyn.posterior_mode(est; mode_compute=12)
     # an optim key the optimiser does not use is warned about, not refused (Dynare ignores it)
     @test JDyn.posterior_mode(JDyn.Estimation(m; optim_opt="'NumgradEpsilon',1e-6"); mode_compute=8, maxiter=1) isa Any
     @test_throws JDyn.EstimationError JDyn.posterior_mode(JDyn.Estimation(m; optim_opt="'Hessian',3"); mode_compute=5)

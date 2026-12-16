@@ -279,7 +279,7 @@ end
     m = smoload("smo_ur", 1)
     @test_throws JDyn.SmootherError JDyn.smooth(m; diffuse_filter=false)                    # unit roots need the diffuse filter
     @test_throws JDyn.SmootherError JDyn.smooth(m; no_such_option=1)
-    @test_throws JDyn.SmootherError JDyn.smooth(m; lik_init=4, diffuse_filter=false)
+    @test_throws JDyn.SmootherError JDyn.smooth(m; lik_init=6, diffuse_filter=false)              # lik_init 4 and 5 are implemented since m3
     @test_throws JDyn.SmootherError JDyn.smooth(m; first_obs=80, nobs=20)
     @test_throws JDyn.SmootherError JDyn.smooth(m; lik_init=2, diffuse_filter=true)         # contradictory
     @test_throws JDyn.SmootherError JDyn.smooth(smoload("smo_fs", 4); prefilter=1)           # non-zero steady state of the observables
