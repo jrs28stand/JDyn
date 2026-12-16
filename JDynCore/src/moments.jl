@@ -835,6 +835,36 @@ function _simulated_vd_me!(res, ME, ys, drop, o, s2, zero_)
     res.variance_decomposition_me = out
 end
 
+"Octave's `mean(x)` of the columns of a matrix: the sequential sum over the rows divided by the number of rows."
+function _ocolmean(x::AbstractMatrix{Float64})
+    n = size(x, 1)
+    out = zeros(size(x, 2))
+    for c in 1:size(x, 2)
+        t = 0.0
+        for i in 1:n
+            t += x[i, c]
+        end
+        out[c] = t / n
+    end
+    out
+end
+
+"Octave's `var(x)` of the columns of a matrix: `sumsq(x - mean(x)) / (n - 1)` with sequential sums."
+function _ocolvar(x::AbstractMatrix{Float64})
+    n = size(x, 1)
+    mu = _ocolmean(x)
+    out = zeros(size(x, 2))
+    for c in 1:size(x, 2)
+        t = 0.0
+        for i in 1:n
+            d = x[i, c] - mu[c]
+            t += d * d
+        end
+        out[c] = t / (n - 1)
+    end
+    out
+end
+
 function _simulated_vd(m, dr, shocks, ivar, drop, o, s2, zero_idx; y0=nothing)
     Sigma = m.Sigma_e
     nexo = size(Sigma, 1)
@@ -851,6 +881,13 @@ function _simulated_vd(m, dr, shocks, ivar, drop, o, s2, zero_idx; y0=nothing)
         tmp[:, iv] .= tmp[:, iv] * chol_S
         # disp_moments.m: every one-shock simulation starts from the same y0 as the simulation itself (M_.endo_histval, else the steady state)
         yo = simulate(_as_dr(dr), tmp; order=o["order"], pruning=o["pruning"] == true, y0=y0)[drop+1:end, ivar]
+        if octave_exact()
+            # Octave's mean and var: sequential column sums (`sum`, `sumsq` loops), not Julia's reordered `sum(; dims=1)`; the first
+            # divergence of the variance decomposition of decision_rules/k_order/fs2000k3_m (22 entries up to 1.7e-13)
+            yo = get_filtered_time_series(yo, _ocolmean(yo), o)
+            out[:, j] .= _ocolvar(yo) ./ s2 .* 100.0
+            continue
+        end
         yo = get_filtered_time_series(yo, vec(sum(yo; dims=1)) ./ size(yo, 1), o)
         mu = sum(yo; dims=1) ./ size(yo, 1)
         out[:, j] .= vec(sum((yo .- mu) .^ 2; dims=1)) ./ (size(yo, 1) - 1) ./ s2 .* 100.0
