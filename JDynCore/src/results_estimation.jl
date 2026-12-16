@@ -167,6 +167,8 @@ function _estimation_kwargs(ws, user)
         o isa AbstractDict && union!(stmt, String.(keys(o)))
     end
     allowed = union(_HONOURED_EST, _COSMETIC_EST, stmt, Set(String.(collect(user))))
+    # order 2 and 3: options_.pruning and options_.particle.pruning set by MATLAB lines before the statement are read by the filters
+    _opti(ws, "order", 1) in (2, 3) && union!(allowed, ("pruning", "particle.pruning"))
     kw = Dict{Symbol,Any}()
     for (k, v) in flat
         (k in allowed && !(k in _SMOOTHER_OPTS) && k != "frequentist_smoother") || continue

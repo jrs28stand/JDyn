@@ -108,6 +108,8 @@ function particle_options(raw::AbstractDict)
             po.initialization = Int(v)
         elseif sub == "particle_filter_options"
             pfo = v
+        elseif sub == "pruning"
+            po.pruning = _est_flag(v)
         elseif sub == "status"
         elseif split(sub, ".")[1] in ("resampling", "proposal_approximation", "distribution_approximation", "cpf_weights_method")
         else

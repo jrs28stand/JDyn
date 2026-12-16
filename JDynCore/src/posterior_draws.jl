@@ -177,7 +177,7 @@ const POSTERIOR_DRAWS_FILE_MB = Ref(100.0)           # select_posterior_draws.m:
 `select_posterior_draws`: writes `<fname>/metropolis/<fname>_posterior_draws<k>.mat` for the `size(P, 1)` draws (rows of `P`); the old files are
 deleted first. Returns the files written.
 """
-function write_posterior_draws!(ws, est::Estimation, P::AbstractMatrix{<:Real}; bugs::Bool=_optb(ws, "replicate_dynare_bugs", false))
+function write_posterior_draws!(ws, est::Estimation, P::AbstractMatrix{<:Real}; bugs::Bool=_optb(ws, "replicate_dynare_bugs", false), store_rules::Bool=true)
     m = est.model
     dir = mh_directory(m)
     P = Matrix{Float64}(P)
@@ -185,7 +185,7 @@ function write_posterior_draws!(ws, est::Estimation, P::AbstractMatrix{<:Real}; 
     maxmb = Float64(_optf(ws, "MaximumNumberOfMegaBytes", 111.0))
     dr0 = get(ws.oo_, "dr", nothing)
     drsize = dr0 isa MStruct ? _dr_megabytes(dr0) : 0.0
-    drsize * ns > maxmb && (drsize = 0.0)
+    (drsize * ns > maxmb || !store_rules) && (drsize = 0.0)       # store_rules = false: the order-2 rules are recomputed from the draws
     info = drsize > 0 ? 2 : 1
     ep = _estim_params_pairs(est)
     npar = sum(Int(Dict(ep)[k]) for k in ("nvx", "nvn", "ncx", "ncn", "np"))
