@@ -277,8 +277,12 @@ function sample_mcmc(est::Estimation; method=nothing, replic=nothing, nblocks=no
     # each hold the states at their end: src/mh_session.jl); a vector for all chains or one vector per chain
     snaps = snapshots === nothing ? nothing : (eltype(snapshots) <: Integer ? [Int.(snapshots) for _ in 1:nblocks] : [Int.(s) for s in snapshots])
     snapshot_states = snaps === nothing || kind != :octave ? nothing : [ChainSeeds[] for _ in 1:nblocks]
+    try
     for j in 1:nblocks
         r = chain_rng[j]
+        # Dynare's chains draw from the global stream, which a likelihood evaluation also uses (nonlinear_filter_initialization=2 simulates
+        # the initial state distribution from it): the evaluations inside the chain use the chain's generator
+        kind == :octave && (NL_ACTIVE_STREAM[] = r)
         x = copy(starts[j, :]); lp = lp0[j]
         # Dynare's draws (prior_draw.m: gamrnd/betarnd through randg, replayed from a recording) on Octave's stream
         pdraw = () -> (kind == :octave ? prior_draw_dynare : prior_draw)(est.prior, mlb, mub, r)
@@ -324,6 +328,9 @@ function sample_mcmc(est::Estimation; method=nothing, replic=nothing, nblocks=no
             snapshot_states === nothing || t in snaps[j] || continue
             snapshot_states === nothing || push!(snapshot_states[j], seeds_of(r))
         end
+    end
+    finally
+        NL_ACTIVE_STREAM[] = nothing
     end
     info = Dict{Symbol,Any}(:method => method, :jscale => base, :jscale_vector => Float64.(js), :sampler_options => opts,
                             :feval => vec(sum(neval; dims=2)) ./ max(replic, 1), :new_draws => replic,

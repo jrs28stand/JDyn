@@ -168,7 +168,7 @@ function _estimation_kwargs(ws, user)
     end
     allowed = union(_HONOURED_EST, _COSMETIC_EST, stmt, Set(String.(collect(user))))
     # order 2 and 3: options_.pruning and options_.particle.pruning set by MATLAB lines before the statement are read by the filters
-    _opti(ws, "order", 1) in (2, 3) && union!(allowed, ("pruning", "particle.pruning"))
+    _opti(ws, "order", 1) in (2, 3) && union!(allowed, ("pruning", "particle.pruning", "particle.number_of_particles"))
     kw = Dict{Symbol,Any}()
     for (k, v) in flat
         (k in allowed && !(k in _SMOOTHER_OPTS) && k != "frequentist_smoother") || continue
@@ -675,7 +675,7 @@ function _estimation!(ws::DynareWorkspace, st, var_list, data, seed, options)
         mhm = NaN
         smooth_at = nothing                       # parameter vector of the final smoother, if it runs
         if mc0
-            if mcmc_wanted       # a sampler that needs no mode (slice from the prior mode, SMC)
+            if mcmc_wanted && !nl_mc0       # a sampler that needs no mode (slice from the prior mode, SMC)
                 mc, post, theta = _mcmc_block!(ws, m, est, nothing, vl, seed)
                 # dynare_estimation_1.m: the frequentist smoother runs at the posterior mean (get_posterior_parameters('mean'), also
                 # after an SMC sampler) unless the Bayesian smoother ran over the draws (smoother with mh_replic > 0 or load_mh_file:

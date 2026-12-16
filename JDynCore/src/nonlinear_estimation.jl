@@ -341,6 +341,9 @@ function _octave_cov(x::AbstractMatrix{Float64})
     C ./ (cnt - 1)
 end
 
+# The generator a likelihood evaluation inside an MCMC chain draws the initial-state simulation from (the chain's: Dynare's global stream); nothing outside chains.
+const NL_ACTIVE_STREAM = Ref{Any}(nothing)
+
 """
 `nonlinear_filter_initialization=2` (non_linear_dsge_likelihood.m): `simult(endo_steady_state, dr, M_, options_)` over 5000 periods
 (pruned if `particle.pruning`; shocks `transpose(randn(nxs, 5000))*chol(Sigma_e)` drawn from the run's global random stream, which
@@ -357,7 +360,7 @@ function _nl_simulated_state_variance(est::Estimation, rf::NLReducedForm, dr)
     ex = zeros(periods, size(Q, 1))
     if !isempty(iv)
         U = octave_exact() ? ochol(Q[iv, iv]) : Matrix(cholesky(Symmetric(Q[iv, iv])).U)
-        draws = permutedims(randn(dynare_rng(m), length(iv), periods))
+        draws = permutedims(randn(NL_ACTIVE_STREAM[] === nothing ? dynare_rng(m) : NL_ACTIVE_STREAM[], length(iv), periods))
         ex[:, iv] .= octave_exact() ? omtimes(draws, U) : draws * U
     end
     Int(m.info["maximum_lag"]) == 0 && throw(EstimationError("nonlinear_filter_initialization=2: a model without lagged variables gives a simulation with fewer than 5000 periods (Dynare stops with an index error)"))
