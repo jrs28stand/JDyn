@@ -107,20 +107,42 @@ const _BI = Ref{Int32}      # by-reference Fortran integer
 const _BD = Ref{Float64}
 
 # ------------------------------------------------------------------------------------------ BLAS
+# the operands as the Fortran routines read them: a Matrix{Float64} is passed as it is (BLAS does not write to its inputs), anything else
+# is copied into one
+_rd_dense(A::Matrix{Float64}) = A
+_rd_dense(A::AbstractMatrix{Float64}) = Matrix{Float64}(A)
+_rd_dense(x::Vector{Float64}) = x
+_rd_dense(x::AbstractVector{Float64}) = Vector{Float64}(x)
+
 function _rdgemm(ta::Char, tb::Char, A::AbstractMatrix{Float64}, B::AbstractMatrix{Float64})
-    A = Matrix{Float64}(A); B = Matrix{Float64}(B)
+    A = _rd_dense(A); B = _rd_dense(B)
+    m = ta == 'T' ? size(A, 2) : size(A, 1)
+    n = tb == 'T' ? size(B, 1) : size(B, 2)
+    C = Matrix{Float64}(undef, m, n)          # the reference dgemm with beta = 0 sets C to zero before accumulating (also for k = 0)
+    (m == 0 || n == 0) && return C
+    _rdgemm!(C, ta, tb, A, B)
+end
+
+"""
+`C = op(A) * op(B)` by the reference dgemm (beta = 0) into `C`, for operands with unit row stride (a Matrix or a view of whole columns
+of one, passed with its leading dimension: no copy). `C` must not share memory with `A` or `B`.
+"""
+function _rdgemm!(C::StridedMatrix{Float64}, ta::Char, tb::Char, A::StridedMatrix{Float64}, B::StridedMatrix{Float64})
     m = ta == 'T' ? size(A, 2) : size(A, 1)
     k = ta == 'T' ? size(A, 1) : size(A, 2)
     n = tb == 'T' ? size(B, 1) : size(B, 2)
-    C = zeros(m, n)
+    size(C) == (m, n) || throw(DimensionMismatch("_rdgemm!: C is $(size(C)), op(A) * op(B) is ($m, $n)"))
     (m == 0 || n == 0) && return C
-    ccall(_rsym(:dgemm_), Cvoid, (Ref{UInt8}, Ref{UInt8}, _BI, _BI, _BI, _BD, Ptr{Float64}, _BI, Ptr{Float64}, _BI, _BD, Ptr{Float64}, _BI, Csize_t, Csize_t),
-          UInt8(ta), UInt8(tb), m, n, k, 1.0, A, max(1, size(A, 1)), B, max(1, size(B, 1)), 0.0, C, max(1, m), 1, 1)
+    (stride(A, 1) == 1 && stride(B, 1) == 1 && stride(C, 1) == 1) || throw(ArgumentError("_rdgemm!: operands need unit row stride"))
+    lda = max(1, size(A, 2) > 1 ? stride(A, 2) : size(A, 1)); ldb = max(1, size(B, 2) > 1 ? stride(B, 2) : size(B, 1))
+    ldc = max(1, size(C, 2) > 1 ? stride(C, 2) : size(C, 1))
+    GC.@preserve A B C ccall(_rsym(:dgemm_), Cvoid, (Ref{UInt8}, Ref{UInt8}, _BI, _BI, _BI, _BD, Ptr{Float64}, _BI, Ptr{Float64}, _BI, _BD, Ptr{Float64}, _BI, Csize_t, Csize_t),
+          UInt8(ta), UInt8(tb), m, n, k, 1.0, pointer(A), lda, pointer(B), ldb, 0.0, pointer(C), ldc, 1, 1)
     C
 end
 
 function _rdgemv(t::Char, A::AbstractMatrix{Float64}, x::AbstractVector{Float64})
-    A = Matrix{Float64}(A); x = Vector{Float64}(x)
+    A = _rd_dense(A); x = _rd_dense(x)
     m, n = size(A)
     y = zeros(t == 'T' ? n : m)
     isempty(y) && return y
@@ -560,7 +582,7 @@ end
 # ------------------------------------------------------------------------------------------ dgemm with beta = 1, SLICOT
 "`C + op(A) * op(B)` by the reference `dgemm` with `beta = 1` (each column of C accumulates the products in place, as a Fortran caller such as Dynare's `matmul_add` gets it)."
 function _rdgemm_acc(ta::Char, tb::Char, A::AbstractMatrix{Float64}, B::AbstractMatrix{Float64}, C::AbstractMatrix{Float64})
-    A = Matrix{Float64}(A); B = Matrix{Float64}(B); C = Matrix{Float64}(C)
+    A = _rd_dense(A); B = _rd_dense(B); C = Matrix{Float64}(C)          # C is updated: always a copy
     m = ta == 'T' ? size(A, 2) : size(A, 1)
     k = ta == 'T' ? size(A, 1) : size(A, 2)
     n = tb == 'T' ? size(B, 1) : size(B, 2)

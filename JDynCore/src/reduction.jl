@@ -44,19 +44,55 @@ _rd_log(x) = x > 0 ? log(x) : (x == 0 ? -Inf : NaN)
 
 "`A \\ B` as LAPACK's dgesv (reference LAPACK in Octave mode): `(X, info)`; with a singular `A` (info > 0) B comes back unchanged."
 function _rd_ldiv(A::Matrix{Float64}, B::Matrix{Float64})
+    X = similar(B)
+    info = _rd_ldiv!(X, similar(A), A, B)
+    X, info
+end
+
+"""
+`X = A \\ B` into `X` (same size as `B`), with `LU` (same size as `A`) as the workspace of the factorisation: the same LAPACK calls as
+`_rd_ldiv` (dgetrf on a copy of `A`, dgetrs on a copy of `B`), without allocating them. Returns `info`; a singular `A` leaves `X = B`.
+"""
+function _rd_ldiv!(X::Matrix{Float64}, LU::Matrix{Float64}, A::AbstractMatrix{Float64}, B::AbstractMatrix{Float64})
     n = size(A, 1)
+    copyto!(LU, A)
     if octave_exact()
-        LU, ipiv, info = _rgetrf(A)
-        info != 0 && return copy(B), info
-        X = copy(B); inf2 = Ref{Int32}(0)
+        ipiv = zeros(Int32, n); inf1 = Ref{Int32}(0)
+        ccall(_rsym(:dgetrf_), Cvoid, (_BI, _BI, Ptr{Float64}, _BI, Ptr{Int32}, Ptr{Int32}), n, n, LU, max(1, n), ipiv, inf1)
+        copyto!(X, B)
+        inf1[] != 0 && return Int(inf1[])
+        inf2 = Ref{Int32}(0)
         ccall(_rsym(:dgetrs_), Cvoid, (Ref{UInt8}, _BI, _BI, Ptr{Float64}, _BI, Ptr{Int32}, Ptr{Float64}, _BI, Ptr{Int32}, Csize_t),
-              UInt8('N'), n, size(B, 2), LU, max(1, n), ipiv, X, max(1, n), inf2, 1)
-        return X, 0
+              UInt8('N'), n, size(X, 2), LU, max(1, n), ipiv, X, max(1, n), inf2, 1)
+        return 0
     end
-    F = lu(A; check=false)
-    issuccess(F) ? (F \ B, 0) : (copy(B), 1)
+    F = lu!(LU; check=false)
+    copyto!(X, B)
+    issuccess(F) || return 1
+    ldiv!(F, X)
+    0
 end
 _rd_mul(A, B) = octave_exact() ? omtimes(Matrix{Float64}(A), Matrix{Float64}(B)) : A * B
+
+"""
+`C = A * B` into `C` as `_rd_mul` computes it (Octave mode: `omtimes`, i.e. the reference dgemm for a matrix product, here on the operands
+in place; otherwise Julia's `*`, i.e. `mul!`), for `A` and `B` that are matrices or views of whole columns of one.
+"""
+function _rd_mul!(C::StridedMatrix{Float64}, A::StridedMatrix{Float64}, B::StridedMatrix{Float64})
+    if octave_exact()
+        m, k = size(A); n = size(B, 2)
+        if m > 1 && n > 1 && k > 0                      # omtimes' dgemm case (no scalar or vector operand, nothing empty)
+            _rdgemm!(C, 'N', 'N', A, B)
+        else
+            copyto!(C, omtimes(Matrix{Float64}(A), Matrix{Float64}(B)))
+        end
+    else
+        mul!(C, A, B)
+    end
+    C
+end
+_rd_asmat(A::Matrix{Float64}) = A
+_rd_asmat(A::AbstractMatrix) = Matrix{Float64}(A)
 
 """
     cycle_reduction(A0, A1, A2, tol, max_it; check=false, dynare_call=false, stats=nothing) -> (X, info)
@@ -69,23 +105,29 @@ checked (403 when it exceeds tol). `dynare_call=true`: a residual above tol is a
 """
 function cycle_reduction(A0::AbstractMatrix, A1::AbstractMatrix, A2::AbstractMatrix, tol::Real, max_it::Integer;
                          check::Bool=false, stats=nothing, dynare_call::Bool=false)
-    A0, A1, A2 = Matrix{Float64}(A0), Matrix{Float64}(A1), Matrix{Float64}(A2)
+    A0, A1, A2 = _rd_asmat(A0), _rd_asmat(A1), _rd_asmat(A2)          # read only
     n = size(A0, 1)
     info = (0, 0.0)
+    # the iteration's matrices, updated in place (views of column blocks instead of slices; the same products and solves)
     A02 = hcat(A0, A2)
     Ahat = copy(A1)
     A1i = copy(A1)
+    inv_A02 = similar(A02); LU = similar(A1i)
+    Q0 = similar(A02); Q2 = similar(A02)
+    blk = Matrix{Float64}(undef, n, n)                 # a column block copied out for the norm (as the slice it replaces)
+    c1, c2 = 1:n, n+1:2n
     it = 0
     while true
-        inv_A02, info_inv = _rd_ldiv(A1i, A02)
-        Q0 = _rd_mul(A02[:, 1:n], inv_A02)
-        Q2 = _rd_mul(A02[:, n+1:end], inv_A02)
-        A1i = A1i - Q0[:, n+1:end] - Q2[:, 1:n]
-        A02 = hcat(-Q0[:, 1:n], -Q2[:, n+1:end])
-        Ahat = Ahat - Q2[:, 1:n]
-        crit = _rd_norm1(A02[:, 1:n])
+        info_inv = _rd_ldiv!(inv_A02, LU, A1i, A02)
+        _rd_mul!(Q0, view(A02, :, c1), inv_A02)
+        _rd_mul!(Q2, view(A02, :, c2), inv_A02)
+        A1i .= A1i .- view(Q0, :, c2) .- view(Q2, :, c1)
+        view(A02, :, c1) .= .-view(Q0, :, c1)
+        view(A02, :, c2) .= .-view(Q2, :, c2)
+        Ahat .= Ahat .- view(Q2, :, c1)
+        crit = _rd_norm1(copyto!(blk, view(A02, :, c1)))
         if crit < tol
-            _rd_norm1(A02[:, n+1:end]) < tol && break
+            _rd_norm1(copyto!(blk, view(A02, :, c2))) < tol && break
         elseif it == max_it
             info = (401, _rd_log(_rd_norm1(A1i)))
             break
@@ -122,22 +164,31 @@ end
 """
 function logarithmic_reduction(A::AbstractMatrix, B::AbstractMatrix, C::AbstractMatrix, tol::Real, max_it::Integer;
                                check::Bool=false, stats=nothing)
-    A2, A1, A0 = Matrix{Float64}(A), Matrix{Float64}(B), Matrix{Float64}(C)     # the mex's names: A0 + A1 G + A2 G^2 = 0
+    A2, A1, A0 = _rd_asmat(A), _rd_asmat(B), _rd_asmat(C)     # the mex's names: A0 + A1 G + A2 G^2 = 0 (read only)
     n = size(A0, 1)
     Id = Matrix{Float64}(I, n, n)
     info = (0, 0.0)
     D02, _ = _rd_ldiv(-A1, hcat(A0, A2))
     G = D02[:, 1:n]
     P = D02[:, n+1:end]
+    c1, c2 = 1:n, n+1:2n
+    # buffers: products, the right-hand side and solution of the solve, the next G and P (swapped with G and P), the factorisation
+    M1 = Matrix{Float64}(undef, n, n); M2 = similar(M1)
+    tmp_inv = similar(M1); LU = similar(M1)
+    rhs = Matrix{Float64}(undef, n, 2n); tmp = similar(rhs)
+    G_new = similar(M1); P_new = similar(M1); dG = similar(M1)
     it = 0
     while true
-        D0, D2 = D02[:, 1:n], D02[:, n+1:end]
-        tmp_inv = Id - _rd_mul(D0, D2) - _rd_mul(D2, D0)
-        tmp = hcat(_rd_mul(D0, D0), _rd_mul(D2, D2))
-        tmp, info_inv = _rd_ldiv(tmp_inv, tmp)
-        G_new = G + _rd_mul(P, tmp[:, 1:n])
-        P_new = _rd_mul(P, tmp[:, n+1:end])
-        crit = _rd_norm1(G_new - G)
+        D0, D2 = view(D02, :, c1), view(D02, :, c2)
+        _rd_mul!(M1, D0, D2); _rd_mul!(M2, D2, D0)
+        tmp_inv .= Id .- M1 .- M2
+        _rd_mul!(view(rhs, :, c1), D0, D0); _rd_mul!(view(rhs, :, c2), D2, D2)
+        info_inv = _rd_ldiv!(tmp, LU, tmp_inv, rhs)
+        _rd_mul!(M1, P, view(tmp, :, c1))
+        G_new .= G .+ M1
+        _rd_mul!(P_new, P, view(tmp, :, c2))
+        dG .= G_new .- G
+        crit = _rd_norm1(dG)
         if crit < tol
             break
         elseif it == max_it
@@ -148,7 +199,9 @@ function logarithmic_reduction(A::AbstractMatrix, B::AbstractMatrix, C::Abstract
             break
         end
         it += 1
-        G, P, D02 = G_new, P_new, tmp
+        G, G_new = G_new, G
+        P, P_new = P_new, P
+        D02, tmp = tmp, D02
     end
     stats === nothing || (stats[:iterations] = it + 1)
     if check
