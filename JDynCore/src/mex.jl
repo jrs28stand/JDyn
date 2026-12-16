@@ -41,7 +41,17 @@ struct MexError <: Exception
 end
 Base.showerror(io::IO, e::MexError) = print(io, e.msg)
 
-_msym(name) = Libdl.dlsym(_mex_lib[], name)
+# the library's entry points, looked up once per library handle (a dlsym by name on every foreign call was a fifth of a simulation's time)
+const _MEX_SYMS = Dict{Symbol,Ptr{Cvoid}}()
+const _MEX_SYMS_LIB = Ref{Ptr{Cvoid}}(C_NULL)
+function _msym(name::Symbol)
+    h = _mex_lib[]
+    if h != _MEX_SYMS_LIB[]
+        empty!(_MEX_SYMS)
+        _MEX_SYMS_LIB[] = h
+    end
+    get!(() -> Libdl.dlsym(h, name), _MEX_SYMS, name)
+end
 
 """
     mex_call(name, nlhs, args...) -> Vector
@@ -72,7 +82,9 @@ function mex_call(name::AbstractString, nlhs::Integer, args...)
                 elseif a isa AbstractString
                     ccall(_msym(:jdyn_mx_string), Ptr{Cvoid}, (Cstring,), String(a))
                 else
-                    M = a isa Number ? fill(Float64(a), 1, 1) : a isa AbstractVector ? reshape(Float64.(a), :, 1) : Matrix{Float64}(a)
+                    # a Vector{Float64} or Matrix{Float64} is passed as it is (jdyn_mx_double copies the data); anything else is converted first
+                    M = a isa Number ? fill(Float64(a), 1, 1) : a isa Vector{Float64} ? a : a isa AbstractVector ? Vector{Float64}(a) :
+                        a isa Matrix{Float64} ? a : Matrix{Float64}(a)
                     ccall(_msym(:jdyn_mx_double), Ptr{Cvoid}, (Cint, Cint, Ptr{Float64}), size(M, 1), size(M, 2), isempty(M) ? C_NULL : M)
                 end
             end
