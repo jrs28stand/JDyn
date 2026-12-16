@@ -506,7 +506,7 @@ measurement-error covariance (correlated errors are handled by the caller throug
 # Debugging hook (tools/fidelity): called with the inputs of every univariate smoother call; nothing by default
 const _SMOOTHER_TRACE = Ref{Any}(nothing)
 
-function _smoother_univariate(T, Z, R, Q, Hd, Pinf1, Pstar1, Y, di, nk, kalman_tol, dk_tol, want_V, want_PK, compat, a_pred, a_zero; want_decomp=false)
+function _smoother_univariate(T, Z, R, Q, Hd, Pinf1, Pstar1, Y, di, nk, kalman_tol, dk_tol, want_V, want_PK, compat, a_pred, a_zero; want_decomp=false, P0=nothing)
     _SMOOTHER_TRACE[] === nothing || _SMOOTHER_TRACE[](T, Z, R, Q, Hd, Pinf1, Pstar1, Y, di, a_pred, a_zero)
     mm = size(T, 1)
     pp, smpl = size(Y)
@@ -536,7 +536,8 @@ function _smoother_univariate(T, Z, R, Q, Hd, Pinf1, Pstar1, Y, di, nk, kalman_t
     QRt_at(t) = qvec ? QRtp(Qv[:, :, t], R) : QRt
     a_pred === nothing || (a1[:, 1] = a_pred)
     ainit = a_zero === nothing ? a1[:, 1] : Vector{Float64}(a_zero)
-    Pinit = copy(Pstar1)
+    # P0: the covariance of the period-0 state when it is not the first prediction's (lik_init = 2 with Harvey_scale_factor = 0: Pstar(:,:,1))
+    Pinit = P0 === nothing ? copy(Pstar1) : Matrix{Float64}(P0)
     diffuse = Pinf1 !== nothing
     Pstar = Dict{Int,Matrix{Float64}}(1 => copy(Pstar1))
     Pinf = diffuse ? Dict{Int,Matrix{Float64}}(1 => copy(Pinf1)) : Dict{Int,Matrix{Float64}}()
@@ -984,8 +985,8 @@ function _smooth_linear(m::Model, data=nothing; sol=nothing, estimation=nothing,
     # Harvey_scale_factor = 0: a_initial = [a_0 T*a_0] and Pstar = cat(3, 0, R*Q*R'))
     endo_init = est !== nothing && reuse === nothing && theta !== nothing && !isempty(est.groups.i) && !no_init_states
     if endo_init
-        (lik_init != 2 || opts["Harvey_scale_factor"] != 0 || !(algo in (0, 1))) &&
-            throw(SmootherError("estimated initial states need lik_init=2, Harvey_scale_factor=0 and the multivariate smoother"))
+        (lik_init != 2 || opts["Harvey_scale_factor"] != 0 || !(algo in (0, 1, 2))) &&
+            throw(SmootherError("estimated initial states need lik_init=2, Harvey_scale_factor=0 and kalman_algo 0, 1 or 2"))
         _flag(_unwrap1(opts["heteroskedastic_filter"])) && throw(SmootherError("estimated initial states with heteroskedastic_filter are not supported"))
     end
     params = Vector{Float64}(sol.params)
@@ -1121,9 +1122,6 @@ function _smooth_linear(m::Model, data=nothing; sol=nothing, estimation=nothing,
     if algo in (1, 3)
         _SINGULAR_F[] = false
         out = _smoother_multivariate_dr(m, G, Z, Hs, Qs, Hme, Pinf, Pstar, Yd, di, nk, ktol, dtol, want_V, want_PK, compat, a_pred, a_zero; want_decomp, P0=P0_init)
-        if out === nothing && endo_init
-            throw(SmootherError("the univariate smoother with estimated initial states is not supported"))
-        end
         if out === nothing
             # DsgeSmoother.m: stochastic singularity in a stationary period is an error (print_info) unless
             # use_univariate_smoother_if_singularity_is_detected is set (or noprint)
@@ -1163,7 +1161,9 @@ function _smooth_linear(m::Model, data=nothing; sol=nothing, estimation=nothing,
         elseif het
             Qx = Qs
         end
-        out = _smoother_univariate(ST, Zx, R1, Qx, Hd, Pinf, Pstar, Yd, di, nk, ktol, dtol, want_V, want_PK, compat, ap, az; want_decomp)
+        # estimated initial states: P0 = Pstar(:,:,1) = 0 (blkdiag(0, H) when the measurement errors are in the state vector)
+        P0u = P0_init === nothing ? nothing : (expanded ? _blkdiag(P0_init, Hme) : P0_init)
+        out = _smoother_univariate(ST, Zx, R1, Qx, Hd, Pinf, Pstar, Yd, di, nk, ktol, dtol, want_V, want_PK, compat, ap, az; want_decomp, P0=P0u)
     end
     alphahat, etahat, updated, aK, Pout = out.alphahat, out.etahat, out.updated, out.aK, out.P
     PKout, Vout, V0out, alpha0 = out.PK, out.V, out.V0, out.alphahat0

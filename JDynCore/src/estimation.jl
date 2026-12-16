@@ -788,21 +788,9 @@ function Estimation(m::Model; data=nothing, allow_unsupported::Bool=false, state
         opts["analytic_derivation"] && throw(EstimationError("estimation option conflict: estimate_initial_states_endogenous_prior isn't available for analytic_derivation"))
         get(opts, "posterior_sampling_method", "random_walk_metropolis_hastings") == "slice" ||
             throw(EstimationError("Init state estimation with endogenous prior is only compatible with slice sampler"))
-        # what was compared with Dynare 7.2 (test/test_o1.jl): the multivariate filter on a level model; the rest is refused, not run unchecked
-        for (what, bad) in (("conditional_likelihood", _est_flag(get(opts, "conditional_likelihood", false))),
-                            ("dsge_var", haskey(m.ip, "dsge_prior_weight")),
-                            ("heteroskedastic_filter", _est_flag(opts["heteroskedastic_filter"])),
-                            ("kalman_algo other than 0 or 1", !(opts["kalman_algo"] in (0, 1))),
-                            ("diffuse_filter", _est_flag(opts["diffuse_filter"])), ("endogenous_prior", opts["endogenous_prior"]),
-                            ("order other than 1", _est_order(raw) != 1))
-            bad || continue
-            emsg = "estimate_initial_states_endogenous_prior with $what is not supported: the estimated initial states are only compared with Dynare 7.2 for level models with the multivariate Kalman filter"
-            allow_unsupported || throw(EstimationError(emsg))
-            # allow_unsupported: as for every unsupported option, one warning and the option is not acted on
-            warn_once(m, emsg * " (allow_unsupported=true: the option is ignored)")
-            opts["estimate_initial_states_endogenous_prior"] = false
-            break
-        end
+        # combinations Dynare 7.2 stops on (docs/EIS_PROGRESS.md, Octave probes of 16 Dec): its message. The diffuse filter (diffuse_filter, kalman_algo
+        # 3, 4) reaches the "contradictory settings" check below once lik_init is 2. The objective functions other than dsge_likelihood
+        # (conditional_likelihood, the inversion filter, ...) stop at the first slice iteration (src/mcmc_driver.jl).
         if opts["estimate_initial_states_endogenous_prior"]
             opts["Harvey_scale_factor"] = 0.0
             opts["lik_init"] = 2
@@ -811,6 +799,15 @@ function Estimation(m::Model; data=nothing, allow_unsupported::Bool=false, state
     if _est_flag(opts["diffuse_filter"]) || opts["kalman_algo"] in (3, 4)
         opts["lik_init"] == 2 && throw(EstimationError("options diffuse_filter, lik_init and/or kalman_algo have contradictory settings"))
         opts["lik_init"] = 3
+    end
+    if opts["estimate_initial_states_endogenous_prior"]
+        # (after dynare_estimation_init.m's checks, at initial_estimation_checks.m's evaluation of the likelihood)
+        # dsge_likelihood.m checks endogenous_prior before the initial states, with lik_init = 2 (initial_estimation_checks.m's evaluation)
+        opts["endogenous_prior"] && throw(EstimationError("Endogenous prior not supported with non-stationary models"))
+        # dsge_likelihood.m (line 845) passes the heteroskedastic Qvec (n_exo x n_exo x nobs+1) to init_state_endogenous_prior.m, whose lyapunov_solver
+        # stops on R*Q*R' (initial_estimation_checks.m's evaluation)
+        _est_flag(opts["heteroskedastic_filter"]) &&
+            throw(EstimationError("operator *: nonconformant arguments (lyapunov_solver.m: Dynare 7.2's init_state_endogenous_prior.m receives the 3-D Qvec of the heteroskedastic_filter)"))
     end
     opts["fast_kalman_filter"] = _est_flag(get(opts, "fast_kalman_filter", false))
     opts["conditional_likelihood"] = _est_flag(get(opts, "conditional_likelihood", false))
@@ -2262,6 +2259,7 @@ function posterior_mode(est::Estimation; x0=est.x0, compute_hessian=nothing, mod
         # Hessians, not analytic_derivation (whose Hessian comes from dsge_likelihood).
         if stage_k < length(stages) && mode_compute != 0 && compute_hessian && !analytic && mode_compute != 6 &&
            (mode_compute != 5 || (nr_state !== nothing && nr_state.flag == 1))
+            _mode_hessian_init_states_bug(est)
             hessian(est, x)
         end
     end
@@ -2323,9 +2321,21 @@ BUILTINS["csminwel1"] = function (I, a, nout)
     Any[ret(fh), ret(reshape(xh, :, 1)), ret(reshape(gh === nothing ? zeros(length(xh)) : gh, :, 1)), ret(H), Float64(itct), Float64(fcount), Float64(retcode), msg]
 end
 
+"""
+dynare_estimation_1.m reshapes the numerical Hessian at the mode with nx = nvx+nvn+ncx+ncn+nsx+np, which leaves out the estimated initial states
+(estim_params_.nendoinit): with estimate_initial_states_endogenous_prior Octave stops there.
+"""
+function _mode_hessian_init_states_bug(est::Estimation)
+    isempty(est.groups.i) && return
+    if dynare_bug("mode-hessian-init-states", _model_replicate_bugs(est.model))
+        n = length(est.x0); nx = n - length(est.groups.i)
+        throw(EstimationError("reshape: can't reshape 1x$(n * n) array to $(nx)x$(nx) array (dynare_estimation_1.m: the Hessian at the mode with estimated initial states)"))
+    end
+end
+
 "Hessian, its inverse and the Laplace approximation at `mode.x`."
 function add_hessian!(est::Estimation, mode::ModeResult; hh=nothing)
-    hh === nothing && (hh = hessian(est, mode.x))
+    hh === nothing && (_mode_hessian_init_states_bug(est); hh = hessian(est, mode.x))
     mode.hessian = hh
     _set_inv_hessian!(mode, hh)
     mode.inv_hessian !== nothing && is_bayesian(est.prior) && (mode.laplace = laplace(est, mode.x, mode.inv_hessian))   # dynare_estimation_1.m evaluates the likelihood once more here

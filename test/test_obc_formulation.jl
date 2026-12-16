@@ -13,8 +13,11 @@ oref(name) = matread(joinpath(OREF, name * ".mat"))
 odata(r) = (d = r["data"]; d isa AbstractVector ? reshape(Float64.(d), :, 1) : Matrix{Float64}(d))
 opoints(r, n) = (X = r["X"]; X isa AbstractVector ? reshape(X, n, :) : (size(X, 1) == n ? X : Matrix(X')))
 const IVF = Dict("likelihood_inversion_filter" => true)
+# Dynare's bf.mod (test/obc/est) estimates its initial states (estimate_initial_states_endogenous_prior, with the slice sampler): these tests
+# evaluate the filters at 5-parameter vectors (pydyn's references), so the option is switched off for it (the option itself: test/test_eis.jl)
+_no_init_states(m, kw) = (m.name == "bf" && !haskey(kw, :estimate_initial_states_endogenous_prior)) ? (; kw..., estimate_initial_states_endogenous_prior=false) : kw
 mkest(m, data; occbin=IVF, kw...) = with_logger(NullLogger()) do
-    JDyn.Estimation(m; data=data, nobs=size(data, 1), first_obs=1, mode_compute=0, mh_replic=0, allow_unsupported=true, occbin=occbin, kw...)
+    JDyn.Estimation(m; data=data, nobs=size(data, 1), first_obs=1, mode_compute=0, mh_replic=0, occbin=occbin, _no_init_states(m, kw)...)
 end
 function with_lines(file, lines; name="variant.mod")
     d = mktempdir()

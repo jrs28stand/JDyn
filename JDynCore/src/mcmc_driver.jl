@@ -121,8 +121,25 @@ function sample_mcmc(est::Estimation; method=nothing, replic=nothing, nblocks=no
         istates = InitStates(est, (mlb, mub), (slb, sub); fast_rejection=_est_flag(get(opts, "fast_likelihood_evaluation_for_rejection", false)),
                              replicate_bugs=replicate_dynare_bugs, rotated_draws=_est_flag(get(opts, "draw_init_state_with_rotated_slice", false)) &&
                                                                                 !_est_flag(get(opts, "draw_init_state_from_smoother", false)))
-    elseif _est_flag(get(opts, "draw_init_state_from_smoother", false))
-        throw(EstimationError("slice: draw_init_state_from_smoother without estimate_initial_states_endogenous_prior is not supported"))
+        if !istates.rotated_draws
+            # posterior_sampler_iteration.m: with draw_init_state_from_smoother the objective must be dsge_likelihood (the smoother's arguments are
+            # dsge_likelihood's); dsge_conditional_likelihood_1, dsge_var_likelihood, non_linear_dsge_likelihood and occbin.IVF_posterior stop here
+            oc = occbin_options(est)
+            other = _est_flag(get(o, "conditional_likelihood", false)) || dsge_var_active(est) || haskey(o, "nl") ||
+                    (oc !== nothing && Bool(oc["likelihood.inversion_filter"]))
+            other && throw(EstimationError("draw_init_state_from_smoother:: I cannot determine the input arguments for DsgeSmoother"))
+        elseif _est_flag(get(o, "conditional_likelihood", false)) || dsge_var_active(est) || haskey(o, "nl") ||
+               (occbin_options(est) !== nothing && Bool(occbin_options(est)["likelihood.inversion_filter"]))
+            # draw_init_state_with_rotated_slice with another objective function: Dynare 7.2 draws the initial states along the prior of the Kalman
+            # filter's state while the chain's posterior is that other function, and still calls draw_init_state_from_smoother (dsge_likelihood and
+            # the Kalman smoother) after projected slice steps
+            throw(EstimationError("draw_init_state_with_rotated_slice with an objective function other than dsge_likelihood (conditional_likelihood, " *
+                                  "dsge_var, order 2, the inversion filter) is not supported"))
+        end
+    elseif _est_flag(get(opts, "draw_init_state_from_smoother", false)) || _est_flag(get(opts, "draw_init_state_with_rotated_slice", false))
+        # without the option, slice_sampler.m still projects every slice step on the initial states: set_init_state.m -> get_init_state.m reads
+        # M_.endo_initial_state.values, which only dynare_estimation_init.m creates
+        throw(EstimationError("structure has no member 'values' (get_init_state.m: draw_init_state_from_smoother / draw_init_state_with_rotated_slice need estimate_initial_states_endogenous_prior)"))
     end
     logpost(x) = try
         Float64(log_posterior(est, x; bounds=(mlb, mub)))

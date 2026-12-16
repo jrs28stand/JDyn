@@ -1158,11 +1158,13 @@ rows of each period). With lik_init = 2, Harvey_scale_factor = 0 and first_perio
 function _max_data_density(ctx::_PKFContext, P0::AbstractMatrix, data_index, fpou::Integer, lik_init::Integer, harvey::Real, riccati_tol::Real,
                            no_more_missing::Integer)
     T, R, Q, Z, H = ctx.T0, ctx.R0, ctx.Q, ctx.Z, ctx.H
+    oct = octave_exact()          # Octave mode: Octave's products, det and inv (the log determinants of a nearly singular F carry the rounding)
+    mt(A, B; tb=false) = oct ? omtimes(Matrix{Float64}(A), Matrix{Float64}(B); tb=tb) : (tb ? A * B' : A * B)
     last = length(data_index)
     lik = zeros(last)
     P = Matrix{Float64}(tril(P0) + tril(P0, -1)')              # missing_observations_kalman_filter.m: P = tril(P) + tril(P,-1)'
-    QQ = R * Q * R'
-    (lik_init == 2 && harvey == 0 && fpou == 1) && (P = T * P * T' + QQ)
+    QQ = mt(mt(R, Q), R; tb=true)
+    (lik_init == 2 && harvey == 0 && fpou == 1) && (P = mt(mt(T, P), T; tb=true) .+ QQ)
     oldK = fill(Inf, 0)
     notsteady = true
     log_dF = 0.0
@@ -1171,22 +1173,39 @@ function _max_data_density(ctx::_PKFContext, P0::AbstractMatrix, data_index, fpo
         if !notsteady
             lik[t] = log_dF + length(di) * LOG2PI
         elseif isempty(di)
-            P = T * P * T' + QQ
+            P = mt(mt(T, P), T; tb=true) .+ QQ
         else
             z = Z[di, :]
-            F = z * P * z' + H[di, di]
+            F = mt(mt(z, P), z; tb=true) .+ H[di, di]
             if ctx.rescale
                 sig = sqrt.(diag(F))
                 ss = sig * sig'
-                log_dF = log(det(F ./ ss)) + 2 * sum(log.(sig))
-                iF = inv(F ./ ss) ./ ss
+                lsig = 0.0
+                for v in sig
+                    lsig += _mlog(v)
+                end
+                if oct && size(F, 1) <= _OLA_KMAX && all(isfinite, F)
+                    _, dFs, _ = octave_inv_det_rcond(F ./ ss, false, false)
+                    _, _, iFs = octave_inv_det_rcond(F ./ ss, true, false)
+                    log_dF = _mlog(dFs) + 2 * lsig
+                    iF = (iFs === nothing ? fill(Inf, size(F)) : iFs) ./ ss
+                else
+                    log_dF = log(det(F ./ ss)) + 2 * lsig
+                    iF = inv(F ./ ss) ./ ss
+                end
             else
-                log_dF = log(det(F))
-                iF = inv(F)
+                if oct && size(F, 1) <= _OLA_KMAX && all(isfinite, F)
+                    _, dF, iF0 = octave_inv_det_rcond(F, true, true)        # rcond(F), det(F), inv(F) of one variable
+                    log_dF = _mlog(dF)
+                    iF = iF0 === nothing ? fill(Inf, size(F)) : iF0
+                else
+                    log_dF = log(det(F))
+                    iF = inv(F)
+                end
             end
             lik[t] = log_dF + length(di) * LOG2PI
-            K = P * z' * iF
-            P = T * (P - K * z * P) * T' + QQ
+            K = mt(mt(P, z; tb=true), iF)
+            P = mt(mt(T, P .- mt(mt(K, z), P)), T; tb=true) .+ QQ
             if t >= no_more_missing
                 notsteady = isempty(oldK) || maximum(abs.(vec(K) .- oldK)) > riccati_tol
                 oldK = vec(K)

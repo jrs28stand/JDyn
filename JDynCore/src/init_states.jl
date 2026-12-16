@@ -120,8 +120,6 @@ end
 function InitStates(est::Estimation, kernel_bounds, sampler_bounds; fast_rejection::Bool=false, replicate_bugs::Bool=false, rotated_draws::Bool=false)
     o = est.options
     isempty(est.groups.i) && throw(EstimationError("InitStates: the estimation has no 'init' parameters"))
-    est.data_index === nothing || throw(EstimationError("estimate_initial_states_endogenous_prior with missing observations is not supported: draw_init_state_from_smoother's unconditional smoother is only ported for complete data"))
-    est.trend_expr === nothing || throw(EstimationError("estimate_initial_states_endogenous_prior with observation_trends is not supported"))
     off = _init_offset(est)
     InitStates(est, Float64.(kernel_bounds[1]), Float64.(kernel_bounds[2]), Float64.(sampler_bounds[1]), Float64.(sampler_bounds[2]),
                est.state_var, est.restrict_columns, collect(off+1:off+length(est.groups.i)), Float64(o["kalman_tol"]),
@@ -301,7 +299,9 @@ function _smoothed_initial_state(is::InitStates, theta::AbstractVector)
         Z[i, k] = 1.0
     end
     _, _, _, params = solve(est, theta)
-    Y = permutedims(est.data) .- ys[est.obs_decl]
+    # DsgeSmoother.m: data1 = Y - trend (the constant, plus observation_trends when there are some)
+    trend = _trend(est, params, est.nobs)
+    Y = trend === nothing ? permutedims(est.data) .- ys[est.obs_decl] : permutedims(est.data) .- (ys[est.obs_decl] .+ trend)
     smpl = size(Y, 2)
     ktol = Float64(est.options["kalman_tol"])
     rr = size(Q, 1)
@@ -319,24 +319,38 @@ function _smoothed_initial_state(is::InitStates, theta::AbstractVector)
             a0 = dynare_bug("filter-initial-state", is.replicate_bugs) ? copy(a) : afis
         end
     end
-    P = copy(P0)
     H = Matrix{Float64}(Hm)
+    dix = est.data_index === nothing ? [collect(1:pp) for _ in 1:smpl] : est.data_index
+    mf0 = is.mf0
+    # kalman_algo 2 (DsgeSmoother.m: the univariate smoother), or the multivariate one when its forecast-error covariance is singular
+    a_pred = copy(a)
+    Int(est.options["kalman_algo"]) == 2 && return _smoothed_initial_state_univariate(is, T, R, Q, H, Z, Y, dix, a_pred, a0, P0)
+    P = copy(P0)
     vs = Vector{Vector{Float64}}(undef, smpl); iFs = Vector{Matrix{Float64}}(undef, smpl); Ls = Vector{Matrix{Float64}}(undef, smpl)
     for t in 1:smpl
         P = _lowersym(P)                                            # make sure P is symmetric
-        v = Y[:, t] .- vec(mt(Z, a))                                # v = Y - ZZ*a
-        F = mt(mt(Z, P), Z; tb=true) .+ H                           # F = ZZ*P*ZZ' + H
+        di = dix[t]
+        if isempty(di)
+            # missing_DiffuseKalmanSmootherH1_Z.m: atilde = a, L = T, P = T*P*T' + QQ
+            vs[t] = Float64[]; iFs[t] = zeros(0, 0); Ls[t] = Matrix{Float64}(T)
+            P = mt(mt(T, P), T; tb=true) .+ QQ
+            a = vec(mt(T, a))
+            continue
+        end
+        ZZ = Z[di, :]
+        v = Y[di, t] .- vec(mt(ZZ, a))                              # v = Y - ZZ*a
+        F = mt(mt(ZZ, P), ZZ; tb=true) .+ H[di, di]                 # F = ZZ*P*ZZ' + H
         dF = diag(F)
-        (any(<(ktol), dF) || !all(isfinite, dF)) && throw(InitStateError("the forecast-error covariance is singular in draw_init_state_from_smoother's unconditional smoother (Dynare switches to the univariate smoother, which is not ported)"))
+        (any(<(ktol), dF) || !all(isfinite, dF)) && return _smoothed_initial_state_univariate(is, T, R, Q, H, Z, Y, dix, a_pred, a0, P0)
         sig = sqrt.(dF)
         ss = sig * sig'
         iFt, rc = _sm_inv_rcond(F ./ ss)
-        (iFt === nothing || !(rc >= ktol)) && throw(InitStateError("the forecast-error covariance is singular in draw_init_state_from_smoother's unconditional smoother (Dynare switches to the univariate smoother, which is not ported)"))
+        (iFt === nothing || !(rc >= ktol)) && return _smoothed_initial_state_univariate(is, T, R, Q, H, Z, Y, dix, a_pred, a0, P0)
         iF = iFt ./ ss
-        PZI = mt(mt(P, Z; tb=true), iF)                             # P*ZZ'*iF
+        PZI = mt(mt(P, ZZ; tb=true), iF)                            # P*ZZ'*iF
         atilde = a .+ vec(mt(PZI, v))
         K = mt(T, PZI)
-        L = T .- mt(K, Z)
+        L = T .- mt(K, ZZ)
         P = mt(mt(T, P), L; tb=true) .+ QQ                          # T*P*L' + QQ
         a = vec(mt(T, atilde))
         vs[t] = v; iFs[t] = iF; Ls[t] = L
@@ -344,9 +358,14 @@ function _smoothed_initial_state(is::InitStates, theta::AbstractVector)
     r = zeros(mm)
     N = zeros(mm, mm)
     for t in smpl:-1:1
-        ZiF = mt(Z, iFs[t]; ta=true)                                # ZZ'*iF
+        if isempty(dix[t])
+            r = vec(mt(Ls[t], r; ta=true))                          # L = T
+            N = mt(mt(Ls[t], N; ta=true), Ls[t])
+            continue
+        end
+        ZiF = mt(Z[dix[t], :], iFs[t]; ta=true)                     # ZZ'*iF
         r = vec(mt(ZiF, vs[t])) .+ vec(mt(Ls[t], r; ta=true))
-        N = mt(ZiF, Z) .+ mt(mt(Ls[t], N; ta=true), Ls[t])
+        N = mt(ZiF, Z[dix[t], :]) .+ mt(mt(Ls[t], N; ta=true), Ls[t])
     end
     r0 = vec(mt(T, r; ta=true))                                     # L0'*r(:,1)
     alphahat0 = a0 .+ vec(mt(P0, r0))                               # a0 + P0*r0
@@ -356,9 +375,32 @@ function _smoothed_initial_state(is::InitStates, theta::AbstractVector)
     ntmp = zeros(mm + rr, mm + rr)
     ntmp[1:mm, 1:mm] = N0
     V0 = ptmp .- mt(mt(ptmp, ntmp), ptmp)
-    mf0 = is.mf0
     Vs = V0[1:mm, 1:mm]
     alphahat0[mf0], Vs[mf0, mf0]
+end
+
+"""
+The univariate smoother (missing_DiffuseKalmanSmootherH3_Z.m, `_smoother_univariate`) on the restricted state space, for the period-0 state and
+its covariance (restricted to the states): kalman_algo 2, or the multivariate smoother's switch when the forecast-error covariance is singular.
+Correlated measurement errors are put in the state vector (Durbin and Koopman, 2012, section 6.4.3), as DsgeSmoother.m does.
+"""
+function _smoothed_initial_state_univariate(is::InitStates, T, R, Q, H, Z, Y, dix, a_pred, a0, P0)
+    est = is.est
+    o = est.options
+    mm, pp = size(T, 1), size(Z, 1)
+    ktol, dtol = Float64(o["kalman_tol"]), Float64(o["diffuse_kalman_tol"])
+    if all(abs.(H .- Diagonal(diag(H))) .< 1e-14)
+        out = _smoother_univariate(Matrix{Float64}(T), Z, Matrix{Float64}(R), Matrix{Float64}(Q), diag(H), nothing, Matrix{Float64}(P0), Y, dix, 1,
+                                   ktol, dtol, true, false, is.replicate_bugs, a_pred, a0)
+        alphahat0, V0 = out.alphahat0, out.V0
+    else
+        Tx = _blkdiag(Matrix{Float64}(T), zeros(pp, pp)); Rx = _blkdiag(Matrix{Float64}(R), Matrix{Float64}(I, pp, pp))
+        Qx = _blkdiag(Matrix{Float64}(Q), H); Zx = [Z Matrix{Float64}(I, pp, pp)]
+        out = _smoother_univariate(Tx, Zx, Rx, Qx, zeros(pp), nothing, _blkdiag(Matrix{Float64}(P0), H), Y, dix, 1, ktol, dtol, true, false,
+                                   is.replicate_bugs, vcat(a_pred, zeros(pp)), vcat(a0, zeros(pp)))
+        alphahat0, V0 = out.alphahat0[1:mm], out.V0[1:mm, 1:mm]
+    end
+    alphahat0[is.mf0], V0[is.mf0, is.mf0]
 end
 
 """
