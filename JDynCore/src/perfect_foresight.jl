@@ -952,8 +952,11 @@ function _pf_pattern(P::PFStacked, T::Int)::PFPattern
     end
 end
 
-# function barrier: the generated functions are called with concrete types, once per period
-function _pf_eval_periods!(res, V, f_rtt, f_r, f_gtt, f_g, full, X, params, ss, T, n, nx, tbuf, rbuf, gbuf, yy, xx, sel, pos, jac)
+# function barrier: the buffers have concrete types; the generated functions are not specialised on (@nospecialize: each model load
+# brings new function types, and a specialisation would compile this loop again for every model; the dynamic call per period costs
+# far less than the generated function's own evaluation)
+function _pf_eval_periods!(res, V, @nospecialize(f_rtt), @nospecialize(f_r), @nospecialize(f_gtt), @nospecialize(f_g), full, X, params, ss, T, n, nx,
+                           tbuf, rbuf, gbuf, yy, xx, sel, pos, jac)
     K = length(sel)
     for t in 1:T
         copyto!(yy, 1, full, (t - 1) * n + 1, 3n)

@@ -465,7 +465,7 @@ function objective_sparse_derivs(m::Model, order::Int, y, params)
     idx, v
 end
 
-function _po_call(f, y, p)
+function _po_call(@nospecialize(f), y, p)          # not specialised on the per-model function type (no compile per model load)
     try
         Base.invokelatest(f, Vector{Float64}(y), Vector{Float64}(p))
     catch e
