@@ -663,6 +663,26 @@ function after_compute!(s::ModSession, kind, why)
     shadow_results!(s, kind)
 end
 
+"""
+Calls in the .mod file's MATLAB code to Dynare toolboxes JDyn does not port (excluded by decision, Jacob 16 Dec 2026, as pydyn):
+(name, toolbox) of the first one in the statement `text`, or `nothing`. Only looked for in a statement the interpreter could not run,
+so that a string or comment that mentions one does not matter. The Dynare statements of other toolboxes are in `TOOLBOX_STATEMENTS`.
+"""
+const TOOLBOX_CALLS = Tuple{Regex,String,String}[
+    (r"(?<![\w.])report\s*\(", "report", "reporting package (the report class)"),
+    (r"(?<![\w.])bgp\.write\b", "bgp.write", "balanced growth path package (+bgp)"),
+    (r"^\s*plot_contributions\b", "plot_contributions", "contribution plots (equation package)"),
+    (r"(?<![\w.])(cherrypick|aggregate)\s*\(", "cherrypick / aggregate", "semi-structural model tools (cherrypick, aggregate)"),
+    (r"(?<![\w.])(dyn_ols|dyn_sur|dyn_pooled_ols|dyn_pooled_fgls|olsgibbs|surgibbs)\s*\(", "dyn_ols and the other equation estimators", "semi-structural model tools (ols, sur, pooled_*, olsgibbs, surgibbs)"),
+    (r"(?<![\w.])equation\.[A-Za-z_]", "equation.*", "semi-structural equation package (+equation)")]
+function toolbox_call(text)
+    text isa AbstractString || return nothing
+    for (re, name, toolbox) in TOOLBOX_CALLS
+        occursin(re, text) && return (name, toolbox)
+    end
+    nothing
+end
+
 # ---- execution
 function run!(s::ModSession, statements)
     s.statements = collect(Any, statements)
@@ -763,6 +783,8 @@ function run_stmt!(s::ModSession, st)
             return exec_simple(I, st, sc)
         catch e
             e isa Unsupported || rethrow()
+            tb = toolbox_call(st.text)
+            tb === nothing || throw(session_error(s, "$(tb[1]) is not supported: Dynare's $(tb[2]) is not ported (excluded by decision) ($(_where(s)))"))
             s.host.nwrites != n0 && throw(session_error(s, "MATLAB statement changed the model before failing: $(_where(s)): $(e.msg)"))
             info = analyze(s, Any[st])
             info.calib !== nothing && throw(session_error(s, "MATLAB statement changes the model and cannot be interpreted: $(_where(s)): $(info.calib). Reason: $(e.msg)"))

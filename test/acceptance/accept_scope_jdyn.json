@@ -3,7 +3,7 @@
  "entries": [
   {
    "feature": "semi-structural model tools: equation-by-equation estimation (dyn_ols, sur, pooled_ols, pooled_fgls, olsgibbs, surgibbs), cherrypick and the equation.* package (matlab/ols, matlab/+equation)",
-   "reason": "parked by decision: not part of the DSGE workflow JDyn targets",
+   "reason": "parked by decision: not part of the DSGE workflow JDyn targets; excluded by decision (Jacob, 16 Dec 2026, as pydyn). JDyn is a step ahead of pydyn on these files: it already runs the model, PAC and trend-component parts and refuses only at the first cherrypick / aggregate / equation.* / ols call of the file's MATLAB code, so if the toolbox is ported they can be compared again",
    "ids": [
     "ecb/SUR/panel_var_diff_NB_simulation_test",
     "ecb/SUR/panel_var_diff_NB_simulation_zero_eq",
@@ -22,7 +22,19 @@
     "estimation/univariate/ols/ols_param_names",
     "estimation/univariate/ols/ols_wc_1",
     "estimation/univariate/ols/ols_wc_2",
-    "estimation/univariate/ols/ols_wc_3"
+    "estimation/univariate/ols/ols_wc_3",
+    "ecb/cherrypick/test1",
+    "ecb/cherrypick/test2",
+    "pac/trend-component-27/example1",
+    "pac/trend-component-28/example1",
+    "pac/trend-component-28/example2",
+    "pac/trend-component-28/example3",
+    "pac/trend-component-28/example4",
+    "pac/trend-component-28/example5",
+    "pac/trend-component-28/example6",
+    "pac/trend-component-29/example1",
+    "pac/trend-component-29/example2",
+    "pac/var-12/example5"
    ],
    "expect": "cherrypick|dyn_ols|\\bsur\\b|pooled_ols|pooled_fgls|surgibbs|olsgibbs|equation\\.|set_prior|cannot be interpreted"
   },
@@ -38,12 +50,13 @@
    "expect": "analytic|identification|orders|set_prior|cannot be interpreted"
   },
   {
-   "feature": "Markov-switching SBVAR and DSGE (ms-sbvar toolbox: svar_identification, markov_switching, ms_estimation, ms_simulation, ms_compute_mdd, ms_irf, ms_forecast, ms_variance_decomposition; the preprocessor writes no Julia output for these files)",
+   "feature": "Markov-switching SBVAR and DSGE (ms-sbvar toolbox: svar_identification, markov_switching, ms_estimation, ms_simulation, ms_compute_mdd, ms_irf, ms_forecast, ms_variance_decomposition; the ms-sbvar files: the preprocessor writes no Julia output; ms-dsge: JDyn refuses the markov_switching statement)",
    "reason": "toolbox not ported (yet)",
    "ids": [
-    "ms-sbvar/*"
+    "ms-sbvar/*",
+    "ms-dsge/test_ms_dsge"
    ],
-   "expect": "no Julia output from the preprocessor"
+   "expect": "no Julia output from the preprocessor|markov_switching"
   },
   {
    "feature": "Bayesian VAR a la Sims (bvar toolbox: bvar_density, bvar_forecast). JDyn refuses a file that reaches either statement",
@@ -72,13 +85,14 @@
    "expect": "partial_information"
   },
   {
-   "feature": "skewed shocks and the skewed Kalman filter (set_shock_skew_value, skewed_kalman options)",
-   "reason": "toolbox not ported (yet)",
+   "feature": "skewed shocks and the skewed Kalman filter (skewness in the shocks block, set_shock_skew_value, estimated_params skew_exo, skewed_kalman options)",
+   "reason": "toolbox not ported (yet); excluded by decision (Jacob, 16 Dec 2026, as pydyn)",
    "ids": [
     "kalman_skewed/ireland2004_bayes",
     "kalman_skewed/ireland2004_ml",
     "kalman_skewed/ireland2004_stoch_simul",
-    "kalman_skewed/skew_in_estimated_params"
+    "kalman_skewed/skew_in_estimated_params",
+    "kalman_skewed/skew_in_shocks_block"
    ],
    "expect": "skewed_kalman|set_shock_skew_value|skewness|skew_exo"
   },
@@ -89,6 +103,50 @@
     "particle/dsge_base_Liu_West"
    ],
    "expect": "particle.filter_algorithm|online|Liu"
+  },
+  {
+   "feature": "global sensitivity analysis (Dynare's gsa toolbox: dynare_sensitivity command, Morris screening, Monte Carlo filtering, Saltelli/stability mapping)",
+   "reason": "toolbox not ported (yet); excluded by decision (Jacob, 16 Dec 2026, as pydyn)",
+   "ids": [
+    "gsa/cod_ML_morris/cod_ML_morris",
+    "gsa/ls2003scr",
+    "gsa/morris/nk_est"
+   ],
+   "expect": "dynare_sensitivity"
+  },
+  {
+   "feature": "prior/posterior calibration (irf_calibration and moment_calibration blocks, Monte Carlo filtering of prior draws against IRF/moment restrictions, part of the gsa toolbox)",
+   "reason": "toolbox not ported (yet); excluded by decision (Jacob, 16 Dec 2026, as pydyn)",
+   "ids": [
+    "gsa/ls2003a"
+   ],
+   "expect": "irf_calibration|moment_calibration"
+  },
+  {
+   "feature": "reporting package (Dynare's report class: r = report(...); addPage, addGraph, addTable, addSeries, write, compile; LaTeX output)",
+   "reason": "toolbox not ported (yet); excluded by decision (Jacob, 16 Dec 2026, as pydyn)",
+   "ids": [
+    "examples/reporting/collard_2001_reporting"
+   ],
+   "expect": "report"
+  },
+  {
+   "feature": "balanced growth path package (bgp.write(M_) and the generated bgpfun, +bgp in matlab/)",
+   "reason": "toolbox not ported (yet); excluded by decision (Jacob, 16 Dec 2026, as pydyn)",
+   "ids": [
+    "bgp/nk-1/nk",
+    "bgp/ramsey-1/ramsey"
+   ],
+   "expect": "bgp"
+  },
+  {
+   "feature": "contribution plots of an equation (plot_contributions statement, equation package: decomposition of an equation into the contributions of its right-hand side)",
+   "reason": "toolbox not ported (yet); excluded by decision (Jacob, 16 Dec 2026, as pydyn)",
+   "ids": [
+    "ecb/contribution-plots/contrib1",
+    "ecb/contribution-plots/contrib2"
+   ],
+   "expect": "plot_contributions"
   }
  ]
 }

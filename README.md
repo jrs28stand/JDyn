@@ -225,7 +225,8 @@ MATLAB helper functions with Julia code when wanted.
   sheet of the repository's spreadsheets (`test/data/datainputs/xlsx_old_reader.tsv`, bit for bit). The old binary `.xls`
   (BIFF) format is refused ("not supported"), as in pydyn and Octave's io package: no maintained pure-Julia reader exists
   (ExcelReaders.jl and ExcelFiles.jl call Python's xlrd, Taro.jl calls Java), and JDyn adds no Python or Java bridge; save the
-  file as `.xlsx`. `dseries('x.xlsx')` reads the first sheet whole.
+  file as `.xlsx`. `dseries('x.xlsx')` reads the first sheet whole. XLSX.jl and its dependencies add about 1 s to the first load
+  of a session that has to load them (`using XLSX`: 1.0 s with a warm precompile cache, measured once).
 - **`data(series=...)` together with the `datafile` option.** Dynare 7.2 silently uses the datafile and ignores the series.
   JDyn refuses this combination by default (an option is never silently ignored); in Octave mode (`JDYN_OCTAVE_EXACT=1`, the
   testing standard) it reproduces Dynare's behaviour, with a warning.
