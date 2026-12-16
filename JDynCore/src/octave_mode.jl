@@ -651,11 +651,13 @@ as gfortran's maxval), the exit test `matd <= tol .or. iter == max_iter` after t
 """
 function disclyap_fast_octave(G::AbstractMatrix{Float64}, V::AbstractMatrix{Float64}, tol::Real; max_iter::Int=2000)
     P0 = Matrix{Float64}(V); A0 = Matrix{Float64}(G)
+    # buffers swapped each sweep (the same dgemm calls as `_rdgemm`/`_rdgemm_acc`, without their allocations)
+    Ptmp = Matrix{Float64}(undef, size(A0, 1), size(P0, 2)); P1 = similar(P0); A1 = similar(A0)
     iter = 1
     while true
-        Ptmp = _rdgemm('N', 'N', A0, P0)
-        P1 = _rdgemm_acc('N', 'T', Ptmp, A0, P0)
-        A1 = _rdgemm('N', 'N', A0, A0)
+        _rdgemm!(Ptmp, 'N', 'N', A0, P0)
+        copyto!(P1, P0); _rdgemm_acc!(P1, 'N', 'T', Ptmp, A0)
+        _rdgemm!(A1, 'N', 'N', A0, A0)
         matd = -Inf; seen = false
         for k in eachindex(P1)
             d = abs(P1[k] - P0[k])
@@ -664,7 +666,7 @@ function disclyap_fast_octave(G::AbstractMatrix{Float64}, V::AbstractMatrix{Floa
             d > matd && (matd = d)
         end
         seen || (matd = NaN)
-        P0 = P1; A0 = A1
+        P0, P1 = P1, P0; A0, A1 = A1, A0
         iter += 1
         (matd <= tol || iter == max_iter) && break
     end

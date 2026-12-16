@@ -592,6 +592,18 @@ function _rdgemm_acc(ta::Char, tb::Char, A::AbstractMatrix{Float64}, B::Abstract
     C
 end
 
+"`C += op(A) * op(B)` in place: `_rdgemm_acc` without its copies (`C` a Matrix that shares no memory with `A` or `B`)."
+function _rdgemm_acc!(C::Matrix{Float64}, ta::Char, tb::Char, A::Matrix{Float64}, B::Matrix{Float64})
+    m = ta == 'T' ? size(A, 2) : size(A, 1)
+    k = ta == 'T' ? size(A, 1) : size(A, 2)
+    n = tb == 'T' ? size(B, 1) : size(B, 2)
+    size(C) == (m, n) || throw(DimensionMismatch("_rdgemm_acc!: C is $(size(C)), op(A) * op(B) is ($m, $n)"))
+    (m == 0 || n == 0) && return C
+    ccall(_rsym(:dgemm_), Cvoid, (Ref{UInt8}, Ref{UInt8}, _BI, _BI, _BI, _BD, Ptr{Float64}, _BI, Ptr{Float64}, _BI, _BD, Ptr{Float64}, _BI, Csize_t, Csize_t),
+          UInt8(ta), UInt8(tb), m, n, k, 1.0, A, max(1, size(A, 1)), B, max(1, size(B, 1)), 1.0, C, max(1, m), 1, 1)
+    C
+end
+
 # SLICOT's SB03OD (what the Octave control package's dlyapchol calls) from the system libslicot, opened in a namespace of its own like the
 # reference LAPACK above, so that its BLAS/LAPACK are the reference libraries.
 const _SLICOT = Ref{Any}(nothing)

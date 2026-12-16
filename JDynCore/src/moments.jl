@@ -509,6 +509,34 @@ function disclyap_fast(g, v; tol=1e-16, max_iter=2000)
     # Octave mode: the MEX file's own operations with the reference BLAS (src/octave_mode.jl)
     octave_exact() && size(g, 1) > 0 && return disclyap_fast_octave(Matrix{Float64}(g), Matrix{Float64}(v), tol; max_iter=Int(max_iter))
     P0, A0 = Matrix{Float64}(v), Matrix{Float64}(g)
+    isempty(P0) && return _disclyap_fast_alloc(P0, A0, tol, max_iter)
+    # preallocated buffers, swapped each sweep; the same products as `P1 = P0 + A0 * P0 * A0'` (Julia's three-factor `*` of square
+    # matrices of one size: (A0 * P0) * A0') and `A1 = A0 * A0`, and the same elementwise sum
+    P1, A1, AP, APA = similar(P0), similar(A0), similar(P0), similar(P0)
+    matd, it = 1.0, 1
+    while matd > tol && it < max_iter
+        mul!(AP, A0, P0)
+        mul!(APA, AP, A0')
+        P1 .= P0 .+ APA
+        mul!(A1, A0, A0)
+        matd = _maxabsdiff(P1, P0)
+        P0, P1 = P1, P0
+        A0, A1 = A1, A0
+        it += 1
+    end
+    (it == max_iter || isnan(matd)) && return fill(NaN, size(P0)), true
+    (P0 + P0') ./ 2, false
+end
+
+# maximum(abs, P1 - P0) without the temporary: max is exact and NaN-propagating as `maximum` is
+function _maxabsdiff(P1::Matrix{Float64}, P0::Matrix{Float64})
+    m = abs(P1[1] - P0[1])
+    @inbounds for i in 2:length(P1)
+        m = max(m, abs(P1[i] - P0[i]))
+    end
+    m
+end
+function _disclyap_fast_alloc(P0, A0, tol, max_iter)       # empty matrices: the original form
     matd, it = 1.0, 1
     while matd > tol && it < max_iter
         P1 = P0 + A0 * P0 * A0'
