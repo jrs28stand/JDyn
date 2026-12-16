@@ -38,12 +38,13 @@ end
     release!()
 
 Forget everything JDyn keeps between calls: the current workspace (`@dynare` / `to_workspace`), the solver caches, the
-figures of the MATLAB-code graphics state; then collect garbage and return memory to the OS. Workspaces you still hold
+compiled models kept for reuse (`set_model_cache_size!`), the figures of the MATLAB-code graphics state; then collect garbage and return memory to the OS. Workspaces you still hold
 in variables stay alive. For long loops over many models; compiled code is not freed (Julia never frees it).
 """
 function release!()
     CURRENT[] = nothing
     clear_caches!()
+    clear_model_cache!()
     GC.gc(true)
     trim_memory!()
     nothing

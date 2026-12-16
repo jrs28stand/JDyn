@@ -156,7 +156,7 @@ include("fmincon_octave.jl")
 include("matlab_driver.jl")
 include("memory.jl")
 
-export release!, posterior_irf_dsgevar, dsge_var_posterior, endogenous_log_prior, sample_mcmc, sample_smc, set_mcmc_rng!, mode_from_file, mcmc_diagnostics, posterior_irf, posterior_forecast, posterior_subsample, posterior_theoretical_moments,
+export release!, set_model_cache_size!, model_cache_info, clear_model_cache!, posterior_irf_dsgevar, dsge_var_posterior, endogenous_log_prior, sample_mcmc, sample_smc, set_mcmc_rng!, mode_from_file, mcmc_diagnostics, posterior_irf, posterior_forecast, posterior_subsample, posterior_theoretical_moments,
        posterior_smoother_statistics,
        run_preprocessor, load, Model, ModelError, steady_state, SteadyStateError, DynareSolveError, first_order, FirstOrderSolution,
        BlanchardKahnError, ghx, ghu, irf, simulate, set_param!, set_params!, get_param, set_shock_stderr!,
@@ -191,6 +191,6 @@ export release!, posterior_irf_dsgevar, dsge_var_posterior, endogenous_log_prior
 
 include("precompile.jl")
 
-__init__() = (_init_libm!(); _LIBM_TGAMMA[] = C_NULL; _SS_LIBS[] = nothing; _init_glibc!(); _UNSEEDED_DRAWS_WARNED[] = false; _ARED_WARNED[] = false; _HP_FILTER_WARNED[] = false; _GH_WARNED[] = false; _PF_ROBUST_WARNED[] = false; _PF_ROBUST_SPARSE_WARNED[] = false; _init_octave_exact!(); _init_compile!(); _init_libm_lgamma(); nothing)
+__init__() = (_init_libm!(); _init_model_cache!(); _LIBM_TGAMMA[] = C_NULL; _SS_LIBS[] = nothing; _init_glibc!(); _UNSEEDED_DRAWS_WARNED[] = false; _ARED_WARNED[] = false; _HP_FILTER_WARNED[] = false; _GH_WARNED[] = false; _PF_ROBUST_WARNED[] = false; _PF_ROBUST_SPARSE_WARNED[] = false; _init_octave_exact!(); _init_compile!(); _init_libm_lgamma(); nothing)
 
 end

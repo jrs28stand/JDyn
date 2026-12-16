@@ -77,3 +77,36 @@ NKM_0_std_shocks 36, fs2000_smooth 33, Trend_prefilter_MC 26, Trend_loglin_no_pr
 3. `first_order`/`solve_linear_re` allocate ~150 KB per call (B14: 36% of time is solve); in-place QZ/Jacobian buffers.
 4. First-call compile is 100+ s for an estimation file in a fresh process; widening the precompile workload (prefilter, smoother, MH paths) would cut cold times and the 1.6 GB compile footprint.
 5. `dynare()` interprets the MATLAB data generation in the Trend files (~18% of their warm time).
+
+
+# Round perf1 (16 Dec 2026): profiling round's easy wins and the in-process model cache
+
+Rule kept: bit for bit in both modes (default and Octave mode, `JDYN_OCTAVE_EXACT=1`). Profile: `/home/claude/work/tools/docs/jdyn-profile-16dec.md`.
+Fixes 1-7 (one commit each) change no arithmetic; fix 8 is the model cache below. Evidence and timings: "Measurements" at the end of this section.
+
+## The model cache (fix 8)
+`load_model_functions` (src/model.jl) evaluates the preprocessor's Julia output into a fresh module per `dynare()` call, and each generated
+function (`SparseDynamicG1!`, `G2`, `G3`, their `TT` functions, the static ones) is compiled on its first call: 50-80% of a warm call of
+a small model was this compile (fs2000k3_p 79%, fs2000_ssfile 56-72%, use_dll 53%). The modules are a pure function of the generated
+text, so they are now kept and reused:
+* **Key**: the names and contents of every `*.jl` file of the preprocessor's `julia/` folder (dynamic and static functions, their
+  derivatives, `SteadyState2.jl`, the parameter derivatives), the mode (default / Octave), and in Octave mode the contents of the model's
+  `octave_m` files that are translated into the residual and Jacobian functions; two independent 64-bit hashes of that list.
+* **Value**: the model module and the steady_state_model module (and whether the Octave-mode translation was missing, so its warning is
+  given again on a hit). `ModelFunctions`, the sparse layouts, parameters, steady state, options and every other input are per run.
+* **Not cached**: a model with MATLAB helper functions passed into the generated code (`helpers`) or with external functions (the
+  `_EXT` rewrite binds run-time objects); the precompile workload (`_generating()`). MATLAB function files that the steady_state_model block
+  calls and `_steadystate.m` files are read at run time as before, so an edit of them is seen by the next run (tested).
+* The planner objective's functions (`planner_objective`, `objective_sparse_derivs`), which `discretionary_policy`, `ramsey_model` and
+  `evaluate_planner_objective` compile from the `static_model_simple` block, are cached the same way, keyed by their generated source text
+  (up to 4n entries).
+* **Size**: `JDYN_MODEL_CACHE=<n>` (read when the package is loaded; default 32; `0` = off), `set_model_cache_size!(n)` (a smaller value
+  evicts down to it at once, least recently used first), `clear_model_cache!()`, `model_cache_info()` (size, entries, hits, misses);
+  `release!()` empties it. A changed `.mod` file, a different `-D` macro define or another model gives other generated text and misses.
+* With `@nospecialize` on `_pf_eval_periods!` / `_po_call` (fix 2), a cache hit compiles nothing: `@timed` compile time of the second and
+  third calls is 0.000 s for fs2000_ssfile (both modes), fs2000k3_p and use_dll (it was 0.50, 1.50 and 0.13 s).
+* During development with Revise, a change of `MODEL_ARITH_DEFS`/`RUNTIME_DEFS` is not seen by cached modules: call `clear_model_cache!()`.
+
+Tests: test/test_model_cache.jl (hit, miss on an equation edit, a parameter-only edit hits and gives the new results, Octave mode cached
+apart, sizes 0 / 1 (a second model evicts the first) / 32, shrinking evicts, `release!()`, a helper .m edit is seen, results bit for bit
+those of an uncached run in both modes).

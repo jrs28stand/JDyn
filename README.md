@@ -808,12 +808,25 @@ Where Dynare 7.2 has what looks like a bug, JDyn gives the corrected result by d
 Octave): set `JDYN_REF` to pydyn's `reference/` folder, `JDYN_DYNARE_SRC` to the Dynare 7.2 source tree
 (its `examples/` and `tests/` are used) and `DYNARE_PREPROCESSOR` to the preprocessor.
 
+## Performance: compiled models are reused within a session
+
+The preprocessor's Julia output (residuals and derivatives) is compiled on its first call, which is most of the time of a repeated
+`dynare()` call of a small model. JDyn keeps the compiled code of the last 32 models of the session, keyed by the generated text
+(the Julia files, and in Octave mode the model's MATLAB files that are translated) and the mode, and reuses it when a later `dynare()`
+call produces the same text: a re-run of a file, or a loop that changes only parameter values, calibration or options. Parameters,
+steady state, options and every other input stay per run, so results are the same bit for bit with or without the cache. An edited
+model gives other generated text and misses; MATLAB helper functions and steady-state files are read at run time as before, and a model
+with external functions is not cached. The number is a setting: `JDYN_MODEL_CACHE=<n>` (read when JDyn is loaded) or
+`JDyn.set_model_cache_size!(n)` (a smaller value evicts down to it); `0` turns the cache off. `JDyn.release!()` empties it
+(`JDyn.clear_model_cache!()` alone), and `JDyn.model_cache_info()` reports its size, entries, hits and misses. Details and measurements:
+`docs/RUNTIME_PERF.md`.
+
 ## Memory
 
 Julia never frees compiled code, so a process that touches many features grows: a fresh `using JDyn` is about 0.5 GB resident
 (0.3 GB of it the file-backed package image), the first `dynare()` of a model adds 0.1-0.25 GB, each further model about 10 MB,
 and the whole test suite in one process reached 3.5 GB. Two things are on by default and cost nothing measurable:
-a dropped workspace (and its model and generated code) is garbage collected, and `dynare()` returns freed heap pages to the
+a dropped workspace (and its model) is garbage collected (the generated code of the last 32 models stays, for reuse: see "Performance" above), and `dynare()` returns freed heap pages to the
 operating system (`malloc_trim`, glibc) when it finishes.
 
 For a long loop over many models:

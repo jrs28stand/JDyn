@@ -366,16 +366,14 @@ function _matlab_comparisons(ex)
     Expr(ex.head, args...)
 end
 
-function load_model_functions(json_dir::AbstractString, raw::Dict{String,Any}; helpers=Dict{String,Any}())
-    jdir = joinpath(dirname(json_dir), "julia")
-    isdir(jdir) || throw(ModelError("no Julia output from the preprocessor in $jdir (run it with language=julia)"))
+"The model's modules (generated functions; steady_state_model block) and whether the Octave-mode translation was missing."
+function _build_model_modules(json_dir, jdir, files, helpers, oct::Bool)
     mod = _generating() ? _workload_module() : Module(gensym(:JDynModel))
     Core.eval(mod, MODEL_ARITH_DEFS)
     Core.eval(mod, RUNTIME_DEFS)
     for (name, f) in helpers                          # MATLAB helper functions called in steady_state_model
         Core.eval(mod, :($(Symbol(name))(args...) = $(f)(args...)))
     end
-    files = readdir(jdir)
     ssm_ok = !any(n -> n in SSM_RESERVED, keys(helpers))
     ssmod = steady_state_module(ssm_ok ? helpers : Dict{String,Any}())
     for f in files
@@ -400,14 +398,130 @@ function load_model_functions(json_dir::AbstractString, raw::Dict{String,Any}; h
             Base.include(_matlab_comparisons, mod, path)
         end
     end
-    if octave_exact() && !_generating()               # Octave mode: the residuals and Jacobians of the MATLAB output (src/octave_mode.jl)
+    owarn = false
+    if oct                                            # Octave mode: the residuals and Jacobians of the MATLAB output (src/octave_mode.jl)
         osrc = _octave_m_source(joinpath(dirname(json_dir), "octave_m"))
         if osrc === nothing
-            @warn "Octave mode: the model's MATLAB functions are not available or not translatable; the Julia output is used (derivatives may differ from Dynare's in the last bits)"
+            owarn = true
         else
             Base.include_string(_matlab_comparisons, mod, osrc, joinpath(dirname(json_dir), "octave_m", "translated.jl"))
         end
     end
+    mod, ssmod, owarn
+end
+
+# ---------------------------------------------------------------------- in-process cache of compiled generated code
+# Each model load evaluates the preprocessor's Julia output into a new module, and every generated function is then compiled on its first
+# call (the largest cost of a warm `dynare()` call of a small model). The modules (and the planner objective's functions) are a function of
+# the generated text alone, so they are kept, keyed by that text, and reused by a later load of the same text in the same process:
+# parameters, steady state, options and every other input stay per run. `JDYN_MODEL_CACHE=<n>` (read at load; default 32, 0 turns it off)
+# or `set_model_cache_size!(n)` bounds it to the n most recently used entries of each kind; `release!()` empties it.
+const _MODEL_CACHE_LOCK = ReentrantLock()
+const _MODEL_CACHE = Dict{Any,Tuple{Any,Int}}()          # key => (value, last use)
+const _MODEL_CACHE_MAX = Ref{Int}(32)
+const _MODEL_CACHE_CLOCK = Ref{Int}(0)
+const _MODEL_CACHE_STATS = [0, 0]                         # hits, misses
+function _init_model_cache!()
+    v = strip(get(ENV, "JDYN_MODEL_CACHE", ""))
+    n = isempty(v) ? 32 : something(tryparse(Int, v), 32)
+    _MODEL_CACHE_MAX[] = max(n, 0)
+    clear_model_cache!()
+end
+
+"""
+    set_model_cache_size!(n) -> previous size
+
+The most compiled models JDyn keeps in the session for reuse by later `dynare()` calls of the
+same generated code (least recently used evicted first; the compiled functions of planner objectives are kept apart, up to 4n);
+`0` turns the cache off. A smaller size evicts down to it at once. The
+default is 32, or the environment variable `JDYN_MODEL_CACHE` when the package is loaded.
+"""
+function set_model_cache_size!(n::Integer)
+    n >= 0 || throw(ArgumentError("the model cache size must be 0 (off) or positive"))
+    lock(_MODEL_CACHE_LOCK) do
+        prev = _MODEL_CACHE_MAX[]
+        _MODEL_CACHE_MAX[] = Int(n)
+        _model_cache_evict!(:model, Int(n)); _model_cache_evict!(:objective, 4 * Int(n))
+        prev
+    end
+end
+"The model cache's size limit (`set_model_cache_size!`) and its current number of entries, hits and misses."
+model_cache_info() = lock(_MODEL_CACHE_LOCK) do
+    (; size=_MODEL_CACHE_MAX[], models=count(k -> k[1] === :model, keys(_MODEL_CACHE)),
+       objectives=count(k -> k[1] === :objective, keys(_MODEL_CACHE)), hits=_MODEL_CACHE_STATS[1], misses=_MODEL_CACHE_STATS[2])
+end
+"Forget the compiled models kept for reuse (`release!()` calls it)."
+clear_model_cache!() = lock(_MODEL_CACHE_LOCK) do
+    empty!(_MODEL_CACHE); _MODEL_CACHE_STATS .= 0
+    nothing
+end
+function _model_cache_evict!(kind::Symbol, n::Int)
+    while true
+        ks = [k for k in keys(_MODEL_CACHE) if k[1] === kind]
+        length(ks) <= n && return
+        _, i = findmin(k -> _MODEL_CACHE[k][2], ks)
+        delete!(_MODEL_CACHE, ks[i])
+    end
+end
+_model_cache_on() = _MODEL_CACHE_MAX[] > 0 && !_generating()
+# the cached value for `key` (a tuple whose first element is the kind, :model or :objective), or `build()`'s, which is kept
+function _model_cache_get!(build, key::Tuple)
+    _model_cache_on() || return build()
+    lock(_MODEL_CACHE_LOCK) do
+        _MODEL_CACHE_CLOCK[] += 1
+        e = get(_MODEL_CACHE, key, nothing)
+        if e !== nothing
+            _MODEL_CACHE[key] = (e[1], _MODEL_CACHE_CLOCK[])
+            _MODEL_CACHE_STATS[1] += 1
+            return e[1]
+        end
+        v = build()
+        _MODEL_CACHE_STATS[2] += 1
+        _MODEL_CACHE_MAX[] > 0 || return v
+        _MODEL_CACHE[key] = (v, _MODEL_CACHE_CLOCK[])
+        _model_cache_evict!(key[1], key[1] === :objective ? 4 * _MODEL_CACHE_MAX[] : _MODEL_CACHE_MAX[])
+        v
+    end
+end
+# two independent 64-bit hashes of a list of strings (names and contents of the files that are compiled)
+function _text_key(parts::Vector{String})
+    h1 = UInt64(0x4a44796e4d6f6431); h2 = UInt64(0x9e3779b97f4a7c15)
+    for p in parts
+        h1 = hash(p, hash(ncodeunits(p), h1))
+        h2 = hash(p, h2 ⊻ 0x5bd1e9955bd1e995) + 0x2545f4914f6cdd1d
+    end
+    (h1, h2)
+end
+
+function load_model_functions(json_dir::AbstractString, raw::Dict{String,Any}; helpers=Dict{String,Any}())
+    jdir = joinpath(dirname(json_dir), "julia")
+    isdir(jdir) || throw(ModelError("no Julia output from the preprocessor in $jdir (run it with language=julia)"))
+    files = readdir(jdir)
+    oct = octave_exact() && !_generating()
+    # what is compiled: the generated Julia files and, in Octave mode, the model's MATLAB files that are translated (src/octave_mode.jl);
+    # MATLAB helper functions and external functions are run-time objects: such a model is not cached
+    key = nothing
+    if _model_cache_on() && isempty(helpers)
+        parts = String["mode=" * (oct ? "octave" : "default")]
+        cacheable = true
+        for f in files
+            endswith(f, ".jl") || continue
+            text = read(joinpath(jdir, f), String)
+            (f != "SteadyState2.jl" && _has_external(text)) && (cacheable = false; break)
+            push!(parts, f, text)
+        end
+        if oct
+            odir = joinpath(dirname(json_dir), "octave_m")
+            for f in _OCTAVE_M_FILES
+                p = joinpath(odir, f)
+                push!(parts, f, isfile(p) ? read(p, String) : "\0missing")
+            end
+        end
+        cacheable && (key = (:model, _text_key(parts)...))
+    end
+    mod, ssmod, owarn = key === nothing ? _build_model_modules(json_dir, jdir, files, helpers, oct) :
+                        _model_cache_get!(() -> _build_model_modules(json_dir, jdir, files, helpers, oct), key)
+    owarn && @warn "Octave mode: the model's MATLAB functions are not available or not translatable; the Julia output is used (derivatives may differ from Dynare's in the last bits)"
     get(n, m=mod) = Base.invokelatest(isdefined, m, Symbol(n)) ? Base.invokelatest(getfield, m, Symbol(n)) : nothing
     req(n) = (f = get(n); f === nothing ? throw(ModelError("generated function $n is missing")) : f)
     dtmp = Int.(get_or(raw, "dynamic_tmp_nbr", [0, 0, 0, 0]))

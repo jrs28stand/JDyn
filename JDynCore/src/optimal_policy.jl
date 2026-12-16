@@ -392,20 +392,24 @@ function _compile_objective(m::Model)
     hes = Tuple{Int,Int,String}[(Int(e["indices"][2]), Int(e["indices"][3]), e["val"]) for e in get_or(get_or(blk, "hessian", Dict()), "entries", [])]
     mk(body_lines, ret) = begin
         src = "function (__y, __p)\n" * join(vcat(pre, body_lines), "\n") * "\n" * ret * "\nend"
-        ex = _floatify(_matlab_comparisons(Meta.parse(src)))
-        mod = get!(m.cache, :objective_module) do
-            md = _generating() ? _WorkloadModel : Module(gensym(:JDynObjective))
-            _generating() || Core.eval(md, MODEL_ARITH_DEFS)
-            Core.eval(md, RUNTIME_DEFS)
-            md
+        _model_cache_get!((:objective, src)) do          # compiled once per session for this text (src/model.jl, model cache)
+            ex = _floatify(_matlab_comparisons(Meta.parse(src)))
+            Core.eval(_objective_module(m), ex)
         end
-        Core.eval(mod, ex)
     end
     parsed(s) = replace(s, r"\bget_power_deriv\b" => "get_power_deriv")
     vfn = mk(t0, parsed(value))
     jfn = mk(vcat(t0, t1), "Tuple{Int,Float64}[" * join(("($(c), Float64($(parsed(v))))" for (c, v) in jac), ", ") * "]")
     hfn = mk(vcat(t0, t1, t2), "Tuple{Int,Int,Float64}[" * join(("($(i), $(j), Float64($(parsed(v))))" for (i, j, v) in hes), ", ") * "]")
     PlannerObjective(m.n_endo, vfn, jfn, hfn, !isempty(hes))
+end
+
+# the module the objective's functions are evaluated in (one per model load)
+_objective_module(m::Model) = get!(m.cache, :objective_module) do
+    md = _generating() ? _WorkloadModel : Module(gensym(:JDynObjective))
+    _generating() || Core.eval(md, MODEL_ARITH_DEFS)
+    Core.eval(md, RUNTIME_DEFS)
+    md
 end
 
 planner_objective(m::Model) = get!(() -> _compile_objective(m), m.cache, :planner_objective)::PlannerObjective
@@ -448,13 +452,7 @@ function objective_sparse_derivs(m::Model, order::Int, y, params)
         end
         vals = "Float64[" * join(("Float64($(e["val"]))" for e in entries), ", ") * "]"
         src = "function (__y, __p)\n" * join(vcat(pre, body), "\n") * "\n" * vals * "\nend"
-        mod = get!(m.cache, :objective_module) do
-            md = _generating() ? _WorkloadModel : Module(gensym(:JDynObjective))
-            _generating() || Core.eval(md, MODEL_ARITH_DEFS)
-            Core.eval(md, RUNTIME_DEFS)
-            md
-        end
-        (idx, Core.eval(mod, _floatify(_matlab_comparisons(Meta.parse(src)))))
+        (idx, _model_cache_get!(() -> Core.eval(_objective_module(m), _floatify(_matlab_comparisons(Meta.parse(src)))), (:objective, src)))
     end
     idx, fn = ent
     v = Base.invokelatest(fn, Vector{Float64}(y), Vector{Float64}(params))
