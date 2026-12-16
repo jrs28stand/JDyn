@@ -130,17 +130,39 @@ end
                   "mode_compute=0" => "mode_compute=4")
     e = eis_error("p_mode", src)
     @test e !== nothing && occursin("reshape: can't reshape 1x169 array to 9x9 array", e)
-    e = eis_error("p_mode", src; replicate=false)
+    # corrected: the Hessian covers every estimated parameter, the initial states included (mh_replic=0: this model's Hessian at the mode is not
+    # positive definite, on which the sampler's chol(vv) would stop, posterior_sampler_initialization.m)
+    e = eis_error("p_mode", replace(src, "mh_replic=2" => "mh_replic=0"); replicate=false)
     @test e === nothing
-    # draw-init-state-loglinear-rw-center: the random-walk centre after an accepted draw under loglinear
-    # (reached only after a draw accepted while the smoothed state is not the better one: more draws than p_log's two)
-    longer = replace(read(joinpath(EREF, "p_log.mod"), String), "mh_replic=2" => "mh_replic=10")
-    d1 = eis_run("p_log"; src=longer)
-    reached = "draw-init-state-loglinear-rw-center" in EIS_LAST_WARNED[]
-    @test reached
-    d0 = eis_run("p_log"; src=longer, replicate=false)
-    j1, j0 = eis_chain(d1, "p_log", "p_log_mh1_blck1")["x2"], eis_chain(d0, "p_log", "p_log_mh1_blck1")["x2"]
-    reached && @test j0 != j1
+    ws = EIS_LAST_WS[]
+    @test size(ws.oo_.posterior.optimization.Variance) == (13, 13)       # the 9 parameters and the four initial states (169 = 13^2)
+    # draw-init-state-loglinear-rw-center: the random-walk centre after an accepted draw under loglinear. Reached when the current point beats
+    # the smoothed initial states (smooth_optimal false: the smoothed state clipped to the sampler bounds, or a stale logpost0); for a linear
+    # model the smoothed state is otherwise the better one, so draw_init_state_from_smoother is called here directly with logpost0 one above
+    # the posterior at the current point
+    d = eis_run("p_log"; src=replace(read(joinpath(EREF, "p_log.mod"), String), "mh_replic=2" => "mh_replic=0"))
+    m = with_logger(NullLogger()) do; JDyn.load(joinpath(d, "p_log.mod")); end
+    m.matlab_options["replicate_dynare_bugs"] = true
+    est = with_logger(NullLogger()) do; JDyn.Estimation(m); end
+    mlb, mub = EJC.prior_bounds(est.prior, est.options["prior_trunc"])
+    slb, sub = EJC._sampler_default_bounds(est, mlb, mub, true)
+    out = Dict{Bool,Any}()
+    prev = EJC.set_octave_exact!(true)
+    try
+        for rep in (true, false)
+            is = EJC.InitStates(est, (mlb, mub), (slb, sub); replicate_bugs=rep)
+            r = EJC.OctaveRNG(7)
+            x = EJC.draw_init_state(is, true, Float64.(est.x0), NaN, r)[1]
+            lp0 = EJC.log_posterior(est, x; bounds=(mlb, mub))
+            w0 = copy(EJC.dynare_bugs_warned())
+            out[rep] = with_logger(NullLogger()) do; EJC.draw_init_state(is, (false, 5), x, lp0 + 1, r); end
+            rep && @test "draw-init-state-loglinear-rw-center" in setdiff(EJC.dynare_bugs_warned(), w0)
+        end
+    finally
+        EJC.set_octave_exact!(prev)
+    end
+    @test out[true][1] != out[false][1]
+    @test out[true][3] > out[false][3]          # Dynare's proposals, centred on a level deviation read as a log one, are mostly rejected
     # slice-prior-draws-rejection-theta: with use_prior_draws and fast_likelihood_evaluation_for_rejection, slice_sampler.m evaluates the current
     # point instead of the prior draw. A toy posterior: the current point is the mode, the prior draw is far from it
     lp(x) = -sum(abs2, x)
