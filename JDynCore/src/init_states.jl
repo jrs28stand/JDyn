@@ -386,21 +386,72 @@ Correlated measurement errors are put in the state vector (Durbin and Koopman, 2
 """
 function _smoothed_initial_state_univariate(is::InitStates, T, R, Q, H, Z, Y, dix, a_pred, a0, P0)
     est = is.est
-    o = est.options
     mm, pp = size(T, 1), size(Z, 1)
-    ktol, dtol = Float64(o["kalman_tol"]), Float64(o["diffuse_kalman_tol"])
+    ktol = Float64(est.options["kalman_tol"])
     if all(abs.(H .- Diagonal(diag(H))) .< 1e-14)
-        out = _smoother_univariate(Matrix{Float64}(T), Z, Matrix{Float64}(R), Matrix{Float64}(Q), diag(H), nothing, Matrix{Float64}(P0), Y, dix, 1,
-                                   ktol, dtol, true, false, is.replicate_bugs, a_pred, a0)
-        alphahat0, V0 = out.alphahat0, out.V0
+        alphahat0, V0 = _univariate_period0(Matrix{Float64}(T), Matrix{Float64}(R), Matrix{Float64}(Q), diag(H), Z, Y, dix,
+                                            Vector{Float64}(a_pred), Vector{Float64}(a0), Matrix{Float64}(P0), ktol)
     else
         Tx = _blkdiag(Matrix{Float64}(T), zeros(pp, pp)); Rx = _blkdiag(Matrix{Float64}(R), Matrix{Float64}(I, pp, pp))
         Qx = _blkdiag(Matrix{Float64}(Q), H); Zx = [Z Matrix{Float64}(I, pp, pp)]
-        out = _smoother_univariate(Tx, Zx, Rx, Qx, zeros(pp), nothing, _blkdiag(Matrix{Float64}(P0), H), Y, dix, 1, ktol, dtol, true, false,
-                                   is.replicate_bugs, vcat(a_pred, zeros(pp)), vcat(a0, zeros(pp)))
-        alphahat0, V0 = out.alphahat0[1:mm], out.V0[1:mm, 1:mm]
+        alphahat0, V0 = _univariate_period0(Tx, Rx, Qx, zeros(pp), Zx, Y, dix, vcat(a_pred, zeros(pp)), vcat(a0, zeros(pp)),
+                                            _blkdiag(Matrix{Float64}(P0), H), ktol)
+        alphahat0, V0 = alphahat0[1:mm], V0[1:mm, 1:mm]
     end
     alphahat0[is.mf0], V0[is.mf0, is.mf0]
+end
+
+"""
+missing_DiffuseKalmanSmootherH3_Z.m (no diffuse periods, no OccBin, smoother_redux, smoothed state uncertainty) up to the period-0 state:
+`(alphahat0, V0)`. `a_pred` is the first prediction, `a0`/`P0` the period-0 state and covariance (`P0` is also the first prediction's covariance,
+lik_init = 1). Observations are processed one at a time; every product in Octave's order in Octave mode.
+"""
+function _univariate_period0(T, R, Q, Hd, Z, Y, dix, a_pred, a0, P0, ktol)
+    mt = _imt
+    mm, smpl, rr = size(T, 1), size(Y, 2), size(Q, 1)
+    QQ = mt(mt(R, Q), R; tb=true)                                   # R*Q*transpose(R)
+    a = copy(a_pred)
+    P = copy(P0)
+    vs = [Dict{Int,Float64}() for _ in 1:smpl]; Fs = [Dict{Int,Float64}() for _ in 1:smpl]; Ks = [Dict{Int,Vector{Float64}}() for _ in 1:smpl]
+    for t in 1:smpl
+        for i in dix[t]
+            Zi = Z[i, :]
+            v = Y[i, t] - Float64(mt(reshape(Zi, 1, :), a)[1])        # Y(i,t) - Zi*a(:,t)
+            F = Float64(mt(mt(reshape(Zi, 1, :), P), Zi)[1]) + Hd[i]   # Zi*P*Zi' + H(i)
+            K = vec(mt(P, Zi))                                        # P*Zi'
+            vs[t][i] = v; Fs[t][i] = F; Ks[t][i] = K
+            if F > ktol
+                a = a .+ (K .* v) ./ F
+                P = P .- (K * K') ./ F
+                P = (P .+ P') ./ 2
+            end
+        end
+        a = vec(mt(T, a))                                            # T*a(:,t) + C
+        P = mt(mt(T, P), T; tb=true) .+ QQ
+        P = (P .+ P') ./ 2
+    end
+    ri = zeros(mm)
+    Ni = zeros(mm, mm)
+    Id = Matrix{Float64}(I, mm, mm)
+    for t in smpl:-1:1
+        for i in reverse(dix[t])
+            F = Fs[t][i]
+            F > ktol || continue
+            Zi = Z[i, :]
+            Li = Id .- (Ks[t][i] * Zi') ./ F                          # eye(mm) - Ki*Z(i,:)/Fi
+            ri = (Zi ./ F) .* vs[t][i] .+ vec(mt(Li, ri; ta=true))     # Z(i,:)'/Fi*v + Li'*ri
+            Ni = (Zi ./ F) * Zi' .+ mt(mt(Li, Ni; ta=true), Li)        # Z(i,:)'/Fi*Z(i,:) + Li'*Ni*Li
+        end
+        ri = vec(mt(T, ri; ta=true))                                 # T'*ri
+        Ni = mt(mt(T, Ni; ta=true), T)                               # T'*Ni*T
+    end
+    alphahat0 = a0 .+ vec(mt(P0, ri))                                # a0 + P0*r0
+    RQ = mt(R, Q)
+    ptmp = [P0 RQ; RQ' Q]
+    ntmp = zeros(mm + rr, mm + rr)
+    ntmp[1:mm, 1:mm] = Ni
+    V0 = ptmp .- mt(mt(ptmp, ntmp), ptmp)
+    alphahat0, V0[1:mm, 1:mm]
 end
 
 """
