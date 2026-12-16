@@ -124,6 +124,17 @@ end
 function _moments_one(est::Estimation, theta::Vector{Float64}, ivar::Vector{Int}, o, ar::Int, steps::Vector{Int}, nodecomposition::Bool; stored=nothing)
     m = est.model
     n, nexo = length(ivar), length(m.exo_names)
+    if haskey(est.options, "nl")
+        # order 2: pruned_SS.pruned_state_space_system(M_, options_, dr, obs_var, options_.ar, 1, 0) at the draw's order-2 rule
+        dr, Q = posterior_decision_rule(est, theta)
+        R = Rules(m, dr)
+        _, Var_y, _, Corr_yi = _pruned_order2(R, Q, ivar, o)
+        ac = fill(NaN, n, n, ar)
+        for i in 1:ar
+            ac[:, :, i] = Corr_yi[i]
+        end
+        return (variance=Var_y, autocorr=ac, decomposition=nothing, decomposition_me=nothing, conditional=nothing, conditional_me=nothing)
+    end
     sol = stored !== nothing ? stored : first_order(m; params=model_params(est, theta), qz_criterium=est.options["qz_criterium"], loglinear=est.options["loglinear"])
     Sigma, Hm = covariances(est, theta)
     Hd = Float64.(diag(Hm))
@@ -210,13 +221,23 @@ function posterior_theoretical_moments(est::Estimation, mc::Union{Nothing,MCMCRe
                                        rng=nothing, keep_draws::Bool=false, consider=nothing, kind::String="Posterior",
                                        replicate_dynare_bugs::Bool=_model_replicate_bugs(est.model), stored_rules=nothing)
     m = est.model
-    est.options["order"] == 1 || throw(EstimationError("posterior theoretical moments: only first-order models are supported"))
+    # order 2 (nonlinear filter): dsge_simulated_theoretical_covariance.m's pruned_state_space_system branch: variances and correlations of the
+    # pruned second-order system at each draw; compute_moments_varendo.m skips the decompositions above order 1
+    nl = get(est.options, "nl", nothing)
+    if nl !== nothing
+        nl.order == 2 || throw(EstimationError("posterior theoretical moments at order $(nl.order) (third-order pruned moments over the draws) are not implemented"))
+        nl.model_pruning || throw(EstimationError("posterior theoretical moments at order > 1 need pruning; the posterior stage skips the computation as Dynare does"))
+    elseif est.options["order"] != 1
+        throw(EstimationError("posterior theoretical moments: only first-order models are supported"))
+    end
+    order2 = nl !== nothing
     vl = moment_variable_list(est; var_list=var_list, consider=consider)
     ar = Int(_eopt(est, "ar", ar, 5))
     st = _eopt(est, "conditional_variance_decomposition", steps, Int[])
     st = st isa Real ? [Int(st)] : Int.(collect(st))
-    any(<=(0), st) && throw(EstimationError("Conditional variance decomposition: All periods must be strictly positive"))
-    nodec = _est_flag(_eopt(est, "nodecomposition", nodecomposition, false))
+    order2 || any(<=(0), st) && throw(EstimationError("Conditional variance decomposition: All periods must be strictly positive"))
+    order2 && (st = Int[])
+    nodec = _est_flag(_eopt(est, "nodecomposition", nodecomposition, false)) || order2
     ccorr = _est_flag(_eopt(est, "contemporaneous_correlation", contemporaneous_correlation, false))
     conf = Float64(_eopt(est, "mh_conf_sig", mh_conf_sig, 0.9))
     dens_on, gp = _density_options(est)

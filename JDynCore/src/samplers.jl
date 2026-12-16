@@ -539,8 +539,9 @@ function slice_iteration(logpost, theta0::AbstractVector, lb, ub, W1, r, prior_d
                 L = XLB; theta[it] = L
                 if endo
                     # slice_sampler.m (Dynare 7.2) calls set_init_state(theta0, varargin{3:end}) without ys0 here and in the loop below, so
-                    # the arguments shift and Octave stops with an error; ys0 is passed (a believed Dynare bug, see docs/O1_PROGRESS.md)
-                    @warn "slice sampler with estimated initial states: Dynare 7.2's slice_sampler.m omits ys0 in set_init_state after 30 evaluations of the left end (Octave stops with an error there); JDyn passes ys0" maxlog=1
+                    # the arguments shift (options_ -> ys0, M_ -> options_, estim_params_ -> M_, bayestopt_ -> estim_params_) and Octave 8.4 stops in
+                    # set_all_parameters.m line 39 (set_init_state.m line 55): "structure has no member 'nvx'"
+                    dynare_bug("slice-init-state-missing-ys0", replicate_bugs) && throw(EstimationError("structure has no member 'nvx'"))
                     th0[it] = L; theta, icheck = set_init_state(init_states, th0, ys0)
                 end
                 fxl = logpost(theta)

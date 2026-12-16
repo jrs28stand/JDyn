@@ -191,6 +191,53 @@ function irf_at(est::Estimation, theta::AbstractVector; periods::Integer=40, rel
 end
 
 """
+    posterior_decision_rule(est, theta) -> (dr, Sigma_e)
+
+The order-2 decision rule (Dynare's `compute_decision_rules` after `set_parameters_locally`) and the shock covariance matrix at the
+parameter vector `theta` of an `Estimation` with a nonlinear filter (order 2). Throws `SteadyStateError`, `BlanchardKahnError` or `KOrderError`
+when the model cannot be solved.
+"""
+function posterior_decision_rule(est::Estimation, theta::AbstractVector)
+    o = est.options
+    m = est.model
+    nl = o["nl"]
+    Q, _ = covariances(est, theta)
+    Q = Matrix{Float64}(Q)
+    ys, params = steady_state(m; params=model_params(est, theta))
+    dr = solve_decision_rule(m, nl.order; kos=(nl.order >= 3 || get(o, "k_order_solver", false) == true), ys=Vector{Float64}(ys),
+                             params=Vector{Float64}(params), pruning=false, loglinear=false, qz_criterium=o["qz_criterium"], Sigma_e=Q)
+    dr, Q
+end
+
+"""
+    irf_at_order2(est, theta, rng; periods, relative_irf, shocks, variables, replic, drop) -> Array(periods, variables, exogenous)
+
+`PosteriorIRF_core1.m` for one draw at order 2: generalised IRFs (`irf.m`, `replic` simulations of `periods + drop` periods drawn from `rng`
+for every shock with `SS(i,i) > 5e-7`, in declaration order), the pruned simulation when the model has `pruning`. With `relative_irf` the shock
+is normalised to `SS(:,i)./SS(i,i)/100` and, as in Dynare's code, not multiplied by 100 afterwards (that is done for order 1 only).
+"""
+function irf_at_order2(est::Estimation, theta::AbstractVector, rng; periods::Integer=40, relative_irf::Bool=false, shocks=nothing, variables=nothing,
+                       replic::Integer=50, drop::Integer=100)
+    m = est.model
+    dr, Q = posterior_decision_rule(est, theta)
+    SS = get_lower_cholesky_covariance(Q)
+    idx = variables === nothing ? collect(1:length(m.endo_names)) : Int[m.ie[v] for v in variables]
+    shocks = shocks === nothing ? collect(1:length(m.exo_names)) : shocks
+    pruning = est.options["nl"].model_pruning
+    out = zeros(periods, length(idx), length(m.exo_names))
+    for i in shocks
+        SS[i, i] > 5e-7 || continue
+        impulse = relative_irf ? SS[:, i] ./ SS[i, i] ./ 100 : SS[:, i]
+        y = irf(dr, impulse; Sigma_e=Q, periods=periods, order=2, pruning=pruning, drop=drop, replic=replic, rng=rng)
+        for (jj, j) in enumerate(idx)
+            c = view(y, :, j)
+            maximum(c) - minimum(c) > 1e-12 && (out[:, jj, i] = c)
+        end
+    end
+    out
+end
+
+"""
     PosteriorIRF
 
 Posterior distribution of impulse responses (`oo_.PosteriorIRF.dsge`). `names` are `variable_shock`, shock by shock then variable;
@@ -228,11 +275,17 @@ solved at `sub_draws` parameter vectors drawn from `mc` (`posterior_subsample`; 
 """
 function posterior_irf(est::Estimation, mc::Union{Nothing,MCMCResult}=nothing; params=nothing, periods=nothing, relative_irf=nothing,
                        irf_shocks=nothing, variables=nothing, sub_draws=nothing, mh_conf_sig=nothing, drop=nothing, rng=nothing,
-                       keep_draws::Bool=false, var_list=nothing)
+                       keep_draws::Bool=false, var_list=nothing, replic::Integer=50, girf_drop::Integer=100)
     o = est.options
     m = est.model
-    haskey(o, "nl") && throw(EstimationError("bayesian_irf: posterior IRFs are first order; order > 1 (generalised IRFs over posterior draws) is not implemented"))
-    Int(get(o, "order", 1)) == 1 || throw(EstimationError("bayesian_irf with order > 1 is not implemented"))
+    # order 2 (a nonlinear-filter Estimation): PosteriorIRF_core1.m solves the model at order 2 at each draw and calls irf.m, i.e. the
+    # simulation-based generalised IRF with options_.replic draws of the global stream per shock and draw
+    nl = get(o, "nl", nothing)
+    if nl !== nothing
+        nl.order == 2 || throw(EstimationError("bayesian_irf: posterior generalised IRFs are implemented at order 2; order $(nl.order) is not implemented"))
+    elseif Int(get(o, "order", 1)) != 1
+        throw(EstimationError("bayesian_irf with order > 1 is not implemented"))
+    end
     p = periods === nothing ? get(o, "irf", 0) : periods
     periods = (p === nothing || p == 0 || (p isa AbstractVector && isempty(p))) ? 40 : Int(p)
     relative_irf = relative_irf === nothing ? _est_flag(get(o, "relative_irf", false)) : relative_irf
@@ -256,11 +309,14 @@ function posterior_irf(est::Estimation, mc::Union{Nothing,MCMCResult}=nothing; p
         @info "PosteriorIRF:: options_.mh_conf_sig times options_.sub_draws is too small to generate HPDIs. I am omitting them."
     nexo = length(m.exo_names)
     stock = zeros(B, periods, length(vl), nexo)
+    grng = nl === nothing ? nothing : (rng === nothing ? dynare_rng(m) : rng)      # the global stream, in Dynare's order: draw by draw, shock by shock
     for k in 1:B
         stock[k, :, :, :] = try
-            irf_at(est, view(params, k, :); periods=periods, relative_irf=relative_irf, shocks=shocks, variables=vl)
+            nl === nothing ? irf_at(est, view(params, k, :); periods=periods, relative_irf=relative_irf, shocks=shocks, variables=vl) :
+                irf_at_order2(est, view(params, k, :), grng; periods=periods, relative_irf=relative_irf, shocks=shocks, variables=vl,
+                              replic=replic, drop=girf_drop)
         catch e
-            e isa Union{SteadyStateError,BlanchardKahnError,LoglinearError} || rethrow()
+            e isa Union{SteadyStateError,BlanchardKahnError,LoglinearError,KOrderError} || rethrow()
             throw(EstimationError("PosteriorIRF :: Dynare is unable to solve the model ($(sprint(showerror, e))) with sample posterior"))
         end
     end
