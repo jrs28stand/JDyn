@@ -87,7 +87,33 @@ end
 "Whether the k-order library can be found (for tests that skip without it)."
 korder_available() = try; korder_library(); true; catch e; e isa KOrderError ? false : rethrow(); end
 
-_ksym(name) = Libdl.dlsym(_korder_lib[], name)
+# The k-order library is linked to `liblapack.so.3` / `libblas.so.3`. Opened in the process's base namespace those names are satisfied
+# by the BLAS/LAPACK that Julia already loaded under the same SONAME (OpenBLAS), whereas Octave's k_order_perturbation.mex runs on the
+# system's reference (netlib) LAPACK/BLAS: the generalised Schur decomposition and the matrix products of the solver then differ in
+# the last bits (fs2000k3_m: ghx, g_1..g_3 up to 6e-15 from Octave's). In Octave mode (`octave_exact()`) the library is therefore
+# opened a second time with dlmopen in a namespace of its own, where the dependencies are resolved by the system's search path (the
+# reference libraries, like reflapack.jl and mex.jl); otherwise the base-namespace copy (fast OpenBLAS) is used. `JDYN_KORDER_REF=0`
+# switches the namespace copy off.
+const _korder_ref_lib = Ref{Ptr{Cvoid}}(C_NULL)
+const _korder_ref_state = Ref{Symbol}(:untried)
+
+function _korder_active()
+    base = _korder_lib[]
+    (Sys.islinux() && octave_exact() && get(ENV, "JDYN_KORDER_REF", "") != "0") || return base
+    lock(_korder_lock) do
+        if _korder_ref_state[] === :untried
+            _korder_ref_state[] = :failed
+            h = ccall(:dlmopen, Ptr{Cvoid}, (Clong, Cstring, Cint), -1, _korder_path[], 1)      # LM_ID_NEWLM, RTLD_LAZY
+            if h != C_NULL
+                _korder_ref_lib[] = h
+                _korder_ref_state[] = :ok
+            end
+        end
+        _korder_ref_state[] === :ok ? _korder_ref_lib[] : base
+    end
+end
+
+_ksym(name, lib=_korder_lib[]) = Libdl.dlsym(lib, name)
 
 """
     k_order(m; order=nothing, ys=nothing, params=nothing, pruning=nothing, threads=1, library=nothing,
@@ -149,7 +175,8 @@ function k_order(m::Model; order=nothing, ys=nothing, params=nothing, pruning=no
     # The C++ library is not bit-reproducible between identical calls (rounding of the order of 1e-15 in ghxx; threads or
     # uninitialised padding), so identical inputs are answered from a small cache: a repeated solve gives identical results
     # (example2_simul_replic compares the simulated moments of two identical stoch_simul calls with isequal).
-    ckey = (order, cnt, nx, length(params), qz, pruning, ys, sigma, params_c, dr, nnz, rows, cols, vals)
+    klib = _korder_active()
+    ckey = (klib == _korder_ref_lib[] && klib != C_NULL, order, cnt, nx, length(params), qz, pruning, ys, sigma, params_c, dr, nnz, rows, cols, vals)
     chash = hash(ckey)
     cached = lock(_korder_lock) do
         for (hh, k, r) in _KORDER_CACHE
@@ -163,21 +190,21 @@ function k_order(m::Model; order=nothing, ys=nothing, params=nothing, pruning=no
         return res
     end
     h = lock(_korder_lock) do
-        ccall(_ksym(:jdyn_korder_solve), Ptr{Cvoid},
+        ccall(_ksym(:jdyn_korder_solve, klib), Ptr{Cvoid},
               (Cint, Cint, Cint, Cint, Cint, Cint, Cint, Ptr{Float64}, Ptr{Float64}, Ptr{Float64}, Ptr{Cint},
                Ptr{Cint}, Ptr{Cint}, Ptr{Cint}, Ptr{Float64}, Float64, Cint, Cint),
               order, cnt.nstatic, cnt.npred, cnt.nboth, cnt.nfwrd, nx, length(params), ys, sigma, params_c, dr,
               nnz, rows, cols, vals, qz, Int(pruning), threads)
     end
     try
-        err = unsafe_string(ccall(_ksym(:jdyn_korder_error), Cstring, (Ptr{Cvoid},), h))
+        err = unsafe_string(ccall(_ksym(:jdyn_korder_error, klib), Cstring, (Ptr{Cvoid},), h))
         isempty(err) || throw(KOrderError(err))
         fetch(name) = begin
             nr, nc = Ref{Cint}(0), Ref{Cint}(0)
-            ok = ccall(_ksym(:jdyn_korder_dims), Cint, (Ptr{Cvoid}, Cstring, Ptr{Cint}, Ptr{Cint}), h, name, nr, nc)
+            ok = ccall(_ksym(:jdyn_korder_dims, klib), Cint, (Ptr{Cvoid}, Cstring, Ptr{Cint}, Ptr{Cint}), h, name, nr, nc)
             ok == 0 && return nothing
             out = Matrix{Float64}(undef, nr[], nc[])
-            ccall(_ksym(:jdyn_korder_copy), Cvoid, (Ptr{Cvoid}, Cstring, Ptr{Float64}), h, name, out)
+            ccall(_ksym(:jdyn_korder_copy, klib), Cvoid, (Ptr{Cvoid}, Cstring, Ptr{Float64}), h, name, out)
             out
         end
         res = Dict{String,Any}("ys" => ys, "order_var" => order_var, "state_var" => state_var, "order" => order,
@@ -197,7 +224,7 @@ function k_order(m::Model; order=nothing, ys=nothing, params=nothing, pruning=no
         end
         return res
     finally
-        ccall(_ksym(:jdyn_korder_free), Cvoid, (Ptr{Cvoid},), h)
+        ccall(_ksym(:jdyn_korder_free, klib), Cvoid, (Ptr{Cvoid},), h)
     end
 end
 
@@ -251,16 +278,17 @@ function k_order_welfare(m::Model; order=nothing, ys=nothing, params=nothing, pr
     end
     U = objective_value(po, ys, params)
     dr = Int32.(order_var .- 1)
+    klib = _korder_active()
     call(sort_keys) = lock(_korder_lock) do
-        ccall(_ksym(:jdyn_korder_welfare), Ptr{Cvoid},
+        ccall(_ksym(:jdyn_korder_welfare, klib), Ptr{Cvoid},
               (Cint, Cint, Cint, Cint, Cint, Cint, Cint, Ptr{Float64}, Ptr{Float64}, Ptr{Float64}, Ptr{Cint},
                Ptr{Cint}, Ptr{Cint}, Ptr{Cint}, Ptr{Float64}, Float64, Cint, Cint, Float64, Float64, Ptr{Cint}, Ptr{Cint},
                Ptr{Float64}, Cint),
               order, cnt.nstatic, cnt.npred, cnt.nboth, cnt.nfwrd, nx, length(params), ys, sigma, params, dr,
               nnz, rows, cols, vals, qz, Int(pruning), threads, beta, U, onnz, ocols, ovals, sort_keys)
     end
-    err_of(h) = unsafe_string(ccall(_ksym(:jdyn_korder_error), Cstring, (Ptr{Cvoid},), h))
-    free(h) = ccall(_ksym(:jdyn_korder_free), Cvoid, (Ptr{Cvoid},), h)
+    err_of(h) = unsafe_string(ccall(_ksym(:jdyn_korder_error, klib), Cstring, (Ptr{Cvoid},), h))
+    free(h) = ccall(_ksym(:jdyn_korder_free, klib), Cvoid, (Ptr{Cvoid},), h)
     # strict first (Dynare's objective_m.cc asserts that every mapped derivative index is sorted); only a model that reaches the
     # assertion is a case of the Dynare bug, and then the index is sorted unless the bug is replicated
     h = call(0)
@@ -278,9 +306,9 @@ function k_order_welfare(m::Model; order=nothing, ys=nothing, params=nothing, pr
         out = Dict{String,Matrix{Float64}}()
         for i in 0:order
             nr, nc = Ref{Cint}(0), Ref{Cint}(0)
-            ccall(_ksym(:jdyn_korder_dims), Cint, (Ptr{Cvoid}, Cstring, Ptr{Cint}, Ptr{Cint}), h, "W_$i", nr, nc)
+            ccall(_ksym(:jdyn_korder_dims, klib), Cint, (Ptr{Cvoid}, Cstring, Ptr{Cint}, Ptr{Cint}), h, "W_$i", nr, nc)
             a = Matrix{Float64}(undef, nr[], nc[])
-            ccall(_ksym(:jdyn_korder_copy), Cvoid, (Ptr{Cvoid}, Cstring, Ptr{Float64}), h, "W_$i", a)
+            ccall(_ksym(:jdyn_korder_copy, klib), Cvoid, (Ptr{Cvoid}, Cstring, Ptr{Float64}), h, "W_$i", a)
             out["W_$i"] = a
         end
         return out
