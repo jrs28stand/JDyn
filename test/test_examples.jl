@@ -13,7 +13,7 @@ const EXPECTED = Dict(
     "estimation/schorfheide_2000" => MATCH,
     "macroprocessor/bkk_1992" => MATCH,
     "occbin/rbc_occbin" => MATCH,
-    "reporting/collard_2001_reporting" => MATCH2,                  # order=2 in the .mod file
+    "reporting/collard_2001_reporting" => "load failed",           # Dynare's reporting package is excluded by decision (16 Dec, as pydyn): refused at `report()`
     "stochastic_simulations/aguiar_gopinath_2007_trend" => MATCH,
     "stochastic_simulations/collard_2001_analytical_steady_state" => MATCH2,   # uses its .m helper function
     "stochastic_simulations/collard_2001_simulated_moments" => MATCH2,
@@ -33,7 +33,7 @@ const EXPECTED = Dict(
         out = check_shipped_example(group, name)
         println(rpad(ex, 60), " | ", rpad(out["status"], 38), " | ", out["detail"])
         @test out["status"] == EXPECTED[ex]
-        EXPECTED[ex] == "load failed" && @test occursin("not supported by JDyn", out["detail"])   # a clear refusal, not a crash
+        EXPECTED[ex] == "load failed" && @test occursin(r"not supported by JDyn|is not supported: Dynare's", out["detail"])   # a clear refusal, not a crash
         if EXPECTED[ex] in (MATCH, MATCH1)
             @test isfile(joinpath(EXAMPLE_REFS, "$(group)__$(name).mat"))
         end
