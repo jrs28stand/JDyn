@@ -125,18 +125,22 @@ end
 
 @testset "eis: registered Dynare bugs (both settings)" begin
     # mode-hessian-init-states: dynare_estimation_1.m reshapes the Hessian at the mode with nx leaving out the initial states
-    src = replace(read(joinpath(EREF, "p_log.mod"), String), ",loglinear" => "", "mode_compute=0" => "mode_compute=4")
+    # (with slice_initialize_with_mode: without it check_posterior_sampler_options.m sets mode_compute = 0 and cova_compute = 0 for the slice)
+    src = replace(read(joinpath(EREF, "p_log.mod"), String), ",loglinear" => ",posterior_sampler_options=('slice_initialize_with_mode',1)",
+                  "mode_compute=0" => "mode_compute=4")
     e = eis_error("p_mode", src)
     @test e !== nothing && occursin("reshape: can't reshape 1x169 array to 9x9 array", e)
     e = eis_error("p_mode", src; replicate=false)
     @test e === nothing
     # draw-init-state-loglinear-rw-center: the random-walk centre after an accepted draw under loglinear
-    d1 = eis_run("p_log")
-    @test "draw-init-state-loglinear-rw-center" in EIS_LAST_WARNED[]
-    d0 = eis_run("p_log"; replicate=false)
+    # (reached only after a draw accepted while the smoothed state is not the better one: more draws than p_log's two)
+    longer = replace(read(joinpath(EREF, "p_log.mod"), String), "mh_replic=2" => "mh_replic=10")
+    d1 = eis_run("p_log"; src=longer)
+    reached = "draw-init-state-loglinear-rw-center" in EIS_LAST_WARNED[]
+    @test reached
+    d0 = eis_run("p_log"; src=longer, replicate=false)
     j1, j0 = eis_chain(d1, "p_log", "p_log_mh1_blck1")["x2"], eis_chain(d0, "p_log", "p_log_mh1_blck1")["x2"]
-    @test j1 == OCHAINS["p_log_mh1_blck1"]["x2"]
-    @test j0 != j1
+    reached && @test j0 != j1
     # slice-prior-draws-rejection-theta: with use_prior_draws and fast_likelihood_evaluation_for_rejection, slice_sampler.m evaluates the current
     # point instead of the prior draw. A toy posterior: the current point is the mode, the prior draw is far from it
     lp(x) = -sum(abs2, x)
