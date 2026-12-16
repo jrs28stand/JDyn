@@ -851,6 +851,16 @@ const _ACCUMULATED_KINDS = Set(["stoch_simul", "estimation", "calib_smoother"])
 "`options_` of the solution commands: the options of all their statements, in file order (key \"options_\" of `m.options`)."
 _accumulate_options!(m::Model, o) = (m.options["options_"] = merge(get(m.options, "options_", Dict{String,Any}()), o))
 
+"""
+Statements of Dynare toolboxes that JDyn does not port, by the preprocessor's statement kind: (name in the .mod file, toolbox).
+Reaching one is an error, as for `bvar_density` (the MATLAB-code counterparts are in `TOOLBOX_CALLS`, src/matlab/session.jl).
+"""
+const TOOLBOX_STATEMENTS = Dict{String,Tuple{String,String}}(
+    "sensitivity" => ("sensitivity (dynare_sensitivity)", "global sensitivity analysis (GSA) toolbox"),
+    "irf_calibration" => ("irf_calibration", "global sensitivity analysis (GSA) toolbox, prior calibration"),
+    "moment_calibration" => ("moment_calibration", "global sensitivity analysis (GSA) toolbox, prior calibration"),
+    "markov_switching" => ("markov_switching", "Markov-switching (MS-DSGE / MS-SBVAR) toolbox"))
+
 "One Dynare statement of the .mod file."
 function _exec_statement!(m::Model, st)
     kind = st["statementName"]
@@ -944,6 +954,11 @@ function _exec_statement!(m::Model, st)
         # excluded by decision (Jacob, 9 Dec 2026): Dynare's +bvar toolbox is not ported, so the file is refused rather than run
         # without its BVAR results (docs/ACCEPTANCE.md, "Excluded by decision"; pydyn refuses the same statements)
         throw(ModelError("$kind is not supported: Dynare's BVAR toolbox (bvar_density, bvar_forecast) is not ported (excluded by decision)"))
+    elseif haskey(TOOLBOX_STATEMENTS, kind)
+        # Dynare toolboxes JDyn does not port (excluded by decision, Jacob 16 Dec 2026, as pydyn): the file is refused where it reaches
+        # the statement rather than run without their results (docs/ACCEPTANCE.md, "Excluded by decision")
+        (name, toolbox) = TOOLBOX_STATEMENTS[kind]
+        throw(ModelError("$name is not supported: Dynare's $toolbox is not ported (excluded by decision)"))
     elseif kind in ("native", "verbatim", "perfect_foresight_controlled_paths", "shock_paths", "initval_file") || kind in _LATEX_KINDS || kind in _SEMI_KINDS
         # native lines are run by the MATLAB session
     else
@@ -1060,7 +1075,8 @@ function _shocks!(m::Model, st)
         end
     end
     for key in ("skewness", "coskewness")
-        isempty(get_or(st, key, [])) || push!(m.unhandled_statements, "shocks: $key")
+        isempty(get_or(st, key, [])) ||
+            throw(ModelError("skewness in the shocks block ($key) is not supported: Dynare's skewed shocks and skewed Kalman filter are not ported (excluded by decision)"))
     end
 end
 _numval(x::Real) = x

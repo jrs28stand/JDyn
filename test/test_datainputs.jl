@@ -33,6 +33,32 @@ const _DI = joinpath(@__DIR__, "data", "datainputs")
     @test n == ["y_obs", "pie_obs", "R_obs", "de", "dq"] && size(d) == (86, 5) && init === nothing && sum(d) ≈ 1191.3861850936603
 end
 
+@testset "xlsx reader: XLSX.jl agrees with the former hand-written reader" begin
+    # xlsx_old_reader.tsv: what the former reader (zip, inflate and regular expressions over the XML; removed when XLSX.jl was
+    # adopted) returned for every sheet 1:12 of the three spreadsheets of the repository, whole and with the ranges a1:c5 and b2:d9:
+    # names, size, first date and the doubles as bit patterns (or the refusal message).
+    n_ok = n_err = 0
+    for line in eachline(joinpath(_DI, "xlsx_old_reader.tsv"))
+        f = split(line, '\t')
+        file, sheet, rng = split(f[1], '|')
+        rng = rng == "nothing" ? nothing : String(rng)
+        path = joinpath(_DI, file)
+        if f[2] == "ERR"
+            e = try JDyn.read_xlsx(path, parse(Int, sheet), rng); nothing catch err; err end
+            @test e isa JDyn.XlsxError && e.msg == f[3]
+            n_err += 1
+        else
+            n, d, init = JDyn.read_xlsx(path, parse(Int, sheet), rng)
+            nr, nc = parse.(Int, split(f[4], 'x'))
+            bits = isempty(f[6]) ? UInt64[] : parse.(UInt64, split(f[6], ','); base=16)
+            @test join(n, ";") == f[3] && size(d) == (nr, nc) && reinterpret(UInt64, vec(d)) == bits
+            @test (f[5] == "nothing" ? init === nothing : init == JDyn.string2date(f[5]))
+            n_ok += 1
+        end
+    end
+    @test n_ok >= 10 && n_err >= 50
+end
+
 @testset "load_data of a spreadsheet" begin
     p = joinpath(_DI, "data_ca1_xls.xlsx")
     X = JDyn.load_data(p, ["R_obs", "y_obs"])

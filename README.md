@@ -215,12 +215,18 @@ MATLAB helper functions with Julia code when wanted.
 
 ### Data files and `data(...)`: where JDyn differs from Dynare
 
-- **Spreadsheets (`.xlsx`).** JDyn reads `.xlsx` files with its own small reader (`JDynCore/src/xlsx.jl`: zip, inflate and
-  the workbook XML; no extra package), following Dynare's `load_xls_file_data.m` with Octave's `xlsread`: first column dates
-  if it holds text, first row names (else `Variable_i`); `xls_sheet` (number or name) and `xls_range` (e.g. `a1:b54`) are
-  honoured. Date-typed cells, unknown sheets, bad ranges and damaged files are refused with a message. The old binary `.xls`
-  format is refused ("not supported"), as in pydyn and Octave's io package. This is a custom implementation and may be replaced
-  by a package (e.g. XLSX.jl) later. `dseries('x.xlsx')` reads the first sheet whole.
+- **Spreadsheets (`.xlsx`).** JDyn opens `.xlsx` files with [XLSX.jl](https://github.com/felipenoris/XLSX.jl) (a dependency of
+  JDynCore, compat `0.13.5`, which brings ZipArchives, XML and a few small packages; no Python or Java), and applies Dynare's
+  `load_xls_file_data.m` with Octave's `xlsread` on top of the cells it returns (`JDynCore/src/xlsx.jl`): numeric cells are
+  read as the stored doubles, empty cells are NaN, and the first column holds the dates if it contains text, the first row the
+  names (else `Variable_i`); `xls_sheet` (number or name) and `xls_range` (e.g. `a1:b54`) are honoured. Date- or time-typed
+  cells, unknown sheets, bad ranges and unreadable files are refused with a message; boolean cells are ignored. The values
+  and refusals are those of the reader JDyn used before XLSX.jl (a hand-written zip/XML reader, now removed), checked on every
+  sheet of the repository's spreadsheets (`test/data/datainputs/xlsx_old_reader.tsv`, bit for bit). The old binary `.xls`
+  (BIFF) format is refused ("not supported"), as in pydyn and Octave's io package: no maintained pure-Julia reader exists
+  (ExcelReaders.jl and ExcelFiles.jl call Python's xlrd, Taro.jl calls Java), and JDyn adds no Python or Java bridge; save the
+  file as `.xlsx`. `dseries('x.xlsx')` reads the first sheet whole. XLSX.jl and its dependencies add about 1 s to the first load
+  of a session that has to load them (`using XLSX`: 1.0 s with a warm precompile cache, measured once).
 - **`data(series=...)` together with the `datafile` option.** Dynare 7.2 silently uses the datafile and ignores the series.
   JDyn refuses this combination by default (an option is never silently ignored); in Octave mode (`JDYN_OCTAVE_EXACT=1`, the
   testing standard) it reproduces Dynare's behaviour, with a warning.

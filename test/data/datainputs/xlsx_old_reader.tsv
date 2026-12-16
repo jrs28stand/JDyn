@@ -1,0 +1,108 @@
+small.xlsx|1|nothing	OK	a;b	5x2	nothing	3fe0000000000000,3ff8000000000000,4004000000000000,400c000000000000,4012000000000000,0,bff4000000000000,c004000000000000,c00e000000000000,c014000000000000
+small.xlsx|1|a1:c5	OK	a;b	4x2	nothing	3fe0000000000000,3ff8000000000000,4004000000000000,400c000000000000,0,bff4000000000000,c004000000000000,c00e000000000000
+small.xlsx|1|b2:d9	OK	Variable_1	5x1	nothing	0,bff4000000000000,c004000000000000,c00e000000000000,c014000000000000
+small.xlsx|2|nothing	ERR	the header names do not match the numeric columns
+small.xlsx|2|a1:c5	OK	x;y	4x2	1999Q4	4024000000000000,4026000000000000,4028000000000000,402a000000000000,0,3fb999999999999a,3fc999999999999a,3fd3333333333333
+small.xlsx|2|b2:d9	OK	Variable_1;Variable_2	4x2	nothing	4024000000000000,4026000000000000,4028000000000000,402a000000000000,0,3fb999999999999a,3fc999999999999a,3fd3333333333333
+small.xlsx|3|nothing	ERR	a date or time cell (A2) is not supported: write dates as text such as 1990Q1
+small.xlsx|3|a1:c5	ERR	a date or time cell (A2) is not supported: write dates as text such as 1990Q1
+small.xlsx|3|b2:d9	ERR	a date or time cell (A2) is not supported: write dates as text such as 1990Q1
+small.xlsx|4|nothing	OK	only	3x1	nothing	0,3ff0000000000000,4000000000000000
+small.xlsx|4|a1:c5	OK	only	3x1	nothing	0,3ff0000000000000,4000000000000000
+small.xlsx|4|b2:d9	OK		0x0	nothing	
+small.xlsx|5|nothing	OK	Variable_1;Variable_2	4x2	nothing	0,3ff0000000000000,4000000000000000,4008000000000000,0,4000000000000000,4010000000000000,4018000000000000
+small.xlsx|5|a1:c5	OK	Variable_1;Variable_2	4x2	nothing	0,3ff0000000000000,4000000000000000,4008000000000000,0,4000000000000000,4010000000000000,4018000000000000
+small.xlsx|5|b2:d9	OK	Variable_1	3x1	nothing	4000000000000000,4010000000000000,4018000000000000
+small.xlsx|6|nothing	ERR	xls_sheet 6: the file has 5 sheet(s)
+small.xlsx|6|a1:c5	ERR	xls_sheet 6: the file has 5 sheet(s)
+small.xlsx|6|b2:d9	ERR	xls_sheet 6: the file has 5 sheet(s)
+small.xlsx|7|nothing	ERR	xls_sheet 7: the file has 5 sheet(s)
+small.xlsx|7|a1:c5	ERR	xls_sheet 7: the file has 5 sheet(s)
+small.xlsx|7|b2:d9	ERR	xls_sheet 7: the file has 5 sheet(s)
+small.xlsx|8|nothing	ERR	xls_sheet 8: the file has 5 sheet(s)
+small.xlsx|8|a1:c5	ERR	xls_sheet 8: the file has 5 sheet(s)
+small.xlsx|8|b2:d9	ERR	xls_sheet 8: the file has 5 sheet(s)
+small.xlsx|9|nothing	ERR	xls_sheet 9: the file has 5 sheet(s)
+small.xlsx|9|a1:c5	ERR	xls_sheet 9: the file has 5 sheet(s)
+small.xlsx|9|b2:d9	ERR	xls_sheet 9: the file has 5 sheet(s)
+small.xlsx|10|nothing	ERR	xls_sheet 10: the file has 5 sheet(s)
+small.xlsx|10|a1:c5	ERR	xls_sheet 10: the file has 5 sheet(s)
+small.xlsx|10|b2:d9	ERR	xls_sheet 10: the file has 5 sheet(s)
+small.xlsx|11|nothing	ERR	xls_sheet 11: the file has 5 sheet(s)
+small.xlsx|11|a1:c5	ERR	xls_sheet 11: the file has 5 sheet(s)
+small.xlsx|11|b2:d9	ERR	xls_sheet 11: the file has 5 sheet(s)
+small.xlsx|12|nothing	ERR	xls_sheet 12: the file has 5 sheet(s)
+small.xlsx|12|a1:c5	ERR	xls_sheet 12: the file has 5 sheet(s)
+small.xlsx|12|b2:d9	ERR	xls_sheet 12: the file has 5 sheet(s)
+data_uav.xlsx|1|nothing	OK	log_nn	53x1	1950Q1	bfbbae796c11791e,bfb999999999999a,bfb9d91bbf63ecf4,bfb8ef925919af0d,bfb806cacf03d894,bfb7a68c2482b864,bfb746719b7bd6d2,bfb6e67b18d8c55a,bfb686a881a1802a,bfb5dce9eec91cd2,bfb5339b9eb0f0e4,bfb48acf2b0db382,bfb3e25f99578614,bfb389c14ef4e131,bfb3312f91d65886,bfb2d8bc6ea6c4c4,bfb28079d925fc47,bfb13c71821ed4d1,bfaff40297a777b8,bfad7226e3f7024d,bfaaf38f4a0df14a,bfa97e842771a570,bfa80a880c22437b,bfa697996f6a7d1e,bfa525b6cbe821c9,bfa455b3c3f65f27,bfa385e240667d12,bfa2b687c2986259,bfa1e75e5cf1b5c8,bfa1fcae536e1a2b,bfa211ff2d0fa842,bfa2272e25f3774a,bfa23c80c4a56d7a,bfa0c59eccdb9b63,bf9e9f9d1274a120,bf9bb61cd6746f1d,bf98cefe9099494a,bf959cdb880f4365,bf926d442001a45d,bf8e80689b4b0d3d,bf882bd7ef38f1df,bf861a2112b72c98,bf8408943535dcdb,bf81f7d3d487436d,bf7fcf37a7cf8922,bf7ebe30428e3faa,bf7dad3b0f22dfef,bf7c9c580b20c73a,bf7b8b87341bced3,bf7cefc3f0a7343d,bf7e5404a06f74b8,bf7fb87f5c88cb10,bf808e8c90d77ee1
+data_uav.xlsx|1|a1:c5	OK	log_nn	4x1	1950Q1	bfbbae796c11791e,bfb999999999999a,bfb9d91bbf63ecf4,bfb8ef925919af0d
+data_uav.xlsx|1|b2:d9	OK	Variable_1	8x1	nothing	bfbbae796c11791e,bfb999999999999a,bfb9d91bbf63ecf4,bfb8ef925919af0d,bfb806cacf03d894,bfb7a68c2482b864,bfb746719b7bd6d2,bfb6e67b18d8c55a
+data_uav.xlsx|2|nothing	ERR	xls_sheet 2: the file has 1 sheet(s)
+data_uav.xlsx|2|a1:c5	ERR	xls_sheet 2: the file has 1 sheet(s)
+data_uav.xlsx|2|b2:d9	ERR	xls_sheet 2: the file has 1 sheet(s)
+data_uav.xlsx|3|nothing	ERR	xls_sheet 3: the file has 1 sheet(s)
+data_uav.xlsx|3|a1:c5	ERR	xls_sheet 3: the file has 1 sheet(s)
+data_uav.xlsx|3|b2:d9	ERR	xls_sheet 3: the file has 1 sheet(s)
+data_uav.xlsx|4|nothing	ERR	xls_sheet 4: the file has 1 sheet(s)
+data_uav.xlsx|4|a1:c5	ERR	xls_sheet 4: the file has 1 sheet(s)
+data_uav.xlsx|4|b2:d9	ERR	xls_sheet 4: the file has 1 sheet(s)
+data_uav.xlsx|5|nothing	ERR	xls_sheet 5: the file has 1 sheet(s)
+data_uav.xlsx|5|a1:c5	ERR	xls_sheet 5: the file has 1 sheet(s)
+data_uav.xlsx|5|b2:d9	ERR	xls_sheet 5: the file has 1 sheet(s)
+data_uav.xlsx|6|nothing	ERR	xls_sheet 6: the file has 1 sheet(s)
+data_uav.xlsx|6|a1:c5	ERR	xls_sheet 6: the file has 1 sheet(s)
+data_uav.xlsx|6|b2:d9	ERR	xls_sheet 6: the file has 1 sheet(s)
+data_uav.xlsx|7|nothing	ERR	xls_sheet 7: the file has 1 sheet(s)
+data_uav.xlsx|7|a1:c5	ERR	xls_sheet 7: the file has 1 sheet(s)
+data_uav.xlsx|7|b2:d9	ERR	xls_sheet 7: the file has 1 sheet(s)
+data_uav.xlsx|8|nothing	ERR	xls_sheet 8: the file has 1 sheet(s)
+data_uav.xlsx|8|a1:c5	ERR	xls_sheet 8: the file has 1 sheet(s)
+data_uav.xlsx|8|b2:d9	ERR	xls_sheet 8: the file has 1 sheet(s)
+data_uav.xlsx|9|nothing	ERR	xls_sheet 9: the file has 1 sheet(s)
+data_uav.xlsx|9|a1:c5	ERR	xls_sheet 9: the file has 1 sheet(s)
+data_uav.xlsx|9|b2:d9	ERR	xls_sheet 9: the file has 1 sheet(s)
+data_uav.xlsx|10|nothing	ERR	xls_sheet 10: the file has 1 sheet(s)
+data_uav.xlsx|10|a1:c5	ERR	xls_sheet 10: the file has 1 sheet(s)
+data_uav.xlsx|10|b2:d9	ERR	xls_sheet 10: the file has 1 sheet(s)
+data_uav.xlsx|11|nothing	ERR	xls_sheet 11: the file has 1 sheet(s)
+data_uav.xlsx|11|a1:c5	ERR	xls_sheet 11: the file has 1 sheet(s)
+data_uav.xlsx|11|b2:d9	ERR	xls_sheet 11: the file has 1 sheet(s)
+data_uav.xlsx|12|nothing	ERR	xls_sheet 12: the file has 1 sheet(s)
+data_uav.xlsx|12|a1:c5	ERR	xls_sheet 12: the file has 1 sheet(s)
+data_uav.xlsx|12|b2:d9	ERR	xls_sheet 12: the file has 1 sheet(s)
+data_ca1_xls.xlsx|1|nothing	OK	y_obs;pie_obs;R_obs;de;dq	86x5	nothing	3fedb601c82045b6,bfe69780dc83929a,bfe061725c6fe3fd,bfefb5e94c0bc40a,bfef6642e0c6be31,bfec3ad78448ae6f,bfedc9e01f682ff7,3ff8815c333837e9,40022092f3004afb,3ff0ddfec3096a90,3ff339cc366c7e24,3ffbd456ff5741e8,3ffb7a46bf3aeb9f,3fdb4936e8d301f3,3ffad71d3e5c35a6,3ff5ec109795f3f4,3fd1ffb09e2088f0,3ff8950d9b01fc3f,3ffae49d8cff109c,bfd5f8fb2a381a13,3febf3054a612a39,3fd0e5538733b6f7,bfe1fdd15ee9c148,4001368419bf969c,3ff3c08ce65ec279,3ffa02406026332b,3ff549214d6a2f8b,3ff85525f20c0759,3ff2ac3c7329699a,3fd1bdddfe8b97af,3feaf36d042e8c14,3ff0da1cf8d215e4,3fdcfecaaf5f2094,3fc995dd42daa8d5,3fc1a6f8261ef547,3fe71a363ab8b925,bfdac82277fbc46f,bfe49be15362baf0,bfeb249160a724a3,bff85009fb4ff0c5,3fd0fa4439a5f407,3fd6cb5deb98b811,3fd7925f57d105e5,bfc2a7fb7783ce75,3fd244eea06f7ae2,3fd7d53d68cb6038,3fd87e7ce0eb23dd,3fe79d5914672678,3fe4c8f88d7e6a92,3fe411b02cbd6d8e,3fecf96008652d05,3ff7e440b6e4362b,3ff7ccd47895d07b,3ff65d8bfcdec77b,3fec916503ebed00,3fed75fbb2fdfb1e,bf65a6486ee1f607,3f944b71ac850574,3fdc29c9a2f650f9,3fc094a813b59454,3fd981d72261eeab,3ff2bf7a92baa4a4,3fefb79d868e474a,3feef69bc0fc0269,3ff259ad59dc699f,3ff5370b043a294b,3feb8e6afe397fd3,3ff44ca149224828,3fd0a9d1e8d09977,3ff18e9778695fa0,3ffa34f46dbaed76,3ff7c1266607a72c,3ff19486462e214b,3ff6d0935b96c682,3ff8792b6396e25f,3ff045b383266fe9,3fe724e4d7e500ff,3ff3f49070559e87,3fdee1cbae10c906,3fc3b81c3c914101,3fb1c9df4f6a071f,bfbf0b61f2d2d5d2,3fe73f45c0b214ee,3ff64891b76c4d39,3ff13348fc8e5289,3fe84a21a7f69226,4027be4e034d7a4d,40278127fcef0a82,40235ce5bcbd8b10,40242d9ba5d74d56,4028380e4bb62089,402117582d0a9fa0,4018c5003e86d3e5,40061fa06ea3b85e,4015e58fde31309f,40196d8d4848045a,400b67137fa19159,4012d6487012abe4,400c56ac49494811,400a9e165c9559a7,400779bf7df8071c,4012e462ecd20166,4011f5216c048cb7,400ddc39327838a6,400ac7450f8002f6,401438f86ac0544d,400a3957de1e94fd,40132111baf5da41,400f16800747d811,400ec9ed46ed32ca,40167d2f2f638a04,4010fc97689fcf2f,400605195e4a8c09,400c45f59a908066,4013b5cd410abd15,401238a627a2d769,4008e4a62f30c782,4013b71e49a48941,401b51e8c48bc9f1,40174e44987c3365,4005493e7964d441,4016d1e5f447b059,400e11a2b296c679,40109aac4bbd60a6,40169f8ae276482c,4026f92f94500034,4006d67b5e8fbf3b,40025e7ebafc58ec,bfe1402c0ccdeca6,3ff9d75a290628a2,4001258fbc48b7a9,3ff9999bd6439bc7,3ffb9e47870623c5,40073c04b1b842d6,3fe507416931d17f,3ffb41a56bf9ea0d,3fff4e5d53cecf53,c000b30806c8eac0,bff929f2b236e3e0,4001cf5205c2cade,3ff4dc49463f8969,401093398affe79b,4008a3a276f4be57,3fe8856584aebc11,3fc05437713b4a6e,3ffc8203494786fc,400849dddda4b708,3fe425e3b8eb6a9f,400411ac231d5f36,4000f5d629c73e8d,3ff3de9e39cb2a9c,3fefb3ed7871316d,bfcfac6c519fcb5b,4000c99eebc21e31,3ff1b43acf1c7cf5,3fdf693539b813e6,3fe39ad99d0892db,3fef4e330303fc36,4011022d3cb3127d,400628a497638650,3ff5165cc21ca06d,40012dbe71a409f0,400b7bf6928f5570,400efd9ecfd3db3b,40056c6811974331,3fedac301ab8647e,401aa2fc3850d091,3fd5da3220f80044,c00c56c7b4ba2563,40050cb84723beee,40178b0c1b1ec6ed,4010fcf704293e98,4034000000000000,4035400000000000,4031400000000000,4031000000000000,4032400000000000,402e000000000000,4029000000000000,4027000000000000,4026000000000000,4026000000000000,4026000000000000,4027000000000000,4029000000000000,402a000000000000,4026800000000000,4027800000000000,4025000000000000,4024800000000000,4024000000000000,4028000000000000,4024800000000000,4023800000000000,4023800000000000,4021800000000000,4023000000000000,4024000000000000,4023800000000000,4023800000000000,4025800000000000,4027800000000000,4028800000000000,402b000000000000,402b000000000000,402b000000000000,402b000000000000,402c800000000000,402d800000000000,402b800000000000,4029800000000000,4026800000000000,4023800000000000,4023000000000000,4020000000000000,4020800000000000,401c000000000000,4019000000000000,401d000000000000,4018000000000000,4018000000000000,4017000000000000,4016000000000000,4019000000000000,4020000000000000,401c000000000000,4020000000000000,4023800000000000,4021800000000000,4020000000000000,401e000000000000,401b000000000000,401a000000000000,4017000000000000,4013000000000000,4013000000000000,4013000000000000,4013000000000000,4018000000000000,401a000000000000,401a000000000000,401d000000000000,401b000000000000,401b000000000000,4019000000000000,4019000000000000,401a000000000000,401c000000000000,401e000000000000,401e000000000000,401e000000000000,401b000000000000,4019000000000000,4015000000000000,4010000000000000,400e000000000000,4011000000000000,4012000000000000,3fdac12063affff9,3ff17b0faca2e328,bffa95854e740471,3ff6e1f256a07deb,40074dafc1f4339e,3fdada627689e6e4,bff7d0cab884432c,bfd584935789a93c,3fd39ca90d95caa1,3fc202773f2b3a85,3fdd85e1b91a0d42,3ff5ba4c3429b3f4,4007472c895c1aef,3ffa463da361320c,3fd60b38b93630c7,4004ebc18d6fbcec,3ff2ba1984bb2d14,bfe5e2e4eabc8fb8,3ff695e2fbab392c,3ffc04cead4b49fa,bff662227bbb175a,3fb76a8742c39c9b,bfa9e02ddf9ac20c,c00b95bb1e1fe4f1,bfd77c0897162bd5,bfe9a173735420dd,bfeb62157037721e,c00b097de9d5912b,c0081d24cae22757,bfeb438c467a58d1,bff153935f48b2f3,bff3204f92ae50b2,3fbc9f2a1813d7a2,bfed74bf99b12b4f,bff2bd5aeeb8add0,3ff319bad45e2ff1,bff08045fd982038,bff7d36cf0b8cc24,3fe5aa1472e52684,bfdc8bab1a4885db,bfe32930e7a0a632,bfddf71e33b88f61,bfe900b024d6885f,400d769e68616e7f,3ff6d9e20215ea5a,3fe4091056e3cd9a,401395d4c1667ce3,bfa5a4b056ed17a0,3fe62567eb3f2a90,4004f72051c20517,3ff984ff01e46ce3,3ff3af36e18c4c27,4008220211d10171,bfe9de9a50723716,bfcfef205be512cf,40069045a879ddf2,c00481e4c3c5845d,bff288c28c248e9c,3fa484c1d76072fa,3feeb7dc66c4ef57,bfd5c5ff4d8c8761,3fd9cacff9c225ca,bff731b9ae559f09,3fe38c0cf9a23db9,4000167d29347876,bfb873a00637ed1b,3ffba59b0d130c42,3ff81d800752d6d1,3ff22f797e6e5f77,40125d6dbdb6f0f5,3ffcbc9ac885cfbf,c0000f6f24da36b9,c004b64be7b4559a,3fec6c197f9a5bf4,bfece49e67616203,bff4e34605069fe3,3ffd2454f5646b71,3faabde62daa8ba4,4007c151ddd62509,3fbe8556362fb2f7,3fec72ce7c8e717e,3fd4ace77e532c65,4001882d6e919ad5,3fec4a445028c4c0,c004683534e33224,3fe26c088a1a7c29,3fcd1adda1903252,bff4b7d6f972597b,3fd5376efaad25a3,c0037cb768e7ebfc,bfe949b3306d04c1,3fd6f56d7f68e901,3fe7ac46fa6bd703,3fdd27e4ca1ecd27,bfb21fdaf429b2c6,3fe3da54383d83e9,3fc25f9ff866da2e,3fd8ae70857246fa,bfe9bce55aa56fb6,bff2ea129a3fbe7d,bffa726e752a58d7,3fd4f8c754d1a39b,3ff20e8b90270c2c,3fbe93514abd3eee,bff973548dbcbcc2,c00335d10dffeb03,3fb8de754005a295,3fd327e70cb2d65f,3fd54d0864af9bc2,3fe9409fc22c5988,4002a353de9287ae,3f9e05a2fb274c92,3feb47a15ef11ef2,bff0d24973e338e1,3fdd6f1f94e21a4a,400042659984f253,3f8d55865cc04513,3fe69dd11c40c8e8,3fb6a57c0882f0e9,bfd0f6928aa17920,bfefdc4d83b229a3,bff1b4033bdb8daf,3fc82104ff5e9b4f,3fca2f0d516364db,bfeb30272c80b42d,bfdd34b68c143019,bfed08b26c14c69a,bff38a7b21e1b593,3fd7efbc1710c1a8,3ff530ad468b03f4,bf80c423fc2973cb,bfb9f33c432067df,bff19c1635e89773,3fdabecbb7a76052,3fdb06f2e3adc267,bff4ad8f5a67e0d3,bfd15aa85f2ee28a,3fdac60816cea526,bfec9b4e574f94e2,3ff79ebd144f9aab,3fc476a8dcc5fab4,3fc6cd982310101a,4000d915aa1c84d7,3ff91a2b2d9dcd7c,3f9d9bb8139f4f5c,3fd3b2b00548022a,3fb9d9ca5ef9b673,3fece06a98d06169,3ff2958b5f744dbd,bfec7ad6938701e0,bffbd0bff3cc1936,bfa2e7edeca50eb2,bfe620d2d8cec441,bff5061c5702ac11,3fb2717c8ad4ed77,c00120376bd682a3,bfe49ea13dd8e71a,3ff64f5c86d0d67d,40047bfe13d3dec5,3ff07f926a8bc716,bfb86054a6ce3733,40058119be8c5211,3fe2f686d310dc38,3fefa4d54bc536a3,bfbbcca172f3d074,400a706b4435d5cb,c006b7d88ad21dc8,c00bf171835420a7,c009ab1c8ba8478e,3fe8330073fb47dd,40071f174d4e3a69,bfd8d9c8cfd139a5
+data_ca1_xls.xlsx|1|a1:c5	OK	y_obs;pie_obs;R_obs	4x3	nothing	3fedb601c82045b6,bfe69780dc83929a,bfe061725c6fe3fd,bfefb5e94c0bc40a,4027be4e034d7a4d,40278127fcef0a82,40235ce5bcbd8b10,40242d9ba5d74d56,4034000000000000,4035400000000000,4031400000000000,4031000000000000
+data_ca1_xls.xlsx|1|b2:d9	OK	Variable_1;Variable_2;Variable_3	8x3	nothing	4027be4e034d7a4d,40278127fcef0a82,40235ce5bcbd8b10,40242d9ba5d74d56,4028380e4bb62089,402117582d0a9fa0,4018c5003e86d3e5,40061fa06ea3b85e,4034000000000000,4035400000000000,4031400000000000,4031000000000000,4032400000000000,402e000000000000,4029000000000000,4027000000000000,3fdac12063affff9,3ff17b0faca2e328,bffa95854e740471,3ff6e1f256a07deb,40074dafc1f4339e,3fdada627689e6e4,bff7d0cab884432c,bfd584935789a93c
+data_ca1_xls.xlsx|2|nothing	OK		0x0	nothing	
+data_ca1_xls.xlsx|2|a1:c5	OK		0x0	nothing	
+data_ca1_xls.xlsx|2|b2:d9	OK		0x0	nothing	
+data_ca1_xls.xlsx|3|nothing	OK		0x0	nothing	
+data_ca1_xls.xlsx|3|a1:c5	OK		0x0	nothing	
+data_ca1_xls.xlsx|3|b2:d9	OK		0x0	nothing	
+data_ca1_xls.xlsx|4|nothing	ERR	xls_sheet 4: the file has 3 sheet(s)
+data_ca1_xls.xlsx|4|a1:c5	ERR	xls_sheet 4: the file has 3 sheet(s)
+data_ca1_xls.xlsx|4|b2:d9	ERR	xls_sheet 4: the file has 3 sheet(s)
+data_ca1_xls.xlsx|5|nothing	ERR	xls_sheet 5: the file has 3 sheet(s)
+data_ca1_xls.xlsx|5|a1:c5	ERR	xls_sheet 5: the file has 3 sheet(s)
+data_ca1_xls.xlsx|5|b2:d9	ERR	xls_sheet 5: the file has 3 sheet(s)
+data_ca1_xls.xlsx|6|nothing	ERR	xls_sheet 6: the file has 3 sheet(s)
+data_ca1_xls.xlsx|6|a1:c5	ERR	xls_sheet 6: the file has 3 sheet(s)
+data_ca1_xls.xlsx|6|b2:d9	ERR	xls_sheet 6: the file has 3 sheet(s)
+data_ca1_xls.xlsx|7|nothing	ERR	xls_sheet 7: the file has 3 sheet(s)
+data_ca1_xls.xlsx|7|a1:c5	ERR	xls_sheet 7: the file has 3 sheet(s)
+data_ca1_xls.xlsx|7|b2:d9	ERR	xls_sheet 7: the file has 3 sheet(s)
+data_ca1_xls.xlsx|8|nothing	ERR	xls_sheet 8: the file has 3 sheet(s)
+data_ca1_xls.xlsx|8|a1:c5	ERR	xls_sheet 8: the file has 3 sheet(s)
+data_ca1_xls.xlsx|8|b2:d9	ERR	xls_sheet 8: the file has 3 sheet(s)
+data_ca1_xls.xlsx|9|nothing	ERR	xls_sheet 9: the file has 3 sheet(s)
+data_ca1_xls.xlsx|9|a1:c5	ERR	xls_sheet 9: the file has 3 sheet(s)
+data_ca1_xls.xlsx|9|b2:d9	ERR	xls_sheet 9: the file has 3 sheet(s)
+data_ca1_xls.xlsx|10|nothing	ERR	xls_sheet 10: the file has 3 sheet(s)
+data_ca1_xls.xlsx|10|a1:c5	ERR	xls_sheet 10: the file has 3 sheet(s)
+data_ca1_xls.xlsx|10|b2:d9	ERR	xls_sheet 10: the file has 3 sheet(s)
+data_ca1_xls.xlsx|11|nothing	ERR	xls_sheet 11: the file has 3 sheet(s)
+data_ca1_xls.xlsx|11|a1:c5	ERR	xls_sheet 11: the file has 3 sheet(s)
+data_ca1_xls.xlsx|11|b2:d9	ERR	xls_sheet 11: the file has 3 sheet(s)
+data_ca1_xls.xlsx|12|nothing	ERR	xls_sheet 12: the file has 3 sheet(s)
+data_ca1_xls.xlsx|12|a1:c5	ERR	xls_sheet 12: the file has 3 sheet(s)
+data_ca1_xls.xlsx|12|b2:d9	ERR	xls_sheet 12: the file has 3 sheet(s)
