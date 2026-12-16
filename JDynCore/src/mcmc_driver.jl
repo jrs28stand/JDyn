@@ -240,6 +240,7 @@ function sample_mcmc(est::Estimation; method=nothing, replic=nothing, nblocks=no
         starts[1, :] = xmode; lp0[1] = logpost(xmode)
     else
         factor = init_scale_factor === nothing ? o["mh_init_scale_factor"] : Float64(init_scale_factor)
+        kind == :octave && (NL_ACTIVE_STREAM[] = init_rng)         # the starting points and their likelihood evaluations share Dynare's global stream
         for j in 1:nblocks
             valid = false; init_iter = 0; trial = 1
             while !valid && trial <= 10
@@ -264,6 +265,7 @@ function sample_mcmc(est::Estimation; method=nothing, replic=nothing, nblocks=no
             end
             valid || throw(EstimationError("I'm unable to find a starting value for block $j."))
         end
+        NL_ACTIVE_STREAM[] = nothing
     end
     student = get(opts, "proposal_distribution", "") == "rand_multivariate_student"
     if method == IMH && student && !haskey(opts, "student_degrees_of_freedom")

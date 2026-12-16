@@ -101,8 +101,7 @@ function build_M(m::Model)
     M.Sigma_e = copy(m.Sigma_e)
     M.Correlation_matrix = copy(declared_correlation_matrix(m))
     M.sigma_e_is_diagonal = isdiag(m.Sigma_e)
-    M.H = me_H(m, m.varobs)
-    M.Correlation_matrix_ME = me_corr_matrix(m, m.varobs)
+    M.H, M.Correlation_matrix_ME = _me_export(m)
     aux = Any[]
     for a in get_or(m.raw, "aux_vars", [])
         s = MStruct()
@@ -116,6 +115,12 @@ function build_M(m::Model)
     M.dynare_version = "7.2"
     _semi_into_M!(M, m)                     # M_.var, M_.pac, ... (src/pac.jl)
     M
+end
+"M_.H and M_.Correlation_matrix_ME as Dynare stores them: without observed variables the 1x1 `0` and `1` (modfile.cc's defaults)."
+function _me_export(m)
+    H = me_H(m, m.varobs); C = me_corr_matrix(m, m.varobs)
+    isempty(H) && return zeros(1, 1), ones(1, 1)
+    H, C
 end
 _corr(S) = (d = sqrt.(diag(S)); [d[i] > 0 && d[j] > 0 ? S[i, j] / (d[i] * d[j]) : (i == j ? 1.0 : 0.0) for i in axes(S, 1), j in axes(S, 2)])
 
@@ -138,6 +143,7 @@ function build_options(m::Model)
     O.impulse_responses = MStruct(["plot_threshold" => 1e-10])
     O.qz_criterium = zeros(0, 0)                      # Dynare: empty until a command selects it
     O.logged_steady_state = 0.0                       # set by stoch_simul(loglinear), see `_undo_logged_ss!`
+    _pf_model_is_linear(m) && (O.linear = 1.0)        # model(linear): the model block sets options_.linear = true
     for k in keys(m.matlab_options)
         O[k] = m.matlab_options[k]
     end
@@ -204,8 +210,7 @@ function _sync_model!(ws)
     end
     ws.M_.Correlation_matrix = copy(declared_correlation_matrix(m))
     if !haskey(ws.state, :H)                      # no estimation has set the measurement-error covariance
-        ws.M_.H = me_H(m, m.varobs)
-        ws.M_.Correlation_matrix_ME = me_corr_matrix(m, m.varobs)
+        ws.M_.H, ws.M_.Correlation_matrix_ME = _me_export(m)
     end
     _mark_synced!(ws)
     m
@@ -283,7 +288,7 @@ function _store_partial_dr!(ws, oo::MStruct, eigenvalues)
     m = ws.model
     order_var, _, cnt = dr_ordering(m.lead_lag_incidence)
     D = MStruct()
-    D.inv_order_var = _col(invperm(order_var))
+    D.inv_order_var = _row(invperm(order_var))        # a row, as Dynare stores it (order_var is a column)
     D.order_var = _col(order_var)
     D.ghx = zeros(0, 0); D.ghu = zeros(0, 0)
     D.state_var = _row(order_var[cnt.nstatic+1:cnt.nstatic+cnt.npred+cnt.nboth])
@@ -318,7 +323,7 @@ function _store_dr!(oo::MStruct, dr::AbstractDict, n::Int; sol=nothing, kos::Boo
     D.ys = _col(dr["ys"])
     D.order_var = _col(dr["order_var"])
     inv = zeros(Int, n); inv[Int.(dr["order_var"])] .= 1:n
-    D.inv_order_var = _col(inv)
+    D.inv_order_var = _row(inv)
     ex0 = sol === nothing ? (;) : sol.extra
     haskey(ex0, :aim) || (D.state_var = _row(dr["state_var"]))       # AIM_first_order_solver.m does not set dr.state_var
     for k in ("ghx", "ghu", "ghxx", "ghxu", "ghuu", "ghxxx", "ghxxu", "ghxuu", "ghuuu", "ghxss", "ghuss")

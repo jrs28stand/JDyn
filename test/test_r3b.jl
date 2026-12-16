@@ -121,3 +121,33 @@ end
     # the smoother's call is unchanged
     @test p5(T2, R2, Q2, 10.0, lyap; smoother=true, replicate_dynare_bugs=true) == [0.3 0; 0 10.0]
 end
+
+@testset "r3b: oo_.dr.inv_order_var is a row, M_.H and M_.Correlation_matrix_ME are 1x1 without measurement errors, options_.linear for model(linear)" begin
+    function run(linear)
+        d = mktempdir()
+        write(joinpath(d, "m.mod"), """
+        var y c;
+        varexo e;
+        parameters rho;
+        rho = 0.5;
+        model$(linear ? "(linear)" : "");
+        y = rho*y(-1) + e;
+        c = y + 0.1*c(+1);
+        end;
+        shocks; var e = 1; end;
+        stoch_simul(order=1, irf=0, nograph);
+        """)
+        with_logger(NullLogger()) do
+            JDyn.dynare(joinpath(d, "m.mod"))
+        end
+    end
+    ws = run(true)
+    dr = ws.oo_.dr
+    @test size(dr.inv_order_var) == (1, 2)
+    @test size(dr.order_var) == (2, 1)
+    @test size(dr.state_var, 1) == 1
+    @test ws.M_.H == zeros(1, 1) && ws.M_.Correlation_matrix_ME == ones(1, 1)
+    @test ws.options_.linear == 1
+    ws2 = run(false)
+    @test ws2.options_.linear == 0
+end
