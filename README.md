@@ -282,7 +282,7 @@ LAPACK, glibc's `libm`, Octave's Mersenne twisters). The elementary functions of
 of `steady_state_model` call glibc's `libm` through `ccall` in both modes (Julia's own functions where it cannot be loaded; a warning says so).
 
 `optim('UseParallel', true)` is read by fmincon only (`mode_compute=1`, `osr` `opt_algo=1`), where the finite-difference points are
-evaluated in parallel. For every other optimiser it is a no-op, as in Dynare (Octave's other optimisers do not read it).
+evaluated in parallel. For every other optimiser it is a no-op, as in Dynare (Octave's other optimisers do not read it). The parallel evaluation uses Julia threads: start Julia with several (`julia -t auto`, or `JULIA_NUM_THREADS`); with one thread `UseParallel` runs the same points one after the other, with the same result.
 
 `analytic_derivation` with a steady-state function that changes parameters is refused: Dynare switches to `analytic_derivation_mode=-2`
 there, which is not ported.
@@ -345,6 +345,14 @@ Where Dynare 7.2 has what looks like a bug, JDyn gives the corrected result by d
 - **Dynare 7.2** (evaluate_planner_objective.m): builds Wyu from Uyy*kron(gu,gy) and Wyy*kron(Gu,Gy), which multiply kron(u, yhat), but evaluates Wyu*kron(yhat, u) (the layout of ghxu); with one shock or one predetermined variable the two agree, with several of both the conditional welfare mixes up the cross terms.
 - **JDyn by default**: uses kron(gy, gu) and kron(Gy, Gu), the layout of the evaluation.
 - **Evidence**: test/test_optimal_policy.jl (welf(bugs)); test/test_dynare_bugs.jl.
+- **Switch**: `replicate_dynare_bugs=true` reproduces Dynare; `false` (the default) corrects it.
+
+<a id="dynare-bug-planner-objective-det-shocks-empty-exo-simul"></a>
+### `planner-objective-det-shocks-empty-exo-simul`: evaluate_planner_objective / osr with a planner_objective: deterministic shocks before any simulation stop on oo_.exo_simul(1,:)
+
+- **Dynare 7.2** (evaluate_planner_objective.m (get_initial_state), osr.objective.m): get_initial_state (evaluate_planner_objective.m) tests `all(oo_.exo_simul(1,:)==0)` before it reads M_.det_shocks; oo_.exo_simul is 0x0 until a stoch_simul (or a perfect-foresight setup) has run, so a `shocks` block with deterministic shocks followed by `osr` (or evaluate_planner_objective) without an earlier stoch_simul stops in Octave with "oo_(1,_): out of bound 0 (dimensions are 0x0)" (index out of bound in MATLAB).
+- **JDyn by default**: uses the deterministic shocks of period 1 as the initial shock vector, as the code after the failing test intends; replicate_dynare_bugs stops with Dynare's message.
+- **Evidence**: test/test_o1.jl (both modes); Octave 8.4 message checked on an empty oo_.exo_simul.
 - **Switch**: `replicate_dynare_bugs=true` reproduces Dynare; `false` (the default) corrects it.
 
 <a id="dynare-bug-korder-welfare-index-order"></a>
@@ -730,7 +738,6 @@ Where Dynare 7.2 has what looks like a bug, JDyn gives the corrected result by d
 - **JDyn by default**: stops at the failed initial evaluation with print_info's message for the info code (unless `noprint`, where print_info is silent and the run goes on); replicate_dynare_bugs=true prints the initial value 1e+08, optimises the penalised objective and stops where Dynare stops.
 - **Evidence**: source reading, Octave 8.4 run of a model that is indeterminate at the initial parameters (test/test_r6.jl, test/test_m1.jl); pydyn bug id of the same name.
 - **Switch**: `replicate_dynare_bugs=true` reproduces Dynare; `false` (the default) corrects it.
-
 
 ## Tests
 

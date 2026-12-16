@@ -39,8 +39,12 @@ function gamma_specification(mu, sigma2, lb=0.0)
     mu / b, b
 end
 
-_ig1fun(nu, mu2, sigma2) = log(2 * mu2) - log((sigma2 + mu2) * (nu - 2)) +
-                           2 * (SpecialFunctions.loggamma(nu / 2) - SpecialFunctions.loggamma((nu - 1) / 2))
+function _ig1fun(nu, mu2, sigma2)
+    if octave_exact()           # Octave's log and gammaln are glibc's: the bisection of inverse_gamma_specification takes the same branches
+        return _glog(2 * mu2) - _glog((sigma2 + mu2) * (nu - 2)) + 2 * (_glgamma(nu / 2) - _glgamma((nu - 1) / 2))
+    end
+    log(2 * mu2) - log((sigma2 + mu2) * (nu - 2)) + 2 * (SpecialFunctions.loggamma(nu / 2) - SpecialFunctions.loggamma((nu - 1) / 2))
+end
 
 "(s, nu) of an inverse gamma distribution of type 1 or 2, shifted by lb (inverse_gamma_specification.m)."
 function inverse_gamma_specification(mu, sigma2, lb=0.0, type=1)

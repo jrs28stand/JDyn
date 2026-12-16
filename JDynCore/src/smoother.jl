@@ -38,7 +38,7 @@ const _SM_DEFAULTS = Dict{String,Any}("datafile" => nothing, "xls_sheet" => noth
 const _SINGULAR_F = Ref(false)
 const PARAMETER_SETS = ("calibration", "posterior_mode", "posterior_mean", "posterior_median", "mle_mode", "prior_mode", "prior_mean")
 # options of the estimation statement that concern the optimiser, the sampler or its output, not the smoother
-const _ESTIMATION_ONLY = Set(["directory", "record", "prior", "status",   # mh_initialize_from_previous_mcmc.*
+const _ESTIMATION_ONLY = Set(["estimate_initial_states_endogenous_prior", "directory", "record", "prior", "status",   # mh_initialize_from_previous_mcmc.*
     "mode_compute", "mode_file", "mode_check", "mode_check.status", "mh_replic", "mh_nblck", "mh_nblocks",
     "mh_jscale", "mh_drop", "mh_init_scale", "mh_init_scale_factor", "mh_tune_jscale", "optim", "cova_compute", "posterior_sampling_method",
     "bayesian_irf", "moments_varendo", "irf", "forecast", "conf_sig", "mh_conf_sig", "load_mh_file", "prior_trunc", "smoother", "order",
@@ -202,14 +202,14 @@ In Octave mode the multivariate smoother runs on the state vector in Dynare's de
 T, R, Z, Pstar are, because the order fixes the summation order of every matrix product (declaration order gave 26-27 of 30 smoothed
 values bit for bit on the r6 lsConv model, the dr order 30 of 30); the results go back to declaration order (a re-indexing, exact).
 """
-function _smoother_multivariate_dr(m::Model, T, Z, R, Q, H, Pinf1, Pstar1, Y, di, nk, ktol, dtol, want_V, want_PK, compat, a_pred, a_zero; want_decomp=false)
+function _smoother_multivariate_dr(m::Model, T, Z, R, Q, H, Pinf1, Pstar1, Y, di, nk, ktol, dtol, want_V, want_PK, compat, a_pred, a_zero; want_decomp=false, P0=nothing)
     if !octave_exact() || Pinf1 !== nothing || size(T, 1) != m.n_endo || ndims(Q) == 3
-        return _smoother_multivariate(T, Z, R, Q, H, Pinf1, Pstar1, Y, di, nk, ktol, dtol, want_V, want_PK, compat, a_pred, a_zero; want_decomp)
+        return _smoother_multivariate(T, Z, R, Q, H, Pinf1, Pstar1, Y, di, nk, ktol, dtol, want_V, want_PK, compat, a_pred, a_zero; want_decomp, P0=P0)
     end
     p = collect(Int, dr_ordering(m.lead_lag_incidence)[1])
     ip = invperm(p)
     pv(x) = x === nothing ? nothing : x[p]
-    out = _smoother_multivariate(T[p, p], Z[:, p], R[p, :], Q, H, Pinf1, Pstar1[p, p], Y, di, nk, ktol, dtol, want_V, want_PK, compat, pv(a_pred), pv(a_zero); want_decomp)
+    out = _smoother_multivariate(T[p, p], Z[:, p], R[p, :], Q, H, Pinf1, Pstar1[p, p], Y, di, nk, ktol, dtol, want_V, want_PK, compat, pv(a_pred), pv(a_zero); want_decomp, P0=P0 === nothing ? nothing : P0[p, p])
     out === nothing && return nothing
     u(x, f) = x === nothing ? nothing : f(x)
     (alphahat=out.alphahat[ip, :], etahat=out.etahat, updated=out.updated[ip, :], P=out.P[ip, ip, :], aK=out.aK[:, ip, :],
@@ -235,7 +235,7 @@ routine reports a singular forecast-error variance (the caller then switches to 
 three defects of Dynare 7.2 in the diffuse phase. `a_pred` is the state forecast of period 1, `a_zero` the mean of the period-0
 state (zero unless `filter_initial_state` is used).
 """
-function _smoother_multivariate(T, Z, R, Q, H, Pinf1, Pstar1, Y, di, nk, kalman_tol, dk_tol, want_V, want_PK, compat, a_pred, a_zero; want_decomp=false)
+function _smoother_multivariate(T, Z, R, Q, H, Pinf1, Pstar1, Y, di, nk, kalman_tol, dk_tol, want_V, want_PK, compat, a_pred, a_zero; want_decomp=false, P0=nothing)
     _SMOOTHER_TRACE[] === nothing || _SMOOTHER_TRACE[](T, Z, R, Q, H, Pinf1, Pstar1, Y, di, a_pred, a_zero)
     mm = size(T, 1)
     pp, smpl = size(Y)
@@ -257,7 +257,7 @@ function _smoother_multivariate(T, Z, R, Q, H, Pinf1, Pstar1, Y, di, nk, kalman_
     QQ_at(t) = qvec ? R * Qv[:, :, t+1] * R' : QQ
     QRt_at(t) = qvec ? Qv[:, :, t] * R' : QRt
     a0 = a_zero === nothing ? zeros(mm) : Vector{Float64}(a_zero)
-    P0 = copy(Pstar1)
+    P0 = P0 === nothing ? copy(Pstar1) : copy(P0)             # estimated initial states: the period-0 state has no uncertainty
     a_pred === nothing || (a[:, 1] = a_pred)
     diffuse = Pinf1 !== nothing
     Pstar = Dict{Int,Matrix{Float64}}(1 => copy(Pstar1))
@@ -902,7 +902,7 @@ function smooth(m::Model, data=nothing; kw...)
 end
 
 function _smooth_linear(m::Model, data=nothing; sol=nothing, estimation=nothing, theta=nothing, mode=nothing, mcmc=nothing,
-                        reuse=nothing, kw...)
+                        reuse=nothing, no_init_states::Bool=false, kw...)
     est = estimation
     user = Dict{String,Any}(string(k) => v for (k, v) in kw)
     kw_qz = Dict{String,Any}(k => v for (k, v) in user if k == "qz_criterium" && v !== nothing)
@@ -974,6 +974,14 @@ function _smooth_linear(m::Model, data=nothing; sol=nothing, estimation=nothing,
         end
     end
     opts["parameter_set"] = pset
+    # estimate_initial_states_endogenous_prior: the period-0 state is the 'init' entries of theta, without uncertainty (DsgeSmoother.m, lik_init = 2,
+    # Harvey_scale_factor = 0: a_initial = [a_0 T*a_0] and Pstar = cat(3, 0, R*Q*R'))
+    endo_init = est !== nothing && reuse === nothing && theta !== nothing && !isempty(est.groups.i) && !no_init_states
+    if endo_init
+        (lik_init != 2 || opts["Harvey_scale_factor"] != 0 || !(algo in (0, 1))) &&
+            throw(SmootherError("estimated initial states need lik_init=2, Harvey_scale_factor=0 and the multivariate smoother"))
+        _flag(_unwrap1(opts["heteroskedastic_filter"])) && throw(SmootherError("estimated initial states with heteroskedastic_filter are not supported"))
+    end
     params = Vector{Float64}(sol.params)
     ys_level = Vector{Float64}(sol.steady_state)
     const_all = copy(sol.ys)                   # log steady state under loglinear (for the variables that are logged)
@@ -1047,9 +1055,9 @@ function _smooth_linear(m::Model, data=nothing; sol=nothing, estimation=nothing,
                                 lyapunov_complex_threshold=Float64(solver_option(m, "lyapunov_complex_threshold", 1e-15)), oct=false)
         end
     elseif lik_init == 2
-        opts["Harvey_scale_factor"] == 0 && throw(SmootherError("Harvey_scale_factor=0 is not implemented"))
+        endo_init || opts["Harvey_scale_factor"] != 0 || throw(SmootherError("Harvey_scale_factor=0 is not implemented"))
         algo = algo == 2 ? 2 : 1
-        Pstar = opts["Harvey_scale_factor"] * Matrix{Float64}(I, n, n)
+        Pstar = endo_init ? Matrix{Float64}(Hs * Q * Hs') : opts["Harvey_scale_factor"] * Matrix{Float64}(I, n, n)
     elseif lik_init == 4
         # DsgeSmoother.m: Pstar = kalman_steady_state(T', R*Q*R', build_selection_matrix(mf,np,vobs)', H) (no fall-back to lik_init=1 here)
         algo = algo == 2 ? 2 : 1
@@ -1086,6 +1094,13 @@ function _smooth_linear(m::Model, data=nothing; sol=nothing, estimation=nothing,
         # corrected by default (T*a0 and a0), reproduced under replicate_dynare_bugs
         a_zero = dynare_bug("filter-initial-state", compat) ? a_pred : a_init
     end
+    P0_init = nothing
+    if endo_init
+        a_init = _init_state_deviation(est, theta, ys_level)
+        a_pred = G * a_init
+        a_zero = a_init
+        P0_init = zeros(n, n)
+    end
     fsa = opts["filter_step_ahead"]
     nk = isempty(fsa) ? 1 : maximum(fsa)
     want_V, want_PK = opts["smoothed_state_uncertainty"], opts["filter_covariance"]
@@ -1099,7 +1114,10 @@ function _smooth_linear(m::Model, data=nothing; sol=nothing, estimation=nothing,
     out = nothing
     if algo in (1, 3)
         _SINGULAR_F[] = false
-        out = _smoother_multivariate_dr(m, G, Z, Hs, Qs, Hme, Pinf, Pstar, Yd, di, nk, ktol, dtol, want_V, want_PK, compat, a_pred, a_zero; want_decomp)
+        out = _smoother_multivariate_dr(m, G, Z, Hs, Qs, Hme, Pinf, Pstar, Yd, di, nk, ktol, dtol, want_V, want_PK, compat, a_pred, a_zero; want_decomp, P0=P0_init)
+        if out === nothing && endo_init
+            throw(SmootherError("the univariate smoother with estimated initial states is not supported"))
+        end
         if out === nothing
             # DsgeSmoother.m: stochastic singularity in a stationary period is an error (print_info) unless
             # use_univariate_smoother_if_singularity_is_detected is set (or noprint)

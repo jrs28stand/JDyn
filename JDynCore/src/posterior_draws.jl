@@ -15,6 +15,7 @@ ordered list of `(field, value)`. `init_val`, `lower_bound`, `upper_bound` of th
 function _estim_params_pairs(est::Estimation)
     m = est.model
     g = est.groups
+    isempty(g.i) || throw(Unsupported("estim_params_ with estimated initial states (estim_params_.endo_init_vals)", "results"))
     ordered = vcat(g.vx, g.vn, g.cx, g.cn, g.p)
     n = length(ordered)
     T = Matrix{Float64}(undef, n, 9)          # init, lb, ub, shape, mean, std, p3, p4, jscale
@@ -83,6 +84,7 @@ parameters of the vector, in the order of `estim_params_` (measurement errors ar
 """
 function _set_parameters_locally!(M::MStruct, est::Estimation, x::AbstractVector{<:Real})
     g = est.groups
+    isempty(g.i) || throw(Unsupported("set_parameters_locally with estimated initial states", "results"))
     nvx, nvn, ncx, ncn = length(g.vx), length(g.vn), length(g.cx), length(g.cn)
     length(x) == est.n || merr("set_parameters_locally: xparam1 has $(length(x)) elements, the estimated parameters are $(est.n)")
     if !isempty(g.cx)

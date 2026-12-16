@@ -78,7 +78,7 @@ function sample_mcmc(est::Estimation; method=nothing, replic=nothing, nblocks=no
                      seed=0, x0=nothing, drop=nothing, init_scale_factor=nothing, jumping_covariance=nothing, previous=nothing,
                      rng=nothing, sampler_options=nothing, tune_jscale=nothing, tune_guess=nothing, tune_rng=nothing,
                      sampler_bounds=nothing, kernel_bounds=nothing, rotation=nothing, modes=nothing, mode_compute_ran=false, snapshots=nothing,
-                     replicate_dynare_bugs::Bool=false, init_prev=nothing)
+                     replicate_dynare_bugs::Bool=false, init_prev=nothing, init_stream=nothing)
     o = est.options
     is_bayesian(est.prior) || throw(EstimationError("the sampler needs priors"))
     method = String(method === nothing ? get(o, "posterior_sampling_method", RWMH) : method)
@@ -93,6 +93,20 @@ function sample_mcmc(est::Estimation; method=nothing, replic=nothing, nblocks=no
     mlb, mub = kernel_bounds === nothing ? prior_bounds(est.prior, trunc) : (Float64.(kernel_bounds[1]), Float64.(kernel_bounds[2]))
     slb, sub = sampler_bounds === nothing ? _sampler_default_bounds(est, mlb, mub, replicate_dynare_bugs) : (Float64.(sampler_bounds[1]), Float64.(sampler_bounds[2]))
     method == SLICE && (any(isinf, slb) || any(isinf, sub)) && throw(EstimationError("The option \"slice\" is inconsistent with prior_trunc=0."))
+    istates = nothing
+    if !isempty(est.groups.i)
+        # estimate_initial_states_endogenous_prior: check_posterior_sampler_options.m makes draw_init_state_from_smoother the default
+        method == SLICE || throw(EstimationError("Init state estimation with endogenous prior is only compatible with slice sampler"))
+        for (what, bad) in (("several chains", Int(nblocks === nothing ? o["mh_nblck"] : nblocks) != 1), ("x0", x0 !== nothing),
+                            ("load_mh_file / mh_recover (continuing chains)", previous !== nothing),
+                            ("mh_initialize_from_previous_mcmc", init_prev !== nothing), ("rotated slice", _est_flag(get(opts, "rotated", 0))),
+                            ("slice_initialize_with_mode", _est_flag(get(opts, "slice_initialize_with_mode", 0))))
+            bad && throw(EstimationError("estimate_initial_states_endogenous_prior with $what is not supported (only one new chain of the plain slice sampler started at the prior mode)"))
+        end
+        istates = InitStates(est, (mlb, mub), (slb, sub))
+    elseif _est_flag(get(opts, "draw_init_state_from_smoother", false))
+        throw(EstimationError("slice: draw_init_state_from_smoother without estimate_initial_states_endogenous_prior is not supported"))
+    end
     logpost(x) = try
         Float64(log_posterior(est, x; bounds=(mlb, mub)))
     catch
@@ -218,6 +232,11 @@ function sample_mcmc(est::Estimation; method=nothing, replic=nothing, nblocks=no
     elseif nblocks == 1 && init_prev === nothing
         (all(xmode .>= mlb) && all(xmode .<= mub)) ||
             throw(EstimationError("Initialization failed: the $(prior_start ? "prior" : "posterior") mode lies outside the prior bounds"))
+        if istates !== nothing
+            # posterior_sampler_initialization.m, one chain: draw_init_state_from_smoother(init=true) with Dynare's global stream
+            xmode = draw_init_state(istates, true, xmode, NaN, init_stream === nothing ? init_rng : init_stream)[1]
+            (all(xmode .>= mlb) && all(xmode .<= mub)) || throw(EstimationError("Initialization failed: the prior mode lies outside the prior bounds"))
+        end
         starts[1, :] = xmode; lp0[1] = logpost(xmode)
     else
         factor = init_scale_factor === nothing ? o["mh_init_scale_factor"] : Float64(init_scale_factor)
@@ -277,7 +296,7 @@ function sample_mcmc(est::Estimation; method=nothing, replic=nothing, nblocks=no
                         ne = sum(nev)
                     end
                 else
-                    x, lp, nev, prior_flags[j] = slice_iteration(logpost, x, slb, sub, W1, r, pdraw, prior_flags[j], lp)
+                    x, lp, nev, prior_flags[j] = slice_iteration(logpost, x, slb, sub, W1, r, pdraw, prior_flags[j], lp; init_states=istates, replicate_bugs=replicate_dynare_bugs)
                     ne = sum(nev)
                 end
                 a = 1.0

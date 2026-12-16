@@ -65,13 +65,16 @@ function evaluate_planner_objective!(ws::DynareWorkspace; options...)
     order = disc ? 1 : _opti(ws, "order", 2)
     u = nothing
     if isempty(m.det_shocks) && haskey(oo, "exo_simul") && !isempty(oo.exo_simul)
-        u = vec(Float64.(oo.exo_simul[1, :]))
+        es = oo.exo_simul                                    # a 1x1 `oo_.exo_simul = [x]` of the .mod file's MATLAB lines is a scalar here
+        E = es isa Number ? fill(Float64(es), 1, 1) : Matrix{Float64}(es)
+        u = vec(E[1, :])
+        length(u) == m.n_exo || throw(OptimalPolicyError("evaluate_planner_objective: oo_.exo_simul has $(length(u)) column(s) but the model has $(m.n_exo) shock(s)"))
     end
     hv = ws.M_.endo_histval
     bugs = _optb(ws, "replicate_dynare_bugs", false)
     v = _with_options(ws, _SOLVE_KINDS) do
         evaluate_planner_objective(m, dr; order=order, u=u, histval=isempty(hv) ? nothing : vec(Float64.(hv[:, end])),
-                                   replicate_dynare_bugs=bugs, print_results=!_optb(ws, "noprint", false),
+                                   replicate_dynare_bugs=bugs, print_results=!_optb(ws, "noprint", false), exo_simul_empty=!(haskey(oo, "exo_simul") && !isempty(oo.exo_simul)),
                                    rng=order > 2 ? dynare_rng(ws) : nothing, pruning=_optb(ws, "pruning", false))
     end
     oo.planner_objective_value = _pov_struct(v)
@@ -135,7 +138,8 @@ function osr!(ws::DynareWorkspace, var_list=String[]; rng=nothing, param_names=n
     flat = _flat_options(ws.options_)
     opts = Dict{String,Any}(k => v for (k, v) in flat if k == "order" || k == "optim_opt" || k == "analytic_derivation" || k == "noprint" || startswith(k, "osr."))
     names = param_names === nothing ? _osr_param_names(m) : String.(collect(param_names))
-    r = osr(m; param_names=names, options=opts, rng=rng, apply=true, replicate_dynare_bugs=_optb(ws, "replicate_dynare_bugs", false))
+    r = osr(m; param_names=names, options=opts, rng=rng, apply=true, replicate_dynare_bugs=_optb(ws, "replicate_dynare_bugs", false),
+             exo_simul_empty=!(haskey(ws.oo_, "exo_simul") && !isempty(ws.oo_.exo_simul)))
     _store_params!(ws, m.params)
     S = MStruct()
     S.param_names = _cellcol(names)

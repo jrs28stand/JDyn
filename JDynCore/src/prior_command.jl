@@ -377,7 +377,11 @@ function _prior_moments_at_mode(ws, est::Estimation)
     end
     m = est.model
     ivar = collect(1:orig_endo_nbr(m))
-    mean_, V, = _prior_th_moments(est, x, ivar)
+    mean_, V, sol_, Sigma_ = _prior_th_moments(est, x, ivar)
+    if _optb(ws, "TeX", false) && !_optb(ws, "noprint", false)       # disp_th_moments.m writes the th_* tables when options_.TeX
+        mom_ = theoretical_moments(m, as_dr(sol_); Sigma_e=Sigma_, order=1)
+        tex_theoretical_moments(m, mom_; loglinear=_est_flag(get(est.options, "loglinear", false)))
+    end
     if !_optb(ws, "noprint", false)
         println("\nMOMENTS OF ENDOGENOUS VARIABLES (at the prior mode)\n")
         println(rpad("VARIABLE", 16), lpad("MEAN", 14), lpad("STD. DEV.", 14), lpad("VARIANCE", 14))
@@ -573,6 +577,9 @@ function _prior_command!(ws, words::Vector{String})
     ws_ = Set(words)
     dist = "moments(distribution)" in ws_ || "irfs(distribution)" in ws_
     if "plot" in ws_
+        gf_ = _graph_format_option(ws)
+        _optb(ws, "TeX", false) && (get(ws.options_, "graph_format", nothing) === nothing ||                    # Dynare's default graph_format is eps
+                                    "eps" in lowercase.(String.(gf_ isa AbstractString ? [gf_] : gf_))) && tex_priors_loader(est.model, est.n)
         _figs_on(ws) && _emit_figures!(ws, prior_figures(est))
     end
     "table" in ws_ && _prior_print_table(ws, est)

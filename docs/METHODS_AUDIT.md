@@ -42,24 +42,25 @@ the OBC methods, the k-order and MEX libraries and the Octave optimiser ports.
 
 ## Summary
 
-### Counts (rows 1-179; a row with two states counts under its first)
+### Counts (rows 1-179; a row with two states counts under its first; recomputed by round o1, 15 December, from the Current column of the rows)
 
 | Current | Rows | Which |
 |---|---|---|
-| EXACT | 88 | all rows of 1-179 not listed below |
-| SUBST | 28 | 1, 2, 4, 6, 7, 8, 11, 12, 15, 26, 38, 39, 40, 42, 46, 58, 62, 70, 72, 113, 120, 125, 134, 144, 157, 162, 171, 176 |
-| EQUIV-U | 23 | 34, 47, 63, 66, 69, 82, 88, 89, 97, 102, 137, 148, 149, 151, 155, 156, 159, 160, 161, 163, 164, 165, 166 |
-| REFUSED | 30 | 16, 18, 19, 20, 27, 29, 48, 55, 59, 64, 71, 95, 98, 103, 107, 115, 117, 121, 123, 124, 127, 129, 133, 142, 145, 167, 168, 169, 170, 179 |
-| EQUIV-W | 2 | 36, 52 |
+| EXACT | 102 | rows of 1-179 not listed below |
+| FIXED (m1) | 21 | 1, 2, 4, 6, 7, 8, 11, 12, 15, 26, 38, 39, 40, 42, 46, 58, 62, 67, 98, 167, 176 |
+| EQUIV-U | 12 | 34, 63, 66, 69, 82, 88, 97, 102, 149, 155, 164, 165 |
+| EQUIV-W | 7 | 36, 52, 89, 95, 125, 137, 144 |
+| SUBST | 4 | 70, 72, 134, 157 |
+| REFUSED | 25 | 16, 18, 19, 20, 27, 29, 48, 55, 59, 64, 71, 103, 107, 117, 120, 124, 127, 129, 133, 142, 145, 168, 169, 170, 179 |
 | IGNORED | 0 | none found (see "Notes on IGNORED") |
 | UNREACHED | 0 | |
-| R3 (in progress on `wip/r3`) | 5 | 138, 139, 140, 141, 143 |
+| R3 (particle filters, round r3) | 5 | 138, 139, 140, 141, 143 |
 | NOT-EXAMINED | 3 | 90, 93, 135 |
 | **Total** | **179** | |
 
 Rows 180-192 (JDyn's own ports, libraries and extensions) are a separate table: 8 run Dynare's or Octave's method (180-186, 191),
 5 are documented extensions (187-190, 192). `python3 tools/methods_audit/count_rows.py` recomputes the counts from this file (it
-also counts rows 180-192, so its EXACT total is 96).
+also counts rows 180-192, so its EXACT total is 110).
 
 Second states that are also mismatches: 22 (EQUIV-U: per-period PF restarts draw from Julia's stream), 47 (SUBST: the singular-matrix
 fallback), 158 (EQUIV-U on the default path), 174 (EQUIV-U for a non-symmetric `chol` input), 165 (REFUSED for singular and
