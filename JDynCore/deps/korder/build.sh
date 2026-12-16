@@ -12,7 +12,11 @@ FLAGS="-std=gnu++20 -O2 -fPIC -fopenmp -DOCTAVE_MEX_FILE -DPACKAGE_VERSION=\"7.2
 OBJ=$HERE/build
 mkdir -p "$OBJ"
 JOBS=${JDYN_BUILD_JOBS:-$(nproc)}
-ls $L/kord/*.cc $L/sylv/*.cc $L/tl/*.cc $L/utils/*.cc $L/k_ord_dynare.cc $W/approximation_welfare.cc $W/k_ord_objective.cc "$HERE/jdyn_korder_capi.cc" "$HERE/jdyn_objective_precomputed.cc" \
-  | xargs -P "$JOBS" -I{} sh -c "g++ $FLAGS -c {} -o $OBJ/\$(basename {} .cc).o"
+# thread_pool.cc is compiled with thread_pool_order.patch (deterministic job order, see the patch's header)
+mkdir -p "$OBJ/patched"
+cp $L/utils/thread_pool.cc "$OBJ/patched/thread_pool.cc"
+patch -s "$OBJ/patched/thread_pool.cc" < "$HERE/thread_pool_order.patch"
+ls $L/kord/*.cc $L/sylv/*.cc $L/tl/*.cc $(ls $L/utils/*.cc | grep -v '/thread_pool\.cc$') "$OBJ/patched/thread_pool.cc" $L/k_ord_dynare.cc $W/approximation_welfare.cc $W/k_ord_objective.cc "$HERE/jdyn_korder_capi.cc" "$HERE/jdyn_objective_precomputed.cc" \
+  | xargs -P "$JOBS" -I{} sh -c "g++ $FLAGS -I$L/utils -c {} -o $OBJ/\$(basename {} .cc).o"
 g++ -shared -fopenmp "$OBJ"/*.o -o "$HERE/libjdyn_korder.so" -llapack -lblas -lpthread
 echo "built $HERE/libjdyn_korder.so"

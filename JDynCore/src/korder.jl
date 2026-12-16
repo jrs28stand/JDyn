@@ -172,8 +172,11 @@ function k_order(m::Model; order=nothing, ys=nothing, params=nothing, pruning=no
     end
     params_c = replace(params, NaN => 0.0, Inf => 0.0, -Inf => 0.0)       # not used by the solver itself
     dr = Int32.(order_var .- 1)
-    # The C++ library is not bit-reproducible between identical calls (rounding of the order of 1e-15 in ghxx; threads or
-    # uninitialised padding), so identical inputs are answered from a small cache: a repeated solve gives identical results
+    # Dynare's own library is not bit-reproducible between identical calls (rounding of the order of 1e-15 in ghxx): its thread pool
+    # starts the jobs of a Faa di Bruno step in the order of their heap addresses, and every job adds its term into the same tensor
+    # (utils/thread_pool.cc). The library built by deps/korder/build.sh runs the jobs in a fixed order instead (the order that
+    # Octave's heap produces, thread_pool_order.patch), which makes a solve reproducible and Octave's; identical inputs are still
+    # answered from a small cache, which also keeps a library built without the patch consistent with itself
     # (example2_simul_replic compares the simulated moments of two identical stoch_simul calls with isequal).
     klib = _korder_active()
     ckey = (klib == _korder_ref_lib[] && klib != C_NULL, order, cnt, nx, length(params), qz, pruning, ys, sigma, params_c, dr, nnz, rows, cols, vals)

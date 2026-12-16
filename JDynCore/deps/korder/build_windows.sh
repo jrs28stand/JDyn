@@ -35,7 +35,11 @@ FLAGS="-std=gnu++20 -O2 -fopenmp -DOCTAVE_MEX_FILE -DPACKAGE_VERSION=\"7.2\" -I$
 OBJ=$HERE/build-windows
 mkdir -p "$OBJ"
 JOBS=${JDYN_BUILD_JOBS:-$(nproc 2>/dev/null || echo 2)}
-ls $L/kord/*.cc $L/sylv/*.cc $L/tl/*.cc $L/utils/*.cc $L/k_ord_dynare.cc "$HERE/jdyn_korder_capi.cc" \
+# thread_pool.cc is compiled with thread_pool_order.patch (deterministic job order, see the patch's header)
+mkdir -p "$OBJ/patched"
+cp $L/utils/thread_pool.cc "$OBJ/patched/thread_pool.cc"
+patch -s "$OBJ/patched/thread_pool.cc" < "$HERE/thread_pool_order.patch"
+ls $L/kord/*.cc $L/sylv/*.cc $L/tl/*.cc $(ls $L/utils/*.cc | grep -v '/thread_pool\.cc$') "$OBJ/patched/thread_pool.cc" $L/k_ord_dynare.cc "$HERE/jdyn_korder_capi.cc" \
   | xargs -P "$JOBS" -I{} sh -c "$CXX $FLAGS -c {} -o $OBJ/\$(basename {} .cc).o"
 OUT=$HERE/libjdyn_korder.dll
 if [ -n "$JDYN_WIN_BLAS" ]; then
