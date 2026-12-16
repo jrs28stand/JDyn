@@ -15,5 +15,5 @@ Branch r3b from origin/main 22df50a. Tests: test/test_r3b.jl (registered in test
 - Suspected Dynare inconsistency (no id registered): with relative_irf at order > 1, irf.m builds the shock as SS(:,i)./SS(i,i)/100 and does not multiply by 100 afterwards.
 
 ## Item 2: slice-init-state-missing-ys0 registered (slice_sampler.m l.245/256 call set_init_state without ys0; replicated as "structure has no member 'nvx'").
-## Item 3: numgrad5-unrestored-x, gmhmaxlik-restarts-from-initial-point, lik-init-5-pstar-nunit registered, tests in both modes.
+## Item 3: numgrad5-unrestored-x, lik-init-5-pstar-nunit registered (gmhmaxlik-restarts-from-initial-point registered, then withdrawn on 16 Dec: not a bug, as pydyn), tests in both modes.
 ## Item 4: oo_.dr.inv_order_var is a row; M_.H and M_.Correlation_matrix_ME are 1x1 without measurement errors; options_.linear exported. Acceptance ids decision_rules/k_order/fs2000k3_m and AIM/ls2003_2L0L match.
