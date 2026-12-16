@@ -562,30 +562,31 @@ or the code calls something it does not evaluate in complex (a function of `_OCT
 function): the caller then keeps its real verdict.
 """
 function _oc_call(m::Model, fname::Symbol, args...)
-    _ensure_octave_m(m) || return nothing
+    _ensure_octave_m(m) || return _OC_FAILED
     mod = _octave_complex_module(m)
-    mod === nothing && return nothing
+    mod === nothing && return _OC_FAILED
     try
         return Base.invokelatest(Base.invokelatest(getfield, mod, fname), args...)
     catch e
         e isa InterruptException && rethrow()
         @debug "complex evaluation failed" fname e
-        return nothing
+        return _OC_FAILED
     end
 end
+const _OC_FAILED = :octave_complex_evaluation_failed
 
 "steadystate.m (the steady_state_model block) and set_auxiliary_variables.m in complex: `(ys, params)` as `_OC`/Float64 values, or nothing."
 function _oc_steady_state(m::Model, params::AbstractVector, x::AbstractVector, ys_init::AbstractVector)
     ys = _ocvec(ys_init); p = _ocvec(params); xx = _ocvec(x)
-    _oc_call(m, :steady_state_c!, ys, xx, p) === nothing && return nothing
-    _oc_call(m, :set_aux_c!, ys, xx, p) === nothing && return nothing
+    _oc_call(m, :steady_state_c!, ys, xx, p) === _OC_FAILED && return nothing
+    _oc_call(m, :set_aux_c!, ys, xx, p) === _OC_FAILED && return nothing
     ys, p
 end
 
 "static_resid.m in complex at `y` (real or complex values): the residuals as `_OC`/Float64 values, or nothing."
 function _oc_static_resid(m::Model, y::AbstractVector, x::AbstractVector, params::AbstractVector)
     r = _oc_call(m, :static_resid_c, _ocvec(y), _ocvec(_xfull(m, x)), _ocvec(params))
-    r === nothing ? nothing : r
+    r === _OC_FAILED ? nothing : r
 end
 
 "dynamic_g1.m in complex at the steady state `ys`: the stored values (the order of the sparse layout, m.fns.g1_rows/g1_cols), or nothing."
@@ -593,7 +594,7 @@ function _oc_dynamic_g1(m::Model, ys::AbstractVector, params::AbstractVector)
     x = _xfull(m, exo_steady(m))
     y3 = vcat(ys, ys, ys)
     gv = _oc_call(m, :dynamic_g1_c, _ocvec(y3), _ocvec(x), _ocvec(params), _ocvec(ys))
-    (gv === nothing || length(gv) != length(m.fns.g1_rows)) && return nothing
+    (gv === _OC_FAILED || length(gv) != length(m.fns.g1_rows)) && return nothing
     gv
 end
 
