@@ -25,23 +25,17 @@ function _init_libm!()
     end
     nothing
 end
-# the pointer, looked up now if __init__ did not run (as under Revise); C_NULL where libm.so.6 cannot be loaded (Julia's function is used then)
+# the pointer, looked up now if __init__ did not run (as under Revise); C_NULL where libm.so.6 cannot be loaded (Julia's function is used then).
+# The functions are not inlined: every exp/log/pow of the generated model code calls them, and inlined ccalls made the large derivative
+# functions slower to compile (FV2011: +0.2-0.3 s per load) for no measurable gain at run time.
 @noinline _libm_ptr(r::Base.RefValue{Ptr{Cvoid}}) = (_LIBM_TRIED[] || _init_libm!(); r[])
-@inline function _clibm1(r::Base.RefValue{Ptr{Cvoid}}, f::F, x::Float64) where {F}
-    p = r[]
-    p == C_NULL && (p = _libm_ptr(r); p == C_NULL && return f(x))
-    ccall(p, Float64, (Float64,), x)
-end
-@inline function _cpow(x::Float64, y::Float64)
-    p = _LIBM_POW[]
-    p == C_NULL && (p = _libm_ptr(_LIBM_POW); p == C_NULL && return x^y)
-    ccall(p, Float64, (Float64, Float64), x, y)
-end
-@inline _gexp(x::Float64) = _clibm1(_LIBM_EXP, exp, x)
-@inline _glog(x::Float64) = _clibm1(_LIBM_LOG, log, x)
-@inline _gpow(x::Float64, y::Float64) = _cpow(x, y)
-@inline _glog10(x::Float64) = _clibm1(_LIBM_LOG10, log10, x)
-@inline _glog2(x::Float64) = _clibm1(_LIBM_LOG2, log2, x)
+@noinline _clibm1_slow(r::Base.RefValue{Ptr{Cvoid}}, f, x::Float64) = (p = _libm_ptr(r); p == C_NULL ? f(x) : ccall(p, Float64, (Float64,), x))
+@noinline _cpow_slow(x::Float64, y::Float64) = (p = _libm_ptr(_LIBM_POW); p == C_NULL ? x^y : ccall(p, Float64, (Float64, Float64), x, y))
+@noinline _gexp(x::Float64) = (p = _LIBM_EXP[]; p == C_NULL ? _clibm1_slow(_LIBM_EXP, exp, x) : ccall(p, Float64, (Float64,), x))
+@noinline _glog(x::Float64) = (p = _LIBM_LOG[]; p == C_NULL ? _clibm1_slow(_LIBM_LOG, log, x) : ccall(p, Float64, (Float64,), x))
+@noinline _gpow(x::Float64, y::Float64) = (p = _LIBM_POW[]; p == C_NULL ? _cpow_slow(x, y) : ccall(p, Float64, (Float64, Float64), x, y))
+@noinline _glog10(x::Float64) = (p = _LIBM_LOG10[]; p == C_NULL ? _clibm1_slow(_LIBM_LOG10, log10, x) : ccall(p, Float64, (Float64,), x))
+@noinline _glog2(x::Float64) = (p = _LIBM_LOG2[]; p == C_NULL ? _clibm1_slow(_LIBM_LOG2, log2, x) : ccall(p, Float64, (Float64,), x))
 
 # Octave's sum of a vector (sequential), and the reference-BLAS dgemv / dgemm loops Octave's `*` calls on this system
 _ssum(x) = (a = 0.0; for v in x; a += v; end; a)
