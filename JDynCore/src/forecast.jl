@@ -417,18 +417,37 @@ end
 _ordered_cols(names, d) = (s = MStruct(); for v in names; s[v] = reshape(copy(d[v]), :, 1); end; s)
 _ordered_mats(names, d) = (s = MStruct(); for v in names; s[v] = copy(d[v]); end; s)
 
-"`conditional_forecasts.get_shock_paths`: the path of the state and of the controlled shocks."
-function _cf_shock_paths!(forcs, cL, Hh, mcValue, shocks, T, R, mv, mu)
-    e = zeros(size(mcValue, 1), cL)
+"""
+The quantities of `conditional_forecasts.get_shock_paths` that depend only on the period (not on the replication): for each constrained
+period `t`, `(k, inv(A), mv[k, :], mu[:, k], mcValue[k, t])` with `A = mv[k, :] * R * mu[:, k]`; `nothing` for a period without a
+constraint.
+"""
+function _cf_period_data(cL, mcValue, R, mv, mu)
+    pre = Vector{Any}(undef, cL)
     for t in 1:cL
         k = findall(isfinite, mcValue[:, t])
         if isempty(k)
-            forcs[:, t+1] = T * forcs[:, t] + R * shocks[:, t]
+            pre[t] = nothing
             continue
         end
         A = mv[k, :] * R * mu[:, k]
-        e[k, t] = inv(A) * (mcValue[k, t] - mv[k, :] * T * forcs[:, t] - mv[k, :] * R * shocks[:, t])
-        forcs[:, t+1] = T * forcs[:, t] + R * (mu[:, k] * e[k, t] + shocks[:, t])
+        pre[t] = (k, inv(A), mv[k, :], mu[:, k], mcValue[k, t])
+    end
+    pre
+end
+
+"`conditional_forecasts.get_shock_paths`: the path of the state and of the controlled shocks (`pre`: `_cf_period_data`, computed once per forecast)."
+function _cf_shock_paths!(forcs, cL, Hh, mcValue, shocks, T, R, mv, mu, pre=_cf_period_data(cL, mcValue, R, mv, mu))
+    e = zeros(size(mcValue, 1), cL)
+    for t in 1:cL
+        pt = pre[t]
+        if pt === nothing
+            forcs[:, t+1] = T * forcs[:, t] + R * shocks[:, t]
+            continue
+        end
+        k, iA, mvk, muk, mck = pt
+        e[k, t] = iA * (mck - mvk * T * forcs[:, t] - mvk * R * shocks[:, t])
+        forcs[:, t+1] = T * forcs[:, t] + R * (muk * e[k, t] + shocks[:, t])
     end
     for t in cL+1:Hh
         forcs[:, t+1] = T * forcs[:, t] + R * shocks[:, t]
@@ -472,12 +491,13 @@ function _conditional_forecast_core(T, R, Sigma_e, init, trend, cvars, cpaths, c
     end
     F1 = zeros(n, periods + 1, replic)
     E1 = zeros(n1, cL, replic)
+    pre = _cf_period_data(cL, mc, R, mv, mu)            # the same for every replication
     for b in 1:replic
         shocks = sQ * draws[:, :, b]
         shocks[controlled_exo, :] .= 0.0
         f = zeros(n, periods + 1)
         f[:, 1] = init
-        E1[:, :, b] = _cf_shock_paths!(f, cL, periods, mc, shocks, T, R, mv, mu)
+        E1[:, :, b] = _cf_shock_paths!(f, cL, periods, mc, shocks, T, R, mv, mu, pre)
         F1[:, :, b] = f .+ trend
     end
     err = 0.0
