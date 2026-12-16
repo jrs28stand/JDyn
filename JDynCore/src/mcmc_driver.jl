@@ -121,6 +121,10 @@ function sample_mcmc(est::Estimation; method=nothing, replic=nothing, nblocks=no
         istates = InitStates(est, (mlb, mub), (slb, sub); fast_rejection=_est_flag(get(opts, "fast_likelihood_evaluation_for_rejection", false)),
                              replicate_bugs=replicate_dynare_bugs, rotated_draws=_est_flag(get(opts, "draw_init_state_with_rotated_slice", false)) &&
                                                                                 !_est_flag(get(opts, "draw_init_state_from_smoother", false)))
+        # use_prior_draws: slice_sampler.m keeps a prior draw only inside thetaprior0, whose rows for the initial states are the current values (a
+        # zero-width interval, set at the top of the function), so no draw is ever valid and Dynare 7.2 loops for ever (Octave probe of 16 Dec)
+        _est_flag(get(opts, "use_prior_draws", false)) &&
+            throw(EstimationError("slice: use_prior_draws with estimate_initial_states_endogenous_prior is not supported: Dynare 7.2 never finds a valid prior draw (slice_sampler.m fixes the bounds of the initial states at their current values) and does not finish"))
         if !istates.rotated_draws
             # posterior_sampler_iteration.m: with draw_init_state_from_smoother the objective must be dsge_likelihood (the smoother's arguments are
             # dsge_likelihood's); dsge_conditional_likelihood_1, dsge_var_likelihood, non_linear_dsge_likelihood and occbin.IVF_posterior stop here

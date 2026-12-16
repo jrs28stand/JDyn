@@ -411,6 +411,10 @@ function _occbin_smoothed_initial_state(is::InitStates, theta::AbstractVector)
     is.n_calls[:smoother] += 1
     est = is.est
     o = est.options
+    # docs/METHODS_AUDIT.md row 193: draw_init_state_from_smoother.m sets smoother_redux (the OccBin smoother on the restricted state space,
+    # observed variables and states); JDyn's OccBin smoother runs on every endogenous variable, which gives the same smoothed states
+    warn_once(est.model, "draw_init_state_from_smoother: the OccBin smoother runs on the full state vector (Dynare: smoother_redux, the observed " *
+                         "and predetermined variables); the smoothed initial states are the same up to rounding")
     Q, Hm = covariances(est, theta)
     ob = occbin_at(est, theta)
     oc = occbin_options(est)

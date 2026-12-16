@@ -1350,7 +1350,8 @@ the data minus the steady state of the observed variables, `Q` the shock covaria
 """
 function occbin_smoother(ob::Occbin, Y::AbstractMatrix, Q::AbstractMatrix, H::AbstractMatrix, obs_idx::AbstractVector{<:Integer},
                          options::Dict{String,Any}=copy(OCCBIN_FILTER_DEFAULTS); data_index=nothing, lik_init::Integer=1,
-                         qz_criterium::Real=1 - 1e-6, Harvey_scale_factor::Real=10.0, kalman_tol::Real=1e-10, want_V::Bool=false)
+                         qz_criterium::Real=1 - 1e-6, Harvey_scale_factor::Real=10.0, kalman_tol::Real=1e-10, want_V::Bool=false,
+                         initial_state=nothing)
     o = options
     m = ob.model
     order_var, _, counts = dr_ordering(m.lead_lag_incidence)
@@ -1374,7 +1375,9 @@ function occbin_smoother(ob::Occbin, Y::AbstractMatrix, Q::AbstractMatrix, H::Ab
     else
         throw(EstimationError("the OccBin smoother is available for lik_init = 1, 2"))
     end
-    a_init = zeros(n)
+    # initial_state (estimate_initial_states_endogenous_prior, lik_init = 2 with Harvey_scale_factor = 0): the period-0 state, deviations from the
+    # steady state in declaration order (set_Kalman_starting_values.m with M_.endo_initial_state.status)
+    a_init = initial_state === nothing ? zeros(n) : Vector{Float64}(initial_state)[order_var]
     base = ctx.base
     to_decl(x::AbstractMatrix) = x[inv, :]
     to_decl(x::AbstractVector) = x[inv]

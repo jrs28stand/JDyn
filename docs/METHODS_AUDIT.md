@@ -66,6 +66,8 @@ Second states that are also mismatches: 22 (EQUIV-U: per-period PF restarts draw
 fallback), 158 (EQUIV-U on the default path), 174 (EQUIV-U for a non-symmetric `chol` input), 165 (REFUSED for singular and
 non-square systems), 43 and 121 and 67 (REFUSED parts).
 
+*Rows 193-194 (round eis, 16 Dec) are not in the counts above: 193 EQUIV-W, 194 EXACT.*
+
 ### Mismatch list (every SUBST, EQUIV-U and IGNORED row)
 
 SUBST (a different method runs). "(warned)" where JDyn says so.
@@ -382,6 +384,8 @@ Dynare: `dynare_minimize_objective.m`. JDyn: `estimation.posterior_mode` (dispat
 | 148 | HPD/quantiles in forecasts: Octave `quantile` method 5 | `forecast.quantile_r5` | EXACT (m3) | 1 (row 166) | code |
 | 149 | `norminv` in forecast intervals (`-sqrt(2)*erfcinv(2p)`) | `forecast._norminv` with SpecialFunctions' `erfcinv` (not lo-specfun's) | EQUIV-U | accepted (D23) or 1 via `_o_erfcinv` | code |
 | 150 | prior bounds and truncation (`prior_bounds.m`: `norminv`, `gaminv`, `betainv`, `wblinv` of the statistics package) | `priors.jl` -> `octave_specfun.jl` ports, both modes | EXACT | 1 | code |
+| 193 | `draw_init_state_from_smoother.m` with OccBin (`estimate_initial_states_endogenous_prior`): `occbin.DSGE_smoother` with `smoother_redux` (the restricted state space: observed and predetermined variables) | `init_states._occbin_smoothed_initial_state` -> `occbin_filter.occbin_smoother` on the full state vector (the static variables added), warned once per run (eis, 16 Dec) | EQUIV-W | 1 (S/M: a restricted-state mode of `occbin_smoother`) or accepted | test (test/test_eis.jl: Dynare's bf.mod, every one of the 1103 likelihood evaluations of 20 slice draws at the same point as Octave's, the parameter vectors within 1.3e-16) |
+| 194 | `fast_likelihood_evaluation_for_rejection` (`rejection_objective_function.m`, `missing_observations_kalman_filter.m`: early stop of the PKF on an upper bound, `max_data_density`) | `occbin_filter._pkf_forward` (`base_value`), `_max_data_density` (Octave's products, det and inv in Octave mode) (eis, 16 Dec) | EXACT | 1 | test (test/test_eis.jl; call 149 of bf.mod: the bound terms bit-identical to Octave's) |
 
 ## 13. Implicit Octave numerics: the MATLAB interpreter, compiled residuals, built-ins
 

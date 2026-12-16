@@ -292,8 +292,14 @@ function _occbin_smooth(m::Model, data=nothing; occbin=nothing, estimation=nothi
         (est !== nothing ? obc_settings(est).method : _obc_est_settings(m, live_obc).method) == :occbin ||
             throw(SmootherError(_PKF_NEWS_MSG))
         ktol = Float64(something(get(lin.options, "kalman_tol", nothing), 1e-10))
+        # estimate_initial_states_endogenous_prior: the period-0 state is the 'init' entries of theta (DsgeSmoother.m with OccBin, lik_init = 2)
+        a0 = nothing
+        if est !== nothing && !isempty(est.groups.i) && lin.theta !== nothing && !_flag(get(kw, :no_init_states, false))
+            a0 = _init_state_deviation(est, lin.theta, ob.ys)
+        end
         sm = occbin_smoother(ob, permutedims(lin.data), lin.Sigma_e, lin.me_cov, obs, oc; lik_init=lik_init, qz_criterium=qz,
-                             Harvey_scale_factor=Float64(something(get(lin.options, "Harvey_scale_factor", nothing), 10.0)), kalman_tol=ktol, want_V=want_V)
+                             Harvey_scale_factor=Float64(something(get(lin.options, "Harvey_scale_factor", nothing), 10.0)), kalman_tol=ktol, want_V=want_V,
+                             initial_state=a0)
     end
     res = deepcopy(lin)
     res.occbin = OccbinSmoothing(sm, lin, oc)
