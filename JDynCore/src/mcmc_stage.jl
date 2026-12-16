@@ -19,8 +19,11 @@ sampling_method(est::Estimation) = String(_estopt(est, "posterior_sampling_metho
 "Does Dynare skip the mode search for this sampler? SMC samplers and the slice sampler that does not start from the mode."
 function samples_without_mode(est::Estimation)
     _est_flag(get(est.options, "mh_posterior_mode_estimation", false)) && return true     # dynare_estimation_1.m: no smoother-only step, no mode search
+    # dynare_estimation_init.m calls check_posterior_sampler_options.m (which sets mh_posterior_mode_estimation for SMC and the slice) only
+    # when there is a sampler run: mh_replic > 0 or load_mh_file; without one the mode file is read and used
     meth = sampling_method(est)
     meth in SMC_METHODS && return true
+    (Int(something(get(est.options, "mh_replic", 0), 0)) > 0 || _est_flag(get(est.options, "load_mh_file", false))) || return false
     meth == SLICE || return false
     !_est_flag(get(_kv_dict(_estopt(est, "posterior_sampler_options", nothing)), "slice_initialize_with_mode", 0))
 end
