@@ -1,9 +1,9 @@
 # mode_compute = 6: Dynare 7.2's gmhmaxlik.m and gmhmaxlik_core.m (Metropolis-Hastings based mode finding, scale tuning and
 # posterior covariance estimation), statement for statement. The random numbers are `randn(npar,1)` and `rand` of the run's stream.
-# Believed Dynare bug `gmhmaxlik-restarts-from-initial-point`: every pass of the outer loop restarts from the initial point and the initial
-# mean (OldPostMode and MeanPar are never updated in gmhmaxlik.m; OldPostMean is updated but never passed), so only the covariance and the
-# scale are carried over. By default each pass starts from the previous pass's PostMode with MeanPar = its PostMean;
-# replicate_dynare_bugs reproduces Dynare.
+# Every pass of the outer loop restarts from the initial point and the initial mean (OldPostMode and MeanPar are never updated in
+# gmhmaxlik.m), so only the covariance and the scale are carried over. This is followed in both modes and is NOT treated as a Dynare bug
+# (Jacob, 16 Dec, as pydyn): the routine's main output is the tuned jump covariance and scale; each pass keeps the best point it visits
+# and the last pass hill-climbs from that pass's best point; OldPostMean only feeds the printed change.
 
 const GMHMAXLIK_DEFAULTS = Dict{String,Any}("iterations" => 3, "number" => 20000, "nclimb" => 200000, "nscale" => 200000,
                                             "target" => 1 / 3, "silent" => false)
@@ -233,9 +233,6 @@ function gmhmaxlik(fun, xinit::Vector{Float64}, Hinit, iscale::Float64, bounds::
     PostMode = xinit; PostVariance = CovJump; ModeValue = OldModeValue
     iters = Int(o["iterations"])
     for i in 1:iters
-        if i > 1 && dynare_bug("gmhmaxlik-restarts-from-initial-point", replicate_dynare_bugs) == false
-            OldPostMode = PostMode; MeanPar = OldPostMean
-        end
         PostMode, PostVariance, Scale, PostMean, fc = gmhmaxlik_core(fun, copy(OldPostMode), bounds, o, Scale, i == iters, copy(MeanPar),
                                                                    OldPostVariance, rng; oct=oct)
         fcount += fc

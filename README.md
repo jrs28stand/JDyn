@@ -300,6 +300,10 @@ there, which is not ported.
 
 Where Dynare 7.2 has what looks like a bug, JDyn gives the corrected result by default, and `replicate_dynare_bugs=true`(a keyword of `dynare()`, `smooth` and the functions below, or `options_.replicate_dynare_bugs = true` in the `.mod` file) reproduces Dynare's outputinstead. A run that reaches one of these places logs one warning per bug (`@warn`, `_group = :dynare_bug`, `_id = :dynare-bug-<id>`)that names it, says what JDyn does and how to get the other behaviour. The ids are the ones pydyn uses for the same bugs (`planner-objective-order2-wyu-kron` is JDyn's own: pydyn does not have that bug).
 
+## Dynare 7.2 bugs
+
+Where Dynare 7.2 has what looks like a bug, JDyn gives the corrected result by default, and `replicate_dynare_bugs=true`(a keyword of `dynare()`, `smooth` and the functions below, or `options_.replicate_dynare_bugs = true` in the `.mod` file) reproduces Dynare's outputinstead. A run that reaches one of these places logs one warning per bug (`@warn`, `_group = :dynare_bug`, `_id = :dynare-bug-<id>`)that names it, says what JDyn does and how to get the other behaviour. The ids are the ones pydyn uses for the same bugs (`planner-objective-order2-wyu-kron` is JDyn's own: pydyn does not have that bug).
+
 <a id="dynare-bug-smoother-multivariate-diffuse"></a>
 ### `smoother-multivariate-diffuse`: Multivariate diffuse smoother drops terms of the backward recursion
 
@@ -378,14 +382,6 @@ Where Dynare 7.2 has what looks like a bug, JDyn gives the corrected result by d
 - **Dynare 7.2** (optimization/numgrad5_.m (csminwel1.m with NumgradAlgorithm 15)): numgrad5_.m leaves x(i) at xi - 2h at the end of coordinate i's loop (numgrad5.m ends it with `x(i) = xiold`, line 57), so the components after i are differentiated at a point shifted by -2h in every earlier coordinate.
 - **JDyn by default**: restores x(i), as numgrad5.m does; replicate_dynare_bugs=true reproduces Dynare's shifted points.
 - **Evidence**: test/test_r3b.jl (both modes, against numgrad5.m's restoring loop and Dynare's shifted one). Same id as pydyn.
-- **Switch**: `replicate_dynare_bugs=true` reproduces Dynare; `false` (the default) corrects it.
-
-<a id="dynare-bug-gmhmaxlik-restarts-from-initial-point"></a>
-### `gmhmaxlik-restarts-from-initial-point`: gmhmaxlik (mode_compute=6): every outer pass restarts from the initial point and mean
-
-- **Dynare 7.2** (optimization/gmhmaxlik.m): gmhmaxlik.m never updates OldPostMode and MeanPar in its loop over the NumberOfMh passes (OldPostMean is updated but never passed: gmhmaxlik_core receives MeanPar), so every pass restarts from xinit and the initial mean and only the covariance and the scale are carried over.
-- **JDyn by default**: starts each pass from the previous pass's PostMode with MeanPar = the previous PostMean; replicate_dynare_bugs=true reproduces Dynare.
-- **Evidence**: test/test_r3b.jl (both modes; the second pass starts from the first pass's mode only by default). Same id as pydyn.
 - **Switch**: `replicate_dynare_bugs=true` reproduces Dynare; `false` (the default) corrects it.
 
 <a id="dynare-bug-lik-init-5-pstar-nunit"></a>

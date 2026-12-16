@@ -47,12 +47,13 @@ end
 end
 
 # ------------------------------------------------------------------------------------------------ the three ids agreed with pydyn
-@testset "r3b: registry and README have numgrad5-unrestored-x, gmhmaxlik-restarts-from-initial-point, lik-init-5-pstar-nunit" begin
+@testset "r3b: registry and README have numgrad5-unrestored-x and lik-init-5-pstar-nunit (gmhmaxlik's restarts are not a bug, 16 Dec)" begin
     readme = read(joinpath(@__DIR__, "..", "README.md"), String)
-    for id in ("numgrad5-unrestored-x", "gmhmaxlik-restarts-from-initial-point", "lik-init-5-pstar-nunit")
+    for id in ("numgrad5-unrestored-x", "lik-init-5-pstar-nunit")
         @test any(b -> b.id == id, DYNARE_BUGS)
         @test occursin("dynare-bug-$id", readme)
     end
+    @test !any(b -> b.id == "gmhmaxlik-restarts-from-initial-point", DYNARE_BUGS)
     @test occursin(JDyn.dynare_bugs_markdown(), readme)
 end
 
@@ -82,7 +83,7 @@ end
     @test ng(5, f, f0, x0, 1e8, h; replicate_dynare_bugs=true)[1] ≈ [five(x0, i) for i in 1:3] rtol = 1e-12
 end
 
-@testset "r3b: gmhmaxlik passes start from the previous mode and mean by default, from the initial point as Dynare with replicate_dynare_bugs" begin
+@testset "r3b: gmhmaxlik passes restart from the initial point and mean, as Dynare, in both modes (not a bug)" begin
     function run(rep)
         pts = Vector{Float64}[]
         fun(x) = (push!(pts, copy(x)); 0.5 * sum(abs2, x .- [1.0, -2.0]) + 0.3 * x[1] * x[2])
@@ -96,11 +97,9 @@ end
     end
     pd, rd = run(false)
     pr, rr = run(true)
-    k = findfirst(i -> i > length(pd) || i > length(pr) || pd[i] != pr[i], 1:max(length(pd), length(pr)))
-    @test k !== nothing && k > 2
-    @test pr[k] == [0.0, 0.0]                     # Dynare: pass 2 restarts from xinit
-    @test pd[k] == pd[k-1] && pd[k] != [0.0, 0.0]  # corrected: from the previous pass's PostMode (the point just evaluated)
-    @test rd[1] != rr[1]
+    @test pd == pr                                 # the switch no longer changes anything
+    @test rd[1] == rr[1]
+    @test count(==([0.0, 0.0]), pd) >= 2           # pass 2 restarts from xinit, as gmhmaxlik.m
 end
 
 @testset "r3b: lik_init=5 initial covariance: eye(np) by default, Harvey*eye(nunit) as Dynare with replicate_dynare_bugs" begin
