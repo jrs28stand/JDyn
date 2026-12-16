@@ -11,6 +11,7 @@ const ID_CASES0 = ["BrockMirman", "fl1", "cgg_criteria_differ", "as2007_QT", "fo
                   "fs2000_corr_pt", "as2007_kron_m1", "as2007_kron_p1", "as2007_negF",
                   "forward_looking_empty_ghx", "ident_unit_root", "rbc_ident_varexo_only", "rbc_ident_std_as_structural_par"]   # the last four: Octave 8.4 / Dynare 7.2 runs of the Dynare test suite
 const ID_CASES = haskey(ENV, "ID_ONLY") ? split(ENV["ID_ONLY"], ",") : ID_CASES0
+const ID_PREREQ = Dict("rbc_ident_varexo_only" => ("rbc_ident_std_as_structural_par",))
 const ID_BASIS = Dict("fs2000_corr_pt" => ("ide_minimal_point.dMINIMAL", "ide_minimal_point.norm_dMINIMAL"))
 const ID_KRON = ("si_dMOMENTSnorm", "si_dREDUCEDFORMnorm", "si_dDYNAMICnorm", "jweak", "jweak_pair", "indno")
 const ID_SINGULAR = Dict("kim2" => ("si_dMOMENTSnorm", "si_dREDUCEDFORMnorm", "si_dDYNAMICnorm"),
@@ -61,6 +62,12 @@ function id_run_case(case)
     end
     cp(joinpath(RI, case * ".mod"), joinpath(d, case * ".mod"))
     with_logger(NullLogger()) do
+        # a file that loads another file's output: run that file first in the same folder, as Dynare's test list does
+        # (rbc_ident_varexo_only compares its identification with rbc_ident_std_as_structural_par's; a load of a missing file stops, as in Octave)
+        for pre in get(ID_PREREQ, case, ())
+            cp(joinpath(RI, pre * ".mod"), joinpath(d, pre * ".mod"))
+            JDyn.dynare(joinpath(d, pre * ".mod"); random=:octave)
+        end
         JDyn.dynare(joinpath(d, case * ".mod"); random=:octave)
     end
     joinpath(d, case, "identification")

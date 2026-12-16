@@ -826,7 +826,7 @@ end
     @test ys(ssm("round(a)")) == 3.0 && ys(ssm("round(a)"; a=-2.5)) == -3.0 && ys(ssm("round(a)"; a=0.49999999999999994)) == 0.0
     @test ys(ssm("mod(a, b)")) == 2.5 && ys(ssm("mod(-7.5, 4)")) == 0.5 && ys(ssm("mod(7.5, -4)")) == -0.5
     @test ys(ssm("rem(-7.5, 4)")) == -3.5
-    @test throws_match(() -> ys(ssm("rem(a, b)")), SteadyStateError, "non-finite")      # rem(x, 0) is NaN
+    @test throws_match(() -> ys(ssm("rem(a, b)")), SteadyStateError, "NaN")      # rem(x, 0) is NaN: Dynare's info 22 (the steady state contains NaN)
     @test ys(ssm("sign(-a) + 10*sign(b)")) == -1.0 && ys(ssm("fix(-a)")) == -2.0 && ys(ssm("floor(-a)")) == -3.0
     @test ys(ssm("max(a, b)")) == 2.5 && ys(ssm("min(a, -a)")) == -2.5
     @test ys(ssm("a^b + b^b")) == 2.0                                  # 0^0 = 1

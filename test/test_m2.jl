@@ -20,6 +20,13 @@ bits(x) = reinterpret(UInt64, vec(Float64.(x)))
 run_mod(src; name=basename(src)) = begin
     d = mktempdir(); cp(src, joinpath(d, name)); extra = joinpath(dirname(src))
     for f in readdir(extra); (endswith(f, ".m") || endswith(f, ".inc")) && cp(joinpath(extra, f), joinpath(d, f); force=true); end
+    # Dynare's AIM files compare with the QZ file's results (`load(['<base>' filesep 'Output' ...])`; a load of a missing file
+    # stops, as in Octave): run the QZ file first in the same folder, as Dynare's test list does
+    pre = replace(name, "_AIM.mod" => ".mod")
+    if pre != name && isfile(joinpath(extra, pre))
+        cp(joinpath(extra, pre), joinpath(d, pre); force=true)
+        cd(d) do; quietm(() -> JDyn.dynare(joinpath(d, pre))); end
+    end
     cd(d) do; quietm(() -> JDyn.dynare(joinpath(d, name))); end
 end
 run_text(text; name="m2t.mod") = begin

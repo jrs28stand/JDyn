@@ -11,6 +11,10 @@ const EX4 = joinpath(DYNARE_SRC, "tests", "loglinear", "example4_loglinear.mod")
     @testset "example4_loglinear vs Dynare" begin
         if isfile(EX4)
             d = mktempdir(); cp(EX4, joinpath(d, "ex4.mod"))
+            # example4_loglinear loads results_exp.mat, which example4_exp.mod writes: run it first, as Dynare's test list does
+            # (a load of a missing file stops, as in Octave)
+            cp(joinpath(dirname(EX4), "example4_exp.mod"), joinpath(d, "example4_exp.mod"))
+            with_logger(NullLogger()) do; JDyn.dynare(joinpath(d, "example4_exp.mod"); random=:octave); end
             ws = with_logger(NullLogger()) do
                 JDyn.dynare(joinpath(d, "ex4.mod"); random=:octave)
             end

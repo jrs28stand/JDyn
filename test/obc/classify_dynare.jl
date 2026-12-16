@@ -15,6 +15,9 @@ function occbin_mod_files(src)
 end
 
 "Load a copy of the file's folder (include files, data); rows of the classification, or the error if it does not load."
+const CLASSIFY_PREREQ = Dict("tests/occbin/model_borrcon/borrcon_0_std_shocks.mod" => "borrcon.mod",
+                             "tests/occbin/model_irrcap_twoconstraints/dynrbc_0_std_shocks.mod" => "dynrbc.mod")
+
 function classify_file(src, rel)
     d = mktempdir()
     srcdir = dirname(joinpath(src, rel))
@@ -26,6 +29,10 @@ function classify_file(src, rel)
     JDyn.ALLOW_RANDOM[] = true          # as dynare() does: the files' randn draws (shock sequences) do not matter here
     m = try
         with_logger(NullLogger()) do
+            # files that load another file's results (a load of a missing file stops, as in Octave): run that file first, as
+            # Dynare's test list does
+            pre = get(CLASSIFY_PREREQ, rel, nothing)
+            pre === nothing || JDyn.dynare(joinpath(d, pre); random=:octave)     # Dynare's shock draws
             JDyn.load(joinpath(d, basename(rel)))
         end
     catch e

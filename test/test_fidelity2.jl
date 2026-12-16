@@ -51,6 +51,9 @@ end
         prev = JDyn.set_octave_exact!(true)
         ws = try
             with_logger(NullLogger()) do
+                # no_deriv_given loads benchmark's results (a load of a missing file stops, as in Octave): run benchmark first,
+                # as Dynare's test list does
+                JDyn.dynare(joinpath(dd, "benchmark.mod"))
                 JDyn.dynare(joinpath(dd, "no_deriv_given.mod"))
             end
         finally
