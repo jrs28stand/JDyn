@@ -44,11 +44,19 @@ end
 
 "Mean and covariance of the kept draws of an earlier run (`compute_mh_covariance_matrix.m`)."
 function _mh_covariance(prev::MCMCResult)
+    # compute_mh_covariance_matrix.m: recursive_moments.m over the kept draws, block after block (Dynare's arithmetic, so that the rotated slice's
+    # directions, the eigenvectors of this matrix, are Octave's)
     X = kept_draws(prev)
-    N = size(X, 1)
-    mu = vec(sum(X; dims=1)) ./ N
-    Xc = X .- mu'
-    mu, (Xc' * Xc) ./ N
+    n = size(X, 2)
+    m0 = zeros(n); s0 = zeros(n, n)
+    for t in 1:size(X, 1)
+        x = X[t, :]
+        m1 = m0 .+ (x .- m0) ./ t
+        qq = m1 * m1'                                 # outer products: one multiplication per element, as Octave's
+        s0 = s0 .+ (((x * x' .- qq) .- s0) .+ (t - 1) .* (m0 * m0' .- qq')) ./ t
+        m0 = m1
+    end
+    m0, s0
 end
 
 # The bounds the samplers check proposals against when none are given: the prior support (`set_mcmc_prior_bounds`, what the manual says); with
@@ -227,8 +235,17 @@ function sample_mcmc(est::Estimation; method=nothing, replic=nothing, nblocks=no
             elseif V === nothing
                 throw(EstimationError("check_posterior_sampler_options:: Rotated slice cannot start: there is no previous MCMC to load (with use_mh_covariance_matrix) or the Hessian at the mode is not computed (use slice_initialize_with_mode)"))
             else
-                # Octave's eig of a symmetric matrix is LAPACK dsyev (upper triangle): the eigenvector signs are dsyev's (eigen(Symmetric) uses dsyevr)
-                w, V1 = LinearAlgebra.LAPACK.syev!('V', 'U', Matrix{Float64}((V .+ V') ./ 2))
+                # Octave's eig of a symmetric matrix is LAPACK dsyev (upper triangle): the eigenvector signs are dsyev's (eigen(Symmetric) uses dsyevr).
+                # Octave mode: check_posterior_sampler_options.m's eig(invhess) as Octave runs it (reference dsyev for an exactly symmetric matrix,
+                # dgeevx otherwise)
+                if octave_exact()
+                    wc, Vc = _aim_eig(Matrix{Float64}(V); vectors=true)
+                    (all(iszero, imag.(wc)) && all(iszero, imag.(Vc))) ||
+                        throw(EstimationError("rotated slice: the covariance matrix has complex eigenvalues"))
+                    w, V1 = real.(wc), real.(Vc)
+                else
+                    w, V1 = LinearAlgebra.LAPACK.syev!('V', 'U', Matrix{Float64}((V .+ V') ./ 2))
+                end
                 WR = 3 .* sqrt.(w)
             end
         end
