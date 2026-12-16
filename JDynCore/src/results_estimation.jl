@@ -177,6 +177,8 @@ function _estimation_kwargs(ws, user)
     _apply_dataset!(ws, kw)
     # options_.order is always read (Dynare's estimation resets it to 1; the table of defaults would hide a 2)
     kw[:order] = _opti(ws, "order", 1)
+    # the global flag stays set in options_ after a stoch_simul of order >= 3 (the preprocessor writes it), and estimation's solver (resol) reads it
+    _optb(ws, "k_order_solver", false) && (kw[:k_order_solver] = true)
     (occ = _occbin_overrides(ws)) === nothing || (kw[:occbin] = occ)
     kw
 end
