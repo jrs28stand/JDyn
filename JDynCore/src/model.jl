@@ -76,6 +76,23 @@ Run the Dynare preprocessor on `modfile` (JSON and Julia output) and return the 
 files. `output="second"` or `"third"` asks for derivatives up to that order whatever the `.mod` file says.
 """
 function run_preprocessor(modfile::AbstractString; preprocessor=nothing, output=nothing, extra_args=String[])
+    if _PP_TIMER[] < 0                                  # timing hook off (the default): nothing is measured
+        return _run_preprocessor(modfile; preprocessor=preprocessor, output=output, extra_args=extra_args)
+    end
+    t0 = time_ns()
+    try
+        return _run_preprocessor(modfile; preprocessor=preprocessor, output=output, extra_args=extra_args)
+    finally
+        _PP_TIMER[] += (time_ns() - t0) / 1e9
+    end
+end
+"""
+Timing hook for bench/tier2: `JDynCore._PP_TIMER[] = 0.0` switches it on (seconds spent in `run_preprocessor`, i.e. the
+preprocessor run and the sidecar/MATLAB-output preparation, accumulate in it); a negative value (the default) switches it off.
+"""
+const _PP_TIMER = Ref(-1.0)
+
+function _run_preprocessor(modfile::AbstractString; preprocessor=nothing, output=nothing, extra_args=String[])
     modfile = abspath(modfile)
     exe = find_preprocessor(preprocessor)
     args = [basename(modfile), "json=compute", "language=julia"]
