@@ -151,3 +151,33 @@ end
     ws2 = run(false)
     @test ws2.options_.linear == 0
 end
+
+@testset "r3b: order-2 particle estimation: Kord (persistent k_order_solver) has no Z22 rank check; PosteriorIRF and posterior moments at order 2" begin
+    src = "/root/ref/dynare-7.2/tests/particle"
+    if !isfile(joinpath(src, "first_spec_MCMC.mod"))
+        @test_skip false
+    else
+        d = mktempdir()
+        for f in ("first_spec_MCMC.mod", "first_spec_common.inc"); cp(joinpath(src, f), joinpath(d, f)); end
+        mod = read(joinpath(d, "first_spec_MCMC.mod"), String)
+        mod = replace(mod, "mh_replic=2" => "mh_replic=4,mh_nblocks=1,mh_drop=0.5,sub_draws=2,moments_varendo,bayesian_irf,irf=4")
+        write(joinpath(d, "first_spec_MCMC.mod"), mod)
+        old = JDyn.octave_exact()
+        JDyn.set_octave_exact!(true)
+        try
+            ws = with_logger(NullLogger()) do
+                JDyn.dynare(joinpath(d, "first_spec_MCMC.mod"); random=:octave, particle_rng=:octave, mcmc_rng=:octave, replicate_dynare_bugs=true)
+            end
+            est = ws.state[:est_last].est
+            # ies = -1.0301...: rcond(Z22) = 9.2e-10 < 1e-9 would be info 5 in dyn_first_order_solver.m, but the model is solved by Kord
+            r = JDyn.JDynCore._nonlinear_dsge_likelihood(est, [-1.030107862839559])
+            @test isfinite(r[1]) && r[2] == 0
+            P = ws.oo_.PosteriorIRF.dsge
+            @test P.Mean !== nothing
+            M = ws.oo_.PosteriorTheoreticalMoments.dsge
+            @test M !== nothing
+        finally
+            JDyn.set_octave_exact!(old)
+        end
+    end
+end
