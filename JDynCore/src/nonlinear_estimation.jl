@@ -40,7 +40,7 @@ end
 function _pop_particle_options!(raw::Dict{String,Any})
     out = Dict{String,Any}()
     for k in collect(keys(raw))
-        if startswith(k, "particle.") || k in _PARTICLE_KW || k in ("particle_rng", "particle_seed", "pruning")
+        if startswith(k, "particle.") || k in _PARTICLE_KW || k in ("particle_rng", "particle_seed", "pruning", "k_order_solver")
             out[k] = pop!(raw, k)
         end
     end
@@ -193,6 +193,8 @@ function _setup_nonlinear!(est::Estimation, raw::Dict{String,Any})
     o = est.options
     m = est.model
     ord = Int(o["order"])
+    # options_.k_order_solver persists from an earlier statement (stoch_simul(order=3) sets it): the likelihood then solves with Kord (no rank check of Z22)
+    o["k_order_solver"] = _est_flag(get(raw, "k_order_solver", false))
     ord == 3 && _est_flag(get(raw, "particle.pruning", false)) && throw(Unsupported("particle.pruning at order=3 (pruned third-order particle filters) is not implemented"))
     o["loglinear"] && throw(EstimationError("non_linear_dsge_likelihood: It is not possible to use a non linear filter with the option loglinear!"))
     o["prefilter"] == 1 && throw(EstimationError("initial_estimation_checks:: particle filtering does not support the prefilter option"))
