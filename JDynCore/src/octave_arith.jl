@@ -6,24 +6,42 @@
 # costs nothing measurable for the small vectors and matrices of an optimiser's own bookkeeping; they are used unconditionally there.
 # (Kalman filter pieces: src/octave_la.jl; reference dsyev: src/lapack_reference.jl.)
 
-# glibc's exp, log and pow (what Octave calls); Julia's own versions can differ in the last bit
-const _LIBM = Ref{Any}(nothing)
-function _libm()
-    if _LIBM[] === nothing
-        _LIBM[] = try
-            h = Libdl.dlopen("libm.so.6")
-            (Libdl.dlsym(h, :exp), Libdl.dlsym(h, :log), Libdl.dlsym(h, :pow), Libdl.dlsym(h, :lgamma), Libdl.dlsym(h, :log10), Libdl.dlsym(h, :log2))
-        catch
-            false
-        end
+# glibc's exp, log, pow, log10 and log2 (what Octave calls; Julia's own versions can differ in the last bit), called through typed
+# function pointers looked up once (`_init_libm!`, from `__init__`); Julia's functions where libm.so.6 cannot be loaded.
+const _LIBM_EXP = Ref{Ptr{Cvoid}}(C_NULL)
+const _LIBM_LOG = Ref{Ptr{Cvoid}}(C_NULL)
+const _LIBM_POW = Ref{Ptr{Cvoid}}(C_NULL)
+const _LIBM_LOG10 = Ref{Ptr{Cvoid}}(C_NULL)
+const _LIBM_LOG2 = Ref{Ptr{Cvoid}}(C_NULL)
+const _LIBM_TRIED = Ref{Bool}(false)
+function _init_libm!()
+    _LIBM_TRIED[] = true
+    try
+        h = Libdl.dlopen("libm.so.6")
+        _LIBM_EXP[] = Libdl.dlsym(h, :exp); _LIBM_LOG[] = Libdl.dlsym(h, :log); _LIBM_POW[] = Libdl.dlsym(h, :pow)
+        _LIBM_LOG10[] = Libdl.dlsym(h, :log10); _LIBM_LOG2[] = Libdl.dlsym(h, :log2)
+    catch
+        _LIBM_EXP[] = _LIBM_LOG[] = _LIBM_POW[] = _LIBM_LOG10[] = _LIBM_LOG2[] = C_NULL
     end
-    _LIBM[]
+    nothing
 end
-_gexp(x::Float64) = (l = _libm(); l === false ? exp(x) : ccall(l[1], Float64, (Float64,), x))
-_glog(x::Float64) = (l = _libm(); l === false ? log(x) : ccall(l[2], Float64, (Float64,), x))
-_gpow(x::Float64, y::Float64) = (l = _libm(); l === false ? x^y : ccall(l[3], Float64, (Float64, Float64), x, y))
-_glog10(x::Float64) = (l = _libm(); l === false ? log10(x) : ccall(l[5], Float64, (Float64,), x))
-_glog2(x::Float64) = (l = _libm(); l === false ? log2(x) : ccall(l[6], Float64, (Float64,), x))
+# the pointer, looked up now if __init__ did not run (as under Revise); C_NULL where libm.so.6 cannot be loaded (Julia's function is used then)
+@noinline _libm_ptr(r::Base.RefValue{Ptr{Cvoid}}) = (_LIBM_TRIED[] || _init_libm!(); r[])
+@inline function _clibm1(r::Base.RefValue{Ptr{Cvoid}}, f::F, x::Float64) where {F}
+    p = r[]
+    p == C_NULL && (p = _libm_ptr(r); p == C_NULL && return f(x))
+    ccall(p, Float64, (Float64,), x)
+end
+@inline function _cpow(x::Float64, y::Float64)
+    p = _LIBM_POW[]
+    p == C_NULL && (p = _libm_ptr(_LIBM_POW); p == C_NULL && return x^y)
+    ccall(p, Float64, (Float64, Float64), x, y)
+end
+@inline _gexp(x::Float64) = _clibm1(_LIBM_EXP, exp, x)
+@inline _glog(x::Float64) = _clibm1(_LIBM_LOG, log, x)
+@inline _gpow(x::Float64, y::Float64) = _cpow(x, y)
+@inline _glog10(x::Float64) = _clibm1(_LIBM_LOG10, log10, x)
+@inline _glog2(x::Float64) = _clibm1(_LIBM_LOG2, log2, x)
 
 # Octave's sum of a vector (sequential), and the reference-BLAS dgemv / dgemm loops Octave's `*` calls on this system
 _ssum(x) = (a = 0.0; for v in x; a += v; end; a)
