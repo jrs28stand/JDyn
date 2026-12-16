@@ -786,8 +786,6 @@ function Estimation(m::Model; data=nothing, allow_unsupported::Bool=false, state
         opts["analytic_derivation"] && throw(EstimationError("estimation option conflict: estimate_initial_states_endogenous_prior isn't available for analytic_derivation"))
         get(opts, "posterior_sampling_method", "random_walk_metropolis_hastings") == "slice" ||
             throw(EstimationError("Init state estimation with endogenous prior is only compatible with slice sampler"))
-        opts["Harvey_scale_factor"] = 0.0
-        opts["lik_init"] = 2
         # what was compared with Dynare 7.2 (test/test_o1.jl): the multivariate filter on a level model; the rest is refused, not run unchecked
         for (what, bad) in (("loglinear", _est_flag(opts["loglinear"])), ("conditional_likelihood", _est_flag(get(opts, "conditional_likelihood", false))),
                             ("dsge_var", haskey(m.ip, "dsge_prior_weight")),
@@ -797,7 +795,17 @@ function Estimation(m::Model; data=nothing, allow_unsupported::Bool=false, state
                             ("order other than 1", _est_order(raw) != 1),
                             ("a filter_initial_state block", !isempty(_statements_of(m, "filter_initial_state"))),
                             ("occbin constraints", !isempty(m.occbin_constraints)))
-            bad && throw(EstimationError("estimate_initial_states_endogenous_prior with $what is not supported: the estimated initial states are only compared with Dynare 7.2 for level models with the multivariate Kalman filter"))
+            bad || continue
+            emsg = "estimate_initial_states_endogenous_prior with $what is not supported: the estimated initial states are only compared with Dynare 7.2 for level models with the multivariate Kalman filter"
+            allow_unsupported || throw(EstimationError(emsg))
+            # allow_unsupported: as for every unsupported option, one warning and the option is not acted on
+            warn_once(m, emsg * " (allow_unsupported=true: the option is ignored)")
+            opts["estimate_initial_states_endogenous_prior"] = false
+            break
+        end
+        if opts["estimate_initial_states_endogenous_prior"]
+            opts["Harvey_scale_factor"] = 0.0
+            opts["lik_init"] = 2
         end
     end
     if _est_flag(opts["diffuse_filter"]) || opts["kalman_algo"] in (3, 4)
