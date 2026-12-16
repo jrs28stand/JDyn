@@ -307,13 +307,13 @@ end
 function _compute_variance_decomposition(R::Rules, Sigma, o, A, aa, ghu_s, stationary, idx_stat, nvars, var_stationary)
     R.nexo == 1 && return ones(size(R.ghu, 1), 1)         # compute_variance_decomposition.m: ones(size(ghu,1),1), all endo_nbr rows, not only the requested ones
     cs = get_lower_cholesky_covariance(Sigma; add_tiny=o["add_tiny_number_to_cholesky"])
-    b1 = ghu_s * cs
-    b2 = R.ghu[idx_stat, :] * cs
+    b1 = _om(ghu_s, cs)
+    b2 = _om(R.ghu[idx_stat, :], cs)
     out = fill(NaN, nvars, R.nexo)
     total = zeros(length(stationary))
     for i in 1:R.nexo
-        Vx, _ = lyapunov_symm(A, b1[:, i] * b1[:, i]'; qz_criterium=o["qz_criterium"], complex_threshold=o["lyapunov_complex_threshold"])
-        vx2 = diag(aa * Vx * aa' + b2[:, i] * b2[:, i]')
+        Vx, _ = lyapunov_symm(A, _om(b1[:, i:i], permutedims(b1[:, i:i])); qz_criterium=o["qz_criterium"], complex_threshold=o["lyapunov_complex_threshold"])
+        vx2 = diag(_om3t(aa, Vx, aa) + _om(b2[:, i:i], permutedims(b2[:, i:i])))
         out[stationary, i] .= vx2
         total .+= vx2
     end
@@ -375,6 +375,12 @@ function conditional_variance_decomposition(m, dr, steps; var_list=nothing, Sigm
     cvd, cvd_me
 end
 
+# Octave evaluates a*b*c' left to right with dgemm (transpose flag for c'); Julia's generic products differ in the last bit
+# (traced on AIM/fs2000_b1L1L: th_autocovariances' v = aa*V*aa' + bb*Sigma*bb' and compute_variance_decomposition's vx2).
+_om(a, b) = (octave_exact() && eltype(a) == Float64 && eltype(b) == Float64 && !isempty(a) && !isempty(b)) ? omtimes(Matrix{Float64}(a), b isa AbstractVector ? Vector{Float64}(b) : Matrix{Float64}(b)) : a * b
+_om3t(a, b, c) = (octave_exact() && eltype(a) == Float64 && eltype(b) == Float64 && eltype(c) == Float64 && !isempty(a) && !isempty(b) && !isempty(c)) ?
+    omtimes(omtimes(Matrix{Float64}(a), Matrix{Float64}(b)), Matrix{Float64}(c); tb=true) : a * b * c'
+
 "th_autocovariances.m at first order. Returns (gamma, stationary positions)."
 function _th_autocovariances(R::Rules, Sigma, ivar, o)
     nar = o["ar"]
@@ -393,7 +399,7 @@ function _th_autocovariances(R::Rules, Sigma, ivar, o)
     idx_stat = inv[ivar]
     Vx = nothing
     if !filtered
-        Vx, u = lyapunov_symm(A, ghu_s * Sigma * ghu_s'; qz_criterium=o["qz_criterium"], complex_threshold=o["lyapunov_complex_threshold"])
+        Vx, u = lyapunov_symm(A, _om3t(ghu_s, Sigma, ghu_s); qz_criterium=o["qz_criterium"], complex_threshold=o["lyapunov_complex_threshold"])
         if size(u, 2) > 0
             x = abs.(ghx_ * u)
             stationary = findall(vec(all(x[inv[ivar], :] .< o["schur_vec_tol"]; dims=2)))
@@ -423,18 +429,18 @@ function _th_autocovariances(R::Rules, Sigma, ivar, o)
     bb = ghu_[idx_stat, :]
     if !filtered
         v = fill(NaN, nvar, nvar)
-        v[stationary, stationary] .= aa * Vx * aa' + bb * Sigma * bb'
+        v[stationary, stationary] .= _om3t(aa, Vx, aa) + _om3t(bb, Sigma, bb)
         v[abs.(v) .< 1e-12] .= 0.0
         gamma[1] = v
         if nar > 0
-            vxy = A * Vx * aa' + ghu_s * Sigma * bb'
+            vxy = _om3t(A, Vx, aa) + _om3t(ghu_s, Sigma, bb)
             sy = _sqrt_nan(diag(v))[stationary]
             sy = sy * sy'
             for i in 1:nar
                 g = fill(NaN, nvar, nvar)
-                g[stationary, stationary] .= (aa * vxy) ./ sy
+                g[stationary, stationary] .= _om(aa, vxy) ./ sy
                 gamma[i+1] = g
-                vxy = A * vxy
+                vxy = _om(A, vxy)
             end
         end
         if !(o["nodecomposition"] == true) && R.nexo > 0 && !isempty(stationary)
