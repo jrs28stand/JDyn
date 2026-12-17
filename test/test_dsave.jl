@@ -81,12 +81,15 @@ save cf_ts.mat ts
 clear ts
 load cf_ts.mat
 x = ts.data;
+save cf_x.mat x
+delete cf_x.mat
 """)
         ws = cd(dir) do
             with_logger(NullLogger()) do; JDyn.dynare(joinpath(dir, "cf.mod")); end
         end
         @test ws.vars["ts"] isa JDyn.MDseries && ws.vars["ts"].name == ["y"] && ws.vars["ts"].dates.freq == 4
         @test vec(ws.vars["x"]) == [1.0, 2.0, 3.0]
+        @test isfile(joinpath(dir, "cf_ts.mat")) && !isfile(joinpath(dir, "cf_x.mat"))      # `delete file` (command form) as delete('file')
     end
 
     @testset "an object of another class is refused on load" begin

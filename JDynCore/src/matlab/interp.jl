@@ -810,10 +810,10 @@ function command(I::Interp, s, sc)
         _addpath(I, Any[Str(String(strip(a, ['\'', '"'])), false) for a in args], sc, 0)
         return nothing
     end
-    if name == "save"
+    if name in ("save", "delete")          # `delete file.mat` as delete('file.mat') (run by dynare() only, src/matlab/builtins_extra.jl)
         push!(I.scope_stack, sc)
         try
-            BUILTINS["save"](I, Any[String(strip(a, ['\'', '"'])) for a in args], 0)
+            BUILTINS[name](I, Any[String(strip(a, ['\'', '"'])) for a in args], 0)
             return nothing
         finally
             pop!(I.scope_stack)
