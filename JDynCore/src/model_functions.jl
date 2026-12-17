@@ -40,10 +40,21 @@ function _register_model_functions!()
     end
     reg("*.dynamic_g1") do I, a, nout
         m = _need_host(I).model
-        length(a) in (4, 9) || merr("Invalid call to dynamic_g1")
+        length(a) in (4, 7, 9) || merr("Invalid call to dynamic_g1")
         n = m.n_endo
-        J = dynamic_jac(m, _mf_vec(a[1], 3n, "dynamic_g1"), _mf_x(m, a[2], "dynamic_g1"), _mf_vec(a[3], length(m.params), "dynamic_g1"),
-                        _mf_vec(a[4], n, "dynamic_g1"))
+        args = (_mf_vec(a[1], 3n, "dynamic_g1"), _mf_x(m, a[2], "dynamic_g1"), _mf_vec(a[3], length(m.params), "dynamic_g1"), _mf_vec(a[4], n, "dynamic_g1"))
+        # Dynare 7.2's generated dynamic_g1(y, x, params, steady_state, sparse_rowval, sparse_colval, sparse_colptr[, T_order, T]) returns
+        # sparse(sparse_rowval, sparse_colval, g1_v, endo_nbr, 3*endo_nbr+exo_nbr+exo_det_nbr): every column of y and x (here full);
+        # the four-argument call keeps the compressed lead/lag-incidence columns of the legacy files
+        if length(a) > 4
+            v = dynamic_jac_values(m, args...)
+            G = zeros(n, 3n + m.n_exo + n_exo_det(m))
+            for k in eachindex(v)
+                G[m.fns.g1_rows[k], m.fns.g1_cols[k]] += v[k]
+            end
+            return ret(G)
+        end
+        J = dynamic_jac(m, args...)
         ret(Matrix{Float64}(J[:, _mf_columns(m)]))
     end
     reg("*.static_resid") do I, a, nout
@@ -54,7 +65,7 @@ function _register_model_functions!()
     end
     reg("*.static_g1") do I, a, nout
         m = _need_host(I).model
-        length(a) in (3, 5) || merr("Invalid call to static_g1")
+        length(a) in (3, 5, 6, 8) || merr("Invalid call to static_g1")      # 7.2: (y, x, params, sparse_rowval, sparse_colval, sparse_colptr[, T_order, T])
         ret(Matrix{Float64}(static_jac(m, _mf_vec(a[1], m.n_endo, "static_g1"), _mf_x(m, a[2], "static_g1"), _mf_vec(a[3], length(m.params), "static_g1"))))
     end
     reg("*.set_auxiliary_variables") do I, a, nout

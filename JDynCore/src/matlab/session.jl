@@ -83,6 +83,10 @@ const _M_NAMES = ["param_names", "endo_names", "exo_names"]
 "M_ fields of the declaration-order counts (dr_ordering): nstatic, npred, nboth, nfwrd, nspred = npred + nboth, nsfwrd = nfwrd + nboth."
 const _M_COUNTS = ("nstatic", "npred", "nboth", "nfwrd", "nspred", "nsfwrd")
 const _M_HISTVAL = ("endo_histval", "exo_histval")
+"The sparsity patterns of the model's Jacobians (the preprocessor's JSON; Dynare's driver writes them as int32 rows, here doubles):
+the arguments the generated `<fname>.dynamic_g1` / `<fname>.static_g1` take (src/model_functions.jl)."
+const _M_SPARSE = ("dynamic_g1_sparse_rowval", "dynamic_g1_sparse_colval", "dynamic_g1_sparse_colptr",
+                   "static_g1_sparse_rowval", "static_g1_sparse_colval", "static_g1_sparse_colptr")
 field_names(M::HostM) = vcat(["params", "Sigma_e", "fname", "dname"], _M_SCALARS, collect(_M_COUNTS), _M_NAMES)
 function snapshot(M::HostM)
     s = MStruct()
@@ -113,7 +117,7 @@ function restore!(M::HostM, value)
     set_field!(M, "params", value["params"])
     set_field!(M, "Sigma_e", value["Sigma_e"])
 end
-has_field(M::HostM, name) = name in field_names(M) || name in _M_COUNTS || name in ("H", "Correlation_matrix_ME", "Correlation_matrix") ? true : (name in _M_HISTVAL && M.results !== nothing) ? true : _semi_has(M.h.model, name) ? true : throw(Unsupported("JDyn does not know whether M_ has a field '$name'", "results"))
+has_field(M::HostM, name) = name in field_names(M) || name in _M_COUNTS || (name in _M_SPARSE && haskey(M.h.model.raw, name)) || name in ("H", "Correlation_matrix_ME", "Correlation_matrix") ? true : (name in _M_HISTVAL && M.results !== nothing) ? true : _semi_has(M.h.model, name) ? true : throw(Unsupported("JDyn does not know whether M_ has a field '$name'", "results"))
 get_field(M::HostM, name) = peek_field(M, name)
 function peek_field(M::HostM, name; raw=false)
     h = M.h; m = h.model
@@ -154,6 +158,7 @@ function peek_field(M::HostM, name; raw=false)
         end
     end
     name in ("fname", "dname") && return m.name
+    name in _M_SPARSE && haskey(m.raw, name) && return reshape(Float64[x for x in m.raw[name]], 1, :)
     if name in _M_HISTVAL && M.results !== nothing         # dynare(): M_.endo_histval / exo_histval live in the workspace's M_
         return haskey(M.results, name) ? deepcopy(M.results[name]) : zeros(0, 0)
     end
