@@ -735,6 +735,13 @@ end
 
 _where(s::ModSession) = s.current === nothing ? "?" : repr(first(join(split(string(something(s.current.text, ""))), " "), 100))
 
+# Run by dynare() (`on_command` set), the MATLAB lines of the file are executed as Dynare runs them: a statement JDyn cannot run, a
+# block whose condition it cannot evaluate, stops the file with an error (Jacob's rule: honoured or refused, never ignored). Only
+# `JDyn.load` / `Model(...)` (the file read for its model, nothing run) skips such statements, taints what they assign and warns.
+_refuses(s::ModSession) = s.on_command !== nothing
+_refuse_stmt(s::ModSession, text, why) =
+    throw(session_error(s, "MATLAB statement $(repr(first(join(split(string(something(text, ""))), " "), 100))) is not supported: $(_whymsg(why))", why isa Exception ? why : nothing))
+
 function _refuse_if_calibrating(s::ModSession, info::Info, what, u)
     bad = [s.statements[d.k]["statementName"] for d in info.dyn if !(s.statements[d.k]["statementName"] in COMPUTE_KINDS)]
     if info.calib !== nothing || !isempty(bad)
@@ -744,6 +751,8 @@ function _refuse_if_calibrating(s::ModSession, info::Info, what, u)
 end
 
 function undecidable!(s::ModSession, st, u)
+    _refuses(s) && throw(session_error(s, "MATLAB block $(repr(first(join(split(string(something(st.text, ""))), " "), 100))) is not supported: " *
+                                          "JDyn cannot evaluate its condition or range: $(_whymsg(u))", u isa Exception ? u : nothing))
     info = analyze(s, Any[st])
     _refuse_if_calibrating(s, info, "block $(repr(first(join(split(st.text), " "), 100)))", u)
     taint!(s, info, "block $(repr(first(st.text, 50))) was not executed")
@@ -777,6 +786,7 @@ function run_stmt!(s::ModSession, st)
             if st isa Assign && st.rhs isa IndexE && st.rhs.base isa Id && st.rhs.base.name in SOLVE_FUNCS &&
                !has_var(I, sc, st.rhs.base.name) &&
                (!haskey(BUILTINS, st.rhs.base.name) || (st.rhs.base.name == "stoch_simul" && s.host.oo.results === nothing))   # under dynare() stoch_simul runs (matlab_driver.jl)
+                _refuses(s) && _refuse_stmt(s, st.text, "$(st.rhs.base.name) is not run by JDyn from MATLAB code")
                 s.in_try > 0 && throw(TryUnknown(Unsupported("$(st.rhs.base.name) is not run while loading", "function")))
                 info = analyze(s, Any[st])
                 info.calib = nothing
@@ -790,6 +800,7 @@ function run_stmt!(s::ModSession, st)
             e isa Unsupported || rethrow()
             tb = toolbox_call(st.text)
             tb === nothing || throw(session_error(s, "$(tb[1]) is not supported: Dynare's $(tb[2]) is not ported (excluded by decision) ($(_where(s)))"))
+            _refuses(s) && _refuse_stmt(s, st.text, e)
             s.host.nwrites != n0 && throw(session_error(s, "MATLAB statement changed the model before failing: $(_where(s)): $(e.msg)"))
             info = analyze(s, Any[st])
             info.calib !== nothing && throw(session_error(s, "MATLAB statement changes the model and cannot be interpreted: $(_where(s)): $(info.calib). Reason: $(e.msg)"))
