@@ -1421,3 +1421,73 @@ dot!("dseries", "baxter_king_filter", "baxter_king_filter_", "cumsum", "cumsum_"
      "flip", "flip_", "isnan", "isinf", "isreal", "round", "round_", "firstdate", "lastdate", "firstobservedperiod",
      "lastobservedperiod", "lastobservedperiods", "lineartrend", "resetops", "resettags", "subsample", "projection", "timeaggregation",
      "size", "set_names", "rename", "rename_", "tex_rename", "tex_rename_", "tag", "fill_", "disp", "save")
+
+# ---------------------------------------------------------------------- dseries and dates in MAT-files (save / load)
+# Octave's `save` writes a dseries (a classdef object) as a MAT object of class "dseries" with the fields data, dates, name, ops, tags,
+# tex (the Octave 8.4 files of the reference store: solve_algo_12_14/simul_backward_reference/simul_backward_ref.mat,
+# pac/var-5/example1/example1.mat), the dates as an object of class "dates" with freq and time (a column, one row per observation),
+# name / tex / ops as cell columns (an op not set is []) and tags as a struct with one cell column per tag. `load` of such an object
+# gives back a dseries (a dates). JDyn writes the same objects (MAT.jl's MatlabClassObject; JDyn's `save` files are MAT v7.3).
+function _mat_dates_obj(d::MDates)
+    MAT.MatlabClassObject(Dict{String,Any}("freq" => d.freq == 0 ? zeros(0, 0) : Float64(d.freq),
+                                           "time" => reshape(copy(d.time), :, 1)), "dates")
+end
+_to_mat(d::MDates) = _mat_dates_obj(d)
+function _to_mat(o::MDseries)
+    cellcol(v) = isempty(v) ? Array{Any}(undef, 0, 0) : reshape(Any[x for x in v], :, 1)
+    tags = Dict{String,Any}()
+    for (k, v) in o.tags
+        tags[k] = cellcol(Any[x === nothing ? zeros(0, 0) : _to_mat(x) for x in v])
+    end
+    length(o.tags) > 1 && (tags[_FIELD_ORDER_KEY] = Any[k for (k, _) in o.tags])
+    MAT.MatlabClassObject(Dict{String,Any}("data" => copy(o.data), "dates" => _mat_dates_obj(o.dates),
+                                           "name" => cellcol(o.name), "ops" => cellcol(Any[isempty(x) ? zeros(0, 0) : x for x in o.ops]),
+                                           "tags" => tags, "tex" => cellcol(o.tex)), "dseries")
+end
+
+_mat_strings(v, what) = v isa AbstractString ? (isempty(v) ? String[] : String[v]) :
+    v isa AbstractArray ? String[(x isa AbstractString ? String(x) : (x isa AbstractArray && isempty(x)) ? "" :
+                                  throw(Unsupported("load: the $what of a dseries in the MAT-file is not a cell of char arrays", "file"))) for x in vec(v)] :
+    throw(Unsupported("load: the $what of a dseries in the MAT-file is not a cell of char arrays", "file"))
+_mat_num(v) = v isa Real ? fill(Float64(v), 1, 1) : v isa AbstractArray{<:Real} ? Float64.(v) :
+    throw(Unsupported("load: a dseries/dates field of class $(typeof(v)) in the MAT-file", "file"))
+
+function _dates_from_mat(v::AbstractDict)
+    (haskey(v, "freq") && haskey(v, "time")) || throw(Unsupported("load: a dates object without its freq and time fields in the MAT-file", "file"))
+    f = _mat_num(v["freq"]); t = _mat_num(v["time"])
+    MDates(isempty(f) ? 0 : Int(f[1]), Float64[x for x in vec(t)])
+end
+function _dseries_from_mat(v::AbstractDict)
+    for k in ("data", "dates", "name", "ops", "tags", "tex")
+        haskey(v, k) || throw(Unsupported("load: a dseries object without its $k field in the MAT-file", "file"))
+    end
+    dts = v["dates"]
+    dts isa AbstractDict || throw(Unsupported("load: the dates of a dseries in the MAT-file are not a dates object", "file"))
+    d = _dates_from_mat(dts)
+    names = _mat_strings(v["name"], "names"); tex = _mat_strings(v["tex"], "TeX names"); ops = _mat_strings(v["ops"], "ops")
+    data = _mat_num(v["data"])
+    isempty(data) ? (data = zeros(length(d.time), length(names))) : (data = reshape(data, size(data, 1), :))
+    (size(data) == (length(d.time), length(names)) && length(tex) == length(names) && length(ops) == length(names)) ||
+        throw(Unsupported("load: a dseries in the MAT-file whose data, dates and names do not agree in size", "file"))
+    tags = Pair{String,Vector{Any}}[]
+    tg = v["tags"]
+    if tg isa AbstractDict
+        ks = String[k for k in keys(tg) if k != _FIELD_ORDER_KEY]
+        ord = get(tg, _FIELD_ORDER_KEY, nothing)
+        ord === nothing ? sort!(ks) : (ks = String[String(x) for x in vec(ord) if String(x) in ks])
+        for k in ks
+            c = tg[k]
+            vals = c isa AbstractArray && !(c isa AbstractArray{<:Real}) ? Any[x for x in vec(c)] :
+                   (c isa AbstractArray && isempty(c)) ? Any[] : Any[c]
+            push!(tags, k => Any[(x isa AbstractArray{<:Real} && isempty(x)) ? nothing : _mat_value(x) for x in vals])
+        end
+    elseif !(tg isa AbstractArray && isempty(tg))
+        throw(Unsupported("load: the tags of a dseries in the MAT-file are not a struct", "file"))
+    end
+    MDseries(Matrix{Float64}(data), names, tex, d, ops, tags)
+end
+function _mat_value(v::MAT.MatlabClassObject)
+    v.class == "dseries" && return _dseries_from_mat(v)
+    v.class == "dates" && return _dates_from_mat(v)
+    throw(Unsupported("load: an object of class $(v.class) in the MAT-file (JDyn reads dseries and dates objects only)", "file"))
+end
