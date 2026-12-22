@@ -1494,6 +1494,10 @@ function _leave_options!(ws, st, before::MStruct)
         delete!(H.left, "order"); delete!(H.left, "smoother")
         d = _live_option(H, "diffuse_filter"); ka = _live_option(H, "kalman_algo")
         (d == 1 || ka == 3 || ka == 4) && lv("lik_init", 3.0)
+        if kind == "calib_smoother"                             # evaluate_smoother takes these as arguments
+            haskey(given, "parameter_set") && lv("parameter_set", zeros(0, 0))
+            haskey(ws.options_, "varlist") && lv("varlist", zeros(0, 0))
+        end
     end
     if kind == "estimation" && haskey(ws.state, :est_last)
         _leave_estimation_options!(ws, ws.state[:est_last].est)
