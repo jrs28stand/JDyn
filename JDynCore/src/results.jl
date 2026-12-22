@@ -155,6 +155,16 @@ function build_options(m::Model)
     O
 end
 
+# Statement.cc (OptionsList::writeOutputCommon): lists of integers are written as column vectors, lists of values as row vectors, lists of names as
+# column cells. The JSON output does not say which kind a list is, so the options declared `vec_int` in DynareBison.yy are named here.
+const _VEC_INT_OPTIONS = Set(["bandpass.passband", "nobs", "first_obs", "conditional_variance_decomposition", "shock_decomp.save_realtime", "shock_decomp.fast_realtime",
+                              "filter_step_ahead", "convergence.geweke.taper_steps", "ms.equations", "additional_optimizer_steps",
+                              "filter.particle.diagnostics.graph_periods", "write_regimes.periods"])
+function _option_value(name, v)
+    v isa AbstractVector && length(v) > 1 || return _mval(v)
+    all(x -> x isa AbstractString, v) && return _cellcol(v)
+    name in _VEC_INT_OPTIONS ? _col(v) : _mval(v)
+end
 "Write a statement's options into options_, at the path Dynare's driver uses (the preprocessor names them by it)."
 function _apply_options!(O::MStruct, st)
     kind = st["statementName"]
@@ -163,7 +173,7 @@ function _apply_options!(O::MStruct, st)
     pre = get(_OPTION_PREFIX, kind, "")
     for (k, v) in opts
         kind == "extended_path" && k == "periods" && continue          # the sample size of the call, not options_.periods
-        _setpath!(O, pre * String(k), _mval(v))
+        _setpath!(O, pre * String(k), _option_value(pre * String(k), v))
     end
     O
 end
