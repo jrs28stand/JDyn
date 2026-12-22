@@ -6,12 +6,17 @@
 - [x] 3 `obc_irf`, `obc_moments`
 - [x] 4 `obc_milp_time_limit` (every integer programme of a simulation; "cut short" message)
 - [x] 5 two-constraint order-2 gap constant: JDyn was right (test added, fast map vs direct recursion 1.7e-18)
-- [ ] 6 long-run "horizon too short" message
+- [x] 6 long-run "horizon too short" message
 
 ## Part B (nonlinear filters)
 - [ ] missing data, corrected nlkf / gf / gmf
 
+## Part A checks (measured)
+- DynareOBC references: test_obc_accuracy.jl, test_obc_irf.jl (6e-16 or smaller except documented rules).
+- nks cubature 7.7e-6 / 6.2e-6 (orders 2 / 3) is the relevance rule alone: with DynareOBC's rule patched in (scratch), 3.3e-16 / 2.2e-16.
+- pydyn on NKM (occest_nkm.mod, 300 periods): paths 4e-14, binding periods identical, moments 1e-12 or smaller; IRFs 3e-13.
+  Cubature differs (2.7e-3 at level 7): Sobol generator and eigenvector signs; with pydyn's root and points 3e-14.
+
 ## State / next step
 
-Items 1-5 done and pushed; item 3 (src/obc_irf.jl, test/test_obc_irf.jl: 237 tests, DynareOBC to 5e-15 or better) in a clean run.
-Next: item 6, estimation refusal of a native obc_linearisation, pydyn cross-check and timings, docs, then Part B.
+Part A done (items 1-6, docs: OBC_DYNAREOBC_DIFFERENCES.md, OBC_DYNAREOBC_FEATURES.md). Next: final OBC/OccBin test run, then Part B.
