@@ -8,7 +8,8 @@ guard (1-min load average <= 0.6; `--ignore-load` overrides); resumable.
 
 Engines: `jdyn` = default user path (default arithmetic, Dynare's bugs corrected); `jdyn-octave` = Octave mode
 (`JDYN_OCTAVE_EXACT=1`) with Dynare's bugs reproduced, the acceptance standard; `jdyn-nocache` = the default path with
-`JDYN_MODEL_CACHE=0`, so that every run builds its model afresh: the fair comparison with pydyn and Dynare.
+`JDYN_MODEL_CACHE=0`, so that every run builds its model afresh, as after an edit of the model block. pydyn keeps
+compiled models as well (a cache on disk, emptied for its cold runs), so its warm times compare with `jdyn`, not with this one.
 
 Files: `tier2_jdyn.py` (driver: `prepare`, `run`, `report`), `t2_worker.jl` (in-process timing, one JSON per file),
 `run_overnight.sh` (entry point). The preprocessor split uses a timing hook in `JDynCore/src/model.jl`

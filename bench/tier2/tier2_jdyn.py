@@ -59,7 +59,8 @@ ENV = {
 }
 VARIANTS = {"jdyn": {"JDYN_OCTAVE_EXACT": "0", "T2_REPLICATE": "0"},
             "jdyn-octave": {"JDYN_OCTAVE_EXACT": "1", "T2_REPLICATE": "1"},
-            # default path with every run building its model afresh, as pydyn and Dynare do
+            # default path with every run building its model afresh, as after an edit of the model block. Not the comparison with
+            # pydyn: pydyn keeps compiled models too (pydyn/model.py, a cache on disk), so its warm runs compare with `jdyn`
             "jdyn-nocache": {"JDYN_OCTAVE_EXACT": "0", "T2_REPLICATE": "0", "JDYN_MODEL_CACHE": "0"}}
 
 
@@ -220,7 +221,7 @@ def report(a):
          "pydyn's: such a file likely has an avoidable cost (cross-check rule).", ""]
     titles = {"jdyn": "JDyn's default path (default arithmetic, Dynare's bugs corrected): what users run",
               "jdyn-octave": "JDyn in Octave mode (JDYN_OCTAVE_EXACT=1), Dynare's bugs reproduced: the acceptance standard",
-              "jdyn-nocache": "JDyn's default path without its model cache (JDYN_MODEL_CACHE=0): like for like with pydyn and Dynare"}
+              "jdyn-nocache": "JDyn's default path without its model cache (JDYN_MODEL_CACHE=0): repeat runs after an edit of the model. pydyn's warm runs do use its own cache, so compare those with the first table"}
     for e in engines:
         pe = pyeng[e]
         L += [f"## {titles[e]}", "", f"| file | Octave cold | Octave warm | load | {e} cold | cold x | {e} warm | warm x | pre (warm) | pydyn cold x | pydyn warm x | JDyn/pydyn warm x | flag |",
