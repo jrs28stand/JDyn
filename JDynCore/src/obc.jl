@@ -173,9 +173,9 @@ end
 
 # value and gradient (over the current-period variables, levels) of an expression of the constraints block at the
 # steady state: complex step (exact to rounding for analytic expressions), central differences otherwise
-function _linearise_condition(m::Model, ex, ys, p)
+function _linearise_condition(m::Model, ex, ys, p, ss=ys)      # `ys`: the point; `ss`: what steady_state() refers to
     f = _compiled_condition(m, m.fns.mod, ex)
-    val = Float64(real(Base.invokelatest(f, ys, p, ys)))
+    val = Float64(real(Base.invokelatest(f, ys, p, ss)))
     n = length(ys)
     grad = zeros(n)
     h = 1e-30
@@ -183,14 +183,14 @@ function _linearise_condition(m::Model, ex, ys, p)
         for k in 1:n
             z = complex.(ys)
             z[k] += im * h
-            grad[k] = imag(Base.invokelatest(f, z, p, ys)) / h
+            grad[k] = imag(Base.invokelatest(f, z, p, ss)) / h
         end
     catch
         for k in 1:n
             hk = 1e-6 * max(1.0, abs(ys[k]))
             zp = copy(ys); zp[k] += hk
             zm = copy(ys); zm[k] -= hk
-            grad[k] = (Base.invokelatest(f, zp, p, ys) - Base.invokelatest(f, zm, p, ys)) / (2hk)
+            grad[k] = (Base.invokelatest(f, zp, p, ss) - Base.invokelatest(f, zm, p, ss)) / (2hk)
         end
     end
     val, grad

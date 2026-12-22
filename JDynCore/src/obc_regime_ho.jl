@@ -86,6 +86,11 @@ mutable struct ObcHORegime
     last::Any                              # (v, prev, shock) of the last `hor_inputs_from_state` (for `hor_gap_path`)
     undecided_period_tolerance::Float64    # per-period limit (resolved `obc_cubature_undecided_period_tolerance`); `undecided_tolerance` is the whole-run limit
     undecided_run_start::Int
+    o3::Union{Nothing,ObcO3}     # third-order terms (order = 3): `Gall`, `c0all` are then `_o3_maps` and z is `_o3_z!`'s
+    y20::Matrix{Float64}         # n x 2: as `ObcHO`
+    linearisation::Symbol
+    pruning::Symbol
+    y3::Vector{Float64}          # the current period's third-order component (zero below order 3)
 end
 Base.show(io::IO, h::ObcHORegime) = print(io, "ObcHORegime(order = ", h.order, ", T = ", h.T, ", N = ", h.N, ", ", h.nb, " wedge block(s)",
                                           h.cubature ? ", cubature: " * string(size(h.R, 2)) * " dims, " * string(size(h.xi, 2)) * " points" : "", ")")
@@ -105,8 +110,7 @@ function obc_ho_regime(ob::Occbin; order::Integer=2, horizon::Integer=40, check_
                        qmc_level::Integer=11, regions="all", taper::Bool=true, pruning_cutoff=0.01, max_cubature_dimension::Integer=128, tol::Real=1e-10,
                        Sigma_e=nothing, cubature_milp_time_limit=nothing, cubature_failure_tolerance=0.0, cubature_undecided_tolerance=0.005,
                        cubature_undecided_min_points=3, cubature_undecided_period_tolerance=nothing, cubature_undecided_run_start=OBC_CUB_RUN_START,
-                       milp_time_limit=nothing, m_diagnostic=false)
-    order in (1, 2) || throw(ArgumentError("obc_order must be 1 or 2 (order 3 is not implemented)"))
+                       milp_time_limit=nothing, m_diagnostic=false, linearisation=:steady_state, pruning=:dynare)
     regions = _obc_regions(regions)
     periods_of_uncertainty >= 1 || throw(ArgumentError("obc_periods_of_uncertainty must be at least 1"))
     qmc_level >= 0 || throw(ArgumentError("obc_qmc_level must be non-negative"))
@@ -114,24 +118,15 @@ function obc_ho_regime(ob::Occbin; order::Integer=2, horizon::Integer=40, check_
     mtl = cubature_milp_time_limit === nothing ? 0.0 : _obc_float_option(cubature_milp_time_limit, "obc_cubature_milp_time_limit"; lo=0.0)    # default: no integer search inside cubature
     ro = _cub_rule_options(cubature_failure_tolerance, cubature_undecided_tolerance, cubature_undecided_period_tolerance, cubature_undecided_min_points, cubature_undecided_run_start)
     ftol, utol, umin = ro.tolerance, ro.undecided_tolerance, ro.undecided_min_points
-    m = ob.model
     T, N = Int(horizon), Int(horizon) + Int(check_ahead)
+    Sigma = Matrix{Float64}(Sigma_e === nothing ? ob.model.Sigma_e : Sigma_e)
+    ob, ru = _ho_rules(ob, order, linearisation, pruning, Sigma)
+    order = ru.order
     rg = regime_obc(ob, T, N)
     n, nx = ob.n, ob.n_exo
     nb, nc, nk = length(rg.cols), rg.nc, length(rg.cv)
-    Sigma = Matrix{Float64}(Sigma_e === nothing ? m.Sigma_e : Sigma_e)
-    dr = k_order(m; order=order, ys=ob.ys, params=ob.params, pruning=true, Sigma_e=Sigma)
-    ov, sv = Vector{Int}(dr["order_var"]), Vector{Int}(dr["state_var"])
+    (; sv, ghx, ghu, ghxx, ghxu, ghuu, cst2, c2, o3, y20) = ru
     ns = length(sv)
-    ghx, ghu = _dr_rows(dr["ghx"], ov), _dr_rows(dr["ghu"], ov)
-    ghxx, ghxu, ghuu = zeros(n, ns^2), zeros(n, ns * nx), zeros(n, nx^2)
-    cst2, c2 = zeros(n), zeros(n)
-    if order == 2
-        ghxx, ghxu, ghuu = _dr_rows(dr["ghxx"], ov), _dr_rows(dr["ghxu"], ov), _dr_rows(dr["ghuu"], ov)
-        g2 = zeros(n); g2[ov] = vec(dr["ghs2"])
-        cst2 = 0.5 .* g2
-        c2 = 0.5 .* (ghuu * vec(Sigma) .+ g2)
-    end
     ghxs, ghus = ghx[sv, :], ghu[sv, :]
     SigS = ghus * Sigma * ghus'
     rows = [t <= T ? (c - 1) * T + t : nc * T + (c - 1) * (N - T) + (t - T) for t in 1:N, c in 1:nc]
@@ -142,7 +137,8 @@ function obc_ho_regime(ob::Occbin; order::Integer=2, horizon::Integer=40, check_
                     Int(max_cubature_dimension), zeros(nc * N, 0), zeros(nc * N, 0), zeros(0, 0), zeros(0, 0), zeros(0, 0), zeros(0, 0),
                     mtl, ftol, utol, umin, milp_time_limit === nothing ? REGIME_MILP_TIME_LIMIT[] : Float64(milp_time_limit), Float64(tol),
                     Dict(:regime => 0, :cubature_points => 0, :relevant_points => 0), 0, 0, (0, 0, 0), nothing, nothing,
-                    ro.undecided_period_tolerance, ro.undecided_run_start)
+                    ro.undecided_period_tolerance, ro.undecided_run_start,
+                    o3, y20, _obc_linearisation(linearisation), _obc_pruning(pruning), zeros(n))
     _hor_build_maps!(h)
     if cubature
         _hor_init_cubature!(h)
@@ -190,7 +186,7 @@ end
 function _hor_build_maps!(h::ObcHORegime)
     h.gapfun = _hor_gap_functionals(h.ob, h.rg)
     h.fC, h.fB, h.fA = _hor_functionals(h)
-    h.Gall, h.c0all = _hor_affine_maps(h, h.fC, h.fB, h.fA, h.N)
+    h.Gall, h.c0all = h.order == 3 ? _o3_maps(h, h.fC, h.fB, h.fA, h.N) : _hor_affine_maps(h, h.fC, h.fB, h.fA, h.N)
     nz = size(h.Gall, 2)
     h.zvec = zeros(nz)
     h.vbuf = zeros(size(h.Gall, 1))
@@ -290,9 +286,14 @@ end
 From the precomputed maps: `a` (`nb T`, block-major) the alternative residuals of the switched equations on the no-wedge path, `Ycv` (`k x N`) the condition variables' path,
 `A` (`N x nb`) the residual paths over all `N` periods.
 """
-function hor_inputs_from_state(h::ObcHORegime, y1::AbstractVector, y2::AbstractVector, o_pre::AbstractVector, prev::AbstractVector, shock::AbstractVector)
-    n, ns, N, T, nb, nk = h.n, h.ns, h.N, h.T, h.nb, h.nk
+function hor_inputs_from_state(h::ObcHORegime, y1::AbstractVector, y2::AbstractVector, o_pre::AbstractVector, prev::AbstractVector, shock::AbstractVector,
+                               y3::AbstractVector=h.y3)
+    n, ns = h.n, h.ns
     z = h.zvec
+    if h.order == 3
+        _o3_z!(z, h.o3, y1 .+ y2 .+ y3, y1[h.sv], y2[h.sv], o_pre)
+        return _hor_inputs(h, z, prev, shock)
+    end
     @inbounds for i in 1:n
         z[i] = y1[i] + y2[i]
     end
@@ -304,6 +305,12 @@ function hor_inputs_from_state(h::ObcHORegime, y1::AbstractVector, y2::AbstractV
     else
         z[n+1:end] .= o_pre
     end
+    _hor_inputs(h, z, prev, shock)
+end
+
+# (a, Ycv, A) from the vector `z` of the state (or of its expected moments)
+function _hor_inputs(h::ObcHORegime, z::AbstractVector, prev::AbstractVector, shock::AbstractVector)
+    n, N, T, nb, nk = h.n, h.N, h.T, h.nb, h.nk
     v = h.vbuf
     copyto!(v, h.c0all)
     mul!(v, h.Gall, z, 1.0, 1.0)
@@ -336,7 +343,8 @@ function hor_gap_path(h::ObcHORegime)
 end
 
 "The expected total deviation (`N + 1` rows, declaration order) of the unconstrained model given `y1`, `y2` and `o_pre`, by the recursion itself (the reference of the affine maps)."
-function hor_expected_path(h::ObcHORegime, y1::AbstractVector, y2::AbstractVector, o_pre::AbstractVector)
+function hor_expected_path(h::ObcHORegime, y1::AbstractVector, y2::AbstractVector, o_pre::AbstractVector, y3=nothing)
+    h.order == 3 && return _o3_expected_path(h, y1, y2, y3 === nothing ? zeros(h.n) : y3, o_pre)
     N, n, sv = h.N, h.n, h.sv
     out = zeros(N + 1, n)
     m1, m2, o = Vector{Float64}(y1), Vector{Float64}(y2), Vector{Float64}(o_pre)
@@ -354,9 +362,9 @@ function hor_expected_path(h::ObcHORegime, y1::AbstractVector, y2::AbstractVecto
 end
 
 "The same inputs as `hor_inputs_from_state` from the expected path itself (slow reference implementation for the tests)."
-function hor_inputs_direct(h::ObcHORegime, y1, y2, o_pre, prev, shock)
+function hor_inputs_direct(h::ObcHORegime, y1, y2, o_pre, prev, shock, y3=h.y3)
     N, T, nb, n = h.N, h.T, h.nb, h.n
-    E = hor_expected_path(h, y1, y2, o_pre)
+    E = hor_expected_path(h, y1, y2, o_pre, y3)
     A = zeros(N, nb)
     for b in 1:nb, t in 1:N
         A[t, b] = h.rg.alt_rows[b, end] + dot(view(E, t, :), view(h.fB, b, :)) + dot(view(E, t + 1, :), view(h.fA, b, :))
@@ -710,7 +718,10 @@ function obc_hor_simulate(h::ObcHORegime, shocks::AbstractMatrix; init=nothing)
     foreach(k -> h.stats[k] = 0, keys(h.stats))
     S = size(shocks, 1)
     size(shocks, 2) == nx || throw(ArgumentError("shocks need $nx columns (got $(size(shocks, 2)))"))
-    y1, y2, o = zeros(n), zeros(n), zeros(n)
+    y1, y2, o = zeros(n), h.y20[:, init === nothing ? 1 : 2], zeros(n)
+    y3 = h.y3
+    fill!(y3, 0.0)
+    y3n = zeros(n)
     init === nothing || (y1 .= init)
     prev = y1 .+ y2 .+ o
     with_b, without_b, wedges = Matrix{Float64}(undef, S, n), Matrix{Float64}(undef, S, n), zeros(S, h.nws)
@@ -727,7 +738,12 @@ function obc_hor_simulate(h::ObcHORegime, shocks::AbstractMatrix; init=nothing)
         @inbounds for i in 1:ns
             x1[i] = y1[sv[i]]; x2[i] = y2[sv[i]]
         end
-        if h.order == 2
+        if h.order == 3
+            x3 = y3[sv]
+            _o3_step!(y3n, h.o3, h.ghx, h.ghxx, h.ghxu, x1, x2, x3, u)
+            copyto!(y3, y3n)
+        end
+        if h.order >= 2
             kxx = vec((x1 * x1')')                               # kron(x1, x1), first index major
             kuu = vec((u * u')')
             kxu = vec((x1 * u')')
@@ -739,13 +755,13 @@ function obc_hor_simulate(h::ObcHORegime, shocks::AbstractMatrix; init=nothing)
         w, info = try
             _hor_period(h, a, Ycv, A, t)
         catch e
-            e isa ObcError && (e = ho_annotate_horizon(h, e, y1, y2, opre))
+            e isa ObcError && (e = ho_annotate_horizon(h, e, y1, y2, opre, y3))
             e isa ObcError && e.detail isa CubatureFailure && e.detail.partial === nothing && (e.detail.partial = results(t - 1))
             e isa ObcError ? throw(e) : rethrow()
         end
-        h.trace === nothing || push!(h.trace, (y1=copy(y1), y2=copy(y2), o_pre=copy(opre), prev=copy(prev), u=copy(u), w=copy(w), z=get(info, :z, nothing)))
+        h.trace === nothing || push!(h.trace, (y1=copy(y1), y2=copy(y2), y3=copy(y3), o_pre=copy(opre), prev=copy(prev), u=copy(u), w=copy(w), z=get(info, :z, nothing)))
         o = opre .+ rg.V0 * w
-        base = y1 .+ y2
+        base = y1 .+ y2 .+ y3
         without_b[t, :] = ys .+ base
         with_b[t, :] = ys .+ base .+ o
         prev = base .+ o

@@ -244,7 +244,7 @@ function _regime_conditions(ob::Occbin)
     function lin(txt)
         ex = _negative_side(_parse_constraint(txt))
         ex === nothing && throw(ModelError("the condition '$txt' is not a single <, <=, > or >= comparison"))
-        v, g = _linearise_condition(m, ex, ob.ys, ob.params)
+        v, g = _linearise_condition(m, ex, ob.ys, ob.params, _ss_det(ob))
         vec = zeros(3n + nx + 1)
         vec[n+1:2n] = g
         vec[end] = v
@@ -347,12 +347,12 @@ end
 function _regime_flags!(vb, vr, rg::RegimeOBC, z, pcv)
     ob, zr, cv = rg.ob, rg.zbuf, rg.cv
     for (j, cn) in enumerate(ob.cons)
-        _regime_flags_one!(vb, vr, j, cn.bind, cn.relax, z, pcv, zr, cv, ob.ys, ob.params, rg.N)    # function barrier: the conditions are specialised on
+        _regime_flags_one!(vb, vr, j, cn.bind, cn.relax, z, pcv, zr, cv, ob.ys, _ss_det(ob), ob.params, rg.N)    # function barrier: the conditions are specialised on
     end
     nothing
 end
 @inline _truth(b) = b === true || (b isa Number && !isnan(b) && b != 0)
-function _regime_flags_one!(vb, vr, j::Int, bind::F, relax::G, z, pcv, zr, cv, ys, params, N::Int) where {F,G}
+function _regime_flags_one!(vb, vr, j::Int, bind::F, relax::G, z, pcv, zr, cv, ys, yss, params, N::Int) where {F,G}
     for t in 1:N
         for (c, i) in enumerate(cv)
             zr[i] = pcv[c, t] + ys[i]
@@ -360,9 +360,9 @@ function _regime_flags_one!(vb, vr, j::Int, bind::F, relax::G, z, pcv, zr, cv, y
         # vb needs the bind test only where the guess is slack, vr the relax test only where it binds: one evaluation per (period, constraint), not two
         # (the flags are the same as with both evaluated)
         if z[t, j]
-            vr[t, j] = relax === nothing ? !_truth(_call_now(bind, zr, params, ys)) : _truth(_call_now(relax, zr, params, ys))
+            vr[t, j] = relax === nothing ? !_truth(_call_now(bind, zr, params, yss)) : _truth(_call_now(relax, zr, params, yss))
         else
-            vb[t, j] = _truth(_call_now(bind, zr, params, ys))
+            vb[t, j] = _truth(_call_now(bind, zr, params, yss))
         end
     end
     nothing

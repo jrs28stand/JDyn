@@ -476,10 +476,12 @@ mutable struct _SimulateOptions
     obc_cubature_undecided_run_start::Any
     obc_formulation::Any
     obc_milp_time_limit::Any
+    obc_linearisation::Any
+    obc_pruning::Any
 end
 _SimulateOptions() = _SimulateOptions(
     100, 200, 30, nothing, false, false, 1, true, nothing, nothing, Inf, false, false, nothing, 1, false, :occbin, 40, 1e-10, true,
-    NamedTuple(), true, 1, false, 16, 11, "all", nothing, :occbin, :s, nothing, 0.0, 0.005, 3, nothing, OBC_CUB_RUN_START, :auto, nothing)
+    NamedTuple(), true, 1, false, 16, 11, "all", nothing, :occbin, :s, nothing, 0.0, 0.005, 3, nothing, OBC_CUB_RUN_START, :auto, nothing, :steady_state, :dynare)
 
 """
     simulate(ob::Occbin, shocks; periods=100, check_ahead_periods=200, maxit=30, init=nothing, curb_retrench=false,
@@ -530,15 +532,23 @@ function _simulate_limited(ob::Occbin, shocks_in::AbstractMatrix, o::_SimulateOp
        algo_truncation, replicate_dynare_bugs, obc_method, obc_horizon, obc_tol, obc_raise, obc_solver_options, obc_fast_path, obc_order,
        obc_cubature, obc_periods_of_uncertainty, obc_qmc_level, obc_cubature_regions, obc_check_ahead, obc_selection, obc_m_diagnostic,
        obc_cubature_milp_time_limit, obc_cubature_failure_tolerance, obc_cubature_undecided_tolerance, obc_cubature_undecided_min_points,
-       obc_cubature_undecided_period_tolerance, obc_cubature_undecided_run_start, obc_formulation) = o
+       obc_cubature_undecided_period_tolerance, obc_cubature_undecided_run_start, obc_formulation, obc_linearisation, obc_pruning) = o
     method = _obc_method(obc_method)
     selection = _obc_selection(obc_selection)
     formulation = _obc_formulation(obc_formulation)
     formulation != :auto && method != :news && throw(ArgumentError("obc_formulation = $formulation needs obc_method = news"))
     selection != :occbin && method != :news && throw(ArgumentError("obc_selection = $selection needs obc_method = news"))
+    linearisation, pruning = _obc_linearisation(obc_linearisation), _obc_pruning(obc_pruning)
+    method != :news && pruning != :dynare && throw(ArgumentError("obc_pruning needs obc_method = news"))
+    method != :news && linearisation != :steady_state && throw(ArgumentError("obc_linearisation needs obc_method = news"))
     _obc_regions(obc_cubature_regions)                  # validates (1 or all)
-    if _obc_order(obc_order) != 1 || obc_cubature       # src/obc_ho.jl: order 2 and / or cubature (news only)
-        method == :news || throw(ArgumentError("obc_order = 2 and obc_cubature need obc_method = news"))
+    if _obc_order(obc_order) != 1 || obc_cubature || linearisation != :steady_state || pruning != :dynare   # src/obc_ho.jl (news only)
+        method == :news || throw(ArgumentError("obc_order = 2 or 3 and obc_cubature need obc_method = news"))
+        linearisation != :steady_state && _obc_order(obc_order) < 2 &&
+            throw(ArgumentError("obc_linearisation = $linearisation needs obc_order = 2 or 3 (the order of the solution the point of approximation is " *
+                                "computed from; the simulation itself is first order around it)"))
+        pruning != :dynare && (_obc_order(obc_order) < 2 || linearisation != :steady_state) &&
+            throw(ArgumentError("obc_pruning = $pruning needs a pruned simulation of order 2 or 3 (obc_order), and no obc_linearisation"))
         form, note = _resolve_formulation(ob, formulation)           # lcp on a model that is not an exact pair is an error; auto: regime for the approximate class and non-complementarity
         isempty(note) || info_once(ob.model, note)
         # what the loop does not support is refused, not ignored
@@ -558,7 +568,7 @@ function _simulate_limited(ob::Occbin, shocks_in::AbstractMatrix, o::_SimulateOp
                                 qmc_level=_obc_int_option(obc_qmc_level, "obc_qmc_level"; min=0), regions=_obc_regions(obc_cubature_regions),
                                 m_diagnostic=_obc_mdiag(obc_m_diagnostic), failure_tolerance=tolc, undecided_tolerance=ro.undecided_tolerance, undecided_min_points=ro.undecided_min_points,
                                 undecided_period_tolerance=obc_cubature_undecided_period_tolerance === nothing ? nothing : ro.undecided_period_tolerance,
-                                undecided_run_start=ro.undecided_run_start, formulation=form, note=note,
+                                undecided_run_start=ro.undecided_run_start, formulation=form, note=note, linearisation=linearisation, pruning=pruning,
                                 milp_time_limit=obc_cubature_milp_time_limit === nothing ? nothing : _obc_float_option(obc_cubature_milp_time_limit, "obc_cubature_milp_time_limit"; lo=0.0),
                                 ignored=(maxit=maxit, curb_retrench=curb_retrench, periodic_solution=periodic_solution,
                                          periodic_solution_threshold=periodic_solution_threshold, periodic_solution_strict=periodic_solution_strict,

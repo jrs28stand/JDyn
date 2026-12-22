@@ -48,6 +48,8 @@ function _obc_flat_options(flat::AbstractDict)
     haskey(flat, "obc_selection") && (out[:obc_selection] = _obc_selection(flat["obc_selection"]))
     haskey(flat, "obc_formulation") && (out[:obc_formulation] = _obc_formulation(flat["obc_formulation"]))
     haskey(flat, "obc_order") && (out[:obc_order] = _obc_order(flat["obc_order"]))
+    haskey(flat, "obc_linearisation") && (out[:obc_linearisation] = _obc_linearisation(flat["obc_linearisation"]))
+    haskey(flat, "obc_pruning") && (out[:obc_pruning] = _obc_pruning(flat["obc_pruning"]))
     haskey(flat, "obc_cubature") && (out[:obc_cubature] = _obc_flag(flat["obc_cubature"]))
     haskey(flat, "obc_periods_of_uncertainty") &&
         (out[:obc_periods_of_uncertainty] = _obc_int_option(flat["obc_periods_of_uncertainty"], "obc_periods_of_uncertainty"))

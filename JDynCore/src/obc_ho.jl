@@ -87,6 +87,13 @@ mutable struct ObcHO
     nT::Int                      # wedges: nc T, stacked constraint by constraint
     NR::Int                      # rows of q: nc N, the head rows (nT) first, then the rows beyond the horizon, constraint-major in both blocks
     rows::Matrix{Int}            # N x nc: row of q of constraint c in gap period t
+    # order 3, linearisation, pruning
+    o3::Union{Nothing,ObcO3}     # third-order terms (order = 3)
+    G3::Matrix{Float64}          # order 3: q = qc + G3 z + lag / shock terms (z: `_o3_z!`), in place of Q1, Q2, Qw, Qo
+    z3::Vector{Float64}
+    y20::Matrix{Float64}         # n x 2: the second-order component before the first period, without / with a given initial state
+    linearisation::Symbol        # :steady_state, :rss, :mean (`order` is then 1)
+    pruning::Symbol              # :dynare, :lan_meyer_gohde
 end
 Base.show(io::IO, h::ObcHO) = print(io, "ObcHO(order = ", h.order, ", T = ", h.T, ", N = ", h.N, h.cubature ? ", cubature: " * string(size(h.R, 2)) * " dims, " *
                                     string(size(h.xi, 2)) * " points" : "", ")")
@@ -107,6 +114,62 @@ end
 _dr_rows(A::AbstractMatrix, ov) = (B = similar(A); B[ov, :] = A; Matrix{Float64}(B))
 
 """
+The decision rules of a higher-order news solver (declaration-order rows) and, for `linearisation` rss / mean, the deflected `Occbin`
+(then `order` is 1: the point comes from the order-`order` solution, the simulation is first order around it). Returns `(ob, rules)`.
+"""
+function _ho_rules(ob::Occbin, order::Integer, linearisation, pruning, Sigma::Matrix{Float64})
+    order in (1, 2, 3) || throw(ArgumentError("obc_order must be 1, 2 or 3"))
+    lin, pru = _obc_linearisation(linearisation), _obc_pruning(pruning)
+    order = Int(order)
+    lin != :steady_state && order < 2 &&
+        throw(ArgumentError("obc_linearisation = $lin computes the point of approximation from a higher-order solution: set obc_order = 2 " *
+                            "(the simulation itself is first order around that point)"))
+    m, n, nx = ob.model, ob.n, ob.n_exo
+    dr = k_order(m; order=order, ys=ob.ys, params=ob.params, pruning=true, Sigma_e=Sigma)
+    ov, sv = Vector{Int}(dr["order_var"]), Vector{Int}(dr["state_var"])
+    ns = length(sv)
+    ghx, ghu = _dr_rows(dr["ghx"], ov), _dr_rows(dr["ghu"], ov)
+    ghxx, ghxu, ghuu = zeros(n, ns^2), zeros(n, ns * nx), zeros(n, nx^2)
+    cst2, c2 = zeros(n), zeros(n)
+    y20 = zeros(n, 2)
+    o3 = nothing
+    if lin != :steady_state
+        ob, ghx, ghu = _obc_deflect(ob, dr, Sigma, lin)
+        order = 1
+    elseif order >= 2
+        ghxx, ghxu, ghuu = _dr_rows(dr["ghxx"], ov), _dr_rows(dr["ghxu"], ov), _dr_rows(dr["ghuu"], ov)
+        g2 = zeros(n); g2[ov] = vec(dr["ghs2"])
+        cst2 = 0.5 .* g2
+        c2 = 0.5 .* (ghuu * vec(Sigma) .+ g2)
+        order == 3 && (o3 = _o3_terms(dr, ov, n, ns, nx, Sigma))
+    end
+    if pru != :dynare
+        order >= 2 || throw(ArgumentError("obc_pruning = $pru concerns the pruned simulation of order 2 or 3 (obc_order), not a first-order one" *
+                                          (lin == :steady_state ? "" : " (obc_linearisation simulates at first order)")))
+        # Lan and Meyer-Gohde keep the stationary risk correction in the constant, which in this recursion is a second-order component
+        # starting at its risk-only fixed point; DynareOBC moreover starts, without a given initial state, at the ergodic mean
+        g2 = 2 .* cst2
+        for (j, mode) in ((1, :mean), (2, :rss))
+            y20[:, j] = _obc_point(ghx, ghu, ghxx, ghuu, g2, sv, Sigma, mode)[1]
+        end
+    end
+    ob, (; order, sv, ghx, ghu, ghxx, ghxu, ghuu, cst2, c2, o3, y20)
+end
+
+"The `q` map at order 3 (`q = qc + G3 z + lag / shock terms`), rows in the order of `h.rows`."
+function _ho_build_q_map3!(h::ObcHO)
+    G, c0 = _o3_maps(h, h.aC, h.aB, h.aA, h.N)
+    h.G3 = zeros(h.NR, size(G, 2))
+    for c in 1:h.nc, t in 1:h.N
+        r = h.rows[t, c]
+        h.G3[r, :] = view(G, (c - 1) * h.N + t, :)
+        h.qc[r] = h.a0[c] + c0[(c-1)*h.N+t]
+    end
+    h.z3 = zeros(size(G, 2))
+    h
+end
+
+"""
     obc_ho(ob::Occbin; order=2, horizon=40, check_ahead=40, cubature=false, periods_of_uncertainty=16, qmc_level=11, regions="all",
            taper=true, pruning_cutoff=0.01, max_cubature_dimension=128, tol=1e-10, Sigma_e=nothing) -> ObcHO
 
@@ -120,32 +183,23 @@ function obc_ho(ob::Occbin; order::Integer=2, horizon::Integer=40, check_ahead::
                 pruning_cutoff=0.01, max_cubature_dimension::Integer=128, tol::Real=1e-10, Sigma_e=nothing,
                 m_diagnostic=:s, cubature_milp_time_limit=nothing, cubature_failure_tolerance::Real=0.0,
                 cubature_undecided_tolerance=0.005, cubature_undecided_min_points=3, cubature_undecided_period_tolerance=nothing,
-                cubature_undecided_run_start=OBC_CUB_RUN_START)
-    order in (1, 2) || throw(ArgumentError("obc_order must be 1 or 2 (order 3 is not implemented)"))
+                cubature_undecided_run_start=OBC_CUB_RUN_START, linearisation=:steady_state, pruning=:dynare)
     regions = _obc_regions(regions)
     periods_of_uncertainty >= 1 || throw(ArgumentError("obc_periods_of_uncertainty must be at least 1"))
     qmc_level >= 0 || throw(ArgumentError("obc_qmc_level must be non-negative"))
-    m = ob.model
     T, N = Int(horizon), Int(horizon) + Int(check_ahead)
     check_ahead >= 0 || throw(ArgumentError("check_ahead_periods must be non-negative"))
+    Sigma = Matrix{Float64}(Sigma_e === nothing ? ob.model.Sigma_e : Sigma_e)
+    ob, ru = _ho_rules(ob, order, linearisation, pruning, Sigma)
+    order = ru.order
+    m = ob.model
     sys = obc_system(ob; horizon=T, method=:news)
     nc = length(sys.cons)
     nT, NR = nc * T, nc * N
     rows = [t <= T ? (c - 1) * T + t : nT + (c - 1) * (N - T) + (t - T) for t in 1:N, c in 1:nc]
     n, nx = ob.n, ob.n_exo
-    Sigma = Matrix{Float64}(Sigma_e === nothing ? m.Sigma_e : Sigma_e)
-    dr = k_order(m; order=order, ys=ob.ys, params=ob.params, pruning=true, Sigma_e=Sigma)
-    ov, sv = Vector{Int}(dr["order_var"]), Vector{Int}(dr["state_var"])
+    (; sv, ghx, ghu, ghxx, ghxu, ghuu, cst2, c2, o3, y20) = ru
     ns = length(sv)
-    ghx, ghu = _dr_rows(dr["ghx"], ov), _dr_rows(dr["ghu"], ov)
-    ghxx, ghxu, ghuu = zeros(n, ns^2), zeros(n, ns * nx), zeros(n, nx^2)
-    cst2, c2 = zeros(n), zeros(n)
-    if order == 2
-        ghxx, ghxu, ghuu = _dr_rows(dr["ghxx"], ov), _dr_rows(dr["ghxu"], ov), _dr_rows(dr["ghuu"], ov)
-        g2 = zeros(n); g2[ov] = vec(dr["ghs2"])
-        cst2 = 0.5 .* g2
-        c2 = 0.5 .* (ghuu * vec(Sigma) .+ g2)
-    end
     ghxs, ghus = ghx[sv, :], ghu[sv, :]
     SigS = ghus * Sigma * ghus'
     G, a0 = sys.G, Vector{Float64}(sys.g0)
@@ -160,8 +214,9 @@ function obc_ho(ob::Occbin; order::Integer=2, horizon::Integer=40, check_ahead::
               cubature, Int(periods_of_uncertainty), Int(qmc_level), regions, taper,
               pruning_cutoff === nothing ? nothing : Float64(pruning_cutoff), Int(max_cubature_dimension), zeros(NR, 0), zeros(0, 0),
               zeros(0, 0), zeros(0, 0), Float64[], Float64[], zeros(0, 0), Float64(tol),
-              Dict(:lcp => 0, :cubature_points => 0, :relevant_points => 0), CubState(sys.M, NR), nc, nT, NR, rows)
-    _ho_build_q_map!(h)
+              Dict(:lcp => 0, :cubature_points => 0, :relevant_points => 0), CubState(sys.M, NR), nc, nT, NR, rows,
+              o3, zeros(0, 0), Float64[], y20, _obc_linearisation(linearisation), _obc_pruning(pruning))
+    order == 3 ? _ho_build_q_map3!(h) : _ho_build_q_map!(h)
     # the integer search inside cubature: `nothing` = 0.1 s per point (the LCP's integer search is complete: a finished search without a solution proves class (a))
     h.cub.milp_time_limit = cubature_milp_time_limit === nothing ? 0.1 : _obc_float_option(cubature_milp_time_limit, "obc_cubature_milp_time_limit"; lo=0.0)
     ro = _cub_rule_options(cubature_failure_tolerance, cubature_undecided_tolerance, cubature_undecided_period_tolerance, cubature_undecided_min_points, cubature_undecided_run_start)
@@ -253,7 +308,8 @@ The expected total deviation (declaration order, `N + 1` rows: periods 0..N) giv
 order) and the offset `o_pre`, by the recursion itself. The per-period code uses the equivalent affine map of `ObcHO`; this is the
 reference it is tested against.
 """
-function ho_expected_path(h::ObcHO, y1::AbstractVector, y2::AbstractVector, o_pre::AbstractVector)
+function ho_expected_path(h::ObcHO, y1::AbstractVector, y2::AbstractVector, o_pre::AbstractVector, y3=nothing)
+    h.order == 3 && return _o3_expected_path(h, y1, y2, y3 === nothing ? zeros(h.n) : y3, o_pre)
     N, n, sv = h.N, h.n, h.sv
     out = zeros(N + 1, n)
     m1, m2, o = Vector{Float64}(y1), Vector{Float64}(y2), Vector{Float64}(o_pre)
@@ -278,12 +334,12 @@ point of the order-2 expected path; equal to the steady state at order 1) and th
 constraint, `(name, steady_state, risky_mean, path_end)`, each `(binds, gap)` with `gap` the signed distance between the two sides of the bind condition
 (negative when it binds). Works for `ObcHO` and `ObcHORegime` (pydyn: `HigherOrderNews.long_run_gaps`).
 """
-function ho_long_run_gaps(h, y1=nothing, y2=nothing, o_pre=nothing)
+function ho_long_run_gaps(h, y1=nothing, y2=nothing, o_pre=nothing, y3=nothing)
     n = h.n
     z0 = zeros(n)
     y1 = y1 === nothing ? z0 : y1; y2 = y2 === nothing ? z0 : y2; o_pre = o_pre === nothing ? z0 : o_pre
     risky = z0
-    if h.order == 2
+    if h.order >= 2
         try
             m2s = (I - h.ghx[h.sv, :]) \ h.c2[h.sv]
             r = h.ghx * m2s .+ h.c2
@@ -292,7 +348,7 @@ function ho_long_run_gaps(h, y1=nothing, y2=nothing, o_pre=nothing)
             e isa LinearAlgebra.SingularException || rethrow()
         end
     end
-    E = h isa ObcHO ? ho_expected_path(h, y1, y2, o_pre) : hor_expected_path(h, y1, y2, o_pre)
+    E = h isa ObcHO ? ho_expected_path(h, y1, y2, o_pre, y3) : hor_expected_path(h, y1, y2, o_pre, y3)
     pend = E[end, :]
     ob = h.ob
     out = NamedTuple[]
@@ -300,9 +356,9 @@ function ho_long_run_gaps(h, y1=nothing, y2=nothing, o_pre=nothing)
         pts = Dict{Symbol,Tuple{Bool,Float64}}()
         for (key, dev) in ((:steady_state, z0), (:risky_mean, risky), (:path_end, pend))
             z = ob.ys .+ dev
-            b = _call_now(c.bind, z, ob.params, ob.ys)
+            b = Base.invokelatest(_call_now, c.bind, z, ob.params, _ss_det(ob))
             binds = b === true || (b isa Number && !isnan(b) && b != 0)
-            d = Float64(_call_now(c.ebind, z, ob.params, ob.ys))
+            d = Float64(Base.invokelatest(_call_now, c.ebind, z, ob.params, _ss_det(ob)))
             pts[key] = (binds, binds ? -d : d)
         end
         push!(out, (name=ob.names[j], steady_state=pts[:steady_state], risky_mean=pts[:risky_mean], path_end=pts[:path_end]))
@@ -318,10 +374,10 @@ horizon can contain the spell (the economy sits at the bound in the long run), s
 the path end and what to check (pydyn's `annotate_horizon`). Any other failure, or a path that leaves the bound, comes back unchanged; a diagnostic never
 masks the error. Status, period and `detail` are kept.
 """
-function ho_annotate_horizon(h, e::ObcError, y1, y2, o_pre)
+function ho_annotate_horizon(h, e::ObcError, y1, y2, o_pre, y3=nothing)
     e.status == :horizon_too_short || return e
     rows = try
-        ho_long_run_gaps(h, y1, y2, o_pre)
+        ho_long_run_gaps(h, y1, y2, o_pre, y3)
     catch
         return e
     end
@@ -329,10 +385,10 @@ function ho_annotate_horizon(h, e::ObcError, y1, y2, o_pre)
     isempty(stuck) && return e
     g(x) = Printf.@sprintf("%.3g", x)
     parts = [string("'", r.name, "': gap ", g(r.path_end[2]), " at the end of the expected path (period ", h.N, "), ", g(r.risky_mean[2]), " at the ",
-                    h.order == 2 ? "order-2 risky mean" : "steady state", ", ", g(r.steady_state[2]), " at the deterministic steady state") for r in stuck]
+                    h.order >= 2 ? "order-$(h.order) risky mean" : "steady state", ", ", g(r.steady_state[2]), " at the deterministic steady state") for r in stuck]
     ss_binds = any(r -> r.steady_state[1], stuck)
-    why = h.order == 2 && !ss_binds ?
-        "At order 2 the risky mean differs from the steady state by the second-order constant, so a bound within that distance of the steady state binds in the long run although it does not at order 1. " :
+    why = h.order >= 2 && !ss_binds ?
+        "At order $(h.order) the risky mean differs from the steady state by the second-order constant, so a bound within that distance of the steady state binds in the long run although it does not at order 1. " :
         ss_binds ? "The bound binds at the deterministic steady state already, so this is not an effect of the approximation order. " : ""
     note = " Long-run check: the bound still binds at the end of the expected path (" * join(parts, "; ") * "; negative = binding, units of the bound's two sides). " *
            "The economy appears to sit at the bound in the long run, which no finite horizon can contain; a longer horizon is unlikely to help. " * why *
@@ -799,9 +855,11 @@ function obc_ho_simulate(h::ObcHO, shocks::AbstractMatrix; init=nothing)
     foreach(k -> h.stats[k] = 0, keys(h.stats))
     S = size(shocks, 1)
     size(shocks, 2) == nx || throw(ArgumentError("shocks need $nx columns (got $(size(shocks, 2)))"))
-    y1, y2, o = zeros(n), zeros(n), zeros(n)
+    y1, y2, o = zeros(n), h.y20[:, init === nothing ? 1 : 2], zeros(n)
+    y3, x3 = zeros(n), zeros(ns)
+    tot = zeros(n)
     init === nothing || (y1 .= init)
-    prev = y1 .+ y2 .+ o
+    prev = y1 .+ y2 .+ y3 .+ o
     with_b, without_b, wedges = Matrix{Float64}(undef, S, n), Matrix{Float64}(undef, S, n), zeros(S, h.nT)
     dropped, relevant = zeros(Int, S), zeros(Int, S)
     dcls = zeros(Int, S, 3)
@@ -822,7 +880,13 @@ function obc_ho_simulate(h::ObcHO, shocks::AbstractMatrix; init=nothing)
         @inbounds for i in 1:ns
             x1[i] = y1[sv[i]]; x2[i] = y2[sv[i]]
         end
-        if h.order == 2
+        if h.order == 3
+            @inbounds for i in 1:ns
+                x3[i] = y3[sv[i]]
+            end
+            _o3_step!(y3, h.o3, h.ghx, h.ghxx, h.ghxu, x1, x2, x3, u)
+        end
+        if h.order >= 2
             _kron_self!(kxx, x1); _kron_self!(kuu, u); _kron2!(kxu, x1, u)
             mul!(y2n, h.ghx, x2)
             mul!(y2n, h.ghxx, kxx, 0.5, 1.0)
@@ -837,14 +901,25 @@ function obc_ho_simulate(h::ObcHO, shocks::AbstractMatrix; init=nothing)
         @inbounds for i in 1:ns
             x1n[i] = y1[sv[i]]
         end
-        h.order == 2 && _kron_self!(kxx, x1n)
         mul!(opre, h.P, o)
         copyto!(q, h.qc)
-        mul!(q, h.Q1, y1, 1.0, 1.0)
-        mul!(q, h.Qo, opre, 1.0, 1.0)
-        if h.order == 2
-            mul!(q, h.Q2, y2, 1.0, 1.0)
-            mul!(q, h.Qw, kxx, 1.0, 1.0)
+        if h.order == 3
+            @inbounds for i in 1:ns
+                x2[i] = y2[sv[i]]
+            end
+            @inbounds for i in 1:n
+                tot[i] = y1[i] + y2[i] + y3[i]
+            end
+            _o3_z!(h.z3, h.o3, tot, x1n, x2, opre)
+            mul!(q, h.G3, h.z3, 1.0, 1.0)
+        else
+            mul!(q, h.Q1, y1, 1.0, 1.0)
+            mul!(q, h.Qo, opre, 1.0, 1.0)
+            if h.order == 2
+                _kron_self!(kxx, x1n)
+                mul!(q, h.Q2, y2, 1.0, 1.0)
+                mul!(q, h.Qw, kxx, 1.0, 1.0)
+            end
         end
         for c in 1:h.nc
             q[h.rows[1, c]] += dot(view(h.aC, c, :), prev) + dot(view(h.aJ, c, :), u)
@@ -852,14 +927,14 @@ function obc_ho_simulate(h::ObcHO, shocks::AbstractMatrix; init=nothing)
         w = try
             ho_news_shocks(h, q, t)
         catch e
-            e isa ObcError && (e = ho_annotate_horizon(h, e, y1, y2, opre))
+            e isa ObcError && (e = ho_annotate_horizon(h, e, y1, y2, opre, y3))
             e isa ObcError && e.detail isa CubatureFailure && e.detail.partial === nothing && (e.detail.partial = results(t - 1))
             e isa ObcError ? throw(e) : rethrow()
         end
         mul!(o, h.V0, w)
         o .+= opre
         @inbounds for i in 1:n
-            b = y1[i] + y2[i]
+            b = y1[i] + y2[i] + y3[i]
             without_b[t, i] = ys[i] + b
             with_b[t, i] = ys[i] + b + o[i]
             prev[i] = b + o[i]
@@ -882,11 +957,11 @@ end
 
 # ------------------------------------------------------------------------------------ entry point (simulate with obc_order / obc_cubature)
 
-"The `obc_order` value as an Int (1 or 2)."
+"The `obc_order` value as an Int (1, 2 or 3)."
 function _obc_order(x)
     v = x isa AbstractArray && length(x) == 1 ? x[1] : x
     v isa AbstractString && (v = parse(Float64, v))
-    (v isa Real && v in (1, 2)) || throw(ArgumentError("obc_order must be 1 or 2 (got $x); order 3 is not implemented"))
+    (v isa Real && v in (1, 2, 3)) || throw(ArgumentError("obc_order must be 1, 2 or 3 (got $x)"))
     Int(v)
 end
 "A positive integer option (`obc_periods_of_uncertainty`, `obc_cubature_regions`) or a non-negative one (`obc_qmc_level`)."
@@ -910,7 +985,7 @@ function _simulate_obc_ho(ob::Occbin, shocks_in::AbstractMatrix; horizon::Intege
                           periods_of_uncertainty::Integer, qmc_level::Integer, regions::Integer, m_diagnostic=:s,
                           milp_time_limit=nothing, failure_tolerance::Real=0.0,
                           undecided_tolerance=0.005, undecided_min_points=3, undecided_period_tolerance=nothing, undecided_run_start=OBC_CUB_RUN_START,
-                          formulation::Symbol=:lcp, note::AbstractString="")
+                          formulation::Symbol=:lcp, note::AbstractString="", linearisation::Symbol=:steady_state, pruning::Symbol=:dynare)
     m, n, n_exo = ob.model, ob.n, ob.n_exo
     changed = [String(key) for (key, v) in pairs(ignored) if !isequal(v, getfield(_OBC_IGNORED_DEFAULTS, key))]
     isempty(changed) || warn_once(m, "obc_order = $order: OccBin options of the regime iteration are not used (ignored): " * join(sort(changed), ", "))
@@ -924,28 +999,34 @@ function _simulate_obc_ho(ob::Occbin, shocks_in::AbstractMatrix; horizon::Intege
     shocks[1:S, exo_idx] = Float64.(shocks_in)
     check = Int(min(check_ahead_periods, max_check_ahead_periods))
     key = (formulation, Int(horizon), check, Int(order), cubature, Int(periods_of_uncertainty), Int(qmc_level), Int(regions), Float64(tol), m_diagnostic, milp_time_limit === nothing ? nothing : Float64(milp_time_limit), Float64(failure_tolerance),
-           Float64(undecided_tolerance), Int(undecided_min_points), undecided_period_tolerance === nothing ? nothing : Float64(undecided_period_tolerance), Int(undecided_run_start))
+           Float64(undecided_tolerance), Int(undecided_min_points), undecided_period_tolerance === nothing ? nothing : Float64(undecided_period_tolerance), Int(undecided_run_start),
+           linearisation, pruning)
     mk() = formulation == :regime ?
         obc_ho_regime(ob; order=order, horizon=horizon, check_ahead=check, cubature=cubature, periods_of_uncertainty=periods_of_uncertainty,
                       qmc_level=qmc_level, regions=regions, tol=tol, cubature_milp_time_limit=milp_time_limit, cubature_failure_tolerance=failure_tolerance,
                       cubature_undecided_tolerance=undecided_tolerance, cubature_undecided_min_points=undecided_min_points,
-                      cubature_undecided_period_tolerance=undecided_period_tolerance, cubature_undecided_run_start=undecided_run_start) :
+                      cubature_undecided_period_tolerance=undecided_period_tolerance, cubature_undecided_run_start=undecided_run_start,
+                      linearisation=linearisation, pruning=pruning) :
         obc_ho(ob; order=order, horizon=horizon, check_ahead=check, cubature=cubature, periods_of_uncertainty=periods_of_uncertainty,
                qmc_level=qmc_level, regions=regions, tol=tol, m_diagnostic=m_diagnostic,
                cubature_milp_time_limit=milp_time_limit, cubature_failure_tolerance=failure_tolerance,
                cubature_undecided_tolerance=undecided_tolerance, cubature_undecided_min_points=undecided_min_points,
-               cubature_undecided_period_tolerance=undecided_period_tolerance, cubature_undecided_run_start=undecided_run_start)
+               cubature_undecided_period_tolerance=undecided_period_tolerance, cubature_undecided_run_start=undecided_run_start,
+               linearisation=linearisation, pruning=pruning)
     h = get!(mk, get!(() -> Dict{Any,Any}(), ob.extra, :ho_cache)::Dict{Any,Any}, key)
     formulation == :regime && (h.root_milp_time_limit = REGIME_MILP_TIME_LIMIT[])      # cached object: the limit of this run
     foreach(k -> h.stats[k] = 0, keys(h.stats))
     y0 = init === nothing || isempty(init) ? nothing : Float64.(vec(collect(init)))
     y0 === nothing || length(y0) == n || throw(ArgumentError("init needs $n values (declaration order)"))
+    # `init` is in deviations from the deterministic steady state; the solver's deviations are from the point of approximation
+    y0 === nothing || linearisation == :steady_state || (y0 = y0 .+ ob.ys .- h.ys)
     sim = formulation == :regime ? obc_hor_simulate(h, shocks; init=y0) : obc_ho_simulate(h, shocks; init=y0)
     T = h.T
     nw = formulation == :regime ? h.nb : h.nc                      # wedge blocks (one per switched equation under the regime formulation)
     blockcon = formulation == :regime ? h.rg.jb : collect(1:h.nc)
     status = fill(:ok, n_periods)
-    infos = Any[(solver=:ho, formulation=formulation, cubature=cubature, order=order, lcp=get(h.stats, formulation == :regime ? :regime : :lcp, 0),
+    point = copy(h.ys)
+    infos = Any[(solver=:ho, formulation=formulation, cubature=cubature, order=order, pruning=pruning, linearisation=linearisation, approximation_point=point, lcp=get(h.stats, formulation == :regime ? :regime : :lcp, 0),
                  cubature_points=h.stats[:cubature_points],
                  relevant_points=h.stats[:relevant_points], relevant=sim.relevant[t], dropped=sim.dropped[t],
                  dropped_a=sim.dropped_a[t], dropped_b=sim.dropped_b[t], dropped_c=sim.dropped_c[t]) for t in 1:n_periods]
