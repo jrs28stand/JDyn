@@ -11,7 +11,10 @@ and 317 within their tolerance class; 0 partial, 0 refused, 0 wrong; 60 dynare-f
 
 - That run is the **testing standard, not the user's default**: Octave mode (`JDYN_OCTAVE_EXACT=1`), Dynare's bugs reproduced
   (`replicate_dynare_bugs=true`), Octave's random numbers. It is not evidence about the default mode: files with their own checks can stop
-  there (different random numbers, or a check that expects a Dynare bug).
+  there. Traced on 22 Dec (details in `SMALL_PROGRESS.md`): `model-inversion/bk-1/solow_ces`, `model-inversion/bk-2/solow_ces` and
+  `occbin/model_irrcap_twoconstraints/dynrbc` (with `dynrbc_0_std_shocks`) depend on the random draws and fail in Dynare too with other draws;
+  `particle/dsge_base_gf` fails because JDyn corrects the bug `gf-weight-floor` (Dynare without the floor fails the same way). This is not a
+  full check of the default mode.
 - `dynare-failed`, `xfail` and `no-comparison` files have no Dynare numbers to compare with and are no evidence.
 - A `match` means every stored field of `oo_`, `M_`, `options_` that the comparator checks agreed within its class; not bit for bit.
 - "`folder/` (n match)" below counts all acceptance ids under that folder; it shows that files of the area match, not that every option of
@@ -69,7 +72,7 @@ and 317 within their tolerance class; 0 partial, 0 refused, 0 wrong; 60 dynare-f
 | Order 3 and above (Dynare's C++ k-order library), simulation and GIRFs | acceptance `decision_rules/third_order/FV2011`, `decision_rules/k_order/burnside_k_order`; `test/test_korder.jl`, `test/test_r2.jl` | needs the k-order library build (README) |
 | `dr=cycle_reduction` / `logarithmic_reduction` | acceptance `decision_rules/first_order/walsh`; `test/test_r5.jl` |  |
 | `loglinear`, `varexo_det`, `differentiate_forward_vars`, epilogue | acceptance `loglinear/` (6 match), `differentiate_forward_vars/` (1 match), `epilogue/` (1 match); `test/test_parity_varexo_det.jl` |  |
-| Model inversion and backward models | acceptance `model-inversion/` (25 match), `stochastic-backward-models/` (3 match); `test/test_gaps_backward.jl` | these acceptance matches are in Octave mode with Octave's random numbers; some of these files stop in the default mode (see the note on the default mode above) |
+| Model inversion and backward models | acceptance `model-inversion/` (25 match), `stochastic-backward-models/` (3 match); `test/test_gaps_backward.jl` | these acceptance matches are in Octave mode with Octave's random numbers; the two `solow_ces` files stop on their own draw-dependent check in the default mode (see above) |
 | Conditional variance decomposition; posterior theoretical moments | acceptance `conditional_variance_decomposition/` (2 match), `moments/fs2000_post_moments` |  |
 
 ## 6 Estimation
