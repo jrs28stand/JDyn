@@ -19,4 +19,8 @@
 
 ## State / next step
 
-Part A done (items 1-6, docs: OBC_DYNAREOBC_DIFFERENCES.md, OBC_DYNAREOBC_FEATURES.md). Next: final OBC/OccBin test run, then Part B.
+Part A done (items 1-6, docs: OBC_DYNAREOBC_DIFFERENCES.md, OBC_DYNAREOBC_FEATURES.md). origin/main b1c4df9 is merged.
+Fix made after a restart: `obc_irf.jl` had defined `simulated_moments(y; drop)`, which overwrote the method of the same
+signature in `moments.jl` (package precompilation failed, Julia loaded the package without it); renamed
+`obc_simulated_moments`. Now running: precompile check, then the final OBC/OccBin test run (log /tmp/partA.log, ~25 min).
+Then commit, push, Part B.

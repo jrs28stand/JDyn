@@ -136,7 +136,7 @@ end
     ref, mom = irf_ref("o$(order)_fast"), matread(joinpath(IRF_DIR, "mom_o$(order)_fast.mat"))
     idx = [ix(nks, nm) for nm in refnames(ref)[1:7]]
     S = permutedims(matread(joinpath(IRF_DIR, "shocks2.mat"))["ShockSequence"])
-    own = JDyn.simulated_moments(permutedims(ref["endo"][1:7, :]); drop=Int(ref["drop"]))     # DispMoments on DynareOBC's simulation
+    own = JDyn.obc_simulated_moments(permutedims(ref["endo"][1:7, :]); drop=Int(ref["drop"]))     # DispMoments on DynareOBC's simulation
     @test dmax(own.mean, vec(mom["mean"])) < 5e-15
     @test dmax(own.var, mom["var"]) < 1e-18
     @test all(dmax(a, b) < 1e-13 for (a, b) in zip(own.autocorr, vec(mom["autocorr"])))
@@ -162,14 +162,14 @@ end
 
 @testset "moment formulae" begin
     y = randexp(Xoshiro(0), 500, 3)
-    m = JDyn.simulated_moments(y; drop=10)
+    m = JDyn.obc_simulated_moments(y; drop=10)
     d = y[11:end, :] .- mean(y[11:end, :]; dims=1)
     s2 = vec(mean(d .^ 2; dims=1))
     @test m.std ≈ sqrt.(s2)
     @test m.skewness ≈ vec(mean(d .^ 3; dims=1)) ./ s2 .^ 1.5
     @test m.kurtosis ≈ vec(mean(d .^ 4; dims=1)) ./ s2 .^ 2 .- 3
     @test m.corr ≈ cor(y[11:end, :])
-    @test_throws ArgumentError JDyn.simulated_moments(y; drop=496)
+    @test_throws ArgumentError JDyn.obc_simulated_moments(y; drop=496)
 end
 
 @testset "nothing binds: order $order moments are those of the unconstrained simulation" for order in (1, 2)
@@ -178,7 +178,7 @@ end
     b = JDyn.simulate(slack, S; periods=250, obc_method=:news, obc_order=order)
     @test a.moments.binding_share == [0.0, 0.0]
     @test dmax(a.piecewise, b.linear) < 1e-13
-    @test dmax(a.moments.var, JDyn.simulated_moments(b.linear; drop=100).var) < 1e-18
+    @test dmax(a.moments.var, JDyn.obc_simulated_moments(b.linear; drop=100).var) < 1e-18
 end
 
 shock_e(ob, nm) = JDyn._obc_sym_root(Matrix(ob.model.Sigma_e) + 1e-14 * I)[:, findfirst(==(nm), String.(ob.model.exo_names))]

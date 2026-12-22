@@ -45,7 +45,7 @@ res[("e", "pos")].piecewise                 # with the bounds;  .linear: without
 ```julia
 r = simulate(ob, shocks; periods=size(shocks, 1), obc_method=:news, obc_moments=true, obc_moments_drop=100)
 r.moments.mean, r.moments.var, r.moments.autocorr, r.moments.binding_share
-JDyn.simulated_moments(y; drop=100)           # DynareOBC's DispMoments of any (periods, variables) matrix
+JDyn.obc_simulated_moments(y; drop=100)           # DynareOBC's DispMoments of any (periods, variables) matrix
 ```
 
 `mean`, `var` (divisor T), `std`, `variance`, `skewness`, `kurtosis` (excess), `corr`, `autocorr` (lags 1 to 5), `nobs`,

@@ -593,14 +593,14 @@ end
 
 # ---------------------------------------------------------------------------------------------------- moments
 """
-    simulated_moments(y; drop=100) -> NamedTuple
+    obc_simulated_moments(y; drop=100) -> NamedTuple
 
 DynareOBC's `DispMoments` (Dynare 4.5's `disp_moments`) of a simulation `y` (periods, variables) in levels: the first `drop`
 periods are discarded; non-finite values are ignored in the means. `mean`, `var` (covariance matrix, divisor T), `std`,
 `variance`, `skewness`, `kurtosis` (EXCESS kurtosis), `corr`, `autocorr` (5 matrices; entry i is corr(y_t, y_{t-i}) with the
 sample standard deviations of the two overlapping subsamples), `nobs`.
 """
-function simulated_moments(y::AbstractMatrix; drop=100)
+function obc_simulated_moments(y::AbstractMatrix; drop=100)
     drop = _obc_int_option(drop, "obc_moments_drop"; min=0)
     Y = Matrix{Float64}(y)[min(drop, size(y, 1))+1:end, :]
     T, nv = size(Y)
@@ -634,7 +634,7 @@ function _simulate_with_moments(ob::Occbin, shocks_in::AbstractMatrix, o::_Simul
                                          "(the periods after the last shock follow a perfect-foresight path, which has no moments)"))
     S - drop < OBC_IRF_AR + 2 && throw(ArgumentError("obc_moments: $S periods of shocks leave too few after obc_moments_drop = $drop"))
     res = _simulate_time_limited(ob, shocks_in, o)
-    mom = merge(simulated_moments(res.piecewise; drop=drop), (binding_share=_obc_binding_share(res.regime_history, ob.k, drop), drop=drop))
+    mom = merge(obc_simulated_moments(res.piecewise; drop=drop), (binding_share=_obc_binding_share(res.regime_history, ob.k, drop), drop=drop))
     OccbinResult(res.piecewise, res.linear, res.shocks, res.regime_history, res.ys, res.iterations, res.exo_pos, res.periodic,
                  res.diagnostics, res.endo_names, res.exo_names, res.ss, res.news, mom)
 end

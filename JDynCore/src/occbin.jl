@@ -72,7 +72,7 @@ struct OccbinResult
     exo_names::Vector{String}
     ss::Vector{Tuple{Matrix{Float64},Matrix{Float64},Vector{Float64}}}   # per shock period: (T, R, C), see below
     news::Any                    # obc_method minnorm / news: an ObcNews (src/obc.jl); nothing for occbin
-    moments::Any                 # obc_moments = true: `simulated_moments` of `piecewise` and binding_share (src/obc_irf.jl)
+    moments::Any                 # obc_moments = true: `obc_simulated_moments` of `piecewise` and binding_share (src/obc_irf.jl)
 end
 OccbinResult(a1, a2, a3, a4, a5, a6, a7, a8, a9, a10, a11, a12) = OccbinResult(a1, a2, a3, a4, a5, a6, a7, a8, a9, a10, a11, a12, nothing, nothing)
 OccbinResult(a1, a2, a3, a4, a5, a6, a7, a8, a9, a10, a11, a12, a13) = OccbinResult(a1, a2, a3, a4, a5, a6, a7, a8, a9, a10, a11, a12, a13, nothing)
