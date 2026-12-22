@@ -393,6 +393,56 @@ end
 # Conditional particle filter: for each particle (state of t-1) a Gaussian approximation of the innovations of t given y_t, in
 # units of Lq, from the nodes. amisanotristani: weights = the Gaussian approximation of p(y_t | s_{t-1}), exact in a linear model
 # only; murrayjonesparslow: the exact importance weights.
+# Loops for the small matrices of one particle's proposal (LAPACK's call overhead dominates at these sizes).
+"Cholesky factor of the symmetric `A` (lower triangle read) in its lower triangle; `false` if not positive definite."
+function _small_chol!(A::Matrix{Float64})
+    n = size(A, 1)
+    @inbounds for j in 1:n
+        d = A[j, j]
+        for k in 1:j-1
+            d -= A[j, k]^2
+        end
+        d > 0 || return false                  # also catches NaN
+        d = sqrt(d)
+        A[j, j] = d
+        for i in j+1:n
+            v = A[i, j]
+            for k in 1:j-1
+                v -= A[i, k] * A[j, k]
+            end
+            A[i, j] = v / d
+        end
+    end
+    true
+end
+
+"`B <- L \\ B` with `L` the lower triangle of the argument."
+function _small_forward!(L::Matrix{Float64}, B::AbstractVecOrMat{Float64})
+    n = size(L, 1)
+    @inbounds for c in axes(B, 2)
+        for i in 1:n
+            v = B[i, c]
+            for k in 1:i-1
+                v -= L[i, k] * B[k, c]
+            end
+            B[i, c] = v / L[i, i]
+        end
+    end
+    B
+end
+
+"`C <- A B'` (`sub`: `C <- C - A' B`)."
+function _small_abt!(C::Matrix{Float64}, A::Matrix{Float64}, B::Matrix{Float64})
+    @inbounds for j in axes(C, 2), i in axes(C, 1)
+        v = 0.0
+        for k in axes(A, 2)
+            v += A[i, k] * B[j, k]
+        end
+        C[i, j] = v
+    end
+    C
+end
+
 struct ProposalWork
     om::Vector{Float64}; zm::Vector{Float64}; err::Vector{Float64}; u::Vector{Float64}
     dO::Matrix{Float64}; dZ::Matrix{Float64}; wO::Matrix{Float64}; wZ::Matrix{Float64}
@@ -410,8 +460,20 @@ function _propose!(wk::ProposalWork, mu::AbstractVector{Float64}, R::AbstractMat
     p, K = size(O)
     q = size(x, 1)
     om, zm, err, u, dO, dZ, wO, wZ, V, C, W = wk.om, wk.zm, wk.err, wk.u, wk.dO, wk.dZ, wk.wO, wk.wZ, wk.V, wk.C, wk.W
-    mul!(om, O, w)
-    mul!(zm, x, w)
+    @inbounds for a in 1:p
+        v = 0.0
+        for k in 1:K
+            v += O[a, k] * w[k]
+        end
+        om[a] = v
+    end
+    @inbounds for a in 1:q
+        v = 0.0
+        for k in 1:K
+            v += x[a, k] * w[k]
+        end
+        zm[a] = v
+    end
     ok = true
     @inbounds for k in 1:K
         for a in 1:p
@@ -430,22 +492,23 @@ function _propose!(wk::ProposalWork, mu::AbstractVector{Float64}, R::AbstractMat
         ok &= isfinite(err[a])
     end
     ok || return 0.0, false
-    mul!(V, wO, dO')
+    _small_abt!(V, wO, dO)
     V .+= o.H
-    mul!(C, wO, dZ')
-    F = cholesky!(Symmetric(V, :L); check=false)
-    issuccess(F) || return 0.0, false
-    Fl = LowerTriangular(V)
-    ldiv!(Fl, C)                                            # A = F \ C
+    _small_abt!(C, wO, dZ)
+    _small_chol!(V) || return 0.0, false                    # V <- F
+    _small_forward!(V, C)                                   # C <- F \ C
     copyto!(u, err)
-    ldiv!(Fl, u)
-    mul!(W, wZ, dZ')
-    mul!(W, C', C, -1.0, 1.0)
-    @inbounds for b in 1:q, a in 1:b-1
-        W[a, b] = W[b, a] = 0.5 * (W[a, b] + W[b, a])
+    _small_forward!(V, u)
+    _small_abt!(W, wZ, dZ)
+    @inbounds for b in 1:q, a in 1:q
+        a >= b || continue
+        v = 0.5 * (W[a, b] + W[b, a])
+        for k in 1:p
+            v -= C[k, a] * C[k, b]
+        end
+        W[a, b] = v
     end
-    G = cholesky!(Symmetric(W, :L); check=false)
-    if issuccess(G)
+    if _small_chol!(W)
         @inbounds for b in 1:q, a in 1:q
             R[a, b] = a >= b ? W[a, b] : 0.0
         end
@@ -458,8 +521,13 @@ function _propose!(wk::ProposalWork, mu::AbstractVector{Float64}, R::AbstractMat
     else
         return 0.0, false
     end
-    mul!(mu, C', u)
-    mu .+= zm
+    @inbounds for a in 1:q
+        v = zm[a]
+        for k in 1:p
+            v += C[k, a] * u[k]
+        end
+        mu[a] = v
+    end
     ld = -0.5 * (p * _LOG2PI + dot(u, u))
     @inbounds for a in 1:p
         ld -= log(V[a, a])
@@ -477,15 +545,9 @@ function _corrected_conditional_particle_filter(rf::NLReducedForm, Y::AbstractMa
     X = S0 * stream_randn(stream, size(S0, 1), N) .+ rf.StateVectorMean
     lw = fill(-log(N), N)
     mc = opts.proposal_approximation == "montecarlo"
-    local nodes, w, wc, K
-    if mc
-        K = cld(N, 10)
-        w = wc = fill(1.0 / K, K)
-        nodes = zeros(q, 0)
-    else
-        nodes, w, wc = _nodes(opts.proposal_approximation, q, opts, stream, 0, "proposal")
-        K = size(nodes, 2)
-    end
+    nodes, w, wc = mc ? (zeros(q, 0), fill(1.0 / cld(N, 10), cld(N, 10)), fill(1.0 / cld(N, 10), cld(N, 10))) :
+                   _nodes(opts.proposal_approximation, q, opts, stream, 0, "proposal")
+    K = mc ? cld(N, 10) : size(nodes, 2)
     nz = ns + q + ns * ns + q * q + ns * q
     step = max(1, min(_CPF_BLOCK, div(_CPF_BLOCK_ENTRIES, nz)) ÷ K)
     mu = Matrix{Float64}(undef, q, N)
@@ -497,6 +559,9 @@ function _corrected_conditional_particle_filter(rf::NLReducedForm, Y::AbstractMa
     c = Vector{Float64}(undef, N); idx = Vector{Int}(undef, N)
     Xn = Matrix{Float64}(undef, ns, N)
     W = Vector{Float64}(undef, N)
+    xi = Matrix{Float64}(undef, q, N)
+    eps = Matrix{Float64}(undef, q, N)
+    buffers = Dict{Int,NTuple{3,Matrix{Float64}}}()         # per block size: draws, shocks and states of the sigma points
     for t in 1:T
         o = obs[t]
         i = o.rows
@@ -514,9 +579,15 @@ function _corrected_conditional_particle_filter(rf::NLReducedForm, Y::AbstractMa
         for a in 1:step:N
             b = min(a + step - 1, N)
             nb = b - a + 1
-            nd = mc ? stream_randn(stream, q, K * nb) : repeat(nodes, 1, nb)
-            E = Lq * nd
-            SV = Matrix{Float64}(undef, ns, K * nb)
+            if !haskey(buffers, nb)
+                d = mc ? Matrix{Float64}(undef, q, K * nb) : repeat(nodes, 1, nb)
+                buffers[nb] = (d, mc ? similar(d) : Lq * d, Matrix{Float64}(undef, ns, K * nb))
+            end
+            nd, E, SV = buffers[nb]
+            if mc
+                stream_randn!(stream, nd)
+                mul!(E, Lq, nd)
+            end
             @inbounds for j in 1:nb, k in 1:K, s in 1:ns
                 SV[s, (j-1)*K+k] = X[s, a+j-1]
             end
@@ -538,7 +609,7 @@ function _corrected_conditional_particle_filter(rf::NLReducedForm, Y::AbstractMa
                 end
             end
         end
-        xi = stream_randn(stream, q, N)
+        stream_randn!(stream, xi)
         @inbounds for j in 1:N, a in 1:q
             s = mu[a, j]
             for b in 1:q
@@ -546,7 +617,7 @@ function _corrected_conditional_particle_filter(rf::NLReducedForm, Y::AbstractMa
             end
             z[a, j] = s
         end
-        tmp = _law!(lc, X, Lq * z)
+        tmp = _law!(lc, X, mul!(eps, Lq, z))
         mjp = opts.cpf_weights == "murrayjonesparslow"
         u = mjp ? LowerTriangular(o.L) \ (y .- tmp[rows, :]) : zeros(0, 0)
         @inbounds for j in 1:N
@@ -627,13 +698,17 @@ function _corrected_auxiliary_particle_filter(rf::NLReducedForm, Y::AbstractMatr
     c = Vector{Float64}(undef, N); idx = Vector{Int}(undef, N)
     lwsel = Vector{Float64}(undef, N)
     E0 = Matrix{Float64}(undef, q, N); eps = Matrix{Float64}(undef, q, N)
+    errs = Dict{Int,Matrix{Float64}}()                      # prediction errors, one buffer per number of observed series
     for t in 1:T
         o = obs[t]
         i = o.rows
         rows = rf.mf1[i]
         if !isempty(i)
             iterate_law_of_motion!(tr, X, zero_q, Xp)
-            E = Y[i, t] .- tr.out[rows, :]
+            E = get!(() -> Matrix{Float64}(undef, length(i), N), errs, length(i))
+            @inbounds for j in 1:N, (a, r) in enumerate(rows)
+                E[a, j] = Y[i[a], t] - tr.out[r, j]
+            end
             Ls = get!(() -> Matrix(cholesky(Symmetric(scale[i, i])).L), scales, i)
             student_log_density!(l1, E, Ls, 3.0)
             l1 .+= lw
@@ -672,7 +747,11 @@ function _corrected_auxiliary_particle_filter(rf::NLReducedForm, Y::AbstractMatr
             lik[t] = 0.0
             continue
         end
-        u = LowerTriangular(o.L) \ (Y[i, t] .- tmp[rows, :])
+        u = errs[length(i)]
+        @inbounds for j in 1:N, (a, r) in enumerate(rows)
+            u[a, j] = Y[i[a], t] - tmp[r, j]
+        end
+        ldiv!(LowerTriangular(o.L), u)
         @inbounds for j in 1:N
             s = o.cst
             for a in axes(u, 1)
