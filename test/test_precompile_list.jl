@@ -1,5 +1,6 @@
 # The lists of methods compiled at install (JDynWarm/src and src/precompile_statements.txt) name JDynCore's functions as they were when the
 # lists were made. This test fails when source changes have made more than 3% of them stale: then follow tools/precompile/README.md.
+using Test, JDyn
 module _PCRoot end
 @testset "install-time compilation lists still apply" begin
     S = JDyn.JDynCore.Statements

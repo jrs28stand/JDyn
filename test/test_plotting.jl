@@ -1,6 +1,6 @@
 include("common.jl")
 
-const EX1 = "/root/jl/src/Dynare.jl/test/models/example1/example1.mod"
+const EX1 = joinpath(@__DIR__, "data", "plots", "example1.mod")          # Dynare.jl's test/models/example1
 # example1 as shipped has perfectly correlated shocks (covariance = variance); ex1() makes them independent
 const EX1TXT = read(EX1, String)
 ex1(txt=EX1TXT) = build(replace(txt, "var e, u = 0.009*0.009;" => "var e, u = 0;"); name="example1")

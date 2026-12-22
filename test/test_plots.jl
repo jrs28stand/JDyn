@@ -94,7 +94,7 @@ end
 end
 
 # ------------------------------------------------------------------ IRFs at orders 1-3, saved as Dynare names them
-const EX1 = "/root/jl/src/Dynare.jl/test/models/example1/example1.mod"
+const EX1 = joinpath(@__DIR__, "data", "plots", "example1.mod")          # Dynare.jl's test/models/example1
 @testset "IRF figures at orders 1, 2, 3" begin
     d = mktempdir()
     m = build(replace(read(EX1, String), "var e, u = 0.009*0.009;" => "var e, u = 0;"); name="example1", output="third")

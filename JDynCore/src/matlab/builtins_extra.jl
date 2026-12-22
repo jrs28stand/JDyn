@@ -367,6 +367,9 @@ function _mat_value(v::AbstractDict)
 end
 _mat_value(v::AbstractArray{<:Real}) = ndret(Array{Float64}(v))          # three or more dimensions (the matrix and vector methods are more specific)
 _mat_value(v::AbstractArray) = Cell(Any[_mat_value(x) for x in vec(v)], ndims(v) == 1 ? (length(v), 1) : (size(v, 1), size(v, 2)))
+# complex values are kept as oo_.dr.eigval holds them (a struct read from a file may carry them along); arithmetic on them stays refused
+_mat_value(v::Complex) = iszero(imag(v)) ? Float64(real(v)) : fill(ComplexF64(v), 1, 1)
+_mat_value(v::AbstractVecOrMat{<:Complex}) = all(iszero ∘ imag, v) ? _mat_value(real.(v)) : Matrix{ComplexF64}(reshape(v, size(v, 1), size(v, 2)))
 _mat_value(v) = throw(Unsupported("load: a value of class $(typeof(v)) in the MAT-file", "file"))
 
 "`s = load(file)`: the variables of a MAT-file (or an ASCII matrix file) as a struct."
