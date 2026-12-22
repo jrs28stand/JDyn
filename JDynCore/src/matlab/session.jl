@@ -292,9 +292,8 @@ function model_default_options(m)
     s["ms"]["file_tag"] = m.name
     s["steadystate_flag"] = m.steady_state_model !== nothing ? 2.0 : m.steady_state_file !== nothing ? 1.0 : 0.0
     for k in ("block", "bytecode", "use_dll"); s[k] = () -> k in model_block_options(m); end          # read when asked for: the model's own option list
-    if !isempty(m.occbin_constraints)
-        s["occbin"]["likelihood"]["status"] = true; s["occbin"]["smoother"]["status"] = true
-    end
+    occ = s["occbin"]                                              # the occbin_constraints block switches these on
+    s["occbin"] = () -> (o = deepcopy(occ); isempty(m.occbin_constraints) || (o["likelihood"]["status"] = true; o["smoother"]["status"] = true); o)
     s
 end
 _base_options(O) = O.base === nothing ? dynare_default_options() : O.base::MStruct

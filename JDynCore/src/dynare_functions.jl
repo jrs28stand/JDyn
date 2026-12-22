@@ -476,6 +476,8 @@ function _df_search(I, a)
 end
 _register_dynare_functions!()
 
+_to_mat(v::HostStruct) = _to_mat(snapshot(v))          # save(file, 'oo_')
+
 "The options_ that MATLAB lines after the last command of the file would read: Dynare's defaults, the commands' options and the file's assignments."
 function live_options(ws)
     h = ws.model.session === nothing ? HostOptions(MStruct(), Set{String}(), false) : ws.model.session.host.options

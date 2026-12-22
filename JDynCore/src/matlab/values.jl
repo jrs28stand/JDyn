@@ -548,6 +548,7 @@ function mvcat(vals)
     isempty(vals) && return zeros(0, 0)
     length(vals) == 1 && return vals[1]
     all(v -> v isa AbstractString, vals) && return _cm_cat(vals, 1)
+    any(v -> v isa Cell, vals) && (vals = Any[v isa AbstractString ? Cell(Any[String(v)], (1, 1)) : v for v in vals])          # [c; 'text'] appends a cell
     any(v -> v isa AbstractString, vals) && _unsup("vertical concatenation of char arrays with other values")
     items = Any[]
     for v in vals
