@@ -247,6 +247,7 @@ function run_cmd(c::AbstractDict, n::Int)
         info["first_s"] = nothing
     end
     info["warnings"] = lg.n
+    ws === nothing || (info["skipped"] = [String[string(y) for y in x] for x in ws.model.matlab_skipped])      # MATLAB statements JDyn did not run: (text, kind, reason)
     if ws !== nothing
         try
             info["refused_fields"] = write_mat(ws, matp)
