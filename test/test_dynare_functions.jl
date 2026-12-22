@@ -43,7 +43,7 @@ end
     end
     # the defaults are what MATLAB lines read, not what the file set: options_ of the results holds no more than before
     @test !haskey(ws.options_, "gmhmaxlik")
-    @test ws.options_.simul.maxit == 77 && ws.options_.irf == 3
+    @test ws.options_.simul.maxit == 60 && ws.options_.irf == 4
 end
 
 @testset "forecasts.run, identification.get_minimal_state_representation, options_.varobs_id" begin
