@@ -1,0 +1,46 @@
+{
+ "status": "ok",
+ "process_wall_s": 23.421356439590454,
+ "warm": [
+  {
+   "call_s": 1.842259253,
+   "pre_s": 0.011240418,
+   "compute_s": 1.8310188349999998
+  },
+  {
+   "call_s": 1.863892433,
+   "pre_s": 0.012592537,
+   "compute_s": 1.851299896
+  },
+  {
+   "call_s": 1.813292626,
+   "pre_s": 0.013035353,
+   "compute_s": 1.800257273
+  },
+  {
+   "call_s": 1.936724924,
+   "pre_s": 0.012221306,
+   "compute_s": 1.924503618
+  },
+  {
+   "call_s": 1.954230343,
+   "pre_s": 0.011900986,
+   "compute_s": 1.9423293570000002
+  }
+ ],
+ "load_s": 4.607917070388794,
+ "import_s": 4.607917070388794,
+ "octave_exact": false,
+ "replicate_dynare_bugs": false,
+ "rng": "octave",
+ "julia_threads": 1,
+ "cold": {
+  "call_s": 9.16073578,
+  "pre_s": 0.012365748,
+  "compute_s": 9.148370031999999
+ },
+ "id": "particle/dsge_base_cpf",
+ "engine": "jdyn",
+ "loadavg_before": 1.02294921875,
+ "finished": "2026-12-22 22:05:40"
+}

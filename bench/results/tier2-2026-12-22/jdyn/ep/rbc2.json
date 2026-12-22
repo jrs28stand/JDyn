@@ -1,0 +1,46 @@
+{
+ "status": "ok",
+ "process_wall_s": 12.523340940475464,
+ "warm": [
+  {
+   "call_s": 0.936895147,
+   "pre_s": 0.016169337,
+   "compute_s": 0.92072581
+  },
+  {
+   "call_s": 0.8938815,
+   "pre_s": 0.015060454,
+   "compute_s": 0.878821046
+  },
+  {
+   "call_s": 0.902677127,
+   "pre_s": 0.015254382,
+   "compute_s": 0.8874227450000001
+  },
+  {
+   "call_s": 0.909211523,
+   "pre_s": 0.015196094,
+   "compute_s": 0.894015429
+  },
+  {
+   "call_s": 0.888021317,
+   "pre_s": 0.015361043,
+   "compute_s": 0.872660274
+  }
+ ],
+ "load_s": 5.072742938995361,
+ "import_s": 5.072742938995361,
+ "octave_exact": false,
+ "replicate_dynare_bugs": false,
+ "rng": "octave",
+ "julia_threads": 1,
+ "cold": {
+  "call_s": 2.657715609,
+  "pre_s": 0.03740495,
+  "compute_s": 2.620310659
+ },
+ "id": "ep/rbc2",
+ "engine": "jdyn",
+ "loadavg_before": 1.0,
+ "finished": "2026-12-22 21:38:09"
+}

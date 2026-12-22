@@ -1,0 +1,46 @@
+{
+ "status": "ok",
+ "process_wall_s": 12.525509595870972,
+ "warm": [
+  {
+   "call_s": 0.37078277,
+   "pre_s": 0.006733419,
+   "compute_s": 0.36404935099999997
+  },
+  {
+   "call_s": 0.262836205,
+   "pre_s": 0.006567244,
+   "compute_s": 0.25626896099999996
+  },
+  {
+   "call_s": 0.293388224,
+   "pre_s": 0.006925859,
+   "compute_s": 0.286462365
+  },
+  {
+   "call_s": 0.312133893,
+   "pre_s": 0.006911347,
+   "compute_s": 0.305222546
+  },
+  {
+   "call_s": 0.280265759,
+   "pre_s": 0.007132739,
+   "compute_s": 0.27313302
+  }
+ ],
+ "load_s": 4.560809850692749,
+ "import_s": 4.560809850692749,
+ "octave_exact": false,
+ "replicate_dynare_bugs": false,
+ "rng": "octave",
+ "julia_threads": 1,
+ "cold": {
+  "call_s": 6.252687508,
+  "pre_s": 0.009136923,
+  "compute_s": 6.243550585
+ },
+ "id": "decision_rules/k_order/burnside_k_order",
+ "engine": "jdyn-nocache",
+ "loadavg_before": 1.0,
+ "finished": "2026-12-22 21:01:36"
+}

@@ -1,0 +1,46 @@
+{
+ "status": "ok",
+ "process_wall_s": 7.043982267379761,
+ "warm": [
+  {
+   "call_s": 0.041218576,
+   "pre_s": 0.023884745,
+   "compute_s": 0.017333831
+  },
+  {
+   "call_s": 0.037200315,
+   "pre_s": 0.020647356,
+   "compute_s": 0.016552959
+  },
+  {
+   "call_s": 0.035376103,
+   "pre_s": 0.01902211,
+   "compute_s": 0.016353993
+  },
+  {
+   "call_s": 0.036200502,
+   "pre_s": 0.019891574,
+   "compute_s": 0.016308928000000004
+  },
+  {
+   "call_s": 0.036220305,
+   "pre_s": 0.02084704,
+   "compute_s": 0.015373265
+  }
+ ],
+ "load_s": 4.562481880187988,
+ "import_s": 4.562481880187988,
+ "octave_exact": true,
+ "replicate_dynare_bugs": true,
+ "rng": "octave",
+ "julia_threads": 1,
+ "cold": {
+  "call_s": 2.001013232,
+  "pre_s": 0.04867229,
+  "compute_s": 1.952340942
+ },
+ "id": "steady_state_operator/use_dll",
+ "engine": "jdyn-octave",
+ "loadavg_before": 1.2431640625,
+ "finished": "2026-12-22 22:19:55"
+}

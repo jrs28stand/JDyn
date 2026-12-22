@@ -1,0 +1,46 @@
+{
+ "status": "ok",
+ "process_wall_s": 12.23948049545288,
+ "warm": [
+  {
+   "call_s": 0.713910255,
+   "pre_s": 0.009811457,
+   "compute_s": 0.7040987980000001
+  },
+  {
+   "call_s": 0.667765316,
+   "pre_s": 0.009246928,
+   "compute_s": 0.658518388
+  },
+  {
+   "call_s": 0.620496652,
+   "pre_s": 0.010009841,
+   "compute_s": 0.610486811
+  },
+  {
+   "call_s": 0.720337959,
+   "pre_s": 0.009045986,
+   "compute_s": 0.711291973
+  },
+  {
+   "call_s": 1.247629992,
+   "pre_s": 0.008992949,
+   "compute_s": 1.238637043
+  }
+ ],
+ "load_s": 4.753561973571777,
+ "import_s": 4.753561973571777,
+ "octave_exact": false,
+ "replicate_dynare_bugs": false,
+ "rng": "octave",
+ "julia_threads": 1,
+ "cold": {
+  "call_s": 3.263342356,
+  "pre_s": 0.024485782,
+  "compute_s": 3.2388565739999997
+ },
+ "id": "identification/as2007/as2007_QT_equal_autocorr",
+ "engine": "jdyn-nocache",
+ "loadavg_before": 1.0009765625,
+ "finished": "2026-12-22 21:54:43"
+}

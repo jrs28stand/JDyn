@@ -1,0 +1,31 @@
+{
+ "status": "ok",
+ "process_wall_s": 505.35342240333557,
+ "warm": [
+  {
+   "call_s": 164.937593223,
+   "pre_s": 0.055938709,
+   "compute_s": 164.881654514
+  },
+  {
+   "call_s": 160.900336403,
+   "pre_s": 0.054844772,
+   "compute_s": 160.84549163100002
+  }
+ ],
+ "load_s": 5.036526203155518,
+ "import_s": 5.036526203155518,
+ "octave_exact": false,
+ "replicate_dynare_bugs": false,
+ "rng": "octave",
+ "julia_threads": 1,
+ "cold": {
+  "call_s": 174.213845978,
+  "pre_s": 0.072648591,
+  "compute_s": 174.141197387
+ },
+ "id": "ep/hybrid/rs",
+ "engine": "jdyn-nocache",
+ "loadavg_before": 1.0,
+ "finished": "2026-12-22 21:37:57"
+}

@@ -1,0 +1,46 @@
+{
+ "status": "ok",
+ "process_wall_s": 97.12972164154053,
+ "warm": [
+  {
+   "call_s": 11.089639424,
+   "pre_s": 0.151562429,
+   "compute_s": 10.938076995
+  },
+  {
+   "call_s": 9.555395705,
+   "pre_s": 0.184096593,
+   "compute_s": 9.371299112
+  },
+  {
+   "call_s": 9.476298245,
+   "pre_s": 0.162476344,
+   "compute_s": 9.313821901
+  },
+  {
+   "call_s": 9.585610643,
+   "pre_s": 0.195583352,
+   "compute_s": 9.390027291
+  },
+  {
+   "call_s": 9.439670945,
+   "pre_s": 0.177506982,
+   "compute_s": 9.262163962999999
+  }
+ ],
+ "load_s": 5.297053098678589,
+ "import_s": 5.297053098678589,
+ "octave_exact": false,
+ "replicate_dynare_bugs": false,
+ "rng": "octave",
+ "julia_threads": 1,
+ "cold": {
+  "call_s": 42.363643389,
+  "pre_s": 0.198082548,
+  "compute_s": 42.165560841
+ },
+ "id": "block_bytecode/lola_solve_one_boundary",
+ "engine": "jdyn-nocache",
+ "loadavg_before": 1.00341796875,
+ "finished": "2026-12-22 20:52:00"
+}

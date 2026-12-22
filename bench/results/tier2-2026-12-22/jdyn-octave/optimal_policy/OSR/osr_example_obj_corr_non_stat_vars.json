@@ -1,0 +1,46 @@
+{
+ "status": "ok",
+ "process_wall_s": 51.20167660713196,
+ "warm": [
+  {
+   "call_s": 7.230420925,
+   "pre_s": 0.049796536,
+   "compute_s": 7.180624389
+  },
+  {
+   "call_s": 7.213324389,
+   "pre_s": 0.052283235,
+   "compute_s": 7.161041154
+  },
+  {
+   "call_s": 7.045139008,
+   "pre_s": 0.052136814,
+   "compute_s": 6.993002194
+  },
+  {
+   "call_s": 7.92680067,
+   "pre_s": 0.053817279,
+   "compute_s": 7.872983391
+  },
+  {
+   "call_s": 6.582972967,
+   "pre_s": 0.054236624,
+   "compute_s": 6.528736343
+  }
+ ],
+ "load_s": 4.891601085662842,
+ "import_s": 4.891601085662842,
+ "octave_exact": true,
+ "replicate_dynare_bugs": true,
+ "rng": "octave",
+ "julia_threads": 1,
+ "cold": {
+  "call_s": 10.067643667,
+  "pre_s": 0.080232271,
+  "compute_s": 9.987411396
+ },
+ "id": "optimal_policy/OSR/osr_example_obj_corr_non_stat_vars",
+ "engine": "jdyn-octave",
+ "loadavg_before": 1.0,
+ "finished": "2026-12-22 22:09:59"
+}

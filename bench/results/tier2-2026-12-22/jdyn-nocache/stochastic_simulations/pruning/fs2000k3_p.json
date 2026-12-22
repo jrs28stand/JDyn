@@ -1,0 +1,46 @@
+{
+ "status": "ok",
+ "process_wall_s": 18.271495819091797,
+ "warm": [
+  {
+   "call_s": 2.081291511,
+   "pre_s": 0.015315307,
+   "compute_s": 2.065976204
+  },
+  {
+   "call_s": 2.110891448,
+   "pre_s": 0.01896936,
+   "compute_s": 2.091922088
+  },
+  {
+   "call_s": 1.54935761,
+   "pre_s": 0.021430314,
+   "compute_s": 1.5279272959999999
+  },
+  {
+   "call_s": 1.887969414,
+   "pre_s": 0.021420008,
+   "compute_s": 1.866549406
+  },
+  {
+   "call_s": 2.090896833,
+   "pre_s": 0.019332134,
+   "compute_s": 2.071564699
+  }
+ ],
+ "load_s": 4.830297946929932,
+ "import_s": 4.830297946929932,
+ "octave_exact": false,
+ "replicate_dynare_bugs": false,
+ "rng": "octave",
+ "julia_threads": 1,
+ "cold": {
+  "call_s": 3.471748934,
+  "pre_s": 0.018440379,
+  "compute_s": 3.453308555
+ },
+ "id": "stochastic_simulations/pruning/fs2000k3_p",
+ "engine": "jdyn-nocache",
+ "loadavg_before": 1.04833984375,
+ "finished": "2026-12-22 22:21:10"
+}

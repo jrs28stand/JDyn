@@ -1,0 +1,46 @@
+{
+ "status": "ok",
+ "process_wall_s": 17.354451179504395,
+ "warm": [
+  {
+   "call_s": 2.056020866,
+   "pre_s": 0.04949086,
+   "compute_s": 2.0065300059999998
+  },
+  {
+   "call_s": 1.436076025,
+   "pre_s": 0.014766849,
+   "compute_s": 1.421309176
+  },
+  {
+   "call_s": 1.927484675,
+   "pre_s": 0.010883183,
+   "compute_s": 1.916601492
+  },
+  {
+   "call_s": 1.46318464,
+   "pre_s": 0.011665679,
+   "compute_s": 1.4515189609999999
+  },
+  {
+   "call_s": 1.415318844,
+   "pre_s": 0.014326514,
+   "compute_s": 1.40099233
+  }
+ ],
+ "load_s": 4.279979944229126,
+ "import_s": 4.279979944229126,
+ "octave_exact": false,
+ "replicate_dynare_bugs": false,
+ "rng": "octave",
+ "julia_threads": 1,
+ "cold": {
+  "call_s": 4.562872077,
+  "pre_s": 0.013816583,
+  "compute_s": 4.549055494
+ },
+ "id": "decision_rules/third_order/FV2011",
+ "engine": "jdyn",
+ "loadavg_before": 1.0,
+ "finished": "2026-12-22 21:01:53"
+}

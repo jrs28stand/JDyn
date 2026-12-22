@@ -1,0 +1,46 @@
+{
+ "status": "ok",
+ "process_wall_s": 12.28259801864624,
+ "warm": [
+  {
+   "call_s": 0.662276534,
+   "pre_s": 0.017165555,
+   "compute_s": 0.645110979
+  },
+  {
+   "call_s": 0.570447963,
+   "pre_s": 0.017959282,
+   "compute_s": 0.552488681
+  },
+  {
+   "call_s": 1.173586719,
+   "pre_s": 0.021694228,
+   "compute_s": 1.151892491
+  },
+  {
+   "call_s": 0.569158078,
+   "pre_s": 0.017369156,
+   "compute_s": 0.551788922
+  },
+  {
+   "call_s": 0.558622666,
+   "pre_s": 0.017560164,
+   "compute_s": 0.541062502
+  }
+ ],
+ "load_s": 4.4028639793396,
+ "import_s": 4.4028639793396,
+ "octave_exact": true,
+ "replicate_dynare_bugs": true,
+ "rng": "octave",
+ "julia_threads": 1,
+ "cold": {
+  "call_s": 4.145626388,
+  "pre_s": 0.019761578,
+  "compute_s": 4.12586481
+ },
+ "id": "stochastic_simulations/example2_simul_replic",
+ "engine": "jdyn-octave",
+ "loadavg_before": 1.09716796875,
+ "finished": "2026-12-22 22:20:23"
+}

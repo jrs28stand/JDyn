@@ -1,0 +1,46 @@
+{
+ "status": "ok",
+ "process_wall_s": 38.677356243133545,
+ "warm": [
+  {
+   "call_s": 5.332896151,
+   "pre_s": 0.012755086,
+   "compute_s": 5.320141065
+  },
+  {
+   "call_s": 5.047889024,
+   "pre_s": 0.013558645,
+   "compute_s": 5.034330379
+  },
+  {
+   "call_s": 4.777969404,
+   "pre_s": 0.014066966,
+   "compute_s": 4.763902438000001
+  },
+  {
+   "call_s": 5.187884581,
+   "pre_s": 0.013817842,
+   "compute_s": 5.174066739
+  },
+  {
+   "call_s": 4.689844065,
+   "pre_s": 0.012353189,
+   "compute_s": 4.677490876
+  }
+ ],
+ "load_s": 4.939770936965942,
+ "import_s": 4.939770936965942,
+ "octave_exact": false,
+ "replicate_dynare_bugs": false,
+ "rng": "octave",
+ "julia_threads": 1,
+ "cold": {
+  "call_s": 8.415353033,
+  "pre_s": 0.02957239,
+  "compute_s": 8.385780643
+ },
+ "id": "gsa/ls2003prior",
+ "engine": "jdyn-nocache",
+ "loadavg_before": 1.02294921875,
+ "finished": "2026-12-22 22:18:14"
+}

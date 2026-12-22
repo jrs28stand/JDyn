@@ -1,0 +1,46 @@
+{
+ "status": "ok",
+ "process_wall_s": 34.33807444572449,
+ "warm": [
+  {
+   "call_s": 3.666551061,
+   "pre_s": 0.0142117,
+   "compute_s": 3.6523393609999997
+  },
+  {
+   "call_s": 3.793243241,
+   "pre_s": 0.015327333,
+   "compute_s": 3.7779159079999998
+  },
+  {
+   "call_s": 3.736966798,
+   "pre_s": 0.015518994,
+   "compute_s": 3.7214478040000003
+  },
+  {
+   "call_s": 3.79847148,
+   "pre_s": 0.015335107,
+   "compute_s": 3.783136373
+  },
+  {
+   "call_s": 3.726534828,
+   "pre_s": 0.013993309,
+   "compute_s": 3.712541519
+  }
+ ],
+ "load_s": 4.720178127288818,
+ "import_s": 4.720178127288818,
+ "octave_exact": false,
+ "replicate_dynare_bugs": false,
+ "rng": "octave",
+ "julia_threads": 1,
+ "cold": {
+  "call_s": 10.557911976,
+  "pre_s": 0.030460587,
+  "compute_s": 10.527451389
+ },
+ "id": "smoother2histval/fs2000_smooth_stoch_simul",
+ "engine": "jdyn",
+ "loadavg_before": 1.04296875,
+ "finished": "2026-12-22 21:59:32"
+}

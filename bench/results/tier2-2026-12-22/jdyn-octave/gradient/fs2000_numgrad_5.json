@@ -1,0 +1,46 @@
+{
+ "status": "ok",
+ "process_wall_s": 26.727794647216797,
+ "warm": [
+  {
+   "call_s": 2.626509593,
+   "pre_s": 0.027476812,
+   "compute_s": 2.599032781
+  },
+  {
+   "call_s": 2.458157839,
+   "pre_s": 0.028451162,
+   "compute_s": 2.429706677
+  },
+  {
+   "call_s": 2.349934542,
+   "pre_s": 0.030008294,
+   "compute_s": 2.3199262480000002
+  },
+  {
+   "call_s": 2.50129804,
+   "pre_s": 0.027630366,
+   "compute_s": 2.473667674
+  },
+  {
+   "call_s": 2.997676757,
+   "pre_s": 0.026004236,
+   "compute_s": 2.971672521
+  }
+ ],
+ "load_s": 4.829934120178223,
+ "import_s": 4.829934120178223,
+ "octave_exact": true,
+ "replicate_dynare_bugs": true,
+ "rng": "octave",
+ "julia_threads": 1,
+ "cold": {
+  "call_s": 8.721768986,
+  "pre_s": 0.048406872,
+  "compute_s": 8.673362114000001
+ },
+ "id": "gradient/fs2000_numgrad_5",
+ "engine": "jdyn-octave",
+ "loadavg_before": 1.01708984375,
+ "finished": "2026-12-22 22:14:44"
+}

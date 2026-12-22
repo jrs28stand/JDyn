@@ -1,0 +1,46 @@
+{
+ "status": "ok",
+ "process_wall_s": 9.4662344455719,
+ "warm": [
+  {
+   "call_s": 0.328828844,
+   "pre_s": 0.006308321,
+   "compute_s": 0.322520523
+  },
+  {
+   "call_s": 0.824719961,
+   "pre_s": 0.006230611,
+   "compute_s": 0.81848935
+  },
+  {
+   "call_s": 0.280759115,
+   "pre_s": 0.006871651,
+   "compute_s": 0.273887464
+  },
+  {
+   "call_s": 0.279139453,
+   "pre_s": 0.00756263,
+   "compute_s": 0.27157682299999997
+  },
+  {
+   "call_s": 0.273128416,
+   "pre_s": 0.006301843,
+   "compute_s": 0.266826573
+  }
+ ],
+ "load_s": 4.5942909717559814,
+ "import_s": 4.5942909717559814,
+ "octave_exact": false,
+ "replicate_dynare_bugs": false,
+ "rng": "octave",
+ "julia_threads": 1,
+ "cold": {
+  "call_s": 2.626611128,
+  "pre_s": 0.020279015,
+  "compute_s": 2.606332113
+ },
+ "id": "model-inversion/nk-2/simulate",
+ "engine": "jdyn",
+ "loadavg_before": 1.0009765625,
+ "finished": "2026-12-22 22:01:30"
+}

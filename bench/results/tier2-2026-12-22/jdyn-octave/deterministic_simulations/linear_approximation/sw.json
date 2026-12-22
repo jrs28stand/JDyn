@@ -1,0 +1,46 @@
+{
+ "status": "ok",
+ "process_wall_s": 8.568863868713379,
+ "warm": [
+  {
+   "call_s": 0.18063528,
+   "pre_s": 0.038874869,
+   "compute_s": 0.141760411
+  },
+  {
+   "call_s": 0.117461122,
+   "pre_s": 0.037868394,
+   "compute_s": 0.079592728
+  },
+  {
+   "call_s": 0.122858643,
+   "pre_s": 0.037243626,
+   "compute_s": 0.085615017
+  },
+  {
+   "call_s": 0.651024255,
+   "pre_s": 0.041320238,
+   "compute_s": 0.6097040170000001
+  },
+  {
+   "call_s": 0.135928398,
+   "pre_s": 0.039660589,
+   "compute_s": 0.09626780900000001
+  }
+ ],
+ "load_s": 4.478036165237427,
+ "import_s": 4.478036165237427,
+ "octave_exact": true,
+ "replicate_dynare_bugs": true,
+ "rng": "octave",
+ "julia_threads": 1,
+ "cold": {
+  "call_s": 2.680403613,
+  "pre_s": 0.063654244,
+  "compute_s": 2.6167493690000003
+ },
+ "id": "deterministic_simulations/linear_approximation/sw",
+ "engine": "jdyn-octave",
+ "loadavg_before": 1.00439453125,
+ "finished": "2026-12-22 22:15:24"
+}
