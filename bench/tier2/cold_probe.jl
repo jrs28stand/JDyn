@@ -11,7 +11,7 @@ function probe(mod, out)
     catch e
         first(sprint(showerror, e), 300)
     end
-    t = time_ns(); st2 = try Logging.with_logger(() -> Base.invokelatest(JDyn.dynare, mod; kw...), Logging.NullLogger()); "ok" catch e "failed" end
+    t = time_ns(); st2 = haskey(ENV, "PROBE_ONCE") ? "" : try Logging.with_logger(() -> Base.invokelatest(JDyn.dynare, mod; kw...), Logging.NullLogger()); "ok" catch e "failed" end
     write(out, string("{\"status\": ", repr(replace(res.value, '\n' => ' ', '"' => ' ', '\\' => ' ', '$' => ' ')), ", \"cold\": ", res.time, ", \"compile\": ", res.compile_time,
         ", \"recompile\": ", res.recompile_time, ", \"gc\": ", res.gctime, ", \"pre\": ", JDyn.JDynCore._PP_TIMER[] / 2, ", \"second\": ", (time_ns() - t) / 1e9, "}\n"))
 end
