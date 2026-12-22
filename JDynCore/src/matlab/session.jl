@@ -357,10 +357,11 @@ function _struct_changes(new::MStruct, old::MStruct)
     s
 end
 field_names(O::HostOptions) = O.results === nothing ? copy(O.store._keys) : _live_names(O)
-function snapshot(O::HostOptions)
+function snapshot(O::HostOptions; model_block::Bool=true)
     s = MStruct()
     if O.results !== nothing
         for k in _live_names(O)
+            !model_block && k in ("block", "bytecode", "use_dll") && continue       # these need the macro-expanded file
             haskey(O.left, k) && O.left[k][2] === missing && _same_value(O.left[k][1], get(O.results, k, nothing)) && continue          # not known: left out of the copy
             s[k] = _live_option(O, k)
         end

@@ -1155,7 +1155,7 @@ function _dynare(modfile::AbstractString, @nospecialize(output), @nospecialize(s
         wsref[] = ws
         st -> begin
             opts = m.session.host.options
-            before = MStruct(["order" => _live_option(opts, "order"), "smoother" => _live_option(opts, "smoother")])
+            before = get(st, "statementName", "") in _LOCAL_OPTION_KINDS ? snapshot(opts; model_block=false) : MStruct()
             r = _run_in_place!(ws, st, nss, shocks, rng)
             _sync_host_order!(ws, st)
             _leave_options!(ws, st, before)
@@ -1474,37 +1474,51 @@ function _leave_options!(ws, st, before::MStruct)
     H = ws.model.session.host.options
     given = get_or(st, "options", Dict{String,Any}())
     lv(k, v) = leave_option!(H, k, v)
-    if kind in ("stoch_simul", "shock_decomposition", "realtime_shock_decomposition", "initial_condition_decomposition")
-        for k in ("order", "smoother")
-            v = k == "order" && haskey(given, k) ? _mval(given[k]) : before[k]
-            _same_value(get(ws.options_, k, nothing), v) || get(ws.options_, k, nothing) === nothing || lv(k, v)
+    if kind in _LOCAL_OPTION_KINDS                          # everything but the statement's own options is as before the command
+        pre = get(_OPTION_PREFIX, kind, "")
+        tops = Set(String(first(split(pre * String(k), "."))) for k in keys(given))
+        for k in keys(ws.options_)
+            k in ("logged_steady_state", "k_order_solver") && continue             # kept by stoch_simul.m; written by the driver for order >= 3
+            now = ws.options_[k]
+            v = k in tops && haskey(given, k) ? _option_value(k, given[k]) : k in tops ? nothing : get(before, k, nothing)
+            v === nothing || _same_value(now, v) || lv(k, v)
         end
     end
     kind == "osr" && _live_option(H, "qz_criterium") isa AbstractArray && lv("qz_criterium", 1 + 1e-6)
-    kind == "osr" && haskey(given, "optim_opt") && lv("optim_opt", missing)
+    kind == "osr" && any(k -> occursin("optim_opt", String(k)) || occursin("maxit", String(k)), keys(given)) && lv("optim_opt", missing)
     if kind == "dsample"
         a, b = get(st, "value1", nothing), get(st, "value2", nothing)
         lv("smpl", a isa Real && b isa Real ? [Float64(a); Float64(b);;] : missing)
     end
     if kind in ("estimation", "calib_smoother")
+        delete!(H.left, "order"); delete!(H.left, "smoother")
         d = _live_option(H, "diffuse_filter"); ka = _live_option(H, "kalman_algo")
         (d == 1 || ka == 3 || ka == 4) && lv("lik_init", 3.0)
     end
     if kind == "estimation" && haskey(ws.state, :est_last)
-        est, mc = ws.state[:est_last].est, ws.state[:est_last].mc
-        np = length(est.x0)
-        lv("number_of_observed_variables", Float64(length(est.varobs)))
-        all(iszero, est.prior.shape) && lv("mh_replic", 0.0)
-        fo = _live_option(H, "first_obs"); fo isa Real && isnan(fo) && lv("first_obs", 1.0)
-        no = _live_option(H, "nobs"); no isa Real && lv("nobs", Float64(est.nobs))
-        _live_option(H, "mh_jscale") isa AbstractArray && lv("mh_jscale", 2.38 / sqrt(np))
-        qz = get(est.options, "qz_criterium", nothing)
-        qz isa Real && _live_option(H, "qz_criterium") isa AbstractArray && lv("qz_criterium", Float64(qz))
-        fsa = _fsa(ws)
-        lv("nk", isempty(fsa) ? (_optb(ws, "filtered_vars", false) ? 1.0 : zeros(0, 0)) : Float64(maximum(fsa)))
-        mc === nothing || _live_option(H, "sub_draws") isa Real || lv("sub_draws", Float64(number_of_subdraws(mc, est)))
-        lv("posterior_sampler_options", _overlay(_live_option(H, "posterior_sampler_options"), MStruct(["dime" => MStruct(["nchain" => 5.0 * np])])))
+        _leave_estimation_options!(ws, ws.state[:est_last].est)
+        mc = ws.state[:est_last].mc
+        mc === nothing || _live_option(H, "sub_draws") isa Real || lv("sub_draws", Float64(number_of_subdraws(mc, ws.state[:est_last].est)))
     end
+    nothing
+end
+"Commands whose Dynare functions change a copy of options_ only (stoch_simul.m puts the old options_ back at its end)."
+const _LOCAL_OPTION_KINDS = Set(["stoch_simul", "shock_decomposition", "realtime_shock_decomposition", "initial_condition_decomposition"])
+"dynare_estimation_init.m's assignments to options_."
+function _leave_estimation_options!(ws, est; init::Bool=false)
+    H = ws.model.session.host.options
+    lv(k, v) = leave_option!(H, k, v)
+    np = length(est.x0)
+    lv("number_of_observed_variables", Float64(length(est.varobs)))
+    all(iszero, est.prior.shape) && lv("mh_replic", 0.0)
+    if init                                                 # dynare_estimation_1.m puts NaN back at its end
+        fo = _live_option(H, "first_obs"); fo isa Real && isnan(fo) && lv("first_obs", 1.0)
+    end
+    no = _live_option(H, "nobs"); no isa Real && lv("nobs", Float64(est.nobs))
+    _live_option(H, "mh_jscale") isa AbstractArray && lv("mh_jscale", 2.38 / sqrt(np))
+    fsa = _fsa(ws)
+    lv("nk", isempty(fsa) ? (_optb(ws, "filtered_vars", false) ? 1.0 : zeros(0, 0)) : Float64(maximum(fsa)))
+    lv("posterior_sampler_options", _overlay(_live_option(H, "posterior_sampler_options"), MStruct(["dime" => MStruct(["nchain" => 5.0 * np])])))
     nothing
 end
 

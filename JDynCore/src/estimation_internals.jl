@@ -205,6 +205,13 @@ function _register_estimation_internals!()
             ws.state[:logged_ss] = false
         end
         ws.options_.noconstant = 0.0; a[5].noconstant = 0.0
+        H = m.session.host.options
+        if H.results !== nothing                              # the options_ returned holds what dynare_estimation_init.m set in it
+            _leave_estimation_options!(ws, est; init=true)
+            qz = get(est.options, "qz_criterium", nothing)
+            qz isa Real && _live_option(H, "qz_criterium") isa AbstractArray && leave_option!(H, "qz_criterium", Float64(qz))
+            for k in keys(H.left); haskey(a[5], k) && H.left[k][2] !== missing && (a[5][k] = _live_option(H, k)); end
+        end
         _store_prior!(oo, est)
         _store_dr_estimation!(oo, m)
         Any[DynareOpaque("dataset_", _EST_WHY), DynareOpaque("dataset_info", _EST_WHY), ret(reshape(Float64.(est.x0), :, 1)), zeros(0, 0),
