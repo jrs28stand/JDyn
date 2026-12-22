@@ -334,6 +334,14 @@ end
                             "options_.occbin.obc_irf_drop = 10;\noccbin_solver;\n"), "has no effect without")
 end
 
+@testset "estimation refuses the simulation options obc_linearisation and obc_pruning" begin
+    for (line, val) in (("obc_linearisation", "'rss'"), ("obc_pruning", "'lan_meyer_gohde'"))
+        m = irf_model(NKS_TEXT * "options_.occbin.obc_method = 'news';\noptions_.occbin.$line = $val;\n", "est_$line")
+        @test refused(() -> JDyn._obc_est_settings(m, Dict{String,Any}()), "simulation options")
+        @test JDyn._obc_est_settings(m, Dict{String,Any}(); method=:occbin).method == :occbin
+    end
+end
+
 end
 
 println("figures: ", join(["$k = $(round(v; sigdigits=2))" for (k, v) in sort(collect(FIG))], "; "))

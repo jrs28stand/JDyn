@@ -565,6 +565,12 @@ function _obc_est_settings(m::Model, live::Dict{String,Any}; method=nothing, hor
     sel = sel === nothing ? :occbin : _obc_selection(sel)
     meth in (:occbin, :news, :minnorm) || throw(ArgumentError("unknown obc_method $meth"))
     meth, sel = _obc_canonical(meth, sel)
+    if meth != :occbin && o isa MStruct &&
+       (haskey(o, "obc_linearisation") && _obc_linearisation(o["obc_linearisation"]) != :steady_state ||
+        haskey(o, "obc_pruning") && _obc_pruning(o["obc_pruning"]) != :dynare)
+        throw(ArgumentError("options_.occbin.obc_linearisation / obc_pruning are simulation options (simulate, occbin_solver): the inversion " *
+                            "filter of OccBin estimation is the first-order news solver at the steady state; remove them from a file that estimates"))
+    end
     hor = hor === nothing ? 40 : _obc_horizon(hor)
     hmax = _check_horizon_max(_obc_horizon_max(pick("obc_horizon_max", horizon_max)), hor)
     form = pick("obc_formulation", formulation)

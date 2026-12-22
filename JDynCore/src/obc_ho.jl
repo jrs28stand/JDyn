@@ -393,6 +393,7 @@ function ho_annotate_horizon(h, e::ObcError, y1, y2, o_pre, y3=nothing)
     note = " Long-run check: the bound still binds at the end of the expected path (" * join(parts, "; ") * "; negative = binding, units of the bound's two sides). " *
            "The economy appears to sit at the bound in the long run, which no finite horizon can contain; a longer horizon is unlikely to help. " * why *
            "Check the steady state and the parameters against the bound (the reference regime must hold in the steady state), or the risky steady state if the bound is close."
+    e.detail isa CubatureFailure && push!(e.detail.advice, strip(note))
     ObcError(e.status, e.period, e.msg * note, e.detail)
 end
 
