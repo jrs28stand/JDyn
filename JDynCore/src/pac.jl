@@ -902,27 +902,47 @@ function _pe_peel_lags(m::Model, v::AbstractString)
     v, transf
 end
 
-"The `growth` terms of print_expectations.m's evaluate.m: `dbase.<variable>...` with the constants and parameters of each term."
+"""
+The `growth` terms of print_expectations.m's evaluate.m: `dbase.<variable>...` with the constants and parameters of each term. Two believed Dynare
+bugs: a negative coefficient is printed with its sign after a minus (and the sign of a first coefficient of -1 is lost), and a lagged variable
+that has an auxiliary variable is shifted by `orig_lead_lag - 1` whatever the lag stored with the term.
+"""
 function _pe_growth_text(m::Model, P, glc)
+    bugs = _model_replicate_bugs(m)
     out = ""
     for (iter, c) in enumerate(_pe_glc(glc))
         v = ""
-        exo, endo = Int(c.exo_id), Int(c.endo_id)
+        exo, endo, lag = Int(c.exo_id), Int(c.endo_id), Int(c.lag)
         name = exo > 0 ? m.exo_names[exo] : endo > 0 ? m.endo_names[endo] : ""
         if !isempty(name)
             name, tr = _pe_peel_lags(m, name)
             if isempty(tr)
-                Int(c.lag) != 0 && (name = "$name($(Int(c.lag)))")
+                lag != 0 && (name = "$name($lag)")
             else
+                # rewrite_aux_variable.m gives a lag auxiliary variable the lag orig_lead_lag - 1, right only for a term with lag -1; it ignores the term's lag
+                haslag = any(x -> x[1] == "lag", tr)
+                extra = haslag ? -lag - 1 : -lag
+                extra != 0 && dynare_bug("pac-evaluate-growth-lag", bugs) && (extra = 0)
+                haslag || extra == 0 || (name *= ".lag($extra)")
                 for (t, l) in reverse(tr)
-                    name *= t == "lag" ? ".lag($(-l))" : t == "diff" && l !== nothing ? ".lag($l).diff()" : ".$t()"
+                    if t == "lag"
+                        n = -l + extra; extra = 0
+                        n == 0 || (name *= ".lag($n)")
+                    else
+                        name *= t == "diff" && l !== nothing ? ".lag($l).diff()" : ".$t()"
+                    end
                 end
             end
             v = "dbase." * name
         end
         Int(c.param_id) > 0 && (v = isempty(v) ? _pe_fmt(P[Int(c.param_id)]) : _pe_fmt(P[Int(c.param_id)]) * "*" * v)
-        abs(c.constant) != 1 && (v = isempty(v) ? _pe_fmt(c.constant) : _pe_fmt(c.constant) * "*" * v)
-        out = iter == 1 ? v : out * (c.constant > 0 ? "+" : "-") * v
+        neg = c.constant < 0
+        buggy = neg && (iter == 1) == (c.constant == -1) && dynare_bug("pac-evaluate-growth-sign", bugs)
+        a = abs(c.constant)
+        a != 1 && (v = isempty(v) ? _pe_fmt(buggy ? c.constant : a) : _pe_fmt(buggy ? c.constant : a) * "*" * v)
+        isempty(v) && (v = _pe_fmt(a))                             # a bare constant of 1: Dynare writes nothing here and evaluate.m does not parse
+        sgn = iter == 1 ? (neg && !buggy ? "-" : "") : neg ? "-" : "+"
+        out *= sgn * v
     end
     out
 end
