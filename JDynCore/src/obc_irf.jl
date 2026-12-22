@@ -206,13 +206,22 @@ function _engine_solve(e::ObcEngine{ObcHORegime}, Z::Matrix{Float64}, prev::Abst
         end
         return w
     end
+    # without cubature: the maps applied to all columns at once, then OccBin's guess-and-verify on the columns together
+    nb, n = h.nb, h.n
+    v = h.Gall * Z
+    v .+= h.c0all
     pa, pY = zeros(nws, R), zeros(nk * N, R)
-    full = Vector{Tuple{Matrix{Float64},Matrix{Float64}}}(undef, R)
-    for r in 1:R
-        a, Ycv, A = _hor_inputs(h, view(Z, :, r), prev[:, r], U[:, r])
-        pa[:, r] = a
-        pY[:, r] = vec(Ycv)
-        full[r] = (Ycv, A)
+    lag = view(h.rg.alt_rows, :, 1:n) * prev .+ view(h.rg.alt_rows, :, 3n+1:3n+h.nx) * U
+    @inbounds for r in 1:R
+        for b in 1:nb
+            for t in 1:T
+                pa[(b-1)*T+t, r] = v[(b-1)*N+t, r] + h.rg.alt_rows[b, end]
+            end
+            pa[(b-1)*T+1, r] += lag[b, r]
+        end
+        for t in 1:N, j in 1:nk
+            pY[(t-1)*nk+j, r] = v[(nb+j-1)*N+t, r]
+        end
     end
     rel, vbs = _hor_relevant(h, pY)
     isempty(rel) && return w
@@ -220,9 +229,9 @@ function _engine_solve(e::ObcEngine{ObcHORegime}, Z::Matrix{Float64}, prev::Abst
     for (j, r) in enumerate(rel)
         if ok[j]
             w[:, r] = view(W, :, j)
-        else
-            Ycv, A = full[r]
-            w[:, r] = _hor_period(h, pa[:, r], Ycv, A, 0)[1]
+        else                                               # the complete search, or the error
+            a, Ycv, A = _hor_inputs(h, view(Z, :, r), prev[:, r], U[:, r])
+            w[:, r] = _hor_period(h, a, Ycv, A, 0)[1]
         end
     end
     w
