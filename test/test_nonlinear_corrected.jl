@@ -446,6 +446,22 @@ mixed_model() = quietly(() -> J.Model(J.run_preprocessor(joinpath(EXDIR, "mixed_
     @test_throws J.EstimationError quietly(() -> Estimation(m; nobs=90, filter_algorithm="sis"))
 end
 
+@testset "order 3: the mixed-frequency example with larger shocks against pydyn" begin
+    text = read(joinpath(EXDIR, "mixed_frequency_order2.mod"), String)
+    text = replace(text, "order=2" => "order=3", "stderr 0.02" => "stderr 0.05", "gam = 2" => "gam = 8")
+    write(joinpath(EXDIR, "m3.mod"), text)
+    m = quietly(() -> J.load(joinpath(EXDIR, "m3.mod"); output="third"))
+    for (name, N, kw, ref) in [("nlkf", 1, (;), 13.493169589166992), ("sis", 2000, (;), 9.823280937956369),
+                               ("apf", 2000, (;), 12.725101581998796), ("cpf", 300, (;), 14.44619592168745),
+                               ("cpf", 300, (; cpf_weights="murrayjonesparslow"), 14.25280211239501), ("gf", 1000, (;), 21.147479877365758),
+                               ("gf", 1000, (; distribution_approximation="montecarlo"), 14.002816396721801), ("gmf", 1000, (;), 21.088033794337004)]
+        est = quietly(() -> Estimation(m; nobs=45, filter_algorithm=name, number_of_particles=N, particle_rng=:octave, kw...))
+        LIK = quietly(() -> J.nonlinear_filter_likelihood(est, est.x0))[1]
+        track!("order 3 estimation path vs pydyn (relative): $name", abs(-LIK - ref) / abs(ref))
+        @test -LIK ≈ ref rtol = 1e-7
+    end
+end
+
 @testset "a linear model at order $order has the Kalman likelihood" for order in (2, 3)
     d = mktempdir()
     write(joinpath(d, "lin.mod"), """

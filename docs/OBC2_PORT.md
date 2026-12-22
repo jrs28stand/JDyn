@@ -17,9 +17,14 @@
 - pydyn on NKM (occest_nkm.mod, 300 periods): paths 4e-14, binding periods identical, moments 1e-12 or smaller; IRFs 3e-13.
   Cubature differs (2.7e-3 at level 7): Sobol generator and eigenvector signs; with pydyn's root and points 3e-14.
 
+## Part B: nonlinear filter corrections and missing data (done)
+
+- [x] Linear-model test on JDyn before the port: nlkf -997, gmf -375, gf -361 (default then: no weight floor) / -253 (replicated), apf -2.5 / -2.2
+- [x] Corrected apf, cpf, gf, gmf, nlkf by default (src/nonlinear_filters_corrected.jl); Dynare's under replicate_dynare_bugs
+- [x] Missing data in all six; singular initial covariance; finite check of initialization=2; 11 new registry ids, README
+- [x] Exact Kalman (1.2e-12), independent particle filter, pydyn draw for draw (5e-12), bit-identity under replication (39 configurations)
+- [x] docs/NONLINEAR_FILTERS.md; ensemble Kalman filter not ported
+
 ## State / next step
 
-Part A done; final run of test_moments*, test_obc*, test_occbin* passed (exit 0) at ddecf37, pushed.
-Part B in progress: src/nonlinear_filters_corrected.jl (new, dispatch + corrected filters), Dynare's functions renamed
-`_dynare_*`, registry entries, estimation (missing data, singular initial covariance). Not yet compiled or tested.
-Next: linear-model test (/tmp/xc/lin.jl), test/test_nonlinear_corrected.jl, cross-check with pydyn, docs.
+Parts A and B done. Final clean run (no Revise) of the OBC, OccBin and nonlinear test files.

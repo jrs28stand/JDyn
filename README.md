@@ -687,11 +687,99 @@ Where Dynare 7.2 has what looks like a bug, JDyn gives the corrected result by d
 - **Switch**: `replicate_dynare_bugs=true` reproduces Dynare; `false` (the default) corrects it.
 
 <a id="dynare-bug-particle-apf-student-weights"></a>
-### `particle-apf-student-weights`: apf: first-stage Student-t weights use the squared Mahalanobis distance squared again
+### `particle-apf-student-weights`: apf: the first-stage weights concentrate on a few particles
 
-- **Dynare 7.2** (nonlinear-filters/auxiliary_particle_filter.m): auxiliary_particle_filter.m computes z = sum(PredictionError.*(H\PredictionError),1), a squared Mahalanobis distance, and then uses (z.^2)./ddl in the Student-t density of the first-stage weights: the distance enters to the fourth power.
-- **JDyn by default**: uses z/ddl.
-- **Evidence**: Dynare 7.2 source; test/test_ports6.jl; test/test_nonlinear_estimation.jl (apf cases, replicated).
+- **Dynare 7.2** (nonlinear-filters/auxiliary_particle_filter.m): auxiliary_particle_filter.m computes z = sum(PredictionError.*(H\PredictionError),1), a squared Mahalanobis distance, and then uses (z.^2)./ddl in the Student-t density of the first-stage weights (the distance enters to the fourth power), with the density of one variable for several and the measurement-error covariance alone as scale: a few particles get all the weight.
+- **JDyn by default**: a multivariate Student density (3 degrees of freedom) of the prediction errors at zero shocks, with scale ghu Q ghu' + H.
+- **Evidence**: Dynare 7.2 source; test/test_nonlinear_corrected.jl; test/test_nonlinear_estimation.jl (apf cases, replicated). Same id as pydyn.
+- **Switch**: `replicate_dynare_bugs=true` reproduces Dynare; `false` (the default) corrects it.
+
+<a id="dynare-bug-nlkf-predictive-density"></a>
+### `nlkf-predictive-density`: nlkf: the likelihood is not the predictive density of the observations
+
+- **Dynare 7.2** (nonlinear-filters/nonlinear_kalman_filter.m): nonlinear_kalman_filter.m takes as density of period t a weighted sum of measurement-error densities N(y; y_i, H) over the sigma points, not the predictive density N(y; E[y], V[y]) that its own update uses: the log likelihood is wrong, by hundreds of points with small measurement errors, also for a linear model.
+- **JDyn by default**: uses the Gaussian predictive density N(y; E[y], V[y]) of the update (exact for a linear model), with square-root updates.
+- **Evidence**: test/test_nonlinear_corrected.jl. Same id as pydyn.
+- **Switch**: `replicate_dynare_bugs=true` reproduces Dynare; `false` (the default) corrects it.
+
+<a id="dynare-bug-gf-measurement-timing"></a>
+### `gf-measurement-timing`: gf: the density of y(t) is evaluated one period ahead
+
+- **Dynare 7.2** (nonlinear-filters/gaussian_filter.m, gaussian_filter_bank.m): gaussian_filter.m evaluates the density of y(t) at the particles of s(t) iterated one period ahead without shocks, i.e. at E[y(t+1)|s(t)], whereas y(t) depends on s(t-1) and on the shocks of t: the likelihood and the filtered moments are wrong, also for a linear model.
+- **JDyn by default**: a Gaussian proposal for (s(t-1), shocks of t) given y(t), with importance weights (exact for a linear model).
+- **Evidence**: test/test_nonlinear_corrected.jl. Same id as pydyn.
+- **Switch**: `replicate_dynare_bugs=true` reproduces Dynare; `false` (the default) corrects it.
+
+<a id="dynare-bug-gmf-measurement-timing"></a>
+### `gmf-measurement-timing`: gmf: the density of y(t) is evaluated one period ahead; components drawn at random
+
+- **Dynare 7.2** (nonlinear-filters/gaussian_mixture_filter.m, gaussian_mixture_filter_bank.m): gaussian_mixture_filter.m evaluates the density of y(t) at E[y(t+1)|s(t)] (as gaussian_filter.m) and draws the components of the next period at random.
+- **JDyn by default**: a Gaussian sum filter: each component runs the corrected Gaussian filter and its weight is multiplied by its density of y(t); deterministic with sigma points.
+- **Evidence**: test/test_nonlinear_corrected.jl. Same id as pydyn.
+- **Switch**: `replicate_dynare_bugs=true` reproduces Dynare; `false` (the default) corrects it.
+
+<a id="dynare-bug-gmf-component-covariances"></a>
+### `gmf-component-covariances`: gmf: the initial mixture understates the initial variance
+
+- **Dynare 7.2** (nonlinear-filters/gaussian_mixture_filter.m): gaussian_mixture_filter.m starts from components whose covariance is the initial one divided by their number, with nearly equal means.
+- **JDyn by default**: the initial mixture has the mean and the covariance of the initial distribution.
+- **Evidence**: test/test_nonlinear_corrected.jl. Same id as pydyn.
+- **Switch**: `replicate_dynare_bugs=true` reproduces Dynare; `false` (the default) corrects it.
+
+<a id="dynare-bug-gmf-shock-mixture-variance"></a>
+### `gmf-shock-mixture-variance`: gmf: structural shocks with covariance 2Q
+
+- **Dynare 7.2** (nonlinear-filters/gaussian_mixture_filter.m): gaussian_mixture_filter.m with mixture_structural_shocks=1 (the default) puts the full shock covariance Q around each sigma point of N(0,Q): the shocks have covariance 2Q (more with mixture_structural_shocks>1).
+- **JDyn by default**: the shocks have covariance Q; mixture_structural_shocks>1 is refused.
+- **Evidence**: test/test_nonlinear_corrected.jl. Same id as pydyn.
+- **Switch**: `replicate_dynare_bugs=true` reproduces Dynare; `false` (the default) corrects it.
+
+<a id="dynare-bug-cpf-proposal-state-space"></a>
+### `cpf-proposal-state-space`: cpf: the proposal is drawn in the state space, where it is singular
+
+- **Dynare 7.2** (nonlinear-filters/conditional_particle_filter.m, conditional_filter_proposal.m): conditional_particle_filter.m draws the state of t from a Gaussian approximation of its distribution given s(t-1) and y(t), which is singular when there are fewer shocks than states: the Cholesky factorisation fails (likelihood -Inf) or succeeds by rounding; above order 1 the draws do not satisfy the law of motion.
+- **JDyn by default**: draws the shocks of t from their Gaussian approximation given y(t) and moves the particles with the law of motion.
+- **Evidence**: test/test_nonlinear_corrected.jl. Same id as pydyn.
+- **Switch**: `replicate_dynare_bugs=true` reproduces Dynare; `false` (the default) corrects it.
+
+<a id="dynare-bug-cpf-murrayjonesparslow-timing"></a>
+### `cpf-murrayjonesparslow-timing`: cpf with murrayjonesparslow weights: density one period ahead; wrong matrix with cubature or montecarlo
+
+- **Dynare 7.2** (nonlinear-filters/conditional_particle_filter.m): conditional_particle_filter.m with cpf_weights=murrayjonesparslow evaluates the density of y(t) at E[y(t+1)|s(t)] and, with proposal_approximation=cubature or montecarlo, uses a matrix of the wrong dimension as predicted state variance.
+- **JDyn by default**: exact importance weights p(y(t)|s(t-1),e) p(e) / q(e), with any proposal approximation.
+- **Evidence**: test/test_nonlinear_corrected.jl. Same id as pydyn.
+- **Switch**: `replicate_dynare_bugs=true` reproduces Dynare; `false` (the default) corrects it.
+
+<a id="dynare-bug-particle-smooth-resampling"></a>
+### `particle-smooth-resampling`: smooth resampling with several states puts all particles on one curve
+
+- **Dynare 7.2** (nonlinear-filters/multivariate_smooth_resampling.m): multivariate_smooth_resampling.m sorts every orthogonalised component and pairs them by rank, so that all the new particles lie on one monotone curve; the components come from uncentred, unweighted moments.
+- **JDyn by default**: whitens with the weighted mean and covariance, resamples each component and pairs them at random.
+- **Evidence**: test/test_nonlinear_corrected.jl. Same id as pydyn.
+- **Switch**: `replicate_dynare_bugs=true` reproduces Dynare; `false` (the default) corrects it.
+
+<a id="dynare-bug-particle-pruned-initial-state"></a>
+### `particle-pruned-initial-state`: pruned particle filters: the first-order part starts at the whole state
+
+- **Dynare 7.2** (nonlinear-filters/sequential_importance_particle_filter.m, auxiliary_particle_filter.m): the particle filters with pruning start every component of the pruned state space at the whole initial state: the first-order part contains the constant of the second-order one.
+- **JDyn by default**: the first-order part starts at the Gaussian deviation from the steady state.
+- **Evidence**: test/test_nonlinear_corrected.jl. Same id as pydyn.
+- **Switch**: `replicate_dynare_bugs=true` reproduces Dynare; `false` (the default) corrects it.
+
+<a id="dynare-bug-nonlinear-singular-initial-covariance"></a>
+### `nonlinear-singular-initial-covariance`: nonlinear filters reject a singular initial state covariance
+
+- **Dynare 7.2** (estimation/non_linear_dsge_likelihood.m): non_linear_dsge_likelihood.m rejects (info 201) a singular covariance matrix of the initial states, which is legitimate when some states are exact functions of the others; whether chol notices the singularity depends on rounding.
+- **JDyn by default**: accepts a positive semi-definite matrix (factor with zero columns).
+- **Evidence**: test/test_nonlinear_corrected.jl. Same id as pydyn.
+- **Switch**: `replicate_dynare_bugs=true` reproduces Dynare; `false` (the default) corrects it.
+
+<a id="dynare-bug-particle-initialization-2-finite-check"></a>
+### `particle-initialization-2-finite-check`: nonlinear_filter_initialization=2: infinite simulated states go unnoticed with pruning
+
+- **Dynare 7.2** (estimation/non_linear_dsge_likelihood.m): non_linear_dsge_likelihood.m tests the simulated states with isnan || (isinf && ~pruning) (precedence of &&): with pruning an infinite simulated state goes unnoticed.
+- **JDyn by default**: rejects (info 202) any NaN or Inf.
+- **Evidence**: test/test_nonlinear_corrected.jl. Same id as pydyn.
 - **Switch**: `replicate_dynare_bugs=true` reproduces Dynare; `false` (the default) corrects it.
 
 <a id="dynare-bug-check-calibrated-covariances-no-correlation"></a>
@@ -829,6 +917,7 @@ Where Dynare 7.2 has what looks like a bug, JDyn gives the corrected result by d
 - **JDyn by default**: stops at the failed initial evaluation with print_info's message for the info code (unless `noprint`, where print_info is silent and the run goes on); replicate_dynare_bugs=true prints the initial value 1e+08, optimises the penalised objective and stops where Dynare stops.
 - **Evidence**: source reading, Octave 8.4 run of a model that is indeterminate at the initial parameters (test/test_r6.jl, test/test_m1.jl); pydyn bug id of the same name.
 - **Switch**: `replicate_dynare_bugs=true` reproduces Dynare; `false` (the default) corrects it.
+
 
 ## Tests
 
