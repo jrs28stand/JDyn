@@ -142,8 +142,10 @@ function _write_chain_files!(dir, name, npar, chain, segs, draws, logpo, acc, ne
         x2 = zeros(rows, npar); lp2 = zeros(rows, 1)
         if row0 > 0
             old === nothing && throw(EstimationError("I cannot continue file $k of chain $chain: it is missing"))
-            x2[1:row0, :] = old.x2[1:row0, :]
-            lp2[1:row0, 1] = old.logpo2[1:row0]
+            # posterior_sampler_core.m appends rows - row0 rows of zeros to what the file holds: row0 rows, except when mh_recover restarts in a
+            # file that was already completed (mh-recover-several-saved-files); the zeros then stay
+            x2 = vcat(Matrix{Float64}(old.x2), zeros(rows - row0, npar))
+            lp2 = vcat(reshape(Float64.(vec(old.logpo2)), :, 1), zeros(rows - row0, 1))
         end
         x2[row0+1:row0+take, :] = draws[done+1:done+take, :]
         lp2[row0+1:row0+take, 1] = logpo[done+1:done+take]
@@ -312,7 +314,8 @@ end
 posterior_sampler_initialization.m (`mh_recover`): which chains of the last run did not finish, from the files present, and what each
 has to redo. Returns a plan: for each chain to run (`todo`) its start, generator state and the files to write; writes the history files as
 Dynare does (the record of a finished chain is updated). `replicate_dynare_bugs`: Dynare stores the acceptance ratio in
-`record.FunctionEvalPerIteration` of a chain found complete (corrected: the function evaluations per iteration).
+`record.FunctionEvalPerIteration` of a chain found complete (corrected: the function evaluations per iteration), and goes on in the wrong file
+when the crashed run had saved two or more files of a chain (corrected: after the last file saved).
 """
 function mh_prepare_recover!(est::Estimation, rec::MHRecord, replic::Int, max_nruns::Int, method; dir=mh_directory(est.model), bugs::Bool=false)
     m = est.model; name = m.name; npar = est.n
@@ -376,6 +379,13 @@ function mh_prepare_recover!(est::Estimation, rec::MHRecord, replic::Int, max_nr
             else
                 existing_last[k] = 0
                 saved == newfile[k] && (newfile[k] += 1)
+            end
+            # posterior_sampler_initialization.m (l. 540 and 553) moves NewFile on only when the number of files saved EQUALS it: after a crash that
+            # left two or more new files, the recovered draws overwrite the first of them and the last files are never written. Corrected: go on after
+            # the last file saved, which is full (saved < expected_per); the crashed run also completed the partly full file of the session before.
+            if newfile[k] < saved < expected_per && !dynare_bug("mh-recover-several-saved-files", bugs)
+                last_full || (existing_last[k] = max_nruns - last_line_prev)
+                newfile[k] = saved + 1; fline[k] = 1
             end
             if 0 < saved < expected_per
                 cf = _read_chain_file(_mh_blck(dir, name, saved, k))

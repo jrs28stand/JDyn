@@ -58,7 +58,10 @@ ENV = {
     "JULIA_HEAP_SIZE_HINT": os.environ.get("JULIA_HEAP_SIZE_HINT", "1500M"),
 }
 VARIANTS = {"jdyn": {"JDYN_OCTAVE_EXACT": "0", "T2_REPLICATE": "0"},
-            "jdyn-octave": {"JDYN_OCTAVE_EXACT": "1", "T2_REPLICATE": "1"}}
+            "jdyn-octave": {"JDYN_OCTAVE_EXACT": "1", "T2_REPLICATE": "1"},
+            # default path with every run building its model afresh, as after an edit of the model block. Not the comparison with
+            # pydyn: pydyn keeps compiled models too (pydyn/model.py, a cache on disk), so its warm runs compare with `jdyn`
+            "jdyn-nocache": {"JDYN_OCTAVE_EXACT": "0", "T2_REPLICATE": "0", "JDYN_MODEL_CACHE": "0"}}
 
 
 def _env(variant, entry, rng="octave"):
@@ -200,8 +203,8 @@ def _gm(xs):
 def report(a):
     out, pyd = Path(a.out), Path(a.pydyn_dir)
     sel = json.loads((SELECTION_DIR / "selection.json").read_text())["files"]
-    engines = [e for e in ("jdyn", "jdyn-octave") if (out / e).is_dir()]
-    pyeng = {"jdyn": "pydyn", "jdyn-octave": "pydyn-octave"}
+    engines = [e for e in VARIANTS if (out / e).is_dir()]
+    pyeng = {"jdyn": "pydyn", "jdyn-octave": "pydyn-octave", "jdyn-nocache": "pydyn"}
     rows = []
     for c in sel:
         r = {"octave": _load(SELECTION_DIR / "octave" / (c["id"] + ".json"))}
@@ -217,7 +220,8 @@ def report(a):
          "`pydyn x` = pydyn's own warm ratio on the same path. A **flag** marks a file where JDyn's warm ratio is below half of "
          "pydyn's: such a file likely has an avoidable cost (cross-check rule).", ""]
     titles = {"jdyn": "JDyn's default path (default arithmetic, Dynare's bugs corrected): what users run",
-              "jdyn-octave": "JDyn in Octave mode (JDYN_OCTAVE_EXACT=1), Dynare's bugs reproduced: the acceptance standard"}
+              "jdyn-octave": "JDyn in Octave mode (JDYN_OCTAVE_EXACT=1), Dynare's bugs reproduced: the acceptance standard",
+              "jdyn-nocache": "JDyn's default path without its model cache (JDYN_MODEL_CACHE=0): repeat runs after an edit of the model. pydyn's warm runs do use its own cache, so compare those with the first table"}
     for e in engines:
         pe = pyeng[e]
         L += [f"## {titles[e]}", "", f"| file | Octave cold | Octave warm | load | {e} cold | cold x | {e} warm | warm x | pre (warm) | pydyn cold x | pydyn warm x | JDyn/pydyn warm x | flag |",
@@ -277,7 +281,7 @@ def main(argv=None):
     s.set_defaults(func=prepare)
     r = sub.add_parser("run")
     r.add_argument("--out", default=str(DEFAULT_OUT))
-    r.add_argument("--engines", nargs="+", default=["jdyn", "jdyn-octave"], choices=list(VARIANTS))
+    r.add_argument("--engines", nargs="+", default=list(VARIANTS), choices=list(VARIANTS))
     r.add_argument("--only", nargs="*")
     r.add_argument("--rng", default="octave", choices=["octave", "julia"], help="random numbers of both engines (default: Octave's)")
     r.add_argument("--max-files", type=int, default=0)

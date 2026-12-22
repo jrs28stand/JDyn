@@ -446,6 +446,30 @@ Where Dynare 7.2 has what looks like a bug, JDyn gives the corrected result by d
 - **Evidence**: Dynare 7.2 source (posterior_sampler_initialization.m); no JDyn test records both values yet.
 - **Switch**: `replicate_dynare_bugs=true` reproduces Dynare; `false` (the default) corrects it.
 
+<a id="dynare-bug-mh-recover-several-saved-files"></a>
+### `mh-recover-several-saved-files`: mh_recover: goes on in the wrong file when several files of a chain were saved
+
+- **Dynare 7.2** (posterior_sampler_initialization.m): posterior_sampler_initialization.m (l. 540 and 553) moves NewFile on only when the number of files saved equals it. When the crashed run had saved two or more files of a chain, the recovered draws overwrite the first of them with other draws, the last files are never written and the estimation stops because files are missing; repeating mh_recover cannot finish.
+- **JDyn by default**: goes on after the last file saved, so the recovered files are those of an uninterrupted run.
+- **Evidence**: test/test_bugs3.jl (pydyn's cases): every file equals the uninterrupted chain's; replicated files equal Octave's; Jacob's ruling, 22 Dec 2026 (pydyn has the same id).
+- **Switch**: `replicate_dynare_bugs=true` reproduces Dynare; `false` (the default) corrects it.
+
+<a id="dynare-bug-pac-evaluate-growth-sign"></a>
+### `pac-evaluate-growth-sign`: PAC evaluate.m: sign of negative growth coefficients
+
+- **Dynare 7.2** (print_expectations.m): print_expectations.m (l. 400-414, 461-475) prints a negative coefficient of a growth term with its sign and then subtracts it (0.5*x--0.3*y), and drops the sign of a first coefficient of -1, in the +<model>/+pac_expectations/+<name>/evaluate.m it generates. The model's solution is not affected.
+- **JDyn by default**: each term has its own sign.
+- **Evidence**: test/test_bugs3.jl (the generated text, both modes, against Dynare 7.2 under Octave; corrected: the value of the growth expression); Jacob's ruling, 22 Dec 2026.
+- **Switch**: `replicate_dynare_bugs=true` reproduces Dynare; `false` (the default) corrects it.
+
+<a id="dynare-bug-pac-evaluate-growth-lag"></a>
+### `pac-evaluate-growth-lag`: PAC evaluate.m: lag of growth variables that have an auxiliary variable
+
+- **Dynare 7.2** (rewrite_aux_variable.m, print_expectations.m): print_expectations.m, through rewrite_aux_variable.m (l. 29), shifts a lagged growth variable that has an auxiliary variable by orig_lead_lag - 1 and ignores the lag stored with the term: x1(-1) becomes x1.lag(2) in the generated evaluate.m. The model's solution is not affected.
+- **JDyn by default**: the lag of the growth term.
+- **Evidence**: test/test_bugs3.jl (as pac-evaluate-growth-sign); Jacob's ruling, 22 Dec 2026.
+- **Switch**: `replicate_dynare_bugs=true` reproduces Dynare; `false` (the default) corrects it.
+
 <a id="dynare-bug-mh-posterior-draws-index"></a>
 ### `mh-posterior-draws-index`: select_posterior_draws: pdraws(i,1) where pdraws(linee,1) is meant
 
