@@ -164,33 +164,24 @@ function _mcmc_block!(ws, m::Model, est::Estimation, mode, vl, seed)
             end
             init_prev = (!load_mh && _est_flag(get(o, "mh_initialize_from_previous_mcmc.status", false))) ?
                         _previous_mcmc_init(est, Int(o["mh_nblck"]); replicate_dynare_bugs=bugs) : nothing
-            jcov = String(get(o, "mcmc_jumping_covariance", "hessian"))
-            spec = _kv_dict(_estopt(est, "posterior_sampler_options", nothing))
-            plain = method == RWMH && kind == :julia && previous === nothing && init_prev === nothing && jcov == "hessian" && mode isa ModeResult &&
-                    mode.inv_hessian !== nothing && _tune_target(o) === nothing && get(spec, "proposal_distribution", "rand_multivariate_normal") == "rand_multivariate_normal" &&
-                    !_est_flag(get(spec, "use_mh_covariance_matrix", 0)) && !haskey(spec, "scale_file")
             plan = nothing
             if load_mh && replic > 0
                 plan = mh_prepare_load!(est, rec, replic, rec.nblck, max_nruns, method)
             end
-            if plain          # the default sampler with Julia's generators: JDyn's original chains (sample_posterior)
-                mc = sample_posterior(est; mode=mode, seed=seed, replicate_dynare_bugs=bugs)
-                js, base = JDynCore.jscale(est)
-                mc.info[:method] = RWMH; mc.info[:jscale_vector] = js; mc.info[:jscale] = base
-                mc.info[:proposal_chol] = Matrix(cholesky(Symmetric(Matrix{Float64}(mode.inv_hessian))).U)
-            else
-                snapshots = replic == 0 ? nothing : plan === nothing ? takes(1, 1, replic) : [s[3] for s in plan.segs] |> cumsum
-                # estimated initial states: posterior_sampler_initialization.m draws them with the global stream (the workspace's)
-                mc = sample_mcmc(est; mode=mode, previous=previous, seed=sd, rng=kind, snapshots=snapshots, replicate_dynare_bugs=bugs,
-                                 init_prev=init_prev, nblocks=init_prev === nothing ? nothing : init_prev.nblck,
-                                 init_stream=(kind == :octave && !isempty(est.groups.i)) ? dynare_rng(ws) : nothing)
-                # Dynare's chains draw from the global stream (re-seeded for each block): what follows the sampler (the sub-sample of draws,
-                # the forecast shocks of the posterior stage) continues from the state the last chain ended in
-                g = dynare_rng(ws)
-                if kind == :octave && g isa OctaveRNG && !isempty(get(mc.info, :last_seeds, ChainSeeds[]))
-                    ls = mc.info[:last_seeds][end]
-                    octave_set_state!(g.u, ls.unifor); octave_set_state!(g.n, ls.normal)
-                end
+            # One sampler for both generator kinds: the chains are stepped draw by draw and the generator state is saved with each
+            # MH file, so that load_mh_file and mh_recover continue the same stream (sample_posterior draws each chain's normals in
+            # one block and saves no state).
+            snapshots = replic == 0 ? nothing : plan === nothing ? takes(1, 1, replic) : [s[3] for s in plan.segs] |> cumsum
+            # estimated initial states: posterior_sampler_initialization.m draws them with the global stream (the workspace's)
+            mc = sample_mcmc(est; mode=mode, previous=previous, seed=sd, rng=kind, snapshots=snapshots, replicate_dynare_bugs=bugs,
+                             init_prev=init_prev, nblocks=init_prev === nothing ? nothing : init_prev.nblck,
+                             init_stream=(kind == :octave && !isempty(est.groups.i)) ? dynare_rng(ws) : nothing)
+            # Dynare's chains draw from the global stream (re-seeded for each block): what follows the sampler (the sub-sample of draws,
+            # the forecast shocks of the posterior stage) continues from the state the last chain ended in
+            g = dynare_rng(ws)
+            if kind == :octave && g isa OctaveRNG && !isempty(get(mc.info, :last_seeds, ChainSeeds[]))
+                ls = mc.info[:last_seeds][end]
+                octave_set_state!(g.u, ls.unifor); octave_set_state!(g.n, ls.normal)
             end
             if replic > 0
                 try
