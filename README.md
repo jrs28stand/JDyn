@@ -22,13 +22,15 @@ against Dynare 7.2; the Kalman smoother and shock decompositions are not yet. Se
 2. JDyn runs the statements in order. MATLAB lines in the `.mod` file (calibration code, loops,
    `set_param_value`, `M_.params(i) = ...`, helper functions, `_steadystate.m` files) go through a
    MATLAB-subset interpreter. Code it cannot follow is refused with an error when it could change the
-   model, and skipped with a warning otherwise; it never silently gives a different calibration.
+   model, and skipped with a warning otherwise; it never silently gives a different calibration. Common Dynare functions work there
+   (`simult_`, `forecasts.run`, `sample_hp_filter`, `lyapunov_symm`, `<model>.epilogue_dynamic`, ...: docs/CAPABILITIES.md), and
+   `options_` reads as it would in Dynare at that line, defaults included.
 3. The numerical work (steady state, QZ-based first-order solution as Dynare's `dyn_first_order_solver`,
    Lyapunov-based moments) is in Julia. Orders 2 and 3 use Dynare's own C++ k-order library (see below).
 
 ## Requirements
 
-- Julia 1.11 or later (tested with 1.12). JDyn is two packages in this repository, `JDynCore` (all of the code) and `JDyn` (a thin wrapper that
+- Julia 1.11 or later (tested with 1.12). JDyn is three packages in this repository: `JDynCore` (all of the code), `JDynWarm` (compiled methods only) and `JDyn` (a thin wrapper that
   re-exports it); the split needs `[sources]` in `Project.toml`, which Julia 1.10 does not read. See "Install" below.
 - The Dynare 7.2 preprocessor, built from the Dynare 7.2 sources without Octave or MATLAB:
 

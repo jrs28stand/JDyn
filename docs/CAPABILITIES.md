@@ -117,6 +117,8 @@ and 317 within their tolerance class; 0 partial, 0 refused, 0 wrong; 60 dynare-f
 |---|---|---|
 | Believed Dynare bugs corrected by default, reproduced with `replicate_dynare_bugs=true` | `test/test_dynare_bugs.jl` | list and per-bug evidence: README, "Dynare 7.2 bugs" |
 | Octave mode (`JDYN_OCTAVE_EXACT=1`): Octave's arithmetic in the solution and likelihood paths | `test/test_fidelity1.jl`, `test/test_o2.jl` | the accepted run used it; bit-identical files are 317 of 634, not all |
+| `options_` read by MATLAB lines, under `dynare()`: Dynare 7.2's defaults, what the commands so far set, the file's own assignments (`JDynCore.live_options(ws)` shows it) | `test/test_dynare_functions.jl`; `JDYN_CHECK_OPTIONS=1` makes the acceptance worker compare it with Dynare's final `options_` | a field Dynare sets inside a command and JDyn does not know is refused when read (`options_.occbin.*` details, sampler options) |
+| Dynare functions called from MATLAB lines: `simult_`, `forecasts.run`, `sample_hp_filter`, `sample_autocovariance`, `lyapunov_symm`, `identification.get_minimal_state_representation`, `occbin.unpack_simulations`, `<model>.epilogue_dynamic`/`epilogue_static`, `<model>.var_expectations.<name>.evaluate` and `pac_expectations`, `k_order_simul`, `search` | `test/test_dynare_functions.jl` (Octave references: `test/ref_funcs/make_refs.sh`) | `forecasts.run` with `prefilter` or `varexo_det` from a MATLAB line, and `lyapunov_symm` with `method = 2`, are refused |
 | Refusal of options JDyn does not honour (never silently ignored) | `test/test_option_policy.jl`, `test/test_toolbox_refusals.jl` | the policy covers statement options; `options_` fields set from MATLAB code are not all checked by these tests |
 
 ## Excluded or refused
