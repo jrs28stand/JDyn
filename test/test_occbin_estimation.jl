@@ -80,13 +80,11 @@ end
     # periods where two self-consistent regimes have likelihoods within 2e-15 of each other (the second constraint expected
     # to bind until period 113 or 116, 91 or 95, ...): both programs combine the two densities (kalman_update_engine.m), so the
     # likelihood is the same; which regime is reported is decided by the strict `<` between the two values, i.e. by rounding
-    ties = Dict(("rbc", 1) => [50], ("rbc", 2) => [53, 54])
-    # OPEN (3 Dec, Jacob: recorded as open, no tolerance changed): after fidelity1's arithmetic changes (Octave-order products
-    # in the filters) the reported regimes moved at these tie periods: ("rbc", 1) now agrees with Dynare everywhere, ("rbc", 2)
-    # differs at [50, 53] instead of [53, 54]. The likelihoods still match. The outcome also depends on what ran before in the
-    # process (the smoother test below gave [50] in the full suite and [] alone), so a mismatch is reported as broken and a
-    # match as a pass. To be settled by a first-divergence trace (§18).
-    OPEN_TIES = Set([("rbc", 1), ("rbc", 2)])
+    # Settled 22 Dec by replaying the same code with other BLAS kernels (OPENBLAS_CORETYPE): with Haswell's the reported regimes differ from
+    # Dynare's at [51, 53] of ("rbc", 3) only, with SkylakeX's at [50, 53] of ("rbc", 2) only, in Octave mode as in the default one, and the
+    # likelihood agrees with Dynare's to 4e-13 in every case. So the processor decides which side of a tie is reported, and the test asserts
+    # that a difference can only be at one of the tie periods of the rbc cases.
+    TIE_PERIODS = Dict("rbc" => [50, 51, 53, 54])
     for (case, mod, ks) in CASES
         r = oref("occest_$(case)_lik")
         est = oest(mod, r)
@@ -104,11 +102,7 @@ end
             dyn = dregimes(r["pkf_regimes_$k"])
             T = length(res.regimes)
             diff = [t for t in 1:T if res.regimes[t] != dyn[t]]
-            if (case, k) in OPEN_TIES && diff != get(ties, (case, k), Int[])
-                @test_broken diff == get(ties, (case, k), Int[])     # OPEN (3 Dec): see the comment at OPEN_TIES
-            else
-                @test diff == get(ties, (case, k), Int[])
-            end
+            @test diff ⊆ get(TIE_PERIODS, case, Int[])
             for t in diff      # the tie concerns the start of the last regime of the second constraint only
                 @test res.regimes[t][1] == dyn[t][1] && res.regimes[t][2][1] == dyn[t][2][1]
             end
