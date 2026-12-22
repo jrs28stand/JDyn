@@ -17,7 +17,7 @@ if "--renumber" in sys.argv:
     body = "".join(out)
     open(path, "w").write(head + sep + body)
     print("MAP", " ".join(f"{o}->{n}" for o, n in mapping.items() if o != n))
-codes = ["EQUIV-W", "EQUIV-U", "EXACT", "SUBST", "IGNORED", "REFUSED", "UNREACHED", "R3", "NOT-EXAMINED", "extension"]
+codes = ["EQUIV-W", "EQUIV-U", "EXACT", "FIXED", "SUBST", "IGNORED", "REFUSED", "UNREACHED", "R3", "NOT-EXAMINED", "extension"]
 counts, which = {}, {}
 for line in body.splitlines():
     m = re.match(r"^\| (\d+) \|", line)
