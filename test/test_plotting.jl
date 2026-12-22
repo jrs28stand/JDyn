@@ -104,7 +104,9 @@ end
     @test count("<polyline", svg) == 6 && occursin("Orthogonalized shock to e", svg)
     @test occursin(">y</text>", svg) && occursin(">h</text>", svg)
     @test_throws ArgumentError plot_irfs(m; outdir=d, format="png")          # needs Plots
-    @test_throws ArgumentError plot_irfs(m; outdir=d, backend=:plots)        # extension not loaded here
+    if Base.get_extension(JDyn, :JDynPlotsExt) === nothing                   # a test file run earlier in this process may have loaded Plots
+        @test_throws ArgumentError plot_irfs(m; outdir=d, backend=:plots)
+    end
     # default folder is <model folder>/<name>/graphs, as Dynare's <dname>/graphs
     res = plot_irfs(m; periods=5, shocks=["e"])
     @test dirname(res.files[1]) == joinpath(m.mod_dir, "example1", "graphs")
