@@ -1,0 +1,46 @@
+{
+ "status": "ok",
+ "process_wall_s": 15.148466348648071,
+ "warm": [
+  {
+   "call_s": 1.102539971,
+   "pre_s": 0.018470227,
+   "compute_s": 1.084069744
+  },
+  {
+   "call_s": 1.096804155,
+   "pre_s": 0.019577708,
+   "compute_s": 1.0772264470000001
+  },
+  {
+   "call_s": 1.06070414,
+   "pre_s": 0.020092799,
+   "compute_s": 1.040611341
+  },
+  {
+   "call_s": 1.01508046,
+   "pre_s": 0.02039099,
+   "compute_s": 0.9946894700000001
+  },
+  {
+   "call_s": 1.100809618,
+   "pre_s": 0.020075773,
+   "compute_s": 1.080733845
+  }
+ ],
+ "load_s": 4.737685918807983,
+ "import_s": 4.737685918807983,
+ "octave_exact": true,
+ "replicate_dynare_bugs": true,
+ "rng": "octave",
+ "julia_threads": 1,
+ "cold": {
+  "call_s": 4.787983952,
+  "pre_s": 0.038217575,
+  "compute_s": 4.749766377
+ },
+ "id": "deterministic_simulations/pfwee_homotopy_linearization",
+ "engine": "jdyn-octave",
+ "loadavg_before": 1.0595703125,
+ "finished": "2026-12-22 22:16:03"
+}

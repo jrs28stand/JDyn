@@ -1,0 +1,46 @@
+{
+ "status": "ok",
+ "process_wall_s": 52.4094774723053,
+ "warm": [
+  {
+   "call_s": 7.164575416,
+   "pre_s": 0.04785269,
+   "compute_s": 7.116722726
+  },
+  {
+   "call_s": 7.906997462,
+   "pre_s": 0.045898253,
+   "compute_s": 7.861099209
+  },
+  {
+   "call_s": 6.875185479,
+   "pre_s": 0.046121887,
+   "compute_s": 6.829063592
+  },
+  {
+   "call_s": 7.545643925,
+   "pre_s": 0.048209833,
+   "compute_s": 7.497434092000001
+  },
+  {
+   "call_s": 7.648388272,
+   "pre_s": 0.043430511,
+   "compute_s": 7.604957761
+  }
+ ],
+ "load_s": 4.8328399658203125,
+ "import_s": 4.8328399658203125,
+ "octave_exact": false,
+ "replicate_dynare_bugs": false,
+ "rng": "octave",
+ "julia_threads": 1,
+ "cold": {
+  "call_s": 10.185281824,
+  "pre_s": 0.046013342,
+  "compute_s": 10.139268482
+ },
+ "id": "identification/correlated_errors/fs2000_corr",
+ "engine": "jdyn-nocache",
+ "loadavg_before": 1.013671875,
+ "finished": "2026-12-22 21:57:09"
+}

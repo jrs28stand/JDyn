@@ -1,0 +1,46 @@
+{
+ "status": "ok",
+ "process_wall_s": 52.307477712631226,
+ "warm": [
+  {
+   "call_s": 7.909937925,
+   "pre_s": 0.011700069,
+   "compute_s": 7.898237856000001
+  },
+  {
+   "call_s": 7.468367224,
+   "pre_s": 0.012705477,
+   "compute_s": 7.455661747
+  },
+  {
+   "call_s": 7.947326828,
+   "pre_s": 0.013834132,
+   "compute_s": 7.933492695999999
+  },
+  {
+   "call_s": 7.219582215,
+   "pre_s": 0.010753821,
+   "compute_s": 7.208828394
+  },
+  {
+   "call_s": 7.839623578,
+   "pre_s": 0.012451103,
+   "compute_s": 7.827172475
+  }
+ ],
+ "load_s": 4.468601942062378,
+ "import_s": 4.468601942062378,
+ "octave_exact": false,
+ "replicate_dynare_bugs": false,
+ "rng": "octave",
+ "julia_threads": 1,
+ "cold": {
+  "call_s": 9.196435885,
+  "pre_s": 0.012702863,
+  "compute_s": 9.183733022
+ },
+ "id": "estimation/hssmc/dsge_base_hssmc",
+ "engine": "jdyn-nocache",
+ "loadavg_before": 1.0,
+ "finished": "2026-12-22 21:08:06"
+}

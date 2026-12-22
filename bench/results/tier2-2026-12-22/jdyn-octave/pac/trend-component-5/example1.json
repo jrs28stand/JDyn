@@ -1,0 +1,46 @@
+{
+ "status": "ok",
+ "process_wall_s": 9.255608320236206,
+ "warm": [
+  {
+   "call_s": 0.407866837,
+   "pre_s": 0.093045398,
+   "compute_s": 0.314821439
+  },
+  {
+   "call_s": 0.369858024,
+   "pre_s": 0.038576154,
+   "compute_s": 0.33128187
+  },
+  {
+   "call_s": 0.368134964,
+   "pre_s": 0.036217505,
+   "compute_s": 0.331917459
+  },
+  {
+   "call_s": 0.364525847,
+   "pre_s": 0.036885155,
+   "compute_s": 0.327640692
+  },
+  {
+   "call_s": 0.360185491,
+   "pre_s": 0.035104452,
+   "compute_s": 0.325081039
+  }
+ ],
+ "load_s": 4.758843898773193,
+ "import_s": 4.758843898773193,
+ "octave_exact": true,
+ "replicate_dynare_bugs": true,
+ "rng": "octave",
+ "julia_threads": 1,
+ "cold": {
+  "call_s": 2.3744185,
+  "pre_s": 0.062891706,
+  "compute_s": 2.311526794
+ },
+ "id": "pac/trend-component-5/example1",
+ "engine": "jdyn-octave",
+ "loadavg_before": 0.7109375,
+ "finished": "2026-12-22 20:47:17"
+}

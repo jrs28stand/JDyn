@@ -1,0 +1,46 @@
+{
+ "status": "ok",
+ "process_wall_s": 16.669523239135742,
+ "warm": [
+  {
+   "call_s": 1.491500045,
+   "pre_s": 0.015952876,
+   "compute_s": 1.475547169
+  },
+  {
+   "call_s": 1.661439729,
+   "pre_s": 0.016518773,
+   "compute_s": 1.644920956
+  },
+  {
+   "call_s": 1.64428132,
+   "pre_s": 0.019059236,
+   "compute_s": 1.625222084
+  },
+  {
+   "call_s": 1.583434353,
+   "pre_s": 0.017080488,
+   "compute_s": 1.566353865
+  },
+  {
+   "call_s": 1.587835452,
+   "pre_s": 0.019759346,
+   "compute_s": 1.568076106
+  }
+ ],
+ "load_s": 4.750236988067627,
+ "import_s": 4.750236988067627,
+ "octave_exact": false,
+ "replicate_dynare_bugs": false,
+ "rng": "octave",
+ "julia_threads": 1,
+ "cold": {
+  "call_s": 3.675108507,
+  "pre_s": 0.018761847,
+  "compute_s": 3.65634666
+ },
+ "id": "occbin/filter/NKM_0_std_shocks",
+ "engine": "jdyn",
+ "loadavg_before": 1.00439453125,
+ "finished": "2026-12-22 22:06:47"
+}

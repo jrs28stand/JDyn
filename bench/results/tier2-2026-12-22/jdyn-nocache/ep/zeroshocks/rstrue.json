@@ -1,0 +1,31 @@
+{
+ "status": "ok",
+ "process_wall_s": 239.07983922958374,
+ "warm": [
+  {
+   "call_s": 75.335127657,
+   "pre_s": 0.031552958,
+   "compute_s": 75.303574699
+  },
+  {
+   "call_s": 77.039595908,
+   "pre_s": 0.037374546,
+   "compute_s": 77.002221362
+  }
+ ],
+ "load_s": 4.357445955276489,
+ "import_s": 4.357445955276489,
+ "octave_exact": false,
+ "replicate_dynare_bugs": false,
+ "rng": "octave",
+ "julia_threads": 1,
+ "cold": {
+  "call_s": 82.144018308,
+  "pre_s": 0.029356831,
+  "compute_s": 82.114661477
+ },
+ "id": "ep/zeroshocks/rstrue",
+ "engine": "jdyn-nocache",
+ "loadavg_before": 1.04931640625,
+ "finished": "2026-12-22 21:50:26"
+}

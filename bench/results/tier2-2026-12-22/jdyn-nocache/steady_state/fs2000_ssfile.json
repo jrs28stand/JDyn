@@ -1,0 +1,46 @@
+{
+ "status": "ok",
+ "process_wall_s": 10.817038536071777,
+ "warm": [
+  {
+   "call_s": 0.591393332,
+   "pre_s": 0.010774908,
+   "compute_s": 0.580618424
+  },
+  {
+   "call_s": 0.632154968,
+   "pre_s": 0.012508303,
+   "compute_s": 0.619646665
+  },
+  {
+   "call_s": 1.087130372,
+   "pre_s": 0.015268854,
+   "compute_s": 1.071861518
+  },
+  {
+   "call_s": 0.606374788,
+   "pre_s": 0.016233881,
+   "compute_s": 0.590140907
+  },
+  {
+   "call_s": 0.601346457,
+   "pre_s": 0.013218332,
+   "compute_s": 0.588128125
+  }
+ ],
+ "load_s": 4.559401035308838,
+ "import_s": 4.559401035308838,
+ "octave_exact": false,
+ "replicate_dynare_bugs": false,
+ "rng": "octave",
+ "julia_threads": 1,
+ "cold": {
+  "call_s": 2.491325655,
+  "pre_s": 0.010969457,
+  "compute_s": 2.480356198
+ },
+ "id": "steady_state/fs2000_ssfile",
+ "engine": "jdyn-nocache",
+ "loadavg_before": 1.3134765625,
+ "finished": "2026-12-22 22:19:41"
+}

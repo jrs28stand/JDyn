@@ -1,0 +1,46 @@
+{
+ "status": "ok",
+ "process_wall_s": 22.36807131767273,
+ "warm": [
+  {
+   "call_s": 1.948325605,
+   "pre_s": 0.01618275,
+   "compute_s": 1.932142855
+  },
+  {
+   "call_s": 2.512151658,
+   "pre_s": 0.579394573,
+   "compute_s": 1.932757085
+  },
+  {
+   "call_s": 2.056100353,
+   "pre_s": 0.016546418,
+   "compute_s": 2.0395539350000003
+  },
+  {
+   "call_s": 2.474382295,
+   "pre_s": 0.01634182,
+   "compute_s": 2.458040475
+  },
+  {
+   "call_s": 2.056728363,
+   "pre_s": 0.015874105,
+   "compute_s": 2.040854258
+  }
+ ],
+ "load_s": 4.565354108810425,
+ "import_s": 4.565354108810425,
+ "octave_exact": false,
+ "replicate_dynare_bugs": false,
+ "rng": "octave",
+ "julia_threads": 1,
+ "cold": {
+  "call_s": 6.495746998,
+  "pre_s": 0.02397597,
+  "compute_s": 6.471771028
+ },
+ "id": "occbin/model_irrcap_twoconstraints/dynrbc",
+ "engine": "jdyn-nocache",
+ "loadavg_before": 1.0,
+ "finished": "2026-12-22 22:08:29"
+}

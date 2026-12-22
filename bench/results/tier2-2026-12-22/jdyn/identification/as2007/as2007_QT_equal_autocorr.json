@@ -1,0 +1,46 @@
+{
+ "status": "ok",
+ "process_wall_s": 10.579616069793701,
+ "warm": [
+  {
+   "call_s": 0.459459301,
+   "pre_s": 0.016399844,
+   "compute_s": 0.443059457
+  },
+  {
+   "call_s": 0.448599457,
+   "pre_s": 0.011786306,
+   "compute_s": 0.43681315099999996
+  },
+  {
+   "call_s": 0.446836286,
+   "pre_s": 0.012219971,
+   "compute_s": 0.43461631500000003
+  },
+  {
+   "call_s": 0.395157455,
+   "pre_s": 0.009757248,
+   "compute_s": 0.385400207
+  },
+  {
+   "call_s": 0.448251343,
+   "pre_s": 0.012013153,
+   "compute_s": 0.43623819
+  }
+ ],
+ "load_s": 5.000810861587524,
+ "import_s": 5.000810861587524,
+ "octave_exact": false,
+ "replicate_dynare_bugs": false,
+ "rng": "octave",
+ "julia_threads": 1,
+ "cold": {
+  "call_s": 3.112710032,
+  "pre_s": 0.010148435,
+  "compute_s": 3.102561597
+ },
+ "id": "identification/as2007/as2007_QT_equal_autocorr",
+ "engine": "jdyn",
+ "loadavg_before": 1.0029296875,
+ "finished": "2026-12-22 21:54:19"
+}

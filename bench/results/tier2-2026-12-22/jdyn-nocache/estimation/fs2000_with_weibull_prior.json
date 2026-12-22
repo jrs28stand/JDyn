@@ -1,0 +1,46 @@
+{
+ "status": "ok",
+ "process_wall_s": 43.58324432373047,
+ "warm": [
+  {
+   "call_s": 5.310597727,
+   "pre_s": 0.012671905,
+   "compute_s": 5.297925822
+  },
+  {
+   "call_s": 5.068425461,
+   "pre_s": 0.013784591,
+   "compute_s": 5.05464087
+  },
+  {
+   "call_s": 5.243927398,
+   "pre_s": 0.013724288,
+   "compute_s": 5.230203110000001
+  },
+  {
+   "call_s": 5.697915139,
+   "pre_s": 0.012465347,
+   "compute_s": 5.685449792
+  },
+  {
+   "call_s": 5.954196109,
+   "pre_s": 0.013513529,
+   "compute_s": 5.94068258
+  }
+ ],
+ "load_s": 4.457345008850098,
+ "import_s": 4.457345008850098,
+ "octave_exact": false,
+ "replicate_dynare_bugs": false,
+ "rng": "octave",
+ "julia_threads": 1,
+ "cold": {
+  "call_s": 11.59176366,
+  "pre_s": 0.013260375,
+  "compute_s": 11.578503285
+ },
+ "id": "estimation/fs2000_with_weibull_prior",
+ "engine": "jdyn-nocache",
+ "loadavg_before": 1.001953125,
+ "finished": "2026-12-22 21:05:26"
+}

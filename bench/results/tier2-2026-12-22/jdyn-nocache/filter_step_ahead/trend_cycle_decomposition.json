@@ -1,0 +1,46 @@
+{
+ "status": "ok",
+ "process_wall_s": 22.950775861740112,
+ "warm": [
+  {
+   "call_s": 1.853400468,
+   "pre_s": 0.004910592,
+   "compute_s": 1.848489876
+  },
+  {
+   "call_s": 1.792930085,
+   "pre_s": 0.006621318,
+   "compute_s": 1.786308767
+  },
+  {
+   "call_s": 1.775210708,
+   "pre_s": 0.006653955,
+   "compute_s": 1.768556753
+  },
+  {
+   "call_s": 1.87364748,
+   "pre_s": 0.006605686,
+   "compute_s": 1.867041794
+  },
+  {
+   "call_s": 1.770958335,
+   "pre_s": 0.006675871,
+   "compute_s": 1.7642824639999999
+  }
+ ],
+ "load_s": 4.37861704826355,
+ "import_s": 4.37861704826355,
+ "octave_exact": false,
+ "replicate_dynare_bugs": false,
+ "rng": "octave",
+ "julia_threads": 1,
+ "cold": {
+  "call_s": 9.243669631,
+  "pre_s": 0.007416766,
+  "compute_s": 9.236252864999999
+ },
+ "id": "filter_step_ahead/trend_cycle_decomposition",
+ "engine": "jdyn-nocache",
+ "loadavg_before": 1.0615234375,
+ "finished": "2026-12-22 21:58:58"
+}
