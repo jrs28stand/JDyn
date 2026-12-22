@@ -55,6 +55,7 @@ st_julia() {
   tar -xjf micromamba-2.9.0-0.tar.bz2
   MAMBA_ROOT_PREFIX=$JL/mamba ./bin/micromamba create -y -q -p "$JL/env" -c conda-forge "julia=1.12.7"
   cat > "$JL/env.sh" <<EOF
+unset OPENBLAS_CORETYPE OPENBLAS_L2_SIZE        # cloud containers set these to an older processor type, which changes last digits and speed
 export PATH=$JL/env/bin:\$PATH
 export JULIA_PKG_USE_CLI_GIT=true
 export JULIA_HEAP_SIZE_HINT=1500M GKSwstype=100
