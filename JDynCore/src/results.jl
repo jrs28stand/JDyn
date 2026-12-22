@@ -143,6 +143,10 @@ function build_options(m::Model)
     O.impulse_responses = MStruct(["plot_threshold" => 1e-10])
     O.qz_criterium = zeros(0, 0)                      # Dynare: empty until a command selects it
     O.logged_steady_state = 0.0                       # set by stoch_simul(loglinear), see `_undo_logged_ss!`
+    if !isempty(m.varobs)                             # VarobsStatement::writeOutput
+        O.varobs = _cellcol(m.varobs)
+        O.varobs_id = ret(reshape(Float64[m.ie[v] for v in m.varobs], 1, :))
+    end
     _pf_model_is_linear(m) && (O.linear = 1.0)        # model(linear): the model block sets options_.linear = true
     for k in keys(m.matlab_options)
         O[k] = m.matlab_options[k]
@@ -1132,6 +1136,7 @@ function _dynare(modfile::AbstractString, @nospecialize(output), @nospecialize(s
         ws.state[:modfile] = abspath(modfile)
         _install_estimation_globals!(ws)
         m.session.host.M.results = ws.M_
+        m.session.host.options.results = ws.options_
         m.session.host.oo.results = ws.oo_          # MATLAB lines of the file see (and write) this oo_
         _pf_register_host!(ws)                      # perfect_foresight_solver(M_, options_, oo_) & co. (src/pf_functions.jl)
         ws.state[:plots] = plots; ws.state[:plots_backend] = plots_backend
@@ -1153,6 +1158,7 @@ function _dynare(modfile::AbstractString, @nospecialize(output), @nospecialize(s
     end
     ws = wsref[]
     m.session.host.M.results = nothing
+    m.session.host.options.results = nothing
     m.session.host.oo.results = nothing             # the struct now belongs to the workspace alone
     _apply_matlab_options!(ws)
     # M_ as the driver leaves it at the end of the file (declarations, final calibration); histval kept
@@ -1315,6 +1321,7 @@ function _run_in_place_!(ws, st, nss, shocks, rng)
         Base.invokelatest(_perfect_foresight_wee_setup!, ws)
     elseif kind == "perfect_foresight_with_expectation_errors_solver"
         Base.invokelatest(_perfect_foresight_wee!, ws)
+        _simulated_series!(ws)                    # [oo_, Simulated_time_series] = perfect_foresight_with_expectation_errors_solver(...)
     elseif kind == "ramsey_policy"
         Base.invokelatest(ramsey_policy!, ws, String.(get_or(st, "symbol_list", String[])); rng=rng)
     elseif kind == "discretionary_policy"

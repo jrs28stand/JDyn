@@ -154,6 +154,7 @@ include("identification.jl")
 include("analytic_derivation.jl")
 include("fmincon_octave.jl")
 include("matlab_driver.jl")
+include("dynare_functions.jl")
 include("memory.jl")
 
 export release!, set_model_cache_size!, model_cache_info, clear_model_cache!, posterior_irf_dsgevar, dsge_var_posterior, endogenous_log_prior, sample_mcmc, sample_smc, set_mcmc_rng!, mode_from_file, mcmc_diagnostics, posterior_irf, posterior_forecast, posterior_subsample, posterior_theoretical_moments,

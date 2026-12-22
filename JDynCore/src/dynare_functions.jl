@@ -1,0 +1,295 @@
+# Dynare functions that .mod files call from their MATLAB lines (ports of the calling conventions; the computations are JDyn's own):
+#
+#     y_ = simult_(M_, options_, y0, dr, ex_, iorder)                                  matlab/simult_.m
+#     forecast = forecasts.run(var_list, M_, options_, oo_, task [, dataset_info])     matlab/+forecasts/run.m
+#     [CheckCO, minns, minSYS] = identification.get_minimal_state_representation(SYS [, derivs_flag])
+#     [hptrend, hpcycle] = sample_hp_filter(y [, s])
+#     oo_ = occbin.unpack_simulations(M_, oo_, options_)
+#     ds = <fname>.epilogue_dynamic(params, ds)      ds = <fname>.epilogue_static(params, ds)
+#     search(variablename [, 'withparamvalues'])                                       cli/search.m
+#
+# As in Dynare the inputs are the arguments (a modified copy of M_, options_ or oo_.dr counts), not the workspace.
+
+_df_opt(O, k, d) = (O isa MStruct && haskey(O, k) && !(O[k] isa AbstractArray && isempty(O[k]))) ? O[k] : d
+_df_flag(O, k) = (v = _df_opt(O, k, false); v isa AbstractArray ? all(!=(0), v) : v == true || v == 1)
+_df_int(O, k, d) = Int(scalar(_df_opt(O, k, d), "options_.$k"))
+function _df_struct(a, i, what, name)
+    a[i] isa MStruct || merr("$what: $name must be a struct")
+    a[i]
+end
+"The endogenous variables of an M_ argument: M_ may be another model's (loaded from its _results.mat file)."
+_df_names(Marg, k) = haskey(Marg, k) && Marg[k] isa Cell ? String[String(x) for x in Marg[k].items] : nothing
+_df_same_model(m, Marg) = (v = _df_names(Marg, "endo_names"); v === nothing || v == m.endo_names)
+"dr.ys as simult_ uses it: in logs under options_.loglinear unless options_.logged_steady_state says that it is already."
+function _df_logged_ys!(dr, m, O)
+    (_df_flag(O, "loglinear") && !_df_flag(O, "logged_steady_state")) || return dr
+    mask = log_mask(m)
+    dr["ys"] = copy(dr["ys"])
+    dr["ys"][mask] = _merge_log.(dr["ys"][mask])
+    dr
+end
+_merge_log(x) = x < 0 ? merr("simult_: the steady state of a logged variable is negative") : _glog_scalar(x)
+_glog_scalar(x) = log(x)
+
+# ---------------------------------------------------------------------------------------------------- simult_
+"""
+simult_.m: the path of the endogenous variables (declaration order, one column per period, the first being `y0`) under the shocks `ex_`
+(one row per period) and the decision rules `dr`, at approximation order `iorder`, with options_.pruning.
+"""
+function _df_simult(m::Model, Marg::MStruct, O::MStruct, y0, drs::MStruct, ex, iorder::Int)
+    same = _df_same_model(m, Marg)
+    n = same ? m.n_endo : length(Marg["endo_names"].items)
+    nx = same ? m.n_exo : Int(scalar(Marg["exo_nbr"], "M_.exo_nbr"))
+    T = size(ex, 1)
+    ml = Int(scalar(_df_opt(Marg, "maximum_lag", Float64(m.info["maximum_lag"])), "M_.maximum_lag"))
+    size(ex, 2) == nx || T == 0 || merr("simult_: ex_ has $(size(ex, 2)) columns, the model has $nx exogenous variables")
+    y0 = Float64.(vec(farr(y0)))
+    length(y0) == n || merr("simult_: y0 has $(length(y0)) elements, the model has $n endogenous variables")
+    same || !_df_flag(O, "loglinear") || throw(Unsupported("simult_ with options_.loglinear and the M_ of another model", "function"))
+    dr = _df_logged_ys!(_dr_dict(drs, same ? m : nothing), m, O)
+    same || (dr["_counts"] = NamedTuple(Symbol(k) => Int(scalar(Marg[k], k)) for k in ("nstatic", "npred", "nboth", "nfwrd")))
+    pruning = _df_flag(O, "pruning")
+    if iorder > 3 || (iorder == 3 && !pruning)
+        _df_int(O, "order", 2.0) == iorder ||
+            merr("The k_order_simul routine requires the specified approximation order to be consistent with the one used for computing the decision rules")
+        return hcat(y0, permutedims(simulate(dr, ex; order=iorder, pruning=pruning, y0=y0)))
+    end
+    1 <= iorder <= 3 || merr("simult_: order $iorder")
+    need = iorder == 1 ? ("ghx", "ghu") : iorder == 2 ? ("ghxx", "ghxu", "ghuu", "ghs2") : ("ghxxx", "ghxxu", "ghxuu", "ghuuu", "ghxss", "ghuss")
+    for k in need
+        haskey(dr, k) || merr("Reference to non-existent field '$k'.")
+    end
+    cols = T + ml                                             # y_ = zeros(size(y0,1), iter+M_.maximum_lag); y_(:,1) = y0
+    if iorder == 1 && isempty(dr["ghx"]) && !isempty(dr["ghu"])        # purely forward: every column is ghu*ex_(i,:)'
+        cols == T || merr("simult_: nonconformant assignment (a purely forward-looking model with maximum_lag = $ml)")
+        return permutedims(simulate(dr, ex; order=1, pruning=false, y0=copy(dr["ys"])))
+    end
+    cols >= 1 || return zeros(n, 0)
+    u = cols - 1 <= T ? ex[1:cols-1, :] : merr("simult_: Index exceeds matrix dimensions (ex_)")
+    hcat(y0, permutedims(simulate(dr, u; order=iorder, pruning=pruning, y0=y0)))
+end
+
+# ---------------------------------------------------------------------------------------------------- forecasts.run
+function _df_series_end(S, v)
+    haskey(S, v) || merr("Reference to non-existent field '$v'.")
+    x = farr(S[v])
+    isempty(x) ? merr("Index exceeds matrix dimensions.") : Float64(x[end])
+end
+"""
+forecasts/run.m on the arguments given. `task` 'simul' starts from M_.endo_histval (or the steady state), 'smoother' from the last smoothed values,
+less the smoother's constant and trend; the trend of the observed variables is added back to the mean.
+"""
+function _df_forecast(ws, vl, Marg::MStruct, O::MStruct, oo::MStruct, task::AbstractString, info)
+    m = ws.model
+    (haskey(oo, "dr") && oo["dr"] isa MStruct && haskey(oo["dr"], "ghx")) ||
+        merr("forecasts.run: the decision rules have not been computed. Did you forget a stoch_simul-command?")
+    prefilter = _df_flag(O, "prefilter")
+    prefilter && info === nothing && merr("forecasts.run: The prefiltering option is not allowed without providing a dataset")
+    prefilter && throw(Unsupported("forecasts.run with prefilter called from a MATLAB line (the forecast option of estimation does it)", "function"))
+    order, pruning, loglinear = _df_int(O, "order", 2.0), _df_flag(O, "pruning"), _df_flag(O, "loglinear")
+    n_exo_det(m) > 0 && throw(Unsupported("forecasts.run called from a MATLAB line in a model with varexo_det (the forecast command does it)", "function"))
+    _df_int(Marg, "maximum_lag", 1.0) <= 1 || throw(Unsupported("forecasts.run with maximum_lag > 1", "function"))
+    vl = isempty(vl) ? m.endo_names[1:orig_endo_nbr(m)] : vl
+    for v in vl
+        haskey(m.ie, v) || merr("$v isn't an endogenous variable")
+    end
+    dr = _dr_dict(oo["dr"], m)
+    ys = dr["ys"]
+    mask = log_mask(m)
+    trend = zeros(length(vl), 0)
+    if task == "simul"
+        horizon = _df_int(O, "periods", 0.0); horizon == 0 && (horizon = 5)
+        hv = _df_opt(Marg, "endo_histval", nothing)
+        y0 = if hv === nothing
+            y = copy(ys); loglinear && !_df_flag(O, "logged_steady_state") && (y[mask] = log.(y[mask])); y
+        else
+            h = Float64.(farr(hv)[:, end]); loglinear ? _log_histval(m, h) : h
+        end
+    elseif task == "smoother"
+        horizon = _df_int(O, "forecast", 0.0)
+        fo = _df_opt(O, "first_obs", 1.0); fo isa AbstractArray && (fo = first(fo))
+        first_obs = fo isa Real && isnan(fo) ? 1 : Int(scalar(fo, "options_.first_obs"))
+        sv = _df_opt(oo, "SmoothedVariables", nothing); sv isa MStruct || merr("Reference to non-existent field 'SmoothedVariables'.")
+        haskey(sv, "Mean") && (sv = sv["Mean"])
+        sm = _df_opt(oo, "Smoother", MStruct())
+        cst, trd = _df_opt(sm, "Constant", MStruct()), _df_opt(sm, "Trend", MStruct())
+        y0 = zeros(m.n_endo)
+        for (i, v) in enumerate(m.endo_names)
+            y0[i] = _df_series_end(sv, v)
+            haskey(cst, v) && (y0[i] = y0[i] - _df_series_end(cst, v) + (loglinear && mask[i] ? log(ys[i]) : ys[i]))
+            haskey(trd, v) && (y0[i] -= _df_series_end(trd, v))
+        end
+        if haskey(sm, "TrendCoeffs")
+            tc = Float64.(vec(farr(sm["TrendCoeffs"])))
+            obs = [v for v in m.varobs if v in vl]
+            if !isempty(obs)
+                gend = _df_opt(O, "nobs", NaN); gend = Float64(gend isa AbstractArray ? last(gend) : gend)
+                isnan(gend) && (gend = Float64(length(farr(sv[m.endo_names[1]]))))
+                trend = zeros(length(vl), horizon + 1)
+                for v in obs
+                    c = tc[length(tc) == m.n_endo ? m.ie[v] : findfirst(==(v), m.varobs)]
+                    k = findfirst(==(v), vl)
+                    trend[k, :] = c .* (first_obs + gend - 1 .+ (0:horizon))
+                end
+            end
+        end
+    else
+        merr("Wrong flag value")
+    end
+    H = haskey(Marg, "H") ? Matrix{Float64}(farr(Marg["H"])) : zeros(0, 0)
+    np = length(m.varobs); size(H) == (np, np) || (H = me_H(m, m.varobs))
+    _df_logged_ys!(dr, m, O)
+    res = _forecast_simul(dr, y0, vl, m; periods=horizon, conf_sig=Float64(scalar(_df_opt(_df_opt(O, "forecasts", MStruct()), "conf_sig", 0.9), "conf_sig")),
+                          order=order, pruning=pruning, Sigma_e=Matrix{Float64}(farr(Marg["Sigma_e"])), H=H, varobs=m.varobs,
+                          replic=_df_int(O, "forecast_replic", 1000.0), draws=nothing, me_draws=nothing, rng=dynare_rng(ws), max_lag=1, xd=nothing)
+    if any(!iszero, trend)
+        bands = !dynare_bug("forecast-hpd-bands-trend", _model_replicate_bugs(m))          # Dynare adds the trend to the mean only
+        for (k, v) in enumerate(vl), D in (res.Mean, (bands ? (res.HPDinf, res.HPDsup, res.HPDinf_ME, res.HPDsup_ME) : ())...)
+            D !== nothing && haskey(D, v) && (D[v] .+= trend[k, 2:end])
+        end
+    end
+    _figs_on(ws) && !_df_flag(O, "nograph") && _emit_figures!(ws, collect(Figure, forecast_figures(m, res)))
+    forecast_struct(res)
+end
+
+# ---------------------------------------------------------------------------------------------------- registration
+function _register_dynare_functions!()
+    bi!("simult_") do I, a, nout
+        length(a) == 6 || merr("Invalid call to simult_")
+        ws = _pfo_ws(I)
+        M, O, dr = _df_struct(a, 1, "simult_", "M_"), _df_struct(a, 2, "simult_", "options_"), _df_struct(a, 4, "simult_", "dr")
+        ret(_df_simult(ws.model, M, O, a[3], dr, Matrix{Float64}(farr(a[5])), Int(scalar(a[6], "iorder"))))
+    end
+    bi!("sample_hp_filter") do I, a, nout
+        _nargs(a, 1, 2, "sample_hp_filter")
+        y = Matrix{Float64}(farr(a[1]))
+        s = length(a) < 2 || isempty(farr(a[2])) ? 1600.0 : Float64(scalar(a[2], "s"))
+        t, c = hp_filter(y, s)
+        Any[ret(t), ret(c)][1:max(nout, 1)]
+    end
+    driver_forecast = get(PKG_FUNCS, "forecasts.run", nothing)
+    PKG_FUNCS["forecasts.run"] = function (I, a, nout)
+        _in_driver(I) && driver_forecast !== nothing && return driver_forecast(I, a, nout)
+        5 <= length(a) <= 6 || merr("Invalid call to forecasts.run")
+        ws = _pfo_ws(I)
+        v = a[1]
+        vl = v isa Cell ? String[String(x) for x in v.items] : v isa AbstractString ? (isempty(v) ? String[] : [String(v)]) : String[]
+        info = length(a) == 6 && a[6] isa MStruct ? a[6] : nothing
+        Any[_df_forecast(ws, vl, _df_struct(a, 2, "forecasts.run", "M_"), _df_struct(a, 3, "forecasts.run", "options_"), _df_struct(a, 4, "forecasts.run", "oo_"), String(a[5]), info)]
+    end
+    PKG_FUNCS["identification.get_minimal_state_representation"] = function (I, a, nout)
+        _nargs(a, 1, 2, "identification.get_minimal_state_representation")
+        S = _df_struct(a, 1, "get_minimal_state_representation", "SYS")
+        derivs = length(a) > 1 && truth(a[2])
+        SYS = Dict{Symbol,Any}(k => Matrix{Float64}(farr(S[String(k)])) for k in (:A, :B, :C, :D))
+        derivs && for k in (:dA, :dB, :dC, :dD); SYS[k] = Float64.(S[String(k)]); end
+        ok, n, R = _id_minimal_state(SYS, derivs)
+        out = MStruct()
+        if ok
+            for k in (derivs ? (:A, :B, :C, :D, :dA, :dB, :dC, :dD) : (:A, :B, :C, :D)); out[String(k)] = ndims(R[k]) == 3 ? R[k] : ret(R[k]); end
+        end
+        Any[ok ? 1.0 : 0.0, ok ? Float64(n) : zeros(0, 0), out][1:max(nout, 1)]
+    end
+    PKG_FUNCS["occbin.unpack_simulations"] = function (I, a, nout)
+        length(a) == 3 || merr("Invalid call to occbin.unpack_simulations")
+        M, oo, O = _df_struct(a, 1, "unpack_simulations", "M_"), deepcopy(_df_struct(a, 2, "unpack_simulations", "oo_")), a[3]
+        occ = oo["occbin"]; sim = occ["simul"]
+        L, P, ys = farr(sim["linear"]), farr(sim["piecewise"]), vec(farr(sim["ys"]))
+        endo = String[String(x) for x in M["endo_names"].items]; exo = String[String(x) for x in M["exo_names"].items]
+        sub(k) = (haskey(occ, k) && occ[k] isa MStruct || (occ[k] = MStruct()); occ[k])
+        for (i, v) in enumerate(endo)
+            sub("endo_linear")[v] = ret(L[:, i:i]); sub("endo_piecewise")[v] = ret(P[:, i:i]); sub("endo_ss")[v] = Float64(ys[i])
+        end
+        np = length(farr(sim["exo_pos"]))
+        if np > 0
+            SH = O isa MStruct ? _getpath(O, "occbin.simul.SHOCKS", nothing) : nothing
+            SH === nothing && throw(Unsupported("occbin.unpack_simulations: options_.occbin.simul.SHOCKS is not known to JDyn", "results"))
+            for i in 1:np; sub("exo")[exo[i]] = ret(farr(SH)[:, i:i]); end
+        end
+        Any[oo]
+    end
+    for (nm, dyn) in (("*.epilogue_dynamic", true), ("*.epilogue_static", false))
+        PKG_FUNCS[nm] = function (I, a, nout)
+            length(a) == 2 && a[2] isa MDseries || merr("Invalid call to $(nm[3:end])")
+            ws = _pfo_ws(I)
+            m = ws.model
+            e = _df_epilogue(ws)
+            p, ds = Float64.(vec(farr(a[1]))), copy_ds(a[2])
+            series = Dict{String,Vector{Float64}}(v => ds.data[:, j] for (j, v) in enumerate(ds.name))
+            S = dyn ? epilogue_dynamic(e, series; params=p, replicate_dynare_bugs=_optb(ws, "replicate_dynare_bugs", false)) : epilogue_static(e, series; params=p)
+            for d in unique(String[d.name for d in e.defs])
+                j = findfirst(==(d), ds.name)
+                haskey(S, d) || continue
+                if j === nothing
+                    ds = ds_merge(ds, MDseries(reshape(S[d], :, 1), [d], [name2tex(d)], ds.dates, [""], Pair{String,Vector{Any}}[]))
+                else
+                    ds.data[:, j] = S[d]
+                end
+            end
+            Any[ds]
+        end
+    end
+    bi!("search") do I, a, nout
+        _df_search(I, a)
+        Any[]
+    end
+    nothing
+end
+"The model's epilogue block, parsed once per run."
+_df_epilogue(ws) = get!(ws.state, :epilogue_block) do
+    epilogue(ws.model)
+end
+
+# ---------------------------------------------------------------------------------------------------- search
+_df_tokens(s) = [m.match for m in eachmatch(r"[A-Za-z_]\w*", s)]
+"The equations of the file as it is written: Dynare's <fname>/model/json/modfile-original.json (lhs, rhs)."
+function _df_original_equations(m::Model)
+    for d in (m.json_dir, joinpath(m.mod_dir, m.name, "model", "json"))
+        f = joinpath(d, "modfile-original.json")
+        isfile(f) && return [(String(e["lhs"]), String(e["rhs"])) for e in JSON.parsefile(f; dicttype=Dict{String,Any})["model"]]
+    end
+    nothing
+end
+"cli/search.m: print the equations where a variable appears, PAC and VAR expectation terms expanded, optionally with the parameters' values."
+function _df_search(I, a)
+    isempty(a) && merr("Provide endogenous variable name as first input argument.")
+    h = _need_host(I); m = h.model
+    eqs = _df_original_equations(m)
+    eqs === nothing && merr("Please use the json option (See the Dynare invocation section in the reference manual).")
+    a[1] isa AbstractString || merr("First input argument must be a string.")
+    v = String(a[1])
+    (haskey(m.ie, v) || haskey(m.ix, v)) || merr("There is no variable named $v!")
+    vals = false
+    if length(a) == 2
+        a[2] isa AbstractString || merr("Second input argument must be a row character array.")
+        a[2] == "withparamvalues" ? (vals = true) : merr("Unknown option $(a[2]).")
+    end
+    length(a) > 2 && merr("Too many input arguments.")
+    S = try semi_M(m) catch; MStruct() end
+    for (lhs, rhs) in eqs
+        (v in _df_tokens(lhs) || v in _df_tokens(rhs)) || continue
+        for (field, kind) in (("pac", "pac"), ("var_expectation", "var"))
+            (_has(S, field) && occursin("$(kind)_expectation(", rhs)) || continue
+            for nm in keys(S[field])
+                call = "$(kind)_expectation(model_name = $nm)"
+                occursin(call, rhs) || continue
+                expr, g = _write_expectations(h, nm, kind, true)
+                L = split(expr, "\n"); L[1] = " + " * L[1]
+                txt = (kind == "pac" ? "\n\t + $g" : "") * join("\n\t" .* L)
+                rhs = replace(rhs, "+" * call => txt)
+            end
+            break
+        end
+        if vals
+            for p in unique(_df_tokens(lhs * " " * rhs))
+                (haskey(m.ip, p) && !isnan(h.params[m.ip[p]])) || continue
+                s = BUILTINS["num2str"](I, Any[h.params[m.ip[p]], 6.0], 1); s isa Vector && (s = s[1])
+                rx = Regex("(?<!\\w)$(p)(?!\\w)")
+                lhs, rhs = replace(lhs, rx => s), replace(rhs, rx => s)
+            end
+        end
+        print("\n", lhs, " = ", rhs, ";\n")
+    end
+    println()
+end
+_register_dynare_functions!()

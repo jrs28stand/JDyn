@@ -13,8 +13,9 @@ mutable struct HostOptions <: HostStruct
     unknown::Set{String}           # fields a Dynare command has overwritten since
     defaults_valid::Bool
     assigned::Set{String}          # fields the MATLAB lines assigned since the workspace last took them over (dynare())
+    results::Any                   # dynare(): the workspace's options_ (an MStruct), which the commands of the file write to; reads see it
 end
-HostOptions(store, unknown, valid) = HostOptions(store, unknown, valid, Set{String}())
+HostOptions(store, unknown, valid) = HostOptions(store, unknown, valid, Set{String}(), nothing)
 mutable struct HostOO <: HostStruct
     session::Any
     results::Any                   # dynare(): the workspace's oo_ (an MStruct), which MATLAB lines read and write
@@ -247,9 +248,89 @@ const OPTION_DEFAULTS = Dict{String,Any}("order" => 2.0, "irf" => 40.0, "periods
     "nomoments" => false, "k_order_solver" => false, "logged_steady_state" => 0.0)
 "Options no Dynare command changes unless it is given them (forget! records that): their default stays valid after a command ran (options_.ar: only stoch_simul(ar=) writes it)."
 const STABLE_DEFAULTS = Set(["ar"])
-field_names(O::HostOptions) = copy(O.store._keys)
+
+# Under dynare() the commands of the file have run where they stand, so options_ is what Dynare's would be at this line: Dynare 7.2's defaults
+# (default_options.json: options_ as its driver leaves it for a model without commands, from an Octave run; the same file as pydyn's), then
+# the workspace's options_ (what the commands were given or set), then what the MATLAB lines assigned since the last command. A field that
+# none of them has is one that Dynare may set inside a command: reading it is "not known", never an empty value.
+const _DYNARE_DEFAULTS = Ref{Union{Nothing,MStruct}}(nothing)
+const _DEFAULTS_FILE = joinpath(@__DIR__, "..", "default_options.json")
+include_dependency(_DEFAULTS_FILE)
+const _DEFAULTS_TEXT = read(_DEFAULTS_FILE, String)
+_default_value(v::Bool) = v
+_default_value(v::Real) = Float64(v)
+_default_value(v::AbstractString) = String(v)
+function _default_value(v::AbstractDict)
+    if !haskey(v, "\$")
+        s = MStruct()
+        for (k, x) in v
+            y = _default_value(x)
+            y === missing || (s[String(k)] = y)
+        end
+        return s
+    end
+    k = v["\$"]
+    k == "s0" && return ""
+    k == "x" && return missing                                   # a struct array: not represented
+    shape = Tuple(Int.(v["shape"]))
+    k == "c" && return Cell(Any[_default_value(x) for x in v["data"]], shape)
+    d = Float64[x isa AbstractString ? parse(Float64, x) : Float64(x) for x in v["data"]]
+    k == "b" ? (length(d) == 1 ? d[1] != 0 : reshape(d .!= 0, shape)) : ret(reshape(d, shape))
+end
+"Dynare 7.2's options_ after the driver of a model without commands (shared: copy before changing)."
+function dynare_default_options()
+    _DYNARE_DEFAULTS[] === nothing && (_DYNARE_DEFAULTS[] = _default_value(JSON.parse(_DEFAULTS_TEXT; dicttype=Dict{String,Any})))
+    _DYNARE_DEFAULTS[]::MStruct
+end
+"Fields of the defaults that belong to the model they were recorded with."
+const _MODEL_OPTIONS = Set(["dirname"])
+_overlay(a, b) = deepcopy(b)
+function _overlay(a::MStruct, b::MStruct)
+    s = MStruct(); s._kind = b._kind
+    for k in keys(a); haskey(b, k) || (s[k] = deepcopy(a[k])); end
+    for k in keys(b); s[k] = haskey(a, k) ? _overlay(a[k], b[k]) : deepcopy(b[k]); end
+    s
+end
+"Structs of options_ that a command leaves for the MATLAB lines in the host's store only (`_sync_host_order!`)."
+const _PUBLISHED_OPTIONS = ("particle", "threads")
+"The value of options_.<name> at this point of the file (dynare() only), or `missing` when nobody has set it."
+function _live_option(O::HostOptions, name)
+    D = dynare_default_options()
+    v = haskey(D, name) && !(name in _MODEL_OPTIONS) ? D[name] : missing
+    haskey(O.results, name) && (v = v === missing ? O.results[name] : _overlay(v, O.results[name]))
+    name in _PUBLISHED_OPTIONS && haskey(O.store, name) && !(name in O.unknown) && (v = v === missing ? O.store[name] : _overlay(v, O.store[name]))
+    name in O.assigned && haskey(O.store, name) && (v = v === missing ? O.store[name] : _overlay(v, O.store[name]))
+    v === missing ? missing : deepcopy(v)
+end
+_live_names(O::HostOptions) = unique(vcat(String[k for k in keys(dynare_default_options()) if !(k in _MODEL_OPTIONS)], collect(String, keys(O.results)),
+                                          String[k for k in O.store._keys if k in O.assigned]))
+"Whether two MATLAB values are the same (NaN equals NaN)."
+function _same_value(x, y)
+    x isa MStruct && y isa MStruct && return Set(keys(x)) == Set(keys(y)) && all(_same_value(x[k], y[k]) for k in keys(x))
+    x isa Cell && y isa Cell && return x.shape == y.shape && all(_same_value(p, q) for (p, q) in zip(x.items, y.items))
+    (x isa AbstractArray) == (y isa AbstractArray) ? isequal(x, y) : false
+end
+"The part of struct `new` that differs from `old`."
+function _struct_changes(new::MStruct, old::MStruct)
+    s = MStruct()
+    for k in keys(new)
+        v = new[k]
+        if haskey(old, k)
+            _same_value(v, old[k]) && continue
+            v isa MStruct && old[k] isa MStruct && (v = _struct_changes(v, old[k]))
+        end
+        s[k] = v
+    end
+    s
+end
+field_names(O::HostOptions) = O.results === nothing ? copy(O.store._keys) : _live_names(O)
 function snapshot(O::HostOptions)
     s = MStruct()
+    if O.results !== nothing
+        for k in _live_names(O); s[k] = _live_option(O, k); end
+        s._kind = "options_"
+        return s
+    end
     for k in O.store._keys
         k in O.unknown || (s[k] = O.store[k])
     end
@@ -258,17 +339,33 @@ function snapshot(O::HostOptions)
 end
 function restore!(O::HostOptions, value)
     (value isa MStruct && value._kind == "options_") || _unsup("replacing options_ by something that is not a copy of options_")
+    if O.results !== nothing                     # only the fields that differ are assignments of the file
+        for k in keys(value)
+            old = _live_option(O, k); v = value[k]
+            old !== missing && _same_value(old, v) && continue
+            v isa MStruct && old isa MStruct && (v = _struct_changes(v, old))
+            cur = get(O.store, k, nothing)
+            set_field!(O, k, v isa MStruct && cur isa MStruct ? _overlay(cur, v) : deepcopy(v))
+        end
+        return
+    end
     empty!(O.store._keys); empty!(O.store._vals)
     for k in keys(value); O.store[k] = value[k]; end
     empty!(O.unknown)
 end
 function has_field(O::HostOptions, name)
+    O.results === nothing || return _live_option(O, name) !== missing
     (haskey(O.store, name) || ((O.defaults_valid || name in STABLE_DEFAULTS) && haskey(OPTION_DEFAULTS, name))) && return true
     throw(Unsupported("JDyn does not know Dynare's default for options_.$name", "results"))
 end
 "A Dynare command was given these options: the fields of options_ it sets are no longer known."
 forget!(O::HostOptions, options) = (for k in keys(options); push!(O.unknown, split(string(k), ".")[1]); end)
 function get_field(O::HostOptions, name)
+    if O.results !== nothing
+        v = _live_option(O, name)
+        v === missing && throw(Unsupported("options_.$name is not known to JDyn (not a default of Dynare 7.2 and not set by the file or its commands)", "results"))
+        return v
+    end
     name in O.unknown && throw(Unsupported("options_.$name was changed by a Dynare command; its value is not known to JDyn", "results"))
     haskey(O.store, name) && return O.store[name]
     if (O.defaults_valid || name in STABLE_DEFAULTS) && haskey(OPTION_DEFAULTS, name)
@@ -278,6 +375,10 @@ function get_field(O::HostOptions, name)
     throw(Unsupported("options_.$name has not been set in the .mod file (Dynare's defaults are not known to JDyn)", "results"))
 end
 function peek_field(O::HostOptions, name; raw=false)
+    if O.results !== nothing                     # the target of an assignment: a struct keeps only what the file assigned, an array starts from its value
+        v = _live_option(O, name)
+        return v isa MStruct ? get(O.store, name, nothing) : v === missing ? nothing : v
+    end
     name in O.unknown && throw(Unsupported("options_.$name was changed by a Dynare command; its value is not known to JDyn", "results"))
     get(O.store, name, nothing)
 end
