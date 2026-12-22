@@ -7,7 +7,8 @@ each call split into the preprocessor and the rest; single-threaded (`JULIA_NUM_
 guard (1-min load average <= 0.6; `--ignore-load` overrides); resumable.
 
 Engines: `jdyn` = default user path (default arithmetic, Dynare's bugs corrected); `jdyn-octave` = Octave mode
-(`JDYN_OCTAVE_EXACT=1`) with Dynare's bugs reproduced, the acceptance standard.
+(`JDYN_OCTAVE_EXACT=1`) with Dynare's bugs reproduced, the acceptance standard; `jdyn-nocache` = the default path with
+`JDYN_MODEL_CACHE=0`, so that every run builds its model afresh: the fair comparison with pydyn and Dynare.
 
 Files: `tier2_jdyn.py` (driver: `prepare`, `run`, `report`), `t2_worker.jl` (in-process timing, one JSON per file),
 `run_overnight.sh` (entry point). The preprocessor split uses a timing hook in `JDynCore/src/model.jl`
@@ -19,7 +20,7 @@ Files: `tier2_jdyn.py` (driver: `prepare`, `run`, `report`), `t2_worker.jl` (in-
     setsid nohup bench/tier2/run_overnight.sh /home/claude/tier2-jdyn-2026-12-17 > /tmp/t2-jdyn.log 2>&1 &
 
 That runs `prepare` (loads JDyn once, untimed, so a precompile cannot land in a timing: about 9 min after a source change, seconds
-otherwise), then `run` for both engines (file by file: jdyn, then jdyn-octave), then `report`. Needs an idle machine: the main
+otherwise), then `run` for the three engines (file by file), then `report`. Needs an idle machine: the main
 session's suites and sweeps must be finished (otherwise the run stops at once with the load message; `IGNORE_LOAD=1` overrides).
 Environment is set by the driver (PATH to /root/jl/env/bin, `DYNARE_PREPROCESSOR`, `JDYN_REF`, `JULIA_HEAP_SIZE_HINT=1500M`,
 `JULIA_PKG_SERVER=""`, `GKSwstype=100`; Dynare source `/root/ref/dynare-7.2`, reference store `/home/claude/accept_ref/accept_ref`).
@@ -27,7 +28,7 @@ Step by step: `python3 bench/tier2/tier2_jdyn.py {prepare | run --out DIR [--eng
 
 ## Duration
 
-About 1 h per engine, 2 to 2.5 h for both (estimate: per file 5 s load + cold call (JDyn's acceptance `first_s` plus about 15 s of
+About 1 h per engine, 3 to 3.5 h for the three (estimate: per file 5 s load + cold call (JDyn's acceptance `first_s` plus about 15 s of
 JIT in a fresh process, measured in the smoke test) + 5 (or 2) warm calls at the acceptance `second_s`, summed over the 40 files:
 55 min per engine). Long files: ep/hybrid/rs (cold ~3 min, 2 warm), walsh (~2 min), ep/zeroshocks/rstrue (~1.5 min each call).
 Per-file timeout 3600 s (`--timeout`).
@@ -36,7 +37,7 @@ Per-file timeout 3600 s (`--timeout`).
 
 Run the same command again. Finished files (`<out>/<engine>/<id>.json`) are skipped; the file that was running restarts from
 scratch (its scratch folder is under /var/tmp/t2j_*, removed on completion; stale ones may be deleted). Delete a json to re-time
-that file. Check progress: `tail /tmp/t2-jdyn.log`, or `find <out> -name '*.json' | wc -l` (80 when complete, besides selection.json).
+that file. Check progress: `tail /tmp/t2-jdyn.log`, or `find <out> -name '*.json' | wc -l` (120 when complete, besides selection.json).
 
 ## Report
 
