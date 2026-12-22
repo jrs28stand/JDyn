@@ -192,7 +192,7 @@ end
         ho1 = JDyn.obc_ho_simulate(JDyn.obc_ho(ob; order=1, horizon=32, check_ahead=32), S)
         @test maximum(abs, ho1.with_bound .- r0.piecewise) < 1e-9
         @test maximum(abs, r1.piecewise .- r0.piecewise) > 0
-        @test_throws ArgumentError JDyn.simulate(ob, S; obc_order=3, kw...)
+        @test_throws ArgumentError JDyn.simulate(ob, S; obc_order=4, kw...)
         rk2 = JDyn.simulate(ob, S; obc_order=2, obc_cubature=true, obc_qmc_level=4, obc_cubature_regions=2, kw...)
         @test all(isfinite, rk2.piecewise)
         @test_throws ArgumentError JDyn.simulate(ob, S; obc_order=2, obc_method=:minnorm, obc_horizon=32, periods=300)
@@ -257,7 +257,7 @@ end
 
     @testset "unsupported combinations are refused, not ignored" begin
         kw = (obc_method=:news, obc_horizon=32, check_ahead_periods=32, periods=50)
-        @test_throws ArgumentError JDyn.simulate(ob, S[1:50, :]; obc_order=3, kw...)
+        @test_throws ArgumentError JDyn.simulate(ob, S[1:50, :]; obc_order=4, kw...)
         @test_throws ArgumentError JDyn.simulate(ob, S[1:50, :]; obc_order=2, obc_cubature_regions=2.5, kw...)
         @test_throws ArgumentError JDyn.simulate(ob, S[1:50, :]; obc_order=1, obc_cubature_regions=-1, kw...)
         @test_throws ArgumentError JDyn.simulate(ob, S[1:50, :]; obc_order=2, obc_raise=false, kw...)
