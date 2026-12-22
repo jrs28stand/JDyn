@@ -1,4 +1,5 @@
 Manifest.toml
+!tools/setup/Manifest.toml
 *.jl.cov
 *.jl.mem
 /test/work/

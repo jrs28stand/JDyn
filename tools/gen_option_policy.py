@@ -1,5 +1,5 @@
 import sys, json
-sys.path.insert(0,'/home/claude/work/pydyn-rl'); sys.path.insert(0,'/home/claude/work/pydyn-rl/tools')
+sys.path.insert(0,'/home/claude/work/pydyn-latest'); sys.path.insert(0,'/home/claude/work/pydyn-latest/tools')
 import options_audit as A
 from pydyn import option_policy as P
 gt = A.statements('/root/ref/dynare-7.2')

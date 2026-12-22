@@ -33,7 +33,7 @@ from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
 REPO = HERE.parent.parent
-PYDYN_BENCH = Path(os.environ.get("PYDYN_BENCH", "/home/claude/work/pydyn-1cb6/bench"))
+PYDYN_BENCH = Path(os.environ.get("PYDYN_BENCH", "/home/claude/work/pydyn-latest/bench"))
 RESULTS_ROOT = PYDYN_BENCH / "results"
 SELECTION_DIR = Path(os.environ.get("T2_SELECTION_DIR", RESULTS_ROOT / "tier2-2026-12-09"))      # selection.json + octave/
 PYDYN_DIR = Path(os.environ.get("T2_PYDYN_DIR", RESULTS_ROOT / "tier2-2026-12-16b"))             # pydyn's latest results

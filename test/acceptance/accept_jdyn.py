@@ -29,7 +29,7 @@ from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
 ROOT = HERE.parent.parent
-PYDYN_TOOLS = os.environ.get("PYDYN_ACCEPT_TOOLS", "/home/claude/work/pydyn-rl/tools")
+PYDYN_TOOLS = os.environ.get("PYDYN_ACCEPT_TOOLS", "/home/claude/work/pydyn-latest/tools")
 sys.path.insert(0, PYDYN_TOOLS)
 from accept_manifest import load_manifest  # noqa: E402
 from accept_octave import cost, keep_tex, prepare_scratch, relid, tex_snapshot  # noqa: E402
@@ -38,9 +38,9 @@ from accept_octave import cost, keep_tex, prepare_scratch, relid, tex_snapshot  
 # accept_ref_overrides.json; agreed by both ports, 8 Dec): for the test ids in the override list, the worker replays
 # `<replay dir>/<test id>.replay.txt` and the comparator reads that folder's reference instead of the main store's.
 # JDYN_ACCEPT_REPLAY_DIR (default /home/claude/accept_ref/accept_ref_replay) and JDYN_ACCEPT_OVERRIDES (the override json;
-# default: pydyn's tools/accept_ref_overrides.json in /home/claude/work/pydyn-5e7e). Set JDYN_ACCEPT_REPLAY_DIR="" to switch off.
+# default: pydyn's tools/accept_ref_overrides.json in /home/claude/work/pydyn-latest). Set JDYN_ACCEPT_REPLAY_DIR="" to switch off.
 _REPLAY_DIR = os.environ.get("JDYN_ACCEPT_REPLAY_DIR", "/home/claude/accept_ref/accept_ref_replay")
-_OVERRIDES = os.environ.get("JDYN_ACCEPT_OVERRIDES", "/home/claude/work/pydyn-5e7e/tools/accept_ref_overrides.json")
+_OVERRIDES = os.environ.get("JDYN_ACCEPT_OVERRIDES", "/home/claude/work/pydyn-latest/tools/accept_ref_overrides.json")
 
 
 def _override_ids():
