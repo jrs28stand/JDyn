@@ -47,4 +47,12 @@ for k, (n, q, p, seed, me, corr, curv) in enumerate([(3, 2, 2, 12, 0.4, False, 0
     out[f"model{k}"] = d
 out["names"] = np.array([name for name, _ in CASES], dtype=object)
 out["options"] = np.array([";".join(f"{a}={b}" for a, b in kw.items()) for _, kw in CASES], dtype=object)
+# the whitened smooth resampling on its own, same particles and weights (also with two nearly collinear states)
+from pydyn.nonlinear_filters_corrected import whitened_smooth_resampling
+
+r = np.random.default_rng(1)
+for k, L in enumerate((np.array([[1.0, 0, 0], [0.9, 0.4, 0], [0.2, 0.1, 1e-3]]), np.array([[1.0, 0], [1.0, 1e-5]]))):
+    X = r.standard_normal((200, len(L))) @ L.T + 3.0
+    w = np.exp(-2.0 * (X[:, 0] - 3.5) ** 2)
+    out[f"smooth{k}"] = {"X": X, "w": w / w.sum(), "Z": whitened_smooth_resampling(X, w / w.sum(), make_stream("octave", 0))}
 savemat(sys.argv[1], out, oned_as="column")

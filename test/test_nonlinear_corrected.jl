@@ -371,6 +371,7 @@ end
 @testset "agreement with pydyn (same Octave draws)" begin
     d = matread(joinpath(@__DIR__, "ref_nonlinear", "pydyn_corrected.mat"))
     names, options = vec(d["names"]), vec(d["options"])
+    s_(v) = v isa AbstractString ? String(v) : ""          # an empty string is read back as an empty array
     parse_(v) = v == "True" ? true : v == "False" ? false : something(tryparse(Int, v), tryparse(Float64, v), String(v))
     for k in 0:1
         M = d["model$k"]
@@ -384,17 +385,34 @@ end
         Y = a2(M["Y"])
         for c in eachindex(names)
             name = String(names[c])
-            kw = [Symbol(a) => parse_(b) for (a, b) in (split(s, "=") for s in split(String(options[c]), ";") if !isempty(s))]
+            kw = [Symbol(a) => parse_(b) for (a, b) in (split(s, "=") for s in split(s_(options[c]), ";") if !isempty(s))]
             po = J.ParticleOptions(; filter_algorithm=name, number_of_particles=200, kw...)
             _, lik, _ = quietly(() -> J.NONLINEAR_FILTERS[name](rf, Y, 1, po, J.OctaveStream(0)))
             ref = v_(M["lik$(c-1)"])
+            # Model 1 with smooth resampling is chaotic: a few particles carry all the weight (log densities of -170), and rounding
+            # grows tenfold a period. It is compared over the first 6 periods; the sensitivity is asserted below, and the
+            # resampling itself is compared on identical inputs.
+            if k == 1 && name == "sis" && s_(options[c]) == "resampling_method=smooth"
+                rf2 = deepcopy(rf)
+                rf2.ghx .*= 1 + 2.0^-50
+                _, lik2, _ = quietly(() -> J.NONLINEAR_FILTERS[name](rf2, Y, 1, po, J.OctaveStream(0)))
+                @test maximum(abs.(lik2 .- lik)) > 1e-8               # a change of 1e-15 in the model moves the likelihood this much
+                ref, lik = ref[1:6], lik[1:6]
+            end
             fin = isfinite.(ref)
             @test fin == isfinite.(lik)
             e = maximum(abs.(lik[fin] .- ref[fin]) ./ max.(1, abs.(ref[fin])))
-            track!("vs pydyn: $name $(options[c])", e)
-            e < 1e-8 || println("model $k $name $(options[c]): $e")
+            track!("vs pydyn: $name $(s_(options[c]))", e)
+            e < 1e-8 || println("model $k $name $(s_(options[c])): $e")
             @test e < 1e-8
         end
+    end
+    for k in 0:1
+        S = d["smooth$k"]
+        Z = J.whitened_smooth_resampling(Matrix{Float64}(S["X"]), Float64.(vec(S["w"])), J.OctaveStream(0))
+        e = maximum(abs.(Z .- S["Z"]))
+        track!("vs pydyn: whitened smooth resampling alone", e)
+        @test e < 1e-9
     end
 end
 
