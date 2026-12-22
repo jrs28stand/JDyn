@@ -9,7 +9,7 @@ A stale line costs nothing but the first call that needed it: results never depe
 stored by stem and rank or by source line (`JDynCore/src/statements.jl`), so the lists survive ordinary source changes;
 `test/test_precompile_list.jl` fails when more than 3% have gone stale.
 
-## Making the lists again (about 1.5 hours; needs the set-up of `tools/setup/setup.sh`)
+## Making the lists again (about 2.5 hours; needs the set-up of `tools/setup/setup.sh`)
 
 Do this after adding features, or when the test above fails. In a separate checkout, with `source /root/jl/env.sh`:
 
