@@ -3,11 +3,15 @@
 
     python3 bench/tier2/tier2_jdyn.py prepare                                   # load JDyn once, untimed (precompile); run before `run`
     python3 bench/tier2/tier2_jdyn.py run    [--engines jdyn jdyn-octave] [--only SUBSTR ...] [--ignore-load] [--max-files N]
+                                           [--rng octave|julia]
     python3 bench/tier2/tier2_jdyn.py report
 
 Engines
   jdyn         JDyn's default user path: default arithmetic, Dynare's bugs corrected.
   jdyn-octave  Octave mode (JDYN_OCTAVE_EXACT=1) with Dynare's bugs reproduced (replicate_dynare_bugs=true): the acceptance standard.
+
+Both engines draw Octave's random numbers by default (random, particle_rng, mcmc_rng = :octave, as the acceptance worker), so
+that a file whose own checks depend on the draws runs as it does under Dynare; `--rng julia` times with JDyn's own streams.
 
 Per file and engine, one fresh `julia --project=<repo>` process (bench/tier2/t2_worker.jl): the process start -> `using JDyn` time
 (`load_s`), the cold first `JDyn.dynare()` call, and warm repeats in the same process (5 if the cold call took at most 60 s, else 2;
@@ -57,7 +61,7 @@ VARIANTS = {"jdyn": {"JDYN_OCTAVE_EXACT": "0", "T2_REPLICATE": "0"},
             "jdyn-octave": {"JDYN_OCTAVE_EXACT": "1", "T2_REPLICATE": "1"}}
 
 
-def _env(variant, entry):
+def _env(variant, entry, rng="octave"):
     env = {k: v for k, v in os.environ.items() if not k.startswith(("JDYN_", "PYDYN_", "T2_"))}
     env.update(ENV)
     env.update(T.THREADS)
@@ -67,6 +71,7 @@ def _env(variant, entry):
             env[k] = v
     env["T2_REPLICATE"] = VARIANTS[variant]["T2_REPLICATE"]
     env["JDYN_OCTAVE_EXACT"] = VARIANTS[variant]["JDYN_OCTAVE_EXACT"]
+    env["T2_RNG"] = rng
     if entry.get("dynare_args"):
         env["T2_ARGS"] = json.dumps(list(entry["dynare_args"]))
     env.update(entry.get("env", {}))
@@ -82,14 +87,14 @@ def prepare(a):
     raise SystemExit(r.returncode)
 
 
-def _run_one(variant, entry, mod, scratch, timeout):
+def _run_one(variant, entry, mod, scratch, timeout, rng):
     path = (scratch / "tests" / mod).resolve()
     outfile = scratch / "t2_jdyn.json"
     t = time.time()
     try:
         r = subprocess.run(["julia", f"--project={REPO}", str(HERE / "t2_worker.jl"), str(path), str(outfile), str(T.WARM_THRESHOLD),
                             str(T.WARM_SHORT), str(T.WARM_LONG)],
-                           capture_output=True, text=True, timeout=timeout, env=_env(variant, entry), cwd=str(path.parent),
+                           capture_output=True, text=True, timeout=timeout, env=_env(variant, entry, rng), cwd=str(path.parent),
                            start_new_session=True)
         status, log = ("ok" if r.returncode == 0 else "error"), r.stdout[-1500:] + r.stderr[-2500:]
     except subprocess.TimeoutExpired:
@@ -141,7 +146,7 @@ def run(a):
             scratch = Path(tempfile.mkdtemp(prefix="t2j_", dir="/var/tmp"))
             try:
                 T._prepare(entry, mod, scratch)
-                res = _run_one(eng, entry, mod, scratch, a.timeout)
+                res = _run_one(eng, entry, mod, scratch, a.timeout, a.rng)
             finally:
                 shutil.rmtree(scratch, ignore_errors=True)
             res.update(id=tid, engine=eng, loadavg_before=load1, finished=time.strftime("%Y-%m-%d %H:%M:%S"))
@@ -274,6 +279,7 @@ def main(argv=None):
     r.add_argument("--out", default=str(DEFAULT_OUT))
     r.add_argument("--engines", nargs="+", default=["jdyn", "jdyn-octave"], choices=list(VARIANTS))
     r.add_argument("--only", nargs="*")
+    r.add_argument("--rng", default="octave", choices=["octave", "julia"], help="random numbers of both engines (default: Octave's)")
     r.add_argument("--max-files", type=int, default=0)
     r.add_argument("--timeout", type=int, default=3600)
     r.add_argument("--max-load", type=float, default=0.6)
