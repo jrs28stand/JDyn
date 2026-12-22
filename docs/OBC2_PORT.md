@@ -9,7 +9,6 @@
 - [x] 6 long-run "horizon too short" message
 
 ## Part B (nonlinear filters)
-- [ ] missing data, corrected nlkf / gf / gmf
 
 ## Part A checks (measured)
 - DynareOBC references: test_obc_accuracy.jl, test_obc_irf.jl (6e-16 or smaller except documented rules).
