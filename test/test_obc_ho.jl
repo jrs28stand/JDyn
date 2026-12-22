@@ -283,7 +283,7 @@ end
         end
         # an unknown option value in the file is an error when the file is loaded into the options
         d = mktempdir()
-        write(joinpath(d, "bad.mod"), replace(read(joinpath(HO_DIR, "nk_occ.mod"), String), "occbin_setup;" => "options_.occbin.obc_order = 3;\noccbin_setup;"))
+        write(joinpath(d, "bad.mod"), replace(read(joinpath(HO_DIR, "nk_occ.mod"), String), "occbin_setup;" => "options_.occbin.obc_order = 4;\noccbin_setup;"))
         mb = with_logger(NullLogger()) do; JDyn.load(joinpath(d, "bad.mod")); end
         @test_throws ArgumentError JDyn.mod_options(JDyn.Occbin(mb))
     end
