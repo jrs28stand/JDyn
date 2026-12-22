@@ -109,7 +109,7 @@ if isdir(joinpath(DF_DYN, "var-expectations"))
         end
     end
     @testset "epilogue_dynamic, evaluate, forecasts.run in Dynare's test files" begin
-        for id in ("epilogue/example1", "var-expectations/10/example1", "var-expectations/12/example1", "minimal_state_space_system/as2007_minimal", "minimal_state_space_system/sw_minimal", "moments/example1_hp_test")
+        for id in ("epilogue/example1", "var-expectations/10/example1", "var-expectations/12/example1", "minimal_state_space_system/as2007_minimal", "minimal_state_space_system/sw_minimal")          # moments/example1_hp_test (2.5 million periods, minutes) is left to the acceptance check
             _, msgs, = df_dynare(id)
             @test !skipped(msgs)
         end
