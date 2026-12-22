@@ -1,0 +1,14 @@
+#!/bin/bash
+# Development runner. From a checkout:   tools/dev/jr start            (builds with JDYN_PRECOMPILE_WORKLOAD=order1 the first time: about 5 minutes)
+#   tools/dev/jr 'ws = dynare("/tmp/m.mod"); println(ws.oo_.dr.ghx)'    tools/dev/jr -f job.jl    tools/dev/jr stop
+source /root/jl/env.sh; ROOT=$(cd "$(dirname "$0")/../.." && pwd); D=/tmp/jr-$(basename "$ROOT")
+case "$1" in
+  start) rm -f "$D/ready"; cd "$ROOT"
+         JDYN_PRECOMPILE_WORKLOAD=${JDYN_PRECOMPILE_WORKLOAD:-order1} JULIA_LOAD_PATH="@:/root/jl/devenv:@stdlib" setsid nohup nice julia --project=. tools/dev/runner.jl "$D" > "$D.log" 2>&1 < /dev/null &
+         echo "starting; ready when $D/ready exists (log $D.log)"; exit;;
+  stop) touch "$D/stop"; exit;;
+esac
+[ -e "$D/ready" ] || { echo "not running: tools/dev/jr start"; exit 1; }
+id=$(date +%s%N); if [ "$1" = -f ]; then cp "$2" "$D/$id.tmp"; else printf '%s\n' "$1" > "$D/$id.tmp"; fi; mv "$D/$id.tmp" "$D/$id.job"
+while [ ! -e "$D/$id.done" ]; do sleep 0.3; pgrep -f "runner.jl $D" >/dev/null || { echo "the runner died"; cat "$D/$id.out"; tail -5 "$D.log"; exit 1; }; done
+cat "$D/$id.out"; cat "$D/$id.done"; echo; grep -q ^ok "$D/$id.done"
