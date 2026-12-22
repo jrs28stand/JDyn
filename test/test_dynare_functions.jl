@@ -8,7 +8,7 @@ const RF = joinpath(@__DIR__, "ref_funcs")
 const DF_DYN = get(ENV, "DYNARE_TESTS", joinpath(DYNARE_SRC, "tests"))
 function df_run(path; octave=true, bugs=true, copydir=false, kw...)
     d = mktempdir()
-    copydir ? cp(dirname(path), joinpath(d, "t")) : foreach(f -> cp(joinpath(RF, f), joinpath(d, f)), filter(f -> endswith(f, ".mod") || endswith(f, ".inc") || f == "fdat.mat", readdir(RF)))
+    copydir ? cp(dirname(path), joinpath(d, "t")) : foreach(f -> cp(joinpath(RF, f), joinpath(d, f)), filter(f -> endswith(f, ".mod") || endswith(f, ".inc") || f in ("fdat.mat", "find_c.m"), readdir(RF)))
     copydir && (d = joinpath(d, "t"))
     old = JDyn.JDynCore._OCTAVE_EXACT[]
     log = Test.TestLogger(min_level=Logging.Warn)
@@ -63,6 +63,22 @@ end
     @test df_err(f.Mean.gdp, g["Mean"]["gdp"]) < 1e-9
     @test df_err((f.HPDinf.gdp .+ f.HPDsup.gdp) ./ 2, f.Mean.gdp) < 1e-9
     @test df_err((g["HPDinf"]["gdp"] .+ g["HPDsup"]["gdp"]) ./ 2, g["Mean"]["gdp"]) > 0.1
+end
+
+@testset "evaluate_planner_objective, mult_elimination, dyntable, perfect_foresight_problem" begin
+    R = matread(joinpath(RF, "ramsey_fn_ref.mat"))
+    out = tempname()
+    ws, msgs, = open(out, "w") do io; redirect_stdout(() -> df_run("ramsey_fn.mod"), io); end
+    @test !skipped(msgs)
+    @testset "$k" for k in sort(collect(keys(R))); @test df_err(ws.vars[k], R[k]) < 1e-9; end
+    lines(s) = filter(!isempty, rstrip.(split(s, "\n")))
+    T = lines(read(joinpath(RF, "tables.txt"), String)); L = lines(read(out, String))
+    i = findfirst(==(T[1]), L)
+    @test i !== nothing && L[i:i+length(T)-1] == T
+    R = matread(joinpath(RF, "pfproblem_fn_ref.mat"))
+    ws, msgs, = df_run("pfproblem_fn.mod")
+    @test !skipped(msgs)
+    @test df_err(ws.vars["res"], R["res"]) < 1e-13 && ws.vars["res0"] < 1e-8
 end
 
 "Run a file of Dynare's test-suite from a copy of its folder, with `edit` applied to its text; what it printed is returned too."

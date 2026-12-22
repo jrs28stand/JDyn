@@ -190,7 +190,7 @@ function _mom_options(m, overrides)
         v === nothing || (o[k] = v)
     end
     cv = o["conditional_variance_decomposition"]
-    o["conditional_variance_decomposition"] = cv isa Real ? [Int(cv)] : Int.(collect(cv))
+    o["conditional_variance_decomposition"] = cv isa Real ? [Int(cv)] : Int.(vec(collect(cv)))
     o["passband"] = Tuple(Float64.(collect(o["passband"])))
     o["hp_filter"] = Float64(o["hp_filter"])
     o["one_sided_hp_filter"] = Float64(o["one_sided_hp_filter"])
@@ -338,7 +338,7 @@ function conditional_variance_decomposition(m, dr, steps; var_list=nothing, Sigm
     R = dr isa Rules ? dr : Rules(m, dr)
     ivar = (var_list !== nothing && !isempty(var_list) && var_list[1] isa Integer) ? Int.(var_list) : _var_indices(m, var_list)
     Sigma = Sigma_e === nothing ? m.Sigma_e : Sigma_e
-    steps = Int.(collect(steps))
+    steps = Int.(vec(collect(steps)))
     any(<=(0), steps) && throw(ArgumentError("Conditional variance decomposition: All periods must be strictly positive"))
     any(i -> steps[i+1] <= steps[i], 1:length(steps)-1) && throw(ArgumentError("conditional variance decomposition: periods must be strictly increasing"))
     n, nexo = R.n, R.nexo

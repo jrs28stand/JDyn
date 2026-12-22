@@ -15,9 +15,10 @@ mutable struct HostOptions <: HostStruct
     assigned::Set{String}          # fields the MATLAB lines assigned since the workspace last took them over (dynare())
     results::Any                   # dynare(): the workspace's options_ (an MStruct), which the commands of the file write to; reads see it
     applied::Any                   # the file's assignments that the workspace has taken over (name => value), or nothing
+    left::Dict{String,Any}         # what a command left in a field of options_ (`leave_option!`): name => (the workspace's value then, the value left)
     base::Any                      # what options_ holds before any command (`dynare_default_options` with the fields that depend on the model)
 end
-HostOptions(store, unknown, valid) = HostOptions(store, unknown, valid, Set{String}(), nothing, nothing, nothing)
+HostOptions(store, unknown, valid) = HostOptions(store, unknown, valid, Set{String}(), nothing, nothing, Dict{String,Any}(), nothing)
 mutable struct HostOO <: HostStruct
     session::Any
     results::Any                   # dynare(): the workspace's oo_ (an MStruct), which MATLAB lines read and write
@@ -290,6 +291,10 @@ function model_default_options(m)
     s["dirname"] = m.name
     s["ms"]["file_tag"] = m.name
     s["steadystate_flag"] = m.steady_state_model !== nothing ? 2.0 : m.steady_state_file !== nothing ? 1.0 : 0.0
+    for k in ("block", "bytecode", "use_dll"); s[k] = () -> k in model_block_options(m); end          # read when asked for: the model's own option list
+    if !isempty(m.occbin_constraints)
+        s["occbin"]["likelihood"]["status"] = true; s["occbin"]["smoother"]["status"] = true
+    end
     s
 end
 _base_options(O) = O.base === nothing ? dynare_default_options() : O.base::MStruct
@@ -302,12 +307,26 @@ function _overlay(a::MStruct, b::MStruct)
 end
 "Structs of options_ that a command leaves for the MATLAB lines in the host's store only (`_sync_host_order!`)."
 const _PUBLISHED_OPTIONS = ("particle", "threads")
+"Options that hold MATLAB source: the JSON output gives them with the quotes doubled, as they stand in the driver's string."
+const _QUOTED_OPTIONS = ("optim_opt", "fsolve_options")
+"""
+A command of Dynare changed options_.<name> inside (the estimation sets options_.nobs, first_obs, qz_criterium, ...), or did not keep a change that
+JDyn's command keeps in the workspace: MATLAB lines read `value` until a later command or line of the file writes the field.
+"""
+leave_option!(O::HostOptions, name, value) = (O.left[name] = (deepcopy(get(O.results, name, nothing)), value); nothing)
 "The value of options_.<name> at this point of the file (dynare() only), or `missing` when nobody has set it."
 function _live_option(O::HostOptions, name)
     D = _base_options(O)
     v = haskey(D, name) ? D[name] : missing
+    v isa Function && (v = v())
     haskey(O.results, name) && (v = v === missing ? O.results[name] : _overlay(v, O.results[name]))
     name in _PUBLISHED_OPTIONS && haskey(O.store, name) && !(name in O.unknown) && (v = v === missing ? O.store[name] : _overlay(v, O.store[name]))
+    if haskey(O.left, name) && _same_value(O.left[name][1], get(O.results, name, nothing))
+        w = O.left[name][2]
+        w === missing && throw(Unsupported("options_.$name was changed by a Dynare command; its value is not known to JDyn", "results"))
+        v = v === missing ? w : _overlay(v, w)
+    end
+    v isa AbstractString && name in _QUOTED_OPTIONS && (v = replace(v, "\'\'" => "\'"))
     if name in O.assigned && haskey(O.store, name)
         w = O.store[name]
         old = O.applied === nothing ? nothing : get(O.applied, name, nothing)
@@ -316,7 +335,7 @@ function _live_option(O::HostOptions, name)
     end
     v === missing ? missing : deepcopy(v)
 end
-_live_names(O::HostOptions) = unique(vcat(collect(String, keys(_base_options(O))), collect(String, keys(O.results)),
+_live_names(O::HostOptions) = unique(vcat(collect(String, keys(_base_options(O))), collect(String, keys(O.results)), collect(String, keys(O.left)),
                                           String[k for k in O.store._keys if k in O.assigned]))
 "Whether two MATLAB values are the same (NaN equals NaN)."
 function _same_value(x, y)
@@ -341,7 +360,10 @@ field_names(O::HostOptions) = O.results === nothing ? copy(O.store._keys) : _liv
 function snapshot(O::HostOptions)
     s = MStruct()
     if O.results !== nothing
-        for k in _live_names(O); s[k] = _live_option(O, k); end
+        for k in _live_names(O)
+            haskey(O.left, k) && O.left[k][2] === missing && _same_value(O.left[k][1], get(O.results, k, nothing)) && continue          # not known: left out of the copy
+            s[k] = _live_option(O, k)
+        end
         s._kind = "options_"
         return s
     end

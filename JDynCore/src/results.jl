@@ -158,7 +158,7 @@ end
 # Statement.cc (OptionsList::writeOutputCommon): lists of integers are written as column vectors, lists of values as row vectors, lists of names as
 # column cells. The JSON output does not say which kind a list is, so the options declared `vec_int` in DynareBison.yy are named here.
 const _VEC_INT_OPTIONS = Set(["bandpass.passband", "nobs", "first_obs", "conditional_variance_decomposition", "shock_decomp.save_realtime", "shock_decomp.fast_realtime",
-                              "filter_step_ahead", "convergence.geweke.taper_steps", "ms.equations", "additional_optimizer_steps",
+                              "filter_step_ahead", "convergence.geweke.taper_steps", "ms.equations", "occbin.write_regimes.periods", "additional_optimizer_steps",
                               "filter.particle.diagnostics.graph_periods", "write_regimes.periods"])
 function _option_value(name, v)
     v isa AbstractVector && length(v) > 1 || return _mval(v)
@@ -1153,7 +1153,14 @@ function _dynare(modfile::AbstractString, @nospecialize(output), @nospecialize(s
         ws.state[:plots] = plots; ws.state[:plots_backend] = plots_backend
         ws.state[:display] = dispres
         wsref[] = ws
-        st -> (r = _run_in_place!(ws, st, nss, shocks, rng); _sync_host_order!(ws, st); r)
+        st -> begin
+            opts = m.session.host.options
+            before = MStruct(["order" => _live_option(opts, "order"), "smoother" => _live_option(opts, "smoother")])
+            r = _run_in_place!(ws, st, nss, shocks, rng)
+            _sync_host_order!(ws, st)
+            _leave_options!(ws, st, before)
+            r
+        end
     end
     allow0 = ALLOW_RANDOM[]; ALLOW_RANDOM[] = true         # as in MATLAB, the file's rand/randn calls draw numbers
     gmode0 = GFX_MODE[]
@@ -1454,6 +1461,50 @@ function _sync_host_order!(ws, st)
     v isa Real || return
     h.store["order"] = Float64(v)
     delete!(h.unknown, "order")
+    nothing
+end
+
+"""
+What Dynare's commands leave in options_ besides the options they are given, for the MATLAB lines that read it afterwards (`leave_option!`):
+dynare_estimation_init.m and dynare_estimation_1.m set several fields for good, while stoch_simul.m and shock_decomposition.m work on a copy
+whose changes JDyn keeps in the workspace.
+"""
+function _leave_options!(ws, st, before::MStruct)
+    kind = get(st, "statementName", "")
+    H = ws.model.session.host.options
+    given = get_or(st, "options", Dict{String,Any}())
+    lv(k, v) = leave_option!(H, k, v)
+    if kind in ("stoch_simul", "shock_decomposition", "realtime_shock_decomposition", "initial_condition_decomposition")
+        for k in ("order", "smoother")
+            v = k == "order" && haskey(given, k) ? _mval(given[k]) : before[k]
+            _same_value(get(ws.options_, k, nothing), v) || get(ws.options_, k, nothing) === nothing || lv(k, v)
+        end
+    end
+    kind == "osr" && _live_option(H, "qz_criterium") isa AbstractArray && lv("qz_criterium", 1 + 1e-6)
+    kind == "osr" && haskey(given, "optim_opt") && lv("optim_opt", missing)
+    if kind == "dsample"
+        a, b = get(st, "value1", nothing), get(st, "value2", nothing)
+        lv("smpl", a isa Real && b isa Real ? [Float64(a); Float64(b);;] : missing)
+    end
+    if kind in ("estimation", "calib_smoother")
+        d = _live_option(H, "diffuse_filter"); ka = _live_option(H, "kalman_algo")
+        (d == 1 || ka == 3 || ka == 4) && lv("lik_init", 3.0)
+    end
+    if kind == "estimation" && haskey(ws.state, :est_last)
+        est, mc = ws.state[:est_last].est, ws.state[:est_last].mc
+        np = length(est.x0)
+        lv("number_of_observed_variables", Float64(length(est.varobs)))
+        all(iszero, est.prior.shape) && lv("mh_replic", 0.0)
+        fo = _live_option(H, "first_obs"); fo isa Real && isnan(fo) && lv("first_obs", 1.0)
+        no = _live_option(H, "nobs"); no isa Real && lv("nobs", Float64(est.nobs))
+        _live_option(H, "mh_jscale") isa AbstractArray && lv("mh_jscale", 2.38 / sqrt(np))
+        qz = get(est.options, "qz_criterium", nothing)
+        qz isa Real && _live_option(H, "qz_criterium") isa AbstractArray && lv("qz_criterium", Float64(qz))
+        fsa = _fsa(ws)
+        lv("nk", isempty(fsa) ? (_optb(ws, "filtered_vars", false) ? 1.0 : zeros(0, 0)) : Float64(maximum(fsa)))
+        mc === nothing || _live_option(H, "sub_draws") isa Real || lv("sub_draws", Float64(number_of_subdraws(mc, est)))
+        lv("posterior_sampler_options", _overlay(_live_option(H, "posterior_sampler_options"), MStruct(["dime" => MStruct(["nchain" => 5.0 * np])])))
+    end
     nothing
 end
 

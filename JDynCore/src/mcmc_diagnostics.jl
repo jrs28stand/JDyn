@@ -312,7 +312,7 @@ function mcmc_diagnostics(names::Vector{String}, mc::MCMCResult; geweke_interval
     drop = drop === nothing ? mc.drop : Float64(drop)
     nb, T, n = size(mc.draws)
     ifac = inefficiency_factors(mc; drop=drop)
-    taper = Int.(collect(taper_steps isa Real ? [taper_steps] : taper_steps))
+    taper = Int.(vec(collect(taper_steps isa Real ? [taper_steps] : taper_steps)))
     # mcmc_diagnostics.m: no diagnostics up to 2000 draws, except for the slice sampler
     (T <= 2000 && !slice) && return ConvergenceDiagnostics(names, ifac, nothing, nothing, nothing, nothing, taper)
     gi = Float64.(collect(geweke_interval))

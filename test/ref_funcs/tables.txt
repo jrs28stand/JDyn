@@ -1,0 +1,15 @@
+ELIMINATION OF THE MULTIPLIERS
+Variables            c          r
+r(-1)         0.000000  -0.000000
+a(-1)         0.918810  -0.047980
+r(-2)         0.000000   0.000000
+a(-2)        -0.000000   0.000000
+u             0.967168  -0.050505
+u(-1)         0.000000  -0.000000
+
+
+
+A table
+Name            first  the second
+row one         1.500      -2.250
+r2           1000.125         Inf

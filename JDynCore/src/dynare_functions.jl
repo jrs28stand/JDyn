@@ -8,6 +8,9 @@
 #     ds = <fname>.epilogue_dynamic(params, ds)      ds = <fname>.epilogue_static(params, ds)
 #     [x, u] = lyapunov_symm(a, b, fixed_point_tol, qz_criterium, complex_threshold [, method, debug])
 #     [autocov, autocor] = sample_autocovariance(data, q)      y = k_order_simul(order, nstatic, ..., dr, pruning)     (MEX)
+#     dyntable(options_, title, headers, labels, values, label_width, val_width, val_precis [, optional_header])
+#     dr = mult_elimination(varlist, M_, options_, oo_)     residuals = perfect_foresight_problem(y, y0, yT, exo_simul, params, steady_state, periods, M_, options_)
+#     value = evaluate_planner_objective(M_, options_, oo_)
 #     search(variablename [, 'withparamvalues'])                                       cli/search.m
 #
 # As in Dynare the inputs are the arguments (a modified copy of M_, options_ or oo_.dr counts), not the workspace.
@@ -154,6 +157,89 @@ function _df_forecast(ws, vl, Marg::MStruct, O::MStruct, oo::MStruct, task::Abst
     forecast_struct(res)
 end
 
+# ---------------------------------------------------------------------------------------------------- dyntable, mult_elimination
+_df_strings(c) = c isa Cell ? String[String(x) for x in vec(c.items)] : c isa AbstractString ? [String(c)] : throw(Unsupported("a cell array of names is expected", "function"))
+"""
+dyntable.m: a table of `values` with row and column names, printed unless options_.noprint.
+"""
+function _df_dyntable(O::MStruct, title, headers, labels, values, label_width, val_width, val_precis::Int, optional_header=nothing)
+    _df_flag(O, "noprint") && return
+    H, L = _df_strings(headers), _df_strings(labels)
+    V = Matrix{Float64}(values)
+    lw = maximum(length, vcat(H[1:1], L); init=0) + 2
+    label_width === nothing || (lw = max(lw, label_width))
+    fin = filter(isfinite, V)
+    vl = isempty(fin) ? 4 : max(ceil(Int, max(log10(maximum(abs, fin)), -400.0)), 1) + val_precis + 1
+    any(<(0), V) && (vl += 1)
+    vw = max(maximum(length, H[2:end]; init=0), vl) + 2
+    val_width === nothing || (vw = max(vw, val_width))
+    cell(x) = lpad(isfinite(x) ? Printf.format(Printf.Format("%.$(val_precis)f"), x) : isnan(x) ? "NaN" : x > 0 ? "Inf" : "-Inf", vw)
+    isempty(title) || print("\n\n", title, "\n")
+    optional_header === nothing || println(optional_header)
+    isempty(H) || println(rpad(H[1], lw), join(lpad(h, vw) for h in H[2:end]))
+    for i in axes(V, 1)
+        println(rpad(L[i], lw), join(cell(x) for x in view(V, i, :)))
+    end
+end
+"""
+optimal_policy/mult_elimination.m: the decision rules of a Ramsey model without the lagged multipliers (M1 to M4 on the other states of t-1 and t-2
+and on the shocks of t and t-1), added to a copy of oo_.dr.
+"""
+function _df_mult_elimination(varlist, Marg::MStruct, O::MStruct, oo::MStruct)
+    dr = deepcopy(oo["dr"])
+    ns, np = _df_int(Marg, "nstatic", 0.0), _df_int(Marg, "nspred", 0.0)
+    ov = Int.(vec(farr(dr["order_var"])))
+    names = String[String(x) for x in Marg["endo_names"].items]; exo = String[String(x) for x in Marg["exo_names"].items]
+    states = names[ov[ns .+ (1:np)]]
+    il = findall(startswith("MULT_"), states); nil = setdiff(1:np, il)
+    m, nm = length(il), length(nil)
+    ghx, ghu = Matrix{Float64}(farr(dr["ghx"])), Matrix{Float64}(farr(dr["ghu"]))
+    AA1, AA2 = ghx[:, nil], ghx[:, il]
+    S, B = ghx[ns .+ (1:np), :], ghu[ns .+ (1:np), :]
+    F1 = qr(vcat(S[nil, il], S[il, il]))
+    Q1 = Matrix(F1.Q * Matrix{Float64}(I, np, np))
+    n1 = count(>(1e-8), abs.(diag(F1.R)))
+    Q12, Q22 = Q1[1:nm, n1+1:end], Q1[nm .+ (1:m), n1+1:end]
+    F2 = qr(permutedims(Q22), ColumnNorm())
+    k = size(Q22, 2)
+    Q2 = Matrix(F2.Q * Matrix{Float64}(I, k, k))
+    n2 = count(>(1e-8), abs.(diag(F2.R)))
+    E2 = Matrix{Float64}(I, m, m)[:, F2.p]
+    W = inv(F2.R[1:n2, 1:n2]) * Q2[:, 1:n2]'
+    part(X) = AA2 * E2 * vcat(W * X, zeros(m - n2, size(X, 2)))
+    QA = [Q12' Q22']
+    M1 = AA1 - part(Matrix(Q12'))
+    M2 = part(QA * vcat(S[nil, nil], S[il, nil]))
+    M4 = part(QA * vcat(B[nil, :], B[il, :]))
+    dr["M1"] = ret(M1); dr["M2"] = ret(M2); dr["M3"] = ret(ghu); dr["M4"] = ret(M4)
+    vl = _df_strings(varlist)
+    if !isempty(vl) && !_df_flag(O, "noprint")
+        rows = Int[something(findfirst(==(v), names[ov]), 0) for v in vl]
+        any(iszero, rows) && merr("mult_elimination: unknown variable in varlist")
+        labels = vcat(states[nil] .* "(-1)", states[nil] .* "(-2)", exo, exo .* "(-1)")
+        _df_dyntable(O, "ELIMINATION OF THE MULTIPLIERS", Cell(Any[vcat("Variables", vl)...]), Cell(Any[labels...]),
+                     permutedims([M1[rows, :] M2[rows, :] ghu[rows, :] M4[rows, :]]), 3, 10, 6)
+        println()
+    end
+    dr
+end
+
+# ---------------------------------------------------------------------------------------------------- perfect_foresight_problem
+"`residuals = perfect_foresight_problem(y, y0, yT, exo_simul, params, steady_state, periods, M_, options_)`: the stacked residuals (a MEX file in Dynare)."
+function _df_pf_problem(m::Model, y, y0, yT, exo::Matrix{Float64}, params, ss, periods::Int)
+    n = m.n_endo
+    length(y) == n * periods || merr("The Y vector should be of length M_.endo_nbr*periods")
+    (length(y0) == n && length(yT) == n) || merr("The y0 and yT vectors should be of length M_.endo_nbr")
+    ml = Int(m.info["maximum_lag"])
+    size(exo, 1) >= periods + ml || merr("exo_path should be a double precision matrix with at least periods+M_.maximum_lag rows")
+    Y = hcat(y0, reshape(y, n, periods), yT)
+    out = zeros(n, periods)
+    for t in 1:periods
+        out[:, t] = dynamic_resid(m, vec(Y[:, t:t+2]), exo[t+ml, :], params, ss)
+    end
+    reshape(out, :, 1)
+end
+
 # ---------------------------------------------------------------------------------------------------- registration
 function _register_dynare_functions!()
     bi!("simult_") do I, a, nout
@@ -275,6 +361,45 @@ function _register_dynare_functions!()
             end
             Any[ds]
         end
+    end
+    bi!("dyntable") do I, a, nout
+        8 <= length(a) <= 9 || merr("Invalid call to dyntable")
+        wid(x) = x isa AbstractArray && isempty(x) ? nothing : Int(scalar(x, "width"))
+        ttl = a[2] isa AbstractString ? String(a[2]) : ""
+        _df_dyntable(_df_struct(a, 1, "dyntable", "options_"), ttl, a[3], a[4], farr(a[5]), wid(a[6]), wid(a[7]), Int(scalar(a[8], "val_precis")),
+                     length(a) == 9 ? a[9] : nothing)
+        Any[]
+    end
+    bi!("mult_elimination") do I, a, nout
+        length(a) == 4 || merr("Invalid call to mult_elimination")
+        _df_mult_elimination(a[1], _df_struct(a, 2, "mult_elimination", "M_"), _df_struct(a, 3, "mult_elimination", "options_"), _df_struct(a, 4, "mult_elimination", "oo_"))
+    end
+    bi!("perfect_foresight_problem") do I, a, nout
+        length(a) == 9 || merr("Must have 9 input arguments")
+        nout > 1 && throw(Unsupported("the Jacobian output of perfect_foresight_problem", "function"))
+        m = _pfo_ws(I).model
+        _df_same_model(m, _df_struct(a, 8, "perfect_foresight_problem", "M_")) || throw(Unsupported("perfect_foresight_problem with the M_ of another model", "function"))
+        v(i) = Float64.(vec(farr(a[i])))
+        ret(_df_pf_problem(m, v(1), v(2), v(3), Matrix{Float64}(farr(a[4])), v(5), v(6), Int(scalar(a[7], "periods"))))
+    end
+    bi!("evaluate_planner_objective") do I, a, nout
+        length(a) == 3 || merr("Invalid call to evaluate_planner_objective")
+        ws = _pfo_ws(I)
+        # JDyn evaluates it on the model, options and decision rules of the run: a changed copy as argument is refused
+        M, O, oo = _df_struct(a, 1, "evaluate_planner_objective", "M_"), _df_struct(a, 2, "evaluate_planner_objective", "options_"), _df_struct(a, 3, "evaluate_planner_objective", "oo_")
+        same(x, y, ks) = all(k -> _same_value(get(x, k, nothing), get(y, k, nothing)), ks)
+        (_df_same_model(ws.model, M) && isequal(vec(farr(M["params"])), ws.model.params) && same(oo, ws.oo_, ("exo_simul", "endo_simul")) &&
+         same(oo["dr"], ws.oo_["dr"], ("ghx", "ghu", "ghxx", "ys")) && same(O, live_options(ws), ("order", "pruning", "ramsey_policy", "discretionary_policy"))) ||
+            throw(Unsupported("evaluate_planner_objective on changed copies of M_, options_ or oo_", "function"))
+        old = get(ws.oo_, "planner_objective_value", nothing)
+        evaluate_planner_objective!(ws)
+        v = ws.oo_["planner_objective_value"]
+        if old === nothing                                      # a function call leaves oo_ as it was
+            delete!(ws.oo_, "planner_objective_value")
+        else
+            ws.oo_["planner_objective_value"] = old
+        end
+        v
     end
     bi!("search") do I, a, nout
         _df_search(I, a)

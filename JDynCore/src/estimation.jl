@@ -2045,7 +2045,7 @@ function posterior_mode(est::Estimation; x0=est.x0, compute_hessian=nothing, mod
     # additional_optimizer_steps (dynare_estimation_1.m): further optimisers from the previous optimiser's end point, same options_.optim_opt
     steps = Int[]
     let v = get(est.options, "additional_optimizer_steps", nothing)
-        v === nothing || (steps = Int.(round.(Float64.(v isa Real ? [v] : collect(v)))))
+        v === nothing || (steps = Int.(round.(Float64.(v isa Real ? [v] : vec(collect(v))))))
     end
     stages = mode_compute == 0 ? Int[mode_compute] : vcat(mode_compute, steps)
     # analytic_derivation (dynare_estimation.m sets it for every mode_compute > 0): the optimisers that take a gradient use the

@@ -124,7 +124,7 @@ function _resolve_options(m::Model, user::Dict{String,Any}; extra_kinds=())
     opts["prefilter"] in (0, 1) || throw(SmootherError("prefilter must be 0 or 1"))
     fsa = opts["filter_step_ahead"]
     if fsa !== nothing
-        fsa = sort(unique(Int[Int(_tonum(x)) for x in (fsa isa AbstractVector ? fsa : [fsa])]))
+        fsa = sort(unique(Int[Int(_tonum(x)) for x in (fsa isa AbstractArray ? vec(fsa) : [fsa])]))
         (!isempty(fsa) && fsa[1] < 1) && throw(SmootherError("filter_step_ahead must hold positive integers"))
     end
     (fsa === nothing || isempty(fsa)) && (fsa = opts["filtered_vars"] ? [1] : Int[])

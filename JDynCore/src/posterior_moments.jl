@@ -116,7 +116,7 @@ function theoretical_moments_at(est::Estimation, theta::AbstractVector; var_list
     vl = moment_variable_list(est; var_list=var_list)
     ar = Int(_eopt(est, "ar", ar, 5))
     st = _eopt(est, "conditional_variance_decomposition", steps, Int[])
-    st = st isa Real ? [Int(st)] : Int.(collect(st))
+    st = st isa Real ? [Int(st)] : Int.(vec(collect(st)))
     ivar = Int[est.model.ie[v] for v in vl]
     _moments_one(est, Float64.(theta), ivar, _moment_options(est, ar), ar, st, nodecomposition)
 end
@@ -234,7 +234,7 @@ function posterior_theoretical_moments(est::Estimation, mc::Union{Nothing,MCMCRe
     vl = moment_variable_list(est; var_list=var_list, consider=consider)
     ar = Int(_eopt(est, "ar", ar, 5))
     st = _eopt(est, "conditional_variance_decomposition", steps, Int[])
-    st = st isa Real ? [Int(st)] : Int.(collect(st))
+    st = st isa Real ? [Int(st)] : Int.(vec(collect(st)))
     order2 || any(<=(0), st) && throw(EstimationError("Conditional variance decomposition: All periods must be strictly positive"))
     order2 && (st = Int[])
     nodec = _est_flag(_eopt(est, "nodecomposition", nodecomposition, false)) || order2
@@ -525,7 +525,7 @@ function posterior_smoother_statistics(est::Estimation, mc::Union{Nothing,MCMCRe
     m = est.model
     smo = _est_flag(_eopt(est, "smoother", smoother, false))
     fsa0 = _eopt(est, "filter_step_ahead", filter_step_ahead, Int[])
-    fsa = fsa0 isa Real ? [Int(fsa0)] : Int.(collect(fsa0))
+    fsa = fsa0 isa Real ? [Int(fsa0)] : Int.(vec(collect(fsa0)))
     fv = _est_flag(_eopt(est, "filtered_vars", filtered_vars, false))
     fv && isempty(fsa) && (fsa = [1])
     !isempty(fsa) && (fv = true)
