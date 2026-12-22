@@ -461,13 +461,17 @@ function _smoother_multivariate(T, Z, R, Q, H, Pinf1, Pstar1, Y, di, nk, kalman_
         end
         fast || (a[:, t+1] = _smv(T, atilde[:, t]))
         Pf = want_PK ? P[:, :, t+1] : nothing
-        aK[1, :, t+1] = a[:, t+1]
+        aK[1, :, t+1] .= view(a, :, t + 1)
         for j in 0:nk-1
             if want_PK
                 j > 0 && (Pf = T * Pf * Tt + QQ)
                 PK[j+1, :, :, t+1+j] = Pf
             end
-            j > 0 && (aK[j+1, :, t+1+j] = T * aK[j, :, t+j])
+            if j > 0 && fast
+                work.x .= view(aK, j, :, t + j); mul!(work.y, Tm, work.x); aK[j+1, :, t+1+j] .= work.y
+            elseif j > 0
+                aK[j+1, :, t+1+j] = T * aK[j, :, t+j]
+            end
         end
         t += 1
     end
