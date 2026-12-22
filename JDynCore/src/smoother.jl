@@ -908,10 +908,18 @@ function smooth(m::Model, data=nothing; kw...)
     isempty(m.occbin_constraints) ? _smooth_linear(m, data; kw...) : _occbin_smooth(m, data; kw...)
 end
 
-function _smooth_linear(m::Model, data=nothing; sol=nothing, estimation=nothing, theta=nothing, mode=nothing, mcmc=nothing,
-                        reuse=nothing, no_init_states::Bool=false, kw...)
+# One compiled body for every combination of options: the keywords are collected in a dictionary first (a method with many keywords is compiled
+# again for each set of names and types it is called with, seconds each time).
+function _smooth_linear(m::Model, data=nothing; kw...)
+    o = Dict{String,Any}()
+    for (k, v) in kw; o[string(k)] = v; end
+    named = Any[pop!(o, k, d) for (k, d) in (("sol", nothing), ("estimation", nothing), ("theta", nothing), ("mode", nothing), ("mcmc", nothing), ("reuse", nothing), ("no_init_states", false))]
+    _smooth_linear_body(m, data, named..., o)
+end
+function _smooth_linear_body(m::Model, @nospecialize(data), @nospecialize(sol), @nospecialize(estimation), @nospecialize(theta), @nospecialize(mode),
+                             @nospecialize(mcmc), @nospecialize(reuse), no_init_states::Bool, user::Dict{String,Any})
     est = estimation
-    user = Dict{String,Any}(string(k) => v for (k, v) in kw)
+    given_sample = haskey(user, "first_obs") || haskey(user, "nobs")
     kw_qz = Dict{String,Any}(k => v for (k, v) in user if k == "qz_criterium" && v !== nothing)
     if est !== nothing
         est.model === m || est.model.endo_names == m.endo_names || throw(SmootherError("estimation= was built for another model"))
@@ -921,7 +929,7 @@ function _smooth_linear(m::Model, data=nothing; sol=nothing, estimation=nothing,
     end
     # DSGE-VAR: dynare_estimation_init.m builds dataset_ with makedataset(options_, dsge_var*dsge_varlag): the sample starts dsge_varlag
     # observations before first_obs, and the smoother after the estimation runs on that extended sample (nobs + dsge_varlag periods)
-    if est !== nothing && reuse === nothing && dsge_var_active(est) && !haskey(kw, :first_obs) && !haskey(kw, :nobs)
+    if est !== nothing && reuse === nothing && dsge_var_active(est) && !given_sample
         nl = Int(est.options["dsge_varlag"])
         user["first_obs"] = Int(user["first_obs"]) - nl
         user["nobs"] = est.nobs + nl

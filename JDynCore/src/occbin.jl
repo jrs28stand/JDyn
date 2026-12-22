@@ -435,6 +435,51 @@ _exo_index(m::Model, p::AbstractString) = (haskey(m.ix, p) ? m.ix[p] : throw(Arg
 _exo_index(m::Model, p::Integer) = (1 <= p <= m.n_exo ? Int(p) : throw(ArgumentError("exo_pos $p out of range")))
 
 # ---------------------------------------------------------------------- simulation
+# The keywords of `simulate` with their defaults. The method body takes them in this struct, so it is compiled once and not again for every
+# combination of keywords and types (2-5 s each).
+mutable struct _SimulateOptions
+    periods::Int
+    check_ahead_periods::Int
+    maxit::Int
+    init::Any
+    curb_retrench::Bool
+    periodic_solution::Bool
+    periodic_solution_threshold::Int
+    periodic_solution_strict::Bool
+    init_regime::Any
+    init_binding_indicator::Any
+    max_check_ahead_periods::Float64
+    reset_check_ahead_periods_in_new_period::Bool
+    reset_regime_in_new_period::Bool
+    exo_pos::Any
+    algo_truncation::Int
+    replicate_dynare_bugs::Bool
+    obc_method::Any
+    obc_horizon::Any
+    obc_tol::Float64
+    obc_raise::Bool
+    obc_solver_options::Any
+    obc_fast_path::Bool
+    obc_order::Any
+    obc_cubature::Bool
+    obc_periods_of_uncertainty::Any
+    obc_qmc_level::Any
+    obc_cubature_regions::Any
+    obc_check_ahead::Any
+    obc_selection::Any
+    obc_m_diagnostic::Any
+    obc_cubature_milp_time_limit::Any
+    obc_cubature_failure_tolerance::Any
+    obc_cubature_undecided_tolerance::Any
+    obc_cubature_undecided_min_points::Any
+    obc_cubature_undecided_period_tolerance::Any
+    obc_cubature_undecided_run_start::Any
+    obc_formulation::Any
+end
+_SimulateOptions() = _SimulateOptions(
+    100, 200, 30, nothing, false, false, 1, true, nothing, nothing, Inf, false, false, nothing, 1, false, :occbin, 40, 1e-10, true,
+    NamedTuple(), true, 1, false, 16, 11, "all", nothing, :occbin, :s, nothing, 0.0, 0.005, 3, nothing, OBC_CUB_RUN_START, :auto)
+
 """
     simulate(ob::Occbin, shocks; periods=100, check_ahead_periods=200, maxit=30, init=nothing, curb_retrench=false,
              periodic_solution=false, periodic_solution_threshold=1, periodic_solution_strict=true, init_regime=nothing,
@@ -457,17 +502,21 @@ Dynare 7.2 crashes when `check_ahead_periods` exceeds `max_check_ahead_periods` 
 variable `simul`); JDyn does what the message announces and lowers `check_ahead_periods` to the maximum, unless
 `replicate_dynare_bugs=true`, which throws `OccbinDynareBug`.
 """
-function simulate(ob::Occbin, shocks_in::AbstractMatrix; periods::Integer=100, check_ahead_periods::Integer=200, maxit::Integer=30,
-                  init=nothing, curb_retrench::Bool=false, periodic_solution::Bool=false, periodic_solution_threshold::Integer=1,
-                  periodic_solution_strict::Bool=true, init_regime=nothing, init_binding_indicator=nothing,
-                  max_check_ahead_periods::Real=Inf, reset_check_ahead_periods_in_new_period::Bool=false,
-                  reset_regime_in_new_period::Bool=false, exo_pos=nothing, algo_truncation::Integer=1,
-                  replicate_dynare_bugs::Bool=false, obc_method=:occbin, obc_horizon=40, obc_tol::Real=1e-10,
-                  obc_raise::Bool=true, obc_solver_options=NamedTuple(), obc_fast_path::Bool=true,
-                  obc_order=1, obc_cubature::Bool=false, obc_periods_of_uncertainty=16, obc_qmc_level=11, obc_cubature_regions="all",
-                  obc_check_ahead=nothing, obc_selection=:occbin, obc_m_diagnostic=:s, obc_cubature_milp_time_limit=nothing,
-                  obc_cubature_failure_tolerance=0.0, obc_cubature_undecided_tolerance=0.005, obc_cubature_undecided_min_points=3,
-                  obc_cubature_undecided_period_tolerance=nothing, obc_cubature_undecided_run_start=OBC_CUB_RUN_START, obc_formulation=:auto)
+function simulate(ob::Occbin, shocks_in::AbstractMatrix; kw...)
+    o = _SimulateOptions()
+    for (k, v) in kw
+        hasfield(_SimulateOptions, k) || throw(ArgumentError("simulate: unknown keyword $k"))
+        setfield!(o, k, convert(fieldtype(_SimulateOptions, k), v))
+    end
+    _simulate(ob, shocks_in, o)
+end
+function _simulate(ob::Occbin, shocks_in::AbstractMatrix, o::_SimulateOptions)
+    (;periods, check_ahead_periods, maxit, init, curb_retrench, periodic_solution, periodic_solution_threshold, periodic_solution_strict,
+       init_regime, init_binding_indicator, max_check_ahead_periods, reset_check_ahead_periods_in_new_period, reset_regime_in_new_period, exo_pos,
+       algo_truncation, replicate_dynare_bugs, obc_method, obc_horizon, obc_tol, obc_raise, obc_solver_options, obc_fast_path, obc_order,
+       obc_cubature, obc_periods_of_uncertainty, obc_qmc_level, obc_cubature_regions, obc_check_ahead, obc_selection, obc_m_diagnostic,
+       obc_cubature_milp_time_limit, obc_cubature_failure_tolerance, obc_cubature_undecided_tolerance, obc_cubature_undecided_min_points,
+       obc_cubature_undecided_period_tolerance, obc_cubature_undecided_run_start, obc_formulation) = o
     method = _obc_method(obc_method)
     selection = _obc_selection(obc_selection)
     formulation = _obc_formulation(obc_formulation)
