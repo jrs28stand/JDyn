@@ -80,6 +80,7 @@ function occbin_forecast(ob::Occbin, horizon::Integer; endo_histval=nothing, sho
     y0 = endo_histval === nothing ? copy(ys) : Float64.(vec(endo_histval))
     length(y0) == ob.n || throw(ArgumentError("occbin.forecast: the initial state has $(length(y0)) values, the model has $(ob.n) endogenous variables"))
     sim = Dict{Symbol,Any}(pairs(simul_options === nothing ? mod_options(ob) : simul_options))
+    delete!(sim, :obc_moments); delete!(sim, :obc_moments_drop)    # moments belong to occbin_solver's simulation
     sim[:maxit] = Int(maxit); sim[:check_ahead_periods] = Int(check_ahead_periods); sim[:periods] = horizon
     init = y0 .- ys
     base = _forecast_base_shocks(ob, shocks, horizon)

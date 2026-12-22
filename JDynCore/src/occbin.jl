@@ -72,8 +72,10 @@ struct OccbinResult
     exo_names::Vector{String}
     ss::Vector{Tuple{Matrix{Float64},Matrix{Float64},Vector{Float64}}}   # per shock period: (T, R, C), see below
     news::Any                    # obc_method minnorm / news: an ObcNews (src/obc.jl); nothing for occbin
+    moments::Any                 # obc_moments = true: `simulated_moments` of `piecewise` and binding_share (src/obc_irf.jl)
 end
-OccbinResult(a1, a2, a3, a4, a5, a6, a7, a8, a9, a10, a11, a12) = OccbinResult(a1, a2, a3, a4, a5, a6, a7, a8, a9, a10, a11, a12, nothing)
+OccbinResult(a1, a2, a3, a4, a5, a6, a7, a8, a9, a10, a11, a12) = OccbinResult(a1, a2, a3, a4, a5, a6, a7, a8, a9, a10, a11, a12, nothing, nothing)
+OccbinResult(a1, a2, a3, a4, a5, a6, a7, a8, a9, a10, a11, a12, a13) = OccbinResult(a1, a2, a3, a4, a5, a6, a7, a8, a9, a10, a11, a12, a13, nothing)
 
 """
     OccbinIRF
@@ -90,7 +92,9 @@ struct OccbinIRF
     size::Vector{Float64}
     variables::Vector{String}
     responses::Dict{Tuple{String,String},NamedTuple{(:piecewise, :linear),Tuple{Matrix{Float64},Matrix{Float64}}}}
+    offsets::Union{Nothing,Dict{Tuple{String,String},Vector{Float64}}}    # obc_irf fast/mean/median: the centre in levels
 end
+OccbinIRF(a1, a2, a3, a4, a5, a6, a7) = OccbinIRF(a1, a2, a3, a4, a5, a6, a7, nothing)
 Base.getindex(r::OccbinIRF, k::Tuple{<:AbstractString,<:AbstractString}) = r.responses[(String(k[1]), String(k[2]))]
 Base.keys(r::OccbinIRF) = [(s, g) for g in r.signs for s in r.shocks]
 Base.haskey(r::OccbinIRF, k) = haskey(r.responses, (String(k[1]), String(k[2])))
@@ -478,10 +482,12 @@ mutable struct _SimulateOptions
     obc_milp_time_limit::Any
     obc_linearisation::Any
     obc_pruning::Any
+    obc_moments::Any
+    obc_moments_drop::Any
 end
 _SimulateOptions() = _SimulateOptions(
     100, 200, 30, nothing, false, false, 1, true, nothing, nothing, Inf, false, false, nothing, 1, false, :occbin, 40, 1e-10, true,
-    NamedTuple(), true, 1, false, 16, 11, "all", nothing, :occbin, :s, nothing, 0.0, 0.005, 3, nothing, OBC_CUB_RUN_START, :auto, nothing, :steady_state, :dynare)
+    NamedTuple(), true, 1, false, 16, 11, "all", nothing, :occbin, :s, nothing, 0.0, 0.005, 3, nothing, OBC_CUB_RUN_START, :auto, nothing, :steady_state, :dynare, false, 100)
 
 """
     simulate(ob::Occbin, shocks; periods=100, check_ahead_periods=200, maxit=30, init=nothing, curb_retrench=false,
@@ -515,6 +521,10 @@ function simulate(ob::Occbin, shocks_in::AbstractMatrix; kw...)
 end
 # `obc_milp_time_limit` (seconds, default 30; 0: no integer programme; Inf: none) holds for every integer programme of one simulation
 function _simulate(ob::Occbin, shocks_in::AbstractMatrix, o::_SimulateOptions)
+    _obc_flag(o.obc_moments) && return _simulate_with_moments(ob, shocks_in, o)
+    _simulate_time_limited(ob, shocks_in, o)
+end
+function _simulate_time_limited(ob::Occbin, shocks_in::AbstractMatrix, o::_SimulateOptions)
     lim = _obc_time_limit(o.obc_milp_time_limit)
     lim === nothing && return _simulate_limited(ob, shocks_in, o)
     _obc_method(o.obc_method) == :occbin && throw(ArgumentError("obc_milp_time_limit needs obc_method = news"))
@@ -833,6 +843,12 @@ function mod_options(ob::Occbin)
         end
     end
     merge!(out, _obc_mod_options(m))                 # options_.occbin.obc_method / obc_horizon (native lines, src/obc.jl)
+    dobc = _obc_dobc_native(m)                       # with obc_moments_periods occbin_solver runs its own simulation for the moments
+    if get(dobc, :obc_moments_periods, 0) == 0
+        for k in (:obc_moments, :obc_moments_drop)
+            haskey(dobc, k) && (out[k] = dobc[k])
+        end
+    end
     isempty(unused) || warn_once(m, "occbin_setup/occbin_solver options not implemented in JDyn (ignored): $(join(sort(unused), ", "))")
     isempty(filt) || warn_once(m, "occbin_setup options of the OccBin filters and smoother, not used by the simulation (they apply to " *
                                   "estimation and smoothing): $(join(sort(filt), ", "))")
@@ -913,8 +929,25 @@ JDyn computes the responses regardless; `replicate_dynare_bugs=true` throws `Occ
 """
 function irf_occbin(ob::Occbin; periods::Integer=40, shocksize=nothing, exo_names=nothing, shocksigns=("pos", "neg"),
                     check_ahead_periods::Integer=30, maxit::Integer=30, init_regime=nothing,
-                    replicate_dynare_bugs::Bool=false, kw...)
+                    replicate_dynare_bugs::Bool=false, obc_irf=nothing, obc_irf_replications=nothing, obc_irf_drop=nothing,
+                    obc_irf_shock_scale=nothing, obc_irf_around_zero=nothing, obc_irf_seed=nothing, obc_irf_shocks=nothing, kw...)
     m = ob.model
+    s = _obc_irf_settings(_obc_dobc_native(m); obc_irf=obc_irf, replications=obc_irf_replications, drop=obc_irf_drop,
+                          shock_scale=obc_irf_shock_scale, around_zero=obc_irf_around_zero, seed=obc_irf_seed)
+    if s.method != :occbin                             # DynareOBC's definitions (src/obc_irf.jl): `periods` rows
+        (shocksize === nothing && init_regime === nothing) ||
+            throw(ArgumentError("shocksize and init_regime are options of OccBin's IRFs: with obc_irf='fast', 'mean' or 'median' " *
+                                "the size of the shock is set by obc_irf_shock_scale"))
+        nms = String.(exo_names === nothing ? m.exo_names : (exo_names isa AbstractString ? [exo_names] : collect(exo_names)))
+        sg = String.(shocksigns isa AbstractString ? [shocksigns] : collect(shocksigns))
+        all(x -> occursin("pos", x) || occursin("neg", x), sg) || throw(ArgumentError("unknown shock sign in $sg"))
+        out, offsets = _obc_averaged_irfs(ob, s, nms, sg, Int(periods), obc_irf_shocks, merge(_obc_mod_options(m), Dict{Symbol,Any}(kw)))
+        return OccbinIRF(m.name, Int(periods), nms, sg, fill(s.shock_scale, length(nms)), copy(m.endo_names), out, offsets)
+    end
+    given = [k for (k, v) in (("obc_irf_replications", obc_irf_replications), ("obc_irf_drop", obc_irf_drop),
+                              ("obc_irf_shock_scale", obc_irf_shock_scale), ("obc_irf_around_zero", obc_irf_around_zero),
+                              ("obc_irf_seed", obc_irf_seed), ("obc_irf_shocks", obc_irf_shocks)) if v !== nothing]
+    isempty(given) || throw(ArgumentError("$(join(given, ", ")) need obc_irf='fast', 'mean' or 'median' (OccBin's IRFs do not use them)"))
     names = String.(exo_names === nothing ? m.exo_names : (exo_names isa AbstractString ? [exo_names] : collect(exo_names)))
     idx = [_exo_index(m, nm) for nm in names]
     if haskey(m.options, "shock_paths") && (replicate_dynare_bugs || any(st -> get(st, "surprise", false) == true, m.options["shock_paths"]))

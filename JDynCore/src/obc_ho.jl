@@ -972,6 +972,28 @@ function _obc_int_option(x, name::AbstractString; min::Integer=1)
     Int(v)
 end
 
+"The `ObcHO` / `ObcHORegime` of these options, built once per `Occbin` (`ob.extra[:ho_cache]`)."
+function _ho_cached_solver(ob::Occbin; formulation::Symbol, horizon, check::Int, order, cubature, periods_of_uncertainty, qmc_level, regions,
+                           tol, m_diagnostic, milp_time_limit, failure_tolerance, undecided_tolerance, undecided_min_points,
+                           undecided_period_tolerance, undecided_run_start, linearisation, pruning)
+    key = (formulation, Int(horizon), check, Int(order), cubature, Int(periods_of_uncertainty), Int(qmc_level), Int(regions), Float64(tol), m_diagnostic, milp_time_limit === nothing ? nothing : Float64(milp_time_limit), Float64(failure_tolerance),
+           Float64(undecided_tolerance), Int(undecided_min_points), undecided_period_tolerance === nothing ? nothing : Float64(undecided_period_tolerance), Int(undecided_run_start),
+           linearisation, pruning)
+    mk() = formulation == :regime ?
+        obc_ho_regime(ob; order=order, horizon=horizon, check_ahead=check, cubature=cubature, periods_of_uncertainty=periods_of_uncertainty,
+                      qmc_level=qmc_level, regions=regions, tol=tol, cubature_milp_time_limit=milp_time_limit, cubature_failure_tolerance=failure_tolerance,
+                      cubature_undecided_tolerance=undecided_tolerance, cubature_undecided_min_points=undecided_min_points,
+                      cubature_undecided_period_tolerance=undecided_period_tolerance, cubature_undecided_run_start=undecided_run_start,
+                      linearisation=linearisation, pruning=pruning) :
+        obc_ho(ob; order=order, horizon=horizon, check_ahead=check, cubature=cubature, periods_of_uncertainty=periods_of_uncertainty,
+               qmc_level=qmc_level, regions=regions, tol=tol, m_diagnostic=m_diagnostic,
+               cubature_milp_time_limit=milp_time_limit, cubature_failure_tolerance=failure_tolerance,
+               cubature_undecided_tolerance=undecided_tolerance, cubature_undecided_min_points=undecided_min_points,
+               cubature_undecided_period_tolerance=undecided_period_tolerance, cubature_undecided_run_start=undecided_run_start,
+               linearisation=linearisation, pruning=pruning)
+    h = get!(mk, get!(() -> Dict{Any,Any}(), ob.extra, :ho_cache)::Dict{Any,Any}, key)
+end
+
 """
 The simulation of `simulate(ob, shocks; obc_method = :news, obc_order = 2 | obc_cubature = true)`: DynareOBC's loop (`obc_ho_simulate`)
 instead of the OccBin-style one of `_simulate_obc`. Differences from the order-1 path: every period is solved (a period without a shock
@@ -998,22 +1020,12 @@ function _simulate_obc_ho(ob::Occbin, shocks_in::AbstractMatrix; horizon::Intege
     shocks = zeros(n_periods, n_exo)
     shocks[1:S, exo_idx] = Float64.(shocks_in)
     check = Int(min(check_ahead_periods, max_check_ahead_periods))
-    key = (formulation, Int(horizon), check, Int(order), cubature, Int(periods_of_uncertainty), Int(qmc_level), Int(regions), Float64(tol), m_diagnostic, milp_time_limit === nothing ? nothing : Float64(milp_time_limit), Float64(failure_tolerance),
-           Float64(undecided_tolerance), Int(undecided_min_points), undecided_period_tolerance === nothing ? nothing : Float64(undecided_period_tolerance), Int(undecided_run_start),
-           linearisation, pruning)
-    mk() = formulation == :regime ?
-        obc_ho_regime(ob; order=order, horizon=horizon, check_ahead=check, cubature=cubature, periods_of_uncertainty=periods_of_uncertainty,
-                      qmc_level=qmc_level, regions=regions, tol=tol, cubature_milp_time_limit=milp_time_limit, cubature_failure_tolerance=failure_tolerance,
-                      cubature_undecided_tolerance=undecided_tolerance, cubature_undecided_min_points=undecided_min_points,
-                      cubature_undecided_period_tolerance=undecided_period_tolerance, cubature_undecided_run_start=undecided_run_start,
-                      linearisation=linearisation, pruning=pruning) :
-        obc_ho(ob; order=order, horizon=horizon, check_ahead=check, cubature=cubature, periods_of_uncertainty=periods_of_uncertainty,
-               qmc_level=qmc_level, regions=regions, tol=tol, m_diagnostic=m_diagnostic,
-               cubature_milp_time_limit=milp_time_limit, cubature_failure_tolerance=failure_tolerance,
-               cubature_undecided_tolerance=undecided_tolerance, cubature_undecided_min_points=undecided_min_points,
-               cubature_undecided_period_tolerance=undecided_period_tolerance, cubature_undecided_run_start=undecided_run_start,
-               linearisation=linearisation, pruning=pruning)
-    h = get!(mk, get!(() -> Dict{Any,Any}(), ob.extra, :ho_cache)::Dict{Any,Any}, key)
+    h = _ho_cached_solver(ob; formulation=formulation, horizon=horizon, check=check, order=order, cubature=cubature,
+                          periods_of_uncertainty=periods_of_uncertainty, qmc_level=qmc_level, regions=regions, tol=tol,
+                          m_diagnostic=m_diagnostic, milp_time_limit=milp_time_limit, failure_tolerance=failure_tolerance,
+                          undecided_tolerance=undecided_tolerance, undecided_min_points=undecided_min_points,
+                          undecided_period_tolerance=undecided_period_tolerance, undecided_run_start=undecided_run_start,
+                          linearisation=linearisation, pruning=pruning)
     formulation == :regime && (h.root_milp_time_limit = REGIME_MILP_TIME_LIMIT[])      # cached object: the limit of this run
     foreach(k -> h.stats[k] = 0, keys(h.stats))
     y0 = init === nothing || isempty(init) ? nothing : Float64.(vec(collect(init)))

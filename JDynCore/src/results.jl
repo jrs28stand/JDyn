@@ -1043,6 +1043,11 @@ function occbin_solver!(ws::DynareWorkspace; options...)
         kw[sym] = T === Bool ? _asbool(v) : T === Int ? Int(round(_asnum(v))) : _asnum(v)
     end
     merge!(kw, _obc_flat_options(flat))              # obc_method, obc_horizon, obc_order, obc_cubature, ... (src/obc_filter.jl)
+    dobc = _obc_dobc_options(flat)                   # DynareOBC's moments and IRFs (src/obc_irf.jl)
+    if get(dobc, :obc_moments, false) && get(dobc, :obc_moments_periods, 0) == 0
+        kw[:obc_moments] = true
+        haskey(dobc, :obc_moments_drop) && (kw[:obc_moments_drop] = dobc[:obc_moments_drop])
+    end
     r = simulate(ob; kw...)
     ws.state[:occbin_result] = r
     sim = MStruct()
@@ -1067,6 +1072,7 @@ function occbin_solver!(ws::DynareWorkspace; options...)
         j <= size(r.shocks, 2) && (ex[ws.model.exo_names[j]] = _col(r.shocks[:, j]))
     end
     occ.exo = ex
+    isempty(dobc) || _obc_occbin_solver_extras!(occ, ob, r, dobc)
     ws.oo_.occbin = occ
     ws
 end
