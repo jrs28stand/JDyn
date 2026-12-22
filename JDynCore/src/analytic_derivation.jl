@@ -129,6 +129,21 @@ function _ad_split_generated(path::AbstractString)
 end
 
 """
+A module next to the model's own whose code Julia interprets instead of compiling: the larger sections of the parameter derivatives (thousands of
+scalar statements) are evaluated a few times per run in under a millisecond, but take seconds to compile. It sees every name of the model's module.
+"""
+function _ad_plain_module(mod::Module)
+    nm = :__ad_plain
+    Base.invokelatest(isdefined, mod, nm) && return Base.invokelatest(getfield, mod, nm)::Module
+    p = Core.eval(mod, Expr(:module, true, nm, Expr(:block)))
+    Core.eval(p, :(Base.Experimental.@compiler_options compile = min optimize = 0 infer = false))
+    for n in names(mod; all=true, imported=true)
+        (n in (nameof(mod), nm, :eval, :include) || startswith(String(n), "#") || !Base.invokelatest(isdefined, mod, n)) && continue
+        Core.eval(p, Expr(:const, Expr(:(=), n, QuoteNode(Base.invokelatest(getfield, mod, n)))))
+    end
+    p
+end
+"""
 Compile (once per model) the parts of the preprocessor's parameter derivatives that `which` names into the model's module:
 functions `T = __ad_<kind>_T(y, x, params[, steady_state])` and `__ad_<kind>_<sec>(T, y, x, params[, steady_state])`.
 """
@@ -154,10 +169,13 @@ function _ad_param_fns(m::Model, kind::Symbol, sec::String)
         haskey(secs, sec) || throw(AnalyticDerivationError("the preprocessor's $(kind) parameter derivatives have no $sec"))
         fname = Symbol("__ad_$(kind)_$sec")
         outs = sec == "rp" ? "(rp_i, rp_j, rp_v)" : sec
-        src = "function $fname(T, $args)\n" * alloc[sec] * "\n@inbounds begin\n" * join(secs[sec], "\n") * "\nend\nreturn $outs\nend\n"
-        Base.include_string(_matlab_comparisons, mod, src, "params_derivs_$(kind)_$(sec).jl")
+        smod = sec in ("rp", "g1p") ? mod : _ad_plain_module(mod)            # rp and g1p are evaluated at every score of the optimiser
+        if !Base.invokelatest(isdefined, smod, fname)                         # a later run of the same model finds them
+            src = "function $fname(T, $args)\n" * alloc[sec] * "\n@inbounds begin\n" * join(secs[sec], "\n") * "\nend\nreturn $outs\nend\n"
+            Base.include_string(_matlab_comparisons, smod, src, "params_derivs_$(kind)_$(sec).jl")
+        end
         fT = Base.invokelatest(getfield, mod, tname)
-        fS = Base.invokelatest(getfield, mod, fname)
+        fS = Base.invokelatest(getfield, smod, fname)
         dims = sec == "rp" ? Tuple(parse.(Int, split(alloc["rp_dims"], ","))) : nothing
         cache[key] = (fT, fS, dims)
     catch e
