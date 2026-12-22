@@ -19,8 +19,7 @@
 
 ## State / next step
 
-Part A done (items 1-6, docs: OBC_DYNAREOBC_DIFFERENCES.md, OBC_DYNAREOBC_FEATURES.md). origin/main b1c4df9 is merged.
-Fix made after a restart: `obc_irf.jl` had defined `simulated_moments(y; drop)`, which overwrote the method of the same
-signature in `moments.jl` (package precompilation failed, Julia loaded the package without it); renamed
-`obc_simulated_moments`. Now running: precompile check, then the final OBC/OccBin test run (log /tmp/partA.log, ~25 min).
-Then commit, push, Part B.
+Part A done; final run of test_moments*, test_obc*, test_occbin* passed (exit 0) at ddecf37, pushed.
+Part B in progress: src/nonlinear_filters_corrected.jl (new, dispatch + corrected filters), Dynare's functions renamed
+`_dynare_*`, registry entries, estimation (missing data, singular initial covariance). Not yet compiled or tested.
+Next: linear-model test (/tmp/xc/lin.jl), test/test_nonlinear_corrected.jl, cross-check with pydyn, docs.

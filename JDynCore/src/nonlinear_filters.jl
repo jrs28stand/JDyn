@@ -19,8 +19,10 @@
 # The hot loops (sis, apf) are allocation free after setup: one second-order transition for all particles is a single
 # matrix product, G * Z, where the columns of Z hold the state deviations, the shocks and their Kronecker products.
 #
-# Dynare's behaviour is reproduced including what looks like slips in its code (NONLINEAR_FILTER_QUIRKS); cases where
-# Dynare's code stops with an error throw `NonlinearFilterError`.
+# The likelihoods of apf, cpf, gf, gmf and nlkf of Dynare 7.2 are defective: the corrected filters, the default, are in
+# nonlinear_filters_corrected.jl, which holds the public functions; the `_dynare_*` functions here reproduce Dynare 7.2 under
+# `replicate_dynare_bugs`. `sis` is one function for both (`_sis_filter`). Cases where Dynare's code stops with an error throw
+# `NonlinearFilterError`.
 
 #: behaviour of Dynare 7.2 that is reproduced although it looks unintended (the four particle-* slips that have a switch
 #: (`particle-resampling-threshold`, `particle-sis-generic-no-resampling`, `particle-stratified-resampling`, `particle-apf-student-weights`)
@@ -616,7 +618,10 @@ function resample_particles!(dst::Matrix{Float64}, src::Matrix{Float64}, weights
                              stream::ParticleStream, c::Vector{Float64}, idx::Vector{Int})
     m = opts.resampling_method
     if m == "smooth"
-        dst .= permutedims(multivariate_smooth_resampling(permutedims(src), weights, stream))
+        P = permutedims(src)
+        new = size(src, 1) > 1 && !dynare_bug("particle-smooth-resampling", opts.replicate_dynare_bugs) ?
+              whitened_smooth_resampling(P, weights, stream) : multivariate_smooth_resampling(P, weights, stream)
+        dst .= permutedims(new)
         return dst
     end
     resample_indices!(idx, c, weights, opts, stream)
@@ -647,12 +652,8 @@ end
 # ---------------------------------------------------------------------------------------------------- particle filters
 _hmat(rf::NLReducedForm) = isempty(rf.H) ? zeros(1, 1) : rf.H
 
-"""
-    sequential_importance_particle_filter(rf, Y, start, opts, stream) -> (LIK, lik, complex)
-
-`sequential_importance_particle_filter.m` (`filter_algorithm = sis`). `Y` is observables x periods.
-"""
-function sequential_importance_particle_filter(rf::NLReducedForm, Y::AbstractMatrix{Float64}, start::Int, opts::ParticleOptions, stream::ParticleStream)
+# sequential_importance_particle_filter.m, with missing observations (NaN in Y).
+function _sis_filter(rf::NLReducedForm, Y::AbstractMatrix{Float64}, start::Int, opts::ParticleOptions, stream::ParticleStream)
     T = size(Y, 2)
     mf0, mf1 = rf.mf0, rf.mf1
     n, p, q = length(mf0), length(mf1), size(rf.Q, 1)
@@ -661,10 +662,13 @@ function sequential_importance_particle_filter(rf::NLReducedForm, Y::AbstractMat
     lik = fill(NaN, T)
     _rcond(H) < 1e-12 && return NaN, lik, false
     const_lik = log(2 * pi) * p + log(det(H))
-    S0 = _lower_chol(rf.StateVectorVariance, "the initial state variance")
+    S0 = _initial_root(rf, opts.replicate_dynare_bugs)
     Qc = _lower_chol(rf.Q, "Q")
     pruning = opts.pruning
     hs = HSolver(H)
+    # observed rows of each period (only when something is missing)
+    obs = _has_missing(Y) ? observed_sets(Y, Matrix{Float64}(H); factor=false) : nothing
+    solvers = Dict{Vector{Int},Tuple{HSolver,Float64}}()
     tr = Transition(rf, N)
     weights = fill(1.0 / N, N)
     wt = Vector{Float64}(undef, N)
@@ -675,11 +679,8 @@ function sequential_importance_particle_filter(rf::NLReducedForm, Y::AbstractMat
     E0 = Matrix{Float64}(undef, q, N)
     eps = Matrix{Float64}(undef, q, N)
     PE = Matrix{Float64}(undef, p, N)
-    SV = S0 * stream_randn(stream, size(S0, 2), N)
-    SV .+= rf.StateVectorMean
-    SVp = pruning ? copy(SV) : nothing
+    SV, SVp = initial_particles(rf, S0, N, stream, pruning, opts.replicate_dynare_bugs)
     SVn = Matrix{Float64}(undef, n, N)
-    SVpn = pruning ? Matrix{Float64}(undef, n, N) : nothing
     comb_src = pruning ? Matrix{Float64}(undef, 2n, N) : Matrix{Float64}(undef, 0, 0)
     comb_dst = pruning ? Matrix{Float64}(undef, 2n, N) : Matrix{Float64}(undef, 0, 0)
     sres = Matrix{Float64}(undef, n, N)
@@ -688,11 +689,39 @@ function sequential_importance_particle_filter(rf::NLReducedForm, Y::AbstractMat
         mul!(eps, Qc, E0)
         iterate_law_of_motion!(tr, SV, eps, SVp)
         tmp = tr.out
-        @inbounds for j in 1:N
-            for i in 1:p
-                PE[i, j] = Y[i, t] - tmp[mf1[i], j]
+        if obs === nothing
+            @inbounds for j in 1:N
+                for i in 1:p
+                    PE[i, j] = Y[i, t] - tmp[mf1[i], j]
+                end
+                lnw[j] = -0.5 * (const_lik + _quadform(hs, PE, j, buf))
             end
-            lnw[j] = -0.5 * (const_lik + _quadform(hs, PE, j, buf))
+        else
+            rows = obs[t].rows
+            if isempty(rows)                        # nothing observed: the particles move; no weighting, no resampling
+                lik[t] = 0.0
+                @inbounds for j in 1:N, a in 1:n
+                    SV[a, j] = tmp[mf0[a], j]
+                end
+                if pruning
+                    @inbounds for j in 1:N, a in 1:n
+                        SVp[a, j] = tr.pr[mf0[a], j]
+                    end
+                end
+                continue
+            end
+            hsi, ci = get!(solvers, rows) do
+                Hi = obs[t].H
+                HSolver(Hi), log(2 * pi) * length(rows) + log(det(Hi))
+            end
+            E = Matrix{Float64}(undef, length(rows), N)
+            eb = Vector{Float64}(undef, length(rows))
+            @inbounds for j in 1:N
+                for (k, i) in enumerate(rows)
+                    E[k, j] = Y[i, t] - tmp[mf1[i], j]
+                end
+                lnw[j] = -0.5 * (ci + _quadform(hsi, E, j, eb))
+            end
         end
         dfac = maximum(lnw)
         @inbounds for j in 1:N
@@ -740,13 +769,8 @@ function sequential_importance_particle_filter(rf::NLReducedForm, Y::AbstractMat
     -_ssum(@view lik[start:end]), lik, false
 end
 
-"""
-    auxiliary_particle_filter(rf, Y, start, opts, stream) -> (LIK, lik, complex)
-
-`auxiliary_particle_filter.m` (`filter_algorithm = apf`).
-"""
-function auxiliary_particle_filter(rf::NLReducedForm, Y::AbstractMatrix{Float64}, start::Int, opts::ParticleOptions, stream::ParticleStream)
-    opts.resampling_method == "smooth" && throw(NonlinearFilterError("auxiliary_particle_filter: resampling_method=smooth is not supported (resample(0, ...) stops in Dynare)"))
+# Dynare 7.2's auxiliary_particle_filter.m.
+function _dynare_auxiliary_particle_filter(rf::NLReducedForm, Y::AbstractMatrix{Float64}, start::Int, opts::ParticleOptions, stream::ParticleStream)
     T = size(Y, 2)
     mf0, mf1 = rf.mf0, rf.mf1
     n, p, q = length(mf0), length(mf1), size(rf.Q, 1)
@@ -762,7 +786,6 @@ function auxiliary_particle_filter(rf::NLReducedForm, Y::AbstractMatrix{Float64}
     tr = Transition(rf, N)
     weights = fill(1.0 / N, N)
     ddl = 3.0
-    apf_bug = dynare_bug("particle-apf-student-weights", opts.replicate_dynare_bugs)
     cst = exp(SpecialFunctions.loggamma((ddl + 1) / 2) - SpecialFunctions.loggamma(ddl / 2))
     tau = Vector{Float64}(undef, N)
     w1 = Vector{Float64}(undef, N)
@@ -791,7 +814,7 @@ function auxiliary_particle_filter(rf::NLReducedForm, Y::AbstractMatrix{Float64}
             end
             z = _quadform(hs, PE, j, buf)
             # z is already a squared Mahalanobis distance; Dynare squares it again in the Student-t density (`particle-apf-student-weights`)
-            zt = apf_bug ? z^2 : z
+            zt = z^2
             tau[j] = weights[j] * (cst / (sqrt(ddl * pi) * (1 + (zt) / ddl)^((ddl + 1) / 2)) + 1e-99)
         end
         st = _ssum(tau)
@@ -866,17 +889,9 @@ function _prob2_zero_mean(S::AbstractMatrix{Float64}, e::AbstractVector{Float64}
     exp(-0.5 * s) / abs((2 * pi)^(p / 2) * dg) + 1e-99
 end
 
-"""
-    conditional_particle_filter(rf, Y, start, opts, stream; model_pruning=false) -> (LIK, lik, complex)
-
-`conditional_particle_filter.m` (`filter_algorithm = cpf`): every particle gets a Gaussian proposal from a sigma-point
-Kalman step. All sigma points of all particles go through one transition; the random numbers are drawn in Dynare's order
-(particle by particle).
-"""
-function conditional_particle_filter(rf::NLReducedForm, Y::AbstractMatrix{Float64}, start::Int, opts::ParticleOptions, stream::ParticleStream;
-                                     model_pruning::Bool=false)
-    opts.pruning && throw(NonlinearFilterError("conditional_particle_filter: pruning is not yet implemented."))
-    model_pruning && throw(NonlinearFilterError("iterate_law_of_motion: with pruning, the components of the augmented pruned state space are an required input (Dynare's cpf passes options_.pruning without the pruned states)"))
+# Dynare 7.2's conditional_particle_filter.m: every particle gets a Gaussian proposal from a sigma-point Kalman step. All sigma
+# points of all particles go through one transition; the random numbers are drawn in Dynare's order (particle by particle).
+function _dynare_conditional_particle_filter(rf::NLReducedForm, Y::AbstractMatrix{Float64}, start::Int, opts::ParticleOptions, stream::ParticleStream)
     T = size(Y, 2)
     N = opts.number_of_particles
     mf0, mf1 = rf.mf0, rf.mf1
@@ -1162,14 +1177,9 @@ function gaussian_filter_bank(rf::NLReducedForm, obs, mean, S, Qc, Hc, H, opts::
     PSM, PSVSR, SVM, SVVSR
 end
 
-"""
-    gaussian_filter(rf, Y, start, opts, stream) -> (LIK, lik, complex)
-
-`gaussian_filter.m` (`filter_algorithm = gf`): Gaussian proposal from a sigma-point (or Monte Carlo) Kalman step; the
-particle distribution is approximated by sigma points or draws.
-"""
-function gaussian_filter(rf::NLReducedForm, Y::AbstractMatrix{Float64}, start::Int, opts::ParticleOptions, stream::ParticleStream)
-    opts.pruning && throw(NonlinearFilterError("gaussian_filter: pruning is not yet implemented."))
+# Dynare 7.2's gaussian_filter.m: Gaussian proposal from a sigma-point (or Monte Carlo) Kalman step; the particle distribution
+# is approximated by sigma points or draws.
+function _dynare_gaussian_filter(rf::NLReducedForm, Y::AbstractMatrix{Float64}, start::Int, opts::ParticleOptions, stream::ParticleStream)
     T = size(Y, 2)
     mf0 = rf.mf0
     n = length(mf0)
@@ -1207,8 +1217,7 @@ function gaussian_filter(rf::NLReducedForm, Y::AbstractMatrix{Float64}, start::I
         like = probability2(obs, sqrtH, measurement_equations(SPt, rf))
         IW = like .* prior ./ proposal
         SWt = montecarlo ? IW ./ N : weights2 .* IW
-        # gaussian_filter.m:118 adds 1e-6 to every weight (Dynare's other guards are 1e-99): corrected by default, no floor
-        dynare_bug("gf-weight-floor", opts.replicate_dynare_bugs) && (SWt = SWt .+ 1e-6)
+        SWt = SWt .+ 1e-6                    # gaussian_filter.m:118 (Dynare's other guards are 1e-99): gf-weight-floor
         s = _ssum(SWt)
         lik[t] = log(s)
         SWt ./= s
@@ -1227,14 +1236,9 @@ function gaussian_filter(rf::NLReducedForm, Y::AbstractMatrix{Float64}, start::I
     -_ssum(@view lik[start:end]), lik, false
 end
 
-"""
-    nonlinear_kalman_filter(rf, Y, start, opts, stream) -> (LIK, lik, complex)
-
-`nonlinear_kalman_filter.m` (`filter_algorithm = nlkf`): sigma-point (or Monte Carlo) Kalman filter; the density of period
-t is the sigma-point mixture of N(y_t; y_i, H).
-"""
-function nonlinear_kalman_filter(rf::NLReducedForm, Y::AbstractMatrix{Float64}, start::Int, opts::ParticleOptions, stream::ParticleStream)
-    opts.pruning && throw(NonlinearFilterError("nonlinear_kalman_filter: pruning is not yet implemented."))
+# Dynare 7.2's nonlinear_kalman_filter.m: sigma-point (or Monte Carlo) Kalman filter; the density of period t is the
+# sigma-point mixture of N(y_t; y_i, H).
+function _dynare_nonlinear_kalman_filter(rf::NLReducedForm, Y::AbstractMatrix{Float64}, start::Int, opts::ParticleOptions, stream::ParticleStream)
     mf0, mf1 = rf.mf0, rf.mf1
     T = size(Y, 2)
     n, p, q = length(mf0), length(mf1), size(rf.Q, 1)
@@ -1410,16 +1414,11 @@ function gaussian_mixture_filter_bank(rf::NLReducedForm, obs, mu, sqrtP, weight,
     PSM, Matrix(reduced_rank_cholesky(PSV)'), WPrior, SVM, SVVSR, WPrior * os_weight * dlik
 end
 
-"""
-    gaussian_mixture_filter(rf, Y, start, opts, stream) -> (LIK, lik, complex)
-
-`gaussian_mixture_filter.m` (`filter_algorithm = gmf`): the state density is a mixture of `mixture_state_variables` Gaussians; each
-component (times the structural-shock mixture) goes through a sigma-point Kalman step (`proposal_approximation`), the resulting
-posterior mixture is integrated by sigma points (`distribution_approximation` cubature or unscented), and `mixture_state_variables`
-components are drawn by resampling. Dynare does not reseed the generator for this filter: `stream` should continue the run's stream.
-"""
-function gaussian_mixture_filter(rf::NLReducedForm, Y::AbstractMatrix{Float64}, start::Int, opts::ParticleOptions, stream::ParticleStream)
-    opts.pruning && throw(NonlinearFilterError("gaussian_mixture_filter: pruning is not yet implemented."))
+# Dynare 7.2's gaussian_mixture_filter.m: the state density is a mixture of mixture_state_variables Gaussians; each component
+# (times the structural-shock mixture) goes through a sigma-point Kalman step (proposal_approximation), the resulting posterior
+# mixture is integrated by sigma points (distribution_approximation cubature or unscented), and the components are drawn by
+# resampling. Dynare does not reseed the generator for this filter: `stream` should continue the run's stream.
+function _dynare_gaussian_mixture_filter(rf::NLReducedForm, Y::AbstractMatrix{Float64}, start::Int, opts::ParticleOptions, stream::ParticleStream)
     da = opts.distribution_approximation
     da == "montecarlo" && throw(Unsupported("gaussian_mixture_filter with distribution_approximation=montecarlo (importance sampling and the EM fit of the mixture) is not implemented"))
     T = size(Y, 2)
@@ -1519,8 +1518,3 @@ function gaussian_mixture_filter(rf::NLReducedForm, Y::AbstractMatrix{Float64}, 
     end
     -_ssum(@view lik[start:end]), lik, false
 end
-
-"Dynare's filter_algorithm names."
-const NONLINEAR_FILTERS = Dict{String,Function}("sis" => sequential_importance_particle_filter, "apf" => auxiliary_particle_filter,
-    "cpf" => conditional_particle_filter, "gf" => gaussian_filter, "nlkf" => nonlinear_kalman_filter,
-    "gmf" => gaussian_mixture_filter)

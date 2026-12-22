@@ -13,11 +13,13 @@
 # are Octave's, so the likelihood equals Dynare's under Octave (see src/octave_rng.jl); `:julia` (default, or the model's
 # `set_rng_kind!`) uses Julia's Xoshiro with the same seeding.
 #
-# Not implemented, refused with an error: order 3 and above, `filter_algorithm=gmf`, `nonlinear_filter_initialization=2`,
-# `resampling_method` residual/multinomial (Dynare stops with "Unknown sampling method!"), `loglinear`, prefilter, trends,
-# missing observations (Dynare's filters do not handle them), OccBin, `cpf_weights=murrayjonesparslow` with a
-# cubature/Monte Carlo proposal and correlated measurement errors with gf, and the combinations with which Dynare's code
-# stops with an error. Dynare computes no smoother or forecast with particle filters.
+# The likelihoods of Dynare 7.2's apf, cpf, gf, gmf and nlkf are defective; the corrected filters are the default and
+# `replicate_dynare_bugs` gives Dynare's (docs/NONLINEAR_FILTERS.md). Missing observations are handled by the default and
+# refused under replication, as Dynare does.
+#
+# Not implemented, refused with an error: order 4 and above, pruning at order 3, `resampling_method` residual/multinomial
+# (Dynare stops with "Unknown sampling method!"), `loglinear`, prefilter, trends, OccBin, and the combinations with which
+# Dynare's code stops with an error. Dynare computes no smoother or forecast with particle filters.
 
 const _PARTICLE_KW = Set(["filter_algorithm", "number_of_particles", "resampling", "resampling_threshold", "resampling_method",
     "proposal_approximation", "distribution_approximation", "cpf_weights", "nonlinear_filter_initialization",
@@ -162,7 +164,6 @@ end
 
 function _check_particle_options(po::ParticleOptions)
     if !haskey(NONLINEAR_FILTERS, po.filter_algorithm)
-        po.filter_algorithm == "gmf" && throw(Unsupported("filter_algorithm=gmf (Gaussian mixture filter) is not implemented"))
         throw(EstimationError("Estimation: Unknown filter $(po.filter_algorithm)"))
     end
     po.resampling in ("systematic", "none", "generic") || throw(EstimationError("unknown resampling option $(po.resampling)"))
@@ -178,11 +179,21 @@ function _check_particle_options(po::ParticleOptions)
         nm = Dict("gf" => "gaussian_filter", "nlkf" => "nonlinear_kalman_filter", "cpf" => "conditional_particle_filter")[po.filter_algorithm]
         throw(Unsupported("$nm: pruning is not yet implemented (Dynare 7.2 stops too)"))
     end
-    po.filter_algorithm == "cpf" && po.cpf_weights == "murrayjonesparslow" && po.proposal_approximation != "unscented" &&
-        throw(Unsupported("cpf_weights=murrayjonesparslow with proposal_approximation=cubature or montecarlo: Dynare 7.2 uses a (points x points) matrix as the predicted state variance there"))
     po.filter_algorithm == "apf" && po.resampling_method == "smooth" &&
         throw(Unsupported("auxiliary_particle_filter: resampling_method=smooth is not supported (Dynare 7.2)"))
     po
+end
+
+"What Dynare 7.2 refuses or cannot do and the corrected filters can: refused with `replicate_dynare_bugs`."
+function _check_as_dynare(po::ParticleOptions, missing_data::Bool)
+    if po.replicate_dynare_bugs
+        missing_data && throw(EstimationError("initial_estimation_checks:: particle filtering does not support missing observations (Dynare 7.2; leave replicate_dynare_bugs out to use JDyn's filters, which handle them)"))
+        po.filter_algorithm == "cpf" && po.cpf_weights == "murrayjonesparslow" && po.proposal_approximation != "unscented" &&
+            throw(Unsupported("cpf_weights=murrayjonesparslow with proposal_approximation=cubature or montecarlo: Dynare 7.2 uses a (points x points) matrix as the predicted state variance there"))
+    elseif missing_data
+        @info "the data have missing observations: the nonlinear filters use the observed series of each period (Dynare refuses missing observations at order > 1). A low-frequency aggregate of a high-frequency variable needs an accumulator variable in the model: see docs/NONLINEAR_FILTERS.md." _id = :nonlinear_missing_observations
+    end
+    nothing
 end
 
 """
@@ -200,10 +211,10 @@ function _setup_nonlinear!(est::Estimation, raw::Dict{String,Any})
     o["prefilter"] == 1 && throw(EstimationError("initial_estimation_checks:: particle filtering does not support the prefilter option"))
     o["prefilter"] != 0 && throw(EstimationError("prefilter with a nonlinear filter is not supported"))
     est.trend_expr === nothing || throw(EstimationError("initial_estimation_checks:: particle filtering does not support trends"))
-    any(isnan, est.data) && throw(EstimationError("initial_estimation_checks:: particle filtering does not support missing observations"))
     isempty(m.occbin_constraints) || throw(Unsupported("OccBin constraints with a second-order approximation (nonlinear filters) are not a Dynare feature"))
     po = particle_options(raw)
     po.replicate_dynare_bugs = _model_replicate_bugs(m)
+    _check_as_dynare(po, any(isnan, est.data))
     model_pruning = _est_flag(get(raw, "pruning", false))
     po.filter_algorithm == "cpf" && model_pruning &&
         throw(Unsupported("filter_algorithm=cpf with the pruning option: Dynare 7.2 stops with an error (iterate_law_of_motion called with pruning but without the pruned states)"))
@@ -307,7 +318,9 @@ function _nl_reduced_form(est::Estimation, theta::AbstractVector, Q::Matrix{Floa
     else
         rf.StateVectorVariance = po.initial_state_prior_std * Matrix{Float64}(I, length(mf0), length(mf0))
     end
-    (_ispd(rf.StateVectorVariance) && all(isfinite, rf.StateVectorVariance)) ||
+    V = rf.StateVectorVariance
+    (all(isfinite, V) && (_ispd(V) || (semidefinite_root(V) !== nothing &&
+                                       !dynare_bug("nonlinear-singular-initial-covariance", po.replicate_dynare_bugs)))) ||
         throw(_NLReject(201, 0.1, "the initial state covariance matrix is not positive definite (info 201)"))
     rf
 end
@@ -369,7 +382,9 @@ function _nl_simulated_state_variance(est::Estimation, rf::NLReducedForm, dr)
     y = simulate(dr, ex; order=nl.order, pruning=pruning, y0=_nl_start_steady(est))
     cols = nl.order_var[nl.k2[nl.mf0]]                       # state variables, declaration order
     ysim = permutedims(y[2001:5000, cols])                   # states x periods
-    (any(isnan, ysim) || (any(isinf, ysim) && !pruning)) && throw(_NLReject(202, 0.1, "the simulated initial state contains NaN or Inf (info 202)"))
+    # Dynare: isnan || (isinf && ~pruning) (`particle-initialization-2-finite-check`)
+    bad = any(isnan, ysim) || (any(isinf, ysim) && (!pruning || !dynare_bug("particle-initialization-2-finite-check", nl.po.replicate_dynare_bugs)))
+    bad && throw(_NLReject(202, 0.1, "the simulated initial state contains NaN or Inf (info 202)"))
     V = _octave_cov(ysim)
     Matrix{Float64}(V)
 end
