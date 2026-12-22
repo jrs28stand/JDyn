@@ -710,6 +710,7 @@ the linear relaxation is infeasible (a certificate). The integer programmes get 
 """
 function _solve_lcp_core(rg::RegimeOBC, M, q, G, a::AbstractVector; milp::Bool=true, time_limit::Real=REGIME_MILP_TIME_LIMIT[])
     T, N = rg.T, rg.N
+    milp = milp && time_limit > 0
     proof = "no solution exists that returns to the reference regime within the news horizon: the constraint cannot be kept satisfied in " *
             "every period by any non-negative wedges (linear programme infeasible)"
     zsol = nothing
@@ -719,7 +720,7 @@ function _solve_lcp_core(rg::RegimeOBC, M, q, G, a::AbstractVector; milp::Bool=t
         if !(st == :ok && _verify_lcp(M, q, y, T, 1e-8))
             if !milp
                 stl, _ = highs_lp(zeros(T), -M, fill(-Inf, N), q, zeros(T), fill(Inf, T))
-                throw(ObcError(:no_solution, 0, stl == :infeasible ? proof : "integer programme not attempted (milp = false)", stl == :infeasible ? :proof : nothing))
+                throw(ObcError(:no_solution, 0, stl == :infeasible ? proof : "integer programme not attempted (obc_milp_time_limit = 0)", stl == :infeasible ? :proof : nothing))
             end
             y, st, inf = solve_news(M1, q1; tol=1e-8, Mb=M[T+1:N, :], qb=q[T+1:N], n_c=1, time_limit=time_limit)
             if st != :ok
@@ -745,7 +746,7 @@ function _solve_lcp_core(rg::RegimeOBC, M, q, G, a::AbstractVector; milp::Bool=t
         st, x = highs_milp(vcat(zeros(T), ones(T)), A, rlo, rhi, zeros(2T), vcat(fill(U, T), ones(T)), vcat(falses(T), trues(T));
                            time_limit=time_limit)
         if isempty(x)
-            st == :time_limit && throw(ObcError(:not_converged, 0, "the integer programme did not finish in $(time_limit) s"))
+            st == :time_limit && throw(ObcError(:not_converged, 0, _cut_short("the integer programme", time_limit)))
             throw(ObcError(:no_solution, 0, "no solution found within the news horizon by the integer programme (the linear relaxation is feasible, so this is not a proof)"))
         end
         zsol = x[T+1:2T] .> 0.5
@@ -836,11 +837,11 @@ function _regime_milp_core(rg::RegimeOBC, Y0::AbstractVector, a::AbstractVector;
         N > T && add(Db[rout, :], zeros(N - T, nz), -b0[rout] .- eps, Inf)
     end
     A = reduce(vcat, rows)
+    time_limit > 0 || throw(ObcError(:no_solution, 0, "integer programme not attempted (obc_milp_time_limit = 0)"))
     st, xs = highs_milp(vcat(zeros(nw), ones(nz)), A, reduce(vcat, lo), reduce(vcat, hi), vcat(fill(-W, nw), zeros(nz)),
                         vcat(fill(W, nw), ones(nz)), vcat(falses(nw), trues(nz)); time_limit=time_limit)
-    if st == :time_limit && isempty(xs)
-        throw(ObcError(:not_converged, 0, "the integer programme over regime sequences did not finish in $(time_limit) s " *
-                                          "(this big-M formulation is slow with several constraints or long horizons)"))
+    if st == :time_limit                    # also when a point is held: it is not used, and nothing has been proved
+        throw(ObcError(:not_converged, 0, _cut_short("the integer programme over regime sequences (slow with several constraints or long horizons)", time_limit)))
     end
     isempty(xs) && throw(ObcError(:no_solution, 0, "no regime sequence within the news horizon satisfies the model (linearised conditions)"))
     z = falses(N, nc)

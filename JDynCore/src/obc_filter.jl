@@ -27,6 +27,15 @@ function _obc_nothing_or(f, x)
     f(v)
 end
 
+"`obc_milp_time_limit`: seconds >= 0 (0: no integer programme; `Inf` or \"inf\": no limit), or `nothing` for the default."
+function _obc_time_limit(x)
+    _obc_nothing_or(x) do v
+        v isa AbstractString && lowercase(strip(v)) == "inf" && return Inf
+        v isa Real && v == Inf && return Inf
+        _obc_float_option(v, "obc_milp_time_limit"; lo=0.0)
+    end
+end
+
 """
 `obc_*` options of a flat option dictionary (`options_.occbin` of the .mod file or of the workspace) as `simulate` keywords:
 `obc_method`, `obc_horizon`, `obc_selection`, `obc_order`, `obc_cubature`, `obc_periods_of_uncertainty`, `obc_qmc_level`,
@@ -59,6 +68,7 @@ function _obc_flat_options(flat::AbstractDict)
         (out[:obc_cubature_undecided_run_start] = _obc_int_option(flat["obc_cubature_undecided_run_start"], "obc_cubature_undecided_run_start"; min=0))
     haskey(flat, "obc_cubature_undecided_min_points") &&
         (out[:obc_cubature_undecided_min_points] = _obc_int_option(flat["obc_cubature_undecided_min_points"], "obc_cubature_undecided_min_points"; min=0))
+    haskey(flat, "obc_milp_time_limit") && (out[:obc_milp_time_limit] = _obc_time_limit(flat["obc_milp_time_limit"]))
     haskey(flat, "obc_check_ahead") && (out[:obc_check_ahead] = _obc_int_option(flat["obc_check_ahead"], "obc_check_ahead"; min=0))
     out
 end

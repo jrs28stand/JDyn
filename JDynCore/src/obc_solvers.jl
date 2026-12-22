@@ -252,6 +252,10 @@ end
 "The check rows beyond the horizon: do they hold (`>= -tol`)? (`Mb`, `qb` may be `nothing`.)"
 _beyond_ok(Mb, qb, y, tol) = Mb === nothing || isempty(qb) || minimum(qb .+ Mb * y) >= -tol
 
+"The message of a search for a solution that the time limit stopped: not a proof, and how to extend it (pydyn's `cut_short`)."
+_cut_short(what, limit) = "$what was cut short at its time limit (obc_milp_time_limit = $(@sprintf("%g", float(limit))) s): this is NOT a proof that no solution " *
+    "exists. To search longer, raise obc_milp_time_limit (keyword of simulate, or options_.occbin.obc_milp_time_limit in the mod file; inf removes the limit)"
+
 """
     solve_news(M, q; tol=1e-10, Mb=nothing, qb=nothing, horizons=nothing, n_c=1, omega=1000, time_limit=nothing) -> (y, status, info)
 
@@ -312,7 +316,7 @@ function solve_news(M::AbstractMatrix, q::AbstractVector; tol::Real=1e-10, Mb=no
         ub = vcat(ub_y, 1e8, ub_y)
         st, x = highs_milp(cobj, A, rlo, rhi, lb, ub, integer; time_limit=time_limit, options=(mip_rel_gap=0.0,))
         calls += 1
-        st == :time_limit && isempty(x) && (timed_out = true)
+        st == :time_limit && (timed_out = true; continue)          # a point held at the limit is not used and proves nothing (pydyn)
         isempty(x) && continue
         alpha = x[n+1]
         alpha <= 1e-9 && continue
@@ -334,7 +338,7 @@ function solve_news(M::AbstractMatrix, q::AbstractVector; tol::Real=1e-10, Mb=no
         ok && _beyond_ok(Mb, qb, y, polished ? tol : max(tol, 1e-7)) &&
             return (y, :ok, (solver=:milp, horizon=Tss, polished=polished, max_violation=viol, milp_calls=calls, proof=false, message=""))
     end
-    timed_out && return mk(:not_converged, zeros(n), "HiGHS reached the time limit ($(time_limit) s) without a verified solution"; milp_calls=calls)
+    timed_out && return mk(:not_converged, zeros(n), _cut_short("the integer programme", time_limit); milp_calls=calls)
     diagnose || return mk(:no_solution, zeros(n), "no solution found by the integer programme"; milp_calls=calls)      # callers that classify failures themselves
     if nb > 0                                         # is it the rows beyond the horizon that fail?
         y2, st2, _ = solve_news(M, q; tol=tol, horizons=hz, n_c=n_c, omega=omega, time_limit=time_limit)

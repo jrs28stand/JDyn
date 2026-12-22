@@ -701,3 +701,20 @@ end
     e = try; JDyn.obc_ho_simulate(JDyn.obc_ho(ob0; order=2, horizon=1, check_ahead=1, m_diagnostic=false), 3 .* randn(MersenneTwister(1), 12, 1)); nothing; catch e; e; end
     @test e isa JDyn.ObcError && e.status == :horizon_too_short && !occursin("Long-run check", e.msg)
 end
+
+@testset "two constraints, LCP: the order-2 gap constant is in row order (the bug pydyn had)" begin
+    m = load_copy(joinpath(HO_DIR, "obc_nk2c.mod"); output="third")
+    ob = JDyn.Occbin(m)
+    h = JDyn.obc_ho(ob; order=2, horizon=20, check_ahead=20)
+    rng = MersenneTwister(0)
+    n = h.n
+    y1, y2, o, prev, u = 0.02 .* randn(rng, n), 1e-3 .* randn(rng, n), 1e-3 .* randn(rng, n), 0.01 .* randn(rng, n), 0.01 .* randn(rng, h.nx)
+    qd = JDyn.ho_gap_path(h, JDyn.ho_expected_path(h, y1, y2, o), prev, u)
+    q = h.qc .+ h.Q1 * y1 .+ h.Qo * o .+ h.Q2 * y2 .+ h.Qw * kron(y1[h.sv], y1[h.sv])
+    for c in 1:h.nc
+        q[h.rows[1, c]] += dot(view(h.aC, c, :), prev) + dot(view(h.aJ, c, :), u)
+    end
+    @test h.nc == 2
+    @test maximum(abs, q .- qd) < 1e-14
+    @test maximum(abs, h.qc) > 1e-3                              # the constants differ between the rows, so an order error would show
+end

@@ -721,7 +721,7 @@ function _simulate_obc(ob::Occbin, shocks_in::AbstractMatrix; method::Symbol, ho
                 end
             end
             if st != :ok
-                extra = is_news ? (; Mb=ext.Mb, qb=ext.q0b .+ ext.Qxb * xin, n_c=nc) : (;)
+                extra = is_news ? (; Mb=ext.Mb, qb=ext.q0b .+ ext.Qxb * xin, n_c=nc, time_limit=REGIME_MILP_TIME_LIMIT[]) : (;)
                 (y, st, info) = solve(sys.M, q; tol=tol, extra..., solver_options...)
             end
             st in OBC_STATUSES || error("OBC solver returned an unknown status $st")

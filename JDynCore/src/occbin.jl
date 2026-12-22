@@ -475,10 +475,11 @@ mutable struct _SimulateOptions
     obc_cubature_undecided_period_tolerance::Any
     obc_cubature_undecided_run_start::Any
     obc_formulation::Any
+    obc_milp_time_limit::Any
 end
 _SimulateOptions() = _SimulateOptions(
     100, 200, 30, nothing, false, false, 1, true, nothing, nothing, Inf, false, false, nothing, 1, false, :occbin, 40, 1e-10, true,
-    NamedTuple(), true, 1, false, 16, 11, "all", nothing, :occbin, :s, nothing, 0.0, 0.005, 3, nothing, OBC_CUB_RUN_START, :auto)
+    NamedTuple(), true, 1, false, 16, 11, "all", nothing, :occbin, :s, nothing, 0.0, 0.005, 3, nothing, OBC_CUB_RUN_START, :auto, nothing)
 
 """
     simulate(ob::Occbin, shocks; periods=100, check_ahead_periods=200, maxit=30, init=nothing, curb_retrench=false,
@@ -510,7 +511,20 @@ function simulate(ob::Occbin, shocks_in::AbstractMatrix; kw...)
     end
     _simulate(ob, shocks_in, o)
 end
+# `obc_milp_time_limit` (seconds, default 30; 0: no integer programme; Inf: none) holds for every integer programme of one simulation
 function _simulate(ob::Occbin, shocks_in::AbstractMatrix, o::_SimulateOptions)
+    lim = _obc_time_limit(o.obc_milp_time_limit)
+    lim === nothing && return _simulate_limited(ob, shocks_in, o)
+    _obc_method(o.obc_method) == :occbin && throw(ArgumentError("obc_milp_time_limit needs obc_method = news"))
+    old = REGIME_MILP_TIME_LIMIT[]
+    REGIME_MILP_TIME_LIMIT[] = lim
+    try
+        return _simulate_limited(ob, shocks_in, o)
+    finally
+        REGIME_MILP_TIME_LIMIT[] = old
+    end
+end
+function _simulate_limited(ob::Occbin, shocks_in::AbstractMatrix, o::_SimulateOptions)
     (;periods, check_ahead_periods, maxit, init, curb_retrench, periodic_solution, periodic_solution_threshold, periodic_solution_strict,
        init_regime, init_binding_indicator, max_check_ahead_periods, reset_check_ahead_periods_in_new_period, reset_regime_in_new_period, exo_pos,
        algo_truncation, replicate_dynare_bugs, obc_method, obc_horizon, obc_tol, obc_raise, obc_solver_options, obc_fast_path, obc_order,
