@@ -229,6 +229,78 @@ function _sm_inv_rcond(A::AbstractMatrix)
 end
 _smv(A, x; ta=false) = octave_exact() ? vec(omtimes(Matrix{Float64}(A), Vector{Float64}(x); ta=ta)) : (ta ? A' : A) * x
 
+# The stationary part of the smoother in the default mode: the same products in the same order as the general loop below (hence the same numbers),
+# written into work arrays. At each period the general loop makes about 15 state-by-state temporaries, a third of the time of a posterior run went
+# into collecting them.
+struct _SmootherWork
+    A::Matrix{Float64}; B::Matrix{Float64}; x::Vector{Float64}; y::Vector{Float64}
+end
+_SmootherWork(mm::Int) = _SmootherWork(zeros(mm, mm), zeros(mm, mm), zeros(mm), zeros(mm))
+"Period t of the forward pass (`P[:, :, t]`, `a[:, t]` to t + 1). Returns false for a singular F (errors 420 and 422 of the caller)."
+function _smoother_forward_step!(w::_SmootherWork, a, atilde, v, P, L, iFv, T::Matrix{Float64}, Zd::Matrix{Float64}, Hd::Matrix{Float64}, y::Vector{Float64},
+                                 d_::Vector{Int}, QQ::Matrix{Float64}, t::Int, kalman_tol::Float64)
+    mm = size(T, 1)
+    Pt, Pn = view(P, :, :, t), view(P, :, :, t + 1)
+    @inbounds for j in 1:mm, i in 1:j-1
+        Pt[i, j] = Pt[j, i]                                        # _lowersym
+    end
+    at = view(a, :, t)
+    if isempty(d_)
+        atilde[:, t] .= at
+        L[t] = copy(T)
+        mul!(w.A, T, Pt); mul!(w.B, w.A, T'); Pn .= w.B .+ QQ
+    else
+        vt = y .- Zd * at
+        for (k, i) in enumerate(d_); v[i, t] = vt[k]; end
+        PZ = Pt * Zd'
+        F = (Zd * Pt) * Zd' .+ Hd
+        dF = diag(F)
+        any(<(kalman_tol), dF) && return false
+        sig = sqrt.(dF)
+        ss = sig * sig'
+        iFs, rc = _inv_rcond(F ./ ss)
+        rc < kalman_tol && return false
+        iFt = iFs ./ ss
+        iFv[t] = iFt
+        PZI = PZ * iFt
+        mul!(w.x, PZI, vt)
+        atilde[:, t] .= at .+ w.x
+        Lt = Matrix{Float64}(undef, mm, mm)
+        mul!(w.B, T * PZI, Zd)
+        Lt .= T .- w.B
+        L[t] = Lt
+        mul!(w.A, T, Pt); mul!(w.B, w.A, Lt'); Pn .= w.B .+ QQ
+    end
+    mul!(view(a, :, t + 1), T, view(atilde, :, t))
+    true
+end
+"Period t of the backward pass; N and V only when `want_V`."
+function _smoother_backward_step!(w::_SmootherWork, alphahat, etahat, r, N, V, a, P, L::Matrix{Float64}, iFv, v, Zd::Matrix{Float64}, d_::Vector{Int}, QRt::Matrix{Float64},
+                                  t::Int, want_V::Bool)
+    rt, rn, Pt = view(r, :, t), view(r, :, t + 1), view(P, :, :, t)
+    if isempty(d_)
+        mul!(rt, L', rn)
+        want_V && (mul!(w.A, L', N[t+1]); mul!(N[t], w.A, L))
+    else
+        iFt = iFv[t]
+        ZF = Zd' * iFt
+        mul!(w.x, ZF, v[d_, t]); mul!(w.y, L', rn)
+        rt .= w.x .+ w.y
+        if want_V
+            mul!(w.A, L', N[t+1]); mul!(w.B, w.A, L); mul!(w.A, ZF, Zd)
+            N[t] .= w.A .+ w.B
+        end
+    end
+    mul!(w.x, Pt, rt)
+    alphahat[:, t] .= view(a, :, t) .+ w.x
+    mul!(view(etahat, :, t), QRt, rt)
+    if want_V
+        mul!(w.A, Pt, N[t]); mul!(w.B, w.A, Pt)
+        V[:, :, t] .= Pt .- w.B
+    end
+    nothing
+end
+
 """
 Port of `missing_DiffuseKalmanSmootherH1_Z`. `Y` is (n_obs, T), `di[t]` the observed rows of period t. Returns `nothing` when Dynare's
 routine reports a singular forecast-error variance (the caller then switches to the univariate smoother). `compat=true` reproduces
@@ -353,11 +425,19 @@ function _smoother_multivariate(T, Z, R, Q, H, Pinf1, Pstar1, Y, di, nk, kalman_
     d = t - 1
     P[:, :, d+1] = Pstar[d+1]
 
+    fast = !octave_exact()
+    work = _SmootherWork(mm)
+    Tm, Zm, Hm = Matrix{Float64}(T), Matrix{Float64}(Z), Matrix{Float64}(H)
+    Zd, Hd, d_last = Zm, Hm, collect(1:pp)
     while t <= smpl
-        P[:, :, t] = _lowersym(P[:, :, t])
+        fast || (P[:, :, t] = _lowersym(P[:, :, t]))
         d_ = di[t]
         QQ = QQ_at(t)
-        if isempty(d_)
+        if fast
+            d_ == d_last || (Zd = Zm[d_, :]; Hd = Hm[d_, d_]; d_last = d_)
+            _smoother_forward_step!(work, a, atilde, v, P, L, iFv, Tm, Zd, Hd, Float64[Y[i, t] for i in d_], d_, Matrix{Float64}(QQ), t, Float64(kalman_tol)) ||
+                (_SINGULAR_F[] = true; return nothing)            # error 422
+        elseif isempty(d_)
             atilde[:, t] = a[:, t]
             L[t] = Matrix(T)
             P[:, :, t+1] = _sm(_sm(T, P[:, :, t]), T; tb=true) + QQ
@@ -379,8 +459,8 @@ function _smoother_multivariate(T, Z, R, Q, H, Pinf1, Pstar1, Y, di, nk, kalman_
             L[t] = T - _sm(_sm(T, PZI), ZZ)
             P[:, :, t+1] = _sm(_sm(T, P[:, :, t]), L[t]; tb=true) + QQ
         end
-        a[:, t+1] = _smv(T, atilde[:, t])
-        Pf = P[:, :, t+1]
+        fast || (a[:, t+1] = _smv(T, atilde[:, t]))
+        Pf = want_PK ? P[:, :, t+1] : nothing
         aK[1, :, t+1] = a[:, t+1]
         for j in 0:nk-1
             if want_PK
@@ -420,8 +500,14 @@ function _smoother_multivariate(T, Z, R, Q, H, Pinf1, Pstar1, Y, di, nk, kalman_
     V = want_V ? zeros(mm, mm, smpl) : nothing
     V0 = nothing
     alphahat0 = nothing
+    d_last = collect(1:pp); Zd = Zm
     for t in smpl:-1:d+1
         d_ = di[t]
+        if fast
+            d_ == d_last || (Zd = Zm[d_, :]; d_last = d_)
+            _smoother_backward_step!(work, alphahat, etahat, r, N, V, a, P, L[t], iFv, v, Zd, d_, Matrix{Float64}(QRt_at(t)), t, want_V)
+            continue
+        end
         if isempty(d_)
             r[:, t] = _smv(L[t], r[:, t+1]; ta=true)
             want_V && (N[t] = L[t]' * N[t+1] * L[t])
@@ -1013,7 +1099,7 @@ function _smooth_linear_body(m::Model, @nospecialize(data), @nospecialize(sol), 
         src = data === nothing ? opts["datafile"] : data
         src === nothing && throw(SmootherError("no data: pass data=... or a datafile option"))
         raw = try
-            load_data(src, varobs; base_dir=m.mod_dir, xls_sheet=_unwrap1(opts["xls_sheet"]), xls_range=_unwrap1(opts["xls_range"]))
+            _load_data_once(m, src, varobs; xls_sheet=_unwrap1(opts["xls_sheet"]), xls_range=_unwrap1(opts["xls_range"]))
         catch e
             e isa EstimationError ? throw(SmootherError(e.msg)) : rethrow()
         end

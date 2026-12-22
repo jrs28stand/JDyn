@@ -131,6 +131,22 @@ function load_data(source, varobs::AbstractVector{<:AbstractString}; base_dir=no
     reduce(hcat, cols)
 end
 
+"""
+`load_data` with the result kept in the model's cache: Dynare reads the data file once per estimation, while JDyn's smoother asks for the data at
+every posterior draw. A file that has changed (time or size) is read again; other sources are not cached.
+"""
+function _load_data_once(m, source, varobs; kw...)
+    source isa AbstractString || return load_data(source, varobs; base_dir=m.mod_dir, kw...)
+    p = isabspath(source) ? String(source) : joinpath(m.mod_dir, source)
+    st = [(e, mtime(p * e), filesize(p * e)) for e in ("", ".m", ".mat", ".csv", ".xls", ".xlsx") if isfile(p * e)]
+    key = (p, st, collect(String, varobs), repr(values(kw)))
+    c = get(m.cache, :data_file, nothing)
+    c === nothing || !isequal(c[1], key) || return copy(c[2]::Matrix{Float64})
+    X = load_data(source, varobs; base_dir=m.mod_dir, kw...)
+    X isa Matrix{Float64} && (m.cache[:data_file] = (key, copy(X)))
+    X
+end
+
 # ====================================================================== numerical Hessian
 """
     hessian(f, x; gstep=(1e-2, 1.0))
@@ -1296,7 +1312,7 @@ function _setup_data!(est::Estimation, data)
         o["datafile"] === nothing && throw(EstimationError("no data: pass data=... or set the datafile option"))
         data = o["datafile"]
     end
-    raw = load_data(data, est.varobs; base_dir=est.model.mod_dir, xls_sheet=get(o, "xls_sheet", nothing), xls_range=get(o, "xls_range", nothing))
+    raw = _load_data_once(est.model, data, est.varobs; xls_sheet=get(o, "xls_sheet", nothing), xls_range=get(o, "xls_range", nothing))
     if o["loglinear"] && !o["logdata"]
         any(x -> !isnan(x) && x <= 0, raw) && throw(EstimationError("loglinear without logdata: the data contain non-positive values, whose logarithm is complex"))
         raw = _mlog.(raw)
