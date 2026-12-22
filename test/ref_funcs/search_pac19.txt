@@ -1,0 +1,41 @@
+diff(x1) = ex1+a_x1_0*(x1(-1)-x1bar(-1))+a_x1_1*diff(x1(-1))+a_x1_2*diff(x1(-2))+a_x1_x2_1*diff(x2(-1))+a_x1_x2_2*diff(x2(-2));
+
+x1bar = x1bar(-1)+ex1bar;
+
+diff(z) = e_c_m*(x1(-1)-z(-1))+c_z_1*diff(z(-1))+c_z_2*diff(z(-2))
+	 + pacman_pac_growth_neutrality_correction*(0.5*gg(-1)+beta+ex1)
+	 + h_pacman_var_x1_lag_1*x1(-1)
+	 + h_pacman_var_x2_lag_1*x2(-1)
+	 + h_pacman_var_x1bar_lag_1*x1bar(-1)
+	 + h_pacman_var_x2bar_lag_1*x2bar(-1)
+	 + h_pacman_var_x1_lag_2*x1(-2)
+	 + h_pacman_var_x2_lag_2*x2(-2)
+	 + h_pacman_var_x1bar_lag_2*x1bar(-2)
+	 + h_pacman_var_x2bar_lag_2*x2bar(-2)
+	 + h_pacman_var_x1_lag_3*x1(-3)
+	 + h_pacman_var_x2_lag_3*x2(-3)
+	 + h_pacman_var_x1bar_lag_3*x1bar(-3)
+	 + h_pacman_var_x2bar_lag_3*x2bar(-3)
+	+ez;
+
+
+diff(x2) = -0.9*(x2(-1)-x2bar(-1))+diff(x1(-1))*0.2+diff(x1(-2))*-0.1+diff(x2(-1))*-0.1+diff(x2(-2))*0.2+ex2;
+
+x2bar = x2bar(-1)+ex2bar;
+
+diff(z) = 0.5*(x1(-1)-z(-1))+0.2*diff(z(-1))+-0.1*diff(z(-2))
+	 + 0.332048*(0.5*gg(-1)+0.2+ex1)
+	 + 0.260001*x1(-1)
+	 + 0.0592953*x2(-1)
+	 + 0.542236*x1bar(-1)
+	 + 0.0065795*x2bar(-1)
+	 + -0.0751557*x1(-2)
+	 + 0.0420615*x2(-2)
+	 + 0*x1bar(-2)
+	 + 0*x2bar(-2)
+	 + -0.159129*x1(-3)
+	 + -0.107936*x2(-3)
+	 + 0*x1bar(-3)
+	 + 0*x2bar(-3)
+	+ez;
+

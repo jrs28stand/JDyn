@@ -32,3 +32,7 @@ o3 = [options_.irf options_.ar options_.simul.maxit options_.dynatol.f];
 stoch_simul(order=1, loglinear, nograph, noprint);
 o4 = [options_.irf options_.ar options_.simul.maxit options_.order options_.nomoments];
 irfn = length(oo_.irfs.y_e);
+options_.simul.maxit = 60;
+stoch_simul(order=1, loglinear, nograph, noprint, irf=4);
+options_.simul.robust_lin_solve = true;
+o5 = [options_.simul.maxit options_.simul.robust_lin_solve options_.irf];

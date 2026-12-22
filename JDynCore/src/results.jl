@@ -1137,6 +1137,7 @@ function _dynare(modfile::AbstractString, @nospecialize(output), @nospecialize(s
         _install_estimation_globals!(ws)
         m.session.host.M.results = ws.M_
         m.session.host.options.results = ws.options_
+        m.session.host.options.base = model_default_options(m)
         m.session.host.oo.results = ws.oo_          # MATLAB lines of the file see (and write) this oo_
         _pf_register_host!(ws)                      # perfect_foresight_solver(M_, options_, oo_) & co. (src/pf_functions.jl)
         ws.state[:plots] = plots; ws.state[:plots_backend] = plots_backend
@@ -1455,8 +1456,11 @@ function _apply_matlab_options!(ws)
     asg = ws.model.session === nothing ? Set{String}() : ws.model.session.host.options.assigned
     for k in keys(mo)
         v = mo[k]
-        isequal(get(seen, k, nothing), v) && !(k in asg) && continue
+        old = get(seen, k, nothing)
+        same = old !== nothing && _same_value(old, v)
+        same && !(k in asg) && continue
         seen[k] = deepcopy(v)
+        v isa MStruct && old isa MStruct && !same && (v = _struct_changes(v, old))      # a command may have changed the other fields since they were assigned
         if v isa MStruct && get(ws.options_, k, nothing) isa MStruct
             _merge_struct!(ws.options_[k], v)
         else
@@ -1464,6 +1468,8 @@ function _apply_matlab_options!(ws)
         end
     end
     empty!(asg)
+    ws.model.session === nothing || (ws.model.session.host.options.applied = seen)
+    nothing
 end
 function _merge_struct!(dst::MStruct, src::MStruct)
     for k in keys(src)

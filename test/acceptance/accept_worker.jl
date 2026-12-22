@@ -248,6 +248,9 @@ function run_cmd(c::AbstractDict, n::Int)
     end
     info["warnings"] = lg.n
     ws === nothing || (info["skipped"] = [String[string(y) for y in x] for x in ws.model.matlab_skipped])      # MATLAB statements JDyn did not run: (text, kind, reason)
+    if ws !== nothing && haskey(ENV, "JDYN_CHECK_OPTIONS")                       # test/acceptance/live_options_check.jl
+        info["options_diff"] = try; Base.invokelatest(options_diff, ws, replace(c["rel"], r"\.mod$" => "")); catch e; ["check failed: " * first(sprint(showerror, e), 300)]; end
+    end
     if ws !== nothing
         try
             info["refused_fields"] = write_mat(ws, matp)
@@ -278,6 +281,8 @@ function run_cmd(c::AbstractDict, n::Int)
     put(n, info)
     touch(joinpath(WORK, "done.$n"))
 end
+
+haskey(ENV, "JDYN_CHECK_OPTIONS") && include(joinpath(@__DIR__, "live_options_check.jl"))
 
 function put(n, info)
     f = joinpath(WORK, "reply.$n.json"); tmp = f * ".tmp"

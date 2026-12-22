@@ -1,0 +1,24 @@
+
+x = a*x(-1)+b*x(-2)+c*z(-2)+e_x;
+
+foo = .5*foo(-1)
+	 + var_expectation_model_varexp_constant + var_expectation_model_varexp_x_0*x
+	 + var_expectation_model_varexp_y_0*y
+	 + var_expectation_model_varexp_z_0*z
+	 + var_expectation_model_varexp_x_1*x(-1)
+	 + var_expectation_model_varexp_y_1*y(-1)
+	 + var_expectation_model_varexp_z_1*z(-1)
+	;
+
+
+y = 0.5*y(-2)+z(-1)*0.4+e_y;
+
+foo = .5*foo(-1)
+	 + 0 + 0.586313*x
+	 + 0*y
+	 + 0.288351*z
+	 + -0.17301*x(-1)
+	 + 0*y(-1)
+	 + 0.259516*z(-1)
+	;
+

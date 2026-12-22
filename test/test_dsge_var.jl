@@ -62,8 +62,10 @@ end
     r1 = JDyn.dynare(joinpath(d, "est_dvar.mod"); extra_args=["-DVARIANT=1"], replicate_dynare_bugs=true)
     ref = dvref("est_dvar_v1.mat")
     opt = r1.oo_["posterior"]["optimization"]
-    # default arithmetic: csminwel's path parts from Dynare's at the first call (the objective's last bits); Octave mode below
-    @test maximum(abs.(vec(opt["mode"]) .- vec(ref["xmode"]))) < 1e-4
+    # default arithmetic: csminwel's path parts from Dynare's at the first call (the objective's last bits), so where it stops on the flat top
+    # depends on the processor: the mode is 4.6e-5 from Dynare's with OpenBLAS's SkylakeX kernels, 1.1e-4 with SandyBridge's and 1.2e-4 with
+    # Haswell's (OPENBLAS_CORETYPE), the posterior there the same to 1e-7. The mode itself is checked bit for bit in Octave mode below.
+    @test abs(opt["log_density"] - only(ref["logpost_mode"])) < 1e-6
     # Octave mode (docs/FIDELITY2_PROGRESS.md item 2): dsge_var_likelihood.m's operations as Octave's, every one of Dynare's
     # 708 distinct objective calls identical, so the mode is Dynare's to the last bit
     let prev = JDyn.set_octave_exact!(true)

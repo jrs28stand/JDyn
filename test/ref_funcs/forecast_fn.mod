@@ -19,8 +19,6 @@ vn = options_.varobs;
 stoch_simul(order=1, irf=0, nomoments, noprint, periods=0);
 options_.nograph = true;
 fs = forecasts.run({'gdp'; 'x'}, M_, options_, oo_, 'simul');
-dat.yobs = 0.3*sin((1:40)'); dat.gdp = 1.5 + 0.2*cos((1:40)'/3) + 0.02*(1:40)';
-save('fdat.mat', '-struct', 'dat');
 observation_trends; gdp (g); end;
 estimated_params; rx, 0.7; end;
 calib_smoother(datafile='fdat.mat', parameter_set=calibration) x z yobs gdp;

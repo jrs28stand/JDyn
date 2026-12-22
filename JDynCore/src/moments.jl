@@ -85,24 +85,27 @@ function get_lower_cholesky_covariance(S::AbstractMatrix; add_tiny=1e-14)
 end
 
 # ------------------------------------------------------------------------------------ filters
-"Dynare's sample_hp_filter.m: returns (trend, cycle) for a (T, n) array."
-const _HP_FILTER_WARNED = Ref(false)
+"""
+Dynare's sample_hp_filter.m: returns (trend, cycle) for a (T, n) array. The pentadiagonal system is sparse, as in Dynare (series of millions of
+observations are ordinary input); in Octave mode it is solved by the banded Cholesky factorisation that Octave's `D\\y` chooses.
+"""
 function hp_filter(y::AbstractMatrix, lamb=1600.0)
-    if !_HP_FILTER_WARNED[]
-        _HP_FILTER_WARNED[] = true
-        @warn "hp_filter (sample_hp_filter.m): the pentadiagonal system is solved by a dense LU factorisation; Octave's sparse dispatch uses the banded Cholesky factorisation (dpbtrf/dpbtrs). The system is well conditioned, so the trend and cycle agree to rounding, but not bit for bit"
-    end
     T = size(y, 1); s = Float64(lamb)
-    D = zeros(T, T)
-    for t in 1:T
-        D[t, t] = 1 + 6s
-        t > 1 && (D[t, t-1] = -4s); t < T && (D[t, t+1] = -4s)
-        t > 2 && (D[t, t-2] = s); t < T - 1 && (D[t, t+2] = s)
+    if T < 5                                                     # the end corrections overlap: written out as sample_hp_filter.m assigns them
+        D = zeros(T, T)
+        for t in 1:T, (k, v) in ((-2, s), (-1, -4s), (0, 1 + 6s), (1, -4s), (2, s)); 1 <= t + k <= T && (D[t, t+k] = v); end
+        T >= 2 || throw(ArgumentError("sample_hp_filter: the series has $T observation"))
+        D[1, 1] = 1 + s; D[T, T] = D[1, 1]
+        D[1, 2] = -2s; D[2, 1] = D[1, 2]; D[T-1, T] = D[1, 2]; D[T, T-1] = D[1, 2]
+        D[2, 2] = 1 + 5s; D[T-1, T-1] = D[2, 2]
+        trend = D \ y
+        return trend, y - trend
     end
-    D[1, 1] = 1 + s; D[T, T] = 1 + s
-    D[1, 2] = D[2, 1] = -2s; D[T-1, T] = D[T, T-1] = -2s
-    D[2, 2] = 1 + 5s; D[T-1, T-1] = 1 + 5s
-    trend = D \ y
+    d0 = fill(1 + 6s, T); d0[1] = d0[T] = 1 + s; d0[2] = d0[T-1] = 1 + 5s
+    d1 = fill(-4s, T - 1); d1[1] = d1[T-1] = -2s
+    D = spdiagm(-2 => fill(s, T - 2), -1 => d1, 0 => d0, 1 => d1, 2 => fill(s, T - 2))
+    trend = octave_exact() && eltype(y) == Float64 ? osparse_mldivide(D, y) : cholesky(Symmetric(D)) \ Matrix{Float64}(y)
+    trend isa AbstractMatrix || (trend = reshape(trend, T, :))
     trend, y - trend
 end
 

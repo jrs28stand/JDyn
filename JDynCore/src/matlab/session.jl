@@ -14,8 +14,10 @@ mutable struct HostOptions <: HostStruct
     defaults_valid::Bool
     assigned::Set{String}          # fields the MATLAB lines assigned since the workspace last took them over (dynare())
     results::Any                   # dynare(): the workspace's options_ (an MStruct), which the commands of the file write to; reads see it
+    applied::Any                   # the file's assignments that the workspace has taken over (name => value), or nothing
+    base::Any                      # what options_ holds before any command (`dynare_default_options` with the fields that depend on the model)
 end
-HostOptions(store, unknown, valid) = HostOptions(store, unknown, valid, Set{String}(), nothing)
+HostOptions(store, unknown, valid) = HostOptions(store, unknown, valid, Set{String}(), nothing, nothing, nothing)
 mutable struct HostOO <: HostStruct
     session::Any
     results::Any                   # dynare(): the workspace's oo_ (an MStruct), which MATLAB lines read and write
@@ -282,8 +284,15 @@ function dynare_default_options()
     _DYNARE_DEFAULTS[] === nothing && (_DYNARE_DEFAULTS[] = _default_value(JSON.parse(_DEFAULTS_TEXT; dicttype=Dict{String,Any})))
     _DYNARE_DEFAULTS[]::MStruct
 end
-"Fields of the defaults that belong to the model they were recorded with."
-const _MODEL_OPTIONS = Set(["dirname"])
+"The defaults for model `m`: the fields that hold its name, and options_.steadystate_flag (1: a steady-state file, 2: a steady_state_model block)."
+function model_default_options(m)
+    s = deepcopy(dynare_default_options())
+    s["dirname"] = m.name
+    s["ms"]["file_tag"] = m.name
+    s["steadystate_flag"] = m.steady_state_model !== nothing ? 2.0 : m.steady_state_file !== nothing ? 1.0 : 0.0
+    s
+end
+_base_options(O) = O.base === nothing ? dynare_default_options() : O.base::MStruct
 _overlay(a, b) = deepcopy(b)
 function _overlay(a::MStruct, b::MStruct)
     s = MStruct(); s._kind = b._kind
@@ -295,14 +304,19 @@ end
 const _PUBLISHED_OPTIONS = ("particle", "threads")
 "The value of options_.<name> at this point of the file (dynare() only), or `missing` when nobody has set it."
 function _live_option(O::HostOptions, name)
-    D = dynare_default_options()
-    v = haskey(D, name) && !(name in _MODEL_OPTIONS) ? D[name] : missing
+    D = _base_options(O)
+    v = haskey(D, name) ? D[name] : missing
     haskey(O.results, name) && (v = v === missing ? O.results[name] : _overlay(v, O.results[name]))
     name in _PUBLISHED_OPTIONS && haskey(O.store, name) && !(name in O.unknown) && (v = v === missing ? O.store[name] : _overlay(v, O.store[name]))
-    name in O.assigned && haskey(O.store, name) && (v = v === missing ? O.store[name] : _overlay(v, O.store[name]))
+    if name in O.assigned && haskey(O.store, name)
+        w = O.store[name]
+        old = O.applied === nothing ? nothing : get(O.applied, name, nothing)
+        w isa MStruct && old isa MStruct && !_same_value(w, old) && (w = _struct_changes(w, old))         # the other fields may have been changed by a command since
+        v = v === missing ? w : _overlay(v, w)
+    end
     v === missing ? missing : deepcopy(v)
 end
-_live_names(O::HostOptions) = unique(vcat(String[k for k in keys(dynare_default_options()) if !(k in _MODEL_OPTIONS)], collect(String, keys(O.results)),
+_live_names(O::HostOptions) = unique(vcat(collect(String, keys(_base_options(O))), collect(String, keys(O.results)),
                                           String[k for k in O.store._keys if k in O.assigned]))
 "Whether two MATLAB values are the same (NaN equals NaN)."
 function _same_value(x, y)

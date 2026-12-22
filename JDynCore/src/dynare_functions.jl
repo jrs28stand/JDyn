@@ -6,6 +6,8 @@
 #     [hptrend, hpcycle] = sample_hp_filter(y [, s])
 #     oo_ = occbin.unpack_simulations(M_, oo_, options_)
 #     ds = <fname>.epilogue_dynamic(params, ds)      ds = <fname>.epilogue_static(params, ds)
+#     [x, u] = lyapunov_symm(a, b, fixed_point_tol, qz_criterium, complex_threshold [, method, debug])
+#     [autocov, autocor] = sample_autocovariance(data, q)      y = k_order_simul(order, nstatic, ..., dr, pruning)     (MEX)
 #     search(variablename [, 'withparamvalues'])                                       cli/search.m
 #
 # As in Dynare the inputs are the arguments (a modified copy of M_, options_ or oo_.dr counts), not the workspace.
@@ -167,6 +169,50 @@ function _register_dynare_functions!()
         t, c = hp_filter(y, s)
         Any[ret(t), ret(c)][1:max(nout, 1)]
     end
+    bi!("sample_autocovariance") do I, a, nout
+        _nargs(a, 2, 2, "sample_autocovariance")
+        d, q = Float64.(vec(farr(a[1]))), Int(scalar(a[2], "q"))
+        n = length(d) - q
+        mu = BUILTINS["mean"](I, Any[reshape(d, :, 1)], 1)
+        d .-= Float64(scalar(mu isa Vector{Any} ? mu[1] : mu, "mean"))
+        g = zeros(q + 1)
+        for t in 1:n, l in 0:q
+            @inbounds g[l+1] += d[t+q] * d[t+q-l]
+        end
+        g ./= n
+        Any[ret(reshape(g, :, 1)), ret(reshape(g ./ g[1], :, 1))][1:max(nout, 1)]
+    end
+    bi!("k_order_simul") do I, a, nout                      # the MEX file simult_.m calls (Dynare's Fortran, in libjdyn_mex)
+        length(a) == 11 && nout <= 1 || merr("k_order_simul: Must have exactly 11 inputs and 1 output")
+        for i in 1:6
+            (a[i] isa Real || a[i] isa AbstractArray && length(a[i]) == 1) || merr("k_order_simul: argument $i must be a scalar")
+        end
+        a[10] isa MStruct || merr("k_order_simul: dr must be a struct")
+        order, pruning = Int(scalar(a[1], "order")), truth(a[11])
+        D = pruning ? get(a[10], "pruning", nothing) : a[10]
+        D isa MStruct || merr("k_order_simul: dr.pruning is not allocated")
+        g = Dict{String,Any}()
+        for i in (pruning ? 1 : 0):order
+            haskey(D, "g_$i") || merr("k_order_simul: g_$i is not allocated in dr")
+            g["g_$i"] = Matrix{Float64}(farr(D["g_$i"]))
+        end
+        ret(mex_call("k_order_simul", 1, (Float64(scalar(a[i], "argument $i")) for i in 1:6)..., Float64.(vec(farr(a[7]))), Matrix{Float64}(farr(a[8])),
+                     Float64.(vec(farr(a[9]))), pruning ? Dict{String,Any}("pruning" => g) : g, pruning)[1])
+    end
+    bi!("lyapunov_symm") do I, a, nout
+        _nargs(a, 5, 7, "lyapunov_symm")
+        A, B = Matrix{Float64}(farr(a[1])), Matrix{Float64}(farr(a[2]))
+        method = length(a) < 6 || isempty(farr(a[6])) ? 0 : Int(scalar(a[6], "method"))
+        isempty(farr(a[4])) && merr("lyapunov_symm: qz_criterium is empty")
+        kw = (qz_criterium=Float64(scalar(a[4], "qz_criterium")), complex_threshold=Float64(scalar(a[5], "lyapunov_complex_threshold")))
+        method in (0, 1, 3) || throw(Unsupported("lyapunov_symm with method = $method (the Schur decomposition of an earlier call)", "function"))
+        if method == 3
+            nout > 1 && throw(Unsupported("the second output of lyapunov_symm with method = 3", "function"))
+            return ret(_lyapunov_fixed_point(_need_host(I).model, A, B; tol=Float64(scalar(a[3], "lyapunov_fixed_point_tol")), kw...))
+        end
+        x, u = lyapunov_symm(A, B; kw...)
+        Any[ret(x), ret(u)][1:max(nout, 1)]
+    end
     driver_forecast = get(PKG_FUNCS, "forecasts.run", nothing)
     PKG_FUNCS["forecasts.run"] = function (I, a, nout)
         _in_driver(I) && driver_forecast !== nothing && return driver_forecast(I, a, nout)
@@ -203,6 +249,7 @@ function _register_dynare_functions!()
         np = length(farr(sim["exo_pos"]))
         if np > 0
             SH = O isa MStruct ? _getpath(O, "occbin.simul.SHOCKS", nothing) : nothing
+            SH === nothing && haskey(sim, "shocks_sequence") && (SH = sim["shocks_sequence"])      # occbin.solver stores options_.occbin.simul.SHOCKS there
             SH === nothing && throw(Unsupported("occbin.unpack_simulations: options_.occbin.simul.SHOCKS is not known to JDyn", "results"))
             for i in 1:np; sub("exo")[exo[i]] = ret(farr(SH)[:, i:i]); end
         end
@@ -266,8 +313,18 @@ function _df_search(I, a)
     end
     length(a) > 2 && merr("Too many input arguments.")
     S = try semi_M(m) catch; MStruct() end
-    for (lhs, rhs) in eqs
-        (v in _df_tokens(lhs) || v in _df_tokens(rhs)) || continue
+    full = [(String(e["lhs"]), String(e["rhs"])) for e in get_or(m.raw, "model", Any[])]
+    uses(e) = v in _df_tokens(e[1]) || v in _df_tokens(e[2]) ||                  # as written, or inside a VAR expectation (which has no equation of its own)
+              any(nm -> occursin("var_expectation(model_name = $nm)", e[2]) && v in _df_tokens(_write_expectations(h, nm, "var", true)[1]),
+                  _has(S, "var_expectation") ? keys(S["var_expectation"]) : String[])
+    ids = findall(uses, eqs)
+    # M_.mapping also lists the auxiliary equations: the one that defines a PAC expectation stands for the first equation where the term appears
+    for (l, r) in full[length(eqs)+1:end]
+        startswith(l, "pac_expectation_") && v in _df_tokens(r) || continue
+        i = findfirst(e -> l in _df_tokens(e[2]), full)
+        i === nothing || i > length(eqs) || push!(ids, i)
+    end
+    for (lhs, rhs) in eqs[ids]
         for (field, kind) in (("pac", "pac"), ("var_expectation", "var"))
             (_has(S, field) && occursin("$(kind)_expectation(", rhs)) || continue
             for nm in keys(S[field])
@@ -293,3 +350,15 @@ function _df_search(I, a)
     println()
 end
 _register_dynare_functions!()
+
+"The options_ that MATLAB lines after the last command of the file would read: Dynare's defaults, the commands' options and the file's assignments."
+function live_options(ws)
+    h = ws.model.session === nothing ? HostOptions(MStruct(), Set{String}(), false) : ws.model.session.host.options
+    r = h.results
+    h.results = ws.options_
+    try
+        snapshot(h)
+    finally
+        h.results = r
+    end
+end

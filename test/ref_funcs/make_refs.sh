@@ -3,8 +3,8 @@
 #   test/ref_funcs/make_refs.sh [NAME ...]
 source "${JL:-/root/jl}/env.sh"
 S=$(cd "$(dirname "$0")" && pwd)
-W=$(mktemp -d); cp "$S"/*.mod "$S"/*.inc "$W"; cd "$W"
-declare -A V=( [simult_fn]="s1 s1b s2 s2p s2d s3p s3 s0 hptrend hpcycle hptrend6" [simult_log]="o0 o1 l1 l2 o2 kk o3 o4 irfn"
+W=$(mktemp -d); cp "$S"/*.mod "$S"/*.inc "$S"/fdat.mat "$W"; cd "$W"
+declare -A V=( [simult_fn]="s1 s1b s2 s2p s2d s3p s3 s0 hptrend hpcycle hptrend6" [simult_log]="o0 o1 l1 l2 o2 kk o3 o4 irfn o5"
                [forecast_fn]="fs fsm fsu fsm2 CheckCO minns mA mB mC mD CheckCO1 minns1 dA vn vid" )
 for n in ${@:-simult_fn simult_log forecast_fn}; do
   printf "addpath %s/matlab\ndynare %s nolog noclearall\nsave('-v7', '%s/%s_ref.mat', %s);\n" "$DYNARE_SRC" "$n" "$S" "$n" "$(for v in ${V[$n]}; do printf "'%s'," $v; done | sed 's/,$//')" > "run_$n.m"
