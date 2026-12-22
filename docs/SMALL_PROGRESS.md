@@ -41,7 +41,8 @@ before, 13-15 s after (other jobs on the machine). Three other files with MATLAB
 test_interp_oo_values.jl (pass before and after).
 
 ## 3. bench/tier2 random numbers
-`--rng octave` (default) / `julia`. See below for the three-file check.
+`--rng octave` (default) / `julia`. **Not yet run** on ep/hybrid/rs, ep/zeroshocks/rstrue and model_irrcap_twoconstraints/dynrbc (stopped to
+leave the machine to another build): `python3 bench/tier2/tier2_jdyn.py run --out <dir> --only <the three ids> --ignore-load`.
 
 ## 4. Docs
 METHODS_AUDIT counts and stale rows; new CAPABILITIES.md (acceptance figures of main 1573b35; tests not re-run for the page).
