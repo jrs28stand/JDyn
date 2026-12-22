@@ -9,6 +9,7 @@ OUT=$(realpath -m "$1"); shift; mkdir -p "$OUT"
 cd "$(dirname "$0")/../.."
 : "${PYDYN_ACCEPT_REF_REPLAY:?not set: source env.sh}"
 export JDYN_ACCEPT_RNG=octave
+export ACCEPT_TAG=${ACCEPT_TAG:-accj_$(basename "$OUT")}          # own work folder and worker: two sweeps with one tag answer each other's requests
 git log -1 --format='sweep of %h' >> "$OUT/sweep.log"
 nice python3 test/acceptance/accept_jdyn.py --out "$OUT" --ref "$PYDYN_ACCEPT_REF" --jobs 1 "$@" >> "$OUT/sweep.log" 2>&1
 python3 "$PYDYN_ACCEPT_TOOLS/accept_compare.py" "$OUT" --ref "$PYDYN_ACCEPT_REF" --known "$PYDYN_ACCEPT_TOOLS/accept_known.json" \
