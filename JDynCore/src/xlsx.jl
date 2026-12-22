@@ -7,7 +7,13 @@
 # decides from the shape of `txt` whether the first column holds dates and the first row names. Old binary .xls files are not read
 # (Octave's io package does not read them either: "XLS files not supported with Octave! Please use XLSX instead.").
 
-import XLSX
+# XLSX.jl takes about half a second to load, and few models read a spreadsheet: it is loaded by the first one that does. The functions
+# below reach it through `_XLSX[]`, in the world after the load (`Base.invokelatest` in `read_xlsx`).
+const _XLSX = Ref{Union{Module,Nothing}}(nothing)
+function _load_xlsx!()
+    _XLSX[] === nothing && (_XLSX[] = Base.require(@__MODULE__, :XLSX))
+    nothing
+end
 
 struct XlsxError <: Exception
     msg::String
@@ -32,6 +38,7 @@ end
 
 "The worksheet of an opened workbook given by number (1-based) or by name."
 function _xlsx_sheet(xf, sheet)
+    XLSX = _XLSX[]::Module
     names = XLSX.sheetnames(xf)
     local idx
     if sheet === nothing || (sheet isa Real && !(sheet isa Bool)) || (sheet isa AbstractString && occursin(r"^\s*[0-9]+\s*$", sheet))
@@ -51,6 +58,7 @@ The cells of a worksheet as (row, column, value) with value a Float64 (numeric c
 cell, a boolean). Date and time cells are refused. A cell with an error value counts as text (Octave's xlsread puts it in `txt`).
 """
 function _xlsx_cells(ws)
+    XLSX = _XLSX[]::Module
     cells = Tuple{Int,Int,Union{Float64,String,Nothing}}[]
     for row in XLSX.eachrow(ws)
         r = XLSX.row_number(row)
@@ -85,14 +93,15 @@ pair (`nothing`: the data have no dates; Dynare then counts from 1Y).
 function read_xlsx(path::AbstractString, sheet=nothing, rng=nothing)
     lowercase(splitext(path)[2]) == ".xls" && throw(XlsxError("XLS files are not supported (as in Octave): use XLSX"))
     isfile(path) || throw(XlsxError("$path not found"))
+    _load_xlsx!()
     xf = try
-        XLSX.readxlsx(path)
+        Base.invokelatest(_XLSX[].readxlsx, path)
     catch e
         e isa InterruptException && rethrow()
         throw(XlsxError("$path is not a readable xlsx file ($(first(split(sprint(showerror, e), '\n'))))"))
     end
     cells = try
-        _xlsx_cells(_xlsx_sheet(xf, sheet))
+        Base.invokelatest(_xlsx_cells, Base.invokelatest(_xlsx_sheet, xf, sheet))
     catch e
         e isa XlsxError && rethrow()
         e isa InterruptException && rethrow()

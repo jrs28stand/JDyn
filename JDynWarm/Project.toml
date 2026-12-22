@@ -1,0 +1,13 @@
+name = "JDynWarm"
+uuid = "b7d0f1c2-5a3e-4d86-9c47-1e6f2a8b9d03"
+version = "0.1.0"
+authors = ["Jacob", "Claude"]
+
+[deps]
+JDynCore = "0c7a52d4-93b8-4e61-a6f0-5d1e8b3c2a97"
+
+[sources]
+JDynCore = {path = "../JDynCore"}
+
+[compat]
+julia = "1.11"

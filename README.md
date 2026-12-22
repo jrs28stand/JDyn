@@ -44,22 +44,24 @@ export DYNARE_PREPROCESSOR=$PWD/../../pp/src/dynare-preprocessor
 ### Install
 
 `using JDyn` is all a user writes; the code lives in `JDynCore/` and `JDyn` re-exports every name of it (exported or not: `JDyn.<internal>` works).
-The two packages are precompiled one after the other, each in its own process, so installing needs about 2.9 GB of memory instead of 3.7 GB
-(`docs/BUILD_PERF.md`, section 10). Pkg ignores `[sources]` of a package added by URL, so add both packages in one call:
+Installing compiles JDyn's functions once, so that the first `dynare()` call of a session does not have to: about 14 minutes on a slow
+2-core machine, once per install or update. The work is spread over three packages that compile one after the other, each needing about
+3 GB of memory (`JDynWarm` holds only compiled code). Pkg ignores `[sources]` of a package added by URL, so add the three in one call:
 
 ```julia
 using Pkg
-ENV["JULIA_HEAP_SIZE_HINT"] = "1500M"   # recommended: keeps the install's peak memory at about 2.4 GB (see below)
-Pkg.add([PackageSpec(url="https://github.com/jrs28stand/JDyn", subdir="JDynCore"),
-         PackageSpec(url="https://github.com/jrs28stand/JDyn")])
+ENV["JULIA_HEAP_SIZE_HINT"] = "1500M"   # recommended: limits the memory the install needs (see below)
+url = "https://github.com/jrs28stand/JDyn"
+Pkg.add([PackageSpec(url=url, subdir="JDynCore"), PackageSpec(url=url, subdir="JDynWarm"), PackageSpec(url=url)])
 ```
 
 `JULIA_HEAP_SIZE_HINT` tells Julia's garbage collector how much memory to aim for; it is a target, not a hard cap, and changes no
-results. The precompile processes inherit it from the session that installs, and with it the install peaks at about 2.35 GB
-instead of 2.83 GB, for 6-8 % more build time. Set it the same way before `Pkg.update()` or any rebuild (or in your shell, or in
-`~/.julia/config/startup.jl`).
+results. The precompile processes inherit it from the session that installs; the 3 GB above were measured with it. Set it the same way before
+`Pkg.update()` or any rebuild (or in your shell, or in `~/.julia/config/startup.jl`). An installation made before 22 December 2026 has two
+packages: run the call above once more. For a quicker install and slower first calls, see `JDYN_PRECOMPILE_WORKLOAD` under
+"Build time and the development loop".
 
-From a clone, `julia --project=. -e 'using Pkg; Pkg.instantiate()'` is enough (`[sources]` points JDyn at `JDynCore/`). Adding only the JDyn URL fails
+From a clone, `julia --project=. -e 'using Pkg; Pkg.instantiate()'` is enough (`[sources]` points JDyn at `JDynCore/` and `JDynWarm/`). Adding only the JDyn URL fails
 with "JDynCore has no known versions".
 
 ### Higher order (optional): Dynare's k-order library
@@ -841,11 +843,18 @@ wall time. Numbers and the options that were measured and rejected are in `docs/
 
 ## Build time and the development loop
 
-JDyn is two packages (`JDynCore/src/` holds the code; an edit there rebuilds both, an edit to `src/JDyn.jl` only the wrapper). `JDYN_PRECOMPILE_WORKLOAD` (read when the image is built) chooses
-how much is precompiled: `none` (about 20 s, first `dynare()` of a session about 2 minutes), `order1` (load, steady state,
-order-1 solution, IRFs and simulation: about 150 s, but a first `estimation` then takes about 70 s), `estimation` (the default:
-`order1` plus a posterior-mode estimation, about 270 s of precompile, first `estimation` about 10 s), `full` (also order 2).
-Set it before installing or updating, e.g. `ENV["JDYN_PRECOMPILE_WORKLOAD"] = "order1"` for a quicker install if you don't estimate. For development use `none` plus the Revise runner, which keeps
+JDyn is three packages (`JDynCore/src/` holds the code; an edit there rebuilds all three). `JDYN_PRECOMPILE_WORKLOAD` (read when the images are
+built) chooses how much is compiled at install:
+
+| level | compiled | install (slow 2-core machine) | first `dynare()` of a session |
+|---|---|---|---|
+| `none` | nothing | under a minute | about 2 minutes |
+| `order1` | load, steady state, order-1 solution, IRFs and simulation | about 4.5 minutes | 10 to 70 s |
+| `estimation` (default) | what a corpus of Dynare's test files needs across all features | about 14 minutes | 1 to 10 s |
+| `full` | also what only one or two of those files needed | longer; about 4 GB of memory | as the default, more evenly |
+
+Set it before installing or updating, e.g. `ENV["JDYN_PRECOMPILE_WORKLOAD"] = "order1"`. The lists of compiled methods and how to make them
+again are described in `tools/precompile/README.md`. For development use `none` plus the Revise runner, which keeps
 one Julia session and picks edits up without recompiling; see "Development loop" in `docs/BUILD_PERF.md`.
 
 ## Licence

@@ -5,15 +5,13 @@
 # preprocessor output (Dynare 7.2) is kept in src/precompile_fixture/, so no preprocessor is needed at that time;
 # its generated functions are loaded into the package's own modules (_WorkloadModel, see model.jl).
 #
-# Split into two packages (docs/BUILD_PERF.md section 10): JDynCore runs the "order1" part below when it is precompiled;
-# the JDyn wrapper package runs the "estimation" (and "full") part in its own precompile step, so the two compile in two
-# processes one after the other instead of one process holding both (peak resident memory is the larger of the two).
+# JDynCore runs the "order1" part below when it is precompiled. The packages JDynWarm and JDyn then compile, each in a process of its own,
+# the methods listed in their precompile_statements.txt (statements.jl reads them; tools/precompile makes them; docs/BUILD_PERF.md section 11).
 #
-# The environment variable JDYN_PRECOMPILE_WORKLOAD chooses how much runs (read when the package image is built):
-#   "order1": load, steady state, first-order solution, IRFs and simulation;
-#   "estimation" (default): order1 plus a posterior-mode estimation (e.mod: the same RBC with one observable, 80 simulated points,
-#                 run in a temporary copy of the fixture because estimation writes <fname>/Output/*);
-#   "full": estimation plus order 2, which loads Dynare's k-order library (native code) while precompiling;
+# The environment variable JDYN_PRECOMPILE_WORKLOAD chooses how much is compiled (read when the package images are built):
+#   "order1": load, steady state, first-order solution, IRFs and simulation of a small model;
+#   "estimation" (default): order1 plus the core list: what a corpus of Dynare's test files needs across all features;
+#   "full": also the methods that only one or two files of the corpus needed (slower install, about 4 GB of memory);
 #   "none": nothing; installs are quickest, the first dynare() of each session slowest.
 _precompile_level() = lowercase(get(ENV, "JDYN_PRECOMPILE_WORKLOAD", "estimation"))
 _precompile_off(level) = level in ("none", "0", "false", "off")

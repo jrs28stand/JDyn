@@ -359,3 +359,41 @@ but 1.10 was not run here.
 - Edits in JDynCore rebuild both packages (the order-1 workload in JDynCore, then JDyn's step, about 190 s at the default level); an edit confined to `src/JDyn.jl` rebuilds JDyn only. For development use `none` as before.
 - `src/precompile_statements.txt` is generated and can go stale (see 10.2); the level semantics do not depend on it.
 - The root `[deps]` keeps all of the old dependencies besides JDynCore, so that `julia --project=. test/runtests.jl` runs unchanged.
+
+## 11. Cold calls: what they compile, and the install-time list (22 December 2026)
+
+**Measurement.** `bench/tier2/cold_probe.py` runs one file in a fresh process under `--trace-compile-timing`; `cold_report.py` sorts the
+compiled methods into three classes. Over 22 cold runs (16 files, 6 of them also in Octave mode) compilation was 57-99% of the call. The part
+that depends on the user's model (its residuals, derivatives, and what is specialised on them) was 0.05-1.2 s; the rest was JDyn's methods and
+Base's and the libraries' methods on ordinary types, the same for every model. Compiling the model code in tiers (first quickly, later
+fully) would therefore gain almost nothing, and was dropped; JDyn's own code can be compiled at install.
+
+**The list.** The traces of 178 files over all feature areas (37 also in Octave mode) name about 5,400 methods, 500 s of compilation. The core (the first
+16 files, and what three or more later files need: 3,700 methods) is compiled by default; the rest only with `JDYN_PRECOMPILE_WORKLOAD=full`.
+- *Named, not run.* Running a workload in the wrapper package keeps only what is inferred statically (section 10), so the methods are named.
+- *Stable names.* Julia numbers closures and keyword functions through the module, so any edit shifts them. The list stores stem and rank, or
+  file and hashed source line. After the edits of this round 11 of 3,737 statements were stale; with raw numbers it was 386 of 3,414 in one half alone.
+- *Three packages.* Everything in JDyn's image took 4.1 GB; split over JDynWarm and JDyn each step stays at about 3.0 GB.
+
+**Files never traced** (`tools/precompile/held_out.txt`), first `dynare()` call in a fresh process, seconds, same quiet machine:
+
+| file | before | after |
+|---|---|---|
+| `fs2000/fs2000_calib` | 15.4 | 2.5 |
+| `conditional_forecasts/2/fs2000_est` | 33.1 | 12.1 |
+| `optimal_policy/OSR/osr_example` | 17.3 | 5.5 |
+| `var-expectations/3/example1` | 7.4 | 0.7 |
+| `deterministic_simulations/rbc_det5` | 21.3 | 1.3 |
+| `identification/kim/kim2` | 35.1 | 4.9 |
+| `steady_state/fs2000_ssfile` | 9.0 | 2.0 |
+| `model-inversion/nk-1/simulate` | 15.3 | 2.5 |
+
+`using JDyn` takes about 0.6 s longer (3.7 to 4.3 s): most of a load is Julia checking the compiled code. XLSX.jl (0.6 s) is now loaded by
+the first spreadsheet read. Install (three steps, same machine): 265 + 283 + 278 s, against 265 + about 200 s before.
+
+**Left.**
+- 0.5 to 2 s per first call: methods of Base and HDF5 on ordinary types (broadcasts, `view`, `haskey`, ...). They are on the list, but another
+  package's image already holds them inferred, without native code, and Julia then does not store the native code compiled here. Tagging
+  them as PrecompileTools does (`jl_tag_newly_inferred_enable`) made no difference. A custom system image would remove this and most of the load time.
+- `simulate` (OccBin) and `smooth` are compiled once per combination of options (8 and 18 variants in the traces, up to 5 s each):
+one normalised inner function would serve all of them.
