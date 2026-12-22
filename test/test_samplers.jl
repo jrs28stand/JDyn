@@ -253,3 +253,28 @@ end
     end
     @test isfinite(r2.marginal_density_mhm) && size(r2.mcmc.draws, 1) == 1
 end
+
+@testset "default mode (Julia's generators): mh_recover and load_mh_file continue the chain's own stream" begin
+    # estimation/MH_recover/fs2000_recover.mod's check: the recovered files are the uninterrupted run's
+    function jrun(d, replic, extra)
+        src = read(joinpath(d, "smp_nk.mod"), String)
+        line = "options_.MaxNumberOfBytes = 11200;\nestimation(datafile=est_nk_data, mode_compute=0, mode_file=post_nk_mode0, mh_replic=$replic, mh_nblocks=2, mh_jscale=0.5, " *
+               "sub_draws=0, $(extra)nodisplay, nograph);"       # 11200 bytes: 100 draws of 12 parameters per file
+        write(joinpath(d, "smp_nk.mod"), replace(src, r"estimation\([^;]*mh_replic=0,[^;]*;" => line))
+        with_logger(NullLogger()) do
+            JDyn.dynare(joinpath(d, "smp_nk.mod"); extra_args=["-DCASE=0"])
+        end
+        write(joinpath(d, "smp_nk.mod"), src)
+    end
+    d = sdir()
+    jrun(d, 300, "")
+    full = [mhfile(d, k, j)["x2"] for k in 1:3, j in 1:2]
+    @test size(full[3, 2]) == (100, 12)
+    for k in 2:3; rm(joinpath(d, "smp_nk", "metropolis", "smp_nk_mh$(k)_blck2.mat")); end      # chain 2 stopped after its first file
+    jrun(d, 300, "mh_recover, ")
+    @test [mhfile(d, k, j)["x2"] for k in 1:3, j in 1:2] == full
+    d2 = sdir()
+    jrun(d2, 200, "")
+    jrun(d2, 100, "load_mh_file, ")
+    @test reduce(vcat, [mhfile(d2, k, 2)["x2"] for k in 1:3]) == reduce(vcat, full[:, 2])
+end

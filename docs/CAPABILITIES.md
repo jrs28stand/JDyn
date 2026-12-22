@@ -1,0 +1,151 @@
+# Capabilities and their evidence
+
+What JDyn (Julia port of Dynare 7.2) does, per area, with the test files and acceptance ids behind each claim and the caveats. Style of
+pydyn's `docs/CAPABILITIES_EVIDENCE.md`. Written 22 December 2026 on branch `small`.
+
+## What the acceptance numbers mean
+
+Source: the acceptance run of main at 1573b35 (`/home/claude/accept_main_1573b35_new/report.md`): **634 match, of which 317 bit-identical**
+and 317 within their tolerance class; 0 partial, 0 refused, 0 wrong; 60 dynare-failed, 28 xfail, 12 no-comparison; 734 compared;
+113 excluded. Later commits are not covered by these figures.
+
+- That run is the **testing standard, not the user's default**: Octave mode (`JDYN_OCTAVE_EXACT=1`), Dynare's bugs reproduced
+  (`replicate_dynare_bugs=true`), Octave's random numbers. It is not evidence about the default mode: files with their own checks can stop
+  there (different random numbers, or a check that expects a Dynare bug).
+- `dynare-failed`, `xfail` and `no-comparison` files have no Dynare numbers to compare with and are no evidence.
+- A `match` means every stored field of `oo_`, `M_`, `options_` that the comparator checks agreed within its class; not bit for bit.
+- "`folder/` (n match)" below counts all acceptance ids under that folder; it shows that files of the area match, not that every option of
+  the area is covered.
+- Tests named below compare with Dynare/Octave values unless the caveat says otherwise; many are ports of pydyn's tests with its
+  references. Naming a test says the file exists and concerns the capability; **the tests were not re-run to write this page**.
+
+## 1 Model input
+
+| capability | evidence | caveats |
+|---|---|---|
+| Dynare 7.2 preprocessor, `.mod` files, macro processor, on-the-fly declarations, equation tags, `model_info` | acceptance `macro_processor/` (2 match), `on-the-fly/` (6 match), `equation_tags/` (3 match), `model_info/` (3 match), `preprocessor_checks/` (3 match; 3 xfail) | `preprocessor_checks` xfail files are Dynare's own expected failures and say nothing about JDyn |
+| `shocks`, `initval`/`histval`, model-local and auxiliary variables | acceptance `histval_initval_file/` (4 match; 2 dynare-failed, 1 no-comparison), `auxiliary_variables/test1`, `smoother2histval/fs2000_simul`; `test/test_auxiliary.jl` |  |
+| `external_function` in the model block | acceptance `external_function/` (10 match); `test/test_parity_external.jl` |  |
+| Data files: `.m`, `.mat`, `.csv`, `.xlsx`; `xls_sheet`, `xls_range`; `data(...)` with dates | acceptance `data/mod1a`, `recursive/ls2003_bayesian_xls`, `recursive/ls2003_bayesian_csv`; `test/test_datainputs.jl`, `test/test_gaps_data.jl` | old binary `.xls` is not read (Octave does not read it either). Where `data(...)` differs from Dynare: README |
+| `dates` and `dseries` objects, including `save`/`load` | acceptance `dates/` (2 match); `test/test_dseries.jl`, `test/test_dsave.jl`, `test/test_parity2_dseries.jl` | not every dseries method is implemented (an unknown one is refused) |
+| `write_latex_*` / TeX outputs | `test/test_o1.jl` | the acceptance folder `TeX/` is dynare-failed: no acceptance evidence |
+
+## 2 MATLAB code in `.mod` files
+
+| capability | evidence | caveats |
+|---|---|---|
+| Interpreter for a subset of MATLAB: control flow, matrices, N-d arrays, cells, structs, strings, user `.m` functions | `test/test_matlab.jl`, `test/test_gaps_interp.jl`, `test/test_compile.jl` | a subset: unsupported constructs raise an error, or are skipped with a warning only where they cannot write `M_` or parameters (`docs/WORKING_RULES.md`) |
+| Value semantics of `oo_` as read from MATLAB code | `test/test_interp_oo_values.jl` | new on branch `small`; not in the accepted run |
+| Octave's `rand`, `randn`, `randi`, `randperm`, `rng` | `test/test_gaps_interp.jl`, `test/test_gaps_backward.jl` | compared with Octave 8.4, not MATLAB |
+| Driver scripts that call Dynare (`run_matlab`) | `test/test_matlab_driver.jl` |  |
+| Plots from `.mod` MATLAB code and Dynare's figures | `test/test_matlab_graphics.jl`, `test/test_plots.jl`, `test/test_plots_auto.jl` | data behind panels is compared; appearance is not. The acceptance run compares no figures |
+
+## 3 Steady state
+
+| capability | evidence | caveats |
+|---|---|---|
+| `steady_state_model`, numerical `steady`, `_steadystate.m` | acceptance `steady_state/` (14 match; 1 xfail); `test/test_parity_steady.jl` | `steady_state/` includes 1 xfail |
+| `<mod>_steadystate.jl` (JDyn extension) | `test/test_steadystate_jl.jl` | no Dynare equivalent |
+| `solve_algo` 9, 12, 13, 14; `solve_algo=0` (port of Octave `fsolve`) | acceptance `solve_algo_12_14/` (12 match), `steady_state/example1_trust_region`, `steady_state/example1_block_trust_region`, `steady_state/ramst_solve_algo_0`; `test/test_parity_steady.jl`, `test/test_r6.jl` | which values run, are refused, or are equivalents: `docs/METHODS_AUDIT.md` section 1 |
+| Homotopy | acceptance `steady_state/homotopy/homotopy1_test`, `steady_state/homotopy/homotopy2_test`; `test/test_parity_homotopy.jl` |  |
+
+## 4 Perfect foresight and extended path
+
+| capability | evidence | caveats |
+|---|---|---|
+| Deterministic simulations: stacked Newton, linear approximation, lead/lags, purely backward/forward/static | acceptance `deterministic_simulations/` (72 match; 2 dynare-failed, 2 xfail); `test/test_perfect_foresight.jl` | 2 dynare-failed, 2 xfail in the folder |
+| Homotopy in simulations, expectation errors (`learnt_in`), controlled paths | acceptance `deterministic_simulations/homotopy`, `deterministic_simulations/pfwee_learnt_in`, `deterministic_simulations/ramst_pf_controlled_paths`, `deterministic_simulations/ramst_shock_paths_controlled` |  |
+| `lmmcp` / mixed complementarity | acceptance `lmmcp/` (8 match), `ep/rbcii_MCP` | PATH (`solve_algo=11`) is not available, as under Octave |
+| `model(block)` and `model(bytecode)` (Dynare's MEX file compiled unchanged) | acceptance `block_bytecode/` (5 match); `test/test_blocks.jl`, `test/test_bytecode.jl` | some `solve_algo` / `stack_solve_algo` values are refused with these (METHODS_AUDIT rows 16, 18, 19, 43). Needs the MEX build (README) |
+| Extended path, including stochastic (tree, quadrature, unscented) | acceptance `ep/` (13 match; 1 dynare-failed, 3 xfail); `test/test_gaps_ep.jl`, `test/test_r2.jl` | 3 xfail and 1 dynare-failed in `ep/` |
+
+## 5 Local solution, simulation, moments
+
+| capability | evidence | caveats |
+|---|---|---|
+| Order 1: decision rules (QZ), IRFs, simulation, theoretical and simulated moments | acceptance `decision_rules/` (16 match), `stochastic_simulations/` (15 match), `irfs/` (1 match); `test/test_first_order.jl`, `test/test_moments.jl` |  |
+| `aim_solver` (port of Dynare's AIM) | acceptance `AIM/` (10 match), `AIM/ls2003_2L2L_AIM`; `test/test_m2.jl` |  |
+| Order 2 (Dynare's `dyn_second_order_solver.m` with `gensylv`), pruning | acceptance `stochastic_simulations/pruning/` (4 match), `decision_rules/second_order/ds1`; `test/test_m2.jl`, `test/test_moments_order2.jl` | without the MEX build a dense solve is used, with a warning |
+| Order 3 and above (Dynare's C++ k-order library), simulation and GIRFs | acceptance `decision_rules/third_order/FV2011`, `decision_rules/k_order/burnside_k_order`; `test/test_korder.jl`, `test/test_r2.jl` | needs the k-order library build (README) |
+| `dr=cycle_reduction` / `logarithmic_reduction` | acceptance `decision_rules/first_order/walsh`; `test/test_r5.jl` |  |
+| `loglinear`, `varexo_det`, `differentiate_forward_vars`, epilogue | acceptance `loglinear/` (6 match), `differentiate_forward_vars/` (1 match), `epilogue/` (1 match); `test/test_parity_varexo_det.jl` |  |
+| Model inversion and backward models | acceptance `model-inversion/` (25 match), `stochastic-backward-models/` (3 match); `test/test_gaps_backward.jl` | these acceptance matches are in Octave mode with Octave's random numbers; some of these files stop in the default mode (see the note on the default mode above) |
+| Conditional variance decomposition; posterior theoretical moments | acceptance `conditional_variance_decomposition/` (2 match), `moments/fs2000_post_moments` |  |
+
+## 6 Estimation
+
+| capability | evidence | caveats |
+|---|---|---|
+| Priors, Kalman likelihood, mode finding, Metropolis-Hastings, data handling | acceptance `estimation/` (32 match; 11 dynare-failed, 30 excluded, 1 no-comparison, 10 xfail), `fs2000/` (7 match; 1 dynare-failed); `test/test_estimation.jl` | `estimation/`: 11 dynare-failed, 10 xfail, 1 no-comparison |
+| `mode_compute` 1-5, 7-10, 101, 102 | acceptance `optimizers/` (14 match; 1 dynare-failed), `gradient/` (5 match); `test/test_optimizers.jl`, `test/test_optimizers_exact.jl` | 1 dynare-failed in `optimizers/` (`fs2000_6`); `gradient/` covers the numerical-gradient variants |
+| `mode_compute=6` | `test/test_m3.jl` |  |
+| Kalman filter and smoother variants: diffuse, univariate, `lik_init`, `filter_step_ahead`, `heteroskedastic_filter`, initial states | acceptance `kalman_filter_smoother/` (27 match; 1 dynare-failed), `kalman/` (19 match; 1 no-comparison), `filter_step_ahead/` (3 match), `kalman_initial_state/` (4 match; 1 xfail), `estimation/heteroskedastic_shocks/fs2000_het`; `test/test_r4.jl` | `lik_init=4` is an equivalent method (MatrixEquations.jl), warned |
+| Estimated initial states with an endogenous prior | acceptance `estimation/slice/fs2000_estimate_initial_states`, `estimation/slice/bf`; `test/test_eis.jl` |  |
+| Samplers: random-walk MH, TaRB, independent MH, slice, HSSMC; `mh_recover` | acceptance `estimation/MH_recover/` (6 match), `estimation/TaRB/fs2000_tarb`, `estimation/independent_mh/fs2000_independent_mh`, `estimation/hssmc/dsge_base_hssmc`; `test/test_samplers.jl` | DSMH has no acceptance evidence (`estimation/dsmh/dsge_base_DSMH` is dynare-failed); chains equal Dynare's only with Octave's random numbers |
+| DSGE-VAR, endogenous prior | acceptance `dsge-var/` (3 match); `test/test_dsge_var.jl` |  |
+| Analytic derivatives (score, Hessian) | acceptance `analytic_derivatives/` (2 match; 1 dynare-failed, 2 excluded); `test/test_analytic.jl` | refused when a steady-state function changes parameters (mode -2) |
+| Nonlinear (particle) filters at orders 2 and 3: sis, apf, cpf, gf, gmf, nlkf | acceptance `particle/` (12 match; 1 dynare-failed, 1 excluded, 2 xfail); `test/test_r3.jl`, `test/test_nonlinear_estimation.jl` | online (Liu-West) excluded; pruned filters at order 3 and `gmf` with `montecarlo` refused |
+| Posterior analysis: moments, IRFs, smoother, forecasts over draws; diagnostics | acceptance `prior_posterior_function/fs2000_prior_posterior_function`; `test/test_posterior.jl`, `test/test_posterior_density_repeats.jl` |  |
+| Several MCMC chains, parallel options of the test files | acceptance `parallel/` (6 match) | matching results says nothing about speed-up |
+| OccBin estimation and smoother | acceptance `occbin/` (7 match; 2 dynare-failed, 1 xfail); `test/test_occbin_estimation.jl` | `occbin/`: 2 dynare-failed, 1 xfail |
+
+## 7 Forecasts, decompositions, identification, policy
+
+| capability | evidence | caveats |
+|---|---|---|
+| `forecast`, conditional forecasts | acceptance `forecast/` (10 match; 1 dynare-failed), `conditional_forecasts/` (6 match); `test/test_forecast.jl` | 1 dynare-failed in `forecast/` |
+| Shock and historical decompositions, `smoother2histval` | acceptance `shock_decomposition/` (5 match; 2 dynare-failed), `smoother2histval/` (5 match); `test/test_shock_decomposition.jl` | 2 dynare-failed in `shock_decomposition/` |
+| Identification at order 1 | acceptance `identification/` (13 match; 2 excluded, 2 xfail); `test/test_identification.jl` | order > 1 excluded; 2 xfail |
+| Ramsey, discretionary policy, optimal simple rules | acceptance `optimal_policy/` (32 match; 2 xfail), `discretionary_policy/` (6 match; 1 excluded); `test/test_optimal_policy.jl`, `test/test_discretion.jl` | 2 xfail in `optimal_policy/` |
+
+## 8 Semi-structural tools
+
+| capability | evidence | caveats |
+|---|---|---|
+| `var_model`, `trend_component_model`, `var_expectation_model`, `pac_model` | acceptance `trend-component-and-var-models/` (25 match), `var-expectations/` (22 match; 1 xfail), `pac/` (46 match; 17 dynare-failed, 10 excluded); `test/test_pac.jl` | `pac/`: 17 dynare-failed (no evidence); equation-by-equation estimation and `cherrypick` excluded |
+
+## 9 OccBin and occasionally binding constraints
+
+| capability | evidence | caveats |
+|---|---|---|
+| OccBin simulation, IRFs, forecasts, regime output | acceptance `occbin/` (7 match; 2 dynare-failed, 1 xfail), `examples/occbin/rbc_occbin`; `test/test_occbin.jl`, `test/test_occbin_options.jl`, `test/test_parity2_occbin.jl` |  |
+| `obc_method=news` (JDyn extension after DynareOBC): simulation, order 2, cubature, estimation | `test/test_obc_news.jl`, `test/test_obc_ho.jl`, `test/test_obc_estimation.jl` | not a Dynare 7.2 feature; no acceptance ids. Order 2 and cubature compared with DynareOBC under Octave; the regime formulation at order 2 has no external reference (`test/test_obc_regime_ho.jl`) |
+
+## 10 Dynare bugs, modes and option handling
+
+| capability | evidence | caveats |
+|---|---|---|
+| Believed Dynare bugs corrected by default, reproduced with `replicate_dynare_bugs=true` | `test/test_dynare_bugs.jl` | list and per-bug evidence: README, "Dynare 7.2 bugs" |
+| Octave mode (`JDYN_OCTAVE_EXACT=1`): Octave's arithmetic in the solution and likelihood paths | `test/test_fidelity1.jl`, `test/test_o2.jl` | the accepted run used it; bit-identical files are 317 of 634, not all |
+| Refusal of options JDyn does not honour (never silently ignored) | `test/test_option_policy.jl`, `test/test_toolbox_refusals.jl` | the policy covers statement options; `options_` fields set from MATLAB code are not all checked by these tests |
+
+## Excluded or refused
+
+**Excluded from the acceptance set (113 files), by decision or because not ported.** Source: the report's "Excluded" section and
+`test/acceptance/accept_scope_jdyn.json`. Except for heterogeneous-agent files (excluded whatever the port reports), a scope entry excludes a file only when JDyn refuses it. Refusal
+messages for several of the toolboxes are tested in `test/test_toolbox_refusals.jl` (sensitivity, reporting, bgp, cherrypick/aggregate,
+`equation.*`, `dyn_ols`, contribution plots, skewness among them); not every row below has a test.
+
+| area | files | why |
+|---|---|---|
+| semi-structural equation-by-equation estimation (`dyn_ols`, `sur`, pooled OLS/FGLS, Gibbs), `cherrypick`, `equation.*` | 28 | parked by decision (Jacob, 16 Dec) |
+| heterogeneous-agent models | 26 | no port supports them yet |
+| method of moments (GMM, SMM, IRF matching) | 24 | toolbox not ported |
+| Markov-switching SBVAR and DSGE | 11 | toolbox not ported |
+| identification beyond first-order moments' Jacobians (order > 1) | 4 | parked by decision |
+| skewed shocks and the skewed Kalman filter | 4 | not ported; excluded by decision (Jacob, 16 Dec) |
+| `partial_information` | 4 | not ported |
+| global sensitivity analysis | 3 | not ported; excluded by decision (Jacob, 16 Dec) |
+| balanced growth path package (`bgp.write`) | 2 | not ported; excluded by decision (Jacob, 16 Dec) |
+| Bayesian VAR a la Sims | 2 | excluded by decision (Jacob, 9 Dec) |
+| contribution plots | 2 | not ported; excluded by decision (Jacob, 16 Dec) |
+| reporting package | 1 | not ported; excluded by decision (Jacob, 16 Dec) |
+| prior/posterior calibration | 1 | not ported; excluded by decision (Jacob, 16 Dec) |
+| online (Liu-West) particle estimation | 1 | excluded by decision (Jacob, 15 Dec) |
+
+**Refused methods and options** (an error naming the option): rows marked REFUSED in `docs/METHODS_AUDIT.md`. **Equivalent methods**
+(run, warned once): README, "Numerical methods".
+
+**Known limits not covered by any evidence above.** MATLAB as a reference (all comparisons are with Octave 8.4); other operating systems
+than the Linux machine the runs were made on; MATLAB code outside the interpreter's subset; timing claims (see `docs/RUNTIME_PERF.md`,
+not re-measured here).

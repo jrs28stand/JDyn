@@ -22,6 +22,8 @@ end
 dynare_chain_seeds(seed::Integer, nblocks::Integer) = Int[seed + div(j * (j + 1), 2) for j in 1:nblocks]
 
 function _chain_sources(kind::Symbol, seed::Integer, nblocks::Int; previous_seeds=nothing, offset::Int=0)
+    # saved states are those of one kind of generator: a chain saved with the other kind starts from the seed
+    previous_seeds === nothing || all(s -> _is_julia_state(s) == (kind == :julia), previous_seeds) || (previous_seeds = nothing)
     if kind == :octave
         init = OctaveRNG(seed)
         chains = if previous_seeds !== nothing && length(previous_seeds) >= nblocks
@@ -31,7 +33,11 @@ function _chain_sources(kind::Symbol, seed::Integer, nblocks::Int; previous_seed
         end
         return chains, init
     elseif kind == :julia
-        chains = AbstractRNG[Random.Xoshiro(seed * 7919 + j + 1_000_003 * offset) for j in 1:nblocks]
+        chains = if previous_seeds !== nothing && length(previous_seeds) >= nblocks
+            AbstractRNG[rng_from_seeds(previous_seeds[j]) for j in 1:nblocks]      # a continued chain goes on from its state, as Dynare's
+        else
+            AbstractRNG[Random.Xoshiro(seed * 7919 + j + 1_000_003 * offset) for j in 1:nblocks]
+        end
         return chains, Random.Xoshiro(seed * 7919 + 999_983 + offset)
     end
     throw(ArgumentError("unknown random generator kind $(repr(kind)) (use :julia or :octave)"))
@@ -176,8 +182,8 @@ function sample_mcmc(est::Estimation; method=nothing, replic=nothing, nblocks=no
     pseeds = previous === nothing ? nothing : get(previous.info, :last_seeds, nothing)
     # mh_initialize_from_previous_mcmc (`init_prev`, from _previous_mcmc_init): record.InitialSeeds = record0.LastSeeds
     init_prev === nothing || (pseeds = init_prev.seeds)
-    chain_rng, init_rng = _chain_sources(kind, Int(seed), nblocks; previous_seeds=kind == :octave ? pseeds : nothing, offset=nprev_draws)
-    initial_seeds = kind == :octave ? ChainSeeds[seeds_of(r) for r in chain_rng] : nothing
+    chain_rng, init_rng = _chain_sources(kind, Int(seed), nblocks; previous_seeds=pseeds, offset=nprev_draws)
+    initial_seeds = ChainSeeds[seeds_of(r) for r in chain_rng]
     # jscale (set_prior.m), scale_file, mh_tune_jscale
     js, base = JDynCore.jscale(est, jscale)
     if method in (RWMH, TARB) && haskey(opts, "scale_file")
@@ -352,7 +358,7 @@ function sample_mcmc(est::Estimation; method=nothing, replic=nothing, nblocks=no
     # `snapshots`: draw counts (of this call) at which the generator states of every chain are kept (the files of Dynare's sampler
     # each hold the states at their end: src/mh_session.jl); a vector for all chains or one vector per chain
     snaps = snapshots === nothing ? nothing : (eltype(snapshots) <: Integer ? [Int.(snapshots) for _ in 1:nblocks] : [Int.(s) for s in snapshots])
-    snapshot_states = snaps === nothing || kind != :octave ? nothing : [ChainSeeds[] for _ in 1:nblocks]
+    snapshot_states = snaps === nothing ? nothing : [ChainSeeds[] for _ in 1:nblocks]
     try
     for j in 1:nblocks
         r = chain_rng[j]
@@ -419,11 +425,9 @@ function sample_mcmc(est::Estimation; method=nothing, replic=nothing, nblocks=no
     method == IMH && (info[:proposal_center] = xmode)
     V1 === nothing || (info[:rotation] = V1)
     WR === nothing || (info[:rotation_widths] = WR)
-    if kind == :octave
-        info[:last_seeds] = ChainSeeds[seeds_of(r) for r in chain_rng]
-        info[:initial_seeds] = initial_seeds
-        snapshot_states === nothing || (info[:snapshots] = snapshot_states)
-    end
+    info[:last_seeds] = ChainSeeds[seeds_of(r) for r in chain_rng]
+    info[:initial_seeds] = initial_seeds
+    snapshot_states === nothing || (info[:snapshots] = snapshot_states)
     X0 = starts
     if previous !== nothing
         draws = cat(previous.draws, draws; dims=2)

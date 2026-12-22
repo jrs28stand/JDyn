@@ -2298,7 +2298,7 @@ function _id_monte_carlo!(c::_IdCtx, out, point_res)
         extra["IDE_MOMENTS"] = sto["IDE_MOMENTS"]; extra["STO_MOMENTS"] = sto["MOMENTS"]
     end
     merge!(out[:extra], extra)
-    c.not_replayed && push!(out[:messages], "prior draws of gamma, beta, inverse gamma and Weibull priors come from the inverse CDF of one uniform each: Octave's gamrnd/betarnd use randg, which Dynare does not seed, so they cannot be replayed")
+    c.not_replayed && push!(out[:messages], "prior draws of gamma, beta, inverse gamma and Weibull priors come from Distributions.jl's samplers: Octave's gamrnd/betarnd use randg, which Dynare does not seed, so they cannot be replayed")
     if o["advanced"] != 0
         ino = !no_mom ? vec(sto["IDE_MOMENTS"]["ino"]) : zeros(S)
         jcrit = findall(!iszero, ino)

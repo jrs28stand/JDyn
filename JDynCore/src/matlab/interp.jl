@@ -399,17 +399,30 @@ end
 "`base.f(args)` where `base.f` is a field access: a method call or index of an object, a handle in a struct, an index."
 function ev_index_fieldbase(I::Interp, n, sc, nargout)
     base = n.base
-    bb = field_base(I, base.base, sc)
+    bb = base.base isa FieldE ? nothing : field_base(I, base.base, sc)
     if bb isa MObject
         return obj_method_call(I, bb, base.name, n.args, sc, nargout)
     end
-    v = getfield_(I, bb, base.name)
+    if base.base isa FieldE                       # a chain: read oo_.a.b.c(k) without copying oo_.a (`_ev_borrow`)
+        bb, borrowed = _ev_borrow(I, base.base, sc)
+        bb isa MObject && return obj_method_call(I, bb, base.name, n.args, sc, nargout)
+    else
+        borrowed = false
+    end
+    if bb isa HostOO && bb.results !== nothing && haskey(bb.results, base.name)
+        v, borrowed = peek_field(bb, base.name), true
+    else
+        v = getfield_(I, bb, base.name)
+        borrowed = borrowed && bb isa MStruct
+    end
+    borrowed && (v isa MObject || v isa Handle) && ((v, borrowed) = (deepcopy(v), false))
     if v isa Handle
         return call_handle(I, v, ev_arglist(I, n.args, sc), nargout)
     end
     v = _snap(v)
     args = index_args(I, v, n.args, sc)
-    Any[v isa MObject ? obj_index(I, v, args) : mindex(v, args)]
+    r = v isa MObject ? obj_index(I, v, args) : mindex(v, args)
+    Any[borrowed ? deepcopy(r) : r]
 end
 function getfield_(I::Interp, v, name)
     v isa MObject && return obj_field(I, v, name)
@@ -438,10 +451,29 @@ function field_base(I::Interp, b, sc)
     v
 end
 function ev(I::Interp, n::FieldE, sc)
-    v = field_base(I, n.base, sc)
+    v, borrowed = _ev_borrow(I, n, sc)
+    borrowed ? deepcopy(v) : v
+end
+
+"""
+`n` evaluated without the value-semantics copy where it is a chain of field accesses into oo_: `(value, borrowed)`. A borrowed value is
+the object held by the workspace's oo_ (or part of it): it is only read, and whatever leaves the expression is copied by the caller.
+(oo_.a.b.(c) used to copy all of oo_.a for every read.) Objects and function handles are copied at once, as their methods may write them.
+"""
+function _ev_borrow(I::Interp, n, sc)
+    n isa FieldE || return ev(I, n, sc), false
+    b = n.base
+    v, borrowed = b isa FieldE ? _ev_borrow(I, b, sc) : (field_base(I, b, sc), false)
     name = n.name !== nothing ? n.name : ev(I, n.dyn, sc)
     name isa AbstractString || merr("dynamic field name must be a char array")
-    getfield_(I, v, name)
+    if v isa HostOO && v.results !== nothing && haskey(v.results, name)
+        r, borrowed = peek_field(v, name), true
+    else
+        r = getfield_(I, v, name)
+        borrowed = borrowed && v isa MStruct
+    end
+    borrowed && (r isa MObject || r isa Handle) && return deepcopy(r), false
+    r, borrowed
 end
 
 "Evaluate an expression that may return several values (a call). Returns a Vector{Any}."

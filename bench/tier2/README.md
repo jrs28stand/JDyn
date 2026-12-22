@@ -23,7 +23,7 @@ otherwise), then `run` for both engines (file by file: jdyn, then jdyn-octave), 
 session's suites and sweeps must be finished (otherwise the run stops at once with the load message; `IGNORE_LOAD=1` overrides).
 Environment is set by the driver (PATH to /root/jl/env/bin, `DYNARE_PREPROCESSOR`, `JDYN_REF`, `JULIA_HEAP_SIZE_HINT=1500M`,
 `JULIA_PKG_SERVER=""`, `GKSwstype=100`; Dynare source `/root/ref/dynare-7.2`, reference store `/home/claude/accept_ref/accept_ref`).
-Step by step: `python3 bench/tier2/tier2_jdyn.py {prepare | run --out DIR [--engines ...] [--only SUBSTR ...] | report --out DIR}`.
+Step by step: `python3 bench/tier2/tier2_jdyn.py {prepare | run --out DIR [--engines ...] [--only SUBSTR ...] [--rng octave|julia] | report --out DIR}`.
 
 ## Duration
 
@@ -52,6 +52,10 @@ the files with a number for JDyn).
 - A Julia cold call includes JIT compilation (the package image holds a precompile workload); `load` (process start to
   `using JDyn`) is reported separately, as pydyn's `import_s`. No sysimage, no warm-up call before the cold call.
 - Files JDyn refuses (not-ported toolboxes) get status `refused` and no ratio.
-- Octave's random numbers are not replayed in either variant (as pydyn's timing runs); JDyn's own streams are used.
+- Both variants draw Octave's random numbers (`random`, `particle_rng`, `mcmc_rng` = `:octave`, as the acceptance worker), by
+  default since 22 Dec: with JDyn's own streams `ep/hybrid/rs`, `ep/zeroshocks/rstrue` and
+  `occbin/model_irrcap_twoconstraints/dynrbc` stop on their own checks. `run --rng julia` gives the old behaviour (pydyn's timing
+  runs do not replay Octave's numbers, so times of files that draw many numbers are not strictly like for like). Each result json
+  records `rng`.
 - Preprocessor time = time in `run_preprocessor` (the preprocessor run plus JDyn's sidecar/MATLAB-output preparation). A few
   features call the preprocessor from elsewhere (bytecode, `onlymacro`); that time lands in "compute".

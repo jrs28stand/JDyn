@@ -85,14 +85,31 @@ struct ChainSeeds
     normal::Vector{Float64}
 end
 
+# The state of a `random=:julia` chain (one Xoshiro generator) is kept in the same record fields: its words as pairs of UInt32 in
+# `Unifor`, `Normal` empty. An Octave state (the generators' 625 words) is told apart by that.
+const _XOSHIRO_WORDS = 2 * fieldcount(Random.Xoshiro)
+_is_julia_state(s::ChainSeeds) = isempty(s.normal) && length(s.unifor) == _XOSHIRO_WORDS
+
 "Generator whose uniform and normal streams are in the states `s`."
 function rng_from_seeds(s::ChainSeeds)
+    if _is_julia_state(s)
+        w = UInt32.(s.unifor)
+        return Random.Xoshiro(ntuple(i -> UInt64(w[2i-1]) | UInt64(w[2i]) << 32, fieldcount(Random.Xoshiro))...)
+    end
     r = OctaveRNG(0)
     octave_set_state!(r.u, s.unifor)
     octave_set_state!(r.n, s.normal)
     r
 end
 seeds_of(r::OctaveRNG) = ChainSeeds(octave_state(r.u), octave_state(r.n))
+function seeds_of(r::Random.Xoshiro)
+    words = Float64[]
+    for i in 1:fieldcount(Random.Xoshiro)
+        x = getfield(r, i)
+        push!(words, Float64(x % UInt32), Float64((x >> 32) % UInt32))
+    end
+    ChainSeeds(words, Float64[])
+end
 
 """
 Dynare's `record` of an MH run: the last history file, with every field Dynare keeps (`write_mh_history_file.m`,

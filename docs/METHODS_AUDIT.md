@@ -42,75 +42,38 @@ the OBC methods, the k-order and MEX libraries and the Octave optimiser ports.
 
 ## Summary
 
-### Counts (rows 1-179; a row with two states counts under its first; recomputed by round o1, 15 December, from the Current column of the rows)
+### Counts (recomputed 22 December from the Current column; a row with two states counts under its first)
+
+All rows except the extensions table (180-192):
 
 | Current | Rows | Which |
 |---|---|---|
-| EXACT | 102 | rows of 1-179 not listed below |
-| FIXED (m1) | 21 | 1, 2, 4, 6, 7, 8, 11, 12, 15, 26, 38, 39, 40, 42, 46, 58, 62, 67, 98, 167, 176 |
-| EQUIV-U | 12 | 34, 63, 66, 69, 82, 88, 97, 102, 149, 155, 164, 165 |
-| EQUIV-W | 7 | 36, 52, 89, 95, 125, 137, 144 |
-| SUBST | 4 | 70, 72, 134, 157 |
+| EXACT | 116 | rows not listed below |
+| FIXED (m1; now as Dynare) | 21 | 1, 2, 4, 6, 7, 8, 11, 12, 15, 26, 38, 39, 40, 42, 46, 58, 62, 67, 98, 167, 176 |
+| EQUIV-W | 9 | 36, 52, 89, 95, 125, 134, 137, 144, 193 |
+| EQUIV-U | 8 | 34, 63, 88, 97, 102, 149, 155, 164 |
+| SUBST | 1 | 157 |
 | REFUSED | 25 | 16, 18, 19, 20, 27, 29, 48, 55, 59, 64, 71, 103, 107, 117, 120, 124, 127, 129, 133, 142, 145, 168, 169, 170, 179 |
-| IGNORED | 0 | none found (see "Notes on IGNORED") |
-| UNREACHED | 0 | |
-| R3 (particle filters, round r3) | 5 | 138, 139, 140, 141, 143 |
 | NOT-EXAMINED | 3 | 90, 93, 135 |
-| **Total** | **179** | |
+| IGNORED | 0 | none |
+| UNREACHED | 0 | none |
+| **Total** | **183** | rows 1-179 and 193-196 |
 
-Rows 180-192 (JDyn's own ports, libraries and extensions) are a separate table: 8 run Dynare's or Octave's method (180-186, 191),
-5 are documented extensions (187-190, 192). `python3 tools/methods_audit/count_rows.py` recomputes the counts from this file (it
-also counts rows 180-192, so its EXACT total is 110).
+Rows 180-192 (JDyn's own ports, libraries and extensions): 8 run Dynare's or Octave's method (180, 181, 182, 183, 184, 185, 186, 191), 5 are documented extensions (187, 188, 189, 190, 192).
 
-Second states that are also mismatches: 22 (EQUIV-U: per-period PF restarts draw from Julia's stream), 47 (SUBST: the singular-matrix
-fallback), 158 (EQUIV-U on the default path), 174 (EQUIV-U for a non-symmetric `chol` input), 165 (REFUSED for singular and
-non-square systems), 43 and 121 and 67 (REFUSED parts).
+A FIXED row's "JDyn runs" column still describes what ran before the fix; the note in its Current or code column says what runs now.
 
-*Rows 193-194 (round eis, 16 Dec) are not in the counts above: 193 EQUIV-W, 194 EXACT.*
+### Mismatch list (current SUBST and EQUIV-U rows)
 
-### Mismatch list (every SUBST, EQUIV-U and IGNORED row)
+- SUBST: row 157 (complex intermediate values in model code give NaN residuals outside Dynare's checkpoints, without a warning).
+- EQUIV-U, default-path equivalents under the two-mode policy: rows 34, 97, 102 (Julia's UMFPACK settings and OpenBLAS where Octave mode uses Octave's), row 63 (sparse LU in the extended-path trust region).
+- EQUIV-U, other: row 88 (FFTW.jl build), 149 (`norminv` of forecast intervals with SpecialFunctions' `erfcinv`), 155 (`log10`, `log2` in compiled model code and the steady_state_model module), 164 (column sums and means pairwise where Octave sums sequentially).
+- REFUSED parts inside other rows: see rows 43, 121, 140.
 
-SUBST (a different method runs). "(warned)" where JDyn says so.
-
-1. **`steady` with `solve_algo` 0, 1, 3, 5, 6, 7, 8, 11, 12 (rows 1, 2, 4, 6, 7, 8, 11, 12), warned only as "steady_state does not act
-   on ... solve_algo"**: `steady._solve_static` resets the value to 4 and adds a Newton polish and an NLsolve trust-region fallback,
-   also under `dynare()`. JDyn already has 0 (r6's `fsolve_octave`), 1/12 (`_dynare_solve1`) and 3 (`csolve`).
-2. **`model(block)` steady with `solve_algo=3` (row 15)**: accepted, then `_dynare_solve` has no 3 branch: trust region. Silent.
-3. **Ramsey steady state with `solve_algo` 10/11 (row 26)**: reset to 4 on a claim about Dynare that needs a probe (P6).
-4. **`stack_solve_algo` 4, 5 without block/bytecode, 7 without lmmcp, 8-10 (rows 38, 39, 40, 42), warned**: stacked Newton with
-   sparse LU. Dynare: an error for 4/5, `solve_stacked_problem.m` (dynare_solve on the stacked system) for 7, ParU/PARDISO for 8-10.
-5. **Purely backward/forward/static perfect foresight with `solve_algo` 0, 3, 5, 6, 7, 8 (row 46)**: silently 4; a warning claims
-   JDyn "does not act on" `solve_algo` when it is given in the statement, although 1, 2, 4, 9, 12-14 are used.
-6. **`extended_path` with `ep.stack_solve_algo=7` and `ep.solve_algo` outside 9/10/11, or `ep.stack_solve_algo` 4, 5, 8-10 (rows 58,
-   62)**: the perfect-foresight stacked Newton.
-7. **`aim_solver` (row 70, warned)**: QZ with AIM's `eigval`; **with order >= 2 or k_order_solver (row 72)** Dynare stops, JDyn runs.
-8. **csminwel `NumgradAlgorithm` 5, 13, 15 (row 113)**: central differences (numgrad3), silently.
-9. **analytic_derivation with a parameter-changing steady-state file (row 120)**: no `analytic_derivation_mode=-2` switch (P8).
-10. **Unseeded gamma/beta/inverse-gamma/Weibull prior draws (rows 125, 134 warned, 144)**: inverse CDF in samplers, SMC and
-    `prior_function`; JDyn's Marsaglia-Tsang on its own stream in the `prior` command.
-11. **Complex intermediate values in model code (row 157)**: NaN residuals instead of Octave's complex arithmetic (r6's lsFar2 case).
-12. **Interpreter `norminv` (row 162)**: `sqrt(2)*erfinv(2p-1)`, 4.4e-7 relative error at p = 1e-12 (probe); `_o_norminv` exists.
-13. **`fzero` (row 171)**: JDyn's bracket search and Brent's method, not Octave's fzero.m.
-14. **PAC `nls` with `fmincon`/`fminsearch`/`lsqnonlin` (row 176, warned)**: JDyn's projected Levenberg-Marquardt.
-
-EQUIV-U (the same algorithm class, unwarned):
-
-15. Order 2 without `k_order_solver` (row 66): Dynare's k-order C++ library instead of `dyn_second_order_solver.m` + `gensylv`;
-    order 2 after a reduction (row 69): a dense Kronecker LU in place of `gensylv`.
-16. Order-3 unpruned simulation of a rule without folded tensors (row 82): JDyn's formula instead of `k_order_simul` (P7).
-17. Filtered theoretical moments (row 88): JDyn's FFT, not FFTW. `sample_hp_filter` (row 89): dense LU, not Octave's banded Cholesky.
-18. Robust linear solve (row 47): JDyn's own BiCGStab/GMRES loops for Octave's bicgstab.m/gmres.m; its singular fallback is a SUBST.
-19. Gauss-Hermite nodes (row 137): MRRR eigen-solver, not dsyev.
-20. Default-path equivalents under the two-mode policy (rows 34, 63, 97, 102, 149, and 158 second state): Julia's UMFPACK settings,
-    OpenBLAS LAPACK, declaration-order smoother, SpecialFunctions' erfcinv, Julia's random generator.
-21. Interpreter and compiled-code numerics (rows 151, 155, 156, 159-161, 163-166): Julia's/SpecialFunctions' elementary functions
-    instead of glibc's (1-4 ulp, probe), Julia's `sin`/`cos`/`tan` in compiled residuals (glibc only in the interpreter since r6),
-    compiled `normpdf` in another operation order, `nthroot` without Octave's correction, pairwise column sums (probe), the
-    `quantile` interpolation formula (also row 148), `\`/`/` always by LU.
-
-IGNORED: none found.
 
 ### Decisions for Jacob
+
+*The list as put on 15 December; most have since been decided and carried out (rounds m1-m3, eis). The current state of a row is its Current column.*
 
 One line each, with a recommendation ("port" = category 1, "approve" = category 2).
 
@@ -257,13 +220,13 @@ Dynare: `perfect_foresight_solver_core.m`, `sim1.m`, `lin_solve.m`, `sim1_lbj.m`
 |---|---|---|---|---|---|
 | 64 | `partial_information`: `dr1_PI.m` | refused (option tables of stoch_simul, osr, ramsey_policy, discretionary_policy, estimation) | REFUSED | 3 | code |
 | 65 | `dr=default`: `dyn_first_order_solver.m`, `mjdgges` (dgges with selection) | `perturbation._ordered_qz` (dgges with a `@cfunction` criterion; fallback `schur`+`ordschur!`); Octave mode `solve_linear_re_octave` (reference LAPACK) | EXACT | 1 | code |
-| 66 | `order=2` without `k_order_solver`: `dyn_second_order_solver.m` + `gensylv` MEX | `korder.k_order` (Dynare's k-order C++ library) | EQUIV-U | 1: `reduction.second_order_dynare` with gensylv (D4) / or 2: approve the k-order library | code (results.jl `_stoch_simul`) |
+| 66 | `order=2` without `k_order_solver`: `dyn_second_order_solver.m` + `gensylv` MEX | `reduction.second_order_dynare`: port of dyn_second_order_solver.m with Dynare's `gensylv`, `sparse_hessian_times_B_kronecker_C` and `A_times_B_kronecker_C` from libjdyn_mex (dense fallback, warned once, where the library is not built) | EXACT (m2) | 1 | code (results.jl `_stoch_simul`, reduction.jl); test/test_m2.jl |
 | 67 | `qz_criterium`, `qz_zero_threshold` | honoured (`JDynCore.qz_criterium`, `qz_zero_threshold`); `estimation(qz_zero_threshold=...)` refused by the option table although dyn_first_order_solver.m reads it **[FIXED m1: m1: estimation honours qz_zero_threshold]** | FIXED (m1) | 1 (S for estimation) | code (option_tables.jl) |
 | 68 | `dr=cycle_reduction`/`logarithmic_reduction` (+ `_tol`, `_maxiter`) in stoch_simul (orders 1, 2), estimation (order 1), osr, ramsey_policy, calib_smoother | `reduction.jl` ports through `first_order(reduction=...)` / `_ambient_reduction` | EXACT | 1 | code (perturbation.jl, results.jl `_reduction_spec`) |
-| 69 | order 2 after a reduction: `dyn_second_order_solver.m` | `reduction.second_order_dynare`: the ghxx Sylvester equation by a dense Kronecker LU (up to 8000 unknowns), not `gensylv` | EQUIV-U | 1: gensylv from libkorder's sylv (S-M) | code (reduction.jl l.255-301) |
-| 70 | `aim_solver` (order 1): `AIM_first_order_solver.m` (`dynAIMsolver1`, `SPAmalg`) | QZ; `oo_.dr.eigval` set to AIM's (`results.jl`); `first_order` warns "the .mod file sets aim_solver: JDyn always uses its QZ-based solver" | SUBST (warned) | 1: port AIM (pydyn has) or 2 (no Julia AIM package) (D3) | code; P1 |
+| 69 | order 2 after a reduction: `dyn_second_order_solver.m` | as row 66: `second_order_dynare` on the reduced first-order solution | EXACT (m2) | 1 | code; test/test_m2.jl |
+| 70 | `aim_solver` (order 1): `AIM_first_order_solver.m` (`dynAIMsolver1`, `SPAmalg`) | `aim.jl`: port of AIM_first_order_solver.m and the SP*.m files, at order 1 (`check` stays on QZ, as Dynare) | EXACT (m2) | 1 | code; acceptance AIM/*; test/test_m2.jl |
 | 71 | `dr=` in statements outside the ported dispatch (forecast, conditional_forecast, identification, extended_path, occbin_solver, shock_decomposition, smoother2histval ...) | `option_policy.persisted_reduction_refusal` refuses | REFUSED | 1 later | code |
-| 72 | `aim_solver` with order >= 2 or `k_order_solver`: Dynare's errors (`stochastic_solvers.m` l.60, `k_order_pert.m` l.33) | k-order library runs; first_order's warning only | SUBST (warned) | 3: Dynare's errors (S) | code; P1 |
+| 72 | `aim_solver` with order >= 2 or `k_order_solver`: Dynare's errors (`stochastic_solvers.m` l.60, `k_order_pert.m` l.33) | Dynare's errors (`Option "aim_solver" is incompatible with order >= 2`, `... not compatible with k_order_solver`) | EXACT (m2) | 1 | code (perturbation.jl, optimal_policy.jl); test/test_m2.jl |
 | 73 | `discretionary_policy` (`discretionary_policy_1.m`, `discretionary_tol`), `dr=` ignored as in Dynare | `_first_order_discretion` -> `discretionary_policy` port | EXACT | 1 | code |
 | 74 | `k_order_solver`, `order>=3`: `k_order_pert` | `korder.k_order` (Dynare's C++) | EXACT | 1 | code |
 | 75 | `order>3` (r2): `k_order_pert` with `dynamic_g4...gk` | `korder.k_order` + `ModelFunctions.hi` [r2] | EXACT | 1 | code; R2_PROGRESS |
@@ -278,7 +241,7 @@ Dynare: `perfect_foresight_solver_core.m`, `sim1.m`, `lin_solve.m`, `sim1_lbj.m`
 | 79 | `simult_.m` `iorder==3 && ~pruning`: `k_order_simul` MEX | `simulate._simulate_korder_mex` when the rule carries `g_0..g_3` [r2] | EXACT | 1 | code; R2_PROGRESS (Octave tensors, 8.9e-16) |
 | 80 | `iorder > 3` (pruned or not): `k_order_simul` | `_simulate_korder_mex` [r2] | EXACT | 1 | code |
 | 81 | `simul_replic`, `periods`, `drop` | `results._stoch_simul` | EXACT | 1 | code |
-| 82 | order 3 unpruned, rule without the k-order solver's folded tensors | JDyn's Julia formula on `ghxxx`... (`simulate.simulate`) | EQUIV-U | 1: refuse or build the tensors (D20) | code; P7 |
+| 82 | order 3 unpruned, rule without the k-order solver's folded tensors | no such path: order 3 unpruned (and every order > 3) goes to `_simulate_korder_mex`; a rule without the folded tensors is an ArgumentError | EXACT (m2) | 1 | code (simulate.jl) |
 | 83 | IRFs at order 1 and simulated GIRFs at order > 1 (`irf.m`, `replic`, `relative_irf`) | `simulate`-based IRFs | EXACT | 1 | code (dispatch only) |
 | 84 | `k_order_welfare` (C++), `k_order_mean` (Fortran), `evaluate_planner_objective.m` order > 2 | `korder.k_order_welfare`, `mex_call("k_order_mean")` [r2] | EXACT | 1 | code; R2_PROGRESS (4e-12 from Octave) |
 | 85 | `evaluate_planner_objective.m` at orders 1, 2 | `optimal_policy` port (bug `planner-objective-order2-wyu-kron` registered) | EXACT | 1 | code |
@@ -357,21 +320,21 @@ Dynare: `dynare_minimize_objective.m`. JDyn: `estimation.posterior_mode` (dispat
 | 131 | Lyapunov solves in identification (`lyapunov_symm`, method 2 reusing the Schur form) | `lyapunov_symm` recomputed each call (the same factorisation of the same matrix) | EXACT | 1 | code (identification.jl l.315, 415, 528) |
 | 132 | `svd`, `rank`, `cosn` (`gelsd`) | `_id_svd` (gesvd, QRIteration), `LAPACK.gelsd!` | EXACT | 1 | code |
 | 133 | identification orders 2-3 | `IdentificationError` | REFUSED | 3 (decided) | code |
-| 134 | `prior_mc` draws of gamma/beta/IG/Weibull priors | inverse CDF, with a message in the output | SUBST (warned) | 2 with D12 | code (identification.jl l.2114, 2291) |
+| 134 | `prior_mc` draws of gamma/beta/IG/Weibull priors | `samplers.prior_draw` with Distributions.jl's gamma/beta/Weibull samplers (row 125), announced once per run | EQUIV-W (m3) | 2 (D12) | code (identification.jl `_id_prior_draw`, samplers.jl, replay.jl) |
 | 135 | `parameter_set` variants, `gsa_sample_file`, `load_ident_files` | partly refused | NOT-EXAMINED | | |
 
-## 11. Nonlinear (particle) estimation: in progress on `wip/r3`
+## 11. Nonlinear (particle) estimation (rounds r3, r3b)
 
 | # | Dynare (option=value; file): method | JDyn runs (module.function) | Current | Target | Evidence |
 |---|---|---|---|---|---|
 | 136 | `estimation(order=2)` option gating (`particle.*`) | `option_policy.refused_options`: honoured at order 2 only | EXACT | 1 | code |
 | 137 | Gauss-Hermite nodes (`gauss_hermite_weights_and_nodes.m`: `eig` of the full Jacobi matrix = dsyev) | `extended_path._ep_gauss_hermite`: `eigen(SymTridiagonal)` (LAPACK MRRR) | EQUIV-W (m3: warned once; approved B26) | 2 (D21) | code |
-| 138 | `filter_algorithm=sis/apf/cpf/gf/gmf/nlkf` | `nonlinear_filters.jl` (main) and r3 work | R3 | | in progress (r3) |
-| 139 | resampling (`none/systematic/generic`; `kitagawa/stratified/smooth/multinomial/residual`; threshold) | r3 | R3 | | in progress (r3) |
-| 140 | `proposal_approximation`, `distribution_approximation` (cubature/unscented/montecarlo), `cpf_weights` | r3 | R3 | | in progress (r3) |
-| 141 | `local_state_space_iteration_k` / `_2` MEX in the filters | MEX compiled [r2], used by r3 | R3 | | in progress (r3) |
+| 138 | `filter_algorithm=sis/apf/cpf/gf/gmf/nlkf` | `nonlinear_filters.jl` (ports of matlab/nonlinear-filters/*.m); Dynare's particle-filter bugs corrected by default (`particle-*` ids) | EXACT (r3, r3b) | 1 | test/test_r3.jl, test/test_r3b.jl, test/test_nonlinear_estimation.jl; acceptance particle/* |
+| 139 | resampling (`none/systematic/generic`; `kitagawa/stratified/smooth/multinomial/residual`; threshold) | `none`/`systematic`/`generic`; `kitagawa`/`stratified`/`smooth`; `multinomial`/`residual` refused (Dynare's resample.m has no such method); `apf` with `smooth` refused | EXACT (r3) | 1 / 3 | code (nonlinear_estimation.jl `_check_particle_options`, nonlinear_filters.jl) |
+| 140 | `proposal_approximation`, `distribution_approximation` (cubature/unscented/montecarlo), `cpf_weights` | cubature, unscented, montecarlo and both `cpf_weights` as Dynare; refused: `gmf` with `distribution_approximation=montecarlo`, `cpf_weights=murrayjonesparslow` with a non-unscented proposal | EXACT (r3; the two combinations REFUSED) | 1 | code (nonlinear_filters.jl) |
+| 141 | `local_state_space_iteration_k` / `_2` MEX in the filters | Dynare's MEX files compiled unchanged; order 3 unpruned uses `local_state_space_iteration_3`, pruned order-3 filters refused | EXACT (r3) | 1 | acceptance particle/local_state_space_iteration_k_test, particle/local_state_space_iteration_3_test |
 | 142 | `online` (Liu-West) | refused | REFUSED | 3 (excluded) | code |
-| 143 | unscented/cubature sigma points | r3 | R3 | | in progress (r3) |
+| 143 | unscented/cubature sigma points | unscented and cubature sigma points as Dynare's | EXACT (r3) | 1 | code (nonlinear_filters.jl); acceptance particle/* |
 
 ## 12. Forecasts, shock decompositions, OccBin
 
@@ -386,6 +349,8 @@ Dynare: `dynare_minimize_objective.m`. JDyn: `estimation.posterior_mode` (dispat
 | 150 | prior bounds and truncation (`prior_bounds.m`: `norminv`, `gaminv`, `betainv`, `wblinv` of the statistics package) | `priors.jl` -> `octave_specfun.jl` ports, both modes | EXACT | 1 | code |
 | 193 | `draw_init_state_from_smoother.m` with OccBin (`estimate_initial_states_endogenous_prior`): `occbin.DSGE_smoother` with `smoother_redux` (the restricted state space: observed and predetermined variables) | `init_states._occbin_smoothed_initial_state` -> `occbin_filter.occbin_smoother` on the full state vector (the static variables added), warned once per run (eis, 16 Dec) | EQUIV-W | 1 (S/M: a restricted-state mode of `occbin_smoother`) or accepted | test (test/test_eis.jl: Dynare's bf.mod, every one of the 1103 likelihood evaluations of 20 slice draws at the same point as Octave's, the parameter vectors within 1.3e-16) |
 | 194 | `fast_likelihood_evaluation_for_rejection` (`rejection_objective_function.m`, `missing_observations_kalman_filter.m`: early stop of the PKF on an upper bound, `max_data_density`) | `occbin_filter._pkf_forward` (`base_value`), `_max_data_density` (Octave's products, det and inv in Octave mode) (eis, 16 Dec) | EXACT | 1 | test (test/test_eis.jl; call 149 of bf.mod: the bound terms bit-identical to Octave's) |
+| 195 | initial states with an endogenous prior (`estimate_initial_states_endogenous_prior`: `init_state_endogenous_prior.m`, `set_Kalman_starting_values.m`, the `init <state>` parameters) | ported in `estimation.jl` / `init_states.jl`; Dynare's errors for the combinations it stops on | EXACT (eis) | 1 | test/test_eis.jl (references test/ref_eis) |
+| 196 | `.xlsx` data files (`load_xls_file_data.m` with Octave io's `xlsread`) | XLSX.jl reads the workbook; `xlsx.jl` ports xlsread's cell selection and the layout rules; `.xls` not read (nor by Octave) | EXACT | 1 | test/test_datainputs.jl |
 
 ## 13. Implicit Octave numerics: the MATLAB interpreter, compiled residuals, built-ins
 
@@ -399,9 +364,9 @@ end of the file.
 | 152 | `exp`, `log`, `log2`, `log10`, scalar `^`/`.^` (glibc), interpreter | `_mexp`, `_mlog`, `_glog2`, `_glog10`, `_gpow` (glibc) | EXACT | 1 | code (octave_arith.jl, values.jl l.279) |
 | 153 | `sin`, `cos`, `tan` (glibc), interpreter | `_gsin`, `_gcos`, `_gtan` (glibc) [r6] | EXACT | 1 | code; R6_PROGRESS |
 | 154 | compiled residuals/Jacobians: `^`, `exp`, `log` | `MODEL_ARITH_DEFS` -> glibc `pow`/`exp`/`log`; SSM module `_ssm_pow/_ssm_exp/_ssm_log` (glibc) | EXACT | 1 | code (model.jl l.172-180, 231-234) |
-| 155 | compiled residuals and steady_state_model: `sin`, `cos`, `tan`, `atan`, `sinh`... `cbrt`, `log10`, `log2` | Julia's Base functions (`SSM_NAMES`, generated code) | EQUIV-U | 1 with D5 | code; probe |
+| 155 | compiled residuals and steady_state_model: `sin`, `cos`, `tan`, `atan`, `sinh`... `cbrt`, `log10`, `log2` | glibc through `ccall` for `sin` ... `atanh`, `expm1`, `log1p`, `cbrt` (`model.MODEL_ARITH_DEFS`, `SSM_NAMES`); `log10`, `log2` are Julia's (compiled model code and steady_state_model module) | EQUIV-U (log10, log2 only; the rest EXACT, m3) | 1 | code (model.jl, glibc_math.jl); test/test_m3.jl |
 | 156 | `erf`, `erfc`, `gamma`, `gammaln` (glibc `erf`, `erfc`, `tgamma`, `lgamma`), interpreter and compiled code | SpecialFunctions (`erf`, `erfc`, `gamma`, `loggamma`) | EXACT (m3: glibc `erf`, `erfc`, `tgamma`, `lgamma`) | 1 with D5 (`_glgamma` exists) | probe (erfc 4 ulp, gamma 4 ulp in 54% of arguments) |
-| 157 | complex intermediate results in model code (Octave: a negative base with a fractional exponent or the log of a negative number is complex; a product with an exact 0 narrows back to a real) | ordinary evaluation real (DomainError -> NaN residuals, the solver rejects the step; no warning, as pydyn: round eis, 16 Dec); at Dynare's checkpoints, in both modes, the generated MATLAB code evaluated again with Octave's scalar semantics (`octave_mode._oc_*`, `_OC`): steady_state_model block and its static residuals (steady.jl `_dynare_ssm_steady`: 19/21/22/23/24 with Dynare's info(2)), dynamic Jacobian (`_dynare_jacobian_check`: 10/6/8); model(block) block functions with a complex value refused | EQUIV (eis: checkpoints EXACT; solvers' NaN rejection documented) | 1 at the checkpoints (done) | code; test/test_complex.jl (Octave references) |
+| 157 | complex intermediate results in model code (Octave: a negative base with a fractional exponent or the log of a negative number is complex; a product with an exact 0 narrows back to a real) | ordinary evaluation real (DomainError -> NaN residuals, the solver rejects the step; no warning, as pydyn: round eis, 16 Dec); at Dynare's checkpoints, in both modes, the generated MATLAB code evaluated again with Octave's scalar semantics (`octave_mode._oc_*`, `_OC`): steady_state_model block and its static residuals (steady.jl `_dynare_ssm_steady`: 19/21/22/23/24 with Dynare's info(2)), dynamic Jacobian (`_dynare_jacobian_check`: 10/6/8); model(block) block functions with a complex value refused | SUBST (NaN instead of complex arithmetic outside Dynare's checkpoints, unwarned, as pydyn; checkpoints EXACT, eis) | 1 at the checkpoints (done) | code; test/test_complex.jl (Octave references) |
 | 158 | `rand`, `randn`, `randi`, `randperm`, `rng`, `set_dynare_seed` | Octave mode: `octave_rng.jl` (Mersenne Twister, ziggurat; bit-exact); default: Julia's generator | EXACT (Octave mode) / EQUIV-U (default) | accepted (D23) | code (matlab/rng.jl `rng_hook`) |
 | 159 | `normcdf` (statistics: `0.5*erfc(-z/sqrt(2))`, glibc erfc), interpreter and compiled | `0.5*SpecialFunctions.erfc(-x/sqrt(2))` | EXACT (m3) | 1 with D5 | probe (4 ulp) |
 | 160 | `normpdf` in compiled residuals (statistics: `(2*pi)^(-1/2)*exp(-z.^2/2)/sigma` with glibc pow/exp) | `exp(-0.5*x*x)/sqrt(2pi)` (`RUNTIME_DEFS`); the interpreter's `normpdf` is Octave's formula | EXACT (m3: Octave's operation order, glibc `pow` and `exp`) | 1: use the interpreter's formula (S) | code; probe (15 of 40000 differ, in the far tails) |
@@ -409,7 +374,7 @@ end of the file.
 | 162 | `norminv` (statistics: `-sqrt(2)*erfcinv(2p)`), interpreter | `sqrt(2)*erfinv(2p-1)` (`_ndtri`) | EXACT (m3: `_o_norminv`) | 1: `_o_norminv` (S) (D6) | probe `probe_norminv.jl` (4.4e-7 relative at p=1e-12) |
 | 163 | `cbrt` (glibc) | Julia's `cbrt` | EXACT (m3: glibc `cbrt`) | 1 with D5 | probe (3 ulp in 48%) |
 | 164 | `sum`, `mean`, `var`, `std`, `cumsum` (Octave: sequential accumulation) | Julia's `sum(x; dims=d)` (pairwise for columns of 16+ rows) | EQUIV-U | 1: sequential loop (S) (D7) | probe `probe_sum.jl` (columns: 94-99% of sums differ for n >= 1000; rows never) |
-| 165 | dense `A\b`, `b/A` (Octave: MatrixType dispatch: triangular `dtrtrs`, Cholesky for symmetric positive-diagonal, LU; singular -> `lssolve` = `dgelsd`); non-square -> `dgelsd` | `values._solve`: LU for every square matrix; singular and non-square `Unsupported` | EQUIV-U (REFUSED for singular/non-square) | 1: Octave's dispatch (exists in octave_la/reflapack) + `LAPACK.gelsd!` (S) (D16) | code (values.jl l.300-324) |
+| 165 | dense `A\b`, `b/A` (Octave: MatrixType dispatch: triangular `dtrtrs`, Cholesky for symmetric positive-diagonal, LU; singular -> `lssolve` = `dgelsd`); non-square -> `dgelsd` | `values._solve` = `omldivide`: Octave's dense dispatch (triangular, Cholesky, LU, `gelsd`) | EXACT (m3) | 1 | code (values.jl); test/test_m3.jl |
 | 166 | `quantile` method 5 (`(1-pr)*x(pi) + pr*x(pi+1)`) | `forecast.quantile_r5`: `x[f] + (h-f)*(x[f+1]-x[f])` | EXACT (m3: quantile.m method 5) | 1 (S) (D7) | code; Octave 8.4 quantile.m l.498-500 |
 | 167 | `fminsearch`, `fminunc`, `fmincon` called by MATLAB code | not interpreter built-ins: "unknown function" (`exist` reports 2 for fminsearch/fminunc) **[FIXED m1: m1: `fminsearch`, `fminunc`, `fmincon` are interpreter builtins on the Octave ports (`matlab/builtins_m1.jl`)]** | FIXED (m1) | 1: wire the existing ports (S) (D17) | code (builtins_parity4.jl l.409, interp.jl l.510) |
 | 168 | `eig`, `svd`, `schur`, `qz`, `expm`, `pinv`, `lu`, `qr`, `interp1`, `quadgk`, `integral`, `gmres`, `bicgstab`, `ilu`, `lsqnonlin` called by MATLAB code | not built-ins: `Unsupported("unknown function or variable")` | REFUSED | 3 (or 2 with LinearAlgebra/QuadGK.jl/Krylov.jl when a file needs one) | code |
@@ -455,20 +420,7 @@ D27).
 
 ## Count check
 
-`python3 tools/methods_audit/count_rows.py` (first state of each row; it includes rows 180-192 of the extensions table, 8 of them
-EXACT, so its EXACT total is 96 and its total 192):
-
-```
-EQUIV-W	2	36, 52
-EQUIV-U	23	34, 47, 63, 66, 69, 82, 88, 89, 97, 102, 137, 148, 149, 151, 155, 156, 159, 160, 161, 163, 164, 165, 166
-EXACT	96	3, 5, 9, 10, 13, 14, 17, 21, 22, 23, 24, 25, 28, 30, 31, 32, 33, 35, 37, 41, 43, 44, 45, 49, 50, 51, 53, 54, 56, 57, 60, 61, 65, 67, 68, 73, 74, 75, 76, 77, 78, 79, 80, 81, 83, 84, 85, 86, 87, 91, 92, 94, 96, 99, 100, 101, 104, 105, 106, 108, 109, 110, 111, 112, 114, 116, 118, 119, 122, 126, 128, 130, 131, 132, 136, 146, 147, 150, 152, 153, 154, 158, 172, 173, 174, 175, 177, 178, 180, 181, 182, 183, 184, 185, 186, 191
-SUBST	28	1, 2, 4, 6, 7, 8, 11, 12, 15, 26, 38, 39, 40, 42, 46, 58, 62, 70, 72, 113, 120, 125, 134, 144, 157, 162, 171, 176
-REFUSED	30	16, 18, 19, 20, 27, 29, 48, 55, 59, 64, 71, 95, 98, 103, 107, 115, 117, 121, 123, 124, 127, 129, 133, 142, 145, 167, 168, 169, 170, 179
-R3	5	138, 139, 140, 141, 143
-NOT-EXAMINED	3	90, 93, 135
-extension	5	187, 188, 189, 190, 192
-TOTAL 192
-```
+`python3 tools/methods_audit/count_rows.py` recomputes the counts from the Current column (first state of each row).
 
 ## Probes in `tools/methods_audit/`
 
