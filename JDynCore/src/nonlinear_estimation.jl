@@ -482,7 +482,7 @@ The filter alone at `theta` (no prior, no bounds): minus the log likelihood from
 every period and the reduced form used. Throws `EstimationError` when the point is rejected.
 """
 function nonlinear_filter_likelihood(est::Estimation, theta::AbstractVector)
-    Int(est.options["order"]) == 2 || throw(EstimationError("not an order-2 estimation"))
+    Int(est.options["order"]) >= 2 && haskey(est.options, "nl") || throw(EstimationError("not a nonlinear-filter estimation"))
     nl::NLSetup = est.options["nl"]
     theta = Float64.(theta)
     Q, Hm = covariances(est, theta)

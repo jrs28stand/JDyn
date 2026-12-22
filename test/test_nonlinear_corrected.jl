@@ -418,6 +418,76 @@ end
 
 end
 
+# ------------------------------------------------------------------------------------------------ the estimation path
+const EXDIR = mktempdir()
+for f in ("mixed_frequency_order2.mod", "mixed_frequency_data.csv")
+    cp(joinpath(@__DIR__, "nonlinear", f), joinpath(EXDIR, f))
+end
+mixed_model() = quietly(() -> J.Model(J.run_preprocessor(joinpath(EXDIR, "mixed_frequency_order2.mod"))))
+
+@testset "estimation with missing data: the mixed-frequency example against pydyn" begin
+    m = mixed_model()
+    # pydyn's values (rng="octave", nobs=90, x0)
+    for (name, N, kw, ref) in [("nlkf", 1, (;), 62.198651684742664), ("sis", 2000, (;), 50.964593239289115),
+                               ("apf", 2000, (;), 61.247022841094214), ("cpf", 500, (;), 63.02458140699468),
+                               ("cpf", 500, (; cpf_weights="murrayjonesparslow"), 63.82285467667157), ("gf", 1000, (;), 64.50459199244904),
+                               ("gmf", 1000, (;), 64.44645100846624)]
+        est = quietly(() -> Estimation(m; nobs=90, filter_algorithm=name, number_of_particles=N, particle_rng=:octave, kw...))
+        LIK, lik, _ = quietly(() -> J.nonlinear_filter_likelihood(est, est.x0))
+        track!("estimation path vs pydyn (relative): $name", abs(-LIK - ref) / abs(ref))
+        @test -LIK ≈ ref rtol = 1e-7
+        @test length(lik) == 90
+    end
+    @test_logs (:info, r"missing observations") match_mode = :any Estimation(m; nobs=90, filter_algorithm="nlkf")
+    est = quietly(() -> Estimation(m; first_obs=7, nobs=60, presample=4, filter_algorithm="sis", number_of_particles=1000))
+    LIK, lik, _ = J.nonlinear_filter_likelihood(est, est.x0)
+    @test length(lik) == 60 && LIK ≈ -sum(lik[5:end])
+    m.matlab_options["replicate_dynare_bugs"] = true
+    @test_throws J.EstimationError quietly(() -> Estimation(m; nobs=90, filter_algorithm="sis"))
+end
+
+@testset "a linear model at order $order has the Kalman likelihood" for order in (2, 3)
+    d = mktempdir()
+    write(joinpath(d, "lin.mod"), """
+var x z y1 y2 junk; varexo e v; parameters r s; r=0.9; s=0.5;
+model(linear); x=r*x(-1)+e; z=s*z(-1)+0.3*x(-1)+v; y1=x+z; y2=x-0.5*z; junk=0.9*junk(+1); end;
+steady_state_model; x=0; z=0; y1=0; y2=0; junk=0; end;
+shocks; var e; stderr 0.1; var v; stderr 0.2; end;
+estimated_params; r, beta_pdf, 0.9, 0.05; stderr y1, inv_gamma_pdf, 0.05, 2; stderr y2, inv_gamma_pdf, 0.05, 2; end;
+varobs y1 y2;
+""")
+    m = quietly(() -> J.load(joinpath(d, "lin.mod"); output="third"))
+    data = permutedims(gaps(0.3 * randn(Xoshiro(0), 2, 40), "mixed"))
+    mk(; kw...) = quietly(() -> Estimation(m; data=data, kw...))
+    exact = let est = mk(; order=1, riccati_tol=1e-14)
+        J._dsge_likelihood(est, est.x0; bounds=(fill(-Inf, est.n), fill(Inf, est.n)))[4]
+    end
+    for alg in ("nlkf", "gf")
+        est = mk(; order=order, filter_algorithm=alg)
+        LIK = quietly(() -> J.nonlinear_filter_likelihood(est, est.x0))[1]
+        track!("linear model at order $order vs Kalman: $alg", abs(-LIK - exact))
+        @test -LIK ≈ exact atol = 1e-7
+    end
+end
+
+@testset "a singular initial state covariance is accepted (nonlinear-singular-initial-covariance)" begin
+    d = mktempdir()
+    write(joinpath(d, "sing.mod"), """
+var x w y junk; varexo e; parameters r; r=0.9;
+model; x=r*x(-1)+e; w=r*w(-1)+e; y=x(-1)+0.5*w(-1)+0.1*x(-1)^2+e; junk=0.9*junk(+1); end;
+steady_state_model; x=0; w=0; y=0; junk=0; end;
+shocks; var e; stderr 0.1; end;
+estimated_params; r, beta_pdf, 0.9, 0.05; stderr y, inv_gamma_pdf, 0.05, 2; end;
+varobs y;
+""")
+    m = quietly(() -> J.Model(J.run_preprocessor(joinpath(d, "sing.mod"))))
+    data = 0.2 * randn(Xoshiro(0), 30, 1)
+    for alg in ("sis", "apf", "cpf", "gf", "nlkf", "gmf")
+        est = quietly(() -> Estimation(m; data=data, order=2, filter_algorithm=alg, number_of_particles=200))
+        @test isfinite(quietly(() -> J.nonlinear_filter_likelihood(est, est.x0))[1])
+    end
+end
+
 for k in sort(collect(keys(worst)))
     println("  ", rpad(k, 80), worst[k])
 end
