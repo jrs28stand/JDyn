@@ -72,8 +72,15 @@ end
 
     @testset "refusals that remain" begin
         @test_throws Exception quiet3(() -> Estimation(m; order=4, filter_algorithm="sis", number_of_particles=100))
-        est = quiet3(() -> Estimation(m; order=2, filter_algorithm="gmf", distribution_approximation="montecarlo",
-                                      number_of_particles=100, particle_rng=:octave))
+        # gmf with draws: Dynare 7.2 stops (not ported); JDyn's corrected filter, the default, accepts it
+        mk_mc() = quiet3(() -> Estimation(m; order=2, filter_algorithm="gmf", distribution_approximation="montecarlo",
+                                          number_of_particles=100, particle_rng=:octave))
+        est = mk_mc()
+        @test isfinite(quiet3(() -> log_posterior(est, est.x0)))
+        had = get(m.matlab_options, "replicate_dynare_bugs", nothing)
+        m.matlab_options["replicate_dynare_bugs"] = true
+        est = mk_mc()
         @test_throws J3.Unsupported log_posterior(est, est.x0)
+        had === nothing ? delete!(m.matlab_options, "replicate_dynare_bugs") : (m.matlab_options["replicate_dynare_bugs"] = had)
     end
 end
