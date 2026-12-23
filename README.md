@@ -288,7 +288,9 @@ narrowing of a zero imaginary part), in the default mode and in Octave mode: the
 steady state (evaluate_steady_state_file.m / evaluate_steady_state.m: info 19 with the residuals' sum of squares, 21 with the squared
 imaginary parts, 22, 23, 24) and the dynamic Jacobian (stochastic_solvers.m: 6 with the squared imaginary parts, 10, 8). The steady-state
 search, perfect foresight and a `_steadystate.m` file stay real; a block function (`model(block)`) that computes a complex number is
-refused. In the default mode the MATLAB output is made by a second run of the preprocessor the first time a checkpoint needs it.
+refused. In the default mode the MATLAB output is made by a second run of the preprocessor the first time a checkpoint needs it. A model
+whose steady state itself needs such values (`log(y) - log(p)` with both negative, where Dynare's imaginary parts cancel) therefore cannot be
+used: rewrite the equation, here as `log(y/p)`.
 
 **Same library family, separate build.** The inverse FFT of the filtered theoretical moments uses FFTW.jl (planner `ESTIMATE`, scaled as
 liboctave's `ifft`). Octave calls the system's libfftw3, FFTW.jl its own build of the same library: the two choose different codelets for
