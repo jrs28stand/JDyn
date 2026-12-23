@@ -334,7 +334,7 @@ end
         Dict("statementName" => "initial_condition_decomposition", "options" => Dict{String,Any}("initial_condition_decomp.write_xls" => true)),
         Dict("statementName" => "calib_smoother", "options" => Dict{String,Any}("endo_vars_for_moment_computations_in_estimation" => true, "datafile" => "est_nk_data", "first_obs" => 5, "nobs" => 60)),
     ]
-    m.statements = vcat(m.statements, extra)
+    append!(JDyn.JDynCore.executed(m), extra)
     buf = IOBuffer()
     res = with_logger(Logging.SimpleLogger(buf)) do
         JDyn.smooth(m)

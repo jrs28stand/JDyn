@@ -2020,7 +2020,8 @@ function _pf_solve_stacked_problem(s::PFSim, P::PFStacked, endo, exo, periods, c
         y, Xw
     end
     fun = z -> (yx = unwrap(z); copy(evaluate!(P, reshape(yx[1], n, periods), y0, yT, yx[2], false)[1]))
-    function funjac(z)
+    function funjac(z, jac=true)
+        jac || return fun(z), nothing
         y, Xw = unwrap(z)
         r = evaluate!(P, reshape(y, n, periods), y0, yT, Xw, true)
         A = SparseMatrixCSC(r[2].m, r[2].n, copy(r[2].colptr), copy(r[2].rowval), copy(r[2].nzval))
