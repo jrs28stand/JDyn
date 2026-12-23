@@ -500,6 +500,8 @@ function _undo_logged_ss!(ws)
     mask = log_mask(m)
     unlog(v) = (x = vec(Float64.(v)); length(x) == m.n_endo ? _col([mask[i] ? exp(x[i]) : x[i] for i in 1:m.n_endo]) : v)
     haskey(oo, "steady_state") && (oo.steady_state = unlog(oo.steady_state))
+    g = get(oo, "steady_state", nothing)                                  # the starting point of the next solve (`_sync_model!` copied the logs)
+    g isa AbstractArray && length(g) == m.n_endo && (for (i, v) in enumerate(m.endo_names); m.oo[v] = Float64(g[i]); end)
     D = get(oo, "dr", nothing)
     D isa MStruct && haskey(D, "ys") && (D.ys = unlog(D.ys))
     ws.state[:logged_ss] = false
