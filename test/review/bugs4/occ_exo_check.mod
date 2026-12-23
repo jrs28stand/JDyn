@@ -1,0 +1,8 @@
+var y r rn a; varexo e; parameters rlb; rlb=-0.01;
+model; y = y(+1) - 0.5*(r-0.2*y(+1)) + a; rn = 0.5*rn(-1)+0.75*y; [name='rate',relax='elb'] r = rn; [name='rate',bind='elb'] r = rlb; a = 0.8*a(-1)+e-0.0005; end;
+occbin_constraints; name 'elb'; bind rn < rlb; relax rn > rlb; end;
+initval;  a=-0.0025; y=0; r=0; rn=0; end; steady;
+shocks; var e; stderr 0.01; end;
+shocks(surprise); var e; periods 1; values -0.03; end;
+occbin_setup(simul_periods=20);
+occbin_solver;

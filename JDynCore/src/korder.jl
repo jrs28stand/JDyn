@@ -171,8 +171,11 @@ function k_order(m::Model; order=nothing, ys=nothing, params=nothing, pruning=no
         bad = [m.endo_names[i] for i in findall(mask .& (lv .< 1e-16))]
         isempty(bad) || throw(LoglinearError("The loglinearization of the model cannot be performed, because the steady state is not strictly positive: $(join(bad, ", "))", sum(abs2, lv[lv .< 1e-16])))
         k1 = dr["order_var"]
-        dr["ghx"] = (1 ./ lv[k1]) .* dr["ghx"] .* lv[dr["state_var"]]'
-        dr["ghu"] = (1 ./ lv[k1]) .* dr["ghu"]
+        # k_order_pert.m also divides by the steady state of the variables that are not logged (auxiliary variables of lagged exogenous ones, with
+        # a steady state of zero as a rule)
+        sc = any(i -> !mask[i] && lv[i] != 1, eachindex(lv)) && dynare_bug("loglinear-korder-aux-nan", _model_replicate_bugs(m)) ? lv : ifelse.(mask, lv, 1.0)
+        dr["ghx"] = (1 ./ sc[k1]) .* dr["ghx"] .* sc[dr["state_var"]]'
+        dr["ghu"] = (1 ./ sc[k1]) .* dr["ghu"]
         dr["ys"] = [mask[i] ? _mlog(lv[i]) : lv[i] for i in eachindex(lv)]
         dr["ys_level"] = lv
         return dr
@@ -193,7 +196,7 @@ function k_order(m::Model; order=nothing, ys=nothing, params=nothing, pruning=no
         throw(KOrderError("steady state or Sigma_e contain NaN or Inf"))
     n, nx = m.n_endo, m.n_exo
     order_var, state_var, cnt = dr_ordering(m.lead_lag_incidence)
-    yy, x0 = repeat(ys, 3), exo_steady(m)
+    yy, x0 = repeat(ys, 3), _derivatives_exo(m, "k-order-zero-exogenous", ys, params)
     nnz = Int32[]; rows = Int32[]; cols = Int32[]; vals = Float64[]
     for o in 1:order
         r, c, v = dynamic_sparse_derivs(m, o, yy, x0, params, ys)
@@ -309,7 +312,7 @@ function k_order_welfare(m::Model; order=nothing, ys=nothing, params=nothing, pr
     beta = planner_discount(m, params)
     order_var, _, cnt = dr_ordering(m.lead_lag_incidence)
     nx = m.n_exo
-    yy, x0 = repeat(ys, 3), exo_steady(m)
+    yy, x0 = repeat(ys, 3), _derivatives_exo(m, "k-order-zero-exogenous", ys, params)
     nnz = Int32[]; rows = Int32[]; cols = Int32[]; vals = Float64[]
     for o in 1:order
         r, c, v = dynamic_sparse_derivs(m, o, yy, x0, params, ys)

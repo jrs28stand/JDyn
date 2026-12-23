@@ -708,10 +708,13 @@ function evaluate_planner_objective(m::Model, dr=nothing; order=nothing, u=nothi
             end
             get(so, "pruning", false) == true && println("evaluate_planner_objective: pruning option is not supported and will be ignored")
         end
+        # disp_th_moments with the options of the last stoch_simul: under hp_filter or bandpass_filter the welfare then uses the filtered variances
+        filtered = (get(so, "hp_filter", 0) != 0 || get(so, "bandpass.indicator", false) == true) && nspred > 0
+        plain = filtered && dynare_bug("planner-welfare-filtered", replicate_dynare_bugs) ? (;) : (; hp_filter=0, bandpass=false)
         if nspred > 0
             mo = Logging.with_logger(Logging.NullLogger()) do
                 theoretical_moments(m, dr; var_list=var_list, Sigma_e=Sigma, order=mom_order, pruning=false, nodecomposition=true,
-                                    conditional_variance_decomposition=Int[], ar=0, nocorr=true, hp_filter=0)
+                                    conditional_variance_decomposition=Int[], ar=0, nocorr=true, plain...)
             end
             Ey = Vector{Float64}(mo.mean); Vy = Matrix{Float64}(mo.var)
         else

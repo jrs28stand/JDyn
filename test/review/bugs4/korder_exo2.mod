@@ -1,0 +1,5 @@
+var c k; varexo x; parameters alph delt bet aa; alph=0.5; delt=0.02; bet=0.05; aa=0.5;
+model; c + k = aa*x*k(-1)^alph + (1-delt)*k(-1); 1/c = (1/(1+bet))*(aa*alph*x(+1)*k^(alph-1) + 1 - delt)/c(+1); end;
+initval; x = 1.2; k = 12; c = 1.5; end; steady;
+shocks; var x; stderr 0.05; end;
+stoch_simul(order=2,k_order_solver,irf=0,nomoments,noprint);

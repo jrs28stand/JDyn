@@ -166,7 +166,7 @@ function regime_matrices(ob::Occbin, regime::Tuple)
         end
         n, m = ob.n, ob.model
         yy = vcat(ob.ys, ob.ys, ob.ys)
-        x0 = exo_steady(m)
+        x0 = _derivatives_exo(m, "occbin-zero-exogenous", ob.ys, p)
         J = dynamic_jac(m, yy, x0, p, ob.ys)
         D = any(regime) ? dynamic_resid(m, yy, x0, p, ob.ys) : zeros(n)
         (J[:, 1:n], J[:, n+1:2n], J[:, 2n+1:3n], J[:, 3n+1:end], D)

@@ -473,6 +473,7 @@ change a parameter (`M_.params[i] = x` or `set_param_value!`) and call it again.
 function stoch_simul!(ws::DynareWorkspace, var_list=String[]; shocks=nothing, rng=nothing, plots=nothing, display=nothing, options...)
     m, oo = _sync_model!(ws), ws.oo_
     _take_options!(ws, options)
+    flag0 = _getpath(ws.options_, "logged_steady_state", 0.0)
     _undo_logged_ss!(ws)                                   # before `_with_options` takes the starting values
     _with_options(ws, _SOLVE_KINDS) do
         try
@@ -492,6 +493,8 @@ function stoch_simul!(ws::DynareWorkspace, var_list=String[]; shocks=nothing, rn
             haskey(oo, "var_list") || (oo.var_list = _cellcol(isempty(var_list) ? orig_endo_names(m) : String.(collect(var_list))))
         end
     end
+    # stoch_simul.m ends with `options_ = options_old`: the flag it found is back, although oo_.steady_state is in levels again (loglinear-flag-not-cleared)
+    flag0 isa Real && flag0 != 0 && _set_logged_flag!(ws, 1.0)
     _figures_for_command!(ws, "stoch_simul", Dict{String,Any}("symbol_list" => String.(collect(var_list))), plots, display)     # src/plots_hooks.jl
     ws
 end
@@ -505,9 +508,19 @@ A command that writes `oo_.steady_state` in levels (`steady`, `calib_smoother`, 
 but leaves the option as Dynare does (Dynare then reads the levels as logs at the next `stoch_simul`; JDyn does not).
 """
 function _undo_logged_ss!(ws)
-    get(ws.state, :logged_ss, false) === true || return ws
     m, oo = ws.model, ws.oo_
     mask = log_mask(m)
+    rep = _optb(ws, "replicate_dynare_bugs", false)
+    if get(ws.state, :logged_ss, false) !== true
+        # levels, but options_.logged_steady_state is still 1 (after a level run or `steady`): Dynare takes exp() of the levels
+        flag = _getpath(ws.options_, "logged_steady_state", 0.0)
+        (flag isa Real && flag != 0) || return ws
+        dynare_bug("loglinear-flag-not-cleared", rep) || (_set_logged_flag!(ws, 0.0); return ws)
+        mask = trues(m.n_endo)
+    elseif rep && !all(mask)
+        dynare_bug("loglinear-flag-not-cleared", rep)                      # exp() of the variables that were never logged as well
+        mask = trues(m.n_endo)
+    end
     unlog(v) = (x = vec(Float64.(v)); length(x) == m.n_endo ? _col([mask[i] ? exp(x[i]) : x[i] for i in 1:m.n_endo]) : v)
     haskey(oo, "steady_state") && (oo.steady_state = unlog(oo.steady_state))
     g = get(oo, "steady_state", nothing)                                  # the starting point of the next solve (`_sync_model!` copied the logs)
@@ -883,10 +896,14 @@ steady!(ws::DynareWorkspace; options...) = _steady!(ws, any(k -> k === :homotopy
 function _steady!(ws::DynareWorkspace, homotopy::Bool; options...)
     m = _sync_model!(ws)
     _take_options!(ws, options)
-    if get(ws.state, :logged_ss, false) === true && _optb(ws, "replicate_dynare_bugs", false)
-        # after stoch_simul(loglinear) oo_.steady_state holds logs, and Dynare's steady starts its solver from them (it then finds the steady
-        # state inaccurately or not at all): only reproduced on request, as for the commands of `_estimation_init_logged_ss!`
+    from_logs = nothing
+    if !homotopy && get(ws.state, :logged_ss, false) === true && _optb(ws, "replicate_dynare_bugs", false)
+        # after stoch_simul(loglinear) oo_.steady_state holds logs, and Dynare's steady starts its solver from them. Reproduced on request; where
+        # the search then fails (and Dynare stops) JDyn starts again from the levels (DYNARE_STOPS, `steady-after-loglinear`)
+        levels = Dict(v => m.oo[v] for v in m.endo_names if haskey(m.oo, v))
         for (v, x) in zip(m.endo_names, ws.oo_.steady_state); m.oo[v] = Float64(x); end
+        from_logs = try; _with_options(() -> steady_state(m), ws, _SOLVE_KINDS); catch e; e isa SteadyStateError || rethrow(); nothing; end
+        from_logs === nothing && merge!(m.oo, levels)
     end
     if homotopy
         x0 = get(ws.oo_, "initial_exo_steady_state", nothing)
@@ -896,7 +913,7 @@ function _steady!(ws::DynareWorkspace, homotopy::Bool; options...)
             _steady_homotopy!(m, o; initial_exo=x0 isa Union{Real,AbstractArray} && length(x0) == m.n_exo ? Float64.(vec(collect(x0))) : nothing)
         end
     end
-    ys, p = try
+    ys, p = from_logs !== nothing ? from_logs : try
         _with_options(() -> steady_state(m), ws, _SOLVE_KINDS)
     catch e
         # steady.m: print_info(info, options_.noprint) raises no error under noprint: the file goes on with what the routine returned
@@ -1128,16 +1145,33 @@ function occbin_solver!(ws::DynareWorkspace; options...)
 end
 
 """
+occbin.solver.m keeps the decision rules of its last call in a persistent variable and solves the model again only when `M_.params` changed
+(`occbin-persistent-steady-state`): with another exogenous steady state, or another starting point that leads to another steady state, Dynare goes on
+with the old steady state and rules.
+"""
+function _occbin_simulation_model(m::Model)
+    ob = Occbin(m)
+    x = exo_steady(m)
+    old = get(m.cache, :occbin_solver_last, nothing)
+    if old !== nothing && isequal(old.params, m.params) && (old.ob.ys != ob.ys || old.exo != x) &&
+       dynare_bug("occbin-persistent-steady-state", _model_replicate_bugs(m))
+        return old.ob
+    end
+    m.cache[:occbin_solver_last] = (params=copy(m.params), exo=x, ob=ob)
+    ob
+end
+
+"""
 occbin.solver.m at the parameters of `m` with the options and shocks of `options_.occbin.simul` in `O`: the model's
 OccBin object, the result, Dynare's output struct (`oo_.occbin.simul`) and the options of DynareOBC's moments and IRFs.
 """
 function _occbin_simulation(m::Model, O::MStruct)
+    ob = _occbin_simulation_model(m)
     # Dynare 7.2 runs OccBin under options_.loglinear by combining the level model's derivatives at the logged steady
     # state with log-linearised rules: neither levels nor logs. JDyn's piecewise-linear solution is in levels, so the
     # combination is refused rather than silently answered in levels.
     _asbool(_getpath(O, "loglinear", false)) && throw(ModelError("occbin_solver with loglinear is not supported: Dynare 7.2 mixes the " *
         "level model with log-linearised rules here, and JDyn's piecewise-linear solution is in levels; drop the loglinear option"))
-    ob = Occbin(m)
     occ_opts = _getpath(O, "occbin", MStruct())
     flat = occ_opts isa MStruct ? _flat_options(occ_opts) : Dict{String,Any}()
     kw = Dict{Symbol,Any}()
