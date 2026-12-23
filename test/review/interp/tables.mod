@@ -2,7 +2,7 @@ var yy_; varexo ee_; parameters rho_; rho_=0.5;
 model(linear); yy_=rho_*yy_(-1)+ee_; end;
 shocks; var ee_; stderr 1; end;
 stoch_simul(order=1, irf=0, noprint, nograph);
-rhos=[0 0.3 0.9]; res=zeros(numel(rhos),3); names={};
+rhos=[0.1 0.3 0.9]; res=zeros(numel(rhos),3); names={};
 for i=1:numel(rhos)
   set_param_value('rho_',rhos(i));
   [info, oo_, options_] = stoch_simul(M_, options_, oo_, []);
