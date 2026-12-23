@@ -1390,8 +1390,10 @@ variables from it. The restricted block equals the smoother over all variables (
 static variables that depend on the current state and shocks only (`y = C a + D e`; Dynare's own test checks the equality to 1e-12).
 What the reconstruction leaves different, and what this reproduces: the smoothed period-0 state of every static variable is zero, and the
 variables that depend on the lagged state beyond the restricted one (`|C T - Tstar| > 1e-12`) get no rows or columns in the covariances.
-Cases whose reconstruction is not ported (a diffuse phase, `filter_decomposition`, `heteroskedastic_filter`, correlated measurement errors)
-with static variables outside the restricted state space are refused.
+Cases whose reconstruction is not ported (a diffuse phase, `filter_decomposition`, `heteroskedastic_filter`) with static variables outside the
+restricted state space are refused. With correlated measurement errors and the univariate smoother (which adds the errors to the state) Dynare
+stops, because alphahat0 and state_uncertainty0 keep the error states (`smoother-uncertainty-corr-me`); the reconstruction is that of the
+multivariate smoother.
 """
 function _apply_redux!(m::Model, res::SmootherResult, mf, opts)
     n = length(res.endo_names)
@@ -1408,8 +1410,6 @@ function _apply_redux!(m::Model, res::SmootherResult, mf, opts)
         why = "filter_decomposition"
     elseif _flag(_unwrap1(opts["heteroskedastic_filter"]))
         why = "heteroskedastic_filter"
-    elseif any(abs.(res.me_cov .- Diagonal(diag(res.me_cov))) .>= 1e-14)
-        why = "correlated measurement errors"
     end
     why === nothing || throw(SmootherError("smoother_redux with $why and static variables outside the restricted state space is not supported (Dynare's reconstruction of that case is not ported)"))
     Gd = res.G[ov, ov]

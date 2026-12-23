@@ -456,6 +456,20 @@ Places where Dynare 7.2 stops with an error on valid input and JDyn runs, in bot
 warning; listed in the README. Each `(id, what Dynare does, files)` was rerun in Octave on a small model. The ids are shared with pydyn.
 """
 const DYNARE_STOPS = Tuple{String,String,String}[
+    ("forecast-missing-state-var", "`forecast` at order 1 after a `stoch_simul` with k_order_solver or aim_solver: these solvers leave no oo_.dr.state_var, and the forecast stops with \"structure has no member 'state_var'\".",
+        "+forecasts/stochastic_classical.m:66"),
+    ("forecast-linear-order2", "`forecast` after a `stoch_simul` without order=1 in a `model(linear)`: stoch_simul solves at order 1 but options_.order is 2 again afterwards, and the forecast stops with \"structure has no member 'ghs2'\".",
+        "stochastic_solver/stoch_simul.m, +forecasts/stochastic_classical.m:58, stochastic_solver/simult_.m:81"),
+    ("cvd-nonstationary-only", "`stoch_simul` with conditional_variance_decomposition when all the variables listed are non-stationary (without `noprint`): \"'ME_present' undefined\", because the variable is only set when there is a stationary one.",
+        "moments/disp_th_moments.m:97,120"),
+    ("shock-decomposition-first-order2", "`shock_decomposition` before any command that sets order=1, in a nonlinear model that is purely backward or purely forward: the solution is computed at the default order 2 and stops with \"2nd and 3rd order approximation not implemented for purely backward models\" (forward models).",
+        "shock_decomposition/shock_decomposition.m, stochastic_solver/stochastic_solvers.m:64-71,236"),
+    ("smoother-uncertainty-corr-me", "smoother with correlated measurement errors and the univariate filter (kalman_algo=2, or after a singularity) together with smoothed_state_uncertainty or smoother_redux: the period-0 state and its covariance keep the added error states, and Dynare stops with \"=: nonconformant arguments (op1 is 6x6, op2 is 8x8)\".",
+        "kalman/DsgeSmoother.m:701, estimation/store_smoother_results.m:265"),
+    ("osr-analytic-no-hessian", "`osr(order=1, analytic_derivation)` in a nonlinear model: the preprocessor writes no second derivatives, and Dynare stops with \"feval: function '<fname>.dynamic_g2' not found\".",
+        "preprocessor/src/ModFile.cc:1051-1069, +identification/get_perturbation_params_derivs.m:547"),
+    ("discretionary-varexo-det", "`discretionary_policy` in a model with varexo_det: oo_.dr.ghu has a column for each deterministic variable too, and the moments stop with \"=: nonconformant arguments (op1 is 1x2, op2 is 1x3)\".",
+        "discretionary_policy/discretionary_policy_1.m, moments/th_autocovariances.m:93"),
 ]
 
 """
