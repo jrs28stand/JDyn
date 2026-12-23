@@ -7,7 +7,8 @@
 # decides from the shape of `txt` whether the first column holds dates and the first row names. Old binary .xls files are not read
 # (Octave's io package does not read them either: "XLS files not supported with Octave! Please use XLSX instead.").
 
-# XLSX.jl takes about half a second to load, and few models read a spreadsheet: it is loaded by the first one that does. The functions
+# XLSX.jl is loaded by the first model that reads a spreadsheet. Its versions from 0.11 on load Colors.jl and FixedPointNumbers.jl, whose
+# methods make Julia discard thousands of JDyn's compiled ones (the next model then took 40 s), so Project.toml holds it at 0.10. The functions
 # below reach it through `_XLSX[]`, in the world after the load (`Base.invokelatest` in `read_xlsx`).
 const _XLSX = Ref{Union{Module,Nothing}}(nothing)
 function _load_xlsx!()
@@ -64,19 +65,18 @@ function _xlsx_cells(ws)
         r = XLSX.row_number(row)
         for cell in values(row.rowcells)
             c = XLSX.column_number(cell)
-            dt = cell.datatype
             val = nothing
-            if dt == XLSX.CT_FLOAT
-                val = reinterpret(Float64, cell.value)
-            elseif dt == XLSX.CT_INT
-                val = Float64(reinterpret(Int64, cell.value))
-            elseif dt == XLSX.CT_STRING
-                x = XLSX.getdata(ws, cell)
-                x === missing || (val = String(x))
-            elseif dt == XLSX.CT_ERROR
+            if XLSX.iserror(cell)
                 val = "#ERROR"
-            elseif dt == XLSX.CT_DATE || dt == XLSX.CT_DATETIME || dt == XLSX.CT_TIME
-                throw(XlsxError("a date or time cell ($(cell.ref)) is not supported: write dates as text such as 1990Q1"))
+            else
+                x = XLSX.getdata(ws, cell)
+                if x isa Real && !(x isa Bool)
+                    val = Float64(x)
+                elseif x isa AbstractString
+                    val = String(x)
+                elseif x isa XLSX.Dates.TimeType
+                    throw(XlsxError("a date or time cell ($(cell.ref)) is not supported: write dates as text such as 1990Q1"))
+                end
             end
             push!(cells, (r, c, val))
         end

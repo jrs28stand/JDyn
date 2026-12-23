@@ -2,7 +2,7 @@
 
 julia_version = "1.12.7"
 manifest_format = "2.0"
-project_hash = "2ea46625134f2b8baeb1a3c21614e1f8f721eaf7"
+project_hash = "4578fb4c7fb7b95c40d1493b08eab4ae7825250d"
 
 [[deps.ADTypes]]
 deps = ["PrecompileTools"]
@@ -151,22 +151,6 @@ deps = ["TranscodingStreams", "Zlib_jll"]
 git-tree-sha1 = "970758a3d591a2a5c2a907c53f2e2f8c1b1d3537"
 uuid = "944b1d66-785c-5afd-91f1-9de20f533193"
 version = "0.7.9"
-
-[[deps.ColorTypes]]
-deps = ["FixedPointNumbers", "Random"]
-git-tree-sha1 = "af523e59de94de05b9b367a2ca4d63233aacd222"
-uuid = "3da002f7-5984-5a60-b8a6-cbb66c0b333f"
-version = "0.12.5"
-weakdeps = ["StyledStrings"]
-
-    [deps.ColorTypes.extensions]
-    StyledStringsExt = "StyledStrings"
-
-[[deps.Colors]]
-deps = ["ColorTypes", "FixedPointNumbers", "LinearAlgebra", "Reexport"]
-git-tree-sha1 = "0737a3e59f9d94957f5b177fa2ca40901636b85b"
-uuid = "5ae59095-9a9b-59fe-a467-6f913c188581"
-version = "0.13.4"
 
 [[deps.CommonSolve]]
 deps = ["PrecompileTools"]
@@ -329,6 +313,12 @@ deps = ["ArgTools", "FileWatching", "LibCURL", "NetworkOptions"]
 uuid = "f43a241f-c20a-4ad4-852c-f6b1247861c6"
 version = "1.7.0"
 
+[[deps.EzXML]]
+deps = ["Printf", "XML2_jll"]
+git-tree-sha1 = "7ea1aa5869e2626ccae84480e4f37185bc6f41d3"
+uuid = "8f5d6c58-4d21-5cfd-889c-e3ad7ee6a615"
+version = "1.2.3"
+
 [[deps.FFTW]]
 deps = ["AbstractFFTs", "FFTW_jll", "Libdl", "LinearAlgebra", "MKL_jll", "Preferences", "Reexport"]
 git-tree-sha1 = "97f08406df914023af55ade2f843c39e99c5d969"
@@ -380,16 +370,6 @@ version = "2.33.1"
     BlockBandedMatrices = "ffab5731-97b5-5995-9138-79e8c1846df0"
     SparseArrays = "2f01184e-e22b-5df5-ae63-d93ebab69eaf"
     StaticArrays = "90137ffa-7385-5640-81b9-e52037218182"
-
-[[deps.FixedPointNumbers]]
-deps = ["Random"]
-git-tree-sha1 = "f17c93b5811e7f861842a2c15efbf67b631d3b4b"
-uuid = "53c48c17-4a7d-5ca2-90c5-79b7896eea93"
-version = "0.9.4"
-weakdeps = ["Statistics"]
-
-    [deps.FixedPointNumbers.extensions]
-    FixedPointNumbersStatisticsExt = "Statistics"
 
 [[deps.Future]]
 deps = ["Random"]
@@ -1026,31 +1006,10 @@ uuid = "4ec0a83e-493e-50e2-b9ac-8f72acf5a8f5"
 version = "1.11.0"
 
 [[deps.XLSX]]
-deps = ["Colors", "Dates", "OrderedCollections", "Parsers", "PrecompileTools", "Printf", "Random", "Tables", "UUIDs", "Unicode", "XML", "ZipArchives"]
-git-tree-sha1 = "b25a67a3a766bb15af05aa0cb0e076eb780b82b2"
+deps = ["Artifacts", "Dates", "EzXML", "Printf", "Tables", "ZipArchives", "ZipFile"]
+git-tree-sha1 = "7fca49e6dbb35b7b7471956c2a9d3d921360a00f"
 uuid = "fdbf4ff8-1666-58a4-91e7-1b58723a45e0"
-version = "0.13.5"
-
-    [deps.XLSX.extensions]
-    FileIOExt = "FileIO"
-    StyledStringsSstsExt = "StyledStrings"
-
-    [deps.XLSX.weakdeps]
-    FileIO = "5789e2e9-d7fb-5bc7-8068-2c6fae9b9549"
-    StyledStrings = "f489334b-da3d-4c2e-b8f0-e476e12c162b"
-
-[[deps.XML]]
-git-tree-sha1 = "07d9237ceb838d987763ac2a5bcd4e29764ae153"
-uuid = "72c71f33-b9b6-44de-8c94-c961784809e2"
-version = "0.4.10"
-
-    [deps.XML.extensions]
-    XMLAbstractTreesExt = "AbstractTrees"
-    XMLStringViewsExt = "StringViews"
-
-    [deps.XML.weakdeps]
-    AbstractTrees = "1520ce14-60c1-5f80-bbc7-55ef81b5835c"
-    StringViews = "354b36f9-a18e-4713-926e-db85100087ba"
+version = "0.10.4"
 
 [[deps.XML2_jll]]
 deps = ["Artifacts", "LazyJLLWrappers", "Libdl", "Libiconv_jll", "Zlib_jll"]
@@ -1069,6 +1028,12 @@ deps = ["ArgCheck", "CodecInflate64", "CodecZlib", "InputBuffers", "PrecompileTo
 git-tree-sha1 = "3e6acd912522133953125645b263934ae2ac745e"
 uuid = "49080126-0e18-4c2a-b176-c102e4b3760c"
 version = "2.6.1"
+
+[[deps.ZipFile]]
+deps = ["Libdl", "Printf", "Zlib_jll"]
+git-tree-sha1 = "f492b7fe1698e623024e873244f10d89c95c340a"
+uuid = "a5390f91-8eb1-5f08-bee0-b1d1ffed6cea"
+version = "0.10.1"
 
 [[deps.Zlib_jll]]
 deps = ["Libdl"]
