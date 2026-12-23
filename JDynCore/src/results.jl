@@ -708,7 +708,7 @@ function _stoch_simul(ws, m, oo, var_list, shocks, rng)
         shocks !== nothing && nrep > 1 && throw(ArgumentError("shocks cannot be given together with simul_replic > 1"))
         r = rng === nothing ? dynare_rng(ws) : rng
         iv = findall(!=(0), diag(m.Sigma_e))
-        U = isempty(iv) ? zeros(0, 0) : octave_exact() ? ochol(m.Sigma_e[iv, iv]) : Matrix(cholesky(Symmetric(m.Sigma_e[iv, iv])).U)
+        U = isempty(iv) ? zeros(0, 0) : _octave_chol_u(m.Sigma_e[iv, iv])
         # stoch_simul.m: the simulation starts from M_.endo_histval (histval), else from the steady state
         h = ws.M_.endo_histval
         y0 = isempty(h) ? nothing : (_optb(ws, "loglinear", false) ? log.(vec(h[:, end])) : vec(h[:, end]))

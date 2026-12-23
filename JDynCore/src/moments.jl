@@ -71,6 +71,16 @@ function lyapunov_symm(a::AbstractMatrix, b::AbstractMatrix; qz_criterium=QZ_CRI
     U2 * x * U2', u
 end
 
+"""
+chol(S), the upper factor. Octave's (the reference LAPACK, `ochol`) decides on a matrix that is singular up to rounding (`corr e, u = 1`): it may
+pass where OpenBLAS's stops.
+"""
+function _octave_chol_u(S::AbstractMatrix)
+    octave_exact() && return ochol(Matrix{Float64}(S))
+    F = cholesky(Symmetric(Matrix{Float64}(S)); check=false)
+    issuccess(F) ? Matrix(F.U) : ochol(Matrix{Float64}(S))
+end
+
 "Lower Cholesky factor that ignores zero-variance shocks (get_lower_cholesky_covariance.m)."
 function get_lower_cholesky_covariance(S::AbstractMatrix; add_tiny=1e-14)
     nz = findall(!=(0), sqrt.(diag(S)))
@@ -350,8 +360,8 @@ function conditional_variance_decomposition(m, dr, steps; var_list=nothing, Sigm
     n, nexo = R.n, R.nexo
     trans = zeros(n, n)
     trans[:, R.index_states] .= R.ghx
-    B = isdiag(Sigma) ? R.ghu .* sqrt.(diag(Sigma))' : octave_exact() ? _om3t(R.ghu, Matrix{Float64}(I, nexo, nexo), ochol(Matrix{Float64}(Sigma))) :
-        R.ghu * Matrix(cholesky(Symmetric(Sigma)).L)
+    B = isdiag(Sigma) ? R.ghu .* sqrt.(diag(Sigma))' : octave_exact() ? omtimes(Matrix{Float64}(R.ghu), _octave_chol_u(Sigma); tb=true) :
+        R.ghu * _octave_chol_u(Sigma)'
     cv = zeros(n, length(steps), nexo)
     for i in 1:nexo
         BB = B[:, i] * B[:, i]'
@@ -822,7 +832,7 @@ function simulated_moments(y::AbstractMatrix; ivar=nothing, model=nothing, drop=
                 draws = randn(rng, length(iME), nper)
                 HME = Hm === nothing ? Matrix(Diagonal(Hd[iME])) : Hm[iME, iME]
                 # randn(n_ME, periods)' * chol(M_.H(i_ME, i_ME)): Octave's chol (dpotrf 'U') and xgemm in Octave mode
-                shock_mat[:, iME] .= octave_exact() ? omtimes(draws, ochol(HME); ta=true) : permutedims(draws) * Matrix(cholesky(Symmetric(HME)).U)
+                shock_mat[:, iME] .= octave_exact() ? omtimes(draws, ochol(HME); ta=true) : permutedims(draws) * _octave_chol_u(HME)
                 ME = (obs_pos=obs_pos, isub=isub, iobs=iobs, shock_mat=shock_mat)
             end
         end
@@ -930,7 +940,7 @@ function _simulated_vd(m, dr, shocks, ivar, drop, o, s2, zero_idx; y0=nothing)
     nvar = length(ivar)
     nexo == 1 && return 100.0 .* ones(nvar, 1)
     iv = findall(!=(0), diag(Sigma))
-    chol_S = Matrix(cholesky(Symmetric(Sigma[iv, iv])).U)
+    chol_S = _octave_chol_u(Sigma[iv, iv])
     shock_mat = zeros(size(shocks))
     shock_mat[:, iv] .= shocks[:, iv] / chol_S
     out = zeros(nvar, nexo)

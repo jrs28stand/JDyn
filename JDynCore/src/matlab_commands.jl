@@ -190,7 +190,7 @@ bi!("check") do I, a, nout
         catch e
             rethrow(_as_matlab_error(e))
         end
-        _firstn(Any[ret(ws.oo_.dr.eigval), ok, _info_ret(info)], nout)
+        _firstn(Any[(ev = ws.oo_.dr.eigval; eltype(ev) <: Real ? ret(ev) : ev), ok, _info_ret(info)], nout)
     end
 end
 

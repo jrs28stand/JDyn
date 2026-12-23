@@ -196,7 +196,7 @@ function solve_linear_re(fm, f0, fp, fu; qz_criterium=QZ_CRITERIUM, lag=nothing,
         if any((abs.(alpha) .<= qz_zero_threshold) .& (abs.(beta) .<= qz_zero_threshold))
             throw(BlanchardKahnError("one of the generalised eigenvalues is close to 0/0 (the model has a singularity: Dynare's error 7)"))
         end
-        eig = alpha ./ beta
+        eig = ComplexF64[b == 0 && imag(a) == 0 ? complex(real(a) / b, 0.0) : a / b for (a, b) in zip(alpha, beta)]       # +-Inf, not Inf + NaN*im
     else
         S = T = w = zeros(0, 0)
         eig = ComplexF64[]
