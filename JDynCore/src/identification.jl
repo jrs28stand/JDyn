@@ -1072,23 +1072,44 @@ function _id_get_jacobians(m::Model, ghx, ghu, ys, pp, Sigma, derivs, indvobs, n
         dB_j = [pdB[:, :, j] for j in nsc+1:totparam]
         dC_j = [pdC[:, :, j] for j in nsc+1:totparam]
         dD_j = [pdD[:, :, j] for j in nsc+1:totparam]
+        # Octave mode: the products of dynare's get_identification_jacobians.m in its order, those that do not depend on the parameter
+        # taken once. Default mode: dT = dD + dC*(inv*B) + (C*inv)*(dA*(inv*B) + dB), the same matrix with small products only
+        exact = octave_exact()
+        n_, m_ = size(A, 1), size(B, 2)
+        c_(k, l) = Matrix{ComplexF64}(undef, k, l)
+        W1, W2, W3, W4 = c_(n_, n_), c_(n_, n_), c_(obs_nbr, n_), c_(n_, m_)
+        dT, oxm, oxm2, oxo, t = c_(obs_nbr, m_), c_(obs_nbr, m_), c_(obs_nbr, m_), c_(obs_nbr, obs_nbr), c_(obs_nbr, obs_nbr)
+        dO = c_(obs_nbr^2, totparam)
+        scale = 1 / (2π)
         for (ig, fr) in enumerate(freqs)
             z = exp(1im * fr)
             inv_ = _id_mldivide(z * IA - A, IA)
-            T = D + C * inv_ * B
+            CI = C * inv_
+            IB = exact ? inv_ : inv_ * B
+            T = D + (exact ? CI * B : C * IB)
             Th = T'
+            TS = T * Sig
             minv = -inv_
-            dO = zeros(ComplexF64, obs_nbr^2, totparam)
             for j in 1:totparam
+                mul!(oxm, T, dSig_j[j])
                 if j <= nsc
-                    t = T * dSig_j[j] * Th
+                    mul!(t, oxm, Th)
                 else
                     q = j - nsc
-                    dinv = minv * mdA_j[q] * inv_
-                    dT = dD_j[q] + dC_j[q] * inv_ * B + C * dinv * B + C * inv_ * dB_j[q]
-                    t = dT * Sig * Th + T * dSig_j[j] * Th + T * Sig * dT'
+                    if exact
+                        mul!(W1, minv, mdA_j[q]); mul!(W2, W1, inv_)
+                        mul!(W3, dC_j[q], inv_); mul!(dT, W3, B); dT .= dD_j[q] .+ dT
+                        mul!(W3, C, W2); mul!(oxm2, W3, B); dT .+= oxm2
+                        mul!(oxm2, CI, dB_j[q]); dT .+= oxm2
+                    else
+                        mul!(W4, mdA_j[q], IB); W4 .= dB_j[q] .- W4
+                        mul!(dT, CI, W4); mul!(dT, dC_j[q], IB, true, true); dT .+= dD_j[q]
+                    end
+                    mul!(oxm2, dT, Sig); mul!(t, oxm2, Th)
+                    mul!(oxo, oxm, Th); t .+= oxo
+                    mul!(oxo, TS, dT'); t .+= oxo
                 end
-                dO[:, j] = (1 / (2π)) * vec(t)
+                @views dO[:, j] .= scale .* vec(t)
             end
             S += (ig == 1 ? 1.0 : 2.0) * (dO' * dO)
         end
