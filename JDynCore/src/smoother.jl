@@ -1005,20 +1005,24 @@ inversion filter with `smoother_inversion_filter`); `res.occbin` holds its outpu
 the multivariate diffuse smoother (`kalman_algo=3`) when a period of the diffuse phase has no observation or a zero `F_inf`,
 and the `filter_initial_state` centring of `Init_State`.
 """
-function smooth(m::Model, data=nothing; kw...)
-    if haskey(kw, :data)                   # the data of the `data` command (series=...) come as a keyword from the statement drivers
-        data === nothing || throw(SmootherError("the data are given twice"))
-        data = kw[:data]
-        kw = pairs(NamedTuple(k => v for (k, v) in kw if k !== :data))
-    end
-    isempty(m.occbin_constraints) ? _smooth_linear(m, data; kw...) : _occbin_smooth(m, data; kw...)
-end
-
+smooth(m::Model, data=nothing; kw...) = _smooth(m, data, _kwdict(values(kw)))
 # One compiled body for every combination of options: the keywords are collected in a dictionary first (a method with many keywords is compiled
-# again for each set of names and types it is called with, seconds each time).
-function _smooth_linear(m::Model, data=nothing; kw...)
-    o = Dict{String,Any}()
-    for (k, v) in kw; o[string(k)] = v; end
+# again for each set of names and types it is called with, a second or more each time).
+function _kwdict(@nospecialize(nt::NamedTuple))
+    d = Dict{String,Any}()
+    for (i, k) in enumerate(fieldnames(typeof(nt)))
+        d[String(k)] = getfield(nt, i)
+    end
+    d
+end
+function _smooth(m::Model, @nospecialize(data), kw::Dict{String,Any})
+    if haskey(kw, "data")                   # the data of the `data` command (series=...) come as a keyword from the statement drivers
+        data === nothing || throw(SmootherError("the data are given twice"))
+        data = pop!(kw, "data")
+    end
+    isempty(m.occbin_constraints) ? _smooth_linear(m, data, kw) : _occbin_smooth(m, data, kw)
+end
+function _smooth_linear(m::Model, @nospecialize(data), o::Dict{String,Any})
     named = Any[pop!(o, k, d) for (k, d) in (("sol", nothing), ("estimation", nothing), ("theta", nothing), ("mode", nothing), ("mcmc", nothing), ("reuse", nothing), ("no_init_states", false))]
     _smooth_linear_body(m, data, named..., o)
 end

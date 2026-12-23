@@ -361,7 +361,11 @@ end
 First-order solution at the steady state (computed unless `ys` is given). `qz_criterium` and
 `loglinear` default to the values set in the .mod file (`stoch_simul`, `check`, `estimation`).
 """
-function first_order(m::Model; ys=nothing, params=nothing, qz_criterium=nothing, loglinear=nothing, store_hold::Bool=true, reduction=:ambient, aim=:auto)
+first_order(m::Model; ys=nothing, params=nothing, qz_criterium=nothing, loglinear=nothing, store_hold::Bool=true, reduction=:ambient, aim=:auto) =
+    _first_order(m, ys, params, qz_criterium, loglinear, store_hold, reduction, aim)::FirstOrderSolution
+# one compiled body for every combination of keywords and types (a second of compilation each otherwise)
+function _first_order(m::Model, @nospecialize(ys), @nospecialize(params), @nospecialize(qz_criterium), @nospecialize(loglinear), store_hold::Bool,
+                      @nospecialize(reduction), @nospecialize(aim))
     # compute_decision_rules.m: options_.discretionary_policy replaces the solver by discretionary_policy_1 (which keeps the previous
     # solution as the starting point of the next one: no solve may be made that Dynare does not make)
     is_discretionary(m) && return _first_order_discretion(m, params, qz_criterium, store_hold)

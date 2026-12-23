@@ -2171,6 +2171,10 @@ that two calls give the same answer. With optimiser 4 `success` is false, with a
 function posterior_mode(est::Estimation; x0=est.x0, compute_hessian=nothing, mode_compute=est.options["mode_compute"],
                         rng=Random.Xoshiro(DEFAULT_SEED), maxiter=nothing, tol=nothing, epsilon=nothing, gradient_method=2,
                         replicate_dynare_bugs::Bool=false)
+    _posterior_mode(est, x0, compute_hessian, mode_compute, rng, maxiter, tol, epsilon, gradient_method, replicate_dynare_bugs)
+end
+function _posterior_mode(est::Estimation, @nospecialize(x0), @nospecialize(compute_hessian), @nospecialize(mode_compute), @nospecialize(rng), @nospecialize(maxiter),
+                         @nospecialize(tol), @nospecialize(epsilon), @nospecialize(gradient_method), replicate_dynare_bugs::Bool)
     x = Float64.(x0)
     # No evaluation may be made that Dynare does not make (under discretion each one moves discretionary_policy_1.m's persistent Hold,
     # under a particle filter it draws random numbers, and every other one costs a likelihood): initial_estimation_checks.m has just

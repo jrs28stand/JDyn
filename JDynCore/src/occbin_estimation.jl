@@ -271,15 +271,16 @@ const _OCC_SMOOTHER_REFUSED = ("filter_covariance",)
 options_.occbin.smoother.status): the linear smoother (all of smooth's options and parameter sets) followed by the OccBin
 smoother at the same parameters, or by the inversion filter with `smoother_inversion_filter`. `occbin` overrides OccBin options.
 """
-function _occbin_smooth(m::Model, data=nothing; occbin=nothing, estimation=nothing, kw...)
+function _occbin_smooth(m::Model, @nospecialize(data), kw::Dict{String,Any})
+    occbin, estimation = pop!(kw, "occbin", nothing), pop!(kw, "estimation", nothing)
     for k in _OCC_SMOOTHER_REFUSED
-        _flag(get(kw, Symbol(k), false)) && throw(SmootherError("$k is not implemented for the OccBin smoother"))
+        _flag(get(kw, String(k), false)) && throw(SmootherError("$k is not implemented for the OccBin smoother"))
     end
     est = estimation
     occbin, live_obc = _split_obc_overrides(occbin)              # obc_* entries of the overrides (src/obc_filter.jl)
     oc = (est !== nothing && occbin === nothing && occbin_options(est) !== nothing) ? occbin_options(est) :
          occbin_filter_options(m, occbin; what="OccBin smoother")
-    lin = _smooth_linear(m, data; estimation=est, kw...)
+    lin = _smooth_linear(m, data, merge(kw, Dict{String,Any}("estimation" => est)))
     oc["smoother.status"] === false && return lin                 # options_.occbin.smoother.status = false: DsgeSmoother alone
     for (k, v) in (("filter_covariance", lin.FilteredVariablesKStepAheadVariances),)
         v === nothing || throw(SmootherError("$k is not implemented for the OccBin smoother"))
@@ -332,7 +333,7 @@ function _occbin_smooth(m::Model, data=nothing; occbin=nothing, estimation=nothi
         ktol = Float64(something(get(lin.options, "kalman_tol", nothing), 1e-10))
         # estimate_initial_states_endogenous_prior: the period-0 state is the 'init' entries of theta (DsgeSmoother.m with OccBin, lik_init = 2)
         a0 = nothing
-        if est !== nothing && !isempty(est.groups.i) && lin.theta !== nothing && !_flag(get(kw, :no_init_states, false))
+        if est !== nothing && !isempty(est.groups.i) && lin.theta !== nothing && !_flag(get(kw, "no_init_states", false))
             a0 = _init_state_deviation(est, lin.theta, ob.ys)
         end
         sm = occbin_smoother(ob, permutedims(lin.data), lin.Sigma_e, lin.me_cov, obs, oc; lik_init=lik_init, qz_criterium=qz,

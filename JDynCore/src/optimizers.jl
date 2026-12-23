@@ -296,6 +296,9 @@ in each iteration). `fcn(x) -> (fval, info, penalty, contributions)` where `cont
 """
 function newrat(fcn, x::AbstractVector, lb::AbstractVector, ub::AbstractVector; ftol=1e-5, nit=1000, htol=NaN, htol_rel=NaN,
                 robust=false, gradient_epsilon=1e-6, scorefcn=nothing)
+    # compiled once for every objective function
+    fcn isa _Fn && (scorefcn === nothing || scorefcn isa _Fn) ||
+        return newrat(fcn isa _Fn ? fcn : _Fn{Any}(fcn), x, lb, ub; ftol, nit, htol, htol_rel, robust, gradient_epsilon, scorefcn=scorefcn === nothing ? nothing : _Fn{Any}(scorefcn))
     # analytic_derivation (newrat.m with analytic_derivation = 1): `scorefcn(x) -> (fval, info, penalty, gg, hh)`, dsge_likelihood's
     # analytic gradient and outer-product Hessian (analytic_Hessian = 'opg'), returned through penalty_objective_function
     analytic = scorefcn !== nothing
