@@ -748,7 +748,10 @@ function set_shock_stderr!(m::Model, name::AbstractString, value::Real)
 end
 
 "oo_.exo_steady_state as the file has left it so far (initval, endval, a homotopy, load_params_and_steady_state)."
-exo_steady(m::Model) = Float64[get(m.oo, v, get(m.initval, v, 0.0)) for v in m.exo_names]
+function exo_steady(m::Model)
+    live = haskey(m.cache, :dynare_driver)           # a model that was only loaded keeps initval's values, whatever endval says
+    Float64[(live && haskey(m.oo, v)) ? m.oo[v] : get(m.initval, v, 0.0) for v in m.exo_names]
+end
 
 # ---------------------------------------------------------------------- varexo_det
 "Names of the `varexo_det` variables (they follow the stochastic exogenous variables in the generated code's `x`)."
