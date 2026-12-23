@@ -393,7 +393,7 @@ function store_convergence!(oo::MStruct, cd::ConvergenceDiagnostics)
         end
         push!(gw, S)
     end
-    C.geweke = Cell(gw)
+    C.geweke = length(gw) == 1 ? gw[1] : Cell(gw)               # one chain: a struct, as in Dynare
     if cd.raftery_lewis !== nothing
         rl = Any[]
         for R in cd.raftery_lewis
@@ -405,7 +405,7 @@ function store_convergence!(oo::MStruct, cd::ConvergenceDiagnostics)
             S["parameter_names"] = _cellcol(R["parameter_names"])
             push!(rl, S)
         end
-        C.raftery_lewis = Cell(rl)
+        C.raftery_lewis = length(rl) == 1 ? rl[1] : Cell(rl)
     end
     oo
 end

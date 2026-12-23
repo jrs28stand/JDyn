@@ -339,10 +339,11 @@ function _store_dr_estimation!(oo::MStruct, m::Model, sol=nothing)
             else
                 D.gx = ex.gx; D.Gy = ex.hx
             end
-        else
+        elseif !isempty(sol.eigenvalues)          # cycle and logarithmic reduction leave no sdim and edim
             D.sdim = Float64(nspred)
             D.edim = Float64(cnt.nboth + cnt.nfwrd)
         end
+        n_exo_det(m) > 0 && _store_exo_det_dr!(D, m, as_dr(sol))
     end
     oo.dr = D
 end

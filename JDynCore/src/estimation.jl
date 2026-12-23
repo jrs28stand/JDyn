@@ -1322,7 +1322,9 @@ function _setup_trends!(est::Estimation)
         tr = get_or(st, "trends", Dict{String,Any}())
         unknown = [v for v in keys(tr) if !(v in est.varobs)]
         isempty(unknown) || throw(EstimationError("observation_trends on non-observed variables: $unknown"))
-        est.trend_expr = Any[get(tr, v, nothing) for v in est.varobs]
+        # several blocks: the later ones add to the earlier (Dynare's driver, and the smoother here)
+        old = est.trend_expr === nothing ? fill(nothing, length(est.varobs)) : est.trend_expr
+        est.trend_expr = Any[get(tr, v, o) for (v, o) in zip(est.varobs, old)]
     end
 end
 
@@ -1386,6 +1388,10 @@ function _setup_data!(est::Estimation, data)
         est.no_more_missing = rows[end] + 1
     else
         est.data_index, est.no_more_missing = nothing, 1
+    end
+    # dynare_estimation_init.m: the moments of the endogenous prior need at least 10 full observations at the end of the sample
+    if _est_flag(get(o, "endogenous_prior", false)) && any(nan) && !(est.no_more_missing < nobs - 10)
+        throw(EstimationError("The endogenous_prior-option does not support your missing data (it needs a consistent sample of at least 10 full observations at the end)."))
     end
     o["presample"] >= nobs && throw(EstimationError("presample must be smaller than the number of observations"))
     est
@@ -1975,7 +1981,7 @@ function laplace(est::Estimation, theta::AbstractVector, invhess::AbstractMatrix
 end
 
 # optim options of each mode_compute, as dynare_minimize_objective.m reads them ("verbosity"/"SaveFiles": display only)
-const _OPTIM_KEYS = Dict(0 => String[], 1 => ["MaxIter", "TolFun", "TolX", "Display", "GradObj", "MaxFunEvals", "Algorithm", "FinDiffType", "FinDiffRelStep", "TypicalX", "UseParallel"], 4 => ["MaxIter", "TolFun", "NumgradEpsilon", "NumgradAlgorithm", "verbosity", "SaveFiles"],
+const _OPTIM_KEYS = Dict(0 => String[], 1 => ["MaxIter", "TolFun", "TolX", "Display", "GradObj", "MaxFunEvals", "Algorithm", "FinDiffType", "FinDiffRelStep", "TypicalX", "UseParallel"], 4 => ["MaxIter", "InitialInverseHessian", "TolFun", "NumgradEpsilon", "NumgradAlgorithm", "verbosity", "SaveFiles"],
     5 => ["MaxIter", "Hessian", "robust", "TolFun", "TolGstep", "TolGstepRel", "verbosity", "SaveFiles"],
     3 => ["MaxIter", "MaxFunEvals", "TolFun", "TolX", "Display", "FinDiffType", "AutoScaling", "TypicalX", "FunValCheck"],
     6 => ["NumberOfMh", "ncov-mh", "nscale-mh", "nclimb-mh", "InitialCovarianceMatrix", "AcceptanceRateTarget"],
@@ -2033,11 +2039,34 @@ function _fmincon_gather(m::Model, why::Vector{String}, worker, x::Vector{Float6
     fd_parallel_gather(worker, x)
 end
 
+"csminwel's `InitialInverseHessian`: a MATLAB expression (dynare_minimize_objective.m evaluates it) or nothing."
+function _initial_inverse_hessian(opt, n::Int)
+    haskey(opt, "InitialInverseHessian") || return nothing
+    v = opt["InitialInverseHessian"]
+    v isa Real && (v = string(v))
+    H = try
+        Matrix{Float64}(farr(mrun("H0__ = $v;")["H0__"]))
+    catch e
+        e isa InterruptException && rethrow()
+        throw(EstimationError("optim: InitialInverseHessian = $v cannot be evaluated ($(sprint(showerror, e)))"))
+    end
+    size(H) == (n, n) || throw(EstimationError("optim: InitialInverseHessian is $(size(H, 1))x$(size(H, 2)), the model estimates $n parameters"))
+    H
+end
+
 function _parse_optim_opt(s)
     out = Dict{String,Any}()
     s = strip(String(s))
     isempty(s) && return out
-    parts = [strip(p) for p in split(s, ",")]
+    # a comma inside quotes or brackets belongs to the value ('InitialInverseHessian', '[1e-4,0;0,1e-4]')
+    parts = String[]; buf = IOBuffer(); depth = 0; quoted = false
+    for c in s
+        c == '\'' && (quoted = !quoted)
+        !quoted && c in "([{" && (depth += 1)
+        !quoted && c in ")]}" && (depth -= 1)
+        c == ',' && depth == 0 && !quoted ? push!(parts, strip(String(take!(buf)))) : print(buf, c)
+    end
+    push!(parts, strip(String(take!(buf))))
     length(parts) % 2 == 0 || throw(EstimationError("optim: cannot parse $(repr(s))"))
     for i in 1:2:length(parts)
         key = strip(parts[i], ['\'', '"'])
@@ -2175,7 +2204,7 @@ function posterior_mode(est::Estimation; x0=est.x0, compute_hessian=nothing, mod
             fcn = th -> (r = _dsge_likelihood(est, th); (r[1], r[2], r[3]))
             # analytic_derivation: csminwel1(..., analytic_grad = 1, ...): the gradient is dsge_likelihood's DLIK (src/analytic_derivation.jl)
             gfcn = analytic ? (th -> (r = objective_score(est, th); (r[1], r[2], r[3], r[4]))) : nothing
-            fh, xh, _, _, iters, nfev, retcode, msg = csminwel(fcn, x; crit=Float64(something(tol, get(opt, "TolFun", 1e-7))),
+            fh, xh, _, _, iters, nfev, retcode, msg = csminwel(fcn, x; H0=_initial_inverse_hessian(opt, length(x)), crit=Float64(something(tol, get(opt, "TolFun", 1e-7))),
                 nit=Int(something(maxiter, get(opt, "MaxIter", 1000))), method=Int(get(opt, "NumgradAlgorithm", gradient_method)),
                 epsilon=Float64(something(epsilon, get(opt, "NumgradEpsilon", 1e-6))), rng=rng, gradfcn=gfcn,
                 replicate_dynare_bugs=replicate_dynare_bugs)
