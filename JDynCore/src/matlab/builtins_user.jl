@@ -103,7 +103,7 @@ function _unique(I, a, nout)
     outputs(u, i, j) = Any[u, i, j][1:max(nout, 1)]
     if n == 0
         u = x
-        (!rows_ && shp != (0, 0)) && (u = x isa Cell ? Cell(Any[], (0, 1)) : arr(x isa AbstractString ? zeros(0, 1) : x)[Int[], 1:1])
+        (!rows_ && shp != (0, 0)) && (u = x isa Cell ? Cell(Any[], (0, 1)) : x isa AbstractString ? "" : zeros(0, 1))
         return outputs(u, none, none)
     end
     n == 1 && return outputs(x, 1.0, 1.0)

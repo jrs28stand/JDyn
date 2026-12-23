@@ -698,7 +698,8 @@ function _strcat(a)
         (shape == (1, 1) || shape == x.shape) || merr("strcat: arguments must be the same size, or be scalars")
         shape = x.shape
     end
-    el(x, k) = x isa Cell ? _str(x.items[x.shape == (1, 1) ? 1 : k], "strcat") : _str(x, "strcat")
+    # strcat.m: beside a cell, a character argument goes through cellstr, which drops its trailing blanks; the cells' strings keep theirs
+    el(x, k) = x isa Cell ? _str(x.items[x.shape == (1, 1) ? 1 : k], "strcat") : String(rstrip(==(' '), _str(x, "strcat")))
     Cell(Any[join(el(x, k) for x in a) for k in 1:shape[1]*shape[2]], shape)
 end
 BUILTINS["strcat"] = (I, a, nout) -> _strcat(a)
