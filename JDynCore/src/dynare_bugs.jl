@@ -422,6 +422,13 @@ end
 dynare_bugs_warned() = lock(() -> sort!(collect(_BUGS_WARNED)), _BUGS_LOCK)
 
 """
+Places where Dynare 7.2 stops with an error on valid input and JDyn runs, in both settings of `replicate_dynare_bugs`: nothing to choose, so no
+warning; listed in the README. Each `(id, what Dynare does, files)` was rerun in Octave on a small model. The ids are shared with pydyn.
+"""
+const DYNARE_STOPS = Tuple{String,String,String}[
+]
+
+"""
     dynare_bug(id, replicate::Bool) -> Bool
 
 The branch point of a believed Dynare 7.2 bug: warns (once per bug per `dynare()` run; per process outside `dynare()`) that the run
@@ -463,5 +470,12 @@ function dynare_bugs_markdown()
         println(io, b.reproduced_only ? "- **Switch**: none; JDyn reproduces Dynare in both settings.\n" :
                     "- **Switch**: `replicate_dynare_bugs=true` reproduces Dynare; `false` (the default) corrects it.\n")
     end
+    println(io, "### Where Dynare 7.2 stops and JDyn runs\n")
+    println(io, "Dynare 7.2 stops with an error on these valid inputs. JDyn runs them, with either setting of `replicate_dynare_bugs`.\n")
+    println(io, "| Id | What Dynare does | Where |\n|---|---|---|")
+    for (id, what, files) in DYNARE_STOPS
+        println(io, "| `$id` | $what | $files |")
+    end
+    println(io)
     String(take!(io))
 end
