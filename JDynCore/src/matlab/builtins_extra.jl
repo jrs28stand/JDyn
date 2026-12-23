@@ -119,7 +119,7 @@ for (nm, f) in (("gamrnd", :gamrnd), ("betarnd", :betarnd), ("wblrnd", :wblrnd))
     @eval bi!($nm) do I, a, nout
         ALLOW_RANDOM[] || throw(Unsupported("random numbers are not reproduced by JDyn", "random"))
         replay_current() === nothing && _unsup($(nm) * " (Octave's randg / rande are not seeded by Dynare: only a recording can be replayed)")
-        length(a) == 2 || merr($(nm) * ": the two-argument form is the one implemented")
+        length(a) == 2 || _unsup($(nm) * ": only the two-argument form is implemented")
         ret($f(farr(a[1]), farr(a[2])))
     end
 end

@@ -553,7 +553,7 @@ bi!("norm") do I, a, nout
     p = scalar(p)
     minimum(size(x)) == 1 && return p == 2.0 ? _onorm(vec(x)) : LinearAlgebra.norm(vec(x), p)
     p in (1.0, 2.0, Inf) && return LinearAlgebra.opnorm(x, p)
-    merr("norm: unsupported matrix norm")
+    _unsup("norm: this matrix norm")
 end
 bi!("chol") do I, a, nout
     lower = false
@@ -633,7 +633,7 @@ function _str(v, name)
         v isa Tainted && throw(Unsupported("unknown value", "tainted"))
         # many MATLAB text functions also take cell arrays (or string objects): refused, not a MATLAB error
         (v isa Cell || v isa MStruct || v isa HostStruct) && throw(Unsupported("$name with a $(mclass(v)) argument", "feature"))
-        merr("$name: a char array is required")
+        _unsup("$name with a $(mclass(v)) argument")
     end
     String(v)
 end
@@ -1203,7 +1203,7 @@ struct SolverNaN <: Exception end
 function _callable(I, f)
     (f isa Handle || f isa AbstractString) && return mcallable(I, f)
     f isa Function && return f
-    merr("a function handle or function name is required")
+    _unsup("a $(mclass(f)) in the place of a function handle or name")
 end
 
 # fzero: Octave 8.4's fzero.m (src/priors.jl `_octave_fzero_full`, statement for statement) with its options TolX, MaxIter, MaxFunEvals and

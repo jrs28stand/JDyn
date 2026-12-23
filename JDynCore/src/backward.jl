@@ -296,9 +296,8 @@ end
 Simulate a backward model `periods` periods; the dseries holds the initial period(s) and the simulation. Fills
 `ws.oo_.endo_simul`, `ws.oo_.exo_simul` and (when drawn) `ws.oo_.bnlms.shocks`.
 """
-function simul_backward_model(ws::DynareWorkspace, periods::Integer; innovations=nothing, initialconditions=nothing)
+function simul_backward_model(ws::DynareWorkspace, periods::Integer; innovations=nothing, initialconditions=nothing, linear::Bool=_bwd_linear(ws))
     m = ws.model
-    linear = _bwd_linear(ws)
     Y, X, err, msg = backward_simulate(ws, Int(periods); innovations=innovations, initialconditions=initialconditions, linear=linear)
     err && @warn "simul_backward_model: $msg"
     get(ENV,"BWDBG","")=="1" && println("SIM ", Y[:, 1:3], " last ", Y[:, end], " X ", X[1:3,:])
@@ -538,9 +537,27 @@ bi!("shock_decomposition_backward") do I, a, nout
     Any[ndret(dec)][1:max(nout, 1)]
 end
 
-bi!("simul_backward_nonlinear_model", "simul_backward_linear_model") do I, a, nout
-    length(a) in (5, 6) || merr("simul_backward_*_model: expected (initialconditions, samplesize, options_, M_, oo_[, innovations])")
-    BUILTINS["simul_backward_model"](I, Any[a[1], a[2]], nout)
+# [simulations, oo_, errorflag] = simul_backward_nonlinear_model(initialconditions, samplesize, options_, M_, oo_[, innovations]): functions of
+# their arguments (src/matlab_commands.jl `_on_structs`); innovations is a samplesize x exo_nbr matrix
+for name in ("simul_backward_nonlinear_model", "simul_backward_linear_model")
+    bi!(name) do I, a, nout
+        length(a) in (5, 6) || merr("$name: expected (initialconditions, samplesize, options_, M_, oo_[, innovations])")
+        ws = _pfo_ws(I); m = ws.model
+        T = Int(round(scalar(a[2], name)))
+        (a[1] isa MDseries || (a[1] isa AbstractMatrix && isempty(a[1]))) || merr("$name: the first input argument must be a dseries object or an empty array!")
+        innov = length(a) == 6 && !(a[6] isa AbstractMatrix && isempty(a[6])) ? Matrix{Float64}(farr(a[6])) : nothing
+        innov === nothing || size(innov) == (T, m.n_exo) || merr("$name: innovations has size $(size(innov)), expected ($T, $(m.n_exo))")
+        _on_structs(I, ws, _own(ws, a[4]), _own(ws, a[3]), _own(ws, a[5]), name) do
+            _sync_model!(ws)
+            sim, err = try
+                simul_backward_model(ws, T; innovations=innov, initialconditions=a[1] isa MDseries ? a[1] : nothing, linear=name == "simul_backward_linear_model")
+            catch e
+                e isa BackwardError && merr(e.msg)
+                rethrow()
+            end
+            Any[sim, _oo_out(ws), err][1:max(nout, 1)]
+        end
+    end
 end
 bi!("simul_static_model") do I, a, nout
     ws = _pfo_ws(I)

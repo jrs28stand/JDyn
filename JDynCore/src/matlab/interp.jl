@@ -766,7 +766,7 @@ function switch_body(I::Interp, s, sc)
             return v isa AbstractString && c isa AbstractString && v == c
         end
         a, b = arr(v), arr(c)
-        length(a) != 1 && merr("switch expression must be a scalar or a char array")
+        length(a) != 1 && _unsup("switch on an array")
         length(b) == 1 && a[1] == b[1]
     end
     for (ce, body) in s.cases
