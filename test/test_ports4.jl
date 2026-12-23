@@ -48,7 +48,7 @@ var a; varexo e; parameters b; b = 0.97;
 model; a = b*a(+1) + e; end;
 initval; a = 0; end; steady;
 shocks; var e; stderr .2; end;
-stoch_simul(periods=50, irf=0, order=1, nomoments, nograph, noprint);
+stoch_simul(periods=50, drop=10, irf=0, order=1, nomoments, nograph, noprint);
 """)
     ws = Logging.with_logger(Logging.NullLogger()) do; JDyn.dynare(f); end
     @test length(ws.oo_.endo_simul) == 49
