@@ -59,7 +59,8 @@ Pkg.add([PackageSpec(url=url, subdir="JDynCore"), PackageSpec(url=url, subdir="J
 
 `JULIA_HEAP_SIZE_HINT` tells Julia's garbage collector how much memory to aim for; it is a target, not a hard cap, and changes no
 results. The precompile processes inherit it from the session that installs; the 3 GB above were measured with it. Set it the same way before
-`Pkg.update()` or any rebuild (or in your shell, or in `~/.julia/config/startup.jl`). An installation made before 22 December 2026 has two
+`Pkg.update()` or any rebuild. Do not set it for sessions that run models: near the limit every garbage collection is a full one, and
+files with large simulations run up to six times slower. An installation made before 22 December 2026 has two
 packages: run the call above once more. For a quicker install and slower first calls, see `JDYN_PRECOMPILE_WORKLOAD` under
 "Build time and the development loop".
 

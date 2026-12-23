@@ -23,7 +23,7 @@ Files: `tier2_jdyn.py` (driver: `prepare`, `run`, `report`), `t2_worker.jl` (in-
 That runs `prepare` (loads JDyn once, untimed, so a precompile cannot land in a timing: about 9 min after a source change, seconds
 otherwise), then `run` for the three engines (file by file), then `report`. Needs an idle machine: the main
 session's suites and sweeps must be finished (otherwise the run stops at once with the load message; `IGNORE_LOAD=1` overrides).
-Environment is set by the driver (PATH to /root/jl/env/bin, `DYNARE_PREPROCESSOR`, `JDYN_REF`, `JULIA_HEAP_SIZE_HINT=1500M`,
+Environment is set by the driver (PATH to /root/jl/env/bin, `DYNARE_PREPROCESSOR`, `JDYN_REF`, no `JULIA_HEAP_SIZE_HINT`,
 `JULIA_PKG_SERVER=""`, `GKSwstype=100`; Dynare source `/root/ref/dynare-7.2`, reference store `/home/claude/accept_ref/accept_ref`).
 Step by step: `python3 bench/tier2/tier2_jdyn.py {prepare | run --out DIR [--engines ...] [--only SUBSTR ...] [--rng octave|julia] | report --out DIR}`.
 

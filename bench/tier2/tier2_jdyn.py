@@ -55,8 +55,7 @@ ENV = {
     "DYNARE_PREPROCESSOR": os.environ.get("DYNARE_PREPROCESSOR", "/root/ref/pp-standalone/src/dynare-preprocessor"),
     "JDYN_REF": os.environ.get("JDYN_REF", "/home/claude/work/pydyn-latest/reference"),
     "GKSwstype": "100",
-    "JULIA_HEAP_SIZE_HINT": os.environ.get("JULIA_HEAP_SIZE_HINT", "1500M"),
-}
+}          # no JULIA_HEAP_SIZE_HINT (`_env` drops env.sh's): users have none, and with 1500M the garbage collector took up to 80% of a run
 VARIANTS = {"jdyn": {"JDYN_OCTAVE_EXACT": "0", "T2_REPLICATE": "0"},
             "jdyn-octave": {"JDYN_OCTAVE_EXACT": "1", "T2_REPLICATE": "1"},
             # default path with every run building its model afresh, as after an edit of the model block. Not the comparison with
@@ -65,7 +64,7 @@ VARIANTS = {"jdyn": {"JDYN_OCTAVE_EXACT": "0", "T2_REPLICATE": "0"},
 
 
 def _env(variant, entry, rng="octave"):
-    env = {k: v for k, v in os.environ.items() if not k.startswith(("JDYN_", "PYDYN_", "T2_"))}
+    env = {k: v for k, v in os.environ.items() if not k.startswith(("JDYN_", "PYDYN_", "T2_")) and k != "JULIA_HEAP_SIZE_HINT"}
     env.update(ENV)
     env.update(T.THREADS)
     env["JULIA_NUM_THREADS"] = "1"

@@ -58,7 +58,7 @@ st_julia() {
 unset OPENBLAS_CORETYPE OPENBLAS_L2_SIZE        # cloud containers set these to an older processor type, which changes last digits and speed
 export PATH=$JL/env/bin:\$PATH
 export JULIA_PKG_USE_CLI_GIT=true
-export JULIA_HEAP_SIZE_HINT=1500M GKSwstype=100
+export JULIA_HEAP_SIZE_HINT=\${JDYN_TEST_HEAP:-1500M} GKSwstype=100
 export DYNARE_SRC=$REF/dynare-7.2 JDYN_DYNARE_SRC=$REF/dynare-7.2
 export DYNARE_PREPROCESSOR=$REF/pp-standalone/src/dynare-preprocessor
 export JDYN_REF=$WORK/pydyn-latest/reference
