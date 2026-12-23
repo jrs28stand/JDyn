@@ -876,13 +876,10 @@ surprise_shocks(ob::Occbin) = surprise_shocks(ob.model)
 function surprise_shocks(m::Model)
     blocks = [st for st in get(m.options, "shock_paths", Any[]) if get(st, "surprise", false) == true]
     isempty(blocks) && throw(ModelError("the model has no shocks(surprise) block"))
-    last = maximum(Int(_numval(v["period2"])) for st in blocks for s in st["surprise_shocks"] for v in s["values"])
-    out = zeros(last, m.n_exo)
-    for st in blocks, s in st["surprise_shocks"], v in s["values"]
-        p1, p2 = Int(_numval(v["period1"])), Int(_numval(v["period2"]))
-        for (q1, q2, val) in _period_values(m, v["value"], p1, p2, "shocks(surprise): $(s["var"])")
-            out[q1:q2, m.ix[s["var"]]] .= val
-        end
+    used = [_shock_use(m, e, "surprise_shocks") for e in _shock_entries(m, "surprise_shocks")]
+    out = zeros(maximum(p2 for u in used for (_, p2, _) in u.runs; init=0), m.n_exo)
+    for u in used, (q1, q2, val) in u.runs
+        out[q1:q2, u.exo] .= val
     end
     cols = [j for j in 1:m.n_exo if any(!iszero, out[:, j])]
     out[:, cols], cols

@@ -1,0 +1,17 @@
+var yy_; varexo ee_; parameters rho_; rho_=0.5;
+model(linear); yy_=rho_*yy_(-1)+ee_; end;
+shocks; var ee_; stderr 1; end;
+stoch_simul(order=1, irf=0, noprint, nograph);
+x=[0 3 0; 5 0 7]; [i,j]=find(x); oo_.a=[i j]; [i,j,v]=find(x); oo_.b=[i j v]; k=find(x); oo_.c=k; oo_.d=find(x>4,1); [r,c]=find([0 1 0 1]); oo_.e=[r;c];
+[i,j]=find(zeros(2)); oo_.f=[size(i) size(j)]; oo_.g=find([0 0 1 1 1],2,'last');
+A=[3 1;2 4;1 9]; oo_.h=sort(A); oo_.i=sort(A,2); [s1,p1]=sort(A,1,'descend'); oo_.j=[s1 p1]; oo_.k=sort(A(:))';
+oo_.l=sortrows(A); oo_.m=sortrows(A,2); oo_.n=sortrows(A,-1); [B,p]=sortrows([1 2;1 1;0 5],[1 -2]); oo_.o=[B p];
+[u,i1,j1]=unique([3 1 3 2 1]); oo_.p=u; oo_.q=i1; oo_.r=j1; [u,i1,j1]=unique([3;1;3]); oo_.s=[u' i1' j1'];
+u=unique([2 1 2;3 1 3]); oo_.t=u; [c,ia]=unique({'b','a','b'}); oo_.u=[numel(c) ia(:)']; c=unique({'z';'z';'a'}); oo_.v=[size(c) double([c{:}])];
+oo_.w=unique([1 2 1 3],'stable'); oo_.x=unique([1 2;1 2;3 4],'rows');
+oo_.y=ismember(3,[1 2 3]); [tf,loc]=ismember([1 5 2],[2 1 2]); oo_.z=[tf loc]; oo_.z1=ismember('a',{'a'}); [tf,loc]=ismember('b',{'a','b'}); oo_.z2=[tf loc];
+oo_.z3=cumsum([1 2;3 4]); oo_.z4=cumsum([1 2;3 4],2); oo_.z5=cumprod([1 2 3 4]); oo_.z6=any([0 0;0 1]); oo_.z7=all([1 1;0 1],2); oo_.z8=diff([1 4 9 16]); oo_.z9=diff([1 4 9 16],2);
+[m,i2]=max([3 9 2;8 1 7]); oo_.za=[m;i2]; [m,i2]=min([3 9 2;8 1 7],[],2); oo_.zb=[m i2]; oo_.zc=max([1 5 3],2); oo_.zd=mean([1 2;3 4]); oo_.ze=mean([1 2;3 4],2); oo_.zf=median([5 1 4 2]); oo_.zg=std([1 2 3 4]); oo_.zh=var([1 2;4 8]); oo_.zi=mode([1 2 2 3 3 3]);
+x=1:10; oo_.zj=x(mod(x,2)==0); x(x>5)=0; oo_.zk=x; x(logical([1 0 1]))=[]; oo_.zl=x; A=magic(4); oo_.zm=A(A>10)'; A(A>10)=-1; oo_.zn=A; oo_.zo=nnz(A<0); oo_.zp=A(:,any(A<0,1)); A(2,:)=[]; oo_.zq=A;
+oo_.zr=intersect([3 1 2],[2 3 4]); oo_.zs=union([3 1],[2 1]); oo_.zt=setdiff([5 1 3],[1]); [c,ia,ib]=intersect([3 1 2],[2 3 4]); oo_.zu=[c;ia(:)';ib(:)'];
+oo_.zv=fliplr([1 2 3]); oo_.zw=flipud([1;2]); oo_.zx=numel(histc([1 2 2 5],1:5)); oo_.zy=histc([1 2 2 5],1:5); oo_.zz=prod([1 2;3 4]);

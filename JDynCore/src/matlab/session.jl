@@ -105,6 +105,9 @@ function snapshot(M::HostM)
             haskey(M.results, f) && !haskey(s, f) && (s[f] = ret_(deepcopy(M.results[f])))
         end
     end
+    for f in _M_SHOCK_LISTS
+        s[f] = get_field(M, f)
+    end
     s
 end
 ret_(v) = v isa AbstractMatrix{Float64} ? ret(v) : v
@@ -114,6 +117,10 @@ function restore!(M::HostM, value)
     for f in keys(value)
         f in ("params", "Sigma_e") && continue
         v = value[f]
+        if f in _M_SHOCK_LISTS
+            _same_value(v, get_field(M, f)) || set_field!(M, f, v)
+            continue
+        end
         if f in ("H", "Correlation_matrix", "Correlation_matrix_ME")
             # fields set_all_parameters / set_parameters_locally write: JDyn keeps the declared covariance structure, so the value must be that one
             cv = peek_field(M, f)
@@ -138,10 +145,11 @@ function restore!(M::HostM, value)
     set_field!(M, "Sigma_e", value["Sigma_e"])
 end
 _m_result(M::HostM, name) = M.results !== nothing && name in ("osr", "lead_lag_incidence", "sigma_e_is_diagonal") && haskey(M.results, name)
-has_field(M::HostM, name) = _m_result(M, name) || name in field_names(M) || name in _M_COUNTS || (name in _M_SPARSE && haskey(M.h.model.raw, name)) || name in ("H", "Correlation_matrix_ME", "Correlation_matrix") ? true : (name in _M_HISTVAL && M.results !== nothing) ? true : _semi_has(M.h.model, name) ? true : throw(Unsupported("JDyn does not know whether M_ has a field '$name'", "results"))
+has_field(M::HostM, name) = name in _M_SHOCK_LISTS || _m_result(M, name) || name in field_names(M) || name in _M_COUNTS || (name in _M_SPARSE && haskey(M.h.model.raw, name)) || name in ("H", "Correlation_matrix_ME", "Correlation_matrix") ? true : (name in _M_HISTVAL && M.results !== nothing) ? true : _semi_has(M.h.model, name) ? true : throw(Unsupported("JDyn does not know whether M_ has a field '$name'", "results"))
 get_field(M::HostM, name) = peek_field(M, name)
 function peek_field(M::HostM, name; raw=false)
     h = M.h; m = h.model
+    name in _M_SHOCK_LISTS && return _shock_list(_shock_entries(m, name))
     if name == "params"
         if !isempty(h.tainted) && !raw
             bad = [m.param_names[i] for i in sort(collect(h.tainted))][1:min(end, 5)]
@@ -199,6 +207,7 @@ end
 function set_field!(M::HostM, name, value)
     h = M.h
     h.readonly && _unsup("a steady-state file or helper function writes to the global M_")
+    name in _M_SHOCK_LISTS && return _set_shock_list!(h.model, name, value)
     if name == "params"
         v = farr(value)
         n = length(h.params)
@@ -267,6 +276,8 @@ function assign_sub!(M::HostM, name, args, value)
         M.results[name] = assign_index(cur, args, value)
     elseif name == "H" && M.results !== nothing
         set_field!(M, "H", assign_index(me_H(h.model, h.model.varobs), args, value))
+    elseif name in _M_SHOCK_LISTS                        # M_.det_shocks(2) = []
+        set_field!(M, name, _sa_assign(peek_field(M, name), args, value))
     else
         _unsup("assignment to M_.$name is not supported")
     end
@@ -368,6 +379,7 @@ _live_names(O::HostOptions) = unique(vcat(collect(String, keys(_base_options(O))
 "Whether two MATLAB values are the same (NaN equals NaN)."
 function _same_value(x, y)
     x isa MStruct && y isa MStruct && return Set(keys(x)) == Set(keys(y)) && all(_same_value(x[k], y[k]) for k in keys(x))
+    x isa SArray && y isa SArray && return x.shape == y.shape && issetequal(x.names, y.names) && all(_same_value(p, q) for (p, q) in zip(x.items, y.items))
     x isa Cell && y isa Cell && return x.shape == y.shape && all(_same_value(p, q) for (p, q) in zip(x.items, y.items))
     (x isa AbstractArray) == (y isa AbstractArray) ? isequal(x, y) : false
 end

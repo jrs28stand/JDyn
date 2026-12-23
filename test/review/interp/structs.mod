@@ -1,0 +1,73 @@
+var yy_; varexo ee_; parameters rho_; rho_=0.5;
+model(linear); yy_=rho_*yy_(-1)+ee_; end;
+shocks; var ee_; stderr 1; end;
+stoch_simul(order=1, irf=0, noprint, nograph);
+s=struct('a',{1,2,3});
+oo_.a=size(s); t=s.a; oo_.b=t; oo_.c=[s.a]; c={s(2:3).a}; oo_.d=[0 c{:}];
+clear s; s(3).a=1; oo_.e=size(s); oo_.f=double(isempty(s(1).a));
+clear s; s(2,3).a=1; oo_.g=size(s);
+s=struct([]); s(2).b=1; oo_.h=size(s); f=fieldnames(s); oo_.i=double(f{1});
+s=struct('a',1); s(2).b=2; oo_.j=numel(fieldnames(s)); oo_.k=double(isempty(s(1).b));
+s=struct('a',{1,2,3}); s(2)=[]; oo_.l=[size(s) s.a];
+s(:)=[]; oo_.m=size(s);
+s=struct('a',1); s(1)=[]; oo_.n=size(s);
+s=struct('a',{1,2,3}); s(:,2)=[]; oo_.o=[size(s) s.a];
+s=struct('a',{1,2,3}); v=s(2:3); w=s([true false true]); oo_.p=[size(v) size(w) w.a];
+v=s'; u=v(2:3); r=v([1 2]'); oo_.q=[size(v) size(u) size(r) size(s([1;2]))];
+s(5)=struct('a',9); oo_.r=[size(s) isempty(s(4).a)];
+try; s(2)=struct('b',1); oo_.s=1; catch; oo_.s=2; end
+try; s(2)=5; oo_.t=1; catch; oo_.t=2; end
+try; s.a=5; oo_.u=1; catch; oo_.u=2; end
+try; q=s(9); oo_.v=1; catch; oo_.v=2; end
+try; y=s.a+1; oo_.w=1; catch; oo_.w=2; end
+try; t=[s, struct('b',1)]; oo_.x=1; catch; oo_.x=2; end
+s=struct('a',{1,2}); [p,q]=s.a; oo_.y=[p q];
+x=[struct('a',1,'b',2), struct('b',3,'a',4)]; f=fieldnames(x); oo_.z=[double([f{:}]) x(2).a x(2).b];
+oo_.z1=[size([s;s]) size([s s]) size([s, []]) size([struct([]), s]) size([struct([]), struct([])]) size([s; struct([])])];
+oo_.z2=[isstruct(s) numel(s) length(s) isempty(s) isfield(s,'a') isfield(s,{'a','b'})];
+oo_.z3=double(class(s));
+r=rmfield(s,'a'); oo_.z4=[size(r) numel(fieldnames(r))];
+o=orderfields(struct('b',{1,2},'a',{3,4})); f=fieldnames(o); oo_.z5=double([f{:}]);
+[o,p]=orderfields(struct('b',1,'c',2,'a',3)); oo_.z6=p;
+o=orderfields(struct('b',1,'c',2,'a',3),{'c','a','b'}); f=fieldnames(o); oo_.z7=double([f{:}]);
+o=orderfields(struct('b',1,'c',2,'a',3),[2 3 1]); f=fieldnames(o); oo_.z8=double([f{:}]);
+oo_.z9=[isequal(s,s) isequal(s,struct('a',{1,3})) isequal(s,s') isequal(struct('a',{}), struct([]))];
+c=cell2struct({1,2;3,4},{'x','y'},2); oo_.ca=[size(c) c(2).x c(2).y];
+c=cell2struct({1,2;3,4},{'x','y'},1); oo_.cb=[size(c) c(2).x c(2).y];
+dd2=struct2cell(s'); oo_.cc=size(dd2);
+k=0; for e1=s; k=10*k+e1.a; end; oo_.cd=k;
+k=0; for e1=s'; k=k+size(e1,1); end; oo_.ce=k;
+oo_.cf=arrayfun(@(e1) e1.a*2, s); oo_.cg=arrayfun(@(e1) e1.a*2, s');
+q=arrayfun(@(k) struct('n',k), 1:3); oo_.ch=[size(q) q.n];
+oo_.ci=arrayfun(@(e1) numel(e1), s);
+try; s(2).a(3).b=1; catch; s(2).a=[]; s(2).a(3).b=1; end; oo_.cj=[size(s(2).a) s(2).a(3).b]; 
+clear t2; t2.x(3).y(2)=5; oo_.ck=[size(t2) size(t2.x) t2.x(3).y];
+q=struct('a',{{1,2}}); oo_.cl=[size(q) numel(q.a)];
+s=struct('a',{1,2}); s(end+1).a=7; s(end).a=s(end).a+1; oo_.cm=[s.a];
+x=[]; x(2).f=1; oo_.cn=size(x);
+u=struct('a',1); u(2)=u; oo_.cp=size(u);
+u=[]; u=[u struct('a',1)]; oo_.cq=size(u);
+u=struct(); u(2)=struct(); oo_.cr=size(u);
+z=repmat(struct('a',1),2,3); oo_.cs=size(z);
+z=reshape(struct('a',{1,2,3,4}),2,2); oo_.ct=[size(z) z.a]; r=z(2,:); oo_.cu=[r.a size(z(:)) size(z(:,1)) z(2,2).a];
+s=struct('a',{1,2}); [s.a]=deal(7,8); oo_.cv=[s.a]; [s.b]=deal(0); oo_.cw=[s.b];
+c={1,2}; [s(1:2).a]=c{:}; oo_.cx=[s.a]; c=cell(1,2); [c{:}]=s.a; oo_.cy=[c{:}]; c={}; [c{1:3}]=deal(4); oo_.cz=[c{:}];
+x=struct('a',{1,2}); y=x; y(1).a=9; oo_.da=[x(1).a y(1).a];
+c={x}; oo_.db=[size(c{1}) c{1}(2).a];
+d.s(3).v=1; d.s(2)=[]; oo_.dc=[size(d.s) d.s(end).v];
+x=struct('a',{3,1,2}); [~,i]=sort([x.a]); y=x(i); oo_.dd=[y.a];
+x=struct('n',{'b','a'}); c={x.n}; [~,i]=sort(c); x=x(i); oo_.de=double([x.n]);
+x=struct('a',{1,2,3}); x=x([x.a]>1); oo_.df=[size(x) x.a];
+x=struct('a',{1,2,3}); x(logical([1 0 1]))=[]; oo_.dg=[size(x) x.a];
+x=struct('a',{}); x(end+1).a=2; oo_.dh=size(x);
+x=struct('a',1); x(1,2).a=3; x(2,1).a=4; oo_.di=[size(x) x.a];
+v=arrayfun(@(e1) e1, struct('a',{1,2})); oo_.dj=[size(v) v.a];
+c=cellfun(@(k) struct('n',k), {1,2}); oo_.dk=[size(c) c(2).n];
+s=struct('name',{'y','c'},'val',{1.5,2.5},'m',{[1 2],[3;4]});
+oo_.dl=sum([s.val]); oo_.dm=double([s.name]); names={s.name}; oo_.dn=find(strcmp(names,'c'));
+oo_.res=struct('k',{1,2},'v',{[1 2 3],'txt'});
+oo_.res(2).k=oo_.res(2).k+10; oo_.res(3).v=4; oo_.do=size(oo_.res);
+options_.mystuff(2).q=3; oo_.dp=[size(options_.mystuff) options_.mystuff(2).q];
+save('tmp_s.mat','s'); L=load('tmp_s.mat'); oo_.dq=[size(L.s) L.s.val]; oo_.dr1=double([L.s.name]);
+s=[]; load tmp_s.mat; oo_.ds=[numel(s) s(2).m'];
+results=struct([]); for r1=[0.1 0.5]; n=numel(results)+1; results(n).rho=r1; results(n).v=1/(1-r1^2); end; oo_.dt=[[results.rho];[results.v]];

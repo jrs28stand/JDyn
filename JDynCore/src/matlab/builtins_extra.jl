@@ -176,12 +176,18 @@ function _mapfun(I, who, a, nout, items_of, shape_of)
     for k in 1:nres
         if uniform
             vals = res[k]
+            if !isempty(vals) && all(v -> v isa MStruct, vals)                  # Octave joins 1x1 structs into a struct array
+                names = vals[1]._keys
+                all(v -> issetequal(v._keys, names), vals) || merr("cat: field names mismatch in concatenating structs")
+                push!(outs, _sarray(names, MStruct[_sa_conform(v, names) for v in vals], shape))
+                continue
+            end
             all(v -> (v isa Real) || (v isa AbstractMatrix{<:Real} && length(v) == 1), vals) ||
                 merr("$who: all values must be scalars when UniformOutput = true; use the 'UniformOutput', false option")
             sc = Any[v isa Real ? v : v[1] for v in vals]
             allb = !isempty(sc) && all(v -> v isa Bool, sc)
             M = allb ? Matrix{Bool}(reshape(Bool[v for v in sc], shape)) : Matrix{Float64}(reshape(Float64[v for v in sc], shape))
-            push!(outs, M)
+            push!(outs, ret(M))
         else
             push!(outs, Cell(Any[res[k]...], shape))
         end
@@ -193,9 +199,9 @@ bi!("cellfun") do I, a, nout
 end
 bi!("arrayfun") do I, a, nout
     _mapfun(I, "arrayfun", a, nout,
-            x -> x isa Cell ? [Cell(Any[i], (1, 1)) for i in x.items] : is_num(x) ? Any[ret(fill(m, 1, 1)) for m in arr(x)] :
+            x -> x isa SArray ? x.items : x isa MStruct ? Any[x] : x isa Cell ? [Cell(Any[i], (1, 1)) for i in x.items] : is_num(x) ? Any[ret(fill(m, 1, 1)) for m in arr(x)] :
                  _unsup("arrayfun over a $(mclass(x))"),
-            x -> x isa Cell ? x.shape : is_num(x) ? size(arr(x)) : (1, 1))
+            x -> x isa Cell || x isa SArray ? x.shape : is_num(x) ? size(arr(x)) : (1, 1))
 end
 bi!("struct2cell") do I, a, nout
     _nargs(a, 1, 1, "struct2cell")
@@ -203,19 +209,6 @@ bi!("struct2cell") do I, a, nout
     s isa MStruct || merr("struct2cell: argument must be of type structure")
     s._kind === nothing || _snapshot_field_names(s)
     Cell(Any[s[k] for k in s._keys], (length(s._keys), 1))
-end
-bi!("cell2struct") do I, a, nout
-    _nargs(a, 2, 3, "cell2struct")
-    c = a[1] isa Cell ? a[1] : merr("cell2struct: argument CELL must be of type cell array")
-    names = a[2] isa Cell ? String[_str(x, "cell2struct") for x in a[2].items] : a[2] isa AbstractString ? [String(a[2])] :
-            merr("cell2struct: FIELDS must be a cell array of strings or a character matrix")
-    dim = length(a) == 3 ? Int(scalar(a[3], "cell2struct")) : 1
-    dim in (1, 2) || merr("cell2struct: DIM must be a valid dimension")
-    c.shape[dim] == length(names) || merr("cell2struct: number of FIELDS does not match dimension")
-    c.shape[3-dim] == 1 || _unsup("struct arrays")
-    s = MStruct()
-    for (k, v) in zip(names, c.items); s[k] = v; end
-    s
 end
 bi!("struct2array") do I, a, nout       # Dynare's matlab/missing/struct2array: vertcat of vec() of the fields
     _nargs(a, 1, 1, "struct2array")
@@ -252,6 +245,9 @@ bi!("isequaln") do I, a, nout
         end
         if x isa Cell || y isa Cell
             return x isa Cell && y isa Cell && x.shape == y.shape && all(same(p, q) for (p, q) in zip(x.items, y.items))
+        end
+        if x isa SArray || y isa SArray
+            return x isa SArray && y isa SArray && x.shape == y.shape && issetequal(x.names, y.names) && all(same(p, q) for (p, q) in zip(x.items, y.items))
         end
         if x isa MStruct || y isa MStruct
             return x isa MStruct && y isa MStruct && Set(keys(x)) == Set(keys(y)) && all(same(x[k], y[k]) for k in keys(x))
@@ -383,6 +379,14 @@ _mat_value(v::AbstractArray) = Cell(Any[_mat_value(x) for x in vec(v)], ndims(v)
 # complex values are kept as oo_.dr.eigval holds them (a struct read from a file may carry them along); arithmetic on them stays refused
 _mat_value(v::Complex) = iszero(imag(v)) ? Float64(real(v)) : fill(ComplexF64(v), 1, 1)
 _mat_value(v::AbstractVecOrMat{<:Complex}) = all(iszero ∘ imag, v) ? _mat_value(real.(v)) : Matrix{ComplexF64}(reshape(v, size(v, 1), size(v, 2)))
+function _mat_value(v::MAT.MatlabStructArray)
+    names = String[string(k) for k in v.names]
+    isempty(names) && throw(Unsupported("load: a struct array without fields", "file"))
+    shape = size(v.values[1])
+    length(shape) == 2 || throw(Unsupported("load: a struct array with more than two dimensions", "file"))
+    n = prod(shape)
+    _sarray(names, MStruct[MStruct(copy(names), Dict{String,Any}(k => _mat_value(v.values[f][i]) for (f, k) in enumerate(names)), nothing) for i in 1:n], shape)
+end
 _mat_value(v) = throw(Unsupported("load: a value of class $(typeof(v)) in the MAT-file", "file"))
 
 "`s = load(file)`: the variables of a MAT-file as a struct, or the matrix of a text file of numbers."
@@ -504,6 +508,10 @@ function _to_mat(v::MStruct)
     # file can compare struct2array of a loaded struct with a live one) travels in a companion field that `_mat_value` strips
     length(d) > 1 && (d[_FIELD_ORDER_KEY] = Any[k for k in v._keys if haskey(d, k)])
     d
+end
+function _to_mat(v::SArray)
+    values = Matrix{Any}[reshape(Any[_to_mat(x[k]) for x in v.items], v.shape) for k in v.names]
+    MAT.MatlabStructArray(v.names, values)
 end
 function _to_mat(v::Cell)
     a = Array{Any}(undef, v.shape...)

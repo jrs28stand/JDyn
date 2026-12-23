@@ -1158,17 +1158,7 @@ function occbin_solver!(ws::DynareWorkspace; options...)
     occ = get(ws.oo_, "occbin", MStruct())
     occ.simul = sim
     r.news === nothing || (occ.news = _news_struct(r.news))
-    # occbin.unpack_simulations.m: the simulations by variable name (and the shocks used)
-    lin, pw, sss = MStruct(), MStruct(), MStruct()
-    for (i, v) in enumerate(ws.model.endo_names)
-        lin[v] = _col(r.linear[:, i]); pw[v] = _col(r.piecewise[:, i]); sss[v] = Float64(r.ys[i])
-    end
-    occ.endo_linear = lin; occ.endo_piecewise = pw; occ.endo_ss = sss
-    ex = MStruct()
-    for (j, p) in enumerate(r.exo_pos)
-        j <= size(r.shocks, 2) && (ex[ws.model.exo_names[j]] = _col(r.shocks[:, j]))
-    end
-    occ.exo = ex
+    # oo_.occbin.endo_piecewise, ... are not set here: Dynare sets them only when the file calls occbin.unpack_simulations
     isempty(dobc) || _obc_occbin_solver_extras!(occ, ob, r, dobc)
     ws.oo_.occbin = occ
     ws

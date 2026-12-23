@@ -198,7 +198,7 @@ end
 @node BadExpr text why
 
 @node ExprStmt e text
-@node Assign targets rhs text
+@node Assign targets rhs list text     # list: written `[...] = rhs`
 @node IfS clauses orelse text
 @node ForS var e body text
 @node WhileS cond body text
@@ -903,14 +903,14 @@ function simple(p::Parser)
                 pop!(p.in_mat)
             end
             p.i += 2
-            return Assign(targets, pexpr(p), nothing)
+            return Assign(targets, pexpr(p), true, nothing)
         end
     end
     e = pexpr(p)
     if is_op(p, "=")
         _check_lvalue(e)
         p.i += 1
-        return Assign(Any[e], pexpr(p), nothing)
+        return Assign(Any[e], pexpr(p), false, nothing)
     end
     ExprStmt(e, nothing)
 end

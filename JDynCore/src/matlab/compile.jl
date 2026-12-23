@@ -199,6 +199,9 @@ function carglist(argnodes, c::CCtx)::Function
     for a in argnodes
         if a isa ColonAll
             push!(kinds, 1); push!(cls, (I, sc) -> nothing); push!(nodes, a)
+        elseif a isa FieldE                       # a comma-separated list when its base is a struct array
+            _fb!(c, a)
+            push!(kinds, 3); push!(cls, (I, sc) -> nothing); push!(nodes, a)
         elseif a isa IndexE && a.brace
             _fb!(c, a)
             push!(kinds, 2); push!(cls, (I, sc) -> nothing); push!(nodes, a)
@@ -215,6 +218,8 @@ function carglist(argnodes, c::CCtx)::Function
                 push!(out, cls[i](I, sc))
             elseif k == 1
                 push!(out, ":")
+            elseif k == 3
+                push_field!(out, I, nodes[i], sc)
             else
                 append!(out, ev_list(I, nodes[i], sc))
             end
@@ -286,6 +291,12 @@ function cmulti(n, c::CCtx)::Function
     elseif n isa IndexE && !n.brace
         _fb!(c, n)
         return (I, sc, nargout) -> ev_multi(I, n, sc, nargout)
+    elseif n isa FieldE
+        _fb!(c, n)
+        return (I, sc, nargout) -> ev_list(I, n, sc)
+    elseif n isa IndexE && n.brace
+        ce = cx(n, c)
+        return (I, sc, nargout) -> nargout > 1 ? ev_list(I, n, sc) : Any[ce(I, sc)]
     elseif n isa Id
         name = n.name
         ce = cx(n, c)
@@ -303,7 +314,7 @@ end
 
 # ---------------------------------------------------------------------- statements
 function cstmt(s, c::CCtx)::Function
-    if s isa Assign && length(s.targets) == 1
+    if s isa Assign && length(s.targets) == 1 && !s.list
         tg = s.targets[1]
         rhs = s.rhs
         if rhs isa MatrixLit && isempty(rhs.rows) && tg isa IndexE && !tg.brace
@@ -333,13 +344,14 @@ function cstmt(s, c::CCtx)::Function
         end
     elseif s isa Assign
         _nat!(c)
-        tgs = s.targets
+        targets = s.targets
         cm = cmulti(s.rhs, c)
-        nt = length(tgs)
-        last = something(findlast(x -> x !== nothing, tgs), 0)
+        cs = any(_cs_target, targets)
         return function (I, sc)
             tick(I)
-            vals = cm(I, sc, nt)
+            tgs = cs ? _expand_targets(I, targets, sc) : targets
+            last = something(findlast(x -> x !== nothing, tgs), 0)
+            vals = cm(I, sc, length(tgs))
             length(vals) < last && merr("the right-hand side returns $(length(vals)) value(s), $last requested")
             for (x, v) in zip(tgs, vals)
                 x === nothing || assign_to(I, x, v, sc)
@@ -487,6 +499,7 @@ function _beq(a::AbstractArray, b::AbstractArray)
 end
 _beq(a::Cell, b::Cell) = a.shape == b.shape && length(a.items) == length(b.items) && all(_beq(x, y) for (x, y) in zip(a.items, b.items))
 _beq(a::MStruct, b::MStruct) = a === b || (a._keys == b._keys && _beq(a._vals, b._vals))
+_beq(a::SArray, b::SArray) = a === b || (a.shape == b.shape && a.names == b.names && all(_beq(x, y) for (x, y) in zip(a.items, b.items)))
 _beq(a::Handle, b::Handle) = a.body === b.body && a.name == b.name
 _beq(a, b) = typeof(a) == typeof(b) && (a === b || (try; isequal(a, b); catch; false; end))
 function _beq(a::Dict, b::Dict)

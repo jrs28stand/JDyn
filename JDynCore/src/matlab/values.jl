@@ -130,6 +130,24 @@ function Base.show(io::IO, ::MIME"text/plain", s::MStruct)
 end
 Base.show(io::IO, s::MStruct) = print(io, "struct(", join(getfield(s, :_keys), ", "), ")")
 
+"""
+A struct array of any size but 1x1 (a 1x1 struct array is an `MStruct`): the common field names in order and the elements in column-major order, each
+an `MStruct` with exactly those fields. Like the other values it is never changed in place (src/matlab/sarray.jl).
+"""
+struct SArray
+    names::Vector{String}
+    items::Vector{MStruct}
+    shape::Tuple{Int,Int}
+end
+"Julia code reads struct arrays like a vector: `M_.det_shocks[2].value`."
+Base.getindex(s::SArray, i::Integer) = s.items[i]
+Base.length(s::SArray) = length(s.items)
+Base.size(s::SArray) = s.shape
+Base.iterate(s::SArray, st=1) = st > length(s.items) ? nothing : (s.items[st], st + 1)
+Base.eltype(::Type{SArray}) = MStruct
+Base.lastindex(s::SArray) = length(s.items)
+Base.show(io::IO, s::SArray) = print(io, s.shape[1], "x", s.shape[2], " struct array(", join(s.names, ", "), ")")
+
 # cells index and iterate like Julia vectors (column-major), e.g. M_.endo_names[1]
 Base.getindex(c::Cell, i::Integer) = c.items[i]
 Base.getindex(c::Cell, i::Integer, j::Integer) = c.items[(j - 1) * c.shape[1] + i]
@@ -219,7 +237,7 @@ end
 function mclass(v)
     (v isa AbstractString || v isa CharMat) && return "char"
     v isa Cell && return "cell"
-    (v isa MStruct || v isa HostStruct) && return "struct"
+    (v isa MStruct || v isa SArray || v isa HostStruct) && return "struct"
     v isa Handle && return "function_handle"
     (v isa Bool || v isa AbstractArray{Bool}) && return "logical"
     "double"
@@ -231,6 +249,7 @@ function shape_of(v)
     is_nd(v) && _unsup("this operation on an array with more than two dimensions", "ndarray")
     v isa AbstractString && return isempty(v) ? (0, 0) : (1, length(v))
     v isa Cell && return v.shape
+    v isa SArray && return v.shape
     v isa Tainted && arr(v)
     (1, 1)
 end
@@ -397,9 +416,11 @@ function mtranspose(a)
     if a isa AbstractString && length(a) > 1
         return _cm_mk(permutedims(reshape(_chars(a), 1, :)))
     end
+    a isa SArray && return _sa_transpose(a)
     if a isa Cell
-        (1 in a.shape || isempty(a.items)) || _unsup("transpose of a cell matrix")
-        return Cell(a.items, (a.shape[2], a.shape[1]))
+        (1 in a.shape || isempty(a.items)) && return Cell(a.items, (a.shape[2], a.shape[1]))
+        p = permutedims(reshape(collect(1:length(a.items)), a.shape))
+        return Cell(Any[a.items[i] for i in vec(p)], size(p))
     end
     a
 end
@@ -503,6 +524,8 @@ function mhcat(vals)
     any(v -> v isa MObject, vals) && return obj_cat(vals, 2)
     any(v -> v isa CharMat, vals) && return _cm_cat(vals, 2)
     any(is_nd, vals) && return _nd_hvcat(vals, 2)
+    any(v -> v isa MStruct || v isa SArray, vals) && !any(v -> v isa Cell, vals) && return _sa_cat(vals, 2)
+    any(v -> v isa Cell, vals) && return _cell_cat(vals, 2)
     nz = [v for v in vals if !_is00(v)]
     isempty(nz) && return zeros(0, 0)
     if length(nz) == 1
@@ -526,22 +549,15 @@ function mhcat(vals)
         all(v -> v isa AbstractString, vals) && return join(vals)
         _unsup("concatenation of char arrays with numbers")
     end
-    items = Any[]
-    for v in vals
-        if v isa Cell
-            v.shape[1] > 1 && _unsup("horizontal concatenation of cell columns")
-            append!(items, v.items)
-        else
-            push!(items, v)
-        end
-    end
-    Cell(items, (1, length(items)))
+    Cell(Any[vals...], (1, length(vals)))
 end
 
 function mvcat(vals)
     any(v -> v isa MObject, vals) && return obj_cat(vals, 1)
     any(v -> v isa CharMat, vals) && return _cm_cat(vals, 1)
     any(is_nd, vals) && return _nd_hvcat(vals, 1)
+    any(v -> v isa MStruct || v isa SArray, vals) && !any(v -> v isa Cell, vals) && return _sa_cat(vals, 1)
+    any(v -> v isa Cell, vals) && return _cell_cat(vals, 1)
     nz = [v for v in vals if !_is00(v)]
     isempty(nz) && return zeros(0, 0)
     if length(nz) == 1
@@ -563,18 +579,25 @@ function mvcat(vals)
     isempty(vals) && return zeros(0, 0)
     length(vals) == 1 && return vals[1]
     all(v -> v isa AbstractString, vals) && return _cm_cat(vals, 1)
-    any(v -> v isa Cell, vals) && (vals = Any[v isa AbstractString ? Cell(Any[String(v)], (1, 1)) : v for v in vals])          # [c; 'text'] appends a cell
-    any(v -> v isa AbstractString, vals) && _unsup("vertical concatenation of char arrays with other values")
-    items = Any[]
+    _unsup("vertical concatenation of char arrays with other values")
+end
+
+"`[a, b]` / `[a; b]` with a cell array among the operands: the others are one cell each."
+function _cell_cat(vals, dim)
+    parts = Matrix{Float64}[]
+    pool = Any[]
     for v in vals
-        if v isa Cell
-            v.shape[2] > 1 && _unsup("vertical concatenation of cell rows")
-            append!(items, v.items)
-        else
-            push!(items, v)
-        end
+        v isa Cell || !_isempty_val(v) || continue
+        v isa CharMat && _unsup("concatenation of a char matrix with a cell array")
+        c = v isa Cell ? v : Cell(Any[v], (1, 1))
+        isempty(c.items) && continue
+        push!(parts, _sa_positions(c.shape, length(pool)))
+        append!(pool, c.items)
     end
-    Cell(items, (length(items), 1))
+    isempty(parts) && return Cell(Any[], (0, 0))
+    keep, _ = _cat_parts(parts, dim, dim == 1 ? "vertical" : "horizontal")
+    p = reduce(dim == 1 ? vcat : hcat, keep)
+    Cell(Any[pool[Int(k)] for k in vec(p)], size(p))
 end
 
 # ---------------------------------------------------------------------- indexing
@@ -626,8 +649,10 @@ function mindex(v, args)
         size(sub, 1) > 1 && return _cm_mk(sub)
         return String([Char(Int(c)) for c in vec(sub)])
     end
+    v isa SArray && return _sa_index(v, args)
     if v isa MStruct || v isa Handle || v isa HostStruct
         all(x -> x isa Real && x == 1, args) && return v
+        v isa MStruct && v._kind === nothing && return _sa_index(SArray(v._keys, MStruct[v], (1, 1)), args)
         _unsup("indexing a struct or function handle")
     end
     (is_nd(v) || length(args) > 2 || any(is_nd, args)) && return nd_index(v, args)
@@ -687,10 +712,11 @@ end
 function assign_index(@nospecialize(v), @nospecialize(args), @nospecialize(rhs))
     v isa Tainted && arr(v)
     if v isa Cell || rhs isa Cell
-        if rhs isa Cell && (v === nothing || v isa Cell) && length(args) == 1 && length(rhs.items) == 1
+        # an index of one element: as `c{k} = x` (also for a scalar subscript held as a 1x1)
+        if rhs isa Cell && (v === nothing || v isa Cell) && length(args) == 1 && args[1] isa Float64 && length(rhs.items) == 1
             return assign_brace(v, args, rhs.items[1])
         end
-        _unsup("'()' assignment with cell arrays")
+        return _cell_assign(v, args, rhs)
     end
     if v isa CharMat
         (rhs isa AbstractString || rhs isa CharMat || rhs isa Real || (rhs isa AbstractMatrix && !(rhs isa AbstractMatrix{Bool}))) ||
@@ -815,6 +841,26 @@ function assign_index(@nospecialize(v), @nospecialize(args), @nospecialize(rhs))
         return ret(a)
     end
     _unsup("arrays with more than two dimensions")
+end
+
+"`c(args) = rhs` for cell arrays: the elements move as the positions of a numeric array would."
+function _cell_assign(v, args, rhs)
+    blank = v === nothing || (v isa AbstractMatrix && size(v) == (0, 0))
+    (v isa Cell || blank) || _unsup("'()' assignment of a cell array into a $(mclass(v))")
+    items, shape = blank ? (Any[], (0, 0)) : (v.items, v.shape)
+    a = blank ? zeros(0, 0) : _sa_positions(shape)
+    take(pool, p) = (q = arr(p); is_nd(p) && _unsup("cell arrays with more than two dimensions");
+                     Cell(Any[k == 0 ? zeros(0, 0) : pool[Int(k)] for k in vec(q)], size(q)))
+    if !(rhs isa Cell)
+        rhs isa AbstractMatrix && size(rhs) == (0, 0) || _unsup("'()' assignment into a cell array of a value that is not a cell")
+        return take(items, assign_index(a, args, zeros(0, 0)))
+    end
+    if isempty(rhs.items)
+        sel = arr(assign_index(a, args, -1.0))
+        any(==(-1), sel) && merr("=: nonconformant arguments")
+        return blank ? Cell(Any[], (0, 0)) : v
+    end
+    take(vcat(items, rhs.items), assign_index(a, args, _sa_positions(rhs.shape, length(items))))
 end
 
 function assign_brace(v, args, rhs)
