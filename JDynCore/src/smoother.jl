@@ -27,7 +27,7 @@ end
 Base.showerror(io::IO, e::SmootherError) = print(io, "SmootherError: ", e.msg)
 
 # ====================================================================== options
-const _SM_DEFAULTS = Dict{String,Any}("datafile" => nothing, "xls_sheet" => nothing, "xls_range" => nothing, "first_date" => nothing, "first_obs" => 1, "nobs" => nothing, "prefilter" => 0,
+const _SM_DEFAULTS = Dict{String,Any}("datafile" => nothing, "xls_sheet" => nothing, "xls_range" => nothing, "first_date" => nothing, "first_period" => nothing, "first_obs" => 1, "nobs" => nothing, "prefilter" => 0,
     "loglinear" => false, "logdata" => false, "presample" => 0, "diffuse_filter" => false, "lik_init" => 1,
     "kalman_algo" => 0, "kalman_tol" => 1e-10, "diffuse_kalman_tol" => 1e-6, "qz_criterium" => nothing,
     "filtered_vars" => false, "filter_step_ahead" => nothing, "filter_covariance" => false,
@@ -939,7 +939,7 @@ function _fis_state(m::Model, state_var, ys, params, loglinear)
     a
 end
 
-const _FROM_ESTIMATION = ("datafile", "first_date", "xls_sheet", "xls_range", "first_obs", "nobs", "prefilter", "loglinear", "logdata", "presample", "lik_init",
+const _FROM_ESTIMATION = ("datafile", "first_date", "first_period", "xls_sheet", "xls_range", "first_obs", "nobs", "prefilter", "loglinear", "logdata", "presample", "lik_init",
     "diffuse_filter", "kalman_algo", "kalman_tol", "diffuse_kalman_tol", "Harvey_scale_factor", "qz_criterium", "heteroskedastic_filter",
     "lyapunov_fp", "lyapunov_fixed_point_tol")
 
@@ -1116,6 +1116,7 @@ function _smooth_linear_body(m::Model, @nospecialize(data), @nospecialize(sol), 
         (first < 1 || nob < 1 || first - 1 + nob > size(raw, 1)) &&
             throw(SmootherError("first_obs=$first, nobs=$nob do not fit the $(size(raw, 1)) observations in the data"))
         obs = raw[first:first+nob-1, :]
+        first = _first_period(opts)            # from here on: what the trends and the periods of heteroskedastic_shocks count from
     end
     smpl = size(obs, 1)
     obs_const = const_all[mf]

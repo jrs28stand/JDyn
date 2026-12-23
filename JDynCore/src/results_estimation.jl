@@ -148,6 +148,8 @@ function _apply_dataset!(ws, kw)
     nobs_ds !== nothing && first - 1 + (nobs === nothing ? nobs_ds - first + 1 : nobs) > nobs_ds &&
         throw(EstimationError("makedataset: last_obs cannot be greater than the last date in the dataset"))
     kw[:first_obs] = first
+    fo = _optf(ws, "first_obs", NaN)                 # options_.first_obs, which this command does not write: the origin of trends and periods
+    kw[:first_period] = fo isa Real && !isnan(fo) ? Int(fo) : 1
     start === nothing || (kw[:first_date] = (start[1], start[2] + first - 1))
     nobs === nothing ? delete!(kw, :nobs) : (kw[:nobs] = nobs)
     nothing
@@ -216,7 +218,7 @@ function _smoother_kwargs(ws; full::Bool)
             ds = Dict{Symbol,Any}()
             haskey(kw, :datafile) && (ds[:datafile] = kw[:datafile])
             _apply_dataset!(ws, ds)
-            for k in (:data, :datafile, :first_obs, :xls_sheet, :xls_range)
+            for k in (:data, :datafile, :first_obs, :first_period, :first_date, :xls_sheet, :xls_range)
                 haskey(ds, k) && (kw[k] = ds[k])
             end
             haskey(ds, :nobs) ? (kw[:nobs] = ds[:nobs]) : delete!(kw, :nobs)

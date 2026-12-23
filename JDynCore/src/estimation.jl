@@ -611,7 +611,7 @@ const _COSMETIC_EST = Set(["nograph", "nodisplay", "graph_format", "TeX", "tex",
     "mode_check.neighbourhood_size", "mode_check.symmetric_plots",
     "noconstant"])                       # no effect in Dynare 7.2: dynare_estimation_init.m sets options_.noconstant = 0 in every case
 # options the code acts on
-const _HONOURED_EST = Set(["datafile", "xls_sheet", "xls_range", "first_date", "first_obs", "nobs", "loglinear", "logdata", "prefilter", "presample", "lik_init",
+const _HONOURED_EST = Set(["first_period", "datafile", "xls_sheet", "xls_range", "first_date", "first_obs", "nobs", "loglinear", "logdata", "prefilter", "presample", "lik_init",
     "diffuse_filter", "kalman_algo", "kalman_tol", "diffuse_kalman_tol", "riccati_tol", "prior_trunc", "mode_compute", "mh_replic",
     "mh_nblck", "mh_jscale", "mh_drop", "mh_init_scale_factor", "order", "use_univariate_filters_if_singularity_is_detected",
     "rescale_prediction_error_covariance", "cova_compute", "mh_conf_sig", "optim_opt", "gstep", "Harvey_scale_factor",
@@ -1323,12 +1323,18 @@ function _setup_trends!(est::Estimation)
     end
 end
 
+"""
+Number of the first observation used, as the trends and the periods of heteroskedastic_shocks count them: options_.first_obs, which the
+`data` command (where the sample starts at another observation) leaves at 1.
+"""
+_first_period(o) = (v = get(o, "first_period", nothing); Int(v === nothing ? o["first_obs"] : v))
+
 function _trend(est::Estimation, params, nobs)
     est.trend_expr === nothing && return nothing
     m = est.model
     locals = Dict{String,Float64}(zip(m.param_names, params))
     coeff = Float64[e === nothing ? 0.0 : Float64(_value(m, e; locals=locals)) for e in est.trend_expr]
-    first = Int(est.options["first_obs"])
+    first = _first_period(est.options)
     add = coeff * collect(Float64, first:first+nobs-1)'
     est.options["prefilter"] != 0 && (add = add .- sum(add; dims=2) ./ nobs)
     add
@@ -1612,7 +1618,7 @@ function _dsge_likelihood_body(est::Estimation, theta::AbstractVector; bounds=(e
     QQ = oct ? omtimes(omtimes(R, Q), R; tb=true) : R * Q * R'
     # heteroskedastic_filter (src/heteroskedastic.jl): the path of R Q_t R'; the initial covariance and the diffuse setup use the constant QQ
     het = _est_flag(o["heteroskedastic_filter"])
-    Qvec = het ? heteroskedastic_qvec(Q, heteroskedastic_arrays(est.model, est.nobs, Int(o["first_obs"]); first_date=get(o, "first_date", nothing))...) : nothing
+    Qvec = het ? heteroskedastic_qvec(Q, heteroskedastic_arrays(est.model, est.nobs, _first_period(o); first_date=get(o, "first_date", nothing))...) : nothing
     QQf = het ? heteroskedastic_rqr(R, Qvec) : QQ
     a = zeros(mm)
     # filter_initial_state (set_Kalman_starting_values.m): the prescribed period-0 state a0 enters the likelihood as the first prediction T a0
