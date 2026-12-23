@@ -218,7 +218,7 @@ osr(order=1, analytic_derivation, silent_optimizer);
 """)
     prev = J.set_octave_exact!(false)
     try
-        m = with_logger(NullLogger()) do; JDyn.load(joinpath(d, "o.mod")); end
+        m = with_logger(NullLogger()) do; JDyn.load(joinpath(d, "o.mod"); output="second"); end
         pr = J.OSRProblem(m, ["g"], 1; analytic=true)
         loss(gg) = (1 + 0.1gg^2) / (1 - (0.8 + 0.5gg)^2)      # closed form
         for gg in (-0.5, -1.0, -1.5)

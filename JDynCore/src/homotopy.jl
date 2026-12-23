@@ -20,6 +20,9 @@ struct _HomRow
     final::Float64
 end
 
+"The exogenous values in force at a `steady`: those of the last initval or endval block, also for a model that is only loaded."
+_hom_exo(m::Model) = Float64[get(m.oo, v, get(m.initval, v, 0.0)) for v in m.exo_names]
+
 "The rows of Dynare's `options_.homotopy_values` (plus those `from_initval_to_endval` adds, one per exogenous variable not listed)."
 function _homotopy_rows(m::Model, initial_exo=nothing)
     rows = _HomRow[]
@@ -33,7 +36,7 @@ function _homotopy_rows(m::Model, initial_exo=nothing)
     if get(m.options, "homotopy_from_initval_to_endval", false) == true
         ini = initial_exo !== nothing ? initial_exo : isempty(m.endval) ? nothing : Float64[get(m.initval, nm, 0.0) for nm in m.exo_names]
         ini === nothing && throw(ModelError("HOMOTOPY_SETUP: the from_initval_to_endval option cannot be used without an endval block"))
-        fin = exo_steady(m)
+        fin = _hom_exo(m)
         listed = Set(r.idx for r in rows if !r.isparam)
         for (i, nm) in enumerate(m.exo_names)
             i in listed || push!(rows, _HomRow(nm, false, i, ini[i], fin[i]))
@@ -202,7 +205,7 @@ function _steady_homotopy!(m::Model, opts; initial_exo=nothing)
     rows = _homotopy_rows(m, initial_exo)
     m.session !== nothing && m.session.pending !== nothing && resolve!(m.session)     # a previous steady statement: its result is the starting point
     ys0 = Float64[get(m.oo, v, 0.0) for v in m.endo_names]
-    S = _HomState(m, copy(m.params), vcat(exo_steady(m), exo_det_steady(m)), ys0, NamedTuple[])
+    S = _HomState(m, copy(m.params), vcat(_hom_exo(m), exo_det_steady(m)), ys0, NamedTuple[])
     code = mode == 1 ? _homotopy1!(S, rows, steps) : mode == 2 ? _homotopy2!(S, rows, steps) : _homotopy3!(S, rows, steps)
     m.cache[:homotopy_log] = S.log
     if code != 0

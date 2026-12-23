@@ -2,7 +2,7 @@
 # with first_obs=1971Q1 and set_time(1970Q3): the mode (alp 0.3570877) was reproduced to 2e-5 (docs/GAPS_PROGRESS.md).
 using Test
 import JDyn
-ws(state) = (state=state, model=(mod_dir=joinpath(@__DIR__, "ref_gaps", "data"),))
+ws(state) = (state=state, options_=JDyn.MStruct(), model=(mod_dir=joinpath(@__DIR__, "ref_gaps", "data"),))
 @testset "data command dates" begin
     kw = Dict{Symbol,Any}(); st = Dict{Symbol,Any}(:dataset => Dict{String,Any}("file" => "fsdat_simul.m", "first_obs" => "dates('1971Q1')", "nobs" => 40),
                                                     :set_time => "dates('1970Q3')")

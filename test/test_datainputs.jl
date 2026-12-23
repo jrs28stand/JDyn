@@ -75,7 +75,7 @@ end
     ds.data = [1.0 10.0; 2.0 20.0; 3.0 30.0; 4.0 40.0; 5.0 50.0]; ds.name = ["a", "b"]; ds.tex = ["a", "b"]; ds.ops = ["", ""]
     ds.dates = JDyn.MDates(4, [8001.0 + k for k in 0:4])       # quarters from 2000Q1
     sc.vars["ts"] = ds; sc.vars["notds"] = 3.0
-    mk(state) = (state=state, model=(mod_dir=_DI, session=(sc=sc,)))
+    mk(state) = (state=state, options_=JDyn.MStruct(), model=(mod_dir=_DI, session=(sc=sc,)))
     kw = Dict{Symbol,Any}()
     JDyn._apply_dataset!(mk(Dict{Symbol,Any}(:dataset => Dict{String,Any}("series" => "ts", "first_obs" => "2000Q3", "last_obs" => "2001Q1"))), kw)
     @test kw[:first_obs] == 3 && kw[:nobs] == 3 && kw[:data]["b"] == [10.0, 20.0, 30.0, 40.0, 50.0]
