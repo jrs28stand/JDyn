@@ -787,9 +787,9 @@ Where Dynare 7.2 has what looks like a bug, JDyn gives the corrected result by d
 <a id="dynare-bug-check-calibrated-covariances-no-correlation"></a>
 ### `check-calibrated-covariances-no-correlation`: Calibrated shock covariances are dropped when only standard deviations are estimated
 
-- **Dynare 7.2** (check_for_calibrated_covariances.m, set_all_parameters.m): check_for_calibrated_covariances.m looks for the calibrated off-diagonal entries of M_.Sigma_e inside `if estim_params_.ncx` (the block that removes the estimated correlations), whereas the measurement-error entries are looked for after the matching `if estim_params_.ncn` block, whatever ncn is. With only standard deviations estimated, set_all_parameters.m rebuilds Sigma_e from the standard deviations and M_.Correlation_matrix (which only `corr` statements set) and drops the covariances that were calibrated another way (`var e, u = 0.06;`).
+- **Dynare 7.2** (check_for_calibrated_covariances.m, set_all_parameters.m, set_parameters_locally.m): check_for_calibrated_covariances.m looks for the calibrated off-diagonal entries of M_.Sigma_e inside `if estim_params_.ncx` (the block that removes the estimated correlations), whereas the measurement-error entries are looked for after the matching `if estim_params_.ncn` block, whatever ncn is. With only standard deviations estimated, set_all_parameters.m rebuilds Sigma_e from the standard deviations and M_.Correlation_matrix (which only `corr` statements set) and drops the covariances that were calibrated another way (`var e, u = 0.06;`). With neither standard deviations nor correlations estimated the likelihood has these covariances, but set_parameters_locally.m drops them at the draws of the posterior and prior moments and of the posterior IRFs.
 - **JDyn by default**: keeps their value (the warning fires only when such a covariance exists).
-- **Evidence**: Dynare 7.2 source; test/test_ports6.jl (both modes).
+- **Evidence**: Dynare 7.2 source; test/test_ports6.jl, test/test_bugs4_est.jl (both modes).
 - **Switch**: `replicate_dynare_bugs=true` reproduces Dynare; `false` (the default) corrects it.
 
 <a id="dynare-bug-dsge-var-sample-size"></a>
@@ -920,6 +920,119 @@ Where Dynare 7.2 has what looks like a bug, JDyn gives the corrected result by d
 - **Evidence**: source reading, Octave 8.4 run of a model that is indeterminate at the initial parameters (test/test_r6.jl, test/test_m1.jl); pydyn bug id of the same name.
 - **Switch**: `replicate_dynare_bugs=true` reproduces Dynare; `false` (the default) corrects it.
 
+<a id="dynare-bug-inv-gamma2-shifted"></a>
+### `inv-gamma2-shifted`: Inverse gamma 2 prior with a shift: wrong mean and standard deviation
+
+- **Dynare 7.2** (distributions/inverse_gamma_specification.m (type 2)): inverse_gamma_specification.m computes the scale of an inverse gamma 2 prior as s = 2*mu*(1+mu2/sigma2), with the mean mu where the distance to the lower bound mu-lb is needed (nu, and both hyperparameters of the inverse gamma 1, use mu-lb): a prior with a third parameter (the shift) has another mean and another standard deviation than those asked for (1.0 and 0.3 for a mean of 0.6, a standard deviation of 0.1 and a shift of 0.4).
+- **JDyn by default**: s = 2*(mu-lb)*(1+mu2/sigma2): the prior has the mean and the standard deviation asked for.
+- **Evidence**: test/test_bugs4_est.jl (the moments of the prior; posterior mode and prior density equal Dynare's when replicated); Jacob's ruling, 23 Dec 2026. Same id as pydyn.
+- **Switch**: `replicate_dynare_bugs=true` reproduces Dynare; `false` (the default) corrects it.
+
+<a id="dynare-bug-diffuse-corr-me-double-h"></a>
+### `diffuse-corr-me-double-h`: Diffuse filter with correlated measurement errors: the errors are counted twice after a singular diffuse stage
+
+- **Dynare 7.2** (estimation/dsge_likelihood.m (case 3 of the initialisation; section 4)): dsge_likelihood.m (lik_init=3, kalman_algo 0 or 3): when the multivariate diffuse filter meets a singular matrix, the diffuse periods are redone by the univariate filter, which adds correlated measurement errors to the state vector (their covariance goes into Q). kalman_algo stays 3, so the periods after the diffuse stage go through the multivariate filter with the augmented system and still with H: the measurement errors enter the forecast-error variance twice.
+- **JDyn by default**: goes on with the univariate filter on the augmented system (as kalman_algo=4 does), where H is zero: the exact likelihood.
+- **Evidence**: test/test_bugs4_est.jl (corrected: equal to kalman_algo=4; replicated: Dynare's mode and log density, with and without missing observations); Jacob's ruling, 23 Dec 2026. Same id as pydyn.
+- **Switch**: `replicate_dynare_bugs=true` reproduces Dynare; `false` (the default) corrects it.
+
+<a id="dynare-bug-forecast-exo-det-order2-rows"></a>
+### `forecast-exo-det-order2-rows`: forecast with varexo_det at order 2: the mean paths belong to other variables
+
+- **Dynare 7.2** (stochastic_solver/simult_varexo_det.m, +forecasts/run.m): simult_varexo_det.m selects the rows of the listed variables (`y_=y_(ivar,:)`) in its order-1 branch only; at order 2 it returns the mean paths of all the variables in declaration order, and forecasts.run stores row i as the forecast of the i-th listed variable: oo_.forecast.Mean is another variable's path unless the list is the first declared variables in their order. The bands are those of the right variables.
+- **JDyn by default**: stores each variable's own path.
+- **Evidence**: test/test_bugs4_est.jl (replicated = Dynare's paths; corrected = the same forecast with the variables listed in declaration order); Jacob's ruling, 23 Dec 2026. Same id as pydyn.
+- **Switch**: `replicate_dynare_bugs=true` reproduces Dynare; `false` (the default) corrects it.
+
+<a id="dynare-bug-simulated-moments-me-columns"></a>
+### `simulated-moments-me-columns`: Simulated moments ignore measurement errors unless every observed variable has one
+
+- **Dynare 7.2** (moments/disp_moments.m): disp_moments.m tests `if ~all(M_.H==0)`: M_.H is a matrix, the test is a row vector, and `if` on a vector is true only when all its elements are. One observed variable without a measurement error is enough for the others' errors to be ignored: no oo_.variance_decomposition_ME (and no random numbers drawn for the errors).
+- **JDyn by default**: adds the measurement errors of the observed variables that have one.
+- **Evidence**: test/test_bugs4_est.jl (replicated = Dynare's oo_; corrected: the shares of the errors against the population values); Jacob's ruling, 23 Dec 2026. Same id as pydyn.
+- **Switch**: `replicate_dynare_bugs=true` reproduces Dynare; `false` (the default) corrects it.
+
+<a id="dynare-bug-stale-sigma-e-diagonal"></a>
+### `stale-sigma-e-diagonal`: Conditional variance decomposition: the covariance of the shocks is dropped when M_.sigma_e_is_diagonal is out of date
+
+- **Dynare 7.2** (moments/conditional_variance_decomposition.m, estimation/dynare_estimation_1.m (lines 139-143)): conditional_variance_decomposition.m uses only the variances of the shocks when M_.sigma_e_is_diagonal is true. That flag is written by the `shocks` blocks and by the estimation command, not when a MATLAB line changes M_.Sigma_e; and the estimation command sets it from M_.Correlation_matrix, which a covariance (`var e, u = 0.05;`) does not fill. In both cases a covariance that is in M_.Sigma_e is left out of the conditional variance decomposition (while oo_.variance_decomposition uses it).
+- **JDyn by default**: looks at M_.Sigma_e itself.
+- **Evidence**: test/test_bugs4_est.jl (both settings; corrected = the decomposition with the covariance declared in the shocks block); Jacob's ruling, 23 Dec 2026. Same id as pydyn.
+- **Switch**: `replicate_dynare_bugs=true` reproduces Dynare; `false` (the default) corrects it.
+
+<a id="dynare-bug-reloaded-moments-old-drop"></a>
+### `reloaded-moments-old-drop`: moments_varendo on a reloaded chain keeps the draws of the old burn-in
+
+- **Dynare 7.2** (estimation/dynare_estimation_1.m, estimation/check_posterior_analysis_data.m, estimation/posterior_analysis.m): with load_mh_file and mh_replic=0, dynare_estimation_1.m deletes the files of the old posterior moments but not <fname>_posterior_draws*.mat; check_posterior_analysis_data.m compares only the dates of the files, finds the draws newer than the chains and computes the moments from them: the sub-sample that the earlier run drew with its own mh_drop (and sub_draws). A new mh_drop has no effect on oo_.PosteriorTheoreticalMoments; and as the default of sub_draws follows from mh_drop, only a part of the old draws may be used (fewer sub-draws than before), or none, all the moments being 0 (more).
+- **JDyn by default**: draws a new sub-sample from the draws kept now when mh_drop or the number of sub-draws has changed (with neither changed it uses the stored draws, as Dynare does).
+- **Evidence**: test/test_bugs4_est.jl (both settings); Jacob's ruling, 23 Dec 2026. Same id as pydyn.
+- **Switch**: `replicate_dynare_bugs=true` reproduces Dynare; `false` (the default) corrects it.
+
+<a id="dynare-bug-k-order-zero-exogenous"></a>
+### `k-order-zero-exogenous`: k-order solver: derivatives taken with the exogenous variables at zero
+
+- **Dynare 7.2** (mex/sources/libkorder/k_ord_dynare.cc (calcDerivativesAtSteady)): at order 3 and above, or with `k_order_solver`, KordpDynare::calcDerivativesAtSteady evaluates the derivatives with every exogenous variable at 0 instead of its steady state (`initval` / `endval`); k_order_welfare does the same. Where an exogenous variable has another steady state and enters nonlinearly, the decision rules belong to another point.
+- **JDyn by default**: takes the derivatives at the exogenous steady state, as Dynare's own solver does at orders 1 and 2.
+- **Evidence**: test/test_bugs4.jl (both settings; replicated rules equal Octave's). Same id as pydyn; approved by Jacob, 23 Dec 2026.
+- **Switch**: `replicate_dynare_bugs=true` reproduces Dynare; `false` (the default) corrects it.
+
+<a id="dynare-bug-occbin-zero-exogenous"></a>
+### `occbin-zero-exogenous`: OccBin: derivatives and constants taken with the exogenous variables at zero
+
+- **Dynare 7.2** (+occbin/get_deriv.m): get_deriv.m evaluates the residuals and the Jacobian of every regime with `x = zeros(M_.exo_nbr)` instead of the exogenous steady state, so the constant of a binding regime (and, in a nonlinear model, its rules) belong to another point.
+- **JDyn by default**: uses the exogenous steady state: a model with an exogenous constant g equals the same model with g written as a number.
+- **Evidence**: test/test_bugs4.jl (both settings; the model with the constant written out gives JDyn's corrected numbers in Octave too). Same id as pydyn; approved by Jacob, 23 Dec 2026.
+- **Switch**: `replicate_dynare_bugs=true` reproduces Dynare; `false` (the default) corrects it.
+
+<a id="dynare-bug-occbin-persistent-steady-state"></a>
+### `occbin-persistent-steady-state`: OccBin: a second occbin_solver keeps the steady state and rules of the first when only the exogenous steady state changed
+
+- **Dynare 7.2** (+occbin/solver.m (persistent sto_M, sto_dr)): solver.m stores the decision rules in a persistent variable and solves again only when `M_.params` changed; after a new `initval`/`endval` and `steady` with the same parameters it goes on with the old steady state and rules.
+- **JDyn by default**: solves at the current steady state.
+- **Evidence**: test/test_bugs4.jl (both settings). Same id as pydyn; approved by Jacob, 23 Dec 2026.
+- **Switch**: `replicate_dynare_bugs=true` reproduces Dynare; `false` (the default) corrects it.
+
+<a id="dynare-bug-loglinear-korder-aux-nan"></a>
+### `loglinear-korder-aux-nan`: loglinear with the k-order solver: NaN rows for auxiliary variables of lagged shocks
+
+- **Dynare 7.2** (stochastic_solver/k_order_pert.m (lines 69-74)): k_order_pert.m divides the rows of ghx and ghu by the steady state of every variable, also of the auxiliary variables of lagged exogenous variables, which are not logged and whose steady state is 0 as a rule: their rows are NaN or Inf (and the columns of such states are multiplied by 0).
+- **JDyn by default**: leaves the variables that are not logged in levels, as Dynare's solver at orders 1 and 2 does.
+- **Evidence**: test/test_bugs4.jl (both settings). Same id as pydyn; approved by Jacob, 23 Dec 2026.
+- **Switch**: `replicate_dynare_bugs=true` reproduces Dynare; `false` (the default) corrects it.
+
+<a id="dynare-bug-loglinear-flag-not-cleared"></a>
+### `loglinear-flag-not-cleared`: stoch_simul after a loglinear run: exp() taken of a steady state that is in levels
+
+- **Dynare 7.2** (stochastic_solver/stoch_simul.m (lines 49, 103-107, 446)): stoch_simul.m undoes the logs of an earlier loglinear run and clears `options_.logged_steady_state`, but ends with `options_ = options_old`, where the flag is still 1; `steady` leaves it at 1 as well. The next stoch_simul or estimation takes exp() of oo_.steady_state once more. The undoing also takes exp() of auxiliary variables of lagged exogenous variables, which were never logged (0 becomes 1).
+- **JDyn by default**: undoes the logs once, for the variables that were logged.
+- **Evidence**: test/test_bugs4.jl (both settings; replicated oo_.steady_state equals Octave's). Same id as pydyn; approved by Jacob, 23 Dec 2026.
+- **Switch**: `replicate_dynare_bugs=true` reproduces Dynare; `false` (the default) corrects it.
+
+<a id="dynare-bug-planner-welfare-filtered"></a>
+### `planner-welfare-filtered`: evaluate_planner_objective after stoch_simul with hp_filter or bandpass_filter: welfare from the filtered variances
+
+- **Dynare 7.2** (optimal_policy/evaluate_planner_objective.m, moments/th_autocovariances.m): evaluate_planner_objective.m takes the variances of the states from disp_th_moments, which applies `options_.hp_filter` / `bandpass_filter` of an earlier stoch_simul: the welfare of a linear-quadratic problem then uses the variance of the filtered states (at order 2 it stops: no filtered moments).
+- **JDyn by default**: uses the variances of the unfiltered states.
+- **Evidence**: test/test_bugs4.jl (both settings). Same id as pydyn; approved by Jacob, 23 Dec 2026.
+- **Switch**: `replicate_dynare_bugs=true` reproduces Dynare; `false` (the default) corrects it.
+
+### Where Dynare 7.2 stops and JDyn runs
+
+Dynare 7.2 stops with an error on these valid inputs. JDyn runs them, with either setting of `replicate_dynare_bugs`.
+
+| Id | What Dynare does | Where |
+|---|---|---|
+| `forecast-missing-state-var` | `forecast` at order 1 after a `stoch_simul` with k_order_solver or aim_solver: these solvers leave no oo_.dr.state_var, and the forecast stops with "structure has no member 'state_var'". | +forecasts/stochastic_classical.m:66 |
+| `forecast-linear-order2` | `forecast` after a `stoch_simul` without order=1 in a `model(linear)`: stoch_simul solves at order 1 but options_.order is 2 again afterwards, and the forecast stops with "structure has no member 'ghs2'". | stochastic_solver/stoch_simul.m, +forecasts/stochastic_classical.m:58, stochastic_solver/simult_.m:81 |
+| `cvd-nonstationary-only` | `stoch_simul` with conditional_variance_decomposition when all the variables listed are non-stationary (without `noprint`): "'ME_present' undefined", because the variable is only set when there is a stationary one. | moments/disp_th_moments.m:97,120 |
+| `shock-decomposition-first-order2` | `shock_decomposition` before any command that sets order=1, in a nonlinear model that is purely backward or purely forward: the solution is computed at the default order 2 and stops with "2nd and 3rd order approximation not implemented for purely backward models" (forward models). | shock_decomposition/shock_decomposition.m, stochastic_solver/stochastic_solvers.m:64-71,236 |
+| `smoother-uncertainty-corr-me` | smoother with correlated measurement errors and the univariate filter (kalman_algo=2, or after a singularity) together with smoothed_state_uncertainty or smoother_redux: the period-0 state and its covariance keep the added error states, and Dynare stops with "=: nonconformant arguments (op1 is 6x6, op2 is 8x8)". | kalman/DsgeSmoother.m:701, estimation/store_smoother_results.m:265 |
+| `osr-analytic-no-hessian` | `osr(order=1, analytic_derivation)` in a nonlinear model: the preprocessor writes no second derivatives, and Dynare stops with "feval: function '<fname>.dynamic_g2' not found". | preprocessor/src/ModFile.cc:1051-1069, +identification/get_perturbation_params_derivs.m:547 |
+| `discretionary-varexo-det` | `discretionary_policy` in a model with varexo_det: oo_.dr.ghu has a column for each deterministic variable too, and the moments stop with "=: nonconformant arguments (op1 is 1x2, op2 is 1x3)". | discretionary_policy/discretionary_policy_1.m, moments/th_autocovariances.m:93 |
+| `check-after-order3` | `check` after `stoch_simul` with `k_order_solver` or order 3 stops with "structure has no member 'eigval'": the k-order solver stores no eigenvalues | check.m, k_order_pert.m |
+| `steady-after-loglinear` | `steady` after `stoch_simul(loglinear)` starts from the logged steady state and may stop with "Impossible to find the steady state" | steady.m, stoch_simul.m |
+| `initval-file-nobs-caller` | `initval_file(nobs=...)` always stops: histvalf_initvalf.m tests the caller 'INITVAL', the driver passes 'INITVALF' | histvalf_initvalf.m, NumericalInitialization.cc |
+| `occbin-inversion-smoother-ml` | `estimation(smoother)` with OccBin's inversion filter and parameters without priors stops with "prior_bounds: unknown distribution shape (index 1, type 0)" | dynare_estimation_1.m, prior_bounds.m |
 
 ## Tests
 
