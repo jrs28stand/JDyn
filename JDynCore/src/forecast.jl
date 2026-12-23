@@ -133,7 +133,7 @@ per replication) and quantiles. `me` lists (position in ivar, measurement-error 
 """
 function _forecast_paths(dr::AbstractDict, y0::AbstractVector, horizon::Int, ivar::Vector{Int}; order::Int=1, pruning::Bool=false,
                          Sigma_e::AbstractMatrix, me=nothing, me_obs=nothing, H=nothing, conf_sig::Real=0.9, replic::Int=1000,
-                         draws=nothing, me_draws=nothing, rng=nothing, max_lag::Int=1, xd=nothing)
+                         draws=nothing, me_draws=nothing, rng=nothing, max_lag::Int=1, xd=nothing, replicate_dynare_bugs::Bool=false)
     nx = size(Sigma_e, 1)
     n = length(dr["ys"])
     iter = horizon + max_lag - 1                 # columns simulated after the initial one (simult_)
@@ -144,7 +144,9 @@ function _forecast_paths(dr::AbstractDict, y0::AbstractVector, horizon::Int, iva
         horizon = iter - max_lag + 1
     end
     yfull = sim(zeros(max(iter, 0), nx))
-    yf = yfull[ivar, :]
+    # simult_varexo_det.m at order 2 returns the mean paths of all the variables, in declaration order (`forecast-exo-det-order2-rows`)
+    rows = xd !== nothing && order == 2 && ivar != 1:length(ivar) && dynare_bug("forecast-exo-det-order2-rows", replicate_dynare_bugs) ? (1:length(ivar)) : ivar
+    yf = yfull[rows, :]
     fact = _norminv((1 - conf_sig) / 2)
     with_me = me !== nothing && !isempty(me)
     lo = hi = lo_me = hi_me = nothing
@@ -302,7 +304,7 @@ function _forecast_simul(dr, y0, vl, m; periods, conf_sig, order, pruning, Sigma
     me_obs = [m.ie[v] for v in varobs]
     yf, lo, hi, lo_me, hi_me = _forecast_paths(dr, Float64.(vec(y0)), horizon, ivar; order=order, pruning=pruning, Sigma_e=Sigma_e,
                                                me=me, me_obs=me_obs, H=H, conf_sig=conf_sig, replic=replic, draws=draws,
-                                               me_draws=me_draws, rng=rng, max_lag=max_lag, xd=xd)
+                                               me_draws=me_draws, rng=rng, max_lag=max_lag, xd=xd, replicate_dynare_bugs=_model_replicate_bugs(m))
     _forecast_result(vl, yf, lo, hi, lo_me, hi_me, me_vars, horizon, max_lag, conf_sig, order)
 end
 
@@ -701,6 +703,13 @@ function conditional_forecast_table(cf, variables=nothing; periods=nothing)
 end
 
 # ====================================================================== Dynare workspace (dynare(), @dynare)
+"make_ex_.m, which forecasts.run calls: M_.exo_histval (a histval block) and oo_.initial_exo_steady_state (an endval block) exclude each other."
+function _check_histval_endval(ws)
+    filled(s, k) = (v = get(s, k, nothing); v isa AbstractArray ? !isempty(v) : v !== nothing)
+    !filled(ws.oo_, "initval_series") && filled(ws.M_, "exo_histval") && filled(ws.oo_, "initial_exo_steady_state") &&
+        throw(ModelError("histval and endval cannot be used simultaneously"; cause=:dynare))
+end
+
 """
     forecast!(ws=current workspace, var_list=[]; draws=nothing, me_draws=nothing, rng=nothing, options...)
 
@@ -715,6 +724,7 @@ function forecast!(ws::DynareWorkspace, var_list=String[]; draws=nothing, me_dra
     oo = ws.oo_
     D = get(oo, "dr", nothing)
     (D isa MStruct && haskey(D, "ghx")) || throw(ModelError("forecasts.run: the decision rules have not been computed. Did you forget a stoch_simul-command?"))
+    _check_histval_endval(ws)
     _optb(ws, "prefilter", false) && throw(ModelError("forecasts.run: The prefiltering option is not allowed without providing a dataset"))
     dr = _dr_dict(D, m)
     order = _optb(ws, "linear", false) ? 1 : _opti(ws, "order", 2)
@@ -736,7 +746,7 @@ function forecast!(ws::DynareWorkspace, var_list=String[]; draws=nothing, me_dra
         order > 2 && throw(ModelError("forecasts.run: forecasting with varexo_det does not support order>2."))
         order == 2 && pruning && throw(ModelError("forecasts.run: forecasting with varexo_det does not support pruning."))
         X, _ = exo_det_paths(m, periods, periods == 0 ? 5 : periods)
-        xdr = exo_det_decision_rules(m, dr)
+        xdr = stored_exo_det_rules(m, D, dr)
         xd = (X=X, rules=xdr, sim=ex -> permutedims(simult_varexo_det(m, xdr, ex, X; y0=y0, order=order)), iter=size(X, 1) - 1)
     end
     res = _forecast_simul(dr, y0, vl, m; periods=periods, conf_sig=_optf(ws, "forecasts.conf_sig", 0.9), order=order,

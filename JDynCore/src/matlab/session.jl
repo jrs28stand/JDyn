@@ -235,6 +235,9 @@ function set_field!(M::HostM, name, value)
         size(v) == (length(h.model.varobs), length(h.model.varobs)) || merr("M_.H must be a square matrix of the size of the observed variables")
         set_me_H!(h.model, v)
         M.results["H"] = Matrix{Float64}(v)
+    elseif name == "sigma_e_is_diagonal" && M.results !== nothing
+        v = farr(value)
+        set_sigma_e_flag!(h.model, !isempty(v) && all(!=(0), v))
     else
         _unsup("assignment to M_.$name is not supported")
     end

@@ -100,7 +100,7 @@ function build_M(m::Model)
     M.params = _col(m.params)
     M.Sigma_e = copy(m.Sigma_e)
     M.Correlation_matrix = copy(declared_correlation_matrix(m))
-    M.sigma_e_is_diagonal = isdiag(m.Sigma_e)
+    M.sigma_e_is_diagonal = sigma_e_flag(m)
     M.H, M.Correlation_matrix_ME = _me_export(m)
     aux = Any[]
     for a in get_or(m.raw, "aux_vars", [])
@@ -118,11 +118,13 @@ function build_M(m::Model)
 end
 "M_.H and M_.Correlation_matrix_ME as Dynare stores them: 1x1 `0` and `1` unless a shocks block of the file calibrates measurement errors (ModFile.cc) or they are estimated."
 _me_export(m) = _me_export(m, me_H(m, m.varobs), me_corr_matrix(m, m.varobs))
-function _me_export(m, H, C; estimated=false)
-    declared = estimated || any(!iszero, H) || get!(m.cache, :calibrated_me) do
-        any(st -> st isa AbstractDict && get(st, "statementName", "") == "shocks" &&
+"Whether M_.H is a matrix even when it is zero: measurement errors in a shocks block of the file, or estimated ones (set_prior.m)."
+_me_declared(m) = get!(m.cache, :calibrated_me) do
+    any(st -> st isa AbstractDict && get(st, "statementName", "") == "shocks" &&
                   any(d -> !haskey(m.ix, get(d, "name", "")), Iterators.flatten((get_or(st, k, []) for k in ("variance", "stderr", "covariance", "correlation")))), m.statements)
-    end
+end::Bool
+function _me_export(m, H, C; estimated=false)
+    declared = estimated || any(!iszero, H) || _me_declared(m)
     declared && !isempty(H) ? (Matrix{Float64}(H), Matrix{Float64}(C)) : (zeros(1, 1), ones(1, 1))
 end
 "The measurement-error covariance matrix in M_.H, or `nothing` for the scalar `0` of a model without measurement errors."
@@ -230,6 +232,8 @@ function _sync_model!(ws)
     end
     S = ws.M_.Sigma_e
     S isa Real && (S = fill(Float64(S), 1, 1); ws.M_.Sigma_e = S)      # one shock: MATLAB lines hand back a scalar
+    f = get(ws.M_, "sigma_e_is_diagonal", nothing)                      # a field that MATLAB lines may set
+    f isa Real && (m.cache[:sigma_e_is_diagonal] = f != 0)
     size(S) == size(m.Sigma_e) || throw(ModelError("M_.Sigma_e has size $(size(S)), expected $(size(m.Sigma_e))"))
     lastS = get(ws.state, :Sigma_e, nothing)
     if lastS === nothing || !isequal(S, lastS)
@@ -1369,6 +1373,7 @@ function _dynare(modfile::AbstractString, @nospecialize(output), @nospecialize(s
         ws.state[:display] = dispres
         wsref[] = ws
         st -> begin
+            _check_estim_params_global!(ws)
             opts = m.session.host.options
             before = get(st, "statementName", "") in _LOCAL_OPTION_KINDS ? snapshot(opts; model_block=false) : MStruct()
             r = _run_in_place!(ws, st, nss, shocks, rng)
@@ -1476,7 +1481,9 @@ function _run_in_place_!(ws, st, nss, shocks, rng)
         return
     elseif kind == "estimation_data"                     # the `data` command: read by the next estimation (results_estimation.jl)
         o = get_or(st, "options", nothing)
-        ws.state[:dataset] = o isa AbstractDict ? Dict{String,Any}(String(k) => v for (k, v) in o) : Dict{String,Any}()
+        # the driver writes options_.dataset.<option> for the options given: those of an earlier `data` command stay
+        old = get(ws.state, :dataset, nothing)
+        ws.state[:dataset] = merge(old === nothing ? Dict{String,Any}() : old, o isa AbstractDict ? Dict{String,Any}(String(k) => v for (k, v) in o) : Dict{String,Any}())
         return
     end
     if kind in ("initval_file", "histval_file")

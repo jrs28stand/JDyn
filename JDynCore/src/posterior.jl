@@ -167,7 +167,7 @@ when the model cannot be solved.
 """
 function irf_at(est::Estimation, theta::AbstractVector; periods::Integer=40, relative_irf::Bool=false, shocks=nothing, variables=nothing)
     m = est.model
-    Q, _ = covariances(est, theta)
+    Q, _ = local_covariances(est, theta)
     _, G, H, _ = solve(est, theta)
     SS = get_lower_cholesky_covariance(Q)
     idx = variables === nothing ? collect(1:length(m.endo_names)) : Int[m.ie[v] for v in variables]
@@ -201,7 +201,7 @@ function posterior_decision_rule(est::Estimation, theta::AbstractVector)
     o = est.options
     m = est.model
     nl = o["nl"]
-    Q, _ = covariances(est, theta)
+    Q, _ = local_covariances(est, theta)
     Q = Matrix{Float64}(Q)
     ys, params = steady_state(m; params=model_params(est, theta))
     dr = solve_decision_rule(m, nl.order; kos=(nl.order >= 3 || get(o, "k_order_solver", false) == true), ys=Vector{Float64}(ys),

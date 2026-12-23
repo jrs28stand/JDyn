@@ -396,6 +396,57 @@ function kalman_filter(Y::AbstractMatrix, a::AbstractVector, P::AbstractMatrix, 
 end
 
 """
+    kalman_filter_zmatrix(Y, a, P, T, QQ, H, Z; kalman_tol, riccati_tol, presample, rescale, diffuse_periods, data_index, no_more_missing) -> (LIK, lik)
+
+`kalman_filter.m` / `missing_observations_kalman_filter.m` with Zflag = 1 and any matrix `Z` (`kalman_filter` takes the index vector of a selection
+matrix), in Dynare's order of operations. Used where Dynare hands the augmented system to the multivariate filter (`diffuse-corr-me-double-h`).
+"""
+function kalman_filter_zmatrix(Y::AbstractMatrix, a::AbstractVector, P::AbstractMatrix, T::AbstractMatrix, QQ::AbstractArray, H::AbstractMatrix,
+                               Z::AbstractMatrix; kalman_tol=1e-10, riccati_tol=1e-6, presample=0, rescale=false, diffuse_periods=0,
+                               data_index=nothing, no_more_missing=1)
+    pp, smpl = size(Y)
+    oct = octave_exact()
+    x(A, B; tb=false) = oct ? omtimes(A, B; tb=tb) : tb ? A * B' : A * B
+    xv(A, b) = oct ? vec(omtimes(A, b)) : A * b
+    lik = zeros(smpl)
+    a, P, T, Z = Vector{Float64}(a), Matrix{Float64}(P), Matrix{Float64}(T), Matrix{Float64}(Z)
+    data_index === nothing || (P = tril(P) + tril(P, -1)')
+    K = zeros(0, 0); iF = zeros(0, 0); log_dF = 0.0
+    oldK = nothing
+    notsteady = true
+    t = 1
+    while notsteady && t <= smpl
+        d = data_index === nothing ? (1:pp) : data_index[t]
+        if isempty(d)
+            a = xv(T, a)
+            P = x(x(T, P), T; tb=true) + _qq(QQ, t)
+        else
+            zt = Z[d, :]
+            v = Y[d, t] - xv(zt, a)
+            res = _forecast_error_inverse(x(x(zt, P), zt; tb=true) + H[d, d], kalman_tol, rescale)
+            res === nothing && return Inf, lik
+            log_dF, iF = res
+            lik[t] = 0.5 * (log_dF + _oct_quad(v, iF) + length(d) * LOG2PI)
+            K = x(x(P, zt; tb=true), iF)
+            P = x(x(T, P - x(x(K, zt), P)), T; tb=true) + _qq(QQ, t)
+            a = xv(T, a + xv(K, v))
+            if ndims(QQ) == 2 && (data_index === nothing || t >= no_more_missing)
+                notsteady = oldK === nothing || length(oldK) != length(K) || maximum(abs.(vec(K) .- oldK)) > riccati_tol
+                oldK = vec(K)
+            end
+        end
+        t += 1
+    end
+    for s in t:smpl                                    # kalman_filter_ss.m
+        v = Y[:, s] - xv(Z, a)
+        lik[s] = 0.5 * (_oct_quad(v, iF) + log_dF + pp * LOG2PI)
+        a = xv(T, a + xv(K, v))
+    end
+    start = presample > diffuse_periods ? presample - diffuse_periods : 0
+    _seqsum(@view lik[start+1:end]), lik
+end
+
+"""
     kalman_filter_fast(Y, a, P, T, H, z; kalman_tol, presample, diffuse_periods) -> (LIK, lik)
 
 `kalman_filter_fast.m` (Herbst 2015, Chandrasekhar recursions; `z` the index vector of the observed variables in the state):

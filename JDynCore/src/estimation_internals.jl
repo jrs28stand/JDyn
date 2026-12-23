@@ -61,6 +61,21 @@ function _bayestopt(est::Estimation)
     DynareOpaque("bayestopt_", "JDyn builds only the fields " * join(_BT_FIELDS, ", "), f)
 end
 
+"""
+`estim_params_ = [];` in a MATLAB line, seen at the next Dynare statement (the last one of `executed(m)`): the estimated parameters start again
+from nothing. Another value than a struct of Dynare's own making is refused.
+"""
+function _check_estim_params_global!(ws)
+    m = ws.model
+    vars = m.session.sc.vars
+    v = get(vars, "estim_params_", nothing)
+    (v === nothing || v isa DynareOpaque) && return
+    (v isa AbstractArray || v isa Cell) && isempty(v isa Cell ? v.items : v) || throw(Unsupported("replacing the global estim_params_ by something else than []", "results"))
+    ex = executed(m)
+    insert!(ex, max(length(ex), 1), Dict{String,Any}("statementName" => "estim_params_ cleared"))
+    vars["estim_params_"] = DynareOpaque("estim_params_", _EST_WHY, _estim_params_fields(ws), (k, x) -> _write_estim_params!(ws, k, x))
+end
+
 "Puts the opaque globals `estim_params_` and `bayestopt_` into the .mod file's workspace (Dynare declares them as globals)."
 function _install_estimation_globals!(ws)
     sess = ws.model.session

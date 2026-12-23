@@ -1231,7 +1231,7 @@ end
 function _id_context(m::Model, raw::AbstractDict; rng=nothing, no_priors::Bool=false, posterior=nothing, tex::Bool=false)
     isempty(m.varobs) && throw(IdentificationError("identification: the model has no varobs statement (Dynare stops there too)"))
     est = nothing
-    if !no_priors && any(st -> get(st, "statementName", "") == "estimated_params", executed(m))
+    if !no_priors && has_estimated_params(m)
         est = try
             Estimation(m; data=ones(1, length(m.varobs)), statement=0, allow_unsupported=true)
         catch e
@@ -1318,11 +1318,12 @@ function _id_point(c::_IdCtx)
     is_bayesian(e.prior) || return copy(e.x0), "ML_Starting_value"
     ps == "calibration" && return _id_calibration(c), "calibration"
     ps == "prior_mean" && return copy(e.prior.p1), "prior_mean"
+    ps == "prior_mode" && return prior_mode(e.prior), "prior_mode"
     if ps in ("posterior_mode", "posterior_mean", "posterior_median")
         c.posterior === nothing && throw(IdentificationError("identification: parameter_set=$ps needs the results of an estimation in the .mod file"))
         return Vector{Float64}(c.posterior(ps[11:end], e)), ps
     end
-    throw(IdentificationError("identification: parameter_set=$ps is not supported (not ported; calibration, prior_mean and posterior_mode, posterior_mean and posterior_median are)"))
+    throw(IdentificationError("identification: parameter_set=$ps is not supported (calibration, prior_mean, prior_mode and posterior_mode, posterior_mean and posterior_median are)"))
 end
 
 # ------------------------------------------------------------------------------------------------ solution at a point

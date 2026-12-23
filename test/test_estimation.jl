@@ -227,7 +227,7 @@ end
     grid = vec(q["grid"])
     for i in 1:size(q["spec"], 1)
         row = q["spec"][i, :]
-        pr = JDyn.Prior([Int(row[1])], [row[2]], [row[3]], [row[4]], [row[5]])
+        pr = JDyn.Prior([Int(row[1])], [row[2]], [row[3]], [row[4]], [row[5]]; replicate_dynare_bugs=true)    # inv-gamma2-shifted
         push!(seen, Int(row[1]))
         @test [pr.p6[1], pr.p7[1]] ≈ [q["p6"][i], q["p7"][i]] rtol = 1e-12
         @test (pr.p3[1], pr.p4[1]) == (q["p3"][i], q["p4"][i])

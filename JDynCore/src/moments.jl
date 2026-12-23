@@ -360,7 +360,9 @@ function conditional_variance_decomposition(m, dr, steps; var_list=nothing, Sigm
     n, nexo = R.n, R.nexo
     trans = zeros(n, n)
     trans[:, R.index_states] .= R.ghx
-    B = isdiag(Sigma) ? R.ghu .* sqrt.(diag(Sigma))' : octave_exact() ? omtimes(Matrix{Float64}(R.ghu), _octave_chol_u(Sigma); tb=true) :
+    # Dynare goes by M_.sigma_e_is_diagonal, which can be out of date (`stale-sigma-e-diagonal`)
+    diagonal = isdiag(Sigma) || (m isa Model && sigma_e_flag(m) && dynare_bug("stale-sigma-e-diagonal", _model_replicate_bugs(m)))
+    B = diagonal ? R.ghu .* sqrt.(diag(Sigma))' : octave_exact() ? omtimes(Matrix{Float64}(R.ghu), _octave_chol_u(Sigma); tb=true) :
         R.ghu * _octave_chol_u(Sigma)'
     cv = zeros(n, length(steps), nexo)
     for i in 1:nexo
@@ -825,7 +827,9 @@ function simulated_moments(y::AbstractMatrix; ivar=nothing, model=nothing, drop=
         H === nothing || (Hd = H isa AbstractMatrix ? diag(Hm) : Float64.(H))
         if any(!=(0), Hd)
             obs_pos, isub, iobs = _intersect_stable(ivar, vid)
-            if !isempty(obs_pos)
+            # disp_moments.m: `if ~all(M_.H==0)`, a row vector: false as soon as one column of M_.H is zero (`simulated-moments-me-columns`)
+            zero_column = any(j -> Hm === nothing ? Hd[j] == 0 : all(iszero, view(Hm, :, j)), eachindex(Hd))
+            if !isempty(obs_pos) && !(zero_column && dynare_bug("simulated-moments-me-columns", _model_replicate_bugs(model)))
                 iME = findall(!=(0), Hd)
                 nper = size(y, 1)
                 shock_mat = zeros(nper, length(Hd))

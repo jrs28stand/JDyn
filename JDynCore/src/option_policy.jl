@@ -178,6 +178,8 @@ end
 "Message refusing the statement because of its options (`nothing`: all of them are acted on)."
 function option_policy_message(statement::AbstractString, options)
     bad = refused_options(statement, options)
+    # no code of Dynare 7.2 reads options_.updated_covariance: without effect in Octave mode, refused otherwise (an option is never ignored)
+    octave_exact() && (bad = [(k, why) for (k, why) in bad if k != "updated_covariance"])
     isempty(bad) && return nothing
     "JDyn does not act on " * join(["$k ($why)" for (k, why) in bad], ", ") * "; the $statement statement is refused rather than run without it"
 end

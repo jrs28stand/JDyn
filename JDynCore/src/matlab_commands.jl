@@ -59,7 +59,7 @@ function _on_structs(f, I, ws, M, O, oo, name)
             seen=haskey(ws.state, :matlab_options) ? deepcopy(ws.state[:matlab_options]) : nothing,
             params=copy(m.params), Sigma=copy(m.Sigma_e), moo=copy(m.oo), initval=copy(m.initval), mo=_content(deepcopy(m.matlab_options)),
             opts=copy(m.options), offd=deepcopy(me_offdiag(m)), corr=deepcopy(me_corr_entries(m)), C=copy(declared_correlation_matrix(m)), me=copy(m.measurement_errors),
-            weights=get(m.cache, :osr_weights_stmt, nothing))
+            weights=get(m.cache, :osr_weights_stmt, nothing), flag=sigma_e_flag(m))
     try
         # options_: the fields that differ from what the file's lines would read now (the workspace holds the others in its own form)
         if live === nothing
@@ -83,6 +83,8 @@ function _on_structs(f, I, ws, M, O, oo, name)
             size(S) == size(m.Sigma_e) || merr("$name: M_.Sigma_e has size $(size(S)), expected $(size(m.Sigma_e))")
             ws.M_.Sigma_e = S; m.Sigma_e .= S
         end
+        diagonal = get(M, "sigma_e_is_diagonal", nothing)
+        diagonal isa Real && (ws.M_.sigma_e_is_diagonal = diagonal; m.cache[:sigma_e_is_diagonal] = diagonal != 0)
         for k in ("endo_histval", "exo_histval")
             haskey(M, k) && (ws.M_[k] = deepcopy(M[k] isa Real ? fill(Float64(M[k]), 1, 1) : M[k]))
         end
@@ -109,6 +111,7 @@ function _on_structs(f, I, ws, M, O, oo, name)
         _set_dict!(m.options, kept.opts)
         _set_dict!(me_offdiag(m), kept.offd); _set_dict!(me_corr_entries(m), kept.corr); declared_correlation_matrix(m) .= kept.C
         _set_dict!(m.measurement_errors, kept.me)
+        m.cache[:sigma_e_is_diagonal] = kept.flag
         kept.weights === nothing ? delete!(m.cache, :osr_weights_stmt) : (m.cache[:osr_weights_stmt] = kept.weights)
     end
 end

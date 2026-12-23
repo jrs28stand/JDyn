@@ -343,7 +343,7 @@ end
 function _prior_th_moments(est::Estimation, theta::AbstractVector, ivar::Vector{Int})
     m = est.model
     sol = first_order(m; params=model_params(est, theta), qz_criterium=est.options["qz_criterium"], loglinear=est.options["loglinear"])
-    Sigma, _ = covariances(est, Float64.(theta))
+    Sigma, _ = local_covariances(est, Float64.(theta))
     R = Rules(m, as_dr(sol))
     o = copy(_moment_options(est, 0)); o["nodecomposition"] = true
     gamma, stat = _th_autocovariances(R, Sigma, ivar, o)

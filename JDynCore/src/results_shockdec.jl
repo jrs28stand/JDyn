@@ -243,6 +243,18 @@ function _sd_statement!(ws, st)
     nothing
 end
 
+"What plot_shock_decomposition.m leaves in oo_: plot_shock_decomposition_info.i_var, the variables listed (added to those of earlier calls)."
+function _plot_sd_statement!(ws, st)
+    oo, m = ws.oo_, ws.model
+    info, psi = _substruct!(oo, "shock_decomposition_info"), _substruct!(oo, "plot_shock_decomposition_info")
+    vl = unique(String.(get_or(st, "symbol_list", String[])))
+    (isempty(vl) || haskey(info, "i_var") || !all(v -> haskey(m.ie, v), vl)) && return nothing
+    iv = Float64[m.ie[v] for v in vl]
+    haskey(psi, "i_var") && (iv = sort(unique(vcat(iv, Float64.(vec(farr(psi.i_var)))))))
+    psi.i_var = reshape(iv, :, 1)
+    nothing
+end
+
 # initial_condition_decomposition statement: oo_.initval_decomposition (endo_nbr x endo_nbr+2 x T) and
 # oo_.shock_decomposition_info.initval_decomposition.parameter_set (Dynare's initial_condition_decomposition.m, lines 72-139).
 function _icd_statement!(ws, st)
