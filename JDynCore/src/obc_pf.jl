@@ -216,13 +216,13 @@ mutable struct _OpfWork{H}
     y1::Matrix{Float64}
     x1::Matrix{Float64}
     U::Matrix{Float64}
-    cache::Dict{Vector{UInt64},Any}
+    cache::Dict{Vector{UInt64},LU{Float64,Matrix{Float64},Vector{Int}}}
     key::Vector{UInt64}
     S::Vector{Int}
     err::Base.RefValue{String}
 end
 _OpfWork(h, n, ns, nx, k, nw) = _OpfWork(h, zeros(n, 0), zeros(n, k, 0), zeros(n, 0), zeros(ns, 0), zeros(nx, 0),
-                                         Dict{Vector{UInt64},Any}(), zeros(UInt64, cld(nw, 64)), Int[], Ref(""))
+                                         Dict{Vector{UInt64},LU{Float64,Matrix{Float64},Vector{Int}}}(), zeros(UInt64, cld(nw, 64)), Int[], Ref(""))
 
 # values of an evaluation at some particles
 struct _OpfEval
@@ -1005,7 +1005,15 @@ function obc_particle_filter(trans::NewsTransition, Y::AbstractMatrix, H::Abstra
             X, flags, failed = sf_step(trans, X[:, anc], B * z; threads=nt)
             resid = Li * (Y[o, t] .- X[rows[o], :])
             cly = -0.5 * length(o) * _SF_LOG2PI + sum(log, diag(Li))
-            lw = [lW[anc[n]] - log(pi_[anc[n]]) - 0.5 * sum(abs2, view(resid, :, n)) + cly + lp[n] - lq_[n] - log(N) for n in 1:N]
+            lw = Vector{Float64}(undef, N)
+            for n in 1:N
+                a = anc[n]
+                s2 = 0.0
+                for i in axes(resid, 1)
+                    s2 += resid[i, n]^2
+                end
+                lw[n] = lW[a] - log(pi_[a]) - 0.5 * s2 + cly + lp[n] - lq_[n] - log(N)
+            end
         end
         for n in 1:N
             isfinite(lw[n]) || (lw[n] = -Inf)
@@ -1022,13 +1030,21 @@ function obc_particle_filter(trans::NewsTransition, Y::AbstractMatrix, H::Abstra
             res.lik[t] = Inf
             return res
         end
-        tot = mx + log(sum(x -> exp(x - mx), lw))
+        sw = 0.0
+        for x in lw
+            sw += exp(x - mx)
+        end
+        tot = mx + log(sw)
         (!isempty(o) || any(==(-Inf), lw)) && (res.lik[t] = -tot)
         lW = lw .- tot
         W = exp.(lW)
         res.filtered[t, :] = X * W
         res.ess[t] = 1.0 / dot(W, W)
-        res.binding_share[t] = sum(W[n] * flags[n, 1] for n in 1:N)
+        sb = 0.0
+        for n in 1:N
+            sb += W[n] * flags[n, 1]
+        end
+        res.binding_share[t] = sb
         replace!(x -> isfinite(x) ? x : 0.0, X)
     end
     res.LIK = sum(view(res.lik, presample+1:T); init=0.0)
