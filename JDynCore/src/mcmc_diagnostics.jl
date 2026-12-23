@@ -12,8 +12,8 @@
 #   * the inefficiency factor is 1 + 2 sum_{i=0}^{Nc} w((i+1)/Nc) rho_i: Parzen window shifted by one lag, lag 0 included
 #     (about 3 for independent draws);
 #   * the Geweke statistics of the whole chain include the burn-in; the two sub-samples that are compared exclude it;
-#   * Raftery-Lewis is computed on the last file of draws of each chain (the whole chain unless it exceeds
-#     ceil(MaxNumberOfBytes / (npar + 2) / 8) draws), burn-in included, with `quantile` method 5.
+#   * Raftery-Lewis includes the burn-in and uses `quantile` method 5. Dynare computes it on the last file of draws of each chain
+#     only (`raftery-lewis-last-file`: corrected to the whole chain).
 # The Brooks-Gelman series are what Dynare plots; it does not store them in oo_ and neither does `store_convergence!`.
 
 "Dynare's `get_the_name.m`: SE_<exo>, SE_EOBS_<obs>, CC_<a>_<b>, CC_EOBS_<a>_<b> or the parameter name, in theta order."
@@ -302,13 +302,15 @@ function mcmc_diagnostics(est::Estimation, mc::MCMCResult; geweke_interval=nothi
     do_rl = raftery_lewis === nothing ? _est_flag(get(o, "convergence.rafterylewis.indicator", false)) : raftery_lewis
     qrs = raftery_lewis_qrs === nothing ? get(o, "convergence.rafterylewis.qrs", [0.025, 0.005, 0.95]) : raftery_lewis_qrs
     slice = String(get(o, "posterior_sampling_method", RWMH)) == SLICE
-    mcmc_diagnostics(dynare_parameter_names(est), mc; geweke_interval, taper_steps, raftery_lewis_qrs=qrs, raftery_lewis=do_rl, drop, slice, file_draws=_max_nruns(o, est.n))
+    mcmc_diagnostics(dynare_parameter_names(est), mc; geweke_interval, taper_steps, raftery_lewis_qrs=qrs, raftery_lewis=do_rl, drop, slice, file_draws=_max_nruns(o, est.n),
+                     replicate_dynare_bugs=_est_flag(get(o, "replicate_dynare_bugs", false)) || _model_replicate_bugs(est.model))
 end
 
 # `slice`: mcmc_diagnostics.m computes the Geweke (and Raftery-Lewis) diagnostics of a slice sampler whatever the number of draws;
 # for the other samplers only above 2000 draws per chain
 function mcmc_diagnostics(names::Vector{String}, mc::MCMCResult; geweke_interval=[0.2, 0.5], taper_steps=[4, 8, 15],
-                          raftery_lewis_qrs=[0.025, 0.005, 0.95], raftery_lewis::Bool=false, drop=nothing, slice::Bool=false, file_draws=nothing)
+                          raftery_lewis_qrs=[0.025, 0.005, 0.95], raftery_lewis::Bool=false, drop=nothing, slice::Bool=false, file_draws=nothing,
+                          replicate_dynare_bugs::Bool=false)
     drop = drop === nothing ? mc.drop : Float64(drop)
     nb, T, n = size(mc.draws)
     ifac = inefficiency_factors(mc; drop=drop)
@@ -347,9 +349,10 @@ function mcmc_diagnostics(names::Vector{String}, mc::MCMCResult; geweke_interval
             @info "Invalid option for raftery_lewis_qrs. Using the default of [0.025 0.005 0.95]."
             q = [0.025, 0.005, 0.95]
         end
-        # Dynare uses the last MH file of each chain; draws per file from options_.MaxNumberOfBytes (1e8 by default)
+        # Dynare uses the last MH file of each chain (`raftery-lewis-last-file`); draws per file from options_.MaxNumberOfBytes
+        # (1e8 by default)
         maxruns = file_draws === nothing ? ceil(Int, 1e8 / (n + 2) / 8) : Int(file_draws)
-        lastfile = T > maxruns ? T - ((T - 1) ÷ maxruns) * maxruns : T
+        lastfile = T > maxruns && dynare_bug("raftery-lewis-last-file", replicate_dynare_bugs) ? T - ((T - 1) ÷ maxruns) * maxruns : T
         rl = [begin
                   R = raftery_lewis_core(mc.draws[b, T-lastfile+1:T, :], q[1], q[2], q[3])
                   R["parameter_names"] = names

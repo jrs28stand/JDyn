@@ -346,17 +346,15 @@ end
 `cvd` has size (nvar, nsteps, nexo) in fractions; `cvd_me` adds the measurement error (last) for observed
 variables, or is `nothing`.
 """
-function conditional_variance_decomposition(m, dr, steps; var_list=nothing, Sigma_e=nothing, H=nothing, varobs_id=nothing, strict::Bool=true)
+function conditional_variance_decomposition(m, dr, steps; var_list=nothing, Sigma_e=nothing, H=nothing, varobs_id=nothing,
+                                            replicate::Bool=m isa Model && _model_replicate_bugs(m))
     R = dr isa Rules ? dr : Rules(m, dr)
     ivar = (var_list !== nothing && !isempty(var_list) && var_list[1] isa Integer) ? Int.(var_list) : _var_indices(m, var_list)
     Sigma = Sigma_e === nothing ? m.Sigma_e : Sigma_e
     steps = Int.(vec(collect(steps)))
     any(<=(0), steps) && throw(ArgumentError("Conditional variance decomposition: All periods must be strictly positive"))
-    if any(i -> steps[i+1] <= steps[i], 1:length(steps)-1)
-        strict && throw(ArgumentError("conditional variance decomposition: periods must be strictly increasing"))
-        # conditional_variance_decomposition.m goes through the horizons once: a step that is not above the one before it is never reached (0/0)
-        @warn "conditional_variance_decomposition: the periods are not increasing: the columns of the periods after a larger one are NaN, as in Dynare"
-    end
+    # conditional_variance_decomposition.m goes through the horizons once: a step that is not above the one before it is never reached (0/0)
+    once = any(i -> steps[i+1] <= steps[i], 1:length(steps)-1) && dynare_bug("cvd-unsorted-periods", replicate)
     n, nexo = R.n, R.nexo
     trans = zeros(n, n)
     trans[:, R.index_states] .= R.ghx
@@ -371,9 +369,15 @@ function conditional_variance_decomposition(m, dr, steps; var_list=nothing, Sigm
         j = 1
         for h in 1:maximum(steps)
             V = trans * V * trans' + BB
-            if j <= length(steps) && h == steps[j]
-                cv[R.order_var, j, i] .= diag(V)
-                j += 1
+            if once
+                if j <= length(steps) && h == steps[j]
+                    cv[R.order_var, j, i] .= diag(V)
+                    j += 1
+                end
+            else
+                for k in eachindex(steps)
+                    steps[k] == h && (cv[R.order_var, k, i] .= diag(V))
+                end
             end
         end
     end
@@ -752,7 +756,7 @@ function theoretical_moments(m::Model, dr=nothing; var_list=nothing, Sigma_e=not
             if !isempty(steps)
                 res.conditional_steps = steps
                 res.conditional_variance_decomposition, res.conditional_variance_decomposition_me =
-                    conditional_variance_decomposition(m, R, steps; var_list=ivar, Sigma_e=Sigma, H=Hd, varobs_id=vid, strict=false)
+                    conditional_variance_decomposition(m, R, steps; var_list=ivar, Sigma_e=Sigma, H=Hd, varobs_id=vid)
             end
         end
     else
@@ -776,7 +780,7 @@ function theoretical_moments(m::Model, dr=nothing; var_list=nothing, Sigma_e=not
         if !isempty(steps)
             res.conditional_steps = steps
             res.conditional_variance_decomposition, res.conditional_variance_decomposition_me =
-                conditional_variance_decomposition(m, R, steps; var_list=ivar, Sigma_e=Sigma, H=Hd, varobs_id=vid, strict=false)
+                conditional_variance_decomposition(m, R, steps; var_list=ivar, Sigma_e=Sigma, H=Hd, varobs_id=vid)
         end
         i1 = findall(x -> abs(x) > 1e-12, s2)
         if !isempty(i1)
