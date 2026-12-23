@@ -206,6 +206,17 @@ end
     end
 end
 
+@testset "stale-sigma-e-diagonal: a copy of M_ handed to stoch_simul" begin
+    work = b4_copy("sol", "sd14_stale")
+    f = joinpath(work, "sd14_stale.mod")
+    src = read(f, String)
+    write(f, src * "\nM2=M_; M2.sigma_e_is_diagonal=false; [info,oo2]=stoch_simul(M2,options_,oo_,{'y';'c';'z'}); oo_.k=oo2.conditional_variance_decomposition; oo_.f2=M_.sigma_e_is_diagonal;\n")
+    ws, _ = b4_run("sol", "sd14_stale"; rep=true, work=work)
+    ref, _ = b4_run("sol", "sd14_block"; rep=true)
+    @test ws.oo_.k ≈ ref.oo_.conditional_variance_decomposition rtol = 1e-12
+    @test ws.oo_.f2 == 1 && !isapprox(ws.oo_.conditional_variance_decomposition, ws.oo_.k; rtol=1e-2)
+end
+
 @testset "pydyn's review cases, user's mode (test/review/pydyn_est)" begin
     # a chain reloaded with the same mh_drop uses the stored sub-draws; with another one it draws anew
     same, ids = b4_run("pydyn_est", "reload_same")

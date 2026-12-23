@@ -83,8 +83,8 @@ function _on_structs(f, I, ws, M, O, oo, name)
             size(S) == size(m.Sigma_e) || merr("$name: M_.Sigma_e has size $(size(S)), expected $(size(m.Sigma_e))")
             ws.M_.Sigma_e = S; m.Sigma_e .= S
         end
-        f = get(M, "sigma_e_is_diagonal", nothing)
-        f isa Real && (ws.M_.sigma_e_is_diagonal = f; m.cache[:sigma_e_is_diagonal] = f != 0)
+        diagonal = get(M, "sigma_e_is_diagonal", nothing)
+        diagonal isa Real && (ws.M_.sigma_e_is_diagonal = diagonal; m.cache[:sigma_e_is_diagonal] = diagonal != 0)
         for k in ("endo_histval", "exo_histval")
             haskey(M, k) && (ws.M_[k] = deepcopy(M[k] isa Real ? fill(Float64(M[k]), 1, 1) : M[k]))
         end

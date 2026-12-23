@@ -214,7 +214,7 @@ model; y = 0.8*y(-1) + 0.5*i + e; i = g*y(-1); z = 0.5*z(+1) + y; end;
 shocks; var e; stderr 1; end;
 osr_params g;
 optim_weights; y 1; i 0.1; end;
-osr(analytic_derivation, silent_optimizer);
+osr(order=1, analytic_derivation, silent_optimizer);
 """)
     prev = J.set_octave_exact!(false)
     try
