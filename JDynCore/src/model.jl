@@ -983,7 +983,7 @@ executed(m::Model) = get(m.cache, :executed, m.statements)::Vector{Any}
 const _BLOCK_EXPRESSIONS = Dict{String,Vector{String}}(
     "histval" => ["value"], "endval" => ["value"], "shocks" => ["value"], "mshocks" => ["value"], "heteroskedastic_shocks" => ["value"],
     "perfect_foresight_controlled_paths" => ["value"], "shock_paths" => ["value"], "conditional_forecast_paths" => ["value"],
-    "homotopy" => ["initial_value", "final_value"], "optim_weights" => ["value"], "osr_params_bounds" => ["lower_bound", "upper_bound"],
+    "homotopy" => ["initial_value", "final_value"], "optim_weights" => ["value"], "osr_params_bounds" => ["bounds"],
     "estimated_params" => ["init_val", "lower_bound", "upper_bound", "mean", "std", "p3", "p4", "jscale"],
     "estimated_params_init" => ["init_val"], "estimated_params_bounds" => ["lower_bound", "upper_bound"])
 
@@ -991,15 +991,21 @@ _evaluated(m::Model, x, keys, vector) = x
 _evaluated(m::Model, x::AbstractVector, keys, vector) = Any[_evaluated(m, v, keys, vector) for v in x]
 function _evaluated(m::Model, x::AbstractDict, keys, vector)
     out = Dict{String,Any}()
+    function value(v)
+        v isa AbstractString && !isempty(v) || return v
+        try
+            r = _value(m, v; vector=vector)
+            r isa Real ? Float64(r) : Float64.(vec(r))
+        catch e
+            e isa Union{ModelError,Unsupported,MatlabError,MethodError} || rethrow()
+            v                                       # evaluated (and refused) by the command that needs it
+        end
+    end
     for (k, v) in x
-        out[k] = if k in keys && v isa AbstractString && !isempty(v)
-            try
-                r = _value(m, v; vector=vector)
-                r isa Real ? Float64(r) : Float64.(vec(r))
-            catch e
-                e isa Union{ModelError,Unsupported,MatlabError,MethodError} || rethrow()
-                v                                       # evaluated (and refused) by the command that needs it
-            end
+        out[k] = if k in keys && v isa AbstractString
+            value(v)
+        elseif k in keys && v isa AbstractVector && all(y -> y isa AbstractString, v)         # osr_params_bounds: [lower, upper]
+            Any[value(y) for y in v]
         else
             _evaluated(m, v, keys, vector)
         end
