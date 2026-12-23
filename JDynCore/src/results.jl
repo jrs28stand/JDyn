@@ -341,6 +341,14 @@ function _korder_partial_dr!(ws, oo::MStruct, e; ys=nothing)
     [9.0]
 end
 
+"`oo_.dr = set_state_space(oo_.dr, M_)`: the ordering of the decision rules."
+function _set_state_space!(ws)
+    order_var, _, _ = dr_ordering(ws.model.lead_lag_incidence)
+    D = get(ws.oo_, "dr", nothing); D isa MStruct || (ws.oo_.dr = D = MStruct())
+    D.order_var = _col(Float64.(order_var)); D.inv_order_var = _row(Float64.(invperm(order_var)))
+    D
+end
+
 "Eigenvalues as a column; real when they all are (MATLAB shows those as real too)."
 _eigcol(e) = all(x -> imag(x) == 0, e) ? reshape(Float64.(real.(e)), :, 1) : reshape(ComplexF64.(e), :, 1)
 const _SOLVE_KINDS = ("options_", "check", "stoch_simul", "estimation", "calib_smoother", "steady")   # "options_": the accumulated table stoch_options reads
@@ -973,10 +981,8 @@ function check!(ws::DynareWorkspace; on_failure=nothing, options...)
         @warn (code == 5 ? "check: The rank condition is NOT verified." : "check: $(dynare_error_message(iv)) (the order condition is NOT verified)")
         e.eigenvalues
     end
-    D = get(ws.oo_, "dr", nothing)
-    D isa MStruct || (D = MStruct())
+    D = _set_state_space!(ws)
     D.eigval = _eigcol(eig)
-    ws.oo_.dr = D
     ws
 end
 
@@ -1484,9 +1490,7 @@ function _run_in_place_!(ws, st, nss, shocks, rng)
     end
     _apply_options!(ws.options_, st)
     if kind == "occbin_constraints"                   # the driver: oo_.dr = set_state_space(oo_.dr, M_)
-        order_var, _, _ = dr_ordering(m.lead_lag_incidence)
-        D = get(ws.oo_, "dr", nothing); D isa MStruct || (ws.oo_.dr = D = MStruct())
-        D.order_var = _col(Float64.(order_var)); D.inv_order_var = _row(Float64.(invperm(order_var)))
+        _set_state_space!(ws)
     end
     kind == "occbin_setup" && _occbin_setup_statement!(ws, st)
     kind in ("perfect_foresight_setup", "perfect_foresight_with_expectation_errors_setup") && _publish_simul_options!(ws)

@@ -196,7 +196,7 @@ function _p2_pruned_state_space_system(II, a, nout)
     ws = _pfo_ws(II)
     scalar(a[7]) == 0 || throw(Unsupported("pruned_SS.pruned_state_space_system with compute_derivs = 1 (the parameter derivatives of the pruned state space)", "function"))
     m = ws.model
-    order = Int(_optf(ws, "order", haskey(opt, "order") ? scalar(opt.order) : 2.0))
+    order = haskey(opt, "order") ? Int(scalar(opt.order)) : _opti(ws, "order", 2)
     nlags = Int(scalar(a[5]))
     order in 1:3 || throw(Unsupported("pruned_SS.pruned_state_space_system at order $order", "function"))
     o = _mom_options(m, Dict("order" => order, "pruning" => true, "ar" => nlags))

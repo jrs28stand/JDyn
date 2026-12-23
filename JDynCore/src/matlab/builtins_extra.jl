@@ -487,7 +487,7 @@ end
 
 # ---------------------------------------------------------------------- save
 const _FIELD_ORDER_KEY = "jdyn_field_order"
-_to_mat(v::Union{Bool,Real,AbstractString}) = v isa Real && !(v isa Bool) ? Float64(v) : v
+_to_mat(v::Union{Bool,Real,AbstractString}) = v isa AbstractString ? String(v) : v isa Bool ? v : Float64(v)       # MAT.jl cannot write a SubString
 _to_mat(v::AbstractMatrix{<:Real}) = v isa AbstractMatrix{Bool} ? Matrix{Bool}(v) : Matrix{Float64}(v)
 function _to_mat(v::MStruct)
     d = Dict{String,Any}()
@@ -598,8 +598,8 @@ function save_results_mat(dir::AbstractString, fname::AbstractString, M_, oo_, o
     for (n, v) in (("M_", M_), ("oo_", oo_), ("options_", options_))
         try
             d[n] = _to_mat(v)
-        catch
-            @debug "results.mat: $n not saved"
+        catch e
+            @warn "$(fname)_results.mat: $n was not saved ($(first(replace(sprint(showerror, e), r"\s+" => " "), 200)))"
         end
     end
     MAT.matwrite(joinpath(out, fname * "_results.mat"), d)

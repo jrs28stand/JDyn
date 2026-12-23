@@ -264,7 +264,7 @@ function Rules(m, dr)
     inv = zeros(Int, length(ov)); inv[ov] .= 1:length(ov)
     has2 = all(k -> haskey(dr, k), ("ghxx", "ghxu", "ghuu", "ghs2"))
     z = zeros(0, 0)
-    Rules(Float64.(dr["ys"]), ghx_, ghu_, ov, Int.(dr["state_var"]), length(ov), size(ghx_, 2), size(ghu_, 2),
+    Rules(Float64.(dr["ys"]), ghx_, ghu_, ov, haskey(dr, "state_var") ? Int.(dr["state_var"]) : ov[cnt.nstatic+1:cnt.nstatic+size(ghx_, 2)], length(ov), size(ghx_, 2), size(ghu_, 2),
           cnt.nstatic, inv, collect(cnt.nstatic+1:cnt.nstatic+size(ghx_, 2)), has2,
           has2 ? Matrix{Float64}(dr["ghxx"]) : z, has2 ? Matrix{Float64}(dr["ghxu"]) : z,
           has2 ? Matrix{Float64}(dr["ghuu"]) : z, has2 ? vec(Float64.(dr["ghs2"])) : Float64[])
