@@ -1002,6 +1002,8 @@ function _estimated_entries(m::Model)
                 i === nothing && throw(EstimationError("estimated_params_remove: $(lowercasefirst(_entry_text(m, e))) is not estimated."))
                 deleteat!(entries, i)
             end
+        elseif k == "estim_params_ cleared"                # estim_params_ = [] in a MATLAB line
+            empty!(entries)
         elseif k == "estim_params_ edit"                   # estim_params_.<table>(...) = ... in a MATLAB line (src/posterior_draws.jl)
             filter!(e -> _estim_params_table(m, e) != st["field"], entries)
             append!(entries, [copy(e) for e in ps])
@@ -1010,14 +1012,20 @@ function _estimated_entries(m::Model)
     entries, use_calibration
 end
 
+"Whether an estimated_params block ran (and no `estim_params_ = [];` after it)."
+function has_estimated_params(m::Model)
+    k = findlast(st -> get(st, "statementName", "") in ("estimated_params", "estim_params_ cleared"), executed(m))
+    k !== nothing && executed(m)[k]["statementName"] == "estimated_params"
+end
+
 function _setup_parameters!(est::Estimation)
     m = est.model
-    blocks = [st for st in executed(m) if get(st, "statementName", "") == "estimated_params"]
+    has_params = has_estimated_params(m)
     for st in executed(m)
         k = get(st, "statementName", "")
         k in ("prior", "std_prior", "corr_prior") && throw(EstimationError("$k blocks are not supported"))
     end
-    isempty(blocks) && throw(EstimationError("the model has no estimated_params block"))
+    has_params || throw(EstimationError("the model has no estimated_params block"))
     entries, use_calibration = _estimated_entries(m)
     isempty(entries) && throw(EstimationError("the estimated_params block is empty"))
     vx, vn, cx, cn, p = Any[], Any[], Any[], Any[], Any[]
@@ -2883,7 +2891,7 @@ function apply_estimates!(m::Model, est::Estimation, theta::AbstractVector)
     end
     # what depends on the parameters is dropped; the state of the run stays: the statements executed so far, the paths of varexo_det variables,
     # the loaded steady-state file (a _steadystate.jl is included once per Model), discretionary_policy_1.m's persistent Hold
-    kept = Dict{Symbol,Any}(k => m.cache[k] for k in (:executed, :macro_expanded, :det_shocks_exo_det, :sigma_e_is_diagonal, :dynare_driver, :params_after_file, :semi_M, :ssfile, :dp_Hold) if haskey(m.cache, k))
+    kept = Dict{Symbol,Any}(k => m.cache[k] for k in (:executed, :calibrated_me, :macro_expanded, :det_shocks_exo_det, :sigma_e_is_diagonal, :dynare_driver, :params_after_file, :semi_M, :ssfile, :dp_Hold) if haskey(m.cache, k))
     empty!(m.cache)
     merge!(m.cache, kept)
     m

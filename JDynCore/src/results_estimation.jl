@@ -88,7 +88,7 @@ function _apply_dataset!(ws, kw)
     start = nothing
     if haskey(d, "series")
         # makedataset.m: the dseries object named by the series option (a variable of the workspace)
-        haskey(d, "file") && throw(EstimationError("the data command needs a file or a series, not both"))
+        haskey(d, "file") && throw(EstimationError("the data command needs a file or a series, not both (options_.dataset keeps the options of earlier `data` commands; Dynare would use the file and ignore the series)"))
         if haskey(kw, :datafile)
             # Dynare 7.2 silently uses the datafile option and ignores data(series=...). JDyn refuses by default (an option is
             # never silently ignored); in Octave mode (the testing standard) it reproduces Dynare, with a warning (README, "Data").
@@ -599,7 +599,7 @@ function _estimation!(ws::DynareWorkspace, st, var_list, data, seed, options)
     (haskey(stopts, "order") || haskey(options, :order)) || (O.order = 1.0)
     _undo_logged_ss!(ws)                       # dynare_estimation.m: a steady state logged by stoch_simul(loglinear) is undone (before everything else)
     # no estimated_params block and no optimisation (mode_compute=0): Dynare runs the smoother at the calibrated values, as calib_smoother
-    if !any(s -> get(s, "statementName", "") == "estimated_params", executed(m)) && _optf(ws, "mode_compute", 5.0) == 0 &&
+    if !has_estimated_params(m) && _optf(ws, "mode_compute", 5.0) == 0 &&
        _optb(ws, "smoother", false)
         r_ = _calib_smoother!(ws, st, var_list, (;))
         # dynare_estimation.m (mode_compute=0 with the smoother): options_.varlist = check_list_of_variables(options_, M_, var_list)
@@ -1038,7 +1038,7 @@ function _calib_smoother_body!(ws::DynareWorkspace, m, O, oo, st, var_list, opti
     end
     pset = String(_optf(ws, "parameter_set", "calibration"))
     first_obs0 = let v = _optf(ws, "first_obs", NaN); v isa Real ? Float64(v) : (v isa AbstractArray && length(v) == 1 && v[1] isa Real) ? Float64(v[1]) : NaN end
-    has_est = any(st -> get(st, "statementName", "") == "estimated_params", executed(m))
+    has_est = has_estimated_params(m)
     res, est = _with_options(ws, _SOLVE_KINDS) do
         sk = _smoother_kwargs(ws; full=true)
         est = nothing
@@ -1056,6 +1056,8 @@ function _calib_smoother_body!(ws::DynareWorkspace, m, O, oo, st, var_list, opti
                 nothing
             end
         end
+        # set_prior.m: with estimated measurement errors M_.H becomes a matrix (of zeros where nothing is calibrated)
+        est === nothing || (isempty(est.groups.vn) && isempty(est.groups.cn)) || (m.cache[:calibrated_me] = true)
         if pset == "calibration"
             res = smooth(m; sk...)
         else
@@ -1116,6 +1118,7 @@ function _estimation_forecast!(ws, m, est, theta, res, vl)
     nf = _opti(ws, "forecast", 0)
     nf > 0 || return
     mcmc = _opti(ws, "mh_replic", 0) > 0 && _opti(ws, "mode_compute", 5) != 0
+    _check_histval_endval(ws)
     mcmc && return                          # forecasts over the posterior draws: _posterior_stage!
     sm = res
     if sm === nothing

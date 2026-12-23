@@ -134,6 +134,10 @@ end
 function osr!(ws::DynareWorkspace, var_list=String[]; rng=nothing, param_names=nothing, options...)
     m = _sync_model!(ws)
     _take_options!(ws, options)
+    # osr/run.m fills an empty options_.qz_criterium and hands options_ back: a later calib_smoother or estimation has it
+    let v = get(ws.options_, "qz_criterium", nothing)
+        (v === nothing || (v isa AbstractArray && isempty(v))) && (ws.options_.qz_criterium = 1 + 1e-6)
+    end
     haskey(ws.state, :osr_weights) && (m.cache[:osr_weights_stmt] = ws.state[:osr_weights])
     flat = _flat_options(ws.options_)
     opts = Dict{String,Any}(k => v for (k, v) in flat if k == "order" || k == "optim_opt" || k == "analytic_derivation" || k == "noprint" || startswith(k, "osr."))

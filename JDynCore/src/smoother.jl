@@ -1318,7 +1318,7 @@ function _smooth_linear_body(m::Model, @nospecialize(data), @nospecialize(sol), 
     end
     nm = m.endo_names
     cols(M, names) = Dict{String,Vector{Float64}}(v => M[:, i] for (i, v) in enumerate(names))
-    me_present = any(!iszero, Hme)
+    me_present = any(!iszero, Hme) || _me_declared(m)             # store_smoother_results.m: `if ~isequal(M_.H,0)`, true for a matrix of zeros
     res = SmootherResult(
         endo_names=copy(nm), exo_names=copy(m.exo_names), varobs=varobs,
         SmoothedVariables=cols(sv, nm), UpdatedVariables=cols(uv, nm), FilteredVariables=cols(fv, nm),

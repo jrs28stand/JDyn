@@ -125,6 +125,26 @@ function exo_det_decision_rules(m::Model, dr; length=nothing)
 end
 
 """
+The rules for the forecast from `oo_.dr` (`D`; `dr` its Dict): forecasts.run reads the terms of the varexo_det variables that the last solution
+stored there (its parameters, its last period with a shock); they are computed when `D` has none.
+"""
+function stored_exo_det_rules(m::Model, D::MStruct, dr)
+    haskey(D, "ghud") && haskey(D, "exo_det_length") && (dr["order"] < 2 || haskey(D, "ghudud")) || return exo_det_decision_rules(m, dr)
+    out = Dict{String,Any}(dr)
+    mats(c) = Matrix{Float64}[Matrix{Float64}(farr(x)) for x in (c isa Cell ? c.items : [c])]
+    out["exo_det_length"] = Int(first(farr(D["exo_det_length"])))
+    out["ghud"] = mats(D["ghud"])
+    if haskey(D, "ghudud")
+        out["ghxud"], out["ghuud"] = mats(D["ghxud"]), mats(D["ghuud"])
+        c = D["ghudud"]
+        n = c isa Cell ? c.shape[1] : 1
+        items = mats(c)
+        out["ghudud"] = Dict{Tuple{Int,Int},Matrix{Float64}}((j, k) => items[(k-1)*n+j] for k in 1:n for j in 1:k if !isempty(items[(k-1)*n+j]))
+    end
+    out
+end
+
+"""
     simult_varexo_det(m, dr, ex, ex_det; y0=nothing, order=nothing) -> (horizon + 1, n) levels
 
 `simult_varexo_det.m` (the path): `ex` (horizon, n_exo) stochastic shocks, `ex_det` (horizon + 1, n_exo_det) levels of the varexo_det
