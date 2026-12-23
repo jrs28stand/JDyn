@@ -746,7 +746,8 @@ function set_shock_stderr!(m::Model, name::AbstractString, value::Real)
     m
 end
 
-exo_steady(m::Model; terminal=false) = Float64[get(terminal ? merge(m.initval, m.endval) : m.initval, v, 0.0) for v in m.exo_names]
+"oo_.exo_steady_state as the file has left it so far (initval, endval, a homotopy, load_params_and_steady_state)."
+exo_steady(m::Model) = Float64[get(m.oo, v, get(m.initval, v, 0.0)) for v in m.exo_names]
 
 # ---------------------------------------------------------------------- varexo_det
 "Names of the `varexo_det` variables (they follow the stochastic exogenous variables in the generated code's `x`)."
@@ -923,6 +924,56 @@ function _dynamic_sparse_derivs(m::Model, order::Int, yy, x=nothing, params=noth
 end
 
 # ---------------------------------------------------------------------- statements
+"""
+The Dynare statements of the .mod file executed so far, in the order of execution (all of them once the file has run). Dynare's driver runs the
+file line by line: a command sees the blocks above it, never those below, and a block's expressions have the values of the moment the block ran.
+Every reader of blocks or options goes through this list, not through `m.statements`, which is the text of the whole file.
+"""
+executed(m::Model) = get(m.cache, :executed, m.statements)::Vector{Any}
+
+# keys whose value is an expression that Dynare's driver evaluates where the block stands. Not listed: expressions the driver stores as text
+# (observation_trends, filter_initial_state) and the statements _exec_statement! evaluates at once (param_init, stderr / var / corr of shocks)
+const _BLOCK_EXPRESSIONS = Dict{String,Vector{String}}(
+    "histval" => ["value"], "endval" => ["value"], "shocks" => ["value"], "mshocks" => ["value"], "heteroskedastic_shocks" => ["value"],
+    "perfect_foresight_controlled_paths" => ["value"], "shock_paths" => ["value"], "conditional_forecast_paths" => ["value"],
+    "homotopy" => ["initial_value", "final_value"], "optim_weights" => ["value"], "osr_params_bounds" => ["lower_bound", "upper_bound"],
+    "estimated_params" => ["init_val", "lower_bound", "upper_bound", "mean", "std", "p3", "p4", "jscale"],
+    "estimated_params_init" => ["init_val"], "estimated_params_bounds" => ["lower_bound", "upper_bound"])
+
+_evaluated(m::Model, x, keys, vector) = x
+_evaluated(m::Model, x::AbstractVector, keys, vector) = Any[_evaluated(m, v, keys, vector) for v in x]
+function _evaluated(m::Model, x::AbstractDict, keys, vector)
+    out = Dict{String,Any}()
+    for (k, v) in x
+        out[k] = if k in keys && v isa AbstractString && !isempty(v)
+            try
+                r = _value(m, v; vector=vector)
+                r isa Real ? Float64(r) : Float64.(vec(r))
+            catch e
+                e isa Union{ModelError,Unsupported,MatlabError,MethodError} || rethrow()
+                v                                       # evaluated (and refused) by the command that needs it
+            end
+        else
+            _evaluated(m, v, keys, vector)
+        end
+    end
+    out
+end
+
+"The statement as executed now: a copy with the expressions of its block evaluated, and the parameters of this moment under `_params`."
+function _as_executed(m::Model, st)
+    kind = st["statementName"]
+    out = Dict{String,Any}(st)
+    if kind == "initval" || (kind == "endval" && !haskey(st, "learnt_in"))
+        # an entry may refer to the ones above it: evaluated by _exec_statement!, which stores the values
+        stored = kind == "initval" ? m.initval : m.endval
+        out["vals"] = Any[merge(Dict{String,Any}(d), Dict{String,Any}("value" => Float64(stored[d["name"]]))) for d in get_or(st, "vals", [])]
+    elseif haskey(_BLOCK_EXPRESSIONS, kind)
+        out = _evaluated(m, out, _BLOCK_EXPRESSIONS[kind], kind in ("shocks", "mshocks"))
+    end
+    kind == "steady" && (out["_params"] = copy(m.params))
+    out
+end
 "Apply the statements of the .mod file in order, with the MATLAB lines between them."
 function _run_statements!(m::Model; on_command=nothing)
     m.params = fill(NaN, length(m.param_names))
@@ -930,7 +981,9 @@ function _run_statements!(m::Model; on_command=nothing)
     m.session = sess
     sess.on_command = on_command === nothing ? nothing : on_command(m)
     on_command === nothing && warn_refused_options(m)         # src/option_policy.jl (dynare() refuses the statements instead)
+    m.cache[:executed] = Any[]
     run!(sess, m.statements)
+    m.cache[:params_after_file] = copy(m.params)
     m.n_surprise > 1 && get(m.raw, "surprise_overwrite_known", false) != true &&
         @warn "several shocks(surprise) blocks: they are merged; Dynare's 'overwrite' option is not visible in the preprocessor output"
     isempty(m.unhandled_statements) || @warn "statements not handled: $(sort(unique(m.unhandled_statements)))"

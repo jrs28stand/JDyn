@@ -213,6 +213,14 @@ function _sync_model!(ws)
     elseif !isequal(m.params, last)
         ws.M_.params = _col(m.params)
     end
+    # the steady state in oo_ (MATLAB lines may have edited it): the starting point and the exogenous values of the next solve
+    for (f, names) in (("steady_state", m.endo_names), ("exo_steady_state", m.exo_names))
+        v = haskey(ws.oo_, f) ? ws.oo_[f] : nothing
+        v isa Union{Real,AbstractArray} && length(v) == length(names) || continue
+        for (n, x) in zip(names, v)
+            x isa Real && (m.oo[n] = Float64(x))
+        end
+    end
     S = ws.M_.Sigma_e
     S isa Real && (S = fill(Float64(S), 1, 1); ws.M_.Sigma_e = S)      # one shock: MATLAB lines hand back a scalar
     size(S) == size(m.Sigma_e) || throw(ModelError("M_.Sigma_e has size $(size(S)), expected $(size(m.Sigma_e))"))
@@ -907,6 +915,20 @@ function _pf_T(ws)
 end
 
 """
+What `perfect_foresight_setup` finds: the shocks, controlled paths and news of the blocks executed so far, and the steady states and initial
+conditions that `oo_` and `M_` hold now. Dynare solves nothing here: a parameter changed since the last `steady` does not move the steady state,
+and values written by MATLAB lines count.
+"""
+function _pf_live(ws::DynareWorkspace, m::Model)
+    pws = _pfo_workspace(m, ws.oo_, nothing)
+    h = get(ws.M_, "endo_histval", nothing)                      # as the histval block left it, or as edited since
+    if pws.endo_histval !== nothing && h isa AbstractArray && length(h) == m.n_endo
+        pws.endo_histval = Float64.(vec(h))
+    end
+    pws
+end
+
+"""
     perfect_foresight_setup!(ws=current workspace; periods=options_.periods)
 
 Dynare's `perfect_foresight_setup`: builds `oo_.endo_simul` (initial/terminal conditions and the starting
@@ -918,7 +940,7 @@ function perfect_foresight_setup!(ws::DynareWorkspace; options...)
     _take_options!(ws, options)
     T = _pf_T(ws)
     T > 0 || throw(ArgumentError("perfect_foresight_setup: options_.periods must be positive"))
-    pws = _pf_replay(m, nothing, nothing, (), ())
+    pws = _pf_live(ws, m)
     # shock_paths blocks with expressions (src/shock_paths.jl): a permanent shock recreates the initial steady state of the legacy endval
     # block before make_y_ / make_ex_, which then run the blocks
     isempty(pws.sblocks) || any(e -> e.contains_endval, pws.sblocks) && pws.ss0 === nothing && ((pws.ss0, pws.xss0) = (copy(pws.ss), copy(pws.xss)))
@@ -957,7 +979,7 @@ function perfect_foresight_solver!(ws::DynareWorkspace; raise_on_failure::Bool=t
     end
     r = perfect_foresight(m; periods=T, exo=Matrix{Float64}(oo.exo_simul),
                           y_init=lag > 0 ? E[:, 1:lag] : nothing, y_term=lead > 0 ? E[:, lag+T+1:end] : nothing,
-                          guess=E[:, lag+1:lag+T], raise_on_failure=raise_on_failure, kw...)
+                          guess=E[:, lag+1:lag+T], raise_on_failure=raise_on_failure, _state=_pf_live(ws, m), kw...)
     _store_pf!(ws, r)
 end
 "Keyword names of perfect_foresight() (tolf, maxit, ...) as the options_ paths Dynare uses (dynatol.f, simul.maxit, ...)."
@@ -990,12 +1012,6 @@ function _perfect_foresight_wee_setup!(ws::DynareWorkspace)
     m = _sync_model!(ws)
     delete!(ws.oo_, "pfwee")
     try
-        pws = _pf_replay(m, nothing, nothing, (), ())
-        ws.oo_.steady_state = _col(pws.ss)
-        ws.oo_.exo_steady_state = _col(pws.xss)
-        pws.ss0 === nothing ? (haskey(ws.oo_, "initial_steady_state") && delete!(ws.oo_, "initial_steady_state"),
-                               haskey(ws.oo_, "initial_exo_steady_state") && delete!(ws.oo_, "initial_exo_steady_state")) :
-                              (ws.oo_.initial_steady_state = _col(pws.ss0); ws.oo_.initial_exo_steady_state = _col(pws.xss0))
         _pfo_pfwee_setup!(m, ws.options_, ws.oo_, copy(m.params))
     catch e
         e isa Union{ModelError,PerfectForesightError,SteadyStateError,ArgumentError,Unsupported} || rethrow()
@@ -1011,7 +1027,7 @@ function _perfect_foresight_wee!(ws::DynareWorkspace)
         _pfo_pfwee_solve!(m, ws.options_, ws.oo_, copy(m.params))
         return ws
     end
-    r = perfect_foresight(_sync_model!(ws); expectation_errors=true)
+    r = let m = _sync_model!(ws); perfect_foresight(m; expectation_errors=true, _state=_pf_live(ws, m)); end
     _store_pf!(ws, r)
     ws.oo_.steady_state = _col(r.steady_state)
     r.initial_steady_state === nothing || (ws.oo_.initial_steady_state = _col(r.initial_steady_state))
@@ -1264,8 +1280,6 @@ function _run_in_place_!(ws, st, nss, shocks, rng)
     msg = persisted_reduction_refusal(kind, k -> (v = _getpath(ws.options_, k, nothing); v isa AbstractMatrix && isempty(v) ? nothing : v))
     msg === nothing || throw(ModelError("$kind: $msg"))
     _apply_matlab_options!(ws)
-    # Dynare applies each occbin_setup / occbin_solver to options_.occbin when it reaches it: a later filter or smoother sees the ones before it
-    kind in ("occbin_setup", "occbin_solver") && push!(get!(() -> Any[], m.cache, :occbin_seen)::Vector{Any}, st)
     if kind == "set_time"
         ws.state[:set_time] = string(get(st, "period", ""))
         return
@@ -1306,7 +1320,6 @@ function _run_in_place_!(ws, st, nss, shocks, rng)
         _histval!(ws)
         return
     end
-    kind == "estimated_params" && (m.options["estimated_params_executed"] = get(m.options, "estimated_params_executed", 0) + 1)
     kind == "conditional_forecast_paths" && return Base.invokelatest(_cf_paths_statement!, ws, st)
     if kind == "ramsey_model"
         Base.invokelatest(_ramsey_model_statement!, ws, st)           # src/results_policy.jl

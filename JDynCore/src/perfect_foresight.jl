@@ -143,7 +143,7 @@ const PF_NOTES = Dict("markowitz" => "markowitz only matters for Dynare's byteco
     "minimal_solving_periods" => "minimal_solving_periods only matters for Dynare's bytecode solvers",
     "simul.steady_markowitz" => "steady_markowitz only matters for Dynare's bytecode solvers")
 
-_pf_statement_options(m::Model, name) = (out = Dict{String,Any}(); for st in m.statements
+_pf_statement_options(m::Model, name) = (out = Dict{String,Any}(); for st in executed(m)
     st["statementName"] == name && (out = Dict{String,Any}(get_or(st, "options", Dict{String,Any}()))); end; out)
 
 _pf_bool(v) = v === true || (v isa Number && v != 0) || (v isa AbstractString && lowercase(v) in ("true", "1"))
@@ -311,7 +311,7 @@ end
 "First simulation period (frequency, time) from the setup statement's options, or nothing; with the number of periods when known."
 function _pf_date_context(m::Model)
     first = last = nothing; periods = nothing
-    for st in m.statements
+    for st in executed(m)
         _pf_is_setup(st) || continue
         o = get_or(st, "options", Dict{String,Any}())
         haskey(o, "simul.first_simulation_period") && (first = _pf_date_literal(o["simul.first_simulation_period"]))
@@ -568,7 +568,7 @@ end
 
 "Replay the statements of the .mod file up to the last perfect_foresight_setup."
 function _pf_replay(m::Model, params=nothing, steady=nothing, extra_learnt_shocks=(), extra_learnt_endval=())
-    sts = m.statements
+    sts = executed(m)
     idx = [i for (i, st) in enumerate(sts) if _pf_is_setup(st)]
     last = isempty(idx) ? length(sts) : idx[end]
     ws = PFWorkspace(params === nothing ? copy(m.params) : Vector{Float64}(params), zeros(m.n_endo), zeros(m.n_exo), nothing, nothing,
@@ -587,6 +587,8 @@ function _pf_replay(m::Model, params=nothing, steady=nothing, extra_learnt_shock
             end
         end
     end
+    # the calibration is the one the file ended with: each `steady` counts with the parameters it had when it ran
+    as_run = params === nothing && get(m.cache, :params_after_file, nothing) == m.params
     function run_steady!(nocheck=nothing)
         guess = fill_auxiliary(m, ws.ss, ws.xss, ws.params)
         ys, p = _pf_steady(m, ws.params, guess, ws.xss; check=nocheck === nothing ? nothing : !nocheck)
@@ -599,7 +601,8 @@ function _pf_replay(m::Model, params=nothing, steady=nothing, extra_learnt_shock
             name = d["name"]
             # the values Dynare holds after the block, as computed by the model loader; a variable set in
             # several blocks is evaluated again here (possible when the expression has no variable)
-            val = (haskey(stored, name) && get(counts, (kind, name), 0) <= 1) ? Float64(stored[name]) : Float64(_eval_with_vars(m, d["value"]))
+            val = d["value"] isa Real ? Float64(d["value"]) :
+                  (haskey(stored, name) && get(counts, (kind, name), 0) <= 1) ? Float64(stored[name]) : Float64(_eval_with_vars(m, d["value"]))
             haskey(ie, name) ? (ws.ss[ie[name]] = val) : haskey(ix, name) ? (ws.xss[ix[name]] = val) : nothing
         end
         ws.ss = fill_auxiliary(m, ws.ss, ws.xss, ws.params)     # the driver the preprocessor writes sets the auxiliary variables
@@ -633,9 +636,13 @@ function _pf_replay(m::Model, params=nothing, steady=nothing, extra_learnt_shock
             # the driver ran this statement already (dynare()): its result at the same parameters and exogenous values is Dynare's
             memo = get(m.cache, :steady_memo, nothing)
             rec = memo === nothing ? nothing : get(memo, st, nothing)
-            if rec !== nothing && rec[1] == ws.params && rec[2] == ws.xss
-                ws.ss, ws.params = copy(rec[3]), copy(rec[4])
-                ws.dirty = false
+            if rec !== nothing && (as_run || rec[1] == ws.params) && rec[2] == ws.xss
+                ws.ss, ws.dirty = copy(rec[3]), false
+                as_run || (ws.params = copy(rec[4]))
+            elseif as_run && haskey(st, "_params") && st["_params"] != ws.params
+                p1 = ws.params; ws.params = copy(st["_params"])
+                run_steady!()
+                ws.params = p1
             else
                 run_steady!()
             end
@@ -2439,12 +2446,12 @@ Throws `PerfectForesightError` when no solution is found (`raise_on_failure=fals
 """
 function perfect_foresight(m::Model; periods=nothing, params=nothing, exo=nothing, y_init=nothing, y_term=nothing, guess=nothing,
                            steady=nothing, expectation_errors=nothing, learnt_shocks=(), learnt_endval=(), raise_on_failure::Bool=true,
-                           verbose::Bool=false, lmmcp_tolfun=nothing, lmmcp_maxiter=nothing, tol=nothing, kw...)
+                           verbose::Bool=false, lmmcp_tolfun=nothing, lmmcp_maxiter=nothing, tol=nothing, _state=nothing, kw...)
     n_exo_det(m) > 0 && throw(PerfectForesightError("perfect foresight with varexo_det variables is not supported", nothing))
     options = Dict{Symbol,Any}(kw)
     tol !== nothing && !haskey(options, :tolf) && (options[:tolf] = tol)
     periods !== nothing && (options[:periods] = periods)
-    ws = _pf_replay(m, params, steady, learnt_shocks, learnt_endval)
+    ws = _state === nothing ? _pf_replay(m, params, steady, learnt_shocks, learnt_endval) : _state      # _state: the live oo_ and M_ (dynare())
     pfwee = expectation_errors === nothing ? ws.pfwee : expectation_errors === true
     expectation_errors === nothing && (!isempty(learnt_shocks) || !isempty(learnt_endval)) && (pfwee = true)
     if !pfwee && (!isempty(ws.learnt_shocks) || !isempty(ws.learnt_endval)) && ws.has_setup

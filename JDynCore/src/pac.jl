@@ -192,7 +192,7 @@ end
 
 "Load the semi-structural objects when the model has such statements (called by `Model` before the statements run)."
 function _semi_init!(m::Model)
-    kinds = [get(st, "statementName", "") for st in m.statements]
+    kinds = [get(st, "statementName", "") for st in executed(m)]
     any(k -> k in _SEMI_KINDS, kinds) || return m
     dir = joinpath(dirname(m.json_dir), "semi")
     isfile(joinpath(dir, "driver.m")) ||

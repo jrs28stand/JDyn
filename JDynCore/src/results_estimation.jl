@@ -161,7 +161,7 @@ file acts on, and `frequentist_smoother` are left out.
 function _estimation_kwargs(ws, user)
     flat = _flat_options(ws.options_)
     stmt = Set{String}()
-    for st in ws.model.statements
+    for st in executed(ws.model)
         get(st, "statementName", "") == "estimation" || continue
         o = get_or(st, "options", nothing)
         o isa AbstractDict && union!(stmt, String.(keys(o)))
@@ -580,7 +580,7 @@ function _estimation!(ws::DynareWorkspace, st, var_list, data, seed, options)
     (haskey(stopts, "order") || haskey(options, :order)) || (O.order = 1.0)
     _undo_logged_ss!(ws)                       # dynare_estimation.m: a steady state logged by stoch_simul(loglinear) is undone (before everything else)
     # no estimated_params block and no optimisation (mode_compute=0): Dynare runs the smoother at the calibrated values, as calib_smoother
-    if !any(s -> get(s, "statementName", "") == "estimated_params", m.statements) && _optf(ws, "mode_compute", 5.0) == 0 &&
+    if !any(s -> get(s, "statementName", "") == "estimated_params", executed(m)) && _optf(ws, "mode_compute", 5.0) == 0 &&
        _optb(ws, "smoother", false)
         r_ = _calib_smoother!(ws, st, var_list, (;))
         # dynare_estimation.m (mode_compute=0 with the smoother): options_.varlist = check_list_of_variables(options_, M_, var_list)
@@ -944,7 +944,7 @@ function _calib_smoother_body!(ws::DynareWorkspace, m, O, oo, st, var_list, opti
     end
     pset = String(_optf(ws, "parameter_set", "calibration"))
     first_obs0 = let v = _optf(ws, "first_obs", NaN); v isa Real ? Float64(v) : (v isa AbstractArray && length(v) == 1 && v[1] isa Real) ? Float64(v[1]) : NaN end
-    has_est = any(st -> get(st, "statementName", "") == "estimated_params", m.statements)
+    has_est = any(st -> get(st, "statementName", "") == "estimated_params", executed(m))
     res, est = _with_options(ws, _SOLVE_KINDS) do
         sk = _smoother_kwargs(ws; full=true)
         est = nothing

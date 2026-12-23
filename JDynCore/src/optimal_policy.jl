@@ -42,8 +42,8 @@ const RAMSEY_MAXIT = 500         # options_.ramsey.maxit
 const GSTEP1 = 1e-2              # options_.gstep(1): floor of the step of the forward-difference Jacobians
 
 # ---------------------------------------------------------------------- statements
-_statement(m::Model, kinds...) = (i = findfirst(st -> get(st, "statementName", "") in kinds, m.statements); i === nothing ? nothing : m.statements[i])
-_statements(m::Model, kinds...) = [st for st in m.statements if get(st, "statementName", "") in kinds]
+_statement(m::Model, kinds...) = (i = findfirst(st -> get(st, "statementName", "") in kinds, executed(m)); i === nothing ? nothing : executed(m)[i])
+_statements(m::Model, kinds...) = [st for st in executed(m) if get(st, "statementName", "") in kinds]
 
 "The model is the Ramsey problem written by the preprocessor (`ramsey_model` or `ramsey_policy`)."
 is_ramsey(m::Model) = get!(m.cache, :is_ramsey) do
@@ -1186,7 +1186,7 @@ function OSRProblem(m::Model, param_names, order::Int; replicate_dynare_bugs=fal
     for p in param_names
         haskey(m.ip, p) || throw(OSRError("OSR: $p is not a parameter of the model"))
     end
-    kinds = [st["statementName"] for st in m.statements]
+    kinds = [st["statementName"] for st in executed(m)]
     iosr = findfirst(==("osr"), kinds)
     ipo = findfirst(==("planner_objective"), kinds)
     # the preprocessor's planner_discount_declared: a planner_objective statement before osr

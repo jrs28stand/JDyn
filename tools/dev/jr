@@ -1,10 +1,10 @@
 #!/bin/bash
-# Development runner. From a checkout:   tools/dev/jr start            (builds with JDYN_PRECOMPILE_WORKLOAD=order1 the first time: about 5 minutes)
+# Development runner. From a checkout:   tools/dev/jr start            (loads changed packages from source, about 1 minute; JR_FLAGS=--compiled-modules=yes builds them)
 #   tools/dev/jr 'ws = dynare("/tmp/m.mod"); println(ws.oo_.dr.ghx)'    tools/dev/jr -f job.jl    tools/dev/jr stop
 source /root/jl/env.sh; ROOT=$(cd "$(dirname "$0")/../.." && pwd); D=/tmp/jr-$(basename "$ROOT")
 case "$1" in
   start) rm -f "$D/ready"; cd "$ROOT"
-         JDYN_PRECOMPILE_WORKLOAD=${JDYN_PRECOMPILE_WORKLOAD:-order1} JULIA_LOAD_PATH="@:/root/jl/devenv:@stdlib" setsid nohup nice julia --project=. tools/dev/runner.jl "$D" > "$D.log" 2>&1 < /dev/null &
+         JDYN_PRECOMPILE_WORKLOAD=${JDYN_PRECOMPILE_WORKLOAD:-order1} JULIA_LOAD_PATH="@:/root/jl/devenv:@stdlib" setsid nohup nice julia ${JR_FLAGS:---compiled-modules=existing} --project=. tools/dev/runner.jl "$D" > "$D.log" 2>&1 < /dev/null &
          echo "starting; ready when $D/ready exists (log $D.log)"; exit;;
   stop) touch "$D/stop"; exit;;
 esac

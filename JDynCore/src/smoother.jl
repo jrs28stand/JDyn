@@ -66,7 +66,7 @@ Options of the statements of `kinds` of the .mod file merged in file order (Dyna
 """
 function _statement_options(m::Model, kinds)
     out = Dict{String,Any}()
-    for st in m.statements
+    for st in executed(m)
         get(st, "statementName", "") in kinds || continue
         for (k, v) in get_or(st, "options", Dict{String,Any}())
             out[last(split(k, "."; limit=2)) == k ? k : (startswith(k, "no_graph.") ? k : String(last(split(k, "."; limit=2))))] = v
@@ -890,7 +890,7 @@ function parameter_vector(est::Estimation, pset::AbstractString; mode=nothing, m
 end
 
 # ====================================================================== model-side inputs
-_statements_of(m::Model, kind) = [st for st in m.statements if get(st, "statementName", "") == kind]
+_statements_of(m::Model, kind) = [st for st in executed(m) if get(st, "statementName", "") == kind]
 
 "Slopes of the `observation_trends` block in `varobs` order (`compute_trend_coefficients.m`); `nothing` without a block."
 function _trend_coefficients(m::Model, varobs, params)

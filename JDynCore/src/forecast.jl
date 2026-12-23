@@ -307,7 +307,7 @@ end
 
 "The histval block's values (n,), unset variables at 0 as Dynare's M_.endo_histval; `nothing` without a histval block."
 function _histval_vector(m::Model)
-    any(st -> get(st, "statementName", "") == "histval", m.statements) || return nothing
+    any(st -> get(st, "statementName", "") == "histval", executed(m)) || return nothing
     h = _pf_replay(m, nothing, nothing, (), ()).endo_histval
     h === nothing ? nothing : Vector{Float64}(vec(h isa AbstractMatrix ? h[:, end] : h))
 end

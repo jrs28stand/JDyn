@@ -1231,7 +1231,7 @@ end
 function _id_context(m::Model, raw::AbstractDict; rng=nothing, no_priors::Bool=false, posterior=nothing, tex::Bool=false)
     isempty(m.varobs) && throw(IdentificationError("identification: the model has no varobs statement (Dynare stops there too)"))
     est = nothing
-    if !no_priors && any(st -> get(st, "statementName", "") == "estimated_params", m.statements)
+    if !no_priors && any(st -> get(st, "statementName", "") == "estimated_params", executed(m))
         est = try
             Estimation(m; data=ones(1, length(m.varobs)), statement=0, allow_unsupported=true)
         catch e

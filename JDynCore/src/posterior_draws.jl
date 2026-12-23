@@ -24,7 +24,7 @@ function _estim_params_pairs(est::Estimation)
         T[i, :] = Float64[_num(est, e["init_val"]), _num(est, e["lower_bound"]), _num(est, e["upper_bound"]), Float64(Int(e["prior_distribution"])),
                           _num(est, e["mean"]), _num(est, e["std"]), _num(est, e["p3"]), _num(est, e["p4"]), _num(est, e["jscale"])]
     end
-    for st in m.statements
+    for st in executed(m)
         k = get(st, "statementName", "")
         if k == "estimated_params_init"
             (get(st, "use_calibration_initialization", 0) in (1, true) || get(st, "use_calibration", 0) in (1, true)) &&

@@ -9,7 +9,7 @@ function heteroskedastic_blocks(m::Model)
     scales = Tuple{Int,Any,Any,Float64}[]
     period(x) = (x isa AbstractString && occursin(r"[A-Za-z]", x)) ?
         (d = _date_of(x); d === nothing ? throw(ModelError("heteroskedastic_shocks: $x is not a date")) : d) : Int(_numval(x))
-    for st in m.statements
+    for st in executed(m)
         get_or(st, "statementName", "") == "heteroskedastic_shocks" || continue
         if get_or(st, "overwrite", false) == true
             empty!(values); empty!(scales)
@@ -26,7 +26,7 @@ function heteroskedastic_blocks(m::Model)
     values, scales
 end
 
-has_heteroskedastic_blocks(m::Model) = any(st -> get_or(st, "statementName", "") == "heteroskedastic_shocks", m.statements)
+has_heteroskedastic_blocks(m::Model) = any(st -> get_or(st, "statementName", "") == "heteroskedastic_shocks", executed(m))
 
 "`M_.heteroskedastic_shocks.Qvalue` and `.Qscale`: (n_exo, nobs + 1), NaN where not set (variances / squared scales)."
 function heteroskedastic_arrays(m::Model, nobs::Integer, first_obs::Integer=1; first_date=nothing)

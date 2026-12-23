@@ -1044,9 +1044,9 @@ endogenous variables when the list is empty; `noconstant` is honoured).
 """
 function occbin_graph_table(ob::Occbin, res::OccbinResult)
     m = ob.model
-    st = findlast(s -> get(s, "statementName", "") == "occbin_graph", m.statements)
-    list = st === nothing ? String[] : String.(get(m.statements[st], "symbol_list", String[]))
-    opts = st === nothing ? Dict{String,Any}() : get(m.statements[st], "options", Dict{String,Any}())
+    st = findlast(s -> get(s, "statementName", "") == "occbin_graph", executed(m))
+    list = st === nothing ? String[] : String.(get(executed(m)[st], "symbol_list", String[]))
+    opts = st === nothing ? Dict{String,Any}() : get(executed(m)[st], "options", Dict{String,Any}())
     noconst = any(kv -> (occursin("steady_state", kv[1]) && kv[2] == false) || (occursin("noconstant", kv[1]) && kv[2] != false), opts)
     isempty(list) && (list = orig_endo_names(m))
     irf_table(res; variables=list, noconstant=noconst)

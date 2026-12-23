@@ -127,7 +127,7 @@ end
 
 "A PFWorkspace (as `perfect_foresight_setup` finds Dynare's state) whose steady states are those of `oo`."
 function _pfo_workspace(m::Model, oo::MStruct, params)
-    pws = _pf_replay(m, params, nothing, (), ())
+    pws = _pf_replay(m, params, false, (), ())
     ss, xss = _pfo_vec(oo, "steady_state"), _pfo_vec(oo, "exo_steady_state")
     ss === nothing || (length(ss) == m.n_endo || merr("oo_.steady_state has $(length(ss)) elements, the model has $(m.n_endo) endogenous variables"); pws.ss = ss)
     xss === nothing || (length(xss) == m.n_exo || merr("oo_.exo_steady_state has $(length(xss)) elements, the model has $(m.n_exo) exogenous variables"); pws.xss = xss)

@@ -50,7 +50,7 @@ def julia(mods, exact):
     w = ROOT / "test/acceptance/accept_worker.jl"
     (W / "job.jl").write_text(f"""
 src = read({json.dumps(str(w))}, String); src = src[1:prevind(src, first(findfirst("# ----------------------------------------------------------------------------------- one command", src)))]
-src = replace(src, r"^const WORK.*$"m => "", r"^using JDyn.*$"m => "using JDyn")
+src = replace(src, r"^const WORK.*$"m => "")
 Base.include_string(@__MODULE__, src, "worker")
 using Logging
 for (p, o, g) in [{lst}]
@@ -72,8 +72,8 @@ end""")
     return res, W
 
 def load(p):
-    from accept_compare import load_mat
-    return load_mat(p) if Path(p).exists() else {}
+    import scipy.io
+    return scipy.io.loadmat(p, struct_as_record=False, squeeze_me=True, chars_as_strings=True) if Path(p).exists() else {}
 
 def fields(x):
     if isinstance(x, dict): return {k: v for k, v in x.items() if not k.startswith("__")}
@@ -134,4 +134,4 @@ def main():
             if o.v and lg.strip(): print("       log: " + lg.strip()[:1500].replace("\n", "\n            "))
         shutil.rmtree(W, ignore_errors=True)
     sys.exit(1 if bad else 0)
-main()
+if __name__ == "__main__": main()

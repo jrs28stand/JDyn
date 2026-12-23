@@ -183,7 +183,7 @@ function exo_det_paths(m::Model, periods::Integer=0, horizon=nothing)
     ml, mlead = 1, 1
     ss = exo_det_steady(m)
     X = repeat(reshape(ss, 1, :), ml + Int(periods) + mlead, 1)
-    for st in m.statements
+    for st in executed(m)
         get(st, "statementName", "") == "mshocks" || continue
         any(d -> d["var"] in exo_det_names(m), get_or(st, "deterministic_shocks", [])) &&
             throw(ModelError("mshocks on varexo_det variables are not supported by the forecast"))

@@ -1063,7 +1063,14 @@ function exec_dyn!(s::ModSession, st)
         badp = sort([n for n in ids if haskey(m.ip, n) && m.ip[n] in h.tainted])
         isempty(badp) || throw(session_error(s, "the Dynare statement $(st.text) uses parameter(s) $badp, whose value at this point JDyn does not know: $(h.taint_why)"))
     end
-    _exec_statement!(m, stj)
+    if kind in ("initval", "endval")
+        _exec_statement!(m, stj)
+        stj = _as_executed(m, stj)
+    else
+        kind == "param_init" || (stj = _as_executed(m, stj))
+        _exec_statement!(m, stj)
+    end
+    push!(executed(m), stj)
     if kind == "param_init"
         i = m.ip[stj["name"]]
         delete!(h.tainted, i)
@@ -1081,15 +1088,21 @@ function exec_dyn!(s::ModSession, st)
     # (and <endo>_<shock> irfs) appear when the .mod file calls send_endogenous_variables_to_workspace or
     # send_irfs_to_workspace, which the interpreter runs itself. Their results were tainted before (shadow_results!), which
     # made `n0 = n0_fss` in an endval block after 'steady' refuse when the model has an endogenous variable n0.
-    if kind == "steady"
-        on_solve!(s, true)
-    elseif kind == "stoch_simul"
-        on_solve!(s, false)
+    if kind in ("steady", "stoch_simul")
+        # under dynare() the command itself runs below and leaves M_.params and oo_.steady_state; the plain Model API works them out here
+        s.on_command === nothing ? on_solve!(s, kind == "steady") : (s.pending = nothing)
     elseif kind in ("check", "resid")
     elseif !(kind in DECL_KINDS)
         after_compute!(s, kind, "it may have been changed by '$kind'")
     end
-    s.on_command === nothing || s.on_command(stj)
+    s.on_command === nothing && return
+    s.on_command(stj)
+    if kind in ("steady", "stoch_simul")
+        setdiff!(h.tainted, ss_params(s))
+        h.nwrites += 1
+        s.pending, s.oo_failed, s.oo_written, s.oo_numeric = nothing, nothing, Set{String}(), false
+    end
+    nothing
 end
 
 # ---- what 'steady' and 'stoch_simul' leave in M_ and oo_

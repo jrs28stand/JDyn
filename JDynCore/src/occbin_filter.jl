@@ -129,8 +129,7 @@ on but JDyn does not implement (particle filters, `init_regime_history`, ...) ra
 function occbin_filter_options(m::Model, overrides=nothing; what="OccBin filtering")
     o = copy(OCCBIN_FILTER_DEFAULTS)
     dropped = String[]
-    # inside the driver: the statements run so far (m.cache[:occbin_seen], src/results.jl); otherwise all of the file's
-    for st in (haskey(m.cache, :occbin_seen) ? m.cache[:occbin_seen] : m.statements)
+    for st in executed(m)
         kind = get(st, "statementName", "")
         kind in ("occbin_setup", "occbin_solver") || continue
         for (k, v) in get_or(st, "options", Dict{String,Any}())

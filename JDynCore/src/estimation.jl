@@ -702,7 +702,7 @@ default the `datafile` option. Options the code does not act on raise an `Estima
 function Estimation(m::Model; data=nothing, allow_unsupported::Bool=false, statement=nothing, occbin=nothing,
                     obc_method=nothing, obc_horizon=nothing, obc_selection=nothing, obc_milp_time_limit=nothing, obc_horizon_max=nothing, obc_formulation=nothing, options...)
     raw = Dict{String,Any}()
-    ests = [st for st in m.statements if get(st, "statementName", "") == "estimation"]
+    ests = [st for st in executed(m) if get(st, "statementName", "") == "estimation"]
     if statement === nothing
         length(ests) > 1 && throw(EstimationError("the .mod file has $(length(ests)) estimation statements; pass statement=k to choose one"))
     end
@@ -931,30 +931,29 @@ end
 
 function _setup_parameters!(est::Estimation)
     m = est.model
-    blocks = [st for st in m.statements if get(st, "statementName", "") == "estimated_params"]
-    for st in m.statements
+    blocks = [st for st in executed(m) if get(st, "statementName", "") == "estimated_params"]
+    for st in executed(m)
         k = get(st, "statementName", "")
         k in ("prior", "std_prior", "corr_prior") && throw(EstimationError("$k blocks are not supported"))
     end
     isempty(blocks) && throw(EstimationError("the model has no estimated_params block"))
     # several blocks: the JSON does not say whether a later block has the 'overwrite' option; it is read from the text of the .mod
-    # file (each `estimated_params` keyword, in order). Only the blocks run so far count (the results layer counts them); a
+    # file (each `estimated_params` keyword, in order). Only the blocks run so far count; a
     # later block with `(overwrite)` replaces the entries so far, any other one adds to them. `estimated_params_remove` blocks take
     # the listed parameters / standard deviations / correlations out of the entries so far (in the order of the file).
-    has_remove = any(st -> get(st, "statementName", "") == "estimated_params_remove", m.statements)
+    has_remove = any(st -> get(st, "statementName", "") == "estimated_params_remove", executed(m))
     if length(blocks) > 1 || has_remove
-        upto = min(get(m.options, "estimated_params_executed", length(blocks)), length(blocks))
-        flags = _estimated_params_overwrite_flags(m, length(blocks))
+        nfile = count(st -> get(st, "statementName", "") == "estimated_params", m.statements)
+        flags = _estimated_params_overwrite_flags(m, nfile)
         flags === nothing && length(blocks) > 1 && throw(EstimationError("several estimated_params blocks are not supported (the .mod file's `estimated_params(overwrite)` options could not be matched to the blocks)"))
-        flags === nothing && (flags = fill(false, length(blocks)))
+        flags === nothing && (flags = fill(false, nfile))
         entries0 = Any[]
         nb = 0
-        for st in m.statements
+        for st in executed(m)
             k = get(st, "statementName", "")
             if k == "estimated_params"
                 nb += 1
-                nb > upto && break
-                flags[nb] && empty!(entries0)
+                flags[min(nb, end)] && empty!(entries0)
                 append!(entries0, collect(get_or(st, "params", [])))
             elseif k == "estimated_params_remove" && nb >= 1
                 for r in get_or(st, "params", [])
@@ -1032,7 +1031,7 @@ function _setup_parameters!(est::Estimation)
     est.n = n
     # estimated_params_init / estimated_params_bounds blocks, in the order of the file; use_calibration
     use_calibration = false
-    for st in m.statements
+    for st in executed(m)
         k = get(st, "statementName", "")
         if k == "estimated_params_init"
             if get(st, "use_calibration_initialization", 0) in (1, true) || get(st, "use_calibration", 0) in (1, true)
@@ -1296,7 +1295,7 @@ m_names(est, r) = est.model.endo_names[r]
 # ------------------------------------------------------------------ data
 function _setup_trends!(est::Estimation)
     est.trend_expr = nothing
-    for st in est.model.statements
+    for st in executed(est.model)
         get(st, "statementName", "") == "observation_trends" || continue
         tr = get_or(st, "trends", Dict{String,Any}())
         unknown = [v for v in keys(tr) if !(v in est.varobs)]
@@ -2709,7 +2708,7 @@ end
 
 "Variables listed after the estimation statement (Dynare's var_list_)."
 function _estimation_var_list(m::Model, kw)
-    ests = [st for st in m.statements if get(st, "statementName", "") == "estimation"]
+    ests = [st for st in executed(m) if get(st, "statementName", "") == "estimation"]
     isempty(ests) && return String[]
     k = get(kw, :statement, nothing)
     String.(get_or(ests[k === nothing ? end : k], "symbol_list", String[]))
