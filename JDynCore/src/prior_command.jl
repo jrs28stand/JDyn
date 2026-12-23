@@ -223,7 +223,7 @@ function write_prior_definition!(est::Estimation)
         if old !== nothing && all(k -> haskey(old, k) && length(old[k]) == length(bt[k]), ("p1", "p2", "p3", "p4", "p5", "p6", "p7"))
             same = true
             for k in ("p1", "p2", "p3", "p4", "p5", "p6", "p7")
-                d = bt[k] .- vec(Float64.(old[k]))
+                d = bt[k] .- vec([Float64.(old[k]);])         # one parameter: MAT reads a scalar back
                 any(x -> x != 0 && !isnan(x), d) && (same = false; break)
             end
             same && return path
