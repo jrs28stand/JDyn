@@ -34,14 +34,16 @@ const MAX_STEPS = Ref(20_000_000)
 const MAX_ELEMENTS = 20_000_000
 
 """
-Julia exceptions that an operation of the interpreter can raise on input MATLAB rejects with an error of its own
-(`trace(ones(2,3))`, an integer conversion of a huge value, ...): they become MatlabErrors, which a MATLAB
-try/catch can catch. JDyn's own error types and the interpreter's control signals are left alone.
+Julia exceptions that an operation of the interpreter can raise. Only the two that stand for an error of MATLAB's own on such input (sizes that
+do not match, an index out of bounds) become MatlabErrors, which a MATLAB try/catch catches; any other one means that the interpreter does not
+do what MATLAB would (`Unsupported`): `try` must not swallow it, or the file would go on along the wrong branch (review M14). JDyn's own error
+types and the interpreter's control signals are left alone.
 """
 const _JULIA_ERRORS = Union{DimensionMismatch,InexactError,BoundsError,ArgumentError,DomainError,OverflowError,
                             KeyError,DivideError,LinearAlgebra.SingularException,LinearAlgebra.LAPACKException,
                             StringIndexError,TypeError,MethodError,UndefRefError,InvalidStateException}
-matlab_error(e::_JULIA_ERRORS) = MatlabError(first(split(sprint(showerror, e), '\n')))
+matlab_error(e::Union{DimensionMismatch,BoundsError}) = MatlabError(first(split(sprint(showerror, e), '\n')))
+matlab_error(e::_JULIA_ERRORS) = Unsupported("the interpreter cannot do this operation ($(first(split(sprint(showerror, e), '\n'))))")
 matlab_error(e) = e
 
 _cplx() = throw(Unsupported("the result is a complex number in MATLAB; complex numbers are not supported", "complex"))
@@ -186,7 +188,8 @@ function arr(v)
     v isa AbstractString && _unsup("arithmetic or numeric use of a char array")
     (v isa Array{Float64} || v isa Array{Bool}) && ndims(v) > 2 && _unsup("this operation on an array with more than two dimensions", "ndarray")
     v isa Tainted && _unsup("value depends on a statement that was not executed: $(v.why)", "tainted")
-    merr("a $(mclass(v)) was used where a number is required")
+    v isa Union{Complex,AbstractArray{<:Complex}} && _unsup("a complex value where the interpreter takes a real one", "complex")
+    _unsup("a $(mclass(v)) where the interpreter takes a number")
 end
 
 function farr(v)
@@ -209,7 +212,7 @@ function scalar(v, what="value")
     v isa Float64 && return v
     v isa Real && return Float64(v)
     a = arr(v)
-    length(a) == 1 || merr("$what must be a scalar")
+    length(a) == 1 || _unsup("$what: $(size(a, 1))x$(size(a, 2)) value where JDyn takes a scalar")
     Float64(a[1])
 end
 
@@ -778,6 +781,8 @@ function assign_index(@nospecialize(v), @nospecialize(args), @nospecialize(rhs))
             if size(a) == (0, 0)
                 if ri === nothing && ci === nothing
                     ri = collect(1:size(r, 1)); ci = collect(1:size(r, 2))
+                elseif ri === nothing ? length(ci) != 1 : length(ri) != 1       # the other subscript is no scalar: the extent of the same dimension
+                    ri === nothing ? (ri = collect(1:size(r, 1))) : (ci = collect(1:size(r, 2)))
                 else
                     ext = [d for d in size(r) if d != 1]
                     e = isempty(ext) ? 1 : ext[1]

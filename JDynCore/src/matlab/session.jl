@@ -87,6 +87,8 @@ const _M_NAMES = ["param_names", "endo_names", "exo_names"]
 "M_ fields of the declaration-order counts (dr_ordering): nstatic, npred, nboth, nfwrd, nspred = npred + nboth, nsfwrd = nfwrd + nboth."
 const _M_COUNTS = ("nstatic", "npred", "nboth", "nfwrd", "nspred", "nsfwrd")
 const _M_HISTVAL = ("endo_histval", "exo_histval")
+"Fields of M_ that only the workspace holds (dynare()): in a copy of M_ too."
+const _M_RESULTS = ("endo_histval", "exo_histval", "H", "Correlation_matrix", "Correlation_matrix_ME", "sigma_e_is_diagonal", "osr", "lead_lag_incidence")
 "The sparsity patterns of the model's Jacobians (the preprocessor's JSON; Dynare's driver writes them as int32 rows, here doubles):
 the arguments the generated `<fname>.dynamic_g1` / `<fname>.static_g1` take (src/model_functions.jl)."
 const _M_SPARSE = ("dynamic_g1_sparse_rowval", "dynamic_g1_sparse_colval", "dynamic_g1_sparse_colptr",
@@ -98,8 +100,14 @@ function snapshot(M::HostM)
     for f in field_names(M)
         s[f] = get_field(M, f)
     end
+    if M.results !== nothing
+        for f in _M_RESULTS
+            haskey(M.results, f) && !haskey(s, f) && (s[f] = ret_(deepcopy(M.results[f])))
+        end
+    end
     s
 end
+ret_(v) = v isa AbstractMatrix{Float64} ? ret(v) : v
 function restore!(M::HostM, value)
     (value isa MStruct && value._kind == "M_") || _unsup("replacing M_ by something that is not a copy of M_")
     cur = Dict(f => peek_field(M, f; raw=true) for f in field_names(M) if !(f in ("params", "Sigma_e")))
@@ -113,6 +121,14 @@ function restore!(M::HostM, value)
                 _unsup("M_ is replaced by a struct whose field '$f' was changed (estimated correlations or measurement errors)")
             continue
         end
+        if f in ("endo_histval", "exo_histval") && M.results !== nothing
+            M.results[f] = deepcopy(v isa Real ? fill(Float64(v), 1, 1) : v)
+            continue
+        end
+        if f in _M_RESULTS && M.results !== nothing
+            haskey(M.results, f) && _same_value(v, ret_(M.results[f])) && continue
+            f in ("osr", "sigma_e_is_diagonal") && (M.results[f] = deepcopy(v); continue)
+        end
         ok = haskey(cur, f) && (v === cur[f] || (is_num(v) && is_num(cur[f]) && arr(v) == arr(cur[f])) ||
                                 (v isa AbstractString && v == cur[f]) || (v isa Cell && cur[f] isa Cell && v.items == cur[f].items))
         ok || _unsup("M_ is replaced by a struct whose field '$f' was changed")
@@ -121,7 +137,8 @@ function restore!(M::HostM, value)
     set_field!(M, "params", value["params"])
     set_field!(M, "Sigma_e", value["Sigma_e"])
 end
-has_field(M::HostM, name) = name in field_names(M) || name in _M_COUNTS || (name in _M_SPARSE && haskey(M.h.model.raw, name)) || name in ("H", "Correlation_matrix_ME", "Correlation_matrix") ? true : (name in _M_HISTVAL && M.results !== nothing) ? true : _semi_has(M.h.model, name) ? true : throw(Unsupported("JDyn does not know whether M_ has a field '$name'", "results"))
+_m_result(M::HostM, name) = M.results !== nothing && name in ("osr", "lead_lag_incidence", "sigma_e_is_diagonal") && haskey(M.results, name)
+has_field(M::HostM, name) = _m_result(M, name) || name in field_names(M) || name in _M_COUNTS || (name in _M_SPARSE && haskey(M.h.model.raw, name)) || name in ("H", "Correlation_matrix_ME", "Correlation_matrix") ? true : (name in _M_HISTVAL && M.results !== nothing) ? true : _semi_has(M.h.model, name) ? true : throw(Unsupported("JDyn does not know whether M_ has a field '$name'", "results"))
 get_field(M::HostM, name) = peek_field(M, name)
 function peek_field(M::HostM, name; raw=false)
     h = M.h; m = h.model
@@ -163,6 +180,7 @@ function peek_field(M::HostM, name; raw=false)
     end
     name == "fname" && return m.name
     name == "dname" && return dname(m)
+    _m_result(M, name) && return ret_(deepcopy(M.results[name]))
     name in _M_SPARSE && haskey(m.raw, name) && return reshape(Float64[x for x in m.raw[name]], 1, :)
     if name in _M_HISTVAL && M.results !== nothing         # dynare(): M_.endo_histval / exo_histval live in the workspace's M_
         return haskey(M.results, name) ? deepcopy(M.results[name]) : zeros(0, 0)
@@ -678,7 +696,7 @@ function _scan!(s::ModSession, stmts, info::Info, seen::Set{String})
             end
         elseif st isa CommandS
             st.name in ("load", "clear", "clearvars") && (info.all = true)
-            if st.name in ("dynare", "run") || (st.name in ("clear", "clearvars") && !isempty(strip(st.args)))
+            if st.name in ("dynare", "run", "cd", "chdir") || (st.name in ("clear", "clearvars") && !isempty(strip(st.args)))
                 info.calib === nothing && (info.calib = "it runs '$(first(join(split(something(st.text, st.name)), " "), 60))'")
             end
         elseif st isa Unparsed
@@ -923,7 +941,7 @@ function run_stmt!(s::ModSession, st)
         try
             if st isa Assign && st.rhs isa IndexE && st.rhs.base isa Id && st.rhs.base.name in SOLVE_FUNCS &&
                !has_var(I, sc, st.rhs.base.name) &&
-               (!haskey(BUILTINS, st.rhs.base.name) || (st.rhs.base.name == "stoch_simul" && s.host.oo.results === nothing))   # under dynare() stoch_simul runs (matlab_driver.jl)
+               (!haskey(BUILTINS, st.rhs.base.name) || s.host.oo.results === nothing)   # under dynare() they run (matlab_commands.jl)
                 s.in_try > 0 && throw(TryUnknown(Unsupported("$(st.rhs.base.name) is not run while loading", "function")))
                 info = analyze(s, Any[st])
                 info.calib = nothing
@@ -933,8 +951,9 @@ function run_stmt!(s::ModSession, st)
                 return record!(s, st.text, "function", "$(st.rhs.base.name) is not run while loading")
             end
             return exec_simple(I, st, sc)
-        catch e
-            e isa Unsupported || rethrow()
+        catch e0
+            e = matlab_error(e0)                    # a Julia exception of an operator: a MATLAB error or something the interpreter cannot do
+            e isa Unsupported || (e === e0 ? rethrow() : throw(e))
             tb = toolbox_call(st.text)
             tb === nothing || throw(session_error(s, "$(tb[1]) is not supported: Dynare's $(tb[2]) is not ported (excluded by decision) ($(_where(s)))"))
             s.host.nwrites != n0 && throw(session_error(s, "MATLAB statement changed the model before failing: $(_where(s)): $(e.msg)"))
@@ -1082,10 +1101,10 @@ function exec_dyn!(s::ModSession, st)
     end
     push!(executed(m), stj)
     if kind == "param_init"
-        i = m.ip[stj["name"]]
-        delete!(h.tainted, i)
+        i = get(m.ip, stj["name"], 0)
+        i > 0 && delete!(h.tainted, i)
         h.nwrites += 1
-        ws[stj["name"]] = m.params[i]          # Dynare's driver also creates this workspace variable
+        ws[stj["name"]] = i > 0 ? m.params[i] : _value(m, stj["value"])          # Dynare's driver also creates this workspace variable
     elseif kind in ("estimated_params", "osr_params")
         get(stj, "overwrite", false) == true && empty!(s.est_params)
         union!(s.est_params, Set(mt.match for mt in eachmatch(r"[A-Za-z_]\w*", _json_text(stj)) if haskey(m.ip, mt.match)))
@@ -1102,11 +1121,27 @@ function exec_dyn!(s::ModSession, st)
         # under dynare() the command itself runs below and leaves M_.params and oo_.steady_state; the plain Model API works them out here
         s.on_command === nothing ? on_solve!(s, kind == "steady") : (s.pending = nothing)
     elseif kind in ("check", "resid")
-    elseif !(kind in DECL_KINDS)
+    elseif !(kind in DECL_KINDS) && s.on_command === nothing
+        # under dynare() the command runs below, in place: M_.params, M_.Sigma_e and oo_ then hold what it left, and every later line may read them
         after_compute!(s, kind, "it may have been changed by '$kind'")
     end
     s.on_command === nothing && return
-    s.on_command(stj)
+    if s.in_try == 0
+        s.on_command(stj)
+    else
+        # inside the file's `try`: an error() of the command is caught there (a refusal of JDyn's is not), and M_ and oo_ are then as before the
+        # command, because Dynare's commands are functions that return them (steady works on the global ones)
+        oo = h.oo.results
+        before = kind == "steady" || oo === nothing ? nothing : (_content(deepcopy(oo)), copy(m.params), copy(m.Sigma_e))
+        try
+            s.on_command(stj)
+        catch e
+            e2 = _as_matlab_error(e)
+            e2 === e && rethrow()
+            before === nothing || (_set_content!(oo, before[1]); m.params .= before[2]; m.Sigma_e .= before[3])
+            throw(e2)
+        end
+    end
     if kind in ("steady", "stoch_simul")
         setdiff!(h.tainted, ss_params(s))
         h.nwrites += 1
@@ -1371,7 +1406,8 @@ function (f::SteadyStateFile)(model, params, exo)
         rethrow()
     end
     ys, new, check = outs
-    truth(check) && throw(SteadyStateError("$(basename(f.path)) signalled failure (check = $(scalar(check)))"))
+    truth(check) && throw(_ss_fail(model, SteadyStateError("$(basename(f.path)) signalled failure (check = $(scalar(check)))", 19),       # evaluate_steady_state_file.m: info = [19 NaN]
+                                   is_num(ys) && length(farr(ys)) == model.n_endo ? vec(farr(ys)) : fill(NaN, model.n_endo), params))
     newv = vec(farr(new))
     length(newv) != length(model.param_names) && throw(SteadyStateError("$(basename(f.path)) returned $(length(newv)) parameters, the model has $(length(model.param_names))"))
     vec(farr(ys)), newv

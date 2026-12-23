@@ -134,6 +134,18 @@ end
 _ksym(name, lib=_korder_lib[]) = Libdl.dlsym(lib, name)
 
 """
+Dynare's refusals of orders above 1 (stochastic_solvers.m; k_order_pert.m for the k-order solver): models without a lag of an endogenous
+variable (static ones too) and models without a lead.
+"""
+function _check_order_against_leads_lags(m::Model, order::Int)
+    order > 1 || return nothing
+    lli = m.lead_lag_incidence
+    any(>(0), lli[:, 1]) || throw(ModelError("2nd and 3rd order approximation not implemented for purely forward models (to circumvent this restriction, add a backward-looking dummy equation of the form: junk=0.9*junk(-1))", :dynare))
+    any(>(0), lli[:, 3]) || throw(ModelError("2nd and 3rd order approximation not implemented for purely backward models (to circumvent this restriction, add a forward-looking dummy equation of the form: junk=0.9*junk(+1))", :dynare))
+    nothing
+end
+
+"""
     k_order(m; order=nothing, ys=nothing, params=nothing, pruning=nothing, threads=1, library=nothing,
             qz_criterium=nothing) -> Dict{String,Any}
 
@@ -150,9 +162,21 @@ function k_order(m::Model; order=nothing, ys=nothing, params=nothing, pruning=no
     order === nothing && (order = Int(get(so, "order", 2)))
     pruning === nothing && (pruning = get(so, "pruning", false) == true)
     loglinear === nothing && (loglinear = get(so, "loglinear", false) == true)
-    loglinear && throw(KOrderError(order > 1 ? "Loglinear options currently only works at order 1" :   # Dynare's message
-                                   "k_order does not do loglinear models: use first_order"))
+    _check_order_against_leads_lags(m, order)              # stochastic_solvers.m, k_order_pert.m: before the library, which crashes on these models
+    loglinear && order > 1 && throw(KOrderError("The loglinear-option currently only works at order 1"))
     order >= 1 || throw(KOrderError("order must be at least 1"))
+    if loglinear                                           # k_order_pert.m l.69-74: ghx and ghu in logs of every variable; g_0, g_1 stay in levels
+        dr = k_order(m; order=1, ys=ys, params=params, pruning=pruning, threads=threads, library=library, qz_criterium=qz_criterium, loglinear=false, Sigma_e=Sigma_e)
+        lv = Vector{Float64}(dr["ys"]); mask = log_mask(m)
+        bad = [m.endo_names[i] for i in findall(mask .& (lv .< 1e-16))]
+        isempty(bad) || throw(LoglinearError("The loglinearization of the model cannot be performed, because the steady state is not strictly positive: $(join(bad, ", "))", sum(abs2, lv[lv .< 1e-16])))
+        k1 = dr["order_var"]
+        dr["ghx"] = (1 ./ lv[k1]) .* dr["ghx"] .* lv[dr["state_var"]]'
+        dr["ghu"] = (1 ./ lv[k1]) .* dr["ghu"]
+        dr["ys"] = [mask[i] ? _mlog(lv[i]) : lv[i] for i in eachindex(lv)]
+        dr["ys_level"] = lv
+        return dr
+    end
     qz = JDynCore.qz_criterium(m, qz_criterium)
     order > m.max_deriv_order && throw(KOrderError("the preprocessor output only has derivatives up to order " *
         "$(m.max_deriv_order); load the model with `JDyn.load(file; output=\"third\")` (or \"second\") or set order in the .mod file"))
@@ -266,6 +290,7 @@ function k_order_welfare(m::Model; order=nothing, ys=nothing, params=nothing, pr
     so = stoch_options(m)
     order === nothing && (order = Int(get(so, "order", 2)))
     order >= 1 || throw(KOrderError("options_.order must be at least 1"))
+    _check_order_against_leads_lags(m, order)
     pruning === nothing && (pruning = get(so, "pruning", false) == true)
     qz = JDynCore.qz_criterium(m, qz_criterium)
     order > m.max_deriv_order && throw(KOrderError("the preprocessor output only has derivatives up to order $(m.max_deriv_order)"))

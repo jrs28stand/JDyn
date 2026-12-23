@@ -15,6 +15,12 @@ struct DynareSolveError <: Exception
 end
 Base.showerror(io::IO, e::DynareSolveError) = print(io, "error: ", e.msg)
 
+"""
+A failure of evaluate_steady_state.m that returns (ys, params, info): remembers what it returns next to the error, for the callers that go on with
+these values (`steady(noprint)`, evaluate_steady_state called from MATLAB code).
+"""
+_ss_fail(m, err::SteadyStateError, ys, params) = (m.cache[:steady_failed] = (err, Vector{Float64}(ys), Vector{Float64}(params)); err)
+
 # evaluate_steady_state.m, `if check`: info = [20, resid'*resid] with the residuals of the static model at the point dynare_solve returned
 # (info(1) = 22 if that is NaN); the message is get_error_message's (src/dynare_errors.jl)
 function _steady_search_failed(m, ys, x, params, what::AbstractString="")
@@ -26,7 +32,8 @@ function _steady_search_failed(m, ys, x, params, what::AbstractString="")
     end
     code = isnan(pen) ? 22 : 20
     msg = dynare_error_message([Float64(code), pen]; linear=false)
-    SteadyStateError(msg, code, pen)
+    ya = try; fill_auxiliary(m, ys, x, params); catch; ys; end
+    _ss_fail(m, SteadyStateError(msg, code, pen), ya, params)
 end
 
 "Dynare's default tolerance on the steady-state residuals (options_.solve_tolf = eps^(1/3))."
@@ -256,8 +263,8 @@ function steady_state(m::Model; params=nothing, guess=nothing, tol=nothing, chec
             # evaluate_steady_state_file.m (a steady-state file or function): max(abs(residuals)) ignores NaN; above solve_tolf info 19 with
             # residuals'*residuals, then any NaN info 22
             res = _nanmax_abs(r_chk)
-            res > tol && throw(SteadyStateError("steady state not found: max |residual| = $(round(res; sigdigits=4)) (info 19)", 19, _seqdot(r_chk)))
-            any(isnan, r_chk) && throw(SteadyStateError("the static residuals at the steady state contain NaN (info 22)", 22))
+            res > tol && throw(_ss_fail(m, SteadyStateError("steady state not found: max |residual| = $(round(res; sigdigits=4)) (info 19)", 19, _seqdot(r_chk)), ys, params))
+            any(isnan, r_chk) && throw(_ss_fail(m, SteadyStateError("the static residuals at the steady state contain NaN (info 22)", 22), ys, params))
         end
         res > 1e-8 && warn_once(m, "steady state accepted with max |residual| = $(round(res; sigdigits=2)) (tolerance $(round(tol; sigdigits=2)), as in Dynare); results are only that accurate")
     end
@@ -325,9 +332,9 @@ function _dynare_ssm_steady(m::Model, p_in::Vector{Float64}, x::Vector{Float64},
         upd = false
     end
     if upd
-        steady_state_introduced_nan(m, p_in, pre) && throw(SteadyStateError("steady_state_model: the parameters it computes contain NaN (info 24)", 24))
+        steady_state_introduced_nan(m, p_in, pre) && throw(_ss_fail(m, SteadyStateError("steady_state_model: the parameters it computes contain NaN (info 24)", 24), yre, p_in))
         # info(2) = sum(imag(params).^2, 'omitnan') of the parameters before the update, which are real: 0
-        any(!=(0), pim) && throw(SteadyStateError("steady_state_model: the parameters it computes are complex (info 23)", 23, 0.0))
+        any(!=(0), pim) && throw(_ss_fail(m, SteadyStateError("steady_state_model: the parameters it computes are complex (info 23)", 23, 0.0), yre, p_in))
     end
     params = upd ? pre : copy(p_in)
     if check
@@ -353,9 +360,9 @@ function _dynare_ssm_steady(m::Model, p_in::Vector{Float64}, x::Vector{Float64},
             for k in eachindex(rre)                  # residuals'*residuals (zdotc / ddot: sequential)
                 ss2 += rre[k] * rre[k] - (-rim[k]) * rim[k]
             end
-            throw(SteadyStateError("steady state not found: max |residual| = $(round(mx; sigdigits=4)) (info 19)", 19, ss2))
+            throw(_ss_fail(m, SteadyStateError("steady state not found: max |residual| = $(round(mx; sigdigits=4)) (info 19)", 19, ss2), yre, params))
         end
-        any(k -> isnan(rre[k]) || isnan(rim[k]), eachindex(rre)) && throw(SteadyStateError("the static residuals at the steady state contain NaN (info 22)", 22))
+        any(k -> isnan(rre[k]) || isnan(rim[k]), eachindex(rre)) && throw(_ss_fail(m, SteadyStateError("the static residuals at the steady state contain NaN (info 22)", 22), yre, params))
         mx > 1e-8 && all(==(0), rim) &&
             warn_once(m, "steady state accepted with max |residual| = $(round(mx; sigdigits=2)) (tolerance $(round(tol; sigdigits=2)), as in Dynare); results are only that accurate")
     end
@@ -364,9 +371,9 @@ function _dynare_ssm_steady(m::Model, p_in::Vector{Float64}, x::Vector{Float64},
         for v in yim
             s2 += v * v
         end
-        s2 < 1e-7 || throw(SteadyStateError("the steady state is complex (info 21): sum of squared imaginary parts $(round(s2; sigdigits=4))", 21, s2))
+        s2 < 1e-7 || throw(_ss_fail(m, SteadyStateError("the steady state is complex (info 21): sum of squared imaginary parts $(round(s2; sigdigits=4))", 21, s2), yre, params))
     end
-    any(isnan, yre) && throw(SteadyStateError("the steady state contains NaN (info 22)", 22))
+    any(isnan, yre) && throw(_ss_fail(m, SteadyStateError("the steady state contains NaN (info 22)", 22), yre, params))
     yre, params
 end
 
@@ -406,7 +413,7 @@ function _steady_state(m::Model, params, guess, x; tolf=DYNARE_TOLF, algo=nothin
             ys = vcat(ys, fill(NaN, m.n_endo - no))
         end
         length(ys) == m.n_endo || throw(SteadyStateError("steady_state_fn returned $(length(ys)) values, expected $no or $(m.n_endo)"))
-        steady_state_introduced_nan(m, p_in, params) && throw(SteadyStateError("the steady-state file made a parameter NaN (info 24)", 24))
+        steady_state_introduced_nan(m, p_in, params) && throw(_ss_fail(m, SteadyStateError("the steady-state file made a parameter NaN (info 24)", 24), ys, p_in))
         ys = fill_auxiliary(m, ys, x, params)
     elseif m.steady_state_model !== nothing
         ys, params = _from_steady_state_model(m, params, x)
@@ -419,7 +426,8 @@ function _steady_state(m::Model, params, guess, x; tolf=DYNARE_TOLF, algo=nothin
         # evaluate_steady_state.m (line 69): the auxiliary variables of the guess are set from the others (and the exogenous) before solving,
         # also for a guess handed in (the terminal steady state of a perfect foresight simulation starts from the previous path's)
         y0 = fill_auxiliary(m, guess === nothing ? _initval_vector(m) : Vector{Float64}(guess), x, params)
-        all(isfinite, y0) || throw(SteadyStateError("initial guess for the steady state is not finite"))
+        all(isfinite, y0) || (asis === nothing ? _dynare_asis(m) : asis) ||            # Dynare's dynare_solve redraws the initial values
+            throw(SteadyStateError("initial guess for the steady state is not finite"))
         so = get(m.options, "steady", Dict{String,Any}())
         algo = algo === nothing ? Int(get(so, "solve_algo", solver_option(m, "solve_algo", 4))) : Int(algo)
         tolx = tolx === nothing ? Float64(get(so, "solve_tolx", solver_option(m, "solve_tolx", eps(Float64)^(2 / 3)))) : Float64(tolx)
@@ -427,7 +435,11 @@ function _steady_state(m::Model, params, guess, x; tolf=DYNARE_TOLF, algo=nothin
         haskey(m.cache, :bytecode_steady_algo) && (algo = Int(m.cache[:bytecode_steady_algo]))       # perfect_foresight_solver(steady_solve_algo=...)
         factor = Float64(solver_option(m, "trust_region_initial_step_bound_factor", 1.0))
         asis = asis === nothing ? _dynare_asis(m) : asis
-        if uses_bytecode(m)           # evaluate_steady_state.m, `options_.bytecode` branch: Dynare's bytecode MEX file (src/bytecode.jl)
+        # evaluate_steady_state.m: under options_.linear one Newton step from the initial values, without block, bytecode or solve_algo
+        lin = asis && algo != 10 && !uses_bytecode(m) && !uses_block(m) && _options_linear(m)
+        if lin
+            ys = _linear_steady(m, y0, x, params)
+        elseif uses_bytecode(m)           # evaluate_steady_state.m, `options_.bytecode` branch: Dynare's bytecode MEX file (src/bytecode.jl)
             ys = _bytecode_steady(m, y0, x, params; tolf=tolf, tolx=tolx, maxit=maxit, algo=algo, factor=factor)
         elseif uses_block(m) && !isempty(m.raw) && algo != 10
             ys = _block_steady(m, y0, x, params; tolf=tolf, tolx=tolx, maxit=maxit, algo=algo, factor=factor)    # model(block) without bytecode
@@ -436,6 +448,30 @@ function _steady_state(m::Model, params, guess, x; tolf=DYNARE_TOLF, algo=nothin
         end
     end
     ys, params
+end
+
+"options_.linear at this moment: `model(linear)` or an assignment of the file."
+function _options_linear(m::Model)
+    v = solver_option(m, "linear", nothing)
+    v === nothing ? _pf_model_is_linear(m) : v == true || (v isa Real && v != 0)
+end
+"evaluate_steady_state.m for options_.linear."
+function _linear_steady(m::Model, y0::Vector{Float64}, x, params)
+    f = static_resid(m, y0, x, params)
+    all(isfinite, f) || throw(_steady_search_failed(m, f, x, params))
+    maximum(abs, f; init=0.0) > 1e-12 || return copy(y0)
+    J = Matrix{Float64}(static_jac(m, y0, x, params))
+    d = if octave_exact() && osparse_available()
+        osparse_mldivide(sparse(J), f)
+    else
+        F = all(isfinite, J) ? lu(J; check=false) : nothing
+        F === nothing ? fill(NaN, length(f)) : issuccess(F) ? F \ f : pinv(J) * f
+    end
+    ys = y0 - vec(d)
+    r = static_resid(m, ys, x, params)
+    maximum(abs, r; init=0.0) > 1e-6 && throw(_steady_search_failed(m, ys, x, params))       # NaN > 1e-6 is false: evaluate_steady_state.m then reports the NaN
+    any(isnan, ys) && throw(_ss_fail(m, SteadyStateError(dynare_error_message([22.0, NaN]), 22), ys, params))
+    ys
 end
 
 """

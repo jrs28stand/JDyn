@@ -638,6 +638,7 @@ function _pf_replay(m::Model, params=nothing, steady=nothing, extra_learnt_shock
             rec = memo === nothing ? nothing : get(memo, st, nothing)
             if rec !== nothing && (as_run || rec[1] == ws.params) && rec[2] == ws.xss
                 ws.ss, ws.dirty = copy(rec[3]), false
+                ws.xss = copy(rec[5])                              # a homotopy moves the exogenous variables
                 as_run || (ws.params = copy(rec[4]))
             elseif as_run && haskey(st, "_params") && st["_params"] != ws.params
                 p1 = ws.params; ws.params = copy(st["_params"])

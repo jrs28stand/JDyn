@@ -196,7 +196,7 @@ function solve_linear_re(fm, f0, fp, fu; qz_criterium=QZ_CRITERIUM, lag=nothing,
         if any((abs.(alpha) .<= qz_zero_threshold) .& (abs.(beta) .<= qz_zero_threshold))
             throw(BlanchardKahnError("one of the generalised eigenvalues is close to 0/0 (the model has a singularity: Dynare's error 7)"))
         end
-        eig = alpha ./ beta
+        eig = ComplexF64[b == 0 && imag(a) == 0 ? complex(real(a) / b, 0.0) : a / b for (a, b) in zip(alpha, beta)]       # +-Inf, not Inf + NaN*im
     else
         S = T = w = zeros(0, 0)
         eig = ComplexF64[]
@@ -370,6 +370,8 @@ function first_order(m::Model; ys=nothing, params=nothing, qz_criterium=nothing,
     # aim_solver: `aim=:auto` follows the statement's options_ when the reduction does (`check` and the QZ-only callers pass reduction=nothing)
     aim === :auto && (aim = reduction === :ambient ? _ambient_aim(m) : false)
     reduction === :ambient && (reduction = _ambient_reduction(m))
+    # stochastic_solvers.m: a model without leads of endogenous variables is solved directly, whatever the solver options
+    any(>(0), m.lead_lag_incidence[:, 3]) || (aim = false; reduction = nothing)
     loglinear = loglinear === nothing ? get(so, "loglinear", false) == true : loglinear
     # solver choices: the preprocessor writes dr=cycle_reduction as dr_cycle_reduction=true, etc. (pydyn looked
     # for a "dr" key that the JSON never has, so it missed them). The solution is the same up to the
@@ -417,6 +419,9 @@ function first_order(m::Model; ys=nothing, params=nothing, qz_criterium=nothing,
                 # info(1) = 0: the error() of dyn_first_order_solver.m (current-variable matrix not invertible), not a return code
                 e.info[1] == 0 && throw(ModelError(e.msg))
                 throw(BlanchardKahnError(e.msg, e.info[2], ComplexF64[], e.info[1]))      # info(2) is the estimation's penalty
+            elseif e isa LinearAlgebra.SingularException
+                # Octave warns about the singular matrix and iterates on with a least-squares solution: the rules can then be anything
+                throw(ModelError("dr=$(reduction.kind)_reduction: the iteration meets a singular matrix (the model has no solution this algorithm finds); use the default solver"))
             end
             rethrow()
         end

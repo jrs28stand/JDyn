@@ -116,17 +116,14 @@ function build_M(m::Model)
     _semi_into_M!(M, m)                     # M_.var, M_.pac, ... (src/pac.jl)
     M
 end
-"""
-M_.H and M_.Correlation_matrix_ME as Dynare stores them: the 1x1 `0` and `1` (modfile.cc's defaults) unless a `shocks` block of the file calibrates a
-measurement error (wherever it stands) or an estimation or a MATLAB line has set one.
-"""
-function _me_export(m)
-    H = me_H(m, m.varobs); C = me_corr_matrix(m, m.varobs)
-    declared = !isempty(m.measurement_errors) || !isempty(me_offdiag(m)) || !isempty(me_corr_entries(m)) || any(m.statements) do st
-        get(st, "statementName", "") == "shocks" && any(d -> !haskey(m.ix, d["name"]), Iterators.flatten(get_or(st, k, []) for k in ("variance", "stderr", "covariance", "correlation")))
+"M_.H and M_.Correlation_matrix_ME as Dynare stores them: 1x1 `0` and `1` unless a shocks block of the file calibrates measurement errors (ModFile.cc) or they are estimated."
+_me_export(m) = _me_export(m, me_H(m, m.varobs), me_corr_matrix(m, m.varobs))
+function _me_export(m, H, C; estimated=false)
+    declared = estimated || any(!iszero, H) || get!(m.cache, :calibrated_me) do
+        any(st -> st isa AbstractDict && get(st, "statementName", "") == "shocks" &&
+                  any(d -> !haskey(m.ix, get(d, "name", "")), Iterators.flatten((get_or(st, k, []) for k in ("variance", "stderr", "covariance", "correlation")))), m.statements)
     end
-    (isempty(H) || !declared) && return zeros(1, 1), ones(1, 1)
-    H, C
+    declared && !isempty(H) ? (Matrix{Float64}(H), Matrix{Float64}(C)) : (zeros(1, 1), ones(1, 1))
 end
 "The measurement-error covariance matrix in M_.H, or `nothing` for the scalar `0` of a model without measurement errors."
 _me_of(ws) = (H = get(ws.M_, "H", nothing); H isa Real && (H = fill(Float64(H), 1, 1)); H isa AbstractMatrix && size(H, 1) == size(H, 2) == length(ws.model.varobs) ? Matrix{Float64}(H) : nothing)
@@ -222,11 +219,13 @@ function _sync_model!(ws)
         ws.M_.params = _col(m.params)
     end
     # the steady state in oo_ (MATLAB lines may have edited it): the starting point and the exogenous values of the next solve
-    for (f, names) in (("steady_state", m.endo_names), ("exo_steady_state", m.exo_names))
+    for (f, names) in (("steady_state", m.endo_names), ("exo_steady_state", m.exo_names), ("exo_det_steady_state", exo_det_names(m)))
         v = haskey(ws.oo_, f) ? ws.oo_[f] : nothing
         v isa Union{Real,AbstractArray} && length(v) == length(names) || continue
-        for (n, x) in zip(names, v)
-            x isa Real && (m.oo[n] = Float64(x))
+        # after stoch_simul(loglinear) oo_.steady_state holds logs (`_log_ss!`): the solves of JDyn's commands start from the levels
+        lg = f == "steady_state" && get(ws.state, :logged_ss, false) === true ? log_mask(m) : nothing
+        for (i, (n, x)) in enumerate(zip(names, v))
+            x isa Real && (m.oo[n] = lg !== nothing && lg[i] ? exp(Float64(x)) : Float64(x))
         end
     end
     S = ws.M_.Sigma_e
@@ -316,7 +315,7 @@ The partial oo_.dr a failed Blanchard-Kahn order condition leaves under noprint 
 built the ordering and the QZ counts): inv_order_var, order_var, state_var, eigval, sdim, edim and empty ghx and ghu. dr.ys is not written: the
 reference's is rounding noise of a steady-state solve JDyn does not reproduce.
 """
-function _store_partial_dr!(ws, oo::MStruct, eigenvalues)
+function _store_partial_dr!(ws, oo::MStruct, eigenvalues; ys=nothing)
     m = ws.model
     order_var, _, cnt = dr_ordering(m.lead_lag_incidence)
     D = MStruct()
@@ -330,7 +329,7 @@ function _store_partial_dr!(ws, oo::MStruct, eigenvalues)
     sdim = count(x -> abs(x) < crit, eigenvalues)
     D.sdim = Float64(sdim); D.edim = Float64(length(eigenvalues) - sdim)
     # resol.m stores the steady state in dr.ys before the solver fails (the reference's is rounding noise of a steady-state solve, ~1e-9)
-    ss = try first(steady_state(m)) catch; nothing end
+    ss = ys !== nothing ? ys : try first(steady_state(m)) catch; nothing end
     ss isa AbstractArray && length(ss) == m.n_endo && (D.ys = _col(Float64.(vec(ss))))
     oo.dr = D
 end
@@ -474,6 +473,7 @@ change a parameter (`M_.params[i] = x` or `set_param_value!`) and call it again.
 function stoch_simul!(ws::DynareWorkspace, var_list=String[]; shocks=nothing, rng=nothing, plots=nothing, display=nothing, options...)
     m, oo = _sync_model!(ws), ws.oo_
     _take_options!(ws, options)
+    _undo_logged_ss!(ws)                                   # before `_with_options` takes the starting values
     _with_options(ws, _SOLVE_KINDS) do
         try
             _stoch_simul(ws, m, oo, var_list, shocks, rng)
@@ -486,7 +486,7 @@ function stoch_simul!(ws::DynareWorkspace, var_list=String[]; shocks=nothing, rn
             end
             (e isa Union{SteadyStateError,BlanchardKahnError} && _optb(ws, "noprint", false)) || rethrow()
             # info(1) for the function form ([info, ...] = stoch_simul(...)): Dynare's codes as in the estimation objective
-            ws.state[:stoch_simul_info] = e isa SteadyStateError ? 20 : Int(bk_info_vector(e)[1])
+            ws.state[:stoch_simul_info] = e isa SteadyStateError ? [Float64(e.code == 0 ? 20 : e.code), e.penalty] : (iv = bk_info_vector(e); isnan(iv[2]) ? iv[1:1] : iv[1:2])
             e isa BlanchardKahnError && !isempty(e.eigenvalues) && _store_partial_dr!(ws, oo, e.eigenvalues)
             # stoch_simul.m has set oo_.var_list (check_list_of_variables) before the solver ran
             haskey(oo, "var_list") || (oo.var_list = _cellcol(isempty(var_list) ? orig_endo_names(m) : String.(collect(var_list))))
@@ -620,12 +620,34 @@ function _reduction_spec(ws, order::Int)
     ReductionSpec(kind, Float64(tol), Int(maxit), kind === :cycle && _optb(ws, "replicate_dynare_bugs", false), kind === :cycle)
 end
 
+"""
+check_model.m (stoch_simul.m, prior.m): negative variances and covariances that imply a correlation beyond +-1, in M_.Sigma_e and M_.H, stop.
+"""
+function _check_model(ws)
+    function consistent(S)                       # check_consistency_covariances.m
+        s = sqrt.(diag(S)); n = length(s)
+        all(abs(S[i, j]) <= s[i] * s[j] || isnan(S[i, j]) || isnan(s[i] * s[j]) for j in 1:n for i in j+1:n)
+    end
+    S = Matrix{Float64}(ws.model.Sigma_e)
+    any(<(0), diag(S)) && throw(ModelError("You have specified negative shock variances. That is not allowed.", :dynare))
+    consistent(S) || throw(ModelError("The specified covariances for the structural errors are not consistent with the variances as they imply a correlation larger than +-1", :dynare))
+    H = get(ws.M_, "H", zeros(0, 0)); H = H isa Real ? fill(Float64(H), 1, 1) : Matrix{Float64}(H)
+    any(<(0), diag(H)) && throw(ModelError("You have specified negative measurement error variances. That is not allowed.", :dynare))
+    consistent(H) || throw(ModelError("The specified covariances for the measurement errors are not consistent with the variances as they imply a correlation larger than +-1", :dynare))
+    nothing
+end
+
 function _stoch_simul(ws, m, oo, var_list, shocks, rng)
     order = _opti(ws, "order", 2)
+    order == 0 && throw(ModelError("stoch_simul:: The order of the Taylor approximation cannot be 0!", :dynare))
+    m.n_exo == 0 && throw(ModelError("stoch_simul:: does not support having no varexo in the model. As a workaround you could define a dummy exogenous variable.", :dynare))
+    _opti(ws, "solve_algo", 4) in (10, 11) && throw(ModelError("stoch_simul:: perturbation solutions are not compatible with mixed complementarity problems and their solvers", :dynare))
+    order >= 3 && _setpath!(ws.options_, "k_order_solver", true)   # the preprocessor: k_order_solver is implicit for order >= 3, and stays set in options_ for the rest of the file
+    # stoch_simul.m works on its own options_: options_.order keeps what the statement gave (evaluate_planner_objective and later lines read it)
+    _optb(ws, "linear", false) && (order = 1)
     if order != 1 && _hessian_eq_zero_dynare(m)           # stoch_simul.m: M_.hessian_eq_zero (a linear model) forces order 1
         warn_once(m, "stoch_simul: using order = 1 because Hessian is equal to zero")
         order = 1
-        ws.options_.order = 1.0
     end
     pruning = _optb(ws, "pruning", false)
     order > 1 && m.max_deriv_order < order && throw(ModelError("stoch_simul(order=$order) needs derivatives of order $order: run dynare(...; output=\"$(order == 2 ? "second" : order == 3 ? "third" : "third")\") (orders above 3 come from the .mod file's own order option)"))
@@ -635,13 +657,13 @@ function _stoch_simul(ws, m, oo, var_list, shocks, rng)
         nper = max(_opti(ws, "periods", 0), 1) + Int(m.raw["model_info"]["maximum_lag"]) + Int(m.raw["model_info"]["maximum_lead"])
         oo.exo_simul = repeat(permutedims(Float64.(exo_steady(m))), nper, 1)
     end
+    _check_model(ws)
     _undo_logged_ss!(ws)                       # "if options_.logged_steady_state: undo this"
-    order >= 3 && _setpath!(ws.options_, "k_order_solver", true)   # the preprocessor: k_order_solver is implicit for order >= 3, and stays set in options_ for the rest of the file
-    kos = _optb(ws, "k_order_solver", false) || order >= 3       # Dynare solves with the k-order library (g_0 ... g_k, no gx or Gy)
+    kos = _optb(ws, "k_order_solver", false)       # Dynare solves with the k-order library (g_0 ... g_k, no gx or Gy)
     if solved === nothing && _optb(ws, "aim_solver", false)
         # stochastic_solvers.m l.60 (order >= 2) and k_order_pert.m l.33 (k_order_solver): Dynare stops
-        order > 1 && throw(ModelError("Option \"aim_solver\" is incompatible with order >= 2"))
-        kos && throw(ModelError("Option aim_solver is not compatible with k_order_solver"))
+        order > 1 && throw(ModelError("Option \"aim_solver\" is incompatible with order >= 2", :dynare))
+        kos && throw(ModelError("Option aim_solver is not compatible with k_order_solver", :dynare))
     end
     solved === nothing && _check_korder_varexo_det(ws, m, kos)
     sol = nothing
@@ -661,7 +683,10 @@ function _stoch_simul(ws, m, oo, var_list, shocks, rng)
         order == 2 && (oo.dr.fuu = _col(haskey(dr, "fuu") ? dr["fuu"] : _dr_fuu(m, dr, sol.jacobian)))
         n_exo_det(m) > 0 && _store_exo_det_dr!(oo.dr, m, dr)
     end
-    if sol !== nothing && get(sol.extra, :reduced, false) === true
+    if sol !== nothing && kos
+        # k_order_pert.m sets g_0, g_1, ..., ghx, ghu, ...: no state_var, gx, Gy, eigenvalues, sdim or edim
+        for k in ("eigval", "sdim", "edim", "state_var", "Gy"); haskey(oo.dr, k) && delete!(oo.dr, k); end
+    elseif sol !== nothing && get(sol.extra, :reduced, false) === true
         # dyn_first_order_solver.m's reduction branch computes no eigenvalues, sdim or edim
         for k in ("eigval", "sdim", "edim"); haskey(oo.dr, k) && delete!(oo.dr, k); end
     else
@@ -674,6 +699,11 @@ function _stoch_simul(ws, m, oo, var_list, shocks, rng)
     oo.var_list = _cellcol(var_list)
     ivar = [m.ie[v] for v in var_list]
     periods = _opti(ws, "periods", 0)
+    if periods > 0 && periods <= _opti(ws, "drop", 100)
+        # stoch_simul.m prints this and returns: no simulation, moments or IRFs
+        @warn "STOCH_SIMUL error: The horizon of simulation is shorter than the number of observations to be dropped. Either increase options_.periods or decrease options_.drop."
+        return oo
+    end
     if periods > 0
         # simult.m: options_.simul_replic replications drawn one after the other from one stream; oo_.endo_simul is the first
         # replication, oo_.exo_simul the last, and with more than one the raw data (float64, endo_nbr x periods each) go to
@@ -682,7 +712,7 @@ function _stoch_simul(ws, m, oo, var_list, shocks, rng)
         shocks !== nothing && nrep > 1 && throw(ArgumentError("shocks cannot be given together with simul_replic > 1"))
         r = rng === nothing ? dynare_rng(ws) : rng
         iv = findall(!=(0), diag(m.Sigma_e))
-        U = isempty(iv) ? zeros(0, 0) : octave_exact() ? ochol(m.Sigma_e[iv, iv]) : Matrix(cholesky(Symmetric(m.Sigma_e[iv, iv])).U)
+        U = isempty(iv) ? zeros(0, 0) : _octave_chol_u(m.Sigma_e[iv, iv])
         # stoch_simul.m: the simulation starts from M_.endo_histval (histval), else from the steady state
         h = ws.M_.endo_histval
         y0 = isempty(h) ? nothing : (_optb(ws, "loglinear", false) ? _log_histval(m, vec(h[:, end])) : vec(h[:, end]))
@@ -720,15 +750,10 @@ function _stoch_simul(ws, m, oo, var_list, shocks, rng)
         oo.exo_simul = ex
     end
     if !_optb(ws, "nomoments", false) && (order <= 2 || periods > 0 || (order == 3 && pruning))       # stoch_simul.m: disp_moments whenever periods > 0, theoretical moments only at orders 1 to 3 (pruned at 3)
-        mom = try
-            periods > 0 ? simulated_moments(permutedims(oo.endo_simul); ivar=ivar, shocks=oo.exo_simul, dr=dr, model=m, order=order, rng=(rng === nothing ? dynare_rng(ws) : rng), y0=(periods > 0 ? y0 : nothing),
+        # an error() of disp_th_moments.m, disp_moments.m, ... (incompatible filters, ...) stops the run, as in Dynare
+        mom = periods > 0 ? simulated_moments(permutedims(oo.endo_simul); ivar=ivar, shocks=oo.exo_simul, dr=dr, model=m, order=order, rng=(rng === nothing ? dynare_rng(ws) : rng), y0=(periods > 0 ? y0 : nothing),
                                              H=_me_matrix(ws)) :
                           theoretical_moments(m, dr; var_list=var_list, order=order, pruning=pruning)
-        catch e
-            e isa Union{ArgumentError,ModelError} || rethrow()
-            warn_once(m, "stoch_simul: moments not computed ($(sprint(showerror, e)))")
-            nothing
-        end
         if mom !== nothing
             oo.mean = _col(mom.mean)
             oo.var = Matrix{Float64}(mom.var)
@@ -853,10 +878,35 @@ end
 Dynare's `steady`: the steady state at the current `M_.params` into `oo_.steady_state`; parameters a
 steady-state file or `steady_state_model` block sets go to `M_.params`.
 """
-function steady!(ws::DynareWorkspace; options...)
+steady!(ws::DynareWorkspace; options...) = _steady!(ws, any(k -> k === :homotopy_mode, keys(options)); options...)
+"`homotopy`: walk along the homotopy_setup block first (the statement has the homotopy_mode option)."
+function _steady!(ws::DynareWorkspace, homotopy::Bool; options...)
     m = _sync_model!(ws)
     _take_options!(ws, options)
-    ys, p = _with_options(() -> steady_state(m), ws, _SOLVE_KINDS)
+    if get(ws.state, :logged_ss, false) === true && _optb(ws, "replicate_dynare_bugs", false)
+        # after stoch_simul(loglinear) oo_.steady_state holds logs, and Dynare's steady starts its solver from them (it then finds the steady
+        # state inaccurately or not at all): only reproduced on request, as for the commands of `_estimation_init_logged_ss!`
+        for (v, x) in zip(m.endo_names, ws.oo_.steady_state); m.oo[v] = Float64(x); end
+    end
+    if homotopy
+        x0 = get(ws.oo_, "initial_exo_steady_state", nothing)
+        o = _flat_options(ws.options_)
+        haskey(o, "homotopy_mode") || (o["homotopy_mode"] = 0)
+        _with_options(ws, _SOLVE_KINDS) do
+            _steady_homotopy!(m, o; initial_exo=x0 isa Union{Real,AbstractArray} && length(x0) == m.n_exo ? Float64.(vec(collect(x0))) : nothing)
+        end
+    end
+    ys, p = try
+        _with_options(() -> steady_state(m), ws, _SOLVE_KINDS)
+    catch e
+        # steady.m: print_info(info, options_.noprint) raises no error under noprint: the file goes on with what the routine returned
+        rec = get(m.cache, :steady_failed, nothing)
+        (e isa SteadyStateError && _optb(ws, "noprint", false) && rec !== nothing && rec[1] === e) || rethrow()
+        @warn "steady: $(e.msg) (noprint: oo_.steady_state holds the values the solver stopped at, as in Dynare)"
+        (rec[2], rec[3])
+    finally
+        delete!(m.cache, :steady_failed)
+    end
     _store_params!(ws, p)
     for (v, y) in zip(m.endo_names, ys)
         m.oo[v] = y
@@ -864,21 +914,20 @@ function steady!(ws::DynareWorkspace; options...)
     ws.oo_.steady_state = _col(ys)
     ws.state[:logged_ss] = false                       # levels again (steady.m leaves options_.logged_steady_state as it was)
     ws.oo_.exo_steady_state = _col(exo_steady(m))      # a homotopy moves the exogenous variables too
+    n_exo_det(m) > 0 && (ws.oo_.exo_det_steady_state = _col(exo_det_steady(m)))
     ws
 end
 
 """
-Dynare's `check`: the generalised eigenvalues (complex) into `oo_.dr.eigval`. As in Dynare, a failed
+Dynare's `check`: the generalised eigenvalues (complex) into `oo_.dr.eigval`, and nothing else (the driver's line is
+`oo_.dr.eigval = check(M_, options_, oo_);`: the rules check.m solves for and the parameters its steady state sets stay inside). As in Dynare, a failed
 Blanchard-Kahn order condition is reported (a warning) and the file goes on; other errors are thrown.
 """
-function check!(ws::DynareWorkspace; options...)
+function check!(ws::DynareWorkspace; on_failure=nothing, options...)
     m = _sync_model!(ws)
     _take_options!(ws, options)
-    solved = nothing
     eig = try
         sol = _with_options(() -> first_order(m; reduction=nothing), ws, _SOLVE_KINDS)      # resol(1,...): task 1 keeps the QZ
-        _store_params!(ws, sol.params)
-        solved = sol
         sol.eigenvalues
     catch e
         e isa BlanchardKahnError || rethrow()
@@ -892,16 +941,12 @@ function check!(ws::DynareWorkspace; options...)
             qzt = get(ws.options_, "qz_zero_threshold", nothing)
             throw(BlanchardKahnError(dynare_error_message(iv; qz_zero_threshold=qzt isa Real ? Float64(qzt) : 1e-6), e.penalty, e.eigenvalues))
         end
+        on_failure === nothing || on_failure(isnan(iv[2]) ? iv[1:1] : iv[1:2])
         @warn (code == 5 ? "check: The rank condition is NOT verified." : "check: $(dynare_error_message(iv)) (the order condition is NOT verified)")
         e.eigenvalues
     end
-    # check.m calls resol: the whole first-order oo_.dr (ys, ordering, ghx, ghu, state_var, gx, Gy, sdim, edim), not only the eigenvalues
-    if solved !== nothing && !_optb(ws, "k_order_solver", false)
-        _store_dr!(ws.oo_, as_dr(solved), m.n_endo; sol=solved)
-        D = ws.oo_.dr
-    else
-        D = get(ws.oo_, "dr", MStruct())
-    end
+    D = get(ws.oo_, "dr", nothing)
+    D isa MStruct || (D = MStruct())
     D.eigval = _eigcol(eig)
     ws.oo_.dr = D
     ws
@@ -1426,10 +1471,10 @@ function _run_in_place_!(ws, st, nss, shocks, rng)
     _model_to_M!(ws)
     if kind == "steady"
         p0, x0 = copy(m.params), exo_steady(m)
-        steady!(ws)
+        _steady!(ws, haskey(get_or(st, "options", Dict{String,Any}()), "homotopy_mode"))
         # what this statement computed, for the replays of the file's declarations (src/perfect_foresight.jl `_pf_replay`): Dynare
         # runs `steady` once; solving it again would draw dynare_solve's random initial guesses again from the run's stream
-        get!(() -> IdDict{Any,Any}(), m.cache, :steady_memo)[st] = (p0, x0, Float64.(vec(ws.oo_.steady_state)), copy(m.params))
+        get!(() -> IdDict{Any,Any}(), m.cache, :steady_memo)[st] = (p0, x0, Float64.(vec(ws.oo_.steady_state)), copy(m.params), exo_steady(m))
     elseif kind == "check"
         check!(ws)
     elseif kind == "stoch_simul"

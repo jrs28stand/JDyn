@@ -28,9 +28,9 @@ function review_compare(oo, ref, tol)
 end
 
 # known differences without a consequence: fields that only document a run
-const REVIEW_SKIP = r"\.(controlled_paths_by_period|regime_history_iter|regime_history|realtime_regime_history)\b|\.dates|\.freq"
+const REVIEW_SKIP = r"\.(controlled_paths_by_period|regime_history_iter|regime_history|realtime_regime_history)\b|\.dates|\.freq|\.gui\.|optimization_info\.runtime"
 
-@testset "review: $area" for area in sort(filter(d -> isfile(joinpath(@__DIR__, "review", d, "refs.mat")), readdir(joinpath(@__DIR__, "review"))))
+@testset "review: $area" for area in sort(filter(d -> (get(ENV, "JDYN_REVIEW_AREA", d) == d) && isfile(joinpath(@__DIR__, "review", d, "refs.mat")), readdir(joinpath(@__DIR__, "review"))))
     dir = joinpath(@__DIR__, "review", area)
     refs = MATLIB.matread(joinpath(dir, "refs.mat"))["refs"]
     work = mktempdir()
@@ -46,11 +46,15 @@ const REVIEW_SKIP = r"\.(controlled_paths_by_period|regime_history_iter|regime_h
         ws = cd(work) do
             with_logger(NullLogger()) do
                 redirect_stdout(devnull) do
+                    old = JDyn.octave_exact()
                     try
+                        JDyn.set_octave_exact!(true)
                         JDyn.dynare(name * ".mod"; random=:octave, replicate_dynare_bugs=true, plots=false)
                     catch e
                         err = first(replace(sprint(showerror, e), r"\s+" => " "), 300)
                         nothing
+                    finally
+                        JDyn.set_octave_exact!(old)
                     end
                 end
             end

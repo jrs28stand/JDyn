@@ -40,7 +40,7 @@ for `j = 1 .. exo_det_length`. Order 3 is refused.
 """
 function exo_det_decision_rules(m::Model, dr; length=nothing)
     n_exo_det(m) == 0 && throw(ModelError("the model has no varexo_det variables"))
-    dr = Dict{String,Any}(_dr_dict(dr))
+    dr = Dict{String,Any}(_dr_dict(dr, m))
     order = Int(get(dr, "order", 1))
     order > 2 && throw(ModelError("varexo_det: Dynare computes no deterministic-exogenous terms at order 3 (k_order_solver)"))
     lli = m.lead_lag_incidence

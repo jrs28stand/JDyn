@@ -417,7 +417,7 @@ BUILTINS["rows"] = (I, a, nout) -> Float64(shape_of(a[1])[1])
 BUILTINS["columns"] = (I, a, nout) -> Float64(shape_of(a[1])[2])
 BUILTINS["isempty"] = (I, a, nout) -> 0 in shape_of(a[1])
 BUILTINS["isscalar"] = (I, a, nout) -> shape_of(a[1]) == (1, 1)
-BUILTINS["isvector"] = (I, a, nout) -> (s = shape_of(a[1]); 1 in s && !(0 in s))
+BUILTINS["isvector"] = (I, a, nout) -> !is_nd(a[1]) && 1 in shape_of(a[1])            # 1xN or Nx1, N = 0 too
 BUILTINS["isrow"] = (I, a, nout) -> shape_of(a[1])[1] == 1
 BUILTINS["iscolumn"] = (I, a, nout) -> shape_of(a[1])[2] == 1
 BUILTINS["ismatrix"] = (I, a, nout) -> true
@@ -553,7 +553,7 @@ bi!("norm") do I, a, nout
     p = scalar(p)
     minimum(size(x)) == 1 && return p == 2.0 ? _onorm(vec(x)) : LinearAlgebra.norm(vec(x), p)
     p in (1.0, 2.0, Inf) && return LinearAlgebra.opnorm(x, p)
-    merr("norm: unsupported matrix norm")
+    _unsup("norm: this matrix norm")
 end
 bi!("chol") do I, a, nout
     lower = false
@@ -633,7 +633,7 @@ function _str(v, name)
         v isa Tainted && throw(Unsupported("unknown value", "tainted"))
         # many MATLAB text functions also take cell arrays (or string objects): refused, not a MATLAB error
         (v isa Cell || v isa MStruct || v isa HostStruct) && throw(Unsupported("$name with a $(mclass(v)) argument", "feature"))
-        merr("$name: a char array is required")
+        _unsup("$name with a $(mclass(v)) argument")
     end
     String(v)
 end
@@ -686,7 +686,8 @@ bi!("strrep") do I, a, nout
 end
 BUILTINS["blanks"] = (I, a, nout) -> " "^as_index_int(a[1])
 BUILTINS["strcat"] = (I, a, nout) -> join(rstrip(c -> c in (' ', '\t', '\n', '\v', '\f', '\r'), _str(x, "strcat")) for x in a)
-BUILTINS["int2str"] = (I, a, nout) -> _num2str(_mround(scalar(a[1], "int2str argument")))
+BUILTINS["int2str"] = (I, a, nout) -> a[1] isa Real || (a[1] isa AbstractMatrix && length(a[1]) == 1) ? _num2str(_mround(scalar(a[1], "int2str argument"))) :
+    a[1] isa AbstractString ? a[1] : _num2str_array(ret(_mround.(farr(a[1]))); int=true)
 BUILTINS["str2double"] = (I, a, nout) -> _str2double(a[1])
 BUILTINS["filesep"] = (I, a, nout) -> "/"
 
@@ -752,7 +753,7 @@ function _num2str(x, fmt=nothing)
     x isa Bool && return x ? "1" : "0"
     if !(x isa Real)
         a = arr(x)
-        length(a) != 1 && _unsup("num2str of an array")
+        length(a) != 1 && return _num2str_array(x, fmt)
         x = a[1]
     end
     x = Float64(x)
@@ -766,6 +767,33 @@ function _num2str(x, fmt=nothing)
     dgt = Int(floor(log10(abs(x)))) + 5
     dgt = min(max(dgt, 5), 16)
     String(strip(_cfmt("%" * string(dgt + 7 + (x < 0)) * "." * string(dgt) * "g", x)))
+end
+
+"num2str.m / int2str.m of a matrix: every row printed with one format, then the common leading and trailing blanks removed."
+function _num2str_array(x, fmt=nothing; int::Bool=false)
+    is_nd(x) && _unsup("num2str of an N-d array")
+    a = farr(x)
+    isempty(a) && return ""
+    fmt isa AbstractString && _unsup("num2str of an array with a format")
+    v = filter(isfinite, vec(a))
+    mx = isempty(v) ? -Inf : maximum(abs, v)
+    nd = mx > 0 ? Int(floor(log10(mx))) : 0
+    f = if fmt !== nothing
+        "%$(as_index_int(fmt) + 7).$(as_index_int(fmt))g"
+    elseif eltype(arr(x)) == Bool
+        "%3d"
+    elseif !int && (nd > 15 || any(t -> t != trunc(t), v))
+        d = min(max(nd + 5, 5), 16); "%$(d + 7).$(d)g"
+    else
+        "%$(length(v) < length(a) ? max(nd + 3, 5) : nd + 3).0f"
+    end
+    f == "%3d" && (f = "%3.0f")
+    w = parse(Int, match(r"%(\d+)", f)[1])
+    cell(t) = isfinite(t) ? _cfmt(f, t) : lpad(isnan(t) ? "NaN" : t > 0 ? "Inf" : "-Inf", w)
+    rows = [rstrip(join(cell(t) for t in r)) for r in eachrow(a)]
+    k = minimum(length(r) - length(lstrip(r)) for r in rows)
+    rows = [String(r[k+1:end]) for r in rows]
+    length(rows) == 1 ? rows[1] : _cm_stack(rows)
 end
 
 const _FMT_RE = r"%([-+ 0#]*)(\*|\d+)?(?:\.(\*|\d+))?(?:hh|h|ll|l|L|q|j|z|t)?([diouxXfeEgGcs%])"
@@ -1064,10 +1092,19 @@ end
 lazy!(_addpath, "addpath")
 
 bi!("clock", "now", "date", "datestr", "etime", "datetime", "version", "ver", "computer",
-    "ispc", "isunix", "ismac", "matlab_ver_less_than", "octave_ver_less_than", "user_has_matlab_license",
-    "user_has_octave_package", "matlabroot", "OCTAVE_VERSION", "dynare_version", "feature", "gcp", "maxNumCompThreads") do I, a, nout
+    "ispc", "isunix", "ismac", "matlab_ver_less_than", "octave_ver_less_than",
+    "user_has_octave_package", "matlabroot", "OCTAVE_VERSION", "feature", "gcp", "maxNumCompThreads") do I, a, nout
     nout == 0 && return Any[]
     throw(Unsupported("the value depends on the MATLAB installation or the clock", "environment"))
+end
+
+bi!("dynare_version") do I, a, nout; "7.2"; end
+# user_has_matlab_license.m: JDyn, as Octave, has none of MATLAB's toolboxes (Octave's license('checkout', 'optimization_toolbox') is false)
+bi!("user_has_matlab_license") do I, a, nout
+    _nargs(a, 1, 1, "user_has_matlab_license")
+    lowercase(_str(a[1], "user_has_matlab_license")) in ("statistics_toolbox", "optimization_toolbox", "gads_toolbox", "control_toolbox") ||
+        throw(Unsupported("user_has_matlab_license('$(a[1])')", "environment"))
+    0.0
 end
 
 "Value returned by `isoctave`. JDyn follows the MATLAB branch by default."
@@ -1166,7 +1203,7 @@ struct SolverNaN <: Exception end
 function _callable(I, f)
     (f isa Handle || f isa AbstractString) && return mcallable(I, f)
     f isa Function && return f
-    merr("a function handle or function name is required")
+    _unsup("a $(mclass(f)) in the place of a function handle or name")
 end
 
 # fzero: Octave 8.4's fzero.m (src/priors.jl `_octave_fzero_full`, statement for statement) with its options TolX, MaxIter, MaxFunEvals and
@@ -1302,7 +1339,7 @@ bi!("send_endogenous_variables_to_workspace", "send_exogenous_variables_to_works
 end
 
 "Functions known to modify the model or the workspace behind the interpreter's back."
-const MUTATORS = Set(["evalin", "assignin", "run", "source", "dynare", "set_shock_skew_value", "set_all_parameters",
+const MUTATORS = Set(["cd", "chdir", "evalin", "assignin", "run", "source", "dynare", "set_shock_skew_value", "set_all_parameters",
     "set_parameters_locally", "load_params_and_steady_state", "dynare_estimation", "dynare_estimation_1",
     "set_dynare_random_generator_state", "initvalf", "histvalf", "global_initialization", "clearvars",
     "set_local_param_value", "set_shock_stderr_value", "set_param_value", "eval", "evalc", "builtin",
@@ -1319,7 +1356,7 @@ const MUTATOR_DOTTED = Set(["backward_model.initialize", "cli.evaluate.smoother"
     "pac.update.parameters", "var_expectation.update_parameters", "gsa.run", "gsa.map_calibration", "gsa.stability_mapping"])
 const MUTATOR_PACKAGES = Set([split(d, ".")[1] for d in MUTATOR_DOTTED])
 "Dynare functions whose M_/M_.params output only reflects what the steady-state file changed."
-const SOLVE_FUNCS = Set(["resol", "evaluate_steady_state", "dynare_resolve", "stoch_simul", "steady_", "resid", "check",
+const SOLVE_FUNCS = Set(["resol", "evaluate_steady_state", "dynare_resolve", "stoch_simul", "steady", "steady_", "resid", "check",
     "evaluate_steady_state_file", "dyn_first_order_solver", "stochastic_solvers", "compute_decision_rules"])
 
 "'pac.estimate.nls' for the syntax tree of that name, else nothing."

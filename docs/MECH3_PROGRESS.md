@@ -76,7 +76,7 @@ Done (each checked by running the file's .mod in the dev runner against the refe
 - varexo_det with exo_det_length=0: dr.ghud{1} (and ghxud{1}, ghuud{1}, ghudud{1,1} at order 2) exist as in stochastic_solvers.m (varexo_det.jl, results.jl).
 - Partial oo_.dr on a Blanchard-Kahn failure under noprint (example1_noprint): order_var, inv_order_var, state_var, empty ghx/ghu, eigval, sdim, edim
   (`_store_partial_dr!`). dr.ys is not written: the reference's is rounding noise (-2e-9) of a steady-state solve.
-- `check` stores the whole first-order oo_.dr as resol does (occbin/model_borrcon/borrcon*, examples/occbin/rbc_occbin: ordering, ys, ghx, ghu, gx,
+- (Superseded by the December 2026 review, S-J3: `check` changes `oo_.dr.eigval` only; the fields below come from `occbin_solver`.) `check` stores the whole first-order oo_.dr as resol does (occbin/model_borrcon/borrcon*, examples/occbin/rbc_occbin: ordering, ys, ghx, ghu, gx,
   Gy, sdim, edim now equal the reference's fields).
 - SMC and mh_posterior_mode_estimation: oo_.posterior.optimization.{mode,Variance,log_density} = [] (particle/dsge_base_*).
 - compute_moments_varendo('prior') takes options_.varlist = the estimation's checked list (consider_all_endogenous).

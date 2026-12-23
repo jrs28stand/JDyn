@@ -117,6 +117,11 @@ function _register_latex_outputs!()
         _collect_latex_files!(_pfo_ws(I).model)
         Any[zeros(0, 0)][1:max(nout, 1)]
     end
+    bi!("write_latex_prior_table") do I, a, nout                 # writes a TeX file only (the M_ of set_prior stays in the function)
+        isempty(a) || merr("Invalid call to write_latex_prior_table")
+        @warn "write_latex_prior_table: JDyn does not write this TeX table"
+        Any[]
+    end
     nothing
 end
 _register_latex_outputs!()

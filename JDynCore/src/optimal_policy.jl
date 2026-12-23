@@ -193,6 +193,8 @@ function _ramsey_static_1(m::Model, ri::RamseyInfo, z::AbstractVector, x, ys_ini
             y
         catch e
             e isa SteadyStateError || rethrow()
+            rec = get(m.cache, :steady_failed, nothing)                # `if check(1)`: the penalty uses what the file returned
+            rec !== nothing && rec[1] === e && (ys = rec[2])
             return ones(ri.inst_nbr) .+ sum(abs, ys[1:n_orig]), fill(NaN, m.n_endo), params
         end
         # MATLAB would see complex values here (penalty 1 + sum|imag|); JDyn's NaN gets the unit penalty
@@ -272,12 +274,15 @@ function ramsey_steady_state(m::Model, params=nothing, guess=nothing, x=nothing;
     lo, hi = ri.orig_endo_nbr + 1, ri.orig_endo_nbr + ri.orig_eq_nbr
     ys = nothing
     if ssflag
-        isempty(ri.instruments) && throw(OptimalPolicyError("a Ramsey model with a steady-state file needs instruments (ramsey_model(instruments=...))"))
         ys0, p1 = try
             _evaluate_steady_state_file(m, ys_init, x, params)
         catch e
             e isa SteadyStateError || rethrow()
-            throw(OptimalPolicyError("steady-state file failed: $(e.msg)", 19))
+            # evaluate_steady_state.m does not look at the flag of this first evaluation (at the initial values of the instruments): it tests
+            # the residuals at the values the file returned, and dyn_ramsey_static looks for admissible instruments
+            rec = get(m.cache, :steady_failed, nothing)
+            (rec !== nothing && rec[1] === e) || throw(OptimalPolicyError("steady-state file failed: $(e.msg)", 19))
+            rec[2], rec[3]
         end
         resids = static_resid(m, ys0, x, p1)
         any(isnan, resids[lo:hi]) &&
@@ -293,7 +298,11 @@ function ramsey_steady_state(m::Model, params=nothing, guess=nothing, x=nothing;
         ys = ys_init
     elseif ssflag
         z0 = ys_init[ri.inst_idx]
-        if length(ri.instruments) != ri.inst_nbr
+        if isempty(ri.instruments)
+            # options_.instruments is empty: dynare_solve has no unknown, so the values of the file must solve the problem
+            f0 = nl(z0); z = z0
+            (all(isfinite, f0) && maximum(abs, f0; init=0.0) < tolf) || (check = 81)
+        elseif length(ri.instruments) != ri.inst_nbr
             # dyn_ramsey_static solves for the declared instruments, dyn_ramsey_static_1 returns inst_nbr residuals: a
             # non-square system that Dynare's solvers only handle when the starting point already solves it
             f0 = nl(z0)
@@ -678,7 +687,7 @@ function evaluate_planner_objective(m::Model, dr=nothing; order=nothing, u=nothi
     if order == 1 && !discretionary
         EW = U / (1 - beta)
         Wbar = U / (1 - beta)
-        Wy = (Uy * gy) / (I_ - beta * Gy)
+        Wy = _mrdivide_minnorm(Uy * gy, I_ - beta * Gy)             # singular with a discount factor of 1 and a unit root
         Wu = Uy * gu + beta * Wy * Gu
         yss, y0, uu = _initial_state(m, ys, ov, nstatic, nspred; histval=histval, u=u, exo_simul_empty=exo_simul_empty, replicate_dynare_bugs=replicate_dynare_bugs)
         W_SS = Wbar + (Wy * yss)[1] + (Wu * uu)[1]
@@ -714,7 +723,7 @@ function evaluate_planner_objective(m::Model, dr=nothing; order=nothing, u=nothi
         Ey = replace(Ey, NaN => 1e7); Vy = replace(Vy, NaN => 1e7)
         Euu = vec(Sigma)
         Wbar = U / (1 - beta)
-        Wy = (Uy * gy) / (I_ - beta * Gy)
+        Wy = _mrdivide_minnorm(Uy * gy, I_ - beta * Gy)             # singular with a discount factor of 1 and a unit root
         Wu = Uy * gu + beta * Wy * Gu
         qz = qz_criterium(m)
         local Wyy, Wuu, Wss, Wyu
@@ -1244,32 +1253,36 @@ function _osr_eval(pr::OSRProblem, x::AbstractVector; want_grad::Bool=false)
     want_grad ? (loss, [0.0], df) : (loss, [0.0])
 end
 
-"osr_params_bounds as a matrix of (lower, upper) rows in the order of `names` (nothing when the file has none)."
+"""
+M_.osr.param_bounds as the last osr_params_bounds block run so far leaves it (the driver assigns it anew at every block, with one row per name of
+the osr_params statement in force there), or `nothing`.
+"""
 function _osr_bounds(m::Model, names)
-    sts = _statements(m, "osr_params_bounds")
-    isempty(sts) && return nothing
-    B = hcat(fill(-Inf, length(names)), fill(Inf, length(names)))
-    for st in sts, d in st["bounds"]
-        i = findfirst(==(d["parameter"]), names)
-        i === nothing && throw(OSRError("OSR: osr_params_bounds names $(d["parameter"]), which is not in osr_params"))
-        B[i, :] = [Float64(_value(m, d["bounds"][1])), Float64(_value(m, d["bounds"][2]))]
+    at = String[]; B = nothing
+    for st in _statements(m, "osr_params", "osr_params_bounds")
+        if st["statementName"] == "osr_params"
+            at = String.(st["symbol_list"])
+            continue
+        end
+        B = hcat(fill(-Inf, length(at)), fill(Inf, length(at)))
+        for d in st["bounds"]
+            i = findfirst(==(d["parameter"]), at)
+            i === nothing ? (@warn "osr_params_bounds names $(d["parameter"]), which is not in osr_params: its bounds are not used, as in Dynare") :
+                (B[i, :] = [Float64(_value(m, d["bounds"][1])), Float64(_value(m, d["bounds"][2]))])
+        end
     end
+    B === nothing && return nothing
+    size(B, 1) == length(names) || throw(OSRError("OSR: M_.osr.param_bounds has $(size(B, 1)) rows for $(length(names)) parameters (the osr_params_bounds block stands before the last osr_params statement)"))
     B
 end
 
-function _osr_param_names(m::Model)
-    names = String[]
-    for st in _statements(m, "osr_params")
-        get(st, "overwrite", false) == true && empty!(names)
-        append!(names, String.(st["symbol_list"]))
-    end
-    names
-end
+"M_.osr.param_names: those of the last osr_params statement run so far."
+_osr_param_names(m::Model) = (sts = _statements(m, "osr_params"); isempty(sts) ? String[] : String.(sts[end]["symbol_list"]))
 
 "The loss (weighted moments, or minus welfare) at parameter `values` (osr.objective; 1e8 when the model cannot be solved there)."
 function osr_objective(m::Model, values, param_names=nothing; order=nothing, replicate_dynare_bugs=false)
     names = param_names === nothing ? _osr_param_names(m) : String.(param_names)
-    order = order === nothing ? Int(get(stoch_options(m), "order", 1)) : Int(order)
+    order = order === nothing ? Int(get(stoch_options(m), "order", 2)) : Int(order)
     OSRProblem(m, names, order; replicate_dynare_bugs=replicate_dynare_bugs)(Vector{Float64}(values))[1]
 end
 
@@ -1304,7 +1317,7 @@ function osr(m::Model; param_names=nothing, opt_algo=nothing, order=nothing, bou
     so = stoch_options(m)
     names = param_names === nothing ? _osr_param_names(m) : String.(param_names)
     opt_algo === nothing && (opt_algo = get(opts, "osr.opt_algo", 4))
-    order === nothing && (order = Int(get(opts, "order", get(so, "order", 1))))
+    order === nothing && (order = Int(get(opts, "order", get(so, "order", 2))))        # default_option_values.m: options_.order = 2
     analytic = get(opts, "analytic_derivation", false) in (true, 1, 1.0)
     prob = OSRProblem(m, names, Int(order); replicate_dynare_bugs=replicate_dynare_bugs, analytic=analytic)
     prob.use_planner && _check_det_shocks_exo_simul(m, nothing, exo_simul_empty, replicate_dynare_bugs)     # osr.objective -> evaluate_planner_objective
@@ -1464,7 +1477,7 @@ function osr(m::Model; param_names=nothing, opt_algo=nothing, order=nothing, bou
         iters = it_; nfev = nf_ + ng_
         exitflag = exitflag_ > 0 ? 1 : exitflag_
     elseif opt_algo == 8
-        fcn = th -> (r = prob(th); (r[1], r[2][1] == 0))
+        fcn = th -> (prob(th)[1], true)                    # osr.objective returns exit_flag = 1 whatever happens
         mf = get(oo, "MaxFunEvals", nothing)
         xh, fval, exitflag, iters, nfev, msg = simplex_optimization(fcn, x0; maxiter=Int(get(oo, "MaxIter", 10000)), tolx=Float64(get(oo, "TolX", 1e-4)),
             tolf=Float64(get(oo, "TolFun", 1e-4)), maxfcall=mf === nothing ? nothing : Int(mf), maxfcallfactor=Float64(get(oo, "MaxFunEvalFactor", 500)),

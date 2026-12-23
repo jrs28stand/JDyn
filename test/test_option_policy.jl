@@ -66,7 +66,7 @@ using JDyn: OPTION_SPECS, GRAMMAR_OPTIONS, UNIMPLEMENTED_STATEMENTS, classify_op
         ws = JDyn.dynare(joinpath(d, "m.mod"))
         @test size(ws.oo_.dr.ghx, 1) == 4
         # simul_replic: oo_.endo_simul is the first replication, oo_.exo_simul the last; the raw data go to <fname>/Output/<fname>_simul
-        write(joinpath(d, "m.mod"), mod("stoch_simul(order=1,irf=0,periods=30,simul_replic=3,nograph);"))
+        write(joinpath(d, "m.mod"), mod("stoch_simul(order=1,irf=0,periods=30,drop=10,simul_replic=3,nograph);"))
         ws = JDyn.dynare(joinpath(d, "m.mod"))
         raw = reinterpret(Float64, read(joinpath(d, "m", "Output", "m_simul")))
         @test length(raw) == 3 * 4 * 30

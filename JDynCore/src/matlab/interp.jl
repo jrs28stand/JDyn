@@ -726,7 +726,7 @@ function mexec(I::Interp, s, sc)
             return exec_block(I, s.body, sc)
         catch e0
             e = matlab_error(e0)                 # a Julia exception from an operator is a MATLAB error too
-            e isa MatlabError || rethrow()
+            e isa MatlabError || (e === e0 ? rethrow() : throw(e))
             resize!(I.scope_stack, saved_scopes)
             resize!(I.end_stack, saved_end)
             I.depth = saved_depth
@@ -766,7 +766,7 @@ function switch_body(I::Interp, s, sc)
             return v isa AbstractString && c isa AbstractString && v == c
         end
         a, b = arr(v), arr(c)
-        length(a) != 1 && merr("switch expression must be a scalar or a char array")
+        length(a) != 1 && _unsup("switch on an array")
         length(b) == 1 && a[1] == b[1]
     end
     for (ce, body) in s.cases

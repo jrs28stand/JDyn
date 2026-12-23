@@ -3,7 +3,7 @@
 
 struct ModelError <: Exception
     msg::String
-    cause::Any          # the exception (e.g. a MatlabError raised by the file's own error()) this wraps, or nothing
+    cause::Any          # the exception (e.g. a MatlabError raised by the file's own error()) this wraps, :dynare for an error() of Dynare's own code, or nothing
 end
 ModelError(msg::AbstractString) = ModelError(String(msg), nothing)
 Base.showerror(io::IO, e::ModelError) = print(io, "ModelError: ", e.msg)
@@ -119,6 +119,23 @@ function _run_preprocessor(modfile::AbstractString; preprocessor=nothing, output
     _PP_ARGS[jd] = (exe, modfile, copy(extra_args))
     jd
 end
+"""
+The preprocessor options that still matter once the macros are expanded (exclude_eqs, include_eqs, nostrict, ...), for a second run on the expanded
+file in the folder `tmp`; a file such an option names is copied there.
+"""
+function _args_after_macros(extra_args, modfile, tmp)
+    out = String[]
+    for a in extra_args
+        (startswith(a, "-D") || startswith(a, "-I") || startswith(a, "savemacro") || a in ("onlymacro", "linemacro", "nolinemacro", "noemptylinemacro")) && continue
+        startswith(a, "output=") || startswith(a, "language=") || startswith(a, "json=") ? continue : push!(out, String(a))
+        v = split(a, '='; limit=2)
+        if length(v) == 2 && v[1] in ("exclude_eqs", "include_eqs") && isfile(joinpath(dirname(modfile), v[2])) && !isabspath(v[2])
+            mkpath(dirname(joinpath(tmp, v[2]))); cp(joinpath(dirname(modfile), v[2]), joinpath(tmp, v[2]); force=true)
+        end
+    end
+    out
+end
+
 "How each JSON folder was preprocessed (preprocessor, .mod file, extra arguments): the MATLAB output can be made on demand."
 const _PP_ARGS = Dict{String,Any}()
 
@@ -131,9 +148,11 @@ in file order, to `surprise_overwrite.txt` next to modfile.json; `_read_modfile_
 function _surprise_overwrite_sidecar(exe, modfile, extra_args, jd)
     sidecar = joinpath(jd, "surprise_overwrite.txt")
     rm(sidecar; force=true)
+    hside = joinpath(jd, "homotopy_from_initval.txt")
+    rm(hside; force=true)
     try
         text = read(modfile, String)
-        (occursin("surprise", text) || occursin("@#include", text)) || return
+        (occursin("surprise", text) || occursin("from_initval_to_endval", text) || occursin("@#include", text)) || return
         tmp = mktempdir()
         try
             expanded = joinpath(tmp, "expanded.mod")
@@ -147,6 +166,9 @@ function _surprise_overwrite_sidecar(exe, modfile, extra_args, jd)
                 "surprise" in opts && push!(flags, "overwrite" in opts)
             end
             isempty(flags) || write(sidecar, join(Int.(flags), "\n"))
+            # homotopy_setup(from_initval_to_endval): the JSON has no key for the option either
+            hflags = Bool[occursin("from_initval_to_endval", something(mt.captures[1], "")) for mt in eachmatch(r"(?m)(?<![\w.])homotopy_setup\s*(\([^)]*\))?\s*;", read(expanded, String))]
+            any(hflags) && write(hside, join(Int.(hflags), "\n"))
         finally
             rm(tmp; recursive=true, force=true)
         end
@@ -177,6 +199,7 @@ function _preprocess_without_use_dll(exe, modfile, name, args, extra_args)
         end)
         text = replace(text, r"(--\+\s*options:[^\n]*?)\buse_dll\b" => s"\1")
         write(expanded, text)
+        _args_after_macros(extra_args, modfile, tmp)                  # copies the files that exclude_eqs / include_eqs name
         out = IOBuffer(); err = IOBuffer()
         proc = run(pipeline(ignorestatus(Cmd(`$exe $args`; dir=tmp)); stdout=out, stderr=err))
         proc.exitcode == 0 || error("preprocessor failed:\n$(String(take!(out)))\n$(String(take!(err)))")
@@ -762,6 +785,13 @@ function _read_modfile_json(path)
             k <= length(flags) && (st["overwrite"] = flags[k])
         end
     end
+    side = joinpath(dirname(path), "homotopy_from_initval.txt")
+    if isfile(side)
+        flags = [l == "1" for l in split(strip(read(side, String)), "\n"; keepempty=false)]
+        blocks = [st for st in get_or(raw, "statements", []) if get(st, "statementName", "") == "homotopy"]
+        length(flags) == length(blocks) || throw(ModelError("homotopy_setup: the from_initval_to_endval options could not be matched to the blocks of the file"))
+        for (st, f) in zip(blocks, flags); st["from_initval_to_endval"] = f; end
+    end
     raw
 end
 function _read_modfile_json_text(path)
@@ -827,7 +857,7 @@ end
 exo_det_names(m::Model) = String[d["name"] for d in get_or(m.raw, "exogenous_deterministic", [])]
 n_exo_det(m::Model) = length(get_or(m.raw, "exogenous_deterministic", []))
 "Steady-state values of the `varexo_det` variables (initval, else 0), as `oo_.exo_det_steady_state`."
-exo_det_steady(m::Model) = Float64[get(m.initval, v, 0.0) for v in exo_det_names(m)]
+exo_det_steady(m::Model) = Float64[get(m.oo, v, get(m.initval, v, 0.0)) for v in exo_det_names(m)]
 """
 The exogenous vector the generated functions take: `x` (n_exo) followed, for a model with `varexo_det`, by the deterministic
 exogenous variables at their steady-state values (or `xd`); a vector that already has all of them is left alone.
@@ -1025,7 +1055,7 @@ executed(m::Model) = get(m.cache, :executed, m.statements)::Vector{Any}
 const _BLOCK_EXPRESSIONS = Dict{String,Vector{String}}(
     "histval" => ["value"], "endval" => ["value"], "shocks" => ["value"], "mshocks" => ["value"], "heteroskedastic_shocks" => ["value"],
     "perfect_foresight_controlled_paths" => ["value"], "shock_paths" => ["value"], "conditional_forecast_paths" => ["value"],
-    "homotopy" => ["initial_value", "final_value"], "optim_weights" => ["value"], "osr_params_bounds" => ["lower_bound", "upper_bound"],
+    "homotopy" => ["initial_value", "final_value"], "optim_weights" => ["value"], "osr_params_bounds" => ["bounds"],
     "estimated_params" => ["init_val", "lower_bound", "upper_bound", "mean", "std", "p3", "p4", "jscale"],
     "estimated_params_init" => ["init_val"], "estimated_params_bounds" => ["lower_bound", "upper_bound"])
 
@@ -1033,15 +1063,21 @@ _evaluated(m::Model, x, keys, vector) = x
 _evaluated(m::Model, x::AbstractVector, keys, vector) = Any[_evaluated(m, v, keys, vector) for v in x]
 function _evaluated(m::Model, x::AbstractDict, keys, vector)
     out = Dict{String,Any}()
+    function value(v)
+        v isa AbstractString && !isempty(v) || return v
+        try
+            r = _value(m, v; vector=vector)
+            r isa Real ? Float64(r) : Float64.(vec(r))
+        catch e
+            e isa Union{ModelError,Unsupported,MatlabError,MethodError} || rethrow()
+            v                                       # evaluated (and refused) by the command that needs it
+        end
+    end
     for (k, v) in x
-        out[k] = if k in keys && v isa AbstractString && !isempty(v)
-            try
-                r = _value(m, v; vector=vector)
-                r isa Real ? Float64(r) : Float64.(vec(r))
-            catch e
-                e isa Union{ModelError,Unsupported,MatlabError,MethodError} || rethrow()
-                v                                       # evaluated (and refused) by the command that needs it
-            end
+        out[k] = if k in keys && v isa AbstractString
+            value(v)
+        elseif k in keys && v isa AbstractVector && all(y -> y isa AbstractString, v)         # osr_params_bounds: [lower, upper]
+            Any[value(y) for y in v]
         else
             _evaluated(m, v, keys, vector)
         end
@@ -1138,7 +1174,9 @@ const TOOLBOX_STATEMENTS = Dict{String,Tuple{String,String}}(
 function _exec_statement!(m::Model, st)
     kind = st["statementName"]
     if kind == "param_init"
-        m.params[m.ip[st["name"]]] = _value(m, st["value"])
+        # change_type: a value given to what is no parameter (any more) is a workspace variable only (Dynare's driver writes it into M_.params at
+        # the symbol's number among the variables of its new type, where a later assignment or nothing reads it; the size of M_.params grows)
+        haskey(m.ip, st["name"]) && (m.params[m.ip[st["name"]]] = _value(m, st["value"]))
     elseif kind == "endval" && haskey(st, "learnt_in")
         # endval(learnt_in=...) is news for perfect_foresight_with_expectation_errors, not a terminal condition
         # (perfect_foresight.jl reads these blocks from the statements)
@@ -1178,13 +1216,11 @@ function _exec_statement!(m::Model, st)
         _shocks!(m, st)
     elseif kind == "occbin_constraints"
         m.occbin_constraints = collect(Any, st["constraints"])
-    elseif kind == "homotopy" && isempty(get_or(st, "values", []))
-        # homotopy_setup(from_initval_to_endval): the exogenous variables move from their initval to their endval
-        # values (Dynare's steady.m adds one row per exogenous variable not listed explicitly)
-        m.options["homotopy_from_initval_to_endval"] = true
-    elseif kind == "homotopy" && all(d -> haskey(m.ip, d["name"]) || haskey(m.ix, d["name"]), st["values"])
-        m.homotopy = st["values"]
-        delete!(m.options, "homotopy_from_initval_to_endval")
+    elseif kind == "homotopy"
+        # options_.homotopy_values and options_.homotopy_from_initval_to_endval (steady.m adds one row per exogenous variable not listed;
+        # the option comes from the file's text, `_surprise_overwrite_sidecar`; JSON made without it: an empty block can only mean the option)
+        m.homotopy = collect(Any, get_or(st, "values", []))
+        m.options["homotopy_from_initval_to_endval"] = get(st, "from_initval_to_endval", isempty(m.homotopy)) == true
     elseif kind in ("occbin_setup", "occbin_solver")
         # Dynare applies every occbin_setup / occbin_solver statement to options_.occbin in order: merge them
         o = get_or(st, "options", Dict{String,Any}())
@@ -1197,7 +1233,10 @@ function _exec_statement!(m::Model, st)
         kind == "check" && _accumulate_options!(m, o)
         # homotopy_setup + steady(homotopy_mode=...): stepped as Dynare's homotopy1/2/3 (src/homotopy.jl); moves the parameters and
         # exogenous variables to their final values and leaves the steady state there
-        kind == "steady" && haskey(get_or(st, "options", Dict()), "homotopy_mode") && _steady_homotopy!(m, merge(get(m.options, "steady", Dict()), get_or(st, "options", Dict())))
+        # Under dynare() steady! does it, from the live oo_. (That homotopy_mode stays in options_ for a later `steady;` in Dynare, review S-B2,
+        # waits for a ruling: only a statement with the option walks)
+        kind == "steady" && haskey(get_or(st, "options", Dict()), "homotopy_mode") && (m.session === nothing || m.session.on_command === nothing) &&
+            _steady_homotopy!(m, m.options["steady"])
     elseif kind in _STORED_KINDS
         if kind == "estimated_params"
             m.options[kind] = st

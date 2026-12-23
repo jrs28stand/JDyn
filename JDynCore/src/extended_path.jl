@@ -927,16 +927,19 @@ bi!("extended_path") do I, a, nout
     init = a[1]
     exo = a[3]
     oo = a[6] isa MStruct ? deepcopy(a[6]) : merr("extended_path: the last argument must be oo_")
-    O = _pfo_options_struct(ws, a[4])
     n = m.n_endo
     ics = init isa AbstractArray && !isempty(init) ? Float64.(vec(farr(init))) : nothing
     T = Int(round(scalar(a[2], "extended_path")))
     exov = exo isa AbstractArray && !isempty(exo) ? Matrix{Float64}(farr(exo)) : nothing
-    paths, exo_sim, status = try
-        extended_path(ws, T; initialconditions=ics, exogenousvariables=exov, options=O, oo=oo)
-    catch e
-        e isa EPError && merr(e.msg)
-        rethrow()
+    # at the parameters and shock variances of the M_ passed (src/matlab_commands.jl)
+    paths, exo_sim, status = _on_structs(I, ws, _own(ws, a[5]), _own(ws, a[4]), clone(ws.oo_), "extended_path") do
+        _sync_model!(ws)
+        try
+            extended_path(ws, T; initialconditions=ics, exogenousvariables=exov, options=deepcopy(ws.options_), oo=oo)
+        catch e
+            e isa EPError && merr(e.msg)
+            rethrow()
+        end
     end
     oo.endo_simul = paths
     oo.exo_simul = exo_sim

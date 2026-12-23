@@ -15,28 +15,28 @@ end
 struct _HomRow
     name::String
     isparam::Bool
-    idx::Int
+    idx::Int                # into M_.params, or into [exo; exo_det]
     old::Float64            # NaN: the current value
     final::Float64
 end
 
 "The rows of Dynare's `options_.homotopy_values` (plus those `from_initval_to_endval` adds, one per exogenous variable not listed)."
-function _homotopy_rows(m::Model)
+function _homotopy_rows(m::Model, initial_exo=nothing)
     rows = _HomRow[]
     for d in something(m.homotopy, Any[])
         nm = String(d["name"])
         old = _value(m, get(d, "initial_value", "NaN"))
         fin = _value(m, d["final_value"])
-        haskey(m.ip, nm) ? push!(rows, _HomRow(nm, true, m.ip[nm], Float64(old), Float64(fin))) :
-                           push!(rows, _HomRow(nm, false, m.ix[nm], Float64(old), Float64(fin)))
+        push!(rows, haskey(m.ip, nm) ? _HomRow(nm, true, m.ip[nm], Float64(old), Float64(fin)) :
+                    _HomRow(nm, false, haskey(m.ix, nm) ? m.ix[nm] : m.n_exo + findfirst(==(nm), exo_det_names(m)), Float64(old), Float64(fin)))
     end
     if get(m.options, "homotopy_from_initval_to_endval", false) == true
-        isempty(m.endval) && throw(ModelError("HOMOTOPY_SETUP: the from_initval_to_endval option cannot be used without an endval block"))
-        listed = Set(r.name for r in rows if !r.isparam)
-        for nm in m.exo_names
-            nm in listed && continue
-            ini = get(m.initval, nm, 0.0)
-            push!(rows, _HomRow(nm, false, m.ix[nm], ini, get(m.endval, nm, ini)))
+        ini = initial_exo !== nothing ? initial_exo : isempty(m.endval) ? nothing : Float64[get(m.initval, nm, 0.0) for nm in m.exo_names]
+        ini === nothing && throw(ModelError("HOMOTOPY_SETUP: the from_initval_to_endval option cannot be used without an endval block"))
+        fin = exo_steady(m)
+        listed = Set(r.idx for r in rows if !r.isparam)
+        for (i, nm) in enumerate(m.exo_names)
+            i in listed || push!(rows, _HomRow(nm, false, i, ini[i], fin[i]))
         end
     end
     rows
@@ -186,23 +186,23 @@ end
 parameters, exogenous steady-state values and `oo` hold the final values and the last steady state (the log of the solved points is in
 `m.cache[:homotopy_log]`). Errors as Dynare does unless `homotopy_force_continue`.
 """
-function _steady_homotopy!(m::Model, opts)
+function _steady_homotopy!(m::Model, opts; initial_exo=nothing)
     mode = Int(get(opts, "homotopy_mode", 0))
     mode in (0, 1, 2, 3) || throw(ModelError("STEADY: invalid value for homotopy_mode option"))
     if mode == 0
-        (m.homotopy !== nothing || get(m.options, "homotopy_from_initval_to_endval", false) == true) &&
+        m.homotopy !== nothing &&
             warn_once(m, "STEADY: a homotopy_setup block is present but homotopy will not be performed because homotopy_mode option is equal to 0")
         return
     end
-    (m.homotopy === nothing && get(m.options, "homotopy_from_initval_to_endval", false) != true) &&
+    m.homotopy === nothing &&
         throw(ModelError("STEADY: a homotopy_setup block must be present when the homotopy_mode option is specified"))
     (m.steady_state_fn !== nothing || m.steady_state_model !== nothing || m.steady_state_file !== nothing) &&
         throw(ModelError("STEADY: Can't use homotopy when providing a steady state external file"))
-    steps = Int(get(opts, "homotopy_steps", 1))
-    rows = _homotopy_rows(m)
+    steps = Int(get(opts, "homotopy_steps", 10))              # default_option_values.m: options_.homotopy_steps = 10
+    rows = _homotopy_rows(m, initial_exo)
     m.session !== nothing && m.session.pending !== nothing && resolve!(m.session)     # a previous steady statement: its result is the starting point
     ys0 = Float64[get(m.oo, v, 0.0) for v in m.endo_names]
-    S = _HomState(m, copy(m.params), exo_steady(m), ys0, NamedTuple[])
+    S = _HomState(m, copy(m.params), vcat(exo_steady(m), exo_det_steady(m)), ys0, NamedTuple[])
     code = mode == 1 ? _homotopy1!(S, rows, steps) : mode == 2 ? _homotopy2!(S, rows, steps) : _homotopy3!(S, rows, steps)
     m.cache[:homotopy_log] = S.log
     if code != 0
@@ -216,7 +216,7 @@ function _steady_homotopy!(m::Model, opts)
         end
     end
     m.params .= S.params
-    for (i, v) in enumerate(m.exo_names)
+    for (i, v) in enumerate(vcat(m.exo_names, exo_det_names(m)))
         m.initval[v] = S.exo[i]; m.oo[v] = S.exo[i]
     end
     for (v, y) in zip(m.endo_names, S.ys)

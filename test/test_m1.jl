@@ -179,12 +179,13 @@ end
 @testset "m1: estimation honours qz_zero_threshold, aim_solver, solve_algo and use_univariate_smoother_if_singularity_is_detected" begin
     files = ["est/fsdat_simul.m"]
     mods = Dict(v => read(joinpath(M1_REF, "est", "e_$v.mod"), String) for v in ("plain", "aim", "qzt", "smu"))
-    res = Dict(v => m1_run(mods[v]; files) for v in keys(mods))
+    # (estimation leaves no ghx in oo_.dr, nor does `check`: the options stay in options_ for the stoch_simul that shows the rules)
+    res = Dict(v => m1_run(mods[v] * "\nstoch_simul(order=1, irf=0, nomoments, nograph);\n"; files) for v in keys(mods))
     for v in keys(mods)
         @test !(res[v] isa Exception)
     end
     if !any(r -> r isa Exception, values(res))
-        # mode_compute=0 stores no likelihood: compare the decision rule left by the run (the model solved at the starting values)
+        # mode_compute=0 stores no likelihood: compare the decision rules at the starting values
         g(r) = Float64.(M1_J.farr(r.oo_.dr.ghx))
         @test size(g(res["plain"])) == size(g(res["aim"]))
         @test isapprox(g(res["aim"]), g(res["plain"]); rtol=1e-8)
