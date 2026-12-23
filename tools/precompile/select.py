@@ -8,7 +8,7 @@ import re, sys
 from pathlib import Path
 HERE = Path(__file__).resolve().parent
 LINE = re.compile(r'#=\s*([\d.]+) ms =#\s*(precompile\(.*)')
-RUNTIME = re.compile(r'var"##(JDynM|JDynO|JDynS|_Obj|_Oct)|_Workload|Main\.|JDyn\._|XLSX|XML\.|FixedPoint')       # made from the user's model, or not loaded yet
+RUNTIME = re.compile(r'var"##(JDynM|JDynO|JDynS|_Obj|_Oct)|_Workload|Main\.|JDyn\._|XLSX|XML\.|FixedPoint|\bMAT\.|HDF5|Distributions\.|StatsBase|PDMats|FillArrays|MatrixEquations|LinearMaps')       # made from the user's model, or not loaded yet
 held = (HERE / "held_out.txt").read_text().split()
 def read(d):
     for p in sorted(Path(d).rglob("*.trace")):
