@@ -57,9 +57,12 @@ function read_m_data(path::AbstractString)
 end
 
 function _read_csv(path)
-    lines = filter(!isempty, strip.(readlines(path)))
-    isempty(lines) && throw(EstimationError("empty data file $path"))
+    lines = strip.(readlines(path))
+    a, b = findfirst(!isempty, lines), findlast(!isempty, lines)
+    a === nothing && throw(EstimationError("empty data file $path"))
+    lines = lines[a:b]
     header = strip.(split(lines[1], ','))
+    length(header) > 1 && filter!(!isempty, lines)     # with one column an empty line is an empty cell: a missing observation
     rows = [strip.(split(l, ',')) for l in lines[2:end]]
     num(s) = (s == "" || lowercase(s) in ("nan", "na")) ? NaN : parse(Float64, s)
     out = Dict{String,Vector{Float64}}()
@@ -1339,12 +1342,12 @@ m_names(est, r) = est.model.endo_names[r]
 # ------------------------------------------------------------------ data
 function _setup_trends!(est::Estimation)
     est.trend_expr = nothing
-    for st in executed(est.model)
-        get(st, "statementName", "") == "observation_trends" || continue
+    rep = _est_flag(get(est.options, "replicate_dynare_bugs", false)) || _model_replicate_bugs(est.model)
+    for st in _trend_blocks(est.model, rep)
         tr = get_or(st, "trends", Dict{String,Any}())
         unknown = [v for v in keys(tr) if !(v in est.varobs)]
         isempty(unknown) || throw(EstimationError("observation_trends on non-observed variables: $unknown"))
-        # several blocks: the later ones add to the earlier (Dynare's driver, and the smoother here)
+        # several blocks (only under observation-trends-not-reset): the later ones add to the earlier
         old = est.trend_expr === nothing ? fill(nothing, length(est.varobs)) : est.trend_expr
         est.trend_expr = Any[get(tr, v, o) for (v, o) in zip(est.varobs, old)]
     end

@@ -22,14 +22,14 @@
 - [x] Corrected apf, cpf, gf, gmf, nlkf by default (src/nonlinear_filters_corrected.jl); Dynare's under replicate_dynare_bugs
 - [x] Missing data in all six; singular initial covariance; finite check of initialization=2; 11 new registry ids, README
 - [x] Exact Kalman (1.2e-12), independent particle filter, pydyn draw for draw (5e-12), bit-identity under replication (39 configurations)
-- [x] docs/NONLINEAR_FILTERS.md; ensemble Kalman filter not ported
+- [x] docs/NONLINEAR_FILTERS.md; ensemble Kalman filter ported later (2026-12-23, see below)
 
 ## State / next step
 
-**Filters (in progress, 2026-12-23):** `obc_filter = particle` (obc_pf.jl) and `enkf` (obc_enkf.jl), estimation wiring in
-obc_sim_estimation.jl. Verified so far: both equal pydyn given the same injected draws (nk and NKM, test/obc/filters/*.mat).
-Next: exact-grid and Kalman checks, refusals, smooth `filter_algorithm = enkf`, thread identity, timings, smoke run,
-test files, user docs, clean precompile.
+**Filters (2026-12-23): ported.** `obc_filter = particle` (obc_pf.jl) and `enkf` (obc_enkf.jl), `filter_algorithm = enkf`,
+estimation wiring in obc_sim_estimation.jl; tests test_obc_pf.jl and test_obc_enkf.jl (references: test/obc/filters/make_refs.py);
+user pages OBC_PARTICLE.md and OBC_ENKF.md. Not ported: pydyn's reference particle filter (enkf.particle_filter).
+Possible next step: reuse the working matrices of the particle filter (about 1 GB allocated per likelihood).
 
 Parts A and B done. Final clean run (no Revise) at 1fd3d7a: 23 test files (nonlinear, r3, ports6, mech3, parity5, dynare_bugs,
 moments*, obc*, occbin*) all passed, exit 0. origin/main was merged up to 64feade. Full suite not run.

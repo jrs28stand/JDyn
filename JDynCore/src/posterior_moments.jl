@@ -121,7 +121,8 @@ function theoretical_moments_at(est::Estimation, theta::AbstractVector; var_list
     _moments_one(est, Float64.(theta), ivar, _moment_options(est, ar), ar, st, nodecomposition)
 end
 
-function _moments_one(est::Estimation, theta::Vector{Float64}, ivar::Vector{Int}, o, ar::Int, steps::Vector{Int}, nodecomposition::Bool; stored=nothing)
+function _moments_one(est::Estimation, theta::Vector{Float64}, ivar::Vector{Int}, o, ar::Int, steps::Vector{Int}, nodecomposition::Bool; stored=nothing,
+                      replicate::Bool=_model_replicate_bugs(est.model))
     m = est.model
     n, nexo = length(ivar), length(m.exo_names)
     if haskey(est.options, "nl")
@@ -159,7 +160,7 @@ function _moments_one(est::Estimation, theta::Vector{Float64}, ivar::Vector{Int}
             end
         end
         if !isempty(steps)
-            cvd, cvd_me = conditional_variance_decomposition(m, R, steps; var_list=ivar, Sigma_e=Sigma, H=Hd, varobs_id=vid)
+            cvd, cvd_me = conditional_variance_decomposition(m, R, steps; var_list=ivar, Sigma_e=Sigma, H=Hd, varobs_id=vid, replicate=replicate)
         end
     end
     (variance=gamma[1], autocorr=ac, decomposition=dec, decomposition_me=dec_me, conditional=cvd, conditional_me=cvd_me)
@@ -261,7 +262,7 @@ function posterior_theoretical_moments(est::Estimation, mc::Union{Nothing,MCMCRe
     CVME = (CV !== nothing && me_present) ? zeros(nd, length(obs_pos), nexo + 1, length(st)) : nothing
     for k in 1:nd
         r = try
-            _moments_one(est, theta[k, :], ivar, o, ar, st, nodec; stored=stored_rules === nothing ? nothing : stored_rules[k])
+            _moments_one(est, theta[k, :], ivar, o, ar, st, nodec; stored=stored_rules === nothing ? nothing : stored_rules[k], replicate=replicate_dynare_bugs)
         catch e
             e isa InterruptException && rethrow()
             throw(EstimationError("posterior moments: unable to compute the moments at draw $k ($(sprint(showerror, e)))"))

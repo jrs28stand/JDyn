@@ -113,6 +113,10 @@ Seconds per likelihood with 1,000 particles, one thread unless stated, same mach
 | bf order 2 (a faster host) | 100 | 2.9 | 1.9 | 5.3 |
 | `nk` order 1 / 2 / 2 `regime` (same faster host) | 80 | 0.52 / 0.62 / 2.5 | 0.58 / 0.66 / 1.4 | 1.1 / 1.2 / 3.0 |
 
+**The cost depends on the parameter vector.** The table is at one vector per model. In a random-walk run on NKM (60 periods,
+300 particles) most proposals took 0.25 s and some 1.5 to 3.4 s (where the data fit badly and the searches are longer); a
+mode search and a 300-draw MCMC run there averaged 1.5 s per evaluation.
+
 One evaluation still allocates about 1 GB of working matrices (2 GB with `regime`): the garbage collector's share depends on
 what else the session holds.
 

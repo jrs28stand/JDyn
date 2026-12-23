@@ -236,6 +236,15 @@ MATLAB helper functions with Julia code when wanted.
   JDyn refuses this combination by default (an option is never silently ignored); in Octave mode (`JDYN_OCTAVE_EXACT=1`, the
   testing standard) it reproduces Dynare's behaviour, with a warning.
 
+### Settings and fields carried from one statement to the next
+
+- **`sub_draws`.** As in Dynare, the number of sub-draws that one estimation works out by default becomes `options_.sub_draws`, and a
+  later estimation of the same file uses it.
+- **`oo_.autocorr`** holds the lags of the run that wrote it. Dynare writes it cell by cell and keeps the cells of an earlier run with a
+  larger `ar`.
+- **`prior irfs`** leaves `options_.noprint` as it was; in Dynare it stays on.
+- **Empty CSV cells** are missing observations (an empty line in a file of one column too); Dynare under Octave reads them as 0.
+
 ### `<modname>_steadystate.jl`
 
 A file `<modname>_steadystate.jl` next to the `.mod` file is a Julia steady-state file, used wherever a
@@ -1015,6 +1024,46 @@ Where Dynare 7.2 has what looks like a bug, JDyn gives the corrected result by d
 - **Dynare 7.2** (optimal_policy/evaluate_planner_objective.m, moments/th_autocovariances.m): evaluate_planner_objective.m takes the variances of the states from disp_th_moments, which applies `options_.hp_filter` / `bandpass_filter` of an earlier stoch_simul: the welfare of a linear-quadratic problem then uses the variance of the filtered states (at order 2 it stops: no filtered moments).
 - **JDyn by default**: uses the variances of the unfiltered states.
 - **Evidence**: test/test_bugs4.jl (both settings). Same id as pydyn; approved by Jacob, 23 Dec 2026.
+- **Switch**: `replicate_dynare_bugs=true` reproduces Dynare; `false` (the default) corrects it.
+
+<a id="dynare-bug-homotopy-mode-persists"></a>
+### `homotopy-mode-persists`: steady(homotopy_mode=...) stays in force: a later plain `steady;` walks the homotopy again
+
+- **Dynare 7.2** (steady.m (lines 41-103)): steady.m reads options_.homotopy_mode, which the statement set and nothing resets: a later `steady;` repeats the homotopy of homotopy_setup and so overwrites a parameter (or exogenous value) set in between with the final value of the block.
+- **JDyn by default**: a plain `steady;` does not walk the homotopy again: it solves at the values in force.
+- **Evidence**: test/test_bugs4.jl (both settings; replicated oo_.steady_state equals Octave's). Same id as pydyn; approved by Jacob, 23 Dec 2026.
+- **Switch**: `replicate_dynare_bugs=true` reproduces Dynare; `false` (the default) corrects it.
+
+<a id="dynare-bug-observation-trends-not-reset"></a>
+### `observation-trends-not-reset`: A second observation_trends block adds to the first
+
+- **Dynare 7.2** (preprocessor/src/ComputingTasks.cc (ObservationTrendsStatement::writeOutput), compute_trend_coefficients.m): the driver written by the preprocessor empties options_.trend_coeff instead of options_.trend_coeffs, so an observed variable that only an earlier observation_trends block lists keeps its trend.
+- **JDyn by default**: the last block counts: variables it does not list have no trend.
+- **Evidence**: test/test_bugs4.jl (both settings; replicated smoother equals Octave's). Same id as pydyn; approved by Jacob, 23 Dec 2026.
+- **Switch**: `replicate_dynare_bugs=true` reproduces Dynare; `false` (the default) corrects it.
+
+<a id="dynare-bug-logarithmic-reduction-unchecked"></a>
+### `logarithmic-reduction-unchecked`: dr=logarithmic_reduction returns matrices that do not solve the model
+
+- **Dynare 7.2** (mex/sources/logarithmic_reduction/mexFunction.f08, matlab/stochastic_solver/dyn_first_order_solver.m): the mex stops when its last increment is small and checks no residual, so for some models it returns decision rules that do not satisfy the model's equations, without an error.
+- **JDyn by default**: checks the residual of the solution and stops with an error.
+- **Evidence**: test/test_bugs4.jl (both settings; replicated rules equal Octave's). Same id as pydyn; approved by Jacob, 23 Dec 2026.
+- **Switch**: `replicate_dynare_bugs=true` reproduces Dynare; `false` (the default) corrects it.
+
+<a id="dynare-bug-raftery-lewis-last-file"></a>
+### `raftery-lewis-last-file`: Raftery-Lewis diagnostic computed on the last file of draws only
+
+- **Dynare 7.2** (convergence_diagnostics/mcmc_diagnostics.m (line 197)): mcmc_diagnostics.m loads the draws of a chain file by file and passes the last loaded x2 to raftery_lewis: when a chain fills more than one file (options_.MaxNumberOfBytes) the earlier draws are left out.
+- **JDyn by default**: uses the whole chain.
+- **Evidence**: test/test_bugs4.jl (both settings). Same id as pydyn; approved by Jacob, 23 Dec 2026.
+- **Switch**: `replicate_dynare_bugs=true` reproduces Dynare; `false` (the default) corrects it.
+
+<a id="dynare-bug-cvd-unsorted-periods"></a>
+### `cvd-unsorted-periods`: conditional_variance_decomposition with unsorted or repeated periods gives NaN
+
+- **Dynare 7.2** (moments/conditional_variance_decomposition.m): conditional_variance_decomposition.m walks through the horizons once and takes the periods in the order given: a period not above the one before it is never reached, and its column (and the later ones) is 0/0.
+- **JDyn by default**: computes every period, in the order asked.
+- **Evidence**: test/test_bugs4.jl (both settings; replicated NaN as Octave). Same id as pydyn; approved by Jacob, 23 Dec 2026.
 - **Switch**: `replicate_dynare_bugs=true` reproduces Dynare; `false` (the default) corrects it.
 
 ### Where Dynare 7.2 stops and JDyn runs

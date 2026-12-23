@@ -500,7 +500,8 @@ function stoch_simul!(ws::DynareWorkspace, var_list=String[]; shocks=nothing, rn
         catch e
             # stoch_simul.m: `if info(1); print_info(info, options_.noprint, options_); return; end` -- print_info raises the error only
             # without noprint; with it a failed steady state or Blanchard-Kahn check ends the command silently (example1_noprint)
-            if e isa BlanchardKahnError && !_optb(ws, "noprint", false)
+            # (413 is JDyn's own stop, `logarithmic-reduction-unchecked`: an error under noprint as well)
+            if e isa BlanchardKahnError && (!_optb(ws, "noprint", false) || e.code == 413)
                 # print_info(info, noprint, options_) raises get_error_message's text (dynare_errors.jl), not JDyn's own wording
                 throw(_dynare_bk_error(ws, e))
             end
@@ -653,7 +654,8 @@ function _reduction_spec(ws, order::Int)
     base = "dr_$(kind)_reduction"
     tol = _optf(ws, base * "_tol", kind === :cycle ? 1e-7 : 1e-12)
     maxit = _optf(ws, base * "_maxiter", 100.0)
-    ReductionSpec(kind, Float64(tol), Int(maxit), kind === :cycle && _optb(ws, "replicate_dynare_bugs", false), kind === :cycle)
+    rep = _optb(ws, "replicate_dynare_bugs", false)
+    ReductionSpec(kind, Float64(tol), Int(maxit), kind === :cycle && rep, kind === :cycle, rep)
 end
 
 """
@@ -803,7 +805,8 @@ function _stoch_simul(ws, m, oo, var_list, shocks, rng)
                 end
                 oo.contemporaneous_correlation = C
             end
-            isempty(mom.autocorr) || (oo.autocorr = _cellrow(mom.autocorr))
+            # the whole field is this run's: Dynare writes oo_.autocorr{i} cell by cell and keeps the cells of an earlier run with a larger ar
+            isempty(mom.autocorr) ? (haskey(oo, "autocorr") && delete!(oo, "autocorr")) : (oo.autocorr = _cellrow(mom.autocorr))
             mom.variance_decomposition === nothing || (oo.variance_decomposition = Matrix{Float64}(mom.variance_decomposition))
             mom.variance_decomposition_me === nothing || (oo.variance_decomposition_ME = Matrix{Float64}(mom.variance_decomposition_me))
             if mom.conditional_variance_decomposition !== nothing
@@ -928,12 +931,17 @@ function _steady!(ws::DynareWorkspace, homotopy::Bool; options...)
         from_logs = try; _with_options(() -> steady_state(m), ws, _SOLVE_KINDS); catch e; e isa SteadyStateError || rethrow(); nothing; end
         from_logs === nothing && merge!(m.oo, levels)
     end
+    x0 = get(ws.oo_, "initial_exo_steady_state", nothing)
+    initial_exo = x0 isa Union{Real,AbstractArray} && length(x0) == m.n_exo ? Float64.(vec(collect(x0))) : nothing
+    if !homotopy && m.homotopy !== nothing && get(_flat_options(ws.options_), "homotopy_mode", 0) != 0 && _homotopy_would_move(m, initial_exo)
+        # steady.m reads options_.homotopy_mode, which an earlier steady(homotopy_mode=...) left set: Dynare walks again
+        homotopy = dynare_bug("homotopy-mode-persists", _optb(ws, "replicate_dynare_bugs", false))
+    end
     if homotopy
-        x0 = get(ws.oo_, "initial_exo_steady_state", nothing)
         o = _flat_options(ws.options_)
         haskey(o, "homotopy_mode") || (o["homotopy_mode"] = 0)
         _with_options(ws, _SOLVE_KINDS) do
-            _steady_homotopy!(m, o; initial_exo=x0 isa Union{Real,AbstractArray} && length(x0) == m.n_exo ? Float64.(vec(collect(x0))) : nothing)
+            _steady_homotopy!(m, o; initial_exo=initial_exo)
         end
     end
     ys, p = from_logs !== nothing ? from_logs : try

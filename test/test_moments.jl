@@ -303,7 +303,10 @@ end
     @test isapprox(ratio[:, :, 1], ratio[:, :, 2]; rtol=1e-10)
     @test all(ratio[:, :, 1] .< 1) && all(cvd_me[:, :, 3] .> 0)
     @test_throws ArgumentError MO.conditional_variance_decomposition(cs.m, cs.dr, [0, 1]; var_list=["z"])
-    @test_throws ArgumentError MO.conditional_variance_decomposition(cs.m, cs.dr, [4, 2]; var_list=["z"])
+    # cvd-unsorted-periods: by default the periods are computed in the order asked; replicated, NaN as Dynare
+    @test MO.conditional_variance_decomposition(cs.m, cs.dr, [4, 2]; var_list=["z"])[1] ==
+          MO.conditional_variance_decomposition(cs.m, cs.dr, [2, 4]; var_list=["z"])[1][:, [2, 1], :]
+    @test all(isnan, MO.conditional_variance_decomposition(cs.m, cs.dr, [4, 2]; var_list=["z"], replicate=true)[1][:, 2, :])
     @test MO.conditional_variance_decomposition(cs.m, cs.dr, [1]; var_list=["z"], H=zeros(3))[2] === nothing
 end
 

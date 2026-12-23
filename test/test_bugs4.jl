@@ -55,3 +55,64 @@ end
     end
     @test allunique(vcat([b.id for b in J.DYNARE_BUGS], [s[1] for s in J.DYNARE_STOPS]))
 end
+
+# group 3 of the ruling
+"`bugrun` on `name`.mod with its text changed."
+function variant(name, new, changes...; rep=false)
+    write(joinpath(WORK, new * ".mod"), replace(read(joinpath(WORK, name * ".mod"), String), changes...))
+    bugrun(new; rep=rep)
+end
+@testset "homotopy-mode-persists" begin
+    ws, ids = bugrun("ho_persist"); @test "homotopy-mode-persists" in ids
+    @test ws.M_.params[2] == 0.25                                  # alpha, set after the homotopy, stays
+    wr, ids = bugrun("ho_persist"; rep=true); @test "homotopy-mode-persists" in ids && wr.M_.params[2] == 0.36
+    w2, ids = variant("ho_persist", "ho_nochange", "alpha=0.25;" => ""); @test !("homotopy-mode-persists" in ids)    # nothing to overwrite
+end
+@testset "observation-trends-not-reset" begin
+    ws, ids = bugrun("trend_blocks"); @test "observation-trends-not-reset" in ids
+    @test vec(ws.oo_.Smoother.TrendCoeffs) == [0.0, -0.02]
+    wr, _ = bugrun("trend_blocks"; rep=true); @test vec(wr.oo_.Smoother.TrendCoeffs) == [0.05, -0.02]
+    w2, ids = variant("trend_blocks", "trend_again", "observation_trends; w (-0.02); end;" => "observation_trends; y (0.01); w (-0.02); end;")
+    @test !("observation-trends-not-reset" in ids) && vec(w2.oo_.Smoother.TrendCoeffs) == [0.01, -0.02]
+end
+@testset "logarithmic-reduction-unchecked" begin
+    @test_throws "does not solve the matrix equation" bugrun("logred_bad")          # under noprint too
+    wr, ids = bugrun("logred_bad"; rep=true); @test "logarithmic-reduction-unchecked" in ids && haskey(wr.oo_.dr, "ghx")
+    ws, ids = variant("logred_bad", "logred_good", "1.2*x(+1) - 0.3*y(+1) + 1.4*x" => "0.2*x(+1) + 1.4*x",
+                      "1.2*x(+1) - 1.6*y(+1) - 0.4*x" => "0.3*y(+1) - 0.4*x")
+    qz, _ = variant("logred_good", "logred_qz", ", dr=logarithmic_reduction" => "")
+    @test !("logarithmic-reduction-unchecked" in ids) && near(ws.oo_.dr.ghx, qz.oo_.dr.ghx; tol=1e-8)
+end
+@testset "raftery-lewis-last-file" begin
+    ws, ids = bugrun("rl_files"); @test "raftery-lewis-last-file" in ids
+    one, ids = variant("rl_files", "rl_one", "options_.MaxNumberOfBytes = 8*3*1000;" => ""); @test !("raftery-lewis-last-file" in ids)
+    wr, _ = bugrun("rl_files"; rep=true)
+    nprec(w) = w.oo_.convergence.raftery_lewis.N_prec
+    @test nprec(ws) == nprec(one) && nprec(wr) != nprec(one)
+end
+@testset "cvd-unsorted-periods" begin
+    ws, ids = bugrun("cvd_unsorted"); @test "cvd-unsorted-periods" in ids
+    ref, ids = variant("cvd_unsorted", "cvd_sorted", "[4 1 1 8]" => "[1 4 8]"); @test !("cvd-unsorted-periods" in ids)
+    @test ws.oo_.conditional_variance_decomposition == ref.oo_.conditional_variance_decomposition[:, [2, 1, 1, 3], :]
+    wr, ids = bugrun("cvd_unsorted"; rep=true); @test "cvd-unsorted-periods" in ids && any(isnan, wr.oo_.conditional_variance_decomposition)
+    # the posterior moments take the same periods
+    w2, _ = bugrun("logged_estim2")
+    est = w2.state[:est_last].est
+    a = J.theoretical_moments_at(est, [0.3]; steps=[4, 1]); b = J.theoretical_moments_at(est, [0.3]; steps=[1, 4])
+    @test all(isfinite, a.conditional) && a.conditional == b.conditional[:, [2, 1], :]
+end
+@testset "carried between statements" begin
+    # oo_.autocorr holds this run's lags; a plain run after ar=0 has none
+    ws, _ = variant("cvd_unsorted", "ar_long", "conditional_variance_decomposition=[4 1 1 8]);" => "ar=4); stoch_simul(order=1, irf=0, noprint, ar=2);")
+    @test length(ws.oo_.autocorr) == 2
+    ws, _ = variant("cvd_unsorted", "ar_none", "conditional_variance_decomposition=[4 1 1 8]);" => "ar=4); stoch_simul(order=1, irf=0, noprint, ar=0);")
+    @test !haskey(ws.oo_, "autocorr")
+    csv = joinpath(WORK, "one.csv"); write(csv, "y\n1\n\n3\n\n")
+    y = J._read_csv(csv)["y"]; @test length(y) == 3 && isnan(y[2]) && y[[1, 3]] == [1, 3]
+    write(csv, "y,w\n1,\n,4\n"); d = J._read_csv(csv); @test isnan(d["w"][1]) && isnan(d["y"][2])
+end
+@testset "registry, group 3" begin
+    for id in ("homotopy-mode-persists", "observation-trends-not-reset", "logarithmic-reduction-unchecked", "raftery-lewis-last-file", "cvd-unsorted-periods")
+        @test any(b -> b.id == id, J.DYNARE_BUGS)
+    end
+end

@@ -895,9 +895,22 @@ end
 # ====================================================================== model-side inputs
 _statements_of(m::Model, kind) = [st for st in executed(m) if get(st, "statementName", "") == kind]
 
-"Slopes of the `observation_trends` block in `varobs` order (`compute_trend_coefficients.m`); `nothing` without a block."
-function _trend_coefficients(m::Model, varobs, params)
+"""
+The `observation_trends` blocks that count: the last one. Dynare's driver resets `options_.trend_coeff` instead of `trend_coeffs`, so an
+observed variable that only an earlier block lists keeps its trend (`observation-trends-not-reset`).
+"""
+function _trend_blocks(m::Model, replicate)
     blocks = _statements_of(m, "observation_trends")
+    length(blocks) < 2 && return blocks
+    listed(st) = keys(get_or(st, "trends", Dict{String,Any}()))
+    kept = listed(blocks[end])
+    all(st -> all(in(kept), listed(st)), blocks[1:end-1]) && return blocks[end:end]
+    dynare_bug("observation-trends-not-reset", replicate) ? blocks : blocks[end:end]
+end
+
+"Slopes of the `observation_trends` block in `varobs` order (`compute_trend_coefficients.m`); `nothing` without a block."
+function _trend_coefficients(m::Model, varobs, params, replicate=_model_replicate_bugs(m))
+    blocks = _trend_blocks(m, replicate)
     isempty(blocks) && return nothing
     coeff = zeros(length(varobs))
     locals = Dict{String,Float64}(zip(m.param_names, params))
@@ -1128,7 +1141,7 @@ function _smooth_linear_body(m::Model, @nospecialize(data), @nospecialize(sol), 
             throw(SmootherError("prefilter=1 is inconsistent with observed variables that have a non-zero steady state (same check as Dynare)"))
         obs_const = Float64[(c = filter(!isnan, obs[:, j]); isempty(c) ? 0.0 : _ssum(c) / length(c)) for j in 1:pp]
     end
-    trend_coeff = _trend_coefficients(m, varobs, params)
+    trend_coeff = _trend_coefficients(m, varobs, params, opts["replicate_dynare_bugs"])
     with_trend = trend_coeff !== nothing
     trend_coeff === nothing && (trend_coeff = zeros(pp))
     trend = collect(Float64, first:first+smpl-1) * trend_coeff'              # (T, pp)
