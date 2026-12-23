@@ -310,7 +310,11 @@ routine reports a singular forecast-error variance (the caller then switches to 
 three defects of Dynare 7.2 in the diffuse phase. `a_pred` is the state forecast of period 1, `a_zero` the mean of the period-0
 state (zero unless `filter_initial_state` is used).
 """
-function _smoother_multivariate(T, Z, R, Q, H, Pinf1, Pstar1, Y, di, nk, kalman_tol, dk_tol, want_V, want_PK, compat, a_pred, a_zero; want_decomp=false, P0=nothing)
+_smoother_multivariate(T, Z, R, Q, H, Pinf1, Pstar1, Y, di, nk, kalman_tol, dk_tol, want_V, want_PK, compat, a_pred, a_zero; want_decomp=false, P0=nothing) =
+    _smoother_multivariate_(T, Z, R, Q, H, Pinf1, Pstar1, Y, di, nk, kalman_tol, dk_tol, want_V, want_PK, compat, a_pred, a_zero, want_decomp, P0)
+# compiled once, whichever of the optional arguments are given (10 seconds each time otherwise)
+function _smoother_multivariate_(T, Z, R, Q, H, @nospecialize(Pinf1), Pstar1, Y, di, nk, kalman_tol, dk_tol, want_V, want_PK, compat, @nospecialize(a_pred), @nospecialize(a_zero),
+                     want_decomp, @nospecialize(P0))
     _SMOOTHER_TRACE[] === nothing || _SMOOTHER_TRACE[](T, Z, R, Q, H, Pinf1, Pstar1, Y, di, a_pred, a_zero)
     mm = size(T, 1)
     pp, smpl = size(Y)
@@ -336,7 +340,7 @@ function _smoother_multivariate(T, Z, R, Q, H, Pinf1, Pstar1, Y, di, nk, kalman_
     QQ_at(t) = qvec ? QQp(R, Qv[:, :, t+1]) : QQ
     QRt_at(t) = qvec ? QRtp(Qv[:, :, t], R) : QRt
     a0 = a_zero === nothing ? zeros(mm) : Vector{Float64}(a_zero)
-    P0 = P0 === nothing ? copy(Pstar1) : copy(P0)             # estimated initial states: the period-0 state has no uncertainty
+    P0c::Matrix{Float64} = P0 === nothing ? copy(Pstar1) : copy(P0)             # estimated initial states: the period-0 state has no uncertainty
     a_pred === nothing || (a[:, 1] = a_pred)
     diffuse = Pinf1 !== nothing
     Pstar = Dict{Int,Matrix{Float64}}(1 => copy(Pstar1))
@@ -529,8 +533,8 @@ function _smoother_multivariate(T, Z, R, Q, H, Pinf1, Pstar1, Y, di, nk, kalman_
         want_V && (V[:, :, t] = P[:, :, t] - P[:, :, t] * N[t] * P[:, :, t])
     end
     if d == 0
-        alphahat0 = a0 + P0 * (Tt * r[:, 1])
-        want_V && (V0 = P0 - P0 * (Tt * N[1] * T) * P0)
+        alphahat0 = a0 + P0c * (Tt * r[:, 1])
+        want_V && (V0 = P0c - P0c * (Tt * N[1] * T) * P0c)
     else
         r0 = zeros(mm, d + 1)
         r1 = zeros(mm, d + 1)
@@ -599,7 +603,11 @@ measurement-error covariance (correlated errors are handled by the caller throug
 # Debugging hook (tools/fidelity): called with the inputs of every univariate smoother call; nothing by default
 const _SMOOTHER_TRACE = Ref{Any}(nothing)
 
-function _smoother_univariate(T, Z, R, Q, Hd, Pinf1, Pstar1, Y, di, nk, kalman_tol, dk_tol, want_V, want_PK, compat, a_pred, a_zero; want_decomp=false, P0=nothing)
+_smoother_univariate(T, Z, R, Q, Hd, Pinf1, Pstar1, Y, di, nk, kalman_tol, dk_tol, want_V, want_PK, compat, a_pred, a_zero; want_decomp=false, P0=nothing) =
+    _smoother_univariate_(T, Z, R, Q, Hd, Pinf1, Pstar1, Y, di, nk, kalman_tol, dk_tol, want_V, want_PK, compat, a_pred, a_zero, want_decomp, P0)
+# compiled once, whichever of the optional arguments are given (10 seconds each time otherwise)
+function _smoother_univariate_(T, Z, R, Q, Hd, @nospecialize(Pinf1), Pstar1, Y, di, nk, kalman_tol, dk_tol, want_V, want_PK, compat, @nospecialize(a_pred), @nospecialize(a_zero),
+                     want_decomp, @nospecialize(P0))
     _SMOOTHER_TRACE[] === nothing || _SMOOTHER_TRACE[](T, Z, R, Q, Hd, Pinf1, Pstar1, Y, di, a_pred, a_zero)
     mm = size(T, 1)
     pp, smpl = size(Y)

@@ -361,6 +361,9 @@ Sims' csminwel as Dynare's `csminwel1.m` (mode_compute=4) with numerical gradien
 """
 function csminwel(fcn, x0::AbstractVector; H0=nothing, crit=1e-7, nit=1000, method=2, epsilon=1e-6, rng=Random.default_rng(),
                   gradfcn=nothing, replicate_dynare_bugs::Bool=false)
+    # compiled once for every objective function
+    fcn isa _Fn && (gradfcn === nothing || gradfcn isa _Fn) ||
+        return csminwel(fcn isa _Fn ? fcn : _Fn{Any}(fcn), x0; H0, crit, nit, method, epsilon, rng, gradfcn=gradfcn === nothing ? nothing : _Fn{Any}(gradfcn), replicate_dynare_bugs)
     nx = length(x0)
     H0 = H0 === nothing ? 1e-4 * Matrix{Float64}(I, nx, nx) : H0
     penalty = 1e8

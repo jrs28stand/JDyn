@@ -62,7 +62,7 @@ end
 _m5_dims(x::AbstractArray) = ndims(x) == 1 ? (length(x), 1) : size(x)
 
 # a matrix element; its length is filled in when the body is written
-function _m5_matrix(body::Function, io::IO, name::AbstractString, class::Integer, dims, flags::Integer=0)
+function _m5_matrix(@nospecialize(body::Function), io::IO, name::AbstractString, class::Int, @nospecialize(dims), flags::Integer=0)
     write(io, UInt32(_M5_MI.matrix)); at = position(io); write(io, UInt32(0))
     _m5_elem(io, _M5_MI.uint32, UInt32[class | (Int(flags) << 8), 0])
     _m5_elem(io, _M5_MI.int32, Int32[dims...])

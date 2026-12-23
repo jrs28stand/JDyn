@@ -22,6 +22,7 @@ function loaded!()
     nothing
 end
 
+_late(::Timer) = loaded!()
 "Is JDyn being loaded in this process?"
 loading_jdyn() = any(p -> p.name == "JDyn", keys(Base.package_locks))
 
@@ -30,7 +31,7 @@ function __init__()
     (ccall(:jl_generating_output, Cint, ()) == 1 || Base.JLOptions().heap_size_hint > 0) && return
     isdefined(Base, :package_locks) && any(p -> p.name in ("JDyn", "JDynCore"), keys(Base.package_locks)) || return
     GC.enable(false)
-    _TIMER[] = Timer(_ -> loaded!(), 60)            # for a load that fails halfway
+    _TIMER[] = Timer(_late, 60)                     # for a load that fails halfway
     nothing
 end
 
@@ -42,7 +43,7 @@ include_dependency(_STATEMENTS)
 let level = lowercase(get(ENV, "JDYN_PRECOMPILE_WORKLOAD", "estimation"))
     if ccall(:jl_generating_output, Cint, ()) == 1 && level in ("estimation", "full")
         Base.invokelatest(Statements.run, _PC, _STATEMENTS, "JDynStart"; full=level == "full")
-        t = Timer(_ -> loaded!(), 0.001); wait(t); sleep(0.01)              # the timer's own code
+        t = Timer(_late, 0.001); wait(t); sleep(0.01)              # the timer's own code
     end
 end
 end
