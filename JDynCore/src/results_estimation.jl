@@ -697,7 +697,7 @@ function _estimation!(ws::DynareWorkspace, st, var_list, data, seed, options)
                 # dynare_estimation_1.m: the frequentist smoother runs at the posterior mean (get_posterior_parameters('mean'), also
                 # after an SMC sampler) unless the Bayesian smoother ran over the draws (smoother with mh_replic > 0 or load_mh_file:
                 # the test is the same for SMC, whose mh_replic keeps its default 20000); none with a particle filter
-                _optb(ws, "frequentist_smoother", true) && !haskey(o, "nl") && !(smoother_flag && (o["mh_replic"] > 0 || load_mh)) &&
+                post !== nothing && _optb(ws, "frequentist_smoother", true) && !haskey(o, "nl") && !(smoother_flag && (o["mh_replic"] > 0 || load_mh)) &&
                     (smooth_at = theta)
             elseif nl_mc0
                 # dynare_estimation_1.m: oo_.posterior.optimization.mode = xparam1 (no fval, no Hessian: log_density and Variance stay empty),
@@ -808,6 +808,11 @@ function _estimation!(ws::DynareWorkspace, st, var_list, data, seed, options)
     _estimation_forecast!(ws, m, est, theta, res, vl)
     _set_estimation_options!(ws, m, nobs, est.n, _fsa(ws), early_return && isnan(first_obs0) ? 1.0 : first_obs0, lik_init)
     O.varlist = _cellcol(_check_list_of_variables(ws, est, vl))
+    # set_number_of_subdraws.m: the number found becomes options_.sub_draws, which a later estimation reads
+    est_mc = ws.state[:est_last].mc
+    if est_mc !== nothing && isempty(_optf(ws, "sub_draws", zeros(0, 0))) && !_est_flag(get(est.options, "mh_posterior_mode_estimation", false))
+        O.sub_draws = Float64(number_of_subdraws(est_mc, est))
+    end
     _gui!(oo, "ran_estimation")
     ws
 end

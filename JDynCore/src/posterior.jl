@@ -43,10 +43,10 @@ end
     posterior_subsample(mc, size; drop, rng) -> (draws (size x n), log_posterior (size))
 
 `get_posterior_subsample.m`: `size` pairs (chain, draw) picked uniformly with replacement among the kept draws, then ordered by
-chain (stable). The picks are `ceil(rand * nblck)` and `ceil(rand * kept)`, two uniforms per sample, as Dynare; `rng` is the
+MH file (`file_draws` draws of a chain per file) and chain (stable; `sortrows(SampleAddress,[3 2])`). The picks are `ceil(rand * nblck)` and `ceil(rand * kept)`, two uniforms per sample, as Dynare; `rng` is the
 generator (Julia's, so the draws are not those of MATLAB or Octave).
 """
-function posterior_subsample(mc::MCMCResult, size::Integer; drop=mc.drop, rng=Random.default_rng())
+function posterior_subsample(mc::MCMCResult, size::Integer; drop=mc.drop, rng=Random.default_rng(), file_draws=nothing)
     nb, T, n = Base.size(mc.draws)
     first = max(0, floor(Int, drop * T))
     kept = T - first
@@ -56,7 +56,8 @@ function posterior_subsample(mc::MCMCResult, size::Integer; drop=mc.drop, rng=Ra
         chain[i] = clamp(ceil(Int, rand(rng) * nb), 1, nb)
         draw[i] = clamp(ceil(Int, rand(rng) * kept), 1, kept)
     end
-    ord = sortperm(chain; alg=MergeSort)
+    file = file_draws === nothing ? ones(Int, size) : (first .+ draw .- 1) .÷ Int(file_draws) .+ 1
+    ord = sortperm(collect(zip(file, chain)); alg=MergeSort)
     out = zeros(size, n)
     lp = zeros(size)
     for (k, i) in enumerate(ord)
@@ -86,7 +87,7 @@ function posterior_draws(est::Estimation, mc::MCMCResult; sub_draws=nothing, dro
         x, lp = pooled_draws(mc; drop=drop)
         return x[1:B, :], lp[1:B]
     end
-    posterior_subsample(mc, B; drop=drop, rng=rng)
+    posterior_subsample(mc, B; drop=drop, rng=rng, file_draws=_max_nruns(est.options, est.n))
 end
 
 # ====================================================================== summary of series over draws
