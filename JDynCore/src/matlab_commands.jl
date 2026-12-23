@@ -88,8 +88,9 @@ function _on_structs(f, I, ws, M, O, oo, name)
         end
         if haskey(M, "H") && !_same_value(ret(farr(M["H"])), ret(farr(ws.M_.H)))
             H = Matrix{Float64}(farr(M["H"])); n = length(m.varobs)
+            all(iszero, H) && (H = zeros(n, n))
             size(H) == (n, n) || throw(Unsupported("$name with an M_.H that is not of the size of varobs", "function"))
-            ws.M_.H = H; ws.state[:H] = H
+            ws.M_.H = isempty(H) ? zeros(1, 1) : H; ws.state[:H] = ws.M_.H
             empty!(m.measurement_errors); empty!(me_offdiag(m))
             for i in 1:n, j in 1:n
                 H[i, j] == 0 || (i == j ? (m.measurement_errors[m.varobs[i]] = H[i, i]) : (me_offdiag(m)[(m.varobs[i], m.varobs[j])] = H[i, j]))

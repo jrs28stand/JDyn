@@ -193,6 +193,8 @@ function _ramsey_static_1(m::Model, ri::RamseyInfo, z::AbstractVector, x, ys_ini
             y
         catch e
             e isa SteadyStateError || rethrow()
+            rec = get(m.cache, :steady_failed, nothing)                # `if check(1)`: the penalty uses what the file returned
+            rec !== nothing && rec[1] === e && (ys = rec[2])
             return ones(ri.inst_nbr) .+ sum(abs, ys[1:n_orig]), fill(NaN, m.n_endo), params
         end
         # MATLAB would see complex values here (penalty 1 + sum|imag|); JDyn's NaN gets the unit penalty
@@ -272,12 +274,15 @@ function ramsey_steady_state(m::Model, params=nothing, guess=nothing, x=nothing;
     lo, hi = ri.orig_endo_nbr + 1, ri.orig_endo_nbr + ri.orig_eq_nbr
     ys = nothing
     if ssflag
-        isempty(ri.instruments) && throw(OptimalPolicyError("a Ramsey model with a steady-state file needs instruments (ramsey_model(instruments=...))"))
         ys0, p1 = try
             _evaluate_steady_state_file(m, ys_init, x, params)
         catch e
             e isa SteadyStateError || rethrow()
-            throw(OptimalPolicyError("steady-state file failed: $(e.msg)", 19))
+            # evaluate_steady_state.m does not look at the flag of this first evaluation (at the initial values of the instruments): it tests
+            # the residuals at the values the file returned, and dyn_ramsey_static looks for admissible instruments
+            rec = get(m.cache, :steady_failed, nothing)
+            (rec !== nothing && rec[1] === e) || throw(OptimalPolicyError("steady-state file failed: $(e.msg)", 19))
+            rec[2], rec[3]
         end
         resids = static_resid(m, ys0, x, p1)
         any(isnan, resids[lo:hi]) &&
@@ -293,7 +298,11 @@ function ramsey_steady_state(m::Model, params=nothing, guess=nothing, x=nothing;
         ys = ys_init
     elseif ssflag
         z0 = ys_init[ri.inst_idx]
-        if length(ri.instruments) != ri.inst_nbr
+        if isempty(ri.instruments)
+            # options_.instruments is empty: dynare_solve has no unknown, so the values of the file must solve the problem
+            f0 = nl(z0); z = z0
+            (all(isfinite, f0) && maximum(abs, f0; init=0.0) < tolf) || (check = 81)
+        elseif length(ri.instruments) != ri.inst_nbr
             # dyn_ramsey_static solves for the declared instruments, dyn_ramsey_static_1 returns inst_nbr residuals: a
             # non-square system that Dynare's solvers only handle when the starting point already solves it
             f0 = nl(z0)
@@ -678,7 +687,7 @@ function evaluate_planner_objective(m::Model, dr=nothing; order=nothing, u=nothi
     if order == 1 && !discretionary
         EW = U / (1 - beta)
         Wbar = U / (1 - beta)
-        Wy = (Uy * gy) / (I_ - beta * Gy)
+        Wy = _mrdivide_minnorm(Uy * gy, I_ - beta * Gy)             # singular with a discount factor of 1 and a unit root
         Wu = Uy * gu + beta * Wy * Gu
         yss, y0, uu = _initial_state(m, ys, ov, nstatic, nspred; histval=histval, u=u, exo_simul_empty=exo_simul_empty, replicate_dynare_bugs=replicate_dynare_bugs)
         W_SS = Wbar + (Wy * yss)[1] + (Wu * uu)[1]
@@ -714,7 +723,7 @@ function evaluate_planner_objective(m::Model, dr=nothing; order=nothing, u=nothi
         Ey = replace(Ey, NaN => 1e7); Vy = replace(Vy, NaN => 1e7)
         Euu = vec(Sigma)
         Wbar = U / (1 - beta)
-        Wy = (Uy * gy) / (I_ - beta * Gy)
+        Wy = _mrdivide_minnorm(Uy * gy, I_ - beta * Gy)             # singular with a discount factor of 1 and a unit root
         Wu = Uy * gu + beta * Wy * Gu
         qz = qz_criterium(m)
         local Wyy, Wuu, Wss, Wyu

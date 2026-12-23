@@ -1091,10 +1091,10 @@ function exec_dyn!(s::ModSession, st)
     end
     push!(executed(m), stj)
     if kind == "param_init"
-        i = m.ip[stj["name"]]
-        delete!(h.tainted, i)
+        i = get(m.ip, stj["name"], 0)
+        i > 0 && delete!(h.tainted, i)
         h.nwrites += 1
-        ws[stj["name"]] = m.params[i]          # Dynare's driver also creates this workspace variable
+        ws[stj["name"]] = i > 0 ? m.params[i] : _value(m, stj["value"])          # Dynare's driver also creates this workspace variable
     elseif kind in ("estimated_params", "osr_params")
         get(stj, "overwrite", false) == true && empty!(s.est_params)
         union!(s.est_params, Set(mt.match for mt in eachmatch(r"[A-Za-z_]\w*", _json_text(stj)) if haskey(m.ip, mt.match)))
@@ -1315,6 +1315,7 @@ function _mod_load(I::Interp, args, sc)
         return nothing
     end
     data = try
+        MAT.matread(path)
     catch
         throw(Unsupported("load: $(basename(path)) is not a MAT-file that can be read", "file"))
     end

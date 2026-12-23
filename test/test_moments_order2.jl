@@ -164,10 +164,13 @@ end
 
 @testset "pruned second order: closed form" begin
     # x is AR(1), y = x + x^2/2 (static): E y = s2/2, Var y = s2 + s2^2/2, Cov(y_t, y_t-k) = rho^k s2 + rho^2k s2^2/2
-    m = load_copy(joinpath(REF, "mom_quad.mod"))
+    # (with Dynare's own dummy equation: it does not solve purely backward models above order 1, and neither does JDyn)
+    m = build(replace(read(joinpath(REF, "mom_quad.mod"), String), "var x y;" => "var x y junk;", "y = x + 0.5*x^2;" => "y = x + 0.5*x^2;\njunk = 0.9*junk(+1);", "y = 0;\nend;" => "y = 0;\njunk = 0;\nend;"))
+    vl = ["x", "y"]
+    @test_throws JDyn.ModelError JDyn.k_order(load_copy(joinpath(REF, "mom_quad.mod")); order=2)
     rho, s2 = 0.8, 0.1^2 / (1 - 0.8^2)
     dr = JDyn.k_order(m; order=2)
-    pr = MO.theoretical_moments(m, dr; order=2, pruning=true, ar=3)
+    pr = MO.theoretical_moments(m, dr; order=2, pruning=true, ar=3, var_list=vl)
     var_y = s2 + 0.5 * s2^2
     acov = [rho^k * s2 + 0.5 * rho^(2k) * s2^2 for k in 1:3]
     @test isapprox(pr.mean, [0.0, 0.5 * s2]; atol=1e-15)
@@ -175,7 +178,7 @@ end
     @test isapprox([a[2, 2] for a in pr.autocorr], acov ./ var_y; rtol=1e-11)
     @test isapprox([a[1, 1] for a in pr.autocorr], rho .^ (1:3); rtol=1e-11)
     @test isapprox(pr.corr[1, 2], s2 / sqrt(s2 * var_y); rtol=1e-11)
-    un = MO.theoretical_moments(m, dr; order=2, pruning=false, ar=1)
+    un = MO.theoretical_moments(m, dr; order=2, pruning=false, ar=1, var_list=vl)
     @test isapprox(un.mean, pr.mean; atol=1e-15)
     @test isapprox(un.variance, [s2, s2]; rtol=1e-12)
     @test isapprox(un.mean_correction, [0.0, 0.5 * s2]; atol=1e-15)

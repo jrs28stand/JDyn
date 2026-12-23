@@ -119,6 +119,23 @@ function _run_preprocessor(modfile::AbstractString; preprocessor=nothing, output
     _PP_ARGS[jd] = (exe, modfile, copy(extra_args))
     jd
 end
+"""
+The preprocessor options that still matter once the macros are expanded (exclude_eqs, include_eqs, nostrict, ...), for a second run on the expanded
+file in the folder `tmp`; a file such an option names is copied there.
+"""
+function _args_after_macros(extra_args, modfile, tmp)
+    out = String[]
+    for a in extra_args
+        (startswith(a, "-D") || startswith(a, "-I") || startswith(a, "savemacro") || a in ("onlymacro", "linemacro", "nolinemacro", "noemptylinemacro")) && continue
+        startswith(a, "output=") || startswith(a, "language=") || startswith(a, "json=") ? continue : push!(out, String(a))
+        v = split(a, '='; limit=2)
+        if length(v) == 2 && v[1] in ("exclude_eqs", "include_eqs") && isfile(joinpath(dirname(modfile), v[2])) && !isabspath(v[2])
+            mkpath(dirname(joinpath(tmp, v[2]))); cp(joinpath(dirname(modfile), v[2]), joinpath(tmp, v[2]); force=true)
+        end
+    end
+    out
+end
+
 "How each JSON folder was preprocessed (preprocessor, .mod file, extra arguments): the MATLAB output can be made on demand."
 const _PP_ARGS = Dict{String,Any}()
 
@@ -182,6 +199,7 @@ function _preprocess_without_use_dll(exe, modfile, name, args, extra_args)
         end)
         text = replace(text, r"(--\+\s*options:[^\n]*?)\buse_dll\b" => s"\1")
         write(expanded, text)
+        _args_after_macros(extra_args, modfile, tmp)                  # copies the files that exclude_eqs / include_eqs name
         out = IOBuffer(); err = IOBuffer()
         proc = run(pipeline(ignorestatus(Cmd(`$exe $args`; dir=tmp)); stdout=out, stderr=err))
         proc.exitcode == 0 || error("preprocessor failed:\n$(String(take!(out)))\n$(String(take!(err)))")
@@ -1078,7 +1096,9 @@ const TOOLBOX_STATEMENTS = Dict{String,Tuple{String,String}}(
 function _exec_statement!(m::Model, st)
     kind = st["statementName"]
     if kind == "param_init"
-        m.params[m.ip[st["name"]]] = _value(m, st["value"])
+        # change_type: a value given to what is no parameter (any more) is a workspace variable only (Dynare's driver writes it into M_.params at
+        # the symbol's number among the variables of its new type, where a later assignment or nothing reads it; the size of M_.params grows)
+        haskey(m.ip, st["name"]) && (m.params[m.ip[st["name"]]] = _value(m, st["value"]))
     elseif kind == "endval" && haskey(st, "learnt_in")
         # endval(learnt_in=...) is news for perfect_foresight_with_expectation_errors, not a terminal condition
         # (perfect_foresight.jl reads these blocks from the statements)

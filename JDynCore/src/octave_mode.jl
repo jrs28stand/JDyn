@@ -240,7 +240,7 @@ function _octave_m_prepare(exe, modfile, extra_args, jd)
         end)
         src = replace(src, r"(--\+\s*options:[^\n]*?)\buse_dll\b" => s"\1")
         write(expanded, src)
-        proc = run(pipeline(ignorestatus(Cmd(`$exe $(name).mod nolog`; dir=tmp)); stdout=devnull, stderr=devnull))
+        proc = run(pipeline(ignorestatus(Cmd(`$exe $(name).mod nolog $(_args_after_macros(extra_args, modfile, tmp))`; dir=tmp)); stdout=devnull, stderr=devnull))
         proc.exitcode == 0 || return
         mkpath(dest)
         for f in vcat(_OCTAVE_M_FILES, ["steadystate.m", "set_auxiliary_variables.m"])

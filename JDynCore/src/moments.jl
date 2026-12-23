@@ -398,6 +398,14 @@ function _mldivide_minnorm(A::Matrix{Float64}, b)
     (issuccess(F) && LinearAlgebra.LAPACK.gecon!('1', copy(F.factors), opnorm(A, 1)) > eps()) ? F \ b : pinv(A) * b
 end
 
+"Octave's `b / A` with a full matrix (see `_mldivide_minnorm`); the ordinary quotient when A is regular."
+function _mrdivide_minnorm(b::AbstractMatrix, A::Matrix{Float64})
+    isempty(A) && return b / A
+    F = lu(A; check=false)
+    (issuccess(F) && LinearAlgebra.LAPACK.gecon!('1', copy(F.factors), opnorm(A, 1)) > eps()) ? b / A :
+        all(isfinite, A) ? b * pinv(A) : fill(NaN, size(b, 1), size(A, 1))
+end
+
 "th_autocovariances.m at first order. Returns (gamma, stationary positions)."
 function _th_autocovariances(R::Rules, Sigma, ivar, o)
     nar = o["ar"]

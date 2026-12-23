@@ -116,8 +116,12 @@ function build_M(m::Model)
     _semi_into_M!(M, m)                     # M_.var, M_.pac, ... (src/pac.jl)
     M
 end
-"M_.H and M_.Correlation_matrix_ME as Dynare stores them: without observed variables the 1x1 `0` and `1` (modfile.cc's defaults)."
+"M_.H and M_.Correlation_matrix_ME as Dynare stores them: 1x1 `0` and `1` unless a shocks block of the file calibrates measurement errors (ModFile.cc)."
 function _me_export(m)
+    get!(m.cache, :calibrated_me) do
+        any(st -> st isa AbstractDict && get(st, "statementName", "") == "shocks" &&
+                  any(d -> !haskey(m.ix, get(d, "name", "")), Iterators.flatten((get_or(st, k, []) for k in ("variance", "stderr", "covariance", "correlation")))), m.statements)
+    end || return zeros(1, 1), ones(1, 1)
     H = me_H(m, m.varobs); C = me_corr_matrix(m, m.varobs)
     isempty(H) && return zeros(1, 1), ones(1, 1)
     H, C
