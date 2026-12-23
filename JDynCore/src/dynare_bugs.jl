@@ -430,6 +430,36 @@ const DYNARE_BUGS = DynareBug[
         "draws a new sub-sample from the draws kept now when mh_drop or the number of sub-draws has changed (with neither changed it uses the stored draws, as Dynare does).",
         "estimation/dynare_estimation_1.m, estimation/check_posterior_analysis_data.m, estimation/posterior_analysis.m",
         "test/test_bugs4_est.jl (both settings); Jacob's ruling, 23 Dec 2026. Same id as pydyn."),
+    DynareBug("k-order-zero-exogenous", "k-order solver: derivatives taken with the exogenous variables at zero",
+        "at order 3 and above, or with `k_order_solver`, KordpDynare::calcDerivativesAtSteady evaluates the derivatives with every exogenous variable at 0 instead of its steady state (`initval` / `endval`); k_order_welfare does the same. Where an exogenous variable has another steady state and enters nonlinearly, the decision rules belong to another point.",
+        "takes the derivatives at the exogenous steady state, as Dynare's own solver does at orders 1 and 2.",
+        "mex/sources/libkorder/k_ord_dynare.cc (calcDerivativesAtSteady)",
+        "test/test_bugs4.jl (both settings; replicated rules equal Octave's). Same id as pydyn; approved by Jacob, 23 Dec 2026."),
+    DynareBug("occbin-zero-exogenous", "OccBin: derivatives and constants taken with the exogenous variables at zero",
+        "get_deriv.m evaluates the residuals and the Jacobian of every regime with `x = zeros(M_.exo_nbr)` instead of the exogenous steady state, so the constant of a binding regime (and, in a nonlinear model, its rules) belong to another point.",
+        "uses the exogenous steady state: a model with an exogenous constant g equals the same model with g written as a number.",
+        "+occbin/get_deriv.m",
+        "test/test_bugs4.jl (both settings; the model with the constant written out gives JDyn's corrected numbers in Octave too). Same id as pydyn; approved by Jacob, 23 Dec 2026."),
+    DynareBug("occbin-persistent-steady-state", "OccBin: a second occbin_solver keeps the steady state and rules of the first when only the exogenous steady state changed",
+        "solver.m stores the decision rules in a persistent variable and solves again only when `M_.params` changed; after a new `initval`/`endval` and `steady` with the same parameters it goes on with the old steady state and rules.",
+        "solves at the current steady state.",
+        "+occbin/solver.m (persistent sto_M, sto_dr)",
+        "test/test_bugs4.jl (both settings). Same id as pydyn; approved by Jacob, 23 Dec 2026."),
+    DynareBug("loglinear-korder-aux-nan", "loglinear with the k-order solver: NaN rows for auxiliary variables of lagged shocks",
+        "k_order_pert.m divides the rows of ghx and ghu by the steady state of every variable, also of the auxiliary variables of lagged exogenous variables, which are not logged and whose steady state is 0 as a rule: their rows are NaN or Inf (and the columns of such states are multiplied by 0).",
+        "leaves the variables that are not logged in levels, as Dynare's solver at orders 1 and 2 does.",
+        "stochastic_solver/k_order_pert.m (lines 69-74)",
+        "test/test_bugs4.jl (both settings). Same id as pydyn; approved by Jacob, 23 Dec 2026."),
+    DynareBug("loglinear-flag-not-cleared", "stoch_simul after a loglinear run: exp() taken of a steady state that is in levels",
+        "stoch_simul.m undoes the logs of an earlier loglinear run and clears `options_.logged_steady_state`, but ends with `options_ = options_old`, where the flag is still 1; `steady` leaves it at 1 as well. The next stoch_simul or estimation takes exp() of oo_.steady_state once more. The undoing also takes exp() of auxiliary variables of lagged exogenous variables, which were never logged (0 becomes 1).",
+        "undoes the logs once, for the variables that were logged.",
+        "stochastic_solver/stoch_simul.m (lines 49, 103-107, 446)",
+        "test/test_bugs4.jl (both settings; replicated oo_.steady_state equals Octave's). Same id as pydyn; approved by Jacob, 23 Dec 2026."),
+    DynareBug("planner-welfare-filtered", "evaluate_planner_objective after stoch_simul with hp_filter or bandpass_filter: welfare from the filtered variances",
+        "evaluate_planner_objective.m takes the variances of the states from disp_th_moments, which applies `options_.hp_filter` / `bandpass_filter` of an earlier stoch_simul: the welfare of a linear-quadratic problem then uses the variance of the filtered states (at order 2 it stops: no filtered moments).",
+        "uses the variances of the unfiltered states.",
+        "optimal_policy/evaluate_planner_objective.m, moments/th_autocovariances.m",
+        "test/test_bugs4.jl (both settings). Same id as pydyn; approved by Jacob, 23 Dec 2026."),
 ]
 
 const _BUG_INDEX = Dict{String,Int}(b.id => i for (i, b) in enumerate(DYNARE_BUGS))
@@ -470,6 +500,10 @@ const DYNARE_STOPS = Tuple{String,String,String}[
         "preprocessor/src/ModFile.cc:1051-1069, +identification/get_perturbation_params_derivs.m:547"),
     ("discretionary-varexo-det", "`discretionary_policy` in a model with varexo_det: oo_.dr.ghu has a column for each deterministic variable too, and the moments stop with \"=: nonconformant arguments (op1 is 1x2, op2 is 1x3)\".",
         "discretionary_policy/discretionary_policy_1.m, moments/th_autocovariances.m:93"),
+    ("check-after-order3", "`check` after `stoch_simul` with `k_order_solver` or order 3 stops with \"structure has no member 'eigval'\": the k-order solver stores no eigenvalues", "check.m, k_order_pert.m"),
+    ("steady-after-loglinear", "`steady` after `stoch_simul(loglinear)` starts from the logged steady state and may stop with \"Impossible to find the steady state\"", "steady.m, stoch_simul.m"),
+    ("initval-file-nobs-caller", "`initval_file(nobs=...)` always stops: histvalf_initvalf.m tests the caller 'INITVAL', the driver passes 'INITVALF'", "histvalf_initvalf.m, NumericalInitialization.cc"),
+    ("occbin-inversion-smoother-ml", "`estimation(smoother)` with OccBin's inversion filter and parameters without priors stops with \"prior_bounds: unknown distribution shape (index 1, type 0)\"", "dynare_estimation_1.m, prior_bounds.m"),
 ]
 
 """
@@ -522,4 +556,17 @@ function dynare_bugs_markdown()
     end
     println(io)
     String(take!(io))
+end
+
+"""
+The values of the exogenous variables at which a solver takes the model's derivatives: their steady state. Dynare's k-order solver and OccBin
+use zeros (bug `id`); under `replicate_dynare_bugs` so does JDyn. The bug counts as reached when the equations or the first derivatives differ.
+"""
+function _derivatives_exo(m, id::String, ys, params)
+    x = exo_steady(m)
+    all(iszero, x) && return x
+    yy, z = repeat(ys, 3), zeros(length(x))
+    differ = !isequal(dynamic_resid(m, yy, x, params, ys), dynamic_resid(m, yy, z, params, ys)) ||
+             !isequal(dynamic_jac_values(m, yy, x, params, ys), dynamic_jac_values(m, yy, z, params, ys))
+    differ && dynare_bug(id, _model_replicate_bugs(m)) ? z : x
 end

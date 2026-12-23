@@ -207,6 +207,11 @@ function _evaluate_steady_state(ws, ys0::Vector{Float64}, x::Vector{Float64}, pa
         end
         return ys, p, [0.0]
     catch e
+        if e isa OptimalPolicyError && e.info !== nothing
+            # a Ramsey model: the error number alone, or with the squared residuals (NaN) where evaluate_steady_state.m computes them
+            pen = pop!(m.cache, :ramsey_penalty, nothing)
+            return ys0, params, e.info in (82, 83, 84) ? [Float64(e.info), NaN] : pen === nothing ? [Float64(e.info)] : [Float64(e.info), pen]
+        end
         rec = get(m.cache, :steady_failed, nothing)
         (e isa SteadyStateError && rec !== nothing && rec[1] === e) || rethrow()
         info = occursin("static residuals", e.msg) ? [Float64(e.code)] : [Float64(e.code), e.penalty]
@@ -229,6 +234,15 @@ bi!("evaluate_steady_state") do I, a, nout
         ys, p, info = _evaluate_steady_state(ws, y0, x, copy(m.params), length(a) < 5 || truth(a[5]))
         _firstn(Any[ret(_col(ys)), _like(M["params"], _col(p)), _info_ret(info)], nout)
     end
+end
+
+bi!("set_state_space") do I, a, nout
+    _nargs(a, 2, 2, "set_state_space")
+    order_var, _, cnt = dr_ordering(_cmd_ws(I, "set_state_space").model.lead_lag_incidence)
+    dr = a[1] isa MStruct ? clone(a[1]) : MStruct()                                    # [] gives a new struct
+    dr["order_var"] = _col(Float64.(order_var)); dr["inv_order_var"] = _row(Float64.(invperm(order_var)))
+    states = _row(Float64.(order_var[cnt.nstatic+1:cnt.nstatic+cnt.npred+cnt.nboth]))
+    _firstn(Any[dr, states, MStruct(["declaration_order" => states, "dr_order" => _row(Float64.(cnt.nstatic+1:cnt.nstatic+cnt.npred+cnt.nboth))])], nout)
 end
 
 bi!("resol") do I, a, nout
@@ -304,7 +318,9 @@ function _resol_rules!(tmp::MStruct, ws, m, ys, p, task::Bool)
         end
         return [0.0]
     catch e
-        if e isa BlanchardKahnError
+        if e isa BlanchardKahnError && kos
+            return _korder_partial_dr!(ws, tmp, e; ys=ys)
+        elseif e isa BlanchardKahnError
             _store_partial_dr!(ws, tmp, e.eigenvalues; ys=ys)
             iv = bk_info_vector(e)
             task && iv[1] == 5 && (tmp.dr.full_rank = 0.0; return [0.0])          # task 1 reports the rank in dr.full_rank only

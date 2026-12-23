@@ -380,6 +380,8 @@ lead/lag chains, AUX = x(+1)) appended to the dseries; the other kinds are not r
 function _hv_set_auxiliary(m::Model, ds::MDseries, caller)
     todo = [a for a in get_or(m.raw, "aux_vars", []) if !(m.endo_names[Int(a["endo_index"])] in ds.name)]
     isempty(todo) && return ds
+    defs = Dict{Any,Any}(get(eq, "lhs", nothing) => get(eq, "rhs", nothing) for eq in get_or(m.raw, "model", []) if eq isa AbstractDict)
+    auxnames = Set(m.endo_names[Int(a["endo_index"])] for a in todo)
     ds = copy_ds(ds)
     n = size(ds.data, 1)
     while !isempty(todo)
@@ -388,7 +390,18 @@ function _hv_set_auxiliary(m::Model, ds::MDseries, caller)
             nm = m.endo_names[Int(a["endo_index"])]
             typ = get(a, "type", -1)
             mt = typ in (0, 1, 2, 3) ? match(_PF_SIMPLE_AUX, string(get(a, "orig_expr", ""))) : nothing
-            mt === nothing && throw(ModelError("$(caller)_FILE with the auxiliary variable $nm (type $(typ)) is not implemented (dynamic_set_auxiliary_series)"))
+            if mt === nothing                                     # diff(y), an expression with a lead or lag, ...: from its equation
+                expr = typ in (0, 1, 2, 3, 8, 9) ? get(defs, nm, nothing) : nothing
+                expr isa AbstractString || throw(ModelError("$(caller)_FILE with the auxiliary variable $nm (type $(typ)) is not implemented (dynamic_set_auxiliary_series)"))
+                series = Dict{String,Vector{Float64}}(v => ds.data[:, k] for (k, v) in enumerate(ds.name))
+                if any(x -> x.match in auxnames && !haskey(series, x.match), eachmatch(r"[A-Za-z_]\w*", expr))
+                    push!(left, a)
+                    continue
+                end
+                ds.data = hcat(ds.data, Float64[_aux_definition_value(m, expr, series, t, n) for t in 1:n])
+                push!(ds.name, nm); push!(ds.tex, name2tex(nm)); push!(ds.ops, "")
+                continue
+            end
             j = findfirst(==(mt.captures[1]), ds.name)
             if j === nothing
                 push!(left, a)
@@ -577,6 +590,7 @@ function _pf_replay(m::Model, params=nothing, steady=nothing, extra_learnt_shock
     never = steady === false
     ie, ix = m.ie, m.ix
     dctx = _pf_date_context(m)
+    sblin = Tuple{Any,Any}[]                  # ws.sblocks with their learnt_in
     nsp = 0                                   # shock_paths statements met so far (the k-th is the k-th entry of the driver's M_.shock_paths)
     counts = Dict{Tuple{String,String},Int}()
     for st in sts[1:last]
@@ -654,8 +668,10 @@ function _pf_replay(m::Model, params=nothing, steady=nothing, extra_learnt_shock
             get(st, "overwrite", false) == true && filter!(d -> d["learnt_in"] != lin, ws.learnt_shocks)
             for d in get_or(st, "learnt_shocks", [])
                 for v in d["values"]
-                    push!(ws.learnt_shocks, Dict{String,Any}("learnt_in" => lin, "exo" => ix[d["var"]], "p1" => _pf_period(v["period1"], "period", dctx),
-                          "p2" => _pf_period(v["period2"], "period", dctx), "type" => get(v, "type", "level"), "value" => Float64(_value(m, v["value"]))))
+                    p1, p2 = _pf_period(v["period1"], "period", dctx), _pf_period(v["period2"], "period", dctx)
+                    for (q1, q2, val) in _period_values(m, v["value"], p1, p2, "shocks(learnt_in=$lin): $(d["var"])")       # `values (a)` with a vector a
+                        push!(ws.learnt_shocks, Dict{String,Any}("learnt_in" => lin, "exo" => ix[d["var"]], "p1" => q1, "p2" => q2, "type" => get(v, "type", "level"), "value" => val))
+                    end
                 end
             end
         elseif kind in ("shocks", "mshocks") && get(st, "surprise", false) != true
@@ -697,9 +713,13 @@ function _pf_replay(m::Model, params=nothing, steady=nothing, extra_learnt_shock
         elseif kind == "shock_paths"
             # a shock_paths block: its exogenize / endogenize paths are M_.perfect_foresight_controlled_paths entries with the block's learnt_in;
             # the expressions (var ...; periods ...; values ...) are the preprocessor's generated function shock_paths_<n> (src/shock_paths.jl)
-            get(st, "overwrite", false) == true && throw(ModelError("shock_paths(overwrite) is not supported in JDyn's perfect foresight"))
             nsp += 1
             lin = haskey(st, "learnt_in") ? _pf_period(st["learnt_in"], "learnt_in", dctx) : 1
+            if get(st, "overwrite", false) == true                 # the driver drops the earlier entries with this learnt_in from both lists
+                filter!(c -> c["learnt_in"] != lin, ws.cpaths)
+                filter!(((e, l),) -> l != lin, sblin)
+                empty!(ws.sblocks); append!(ws.sblocks, first.(sblin))
+            end
             for d in get_or(st, "controlled_paths", [])
                 haskey(ie, d["exogenize"]) || throw(ModelError("shock_paths: $(d["exogenize"]) is not an endogenous variable"))
                 haskey(ix, d["endogenize"]) || throw(ModelError("shock_paths: $(d["endogenize"]) is not an exogenous variable"))
@@ -712,7 +732,7 @@ function _pf_replay(m::Model, params=nothing, steady=nothing, extra_learnt_shock
             if !isempty(get_or(st, "exo_paths", []))
                 ents = _sp_entries(m)
                 nsp <= length(ents) || throw(ModelError("shock_paths: the second run of the preprocessor does not give this block"))
-                push!(ws.sblocks, ents[nsp])
+                push!(ws.sblocks, ents[nsp]); push!(sblin, (ents[nsp], lin))
             end
         elseif kind == "smoother2histval"
             throw(ModelError("$kind is not implemented in JDyn's perfect foresight"))

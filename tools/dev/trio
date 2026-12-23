@@ -25,6 +25,9 @@ def copy_of(mod):
     return d
 
 def octave(mod, force):
+    near = mod.parent / "octave.mat", mod.parent / "octave_error.txt"          # a folder with Dynare's results in it (pydyn's tests/data/review/<area>/<case>)
+    if near[1].exists(): return near[0], near[1].read_text()
+    if near[0].exists(): return near[0], ""
     h = hashlib.sha1(mod.read_bytes())
     for f in sorted(mod.parent.iterdir()):
         if f.is_file() and f.name != "refs.mat" and f.suffix in (".m", ".csv", ".mat", ".txt", ".inc", ".xlsx"):

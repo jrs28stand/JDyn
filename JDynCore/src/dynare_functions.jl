@@ -349,7 +349,8 @@ function _register_dynare_functions!()
             e = _df_epilogue(ws)
             p, ds = Float64.(vec(farr(a[1]))), copy_ds(a[2])
             series = Dict{String,Vector{Float64}}(v => ds.data[:, j] for (j, v) in enumerate(ds.name))
-            S = dyn ? epilogue_dynamic(e, series; params=p, replicate_dynare_bugs=_optb(ws, "replicate_dynare_bugs", false)) : epilogue_static(e, series; params=p)
+            nms = copy(ds.name)
+            S = dyn ? epilogue_dynamic(e, series; params=p, replicate_dynare_bugs=_optb(ws, "replicate_dynare_bugs", false), order=nms) : epilogue_static(e, series; params=p)
             for d in unique(String[d.name for d in e.defs])
                 j = findfirst(==(d), ds.name)
                 haskey(S, d) || continue
@@ -358,6 +359,10 @@ function _register_dynare_functions!()
                 else
                     ds.data[:, j] = S[d]
                 end
+            end
+            if dyn && ds.name != nms
+                k = [findfirst(==(v), ds.name) for v in nms]
+                ds.data = ds.data[:, k]; ds.name = ds.name[k]; ds.tex = ds.tex[k]; ds.ops = ds.ops[k]
             end
             Any[ds]
         end
@@ -385,21 +390,11 @@ function _register_dynare_functions!()
     bi!("evaluate_planner_objective") do I, a, nout
         length(a) == 3 || merr("Invalid call to evaluate_planner_objective")
         ws = _pfo_ws(I)
-        # JDyn evaluates it on the model, options and decision rules of the run: a changed copy as argument is refused
         M, O, oo = _df_struct(a, 1, "evaluate_planner_objective", "M_"), _df_struct(a, 2, "evaluate_planner_objective", "options_"), _df_struct(a, 3, "evaluate_planner_objective", "oo_")
-        same(x, y, ks) = all(k -> _same_value(get(x, k, nothing), get(y, k, nothing)), ks)
-        (_df_same_model(ws.model, M) && isequal(vec(farr(M["params"])), ws.model.params) && same(oo, ws.oo_, ("exo_simul", "endo_simul")) &&
-         same(oo["dr"], ws.oo_["dr"], ("ghx", "ghu", "ghxx", "ys")) && same(O, live_options(ws), ("order", "pruning", "ramsey_policy", "discretionary_policy"))) ||
-            throw(Unsupported("evaluate_planner_objective on changed copies of M_, options_ or oo_", "function"))
-        old = get(ws.oo_, "planner_objective_value", nothing)
-        evaluate_planner_objective!(ws)
-        v = ws.oo_["planner_objective_value"]
-        if old === nothing                                      # a function call leaves oo_ as it was
-            delete!(ws.oo_, "planner_objective_value")
-        else
-            ws.oo_["planner_objective_value"] = old
+        _on_structs(I, ws, _own(ws, M), _own(ws, O), _own(ws, oo), "evaluate_planner_objective") do     # the workspace is as before afterwards
+            evaluate_planner_objective!(ws)
+            deepcopy(ws.oo_.planner_objective_value)
         end
-        v
     end
     bi!("search") do I, a, nout
         _df_search(I, a)

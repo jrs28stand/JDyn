@@ -287,7 +287,7 @@ function ramsey_steady_state(m::Model, params=nothing, guess=nothing, x=nothing;
         resids = static_resid(m, ys0, x, p1)
         any(isnan, resids[lo:hi]) &&
             throw(OptimalPolicyError("The steady state file computation for the Ramsey problem resulted in NaNs (Dynare's error 84): if the initial values of the instruments are not admissible, change them in an initval block", 84))
-        maximum(abs, resids[lo:hi]) > tolf &&
+        maximum(abs, resids[lo:hi]) > tolf && (m.cache[:ramsey_penalty] = sum(abs2, resids)) isa Real &&
             throw(OptimalPolicyError("The steady state file does not solve the steady state for the Ramsey problem (Dynare's error 85)", 85))
     end
     check = 0
@@ -331,7 +331,7 @@ function ramsey_steady_state(m::Model, params=nothing, guess=nothing, x=nothing;
         throw(OptimalPolicyError("The steady state computation for the Ramsey problem resulted in NaNs (Dynare's error 82)", 82))
     any(isnan, resids[1:lo-1]) &&
         throw(OptimalPolicyError("The steady state computation for the Ramsey problem resulted in NaNs in the auxiliary equations (Dynare's error 83)", 83))
-    maximum(abs, resids) > tolf &&
+    maximum(abs, resids) > tolf && (m.cache[:ramsey_penalty] = sum(abs2, resids)) isa Real &&
         throw(OptimalPolicyError("The steady state for the Ramsey problem could not be computed (Dynare's error 81): max |residual| = $(round(maximum(abs, resids); sigdigits=4))", 81))
     ys, p_out
 end
@@ -708,10 +708,13 @@ function evaluate_planner_objective(m::Model, dr=nothing; order=nothing, u=nothi
             end
             get(so, "pruning", false) == true && println("evaluate_planner_objective: pruning option is not supported and will be ignored")
         end
+        # disp_th_moments with the options of the last stoch_simul: under hp_filter or bandpass_filter the welfare then uses the filtered variances
+        filtered = (get(so, "hp_filter", 0) != 0 || get(so, "bandpass.indicator", false) == true) && nspred > 0
+        plain = filtered && dynare_bug("planner-welfare-filtered", replicate_dynare_bugs) ? (;) : (; hp_filter=0, bandpass=false)
         if nspred > 0
             mo = Logging.with_logger(Logging.NullLogger()) do
                 theoretical_moments(m, dr; var_list=var_list, Sigma_e=Sigma, order=mom_order, pruning=false, nodecomposition=true,
-                                    conditional_variance_decomposition=Int[], ar=0, nocorr=true, hp_filter=0)
+                                    conditional_variance_decomposition=Int[], ar=0, nocorr=true, plain...)
             end
             Ey = Vector{Float64}(mo.mean); Vy = Matrix{Float64}(mo.var)
         else

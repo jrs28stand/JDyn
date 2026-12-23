@@ -108,6 +108,7 @@ function _dims(a, name="size")
     isempty(a) && return (1, 1)
     if length(a) == 1
         d = arr(a[1])
+        isempty(d) && return (0, 0)                          # zeros([])
         if length(d) == 1
             n = max(0, as_index_int(d[1], "dimension"))
             return (n, n)
@@ -590,6 +591,14 @@ bi!("normcdf") do I, a, nout
     sg = length(a) > 2 ? a[3] : 1.0
     z = rdivide(minus(a[1], mu), sg)
     _apply_elem(v -> 0.5 * SpecialFunctions.erfc(-v / sqrt(2)), z)
+end
+bi!("logncdf") do I, a, nout                              # the statistics package's logncdf(x, mu, sigma): 0 at x <= 0, NaN where sigma <= 0
+    _nargs(a, 1, 3, "logncdf")
+    mu = length(a) > 1 ? a[2] : 0.0
+    sg = length(a) > 2 ? a[3] : 1.0
+    x, m, s = farr(a[1]), farr(mu), farr(sg)
+    f(xi, mi, si) = !(si > 0) || isnan(xi) || isnan(mi) ? NaN : xi <= 0 ? 0.0 : xi == Inf ? 1.0 : 0.5 * SpecialFunctions.erfc(-(log(xi) - mi) / si / sqrt(2))
+    ret(length(m) == 1 && length(s) == 1 ? f.(x, m[1], s[1]) : f.(x, m, s))
 end
 bi!("normpdf") do I, a, nout
     _nargs(a, 1, 3, "normpdf")
