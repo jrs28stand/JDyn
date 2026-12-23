@@ -685,7 +685,10 @@ function _estimation!(ws::DynareWorkspace, st, var_list, data, seed, options)
         if skip_mode || _est_flag(get(o, "mh_posterior_mode_estimation", false))
             P0 = get(oo, "posterior", nothing)
             P0 isa MStruct || (P0 = MStruct(); oo.posterior = P0)
-            O0 = MStruct(); O0.mode = zeros(0, 0); O0.Variance = zeros(0, 0); O0.log_density = zeros(0, 0)
+            old = get(P0, "optimization", nothing)
+            O0 = MStruct()
+            old isa MStruct && haskey(old, "optimization_info") && (O0.optimization_info = old.optimization_info)
+            O0.mode = zeros(0, 0); O0.Variance = zeros(0, 0); O0.log_density = zeros(0, 0)
             P0.optimization = O0
         end
         _fig_est!(ws, :prior, est)                  # src/plots_hooks.jl (figures only with plots=true)
@@ -743,8 +746,11 @@ function _estimation!(ws::DynareWorkspace, st, var_list, data, seed, options)
             end
             P = get(oo, "posterior", nothing)
             P isa MStruct || (P = MStruct(); oo.posterior = P)
+            old = get(P, "optimization", nothing)
             haskey(P, "optimization") && delete!(P, "optimization")
             opt = MStruct()
+            # no optimisation: Dynare leaves the optimization_info of an earlier estimation of the file
+            from_file && old isa MStruct && haskey(old, "optimization_info") && (opt.optimization_info = old.optimization_info)
             if !from_file          # no optimisation, no optimization_info with a mode file (mode_compute=0)
                 # NB: the helper's struct must be its own local: a closure that assigns a name also used in the enclosing scope
                 # (it was `inf` in both) captures and overwrites the outer variable, which made optimization_info contain itself
