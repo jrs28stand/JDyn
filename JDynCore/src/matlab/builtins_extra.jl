@@ -204,6 +204,19 @@ bi!("struct2cell") do I, a, nout
     s._kind === nothing || _snapshot_field_names(s)
     Cell(Any[s[k] for k in s._keys], (length(s._keys), 1))
 end
+bi!("cell2struct") do I, a, nout
+    _nargs(a, 2, 3, "cell2struct")
+    c = a[1] isa Cell ? a[1] : merr("cell2struct: argument CELL must be of type cell array")
+    names = a[2] isa Cell ? String[_str(x, "cell2struct") for x in a[2].items] : a[2] isa AbstractString ? [String(a[2])] :
+            merr("cell2struct: FIELDS must be a cell array of strings or a character matrix")
+    dim = length(a) == 3 ? Int(scalar(a[3], "cell2struct")) : 1
+    dim in (1, 2) || merr("cell2struct: DIM must be a valid dimension")
+    c.shape[dim] == length(names) || merr("cell2struct: number of FIELDS does not match dimension")
+    c.shape[3-dim] == 1 || _unsup("struct arrays")
+    s = MStruct()
+    for (k, v) in zip(names, c.items); s[k] = v; end
+    s
+end
 bi!("struct2array") do I, a, nout       # Dynare's matlab/missing/struct2array: vertcat of vec() of the fields
     _nargs(a, 1, 1, "struct2array")
     s = a[1]

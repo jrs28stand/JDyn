@@ -367,7 +367,7 @@ function _matlab_comparisons(ex)
 end
 
 "The model's modules (generated functions; steady_state_model block) and whether the Octave-mode translation was missing."
-function _build_model_modules(json_dir, jdir, files, helpers, oct::Bool)
+function _build_model_modules(json_dir, jdir, files, helpers, oct::Bool, mod_dir=dirname(dirname(dirname(json_dir))))
     mod = _generating() ? _workload_module() : Module(gensym(:JDynModel))
     Core.eval(mod, MODEL_ARITH_DEFS)
     Core.eval(mod, RUNTIME_DEFS)
@@ -392,7 +392,7 @@ function _build_model_modules(json_dir, jdir, files, helpers, oct::Bool)
         path = joinpath(jdir, f)
         text = read(path, String)
         if _has_external(text)                         # external functions (src/external.jl): rewrite the MATLAB-style lines
-            isdefined(mod, :_EXT) || _install_external!(mod, ExternalFunctions(helpers, dirname(dirname(dirname(json_dir)))))
+            isdefined(mod, :_EXT) || _install_external!(mod, ExternalFunctions(helpers, mod_dir))
             Base.include_string(_matlab_comparisons, mod, _rewrite_external(text), path)
         else
             Base.include(_matlab_comparisons, mod, path)
@@ -493,7 +493,7 @@ function _text_key(parts::Vector{String})
     (h1, h2)
 end
 
-function load_model_functions(json_dir::AbstractString, raw::Dict{String,Any}; helpers=Dict{String,Any}())
+function load_model_functions(json_dir::AbstractString, raw::Dict{String,Any}; helpers=Dict{String,Any}(), mod_dir=dirname(dirname(dirname(json_dir))))
     jdir = joinpath(dirname(json_dir), "julia")
     isdir(jdir) || throw(ModelError("no Julia output from the preprocessor in $jdir (run it with language=julia)"))
     files = readdir(jdir)
@@ -519,8 +519,8 @@ function load_model_functions(json_dir::AbstractString, raw::Dict{String,Any}; h
         end
         cacheable && (key = (:model, _text_key(parts)...))
     end
-    mod, ssmod, owarn = key === nothing ? _build_model_modules(json_dir, jdir, files, helpers, oct) :
-                        _model_cache_get!(() -> _build_model_modules(json_dir, jdir, files, helpers, oct), key)
+    mod, ssmod, owarn = key === nothing ? _build_model_modules(json_dir, jdir, files, helpers, oct, mod_dir) :
+                        _model_cache_get!(() -> _build_model_modules(json_dir, jdir, files, helpers, oct, mod_dir), key)
     owarn && @warn "Octave mode: the model's MATLAB functions are not available or not translatable; the Julia output is used (derivatives may differ from Dynare's in the last bits)"
     get(n, m=mod) = Base.invokelatest(isdefined, m, Symbol(n)) ? Base.invokelatest(getfield, m, Symbol(n)) : nothing
     req(n) = (f = get(n); f === nothing ? throw(ModelError("generated function $n is missing")) : f)
@@ -607,9 +607,9 @@ take precedence over MATLAB function files next to the `.mod` file. `steady_stat
 replaces a `steady_state_model` block, a `_steadystate.jl` or a `_steadystate.m` file; it returns `ys` or `(ys, params)`.
 Precedence: `steady_state_fn` keyword, then the `steady_state_model` block, then `<name>_steadystate.jl`, then `<name>_steadystate.m`.
 """
-function Model(json_dir::AbstractString; functions=Dict{String,Any}(), steady_state_fn=nothing, on_command=nothing)
+function Model(json_dir::AbstractString; functions=Dict{String,Any}(), steady_state_fn=nothing, on_command=nothing, mod_dir=nothing)
     json_dir = abspath(json_dir)
-    mod_dir = dirname(dirname(dirname(json_dir)))
+    mod_dir = mod_dir === nothing ? dirname(dirname(dirname(json_dir))) : abspath(mod_dir)      # `load` reads a private copy of the output
     name = basename(dirname(dirname(json_dir)))
     raw = _read_modfile_json(joinpath(json_dir, "modfile.json"))
     endo = String[d["name"] for d in raw["endogenous"]]
@@ -640,7 +640,7 @@ function Model(json_dir::AbstractString; functions=Dict{String,Any}(), steady_st
         mfuns = helper_functions(mod_dir, used, union(Set(keys(fnames)), Set(keys(BUILTINS))))
     end
     fns = try
-        load_model_functions(json_dir, raw; helpers=fnames)
+        load_model_functions(json_dir, raw; helpers=fnames, mod_dir=mod_dir)
     catch e
         e isa LoadError || rethrow()
         throw(ModelError("the preprocessor's Julia code for the model could not be loaded (a construct the Julia output does not support, such as external functions): " *
@@ -676,7 +676,76 @@ Run the preprocessor on `modfile` and load the model (`Model(run_preprocessor(mo
 command-line options of the preprocessor (e.g. `["-DA=3"]` macro definitions, `"-I path"`), as in `dynare file -DA=3`.
 """
 function load(modfile::AbstractString; preprocessor=nothing, output=nothing, extra_args=String[], kwargs...)
-    Model(run_preprocessor(modfile; preprocessor=preprocessor, output=output, extra_args=String.(extra_args)); kwargs...)
+    modfile = abspath(modfile)
+    folder, name = dirname(modfile), splitext(basename(modfile))[1]
+    # The preprocessor writes to `<name>/model`, whichever process calls it: one run at a time in a folder, and each model reads its own copy
+    priv = mktempdir(; prefix="jdyn_")
+    try
+        _with_folder_lock(joinpath(folder, "." * name * ".jdynlock")) do
+            jd = run_preprocessor(modfile; preprocessor=preprocessor, output=output, extra_args=String.(extra_args))
+            mkpath(joinpath(priv, name))
+            cp(dirname(jd), joinpath(priv, name, "model"))
+            own = joinpath(priv, name, "model", "json")
+            haskey(_PP_ARGS, jd) && (_PP_ARGS[own] = pop!(_PP_ARGS, jd))
+        end
+    catch
+        rm(priv; recursive=true, force=true)
+        rethrow()
+    end
+    own = joinpath(priv, name, "model", "json")
+    m = Model(own; mod_dir=folder, kwargs...)
+    _keep_private_folder!(m, priv, own)
+    m
+end
+
+"The private folders of the loaded models; a folder is deleted once its model is no longer in use (looked at when the next model is loaded)."
+const _PRIVATE_FOLDERS = Tuple{WeakRef,String,String}[]
+const _PRIVATE_LOCK = ReentrantLock()
+function _keep_private_folder!(m, priv, jd)
+    lock(_PRIVATE_LOCK) do
+        gone = [i for (i, (r, _, _)) in enumerate(_PRIVATE_FOLDERS) if r.value === nothing]
+        for i in gone
+            _, d, j = _PRIVATE_FOLDERS[i]
+            rm(d; recursive=true, force=true)
+            delete!(_PP_ARGS, j)
+        end
+        deleteat!(_PRIVATE_FOLDERS, gone)
+        push!(_PRIVATE_FOLDERS, (WeakRef(m), priv, jd))
+    end
+    nothing
+end
+
+"""
+Run `f` while holding the lock file `path`, which other processes wait for. A lock left by a process of this machine that no longer runs, or
+older than `stale` seconds, is taken over; in a folder that cannot be written `f` runs without a lock.
+"""
+function _with_folder_lock(f, path::AbstractString; stale::Real=300.0)
+    mine = "$(getpid()) $(gethostname())"
+    held = false
+    while !held
+        try
+            io = Base.Filesystem.open(path, Base.Filesystem.JL_O_CREAT | Base.Filesystem.JL_O_EXCL | Base.Filesystem.JL_O_WRONLY, 0o644)
+            write(io, mine); close(io)
+            held = true
+        catch e
+            e isa Base.IOError || rethrow()
+            isfile(path) || (e.code == Base.UV_EEXIST ? continue : break)
+            owner = try; read(path, String); catch; ""; end
+            age = try; time() - mtime(path); catch; 0.0; end
+            pid = tryparse(Int32, String(first(split(owner * " ", " "))))
+            dead = pid !== nothing && endswith(owner, " " * gethostname()) && pid != getpid() && ccall(:uv_kill, Cint, (Cint, Cint), pid, 0) == Base.UV_ESRCH
+            if dead || age > stale
+                (try; read(path, String); catch; ""; end) == owner && rm(path; force=true)
+            else
+                sleep(0.02 + 0.03 * rand(Random.RandomDevice()))
+            end
+        end
+    end
+    try
+        f()
+    finally
+        held && rm(path; force=true)
+    end
 end
 
 "Read modfile.json, repairing the invalid JSON the 7.2 preprocessor writes for a few statements."

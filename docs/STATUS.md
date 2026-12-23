@@ -162,11 +162,11 @@ and `decomposition_plot_data` / `decomposition_table` (CSV through `write_csv`) 
 - Supported: `varobs`, one `estimated_params` block (plus `estimated_params_init`, `_bounds`, `use_calibration`),
   `observation_trends`, data from `.m`/`.csv`/`.mat`/matrix, `first_obs`, `nobs`, `presample`, `prefilter`,
   `loglinear`/`logdata`, `lik_init` 1-3, `diffuse_filter`, `kalman_algo` 0-4, `qz_criterium`, `riccati_tol`,
-  `mode_compute` 0, 3 (fminunc), 4 (csminwel), 5 (newrat), 7 (fminsearch), 8 (simplex), 9 (CMA-ES), `forecast`, `mh_replic`/`mh_nblck`/`mh_jscale`/`mh_drop`
+  `mode_compute` 0, 1 (fmincon), 2 (simulated annealing), 3 (fminunc), 4 (csminwel), 5 (newrat), 6 (gmhmaxlik), 7 (fminsearch), 8 (simplex), 9 (CMA-ES), 10 (simpsa), 101 (solvopt), `forecast`, `mh_replic`/`mh_nblck`/`mh_jscale`/`mh_drop`
   (random-walk Metropolis-Hastings), Laplace and modified-harmonic-mean marginal densities, posterior moments.
   `estimate(m)` runs what the `.mod` file's `estimation` statement asks. Unsupported options raise an
-  `EstimationError` (or warn once with `allow_unsupported=true`); other `mode_compute` values (12, 13: MATLAB toolboxes;
-  2, 6, 10, 101, 102: Dynare's own, not ported yet) raise an `EstimationError`, as do newrat's `optim('Hessian', 0 or 2)`.
+  `EstimationError` (or warn once with `allow_unsupported=true`); other `mode_compute` values (12, 13, 102: MATLAB toolboxes)
+  raise an `EstimationError`.
 - Posterior analyses over the MCMC draws (convergence diagnostics, posterior IRFs, moments, smoothed variables, forecasts) are in
   docs/POSTERIOR_PROGRESS.md. Not implemented: recursive estimation, other samplers, orders above 1,
   particle filters, more than one `estimated_params` block.

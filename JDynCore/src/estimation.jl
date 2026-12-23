@@ -2016,6 +2016,28 @@ function _parse_optim_opt(s)
     out
 end
 
+"The slope of the log posterior above which an optimiser's end point is not called a mode: its change per prior standard deviation of one parameter."
+const MODE_SLOPE_LIMIT = 5.0            # converged runs of Dynare's tests end at 0.1 to 0.3, runs cut short after 9 iterations at 5 to 40
+
+"""
+The largest `|gradient|` in units of the parameters' prior standard deviations (of the parameter's size without a prior), and the parameter it
+belongs to. A parameter at one of its bounds whose slope points out of the bounds does not count.
+"""
+function _steepest(est, x, g)
+    best, at = 0.0, 1
+    (g isa AbstractVector && length(g) == length(x)) || return best, at
+    for i in eachindex(x)
+        sd = i <= length(est.prior.p2) ? est.prior.p2[i] : NaN
+        scale = isfinite(sd) && sd > 0 ? sd : max(abs(x[i]), 0.1)
+        near = 1e-3 * scale
+        (g[i] > 0 && x[i] - est.lb[i] < near) && continue                 # the objective is minus the log posterior: it falls towards the bound
+        (g[i] < 0 && est.ub[i] - x[i] < near) && continue
+        s = abs(g[i]) * scale
+        s > best && ((best, at) = (s, i))
+    end
+    best, at
+end
+
 """
     posterior_mode(est; x0=est.x0, compute_hessian=true, rng) -> ModeResult
 
@@ -2032,11 +2054,14 @@ Laplace approximation as `dynare_estimation_1.m`. `mode_compute=0` only evaluate
 - 7: Octave's `fminsearch` (src/fminsearch_octave.jl; Dynare's options MaxIter 6000, MaxFunEvals 1e6, TolFun 1e-8, TolX 1e-6);
 - 8: Dynare's `simplex_optimization_routine`;
 - 9: Dynare's `cmaes.m` (src/cmaes_dynare.jl; random: `rng`, with an `OctaveRNG` seeded as Dynare's it replays Dynare's run under Octave).
-Other values (12, 13: MATLAB toolboxes; Dynare's 2, 6, 10, 101, 102) raise an `EstimationError`.
+- 2 (simulated annealing), 6 (`gmhmaxlik`), 10 (`simpsa`), 101 (`solvopt`): Dynare's own routines.
+Other values (12, 13, 102: MATLAB toolboxes) raise an `EstimationError`.
+Optimisers that draw random numbers (4 after a rejected step, 2, 6, 9, 10) use `rng`, by default a generator with a fixed seed, so
+that two calls give the same answer. With optimiser 4 `success` is false, with a warning, where the search stopped on a steep slope.
 `maxiter`, `tol` and `epsilon` override the optimiser's `MaxIter`, `TolFun` and gradient step.
 """
 function posterior_mode(est::Estimation; x0=est.x0, compute_hessian=nothing, mode_compute=est.options["mode_compute"],
-                        rng=Random.default_rng(), maxiter=nothing, tol=nothing, epsilon=nothing, gradient_method=2,
+                        rng=Random.Xoshiro(DEFAULT_SEED), maxiter=nothing, tol=nothing, epsilon=nothing, gradient_method=2,
                         replicate_dynare_bugs::Bool=false)
     x = Float64.(x0)
     # No evaluation may be made that Dynare does not make (under discretion each one moves discretionary_policy_1.m's persistent Hold,
@@ -2144,13 +2169,21 @@ function posterior_mode(est::Estimation; x0=est.x0, compute_hessian=nothing, mod
             fcn = th -> (r = _dsge_likelihood(est, th); (r[1], r[2], r[3]))
             # analytic_derivation: csminwel1(..., analytic_grad = 1, ...): the gradient is dsge_likelihood's DLIK (src/analytic_derivation.jl)
             gfcn = analytic ? (th -> (r = objective_score(est, th); (r[1], r[2], r[3], r[4]))) : nothing
-            fh, xh, _, _, iters, nfev, retcode, msg = csminwel(fcn, x; crit=Float64(something(tol, get(opt, "TolFun", 1e-7))),
+            fh, xh, gh, _, iters, nfev, retcode, msg = csminwel(fcn, x; crit=Float64(something(tol, get(opt, "TolFun", 1e-7))),
                 nit=Int(something(maxiter, get(opt, "MaxIter", 1000))), method=Int(get(opt, "NumgradAlgorithm", gradient_method)),
                 epsilon=Float64(something(epsilon, get(opt, "NumgradEpsilon", 1e-6))), rng=rng, gradfcn=gfcn,
                 replicate_dynare_bugs=replicate_dynare_bugs)
             xh === nothing && throw(EstimationError("csminwel: bad initial parameter"))
             x = xh
             success = retcode in (0, 1, 3, 6, 7)
+            slope, at = _steepest(est, x, gh)
+            if success && slope > MODE_SLOPE_LIMIT
+                success = false
+                msg = "stopped on a steep slope ($msg)"
+                @warn "posterior_mode: the optimiser (mode_compute=4) stopped at a log posterior of $(round(-fh; digits=2)) although the slope is still steep: " *
+                      "moving $(est.names[at]) by one prior standard deviation would change it by about $(round(slope; sigdigits=2)). This is probably not " *
+                      "the mode. Dynare's optimiser stops in the same way, without a warning. Start again from this point or from other values, or use another mode_compute."
+            end
         elseif mode_compute == 3
             # Dynare's case 3 under Octave: Octave's fminunc with optimset('MaxFunEvals',100000,'TolFun',1e-8,'TolX',1e-6) (src/fminunc_octave.jl)
             fcn = th -> _dsge_likelihood(est, th)[1]
@@ -2416,7 +2449,7 @@ function jscale(est::Estimation, mh_jscale=nothing)
 end
 
 """
-    sample_posterior(est; replic, nblocks, mode, cov, jscale, seed, x0, drop, init_scale_factor, innovations, uniforms, rng) -> MCMCResult
+    sample_posterior(est; replic, nblocks, mode, cov, jscale, seed, x0, drop, init_scale_factor, innovations, uniforms) -> MCMCResult
 
 Random-walk Metropolis-Hastings (Dynare's default posterior sampler). The proposal is `last + randn(1,n) * chol(V) * diag(jscale)`
 with `V` the inverse Hessian at the mode (`cov`, or `mode.inv_hessian`). The chains live in the support of the priors

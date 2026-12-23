@@ -135,6 +135,18 @@ Base.length(c::Cell) = length(c.items)
 Base.iterate(c::Cell, st=1) = st > length(c.items) ? nothing : (c.items[st], st + 1)
 Base.size(c::Cell) = c.shape
 Base.collect(c::Cell) = copy(c.items)
+# a `.jl` steady-state file uses M_.param_names and the like as a Julia vector
+Base.vec(c::Cell) = identity.(c.items)
+Base.keys(c::Cell) = eachindex(c.items)
+Base.lastindex(c::Cell) = length(c.items)
+Base.eltype(::Type{Cell}) = Any
+Base.in(x, c::Cell) = x in c.items
+Base.findfirst(f::Function, c::Cell) = findfirst(f, c.items)
+Base.findlast(f::Function, c::Cell) = findlast(f, c.items)
+Base.findall(f::Function, c::Cell) = findall(f, c.items)
+Base.filter(f, c::Cell) = filter(f, vec(c))
+Base.indexin(a, c::Cell) = indexin(a isa Cell ? a.items : a, c.items)
+Base.indexin(a::Cell, b::AbstractArray) = indexin(a.items, b)
 Base.show(io::IO, c::Cell) = print(io, "{", join(map(x -> x isa AbstractString ? repr(x) : sprint(show, x), c.items), ", "), "}")
 
 "A function handle: anonymous (`params`/`body`/`env`) or named (`name`)."

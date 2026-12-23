@@ -16,6 +16,6 @@ for (dir, plat, tag) in ((lin, Platform("x86_64", "linux"; libc="glibc"), "x86_6
     tarball = joinpath(out, name)
     sha = archive_artifact(h, tarball)
     url = "https://github.com/jrs28stand/JDyn/raw/binaries/$name"
-    bind_artifact!(toml, "korder", h; platform=plat, download_info=[(url, sha)], force=true)
+    bind_artifact!(toml, "korder", h; platform=plat, download_info=[(url, sha)], lazy=true, force=true)
     println(name, "  ", filesize(tarball) ÷ 2^20, " MB")
 end

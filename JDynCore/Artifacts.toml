@@ -1,6 +1,7 @@
 [[korder]]
 arch = "x86_64"
 git-tree-sha1 = "d67b59155f4f2911a49c9f700d67f4573c80f06b"
+lazy = true
 libc = "glibc"
 os = "linux"
 
@@ -10,6 +11,7 @@ os = "linux"
 [[korder]]
 arch = "x86_64"
 git-tree-sha1 = "f7599c5b975c1366c442742695ef8cc073a544fd"
+lazy = true
 os = "windows"
 
     [[korder.download]]

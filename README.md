@@ -71,8 +71,8 @@ with "JDynCore has no known versions".
 Decision rules at orders 2 and 3 are computed by Dynare's own C++ library (`libkorder`, the code behind
 `k_order_solver`), through a small C API in `JDynCore/deps/korder/` that is called with `ccall`.
 
-**On x86_64 Windows and Linux (glibc 2.38 or newer) nothing needs building:** `Pkg.add` downloads a prebuilt copy
-with its own OpenBLAS (artifact `korder` in `JDynCore/Artifacts.toml`; tarballs on the repository's `binaries` branch).
+**On x86_64 Windows and Linux (glibc 2.38 or newer) nothing needs building:** JDyn downloads a prebuilt copy
+with its own OpenBLAS the first time order 2 or 3 is used (installing JDyn does not need it; artifact `korder` in `JDynCore/Artifacts.toml`; tarballs on the repository's `binaries` branch).
 Elsewhere, or to use your own build, build it once from the Dynare 7.2 source tree, without MATLAB or Octave:
 
 ```sh

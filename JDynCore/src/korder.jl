@@ -24,16 +24,33 @@ default_korder_library() = joinpath(dirname(@__DIR__), "deps", "korder", "libjdy
 
 const _ARTIFACTS_TOML = joinpath(dirname(@__DIR__), "Artifacts.toml")
 
+# The library is a lazy artifact: installing JDyn does not need it (order 1 works without it), the first use of order 2 or 3 downloads it.
+const _KORDER_DOWNLOAD = Ref{Union{Nothing,Bool}}(nothing)              # tried once per session
+const _KORDER_DOWNLOAD_ERROR = Ref("")
+function _download_korder_library()
+    _KORDER_DOWNLOAD[] === nothing || return _KORDER_DOWNLOAD[]
+    _KORDER_DOWNLOAD[] = try
+        @info "JDyn: downloading Dynare's k-order library (needed once, for approximation orders above 1)"
+        pkg = Base.require(Base.PkgId(Base.UUID("44cfe95a-1eb2-52ea-b672-e2afdf69b78f"), "Pkg"))
+        Base.invokelatest(getproperty(getproperty(pkg, :Artifacts), :ensure_artifact_installed), "korder", _ARTIFACTS_TOML)
+        true
+    catch e
+        e isa InterruptException && rethrow()
+        _KORDER_DOWNLOAD_ERROR[] = first(sprint(showerror, e), 300)
+        false
+    end
+end
+
 """
-Path of the prebuilt k-order library that `Pkg` downloaded with JDyn (artifact `korder` in `Artifacts.toml`;
-x86_64 Linux and Windows), or `nothing` if there is no build for this platform or it was not downloaded.
+Path of the prebuilt k-order library (artifact `korder` in `Artifacts.toml`; x86_64 Linux and Windows), downloaded when it is first asked
+for, or `nothing` if there is no build for this platform or the download failed.
 """
 function artifact_korder_library()
     isfile(_ARTIFACTS_TOML) || return nothing
     meta = Artifacts.artifact_meta("korder", _ARTIFACTS_TOML)
     meta === nothing && return nothing
     h = Base.SHA1(meta["git-tree-sha1"])
-    Artifacts.artifact_exists(h) || return nothing
+    Artifacts.artifact_exists(h) || _download_korder_library() || return nothing
     joinpath(Artifacts.artifact_path(h), "libjdyn_korder." * Libdl.dlext)
 end
 
@@ -78,7 +95,8 @@ function korder_library(path=nothing)
             end
         end
         throw(KOrderError("Dynare's k-order library was not found (looked for $(join(cands, ", "))). JDyn ships a " *
-                          "prebuilt one for x86_64 Linux (glibc >= 2.38) and Windows, downloaded by Pkg; otherwise build " *
+                          "prebuilt one for x86_64 Linux (glibc >= 2.38) and Windows, downloaded when it is first needed" *
+                          (isempty(_KORDER_DOWNLOAD_ERROR[]) ? "" : " (the download failed: $(_KORDER_DOWNLOAD_ERROR[]))") * "; otherwise build " *
                           "it with `deps/korder/build.sh /path/to/dynare-7.2` (needs g++ >= 13, BLAS and LAPACK; " *
                           "`build_windows.sh` on Windows) or set the environment variable JDYN_KORDER_LIB to the built library."))
     end

@@ -563,7 +563,8 @@ function program(p::Parser)
             continue
         end
         if is_kw(p, "end", "else", "elseif", "case", "otherwise", "catch")
-            throw(ParseError("'$(tk(p).v)' without a matching block opener (line: $(repr(src(p, tk(p).line))))"))
+            nested = is_kw(p, "end") && length(funcs) > 1 ? ". The file holds several functions: JDyn does not support a function nested inside another; end each function before the next one starts" : ""
+            throw(ParseError("'$(tk(p).v)' without a matching block opener (line: $(repr(src(p, tk(p).line))))$nested"))
         end
         s = statement(p)
         s === nothing || push!(body, s)

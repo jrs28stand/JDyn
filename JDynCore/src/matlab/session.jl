@@ -1334,6 +1334,7 @@ mutable struct SteadyStateFile
     unit::Any
 end
 SteadyStateFile(path::AbstractString) = SteadyStateFile(String(path), nothing)
+const _SS_JL_HINT = "JDyn reads a subset of MATLAB; the steady state can also be written in Julia, in a file <model>_steadystate.jl next to the .mod file (see the README)"
 
 function (f::SteadyStateFile)(model, params, exo)
     if f.unit === nothing
@@ -1341,7 +1342,7 @@ function (f::SteadyStateFile)(model, params, exo)
             mparse(read(f.path, String))
         catch e
             e isa ParseError || rethrow()
-            throw(Unsupported("$(basename(f.path)) cannot be parsed: $(e.msg)", "syntax"))
+            throw(Unsupported("$(basename(f.path)) cannot be parsed: $(e.msg). $_SS_JL_HINT", "syntax"))
         end
         f.unit = Unit(f.path, body, funcs)
         f.unit.main === nothing && throw(Unsupported("$(basename(f.path)) is not a function file", "function"))
@@ -1358,6 +1359,7 @@ function (f::SteadyStateFile)(model, params, exo)
         call_user(I, main, f.unit.funcs, args, 3)
     catch e
         e isa MatlabError && throw(SteadyStateError("$(basename(f.path)): MATLAB error: $(e.msg)"))
+        e isa Unsupported && throw(Unsupported("$(basename(f.path)): $(e.msg). $_SS_JL_HINT", e.kind))
         rethrow()
     end
     ys, new, check = outs
