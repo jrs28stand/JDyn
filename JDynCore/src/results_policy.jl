@@ -16,7 +16,7 @@ function _dr_from_oo(ws)
     haskey(ws.oo_, "dr") && haskey(ws.oo_.dr, "ghx") && haskey(ws.oo_.dr, "ys") ||
         throw(OptimalPolicyError("evaluate_planner_objective requires decision rules to have previously been computed (e.g. by stoch_simul or discretionary_policy)"))
     D = ws.oo_.dr
-    d = Dict{String,Any}("ys" => vec(Float64.(D.ys)), "order_var" => Int.(vec(D.order_var)), "state_var" => Int.(vec(D.state_var)),
+    d = Dict{String,Any}("ys" => vec(Float64.(D.ys)), "order_var" => Int.(vec(D.order_var)), "state_var" => haskey(D, "state_var") ? Int.(vec(D.state_var)) : dr_ordering(m.lead_lag_incidence)[2],
                          "params" => copy(m.params))
     for k in ("ghx", "ghu", "ghxx", "ghxu", "ghuu", "ghxxx", "ghxxu", "ghxuu", "ghuuu", "ghxss", "ghuss")
         haskey(D, k) && (d[k] = Matrix{Float64}(D[k]))

@@ -306,7 +306,7 @@ The partial oo_.dr a failed Blanchard-Kahn order condition leaves under noprint 
 built the ordering and the QZ counts): inv_order_var, order_var, state_var, eigval, sdim, edim and empty ghx and ghu. dr.ys is not written: the
 reference's is rounding noise of a steady-state solve JDyn does not reproduce.
 """
-function _store_partial_dr!(ws, oo::MStruct, eigenvalues)
+function _store_partial_dr!(ws, oo::MStruct, eigenvalues; ys=nothing)
     m = ws.model
     order_var, _, cnt = dr_ordering(m.lead_lag_incidence)
     D = MStruct()
@@ -320,7 +320,7 @@ function _store_partial_dr!(ws, oo::MStruct, eigenvalues)
     sdim = count(x -> abs(x) < crit, eigenvalues)
     D.sdim = Float64(sdim); D.edim = Float64(length(eigenvalues) - sdim)
     # resol.m stores the steady state in dr.ys before the solver fails (the reference's is rounding noise of a steady-state solve, ~1e-9)
-    ss = try first(steady_state(m)) catch; nothing end
+    ss = ys !== nothing ? ys : try first(steady_state(m)) catch; nothing end
     ss isa AbstractArray && length(ss) == m.n_endo && (D.ys = _col(Float64.(vec(ss))))
     oo.dr = D
 end
@@ -476,7 +476,7 @@ function stoch_simul!(ws::DynareWorkspace, var_list=String[]; shocks=nothing, rn
             end
             (e isa Union{SteadyStateError,BlanchardKahnError} && _optb(ws, "noprint", false)) || rethrow()
             # info(1) for the function form ([info, ...] = stoch_simul(...)): Dynare's codes as in the estimation objective
-            ws.state[:stoch_simul_info] = e isa SteadyStateError ? 20 : Int(bk_info_vector(e)[1])
+            ws.state[:stoch_simul_info] = e isa SteadyStateError ? [Float64(e.code == 0 ? 20 : e.code), e.penalty] : (iv = bk_info_vector(e); isnan(iv[2]) ? iv[1:1] : iv[1:2])
             e isa BlanchardKahnError && !isempty(e.eigenvalues) && _store_partial_dr!(ws, oo, e.eigenvalues)
             # stoch_simul.m has set oo_.var_list (check_list_of_variables) before the solver ran
             haskey(oo, "var_list") || (oo.var_list = _cellcol(isempty(var_list) ? orig_endo_names(m) : String.(collect(var_list))))
@@ -617,19 +617,19 @@ function _check_model(ws)
         all(abs(S[i, j]) <= s[i] * s[j] || isnan(S[i, j]) || isnan(s[i] * s[j]) for j in 1:n for i in j+1:n)
     end
     S = Matrix{Float64}(ws.model.Sigma_e)
-    any(<(0), diag(S)) && throw(ModelError("You have specified negative shock variances. That is not allowed."))
-    consistent(S) || throw(ModelError("The specified covariances for the structural errors are not consistent with the variances as they imply a correlation larger than +-1"))
+    any(<(0), diag(S)) && throw(ModelError("You have specified negative shock variances. That is not allowed.", :dynare))
+    consistent(S) || throw(ModelError("The specified covariances for the structural errors are not consistent with the variances as they imply a correlation larger than +-1", :dynare))
     H = get(ws.M_, "H", zeros(0, 0)); H = H isa Real ? fill(Float64(H), 1, 1) : Matrix{Float64}(H)
-    any(<(0), diag(H)) && throw(ModelError("You have specified negative measurement error variances. That is not allowed."))
-    consistent(H) || throw(ModelError("The specified covariances for the measurement errors are not consistent with the variances as they imply a correlation larger than +-1"))
+    any(<(0), diag(H)) && throw(ModelError("You have specified negative measurement error variances. That is not allowed.", :dynare))
+    consistent(H) || throw(ModelError("The specified covariances for the measurement errors are not consistent with the variances as they imply a correlation larger than +-1", :dynare))
     nothing
 end
 
 function _stoch_simul(ws, m, oo, var_list, shocks, rng)
     order = _opti(ws, "order", 2)
-    order == 0 && throw(ModelError("stoch_simul:: The order of the Taylor approximation cannot be 0!"))
-    m.n_exo == 0 && throw(ModelError("stoch_simul:: does not support having no varexo in the model. As a workaround you could define a dummy exogenous variable."))
-    _opti(ws, "solve_algo", 4) in (10, 11) && throw(ModelError("stoch_simul:: perturbation solutions are not compatible with mixed complementarity problems and their solvers"))
+    order == 0 && throw(ModelError("stoch_simul:: The order of the Taylor approximation cannot be 0!", :dynare))
+    m.n_exo == 0 && throw(ModelError("stoch_simul:: does not support having no varexo in the model. As a workaround you could define a dummy exogenous variable.", :dynare))
+    _opti(ws, "solve_algo", 4) in (10, 11) && throw(ModelError("stoch_simul:: perturbation solutions are not compatible with mixed complementarity problems and their solvers", :dynare))
     order >= 3 && _setpath!(ws.options_, "k_order_solver", true)   # the preprocessor: k_order_solver is implicit for order >= 3, and stays set in options_ for the rest of the file
     # stoch_simul.m works on its own options_: options_.order keeps what the statement gave (evaluate_planner_objective and later lines read it)
     _optb(ws, "linear", false) && (order = 1)
@@ -650,8 +650,8 @@ function _stoch_simul(ws, m, oo, var_list, shocks, rng)
     kos = _optb(ws, "k_order_solver", false)       # Dynare solves with the k-order library (g_0 ... g_k, no gx or Gy)
     if solved === nothing && _optb(ws, "aim_solver", false)
         # stochastic_solvers.m l.60 (order >= 2) and k_order_pert.m l.33 (k_order_solver): Dynare stops
-        order > 1 && throw(ModelError("Option \"aim_solver\" is incompatible with order >= 2"))
-        kos && throw(ModelError("Option aim_solver is not compatible with k_order_solver"))
+        order > 1 && throw(ModelError("Option \"aim_solver\" is incompatible with order >= 2", :dynare))
+        kos && throw(ModelError("Option aim_solver is not compatible with k_order_solver", :dynare))
     end
     solved === nothing && _check_korder_varexo_det(ws, m, kos)
     sol = nothing
@@ -906,7 +906,7 @@ Dynare's `check`: the generalised eigenvalues (complex) into `oo_.dr.eigval`, an
 `oo_.dr.eigval = check(M_, options_, oo_);`: the rules check.m solves for and the parameters its steady state sets stay inside). As in Dynare, a failed
 Blanchard-Kahn order condition is reported (a warning) and the file goes on; other errors are thrown.
 """
-function check!(ws::DynareWorkspace; options...)
+function check!(ws::DynareWorkspace; on_failure=nothing, options...)
     m = _sync_model!(ws)
     _take_options!(ws, options)
     eig = try
@@ -924,6 +924,7 @@ function check!(ws::DynareWorkspace; options...)
             qzt = get(ws.options_, "qz_zero_threshold", nothing)
             throw(BlanchardKahnError(dynare_error_message(iv; qz_zero_threshold=qzt isa Real ? Float64(qzt) : 1e-6), e.penalty, e.eigenvalues))
         end
+        on_failure === nothing || on_failure(isnan(iv[2]) ? iv[1:1] : iv[1:2])
         @warn (code == 5 ? "check: The rank condition is NOT verified." : "check: $(dynare_error_message(iv)) (the order condition is NOT verified)")
         e.eigenvalues
     end

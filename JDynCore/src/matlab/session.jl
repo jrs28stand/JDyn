@@ -87,6 +87,8 @@ const _M_NAMES = ["param_names", "endo_names", "exo_names"]
 "M_ fields of the declaration-order counts (dr_ordering): nstatic, npred, nboth, nfwrd, nspred = npred + nboth, nsfwrd = nfwrd + nboth."
 const _M_COUNTS = ("nstatic", "npred", "nboth", "nfwrd", "nspred", "nsfwrd")
 const _M_HISTVAL = ("endo_histval", "exo_histval")
+"Fields of M_ that only the workspace holds (dynare()): in a copy of M_ too."
+const _M_RESULTS = ("endo_histval", "exo_histval", "H", "Correlation_matrix", "Correlation_matrix_ME", "sigma_e_is_diagonal", "osr", "lead_lag_incidence")
 "The sparsity patterns of the model's Jacobians (the preprocessor's JSON; Dynare's driver writes them as int32 rows, here doubles):
 the arguments the generated `<fname>.dynamic_g1` / `<fname>.static_g1` take (src/model_functions.jl)."
 const _M_SPARSE = ("dynamic_g1_sparse_rowval", "dynamic_g1_sparse_colval", "dynamic_g1_sparse_colptr",
@@ -98,8 +100,14 @@ function snapshot(M::HostM)
     for f in field_names(M)
         s[f] = get_field(M, f)
     end
+    if M.results !== nothing
+        for f in _M_RESULTS
+            haskey(M.results, f) && !haskey(s, f) && (s[f] = ret_(deepcopy(M.results[f])))
+        end
+    end
     s
 end
+ret_(v) = v isa AbstractMatrix{Float64} ? ret(v) : v
 function restore!(M::HostM, value)
     (value isa MStruct && value._kind == "M_") || _unsup("replacing M_ by something that is not a copy of M_")
     cur = Dict(f => peek_field(M, f; raw=true) for f in field_names(M) if !(f in ("params", "Sigma_e")))
@@ -113,6 +121,14 @@ function restore!(M::HostM, value)
                 _unsup("M_ is replaced by a struct whose field '$f' was changed (estimated correlations or measurement errors)")
             continue
         end
+        if f in ("endo_histval", "exo_histval") && M.results !== nothing
+            M.results[f] = deepcopy(v isa Real ? fill(Float64(v), 1, 1) : v)
+            continue
+        end
+        if f in _M_RESULTS && M.results !== nothing
+            haskey(M.results, f) && _same_value(v, ret_(M.results[f])) && continue
+            f in ("osr", "sigma_e_is_diagonal") && (M.results[f] = deepcopy(v); continue)
+        end
         ok = haskey(cur, f) && (v === cur[f] || (is_num(v) && is_num(cur[f]) && arr(v) == arr(cur[f])) ||
                                 (v isa AbstractString && v == cur[f]) || (v isa Cell && cur[f] isa Cell && v.items == cur[f].items))
         ok || _unsup("M_ is replaced by a struct whose field '$f' was changed")
@@ -121,7 +137,8 @@ function restore!(M::HostM, value)
     set_field!(M, "params", value["params"])
     set_field!(M, "Sigma_e", value["Sigma_e"])
 end
-has_field(M::HostM, name) = name in field_names(M) || name in _M_COUNTS || (name in _M_SPARSE && haskey(M.h.model.raw, name)) || name in ("H", "Correlation_matrix_ME", "Correlation_matrix") ? true : (name in _M_HISTVAL && M.results !== nothing) ? true : _semi_has(M.h.model, name) ? true : throw(Unsupported("JDyn does not know whether M_ has a field '$name'", "results"))
+_m_result(M::HostM, name) = M.results !== nothing && name in ("osr", "lead_lag_incidence", "sigma_e_is_diagonal") && haskey(M.results, name)
+has_field(M::HostM, name) = _m_result(M, name) || name in field_names(M) || name in _M_COUNTS || (name in _M_SPARSE && haskey(M.h.model.raw, name)) || name in ("H", "Correlation_matrix_ME", "Correlation_matrix") ? true : (name in _M_HISTVAL && M.results !== nothing) ? true : _semi_has(M.h.model, name) ? true : throw(Unsupported("JDyn does not know whether M_ has a field '$name'", "results"))
 get_field(M::HostM, name) = peek_field(M, name)
 function peek_field(M::HostM, name; raw=false)
     h = M.h; m = h.model
@@ -162,6 +179,7 @@ function peek_field(M::HostM, name; raw=false)
         end
     end
     name in ("fname", "dname") && return m.name
+    _m_result(M, name) && return ret_(deepcopy(M.results[name]))
     name in _M_SPARSE && haskey(m.raw, name) && return reshape(Float64[x for x in m.raw[name]], 1, :)
     if name in _M_HISTVAL && M.results !== nothing         # dynare(): M_.endo_histval / exo_histval live in the workspace's M_
         return haskey(M.results, name) ? deepcopy(M.results[name]) : zeros(0, 0)
@@ -913,7 +931,7 @@ function run_stmt!(s::ModSession, st)
         try
             if st isa Assign && st.rhs isa IndexE && st.rhs.base isa Id && st.rhs.base.name in SOLVE_FUNCS &&
                !has_var(I, sc, st.rhs.base.name) &&
-               (!haskey(BUILTINS, st.rhs.base.name) || (st.rhs.base.name == "stoch_simul" && s.host.oo.results === nothing))   # under dynare() stoch_simul runs (matlab_driver.jl)
+               (!haskey(BUILTINS, st.rhs.base.name) || s.host.oo.results === nothing)   # under dynare() they run (matlab_commands.jl)
                 s.in_try > 0 && throw(TryUnknown(Unsupported("$(st.rhs.base.name) is not run while loading", "function")))
                 info = analyze(s, Any[st])
                 info.calib = nothing

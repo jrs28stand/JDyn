@@ -3,7 +3,7 @@
 
 struct ModelError <: Exception
     msg::String
-    cause::Any          # the exception (e.g. a MatlabError raised by the file's own error()) this wraps, or nothing
+    cause::Any          # the exception (e.g. a MatlabError raised by the file's own error()) this wraps, :dynare for an error() of Dynare's own code, or nothing
 end
 ModelError(msg::AbstractString) = ModelError(String(msg), nothing)
 Base.showerror(io::IO, e::ModelError) = print(io, "ModelError: ", e.msg)

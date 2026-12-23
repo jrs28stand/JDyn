@@ -161,6 +161,7 @@ include("analytic_derivation.jl")
 include("fmincon_octave.jl")
 include("matlab_driver.jl")
 include("dynare_functions.jl")
+include("matlab_commands.jl")
 include("obc_sim_estimation.jl")      # obc_filter = enkf / particle and filter_algorithm = enkf in estimation
 include("memory.jl")
 

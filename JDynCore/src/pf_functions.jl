@@ -412,25 +412,6 @@ function _register_pf_functions!()
         end
         Any[oo]
     end
-    bi!("evaluate_steady_state") do I, a, nout
-        _nargs(a, 4, 5, "evaluate_steady_state")
-        ws = _pfo_ws(I)
-        m = ws.model
-        size(farr(a[1]), 2) > 1 && merr("ys_init must be a column-vector")
-        size(farr(a[2]), 2) > 1 && merr("exo_ss must be a column-vector")
-        guess = Float64.(vec(farr(a[1])))
-        length(guess) == m.n_endo || merr("evaluate_steady_state: ys_init has $(length(guess)) elements, the model has $(m.n_endo) endogenous variables")
-        x = Float64.(vec(farr(a[2])))
-        params = _pfo_params(m, a[3])
-        ys, p, info = try
-            ys, p = _pf_steady(m, params, guess, x; tol=DYNARE_TOLF, check=true)
-            ys, p, 0.0
-        catch e
-            e isa Union{SteadyStateError,ModelError} || rethrow()
-            guess, params, 20.0
-        end
-        Any[ret(_col(ys)), ret(_col(p)), info][1:max(nout, 1)]
-    end
     bi!("k_order_welfare") do I, a, nout
         # W = k_order_welfare(dr, M_, options_): Dynare 7.2's MEX file (the derivatives W_0 ... W_order of the conditional welfare of a
         # Ramsey model) at the steady state dr.ys, the parameters of the M_ passed and its options_ (order, pruning)
@@ -474,47 +455,6 @@ function _register_pf_functions!()
             end
             Any[]
         end
-    end
-    bi!("resol") do I, a, nout
-        # [dr, info, params] = resol(check_flag, M_, options_, dr, ys, exo_steady_state, exo_det_steady_state): the first-order rules
-        # at the parameters of the M_ passed, with the steady state evaluated there (resol.m line 75); dr.ys is that steady state
-        _nargs(a, 6, 7, "resol")
-        ws = _pfo_ws(I)
-        m = ws.model
-        a[2] isa MStruct || throw(Unsupported("resol: M_ must be a struct", "function"))
-        Ost = a[3]
-        optv(k, d) = (Ost isa MStruct && haskey(Ost, k) && !(Ost[k] isa AbstractArray && isempty(Ost[k]))) ? Ost[k] : d
-        ord = optv("order", 1)
-        ord = ord isa AbstractArray ? first(ord) : ord
-        Int(ord) == 1 || throw(Unsupported("resol at order $(Int(ord)) is not supported (only order 1)", "function"))
-        loglin = optv("loglinear", _optb(ws, "loglinear", false))      # options_.loglinear (resol.m / stochastic_solvers.m)
-        loglin = loglin isa AbstractArray ? first(loglin) != 0 : (loglin == true || loglin == 1)
-        params = _pfo_params(m, a[2])
-        guess = Float64.(vec(farr(a[5])))
-        length(guess) == m.n_endo || (guess = Float64.(vec(farr(ws.oo_.steady_state))))
-        x = Float64.(vec(farr(a[6])))
-        length(x) == m.n_exo || (x = zeros(m.n_exo))
-        local ys, p, sol
-        try
-            ys, p = _pf_steady(m, params, guess, x; tol=DYNARE_TOLF, check=true)
-            sol = first_order(m; ys=ys, params=p, loglinear=loglin, reduction=nothing)
-        catch e
-            e isa BlanchardKahnError && return Any[a[4], 3.0, ret(_col(params))][1:max(nout, 1)]
-            e isa Union{SteadyStateError,LoglinearError} && merr("resol: $(e.msg)")
-            rethrow()
-        end
-        tmp = MStruct()
-        drd = as_dr(sol)
-        loglin && (drd["ys"] = sol.steady_state)          # resol.m: dr.ys stays in levels, ghx/ghu are converted
-        _store_dr!(tmp, drd, m.n_endo; sol=sol)
-        isempty(sol.eigenvalues) || (tmp.dr.eigval = _eigcol(sol.eigenvalues))
-        old = a[4]
-        if old isa MStruct
-            for k in ("restrict_var_list", "restrict_columns")
-                haskey(old, k) && (tmp.dr[k] = old[k])
-            end
-        end
-        Any[tmp.dr, 0.0, ret(_col(p))][1:max(nout, 1)]
     end
     nothing
 end

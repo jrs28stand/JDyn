@@ -1319,7 +1319,7 @@ const MUTATOR_DOTTED = Set(["backward_model.initialize", "cli.evaluate.smoother"
     "pac.update.parameters", "var_expectation.update_parameters", "gsa.run", "gsa.map_calibration", "gsa.stability_mapping"])
 const MUTATOR_PACKAGES = Set([split(d, ".")[1] for d in MUTATOR_DOTTED])
 "Dynare functions whose M_/M_.params output only reflects what the steady-state file changed."
-const SOLVE_FUNCS = Set(["resol", "evaluate_steady_state", "dynare_resolve", "stoch_simul", "steady_", "resid", "check",
+const SOLVE_FUNCS = Set(["resol", "evaluate_steady_state", "dynare_resolve", "stoch_simul", "steady", "steady_", "resid", "check",
     "evaluate_steady_state_file", "dyn_first_order_solver", "stochastic_solvers", "compute_decision_rules"])
 
 "'pac.estimate.nls' for the syntax tree of that name, else nothing."

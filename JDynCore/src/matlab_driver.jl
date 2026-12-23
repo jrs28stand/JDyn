@@ -169,7 +169,8 @@ function _driver_sync_in!(I, ws)
     for (nm, field) in (("M_", ws.M_), ("options_", ws.options_), ("oo_", ws.oo_))
         v = get(I.globals, nm, nothing)             # M_, options_, oo_ are globals of the base workspace (interp.jl)
         (v isa MStruct && v !== field) || continue
-        for k in keys(v)
+        for k in setdiff(copy(keys(field)), keys(v)); delete!(field, k); end        # the struct the script holds now, no more and no less
+        for k in copy(keys(v))
             x = v[k]
             # MATLAB scalars are 1x1 matrices: the interpreter hands back a Float64 for a one-element M_.params etc.
             (x isa Real && k in ("params", "Sigma_e", "H", "steady_state", "exo_steady_state")) && (x = fill(Float64(x), 1, 1))
@@ -202,71 +203,10 @@ let f0 = BUILTINS["set_param_value"]
     end
 end
 
-# [info, oo_, options_, M_] = stoch_simul(M_, options_, oo_, var_list) or stoch_simul(var_list)
-bi!("stoch_simul") do I, a, nout
-    indrv = _in_driver(I)
-    # in the MATLAB lines of a .mod file run by dynare(): the workspace of that session (M_ and oo_ are its live structs)
-    ws = indrv ? CURRENT[] : (I.host === nothing ? nothing : _pf_host_ws(I.host))
-    ws === nothing && throw(Unsupported("unknown function or variable 'stoch_simul'", "function"))
-    indrv && _driver_sync_in!(I, ws)
-    if length(a) == 4
-        for (x, field) in zip(a[1:3], (ws.M_, ws.options_, ws.oo_))
-            x isa MStruct && x !== field && foreach(k -> (field[k] = x[k]), keys(x))
-        end
-        vl = _driver_varlist(a[4])
-    elseif length(a) <= 1
-        # Dynare 7.2's stoch_simul.m has the signature (M_, options_, oo_, var_list): called with one argument from a .mod file's
-        # MATLAB lines it fails at its first use of options_ (tests/decision_rules/ar_qz_test.mod relies on that error inside a try);
-        # the one-argument form is JDyn's MATLAB-driver convenience only
-        indrv || merr("'options_' undefined")
-        vl = isempty(a) ? String[] : _driver_varlist(a[1])
-    else
-        merr("stoch_simul: expected stoch_simul(var_list) or stoch_simul(M_, options_, oo_, var_list)")
-    end
-    delete!(ws.state, :stoch_simul_info)
-    try
-        if indrv
-            kw = _DRIVER_KW[]
-            stoch_simul!(ws, vl; plots=get(kw, :plots, nothing), display=get(kw, :display, nothing))
-            _driver_sync_out!(I, ws)
-        else
-            _apply_matlab_options!(ws)
-            stoch_simul!(ws, vl; plots=false, display=false)
-        end
-    catch e
-        # stoch_simul.m: `if info(1); print_info(info, options_.noprint, options_); return; end`: print_info's error() is a MATLAB
-        # error the .mod file's try/catch sees
-        e isa Union{SteadyStateError,BlanchardKahnError} && merr(sprint(showerror, e))
-        rethrow()
-    end
-    info = Float64(get(ws.state, :stoch_simul_info, 0))
-    # under a .mod file the caller's M_ and options_ (the MATLAB lines' own copies) go back as they came, oo_ as a copy of the workspace's
-    out = indrv ? Any[info, ws.oo_, ws.options_, ws.M_] :
-          Any[info, deepcopy(ws.oo_), length(a) == 4 ? a[2] : ws.options_, length(a) == 4 ? a[1] : ws.M_]
-    out[1:min(max(nout, 1), 4)]
-end
-
-# steady; (command) or [ys, params, info] = steady_(M_, options_, oo_)
-bi!("steady") do I, a, nout
-    _in_driver(I) || throw(Unsupported("unknown function or variable 'steady'", "function"))
-    ws = CURRENT[]
-    _driver_sync_in!(I, ws)
-    steady!(ws)
-    _driver_sync_out!(I, ws)
-    Any[]
-end
-bi!("steady_") do I, a, nout
-    _in_driver(I) || throw(Unsupported("unknown function or variable 'steady_'", "function"))
-    ws = CURRENT[]
-    _driver_sync_in!(I, ws)
-    steady!(ws)
-    _driver_sync_out!(I, ws)
-    Any[ws.oo_.steady_state, ws.M_.params, 0.0][1:min(max(nout, 1), 3)]
-end
-
 # The other Dynare commands, under the names and signatures Dynare 7.2's generated driver uses for them
 # (preprocessor/src/ComputingTasks.cc). The perfect-foresight, backward-model, extended-path and send_*_to_workspace
-# functions already exist as builtins; they find the driver's workspace through `_pfo_ws` (pf_functions.jl).
+# functions already exist as builtins; they find the driver's workspace through `_pfo_ws` (pf_functions.jl). stoch_simul, check, steady,
+# resol, evaluate_steady_state, discretionary_policy and osr.run are in matlab_commands.jl.
 
 # A builtin (or package function) that runs in a driver script and keeps whatever was registered before otherwise.
 function _driver_cmd!(f, table::Dict, name)
@@ -299,100 +239,44 @@ _driver_cmd!(BUILTINS, "evaluate_smoother") do I, ws, a, nout
     p = a[1]
     p isa AbstractString && p == "calibration" ||
         throw(Unsupported("evaluate_smoother at '$(p isa AbstractString ? p : "a parameter vector")' from a driver script (only 'calibration')", "function"))
-    calib_smoother!(ws, length(a) >= 2 ? _driver_varlist(a[2]) : String[]; plots=_plots_kw(), display=_display_kw())
     nout > 4 && throw(Unsupported("evaluate_smoother with more than 4 outputs from a driver script", "function"))
-    _firstn(Any[ws.oo_, ws.M_, ws.options_, get(ws.vars, "bayestopt_", MStruct())], nout)
+    length(a) >= 5 || merr("evaluate_smoother: not enough input arguments")
+    M, oo, O = _own(ws, a[3]), _own(ws, a[4]), _own(ws, a[5])
+    _on_structs(I, ws, M, O, oo, "evaluate_smoother") do
+        calib_smoother!(ws, _driver_varlist(a[2]); plots=_plots_kw(), display=_display_kw())
+        _firstn(Any[_oo_out(ws), _M_out(ws, M), _O_out(ws, O), get(ws.vars, "bayestopt_", MStruct())], nout)
+    end
 end
 
 # oo_.forecast = forecasts.run(var_list_, M_, options_, oo_, 'simul')
 _driver_cmd!(PKG_FUNCS, "forecasts.run") do I, ws, a, nout
     length(a) >= 5 && a[5] isa AbstractString && a[5] != "simul" &&
         throw(Unsupported("forecasts.run with task '$(a[5])' from a driver script (only 'simul')", "function"))
-    forecast!(ws, isempty(a) ? String[] : _driver_varlist(a[1]); plots=_plots_kw(), display=_display_kw())
-    Any[ws.oo_.forecast]
-end
-
-# [eigenvalues_, result, info] = check(M_, options_, oo_)
-_driver_cmd!(BUILTINS, "check") do I, ws, a, nout
-    ok = try
-        check!(ws); true
-    catch e
-        e isa BlanchardKahnError || rethrow()
-        false
+    length(a) >= 4 || merr("Invalid call to forecasts.run")
+    _on_structs(I, ws, _own(ws, a[2]), _own(ws, a[3]), _own(ws, a[4]), "forecasts.run") do
+        forecast!(ws, _driver_varlist(a[1]); plots=_plots_kw(), display=_display_kw())
+        Any[ws.oo_.forecast]
     end
-    _firstn(Any[ws.oo_.dr.eigval, ok ? 1.0 : 0.0, ok ? 0.0 : 1.0], nout)
 end
 
 # oo_.planner_objective_value = evaluate_planner_objective(M_, options_, oo_)
 _driver_cmd!(BUILTINS, "evaluate_planner_objective") do I, ws, a, nout
-    evaluate_planner_objective!(ws)
-    Any[ws.oo_.planner_objective_value]
-end
-
-# [info, oo_, options_, M_] = discretionary_policy(M_, options_, oo_, var_list_)
-_driver_cmd!(BUILTINS, "discretionary_policy") do I, ws, a, nout
-    discretionary_policy!(ws, length(a) >= 4 ? _driver_varlist(a[4]) : String[])
-    _firstn(Any[0.0, ws.oo_, ws.options_, ws.M_], nout)
+    length(a) == 3 || merr("Invalid call to evaluate_planner_objective")
+    _on_structs(I, ws, _own(ws, a[1]), _own(ws, a[2]), _own(ws, a[3]), "evaluate_planner_objective") do
+        evaluate_planner_objective!(ws)
+        Any[ws.oo_.planner_objective_value]
+    end
 end
 
 # [oo_.dr, oo_.occbin.simul] = occbin.solver(M_, options_, oo_.dr, oo_.steady_state, oo_.exo_steady_state, oo_.exo_det_steady_state)
 _driver_cmd!(PKG_FUNCS, "occbin.solver") do I, ws, a, nout
-    occbin_solver!(ws)
-    _firstn(Any[ws.oo_.dr, ws.oo_.occbin.simul], nout)
-end
-
-# [dr, info, params] = resol(check_flag, M_, options_, dr_in, endo_steady_state, exo_steady_state, exo_det_steady_state)   (Dynare 7.2's
-# stochastic_solver/resol.m). Solves at the current M_.params (edits are taken in) and returns the decision rules of options_.order without storing
-# them: as in Dynare the caller assigns `oo_.dr = dr`. The steady state is recomputed at M_.params (the steady-state arguments are not used);
-# with check_flag = 1 only dr.eigval is returned. info is 0, or [code penalty] for a failed Blanchard-Kahn condition (3 no stable solution,
-# 4 indeterminacy, 5 rank condition, 1 other), as Dynare's.
-_driver_cmd!(BUILTINS, "resol") do I, ws, a, nout
-    length(a) >= 3 || merr("resol: not enough input arguments (check_flag, M_, options_, dr_in, endo_steady_state, exo_steady_state, exo_det_steady_state)")
-    check_flag = Float64(only(a[1])) != 0
-    m = _sync_model!(ws)
-    order = _opti(ws, "order", 1)
-    oo = MStruct()
-    info = 0.0
-    params = ws.M_.params
-    try
-        # resol.m converts ghx/ghu with options_.loglinear (stochastic_solvers.m) and keeps dr.ys in levels
-        loglin = _optb(ws, "loglinear", false)
-        sol = _with_options(() -> first_order(m; loglinear=loglin), ws, _SOLVE_KINDS)
-        params = _col(sol.params)
-        if check_flag
-            oo.dr = MStruct()
-            isempty(sol.eigenvalues) || (oo.dr.eigval = _eigcol(sol.eigenvalues))
-        else
-            pruning = _optb(ws, "pruning", false)
-            kos = _optb(ws, "k_order_solver", false) || order >= 3
-            _check_korder_varexo_det(ws, m, kos)
-            dr, p = (order == 1 && !kos) ? (as_dr(sol), sol.params) :
-                    (order == 2 && !kos) ? (d = second_order_dynare(m, sol); d["pruning"] = pruning; (d, d["params"])) :
-                    (d = k_order(m; order=order, pruning=pruning); (d, d["params"]))
-            (loglin && order == 1 && !kos) && (dr["ys"] = sol.steady_state)
-            _store_dr!(oo, dr, m.n_endo; sol=sol, kos=kos)
-            order == 2 && !kos && (oo.dr.fuu = _col(_dr_fuu(m, dr, sol.jacobian)))
-            isempty(sol.eigenvalues) || (oo.dr.eigval = _eigcol(sol.eigenvalues))
-        end
-    catch e
-        e isa BlanchardKahnError || rethrow()
-        code = occursin("indeterminacy", e.msg) ? 4.0 : occursin("no stable", e.msg) ? 3.0 : occursin("rank", e.msg) ? 5.0 : 1.0
-        info = isnan(e.penalty) ? code : [code e.penalty]
-        oo.dr = MStruct()
-        isempty(e.eigenvalues) || (oo.dr.eigval = _eigcol(e.eigenvalues))
+    length(a) == 6 || merr("Invalid call to occbin.solver")
+    oo = clone(ws.oo_)
+    oo["dr"] = a[3]; oo["steady_state"] = _col(vec(farr(a[4]))); oo["exo_steady_state"] = _col(vec(farr(a[5])))
+    _on_structs(I, ws, _own(ws, a[1]), _own(ws, a[2]), oo, "occbin.solver") do
+        occbin_solver!(ws)
+        _firstn(Any[ws.oo_.dr, ws.oo_.occbin.simul], nout)
     end
-    _firstn(Any[oo.dr, info, params], nout)
-end
-
-# [info, oo_, options_, M_] = osr.run(M_, options_, oo_, var_list_, params)            (Dynare 7.2's +osr/run.m; the preprocessor writes this
-# call for `osr`, with params = M_.osr.param_names). The legacy form with optim_weights (i_var, W) is not supported; weights come from the
-# planner_objective / optim_weights of the .mod file.
-_driver_cmd!(PKG_FUNCS, "osr.run") do I, ws, a, nout
-    length(a) in (4, 5) || length(a) > 5 && throw(Unsupported("osr.run with i_var and W (the legacy optim_weights form) from a driver script", "function"))
-    length(a) >= 4 || merr("osr.run: not enough input arguments")
-    pn = length(a) >= 5 ? _driver_varlist(a[5]) : nothing
-    osr!(ws, _driver_varlist(a[4]); param_names=pn === nothing || isempty(pn) ? nothing : pn)
-    _firstn(Any[0.0, ws.oo_, ws.options_, ws.M_], nout)
 end
 
 # oo_.conditional_forecast = conditional_forecasts.run(M_, options_, oo_, bayestopt_, estim_params_, constrained_paths_, constrained_vars_, options_cond_fcst_)
@@ -424,6 +308,8 @@ _driver_cmd!(PKG_FUNCS, "conditional_forecasts.run") do I, ws, a, nout
             throw(Unsupported("conditional_forecasts.run: options_cond_fcst.$k from a driver script", "function"))
         end
     end
-    conditional_forecast!(ws; paths=(String[m.endo_names[i] for i in idx], P), plots=false, opts...)
-    Any[ws.oo_.conditional_forecast]
+    _on_structs(I, ws, _own(ws, a[1]), _own(ws, a[2]), _own(ws, a[3]), "conditional_forecasts.run") do
+        conditional_forecast!(ws; paths=(String[m.endo_names[i] for i in idx], P), plots=false, opts...)
+        Any[ws.oo_.conditional_forecast]
+    end
 end
