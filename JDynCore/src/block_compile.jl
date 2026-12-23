@@ -141,6 +141,13 @@ function _bc_stmts!(out::Vector{Any}, body, c::_BCCtx, in_g1::Bool, st)
     end
 end
 
+const _BC_CHUNK = 50                               # statements per generated function
+module _BlockCode end
+# the complex variant runs for a few evaluations far from the solution: interpreted, since compiling it costs much more than running it
+module _BlockCodeComplex
+Base.Experimental.@compiler_options compile=min optimize=0 infer=false
+end
+
 """
 Build the Julia function of the parsed `FuncDef` `fd` (a block function; `rowval`, `colval` its sparse pattern). Throws `_BCFail`. The
 function takes `(y, x, params, ss, T, want_g1; cplx=false)` and returns `(y, T, residual, g1)`, `nothing` when an argument is too short for
@@ -168,21 +175,24 @@ function _bc_build(fd, rowval::Vector{Int}, colval::Vector{Int})
     all(k -> k in (:residual, :g1_v), keys(c.sizes)) || throw(_BCFail("local vectors $(collect(keys(c.sizes)))"))
     allsyms = [:y, :x, :params, :steady_state, :T, :residual, :g1_v]          # fixed signature: concretely typed calls
     # the code of the statements, in chunks (the compile time of one huge function is superlinear)
-    function chunk_functions(items)
+    function chunk_functions(items, into::Module)
         chunks = Any[]
-        cur = Any[]
+        cur, in_g1 = Any[], false
         for it in items
             it[1] === :set || continue
-            stmt = Expr(:(=), Expr(:ref, it[2], it[3]), it[4])
-            push!(cur, it[5] ? Expr(:if, :want_g1, stmt) : stmt)
-            if length(cur) >= 150
-                push!(chunks, cur); cur = Any[]
+            g1 = it[5]
+            if !isempty(cur) && (length(cur) >= _BC_CHUNK || g1 != in_g1)
+                push!(chunks, (in_g1, cur)); cur = Any[]
             end
+            in_g1 = g1
+            push!(cur, Expr(:(=), Expr(:ref, it[2], it[3]), it[4]))
         end
-        isempty(cur) || push!(chunks, cur)
-        [Core.eval(@__MODULE__, Expr(:function, Expr(:tuple, allsyms..., :want_g1), Expr(:block, body..., nothing))) for body in chunks]
+        isempty(cur) || push!(chunks, (in_g1, cur))
+        # no bounds checks: the wrapper has compared the length of every argument with the largest index, and the locals have the declared size
+        Tuple{Bool,Any}[(g1, Core.eval(into, Expr(:function, Expr(:tuple, allsyms...), Expr(:block, Expr(:inbounds, true), body..., Expr(:inbounds, :pop), nothing))))
+         for (g1, body) in chunks]
     end
-    chunkfns = chunk_functions(items)
+    chunkfns = chunk_functions(items, _BlockCode)
     cchunkfns = Ref{Any}(nothing)                      # the complex variant, built on first use
     # g1: the template of the sparse pattern
     template = nothing
@@ -217,14 +227,15 @@ function _bc_build(fd, rowval::Vector{Int}, colval::Vector{Int})
         if cplx
             if cchunkfns[] === nothing
                 cc, citems = translate(true)
-                cchunkfns[] = chunk_functions(citems)
+                cchunkfns[] = chunk_functions(citems, _BlockCodeComplex)
             end
             fns = cchunkfns[]
         else
             fns = chunkfns
         end
-        for f in fns
-            Base.invokelatest(f, yv, xv, pv, sv, Tv, rv0, gv0, want_g1)
+        for (g1only, f) in fns
+            g1only && !want_g1 && continue
+            Base.invokelatest(f, yv, xv, pv, sv, Tv, rv0, gv0)
         end
         real(v) = cplx ? Float64[x isa _OC ? NaN : Float64(x) for x in v] : v          # cmplxToReal: a complex element is NaN
         yv, Tv = real(yv), real(Tv)
@@ -268,9 +279,10 @@ function _block_compile_function(B, blk::Int, kind::Symbol=:dynamic)
         fd isa FuncDef || return nothing
         ro, co, _ = B.pattern[(kind, blk)]
         f = _bc_build(fd, Int.(vec(ro)), Int.(vec(co)))
-        function (y, x, params, ss, T, want_g1, cplx::Bool=false)
+        full(v) = v isa Vector{Float64} ? v : Vector{Float64}(v)
+        function (@nospecialize(y), @nospecialize(x), params, ss, @nospecialize(T), want_g1, cplx::Bool=false)
             try
-                f(y, x, params, ss, T, want_g1; cplx=cplx)
+                f(full(y), full(x), full(params), full(ss), full(T), want_g1; cplx=cplx)
             catch e
                 e isa InterruptException && rethrow()
                 # a complex result (the refusal of `_pow`, the DomainError of log and sqrt): the caller decides
