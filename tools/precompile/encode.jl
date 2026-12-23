@@ -4,7 +4,7 @@ using JDynCore
 module R end
 const S = JDynCore.Statements
 S.bind_modules!(R)
-for (raw, dest) in (("warm.raw", "JDynWarm/src"), ("jdyn.raw", "src"))
+for (raw, dest) in (("warm.raw", "JDynWarm/src"), ("jdyn.raw", "src"), ("start.raw", "JDynStart/src"))
     n = dropped = 0
     open(joinpath(ARGS[2], dest, "precompile_statements.txt"), "w") do io
         for l in eachline(joinpath(ARGS[1], raw))

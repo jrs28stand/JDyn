@@ -1,4 +1,4 @@
-# The precompile statements named in src/precompile_statements.txt (JDyn) and JDynWarm/src/precompile_statements.txt: how they are written and read.
+# The precompile statements named in the precompile_statements.txt of JDyn, JDynWarm and JDynStart: how they are written and read.
 #
 # A statement names compiler-generated functions and closure types, e.g. JDynCore.var"##newrat#2668": the number counts the generated
 # names of the module, so any new closure or keyword function anywhere in JDynCore shifts it. The list therefore stores the RANK among the

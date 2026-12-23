@@ -6,7 +6,7 @@ They are listed in `JDynWarm/src/precompile_statements.txt` (first half) and `sr
 `precompile(Tuple{...})` per line; the part after the line `#full` is compiled only with `JDYN_PRECOMPILE_WORKLOAD=full`.
 
 A stale line costs nothing but the first call that needed it: results never depend on these lists. Names that Julia numbers are
-stored by stem and rank or by source line (`JDynCore/src/statements.jl`), so the lists survive ordinary source changes;
+stored by stem and rank or by source line (`JDynStart/src/statements.jl`), so the lists survive ordinary source changes;
 `test/test_precompile_list.jl` fails when more than 3% have gone stale.
 
 ## Making the lists again (about 2.5 hours; needs the set-up of `tools/setup/setup.sh`)

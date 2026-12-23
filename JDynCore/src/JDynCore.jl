@@ -205,7 +205,7 @@ export release!, set_model_cache_size!, model_cache_info, clear_model_cache!, po
        EnKFSettings, ObcPFSettings, EnKFResult, ObcPFResult, EnKFSmootherResult, EnKFError,
        solve_minnorm, solve_news, solve_active_set, m_diagnostics, obc_diagnostics, RegimeOBC, regime_obc, obc_lcp, single_spell_solutions, highs_lp, highs_milp
 
-include("statements.jl")
+const Statements = JDynStart.Statements           # the install-time compile lists: how they are written and read
 include("precompile.jl")
 
 __init__() = (_init_libm!(); _init_model_cache!(); _LIBM_TGAMMA[] = C_NULL; _SS_LIBS[] = nothing; _init_glibc!(); _UNSEEDED_DRAWS_WARNED[] = false; _ARED_WARNED[] = false; _GH_WARNED[] = false; _SAMPLERS[] = nothing; _PF_ROBUST_WARNED[] = false; _PF_ROBUST_SPARSE_WARNED[] = false; _init_octave_exact!(); _init_compile!(); _init_libm_lgamma(); _init_gc!(); nothing)

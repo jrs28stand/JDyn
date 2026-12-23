@@ -6,7 +6,7 @@
 # its generated functions are loaded into the package's own modules (_WorkloadModel, see model.jl).
 #
 # JDynCore runs the "order1" part below when it is precompiled. The packages JDynWarm and JDyn then compile, each in a process of its own,
-# the methods listed in their precompile_statements.txt (statements.jl reads them; tools/precompile makes them; docs/BUILD_PERF.md section 11).
+# the methods listed in their precompile_statements.txt (JDynStart/src/statements.jl reads them; tools/precompile makes them; docs/BUILD_PERF.md section 11).
 #
 # The environment variable JDYN_PRECOMPILE_WORKLOAD chooses how much is compiled (read when the package images are built):
 #   "order1": load, steady state, first-order solution, IRFs and simulation of a small model;

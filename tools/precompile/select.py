@@ -1,4 +1,5 @@
-"""Step 2 of tools/precompile (README.md): traces -> two raw statement lists (JDynWarm's and JDyn's), each with a core part and the rest.
+"""Step 2 of tools/precompile (README.md): traces -> three raw statement lists, each with a core part and the rest: JDynStart's (methods of Base on Base's
+own types: only the image of a package without dependencies keeps their code), JDynWarm's and JDyn's.
     python3 tools/precompile/select.py OUTDIR FIRST_TRACE_DIR TRACE_DIR ...
 FIRST_TRACE_DIR: the traces of the files of corpus_first.txt, made while the image held none of this list. Later traces only show what was
 still missing from the image they ran on. Core = every statement of the first traces, and those of the later traces that three or more files
@@ -31,12 +32,16 @@ core = [s for s in cost if s in first or count[s] >= 3]
 order = lambda A: sorted((s for s in A if count[s] >= 8), key=lambda s: -cost[s]) + sorted((s for s in A if count[s] < 8), key=lambda s: (area[s], -cost[s]))
 total = lambda A: sum(cost[s] for s in A)
 rest = [s for s in cost if s not in set(core)]
+# the modules that are part of Julia's system image
+modules = lambda s: set(re.findall(r'(?<![\w.])([A-Z]\w*)\.', re.sub(r'"[^"]*"', '', s)))
+base = {s for s in cost if modules(s) <= {"Base", "Core", "LinearAlgebra", "Random", "Libdl", "Sockets", "SHA"}}
 out = Path(sys.argv[1]); out.mkdir(parents=True, exist_ok=True)
 halves = {}
 for name, A in (("core", order(core)), ("rest", order(rest))):
+    start = [s for s in A if s in base]; A = [s for s in A if s not in base]
     T, c = total(A), 0.0; a, b = [], []
     for s in A:
         (a if c < SHARE * T else b).append(s); c += cost[s]
-    halves[name] = (a, b); print(f"{name}: {len(A)} statements, {T:.0f} s of compilation")
-for i, f in enumerate(("warm.raw", "jdyn.raw")):
+    halves[name] = (a, b, start); print(f"{name}: {len(A)} statements, {T:.0f} s of compilation")
+for i, f in enumerate(("warm.raw", "jdyn.raw", "start.raw")):
     (out / f).write_text("\n".join(halves["core"][i]) + "\n#full\n" + "\n".join(halves["rest"][i]) + "\n")

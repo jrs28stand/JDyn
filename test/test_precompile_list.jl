@@ -7,7 +7,7 @@ module _PCRoot end
     S.bind_modules!(_PCRoot)
     root = joinpath(@__DIR__, "..")
     total = 0
-    for f in (joinpath(root, "JDynWarm", "src", "precompile_statements.txt"), joinpath(root, "src", "precompile_statements.txt"))
+    for f in (joinpath(root, "JDynWarm", "src", "precompile_statements.txt"), joinpath(root, "src", "precompile_statements.txt"), joinpath(root, "JDynStart", "src", "precompile_statements.txt"))
         n = 0; stale = String[]
         for l in eachline(f)
             (isempty(l) || startswith(l, "#")) && continue
