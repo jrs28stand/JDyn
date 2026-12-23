@@ -1483,6 +1483,11 @@ function _run_in_place_!(ws, st, nss, shocks, rng)
         return
     end
     _apply_options!(ws.options_, st)
+    if kind == "occbin_constraints"                   # the driver: oo_.dr = set_state_space(oo_.dr, M_)
+        order_var, _, _ = dr_ordering(m.lead_lag_incidence)
+        D = get(ws.oo_, "dr", nothing); D isa MStruct || (ws.oo_.dr = D = MStruct())
+        D.order_var = _col(Float64.(order_var)); D.inv_order_var = _row(Float64.(invperm(order_var)))
+    end
     kind == "occbin_setup" && _occbin_setup_statement!(ws, st)
     kind in ("perfect_foresight_setup", "perfect_foresight_with_expectation_errors_setup") && _publish_simul_options!(ws)
     if kind in _VAR_LIST_STATEMENTS            # the driver's `var_list_ = {'a';'y'};` (a cell column; {} without a list) before the call

@@ -14,6 +14,7 @@ function review_compare(oo, ref, tol)
             x === nothing && break
         end
         x === nothing && (push!(bad, "$p: missing"); continue)
+        x isa JDyn.Cell && length(x.items) == 1 && (x = x.items[1])
         a = x isa Number ? [ComplexF64(x)] : x isa AbstractArray{<:Number} ? ComplexF64.(vec(x)) : (push!(bad, "$p: $(typeof(x))"); continue)
         b = v isa Number ? [Float64(v)] : Float64.(vec(v))
         length(a) == length(b) || (push!(bad, "$p: $(length(a)) elements against $(length(b))"); continue)
