@@ -629,6 +629,9 @@ const _HONOURED_EST = Set(["first_period", "datafile", "xls_sheet", "xls_range",
     "mh_initialize_from_previous_mcmc.prior", "estimate_initial_states_endogenous_prior",
     # read through the statement's options_ (stoch_options): first_order's QZ threshold, steady-state solver and AIM switch; the smoother's singularity rule
     "qz_zero_threshold", "solve_algo", "aim_solver", "use_univariate_smoother_if_singularity_is_detected", "smoother_redux", "huge_number",
+    "mh_tune_jscale.maxiter", "mh_tune_jscale.stepsize", "mh_tune_jscale.rho", "mh_tune_jscale.c1", "mh_tune_jscale.c2", "mh_tune_jscale.c3",
+    "estimation.moments_posterior_density.indicator", "estimation.moments_posterior_density.gridpoints",
+    "estimation.moments_posterior_density.kernel_function", "estimation.moments_posterior_density.bandwidth",
     "dr_cycle_reduction", "dr_cycle_reduction_tol", "dr_cycle_reduction_maxiter", "dr_logarithmic_reduction", "dr_logarithmic_reduction_tol",
     "dr_logarithmic_reduction_maxiter"])
 # preprocessor option names -> the names used here
@@ -1200,10 +1203,10 @@ end
 covariances(est::Estimation, theta::AbstractVector) = _covariances(est, theta)[1:2]
 
 "`(Sigma_e, H, Correlation_matrix_ME)` implied by `theta` (the last as `set_all_parameters.m` stores it)."
-function _covariances(est::Estimation, theta::AbstractVector)
+function _covariances(est::Estimation, theta::AbstractVector; Sigma_e=est.Sigma_e0, Corr=est.Corr_decl, H0=est.H0, CorrME=est.corrME0)
     g = est.groups
-    Q, C = copy(est.Sigma_e0), copy(est.Corr_decl)
-    H, CH = copy(est.H0), copy(est.corrME0)
+    Q, C = copy(Sigma_e), copy(Corr)
+    H, CH = copy(H0), copy(CorrME)
     o = 0
     # set_all_parameters.m: Sigma_e(k,k) = xparam1(i)^2 (Octave's scalar ^ is pow), then diag(sqrt(diag(Sigma_e)))*C*diag(sqrt(...)),
     # i.e. (sd_i * C_ij) * sd_j, in this order

@@ -178,6 +178,8 @@ function _estimation_kwargs(ws, user)
         _isnan_scalar(v) && continue                          # first_obs = NaN is Dynare's "not set"
         kw[Symbol(k)] = v
     end
+    # irf_shocks = (e u): a struct with the list of names in options_
+    (sh = _name_list(_getpath(ws.options_, "irf_shocks", nothing))) === nothing || isempty(sh) || (kw[:irf_shocks] = sh)
     _apply_dataset!(ws, kw)
     # options_.order is always read (Dynare's estimation resets it to 1; the table of defaults would hide a 2)
     kw[:order] = _opti(ws, "order", 1)
@@ -817,6 +819,7 @@ function _estimation!(ws::DynareWorkspace, st, var_list, data, seed, options)
     ws
 end
 
+# DensityOptions, _ngrid: src/repeated_draws.jl
 """
     _posterior_density(draws; ngrid=512, repeats=nothing) -> (ngrid x 2) [abscissa density]
 
@@ -827,7 +830,8 @@ within `2*eps` of one another when `repeats` is `nothing` (what the MATLAB-calla
 with `repeats` (a [`RepeatedDraws`](@ref) of the parameter draws behind the values) it is the corrected one unless
 `replicate_dynare_bugs` (bug `kernel-density-repeated-draws-tolerance`).
 """
-function _posterior_density(draws::AbstractVector; ngrid::Int=512, repeats::Union{Nothing,RepeatedDraws}=nothing)
+function _posterior_density(draws::AbstractVector; ngrid::Union{Int,DensityOptions}=512, repeats::Union{Nothing,RepeatedDraws}=nothing)
+    ngrid isa DensityOptions && return _posterior_density(draws, ngrid, repeats)
     xx = sort(Float64.(draws))
     n = length(xx)
     mu = sum(xx) / n
@@ -857,6 +861,64 @@ function _posterior_density(draws::AbstractVector; ngrid::Int=512, repeats::Unio
         f[t] += xi[s] * kv[t-s+ngrid]
     end
     hcat(absc, f .* scale)
+end
+
+# options_.estimation.moments_posterior_density other than the defaults: roughness of the kernel, its second moment, the kernel and its 4th and
+# 6th derivatives (mh_optimal_bandwidth.m, kernel_density_estimate.m; Dynare's constants as they are)
+const _KERNELS = Dict{String,NamedTuple}(
+    "gaussian" => (mu02=1 / (2 * sqrt(pi)), mu21=1.0, k=x -> exp(-0.5 * x^2) / sqrt(2pi), k4=x -> (3 - 6x^2 + x^4) * exp(-0.5 * x^2) / sqrt(2pi),
+                   k6=x -> (-15 + 45x^2 - 15x^4 + x^6) * exp(-0.5 * x^2) / sqrt(2pi)),
+    "uniform" => (mu02=0.5, mu21=1 / 3, k=x -> 0.5 * (abs(x) <= 1), k4=nothing, k6=nothing),
+    "triangle" => (mu02=2 / 3, mu21=1 / 6, k=x -> (1 - abs(x)) * (abs(x) <= 1), k4=nothing, k6=nothing),
+    "epanechnikov" => (mu02=3 / 5, mu21=1 / 5, k=x -> 0.75 * (1 - x^2) * (abs(x) <= 1), k4=nothing, k6=nothing),
+    "quartic" => (mu02=15 / 21, mu21=1 / 7, k=x -> 0.9375 * (1 - x^2)^2 * (abs(x) <= 1), k4=nothing, k6=nothing),
+    "triweight" => (mu02=350 / 429, mu21=1 / 9, k=x -> 1.09375 * (1 - x^2)^3 * (abs(x) <= 1), k4=x -> (-1575 / 4 * x^2 + 315 / 4) * (abs(x) <= 1),
+                    k6=x -> -1575 / 2 * (abs(x) <= 1)),
+    "cosinus" => (mu02=pi^2 / 16, mu21=(pi^2 - 8) / pi^2, k=x -> pi / 4 * cos(pi / 2 * x) * (abs(x) <= 1), k4=x -> 1 / 64 * cos(pi * x / 2) * pi^5 * (abs(x) <= 1),
+                  k6=x -> -1 / 256 * cos(pi * x / 2) * pi^7 * (abs(x) <= 1)))
+function _check_density_options(d::DensityOptions)
+    haskey(_KERNELS, d.kernel) || throw(EstimationError("mh_optimal_bandwidth:: This kernel function is not yet implemented in Dynare!"))
+    ispow2(d.gridpoints) || throw(EstimationError("kernel_density_estimate:: The number of grid points must be a power of 2."))
+    d.bandwidth == -2 && throw(EstimationError("options_.estimation.moments_posterior_density.bandwidth = -2: Dynare's mh_optimal_bandwidth.m stops on an undefined variable, JDyn has no such bandwidth"))
+    d.bandwidth in (0, -1) || throw(EstimationError("mh_optimal_bandwidth:: Parameter bandwidth must be equal to 0, -1 or -2."))
+    d.bandwidth == -1 && _KERNELS[d.kernel].k6 === nothing &&
+        throw(EstimationError("I can't compute the optimal bandwidth with this kernel... Try the gaussian, triweight or cosinus kernels."))
+    d
+end
+function _posterior_density(draws::AbstractVector, d::DensityOptions, repeats)
+    d.kernel == "gaussian" && d.bandwidth == 0 && return _posterior_density(draws; ngrid=d.gridpoints, repeats)
+    K = _KERNELS[d.kernel]
+    xx = sort(Float64.(draws))
+    n, ng = length(xx), d.gridpoints
+    mu = sum(xx) / n
+    v = sum(abs2, xx .- mu) / (n - 1)
+    v > 1e-12 || return fill(NaN, ng, 2)
+    corr, sigma = _repeated_draws_correction(xx, repeats), sqrt(v)
+    h = if d.bandwidth == 0
+        2 * sigma * (sqrt(pi) * K.mu02 / (12 * K.mu21^2 * n))^(1 / 5) * corr^(1 / 5)
+    else                                                      # Sheather and Jones' plug-in
+        I4 = 8 * 7 * 6 * 5 / ((2 * sigma)^9 * sqrt(pi))
+        g3 = abs(2 * corr * K.k6(0.0) / (K.mu21 * I4 * n))^(1 / 9)
+        I3 = -sum(K.k6((a - b) / g3) for a in xx, b in xx) / (n^2 * g3^7)
+        g2 = abs(2 * corr * K.k4(0.0) / (K.mu21 * I3 * n))^(1 / 7)
+        I2 = sum(K.k4((a - b) / g2) for a in xx, b in xx) / (n^2 * g2^5)
+        I2 > 0 || throw(EstimationError("mh_optimal_bandwidth: the plug-in bandwidth (bandwidth = -1) is not defined for the $(d.kernel) kernel and this series (Dynare's is a complex number)"))
+        (corr * K.mu02 / (n * I2 * K.mu21^2))^(1 / 5)
+    end
+    lo = xx[1] - (xx[end] - xx[1]) / 3; hi = xx[end] + (xx[end] - xx[1]) / 3
+    absc = collect(range(lo, hi; length=ng)); inc = absc[2] - absc[1]
+    xi = zeros(ng)
+    for x in xx
+        xa = (x - lo) / (hi - lo) * ng; idx = floor(Int, xa); t = xa - idx
+        xi[idx+1] += 1 - t; xi[idx+2] += t
+    end
+    kv = Float64[K.k(l * inc / h) for l in -ng:ng-1]           # kern(t - s) = kv[t - s + ng + 1]
+    kv ./= sum(kv) * inc * n
+    f = zeros(ng)
+    @inbounds for s in 1:ng, t in 1:ng
+        f[t] += xi[s] * kv[t-s+ng+1]
+    end
+    hcat(absc, f)
 end
 
 """

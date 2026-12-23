@@ -6,4 +6,4 @@ estimated_params_init; ra, 0.5; end;
 shocks; var ea; stderr 0.5; end;
 fy=0.4;
 conditional_forecast_paths; var p; periods 1,2,3; values 0.1,0.2,0.1; end;
-conditional_forecast(controlled_varexo=(er),periods=6,replic=200);
+conditional_forecast(parameter_set=posterior_mode,controlled_varexo=(er),periods=6,replic=200);

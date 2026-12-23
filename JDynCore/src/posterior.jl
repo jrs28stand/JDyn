@@ -114,12 +114,12 @@ end
 `x` is (draws x series). `repeats` are the identical parameter draws behind the rows (bug `kernel-density-repeated-draws-tolerance`);
 `skip[j]` leaves column `j` NaN.
 """
-function series_stats(x::AbstractMatrix, mh_conf_sig::Real; density::Bool=false, gridpoints::Int=512,
+function series_stats(x::AbstractMatrix, mh_conf_sig::Real; density::Bool=false, gridpoints::Union{Int,DensityOptions}=512,
                       repeats::Union{Nothing,RepeatedDraws}=nothing, skip=nothing)
     ns = size(x, 2)
     mu, med, v, hi, hs = (fill(NaN, ns) for _ in 1:5)
     dec = fill(NaN, 9, ns)
-    dens = density ? fill(NaN, gridpoints, 2, ns) : nothing
+    dens = density ? fill(NaN, _ngrid(gridpoints), 2, ns) : nothing
     for j in 1:ns
         skip !== nothing && skip[j] && continue          # a column nobody asks for (the lower triangle of a symmetric family)
         a, b, c, hpd, d = posterior_moments(view(x, :, j), mh_conf_sig)
@@ -130,17 +130,16 @@ function series_stats(x::AbstractMatrix, mh_conf_sig::Real; density::Bool=false,
     SeriesStats(mu, med, v, hi, hs, dec, dens)
 end
 
-"Dynare's `options_.estimation.moments_posterior_density`: (indicator, gridpoints); other kernels and bandwidths are refused."
+"""
+Dynare's `options_.estimation.moments_posterior_density`: (indicator, grid points / kernel / bandwidth). The smoother and forecast statistics (pm3.m)
+use all of them; the theoretical moments read the indicator only (their densities have Dynare's defaults).
+"""
 function _density_options(est::Estimation)
-    o = est.options
-    bw = get(o, "estimation.moments_posterior_density.bandwidth", 0)
-    kf = get(o, "estimation.moments_posterior_density.kernel_function", "gaussian")
-    (bw == 0 || bw === nothing) && (kf == "gaussian" || kf === nothing) ||
-        throw(EstimationError("moments_posterior_density with bandwidth=$bw, kernel_function=$kf is not implemented (only the rule-of-thumb bandwidth with the gaussian kernel)"))
-    gp = Int(get(o, "estimation.moments_posterior_density.gridpoints", 512))
-    gp == 512 || throw(EstimationError("moments_posterior_density.gridpoints=$gp is not implemented (512)"))
-    ind = get(o, "estimation.moments_posterior_density.indicator", true)
-    _est_flag(ind), gp
+    opt(k, d) = (v = get(est.options, "estimation.moments_posterior_density." * k, d); v = v isa AbstractArray && length(v) == 1 ? v[1] : v; v === nothing ? d : v)
+    ind = _est_flag(opt("indicator", true))
+    d = DensityOptions(Int(opt("gridpoints", 512)), lowercase(String(opt("kernel_function", "gaussian"))), Int(opt("bandwidth", 0)))
+    ind && _check_density_options(d)
+    ind, d
 end
 
 # ====================================================================== posterior IRFs
@@ -157,7 +156,7 @@ function irf_shock_indices(m::Model, names)
     sort!(unique!(idx))
 end
 
-_irf_shock_names(v) = v isa AbstractDict ? String.(get(v, "symbol_list", String[])) : v === nothing ? nothing : String.(collect(v))
+_irf_shock_names(v) = v isa AbstractDict ? String.(get(v, "symbol_list", String[])) : v === nothing ? nothing : v isa AbstractString ? [String(v)] : String.(collect(v))
 
 """
     irf_at(est, theta; periods=40, relative_irf=false, shocks=nothing, variables=nothing) -> Array (periods, variables, shocks)

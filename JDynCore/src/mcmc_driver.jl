@@ -288,7 +288,7 @@ function sample_mcmc(est::Estimation; method=nothing, replic=nothing, nblocks=no
             V0 = mode_covariance()
             tr = tune_rng === nothing ? (kind == :octave ? OctaveRNG(Int(seed)) : Random.Xoshiro(Int(seed) + 17)) : tune_rng
             guess = tune_guess === nothing ? get(o, "mh_tune_guess", nothing) : tune_guess
-            tuned = tune_mh_jscale(logpost, V0, xmode, mlb, mub; target=Float64(target), guess=guess, r=tr)
+            tuned = tune_mh_jscale(logpost, V0, xmode, mlb, mub; target=Float64(target), guess=guess, r=tr, _tune_options(o)...)
             js = fill(tuned, npar); base = tuned
             @info "mh_jscale has been set equal to $tuned"
         end
@@ -448,6 +448,10 @@ function sample_mcmc(est::Estimation; method=nothing, replic=nothing, nblocks=no
     rate = vec(sum(acc[:, end-nnew+1:end]; dims=2)) ./ max(nnew, 1)
     _mc_result(draws, logpo, rate, est.names, X0, drop, acc .> 0; neval=neval, info=info)
 end
+
+"options_.mh_tune_jscale.{maxiter, stepsize, rho, c1, c2, c3} (MATLAB lines only: the statement has no such options)."
+_tune_options(o) = (; (k => (v = _unwrap1(o["mh_tune_jscale." * String(k)]); k in (:maxiter, :stepsize) ? Int(v) : Float64(v))
+                      for k in (:maxiter, :stepsize, :rho, :c1, :c2, :c3) if haskey(o, "mh_tune_jscale." * String(k)))...)
 
 "Tuning target of `mh_tune_jscale` from the estimation options (`nothing`: off)."
 function _tune_target(o)

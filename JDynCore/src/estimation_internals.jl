@@ -119,9 +119,20 @@ function _prior_posterior_function!(ws, st)
     est = _pp_est(ws)
     local X
     if type == "posterior"
+        # CutSample.m with options_.mh_drop as it is now, then get_posterior_subsample.m: the draws of the MH files in M_.dname (also those of an
+        # earlier estimation, when the last one only looked for the mode)
         e = get(ws.state, :est_last, nothing)
-        (e === nothing || e.mc === nothing) && throw(ModelError("posterior_function needs the MCMC draws of an estimation with mh_replic > 0 in the same file"))
-        X, _ = posterior_draws(e.est, e.mc; sub_draws=n, rng=dynare_rng(ws))
+        drop = Float64(_optf(ws, "mh_drop", est.options["mh_drop"]))
+        mc = if sampling_method(est) in SMC_METHODS
+            (e === nothing || e.mc === nothing) && throw(ModelError("posterior_function needs the draws of an estimation in the same file"))
+            e.mc
+        else
+            r = mh_cut_sample!(est, drop)
+            r === nothing && throw(ModelError("posterior_function needs the MCMC draws of an estimation with mh_replic > 0"))
+            mh_chains_from_files(est, r)
+        end
+        n = number_of_subdraws(mc, est; sub_draws=n, drop=drop)
+        X, _ = posterior_subsample(mc, n; drop=drop, rng=dynare_rng(ws), file_draws=_max_nruns(est.options, est.n))
     else
         isfile(joinpath(I.dir, ws.model.name * "_prior_restrictions.m")) &&
             @warn "prior_function currently does not support endogenous prior restrictions. They will be ignored. Consider using a posterior_function with nobs=1."
@@ -167,10 +178,21 @@ function _prior_posterior_function!(ws, st)
 end
 
 function set_all_parameters_value(ws, est, th)
+    # set_all_parameters.m: M_ as it is now (a shocks block after the estimation counts), with the estimated elements replaced
+    m, g = ws.model, est.groups
     M = clone(ws.M_)
-    Q, H, CME = _covariances(est, th)
-    M.params = _col(model_params(est, th)); M.Sigma_e = Matrix{Float64}(Q)
-    M.H = Matrix{Float64}(H); M.Correlation_matrix_ME = Matrix{Float64}(CME)
+    C = copy(declared_correlation_matrix(m))
+    Q, H, CME = _covariances(est, th; Sigma_e=m.Sigma_e, Corr=C, H0=me_H(m, est.varobs), CorrME=me_corr_matrix(m, est.varobs))
+    M.params = _col(model_params(est, th))
+    if !isempty(g.vx) || !isempty(g.cx)
+        for (i, (_, (k1, k2), _)) in enumerate(g.cx)
+            C[k1, k2] = C[k2, k1] = th[length(g.vx)+length(g.vn)+i]
+        end
+        M.Sigma_e = Matrix{Float64}(Q); M.Correlation_matrix = C
+    end
+    if !isempty(g.vn) || !isempty(g.cn)
+        M.H = Matrix{Float64}(H); M.Correlation_matrix_ME = Matrix{Float64}(CME)
+    end
     M
 end
 

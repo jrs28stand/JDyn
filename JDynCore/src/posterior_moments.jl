@@ -20,7 +20,7 @@ struct MomentFamily
 end
 
 "`posterior_moments.m` of every series of `x` (draws first, any trailing shape `S`)."
-function moment_family(x::AbstractArray, mh_conf_sig::Real; density::Bool=true, gridpoints::Int=512,
+function moment_family(x::AbstractArray, mh_conf_sig::Real; density::Bool=true, gridpoints::Union{Int,DensityOptions}=512,
                        repeats::Union{Nothing,RepeatedDraws}=nothing, pair_only::Bool=false)
     nd = size(x, 1)
     S = size(x)[2:end]
@@ -33,7 +33,7 @@ function moment_family(x::AbstractArray, mh_conf_sig::Real; density::Bool=true, 
     st = series_stats(reshape(Float64.(x), nd, :), mh_conf_sig; density=density, gridpoints=gridpoints, repeats=repeats, skip=skip)
     rs(v) = reshape(v, S...)
     dec = reshape(permutedims(st.deciles), S..., 9)
-    dens = st.density === nothing ? nothing : reshape(permutedims(st.density, (3, 1, 2)), S..., gridpoints, 2)
+    dens = st.density === nothing ? nothing : reshape(permutedims(st.density, (3, 1, 2)), S..., _ngrid(gridpoints), 2)
     MomentFamily(rs(st.mean), rs(st.median), rs(st.var), rs(st.hpd_inf), rs(st.hpd_sup), dec, dens)
 end
 
@@ -240,7 +240,7 @@ function posterior_theoretical_moments(est::Estimation, mc::Union{Nothing,MCMCRe
     nodec = _est_flag(_eopt(est, "nodecomposition", nodecomposition, false)) || order2
     ccorr = _est_flag(_eopt(est, "contemporaneous_correlation", contemporaneous_correlation, false))
     conf = Float64(_eopt(est, "mh_conf_sig", mh_conf_sig, 0.9))
-    dens_on, gp = _density_options(est)
+    dens_on, _ = _density_options(est)
     density === nothing || (dens_on = density)
     theta = _theta_draws(est, mc, params, sub_draws, drop, rng, "posterior_theoretical_moments")
     nd = size(theta, 1)
@@ -283,7 +283,7 @@ function posterior_theoretical_moments(est::Estimation, mc::Union{Nothing,MCMCRe
         throw(EstimationError("'observable_name_requested_vars' undefined (compute_moments_varendo with nodecomposition, conditional_variance_decomposition and a measurement error on a listed observed variable)"))
     end
     rd = RepeatedDraws(theta; replicate=replicate_dynare_bugs)       # the draws behind every density
-    fam(x; kw...) = moment_family(x, conf; density=dens_on, gridpoints=gp, repeats=rd, kw...)
+    fam(x; kw...) = moment_family(x, conf; density=dens_on, repeats=rd, kw...)           # covariance_mc_analysis.m, ...: only the indicator
     cov = _symmetrise(fam(V; pair_only=true))
     cc = nothing
     if ccorr
@@ -382,13 +382,13 @@ variable stay ordinary arrays.
 """
 struct LazyDensity <: AbstractArray{Float64,3}
     sample::Matrix{Float64}          # draws x periods
-    gridpoints::Int
+    gridpoints::Union{Int,DensityOptions}
     repeats::Union{Nothing,RepeatedDraws}
 end
 LazyDensity(sample, gridpoints) = LazyDensity(sample, gridpoints, nothing)
 const LAZY_DENSITY_MIN = 2_000_000
 const _LD_CACHE = Ref{Any}(nothing)
-Base.size(a::LazyDensity) = (a.gridpoints, 2, size(a.sample, 2))
+Base.size(a::LazyDensity) = (_ngrid(a.gridpoints), 2, size(a.sample, 2))
 Base.IndexStyle(::Type{LazyDensity}) = IndexCartesian()
 "The array `a` stands for (one is cached)."
 function materialize(a::LazyDensity)
@@ -408,9 +408,9 @@ Base.copy(a::LazyDensity) = copy(materialize(a))
 clear_lazy_density_cache!() = (_LD_CACHE[] = nothing; nothing)
 
 "`x` is (draws, periods, series)."
-function series_distribution(names, x::AbstractArray{Float64,3}, mh_conf_sig::Real; density::Bool=true, gridpoints::Int=512,
+function series_distribution(names, x::AbstractArray{Float64,3}, mh_conf_sig::Real; density::Bool=true, gridpoints::Union{Int,DensityOptions}=512,
                              repeats::Union{Nothing,RepeatedDraws}=nothing)
-    lazy = density && 2 * gridpoints * size(x, 2) >= LAZY_DENSITY_MIN
+    lazy = density && 2 * _ngrid(gridpoints) * size(x, 2) >= LAZY_DENSITY_MIN
     f = moment_family(x, mh_conf_sig; density=density && !lazy, gridpoints=gridpoints, repeats=repeats)
     dens = f.density === nothing ? nothing : permutedims(f.density, (3, 4, 1, 2))
     lazy && (dens = [LazyDensity(Matrix{Float64}(x[:, :, i]), gridpoints, repeats) for i in 1:size(x, 3)])

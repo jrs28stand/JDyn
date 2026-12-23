@@ -245,7 +245,8 @@ function _mcmc_block!(ws, m::Model, est::Estimation, mode, vl, seed)
     end
     # marginal_density.m / compute_posterior_covariance_matrix.m: without a mode (or with the slice sampler) the posterior mode
     # is the draw with the highest kernel
-    if !haskey(oo, "posterior_mode") || method == SLICE
+    # (not for the SMC samplers: Dynare stores no posterior_mode for them)
+    if smc === nothing && (!haskey(oo, "posterior_mode") || method == SLICE)
         best = -Inf; xb = nothing
         for j in 1:size(mc.draws, 1), t in 1:size(mc.draws, 2)
             if mc.log_posterior[j, t] > best
