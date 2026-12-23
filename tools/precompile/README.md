@@ -9,6 +9,17 @@ A stale line costs nothing but the first call that needed it: results never depe
 stored by stem and rank or by source line (`JDynStart/src/statements.jl`), so the lists survive ordinary source changes;
 `test/test_precompile_list.jl` fails when more than 3% have gone stale.
 
+## Bringing the lists up to date (about an hour and a half)
+
+After source changes that made statements stale or added features. Build at the default level, then
+
+    D=/tmp/pc; P=tools/precompile; export PROBE_ONCE=1
+    python3 bench/tier2/cold_probe.py $D/corpus $(cat $P/corpus_first.txt $P/corpus.txt)
+    python3 bench/tier2/cold_probe.py $D/corpus --engine jdyn-octave $(cat $P/corpus_octave.txt)
+    python3 $P/add.py $D/raw $D/corpus && julia --project=. $P/encode.jl --add $D/raw .
+
+The methods of Julia's Base on its own types go to `JDynStart/src/precompile_statements.txt`: only a package without dependencies keeps their code.
+
 ## Making the lists again (about 2.5 hours; needs the set-up of `tools/setup/setup.sh`)
 
 Do this after adding features, or when the test above fails. In a separate checkout, with `source /root/jl/env.sh`:
