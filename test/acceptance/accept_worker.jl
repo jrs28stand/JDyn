@@ -116,6 +116,7 @@ function conv(x, path::String, refused::Dict{String,String}, depth::Int=0)
         end
         return d
     elseif x isa JD.SArray                                           # struct array: a cell of structs, as accept_save.m
+        length(x.items) > 200 && return zeros(0, 0)
         a = Array{Any}(undef, x.shape...)
         for (i, it) in enumerate(x.items)
             c = conv(it, string(path, "(", i, ")"), refused, depth + 1)
@@ -152,6 +153,7 @@ function conv(x, path::String, refused::Dict{String,String}, depth::Int=0)
     elseif x isa AbstractArray && !isempty(x) && all(v -> v isa AbstractString, x)
         return Array{Any}(String.(x))
     elseif x isa AbstractArray && eltype(x) <: JD.MStruct          # struct array: a cell of structs, as accept_save.m
+        length(x) > 200 && return zeros(0, 0)                      # accept_save.m drops these
         a = Array{Any}(undef, size(x)...)
         for (i, it) in enumerate(x)
             c = conv(it, string(path, "(", i, ")"), refused, depth + 1)

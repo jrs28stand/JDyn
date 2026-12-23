@@ -501,6 +501,7 @@ function _ev_member(I::Interp, n, sc, v, borrowed)
         borrowed = borrowed && v isa MStruct
     end
     borrowed && (r isa MObject || r isa Handle) && return deepcopy(r), false
+    r isa Array{MStruct} && return _sa_from_julia(r), false      # a struct array that JDyn's own code put into oo_ or M_
     r, borrowed
 end
 

@@ -105,6 +105,15 @@ function _sa_element(I, cur, args, chain, i, value, sc)
     _sarray(allnames, out, size(marked))
 end
 
+"A Julia `Vector{MStruct}` (a row) or `Matrix{MStruct}` as the interpreter's struct array."
+function _sa_from_julia(a::Array{MStruct})
+    shape = ndims(a) == 1 ? (1, length(a)) : (size(a, 1), size(a, 2))
+    isempty(a) && return SArray(String[], MStruct[], (0, 0))
+    names = a[1]._keys
+    all(x -> issetequal(x._keys, names), a) || _unsup("a struct array whose elements have different fields")
+    _sarray(copy(names), MStruct[deepcopy(_sa_conform(x, names)) for x in vec(a)], shape)
+end
+
 # ---------------------------------------------------------------------- built-ins
 bi!("struct") do I, a, nout
     length(a) == 1 && _is_struct(a[1]) && return a[1]

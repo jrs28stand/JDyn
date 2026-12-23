@@ -686,6 +686,8 @@ function _pf_replay(m::Model, params=nothing, steady=nothing, extra_learnt_shock
                     end
                 end
             end
+        elseif kind == "_matlab_M_"
+            _pf_apply_list!(ws, m, st)
         elseif kind == "perfect_foresight_controlled_paths"
             lin = haskey(st, "learnt_in") ? _pf_period(st["learnt_in"], "learnt_in", dctx) : 1
             for d in get_or(st, "paths", [])
@@ -744,6 +746,8 @@ function _pf_replay(m::Model, params=nothing, steady=nothing, extra_learnt_shock
             end
         end
     end
+    # the solver with expectation errors reads M_.learnt_shocks and M_.learnt_endval when it runs
+    ws.pfwee && foreach(st -> st["statementName"] == "_matlab_M_" && st["field"] != "det_shocks" && _pf_apply_list!(ws, m, st), sts[last+1:end])
     force && ws.dirty && run_steady!()
     for d in extra_learnt_shocks
         d = Dict{String,Any}(String(k) => v for (k, v) in pairs(d))
