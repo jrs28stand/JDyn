@@ -171,3 +171,16 @@ end
     end
     @test occursin("obc_order", errmsg(() -> nkm_est(30; obc_order=2)))
 end
+
+# NKM, bound binding often: in period 19 the shocks that fit the data without the bound have no model solution. The search gave
+# up there (standard deviation over seeds: 3); it now starts closer to zero shocks. The data are pydyn's (tests/data).
+@testset "particle filter: the search starts closer when its start has no solution" begin
+    f = matread(joinpath(FDIR, "pf_guide_nkm.mat"))
+    e, _ = nkm_est(60; obc_filter="particle", obc_method="news", obc_order=1, obc_formulation="lcp", obc_pf_particles=200)
+    tr, _, _, Q, _ = JDyn._sim_problem(e, vec(f["theta"]))
+    r = [JDyn.obc_particle_filter(tr, f["Y"], f["R"], Q; particles=400, seed=s, obs_rows=JDyn.sf_obs_rows(tr, e.obs_decl)) for s in 0:3]
+    @test maximum(maximum(x.unguided) for x in r) == 0
+    @test minimum(minimum(x.ess) for x in r) > 0.3 * 400
+    @test std([-x.LIK for x in r]) < 0.6
+    println("  log likelihoods: ", round.([-x.LIK for x in r]; digits=2))
+end
