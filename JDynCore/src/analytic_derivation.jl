@@ -407,8 +407,6 @@ function _ad_perturbation_params_derivs(m::Model, ys::AbstractVector, params::Ab
                                        indpcorr::Vector{Tuple{Int,Int}}; o::_ADOps=_ad_ops(), fixed_cov=Tuple{Int,Int}[])
     n_exo_det(m) > 0 && throw(AnalyticDerivationError("get_perturbation_params_derivs: not compatible with deterministic exogenous variables, please declare as endogenous."))
     lli = m.lead_lag_incidence
-    (any(!=(0), lli[:, 1]) && any(!=(0), lli[:, 3])) ||
-        throw(AnalyticDerivationError("purely forward or backward models (Dynare's lead_lag_incidence has fewer rows) are not supported"))
     n, nexo = m.n_endo, m.n_exo
     ys = Vector{Float64}(ys); params = Vector{Float64}(params)
     ghx = Matrix{Float64}(ghx); ghu = Matrix{Float64}(ghu); Sigma_e = Matrix{Float64}(Sigma_e)
@@ -959,7 +957,7 @@ function _ad_check_options(est::Estimation)
     get(o, "occbin", nothing) === nothing || throw(AnalyticDerivationError("OccBin's likelihood has no analytic score"))
     Int(o["lik_init"]) in (1, 2) || throw(AnalyticDerivationError("lik_init=$(o["lik_init"]) is not supported"))
     est.data_index === nothing || Int(o["kalman_algo"]) == 2 || throw(AnalyticDerivationError("missing observations (with a kalman_algo other than 2): Dynare's missing_observations_kalman_filter has no derivative recursion (Dynare stops with an indexing error)"))
-    est.trend_expr === nothing || throw(AnalyticDerivationError("observation_trends: Dynare ignores the dependence of the trends on the parameters (a wrong score)"))
+    _trend_estimated(est) && throw(AnalyticDerivationError("observation_trends: Dynare ignores the dependence of the trends on the parameters (a wrong score)"))
     est.prior_restrictions === nothing || throw(AnalyticDerivationError("a prior restrictions file: Dynare subtracts its value but not its derivative"))
     _ad_check_steady_state_params(est)
     nothing
@@ -1016,6 +1014,8 @@ function analytic_score(est::Estimation, theta::AbstractVector; hessian::Abstrac
     ghx = G[order_var, state_var]
     ghu = Hs[order_var, :]
     Y = permutedims(est.data) .- ys[est.obs_decl]
+    trend = _trend(est, params, est.nobs)                       # of no estimated parameter (`_ad_check_options`): no part in the score
+    trend === nothing || (Y = Y .- trend)
     QQ = o.oct ? omtimes(omtimes(R, Q), R; tb=true) : R * Q * R'
     mm = size(T, 1); pp = length(z)
     lik_init = Int(opts["lik_init"])
@@ -1995,6 +1995,8 @@ function analytic_hessian_full(est::Estimation, theta::AbstractVector; o::_ADOps
     ghx = G[order_var, state_var]
     ghu = Hs[order_var, :]
     Y = permutedims(est.data) .- ys[est.obs_decl]
+    trend = _trend(est, params, est.nobs)                       # of no estimated parameter (`_ad_check_options`): no part in the score
+    trend === nothing || (Y = Y .- trend)
     QQ = o.oct ? omtimes(omtimes(R, Q), R; tb=true) : R * Q * R'
     mm = size(T, 1); pp = length(z)
     lik_init = Int(opts["lik_init"])

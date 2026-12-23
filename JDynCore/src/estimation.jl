@@ -1356,6 +1356,13 @@ Number of the first observation used, as the trends and the periods of heteroske
 """
 _first_period(o) = (v = get(o, "first_period", nothing); Int(v === nothing ? o["first_obs"] : v))
 
+"Whether an observation_trends expression names an estimated parameter."
+function _trend_estimated(est::Estimation)
+    est.trend_expr === nothing && return false
+    names = Set(est.model.param_names[k] for (_, k, _) in est.groups.p)
+    any(e -> e !== nothing && any(x -> x.match in names, eachmatch(r"[A-Za-z_]\w*", string(e))), est.trend_expr)
+end
+
 function _trend(est::Estimation, params, nobs)
     est.trend_expr === nothing && return nothing
     m = est.model
