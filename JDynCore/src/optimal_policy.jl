@@ -1244,32 +1244,36 @@ function _osr_eval(pr::OSRProblem, x::AbstractVector; want_grad::Bool=false)
     want_grad ? (loss, [0.0], df) : (loss, [0.0])
 end
 
-"osr_params_bounds as a matrix of (lower, upper) rows in the order of `names` (nothing when the file has none)."
+"""
+M_.osr.param_bounds as the last osr_params_bounds block run so far leaves it (the driver assigns it anew at every block, with one row per name of
+the osr_params statement in force there), or `nothing`.
+"""
 function _osr_bounds(m::Model, names)
-    sts = _statements(m, "osr_params_bounds")
-    isempty(sts) && return nothing
-    B = hcat(fill(-Inf, length(names)), fill(Inf, length(names)))
-    for st in sts, d in st["bounds"]
-        i = findfirst(==(d["parameter"]), names)
-        i === nothing && throw(OSRError("OSR: osr_params_bounds names $(d["parameter"]), which is not in osr_params"))
-        B[i, :] = [Float64(_value(m, d["bounds"][1])), Float64(_value(m, d["bounds"][2]))]
+    at = String[]; B = nothing
+    for st in _statements(m, "osr_params", "osr_params_bounds")
+        if st["statementName"] == "osr_params"
+            at = String.(st["symbol_list"])
+            continue
+        end
+        B = hcat(fill(-Inf, length(at)), fill(Inf, length(at)))
+        for d in st["bounds"]
+            i = findfirst(==(d["parameter"]), at)
+            i === nothing ? (@warn "osr_params_bounds names $(d["parameter"]), which is not in osr_params: its bounds are not used, as in Dynare") :
+                (B[i, :] = [Float64(_value(m, d["bounds"][1])), Float64(_value(m, d["bounds"][2]))])
+        end
     end
+    B === nothing && return nothing
+    size(B, 1) == length(names) || throw(OSRError("OSR: M_.osr.param_bounds has $(size(B, 1)) rows for $(length(names)) parameters (the osr_params_bounds block stands before the last osr_params statement)"))
     B
 end
 
-function _osr_param_names(m::Model)
-    names = String[]
-    for st in _statements(m, "osr_params")
-        get(st, "overwrite", false) == true && empty!(names)
-        append!(names, String.(st["symbol_list"]))
-    end
-    names
-end
+"M_.osr.param_names: those of the last osr_params statement run so far."
+_osr_param_names(m::Model) = (sts = _statements(m, "osr_params"); isempty(sts) ? String[] : String.(sts[end]["symbol_list"]))
 
 "The loss (weighted moments, or minus welfare) at parameter `values` (osr.objective; 1e8 when the model cannot be solved there)."
 function osr_objective(m::Model, values, param_names=nothing; order=nothing, replicate_dynare_bugs=false)
     names = param_names === nothing ? _osr_param_names(m) : String.(param_names)
-    order = order === nothing ? Int(get(stoch_options(m), "order", 1)) : Int(order)
+    order = order === nothing ? Int(get(stoch_options(m), "order", 2)) : Int(order)
     OSRProblem(m, names, order; replicate_dynare_bugs=replicate_dynare_bugs)(Vector{Float64}(values))[1]
 end
 
@@ -1304,7 +1308,7 @@ function osr(m::Model; param_names=nothing, opt_algo=nothing, order=nothing, bou
     so = stoch_options(m)
     names = param_names === nothing ? _osr_param_names(m) : String.(param_names)
     opt_algo === nothing && (opt_algo = get(opts, "osr.opt_algo", 4))
-    order === nothing && (order = Int(get(opts, "order", get(so, "order", 1))))
+    order === nothing && (order = Int(get(opts, "order", get(so, "order", 2))))        # default_option_values.m: options_.order = 2
     analytic = get(opts, "analytic_derivation", false) in (true, 1, 1.0)
     prob = OSRProblem(m, names, Int(order); replicate_dynare_bugs=replicate_dynare_bugs, analytic=analytic)
     prob.use_planner && _check_det_shocks_exo_simul(m, nothing, exo_simul_empty, replicate_dynare_bugs)     # osr.objective -> evaluate_planner_objective

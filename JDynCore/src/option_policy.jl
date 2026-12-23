@@ -106,7 +106,8 @@ _promote!("stoch_simul", _DR_REDUCTION_KEYS)
 
 # Statements that solve the model with JDyn's QZ code outside the ported dispatch (they do not go through `first_order`'s ambient reduction,
 # or Dynare's use of the reduction there is not ported): refused while dr=cycle_reduction / logarithmic_reduction is set, not run with QZ.
-const _QZ_ONLY_STATEMENTS = ("forecast", "conditional_forecast", "plot_conditional_forecast", "identification", "extended_path",
+# (forecast solves nothing: +forecasts/run.m uses oo_.dr)
+const _QZ_ONLY_STATEMENTS = ("conditional_forecast", "plot_conditional_forecast", "identification", "extended_path",
                              "occbin_solver", "shock_decomposition", "initial_condition_decomposition", "smoother_2_histval", "smoother2histval")
 """
 Message (or `nothing`) when `statement` would solve with QZ while options_ holds `dr=cycle_reduction` / `logarithmic_reduction`

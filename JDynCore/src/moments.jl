@@ -164,7 +164,7 @@ const _MOM_DEFAULTS = Dict{String,Any}("order" => 1, "ar" => 5, "hp_filter" => 0
     "qz_criterium" => QZ_CRITERIUM, "schur_vec_tol" => 1e-11, "lyapunov_complex_threshold" => 1e-15,
     "lyapunov_doubling_tol" => 1e-16,
     "add_tiny_number_to_cholesky" => 1e-14)
-const _MOM_FROM_MOD = Dict("bandpass.indicator" => "bandpass", "bandpass.passband" => "passband")
+const _MOM_FROM_MOD = Dict("bandpass.indicator" => "bandpass", "bandpass.passband" => "passband", "bandpass.K" => "bandpass_K")
 
 "Dynare defaults, then the stoch_simul options of the .mod file, then `overrides`."
 function _mom_options(m, overrides)
@@ -197,7 +197,9 @@ function _mom_options(m, overrides)
     o["ar"] = Int(o["ar"])
     o["order"] = Int(o["order"])
     o["bandpass"] = o["bandpass"] == true || o["bandpass"] == 1
-    count([o["hp_filter"] != 0, o["one_sided_hp_filter"] != 0, o["bandpass"]]) > 1 &&
+    # filters that options_ accumulated: the theoretical moments use the band-pass one (th_autocovariances.m), the simulated ones stop
+    any(k -> string(k) in ("hp_filter", "one_sided_hp_filter", "bandpass", "bandpass_filter"), keys(overrides)) &&
+        count([o["hp_filter"] != 0, o["one_sided_hp_filter"] != 0, o["bandpass"]]) > 1 &&
         throw(ArgumentError("can only use one of HP, one-sided HP, and bandpass filters"))
     o
 end
@@ -334,25 +336,30 @@ end
 `cvd` has size (nvar, nsteps, nexo) in fractions; `cvd_me` adds the measurement error (last) for observed
 variables, or is `nothing`.
 """
-function conditional_variance_decomposition(m, dr, steps; var_list=nothing, Sigma_e=nothing, H=nothing, varobs_id=nothing)
+function conditional_variance_decomposition(m, dr, steps; var_list=nothing, Sigma_e=nothing, H=nothing, varobs_id=nothing, strict::Bool=true)
     R = dr isa Rules ? dr : Rules(m, dr)
     ivar = (var_list !== nothing && !isempty(var_list) && var_list[1] isa Integer) ? Int.(var_list) : _var_indices(m, var_list)
     Sigma = Sigma_e === nothing ? m.Sigma_e : Sigma_e
     steps = Int.(vec(collect(steps)))
     any(<=(0), steps) && throw(ArgumentError("Conditional variance decomposition: All periods must be strictly positive"))
-    any(i -> steps[i+1] <= steps[i], 1:length(steps)-1) && throw(ArgumentError("conditional variance decomposition: periods must be strictly increasing"))
+    if any(i -> steps[i+1] <= steps[i], 1:length(steps)-1)
+        strict && throw(ArgumentError("conditional variance decomposition: periods must be strictly increasing"))
+        # conditional_variance_decomposition.m goes through the horizons once: a step that is not above the one before it is never reached (0/0)
+        @warn "conditional_variance_decomposition: the periods are not increasing: the columns of the periods after a larger one are NaN, as in Dynare"
+    end
     n, nexo = R.n, R.nexo
     trans = zeros(n, n)
     trans[:, R.index_states] .= R.ghx
-    B = isdiag(Sigma) ? R.ghu .* sqrt.(diag(Sigma))' : R.ghu * Matrix(cholesky(Symmetric(Sigma)).L)
+    B = isdiag(Sigma) ? R.ghu .* sqrt.(diag(Sigma))' : octave_exact() ? _om3t(R.ghu, Matrix{Float64}(I, nexo, nexo), ochol(Matrix{Float64}(Sigma))) :
+        R.ghu * Matrix(cholesky(Symmetric(Sigma)).L)
     cv = zeros(n, length(steps), nexo)
     for i in 1:nexo
         BB = B[:, i] * B[:, i]'
         V = zeros(n, n)
         j = 1
-        for h in 1:steps[end]
+        for h in 1:maximum(steps)
             V = trans * V * trans' + BB
-            if h == steps[j]
+            if j <= length(steps) && h == steps[j]
                 cv[R.order_var, j, i] .= diag(V)
                 j += 1
             end
@@ -383,6 +390,13 @@ end
 _om(a, b) = (octave_exact() && eltype(a) == Float64 && eltype(b) == Float64 && !isempty(a) && !isempty(b)) ? omtimes(Matrix{Float64}(a), b isa AbstractVector ? Vector{Float64}(b) : Matrix{Float64}(b)) : a * b
 _om3t(a, b, c) = (octave_exact() && eltype(a) == Float64 && eltype(b) == Float64 && eltype(c) == Float64 && !isempty(a) && !isempty(b) && !isempty(c)) ?
     omtimes(omtimes(Matrix{Float64}(a), Matrix{Float64}(b)), Matrix{Float64}(c); tb=true) : a * b * c'
+
+"Octave's `A \\ b` with a full matrix: the minimum-norm least-squares solution when A is singular to working precision."
+function _mldivide_minnorm(A::Matrix{Float64}, b)
+    octave_exact() && return vec(omldivide(A, reshape(Vector{Float64}(b), :, 1)))
+    F = lu(A; check=false)
+    (issuccess(F) && LinearAlgebra.LAPACK.gecon!('1', copy(F.factors), opnorm(A, 1)) > eps()) ? F \ b : pinv(A) * b
+end
 
 "th_autocovariances.m at first order. Returns (gamma, stationary positions)."
 function _th_autocovariances(R::Rules, Sigma, ivar, o)
@@ -417,11 +431,7 @@ function _th_autocovariances(R::Rules, Sigma, ivar, o)
         if ns > 0
             ist = R.index_states
             Ex = (R.ghs2[ist] .+ R.ghxx[ist, :] * vec(Vx) .+ R.ghuu[ist, :] * sig) ./ 2.0
-            Ex = try
-                (Matrix{Float64}(I, ns, ns) - ghx_[ist, :]) \ Ex
-            catch e
-                e isa LinearAlgebra.SingularException ? fill(NaN, ns) : rethrow()   # unit root among the states
-            end
+            Ex = _mldivide_minnorm(Matrix{Float64}(I, ns, ns) - ghx_[ist, :], Ex)      # singular with a unit root among the states
             mean_corr[stationary] .= ghx_[idx_stat, :] * Ex .+ (R.ghs2[idx_stat] .+ R.ghxx[idx_stat, :] * vec(Vx) .+
                                                                 R.ghuu[idx_stat, :] * sig) ./ 2.0
         else
@@ -670,7 +680,7 @@ Theoretical moments (order 1; order 2 plain or pruned) as Dynare's `disp_th_mome
 """
 function theoretical_moments(m::Model, dr=nothing; var_list=nothing, Sigma_e=nothing, H=nothing, options...)
     o = _mom_options(m, Dict(string(k) => v for (k, v) in options))
-    o["one_sided_hp_filter"] != 0 && throw(ArgumentError("theoretical moments incompatible with one-sided HP filter. Use simulated moments instead"))
+    o["one_sided_hp_filter"] != 0 && throw(ArgumentError("disp_th_moments:: theoretical moments incompatible with one-sided HP filter. Use simulated moments instead"))
     order = o["order"]
     order > 3 && throw(ArgumentError("Theoretical moments are implemented up to third order (pruned)"))
     order == 3 && o["pruning"] != true &&
@@ -695,7 +705,7 @@ function theoretical_moments(m::Model, dr=nothing; var_list=nothing, Sigma_e=not
     end
     pruned = order >= 2 && o["pruning"] == true
     pruned && (o["hp_filter"] != 0 || o["bandpass"]) &&
-        throw(ArgumentError("theoretical moments incompatible with filtering at order $order. Use simulated moments instead"))
+        throw(ArgumentError("disp_th_moments:: theoretical moments incompatible with filtering. Use simulated moments instead"))
     res = Moments(kind=pruned ? "pruned" : "theoretical", order=order, pruning=pruned, filter=_filter_name(o),
                   filter_param=o["hp_filter"] != 0 ? o["hp_filter"] : o["bandpass"] ? o["passband"] : nothing,
                   var_names=[m.endo_names[i] for i in ivar], var_index=ivar, exo_names=copy(m.exo_names),
@@ -722,7 +732,7 @@ function theoretical_moments(m::Model, dr=nothing; var_list=nothing, Sigma_e=not
             if !isempty(steps)
                 res.conditional_steps = steps
                 res.conditional_variance_decomposition, res.conditional_variance_decomposition_me =
-                    conditional_variance_decomposition(m, R, steps; var_list=ivar, Sigma_e=Sigma, H=Hd, varobs_id=vid)
+                    conditional_variance_decomposition(m, R, steps; var_list=ivar, Sigma_e=Sigma, H=Hd, varobs_id=vid, strict=false)
             end
         end
     else
@@ -746,7 +756,7 @@ function theoretical_moments(m::Model, dr=nothing; var_list=nothing, Sigma_e=not
         if !isempty(steps)
             res.conditional_steps = steps
             res.conditional_variance_decomposition, res.conditional_variance_decomposition_me =
-                conditional_variance_decomposition(m, R, steps; var_list=ivar, Sigma_e=Sigma, H=Hd, varobs_id=vid)
+                conditional_variance_decomposition(m, R, steps; var_list=ivar, Sigma_e=Sigma, H=Hd, varobs_id=vid, strict=false)
         end
         i1 = findall(x -> abs(x) > 1e-12, s2)
         if !isempty(i1)
@@ -767,9 +777,11 @@ solve_dr(m::Model, order::Integer) = order == 1 ? as_dr(first_order(m)) : solve_
 
 "get_filtered_time_series.m, plus the removal of the band-pass edge rows."
 function get_filtered_time_series(y, mean, o)
+    count([o["hp_filter"] != 0, o["one_sided_hp_filter"] != 0, o["bandpass"]]) > 1 &&
+        throw(ArgumentError("disp_moments:: You cannot use more than one filter at the same time"))
     o["hp_filter"] != 0 && return hp_filter(y, o["hp_filter"])[2]
     o["one_sided_hp_filter"] != 0 && return one_sided_hp_filter(y, o["one_sided_hp_filter"])[2]
-    o["bandpass"] && return baxter_king_filter(y, o["passband"][1], o["passband"][2], o["bandpass_K"])
+    o["bandpass"] && return baxter_king_filter(y, o["passband"][1], o["passband"][2], Int(o["bandpass_K"]))
     y .- mean'
 end
 
@@ -919,7 +931,8 @@ function _simulated_vd(m, dr, shocks, ivar, drop, o, s2, zero_idx; y0=nothing)
         tmp[:, j] .= shock_mat[:, j]
         tmp[:, iv] .= tmp[:, iv] * chol_S
         # disp_moments.m: every one-shock simulation starts from the same y0 as the simulation itself (M_.endo_histval, else the steady state)
-        yo = simulate(_as_dr(dr), tmp; order=o["order"], pruning=o["pruning"] == true, y0=y0)[drop+1:end, ivar]
+        # (simult_ returns periods + maximum_lag columns, of which columns 1+drop+1 to the end are used: one period fewer without lags)
+        yo = simulate(_as_dr(dr), tmp; order=o["order"], pruning=o["pruning"] == true, y0=y0)[drop+1+(Int(m.info["maximum_lag"]) == 0):end, ivar]
         if octave_exact()
             # Octave's mean and var: sequential column sums (`sum`, `sumsq` loops), not Julia's reordered `sum(; dims=1)`; the first
             # divergence of the variance decomposition of decision_rules/k_order/fs2000k3_m (22 entries up to 1.7e-13)

@@ -1092,7 +1092,8 @@ function exec_dyn!(s::ModSession, st)
         # under dynare() the command itself runs below and leaves M_.params and oo_.steady_state; the plain Model API works them out here
         s.on_command === nothing ? on_solve!(s, kind == "steady") : (s.pending = nothing)
     elseif kind in ("check", "resid")
-    elseif !(kind in DECL_KINDS)
+    elseif !(kind in DECL_KINDS) && s.on_command === nothing
+        # under dynare() the command runs below, in place: M_.params, M_.Sigma_e and oo_ then hold what it left, and every later line may read them
         after_compute!(s, kind, "it may have been changed by '$kind'")
     end
     s.on_command === nothing && return
@@ -1333,7 +1334,8 @@ function (f::SteadyStateFile)(model, params, exo)
         rethrow()
     end
     ys, new, check = outs
-    truth(check) && throw(SteadyStateError("$(basename(f.path)) signalled failure (check = $(scalar(check)))"))
+    truth(check) && throw(_ss_fail(model, SteadyStateError("$(basename(f.path)) signalled failure (check = $(scalar(check)))", 19),       # evaluate_steady_state_file.m: info = [19 NaN]
+                                   is_num(ys) && length(farr(ys)) == model.n_endo ? vec(farr(ys)) : fill(NaN, model.n_endo), params))
     newv = vec(farr(new))
     length(newv) != length(model.param_names) && throw(SteadyStateError("$(basename(f.path)) returned $(length(newv)) parameters, the model has $(length(model.param_names))"))
     vec(farr(ys)), newv

@@ -214,7 +214,7 @@ function _sync_model!(ws)
         ws.M_.params = _col(m.params)
     end
     # the steady state in oo_ (MATLAB lines may have edited it): the starting point and the exogenous values of the next solve
-    for (f, names) in (("steady_state", m.endo_names), ("exo_steady_state", m.exo_names))
+    for (f, names) in (("steady_state", m.endo_names), ("exo_steady_state", m.exo_names), ("exo_det_steady_state", exo_det_names(m)))
         v = haskey(ws.oo_, f) ? ws.oo_[f] : nothing
         v isa Union{Real,AbstractArray} && length(v) == length(names) || continue
         for (n, x) in zip(names, v)
@@ -608,12 +608,34 @@ function _reduction_spec(ws, order::Int)
     ReductionSpec(kind, Float64(tol), Int(maxit), kind === :cycle && _optb(ws, "replicate_dynare_bugs", false), kind === :cycle)
 end
 
+"""
+check_model.m (stoch_simul.m, prior.m): negative variances and covariances that imply a correlation beyond +-1, in M_.Sigma_e and M_.H, stop.
+"""
+function _check_model(ws)
+    function consistent(S)                       # check_consistency_covariances.m
+        s = sqrt.(diag(S)); n = length(s)
+        all(abs(S[i, j]) <= s[i] * s[j] || isnan(S[i, j]) || isnan(s[i] * s[j]) for j in 1:n for i in j+1:n)
+    end
+    S = Matrix{Float64}(ws.model.Sigma_e)
+    any(<(0), diag(S)) && throw(ModelError("You have specified negative shock variances. That is not allowed."))
+    consistent(S) || throw(ModelError("The specified covariances for the structural errors are not consistent with the variances as they imply a correlation larger than +-1"))
+    H = get(ws.M_, "H", zeros(0, 0)); H = H isa Real ? fill(Float64(H), 1, 1) : Matrix{Float64}(H)
+    any(<(0), diag(H)) && throw(ModelError("You have specified negative measurement error variances. That is not allowed."))
+    consistent(H) || throw(ModelError("The specified covariances for the measurement errors are not consistent with the variances as they imply a correlation larger than +-1"))
+    nothing
+end
+
 function _stoch_simul(ws, m, oo, var_list, shocks, rng)
     order = _opti(ws, "order", 2)
+    order == 0 && throw(ModelError("stoch_simul:: The order of the Taylor approximation cannot be 0!"))
+    m.n_exo == 0 && throw(ModelError("stoch_simul:: does not support having no varexo in the model. As a workaround you could define a dummy exogenous variable."))
+    _opti(ws, "solve_algo", 4) in (10, 11) && throw(ModelError("stoch_simul:: perturbation solutions are not compatible with mixed complementarity problems and their solvers"))
+    order >= 3 && _setpath!(ws.options_, "k_order_solver", true)   # the preprocessor: k_order_solver is implicit for order >= 3, and stays set in options_ for the rest of the file
+    # stoch_simul.m works on its own options_: options_.order keeps what the statement gave (evaluate_planner_objective and later lines read it)
+    _optb(ws, "linear", false) && (order = 1)
     if order != 1 && _hessian_eq_zero_dynare(m)           # stoch_simul.m: M_.hessian_eq_zero (a linear model) forces order 1
         warn_once(m, "stoch_simul: using order = 1 because Hessian is equal to zero")
         order = 1
-        ws.options_.order = 1.0
     end
     pruning = _optb(ws, "pruning", false)
     order > 1 && m.max_deriv_order < order && throw(ModelError("stoch_simul(order=$order) needs derivatives of order $order: run dynare(...; output=\"$(order == 2 ? "second" : order == 3 ? "third" : "third")\") (orders above 3 come from the .mod file's own order option)"))
@@ -623,9 +645,9 @@ function _stoch_simul(ws, m, oo, var_list, shocks, rng)
         nper = max(_opti(ws, "periods", 0), 1) + Int(m.raw["model_info"]["maximum_lag"]) + Int(m.raw["model_info"]["maximum_lead"])
         oo.exo_simul = repeat(permutedims(Float64.(exo_steady(m))), nper, 1)
     end
+    _check_model(ws)
     _undo_logged_ss!(ws)                       # "if options_.logged_steady_state: undo this"
-    order >= 3 && _setpath!(ws.options_, "k_order_solver", true)   # the preprocessor: k_order_solver is implicit for order >= 3, and stays set in options_ for the rest of the file
-    kos = _optb(ws, "k_order_solver", false) || order >= 3       # Dynare solves with the k-order library (g_0 ... g_k, no gx or Gy)
+    kos = _optb(ws, "k_order_solver", false)       # Dynare solves with the k-order library (g_0 ... g_k, no gx or Gy)
     if solved === nothing && _optb(ws, "aim_solver", false)
         # stochastic_solvers.m l.60 (order >= 2) and k_order_pert.m l.33 (k_order_solver): Dynare stops
         order > 1 && throw(ModelError("Option \"aim_solver\" is incompatible with order >= 2"))
@@ -649,7 +671,10 @@ function _stoch_simul(ws, m, oo, var_list, shocks, rng)
         order == 2 && (oo.dr.fuu = _col(haskey(dr, "fuu") ? dr["fuu"] : _dr_fuu(m, dr, sol.jacobian)))
         n_exo_det(m) > 0 && _store_exo_det_dr!(oo.dr, m, dr)
     end
-    if sol !== nothing && get(sol.extra, :reduced, false) === true
+    if sol !== nothing && kos
+        # k_order_pert.m sets g_0, g_1, ..., ghx, ghu, ...: no state_var, gx, Gy, eigenvalues, sdim or edim
+        for k in ("eigval", "sdim", "edim", "state_var", "Gy"); haskey(oo.dr, k) && delete!(oo.dr, k); end
+    elseif sol !== nothing && get(sol.extra, :reduced, false) === true
         # dyn_first_order_solver.m's reduction branch computes no eigenvalues, sdim or edim
         for k in ("eigval", "sdim", "edim"); haskey(oo.dr, k) && delete!(oo.dr, k); end
     else
@@ -662,6 +687,11 @@ function _stoch_simul(ws, m, oo, var_list, shocks, rng)
     oo.var_list = _cellcol(var_list)
     ivar = [m.ie[v] for v in var_list]
     periods = _opti(ws, "periods", 0)
+    if periods > 0 && periods <= _opti(ws, "drop", 100)
+        # stoch_simul.m prints this and returns: no simulation, moments or IRFs
+        @warn "STOCH_SIMUL error: The horizon of simulation is shorter than the number of observations to be dropped. Either increase options_.periods or decrease options_.drop."
+        return oo
+    end
     if periods > 0
         # simult.m: options_.simul_replic replications drawn one after the other from one stream; oo_.endo_simul is the first
         # replication, oo_.exo_simul the last, and with more than one the raw data (float64, endo_nbr x periods each) go to
@@ -708,15 +738,10 @@ function _stoch_simul(ws, m, oo, var_list, shocks, rng)
         oo.exo_simul = ex
     end
     if !_optb(ws, "nomoments", false) && (order <= 2 || periods > 0 || (order == 3 && pruning))       # stoch_simul.m: disp_moments whenever periods > 0, theoretical moments only at orders 1 to 3 (pruned at 3)
-        mom = try
-            periods > 0 ? simulated_moments(permutedims(oo.endo_simul); ivar=ivar, shocks=oo.exo_simul, dr=dr, model=m, order=order, rng=(rng === nothing ? dynare_rng(ws) : rng), y0=(periods > 0 ? y0 : nothing),
+        # an error() of disp_th_moments.m, disp_moments.m, ... (incompatible filters, ...) stops the run, as in Dynare
+        mom = periods > 0 ? simulated_moments(permutedims(oo.endo_simul); ivar=ivar, shocks=oo.exo_simul, dr=dr, model=m, order=order, rng=(rng === nothing ? dynare_rng(ws) : rng), y0=(periods > 0 ? y0 : nothing),
                                              H=_me_matrix(ws)) :
                           theoretical_moments(m, dr; var_list=var_list, order=order, pruning=pruning)
-        catch e
-            e isa Union{ArgumentError,ModelError} || rethrow()
-            warn_once(m, "stoch_simul: moments not computed ($(sprint(showerror, e)))")
-            nothing
-        end
         if mom !== nothing
             oo.mean = _col(mom.mean)
             oo.var = Matrix{Float64}(mom.var)
@@ -841,10 +866,30 @@ end
 Dynare's `steady`: the steady state at the current `M_.params` into `oo_.steady_state`; parameters a
 steady-state file or `steady_state_model` block sets go to `M_.params`.
 """
-function steady!(ws::DynareWorkspace; options...)
+steady!(ws::DynareWorkspace; options...) = _steady!(ws, any(k -> k === :homotopy_mode, keys(options)); options...)
+"`homotopy`: walk along the homotopy_setup block first (the statement has the homotopy_mode option)."
+function _steady!(ws::DynareWorkspace, homotopy::Bool; options...)
     m = _sync_model!(ws)
     _take_options!(ws, options)
-    ys, p = _with_options(() -> steady_state(m), ws, _SOLVE_KINDS)
+    if homotopy
+        x0 = get(ws.oo_, "initial_exo_steady_state", nothing)
+        o = _flat_options(ws.options_)
+        haskey(o, "homotopy_mode") || (o["homotopy_mode"] = 0)
+        _with_options(ws, _SOLVE_KINDS) do
+            _steady_homotopy!(m, o; initial_exo=x0 isa Union{Real,AbstractArray} && length(x0) == m.n_exo ? Float64.(vec(collect(x0))) : nothing)
+        end
+    end
+    ys, p = try
+        _with_options(() -> steady_state(m), ws, _SOLVE_KINDS)
+    catch e
+        # steady.m: print_info(info, options_.noprint) raises no error under noprint: the file goes on with what the routine returned
+        rec = get(m.cache, :steady_failed, nothing)
+        (e isa SteadyStateError && _optb(ws, "noprint", false) && rec !== nothing && rec[1] === e) || rethrow()
+        @warn "steady: $(e.msg) (noprint: oo_.steady_state holds the values the solver stopped at, as in Dynare)"
+        (rec[2], rec[3])
+    finally
+        delete!(m.cache, :steady_failed)
+    end
     _store_params!(ws, p)
     for (v, y) in zip(m.endo_names, ys)
         m.oo[v] = y
@@ -852,21 +897,20 @@ function steady!(ws::DynareWorkspace; options...)
     ws.oo_.steady_state = _col(ys)
     ws.state[:logged_ss] = false                       # levels again (steady.m leaves options_.logged_steady_state as it was)
     ws.oo_.exo_steady_state = _col(exo_steady(m))      # a homotopy moves the exogenous variables too
+    n_exo_det(m) > 0 && (ws.oo_.exo_det_steady_state = _col(exo_det_steady(m)))
     ws
 end
 
 """
-Dynare's `check`: the generalised eigenvalues (complex) into `oo_.dr.eigval`. As in Dynare, a failed
+Dynare's `check`: the generalised eigenvalues (complex) into `oo_.dr.eigval`, and nothing else (the driver's line is
+`oo_.dr.eigval = check(M_, options_, oo_);`: the rules check.m solves for and the parameters its steady state sets stay inside). As in Dynare, a failed
 Blanchard-Kahn order condition is reported (a warning) and the file goes on; other errors are thrown.
 """
 function check!(ws::DynareWorkspace; options...)
     m = _sync_model!(ws)
     _take_options!(ws, options)
-    solved = nothing
     eig = try
         sol = _with_options(() -> first_order(m; reduction=nothing), ws, _SOLVE_KINDS)      # resol(1,...): task 1 keeps the QZ
-        _store_params!(ws, sol.params)
-        solved = sol
         sol.eigenvalues
     catch e
         e isa BlanchardKahnError || rethrow()
@@ -883,13 +927,8 @@ function check!(ws::DynareWorkspace; options...)
         @warn (code == 5 ? "check: The rank condition is NOT verified." : "check: $(dynare_error_message(iv)) (the order condition is NOT verified)")
         e.eigenvalues
     end
-    # check.m calls resol: the whole first-order oo_.dr (ys, ordering, ghx, ghu, state_var, gx, Gy, sdim, edim), not only the eigenvalues
-    if solved !== nothing && !_optb(ws, "k_order_solver", false)
-        _store_dr!(ws.oo_, as_dr(solved), m.n_endo; sol=solved)
-        D = ws.oo_.dr
-    else
-        D = get(ws.oo_, "dr", MStruct())
-    end
+    D = get(ws.oo_, "dr", nothing)
+    D isa MStruct || (D = MStruct())
     D.eigval = _eigcol(eig)
     ws.oo_.dr = D
     ws
@@ -1343,10 +1382,10 @@ function _run_in_place_!(ws, st, nss, shocks, rng)
     _model_to_M!(ws)
     if kind == "steady"
         p0, x0 = copy(m.params), exo_steady(m)
-        steady!(ws)
+        _steady!(ws, haskey(get_or(st, "options", Dict{String,Any}()), "homotopy_mode"))
         # what this statement computed, for the replays of the file's declarations (src/perfect_foresight.jl `_pf_replay`): Dynare
         # runs `steady` once; solving it again would draw dynare_solve's random initial guesses again from the run's stream
-        get!(() -> IdDict{Any,Any}(), m.cache, :steady_memo)[st] = (p0, x0, Float64.(vec(ws.oo_.steady_state)), copy(m.params))
+        get!(() -> IdDict{Any,Any}(), m.cache, :steady_memo)[st] = (p0, x0, Float64.(vec(ws.oo_.steady_state)), copy(m.params), exo_steady(m))
     elseif kind == "check"
         check!(ws)
     elseif kind == "stoch_simul"

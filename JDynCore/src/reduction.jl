@@ -319,8 +319,7 @@ function second_order_dynare(m::Model, sol::FirstOrderSolution; Sigma_e=nothing,
     n, nx = m.n_endo, m.n_exo
     sol.loglinear && throw(KOrderError("Loglinear options currently only works at order 1"))
     lli = m.lead_lag_incidence
-    any(>(0), lli[:, 1]) || throw(ModelError("2nd and 3rd order approximation not implemented for purely forward models (to circumvent this restriction, add a backward-looking dummy equation of the form: junk=0.9*junk(-1))"))
-    any(>(0), lli[:, 3]) || throw(ModelError("2nd and 3rd order approximation not implemented for purely backward models (to circumvent this restriction, add a forward-looking dummy equation of the form: junk=0.9*junk(+1))"))
+    _check_order_against_leads_lags(m, 2)
     ov, sv, cnt = dr_ordering(lli)
     nstatic, npred, nboth, nfwrd = cnt.nstatic, cnt.npred, cnt.nboth, cnt.nfwrd
     nspred, nsfwrd = npred + nboth, nboth + nfwrd

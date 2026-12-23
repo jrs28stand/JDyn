@@ -131,9 +131,11 @@ in file order, to `surprise_overwrite.txt` next to modfile.json; `_read_modfile_
 function _surprise_overwrite_sidecar(exe, modfile, extra_args, jd)
     sidecar = joinpath(jd, "surprise_overwrite.txt")
     rm(sidecar; force=true)
+    hside = joinpath(jd, "homotopy_from_initval.txt")
+    rm(hside; force=true)
     try
         text = read(modfile, String)
-        (occursin("surprise", text) || occursin("@#include", text)) || return
+        (occursin("surprise", text) || occursin("from_initval_to_endval", text) || occursin("@#include", text)) || return
         tmp = mktempdir()
         try
             expanded = joinpath(tmp, "expanded.mod")
@@ -147,6 +149,9 @@ function _surprise_overwrite_sidecar(exe, modfile, extra_args, jd)
                 "surprise" in opts && push!(flags, "overwrite" in opts)
             end
             isempty(flags) || write(sidecar, join(Int.(flags), "\n"))
+            # homotopy_setup(from_initval_to_endval): the JSON has no key for the option either
+            hflags = Bool[occursin("from_initval_to_endval", something(mt.captures[1], "")) for mt in eachmatch(r"(?m)(?<![\w.])homotopy_setup\s*(\([^)]*\))?\s*;", read(expanded, String))]
+            any(hflags) && write(hside, join(Int.(hflags), "\n"))
         finally
             rm(tmp; recursive=true, force=true)
         end
@@ -693,6 +698,13 @@ function _read_modfile_json(path)
             k <= length(flags) && (st["overwrite"] = flags[k])
         end
     end
+    side = joinpath(dirname(path), "homotopy_from_initval.txt")
+    if isfile(side)
+        flags = [l == "1" for l in split(strip(read(side, String)), "\n"; keepempty=false)]
+        blocks = [st for st in get_or(raw, "statements", []) if get(st, "statementName", "") == "homotopy"]
+        length(flags) == length(blocks) || throw(ModelError("homotopy_setup: the from_initval_to_endval options could not be matched to the blocks of the file"))
+        for (st, f) in zip(blocks, flags); st["from_initval_to_endval"] = f; end
+    end
     raw
 end
 function _read_modfile_json_text(path)
@@ -755,7 +767,7 @@ exo_steady(m::Model) = Float64[get(m.oo, v, get(m.initval, v, 0.0)) for v in m.e
 exo_det_names(m::Model) = String[d["name"] for d in get_or(m.raw, "exogenous_deterministic", [])]
 n_exo_det(m::Model) = length(get_or(m.raw, "exogenous_deterministic", []))
 "Steady-state values of the `varexo_det` variables (initval, else 0), as `oo_.exo_det_steady_state`."
-exo_det_steady(m::Model) = Float64[get(m.initval, v, 0.0) for v in exo_det_names(m)]
+exo_det_steady(m::Model) = Float64[get(m.oo, v, get(m.initval, v, 0.0)) for v in exo_det_names(m)]
 """
 The exogenous vector the generated functions take: `x` (n_exo) followed, for a model with `varexo_det`, by the deterministic
 exogenous variables at their steady-state values (or `xd`); a vector that already has all of them is left alone.
@@ -1106,13 +1118,11 @@ function _exec_statement!(m::Model, st)
         _shocks!(m, st)
     elseif kind == "occbin_constraints"
         m.occbin_constraints = collect(Any, st["constraints"])
-    elseif kind == "homotopy" && isempty(get_or(st, "values", []))
-        # homotopy_setup(from_initval_to_endval): the exogenous variables move from their initval to their endval
-        # values (Dynare's steady.m adds one row per exogenous variable not listed explicitly)
-        m.options["homotopy_from_initval_to_endval"] = true
-    elseif kind == "homotopy" && all(d -> haskey(m.ip, d["name"]) || haskey(m.ix, d["name"]), st["values"])
-        m.homotopy = st["values"]
-        delete!(m.options, "homotopy_from_initval_to_endval")
+    elseif kind == "homotopy"
+        # options_.homotopy_values and options_.homotopy_from_initval_to_endval (steady.m adds one row per exogenous variable not listed;
+        # the option comes from the file's text, `_surprise_overwrite_sidecar`; JSON made without it: an empty block can only mean the option)
+        m.homotopy = collect(Any, get_or(st, "values", []))
+        m.options["homotopy_from_initval_to_endval"] = get(st, "from_initval_to_endval", isempty(m.homotopy)) == true
     elseif kind in ("occbin_setup", "occbin_solver")
         # Dynare applies every occbin_setup / occbin_solver statement to options_.occbin in order: merge them
         o = get_or(st, "options", Dict{String,Any}())
@@ -1125,7 +1135,10 @@ function _exec_statement!(m::Model, st)
         kind == "check" && _accumulate_options!(m, o)
         # homotopy_setup + steady(homotopy_mode=...): stepped as Dynare's homotopy1/2/3 (src/homotopy.jl); moves the parameters and
         # exogenous variables to their final values and leaves the steady state there
-        kind == "steady" && haskey(get_or(st, "options", Dict()), "homotopy_mode") && _steady_homotopy!(m, merge(get(m.options, "steady", Dict()), get_or(st, "options", Dict())))
+        # Under dynare() steady! does it, from the live oo_. (That homotopy_mode stays in options_ for a later `steady;` in Dynare, review S-B2,
+        # waits for a ruling: only a statement with the option walks)
+        kind == "steady" && haskey(get_or(st, "options", Dict()), "homotopy_mode") && (m.session === nothing || m.session.on_command === nothing) &&
+            _steady_homotopy!(m, m.options["steady"])
     elseif kind in _STORED_KINDS
         if kind == "estimated_params"
             m.options[kind] = st

@@ -1,0 +1,13 @@
+var y pie r; varexo e_y e_i; parameters delta sigma alpha kappa gammarr gammax0 gammac0;
+delta=0.44; kappa=0.18; alpha=0.48; sigma=-0.06; gammarr=0; gammax0=0.2; gammac0=1.5;
+model(linear); y=delta*y(-1)+(1-delta)*y(+1)+sigma*(r-pie(+1))+e_y; pie=alpha*pie(-1)+(1-alpha)*pie(+1)+kappa*y+e_i; r=gammax0*y(-1)+gammac0*pie(-1)+gammarr*r(-1); end;
+shocks; var e_y; stderr 0.63; var e_i; stderr 0.4; end;
+optim_weights; pie 1; y 1; end;
+osr_params gammax0 gammac0;
+osr(order=1,irf=2,nograph) y pie;
+oo_.zz=M_.params;
+if M_.params(6)>0; oo_.z2=1; else; oo_.z2=2; end;
+optim_weights; pie gammac0; y 1; end;
+osr(order=1,irf=2,nograph) y pie;
+M_.params(1)=0.45;
+stoch_simul(order=1,irf=2,nograph) y pie;

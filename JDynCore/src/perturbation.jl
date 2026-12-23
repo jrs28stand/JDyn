@@ -370,6 +370,8 @@ function first_order(m::Model; ys=nothing, params=nothing, qz_criterium=nothing,
     # aim_solver: `aim=:auto` follows the statement's options_ when the reduction does (`check` and the QZ-only callers pass reduction=nothing)
     aim === :auto && (aim = reduction === :ambient ? _ambient_aim(m) : false)
     reduction === :ambient && (reduction = _ambient_reduction(m))
+    # stochastic_solvers.m: a model without leads of endogenous variables is solved directly, whatever the solver options
+    any(>(0), m.lead_lag_incidence[:, 3]) || (aim = false; reduction = nothing)
     loglinear = loglinear === nothing ? get(so, "loglinear", false) == true : loglinear
     # solver choices: the preprocessor writes dr=cycle_reduction as dr_cycle_reduction=true, etc. (pydyn looked
     # for a "dr" key that the JSON never has, so it missed them). The solution is the same up to the
