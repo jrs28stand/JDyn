@@ -150,7 +150,7 @@ script can change parameters and re-solve without re-running the file: `set_para
 Dynare 7.2's own driver uses: `oo_recursive_ = dynare_estimation(var_list)`, `evaluate_smoother('calibration', ...)`,
 `oo_.forecast = forecasts.run(var_list, M_, options_, oo_, 'simul')`, `[eigenvalues_, result, info] = check(M_,
 options_, oo_)`, `oo_ = perfect_foresight_setup(M_, options_, oo_)` / `perfect_foresight_solver` (and the
-expectation-errors variants), `[oo_.dr, oo_.occbin.simul] = occbin.solver(...)`, `discretionary_policy`,
+expectation-errors variants), `[oo_.dr, oo_.occbin.simul] = occbin.solver(...)`, `irfs = occbin.irf(M_, oo_, options_)`, `discretionary_policy`,
 `[dr, info, params] = resol(check_flag, M_, options_, dr_in, ys, xs, xds)` (Dynare 7.2's signature; solves at the current `M_.params`, returns the rules without storing them), `[info, oo_, options_, M_] = osr.run(M_, options_, oo_, var_list, params)` (the call the preprocessor writes; the legacy `i_var, W` form is refused), `oo_.conditional_forecast = conditional_forecasts.run(M_, options_, oo_, bayestopt_, estim_params_, constrained_paths, constrained_vars, options_cond_fcst)` (estimated parameters come from `oo_` and the file's `estimated_params`, not from the `bayestopt_`/`estim_params_` arguments; a numeric `parameter_set` is refused), `[oo_, ts] = perfect_foresight_solver(...)` (the second output is the simulation's dseries),
 `evaluate_planner_objective`, the backward-model and extended-path functions and `send_*_to_workspace`. Options the
 script sets in `options_` (e.g. `options_.mh_replic = 2000;`) are used. MATLAB code the interpreter cannot follow
@@ -288,7 +288,9 @@ narrowing of a zero imaginary part), in the default mode and in Octave mode: the
 steady state (evaluate_steady_state_file.m / evaluate_steady_state.m: info 19 with the residuals' sum of squares, 21 with the squared
 imaginary parts, 22, 23, 24) and the dynamic Jacobian (stochastic_solvers.m: 6 with the squared imaginary parts, 10, 8). The steady-state
 search, perfect foresight and a `_steadystate.m` file stay real; a block function (`model(block)`) that computes a complex number is
-refused. In the default mode the MATLAB output is made by a second run of the preprocessor the first time a checkpoint needs it.
+refused. In the default mode the MATLAB output is made by a second run of the preprocessor the first time a checkpoint needs it. A model
+whose steady state itself needs such values (`log(y) - log(p)` with both negative, where Dynare's imaginary parts cancel) therefore cannot be
+used: rewrite the equation, here as `log(y/p)`.
 
 **Same library family, separate build.** The inverse FFT of the filtered theoretical moments uses FFTW.jl (planner `ESTIMATE`, scaled as
 liboctave's `ifft`). Octave calls the system's libfftw3, FFTW.jl its own build of the same library: the two choose different codelets for

@@ -83,8 +83,8 @@ end
 _ep_safe(f, x) = try f(x) catch e; e isa Union{DomainError,OverflowError,LinearAlgebra.SingularException} ? nothing : rethrow() end
 
 """
-matlab/optimization/trust_region.m (`solve_algo = 9`) on the whole system; `fun(x)` returns `(residuals, sparse Jacobian)` (fresh
-arrays). Returns `(x, errorflag)`.
+matlab/optimization/trust_region.m (`solve_algo = 9`) on the whole system; `fun(x, jac=true)` returns `(residuals, sparse Jacobian)` (fresh
+arrays), without the Jacobian for `jac=false`. The Jacobian of a point is computed once, when the search moves there. Returns `(x, errorflag)`.
 """
 function _ep_trust_region(fun, x0::Vector{Float64}, tolf, tolx, maxiter, factor=1.0)
     radiusfactor, actualreductionthreshold, relativereductionthreshold = 0.5, 0.001, 0.1
@@ -116,7 +116,7 @@ function _ep_trust_region(fun, x0::Vector{Float64}, tolf, tolx, maxiter, factor=
         xx = x .- p
         xold = copy(x)
         ww = fval .- fjac * p
-        r1 = _ep_safe(fun, xx)
+        r1 = _ep_safe(z -> fun(z, false), xx)
         if r1 === nothing || !_ep_finite(r1[1])
             delta *= radiusfactor
             it += 1
@@ -146,7 +146,8 @@ function _ep_trust_region(fun, x0::Vector{Float64}, tolf, tolx, maxiter, factor=
                 delta = max(delta, pnorm / radiusfactor)
             end
         end
-        if ratio > 1e-4
+        moved = ratio > 1e-4
+        if moved
             x = xx
             fval = fval1
             xnorm = _vnorm(fjacnorm_ .* x)
@@ -171,6 +172,7 @@ function _ep_trust_region(fun, x0::Vector{Float64}, tolf, tolx, maxiter, factor=
             info = 4; x = copy(xinit); errorflag = true
             continue
         end
+        moved || continue                                     # the Jacobian at `x` is the one we have
         fjac0 = fjac
         r2 = _ep_safe(fun, x)
         if r2 === nothing || !_ep_finite(r2[2])
@@ -222,8 +224,9 @@ function _ep_core0(E::EPState, endo::Matrix{Float64}, exo::Matrix{Float64}, peri
     if !uses_bytecode(m) && !uses_block(m) && E.ep.stack_solve_algo == 7 && E.ep.solve_algo == 9 && two_sided && !linear && !o["lmmcp.status"]
         y0, yT = _pf_boundaries(m, endo, periods)
         X = exo[:, lag+1:lag+periods]
-        fun = function (z)
-            res, A = evaluate!(E.P, reshape(z, n, periods), y0, yT, X, true)
+        fun = function (z, jac=true)
+            res, A = evaluate!(E.P, reshape(z, n, periods), y0, yT, X, jac)
+            jac || return copy(res), nothing
             copy(res), SparseMatrixCSC(A.m, A.n, copy(A.colptr), copy(A.rowval), copy(A.nzval))
         end
         z = vec(endo[:, lag+1:lag+periods])
@@ -390,6 +393,38 @@ function _ep_stroud(d::Int, n::Int)
     nodes, weights
 end
 
+# ---- work arrays of the tree problems: the equations are evaluated at every node and period of every iteration, so nothing is allocated per node
+mutable struct EPWork
+    z::Vector{Float64}                         # [y(-1), y, y(+1)]
+    xi::Vector{Float64}
+    tr::Vector{Float64}
+    tg::Vector{Float64}
+    r0::Vector{Float64}
+    r::Vector{Float64}                         # residuals in the order `eqi`
+    v::Vector{Float64}
+    J::Matrix{Float64}                         # the dense Jacobian's columns [y(-1), y, y(+1)], equations in the order `eqi`
+    pe::Vector{Int}                            # inverse of eqi
+    g1r::Vector{Int}
+    g1c::Vector{Int}
+    cols::Vector{Int}
+    I::Vector{Int}                             # triplets
+    K::Vector{Int}
+    V::Vector{Float64}
+    Y::Matrix{Float64}
+    res::Array{Float64,3}
+    klast::Vector{Int}
+    rptr::Vector{Int}
+    cval::Vector{Int}
+    nval::Vector{Float64}
+end
+
+function EPWork(m::Model, eqi::Vector{Int}, rows::Int, W::Int, P::Int, dimension::Int)
+    f, n = m.fns, m.n_endo
+    EPWork(zeros(3n), zeros(m.n_exo), _tmp(f.dyn_tmp[1]), _tmp(f.dyn_tmp[1] + f.dyn_tmp[2]), zeros(n), zeros(n), zeros(length(f.g1_rows)),
+           zeros(n, 3n), invperm(eqi), Vector{Int}(f.g1_rows), Vector{Int}(f.g1_cols), Int[], Int[], Int[], Float64[], zeros(rows, W), zeros(n, P, W),
+           zeros(Int, dimension), zeros(Int, dimension + 1), Int[], Float64[])
+end
+
 # ------------------------------------------------------------------------------------------------ the full tree
 mutable struct EPTree
     m::Model
@@ -418,6 +453,7 @@ mutable struct EPTree
     algo::Int                                  # 0: the full tree (ep_problem_0), 1: the sparse tree (ep_problem_1)
     hyb::Union{Nothing,Vector{Float64}}        # h_correction of the hybrid stochastic extended path (declaration order)
     eqi::Vector{Int}                           # M_.dynamic_mcp_equations_reordering (identity without complementarity conditions)
+    work::EPWork
 end
 
 function EPTree(m::Model, params, ss, Sigma_e, order::Int, periods::Int, nodes::Matrix{Float64}, weights::Vector{Float64};
@@ -459,181 +495,225 @@ function EPTree(m::Model, params, ss, Sigma_e, order::Int, periods::Int, nodes::
     end
     EPTree(m, Vector{Float64}(params), Vector{Float64}(ss), n, order, periods, pos, nodes, weights, nn, W, S, dimension, flat,
            findall(vec(L[:, 2:3])) .+ n, findall(vec(L[:, 1:2])), flat[1:nyp], flat[nyp+1:nyp+n], flat[nyp+n+1:nyp+n+nyf] .- n,
-           icA, upd_r, upd_y, sum(nn^i for i in 0:order), algo, hyb === nothing ? nothing : Vector{Float64}(hyb), eqi)
+           icA, upd_r, upd_y, sum(nn^i for i in 0:order), algo, hyb === nothing ? nothing : Vector{Float64}(hyb), eqi,
+           EPWork(m, eqi, n * (periods + 2), W, periods, dimension))
 end
 
-# ep_problem_0.m: residuals and Jacobian at the unknowns `y`. `endo_simul` is n x (periods+2), `x` is (periods+2) x n_exo.
-function _ep_problem0(T::EPTree, y::Vector{Float64}, endo_simul::Matrix{Float64}, x::Matrix{Float64})
-    m, n, order, P, nn, W = T.m, T.n, T.order, T.periods, T.nnodes, T.W
-    params, ss, nodes, weights = T.params, T.ss, T.nodes, T.weights
-    Y = repeat(vec(endo_simul), 1, W)
-    Y[T.upd_y] .= y
-    a1r, a1c, a1v = Int[], Int[], Float64[]
-    function put!(rows_, cols_, blk)
-        for ic in axes(blk, 2), ir in axes(blk, 1)
-            v = blk[ir, ic]
-            v == 0 && continue
-            push!(a1r, rows_[ir]); push!(a1c, cols_[ic]); push!(a1v, v)
+"Residuals (`w.r`) and, with `jac`, the Jacobian (`w.J`) of the dynamic model at `w.z`, `w.xi`; NaN where Julia's real arithmetic has no value."
+function _ep_node!(w::EPWork, m::Model, params, ss, eqi, jac::Bool)
+    f = m.fns
+    r0, n = w.r0, length(eqi)
+    fill!(r0, 0.0)
+    try
+        Base.invokelatest(f.dyn_resid_tt, w.tr, w.z, w.xi, params, ss)
+        Base.invokelatest(f.dyn_resid, w.tr, r0, w.z, w.xi, params, ss)
+    catch e
+        e isa DomainError || rethrow()
+        fill!(r0, NaN)
+    end
+    @inbounds for i in 1:n
+        w.r[i] = r0[eqi[i]]
+    end
+    jac || return nothing
+    v, J = w.v, w.J
+    fill!(v, 0.0)
+    try
+        Base.invokelatest(f.dyn_g1_tt, w.tg, w.z, w.xi, params, ss)
+        Base.invokelatest(f.dyn_g1, w.tg, v, w.z, w.xi, params, ss)
+    catch e
+        e isa DomainError || rethrow()
+        fill!(v, NaN)
+    end
+    fill!(J, 0.0)
+    @inbounds for k in eachindex(v)
+        w.g1c[k] > 3n || (J[w.pe[w.g1r[k]], w.g1c[k]] += v[k])
+    end
+    nothing
+end
+
+"`w.z[at+1:at+n] = Y[row+1:row+n, col]`, plus `h`."
+function _ep_take!(w::EPWork, at::Int, row::Int, col::Int, n::Int, h=nothing)
+    z, Y = w.z, w.Y
+    @inbounds for i in 1:n
+        z[at+i] = h === nothing ? Y[row+i, col] : Y[row+i, col] + h[i]
+    end
+end
+
+"The period's innovations: row `t` of `x`, or a node of the integration rule for the stochastic ones (`pos`)."
+function _ep_shocks!(w::EPWork, x::Matrix{Float64}, t::Int, pos=nothing, nodes=nothing, k::Int=0)
+    @inbounds for j in eachindex(w.xi)
+        w.xi[j] = x[t, j]
+    end
+    if pos !== nothing
+        @inbounds for (i, p) in enumerate(pos)
+            w.xi[p] = nodes[k, i]
         end
     end
-    res = zeros(n, P, W)
-    i_cols_p = collect(1:n); i_cols_s = n .+ collect(1:n); i_cols_f = 2n .+ collect(1:n)
-    i_rows = collect(1:n)
-    Ap, As, Af = copy(T.Ap0), copy(T.As0), copy(T.Af0)
-    n3 = 3n
-    eqi, hyb = T.eqi, T.hyb
-    evalz(z, xi) = (dynamic_resid(m, z, xi, params, ss)[eqi], dynamic_jac(m, z, xi, params, ss)[eqi, 1:n3])
+end
+
+"The columns of a block of the stacked Jacobian: `(indices, shift)` pairs one after the other."
+function _ep_cols!(w::EPWork, parts...)
+    empty!(w.cols)
+    for (c, s) in parts, j in c
+        push!(w.cols, j + s)
+    end
+    w.cols
+end
+
+"Adds `weight * J[:, jcols]` at the rows `row+1:row+n` and the columns `w.cols` (`before`: a product that underflows to zero is left out)."
+function _ep_put!(w::EPWork, row::Int, jcols::Vector{Int}, weight::Float64=1.0, before::Bool=false)
+    J, cols = w.J, w.cols
+    for (c, jc) in enumerate(jcols)
+        col = cols[c]
+        @inbounds for i in axes(J, 1)
+            v = J[i, jc]
+            before && (v = weight * v)
+            v == 0 && continue
+            push!(w.I, row + i); push!(w.K, col); push!(w.V, before ? v : weight * v)
+        end
+    end
+end
+
+"`sparse(I, K, V, dim, dim)` with the work arrays kept."
+function _ep_sparse(w::EPWork, dim::Int)
+    nz = length(w.V)
+    resize!(w.cval, nz); resize!(w.nval, nz)
+    SparseArrays.sparse!(w.I, w.K, w.V, dim, dim, +, w.klast, w.rptr, w.cval, w.nval)
+end
+
+# ep_problem_0.m: residuals and (with `jac`) Jacobian at the unknowns `y`. `endo_simul` is n x (periods+2), `x` is (periods+2) x n_exo.
+function _ep_problem0(T::EPTree, y::Vector{Float64}, endo_simul::Matrix{Float64}, x::Matrix{Float64}, jac::Bool=true)
+    m, n, order, P, nn, W, w = T.m, T.n, T.order, T.periods, T.nnodes, T.W, T.work
+    params, ss, nodes, weights, eqi, hyb = T.params, T.ss, T.nodes, T.weights, T.eqi, T.hyb
+    Y, res = w.Y, w.res
+    for j in 1:W
+        copyto!(view(Y, :, j), endo_simul)
+    end
+    Y[T.upd_y] .= y
+    empty!(w.I); empty!(w.K); empty!(w.V)
+    fill!(res, 0.0)
+    row = 0                                    # rows done
+    ap = as = af = 0                           # shifts of the column indices of y(-1), y, y(+1)
     for i in 1:order+1
         i_w_p = 1
-        for j in 1:nn^(i - 1)
-            innovation = copy(x)
-            i > 1 && (innovation[i+1, T.pos] = nodes[mod(j - 1, nn)+1, :])
-            if i <= order
-                for k in 1:nn
-                    zf = Y[i_cols_f, (j-1)*nn+k]
-                    hyb !== nothing && i == order && (zf = zf .+ hyb)
-                    z = vcat(Y[i_cols_p, i_w_p], Y[i_cols_s, j], zf)
-                    d1, jac = evalz(z, innovation[i+1, :])
-                    if i == 1
-                        put!(i_rows, vcat(As .- n, Af), weights[k] .* jac[:, T.i_cols_1])
-                    else
-                        put!(i_rows, vcat(Ap, As, Af), weights[k] .* jac[:, T.i_cols_j])
-                    end
-                    res[:, i, j] .+= weights[k] .* d1
-                    Af = Af .+ n
-                end
+        p0, s0, f0 = (i - 1) * n, i * n, (i + 1) * n
+        for j in 1:nn^(i-1)
+            if i > 1
+                _ep_shocks!(w, x, i + 1, T.pos, nodes, mod(j - 1, nn) + 1)
             else
-                z = vcat(Y[i_cols_p, i_w_p], Y[i_cols_s, j], Y[i_cols_f, j])
-                d1, jac = evalz(z, innovation[i+1, :])
-                if i == 1
-                    put!(i_rows, vcat(As .- n, Af), jac[:, T.i_cols_1])
-                else
-                    put!(i_rows, vcat(Ap, As, Af), jac[:, T.i_cols_j])
-                end
-                res[:, i, j] = d1
-                Af = Af .+ n
+                _ep_shocks!(w, x, i + 1)
             end
-            i_rows = i_rows .+ n
+            for k in 1:(i <= order ? nn : 1)
+                tree = i <= order
+                _ep_take!(w, 0, p0, i_w_p, n)
+                _ep_take!(w, n, s0, j, n)
+                _ep_take!(w, 2n, f0, tree ? (j - 1) * nn + k : j, n, hyb !== nothing && tree && i == order ? hyb : nothing)
+                _ep_node!(w, m, params, ss, eqi, jac)
+                wk = tree ? weights[k] : 1.0
+                if jac
+                    if i == 1
+                        _ep_cols!(w, (T.As0, as - n), (T.Af0, af)); _ep_put!(w, row, T.i_cols_1, wk, tree)
+                    else
+                        _ep_cols!(w, (T.Ap0, ap), (T.As0, as), (T.Af0, af)); _ep_put!(w, row, T.i_cols_j, wk, tree)
+                    end
+                end
+                @inbounds for e in 1:n
+                    res[e, i, j] = tree ? res[e, i, j] + wk * w.r[e] : w.r[e]
+                end
+                af += n
+            end
+            row += n
             mod(j, nn) == 0 && (i_w_p += 1)
             if i > 1
-                mod(j, nn) == 0 && (Ap = Ap .+ n)
-                As = As .+ n
+                mod(j, nn) == 0 && (ap += n)
+                as += n
             end
         end
-        i_cols_p = i_cols_p .+ n; i_cols_s = i_cols_s .+ n; i_cols_f = i_cols_f .+ n
     end
-    a2r, a2c, a2v = Int[], Int[], Float64[]
+    _ep_tail!(T, x, jac, order, row, n * T.S)
+    vec(res)[T.upd_r], jac ? _ep_sparse(w, T.dimension) : nothing
+end
+
+"The periods after the tree has stopped branching: every world goes on by itself."
+function _ep_tail!(T::EPTree, x::Matrix{Float64}, jac::Bool, order::Int, row::Int, col::Int)
+    m, n, P, W, w = T.m, T.n, T.periods, T.W, T.work
     for j in 1:W
-        i_rows_y = collect(1:n3) .+ (order + 1) * n
-        offset_c = n * (T.S + j - 1)
-        offset_r = (j - 1) * n
+        offset_c, offset_r = col + (j - 1) * n, row + (j - 1) * n
         for i in order+2:P
-            d1, jac = evalz(Y[i_rows_y, j], x[i+1, :])
-            sub = i == P ? jac[:, T.i_cols_T] : jac[:, T.i_cols_j]
-            for ic in axes(sub, 2), ir in axes(sub, 1)
-                v = sub[ir, ic]
-                v == 0 && continue
-                push!(a2r, offset_r + ir); push!(a2c, offset_c + T.icA[ic]); push!(a2v, v)
+            _ep_take!(w, 0, (i - 1) * n, j, 3n)
+            _ep_shocks!(w, x, i + 1)
+            _ep_node!(w, m, T.params, T.ss, T.eqi, jac)
+            if jac
+                _ep_cols!(w, (T.icA, offset_c))
+                _ep_put!(w, offset_r, i == P ? T.i_cols_T : T.i_cols_j)
             end
-            res[:, i, j] = d1
-            i_rows_y = i_rows_y .+ n
+            @inbounds for e in 1:n
+                w.res[e, i, j] = w.r[e]
+            end
             offset_c += W * n
             offset_r += W * n
         end
     end
-    A1 = sparse(a1r, a1c, a1v, n * T.nblocks1, T.dimension)
-    A2 = sparse(a2r, a2c, a2v, n * (P - order - 1) * W, T.dimension)
-    vec(res)[T.upd_r], vcat(A1, A2)
 end
 
 # ep_problem_1.m: the sparse tree (after the first period one extra world per node of the first `order` periods). `endo_simul` is
 # n x (periods+2) (its first column is the initial condition), `x` is (periods+2) x n_exo.
-function _ep_problem1(T::EPTree, y::Vector{Float64}, endo_simul::Matrix{Float64}, x::Matrix{Float64})
-    m, n, order, P, N, W = T.m, T.n, T.order, T.periods, T.nnodes, T.W
+function _ep_problem1(T::EPTree, y::Vector{Float64}, endo_simul::Matrix{Float64}, x::Matrix{Float64}, jac::Bool=true)
+    m, n, order, P, N, W, w = T.m, T.n, T.order, T.periods, T.nnodes, T.W, T.work
     params, ss, nodes, weights, hyb, eqi, pos = T.params, T.ss, T.nodes, T.weights, T.hyb, T.eqi, T.pos
-    Y = zeros(n * (P + 2), W)
-    Y[1:n, 1] = endo_simul[:, 1]
+    Y, res = w.Y, w.res
+    fill!(Y, 0.0)
+    Y[1:n, 1] = view(endo_simul, :, 1)
     Y[end-n+1:end, :] .= ss
     Y[T.upd_y] .= y
-    n3 = 3n
-    evalz(z, xi) = (dynamic_resid(m, z, xi, params, ss)[eqi], dynamic_jac(m, z, xi, params, ss)[eqi, 1:n3])
-    a1r, a1c, a1v = Int[], Int[], Float64[]
-    function put!(rows_, cols_, blk, w=1.0)
-        for ic in axes(blk, 2), ir in axes(blk, 1)
-            v = blk[ir, ic]
-            v == 0 && continue
-            push!(a1r, rows_[ir]); push!(a1c, cols_[ic]); push!(a1v, w * v)
-        end
-    end
-    res = zeros(n, P, W)
-    i_rows = collect(1:n)
-    i_cols_p = collect(1:n); i_cols_s = n .+ collect(1:n); i_cols_f = 2n .+ collect(1:n)
-    As = copy(T.As0)
-    offset_r0 = 0
+    empty!(w.I); empty!(w.K); empty!(w.V)
+    fill!(res, 0.0)
+    row, as = 0, 0
     for i in 1:order+1
+        p0, s0, f0 = (i - 1) * n, i * n, (i + 1) * n
         for j in 1:(1+(N-1)*(i-1))
-            innovation = copy(x)
             if i <= order && j == 1
                 for k in 1:N
-                    Ap = i >= 2 ? T.Ap0 .+ n * (i - 2 + (N - 1) * ((i - 2) * (i - 3) ÷ 2)) : Int[]
-                    Af = k == 1 ? T.Af0 .+ n * (i - 1 + (N - 1) * (i * (i - 1) ÷ 2)) :
-                                  T.Af0 .+ n * (i - 1 + (N - 1) * (i * (i - 1) ÷ 2) + (i - 1) * (N - 1) + k - 1)
-                    i > 1 && (innovation[i+1, pos] = nodes[k, :])
-                    k1 = k == 1 ? 1 : (N - 1) * (i - 1) + k
-                    zf = Y[i_cols_f, k1]
-                    hyb !== nothing && (k > 1 || i == order) && (zf = zf .+ hyb)
-                    z = vcat(Y[i_cols_p, 1], Y[i_cols_s, 1], zf)
-                    d1, jac = evalz(z, innovation[i+1, :])
-                    if i == 1
-                        put!(i_rows, vcat(As .- n, Af), jac[:, T.i_cols_1], weights[k])
-                    else
-                        put!(i_rows, vcat(Ap, As, Af), jac[:, T.i_cols_j], weights[k])
+                    ap = n * (i - 2 + (N - 1) * ((i - 2) * (i - 3) ÷ 2))
+                    af = k == 1 ? n * (i - 1 + (N - 1) * (i * (i - 1) ÷ 2)) : n * (i - 1 + (N - 1) * (i * (i - 1) ÷ 2) + (i - 1) * (N - 1) + k - 1)
+                    i > 1 ? _ep_shocks!(w, x, i + 1, pos, nodes, k) : _ep_shocks!(w, x, i + 1)
+                    _ep_take!(w, 0, p0, 1, n)
+                    _ep_take!(w, n, s0, 1, n)
+                    _ep_take!(w, 2n, f0, k == 1 ? 1 : (N - 1) * (i - 1) + k, n, hyb !== nothing && (k > 1 || i == order) ? hyb : nothing)
+                    _ep_node!(w, m, params, ss, eqi, jac)
+                    if jac
+                        if i == 1
+                            _ep_cols!(w, (T.As0, as - n), (T.Af0, af)); _ep_put!(w, row, T.i_cols_1, weights[k])
+                        else
+                            _ep_cols!(w, (T.Ap0, ap), (T.As0, as), (T.Af0, af)); _ep_put!(w, row, T.i_cols_j, weights[k])
+                        end
                     end
-                    res[:, i, 1] .+= weights[k] .* d1
+                    @inbounds for e in 1:n
+                        res[e, i, 1] += weights[k] * w.r[e]
+                    end
                 end
-            elseif j > 1 + (N - 1) * (i - 2)
-                Ap = T.Ap0 .+ n * (i - 2 + (N - 1) * ((i - 2) * (i - 3) ÷ 2))
-                Af = T.Af0 .+ n * (i + (N - 1) * (i * (i - 1) ÷ 2) + j - 2)
-                k = j - (N - 1) * (i - 2)
-                innovation[i+1, pos] = nodes[k, :]
-                z = vcat(Y[i_cols_p, 1], Y[i_cols_s, j], Y[i_cols_f, j])
-                d1, jac = evalz(z, innovation[i+1, :])
-                put!(i_rows, vcat(Ap, As, Af), jac[:, T.i_cols_j])
-                res[:, i, j] = d1
             else
-                Ap = T.Ap0 .+ n * (i - 2 + (N - 1) * ((i - 2) * (i - 3) ÷ 2) + j - 1)
-                Af = T.Af0 .+ n * (i + (N - 1) * (i * (i - 1) ÷ 2) + j - 2)
-                z = vcat(Y[i_cols_p, j], Y[i_cols_s, j], Y[i_cols_f, j])
-                d1, jac = evalz(z, innovation[i+1, :])
-                put!(i_rows, vcat(Ap, As, Af), jac[:, T.i_cols_j])
-                res[:, i, j] = d1
+                branch = j > 1 + (N - 1) * (i - 2)
+                ap = n * (i - 2 + (N - 1) * ((i - 2) * (i - 3) ÷ 2) + (branch ? 0 : j - 1))
+                af = n * (i + (N - 1) * (i * (i - 1) ÷ 2) + j - 2)
+                branch ? _ep_shocks!(w, x, i + 1, pos, nodes, j - (N - 1) * (i - 2)) : _ep_shocks!(w, x, i + 1)
+                _ep_take!(w, 0, p0, branch ? 1 : j, n)
+                _ep_take!(w, n, s0, j, n)
+                _ep_take!(w, 2n, f0, j, n)
+                _ep_node!(w, m, params, ss, eqi, jac)
+                if jac
+                    _ep_cols!(w, (T.Ap0, ap), (T.As0, as), (T.Af0, af)); _ep_put!(w, row, T.i_cols_j)
+                end
+                @inbounds for e in 1:n
+                    res[e, i, j] = w.r[e]
+                end
             end
-            i_rows = i_rows .+ n
-            i > 1 && (As = As .+ n)
-            offset_r0 += n
-        end
-        i_cols_p = i_cols_p .+ n; i_cols_s = i_cols_s .+ n; i_cols_f = i_cols_f .+ n
-    end
-    for j in 1:W
-        i_rows_y = collect(1:n3) .+ (order + 1) * n
-        offset_c = n * (order + (N - 1) * ((order - 1) * order ÷ 2) + j - 1)
-        offset_r = offset_r0 + (j - 1) * n
-        for i in order+2:P
-            d1, jac = evalz(Y[i_rows_y, j], x[i+1, :])
-            sub = i < P ? jac[:, T.i_cols_j] : jac[:, T.i_cols_T]
-            for ic in axes(sub, 2), ir in axes(sub, 1)
-                v = sub[ir, ic]
-                v == 0 && continue
-                push!(a1r, offset_r + ir); push!(a1c, offset_c + T.icA[ic]); push!(a1v, v)
-            end
-            res[:, i, j] = d1
-            i_rows_y = i_rows_y .+ n
-            offset_c += W * n
-            offset_r += W * n
+            row += n
+            i > 1 && (as += n)
         end
     end
-    A = sparse(a1r, a1c, a1v, T.dimension, T.dimension)
-    vec(res)[T.upd_r], A
+    _ep_tail!(T, x, jac, order, row, n * (order + (N - 1) * ((order - 1) * order ÷ 2)))
+    vec(res)[T.upd_r], jac ? _ep_sparse(w, T.dimension) : nothing
 end
 
 "solve_stochastic_perfect_foresight_model_0.m: `(errorflag, endo_simul, y)`; only the second column of `endo_simul` is updated."
@@ -641,8 +721,8 @@ function _ep_solve_tree(T::EPTree, endo_simul::Matrix{Float64}, exo::Matrix{Floa
     n = T.n
     y === nothing && (y = repeat(T.ss, T.dimension ÷ n))
     tolf, tolx = o["dynatol.f"], o["dynatol.x"]
-    fun = T.algo == 0 ? (z -> _ep_problem0(T, z, endo_simul, exo)) : (z -> _ep_problem1(T, z, endo_simul, exo))
-    f0 = _ep_safe(z -> fun(z)[1], y)
+    fun = T.algo == 0 ? ((z, jac=true) -> _ep_problem0(T, z, endo_simul, exo, jac)) : ((z, jac=true) -> _ep_problem1(T, z, endo_simul, exo, jac))
+    f0 = _ep_safe(z -> fun(z, false)[1], y)
     ynew, err = y, true
     if f0 !== nothing && all(isfinite, f0) && maximum(abs, f0) < tolf
         err = false
