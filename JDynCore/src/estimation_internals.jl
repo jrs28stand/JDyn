@@ -177,13 +177,20 @@ function _prior_posterior_function!(ws, st)
     nothing
 end
 
-function set_all_parameters_value(ws, est, th)
+function set_all_parameters_value(ws, est, th; M=ws.M_)
     # set_all_parameters.m: M_ as it is now (a shocks block after the estimation counts), with the estimated elements replaced
     m, g = ws.model, est.groups
-    M = clone(ws.M_)
-    C = copy(declared_correlation_matrix(m))
-    Q, H, CME = _covariances(est, th; Sigma_e=m.Sigma_e, Corr=C, H0=me_H(m, est.varobs), CorrME=me_corr_matrix(m, est.varobs))
-    M.params = _col(model_params(est, th))
+    M = clone(M)
+    pp = length(est.varobs)
+    mat(k, n, other) = (x = haskey(M, k) ? farr(M[k]) : zeros(0, 0); size(x) == (n, n) ? Matrix{Float64}(x) : other())      # M_.H is the scalar 0 without measurement errors
+    C = mat("Correlation_matrix", m.n_exo, () -> copy(declared_correlation_matrix(m)))
+    Q, H, CME = _covariances(est, th; Sigma_e=mat("Sigma_e", m.n_exo, () -> copy(m.Sigma_e)), Corr=C, H0=mat("H", pp, () -> zeros(pp, pp)),
+                             CorrME=mat("Correlation_matrix_ME", pp, () -> Matrix{Float64}(I, pp, pp)))
+    p = Float64.(vec(farr(M["params"])))
+    for (i, (_, k, _)) in enumerate(g.p)
+        p[k] = th[est.n-length(g.p)+i]
+    end
+    M.params = _col(p)
     if !isempty(g.vx) || !isempty(g.cx)
         for (i, (_, (k1, k2), _)) in enumerate(g.cx)
             C[k1, k2] = C[k2, k1] = th[length(g.vx)+length(g.vn)+i]
@@ -271,19 +278,35 @@ function _register_estimation_internals!()
         est = _pp_est(ws)
         th = Float64.(vec(farr(a[1])))
         length(th) == est.n || merr("set_all_parameters: xparam1 has $(length(th)) elements, the estimated parameters are $(est.n)")
-        M = a[3]
-        Q, H, CME = _covariances(est, th)
-        M.params = _col(model_params(est, th))
-        M.Sigma_e = Matrix{Float64}(Q)
-        M.H = Matrix{Float64}(H)
-        M.Correlation_matrix_ME = Matrix{Float64}(CME)
-        C = copy(declared_correlation_matrix(ws.model))
-        Cs = _corr(Q)
-        for (_, (k1, k2), _) in est.groups.cx
-            C[k1, k2] = C[k2, k1] = Cs[k1, k2]
+        set_all_parameters_value(ws, est, th; M=a[3])
+    end
+    # accessors/get_smooth.m, get_update.m: columns of oo_.SmoothedVariables (or oo_.SmoothedShocks) and oo_.UpdatedVariables
+    for (fn, fields) in (("get_smooth", ("SmoothedShocks", "SmoothedVariables")), ("get_update", ("UpdatedVariables",)))
+        bi!(fn) do I, a, nout
+            oo = _pfo_ws(I).oo_
+            isempty(a) && merr("$fn: not enough input arguments")
+            cols = map(a) do v
+                v isa AbstractString || merr("$fn: the arguments must be variable names")
+                k = findfirst(f -> haskey(oo, f) && haskey(oo[f], v) && !(oo[f][v] isa MStruct), fields)
+                k === nothing && merr("$fn: $v is not among the stored results")
+                vec(farr(oo[fields[k]][v]))
+            end
+            reduce(hcat, cols)
         end
-        M.Correlation_matrix = C
-        M
+    end
+    bi!("evaluate_prior") do I, a, nout
+        # [ldens, parameters] = evaluate_prior(parameters, M_, estim_params_, oo_, options_, bayestopt_)
+        ws = _pfo_ws(I)
+        est = _pp_est(ws)
+        x = isempty(a) ? "posterior mode" : a[1]
+        th = if x isa AbstractString
+            x in ("posterior mode", "posterior mean", "posterior median") ? _theta_from_oo(est, ws.oo_, replace(x, " " => "_")) :
+            x == "prior mode" ? prior_mode(est.prior) : x == "prior mean" ? copy(est.prior.p1) : merr("evaluate_prior: wrong argument")
+        else
+            Float64.(vec(farr(x)))
+        end
+        length(th) == est.n || merr("evaluate_prior: the vector has $(length(th)) elements, the estimated parameters are $(est.n)")
+        nout > 1 ? Any[logpdf(est.prior, th), _col(th)] : logpdf(est.prior, th)
     end
     bi!("set_parameters_locally") do I, a, nout
         # M_ = set_parameters_locally(M_, xparam1): uses the Dynare global estim_params_ (src/posterior_draws.jl)

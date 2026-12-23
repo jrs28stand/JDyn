@@ -1344,9 +1344,10 @@ function _run_in_place_!(ws, st, nss, shocks, rng)
     end
     if kind in _PLOT_STATEMENT_KINDS && _figs_on(ws)       # decompositions and occbin_graph: only run for their figures (src/plots_hooks.jl)
         Base.invokelatest(_plot_statement!, ws, kind, st)
-        kind == "initial_condition_decomposition" && Base.invokelatest(_p2_statement!, ws, kind, st)
+        kind in _P2_KINDS && Base.invokelatest(_p2_statement!, ws, kind, st)       # what the command leaves in oo_, as without figures
         return
     end
+    kind == "squeeze_shock_decomposition" && return Base.invokelatest(_p2_statement!, ws, kind, st)
     kind in COMPUTE_KINDS || return
     _model_to_M!(ws)
     if kind == "steady"
