@@ -41,19 +41,47 @@ end
 _ep_finite(x::AbstractArray) = all(isfinite, x)
 _ep_finite(x::SparseMatrixCSC) = all(isfinite, nonzeros(x))
 
-function _ep_solve(A::SparseMatrixCSC, b::AbstractVector)
+"The last sparse factorisation of a search: its symbolic analysis serves the next matrix with the same pattern (UMFPACK's analysis depends on nothing else)."
+mutable struct EPFactor
+    F::Union{Nothing,SparseArrays.UMFPACK.UmfpackLU{Float64,Int}}
+    x::Vector{Float64}
+    a::Vector{Float64}                         # work vectors of the dogleg
+    b::Vector{Float64}
+end
+EPFactor() = EPFactor(nothing, Float64[], Float64[], Float64[])
+
+function _ep_same_pattern(F, A::SparseMatrixCSC)
+    cp, rv = SparseArrays.getcolptr(A), rowvals(A)
+    (F.m == size(A, 1) && F.n == size(A, 2) && length(F.colptr) == length(cp) && length(F.rowval) == length(rv)) || return false
+    @inbounds for i in eachindex(cp); F.colptr[i] == cp[i] - 1 || return false; end
+    @inbounds for i in eachindex(rv); F.rowval[i] == rv[i] - 1 || return false; end
+    true
+end
+
+"`A \\ b` (NaN for a singular matrix); the result is the work vector `fac.x`."
+function _ep_solve(fac::EPFactor, A::SparseMatrixCSC, b::Vector{Float64})
+    resize!(fac.x, length(b))
     try
-        F = lu(A)
-        return F \ b
+        F = fac.F
+        if F !== nothing && _ep_same_pattern(F, A)
+            copyto!(F.nzval, nonzeros(A))
+            lu!(F)
+        else
+            fac.F = nothing
+            fac.F = F = lu(A)
+        end
+        ldiv!(fac.x, F, b)
     catch e
         e isa Union{LinearAlgebra.SingularException,ZeroPivotException,ArgumentError} || rethrow()
-        return fill(NaN, length(b))
+        fac.F = nothing
+        fill!(fac.x, NaN)
     end
+    fac.x
 end
 
 "The dogleg of trust_region.m (sparse Jacobian `r`)."
-function _ep_dogleg(r::SparseMatrixCSC, b::Vector{Float64}, d::Vector{Float64}, delta::Float64)
-    x = _ep_solve(r, b)
+function _ep_dogleg(fac::EPFactor, r::SparseMatrixCSC, b::Vector{Float64}, d::Vector{Float64}, delta::Float64)
+    x = _ep_solve(fac, r, b)
     qnorm = _vnorm(d .* x)
     qnorm <= delta && return x
     s = (r' * b) ./ d
@@ -83,10 +111,11 @@ end
 _ep_safe(f, x) = try f(x) catch e; e isa Union{DomainError,OverflowError,LinearAlgebra.SingularException} ? nothing : rethrow() end
 
 """
-matlab/optimization/trust_region.m (`solve_algo = 9`) on the whole system; `fun(x, jac=true)` returns `(residuals, sparse Jacobian)` (fresh
-arrays), without the Jacobian for `jac=false`. The Jacobian of a point is computed once, when the search moves there. Returns `(x, errorflag)`.
+matlab/optimization/trust_region.m (`solve_algo = 9`) on the whole system; `fun(x, jac=true)` returns `(residuals, sparse Jacobian)`,
+without the Jacobian for `jac=false`; the residuals are a fresh array, the Jacobian may be the same storage each time. The Jacobian of a
+point is computed once, when the search moves there. Returns `(x, errorflag)`.
 """
-function _ep_trust_region(fun, x0::Vector{Float64}, tolf, tolx, maxiter, factor=1.0)
+function _ep_trust_region(fun, x0::Vector{Float64}, tolf, tolx, maxiter, factor=1.0; fac::EPFactor=EPFactor())
     radiusfactor, actualreductionthreshold, relativereductionthreshold = 0.5, 0.001, 0.1
     EPS = eps(Float64)
     x = copy(x0)
@@ -111,7 +140,7 @@ function _ep_trust_region(fun, x0::Vector{Float64}, tolf, tolx, maxiter, factor=
             fjacnorm_ = max.(0.1 .* fjacnorm_, fjacnorm)
             xnorm = _vnorm(fjacnorm_ .* x)
         end
-        p = _ep_dogleg(fjac, fval, fjacnorm_, delta)
+        p = _ep_dogleg(fac, fjac, fval, fjacnorm_, delta)
         pnorm = _vnorm(fjacnorm_ .* p)
         xx = x .- p
         xold = copy(x)
@@ -176,7 +205,8 @@ function _ep_trust_region(fun, x0::Vector{Float64}, tolf, tolx, maxiter, factor=
         fjac0 = fjac
         r2 = _ep_safe(fun, x)
         if r2 === nothing || !_ep_finite(r2[2])
-            x = xold; fjac = fjac0
+            x = xold
+            fjac = r2 !== nothing && r2[2] === fjac0 || r2 === nothing ? fun(x)[2] : fjac0       # shared storage: evaluated again
             delta *= radiusfactor
             continue
         end
@@ -416,13 +446,17 @@ mutable struct EPWork
     rptr::Vector{Int}
     cval::Vector{Int}
     nval::Vector{Float64}
+    cp::Vector{Int}                            # the sparse Jacobian's own arrays (one Jacobian is alive at a time)
+    rv::Vector{Int}
+    nz::Vector{Float64}
+    fac::EPFactor
 end
 
 function EPWork(m::Model, eqi::Vector{Int}, rows::Int, W::Int, P::Int, dimension::Int)
     f, n = m.fns, m.n_endo
     EPWork(zeros(3n), zeros(m.n_exo), _tmp(f.dyn_tmp[1]), _tmp(f.dyn_tmp[1] + f.dyn_tmp[2]), zeros(n), zeros(n), zeros(length(f.g1_rows)),
            zeros(n, 3n), invperm(eqi), Vector{Int}(f.g1_rows), Vector{Int}(f.g1_cols), Int[], Int[], Int[], Float64[], zeros(rows, W), zeros(n, P, W),
-           zeros(Int, dimension), zeros(Int, dimension + 1), Int[], Float64[])
+           zeros(Int, dimension), zeros(Int, dimension + 1), Int[], Float64[], Int[], Int[], Float64[], EPFactor())
 end
 
 # ------------------------------------------------------------------------------------------------ the full tree
@@ -578,7 +612,8 @@ end
 function _ep_sparse(w::EPWork, dim::Int)
     nz = length(w.V)
     resize!(w.cval, nz); resize!(w.nval, nz)
-    SparseArrays.sparse!(w.I, w.K, w.V, dim, dim, +, w.klast, w.rptr, w.cval, w.nval)
+    resize!(w.cp, dim + 1)
+    SparseArrays.sparse!(w.I, w.K, w.V, dim, dim, +, w.klast, w.rptr, w.cval, w.nval, w.cp, w.rv, w.nz)
 end
 
 # ep_problem_0.m: residuals and (with `jac`) Jacobian at the unknowns `y`. `endo_simul` is n x (periods+2), `x` is (periods+2) x n_exo.
@@ -727,7 +762,7 @@ function _ep_solve_tree(T::EPTree, endo_simul::Matrix{Float64}, exo::Matrix{Floa
     if f0 !== nothing && all(isfinite, f0) && maximum(abs, f0) < tolf
         err = false
     else
-        ynew, err = _ep_trust_region(fun, copy(y), tolf, tolx, maxit, get(o, "trust_region_initial_step_bound_factor", 1.0))
+        ynew, err = _ep_trust_region(fun, copy(y), tolf, tolx, maxit, get(o, "trust_region_initial_step_bound_factor", 1.0); fac=T.work.fac)
     end
     out = copy(endo_simul)
     out[:, 2] = ynew[1:n]
