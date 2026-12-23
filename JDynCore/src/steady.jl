@@ -752,6 +752,19 @@ function _solve_static(m::Model, y0, x, params; tolf=DYNARE_TOLF, tolx=eps(Float
             throw(SteadyStateError("steady state not found with solve_algo=10 (lmmcp reports an error: Impossible to find the steady state)"))
         return z
     end
+    if !isempty(m.raw) && _pf_model_is_linear(m)
+        # evaluate_steady_state.m, model(linear): one Newton step from the starting point whatever solve_algo is, the least-squares one when the
+        # static Jacobian is singular (unit roots: the variables they leave free stay where they are)
+        r = f(y0)
+        all(isfinite, r) || throw(SteadyStateError("STEADY: numerical initial values or parameters incompatible with the equation(s) $(findall(!isfinite, r)). Check whether your model is truly linear."))
+        maximum(abs, r; init=0.0) > 1e-12 || return y0
+        J = jac(y0)
+        all(isfinite, J) || throw(SteadyStateError("STEADY: the static Jacobian of the linear model contains Inf or NaN"))
+        Jd = Matrix{Float64}(J)
+        ys = y0 - (octave_exact() && osparse_available() ? vec(osparse_mldivide(SparseArrays.sparse(Jd), r)) : _rcond(Jd) > eps() ? Jd \ r : _octave_pinv(Jd) * r)
+        maximum(abs, f(ys)) > 1e-6 && throw(_steady_search_failed(m, ys, x, params, "the linear model has no steady state"))
+        return ys
+    end
     if algo != 4 || asis
         # Dynare's solvers as they are (dynare_solve.m's dispatch on solve_algo): no polishing, no fallback (an explicit solve_algo is the user's request)
         fs(y) = try; f(y); catch e; e isa DomainError ? fill(NaN, length(y)) : rethrow(); end

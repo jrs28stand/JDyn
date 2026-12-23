@@ -69,7 +69,7 @@ _truthy(v) = v === true || (v isa Real && v != 0)
 "Names listed in an option (`irf_shocks = (e u)`), whichever way the preprocessor wrote them."
 function _name_list(v)
     v === nothing && return String[]
-    v isa AbstractDict && return _name_list(get(v, "symbol_list", nothing))
+    (v isa AbstractDict || v isa MStruct) && return _name_list(get(v, "symbol_list", nothing))
     v isa AbstractString && return String.(split(replace(v, r"[(),]" => " ")))
     String[x isa AbstractString ? x : string(x) for x in v]
 end

@@ -65,7 +65,7 @@ function build_M(m::Model)
     M = MStruct()
     info = m.raw["model_info"]
     M.fname = m.name
-    M.dname = m.name
+    M.dname = dname(m)
     M.endo_names = _cellcol(m.endo_names)
     M.exo_names = _cellcol(m.exo_names)
     M.param_names = _cellcol(m.param_names)
@@ -116,12 +116,20 @@ function build_M(m::Model)
     _semi_into_M!(M, m)                     # M_.var, M_.pac, ... (src/pac.jl)
     M
 end
-"M_.H and M_.Correlation_matrix_ME as Dynare stores them: without measurement errors the 1x1 `0` and `1` (modfile.cc's defaults)."
-_me_export(m) = _me_export(m, me_H(m, m.varobs), me_corr_matrix(m, m.varobs))
-function _me_export(m, H, C; estimated=false)
-    declared = estimated || !isempty(m.measurement_errors) || !isempty(me_offdiag(m)) || !isempty(me_corr_entries(m)) || any(!iszero, H)
-    declared && !isempty(H) ? (Matrix{Float64}(H), Matrix{Float64}(C)) : (zeros(1, 1), ones(1, 1))
+"""
+M_.H and M_.Correlation_matrix_ME as Dynare stores them: the 1x1 `0` and `1` (modfile.cc's defaults) unless a `shocks` block of the file calibrates a
+measurement error (wherever it stands) or an estimation or a MATLAB line has set one.
+"""
+function _me_export(m)
+    H = me_H(m, m.varobs); C = me_corr_matrix(m, m.varobs)
+    declared = !isempty(m.measurement_errors) || !isempty(me_offdiag(m)) || !isempty(me_corr_entries(m)) || any(m.statements) do st
+        get(st, "statementName", "") == "shocks" && any(d -> !haskey(m.ix, d["name"]), Iterators.flatten(get_or(st, k, []) for k in ("variance", "stderr", "covariance", "correlation")))
+    end
+    (isempty(H) || !declared) && return zeros(1, 1), ones(1, 1)
+    H, C
 end
+"The measurement-error covariance matrix in M_.H, or `nothing` for the scalar `0` of a model without measurement errors."
+_me_of(ws) = (H = get(ws.M_, "H", nothing); H isa Real && (H = fill(Float64(H), 1, 1)); H isa AbstractMatrix && size(H, 1) == size(H, 2) == length(ws.model.varobs) ? Matrix{Float64}(H) : nothing)
 _corr(S) = (d = sqrt.(diag(S)); [d[i] > 0 && d[j] > 0 ? S[i, j] / (d[i] * d[j]) : (i == j ? 1.0 : 0.0) for i in axes(S, 1), j in axes(S, 2)])
 
 # ---------------------------------------------------------------------- options_
@@ -231,17 +239,19 @@ function _sync_model!(ws)
         ws.M_.Sigma_e = copy(m.Sigma_e)
     end
     ws.M_.Correlation_matrix = copy(declared_correlation_matrix(m))
-    if !haskey(ws.state, :H)                      # no estimation has set the measurement-error covariance
-        ws.M_.H, ws.M_.Correlation_matrix_ME = _me_export(m)
-    end
+    # M_.H edited in the workspace since the last command: into the model
+    H = _me_of(ws)
+    H === nothing || !haskey(ws.state, :H) || isequal(H, ws.state[:H]) || isequal(H, me_H(m, m.varobs)) || set_me_H!(m, H)
+    ws.M_.H, ws.M_.Correlation_matrix_ME = _me_export(m)
     _mark_synced!(ws)
     m
 end
-_mark_synced!(ws) = (ws.state[:params] = copy(ws.model.params); ws.state[:Sigma_e] = copy(ws.model.Sigma_e); ws)
+_mark_synced!(ws) = (ws.state[:params] = copy(ws.model.params); ws.state[:Sigma_e] = copy(ws.model.Sigma_e); ws.state[:H] = me_H(ws.model, ws.model.varobs); ws)
 "While a .mod file runs, the model is the source of truth (MATLAB lines write it): copy it into M_."
 function _model_to_M!(ws)
     ws.M_.params = _col(ws.model.params)
     ws.M_.Sigma_e = copy(ws.model.Sigma_e)
+    ws.M_.H, ws.M_.Correlation_matrix_ME = _me_export(ws.model)
     _mark_synced!(ws)
 end
 
@@ -675,11 +685,11 @@ function _stoch_simul(ws, m, oo, var_list, shocks, rng)
         U = isempty(iv) ? zeros(0, 0) : octave_exact() ? ochol(m.Sigma_e[iv, iv]) : Matrix(cholesky(Symmetric(m.Sigma_e[iv, iv])).U)
         # stoch_simul.m: the simulation starts from M_.endo_histval (histval), else from the steady state
         h = ws.M_.endo_histval
-        y0 = isempty(h) ? nothing : (_optb(ws, "loglinear", false) ? log.(vec(h[:, end])) : vec(h[:, end]))
+        y0 = isempty(h) ? nothing : (_optb(ws, "loglinear", false) ? _log_histval(m, vec(h[:, end])) : vec(h[:, end]))
         io = nothing
         if nrep > 1 && haskey(ws.state, :modfile)
             fn = splitext(basename(ws.state[:modfile]))[1]
-            od = joinpath(dirname(ws.state[:modfile]), fn, "Output"); mkpath(od)
+            od = joinpath(dirname(ws.state[:modfile]), dname(m), "Output"); mkpath(od)
             io = open(joinpath(od, fn * "_simul"), "w")
         end
         yfirst = nothing; ex = nothing
@@ -1291,8 +1301,6 @@ function _dynare(modfile::AbstractString, @nospecialize(output), @nospecialize(s
     ws.M_.endo_histval = h
     h_x === nothing || (ws.M_.exo_histval = h_x)
     osr_s === nothing || haskey(ws.M_, "osr") || (ws.M_.osr = osr_s)
-    haskey(ws.state, :CME) && (ws.M_.Correlation_matrix_ME = ws.state[:CME])
-    haskey(ws.state, :H) && (ws.M_.H = ws.state[:H])           # the measurement-error covariance estimation left (results_estimation.jl)
     _mark_synced!(ws)
     # Dynare writes <fname>/Output/<fname>_results.mat; not while precompiling (the fixture lives in the package source)
     _json_dir === nothing && (try; save_results_mat(dirname(abspath(modfile)), splitext(basename(modfile))[1], ws.M_, ws.oo_, ws.options_); catch e; @debug "results.mat not written" e; end)
@@ -1410,9 +1418,10 @@ function _run_in_place_!(ws, st, nss, shocks, rng)
     end
     if kind in _PLOT_STATEMENT_KINDS && _figs_on(ws)       # decompositions and occbin_graph: only run for their figures (src/plots_hooks.jl)
         Base.invokelatest(_plot_statement!, ws, kind, st)
-        kind == "initial_condition_decomposition" && Base.invokelatest(_p2_statement!, ws, kind, st)
+        kind in _P2_KINDS && Base.invokelatest(_p2_statement!, ws, kind, st)       # what the command leaves in oo_, as without figures
         return
     end
+    kind == "squeeze_shock_decomposition" && return Base.invokelatest(_p2_statement!, ws, kind, st)
     kind in COMPUTE_KINDS || return
     _model_to_M!(ws)
     if kind == "steady"

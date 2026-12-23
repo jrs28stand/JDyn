@@ -77,7 +77,7 @@ end
 
 # ---------------------------------------------------------------------------------------------------- MH files
 "Directory of the MH files: `<mod dir>/<fname>/metropolis`."
-mh_directory(m::Model) = joinpath(m.mod_dir, m.name, "metropolis")
+mh_directory(m::Model) = output_folder(m, "metropolis")
 
 "Octave's generator state vectors of one chain (Dynare's `Unifor`, `Normal`), 625 elements each."
 struct ChainSeeds

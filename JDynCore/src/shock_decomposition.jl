@@ -319,7 +319,7 @@ are attributed to the initial conditions (in `shock_decomposition` they are not)
 decomposition even in the last vintage.
 """
 function realtime_shock_decomposition(m::Model, data=nothing; forecast=nothing, presample=nothing, save_realtime=nothing,
-                                      fast_realtime=nothing, kw...)
+                                      fast_realtime=nothing, full::Union{Nothing,SmootherResult}=nothing, kw...)
     file_opts, merged = _file_smoother_options(m, "realtime_shock_decomposition", kw)
     _report_unused(m, "realtime_shock_decomposition", union(keys(_SM_DEFAULTS), ["forecast", "presample", "save_realtime", "fast_realtime"]),
                    "realtime_shock_decomposition", file_opts)
@@ -330,12 +330,16 @@ function realtime_shock_decomposition(m::Model, data=nothing; forecast=nothing, 
     save = ints(save_realtime === nothing ? get(file_opts, "save_realtime", nothing) : save_realtime)
     fast = filter(>(0), ints(fast_realtime === nothing ? get(file_opts, "fast_realtime", 0) : fast_realtime))
 
-    full = smooth(m, data; merged...)
+    # `full`: the smoother result on the whole sample (dynare()'s statement: with the data and filter options of options_)
+    given = full !== nothing
+    given || (full = smooth(m, data; merged...))
     nobs_, n, nx = size(full.smoothed, 1), size(full.smoothed, 2), size(full.shocks, 2)
     pres = max(1, Int(full.options["presample"]) - 1)
     my_presample === nothing || (pres = min(pres, max(1, Int(_tonum(_unwrap1(my_presample))))))
     G, H = full.G, full.H
     again = Dict{Symbol,Any}(k => v for (k, v) in merged if !(k in (:estimation, :theta, :mode, :mcmc, :sol, :nobs, :datafile, :parameter_set)))
+    given && (again = Dict{Symbol,Any}(Symbol(k) => full.options[k] for k in (_FROM_ESTIMATION..., "smoother_redux", "lyapunov_db", "lyapunov_srs", "lyapunov_doubling_tol")
+                                       if !(k in ("datafile", "nobs", "first_obs", "first_period", "xls_sheet", "xls_range")) && get(full.options, k, nothing) !== nothing))
     est = get(merged, :estimation, nothing)
     run(j) = j == nobs_ ? full : smooth(m; reuse=full, estimation=est, nobs=j, again...)
 

@@ -56,6 +56,97 @@ function _sd_get(s, path::AbstractString, what::AbstractString)
     v
 end
 
+"The smoother of `calib_smoother` (evaluate_smoother.m) at the parameter set, without touching oo_."
+function _sd_smoother(ws, pset)
+    O, oo = ws.options_, ws.oo_
+    saved = MStruct(); for k in keys(oo); saved[k] = deepcopy(oo[k]); end
+    ps_saved = get(O, "parameter_set", nothing)
+    O.parameter_set = pset
+    try
+        _calib_smoother!(ws, nothing, String[], Dict{Symbol,Any}(:parameter_set => pset))
+        return ws.state[:last_smoother]
+    finally
+        for k in collect(keys(oo)); haskey(saved, k) || delete!(oo, k); end
+        for k in keys(saved); oo[k] = saved[k]; end
+        ps_saved === nothing || (O.parameter_set = ps_saved)
+    end
+end
+"The parameter set of a decomposition statement: the option, else the best the estimation left in oo_."
+function _sd_parameter_set(ws, command)
+    oo = ws.oo_
+    pset = String(_optf(ws, "parameter_set", ""))
+    isempty(pset) || return pset
+    haskey(oo, "posterior_mean") ? "posterior_mean" : haskey(oo, "mle_mode") ? "mle_mode" : haskey(oo, "posterior") ? "posterior_mode" :
+        merr("$command: option parameter_set is not specified and posterior mode is not available")
+end
+_substruct!(S::MStruct, k) = (x = get(S, k, nothing); x isa MStruct || (x = MStruct(); S[k] = x); x)
+
+"""
+realtime_shock_decomposition.m: oo_.realtime_shock_decomposition, oo_.conditional_shock_decomposition and with a forecast
+oo_.realtime_forecast_shock_decomposition and oo_.realtime_conditional_shock_decomposition (`pool` and the `time_<j>` of save_realtime).
+"""
+function _rsd_statement!(ws, st)
+    m = _sync_model!(ws)
+    oo = ws.oo_
+    stored = ("realtime_conditional_shock_decomposition", "realtime_forecast_shock_decomposition", "realtime_shock_decomposition", "shock_decomposition",
+              "conditional_shock_decomposition", "initval_decomposition")
+    info = get(oo, "shock_decomposition_info", nothing)
+    info isa MStruct && haskey(info, "i_var") && any(k -> haskey(oo, k), stored) &&
+        merr("realtime_shock_decomposition::squeezed shock decompositions are already stored in oo_")
+    _optb(ws, "shock_decomp.with_epilogue", false) && throw(Unsupported("realtime_shock_decomposition with_epilogue", "option"))
+    pset = _sd_parameter_set(ws, "realtime_shock_decomposition")
+    no = _optf(ws, "nobs", NaN)
+    (no isa Real && isnan(no)) && merr("realtime_shock_decomposition: the nobs-option must be set.")
+    full = _sd_smoother(ws, pset)
+    ints(k) = (v = _optf(ws, "shock_decomp." * k, nothing); v === nothing ? nothing : v isa Real ? [Int(v)] : Int.(vec(Float64.(v))))
+    rt = realtime_shock_decomposition(m; full=full, forecast=_opti(ws, "shock_decomp.forecast", 0), presample=(p = ints("presample"); p === nothing ? nothing : p[1]),
+                                      save_realtime=something(ints("save_realtime"), Int[]), fast_realtime=something(ints("fast_realtime"), Int[]))
+    info = _substruct!(oo, "shock_decomposition_info")
+    ordered(d) = vcat([k for k in ("pool",) if haskey(d, k)], ["time_$j" for j in sort([parse(Int, k[6:end]) for k in keys(d) if k != "pool"])])
+    for (name, d) in (("realtime_shock_decomposition", rt.realtime), ("conditional_shock_decomposition", rt.conditional),
+                      ("realtime_forecast_shock_decomposition", rt.realtime_forecast), ("realtime_conditional_shock_decomposition", rt.realtime_conditional))
+        isempty(d) && continue
+        S = _substruct!(oo, name)                       # the vintages an earlier command stored stay
+        for k in ordered(d)
+            S[k] = copy(d[k])
+        end
+        _substruct!(info, name).parameter_set = pset
+    end
+    _gui!(oo, "ran_realtime_shock_decomposition")
+    nothing
+end
+
+"squeeze_shock_decomposition.m: the stored decompositions keep the listed variables (and those of plot_shock_decomposition_info) only."
+function _squeeze_statement!(ws, st)
+    m = _sync_model!(ws)
+    oo = ws.oo_
+    _optb(ws, "shock_decomp.with_epilogue", false) && throw(Unsupported("squeeze_shock_decomposition with_epilogue", "option"))
+    _getpath(ws.options_, "plot_shock_decomp.q2a", nothing) isa MStruct && throw(Unsupported("squeeze_shock_decomposition with options_.plot_shock_decomp.q2a", "option"))
+    iv = Int[]
+    for v in String.(get_or(st, "symbol_list", String[]))
+        haskey(m.ie, v) || merr("The following symbols are not endogenous variables: $v")
+        push!(iv, m.ie[v])
+    end
+    psi = get(oo, "plot_shock_decomposition_info", nothing)
+    psi isa MStruct && haskey(psi, "i_var") && append!(iv, Int.(vec(Float64.(psi.i_var isa Real ? [psi.i_var] : psi.i_var))))
+    iv = unique(iv)
+    isempty(iv) && (println("Nothing has been squeezed: there is no list of variables for it!"); return nothing)
+    col() = reshape(Float64.(iv), :, 1)
+    _substruct!(oo, "plot_shock_decomposition_info").i_var = col()
+    _substruct!(oo, "shock_decomposition_info").i_var = col()
+    cut(z) = z[iv, :, :]
+    for k in ("shock_decomposition", "initval_decomposition")
+        haskey(oo, k) && (oo[k] = cut(oo[k]))
+    end
+    for k in ("realtime_conditional_shock_decomposition", "realtime_forecast_shock_decomposition", "realtime_shock_decomposition", "conditional_shock_decomposition")
+        haskey(oo, k) || continue
+        for f in keys(oo[k])
+            oo[k][f] = cut(oo[k][f])
+        end
+    end
+    nothing
+end
+
 function _sd_statement!(ws, st)
     m = _sync_model!(ws)
     O, oo = ws.options_, ws.oo_
@@ -90,19 +181,7 @@ function _sd_statement!(ws, st)
     elseif !isempty(ftype)
         merr("shock_decomposition: unknown forecast_type $ftype")
     end
-    # the smoother at the parameter set, without touching oo_
-    saved = MStruct(); for k in keys(oo); saved[k] = deepcopy(oo[k]); end
-    ps_saved = get(O, "parameter_set", nothing)
-    O.parameter_set = pset
-    res = nothing
-    try
-        _calib_smoother!(ws, nothing, String[], Dict{Symbol,Any}(:parameter_set => pset))
-        res = ws.state[:last_smoother]
-    finally
-        for k in collect(keys(oo)); haskey(saved, k) || delete!(oo, k); end
-        for k in keys(saved); oo[k] = saved[k]; end
-        ps_saved === nothing || (O.parameter_set = ps_saved)
-    end
+    res = _sd_smoother(ws, pset)
     init_state = Int(_optf(ws, "shock_decomp.init_state", 0))
     n = length(m.endo_names)
     ys = res.SteadyState

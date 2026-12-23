@@ -77,7 +77,9 @@ _promote!("estimation", ["fast_kalman_filter", "conditional_likelihood.status", 
                          "convergence.rafterylewis.indicator", "convergence.rafterylewis.qrs", "convergence.brooksgelman.plotrows", "additional_optimizer_steps", "no_init_estimation_check_first_obs",
                          "lyapunov_db", "lyapunov_srs", "lyapunov_doubling_tol", "lyapunov_fp", "lyapunov_fixed_point_tol", "mh_initialize_from_previous_mcmc.status",
                          "mh_initialize_from_previous_mcmc.directory", "mh_initialize_from_previous_mcmc.record", "mh_initialize_from_previous_mcmc.prior",
-                         "estimate_initial_states_endogenous_prior"])
+                         "estimate_initial_states_endogenous_prior", "dirname", "huge_number", "noconstant"])
+# the `data` command: makedataset.m reads them (results_estimation.jl, `_apply_dataset!`)
+haskey(OPTION_SPECS, "estimation_data") && _promote!("estimation_data", ["xls_sheet", "xls_range"])
 
 # evaluate_planner_objective(ramsey.periods=, ramsey.drop=): the simulation of the unconditional welfare above order 2 (src/optimal_policy.jl)
 _promote!("evaluate_planner_objective", ["ramsey.periods", "ramsey.drop"])

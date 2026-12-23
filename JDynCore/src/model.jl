@@ -1110,7 +1110,7 @@ end
 
 const _STORED_KINDS = Set(["stoch_simul", "estimation", "occbin_solver", "estimated_params",
     "estimated_params_init", "estimated_params_remove", "varobs", "perfect_foresight_setup", "perfect_foresight_solver", "calib_smoother",
-    "shock_decomposition", "initial_condition_decomposition", "shock_groups", "observation_trends",
+    "shock_decomposition", "initial_condition_decomposition", "shock_groups", "observation_trends", "heteroskedastic_shocks",
     "estimated_params_bounds", "plot_shock_decomposition", "realtime_shock_decomposition",
     "squeeze_shock_decomposition", "init2shocks", "filter_initial_state",
     "perfect_foresight_with_expectation_errors_setup", "perfect_foresight_with_expectation_errors_solver",
@@ -1279,6 +1279,25 @@ function me_corr_matrix(m::Model, names::AbstractVector{<:AbstractString})
     end
     C
 end
+
+"`M_.H = H` (observed variables in `varobs` order): the variances and covariances of the measurement errors; the declared correlations stay, as in Dynare."
+function set_me_H!(m::Model, H::AbstractMatrix)
+    v = m.varobs
+    size(H) == (length(v), length(v)) || throw(ModelError("M_.H has size $(size(H)), the model has $(length(v)) observed variables"))
+    for (i, a) in enumerate(v), (j, b) in enumerate(v)
+        if i == j
+            (H[i, i] != 0 || haskey(m.measurement_errors, a)) && (m.measurement_errors[a] = H[i, i])
+        elseif H[i, j] != 0 || haskey(me_offdiag(m), (a, b))
+            me_offdiag(m)[(a, b)] = H[i, j]
+        end
+    end
+    m
+end
+
+"`M_.dname`: the name of the output folder, the model's name or the `dirname` option of the last estimation."
+dname(m::Model) = String(get(m.options, "M_.dname", m.name))
+"The output folder `<dname>` (Dynare's CheckPath), and its subfolder `sub`."
+output_folder(m::Model, sub...) = joinpath(m.mod_dir, dname(m), sub...)
 
 "One shocks block, applied in Dynare's order: reset, variances, covariances, correlations."
 function _shocks!(m::Model, st)

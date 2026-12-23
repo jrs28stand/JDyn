@@ -35,6 +35,10 @@ const REVIEW_SKIP = r"\.(controlled_paths_by_period|regime_history_iter|regime_h
     refs = MATLIB.matread(joinpath(dir, "refs.mat"))["refs"]
     work = mktempdir()
     foreach(f -> cp(joinpath(dir, f), joinpath(work, f)), filter(f -> f != "refs.mat", readdir(dir)))
+    # a mode search multiplies differences of the last digit: the estimation cases run in Octave's arithmetic (the testing standard), as tools/dev/trio -x
+    exact0 = JDynCore.octave_exact()
+    area == "est" && JDyn.set_octave_exact!(true)
+    try
     @testset "$name" for name in sort(collect(keys(refs)))
         ref = refs[name]
         msg = ref["message"] isa AbstractString ? String(ref["message"]) : join(ref["message"])
@@ -58,5 +62,8 @@ const REVIEW_SKIP = r"\.(controlled_paths_by_period|regime_history_iter|regime_h
         else
             @test filter(b -> !occursin(REVIEW_SKIP, b), review_compare(ws.oo_, ref, 1e-7)) == String[]
         end
+    end
+    finally
+        JDyn.set_octave_exact!(exact0)
     end
 end

@@ -9,8 +9,8 @@
 
 """
 `estim_params_` of the estimation `est` as `dynare_estimation_init` / `set_prior` / `get_matrix_entries_for_psd_check` leave it, as an
-ordered list of `(field, value)`. `init_val`, `lower_bound`, `upper_bound` of the `estimated_params_init` / `_bounds` blocks are applied; a
-`use_calibration` block is refused (the initial values would come from the calibration).
+ordered list of `(field, value)` (the entries of `est.groups` have the `estimated_params_init` / `_bounds` blocks and the calibrated initial
+values of `use_calibration` applied).
 """
 function _estim_params_pairs(est::Estimation)
     m = est.model
@@ -23,22 +23,6 @@ function _estim_params_pairs(est::Estimation)
         e = o[1]
         T[i, :] = Float64[_num(est, e["init_val"]), _num(est, e["lower_bound"]), _num(est, e["upper_bound"]), Float64(Int(e["prior_distribution"])),
                           _num(est, e["mean"]), _num(est, e["std"]), _num(est, e["p3"]), _num(est, e["p4"]), _num(est, e["jscale"])]
-    end
-    for st in executed(m)
-        k = get(st, "statementName", "")
-        if k == "estimated_params_init"
-            (get(st, "use_calibration_initialization", 0) in (1, true) || get(st, "use_calibration", 0) in (1, true)) &&
-                throw(Unsupported("estim_params_ with estimated_params_init(use_calibration): the initial values come from the calibration", "results"))
-            for e in get_or(st, "params", [])
-                i = _find_estimated(est, _entry_name(e)); i === nothing && continue
-                T[i, 1] = _num(est, e["init_val"])
-            end
-        elseif k == "estimated_params_bounds"
-            for e in get_or(st, "params", [])
-                i = _find_estimated(est, _entry_name(e)); i === nothing && continue
-                T[i, 2] = _num(est, e["lower_bound"]); T[i, 3] = _num(est, e["upper_bound"])
-            end
-        end
     end
     ie(v) = Float64(m.ie[v])
     nvx, nvn, ncx, ncn, np = length(g.vx), length(g.vn), length(g.cx), length(g.cn), length(g.p)
@@ -68,12 +52,52 @@ function _estim_params_pairs(est::Estimation)
                      "Sigma_e_entries_to_check_for_positive_definiteness" => s_entries]
 end
 
+const _ESTIM_PARAMS_TABLES = ("var_exo", "var_endo", "corrx", "corrn", "param_vals")
+"The table of `estim_params_` an entry belongs to."
+function _estim_params_table(m::Model, e)
+    k = _entry_key(e)
+    k[1] == "param" ? "param_vals" : k[1] == "var" ? (haskey(m.ix, k[2]) ? "var_exo" : "var_endo") : haskey(m.ix, e["var1"]) ? "corrx" : "corrn"
+end
+"`estim_params_.<field>` (a matrix, one row per entry) after the blocks and MATLAB lines run so far."
+function _estim_params_matrix(m::Model, field)
+    num(x) = x isa Real ? Float64(x) : Float64(_value(m, x))
+    idx(v) = Float64(haskey(m.ix, v) ? m.ix[v] : m.ie[v])
+    rows = Vector{Float64}[]
+    for e in _estimated_entries(m)[1]
+        _estim_params_table(m, e) == field || continue
+        first = haskey(e, "param") ? [Float64(m.ip[e["param"]])] : haskey(e, "var1") ? [idx(e["var1"]), idx(e["var2"])] : [idx(e["var"])]
+        push!(rows, vcat(first, num(e["init_val"]), num(e["lower_bound"]), num(e["upper_bound"]), Float64(Int(e["prior_distribution"])),
+                         num(e["mean"]), num(e["std"]), num(e["p3"]), num(e["p4"]), num(e["jscale"])))
+    end
+    isempty(rows) ? zeros(0, field in ("corrx", "corrn") ? 11 : 10) : permutedims(reduce(hcat, rows))
+end
+"The entries (as in the preprocessor's JSON) of a table of `estim_params_` written by a MATLAB line."
+function _estim_params_entries(m::Model, field, A::AbstractMatrix)
+    w = field in ("corrx", "corrn") ? 2 : 1
+    size(A, 2) == w + 9 || merr("estim_params_.$field must have $(w + 9) columns")
+    names = field == "param_vals" ? m.param_names : field in ("var_exo", "corrx") ? m.exo_names : m.endo_names
+    map(axes(A, 1)) do i
+        n(j) = names[Int(A[i, j])]
+        e = Dict{String,Any}(zip(("init_val", "lower_bound", "upper_bound", "prior_distribution", "mean", "std", "p3", "p4", "jscale"), A[i, w+1:end]))
+        w == 2 ? merge!(e, Dict("var1" => n(1), "var2" => n(2))) : (e[field == "param_vals" ? "param" : "var"] = n(1))
+        e
+    end
+end
+"`estim_params_.<table> = A` in a MATLAB line: a statement of the run, read by `_estimated_entries` where it stands."
+function _write_estim_params!(ws, field, A)
+    field in _ESTIM_PARAMS_TABLES || throw(Unsupported("assignment to estim_params_.$field", "results"))
+    m = ws.model
+    push!(executed(m), Dict{String,Any}("statementName" => "estim_params_ edit", "field" => field, "params" => _estim_params_entries(m, field, Matrix{Float64}(farr(A)))))
+    nothing
+end
+
 "The lazily computed fields of the opaque `estim_params_` global (src/estimation_internals.jl)."
 function _estim_params_fields(ws)
     f = Dict{String,Function}()
+    from_blocks() = !haskey(ws.state, :est_last) && !haskey(ws.state, :est_init) || any(st -> get(st, "statementName", "") == "estim_params_ edit", executed(ws.model))
     for k in ("var_exo", "var_endo", "corrx", "corrn", "param_vals", "skew_exo", "nendoinit", "endo_init_vals", "nvx", "nvn", "ncx", "ncn", "nsx", "np",
               "full_calibration_detected", "H_entries_to_check_for_positive_definiteness", "Sigma_e_entries_to_check_for_positive_definiteness")
-        f[k] = () -> (pr = Dict(_estim_params_pairs(_pp_est(ws))); v = pr[k]; v isa Real ? ret(v) : ret(Matrix{Float64}(v)))
+        f[k] = () -> k in _ESTIM_PARAMS_TABLES && from_blocks() ? ret(_estim_params_matrix(ws.model, k)) : (pr = Dict(_estim_params_pairs(_pp_est(ws))); v = pr[k]; v isa Real ? ret(v) : ret(Matrix{Float64}(v)))
     end
     f
 end

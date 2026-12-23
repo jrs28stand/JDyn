@@ -9,7 +9,7 @@
 #
 # `dynare()` calls them where the statements stand (`_run_in_place!`).
 
-const _SMOOTHER_OPTS = ("smoother", "filtered_vars", "filter_step_ahead", "filter_covariance", "smoothed_state_uncertainty", "filter_decomposition")
+const _SMOOTHER_OPTS = ("smoother", "smoother_redux", "filtered_vars", "filter_step_ahead", "filter_covariance", "smoothed_state_uncertainty", "filter_decomposition")
 
 "oo_.gui.ran_<command> = true (Dynare creates the six flags, all false, at the start of a run)."
 function _gui!(oo::MStruct, flag::AbstractString)
@@ -29,12 +29,12 @@ end
 # ---------------------------------------------------------------------- options_ -> keywords
 _isnan_scalar(v) = v isa AbstractFloat && isnan(v)
 
-"filter_step_ahead as options_ holds it (a column in Dynare; a row if a MATLAB line or a keyword wrote it): Int vector, empty if unset."
+"filter_step_ahead as options_ holds it (a column in Dynare; a row if a MATLAB line or a keyword wrote it): Int vector in the user's order, empty if unset."
 function _fsa(ws)
     v = _getpath(ws.options_, "filter_step_ahead", nothing)
     (v === nothing || (v isa AbstractMatrix && isempty(v))) && return Int[]
     v isa Real && return v == 0 ? Int[] : [Int(round(v))]
-    sort(unique(Int.(round.(vec(Float64.(v))))))
+    Int.(round.(vec(Float64.(v))))
 end
 
 # ---- the `data` command (Dynare's options_.dataset): file, first_obs, last_obs, nobs, dates
@@ -148,6 +148,8 @@ function _apply_dataset!(ws, kw)
     nobs_ds !== nothing && first - 1 + (nobs === nothing ? nobs_ds - first + 1 : nobs) > nobs_ds &&
         throw(EstimationError("makedataset: last_obs cannot be greater than the last date in the dataset"))
     kw[:first_obs] = first
+    fo = _optf(ws, "first_obs", NaN)                 # options_.first_obs, which this command does not write: the origin of trends and periods
+    kw[:first_period] = fo isa Real && !isnan(fo) ? Int(fo) : 1
     start === nothing || (kw[:first_date] = (start[1], start[2] + first - 1))
     nobs === nothing ? delete!(kw, :nobs) : (kw[:nobs] = nobs)
     nothing
@@ -176,6 +178,8 @@ function _estimation_kwargs(ws, user)
         _isnan_scalar(v) && continue                          # first_obs = NaN is Dynare's "not set"
         kw[Symbol(k)] = v
     end
+    # irf_shocks = (e u): a struct with the list of names in options_
+    (sh = _name_list(_getpath(ws.options_, "irf_shocks", nothing))) === nothing || isempty(sh) || (kw[:irf_shocks] = sh)
     _apply_dataset!(ws, kw)
     # options_.order is always read (Dynare's estimation resets it to 1; the table of defaults would hide a 2)
     kw[:order] = _opti(ws, "order", 1)
@@ -216,7 +220,7 @@ function _smoother_kwargs(ws; full::Bool)
             ds = Dict{Symbol,Any}()
             haskey(kw, :datafile) && (ds[:datafile] = kw[:datafile])
             _apply_dataset!(ws, ds)
-            for k in (:data, :datafile, :first_obs, :xls_sheet, :xls_range)
+            for k in (:data, :datafile, :first_obs, :first_period, :first_date, :xls_sheet, :xls_range)
                 haskey(ds, k) && (kw[k] = ds[k])
             end
             haskey(ds, :nobs) ? (kw[:nobs] = ds[:nobs]) : delete!(kw, :nobs)
@@ -329,16 +333,18 @@ function _store_dr_estimation!(oo::MStruct, m::Model, sol=nothing)
         ex = hasproperty(sol, :extra) ? sol.extra : (;)
         if haskey(ex, :gx)                        # the resolution's own QZ results (levels, as Dynare's dr)
             isempty(sol.eigenvalues) || (D.eigval = _eigcol(sol.eigenvalues))
-            D.sdim = Float64(ex.sdim); D.edim = Float64(ex.edim)
+            # cycle and logarithmic reduction leave no sdim and edim
+            get(ex, :reduced, false) || (D.sdim = Float64(ex.sdim); D.edim = Float64(ex.edim))
             if ex.backward
                 D.full_rank = 1.0
             else
                 D.gx = ex.gx; D.Gy = ex.hx
             end
-        else
+        elseif !isempty(sol.eigenvalues)          # cycle and logarithmic reduction leave no sdim and edim
             D.sdim = Float64(nspred)
             D.edim = Float64(cnt.nboth + cnt.nfwrd)
         end
+        n_exo_det(m) > 0 && _store_exo_det_dr!(D, m, as_dr(sol))
     end
     oo.dr = D
 end
@@ -435,11 +441,8 @@ end
 function _apply_theta!(ws, est::Estimation, theta)
     m = ws.model
     apply_estimates!(m, est, theta)
-    _, H, CME = _covariances(est, theta)
     _model_to_M!(ws)
-    ws.M_.H, ws.M_.Correlation_matrix_ME = _me_export(m, H, CME; estimated=!isempty(est.groups.vn) || !isempty(est.groups.cn))
-    ws.state[:CME] = copy(ws.M_.Correlation_matrix_ME)
-    ws.state[:H] = copy(ws.M_.H)                 # dynare() rebuilds M_ at the end of the file and keeps this H
+    ws.M_.H, ws.M_.Correlation_matrix_ME = _me_export(m)
     C = copy(declared_correlation_matrix(m))          # estimated correlations replace their entries (set_all_parameters.m)
     Cs = _corr(m.Sigma_e)
     for (_, (k1, k2), _) in est.groups.cx
@@ -498,6 +501,11 @@ function estimation!(ws::DynareWorkspace, var_list=String[]; data=nothing, seed=
     end
 end
 
+"options_.dirname, the output folder of the estimation (the model's name by default)."
+_estimation_dirname(ws) = (d = _unwrap1(_optf(ws, "dirname", "")); d isa AbstractString && !isempty(d) ? String(d) : ws.model.name)
+"The variable `oo_recursive_` of the driver (`oo_recursive_ = dynare_estimation(var_list_)`)."
+_set_oo_recursive!(ws, c) = (ws.vars["oo_recursive_"] = c; ws.model.session === nothing || (ws.model.session.sc.vars["oo_recursive_"] = c); c)
+
 """
 Recursive (`nobs` a vector) or rolling-window (`first_obs` a vector) estimation, as dynare_estimation.m: one estimation per value
 in ascending order (the first with the optimiser, later ones starting from the first's mode file); `oo_recursive_` keeps the `oo_`
@@ -514,23 +522,32 @@ function _estimation_recursive!(ws, st, var_list, data, seed, options, key, vals
     sorted = sort(Float64.(vals))
     mode_file0 = _optf(ws, "mode_file", zeros(0, 0))
     rec = Dict{Int,Any}()
-    ws.state[:in_recursive] = true
+    # each sample has its own output folder <dirname>_<value>; the later ones start from the mode file of the first
+    # (options_.recursive_estimation_restart: every sample is estimated so many times again, starting from it)
+    folder = _estimation_dirname(ws)
+    restarts = _opti(ws, "recursive_estimation_restart", 0)
     try
         for (i, v) in enumerate(sorted)
+            ws.state[:recursive_dname] = string(folder, "_", Int(v))
             O[key] = v
             _estimation!(ws, st, var_list, data, seed, opts)
             if i == 1 && _optf(ws, "mode_compute", 5.0) != 0
-                O.mode_file = joinpath(m.name, "Output", m.name * "_mode")
+                O.mode_file = joinpath(dname(m), "Output", m.name * "_mode")
+            end
+            for _ in 1:restarts
+                O[key] = v
+                _estimation!(ws, st, var_list, data, seed, opts)
             end
             rec[Int(v)] = deepcopy(ws.oo_)
         end
     finally
-        delete!(ws.state, :in_recursive)
+        delete!(ws.state, :recursive_dname)
     end
     ws.state[:oo_recursive] = rec
+    _set_oo_recursive!(ws, Cell(Any[haskey(rec, k) ? rec[k] : zeros(0, 0) for k in 1:Int(sorted[end])]))
     horizon = _opti(ws, "forecast", 0)
     if key == "nobs" && horizon > 0
-        vl = isempty(var_list) ? copy(m.endo_names) : String.(collect(var_list))
+        vl = _check_list_of_variables(ws, nothing, String.(collect(var_list)))
         mh = _opti(ws, "mh_replic", 0) > 0
         src = mh ? (("Mean", "MeanForecast", "Mean"), ("HPDinf", "MeanForecast", "HPDinf"), ("HPDsup", "MeanForecast", "HPDsup"),
                     ("HPDTotalinf", "PointForecast", "HPDinf"), ("HPDTotalsup", "PointForecast", "HPDsup")) :
@@ -562,7 +579,10 @@ function _estimation!(ws::DynareWorkspace, st, var_list, data, seed, options)
     m = _sync_model!(ws)
     O, oo = ws.options_, ws.oo_
     _take_options!(ws, options)
-    if !get(ws.state, :in_recursive, false)
+    m.options["M_.dname"] = get(ws.state, :recursive_dname, _estimation_dirname(ws))
+    ws.M_.dname = dname(m)
+    if !haskey(ws.state, :recursive_dname)
+        _set_oo_recursive!(ws, Cell(Any[], (0, 0)))
         for key in ("nobs", "first_obs")
             v = _optf(ws, key, NaN)
             (v isa AbstractMatrix && length(v) > 1) &&
@@ -681,7 +701,7 @@ function _estimation!(ws::DynareWorkspace, st, var_list, data, seed, options)
                 # dynare_estimation_1.m: the frequentist smoother runs at the posterior mean (get_posterior_parameters('mean'), also
                 # after an SMC sampler) unless the Bayesian smoother ran over the draws (smoother with mh_replic > 0 or load_mh_file:
                 # the test is the same for SMC, whose mh_replic keeps its default 20000); none with a particle filter
-                _optb(ws, "frequentist_smoother", true) && !haskey(o, "nl") && !(smoother_flag && (o["mh_replic"] > 0 || load_mh)) &&
+                post !== nothing && _optb(ws, "frequentist_smoother", true) && !haskey(o, "nl") && !(smoother_flag && (o["mh_replic"] > 0 || load_mh)) &&
                     (smooth_at = theta)
             elseif nl_mc0
                 # dynare_estimation_1.m: oo_.posterior.optimization.mode = xparam1 (no fval, no Hessian: log_density and Variance stay empty),
@@ -712,7 +732,7 @@ function _estimation!(ws::DynareWorkspace, st, var_list, data, seed, options)
             _fig_est!(ws, :mode, est; mode=mode)
             if !from_file                      # dynare_estimation_1.m: <fname>/Output/<fname>_mode.mat (xparam1, hh, parameter_names, fval)
                 try
-                    out = joinpath(m.mod_dir, m.name, "Output"); mkpath(out)
+                    out = output_folder(m, "Output"); mkpath(out)
                     md = Dict{String,Any}("xparam1" => reshape(copy(mode.x), :, 1), "parameter_names" => reshape(copy(est.names), :, 1),
                                           "fval" => -mode.log_posterior)
                     o["cova_compute"] != 0 && mode.hessian !== nothing && (md["hh"] = Matrix{Float64}(mode.hessian))
@@ -792,10 +812,16 @@ function _estimation!(ws::DynareWorkspace, st, var_list, data, seed, options)
     _estimation_forecast!(ws, m, est, theta, res, vl)
     _set_estimation_options!(ws, m, nobs, est.n, _fsa(ws), early_return && isnan(first_obs0) ? 1.0 : first_obs0, lik_init)
     O.varlist = _cellcol(_check_list_of_variables(ws, est, vl))
+    # set_number_of_subdraws.m: the number found becomes options_.sub_draws, which a later estimation reads
+    est_mc = ws.state[:est_last].mc
+    if est_mc !== nothing && isempty(_optf(ws, "sub_draws", zeros(0, 0))) && !_est_flag(get(est.options, "mh_posterior_mode_estimation", false))
+        O.sub_draws = Float64(number_of_subdraws(est_mc, est))
+    end
     _gui!(oo, "ran_estimation")
     ws
 end
 
+# DensityOptions, _ngrid: src/repeated_draws.jl
 """
     _posterior_density(draws; ngrid=512, repeats=nothing) -> (ngrid x 2) [abscissa density]
 
@@ -806,7 +832,8 @@ within `2*eps` of one another when `repeats` is `nothing` (what the MATLAB-calla
 with `repeats` (a [`RepeatedDraws`](@ref) of the parameter draws behind the values) it is the corrected one unless
 `replicate_dynare_bugs` (bug `kernel-density-repeated-draws-tolerance`).
 """
-function _posterior_density(draws::AbstractVector; ngrid::Int=512, repeats::Union{Nothing,RepeatedDraws}=nothing)
+function _posterior_density(draws::AbstractVector; ngrid::Union{Int,DensityOptions}=512, repeats::Union{Nothing,RepeatedDraws}=nothing)
+    ngrid isa DensityOptions && return _posterior_density(draws, ngrid, repeats)
     xx = sort(Float64.(draws))
     n = length(xx)
     mu = sum(xx) / n
@@ -836,6 +863,64 @@ function _posterior_density(draws::AbstractVector; ngrid::Int=512, repeats::Unio
         f[t] += xi[s] * kv[t-s+ngrid]
     end
     hcat(absc, f .* scale)
+end
+
+# options_.estimation.moments_posterior_density other than the defaults: roughness of the kernel, its second moment, the kernel and its 4th and
+# 6th derivatives (mh_optimal_bandwidth.m, kernel_density_estimate.m; Dynare's constants as they are)
+const _KERNELS = Dict{String,NamedTuple}(
+    "gaussian" => (mu02=1 / (2 * sqrt(pi)), mu21=1.0, k=x -> exp(-0.5 * x^2) / sqrt(2pi), k4=x -> (3 - 6x^2 + x^4) * exp(-0.5 * x^2) / sqrt(2pi),
+                   k6=x -> (-15 + 45x^2 - 15x^4 + x^6) * exp(-0.5 * x^2) / sqrt(2pi)),
+    "uniform" => (mu02=0.5, mu21=1 / 3, k=x -> 0.5 * (abs(x) <= 1), k4=nothing, k6=nothing),
+    "triangle" => (mu02=2 / 3, mu21=1 / 6, k=x -> (1 - abs(x)) * (abs(x) <= 1), k4=nothing, k6=nothing),
+    "epanechnikov" => (mu02=3 / 5, mu21=1 / 5, k=x -> 0.75 * (1 - x^2) * (abs(x) <= 1), k4=nothing, k6=nothing),
+    "quartic" => (mu02=15 / 21, mu21=1 / 7, k=x -> 0.9375 * (1 - x^2)^2 * (abs(x) <= 1), k4=nothing, k6=nothing),
+    "triweight" => (mu02=350 / 429, mu21=1 / 9, k=x -> 1.09375 * (1 - x^2)^3 * (abs(x) <= 1), k4=x -> (-1575 / 4 * x^2 + 315 / 4) * (abs(x) <= 1),
+                    k6=x -> -1575 / 2 * (abs(x) <= 1)),
+    "cosinus" => (mu02=pi^2 / 16, mu21=(pi^2 - 8) / pi^2, k=x -> pi / 4 * cos(pi / 2 * x) * (abs(x) <= 1), k4=x -> 1 / 64 * cos(pi * x / 2) * pi^5 * (abs(x) <= 1),
+                  k6=x -> -1 / 256 * cos(pi * x / 2) * pi^7 * (abs(x) <= 1)))
+function _check_density_options(d::DensityOptions)
+    haskey(_KERNELS, d.kernel) || throw(EstimationError("mh_optimal_bandwidth:: This kernel function is not yet implemented in Dynare!"))
+    ispow2(d.gridpoints) || throw(EstimationError("kernel_density_estimate:: The number of grid points must be a power of 2."))
+    d.bandwidth == -2 && throw(EstimationError("options_.estimation.moments_posterior_density.bandwidth = -2: Dynare's mh_optimal_bandwidth.m stops on an undefined variable, JDyn has no such bandwidth"))
+    d.bandwidth in (0, -1) || throw(EstimationError("mh_optimal_bandwidth:: Parameter bandwidth must be equal to 0, -1 or -2."))
+    d.bandwidth == -1 && _KERNELS[d.kernel].k6 === nothing &&
+        throw(EstimationError("I can't compute the optimal bandwidth with this kernel... Try the gaussian, triweight or cosinus kernels."))
+    d
+end
+function _posterior_density(draws::AbstractVector, d::DensityOptions, repeats)
+    d.kernel == "gaussian" && d.bandwidth == 0 && return _posterior_density(draws; ngrid=d.gridpoints, repeats)
+    K = _KERNELS[d.kernel]
+    xx = sort(Float64.(draws))
+    n, ng = length(xx), d.gridpoints
+    mu = sum(xx) / n
+    v = sum(abs2, xx .- mu) / (n - 1)
+    v > 1e-12 || return fill(NaN, ng, 2)
+    corr, sigma = _repeated_draws_correction(xx, repeats), sqrt(v)
+    h = if d.bandwidth == 0
+        2 * sigma * (sqrt(pi) * K.mu02 / (12 * K.mu21^2 * n))^(1 / 5) * corr^(1 / 5)
+    else                                                      # Sheather and Jones' plug-in
+        I4 = 8 * 7 * 6 * 5 / ((2 * sigma)^9 * sqrt(pi))
+        g3 = abs(2 * corr * K.k6(0.0) / (K.mu21 * I4 * n))^(1 / 9)
+        I3 = -sum(K.k6((a - b) / g3) for a in xx, b in xx) / (n^2 * g3^7)
+        g2 = abs(2 * corr * K.k4(0.0) / (K.mu21 * I3 * n))^(1 / 7)
+        I2 = sum(K.k4((a - b) / g2) for a in xx, b in xx) / (n^2 * g2^5)
+        I2 > 0 || throw(EstimationError("mh_optimal_bandwidth: the plug-in bandwidth (bandwidth = -1) is not defined for the $(d.kernel) kernel and this series (Dynare's is a complex number)"))
+        (corr * K.mu02 / (n * I2 * K.mu21^2))^(1 / 5)
+    end
+    lo = xx[1] - (xx[end] - xx[1]) / 3; hi = xx[end] + (xx[end] - xx[1]) / 3
+    absc = collect(range(lo, hi; length=ng)); inc = absc[2] - absc[1]
+    xi = zeros(ng)
+    for x in xx
+        xa = (x - lo) / (hi - lo) * ng; idx = floor(Int, xa); t = xa - idx
+        xi[idx+1] += 1 - t; xi[idx+2] += t
+    end
+    kv = Float64[K.k(l * inc / h) for l in -ng:ng-1]           # kern(t - s) = kv[t - s + ng + 1]
+    kv ./= sum(kv) * inc * n
+    f = zeros(ng)
+    @inbounds for s in 1:ng, t in 1:ng
+        f[t] += xi[s] * kv[t-s+ng+1]
+    end
+    hcat(absc, f)
 end
 
 """
@@ -919,6 +1004,8 @@ end
 
 function _calib_smoother!(ws::DynareWorkspace, st, var_list, options)
     m = _sync_model!(ws)
+    delete!(m.options, "M_.dname")             # evaluate_smoother.m: dynare_estimation_init(var_list, M_.fname, ...) resets M_.dname
+    ws.M_.dname = dname(m)
     O, oo = ws.options_, ws.oo_
     _take_options!(ws, options)
     logged_guess = _estimation_init_logged_ss!(ws)          # estimation-init-logged-steady-state (src/results.jl)
@@ -1027,7 +1114,8 @@ function _estimation_forecast!(ws, m, est, theta, res, vl)
         _opti(ws, "mode_compute", 5) == 0 && return         # Dynare forecasts at the initial values only with `smoother`
         sm = smooth(m; estimation=est, theta=theta)
     end
-    fc = forecast(sm, m; periods=nf, conf_sig=Float64(_optf(ws, "forecasts.conf_sig", 0.9)), var_list=String.(collect(vl)), replicate_dynare_bugs=_optb(ws, "replicate_dynare_bugs", false))
+    fc = forecast(sm, m; periods=nf, conf_sig=Float64(_optf(ws, "forecasts.conf_sig", 0.9)), var_list=String.(collect(vl)), replicate_dynare_bugs=_optb(ws, "replicate_dynare_bugs", false),
+                  simul_periods=_opti(ws, "periods", 0))
     ws.oo_.forecast = forecast_struct(fc)
     nothing
 end

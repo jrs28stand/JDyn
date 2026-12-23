@@ -203,6 +203,7 @@ function mh_chains_from_files(est::Estimation, rec::MHRecord)
     size(draws, 3) == est.n || throw(EstimationError("load_mh_file: the stored draws are for $(size(draws, 3)) parameters, the model estimates $(est.n)"))
     info = Dict{Symbol,Any}(:method => rec.sampler, :loaded => true)
     rec.last_seeds === nothing || (info[:last_seeds] = rec.last_seeds)
+    rec.keeped === nothing || (info[:first_kept] = Int((rec.keeped.first_file - 1) * _max_nruns(est.options, est.n) + rec.keeped.first_line))
     if !isempty(rec.proposal_covariance) && !isempty(rec.proposal_scale)
         info[:proposal_chol] = rec.proposal_covariance; info[:jscale_vector] = rec.proposal_scale; info[:jscale] = rec.proposal_scale[1]
     end

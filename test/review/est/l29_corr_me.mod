@@ -1,0 +1,4 @@
+@#include "base.inc"
+varobs yo p;
+shocks; var yo; stderr 0.1; var p; stderr 0.15; corr yo, p = 0.6; end;
+calib_smoother(datafile=d,filtered_vars,smoothed_state_uncertainty) yo p;

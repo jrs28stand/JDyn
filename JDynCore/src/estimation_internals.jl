@@ -12,8 +12,13 @@ struct DynareOpaque <: HostStruct
     name::String
     why::String
     fields::Dict{String,Function}
+    write::Any                                # (field, value) -> nothing for a global whose fields MATLAB lines may assign, else nothing
 end
-DynareOpaque(name, why) = DynareOpaque(name, why, Dict{String,Function}())
+DynareOpaque(name, why, fields=Dict{String,Function}()) = DynareOpaque(name, why, fields, nothing)
+set_field!(o::DynareOpaque, name, value) = o.write === nothing ? _unsup("assignment to $(o.name).$name") : (o.write(name, value); nothing)
+peek_field(o::DynareOpaque, name; raw=false) = get_field(o, name)
+can_assign_sub(o::DynareOpaque) = o.write !== nothing
+assign_sub!(o::DynareOpaque, name, args, value) = set_field!(o, name, assign_index(get_field(o, name), args, value))
 has_field(o::DynareOpaque, name) = haskey(o.fields, name)
 field_names(o::DynareOpaque) = sort!(collect(keys(o.fields)))
 snapshot(o::DynareOpaque) = o
@@ -60,7 +65,7 @@ end
 function _install_estimation_globals!(ws)
     sess = ws.model.session
     sess === nothing && return
-    sess.sc.vars["estim_params_"] = DynareOpaque("estim_params_", _EST_WHY, _estim_params_fields(ws))
+    sess.sc.vars["estim_params_"] = DynareOpaque("estim_params_", _EST_WHY, _estim_params_fields(ws), (k, v) -> _write_estim_params!(ws, k, v))
     # bayestopt_.name (a column cell of the estimated parameters' names) is known once an estimation has run: `hh = eye(size(bayestopt_.name, 1))`
     nm() = (e = get(ws.state, :est_last, nothing); e === nothing ?
             throw(Unsupported("bayestopt_.name: no estimation has run yet", "results")) :
@@ -114,9 +119,20 @@ function _prior_posterior_function!(ws, st)
     est = _pp_est(ws)
     local X
     if type == "posterior"
+        # CutSample.m with options_.mh_drop as it is now, then get_posterior_subsample.m: the draws of the MH files in M_.dname (also those of an
+        # earlier estimation, when the last one only looked for the mode)
         e = get(ws.state, :est_last, nothing)
-        (e === nothing || e.mc === nothing) && throw(ModelError("posterior_function needs the MCMC draws of an estimation with mh_replic > 0 in the same file"))
-        X, _ = posterior_draws(e.est, e.mc; sub_draws=n, rng=dynare_rng(ws))
+        drop = Float64(_optf(ws, "mh_drop", est.options["mh_drop"]))
+        mc = if sampling_method(est) in SMC_METHODS
+            (e === nothing || e.mc === nothing) && throw(ModelError("posterior_function needs the draws of an estimation in the same file"))
+            e.mc
+        else
+            r = mh_cut_sample!(est, drop)
+            r === nothing && throw(ModelError("posterior_function needs the MCMC draws of an estimation with mh_replic > 0"))
+            mh_chains_from_files(est, r)
+        end
+        n = number_of_subdraws(mc, est; sub_draws=n, drop=drop)
+        X, _ = posterior_subsample(mc, n; drop=drop, rng=dynare_rng(ws), file_draws=_max_nruns(est.options, est.n))
     else
         isfile(joinpath(I.dir, ws.model.name * "_prior_restrictions.m")) &&
             @warn "prior_function currently does not support endogenous prior restrictions. They will be ignored. Consider using a posterior_function with nobs=1."
@@ -161,11 +177,29 @@ function _prior_posterior_function!(ws, st)
     nothing
 end
 
-function set_all_parameters_value(ws, est, th)
-    M = clone(ws.M_)
-    Q, H, CME = _covariances(est, th)
-    M.params = _col(model_params(est, th)); M.Sigma_e = Matrix{Float64}(Q)
-    M.H = Matrix{Float64}(H); M.Correlation_matrix_ME = Matrix{Float64}(CME)
+function set_all_parameters_value(ws, est, th; M=ws.M_)
+    # set_all_parameters.m: M_ as it is now (a shocks block after the estimation counts), with the estimated elements replaced
+    m, g = ws.model, est.groups
+    M = clone(M)
+    pp = length(est.varobs)
+    mat(k, n, other) = (x = haskey(M, k) ? farr(M[k]) : zeros(0, 0); size(x) == (n, n) ? Matrix{Float64}(x) : other())      # M_.H is the scalar 0 without measurement errors
+    C = mat("Correlation_matrix", m.n_exo, () -> copy(declared_correlation_matrix(m)))
+    Q, H, CME = _covariances(est, th; Sigma_e=mat("Sigma_e", m.n_exo, () -> copy(m.Sigma_e)), Corr=C, H0=mat("H", pp, () -> zeros(pp, pp)),
+                             CorrME=mat("Correlation_matrix_ME", pp, () -> Matrix{Float64}(I, pp, pp)))
+    p = Float64.(vec(farr(M["params"])))
+    for (i, (_, k, _)) in enumerate(g.p)
+        p[k] = th[est.n-length(g.p)+i]
+    end
+    M.params = _col(p)
+    if !isempty(g.vx) || !isempty(g.cx)
+        for (i, (_, (k1, k2), _)) in enumerate(g.cx)
+            C[k1, k2] = C[k2, k1] = th[length(g.vx)+length(g.vn)+i]
+        end
+        M.Sigma_e = Matrix{Float64}(Q); M.Correlation_matrix = C
+    end
+    if !isempty(g.vn) || !isempty(g.cn)
+        M.H = Matrix{Float64}(H); M.Correlation_matrix_ME = Matrix{Float64}(CME)
+    end
     M
 end
 
@@ -244,19 +278,35 @@ function _register_estimation_internals!()
         est = _pp_est(ws)
         th = Float64.(vec(farr(a[1])))
         length(th) == est.n || merr("set_all_parameters: xparam1 has $(length(th)) elements, the estimated parameters are $(est.n)")
-        M = a[3]
-        Q, H, CME = _covariances(est, th)
-        M.params = _col(model_params(est, th))
-        M.Sigma_e = Matrix{Float64}(Q)
-        M.H = Matrix{Float64}(H)
-        M.Correlation_matrix_ME = Matrix{Float64}(CME)
-        C = copy(declared_correlation_matrix(ws.model))
-        Cs = _corr(Q)
-        for (_, (k1, k2), _) in est.groups.cx
-            C[k1, k2] = C[k2, k1] = Cs[k1, k2]
+        set_all_parameters_value(ws, est, th; M=a[3])
+    end
+    # accessors/get_smooth.m, get_update.m: columns of oo_.SmoothedVariables (or oo_.SmoothedShocks) and oo_.UpdatedVariables
+    for (fn, fields) in (("get_smooth", ("SmoothedShocks", "SmoothedVariables")), ("get_update", ("UpdatedVariables",)))
+        bi!(fn) do I, a, nout
+            oo = _pfo_ws(I).oo_
+            isempty(a) && merr("$fn: not enough input arguments")
+            cols = map(a) do v
+                v isa AbstractString || merr("$fn: the arguments must be variable names")
+                k = findfirst(f -> haskey(oo, f) && haskey(oo[f], v) && !(oo[f][v] isa MStruct), fields)
+                k === nothing && merr("$fn: $v is not among the stored results")
+                vec(farr(oo[fields[k]][v]))
+            end
+            reduce(hcat, cols)
         end
-        M.Correlation_matrix = C
-        M
+    end
+    bi!("evaluate_prior") do I, a, nout
+        # [ldens, parameters] = evaluate_prior(parameters, M_, estim_params_, oo_, options_, bayestopt_)
+        ws = _pfo_ws(I)
+        est = _pp_est(ws)
+        x = isempty(a) ? "posterior mode" : a[1]
+        th = if x isa AbstractString
+            x in ("posterior mode", "posterior mean", "posterior median") ? _theta_from_oo(est, ws.oo_, replace(x, " " => "_")) :
+            x == "prior mode" ? prior_mode(est.prior) : x == "prior mean" ? copy(est.prior.p1) : merr("evaluate_prior: wrong argument")
+        else
+            Float64.(vec(farr(x)))
+        end
+        length(th) == est.n || merr("evaluate_prior: the vector has $(length(th)) elements, the estimated parameters are $(est.n)")
+        nout > 1 ? Any[logpdf(est.prior, th), _col(th)] : logpdf(est.prior, th)
     end
     bi!("set_parameters_locally") do I, a, nout
         # M_ = set_parameters_locally(M_, xparam1): uses the Dynare global estim_params_ (src/posterior_draws.jl)
@@ -287,8 +337,8 @@ dynare_estimation_init.m: when `<M_.fname>_prior_restrictions.m` is a file of th
 and dsge_likelihood.m (dsge_conditional_likelihood_1.m, OccBin's likelihood) subtract
 `feval(routine, M_, dr, endo_steady_state, exo_steady_state, exo_det_steady_state, options_, dataset_, dataset_info)` from fval, with
 M_.params those dynare_resolve returned. non_linear_dsge_likelihood.m and dsge_var_likelihood.m do not call it (JDyn's paths for them
-return before the subtraction). The routine runs in the MATLAB interpreter; `dr`, `dataset_` and `dataset_info` are opaque (a routine
-that reads them is refused, not given other values).
+return before the subtraction). The routine runs in the MATLAB interpreter; the fields of `dr` (the decision rules at the parameters evaluated)
+are computed when it reads one; `dataset_` and `dataset_info` are opaque (a routine that reads them is refused, not given other values).
 """
 function _attach_prior_restrictions!(ws, est::Estimation)
     sess = ws.model.session
@@ -302,11 +352,21 @@ function _attach_prior_restrictions!(ws, est::Estimation)
     pr isa MStruct || (pr = MStruct(); O.prior_restrictions = pr)
     pr.status = 1.0
     g(k, why) = get(sc.vars, k, DynareOpaque(k, why))
-    dr = DynareOpaque("dr", "the decision rules are not passed to $name.m")
     est.prior_restrictions = (e, th) -> begin
         M = set_all_parameters_value(ws, e, th)
         M.params = _col(Float64.(solve(e, th)[4]))      # dynare_resolve's M_.params (a steady-state file may update them)
         oo = ws.oo_
+        full = Ref{Any}(nothing)
+        function rules()
+            if full[] === nothing
+                tmp = MStruct(["dr" => deepcopy(get(ws.oo_, "dr", MStruct()))])
+                _store_dr_estimation!(tmp, e.model, first_order(e.model; params=model_params(e, th), qz_criterium=e.options["qz_criterium"], loglinear=e.options["loglinear"]))
+                full[] = tmp.dr
+            end
+            full[]
+        end
+        dr = DynareOpaque("dr", "a field that is not built", Dict{String,Function}(f => (() -> rules()[f]) for f in
+             ("ys", "ghx", "ghu", "state_var", "order_var", "inv_order_var", "restrict_var_list", "restrict_columns", "eigval", "sdim", "edim", "gx", "Gy")))
         out = mcall(I, name, Any[M, dr, oo.steady_state, get(oo, "exo_steady_state", zeros(0, 0)), get(oo, "exo_det_steady_state", zeros(0, 0)),
                                  O, g("dataset_", _EST_WHY), g("dataset_info", _EST_WHY)], 1, sc)
         v = out isa AbstractVector ? (isempty(out) ? merr("$name: the routine returned no value") : out[1]) : out

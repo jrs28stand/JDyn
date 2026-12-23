@@ -24,8 +24,8 @@ struct PosteriorForecast
 end
 Base.show(io::IO, r::PosteriorForecast) = print(io, "PosteriorForecast(", r.draws, " draws, ", r.horizon, " periods, ", length(r.var_list), " variables)")
 
-_fc_stats(d::Array{Float64,3}, idx, names, conf; density::Bool=false, repeats=nothing) =
-    Dict{String,SeriesStats}(nm => series_stats(d[:, :, i], conf; density=density, repeats=repeats) for (nm, i) in zip(names, idx))
+_fc_stats(d::Array{Float64,3}, idx, names, conf; density::Bool=false, gridpoints=512, repeats=nothing) =
+    Dict{String,SeriesStats}(nm => series_stats(d[:, :, i], conf; density=density, gridpoints=gridpoints, repeats=repeats) for (nm, i) in zip(names, idx))
 
 """
     posterior_forecast(est, mc=nothing; params=nothing, horizon, var_list, sub_draws, mh_conf_sig, drop, rng, subsample_rng,
@@ -117,16 +117,16 @@ function posterior_forecast(est::Estimation, mc::Union{Nothing,MCMCResult}=nothi
         me_d[b, :, :] = point_d[b, :, mf] .+ me_shocks'
     end
     idx = [m.ie[v] for v in vl]
-    dens_on, _ = _density_options(est)       # options_.estimation.moments_posterior_density: pm3.m stores oo_.<name>.density.<variable> (grid x 2 x horizon)
+    dens_on, gp = _density_options(est)       # options_.estimation.moments_posterior_density: pm3.m stores oo_.<name>.density.<variable> (grid x 2 x horizon)
     # MeanForecast is a function of the sub-draw (its repeats are the identical sub-draws); a PointForecast(ME) value also depends on the
     # shock path drawn for the sub-draw: the (sub-draw, path) pairs are all distinct (correction 1)
     rd_mean, rd_point = RepeatedDraws(P; replicate=rep_me), RepeatedDraws(B; replicate=rep_me)
-    res_mean = _fc_stats(mean_d, idx, vl, conf; density=dens_on, repeats=rd_mean)
-    res_point = _fc_stats(point_d, idx, vl, conf; density=dens_on, repeats=rd_point)
+    res_mean = _fc_stats(mean_d, idx, vl, conf; density=dens_on, gridpoints=gp, repeats=rd_mean)
+    res_point = _fc_stats(point_d, idx, vl, conf; density=dens_on, gridpoints=gp, repeats=rd_point)
     res_me = Dict{String,SeriesStats}()
     if any_me
         sel = [v for v in obs if v in vl]
-        res_me = _fc_stats(me_d, [findfirst(==(v), obs) for v in sel], sel, conf; density=dens_on, repeats=rd_point)
+        res_me = _fc_stats(me_d, [findfirst(==(v), obs) for v in sel], sel, conf; density=dens_on, gridpoints=gp, repeats=rd_point)
     end
     PosteriorForecast(vl, h, conf, B, res_mean, res_point, res_me, P, keep_draws ? mean_d : nothing, keep_draws ? point_d : nothing,
                       keep_draws && any_me ? me_d : nothing)

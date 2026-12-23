@@ -43,10 +43,10 @@ end
     posterior_subsample(mc, size; drop, rng) -> (draws (size x n), log_posterior (size))
 
 `get_posterior_subsample.m`: `size` pairs (chain, draw) picked uniformly with replacement among the kept draws, then ordered by
-chain (stable). The picks are `ceil(rand * nblck)` and `ceil(rand * kept)`, two uniforms per sample, as Dynare; `rng` is the
+MH file (`file_draws` draws of a chain per file) and chain (stable; `sortrows(SampleAddress,[3 2])`). The picks are `ceil(rand * nblck)` and `ceil(rand * kept)`, two uniforms per sample, as Dynare; `rng` is the
 generator (Julia's, so the draws are not those of MATLAB or Octave).
 """
-function posterior_subsample(mc::MCMCResult, size::Integer; drop=mc.drop, rng=Random.default_rng())
+function posterior_subsample(mc::MCMCResult, size::Integer; drop=mc.drop, rng=Random.default_rng(), file_draws=nothing)
     nb, T, n = Base.size(mc.draws)
     first = max(0, floor(Int, drop * T))
     kept = T - first
@@ -56,7 +56,8 @@ function posterior_subsample(mc::MCMCResult, size::Integer; drop=mc.drop, rng=Ra
         chain[i] = clamp(ceil(Int, rand(rng) * nb), 1, nb)
         draw[i] = clamp(ceil(Int, rand(rng) * kept), 1, kept)
     end
-    ord = sortperm(chain; alg=MergeSort)
+    file = file_draws === nothing ? ones(Int, size) : (first .+ draw .- 1) .÷ Int(file_draws) .+ 1
+    ord = sortperm(collect(zip(file, chain)); alg=MergeSort)
     out = zeros(size, n)
     lp = zeros(size)
     for (k, i) in enumerate(ord)
@@ -86,7 +87,7 @@ function posterior_draws(est::Estimation, mc::MCMCResult; sub_draws=nothing, dro
         x, lp = pooled_draws(mc; drop=drop)
         return x[1:B, :], lp[1:B]
     end
-    posterior_subsample(mc, B; drop=drop, rng=rng)
+    posterior_subsample(mc, B; drop=drop, rng=rng, file_draws=_max_nruns(est.options, est.n))
 end
 
 # ====================================================================== summary of series over draws
@@ -113,12 +114,12 @@ end
 `x` is (draws x series). `repeats` are the identical parameter draws behind the rows (bug `kernel-density-repeated-draws-tolerance`);
 `skip[j]` leaves column `j` NaN.
 """
-function series_stats(x::AbstractMatrix, mh_conf_sig::Real; density::Bool=false, gridpoints::Int=512,
+function series_stats(x::AbstractMatrix, mh_conf_sig::Real; density::Bool=false, gridpoints::Union{Int,DensityOptions}=512,
                       repeats::Union{Nothing,RepeatedDraws}=nothing, skip=nothing)
     ns = size(x, 2)
     mu, med, v, hi, hs = (fill(NaN, ns) for _ in 1:5)
     dec = fill(NaN, 9, ns)
-    dens = density ? fill(NaN, gridpoints, 2, ns) : nothing
+    dens = density ? fill(NaN, _ngrid(gridpoints), 2, ns) : nothing
     for j in 1:ns
         skip !== nothing && skip[j] && continue          # a column nobody asks for (the lower triangle of a symmetric family)
         a, b, c, hpd, d = posterior_moments(view(x, :, j), mh_conf_sig)
@@ -129,17 +130,16 @@ function series_stats(x::AbstractMatrix, mh_conf_sig::Real; density::Bool=false,
     SeriesStats(mu, med, v, hi, hs, dec, dens)
 end
 
-"Dynare's `options_.estimation.moments_posterior_density`: (indicator, gridpoints); other kernels and bandwidths are refused."
+"""
+Dynare's `options_.estimation.moments_posterior_density`: (indicator, grid points / kernel / bandwidth). The smoother and forecast statistics (pm3.m)
+use all of them; the theoretical moments read the indicator only (their densities have Dynare's defaults).
+"""
 function _density_options(est::Estimation)
-    o = est.options
-    bw = get(o, "estimation.moments_posterior_density.bandwidth", 0)
-    kf = get(o, "estimation.moments_posterior_density.kernel_function", "gaussian")
-    (bw == 0 || bw === nothing) && (kf == "gaussian" || kf === nothing) ||
-        throw(EstimationError("moments_posterior_density with bandwidth=$bw, kernel_function=$kf is not implemented (only the rule-of-thumb bandwidth with the gaussian kernel)"))
-    gp = Int(get(o, "estimation.moments_posterior_density.gridpoints", 512))
-    gp == 512 || throw(EstimationError("moments_posterior_density.gridpoints=$gp is not implemented (512)"))
-    ind = get(o, "estimation.moments_posterior_density.indicator", true)
-    _est_flag(ind), gp
+    opt(k, d) = (v = get(est.options, "estimation.moments_posterior_density." * k, d); v = v isa AbstractArray && length(v) == 1 ? v[1] : v; v === nothing ? d : v)
+    ind = _est_flag(opt("indicator", true))
+    d = DensityOptions(Int(opt("gridpoints", 512)), lowercase(String(opt("kernel_function", "gaussian"))), Int(opt("bandwidth", 0)))
+    ind && _check_density_options(d)
+    ind, d
 end
 
 # ====================================================================== posterior IRFs
@@ -156,7 +156,7 @@ function irf_shock_indices(m::Model, names)
     sort!(unique!(idx))
 end
 
-_irf_shock_names(v) = v isa AbstractDict ? String.(get(v, "symbol_list", String[])) : v === nothing ? nothing : String.(collect(v))
+_irf_shock_names(v) = v isa AbstractDict ? String.(get(v, "symbol_list", String[])) : v === nothing ? nothing : v isa AbstractString ? [String(v)] : String.(collect(v))
 
 """
     irf_at(est, theta; periods=40, relative_irf=false, shocks=nothing, variables=nothing) -> Array (periods, variables, shocks)
@@ -350,10 +350,12 @@ end
 function store_posterior_irf!(oo::MStruct, r::PosteriorIRF; field::AbstractString="dsge")
     P = get(oo, "PosteriorIRF", nothing)
     P isa MStruct || (P = MStruct(); oo.PosteriorIRF = P)
-    D = MStruct()
+    D = get(P, field, nothing)                    # the fields of an earlier estimation for other variables stay, as in Dynare
+    D isa MStruct || (D = MStruct())
     fields = (("Mean", r.mean), ("Median", r.median), ("Var", r.var), ("deciles", nothing), ("HPDinf", r.hpd_inf), ("HPDsup", r.hpd_sup))
     for (f, a) in fields
-        S = MStruct()
+        S = get(D, f, nothing)
+        S isa MStruct || (S = MStruct())
         for (k, nm) in enumerate(r.names)
             S[nm] = a === nothing ? Matrix{Float64}(r.deciles[:, :, k]) : _col(a[:, k])
         end

@@ -202,7 +202,7 @@ end
 save_figures(f::Figure, dir; kw...) = save_figures([f], dir; kw...)
 
 "Dynare's graph folder `<model folder>/<name>/graphs`."
-graphs_dir(m) = joinpath(m.mod_dir, m.name, "graphs")
+graphs_dir(m) = output_folder(m, "graphs")
 
 # ---------------------------------------------------------------------------------------------- showing figures
 # Dynare shows each figure in a window unless `nodisplay` (and makes none with `nograph`); JDyn does the same when `display` resolves to true (see `dynare`).

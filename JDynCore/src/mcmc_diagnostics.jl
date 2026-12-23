@@ -302,13 +302,13 @@ function mcmc_diagnostics(est::Estimation, mc::MCMCResult; geweke_interval=nothi
     do_rl = raftery_lewis === nothing ? _est_flag(get(o, "convergence.rafterylewis.indicator", false)) : raftery_lewis
     qrs = raftery_lewis_qrs === nothing ? get(o, "convergence.rafterylewis.qrs", [0.025, 0.005, 0.95]) : raftery_lewis_qrs
     slice = String(get(o, "posterior_sampling_method", RWMH)) == SLICE
-    mcmc_diagnostics(dynare_parameter_names(est), mc; geweke_interval, taper_steps, raftery_lewis_qrs=qrs, raftery_lewis=do_rl, drop, slice)
+    mcmc_diagnostics(dynare_parameter_names(est), mc; geweke_interval, taper_steps, raftery_lewis_qrs=qrs, raftery_lewis=do_rl, drop, slice, file_draws=_max_nruns(o, est.n))
 end
 
 # `slice`: mcmc_diagnostics.m computes the Geweke (and Raftery-Lewis) diagnostics of a slice sampler whatever the number of draws;
 # for the other samplers only above 2000 draws per chain
 function mcmc_diagnostics(names::Vector{String}, mc::MCMCResult; geweke_interval=[0.2, 0.5], taper_steps=[4, 8, 15],
-                          raftery_lewis_qrs=[0.025, 0.005, 0.95], raftery_lewis::Bool=false, drop=nothing, slice::Bool=false)
+                          raftery_lewis_qrs=[0.025, 0.005, 0.95], raftery_lewis::Bool=false, drop=nothing, slice::Bool=false, file_draws=nothing)
     drop = drop === nothing ? mc.drop : Float64(drop)
     nb, T, n = size(mc.draws)
     ifac = inefficiency_factors(mc; drop=drop)
@@ -347,7 +347,8 @@ function mcmc_diagnostics(names::Vector{String}, mc::MCMCResult; geweke_interval
             @info "Invalid option for raftery_lewis_qrs. Using the default of [0.025 0.005 0.95]."
             q = [0.025, 0.005, 0.95]
         end
-        maxruns = ceil(Int, 1e7 / (n + 2) / 8)          # draws per file of the chain (options_.MaxNumberOfBytes = 1e7)
+        # Dynare uses the last MH file of each chain; draws per file from options_.MaxNumberOfBytes (1e8 by default)
+        maxruns = file_draws === nothing ? ceil(Int, 1e8 / (n + 2) / 8) : Int(file_draws)
         lastfile = T > maxruns ? T - ((T - 1) ÷ maxruns) * maxruns : T
         rl = [begin
                   R = raftery_lewis_core(mc.draws[b, T-lastfile+1:T, :], q[1], q[2], q[3])
@@ -392,7 +393,7 @@ function store_convergence!(oo::MStruct, cd::ConvergenceDiagnostics)
         end
         push!(gw, S)
     end
-    C.geweke = Cell(gw)
+    C.geweke = length(gw) == 1 ? gw[1] : Cell(gw)               # one chain: a struct, as in Dynare
     if cd.raftery_lewis !== nothing
         rl = Any[]
         for R in cd.raftery_lewis
@@ -404,7 +405,7 @@ function store_convergence!(oo::MStruct, cd::ConvergenceDiagnostics)
             S["parameter_names"] = _cellcol(R["parameter_names"])
             push!(rl, S)
         end
-        C.raftery_lewis = Cell(rl)
+        C.raftery_lewis = length(rl) == 1 ? rl[1] : Cell(rl)
     end
     oo
 end

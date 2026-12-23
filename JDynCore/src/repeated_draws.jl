@@ -58,3 +58,12 @@ function _repeated_draws_correction(xx::AbstractVector, repeats::Union{Nothing,R
     c == repeats.sumsq && return c / n
     dynare_bug("kernel-density-repeated-draws-tolerance", repeats.replicate) ? c / n : repeats.sumsq / n
 end
+
+"options_.estimation.moments_posterior_density: the grid, the kernel and the bandwidth rule of a kernel density (`_posterior_density`, src/results_estimation.jl)."
+struct DensityOptions
+    gridpoints::Int
+    kernel::String
+    bandwidth::Int
+end
+_ngrid(g::Int) = g
+_ngrid(g::DensityOptions) = g.gridpoints

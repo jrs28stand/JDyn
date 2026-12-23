@@ -128,7 +128,7 @@ function _recursive_prior_moments(m0::Vector{Float64}, s0::Matrix{Float64}, x::V
 end
 
 "`<fname>/prior`: the directory of the prior files."
-prior_directory(m::Model) = joinpath(m.mod_dir, m.name, "prior")
+prior_directory(m::Model) = output_folder(m, "prior")
 
 function _prior_drsave(ws, est)
     dr0 = get(ws.oo_, "dr", nothing)
@@ -373,6 +373,7 @@ function _prior_moments_at_mode(ws, est::Estimation)
     m = est.model
     ivar = collect(1:orig_endo_nbr(m))
     mean_, V, sol_, Sigma_ = _prior_th_moments(est, x, ivar)
+    ws.oo_.steady_state = _col(Float64.(vec(sol_.steady_state)))          # prior.m: resol's oo_ is kept
     if _optb(ws, "TeX", false) && !_optb(ws, "noprint", false)       # disp_th_moments.m writes the th_* tables when options_.TeX
         mom_ = theoretical_moments(m, as_dr(sol_); Sigma_e=Sigma_, order=1)
         tex_theoretical_moments(m, mom_; loglinear=_est_flag(get(est.options, "loglinear", false)))

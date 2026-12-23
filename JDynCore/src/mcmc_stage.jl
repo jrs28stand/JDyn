@@ -138,7 +138,21 @@ function _mcmc_block!(ws, m::Model, est::Estimation, mode, vl, seed)
     recover = _est_flag(get(o, "mh_recover", false))
     bugs = _optb(ws, "replicate_dynare_bugs", false)
     mhm = NaN
+    # mh_posterior_mode_estimation (dynare_estimation_1.m): the chains start from the prior mode with the prior variances as the proposal
+    # covariance, and the run only finds the posterior mode (the slice and SMC samplers switch the option off: check_posterior_sampler_options.m)
+    mode_run = _est_flag(get(o, "mh_posterior_mode_estimation", false)) && !(method in SMC_METHODS) && method != SLICE
+    start_cov = nothing
+    if mode_run
+        v = abs2.(est.prior.p2); v[isinf.(v)] .= 1.0
+        start_cov = Matrix{Float64}(set_mcmc_jumping_covariance(Matrix{Float64}(Diagonal(v)), est.n, String(get(o, "mcmc_jumping_covariance", "hessian")), est; replicate_dynare_bugs=bugs))
+        x = prior_mode(est.prior)
+        for i in eachindex(x)
+            (isnan(x[i]) || x[i] < est.lb[i] || x[i] > est.ub[i]) && (x[i] = est.prior.p1[i])
+        end
+        mode = x
+    end
     local mc, smc
+    max_nruns = _max_nruns(o, est.n)
     smc = nothing
     if method in SMC_METHODS
         smc = sample_smc(est; seed=sd)
@@ -153,7 +167,7 @@ function _mcmc_block!(ws, m::Model, est::Estimation, mode, vl, seed)
             # posterior_sampler_initialization.m: the chains that stopped are run again from the last draw saved, with the generator state saved with it
             rec = load_last_mh_history(m)
             plan = mh_prepare_recover!(est, rec, replic, max_nruns, method; bugs=bugs)
-            sampler = (prev, n, bounds) -> sample_mcmc(est; mode=mode, previous=prev, replic=n, seed=sd, rng=kind, snapshots=bounds, replicate_dynare_bugs=bugs)
+            sampler = (prev, n, bounds) -> sample_mcmc(est; mode=mode, cov=start_cov, previous=prev, replic=n, seed=sd, rng=kind, snapshots=bounds, replicate_dynare_bugs=bugs)
             fs = mh_run_recover!(est, rec, plan, sampler)
             mc = mh_chains_from_files(est, rec)
             g = dynare_rng(ws)
@@ -173,13 +187,13 @@ function _mcmc_block!(ws, m::Model, est::Estimation, mode, vl, seed)
             # one block and saves no state).
             snapshots = replic == 0 ? nothing : plan === nothing ? takes(1, 1, replic) : [s[3] for s in plan.segs] |> cumsum
             # estimated initial states: posterior_sampler_initialization.m draws them with the global stream (the workspace's)
-            mc = sample_mcmc(est; mode=mode, previous=previous, seed=sd, rng=kind, snapshots=snapshots, replicate_dynare_bugs=bugs,
+            mc = sample_mcmc(est; mode=mode, cov=start_cov, previous=previous, seed=sd, rng=kind, snapshots=snapshots, replicate_dynare_bugs=bugs,
                              init_prev=init_prev, nblocks=init_prev === nothing ? nothing : init_prev.nblck,
                              init_stream=(kind == :octave && !isempty(est.groups.i)) ? dynare_rng(ws) : nothing)
             # Dynare's chains draw from the global stream (re-seeded for each block): what follows the sampler (the sub-sample of draws,
             # the forecast shocks of the posterior stage) continues from the state the last chain ended in
             g = dynare_rng(ws)
-            if kind == :octave && g isa OctaveRNG && !isempty(get(mc.info, :last_seeds, ChainSeeds[]))
+            if replic > 0 && kind == :octave && g isa OctaveRNG && !isempty(get(mc.info, :last_seeds, ChainSeeds[]))
                 ls = mc.info[:last_seeds][end]
                 octave_set_state!(g.u, ls.unifor); octave_set_state!(g.n, ls.normal)
             end
@@ -203,6 +217,19 @@ function _mcmc_block!(ws, m::Model, est::Estimation, mode, vl, seed)
         end
     end
     _memtrace("after sampler")
+    if mode_run
+        # compute_posterior_covariance_matrix.m (the draws of the files after the burn-in; the mode is the best draw of those files), fill_mh_mode.m
+        fd = floor(Int, o["mh_drop"] * size(mc.draws, 2)) + 1
+        from = (cld(fd, max_nruns) - 1) * max_nruns + 1                       # the first draw of the first file used
+        lp, at = findmax(view(mc.log_posterior, :, from:size(mc.draws, 2)))
+        xb = mc.draws[at[1], from-1+at[2], :]
+        V = _mh_covariance(MCMCResult(mc.draws, mc.log_posterior, mc.acceptance_rate, mc.names, mc.x0, mc.drop, mc.accepted, mc.neval, Dict{Symbol,Any}(:first_kept => fd)))[2]
+        _fill_by_name!(oo, "posterior_mode", est, xb); _fill_by_name!(oo, "posterior_std_at_mode", est, sqrt.(diag(V)))
+        out = output_folder(m, "Output"); mkpath(out)
+        MAT.matwrite(joinpath(out, m.name * "_mh_mode.mat"), Dict{String,Any}("xparam1" => reshape(xb, :, 1), "hh" => inv(V), "fval" => lp,
+                                                                             "parameter_names" => reshape(copy(est.names), :, 1)))
+        return mc, nothing, copy(est.x0)                                    # dynare_estimation_1.m returns here: M_ stays at the initial values
+    end
     post = posterior_statistics(est, mc)
     _memtrace("after posterior_statistics")
     if smc === nothing
@@ -218,7 +245,8 @@ function _mcmc_block!(ws, m::Model, est::Estimation, mode, vl, seed)
     end
     # marginal_density.m / compute_posterior_covariance_matrix.m: without a mode (or with the slice sampler) the posterior mode
     # is the draw with the highest kernel
-    if !haskey(oo, "posterior_mode") || method == SLICE
+    # (not for the SMC samplers: Dynare stores no posterior_mode for them)
+    if smc === nothing && (!haskey(oo, "posterior_mode") || method == SLICE)
         best = -Inf; xb = nothing
         for j in 1:size(mc.draws, 1), t in 1:size(mc.draws, 2)
             if mc.log_posterior[j, t] > best

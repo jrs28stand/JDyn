@@ -2424,7 +2424,7 @@ function _identification_run!(m::Model, st; rng=nothing, warn=nothing, posterior
     for msg in out[:messages]
         warn === nothing ? @warn("identification: " * msg) : warn(msg)
     end
-    dir = joinpath(m.mod_dir, m.name, "identification")
+    dir = output_folder(m, "identification")
     name = m.name
     if out[:clear_sto]
         isdir(dir) && for f in readdir(dir)
