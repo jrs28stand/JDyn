@@ -66,7 +66,7 @@ function _emit_figures!(ws::DynareWorkspace, figs; sub::AbstractString="graphs",
     files = String[]
     if _plots_on(ws)
         fmt = _graph_format_option(ws)
-        dir = sub == "graphs" ? graphs_dir(m) : joinpath(m.mod_dir, m.name, sub)
+        dir = sub == "graphs" ? graphs_dir(m) : output_folder(m, sub)
         files = save_figures(figs, dir; format=fmt, backend=_hook_backend(ws, fmt))
         append!(get!(ws.state, :figure_files, String[]), files)
     end

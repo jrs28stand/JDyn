@@ -1208,6 +1208,25 @@ function me_corr_matrix(m::Model, names::AbstractVector{<:AbstractString})
     C
 end
 
+"`M_.H = H` (observed variables in `varobs` order): the variances and covariances of the measurement errors; the declared correlations stay, as in Dynare."
+function set_me_H!(m::Model, H::AbstractMatrix)
+    v = m.varobs
+    size(H) == (length(v), length(v)) || throw(ModelError("M_.H has size $(size(H)), the model has $(length(v)) observed variables"))
+    for (i, a) in enumerate(v), (j, b) in enumerate(v)
+        if i == j
+            (H[i, i] != 0 || haskey(m.measurement_errors, a)) && (m.measurement_errors[a] = H[i, i])
+        elseif H[i, j] != 0 || haskey(me_offdiag(m), (a, b))
+            me_offdiag(m)[(a, b)] = H[i, j]
+        end
+    end
+    m
+end
+
+"`M_.dname`: the name of the output folder, the model's name or the `dirname` option of the last estimation."
+dname(m::Model) = String(get(m.options, "M_.dname", m.name))
+"The output folder `<dname>` (Dynare's CheckPath), and its subfolder `sub`."
+output_folder(m::Model, sub...) = joinpath(m.mod_dir, dname(m), sub...)
+
 "One shocks block, applied in Dynare's order: reset, variances, covariances, correlations."
 function _shocks!(m::Model, st)
     ix, S = m.ix, m.Sigma_e

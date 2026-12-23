@@ -12,8 +12,13 @@ struct DynareOpaque <: HostStruct
     name::String
     why::String
     fields::Dict{String,Function}
+    write::Any                                # (field, value) -> nothing for a global whose fields MATLAB lines may assign, else nothing
 end
-DynareOpaque(name, why) = DynareOpaque(name, why, Dict{String,Function}())
+DynareOpaque(name, why, fields=Dict{String,Function}()) = DynareOpaque(name, why, fields, nothing)
+set_field!(o::DynareOpaque, name, value) = o.write === nothing ? _unsup("assignment to $(o.name).$name") : (o.write(name, value); nothing)
+peek_field(o::DynareOpaque, name; raw=false) = get_field(o, name)
+can_assign_sub(o::DynareOpaque) = o.write !== nothing
+assign_sub!(o::DynareOpaque, name, args, value) = set_field!(o, name, assign_index(get_field(o, name), args, value))
 has_field(o::DynareOpaque, name) = haskey(o.fields, name)
 field_names(o::DynareOpaque) = sort!(collect(keys(o.fields)))
 snapshot(o::DynareOpaque) = o
@@ -60,7 +65,7 @@ end
 function _install_estimation_globals!(ws)
     sess = ws.model.session
     sess === nothing && return
-    sess.sc.vars["estim_params_"] = DynareOpaque("estim_params_", _EST_WHY, _estim_params_fields(ws))
+    sess.sc.vars["estim_params_"] = DynareOpaque("estim_params_", _EST_WHY, _estim_params_fields(ws), (k, v) -> _write_estim_params!(ws, k, v))
     # bayestopt_.name (a column cell of the estimated parameters' names) is known once an estimation has run: `hh = eye(size(bayestopt_.name, 1))`
     nm() = (e = get(ws.state, :est_last, nothing); e === nothing ?
             throw(Unsupported("bayestopt_.name: no estimation has run yet", "results")) :

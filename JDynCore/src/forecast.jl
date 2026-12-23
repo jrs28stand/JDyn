@@ -329,7 +329,7 @@ get their `observation_trends` trend and, under `prefilter`, the data mean back 
 defect `replicate_dynare_bugs` reproduces).
 """
 function forecast(sm::SmootherResult, m::Model; periods::Integer, conf_sig::Real=0.9, var_list=String[],
-                  replicate_dynare_bugs::Bool=false)
+                  replicate_dynare_bugs::Bool=false, simul_periods::Integer=0)
     horizon = Int(periods)
     horizon > 0 || throw(ArgumentError("forecast after estimation: periods must be positive"))
     sol = sm.solution
@@ -340,7 +340,20 @@ function forecast(sm::SmootherResult, m::Model; periods::Integer, conf_sig::Real
     y0 = sm.smoothed[end, :] .+ sol.ys                      # last smoothed state, deviations around the (log) steady state
     H = sm.me_cov
     me, me_vars = _me_positions(vl, sm.varobs, H)
-    yf, lo, hi, lo_me, hi_me = _forecast_paths(dr, y0, horizon, ivar; order=1, Sigma_e=sm.Sigma_e, me=me, conf_sig=conf_sig)
+    xd = nothing
+    if n_exo_det(m) > 0
+        # varexo_det (forecasts.run): along the paths of the `shocks` blocks; oo_.exo_det_simul has options_.periods (simul_periods) rows
+        params0 = copy(m.params)
+        m.params .= sol.params
+        xdr = try exo_det_decision_rules(m, dr) finally m.params .= params0 end
+        X, _ = exo_det_paths(m, Int(simul_periods), horizon)
+        xd = (X=X, rules=xdr, sim=ex -> permutedims(simult_varexo_det(m, xdr, ex, X; y0=y0, order=1)), iter=size(X, 1) - 1)
+    end
+    yf, lo, hi, lo_me, hi_me = _forecast_paths(dr, y0, horizon, ivar; order=1, Sigma_e=sm.Sigma_e, me=me, conf_sig=conf_sig, xd=xd)
+    if xd !== nothing                                       # paths longer than the forecast: the forecast's periods
+        cut(a) = a === nothing ? nothing : a[:, 1:horizon+1]
+        yf, lo, hi, lo_me, hi_me = cut(yf), cut(lo), cut(hi), cut(lo_me), cut(hi_me)
+    end
     shift = zeros(size(yf))
     gend, first = size(sm.smoothed, 1), sm.first_obs
     prefilter = get(sm.options, "prefilter", 0) == 1
@@ -371,7 +384,10 @@ function forecast(sm::SmootherResult, m::Model; periods::Integer, conf_sig::Real
         lo, hi = lo .+ shift, hi .+ shift
         lo_me === nothing || ((lo_me, hi_me) = (lo_me .+ shift, hi_me .+ shift))
     end
-    _forecast_result(vl, yf, lo, hi, lo_me, hi_me, me_vars, horizon, 1, conf_sig, 1)
+    res = _forecast_result(vl, yf, lo, hi, lo_me, hi_me, me_vars, horizon, 1, conf_sig, 1)
+    xd === nothing && return res
+    exo = Dict{String,Vector{Float64}}(v => Float64.(xd.X[2:1+horizon, i]) for (i, v) in enumerate(exo_det_names(m)))
+    ForecastResult(res.var_list, res.Mean, res.HPDinf, res.HPDsup, res.HPDinf_ME, res.HPDsup_ME, res.periods, res.conf_sig, res.order, exo)
 end
 
 # ====================================================================== conditional forecasts

@@ -124,8 +124,8 @@ function _resolve_options(m::Model, user::Dict{String,Any}; extra_kinds=())
     opts["prefilter"] in (0, 1) || throw(SmootherError("prefilter must be 0 or 1"))
     fsa = opts["filter_step_ahead"]
     if fsa !== nothing
-        fsa = sort(unique(Int[Int(_tonum(x)) for x in (fsa isa AbstractArray ? vec(fsa) : [fsa])]))
-        (!isempty(fsa) && fsa[1] < 1) && throw(SmootherError("filter_step_ahead must hold positive integers"))
+        fsa = Int[Int(_tonum(x)) for x in (fsa isa AbstractArray ? vec(fsa) : [fsa])]       # in the user's order, as the rows of Dynare's arrays
+        any(<(1), fsa) && throw(SmootherError("filter_step_ahead must hold positive integers"))
     end
     (fsa === nothing || isempty(fsa)) && (fsa = opts["filtered_vars"] ? [1] : Int[])
     opts["filter_step_ahead"] = fsa
@@ -1141,6 +1141,7 @@ function _smooth_linear_body(m::Model, @nospecialize(data), @nospecialize(sol), 
     ktol, dtol = opts["kalman_tol"], opts["diffuse_kalman_tol"]
     compat = opts["replicate_dynare_bugs"]
     Pstar = Pinf = nothing
+    known_start = false
     ST, R1, Qx, Zx = G, Hs, Q, Z
     expanded = false
     if lik_init == 1
@@ -1160,9 +1161,11 @@ function _smooth_linear_body(m::Model, @nospecialize(data), @nospecialize(sol), 
                                 lyapunov_complex_threshold=Float64(solver_option(m, "lyapunov_complex_threshold", 1e-15)), oct=false)
         end
     elseif lik_init == 2
-        endo_init || opts["Harvey_scale_factor"] != 0 || throw(SmootherError("Harvey_scale_factor=0 is not implemented"))
         algo = algo == 2 ? 2 : 1
-        Pstar = endo_init ? Matrix{Float64}(Hs * Q * Hs') : opts["Harvey_scale_factor"] * Matrix{Float64}(I, n, n)
+        # Harvey_scale_factor = 0 (DsgeSmoother.m): the period-0 state is known, Pstar = cat(3, 0, R*Q*R')
+        known_start = opts["Harvey_scale_factor"] == 0
+        Pstar = known_start ? Matrix{Float64}(Hs * Q * Hs') : opts["Harvey_scale_factor"] * Matrix{Float64}(I, n, n)
+        opts["smoother_redux"] && !known_start && (Pstar = _redux_pstar(m, mf, G, Hs, Q, (T, R) -> opts["Harvey_scale_factor"] * Matrix{Float64}(I, size(T)...)))
     elseif lik_init == 4
         # DsgeSmoother.m: Pstar = kalman_steady_state(T', R*Q*R', build_selection_matrix(mf,np,vobs)', H) (no fall-back to lik_init=1 here)
         algo = algo == 2 ? 2 : 1
@@ -1174,11 +1177,12 @@ function _smooth_linear_body(m::Model, @nospecialize(data), @nospecialize(sol), 
         end
     elseif lik_init == 5
         algo = algo == 2 ? 2 : 1
-        Pstar = _lik_init5_pstar(Matrix{Float64}(G), Matrix{Float64}(Hs), Matrix{Float64}(Q), opts["Harvey_scale_factor"],
+        pstar5(Tm, Rm) = _lik_init5_pstar(Matrix{Float64}(Tm), Matrix{Float64}(Rm), Matrix{Float64}(Q), opts["Harvey_scale_factor"],
                 (Tt, Rt, Qt) -> lyapunov_solver(Tt, Rt, Qt, Rt * Qt * Rt'; db=opts["lyapunov_db"], srs=opts["lyapunov_srs"], doubling_tol=opts["lyapunov_doubling_tol"],
                                 qz_criterium=qz, fp=opts["lyapunov_fp"], fp_tol=opts["lyapunov_fixed_point_tol"],
                                 fp_state=opts["lyapunov_fp"] ? lyapunov_fp_state(m) : nothing,
                                 lyapunov_complex_threshold=Float64(solver_option(m, "lyapunov_complex_threshold", 1e-15)), oct=false); smoother=true)
+        Pstar = opts["smoother_redux"] ? _redux_pstar(m, mf, G, Hs, Q, pstar5) : pstar5(G, Hs)
     else
         my_mf = mf
         if algo != 4
@@ -1200,8 +1204,9 @@ function _smooth_linear_body(m::Model, @nospecialize(data), @nospecialize(sol), 
         a_zero = dynare_bug("filter-initial-state", compat) ? a_pred : a_init
     end
     P0_init = nothing
-    if endo_init
-        a_init = _init_state_deviation(est, theta, const_all)           # log(dr.ys) under loglinear
+    if endo_init || known_start
+        endo_init && (a_init = _init_state_deviation(est, theta, const_all))           # log(dr.ys) under loglinear
+        a_init === nothing && (a_init = zeros(n))
         a_pred = G * a_init
         a_zero = a_init
         P0_init = zeros(n, n)
@@ -1338,6 +1343,40 @@ function _octave_pinv(A::AbstractMatrix)
     tol = max(size(A)...) * (isempty(F.S) ? 0.0 : maximum(F.S)) * eps()
     keep = F.S .> tol
     (F.Vt[keep, :]' ./ F.S[keep]') * F.U[:, keep]'
+end
+
+"""
+Initial covariance of the full state vector that makes the smoother over all variables equal to Dynare's with `smoother_redux` when the
+initial covariance is not the stationary one (`lik_init` 2 and 5): `pstar(T, R)` on the restricted state space (observed and predetermined
+variables), and for the other variables the moments that DsgeSmoother.m's reconstruction implies: `C a_1 + D e_1`, and `Tstar a_0 + Rstar e_1`
+(with P0 = P1, as in Dynare) for those that depend on the lagged state beyond the restricted one.
+"""
+function _redux_pstar(m::Model, mf, G, H, Q, pstar)
+    ov, _, cnt = dr_ordering(m.lead_lag_incidence)
+    iv = ov[sort(union(invperm(ov)[collect(Int, mf)], cnt.nstatic+1:cnt.nstatic+cnt.npred+cnt.nboth))]
+    st = setdiff(ov, iv)
+    T, R = Matrix{Float64}(G[iv, iv]), Matrix{Float64}(H[iv, :])
+    P = pstar(T, R)
+    out = zeros(size(G))
+    out[iv, iv] = P
+    isempty(st) && return out
+    Ts, Rs = G[st, iv], H[st, :]
+    C = Ts * _octave_pinv(T)
+    D = Rs - C * R
+    RQ = R * Q
+    lagged = vec(any(abs.(C * T .- Ts) .> 1e-12; dims=2))
+    # (loadings on [first state; shocks], covariance of the first state with the restricted state a_1)
+    X = C * P + D * RQ'
+    V = C * P * C' + D * Q * D' + C * RQ * D' + D * RQ' * C'
+    if any(lagged)
+        X[lagged, :] = Ts[lagged, :] * P * T' + Rs[lagged, :] * RQ'
+        V[lagged, :] .= 0.0; V[:, lagged] .= 0.0                 # Dynare leaves these rows and columns at zero
+        V[lagged, lagged] = Ts[lagged, :] * P * Ts[lagged, :]' + Rs[lagged, :] * Q * Rs[lagged, :]'
+    end
+    out[st, iv] = X
+    out[iv, st] = X'
+    out[st, st] = V
+    out
 end
 
 """

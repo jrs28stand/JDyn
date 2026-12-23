@@ -161,7 +161,8 @@ function peek_field(M::HostM, name; raw=false)
             Cell(Any[names...], (length(names), 1))
         end
     end
-    name in ("fname", "dname") && return m.name
+    name == "fname" && return m.name
+    name == "dname" && return dname(m)
     name in _M_SPARSE && haskey(m.raw, name) && return reshape(Float64[x for x in m.raw[name]], 1, :)
     if name in _M_HISTVAL && M.results !== nothing         # dynare(): M_.endo_histval / exo_histval live in the workspace's M_
         return haskey(M.results, name) ? deepcopy(M.results[name]) : zeros(0, 0)
@@ -211,6 +212,11 @@ function set_field!(M::HostM, name, value)
         h.nwrites += 1
     elseif name in _M_HISTVAL && M.results !== nothing
         M.results[name] = deepcopy(value)
+    elseif name == "H" && M.results !== nothing
+        v = farr(value)
+        size(v) == (length(h.model.varobs), length(h.model.varobs)) || merr("M_.H must be a square matrix of the size of the observed variables")
+        set_me_H!(h.model, v)
+        M.results["H"] = Matrix{Float64}(v)
     else
         _unsup("assignment to M_.$name is not supported")
     end
@@ -238,6 +244,8 @@ function assign_sub!(M::HostM, name, args, value)
     elseif name in _M_HISTVAL && M.results !== nothing
         cur = haskey(M.results, name) ? M.results[name] : zeros(0, 0)
         M.results[name] = assign_index(cur, args, value)
+    elseif name == "H" && M.results !== nothing
+        set_field!(M, "H", assign_index(me_H(h.model, h.model.varobs), args, value))
     else
         _unsup("assignment to M_.$name is not supported")
     end

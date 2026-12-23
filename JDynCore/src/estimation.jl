@@ -608,7 +608,8 @@ round_half_up(x) = Int(floor(x + 0.5))
 # ====================================================================== the estimation object
 const _COSMETIC_EST = Set(["nograph", "nodisplay", "graph_format", "TeX", "tex", "nodiagnostic", "console_mode", "silent_optimizer",
     "plot_priors", "debug", "noprint", "no_graph.posterior", "graph_save_formats", "dirname", "verbosity", "mode_check.nolik",
-    "mode_check.neighbourhood_size", "mode_check.symmetric_plots"])
+    "mode_check.neighbourhood_size", "mode_check.symmetric_plots",
+    "noconstant"])                       # no effect in Dynare 7.2: dynare_estimation_init.m sets options_.noconstant = 0 in every case
 # options the code acts on
 const _HONOURED_EST = Set(["datafile", "xls_sheet", "xls_range", "first_date", "first_obs", "nobs", "loglinear", "logdata", "prefilter", "presample", "lik_init",
     "diffuse_filter", "kalman_algo", "kalman_tol", "diffuse_kalman_tol", "riccati_tol", "prior_trunc", "mode_compute", "mh_replic",
@@ -627,7 +628,9 @@ const _HONOURED_EST = Set(["datafile", "xls_sheet", "xls_range", "first_date", "
     "mh_initialize_from_previous_mcmc.status", "mh_initialize_from_previous_mcmc.directory", "mh_initialize_from_previous_mcmc.record",
     "mh_initialize_from_previous_mcmc.prior", "estimate_initial_states_endogenous_prior",
     # read through the statement's options_ (stoch_options): first_order's QZ threshold, steady-state solver and AIM switch; the smoother's singularity rule
-    "qz_zero_threshold", "solve_algo", "aim_solver", "use_univariate_smoother_if_singularity_is_detected"])
+    "qz_zero_threshold", "solve_algo", "aim_solver", "use_univariate_smoother_if_singularity_is_detected", "smoother_redux", "huge_number",
+    "dr_cycle_reduction", "dr_cycle_reduction_tol", "dr_cycle_reduction_maxiter", "dr_logarithmic_reduction", "dr_logarithmic_reduction_tol",
+    "dr_logarithmic_reduction_maxiter"])
 # preprocessor option names -> the names used here
 const _EST_ALIASES = Dict("conditional_likelihood.status" => "conditional_likelihood", "posterior_sampler_options.posterior_sampling_method" => "posterior_sampling_method",
     "posterior_sampler_options.sampling_opt" => "posterior_sampler_options", "MCMC_jumping_covariance" => "mcmc_jumping_covariance",
@@ -929,6 +932,75 @@ function _estimated_params_overwrite_flags(m::Model, nblocks::Int)
     length(hits) == nblocks ? hits : nothing
 end
 
+"What an entry of an estimated_params, _init, _bounds or _remove block is about: a parameter, a standard deviation or a (symmetric) correlation."
+_entry_key(e) = haskey(e, "param") ? ("param", e["param"]) : haskey(e, "var1") ? ("corr", minmax(String(e["var1"]), String(e["var2"]))) : ("var", e["var"])
+function _entry_text(m::Model, e)
+    k = _entry_key(e)
+    k[1] == "param" && return "Parameter $(k[2])"
+    k[1] == "var" && return haskey(m.ix, k[2]) ? "The standard deviation of $(k[2])" : "The standard deviation of the measurement error on $(k[2])"
+    haskey(m.ix, e["var1"]) ? "The correlation between $(e["var1"]) and $(e["var2"])" : "The correlation between measurement errors on $(e["var1"]) and $(e["var2"])"
+end
+
+"""
+    _estimated_entries(m) -> (entries, use_calibration)
+
+`estim_params_` after the blocks run so far, each applied where it stands, as Dynare's driver does: `estimated_params` appends (with `overwrite`
+it starts again, so an earlier `estimated_params_init` or `_bounds` is lost), `estimated_params_init` and `estimated_params_bounds` change the
+entries that exist at that point (others are left out, with Dynare's message for an initial value), `estimated_params_remove` deletes entries.
+"""
+function _estimated_entries(m::Model)
+    run = executed(m)
+    nblocks = count(st -> get(st, "statementName", "") == "estimated_params", run)
+    nfile = count(st -> get(st, "statementName", "") == "estimated_params", m.statements)
+    flags = _estimated_params_overwrite_flags(m, nfile)                  # the JSON does not have the option: read from the text of the file
+    if flags === nothing
+        nblocks > 1 && throw(EstimationError("several estimated_params blocks are not supported (the .mod file's `estimated_params(overwrite)` options could not be matched to the blocks)"))
+        flags = fill(false, nfile)
+    end
+    entries = Any[]
+    find(e) = (k = _entry_key(e); findfirst(x -> _entry_key(x) == k, entries))
+    nb, use_calibration = 0, false
+    for st in run
+        k = get(st, "statementName", "")
+        ps = get_or(st, "params", [])
+        if k == "estimated_params"
+            nb += 1
+            flags[nb] && empty!(entries)
+            for e in ps
+                _refuse_skew_entry(e, "estimated_params")
+                find(e) === nothing || throw(EstimationError("$(_entry_text(m, e)) has been specified twice in two concatenated 'estimated_params' blocks. " *
+                    "Depending on your intention, you may want to use the 'overwrite' option or an 'estimated_params_remove' block."))
+                push!(entries, Dict{String,Any}(e))
+            end
+        elseif k == "estimated_params_init"
+            (get(st, "use_calibration_initialization", 0) in (1, true) || get(st, "use_calibration", 0) in (1, true)) && (use_calibration = true)
+            for e in ps
+                _refuse_skew_entry(e, "estimated_params_init")
+                i = find(e)
+                i === nothing ? println(_entry_text(m, e), " is not estimated (the value provided in estimated_params_init is not used).") :
+                                (entries[i]["init_val"] = e["init_val"])
+            end
+        elseif k == "estimated_params_bounds"
+            for e in ps
+                _refuse_skew_entry(e, "estimated_params_bounds")
+                i = find(e)
+                i === nothing && continue
+                entries[i]["lower_bound"], entries[i]["upper_bound"] = e["lower_bound"], e["upper_bound"]
+            end
+        elseif k == "estimated_params_remove"
+            for e in ps
+                i = find(e)
+                i === nothing && throw(EstimationError("estimated_params_remove: $(lowercasefirst(_entry_text(m, e))) is not estimated."))
+                deleteat!(entries, i)
+            end
+        elseif k == "estim_params_ edit"                   # estim_params_.<table>(...) = ... in a MATLAB line (src/posterior_draws.jl)
+            filter!(e -> _estim_params_table(m, e) != st["field"], entries)
+            append!(entries, [copy(e) for e in ps])
+        end
+    end
+    entries, use_calibration
+end
+
 function _setup_parameters!(est::Estimation)
     m = est.model
     blocks = [st for st in executed(m) if get(st, "statementName", "") == "estimated_params"]
@@ -937,39 +1009,7 @@ function _setup_parameters!(est::Estimation)
         k in ("prior", "std_prior", "corr_prior") && throw(EstimationError("$k blocks are not supported"))
     end
     isempty(blocks) && throw(EstimationError("the model has no estimated_params block"))
-    # several blocks: the JSON does not say whether a later block has the 'overwrite' option; it is read from the text of the .mod
-    # file (each `estimated_params` keyword, in order). Only the blocks run so far count; a
-    # later block with `(overwrite)` replaces the entries so far, any other one adds to them. `estimated_params_remove` blocks take
-    # the listed parameters / standard deviations / correlations out of the entries so far (in the order of the file).
-    has_remove = any(st -> get(st, "statementName", "") == "estimated_params_remove", executed(m))
-    if length(blocks) > 1 || has_remove
-        nfile = count(st -> get(st, "statementName", "") == "estimated_params", m.statements)
-        flags = _estimated_params_overwrite_flags(m, nfile)
-        flags === nothing && length(blocks) > 1 && throw(EstimationError("several estimated_params blocks are not supported (the .mod file's `estimated_params(overwrite)` options could not be matched to the blocks)"))
-        flags === nothing && (flags = fill(false, nfile))
-        entries0 = Any[]
-        nb = 0
-        for st in executed(m)
-            k = get(st, "statementName", "")
-            if k == "estimated_params"
-                nb += 1
-                flags[min(nb, end)] && empty!(entries0)
-                append!(entries0, collect(get_or(st, "params", [])))
-            elseif k == "estimated_params_remove" && nb >= 1
-                for r in get_or(st, "params", [])
-                    hit = findfirst(entries0) do e
-                        haskey(r, "param") ? get(e, "param", nothing) == r["param"] :
-                        haskey(r, "var") ? get(e, "var", nothing) == r["var"] && !haskey(e, "var1") :
-                        haskey(r, "var1") && haskey(e, "var1") && ((e["var1"] == r["var1"] && e["var2"] == r["var2"]) || (e["var1"] == r["var2"] && e["var2"] == r["var1"]))
-                    end
-                    hit === nothing && throw(EstimationError("estimated_params_remove: $(get(r, "param", get(r, "var", string(get(r, "var1", ""), ", ", get(r, "var2", ""))))) is not in the estimated parameters"))
-                    deleteat!(entries0, hit)
-                end
-            end
-        end
-        blocks = Any[Dict{String,Any}("params" => entries0)]
-    end
-    entries = collect(get_or(blocks[1], "params", []))
+    entries, use_calibration = _estimated_entries(m)
     isempty(entries) && throw(EstimationError("the estimated_params block is empty"))
     vx, vn, cx, cn, p = Any[], Any[], Any[], Any[], Any[]
     for e in entries
@@ -1029,33 +1069,6 @@ function _setup_parameters!(est::Estimation)
     end
     est.jscale_individual = get_("jscale")
     est.n = n
-    # estimated_params_init / estimated_params_bounds blocks, in the order of the file; use_calibration
-    use_calibration = false
-    for st in executed(m)
-        k = get(st, "statementName", "")
-        if k == "estimated_params_init"
-            if get(st, "use_calibration_initialization", 0) in (1, true) || get(st, "use_calibration", 0) in (1, true)
-                use_calibration = true
-            end
-            for e in get_or(st, "params", [])
-                _refuse_skew_entry(e, "estimated_params_init")
-                nm = _entry_name(e)
-                i = _find_estimated(est, nm)
-                i === nothing && throw(EstimationError("estimated_params_init: $nm is not estimated"))
-                init[i] = _num(est, e["init_val"])
-            end
-        elseif k == "estimated_params_bounds"
-            for e in get_or(st, "params", [])
-                _refuse_skew_entry(e, "estimated_params_bounds")
-                nm = _entry_name(e)
-                i = _find_estimated(est, nm)
-                i === nothing && throw(EstimationError("estimated_params_bounds: $nm is not estimated"))
-                lb[i] = _num(est, e["lower_bound"])
-                ub[i] = _num(est, e["upper_bound"])
-                (ncorr0 < i <= ncorr1) && (lb[i] = max(lb[i], -1); ub[i] = min(ub[i], 1))
-            end
-        end
-    end
     # calibrated covariance structure
     S = Matrix{Float64}(m.Sigma_e)
     sd = sqrt.(diag(S))
@@ -1114,7 +1127,7 @@ function _setup_parameters!(est::Estimation)
             throw(EstimationError("When using the use_calibration option with ML, the parameters must be properly initialized."))
         for i in 1:n
             if isnan(init[i]) && !isnan(calib[i])
-                (calib[i] == 0 && shape[i] == 4) || (init[i] = calib[i])
+                (calib[i] == 0 && shape[i] == 4) || (init[i] = calib[i]; ordered[i][1]["init_val"] = calib[i])     # also in estim_params_
             end
         end
     end
@@ -1163,7 +1176,7 @@ function _calibrated_values(est::Estimation)
         out[o+1] = sqrt(est.H0[k, k]); o += 1
     end
     for (_, (k1, k2), _) in est.groups.cx
-        out[o+1] = est.corr0[k1, k2]; o += 1
+        out[o+1] = est.Corr_decl[k1, k2]; o += 1         # M_.Correlation_matrix: `var a, b = value` does not enter it
     end
     for (_, (k1, k2), _) in est.groups.cn
         out[o+1] = est.corrME0[k1, k2]; o += 1
@@ -2753,7 +2766,7 @@ end
 "Set the estimated parameters and standard deviations of `m` to `theta` (Dynare leaves the model at the estimates)."
 function apply_estimates!(m::Model, est::Estimation, theta::AbstractVector)
     p = model_params(est, theta)
-    Q, H = covariances(est, theta)
+    Q, H, CME = _covariances(est, theta)
     m.params .= p
     m.Sigma_e .= Q
     for (nm, _) in collect(m.measurement_errors)
@@ -2763,10 +2776,17 @@ function apply_estimates!(m::Model, est::Estimation, theta::AbstractVector)
     for (_, k, _) in est.groups.vn
         m.measurement_errors[est.varobs[k]] = H[k, k]
     end
-    ssf = pop!(m.cache, :ssfile, nothing)               # the steady-state file stays loaded (a _steadystate.jl is included once per Model)
-    hold = pop!(m.cache, :dp_Hold, nothing)             # discretionary_policy_1.m's persistent Hold survives
+    # M_.H and M_.Correlation_matrix_ME off the diagonal (set_all_parameters.m)
+    for i in eachindex(est.varobs), j in eachindex(est.varobs)
+        i == j && continue
+        key = (est.varobs[i], est.varobs[j])
+        (H[i, j] != 0 || haskey(me_offdiag(m), key)) && (me_offdiag(m)[key] = H[i, j])
+        (CME[i, j] != 0 || haskey(me_corr_entries(m), key)) && (me_corr_entries(m)[key] = CME[i, j])
+    end
+    # what depends on the parameters is dropped; the state of the run stays: the statements executed so far, the paths of varexo_det variables,
+    # the loaded steady-state file (a _steadystate.jl is included once per Model), discretionary_policy_1.m's persistent Hold
+    kept = Dict{Symbol,Any}(k => m.cache[k] for k in (:executed, :det_shocks_exo_det, :dynare_driver, :params_after_file, :semi_M, :ssfile, :dp_Hold) if haskey(m.cache, k))
     empty!(m.cache)
-    ssf === nothing || (m.cache[:ssfile] = ssf)
-    hold === nothing || (m.cache[:dp_Hold] = hold)
+    merge!(m.cache, kept)
     m
 end

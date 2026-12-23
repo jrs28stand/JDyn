@@ -14,7 +14,7 @@ ROOT = Path(__file__).resolve().parents[2]
 TOOLS = Path(os.environ.get("PYDYN_ACCEPT_TOOLS", "/home/claude/work/pydyn-latest/tools")); sys.path.insert(0, str(TOOLS))
 SRC = os.environ.get("DYNARE_SRC", "/root/ref/dynare-7.2"); CACHE = Path.home() / ".cache/trio"
 M_FIELDS = ("params", "Sigma_e", "Correlation_matrix", "H", "endo_histval", "exo_histval", "det_shocks")
-SKIP = re.compile(r"\.(time|MarginalDensity|Description|mexopts)$|dr\.(eigval|Gy|gx)$|\.(git|dynare_version)$")
+SKIP = re.compile(r"\.(time|MarginalDensity|Description|mexopts)$|optimization_info(\.stage_\d+)?\.runtime$|dr\.(eigval|Gy|gx)$|^oo_\.gui|\.(git|dynare_version)$")
 
 def copy_of(mod):
     d = Path(tempfile.mkdtemp(prefix="trio_", dir="/var/tmp"))
@@ -88,6 +88,7 @@ def walk(a, b, path, tol, out):
     if fa is not None or fb is not None:
         fa, fb = fa or {}, fb or {}
         for k in fa:
+            if SKIP.search(path + "." + k): continue
             if k not in fb:
                 if np.size(fa[k]) or fields(fa[k]): out.append((path + "." + k, "missing in JDyn"))
             else: walk(fa[k], fb[k], path + "." + k, tol, out)

@@ -128,7 +128,7 @@ function _recursive_prior_moments(m0::Vector{Float64}, s0::Matrix{Float64}, x::V
 end
 
 "`<fname>/prior`: the directory of the prior files."
-prior_directory(m::Model) = joinpath(m.mod_dir, m.name, "prior")
+prior_directory(m::Model) = output_folder(m, "prior")
 
 function _prior_drsave(ws, est)
     dr0 = get(ws.oo_, "dr", nothing)

@@ -9,7 +9,7 @@
 #
 # `dynare()` calls them where the statements stand (`_run_in_place!`).
 
-const _SMOOTHER_OPTS = ("smoother", "filtered_vars", "filter_step_ahead", "filter_covariance", "smoothed_state_uncertainty", "filter_decomposition")
+const _SMOOTHER_OPTS = ("smoother", "smoother_redux", "filtered_vars", "filter_step_ahead", "filter_covariance", "smoothed_state_uncertainty", "filter_decomposition")
 
 "oo_.gui.ran_<command> = true (Dynare creates the six flags, all false, at the start of a run)."
 function _gui!(oo::MStruct, flag::AbstractString)
@@ -29,12 +29,12 @@ end
 # ---------------------------------------------------------------------- options_ -> keywords
 _isnan_scalar(v) = v isa AbstractFloat && isnan(v)
 
-"filter_step_ahead as options_ holds it (a column in Dynare; a row if a MATLAB line or a keyword wrote it): Int vector, empty if unset."
+"filter_step_ahead as options_ holds it (a column in Dynare; a row if a MATLAB line or a keyword wrote it): Int vector in the user's order, empty if unset."
 function _fsa(ws)
     v = _getpath(ws.options_, "filter_step_ahead", nothing)
     (v === nothing || (v isa AbstractMatrix && isempty(v))) && return Int[]
     v isa Real && return v == 0 ? Int[] : [Int(round(v))]
-    sort(unique(Int.(round.(vec(Float64.(v))))))
+    Int.(round.(vec(Float64.(v))))
 end
 
 # ---- the `data` command (Dynare's options_.dataset): file, first_obs, last_obs, nobs, dates
@@ -435,12 +435,8 @@ end
 function _apply_theta!(ws, est::Estimation, theta)
     m = ws.model
     apply_estimates!(m, est, theta)
-    _, H, CME = _covariances(est, theta)
     _model_to_M!(ws)
-    ws.M_.H = Matrix{Float64}(H)
-    ws.M_.Correlation_matrix_ME = Matrix{Float64}(CME)
-    ws.state[:CME] = copy(ws.M_.Correlation_matrix_ME)
-    ws.state[:H] = copy(ws.M_.H)                 # dynare() rebuilds M_ at the end of the file and keeps this H
+    ws.M_.H, ws.M_.Correlation_matrix_ME = _me_export(m)
     C = copy(declared_correlation_matrix(m))          # estimated correlations replace their entries (set_all_parameters.m)
     Cs = _corr(m.Sigma_e)
     for (_, (k1, k2), _) in est.groups.cx
@@ -499,6 +495,11 @@ function estimation!(ws::DynareWorkspace, var_list=String[]; data=nothing, seed=
     end
 end
 
+"options_.dirname, the output folder of the estimation (the model's name by default)."
+_estimation_dirname(ws) = (d = _unwrap1(_optf(ws, "dirname", "")); d isa AbstractString && !isempty(d) ? String(d) : ws.model.name)
+"The variable `oo_recursive_` of the driver (`oo_recursive_ = dynare_estimation(var_list_)`)."
+_set_oo_recursive!(ws, c) = (ws.vars["oo_recursive_"] = c; ws.model.session === nothing || (ws.model.session.sc.vars["oo_recursive_"] = c); c)
+
 """
 Recursive (`nobs` a vector) or rolling-window (`first_obs` a vector) estimation, as dynare_estimation.m: one estimation per value
 in ascending order (the first with the optimiser, later ones starting from the first's mode file); `oo_recursive_` keeps the `oo_`
@@ -515,23 +516,32 @@ function _estimation_recursive!(ws, st, var_list, data, seed, options, key, vals
     sorted = sort(Float64.(vals))
     mode_file0 = _optf(ws, "mode_file", zeros(0, 0))
     rec = Dict{Int,Any}()
-    ws.state[:in_recursive] = true
+    # each sample has its own output folder <dirname>_<value>; the later ones start from the mode file of the first
+    # (options_.recursive_estimation_restart: every sample is estimated so many times again, starting from it)
+    folder = _estimation_dirname(ws)
+    restarts = _opti(ws, "recursive_estimation_restart", 0)
     try
         for (i, v) in enumerate(sorted)
+            ws.state[:recursive_dname] = string(folder, "_", Int(v))
             O[key] = v
             _estimation!(ws, st, var_list, data, seed, opts)
             if i == 1 && _optf(ws, "mode_compute", 5.0) != 0
-                O.mode_file = joinpath(m.name, "Output", m.name * "_mode")
+                O.mode_file = joinpath(dname(m), "Output", m.name * "_mode")
+            end
+            for _ in 1:restarts
+                O[key] = v
+                _estimation!(ws, st, var_list, data, seed, opts)
             end
             rec[Int(v)] = deepcopy(ws.oo_)
         end
     finally
-        delete!(ws.state, :in_recursive)
+        delete!(ws.state, :recursive_dname)
     end
     ws.state[:oo_recursive] = rec
+    _set_oo_recursive!(ws, Cell(Any[haskey(rec, k) ? rec[k] : zeros(0, 0) for k in 1:Int(sorted[end])]))
     horizon = _opti(ws, "forecast", 0)
     if key == "nobs" && horizon > 0
-        vl = isempty(var_list) ? copy(m.endo_names) : String.(collect(var_list))
+        vl = _check_list_of_variables(ws, nothing, String.(collect(var_list)))
         mh = _opti(ws, "mh_replic", 0) > 0
         src = mh ? (("Mean", "MeanForecast", "Mean"), ("HPDinf", "MeanForecast", "HPDinf"), ("HPDsup", "MeanForecast", "HPDsup"),
                     ("HPDTotalinf", "PointForecast", "HPDinf"), ("HPDTotalsup", "PointForecast", "HPDsup")) :
@@ -563,7 +573,10 @@ function _estimation!(ws::DynareWorkspace, st, var_list, data, seed, options)
     m = _sync_model!(ws)
     O, oo = ws.options_, ws.oo_
     _take_options!(ws, options)
-    if !get(ws.state, :in_recursive, false)
+    m.options["M_.dname"] = get(ws.state, :recursive_dname, _estimation_dirname(ws))
+    ws.M_.dname = dname(m)
+    if !haskey(ws.state, :recursive_dname)
+        _set_oo_recursive!(ws, Cell(Any[], (0, 0)))
         for key in ("nobs", "first_obs")
             v = _optf(ws, key, NaN)
             (v isa AbstractMatrix && length(v) > 1) &&
@@ -713,7 +726,7 @@ function _estimation!(ws::DynareWorkspace, st, var_list, data, seed, options)
             _fig_est!(ws, :mode, est; mode=mode)
             if !from_file                      # dynare_estimation_1.m: <fname>/Output/<fname>_mode.mat (xparam1, hh, parameter_names, fval)
                 try
-                    out = joinpath(m.mod_dir, m.name, "Output"); mkpath(out)
+                    out = output_folder(m, "Output"); mkpath(out)
                     md = Dict{String,Any}("xparam1" => reshape(copy(mode.x), :, 1), "parameter_names" => reshape(copy(est.names), :, 1),
                                           "fval" => -mode.log_posterior)
                     o["cova_compute"] != 0 && mode.hessian !== nothing && (md["hh"] = Matrix{Float64}(mode.hessian))
@@ -920,6 +933,8 @@ end
 
 function _calib_smoother!(ws::DynareWorkspace, st, var_list, options)
     m = _sync_model!(ws)
+    delete!(m.options, "M_.dname")             # evaluate_smoother.m: dynare_estimation_init(var_list, M_.fname, ...) resets M_.dname
+    ws.M_.dname = dname(m)
     O, oo = ws.options_, ws.oo_
     _take_options!(ws, options)
     logged_guess = _estimation_init_logged_ss!(ws)          # estimation-init-logged-steady-state (src/results.jl)
@@ -1028,7 +1043,8 @@ function _estimation_forecast!(ws, m, est, theta, res, vl)
         _opti(ws, "mode_compute", 5) == 0 && return         # Dynare forecasts at the initial values only with `smoother`
         sm = smooth(m; estimation=est, theta=theta)
     end
-    fc = forecast(sm, m; periods=nf, conf_sig=Float64(_optf(ws, "forecasts.conf_sig", 0.9)), var_list=String.(collect(vl)), replicate_dynare_bugs=_optb(ws, "replicate_dynare_bugs", false))
+    fc = forecast(sm, m; periods=nf, conf_sig=Float64(_optf(ws, "forecasts.conf_sig", 0.9)), var_list=String.(collect(vl)), replicate_dynare_bugs=_optb(ws, "replicate_dynare_bugs", false),
+                  simul_periods=_opti(ws, "periods", 0))
     ws.oo_.forecast = forecast_struct(fc)
     nothing
 end

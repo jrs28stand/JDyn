@@ -576,9 +576,9 @@ bi!("datatomfile") do I, a, nout
     Any[]
 end
 
-"Dynare writes <fname>/Output/<fname>_results.mat (M_, oo_, options_) at the end of a run; other tests load it."
+"Dynare writes <M_.dname>/Output/<fname>_results.mat (M_, oo_, options_) at the end of a run; other tests load it."
 function save_results_mat(dir::AbstractString, fname::AbstractString, M_, oo_, options_)
-    out = joinpath(dir, fname, "Output"); mkpath(out)
+    out = joinpath(dir, haskey(M_, "dname") ? String(M_["dname"]) : fname, "Output"); mkpath(out)
     d = Dict{String,Any}()
     for (n, v) in (("M_", M_), ("oo_", oo_), ("options_", options_))
         try
