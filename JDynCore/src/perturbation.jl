@@ -314,7 +314,8 @@ function _ambient_reduction(m::Model)
         base = "dr_$(k)_reduction"
         num(key, d) = (v = get(o, key, d); v isa Real ? Float64(v) : d)
         return ReductionSpec(k, num(base * "_tol", k === :cycle ? 1e-7 : 1e-12), Int(num(base * "_maxiter", 100.0)),
-                             k === :cycle && get(o, "replicate_dynare_bugs", false) == true, k === :cycle)
+                             k === :cycle && get(o, "replicate_dynare_bugs", false) == true, k === :cycle,
+                             get(o, "replicate_dynare_bugs", false) == true || _model_replicate_bugs(m))
     end
     nothing
 end

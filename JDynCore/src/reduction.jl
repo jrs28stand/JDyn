@@ -37,7 +37,9 @@ struct ReductionSpec
     maxiter::Int
     check::Bool          # the mex's residual check (Dynare's actual behaviour, the bug; replicate_dynare_bugs)
     dynare_call::Bool    # the call is dyn_first_order_solver.m's (a residual above tol is then a case of the Dynare bug)
+    replicate::Bool      # replicate_dynare_bugs, for logarithmic reduction (`logarithmic-reduction-unchecked`)
 end
+ReductionSpec(kind, tol, maxiter, check, dynare_call) = ReductionSpec(kind, tol, maxiter, check, dynare_call, false)
 
 _rd_norm1(a::AbstractMatrix) = isempty(a) ? 0.0 : maximum(sum(abs, a; dims=1))
 _rd_log(x) = x > 0 ? log(x) : (x == 0 ? -Inf : NaN)
@@ -219,6 +221,21 @@ end
 Base.showerror(io::IO, e::ReductionError) = print(io, "ReductionError: ", e.msg)
 
 """
+The mex of logarithmic reduction stops on the size of its last increment and checks no residual, so it can return matrices that do not solve
+`A X^2 + B X + C = 0` without an error (`logarithmic-reduction-unchecked`). Corrected: stop when the residual is not small against the terms
+of the equation.
+"""
+function _check_logarithmic_reduction(A, B, C, X, replicate::Bool)
+    BX, AXX = B * X, A * (X * X)
+    res = _rd_norm1(C + BX + AXX)
+    scale = _rd_norm1(C) + _rd_norm1(BX) + _rd_norm1(AXX)
+    res <= 1e-6 * scale && return
+    dynare_bug("logarithmic-reduction-unchecked", replicate) && return
+    # Dynare's code and text for a reduction that did not solve the equation: an estimation gives the draw its penalty
+    throw(ReductionError(REDUCTION_MESSAGES[413] * " Use the default solver or dr=cycle_reduction.", (413, log1p(res))))
+end
+
+"""
     solve_linear_re_reduction(fm, f0, fp, fu, lli, red::ReductionSpec) -> (G, H, eig, extra)
 
 The reduction branch of `dyn_first_order_solver.m` (`task ~= 1`): the dynamic block's quadratic matrix equation is solved by cycle or
@@ -262,6 +279,7 @@ function solve_linear_re_reduction(fm, f0, fp, fu, lli::AbstractMatrix{<:Integer
     if info[1] != 0
         throw(ReductionError(REDUCTION_MESSAGES[info[1]], (info[1], Float64(info[2]))))
     end
+    red.kind === :logarithmic && _check_logarithmic_reduction(C1, B1, A1, X, red.replicate)
     ghx = X[:, 1:nspred]
     hx = ghx[1:nspred, :]
     gx = ghx[npred+1:end, :]
