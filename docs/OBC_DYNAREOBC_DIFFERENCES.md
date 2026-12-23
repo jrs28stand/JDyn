@@ -284,7 +284,14 @@ The last four rows of the table use a second model with two constraints and corr
 | `obc_irf` / `obc_moments` argument errors | `ValueError` | `ArgumentError` (`ModelError` from `occbin_solver`) |
 | "Long-run check" rows on the error object | `err.long_run` | Not attached; call `ho_long_run_gaps` (the message text and the cubature advice are the same) |
 | OccBin-only options (`init_regime`, `curb_retrench`, ...) with `obc_order = 2`, `3` or cubature | Refused, as at order 1 | Warned and ignored |
-| `obc_order` / `obc_cubature` native lines in a file that is estimated | Refused by `OccbinEstimation` (the inversion filter is order 1) | Ignored by estimation |
+| `obc_order`, `obc_cubature`, cubature options, `obc_check_ahead`, `obc_milp_time_limit` native lines with the inversion or piecewise linear filter | `obc_order`, `obc_cubature` refused; the other lines are not looked at | All refused |
+| Native `obc_pf_*` / `obc_enkf_*` lines when the file selects another filter | Ignored (only keywords are refused) | Refused |
+| Cubature sub-options (`obc_qmc_level`, ...) with `obc_filter = enkf` | Only `obc_cubature` itself reaches the filter's solver | All are passed on |
+| `smoother` on the `estimation` line with `filter_algorithm = enkf` (smooth models) | The run ends without smoother output | Refused; `enkf_smoother_result(est, theta)` |
+| Random draws of the particle and ensemble filters | NumPy's generator; shocks and measurement noise from one stream | Own generator, separate streams: same seed, different draws. Same draws given as arrays: same numbers |
+| `obc_enkf_draws = 'sobol'` | SciPy's scrambled Sobol | Dynare's Sobol with a random digital shift |
+| Threads | - | `obc_pf_threads`, `obc_enkf_threads`; the numbers do not depend on them |
+| Reference particle filter (`enkf.particle_filter`, bootstrap and guided) | Available | Not ported |
 | `obc_linearisation` / `obc_pruning` native lines in a file that is estimated | Refused | Refused (with `obc_method` `news` or `minnorm`) |
 
 ## Further reading
