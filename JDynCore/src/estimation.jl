@@ -710,8 +710,14 @@ function Estimation(m::Model; data=nothing, allow_unsupported::Bool=false, state
         st = ests[statement === nothing ? end : statement]
         merge!(raw, get_or(st, "options", Dict{String,Any}()))
     end
+    simkw = Dict{String,Any}()                       # obc_filter, obc_order, obc_enkf_*, obc_pf_* (src/obc_sim_estimation.jl)
     for (k, v) in options
-        raw[string(k) == "mh_nblocks" ? "mh_nblck" : string(k)] = v
+        ks = string(k)
+        if ks == "obc_filter" || ks == "obc_order" || startswith(ks, "obc_enkf_") || startswith(ks, "obc_pf_")
+            v === nothing || (simkw[ks] = v)
+            continue
+        end
+        raw[ks == "mh_nblocks" ? "mh_nblck" : ks] = v
     end
     opts = copy(_EST_DEFAULTS)
     tune_status = false
@@ -876,8 +882,12 @@ function Estimation(m::Model; data=nothing, allow_unsupported::Bool=false, state
     _setup_state_space!(est)
     _setup_trends!(est)
     _setup_data!(est, data)
-    nlraw === nothing || return _setup_nonlinear!(est, nlraw)
-    _setup_occbin!(est, occbin; obc=(method=obc_method, horizon=obc_horizon, selection=obc_selection, milp_time_limit=obc_milp_time_limit, horizon_max=obc_horizon_max, formulation=obc_formulation))                  # OccBin models: piecewise Kalman or inversion filter (src/occbin_estimation.jl)
+    if nlraw !== nothing
+        isempty(simkw) || throw(EstimationError("$(join(sort(collect(keys(simkw))), ", ")): options of the OccBin estimation filters; a second-order " *
+                                                "estimation of a model without constraints takes filter_algorithm='enkf' and enkf_* options"))
+        return _setup_nonlinear!(est, nlraw)
+    end
+    _setup_occbin!(est, occbin; obc=(method=obc_method, horizon=obc_horizon, selection=obc_selection, milp_time_limit=obc_milp_time_limit, horizon_max=obc_horizon_max, formulation=obc_formulation), sim=simkw)      # OccBin models: piecewise Kalman or inversion filter (src/occbin_estimation.jl)
     if opts["prefilter"] != 0
         centred = try
             check_prefilter(est)

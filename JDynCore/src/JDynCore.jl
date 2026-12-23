@@ -116,6 +116,8 @@ include("fminsearch_octave.jl")
 include("occbin_filter.jl")
 include("occbin_estimation.jl")
 include("obc_filter.jl")
+include("obc_enkf.jl")                # ensemble Kalman filter and smoother (port of pydyn/enkf.py)
+include("obc_pf.jl")                  # particle filter for one occasionally binding constraint (port of pydyn/obc_pf.py)
 include("sobol.jl")
 include("occbin_forecast.jl")
 include("results.jl")
@@ -159,6 +161,7 @@ include("analytic_derivation.jl")
 include("fmincon_octave.jl")
 include("matlab_driver.jl")
 include("dynare_functions.jl")
+include("obc_sim_estimation.jl")      # obc_filter = enkf / particle and filter_algorithm = enkf in estimation
 include("memory.jl")
 
 export release!, set_model_cache_size!, model_cache_info, clear_model_cache!, posterior_irf_dsgevar, dsge_var_posterior, endogenous_log_prior, sample_mcmc, sample_smc, set_mcmc_rng!, mode_from_file, mcmc_diagnostics, posterior_irf, posterior_forecast, posterior_subsample, posterior_theoretical_moments,
@@ -192,6 +195,8 @@ export release!, set_model_cache_size!, model_cache_info, clear_model_cache!, po
        exo_det_names, n_exo_det, exo_det_steady, exo_det_decision_rules, simult_varexo_det, exo_det_paths,
        epilogue, Epilogue, epilogue_dynamic, epilogue_static, epilogue_from_paths, epilogue_names,
        obc_constraints, obc_classification, obc_system, obc_gaps, obc_q, obc_verify, ObcConstraint, ObcSystem, ObcNews, ObcError,
+       enkf_filter, enkf_smoother, enkf_smoother_result, enkf_settings, obc_particle_filter, obc_pf_settings, obc_filter_result,
+       EnKFSettings, ObcPFSettings, EnKFResult, ObcPFResult, EnKFSmootherResult, EnKFError,
        solve_minnorm, solve_news, solve_active_set, m_diagnostics, obc_diagnostics, RegimeOBC, regime_obc, obc_lcp, single_spell_solutions, highs_lp, highs_milp
 
 include("statements.jl")

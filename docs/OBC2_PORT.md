@@ -26,5 +26,10 @@
 
 ## State / next step
 
+**Filters (in progress, 2026-12-23):** `obc_filter = particle` (obc_pf.jl) and `enkf` (obc_enkf.jl), estimation wiring in
+obc_sim_estimation.jl. Verified so far: both equal pydyn given the same injected draws (nk and NKM, test/obc/filters/*.mat).
+Next: exact-grid and Kalman checks, refusals, smooth `filter_algorithm = enkf`, thread identity, timings, smoke run,
+test files, user docs, clean precompile.
+
 Parts A and B done. Final clean run (no Revise) at 1fd3d7a: 23 test files (nonlinear, r3, ports6, mech3, parity5, dynare_bugs,
 moments*, obc*, occbin*) all passed, exit 0. origin/main was merged up to 64feade. Full suite not run.

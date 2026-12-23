@@ -1,0 +1,1092 @@
+# Ensemble Kalman filter and smoother for models that can only be simulated: the port of pydyn/enkf.py (docs/OBC_ENKF.md).
+#
+# The filter follows the transposed ensemble Kalman filter of G. Boehl and F. Strobel, "Estimation of DSGE models with the
+# effective lower bound" (JEDC), as implemented in their package econsieve (tenkf.py): a Gaussian likelihood of each forecast
+# ensemble, an update of the members and an ensemble Rauch-Tung-Striebel smoother. econsieve is under the MIT licence:
+#
+#     Copyright (c) Gregor Boehl
+#     Permission is hereby granted, free of charge, to any person obtaining a copy of this software and associated
+#     documentation files (the "Software"), to deal in the Software without restriction, including without limitation the
+#     rights to use, copy, modify, merge, publish, distribute, sublicense, and/or sell copies of the Software, and to permit
+#     persons to whom the Software is furnished to do so, subject to the following conditions: The above copyright notice
+#     and this permission notice shall be included in all copies or substantial portions of the Software.
+#     THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND.
+#
+# The code is written anew (batched transition, missing data, square-root update, failure handling).
+#
+# A *transition* (`_SFTransition`) advances N members side by side: carried rows `dim x N`, `sf_initial(tr, draws)` and
+# `sf_step(tr, X, U) -> (Xn, flags, failed)`. The members are cut into blocks of `_SF_CHUNK` columns whatever the number of
+# threads, so the results do not depend on it.
+
+const _SF_CHUNK = 128
+const _SF_LOG2PI = log(2pi)
+
+"The filter is not defined at this point (singular forecast covariance, too many failed members, ...)."
+struct EnKFError <: Exception
+    msg::String
+    cause::Symbol
+    period::Union{Nothing,Int}
+end
+EnKFError(msg, cause) = EnKFError(msg, cause, nothing)
+Base.showerror(io::IO, e::EnKFError) = print(io, "EnKFError: ", e.msg)
+
+# ------------------------------------------------------------------------------------------------------ options
+"`obc_enkf_<name>` (OBC models) / `enkf_<name>` (smooth order-2 models). `threads` is JDyn's own (results do not depend on it)."
+struct EnKFSettings
+    members::Int
+    update::Symbol            # :sqrt, :perturbed
+    draws::Symbol             # :lhs, :sobol, :random
+    moment_matching::Bool
+    orthogonal::Bool
+    seed::Int
+    unbiased::Bool
+    rotation::Bool
+    burnin::Int
+    max_failures::Float64
+    density::Symbol           # :gaussian, :importance
+    clip::Float64
+    threads::Int
+end
+const _ENKF_DEFAULTS = (members=400, update=:sqrt, draws=:lhs, moment_matching=true, orthogonal=true, seed=0, unbiased=false,
+                        rotation=false, burnin=0, max_failures=0.05, density=:gaussian, clip=0.0, threads=1)
+
+function _sf_symbol(x, name, allowed)
+    v = x isa AbstractArray && length(x) == 1 ? x[1] : x
+    s = v isa Union{AbstractString,Symbol} ? Symbol(lowercase(strip(string(v)))) : nothing
+    s in allowed || throw(ArgumentError("unknown $name $(repr(v)): use $(join(("'$a'" for a in allowed), ", "))"))
+    s
+end
+function _sf_flag(x, name)
+    v = x isa AbstractArray && length(x) == 1 ? x[1] : x
+    v isa Bool && return v
+    v isa Real && (v == 0 || v == 1) && return v == 1
+    if v isa AbstractString
+        s = lowercase(strip(v))
+        s in ("true", "1", "yes", "on") && return true
+        s in ("false", "0", "no", "off") && return false
+    end
+    throw(ArgumentError("$name must be true or false (got $x)"))
+end
+function _sf_int(x, name, lo)
+    v = x isa AbstractArray && length(x) == 1 ? x[1] : x
+    v isa AbstractString && (v = tryparse(Float64, v))
+    (v isa Real && !(v isa Bool) && isfinite(v) && v == round(v) && v >= lo) || throw(ArgumentError("$name must be an integer >= $lo (got $x)"))
+    Int(v)
+end
+function _sf_float(x, name, lo, hi=Inf; open_hi=false)
+    v = x isa AbstractArray && length(x) == 1 ? x[1] : x
+    v isa AbstractString && (v = tryparse(Float64, v))
+    (v isa Real && !(v isa Bool) && isfinite(v) && v >= lo && (open_hi ? v < hi : v <= hi)) ||
+        throw(ArgumentError("$name must be a number in [$lo, $hi$(open_hi ? ")" : "]") (got $x)"))
+    Float64(v)
+end
+
+"Validated settings from `(prefix * name => value)` pairs; unknown names and values are errors."
+function enkf_settings(given::AbstractDict=Dict{String,Any}(), prefix::AbstractString="obc_enkf_")
+    out = Dict{Symbol,Any}(pairs(_ENKF_DEFAULTS))
+    for (key, v) in given
+        k = string(key)
+        name = startswith(k, prefix) ? Symbol(k[length(prefix)+1:end]) : Symbol(k)
+        haskey(out, name) || throw(ArgumentError("unknown ensemble Kalman filter option $(repr(k)): use " *
+                                                 join((prefix * string(n) for n in keys(_ENKF_DEFAULTS)), ", ")))
+        out[name] = name === :members ? _sf_int(v, k, 2) :
+                    name === :update ? _sf_symbol(v, k, (:perturbed, :sqrt)) :
+                    name === :draws ? _sf_symbol(v, k, (:lhs, :sobol, :random)) :
+                    name === :density ? _sf_symbol(v, k, (:gaussian, :importance)) :
+                    name === :seed || name === :burnin ? _sf_int(v, k, 0) :
+                    name === :threads ? _sf_int(v, k, 1) :
+                    name === :clip ? _sf_float(v, k, 0.0) :
+                    name === :max_failures ? _sf_float(v, k, 0.0, 1.0; open_hi=true) : _sf_flag(v, k)
+    end
+    EnKFSettings((out[f] for f in fieldnames(EnKFSettings))...)
+end
+
+# ------------------------------------------------------------------------------------------------------ draws
+# A generator whose state depends only on the key (seed, stream, period, dimension): the same draws at every parameter vector,
+# in every process, and the draws of period t do not depend on the sample length.
+function _sf_splitmix(x::UInt64)
+    x += 0x9e3779b97f4a7c15
+    z = x
+    z = (z ⊻ (z >> 30)) * 0xbf58476d1ce4e5b9
+    z = (z ⊻ (z >> 27)) * 0x94d049bb133111eb
+    z ⊻ (z >> 31)
+end
+function _sf_rng(key::Vararg{Integer})
+    h = 0x243f6a8885a308d3
+    for k in key
+        h = _sf_splitmix(h ⊻ (k % UInt64))
+    end
+    s1 = _sf_splitmix(h); s2 = _sf_splitmix(s1); s3 = _sf_splitmix(s2); s4 = _sf_splitmix(s3)
+    Random.Xoshiro(s1, s2, s3, s4)
+end
+
+# chi-square(dof) / dof (Marsaglia-Tsang gamma, so that the stream does not depend on a package version)
+function _sf_chi(rng, dof::Float64)
+    a = dof / 2
+    d = a - 1 / 3
+    c = 1 / sqrt(9d)
+    while true
+        x = randn(rng)
+        v = (1 + c * x)^3
+        v > 0 || continue
+        u = rand(rng)
+        log(u) < 0.5x^2 + d - d * v + d * log(v) && return d * v / a
+    end
+end
+
+_sf_ndtri(u) = -sqrt(2.0) * SpecialFunctions.erfcinv(2u)
+
+"Sample mean 0 and sample covariance I, exactly (no change when N <= dim + 1)."
+function _sf_match(Z::Matrix{Float64})
+    dim, N = size(Z)
+    N > dim + 1 || return Z
+    Z = Z .- sum(Z; dims=2) ./ N
+    w, V = eigen(Symmetric(Z * Z' ./ (N - 1)))
+    (V ./ sqrt.(w)') * V' * Z
+end
+
+"(dim, N) standard normals of the stream `key`: Latin hypercube, scrambled Sobol (digital shift) or independent draws."
+function _sf_normals(dim::Int, N::Int, kind::Symbol, key::NTuple, match::Bool)
+    dim == 0 && return zeros(0, N)
+    rng = _sf_rng(key...)
+    if kind === :random
+        Z = randn(rng, dim, N)
+    elseif kind === :lhs
+        Z = Matrix{Float64}(undef, dim, N)
+        for i in 1:dim
+            p = Random.randperm(rng, N)
+            for j in 1:N
+                Z[i, j] = _sf_ndtri(clamp((p[j] - 1 + rand(rng)) / N, 1e-12, 1 - 1e-12))
+            end
+        end
+    else                                                    # Dynare's Sobol points, random digital shift, random order
+        u = sobol_points(dim, 0, N)[1]
+        shift = rand(rng, UInt32, dim)
+        perm = Random.randperm(rng, N)                      # a member must not keep its place in the sequence over periods
+        Z = Matrix{Float64}(undef, dim, N)
+        for j in 1:N, i in 1:dim
+            b = floor(UInt64, u[i, perm[j]] * 4294967296.0) % UInt32
+            v = (Float64(b ⊻ shift[i]) + 0.5) / 4294967296.0
+            Z[i, j] = _sf_ndtri(clamp(v, 1e-12, 1 - 1e-12))
+        end
+    end
+    match ? _sf_match(Z) : Z
+end
+
+const _SF_DOF = 5.0                                          # degrees of freedom of the guided proposal
+
+abstract type SFDraws end
+
+"The fixed standard normals of one filter set-up."
+struct FilterDraws <: SFDraws
+    N::Int
+    kind::Symbol
+    match::Bool
+    seed::Int
+    cache::Dict{Any,Any}
+end
+FilterDraws(N::Int, kind::Symbol, match::Bool, seed::Int) = FilterDraws(N, kind, match, seed, Dict{Any,Any}())
+FilterDraws(s::EnKFSettings) = FilterDraws(s.members, s.draws, s.moment_matching, s.seed)
+_sf_get(d::FilterDraws, stream, t, dim) =
+    get!(() -> _sf_normals(dim, d.N, d.kind, (d.seed, stream, t, dim), d.match), d.cache, (stream, t, dim))::Matrix{Float64}
+draws_initial(d::FilterDraws, dim) = _sf_get(d, 0, 0, dim)
+draws_shocks(d::FilterDraws, t, nx) = _sf_get(d, 1, t, nx)
+draws_measurement(d::FilterDraws, t, p) = _sf_get(d, 6, t, p)          # a stream of its own
+draws_burnin(d::FilterDraws, t, nx) = _sf_get(d, 2, t, nx)
+function draws_proposal(d::FilterDraws, t, k)
+    get!(d.cache, (:proposal, t, k)) do
+        rng = _sf_rng(d.seed, 4, t, k)
+        eta = _sf_normals(k, d.N, d.kind, (d.seed, 5, t, k), d.match)
+        chi = Float64[_sf_chi(rng, _SF_DOF) for _ in 1:d.N]
+        (eta, chi, rand(rng, d.N))
+    end::Tuple{Matrix{Float64},Vector{Float64},Vector{Float64}}
+end
+"A fixed N x N orthogonal matrix that keeps the vector of ones."
+function draws_rotation(d::FilterDraws)
+    get!(d.cache, :rotation) do
+        N = d.N
+        rng = _sf_rng(d.seed, 3, N)
+        B = Matrix(qr(hcat(ones(N), randn(rng, N, N - 1))).Q)[:, 2:N]
+        F = qr(randn(rng, N - 1, N - 1))
+        R = Matrix(F.Q) .* sign.(diag(F.R))'
+        B * R * B' .+ 1 / N
+    end::Matrix{Float64}
+end
+
+"""
+Draws given from outside (tests and cross-checks with pydyn): `initial` (dim => matrix), `shocks[t]`, `measurement[t]`,
+`burnin[t]` (t from 0), `proposal[t] = (eta, chi, un)` and, for the particle filter, `pf[t] = (u0, eta, chi)` (t from 0).
+"""
+Base.@kwdef struct InjectedDraws <: SFDraws
+    N::Int
+    initial::Matrix{Float64}
+    shocks::Dict{Int,Matrix{Float64}} = Dict{Int,Matrix{Float64}}()
+    measurement::Dict{Int,Matrix{Float64}} = Dict{Int,Matrix{Float64}}()
+    burnin::Dict{Int,Matrix{Float64}} = Dict{Int,Matrix{Float64}}()
+    proposal::Dict{Int,Any} = Dict{Int,Any}()
+    pf::Dict{Int,Any} = Dict{Int,Any}()
+end
+draws_initial(d::InjectedDraws, dim) = d.initial
+draws_shocks(d::InjectedDraws, t, nx) = d.shocks[t]
+draws_measurement(d::InjectedDraws, t, p) = d.measurement[t]
+draws_burnin(d::InjectedDraws, t, nx) = d.burnin[t]
+draws_proposal(d::InjectedDraws, t, k) = d.proposal[t]
+
+# ------------------------------------------------------------------------------------------------ small algebra
+"Symmetric square root of a positive semi-definite matrix (unique, so continuous in the parameters)."
+function _sf_sym_root(S::AbstractMatrix)
+    d = diag(S)
+    (isempty(S) || all(i -> i[1] == i[2] || S[i] == 0, CartesianIndices(S))) && return Matrix(Diagonal(sqrt.(max.(d, 0.0))))
+    w, V = eigen(Symmetric((S + S') ./ 2))
+    (V .* sqrt.(max.(w, 0.0))') * V'
+end
+
+"""
+`B` (nx, k) with `B B' = rootQ rootQ'`, k the number of shocks with variance: the eigenvectors times the root of the
+eigenvalues, ascending. A diagonal matrix is ordered as LAPACK's selection sort orders it (as NumPy does for pydyn).
+"""
+function _sf_shock_basis(rootQ::AbstractMatrix)
+    A = rootQ * rootQ'
+    n = size(A, 1)
+    if all(i -> i[1] == i[2] || A[i] == 0, CartesianIndices(A))
+        w = diag(A)
+        perm = collect(1:n)
+        for i in 1:n-1
+            m = i
+            for j in i+1:n
+                w[j] < w[m] && (m = j)
+            end
+            w[i], w[m] = w[m], w[i]
+            perm[i], perm[m] = perm[m], perm[i]
+        end
+        V = Matrix{Float64}(I, n, n)[:, perm]
+    else
+        w, V = eigen(Symmetric((A + A') ./ 2))
+        for j in 1:n                                        # a fixed sign: the largest entry positive
+            V[argmax(abs.(view(V, :, j))), j] < 0 && (V[:, j] .*= -1)
+        end
+    end
+    k = count(>(1e-14 * max(maximum(w; init=0.0), 1e-300)), w)
+    V[:, end-k+1:end] .* sqrt.(w[end-k+1:end])'
+end
+
+"""
+(r, N) matrix `W` with `W' W` the projector on the row space of the centred ensemble rows `A` (d, N), damped smoothly for
+directions of relative variance near `lam` (no rank cut-off: the likelihood would jump when a direction crossed it).
+"""
+function _sf_basis(A::Matrix{Float64}, lam::Float64=1e-7)
+    sd = [sqrt(sum(abs2, view(A, i, :))) for i in 1:size(A, 1)]
+    top = maximum(sd; init=0.0)
+    keep = findall(>(1e-12 * max(1.0, top)), sd)
+    isempty(keep) && return zeros(0, size(A, 2))
+    F = svd(A[keep, :] ./ sd[keep])
+    w = F.S .^ 2
+    f = w .^ 2 ./ (w .^ 2 .+ (lam * w[1])^2)
+    k = findall(>(1e-12), f)
+    sqrt.(f[k]) .* F.Vt[k, :]
+end
+
+"The draws `Z` (k, N) orthogonal to the rows of `V` (from `_sf_basis`) and to the constant, with sample covariance I."
+function _sf_orthogonalise(Z::Matrix{Float64}, V::Matrix{Float64})
+    k, N = size(Z)
+    (k == 0 || N <= k + size(V, 1) + 1) && return Z
+    Z1 = Z .- sum(Z; dims=2) ./ N
+    for _ in 1:2
+        C = Z1 * V'
+        mul!(Z1, C, V, -1.0, 1.0)
+    end
+    w, E = eigen(Symmetric(Z1 * Z1' ./ (N - 1)))
+    w[1] <= 1e-10 * w[end] && return Z
+    (E ./ sqrt.(w)') * E' * Z1
+end
+
+_sf_rowmean(X) = vec(sum(X; dims=2)) ./ size(X, 2)
+
+# ------------------------------------------------------------------------------------------------------ transitions
+abstract type _SFTransition end
+
+sf_binding_count(::_SFTransition) = 0
+
+"`y_t = T y_{t-1} + R u_t` (deviations), initial ensemble N(0, P0)."
+struct LinearTransition <: _SFTransition
+    T::Matrix{Float64}
+    R::Matrix{Float64}
+    root0::Matrix{Float64}
+    obs_rows::Vector{Int}
+end
+LinearTransition(T::AbstractMatrix, R::AbstractMatrix, P0::AbstractMatrix, obs_rows) =
+    LinearTransition(Matrix{Float64}(T), Matrix{Float64}(R), _sf_sym_root(P0), collect(Int, obs_rows))
+sf_dim(tr::LinearTransition) = size(tr.T, 1)
+sf_initial(tr::LinearTransition, d::SFDraws) = tr.root0 * draws_initial(d, sf_dim(tr))
+sf_step(tr::LinearTransition, X, U) = (tr.T * X .+ tr.R * U, falses(size(U, 2), 0), falses(size(U, 2)))
+sf_state_of(tr::LinearTransition, X) = X[findall(j -> any(!=(0), view(tr.T, :, j)), 1:size(tr.T, 2)), :]
+
+"Columns `1:R` of `kron(a[:, r], b[:, r])` (the index of `b` fastest: `out[(i-1) nb + j] = a_i b_j`)."
+function _sf_kron!(out::AbstractMatrix, a::AbstractMatrix, b::AbstractMatrix)
+    na, nb = size(a, 1), size(b, 1)
+    @inbounds for r in axes(out, 2)
+        for i in 1:na
+            ai = a[i, r]
+            off = (i - 1) * nb
+            for j in 1:nb
+                out[off+j, r] = ai * b[j, r]
+            end
+        end
+    end
+    out
+end
+
+# One period of the pruned second-order rule (declaration order): x1, x2 the states' components, U the shocks
+function _sf_pruned!(y1, y2, ghx, ghu, ghxx, ghxu, ghuu, cst2, x1, x2, U, kxx, kuu, kxu)
+    _sf_kron!(kxx, x1, x1); _sf_kron!(kuu, U, U); _sf_kron!(kxu, x1, U)
+    mul!(y2, ghx, x2)
+    mul!(y2, ghxx, kxx, 0.5, 1.0)
+    mul!(y2, ghuu, kuu, 0.5, 1.0)
+    mul!(y2, ghxu, kxu, 1.0, 1.0)
+    y2 .+= cst2
+    mul!(y1, ghx, x1)
+    mul!(y1, ghu, U, 1.0, 1.0)
+    nothing
+end
+
+"""
+The pruned second-order rule of a model without constraints. Carried rows: `y1`, `y2` and `total = y1 + y2`, all in
+declaration order, deviations from the deterministic steady state.
+"""
+struct SecondOrderTransition <: _SFTransition
+    ghx::Matrix{Float64}
+    ghu::Matrix{Float64}
+    ghxx::Matrix{Float64}
+    ghxu::Matrix{Float64}
+    ghuu::Matrix{Float64}
+    ghs2::Vector{Float64}
+    sv::Vector{Int}
+    Sigma::Matrix{Float64}
+    obs_rows::Vector{Int}
+    P0s::Matrix{Float64}
+    burnin::Int
+end
+sf_dim(tr::SecondOrderTransition) = 3 * size(tr.ghx, 1)
+
+"(y1, y2) from the unconditional distribution of the pruned system, then `burnin` periods of the pruned recursion."
+function _sf_initial_components(tr::SecondOrderTransition, d::SFDraws)
+    N, ns, n, nx = d.N, length(tr.sv), size(tr.ghx, 1), size(tr.ghu, 2)
+    x1 = _sf_sym_root(tr.P0s) * draws_initial(d, ns)
+    c2 = 0.5 .* (tr.ghxx * vec(tr.P0s) .+ tr.ghuu * vec(tr.Sigma) .+ tr.ghs2)
+    m2s = ns > 0 ? (I - tr.ghx[tr.sv, :]) \ c2[tr.sv] : Float64[]
+    x2 = repeat(m2s, 1, N)
+    root = _sf_sym_root(tr.Sigma)
+    y1, y2 = zeros(n, N), zeros(n, N)
+    kxx, kuu, kxu = zeros(ns^2, N), zeros(nx^2, N), zeros(ns * nx, N)
+    for t in 0:max(tr.burnin, 1)-1
+        _sf_pruned!(y1, y2, tr.ghx, tr.ghu, tr.ghxx, tr.ghxu, tr.ghuu, 0.5 .* tr.ghs2, x1, x2, root * draws_burnin(d, t, nx), kxx, kuu, kxu)
+        x1, x2 = y1[tr.sv, :], y2[tr.sv, :]
+    end
+    y1, y2
+end
+function sf_initial(tr::SecondOrderTransition, d::SFDraws)
+    y1, y2 = _sf_initial_components(tr, d)
+    vcat(y1, y2, y1 .+ y2)
+end
+function sf_step(tr::SecondOrderTransition, X, U)
+    n, ns, nx, R = size(tr.ghx, 1), length(tr.sv), size(tr.ghu, 2), size(U, 2)
+    x1, x2 = X[tr.sv, :], X[n .+ tr.sv, :]
+    y1, y2 = zeros(n, R), zeros(n, R)
+    _sf_pruned!(y1, y2, tr.ghx, tr.ghu, tr.ghxx, tr.ghxu, tr.ghuu, 0.5 .* tr.ghs2, x1, x2, U, zeros(ns^2, R), zeros(nx^2, R), zeros(ns * nx, R))
+    vcat(y1, y2, y1 .+ y2), falses(R, 0), falses(R)
+end
+sf_total(tr::SecondOrderTransition, X::AbstractMatrix) = X[2*size(tr.ghx, 1)+1:end, :]
+sf_state_of(tr::SecondOrderTransition, X) = X[tr.sv, :]
+
+# ---------------------------------------------------------------------------- the news-shock method (orders 1 and 2)
+# Private copies of the solver for concurrent use: everything that is written during a solve is fresh.
+function _sf_worker(h::ObcHO)
+    c = ObcHO((getfield(h, i) for i in 1:fieldcount(ObcHO))...)
+    st = CubState(h.sys.M, h.NR)
+    for f in (:milp_time_limit, :tolerance, :undecided_tolerance, :undecided_min_points, :undecided_period_tolerance, :undecided_run_start, :m_diag)
+        setfield!(st, f, getfield(h.cub, f))
+    end
+    c.cub = st
+    c.stats = copy(h.stats)
+    c
+end
+function _sf_worker(h::ObcHORegime)
+    c = ObcHORegime((getfield(h, i) for i in 1:fieldcount(ObcHORegime))...)
+    rg = RegimeOBC((getfield(h.rg, i) for i in 1:fieldcount(RegimeOBC))...)
+    rg.zbuf = copy(h.rg.zbuf)
+    c.rg = rg
+    c.zvec = copy(h.zvec); c.vbuf = copy(h.vbuf)
+    c.stats = copy(h.stats)
+    c
+end
+
+# The solves that may touch shared state (the complete search of the regime formulation, the integer programme) are serialised
+const _SF_SEARCH_LOCK = ReentrantLock()
+
+_sf_solve_error(e) = e isa Union{ObcError,LinearAlgebra.SingularException,LinearAlgebra.LAPACKException,DomainError}
+
+# LCP formulation: wedges of the columns of Q (NR x R); `ok[r] = false` where no solution is found
+function _sf_lcp!(w::AbstractMatrix{Float64}, ok::AbstractVector{Bool}, h::ObcHO, Q::Matrix{Float64}, err::Ref{String})
+    T, N, tol = h.nT, h.NR, h.tol
+    R = size(Q, 2)
+    need = Int[]
+    @inbounds for r in 1:R
+        ok[r] = true
+        lo, big = Inf, 1.0
+        for i in 1:N
+            lo = min(lo, Q[i, r]); big = max(big, abs(Q[i, r]))
+        end
+        lo >= -1e-8 * big || push!(need, r)
+    end
+    isempty(need) && return w
+    st = h.cub
+    left = need
+    if T <= 128
+        m = length(need)
+        Qn = Q[:, need]
+        Y = zeros(T, m)
+        good = zeros(Bool, m)
+        _cub_group!(st, h.sys.M, st.Mscale, view(Qn, 1:T, :), T, tol, Y, good)
+        left = Int[]
+        chk = N > T ? h.Mb * Y : zeros(0, m)
+        for (j, r) in enumerate(need)
+            g = good[j]
+            if g && N > T
+                @inbounds for i in 1:N-T
+                    Qn[T+i, j] + chk[i, j] < -tol && (g = false; break)
+                end
+            end
+            g ? (w[:, r] = view(Y, :, j)) : push!(left, r)
+        end
+    end
+    for r in left
+        try
+            w[:, r] = @lock _SF_SEARCH_LOCK _ho_lcp(h, Q[:, r], 0)
+        catch e
+            _sf_solve_error(e) || rethrow()
+            ok[r] = false
+            w[:, r] .= 0.0
+            err[] = sprint(showerror, e)
+        end
+    end
+    w
+end
+
+"""
+The news-shock method (`obc_method = news`), orders 1 and 2. Carried rows: `y1`, `y2` (order 2 only), `o` (effect of past
+news shocks) and `total`, all in declaration order, deviations from the deterministic steady state.
+"""
+mutable struct NewsTransition{H} <: _SFTransition
+    h::H
+    blocks::Int
+    workers::Vector{H}
+    P0s::Matrix{Float64}
+    burnin::Int                  # periods of the pruned recursion that start the second-order component
+    obc_burnin::Int              # constrained periods before the sample
+    counts::Vector{Int}          # cubature points: relevant, dropped, classes a, b, c
+    last_error::String
+end
+function NewsTransition(h; burnin::Int=200, obc_burnin::Int=0)
+    P0 = isempty(h.sv) ? zeros(0, 0) : _obc_lyapunov(h.ghxs, h.SigS)
+    NewsTransition{typeof(h)}(h, h.order == 2 ? 4 : 3, [h], (P0 .+ P0') ./ 2, burnin, obc_burnin, zeros(Int, 5), "")
+end
+_sf_nx(tr::NewsTransition) = tr.h.nx
+sf_dim(tr::NewsTransition) = tr.blocks * tr.h.n
+sf_binding_count(tr::NewsTransition) = tr.h.nc
+sf_obs_rows(tr::NewsTransition, obs_decl) = (tr.blocks - 1) * tr.h.n .+ obs_decl
+sf_total(tr::NewsTransition, X::AbstractMatrix) = X[(tr.blocks-1)*tr.h.n+1:end, :]
+# the rows the shocks are drawn orthogonal to: the state variables only (of the total at order 1, of y1 at order 2)
+sf_state_of(tr::NewsTransition, X) = tr.h.order == 1 ? X[(tr.blocks-1)*tr.h.n .+ tr.h.sv, :] : X[tr.h.sv, :]
+
+_sf_cubature(h) = h.cubature && size(h.R, 2) > 0
+
+# one block of columns, without cubature or (serially) with it
+function _sf_news_block!(tr::NewsTransition, h, Xn, flags, failed, X, U, cols, err::Ref{String})
+    n, ns, nx, sv, R = h.n, h.ns, h.nx, h.sv, length(cols)
+    two = h.order == 2
+    Uc = U[:, cols]
+    x1 = X[sv, cols]
+    y1 = Matrix{Float64}(undef, n, R)
+    y2 = zeros(n, R)
+    if two
+        x2 = X[n .+ sv, cols]
+        _sf_pruned!(y1, y2, h.ghx, h.ghu, h.ghxx, h.ghxu, h.ghuu, h.cst2, x1, x2, Uc,
+                    Matrix{Float64}(undef, ns^2, R), Matrix{Float64}(undef, nx^2, R), Matrix{Float64}(undef, ns * nx, R))
+    else
+        mul!(y1, h.ghx, x1)
+        mul!(y1, h.ghu, Uc, 1.0, 1.0)
+    end
+    orow = (tr.blocks - 2) * n
+    o = h.P * X[orow+1:orow+n, cols]
+    prev = X[orow+n+1:orow+2n, cols]
+    nk2 = two ? ns^2 : 0
+    Z = Matrix{Float64}(undef, 2n + nk2, R)
+    @inbounds for r in 1:R
+        for i in 1:n
+            Z[i, r] = y1[i, r] + y2[i, r]
+            Z[n+nk2+i, r] = o[i, r]
+        end
+        if two
+            for a in 1:ns, b in 1:ns
+                Z[n+(a-1)*ns+b, r] = y1[sv[a], r] * y1[sv[b], r]
+            end
+        end
+    end
+    w = zeros(h isa ObcHO ? h.nT : h.nws, R)
+    ok = fill(true, R)
+    _sf_news!(tr, h, w, ok, Z, prev, Uc, err)
+    mul!(o, _engine_V0(h), w, 1.0, 1.0)
+    T = h isa ObcHO ? h.nT ÷ h.nc : h.T
+    nb = size(w, 1) ÷ T
+    @inbounds for (r, c) in enumerate(cols)
+        failed[c] = !ok[r]
+        big = 1.0
+        for i in axes(w, 1)
+            big = max(big, abs(w[i, r]))
+        end
+        for j in 1:h.nc
+            flags[c, j] = false
+        end
+        for b in 1:nb
+            j = h isa ObcHO ? b : h.rg.jb[b]
+            x = w[(b-1)*T+1, r]
+            (h isa ObcHO ? x : abs(x)) > 1e-9 * big && (flags[c, j] = true)
+        end
+        for i in 1:n
+            Xn[i, c] = ok[r] ? y1[i, r] : 0.0
+            two && (Xn[n+i, c] = ok[r] ? y2[i, r] : 0.0)
+            Xn[orow+i, c] = ok[r] ? o[i, r] : 0.0
+            Xn[orow+n+i, c] = ok[r] ? y1[i, r] + y2[i, r] + o[i, r] : 0.0
+        end
+    end
+    nothing
+end
+
+function _sf_news!(tr::NewsTransition, h::ObcHO, w, ok, Z, prev, U, err)
+    n, ns, R = h.n, h.ns, size(Z, 2)
+    Q = repeat(h.qc, 1, R)
+    mul!(Q, h.Q1, view(Z, 1:n, :), 1.0, 1.0)
+    h.order == 2 && mul!(Q, h.Qw, view(Z, n+1:n+ns^2, :), 1.0, 1.0)
+    mul!(Q, h.Qo, view(Z, size(Z, 1)-n+1:size(Z, 1), :), 1.0, 1.0)
+    first = h.rows[1, :]
+    Q[first, :] .+= h.aC * prev .+ h.aJ * U
+    if !_sf_cubature(h)
+        _sf_lcp!(w, ok, h, Q, err)
+        return
+    end
+    for r in 1:R
+        try
+            w[:, r] = ho_news_shocks(h, Q[:, r], 0)
+            _sf_count!(tr, h.cub.relevant_last, h.cub.dropped_last, h.cub.dropped_cls)
+        catch e
+            _sf_solve_error(e) || rethrow()
+            ok[r] = false
+            err[] = sprint(showerror, e)
+        end
+    end
+end
+
+function _sf_news!(tr::NewsTransition, h::ObcHORegime, w, ok, Z, prev, U, err)
+    N, T, nk, nb, n, R = h.N, h.T, h.nk, h.nb, h.n, size(Z, 2)
+    function single(r)                      # the complete search (or the cubature average) of one column
+        try
+            @lock _SF_SEARCH_LOCK begin
+                a, Ycv, A = _hor_inputs(h, view(Z, :, r), prev[:, r], U[:, r])
+                w[:, r] = _hor_period(h, a, Ycv, A, 0)[1]
+            end
+            _sf_cubature(h) && _sf_count!(tr, h.relevant_last, h.dropped_last, h.dropped_cls)
+        catch e
+            _sf_solve_error(e) || rethrow()
+            ok[r] = false
+            w[:, r] .= 0.0
+            err[] = sprint(showerror, e)
+        end
+    end
+    if _sf_cubature(h)
+        foreach(single, 1:R)
+        return
+    end
+    v = h.Gall * Z
+    v .+= h.c0all
+    pa, pY = zeros(h.nws, R), zeros(nk * N, R)
+    lag = view(h.rg.alt_rows, :, 1:n) * prev .+ view(h.rg.alt_rows, :, 3n+1:3n+h.nx) * U
+    @inbounds for r in 1:R
+        for b in 1:nb
+            for t in 1:T
+                pa[(b-1)*T+t, r] = v[(b-1)*N+t, r] + h.rg.alt_rows[b, end]
+            end
+            pa[(b-1)*T+1, r] += lag[b, r]
+        end
+        for t in 1:N, j in 1:nk
+            pY[(t-1)*nk+j, r] = v[(nb+j-1)*N+t, r]
+        end
+    end
+    rel, vbs = _hor_relevant(h, pY)
+    isempty(rel) && return
+    W, good = _hor_gv_many(h, pa[:, rel], pY[:, rel], vbs)
+    for (j, r) in enumerate(rel)
+        good[j] ? (w[:, r] = view(W, :, j)) : single(r)
+    end
+end
+
+function _sf_count!(tr::NewsTransition, relevant, dropped, cls)
+    tr.counts[1] += relevant
+    tr.counts[2] += dropped
+    for k in 1:3
+        tr.counts[2+k] += cls[k]
+    end
+end
+
+"Run `f(k, cols)` over the blocks of `1:N`, on at most `threads` tasks; task `k` runs its blocks in order."
+function _sf_blocks(f, N::Int, threads::Int)
+    blocks = [a:min(N, a + _SF_CHUNK - 1) for a in 1:_SF_CHUNK:N]
+    nt = min(threads, Threads.nthreads(), length(blocks))
+    if nt <= 1
+        foreach(c -> f(1, c), blocks)
+    else
+        @sync for k in 1:nt
+            Threads.@spawn for i in k:nt:length(blocks)
+                f(k, blocks[i])
+            end
+        end
+    end
+    nothing
+end
+
+function sf_step(tr::NewsTransition, X::AbstractMatrix, U::AbstractMatrix; threads::Int=1)
+    N = size(U, 2)
+    Xn = Matrix{Float64}(undef, sf_dim(tr), N)
+    flags = zeros(Bool, N, tr.h.nc)
+    failed = zeros(Bool, N)
+    _sf_cubature(tr.h) && (threads = 1)                  # the cubature keeps its work space in the solver
+    nt = min(threads, Threads.nthreads())
+    while length(tr.workers) < nt
+        push!(tr.workers, _sf_worker(tr.h))
+    end
+    errs = [Ref("") for _ in 1:max(nt, 1)]
+    _sf_blocks(N, threads) do k, cols
+        _sf_news_block!(tr, tr.workers[k], Xn, flags, failed, X, U, cols, errs[k])
+    end
+    for e in errs
+        isempty(e[]) || (tr.last_error = e[])
+    end
+    Xn, flags, failed
+end
+
+function sf_initial(tr::NewsTransition, d::SFDraws; threads::Int=1)
+    h = tr.h
+    n, ns, nx, N = h.n, h.ns, h.nx, d.N
+    root = _sf_sym_root(h.Sigma)
+    if h.order == 1
+        # first-order states from their unconditional distribution, one unconstrained period for the rest
+        x1 = _sf_sym_root(tr.P0s) * draws_initial(d, ns)
+        y1 = h.ghx * x1 .+ h.ghu * (root * draws_burnin(d, 0, nx))
+        X = vcat(y1, zeros(n, N), y1)
+    else
+        st = SecondOrderTransition(h.ghx, h.ghu, h.ghxx, h.ghxu, h.ghuu, 2 .* h.cst2, h.sv, h.Sigma, Int[], tr.P0s, tr.burnin)
+        y1, y2 = _sf_initial_components(st, d)
+        X = vcat(y1, y2, zeros(n, N), y1 .+ y2)
+    end
+    for t in 0:tr.obc_burnin-1
+        Xn, _, failed = sf_step(tr, X, root * draws_burnin(d, (h.order == 2 ? tr.burnin : 0) + 1 + t, nx); threads=threads)
+        any(failed) && _sf_replace_failed!(Xn, failed)
+        X = Xn
+    end
+    X
+end
+
+"The whole-run rule of the cubature drops."
+function _sf_check_drops(tr::NewsTransition)
+    rel, dropped, a, b, c = tr.counts
+    rel == 0 && return
+    h = tr.h
+    st = h isa ObcHO ? h.cub : h
+    lim = cubature_run_limit(rel, st.tolerance, st.undecided_tolerance, st.undecided_min_points)
+    b + c > lim && throw(ObcError(:not_converged, 0, "$(b + c) of the $rel relevant cubature points of this computation had to be dropped " *
+                                  "(horizon too short: $b, undecided: $c), above the limit of $(round(lim; digits=1))"))
+    dropped > 0 && @warn "cubature: $dropped of $rel relevant points dropped (proven without a solution: $a, horizon too short: $b, undecided: $c)"
+    nothing
+end
+_sf_check_drops(::_SFTransition) = nothing
+
+# ------------------------------------------------------------------------------------ OccBin's own solver (order 1)
+"OccBin's solver, one member at a time. Carried rows: `total` (declaration order, deviations)."
+struct OccbinTransition <: _SFTransition
+    ob::Occbin
+    sim::Dict{Symbol,Any}
+    root0::Matrix{Float64}
+    Sigma::Matrix{Float64}
+    sv::Vector{Int}
+    obc_burnin::Int
+    last_error::Base.RefValue{String}
+end
+OccbinTransition(ob::Occbin, sim::Dict{Symbol,Any}, P0::AbstractMatrix, Sigma, state_var; burnin::Int=0) =
+    OccbinTransition(ob, sim, _sf_sym_root(P0[state_var, state_var]), Matrix{Float64}(Sigma), collect(Int, state_var), burnin, Ref(""))
+sf_dim(tr::OccbinTransition) = tr.ob.n
+sf_binding_count(tr::OccbinTransition) = tr.ob.k
+sf_obs_rows(tr::OccbinTransition, obs_decl) = collect(Int, obs_decl)
+sf_total(::OccbinTransition, X::AbstractMatrix) = X
+sf_state_of(tr::OccbinTransition, X) = X[tr.sv, :]
+
+function sf_step(tr::OccbinTransition, X::AbstractMatrix, U::AbstractMatrix; threads::Int=1)       # serial: OccBin's solver keeps state
+    ob, N = tr.ob, size(U, 2)
+    Xn = zeros(ob.n, N)
+    flags = zeros(Bool, N, ob.k)
+    failed = zeros(Bool, N)
+    for i in 1:N
+        code, res = _occ_solve(ob, reshape(U[:, i], 1, :), X[:, i], tr.sim)
+        if code != 0
+            failed[i] = true
+            tr.last_error[] = "OccBin solver: error $code"
+            continue
+        end
+        Xn[:, i] = res.piecewise[1, :] .- ob.ys
+        for c in 1:ob.k
+            flags[i, c] = res.regime_history[1][c][1][1] != 0
+        end
+    end
+    Xn, flags, failed
+end
+
+function sf_initial(tr::OccbinTransition, d::SFDraws; threads::Int=1)
+    root = _sf_sym_root(tr.Sigma)          # the same initial ensemble as the news transition at order 1
+    X = tr.ob.P[:, tr.sv] * (tr.root0 * draws_initial(d, length(tr.sv))) .+ tr.ob.Q * (root * draws_burnin(d, 0, tr.ob.n_exo))
+    for t in 0:tr.obc_burnin-1
+        Xn, _, failed = sf_step(tr, X, root * draws_burnin(d, 1 + t, tr.ob.n_exo))
+        any(failed) && _sf_replace_failed!(Xn, failed)
+        X = Xn
+    end
+    X
+end
+
+# the transitions without threads or a last error of their own
+sf_step(tr::Union{LinearTransition,SecondOrderTransition}, X, U, ::Int) = sf_step(tr, X, U)
+sf_step(tr::Union{NewsTransition,OccbinTransition}, X, U, threads::Int) = sf_step(tr, X, U; threads=threads)
+sf_initial(tr::Union{LinearTransition,SecondOrderTransition}, d, ::Int) = sf_initial(tr, d)
+sf_initial(tr::Union{NewsTransition,OccbinTransition}, d, threads::Int) = sf_initial(tr, d; threads=threads)
+_sf_last_error(::_SFTransition) = ""
+_sf_last_error(tr::NewsTransition) = tr.last_error
+_sf_last_error(tr::OccbinTransition) = tr.last_error[]
+
+function _sf_replace_failed!(X::Matrix{Float64}, failed::AbstractVector{Bool})
+    ok = findall(!, failed)
+    isempty(ok) && throw(EnKFError("no member of the ensemble has a solution", :solve_failure))
+    for (i, b) in enumerate(findall(failed))
+        X[:, b] = X[:, ok[mod1(i, length(ok))]]
+    end
+    X
+end
+
+# Outlying members are pulled towards the mean: the whole carried state of a member is scaled towards the ensemble mean until no
+# observable is further than `c` robust standard deviations (2.5% - 97.5% range / 3.92) from the median.
+function _sf_clip(X::Matrix{Float64}, rows, c::Float64)
+    Y = X[rows, :]
+    p = size(Y, 1)
+    med, scale = zeros(p), zeros(p)
+    for i in 1:p
+        s = sort(Y[i, :])
+        lo, med[i], hi = _sf_quantile(s, 0.025), _sf_quantile(s, 0.5), _sf_quantile(s, 0.975)
+        scale[i] = (hi - lo) / 3.92
+    end
+    ok = [i for i in 1:p if scale[i] > 1e-12 * max(1.0, abs(med[i]))]
+    isempty(ok) && return X
+    d = [maximum(abs(Y[i, j] - med[i]) / scale[i] for i in ok) for j in 1:size(Y, 2)]
+    any(>(c), d) || return X
+    lam = min.(1.0, c ./ max.(d, c))
+    mean = sum(X; dims=2) ./ size(X, 2)
+    mean .+ lam' .* (X .- mean)
+end
+function _sf_quantile(s::Vector{Float64}, q::Float64)       # linear interpolation (NumPy's percentile)
+    h = (length(s) - 1) * q
+    i = floor(Int, h)
+    i >= length(s) - 1 ? s[end] : s[i+1] + (h - i) * (s[i+2] - s[i+1])
+end
+
+# ------------------------------------------------------------------------------------------------------ filter
+"""
+Result of the ensemble filter: `LIK` (minus the log likelihood after the presample), `lik` (minus the log density of each
+period, 0 where nothing is observed), `predicted` and `filtered` (periods x carried rows: forecast means and means after the
+update), `failed_members` / `failed_periods`, `min_eig` / `near_singular` (innovation correlation matrix), `max_mahalanobis`,
+`binding_share` (periods x constraints, forecast) and, with `store = true`, the ensembles for `enkf_smoother`.
+"""
+mutable struct EnKFResult
+    LIK::Float64
+    lik::Vector{Float64}
+    predicted::Matrix{Float64}
+    filtered::Matrix{Float64}
+    failed_members::Int
+    failed_periods::Vector{Tuple{Int,Int}}
+    min_eig::Float64
+    near_singular::Vector{Int}
+    max_mahalanobis::Float64
+    binding_share::Union{Nothing,Matrix{Float64}}
+    last_error::String
+    store::Any
+    transition::Any
+    ys::Vector{Float64}
+    data::Matrix{Float64}
+end
+Base.show(io::IO, r::EnKFResult) = print(io, "EnKFResult(log likelihood ", -r.LIK, ", ", length(r.lik), " periods, ", r.failed_members, " failed members)")
+
+function _sf_loggamma_c(k, v)
+    -0.5 * k * v * log(2.0) - 0.25 * k * (k - 1) * log(pi) - sum(SpecialFunctions.loggamma(0.5 * (v - i)) for i in 0:k-1)
+end
+
+# Ghurye and Olkin (1969) unbiased estimator of N(y; mu, Sigma) from N draws; `nothing` if the estimate is zero
+function _sf_unbiased_logpdf(v::Vector{Float64}, W::Matrix{Float64}, N::Int)
+    p = length(v)
+    N <= p + 3 && return nothing
+    M = W * W'
+    M2 = M .- (v * v') ./ (1 - 1 / N)
+    ld1, s1 = logabsdet(M)
+    ld2, s2 = logabsdet(M2)
+    isposdef(Symmetric(M2)) || return nothing
+    (s1 <= 0 || s2 <= 0) && return nothing
+    -0.5 * p * _SF_LOG2PI + _sf_loggamma_c(p, N - 2) - _sf_loggamma_c(p, N - 1) - 0.5 * p * log1p(-1 / N) -
+    0.5 * (N - p - 2) * ld1 + 0.5 * (N - p - 3) * ld2
+end
+
+"""
+    enkf_filter(trans, Y, H, Sigma_e, s; draws, presample=0, store=false, injected=NamedTuple(), obs_rows, singular_tol=1e-13)
+
+The ensemble Kalman filter. `Y` (p, T): data in deviations, NaN = missing. `H` (p, p): measurement-error covariance (may be
+zero). `s`: `enkf_settings`. `injected`: `initial` (dim, N), `shocks[t]` (n_exo, N), `perturbations[t]` (p, N), used instead
+of the filter's own draws.
+"""
+function enkf_filter(trans::_SFTransition, Y::AbstractMatrix, H::AbstractMatrix, Sigma_e::AbstractMatrix, s::EnKFSettings;
+                     draws::SFDraws=FilterDraws(s), presample::Integer=0, store::Bool=false, injected=NamedTuple(),
+                     obs_rows=trans.obs_rows, singular_tol::Real=1e-13)
+    Y = Matrix{Float64}(Y)
+    p, T = size(Y)
+    H = Matrix{Float64}(H)
+    rows = collect(Int, obs_rows)
+    rootQ, rootH = _sf_sym_root(Sigma_e), _sf_sym_root(H)
+    n_exo = size(rootQ, 1)
+    X = haskey(injected, :initial) ? Matrix{Float64}(injected.initial) : sf_initial(trans, draws, s.threads)
+    dim, N = size(X)
+    max_failed = floor(Int, s.max_failures * N + 1e-9)
+    nc = sf_binding_count(trans)
+    lik = zeros(T)
+    share = zeros(T, nc)
+    res = EnKFResult(0.0, lik, Matrix{Float64}(undef, T, dim), Matrix{Float64}(undef, T, dim), 0, Tuple{Int,Int}[], Inf, Int[], 0.0,
+                     nothing, "", nothing, trans, Float64[], Y)
+    st = store ? (initial=copy(X), prior=Vector{Matrix{Float64}}(undef, T), post=Vector{Matrix{Float64}}(undef, T),
+                  shocks_prior=Vector{Matrix{Float64}}(undef, T), shocks=Vector{Matrix{Float64}}(undef, T)) : nothing
+    Ut = zeros(n_exo, N)                                 # last period's shocks (updated), for the orthogonal draws
+    for t in 1:T
+        if haskey(injected, :shocks)
+            U = Matrix{Float64}(injected.shocks[t])
+        else
+            zu = draws_shocks(draws, t - 1, n_exo)
+            if s.orthogonal
+                A = sf_state_of(trans, X)
+                V = _sf_basis(vcat(A .- sum(A; dims=2) ./ N, Ut .- sum(Ut; dims=2) ./ N))
+                zu = _sf_orthogonalise(zu, V)
+            end
+            U = rootQ * zu
+        end
+        o = findall(isfinite, view(Y, :, t))
+        lp_is = nothing
+        if s.density === :importance && !isempty(o)
+            Ho = H[o, o]
+            isposdef(Symmetric(Ho)) ||
+                throw(EnKFError("obc_enkf_density = 'importance' needs measurement error on every observed series", :density, t))
+            lp_is = _sf_importance_logpdf(trans, X, Y[o, t], rows[o], Ho, rootQ,
+                                          draws_proposal(draws, t - 1, size(_sf_shock_basis(rootQ), 2)), s.threads)
+        end
+        X, flags, failed = sf_step(trans, X, U, s.threads)
+        nf = count(failed)
+        if nf > 0
+            nf > max_failed && throw(EnKFError("period $t: the solver failed for more than $max_failed of $N members " *
+                                               "(obc_enkf_max_failures = $(s.max_failures)); last error: $(_sf_last_error(trans))", :solve_failure, t))
+            res.failed_members += nf
+            push!(res.failed_periods, (t, nf))
+            res.last_error = _sf_last_error(trans)
+            _sf_replace_failed!(X, failed)
+        end
+        s.clip > 0 && (X = _sf_clip(X, rows, s.clip))
+        nc > 0 && (share[t, :] = vec(sum(flags; dims=1)) ./ N)
+        mean = _sf_rowmean(X)
+        all(isfinite, mean) || throw(EnKFError("period $t: the ensemble is not finite (explosive simulation)", :not_finite, t))
+        res.predicted[t, :] = mean
+        if store
+            st.prior[t] = copy(X)
+            st.shocks_prior[t] = copy(U)
+        end
+        E = nothing
+        if haskey(injected, :perturbations)
+            E = Matrix{Float64}(injected.perturbations[t])
+        elseif s.update === :perturbed || s.unbiased
+            ze = draws_measurement(draws, t - 1, p)
+            if s.orthogonal && any(!=(0), H)
+                ze = _sf_orthogonalise(ze, _sf_basis(vcat(X .- mean, U .- sum(U; dims=2) ./ N)))
+            end
+            E = rootH * ze
+        end
+        Ut = U
+        if !isempty(o)
+            Yf = X[rows[o], :]
+            ym = mean[rows[o]]
+            Z = Yf .- ym
+            Ho = H[o, o]
+            S = Z * Z' ./ (N - 1) .+ Ho
+            v = Y[o, t] .- ym
+            d = sqrt.(diag(S))
+            scale_y = max.(abs.(ym), 1.0)
+            if any(d .<= 1e-13 .* scale_y)
+                throw(EnKFError("period $t: the forecast ensemble of observable $(o[argmin(d ./ scale_y)]) has no spread and no " *
+                                "measurement error (a variable pinned at its bound, or no shock moves it): add measurement error", :singular, t))
+            end
+            w, V = eigen(Symmetric(S ./ (d * d')))
+            res.min_eig = min(res.min_eig, w[1])
+            w[1] < 1e-8 && push!(res.near_singular, t)
+            w[1] < singular_tol && throw(EnKFError("period $t: the forecast covariance of the observables is singular (smallest " *
+                                                   "eigenvalue of the correlation matrix $(w[1])): more observables than sources of " *
+                                                   "variation; add measurement error", :singular, t))
+            Li = (V ./ sqrt.(w)')' ./ d'                  # Li' Li = S^-1
+            a = Li * v
+            maha = dot(a, a)
+            res.max_mahalanobis = max(res.max_mahalanobis, maha / length(o))
+            logdet_ = sum(log, w) + 2 * sum(log, d)
+            lp = -0.5 * (length(o) * _SF_LOG2PI + logdet_ + maha)
+            if s.unbiased
+                W = Z
+                if any(!=(0), Ho)
+                    W = Z .+ E[o, :]
+                    W = W .- sum(W; dims=2) ./ N
+                end
+                lp = _sf_unbiased_logpdf(v, W, N)
+                lp === nothing && throw(EnKFError("period $t: the unbiased density estimate is zero (the observation is outside the " *
+                                                  "ensemble's range): use obc_enkf_unbiased = false or more members", :unbiased_zero, t))
+            end
+            lik[t] = -(lp_is === nothing ? lp : lp_is)
+            # ---- update: every carried row (and the shocks, for the smoother) by the same linear map
+            G = X .- mean
+            um = sum(U; dims=2) ./ N
+            Gu = U .- um
+            ZL = Li * Z                                   # whitened observation anomalies (q, N)
+            if s.update === :perturbed
+                innov = Li * (Y[o, t] .- Yf .- E[o, :])
+                X = X .+ (G * ZL') * innov ./ (N - 1)
+                Ut = U .+ (Gu * ZL') * innov ./ (N - 1)
+            else
+                b = ZL' * a ./ (N - 1)                    # mean shift in member space
+                F = svd(ZL ./ sqrt(N - 1))
+                c = [1 - sv^2 < 1e-12 ? -1.0 : sqrt(max(1 - sv^2, 0.0)) - 1 for sv in F.S]     # exactly observed: no spread left
+                X = (mean .+ G * b) .+ G
+                mul!(X, (G * F.V) .* c', F.Vt, 1.0, 1.0)
+                Ut = (um .+ Gu * b) .+ Gu
+                mul!(Ut, (Gu * F.V) .* c', F.Vt, 1.0, 1.0)
+            end
+        end
+        if s.rotation
+            Om = draws_rotation(draws)
+            m = sum(X; dims=2) ./ N
+            X = m .+ (X .- m) * Om
+            mu = sum(Ut; dims=2) ./ N
+            Ut = mu .+ (Ut .- mu) * Om
+        end
+        res.filtered[t, :] = _sf_rowmean(X)
+        if store
+            st.post[t] = copy(X)
+            st.shocks[t] = copy(Ut)
+        end
+    end
+    res.LIK = sum(view(lik, presample+1:T); init=0.0)
+    isfinite(res.LIK) || throw(EnKFError("the likelihood is NaN or Inf", :not_finite))
+    res.binding_share = nc > 0 ? share : nothing
+    res.store = st
+    res
+end
+
+"""
+Ensemble Rauch-Tung-Striebel pass on the stored ensembles of `enkf_filter(store = true)`: smoothed carried states (per
+period, dim x N), smoothed shocks (per period, n_exo x N) and the smoothed period-0 ensemble.
+"""
+function enkf_smoother(res::EnKFResult; rcond::Real=1e-9)
+    st = res.store
+    st === nothing && throw(ArgumentError("enkf_smoother needs enkf_filter(store = true)"))
+    post, prior, shocks = st.post, st.prior, st.shocks
+    T = length(post)
+    Xs, Us = [copy(x) for x in post], [copy(x) for x in shocks]
+    X0 = copy(st.initial)
+    N = size(X0, 2)
+    for t in T-1:-1:0
+        Af = prior[t+1] .- sum(prior[t+1]; dims=2) ./ N
+        D = Xs[t+1] .- prior[t+1]
+        sd = [sqrt(sum(abs2, view(Af, i, :)) / N) for i in 1:size(Af, 1)]
+        keep = findall(>(1e-12 * max(1.0, maximum(sd))), sd)
+        F = svd(Af[keep, :] ./ sd[keep])
+        r = isempty(F.S) ? Int[] : findall(>(rcond * F.S[1]), F.S)
+        W = (F.U[:, r]' * (D[keep, :] ./ sd[keep])) ./ F.S[r]            # Af^+ D = V[:, r] W
+        base = t >= 1 ? post[t] : st.initial
+        A = base .- sum(base; dims=2) ./ N
+        V = F.V[:, r]
+        if t >= 1
+            Xs[t] = base .+ (A * V) * W
+            Us[t] = shocks[t] .+ ((shocks[t] .- sum(shocks[t]; dims=2) ./ N) * V) * W
+        else
+            X0 = base .+ (A * V) * W
+        end
+    end
+    Xs, Us, X0
+end
+
+# ---------------------------------------------------------------------------- guided shocks, importance density
+# Shocks (n_exo, N) from the guided proposal and log p(u) - log q(u) (N,): `newton` Gauss-Newton steps with a finite-difference
+# Jacobian per member, then a Student proposal mixed with draws from the shock distribution. u = B z.
+function _sf_guided(trans, X, y::Vector{Float64}, rows, H::Matrix{Float64}, rootQ, fixed, defensive, scale, newton, threads)
+    N, p = size(X, 2), length(y)
+    B = _sf_shock_basis(rootQ)
+    k = size(B, 2)
+    Hi = inv(H)
+    obs(z) = sf_step(trans, X, B * z, threads)[1][rows, :]
+    m = zeros(k, N)
+    step = 1e-4
+    J = zeros(p, k, N)
+    A = zeros(k, k, N)
+    for _ in 1:newton
+        h0 = obs(m)
+        for i in 1:k
+            mp = copy(m); mp[i, :] .+= step
+            J[:, i, :] = (obs(mp) .- h0) ./ step
+        end
+        for n in 1:N
+            Jn = J[:, :, n]
+            An = Jn' * Hi * Jn + I
+            g = Jn' * (Hi * (y .- h0[:, n])) .- m[:, n]
+            A[:, :, n] = An
+            m[:, n] .+= An \ g
+        end
+    end
+    eta, chi, un = fixed
+    z = Matrix{Float64}(undef, k, N)
+    lq_ = zeros(N)
+    cst = SpecialFunctions.loggamma(0.5 * (_SF_DOF + k)) - SpecialFunctions.loggamma(0.5 * _SF_DOF) - 0.5 * k * log(_SF_DOF * pi)
+    for n in 1:N
+        L = Matrix(cholesky(Symmetric(inv(A[:, :, n]))).L) .* scale
+        zn = un[n] < defensive ? eta[:, n] : m[:, n] .+ L * (eta[:, n] ./ sqrt(chi[n]))     # multivariate Student around m
+        z[:, n] = zn
+        lp = -0.5 * dot(zn, zn) - 0.5 * k * _SF_LOG2PI
+        e = LowerTriangular(L) \ (zn .- m[:, n])
+        lg = cst - sum(i -> log(abs(L[i, i])), 1:k; init=0.0) - 0.5 * (_SF_DOF + k) * log1p(dot(e, e) / _SF_DOF)
+        lq = defensive > 0 ? _sf_logaddexp(log1p(-defensive) + lg, log(defensive) + lp) : lg
+        lq_[n] = lp - lq
+    end
+    B * z, lq_
+end
+
+_sf_logaddexp(a, b) = a == -Inf ? b : b == -Inf ? a : max(a, b) + log1p(exp(-abs(a - b)))
+
+# log of the period's predictive density given the members of the previous period, by importance sampling of the shocks
+function _sf_importance_logpdf(trans, X, y, rows, H, rootQ, fixed, threads)
+    U, lq = _sf_guided(trans, X, y, rows, H, rootQ, fixed, 0.1, 1.2, 4, threads)
+    Xn, _, failed = sf_step(trans, X, U, threads)
+    L = cholesky(Symmetric(H)).L
+    e = L \ (y .- Xn[rows, :])
+    cst = -0.5 * length(y) * _SF_LOG2PI - sum(log, diag(L))
+    lw = [failed[n] ? -Inf : -0.5 * sum(abs2, view(e, :, n)) + cst + lq[n] for n in axes(e, 2)]
+    mx = maximum(lw)
+    isfinite(mx) || throw(EnKFError("the importance-sampling density is zero", :density))
+    mx + log(sum(x -> exp(x - mx), lw) / length(lw))
+end

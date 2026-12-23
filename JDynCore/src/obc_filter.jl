@@ -514,6 +514,7 @@ mutable struct ObcEstSettings
     horizon_max::Int            # 0: off
     last_failure::Any           # `ObcFailure` of the last failed news filter run, else `nothing`
     formulation::Symbol         # `obc_formulation`: :auto, :lcp, :regime
+    sim::Any                    # `ObcSimSettings` with obc_filter = enkf / particle (src/obc_sim_estimation.jl), else `nothing`
 end
 Base.show(io::IO, s::ObcEstSettings) = print(io, "ObcEstSettings(", s.method, ", horizon = ", s.horizon, ", selection = ", s.selection, ", milp_time_limit = ", s.milp_time_limit,
                                               ", horizon_max = ", s.horizon_max, ", formulation = ", s.formulation, ")")
@@ -574,7 +575,7 @@ function _obc_est_settings(m::Model, live::Dict{String,Any}; method=nothing, hor
     hor = hor === nothing ? 40 : _obc_horizon(hor)
     hmax = _check_horizon_max(_obc_horizon_max(pick("obc_horizon_max", horizon_max)), hor)
     form = pick("obc_formulation", formulation)
-    ObcEstSettings(meth, hor, sel, milp_time_limit === nothing ? 0.0 : Float64(milp_time_limit), nothing, hmax, nothing, form === nothing ? :auto : _obc_formulation(form))
+    ObcEstSettings(meth, hor, sel, milp_time_limit === nothing ? 0.0 : Float64(milp_time_limit), nothing, hmax, nothing, form === nothing ? :auto : _obc_formulation(form), nothing)
 end
 
 "`obc_formulation = lcp` is an error for a model with a constraint that is not one complementary pair (checked at the model's own parameters when they solve)."
@@ -606,7 +607,12 @@ function set_obc!(est::Estimation; method=nothing, horizon=nothing, selection=no
     hor = horizon === nothing ? s.horizon : _obc_horizon(horizon)
     hmax = horizon_max === nothing ? s.horizon_max : _obc_horizon_max(horizon_max)
     _check_horizon_max(hmax, hor)
-    meth == :news && !Bool(occbin_options(est)["likelihood.inversion_filter"]) && throw(EstimationError(_PKF_NEWS_MSG))
+    meth == :news && s.sim === nothing && !Bool(occbin_options(est)["likelihood.inversion_filter"]) && throw(EstimationError(_PKF_NEWS_MSG))
+    if s.sim !== nothing          # the rules of the constructor for obc_filter = enkf / particle
+        (sel == :occbin && hmax == 0) || throw(ArgumentError("obc_selection and obc_horizon_max are not available with obc_filter='$(s.sim.filter)'"))
+        (meth == :news || (meth == :occbin && s.sim.filter == :enkf && s.sim.order == 1 && isempty(s.sim.news))) ||
+            throw(ArgumentError("obc_method=$meth is not available with obc_filter='$(s.sim.filter)' and these settings"))
+    end
     form = formulation === nothing ? s.formulation : _obc_formulation(formulation)
     form == :lcp && _check_lcp_model(est.model)
     s.method, s.selection, s.horizon, s.horizon_max, s.formulation = meth, sel, hor, hmax, form

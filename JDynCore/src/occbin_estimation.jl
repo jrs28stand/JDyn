@@ -10,16 +10,27 @@
 #     filter (`smoother_inversion_filter`); the linear smoother is kept in `res.occbin.linear_*`.
 
 "Options of the estimation statement and Dynare checks for an OccBin model (called by the Estimation constructor)."
-function _setup_occbin!(est::Estimation, overrides; obc=NamedTuple())
+function _setup_occbin!(est::Estimation, overrides; obc=NamedTuple(), sim=Dict{String,Any}())
     m = est.model
     if isempty(m.occbin_constraints)
         overrides === nothing || throw(EstimationError("occbin options were given but the model has no occbin_constraints block"))
-        any(!isnothing, values(obc)) && throw(EstimationError("obc_* options were given but the model has no occbin_constraints block"))
+        (any(!isnothing, values(obc)) || !isempty(sim)) && throw(EstimationError("obc_* options were given but the model has no occbin_constraints block"))
         return est
     end
     o = est.options
     overrides, live_obc = _split_obc_overrides(overrides)          # obc_method, obc_horizon, obc_selection in `occbin=Dict(...)` (src/obc_filter.jl)
     oc = occbin_filter_options(m, overrides; what="OccBin estimation")
+    st = _obc_est_settings(m, live_obc; obc...)
+    filt, st.sim = _sim_est_settings(m, live_obc, sim, st)          # obc_filter and its options (src/obc_sim_estimation.jl)
+    if filt != :default
+        oc["likelihood.inversion_filter"] = filt == :inversion
+    end
+    if st.sim !== nothing
+        Bool(oc["smoother.inversion_filter"]) &&
+            throw(EstimationError("smoother_inversion_filter is not available with obc_filter='$(filt)' (the smoother of obc_filter='enkf' is the ensemble smoother)"))
+        o["lik_init"] == 1 || throw(EstimationError("obc_filter='$filt' starts from the unconditional distribution (lik_init = 1)"))
+        isempty(est.groups.i) || throw(EstimationError("estimated initial states are not available with obc_filter='$filt'"))
+    end
     ivf = Bool(oc["likelihood.inversion_filter"])
     o["loglinear"] && throw(EstimationError("loglinear is not available with OccBin (the piecewise-linear solution is in levels)"))
     o["lik_init"] == 3 && throw(EstimationError("the diffuse filter (lik_init=3, diffuse_filter, kalman_algo 3/4) is not implemented with OccBin"))
@@ -36,8 +47,8 @@ function _setup_occbin!(est::Estimation, overrides; obc=NamedTuple())
             throw(EstimationError("The IVF requires exactly as many shocks as observables."))
     end
     o["occbin"] = oc
-    o["obc"] = _obc_est_settings(m, live_obc; obc...)
-    o["obc"].method == :news && !ivf && throw(EstimationError(_PKF_NEWS_MSG))
+    o["obc"] = st
+    o["obc"].method == :news && !ivf && st.sim === nothing && throw(EstimationError(_PKF_NEWS_MSG))
     o["obc"].formulation == :lcp && _check_lcp_model(m)                # an error unless every constraint is one complementary pair
     est
 end
@@ -127,6 +138,14 @@ function occbin_filter(est::Estimation, theta::AbstractVector; rng=nothing, base
     oc = occbin_options(est)
     oc === nothing && throw(EstimationError("the model has no occbin_constraints block"))
     theta = Float64.(theta)
+    if obc_settings(est).sim !== nothing            # obc_filter = enkf / particle: EnKFResult or ObcPFResult
+        return try
+            _sim_run(est, theta)
+        catch e
+            e isa _SimReject || rethrow()
+            throw(EstimationError(e.msg))
+        end
+    end
     Q, Hm = covariances(est, theta)
     ob = occbin_at(est, theta)
     if Bool(oc["likelihood.inversion_filter"])
@@ -185,6 +204,7 @@ soon as an upper bound of the likelihood falls below it; `unconditional`: the li
 function _occbin_likelihood(est::Estimation, theta::AbstractVector, with_lik; base_value=nothing, unconditional::Bool=false)
     oc = occbin_options(est)
     reject(info, pen, msg) = (est.last_info = msg; est.last_info_code = info; (Inf, info, pen, NaN, NaN, Float64[]))
+    obc_settings(est).sim === nothing || return _sim_likelihood(est, theta, with_lik)        # src/obc_sim_estimation.jl
     ivf = Bool(oc["likelihood.inversion_filter"])
     est.last_filter = ivf ? "inversion filter" : "piecewise Kalman filter"
     endo_init = !ivf && !isempty(est.groups.i) && !unconditional
@@ -275,7 +295,21 @@ function _occbin_smooth(m::Model, data=nothing; occbin=nothing, estimation=nothi
     n, T = m.n_endo, size(lin.data, 1)
     obs = lin.obs_index
     want_V = lin.State_uncertainty !== nothing
-    if Bool(oc["smoother.inversion_filter"])
+    sim = est === nothing ? nothing : obc_settings(est).sim
+    if est === nothing
+        nat = _sim_native(m)
+        f_ = haskey(live_obc, "obc_filter") ? live_obc["obc_filter"] : get(nat, "obc_filter", :default)
+        _obc_filter_value(f_) in _SIM_FILTERS &&
+            throw(SmootherError("obc_filter='$(_obc_filter_value(f_))' is a filter of an estimation: its smoother (obc_filter='enkf') runs through " *
+                                "smooth(m; estimation = est, theta = ...)"))
+    end
+    if sim !== nothing
+        sim.filter == :particle &&
+            throw(SmootherError("obc_filter='particle' has no smoother: obc_filter_result(est).filtered holds the filtered means; for smoothed values use obc_filter='enkf'"))
+        any(!iszero, lin.TrendCoeffs) && throw(SmootherError("observation_trends are not implemented for the OccBin smoother"))
+        th = lin.theta === nothing ? est.x0 : lin.theta
+        sm = _sim_occbin_smoother(est, th, m)
+    elseif Bool(oc["smoother.inversion_filter"])
         err = (est !== nothing && haskey(oc, "likelihood.IVF_shock_observable_mapping") && oc["likelihood.IVF_shock_observable_mapping"] !== nothing) ?
               oc["likelihood.IVF_shock_observable_mapping"] : findall(diag(lin.Sigma_e) .!= 0)
         length(err) == length(obs) || throw(SmootherError("The IVF requires exactly as many shocks as observables."))
@@ -364,6 +398,8 @@ function occbin_shock_decomposition(m::Model, res::SmootherResult; tinit::Intege
     res.occbin === nothing && throw(SmootherError("not an OccBin smoother result"))
     sm = res.occbin.smoother
     sm.error_flag == 0 || throw(SmootherError("the OccBin smoother failed (error_flag $(sm.error_flag))"))
+    sm.TT === nothing && !sm.inversion_filter &&
+        throw(SmootherError("the shock decomposition needs the regime matrices of the piecewise Kalman smoother: not available after obc_filter='enkf'"))
     ob = Occbin(m; params=res.params)
     occbin_shock_decomposition(sm, ob.P, ob.Q; tinit=tinit)
 end
@@ -382,7 +418,8 @@ function _occbin_overrides(ws)
         out[k] = v
     end
     for (k, v) in _flat_options(oc)                               # obc_method, obc_horizon, obc_selection (src/obc_filter.jl)
-        k in ("obc_method", "obc_horizon", "obc_selection", "obc_horizon_max", "obc_formulation") || continue
+        k in ("obc_method", "obc_horizon", "obc_selection", "obc_horizon_max", "obc_formulation", "obc_filter", "obc_order") ||
+            startswith(k, "obc_enkf_") || startswith(k, "obc_pf_") || continue
         v isa AbstractArray && length(v) == 1 && (v = first(v))
         out[k] = v
     end

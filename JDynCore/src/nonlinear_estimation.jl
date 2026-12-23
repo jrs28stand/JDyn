@@ -42,7 +42,7 @@ end
 function _pop_particle_options!(raw::Dict{String,Any})
     out = Dict{String,Any}()
     for k in collect(keys(raw))
-        if startswith(k, "particle.") || k in _PARTICLE_KW || k in ("particle_rng", "particle_seed", "pruning", "k_order_solver")
+        if startswith(k, "particle.") || startswith(k, "enkf_") || k in _PARTICLE_KW || k in ("particle_rng", "particle_seed", "pruning", "k_order_solver")
             out[k] = pop!(raw, k)
         end
     end
@@ -212,6 +212,7 @@ function _setup_nonlinear!(est::Estimation, raw::Dict{String,Any})
     o["prefilter"] != 0 && throw(EstimationError("prefilter with a nonlinear filter is not supported"))
     est.trend_expr === nothing || throw(EstimationError("initial_estimation_checks:: particle filtering does not support trends"))
     isempty(m.occbin_constraints) || throw(Unsupported("OccBin constraints with a second-order approximation (nonlinear filters) are not a Dynare feature"))
+    enkf = _nl_enkf_options!(m, raw)              # filter_algorithm = enkf (not in Dynare): its options, else nothing
     po = particle_options(raw)
     po.replicate_dynare_bugs = _model_replicate_bugs(m)
     _check_as_dynare(po, any(isnan, est.data))
@@ -235,6 +236,11 @@ function _setup_nonlinear!(est::Estimation, raw::Dict{String,Any})
     mf0 = Int[findfirst(==(s), k2) for s in state_dr]
     mf1 = Int[findfirst(==(s), k2) for s in obs_dr]
     o["particle"] = po
+    if enkf !== nothing
+        ord == 2 || throw(Unsupported("filter_algorithm=enkf is available at order 2 only"))
+        po.filter_algorithm = "enkf"
+        o["enkf"] = enkf
+    end
     ord = Int(o["order"])
     o["nl"] = NLSetup(po, kind, seed, model_pruning, k2, mf0, mf1, order_var, ord)
     est.last_filter = "nonlinear ($(po.filter_algorithm))"
@@ -435,6 +441,7 @@ function _nonlinear_dsge_likelihood(est::Estimation, theta::AbstractVector; boun
     if (!isempty(est.groups.cn) || !isempty(est.calibrated_cov_ME)) && !_ispd(Hm[est.H_check, est.H_check])
         return reject(44, _ispd_penalty(Hm[est.H_check, est.H_check]), "covariance matrix of the measurement errors is not positive definite (info 44)")
     end
+    haskey(o, "enkf") && return _sim_nonlinear_likelihood(est, theta, with_lik)     # src/obc_sim_estimation.jl
     local rf
     try
         rf = _nl_reduced_form(est, theta, Q, Hm)
@@ -498,12 +505,41 @@ function nonlinear_filter_likelihood(est::Estimation, theta::AbstractVector)
     LIK, lik, rf
 end
 
+# filter_algorithm = enkf (keyword or estimation option) or `options_.particle.enkf = true;` in the .mod file: move the choice and
+# the enkf_* settings out of `raw`
+function _nl_enkf_options!(m::Model, raw::Dict{String,Any})
+    native = Dict{String,Any}()
+    mp = get(m.matlab_options, "particle", nothing)
+    if mp isa MStruct
+        for (k, v) in _flat_options(mp)
+            startswith(k, "enkf") && (native[k] = v)
+        end
+    end
+    for k in collect(keys(raw))
+        startswith(k, "particle.enkf") && (native[k[10:end]] = pop!(raw, k))
+    end
+    algo = haskey(raw, "filter_algorithm") ? string(_nl_unwrap1(raw["filter_algorithm"])) : nothing
+    use = algo == "enkf" ||
+          (algo === nothing && _nl_unwrap1(get(raw, "particle.filter_algorithm", "sis")) == "enkf") ||
+          (algo === nothing && haskey(native, "enkf") && _sf_flag(native["enkf"], "particle.enkf"))
+    given = Dict{String,Any}(k => pop!(raw, k) for k in collect(keys(raw)) if startswith(k, "enkf_"))
+    if !use
+        isempty(given) || throw(ArgumentError("$(join(sort(collect(keys(given))), ", ")): options of filter_algorithm='enkf'"))
+        any(k -> k != "enkf", keys(native)) && throw(ArgumentError("options_.particle.enkf_*: options of filter_algorithm='enkf'"))
+        return nothing
+    end
+    delete!(raw, "filter_algorithm"); delete!(raw, "particle.filter_algorithm")
+    delete!(native, "enkf")
+    enkf_settings(merge(native, given), "enkf_")
+end
+
 "The checks of `initial_estimation_checks.m` for a nonlinear filter."
 function _initial_checks_nonlinear(est::Estimation)
     m = est.model
     # the measurement-error variances at the initial values (estimated or calibrated)
     _, Hm = covariances(est, est.x0)
-    if !any(!iszero, Hm)
+    if haskey(est.options, "enkf")                      # the ensemble filter needs no measurement error
+    elseif !any(!iszero, Hm)
         throw(EstimationError("initial_estimation_checks:: particle filtering requires measurement error on the observables"))
     elseif count(>(0), diag(Hm)) < length(est.varobs)
         throw(EstimationError("initial_estimation_checks:: particle filtering requires as many measurement errors as observed variables"))
