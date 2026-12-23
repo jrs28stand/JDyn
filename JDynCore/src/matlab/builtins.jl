@@ -93,7 +93,7 @@ BUILTINS["colon"] = (I, a, nout) -> colon(a...)
 BUILTINS["horzcat"] = (I, a, nout) -> mhcat(a)
 BUILTINS["vertcat"] = (I, a, nout) -> mvcat(a)
 BUILTINS["pi"] = (I, a, nout) -> _const(Float64(pi), a)
-BUILTINS["eps"] = (I, a, nout) -> (isempty(a) || !is_num(a[1]) || a[1] isa AbstractMatrix) ? _const(eps(Float64), a) : eps(abs(scalar(a[1])))
+BUILTINS["eps"] = (I, a, nout) -> (length(a) != 1 || !is_num(a[1])) ? _const(eps(Float64), a) : ret(map(v -> isfinite(v) ? eps(abs(v)) : NaN, farr(a[1])))
 BUILTINS["Inf"] = BUILTINS["inf"] = (I, a, nout) -> _const(Inf, a)
 BUILTINS["NaN"] = BUILTINS["nan"] = (I, a, nout) -> _const(NaN, a)
 BUILTINS["true"] = (I, a, nout) -> isempty(a) ? true : ret(arr(_const(1.0, a)) .!= 0)
@@ -352,53 +352,45 @@ _anyall!("any", any)
 _anyall!("all", all)
 
 bi!("find") do I, a, nout
-    _nargs(a, 1, 2, "find")
-    nout > 1 && _unsup("find with several outputs")
-    x = arr(a[1])
-    k = Float64.(findall(!=(0), vec(x)))
-    length(a) == 2 && (k = k[1:min(end, as_index_int(a[2]))])
-    isrow = size(x, 1) == 1 && size(x, 2) != 1
-    isempty(k) && size(x) == (1, 1) && return zeros(0, 0)
-    isempty(k) && return isrow ? zeros(1, 0) : zeros(0, 1)
-    ret(isrow ? reshape(k, 1, :) : reshape(k, :, 1))
+    _nargs(a, 1, 3, "find")
+    x = a[1] isa AbstractString ? reshape(_chars(a[1]), 1, :) : arr(a[1])
+    lin = findall(!=(0), vec(x))
+    if length(a) >= 2
+        n = as_index_int(a[2])
+        n < 1 && merr("find: number of results must be a non-negative integer")
+        dir = length(a) == 3 ? lowercase(_str(a[3], "find")) : "first"
+        dir in ("first", "last") || merr("find: DIRECTION must be \"first\" or \"last\"")
+        lin = dir == "first" ? lin[1:min(end, n)] : lin[max(end - n + 1, 1):end]
+    end
+    k = length(lin)
+    shape = k == 0 && size(x) in ((1, 1), (0, 0)) ? (0, 0) : size(x, 1) == 1 && size(x, 2) != 1 ? (1, k) : (k, 1)
+    out(v) = ret(reshape(v, shape))
+    nout <= 1 && return out(Float64.(lin))
+    nout <= 3 || merr("find: too many outputs")
+    r = Float64[(i - 1) % size(x, 1) + 1 for i in lin]
+    c = Float64[(i - 1) ÷ size(x, 1) + 1 for i in lin]
+    Any[out(r), out(c), out(x[lin])][1:nout]
 end
 
-bi!("sort") do I, a, nout
-    _nargs(a, 1, 2, "sort")
-    x = farr(a[1])
-    desc = length(a) == 2 && a[2] isa AbstractString && lowercase(a[2]) == "descend"
-    (length(a) == 2 && !(a[2] isa AbstractString)) && _unsup("sort along a given dimension")
-    (minimum(size(x)) != 1 && !isempty(x)) && _unsup("sort of a matrix")
-    f = vec(x)
-    key = [isnan(v) ? Inf : v for v in f]
-    order = sortperm(desc ? -key : key; alg=MergeSort)
-    if desc && any(isnan, f)
-        order = vcat(order[isnan.(f[order])], order[.!isnan.(f[order])])
+"Apply `f` to every string of a cell array (and of the cell arrays in it)."
+_mapstr(f, x, who) = x isa Cell ? Cell(Any[_mapstr(f, y, who) for y in x.items], x.shape) :
+                     x isa AbstractString ? f(x) : x isa CharMat ? _unsup("$who of a char matrix in a cell") : merr("$who: S argument must be a string or cellstring")
+"`A(:, end:-1:1)` / `A(end:-1:1, :)` of a number, logical, cell or struct array."
+function _flip(v, dim)
+    v isa AbstractString && return dim == 2 ? reverse(v) : v
+    if v isa Cell || v isa SArray
+        shp = v.shape
+        p = reverse(reshape(collect(1:shp[1]*shp[2]), shp); dims=dim)
+        return v isa Cell ? Cell(Any[v.items[i] for i in vec(p)], shp) : _sa_take(v.names, v.items, Float64.(p))
     end
-    out = reshape(f[order], size(x))
-    nout > 1 ? Any[ret(out), ret(reshape(Float64.(order), size(x)))] : ret(out)
-end
-
-bi!("unique") do I, a, nout
-    (nout > 1 || length(a) != 1 || !is_num(a[1])) && _unsup("unique with several outputs or non-numeric input")
-    x0 = arr(a[1])
-    x = farr(x0)
-    # NaNs are all different (MATLAB since R2013a, Octave): they are kept, at the end; -0 and 0 are equal
-    v = vec(x)
-    nn = sort(filter(!isnan, v))
-    u = isempty(nn) ? Float64[] : [nn[i] for i in eachindex(nn) if i == 1 || nn[i] != nn[i-1]]
-    append!(u, fill(NaN, count(isnan, v)))
-    if isempty(x)
-        return size(x) == (0, 0) ? zeros(0, 0) : zeros(0, 1)
-    end
-    res = size(x, 1) == 1 ? reshape(u, 1, :) : reshape(u, :, 1)
-    eltype(x0) == Bool ? ret(Matrix{Bool}(res .!= 0)) : ret(res)
+    v isa MStruct && return v
+    ret(reverse(arr(v); dims=dim))
 end
 bi!("fliplr") do I, a, nout
-    a[1] isa AbstractString ? reverse(a[1]) : ret(arr(a[1])[:, end:-1:1])
+    _flip(a[1], 2)
 end
 bi!("flipud") do I, a, nout
-    ret(arr(a[1])[end:-1:1, :])
+    _flip(a[1], 1)
 end
 bi!("size") do I, a, nout
     _nargs(a, 1, 2, "size")
@@ -672,8 +664,8 @@ _cellmap(f, x, name) = x isa Cell ? Cell(Any[f(_str(v, name)) for v in x.items],
 BUILTINS["upper"] = BUILTINS["toupper"] = (I, a, nout) -> (_nargs(a, 1, 1, "upper"); _cellmap(uppercase, a[1], "upper"))
 BUILTINS["lower"] = BUILTINS["tolower"] = (I, a, nout) -> (_nargs(a, 1, 1, "lower"); _cellmap(lowercase, a[1], "lower"))
 const _WS0 = (' ', '\t', '\n', '\v', '\f', '\r', '\0')
-BUILTINS["strtrim"] = (I, a, nout) -> String(strip(c -> c in _WS0, _str(a[1], "strtrim")))
-BUILTINS["deblank"] = (I, a, nout) -> String(rstrip(c -> c in _WS0, _str(a[1], "deblank")))
+BUILTINS["strtrim"] = (I, a, nout) -> _mapstr(x -> String(strip(c -> c in _WS0, x)), a[1], "strtrim")
+BUILTINS["deblank"] = (I, a, nout) -> _mapstr(x -> String(rstrip(c -> c in _WS0, x)), a[1], "deblank")
 "MATLAB's strrep: every occurrence is replaced, overlapping ones included (strrep('aaa', 'aa', 'b') is 'bb')."
 function _strrep(s::String, p::String, r::String)
     isempty(p) && return s
@@ -697,7 +689,19 @@ bi!("strrep") do I, a, nout
     _strrep(_str(a[1], "strrep"), p, r)
 end
 BUILTINS["blanks"] = (I, a, nout) -> " "^as_index_int(a[1])
-BUILTINS["strcat"] = (I, a, nout) -> join(rstrip(c -> c in (' ', '\t', '\n', '\v', '\f', '\r'), _str(x, "strcat")) for x in a)
+function _strcat(a)
+    any(x -> x isa Cell, a) || return join(rstrip(c -> c in (' ', '\t', '\n', '\v', '\f', '\r'), _str(x, "strcat")) for x in a)
+    shape = (1, 1)
+    for x in a
+        x isa Cell || continue
+        x.shape == (1, 1) && continue
+        (shape == (1, 1) || shape == x.shape) || merr("strcat: arguments must be the same size, or be scalars")
+        shape = x.shape
+    end
+    el(x, k) = x isa Cell ? _str(x.items[x.shape == (1, 1) ? 1 : k], "strcat") : _str(x, "strcat")
+    Cell(Any[join(el(x, k) for x in a) for k in 1:shape[1]*shape[2]], shape)
+end
+BUILTINS["strcat"] = (I, a, nout) -> _strcat(a)
 BUILTINS["int2str"] = (I, a, nout) -> a[1] isa Real || (a[1] isa AbstractMatrix && length(a[1]) == 1) ? _num2str(_mround(scalar(a[1], "int2str argument"))) :
     a[1] isa AbstractString ? a[1] : _num2str_array(ret(_mround.(farr(a[1]))); int=true)
 BUILTINS["str2double"] = (I, a, nout) -> _str2double(a[1])
@@ -843,7 +847,16 @@ function _sprintf(fmt::AbstractString, args)
                 write(out, "%")
                 continue
             end
-            (m.captures[2] == "*" || m.captures[3] == "*") && _unsup("sprintf with '*' field width")
+            width, prec = m.captures[2], m.captures[3]
+            if width == "*" || prec == "*"
+                star() = begin
+                    (k <= length(flat) && flat[k] isa Float64 && isinteger(flat[k]) && flat[k] >= 0) || _unsup("sprintf: this '*' field width or precision")
+                    k += 1
+                    string(Int(flat[k-1]))
+                end
+                width == "*" && (width = star())
+                prec == "*" && (prec = star())
+            end
             if k > length(flat)
                 broke = true                 # out of data: the output stops at this conversion
                 break
@@ -860,7 +873,7 @@ function _sprintf(fmt::AbstractString, args)
                 v = flat[k]
             end
             k += 1
-            spec = "%" * m.captures[1] * something(m.captures[2], "") * (m.captures[3] === nothing ? "" : "." * m.captures[3]) * m.captures[4]
+            spec = "%" * m.captures[1] * something(width, "") * (prec === nothing ? "" : "." * prec) * m.captures[4]
             if v isa String
                 if m.captures[4] in ("s", "c")
                     write(out, Printf.format(Printf.Format(spec[1:end-1] * "s"), v))
@@ -958,24 +971,24 @@ end
 bi!("ismember") do I, a, nout
     _nargs(a, 2, 2, "ismember")
     x, s = a[1], a[2]
-    if x isa AbstractString && s isa Cell
-        hit = [Float64(i) for (i, c) in enumerate(s.items) if c isa AbstractString && c == x]
-        nout > 1 && return Any[!isempty(hit), isempty(hit) ? 0.0 : hit[1]]
-        return !isempty(hit)
+    # Octave's lookup gives the last position of a value that the set holds more than once
+    where_(items) = (d = Dict{Any,Int}(); for (i, v) in enumerate(items); d[v] = i; end; d)
+    if (x isa AbstractString && s isa Cell) || (x isa Cell && s isa Cell) || (x isa Cell && s isa AbstractString)
+        set = where_(s isa Cell ? Any[c for c in s.items if c isa AbstractString] : Any[s])
+        s isa Cell && all(c -> c isa AbstractString, s.items) || s isa AbstractString || _unsup("ismember of a cell array that is not a cell array of strings")
+        items, shp = x isa Cell ? (x.items, x.shape) : (Any[x], (1, 1))
+        all(c -> c isa AbstractString, items) || _unsup("ismember of a cell array that is not a cell array of strings")
+        loc = reshape(Float64[get(set, c, 0) for c in items], shp)
+    elseif (is_num(x) || x isa AbstractString) && (is_num(s) || s isa AbstractString)
+        xv = x isa AbstractString ? reshape(_chars(x), 1, :) : farr(x)
+        sv = s isa AbstractString ? _chars(s) : vec(farr(s))
+        set = where_(Any[v == 0 ? 0.0 : v for v in sv])
+        loc = map(v -> Float64(isnan(v) ? 0 : get(set, v == 0 ? 0.0 : v, 0)), xv)
+    else
+        _unsup("ismember on these arguments")
     end
-    if x isa AbstractString && s isa AbstractString
-        return length(x) != 1 ? x == s : occursin(x, s)
-    end
-    if x isa Cell && s isa Cell
-        nout > 1 && _unsup("ismember with two outputs on cell arrays")
-        return ret(reshape(Bool[any(c2 -> c2 isa AbstractString && c isa AbstractString && c == c2, s.items) for c in x.items], x.shape))
-    end
-    if is_num(x) && is_num(s)
-        nout > 1 && _unsup("ismember with two outputs")
-        S = Set(vec(farr(s)))
-        return ret(map(v -> v in S, farr(x)))
-    end
-    _unsup("ismember on these arguments")
+    tf = ret(loc .!= 0)
+    nout > 1 ? Any[tf, ret(loc)] : tf
 end
 bi!("cell") do I, a, nout
     r, c = _dims(a)

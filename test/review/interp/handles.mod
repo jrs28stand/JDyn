@@ -1,0 +1,11 @@
+var yy_; varexo ee_; parameters rho_; rho_=0.5;
+model(linear); yy_=rho_*yy_(-1)+ee_; end;
+shocks; var ee_; stderr 1; end;
+stoch_simul(order=1, irf=0, noprint, nograph);
+f=@(a,b) a+2*b; oo_.a=f(1,2); g=@sin; oo_.b=g(1); h=func2str(@sin); oo_.c=double(h); q=str2func('@(z) z.^2'); oo_.d=q([1 2 3]); oo_.e=feval(f,2,3); oo_.f=feval('max',[1 9 2]);
+oo_.g=arrayfun(@(k) k^2, 1:4); r=arrayfun(@(k) 1:k, 1:3,'UniformOutput',false); oo_.h=cellfun(@sum,r); fs={@sum,@prod,@max}; v=zeros(1,3); for i=1:3, v(i)=fs{i}([2 3 4]); end; oo_.i=v;
+p=3; k=@(x) p*x; p=10; oo_.j=k(2); oo_.k=fzero(@(x) x^2-2,[0 2]); z=fsolve(@(x) x-3, 0, optimset('Display','off')); oo_.l=round(z*1e6)/1e6;
+oo_.m=isa(f,'function_handle'); oo_.n=double(class(f)); m=containers.Map(); oo_.o=length(m); 
+s.fn=@(x) x+1; oo_.p=s.fn(4); n=@() 7; oo_.q=n(); oo_.r=n()+1;
+compose=@(f1,f2) @(x) f1(f2(x)); t=compose(@exp,@log); oo_.s=t(5);
+oo_.u=0; oo_.v=trapz([1 2 3]); oo_.w=fminsearch(@(x) (x-1).^2, 0); oo_.w=round(oo_.w*1e3);
