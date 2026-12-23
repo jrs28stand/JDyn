@@ -116,11 +116,11 @@ function build_M(m::Model)
     _semi_into_M!(M, m)                     # M_.var, M_.pac, ... (src/pac.jl)
     M
 end
-"M_.H and M_.Correlation_matrix_ME as Dynare stores them: without observed variables the 1x1 `0` and `1` (modfile.cc's defaults)."
-function _me_export(m)
-    H = me_H(m, m.varobs); C = me_corr_matrix(m, m.varobs)
-    isempty(H) && return zeros(1, 1), ones(1, 1)
-    H, C
+"M_.H and M_.Correlation_matrix_ME as Dynare stores them: without measurement errors the 1x1 `0` and `1` (modfile.cc's defaults)."
+_me_export(m) = _me_export(m, me_H(m, m.varobs), me_corr_matrix(m, m.varobs))
+function _me_export(m, H, C; estimated=false)
+    declared = estimated || !isempty(m.measurement_errors) || !isempty(me_offdiag(m)) || !isempty(me_corr_entries(m)) || any(!iszero, H)
+    declared && !isempty(H) ? (Matrix{Float64}(H), Matrix{Float64}(C)) : (zeros(1, 1), ones(1, 1))
 end
 _corr(S) = (d = sqrt.(diag(S)); [d[i] > 0 && d[j] > 0 ? S[i, j] / (d[i] * d[j]) : (i == j ? 1.0 : 0.0) for i in axes(S, 1), j in axes(S, 2)])
 
@@ -995,7 +995,7 @@ function _store_pf!(ws, r)
     oo.exo_simul = Matrix{Float64}(r.exo_simul)
     ds = MStruct()
     ds.status = r.status
-    ds.iterations = Float64(r.iterations)
+    r.solver in ("stacked Newton", "LBJ") && (ds.iterations = Float64(r.iterations))        # sim1.m and sim1_lbj.m only; Dynare leaves the field out otherwise
     ds.error = r.max_residual
     ds.homotopy_completion_share = Float64(r.homotopy_completion_share)
     ds.homotopy_iterations = Float64(r.homotopy_iterations)

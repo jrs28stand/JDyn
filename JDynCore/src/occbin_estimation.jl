@@ -53,13 +53,16 @@ function _setup_occbin!(est::Estimation, overrides; obc=NamedTuple(), sim=Dict{S
     est
 end
 
+"The shocks of an IVF_shock_observable_mapping (indices or names)."
+_ivf_indices(m::Model, mp) = Int[x isa AbstractString ? _exo_index(m, x) : Int(x) for x in (mp isa Cell ? mp.items : mp isa AbstractArray ? vec(mp) : [mp])]
+
 "IVF_shock_observable_mapping (dynare_estimation_init.m): by default the shocks with a non-zero calibrated variance."
 function _ivf_mapping(est::Estimation, oc)
     m = est.model
     mp = oc["likelihood.IVF_shock_observable_mapping"]
     zero_var = findall(diag(est.Sigma_e0) .== 0)
     (mp === nothing || (mp isa AbstractArray && isempty(mp))) && return findall(diag(est.Sigma_e0) .!= 0)
-    idx = Int[x isa AbstractString ? _exo_index(m, x) : Int(x) for x in (mp isa AbstractArray ? vec(mp) : [mp])]
+    idx = _ivf_indices(m, mp)
     any(in(zero_var), idx) && throw(EstimationError("IVF-filter: an observable is mapped to a zero variance shock."))
     idx
 end
@@ -312,7 +315,7 @@ function _occbin_smooth(m::Model, data=nothing; occbin=nothing, estimation=nothi
         sm = _sim_occbin_smoother(est, th, m)
     elseif Bool(oc["smoother.inversion_filter"])
         err = (est !== nothing && haskey(oc, "likelihood.IVF_shock_observable_mapping") && oc["likelihood.IVF_shock_observable_mapping"] !== nothing) ?
-              oc["likelihood.IVF_shock_observable_mapping"] : findall(diag(lin.Sigma_e) .!= 0)
+              _ivf_indices(m, oc["likelihood.IVF_shock_observable_mapping"]) : findall(diag(lin.Sigma_e) .!= 0)
         length(err) == length(obs) || throw(SmootherError("The IVF requires exactly as many shocks as observables."))
         any(!iszero, lin.me_cov) && throw(SmootherError("IVF-filter: Measurement errors are not allowed with the inversion filter."))
         sol = if est !== nothing
@@ -497,7 +500,8 @@ function _store_occbin_smoother!(oo::MStruct, m::Model, res::SmootherResult; con
             sm.TT === nothing || (S.T0 = cat([T[ov, ov] for T in sm.TT]...; dims=3); S.R0 = cat([R[ov, :] for R in sm.RR]...; dims=3);
                                   S.C0 = hcat([C[ov] for C in sm.CC]...))
             if sm.piecewise !== nothing
-                sim = MStruct(); sim.piecewise = sm.piecewise; sim.linear = sm.linear
+                sim = MStruct(); sim.piecewise = sm.piecewise
+                sm.piecewise_only || (sim.linear = sm.linear)           # options_.occbin.smoother.piecewise_only is true by default
                 S.simul = sim
             end
         end

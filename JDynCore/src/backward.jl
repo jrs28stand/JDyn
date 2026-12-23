@@ -870,6 +870,10 @@ bi!("backward_model_irf") do I, a, nout
         L[sh] = _with_dates(lev[sh], _bwd_dates(init, size(lev[sh].data, 1)))
     end
     _with_dates(basel, _bwd_dates(init, size(basel.data, 1)))
+    # irf.m: the endogenous variables merged with the second argument (nothing is added when that is empty)
+    no = orig_endo_nbr(ws.model)
+    basel = MDseries(basel.data[:, 1:no], basel.name[1:no], copy(basel.name[1:no]), basel.dates, fill("", no), Pair{String,Vector{Any}}[])
+    base === nothing || (basel = ds_merge(basel, copy_ds(base)))
     Any[S, basel, L][1:max(nout, 1)]
 end
 
