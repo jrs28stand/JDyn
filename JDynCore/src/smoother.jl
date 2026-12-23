@@ -48,7 +48,7 @@ const _ESTIMATION_ONLY = Set(["estimate_initial_states_endogenous_prior", "direc
     "mh_tune_guess", "load_results_after_load_mh", "geweke.geweke_interval", "geweke.taper_steps", "rafterylewis.indicator",
     "rafterylewis.qrs", "brooksgelman.plotrows", "no_init_estimation_check_first_obs", "MCMC_jumping_covariance",
     "dr_cycle_reduction", "dr_cycle_reduction_tol", "dr_cycle_reduction_maxiter", "dr_logarithmic_reduction", "dr_logarithmic_reduction_tol",
-    "dr_logarithmic_reduction_maxiter", "aim_solver", "huge_number", "target", "endo_vars_for_moment_computations_in_estimation", "dirname"])
+    "dr_logarithmic_reduction_maxiter", "aim_solver", "huge_number", "target", "dirname"])
 const _SM_COSMETIC = union(COSMETIC, Set(["use_univariate_smoother_if_singularity_is_detected",
     "consider_all_endogenous", "consider_only_observed", "selected_variables_only", "plot_priors",
     "noconstant"]))                 # dynare_estimation_init.m sets options_.noconstant = 0 in every case: no effect in Dynare 7.2
