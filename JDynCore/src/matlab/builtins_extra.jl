@@ -522,6 +522,28 @@ function _to_mat(v::Cell)
 end
 _to_mat(v) = throw(Unsupported("save of a $(mclass(v)) value", "file"))
 
+"""
+`save` over a file that JDyn did not write (Jacob, 23 December): the file is replaced, as in MATLAB, with a warning, and the original is kept once as
+`<file>.orig` (`.orig2`, ... if that name holds something else). A link, or a name that does not end in `.mat`, is refused.
+"""
+function _keep_original(path::AbstractString)
+    endswith(lowercase(path), ".mat") || throw(Unsupported("save: $(basename(path)) (JDyn saves to names ending in .mat only)", "file"))
+    islink(path) && throw(Unsupported("save: $(basename(path)) is a link to another file, which JDyn does not overwrite", "file"))
+    isfile(path) || return
+    startswith(String(open(io -> read(io, 36), path)), "MATLAB 5.0 MAT-file, written by JDyn") && return
+    k = 1
+    while true
+        kept = path * ".orig" * (k == 1 ? "" : string(k))
+        if !ispath(kept)
+            cp(path, kept); break
+        end
+        filesize(kept) == filesize(path) && read(kept) == read(path) && break
+        k += 1
+    end
+    @warn "save: $(basename(path)) was not written by JDyn and is replaced; the original is kept as $(basename(path)).orig$(k == 1 ? "" : string(k))"
+    nothing
+end
+
 "Write the named variables of a scope into a MAT-file (MATLAB's `save file var1 var2`; no names: all variables)."
 function _save_mat(path::String, vars::Dict{String,Any}, names; append=false, globals=nothing)
     d = Dict{String,Any}()
@@ -551,6 +573,7 @@ bi!("save") do I, a, nout
     path = isabspath(f) ? f : joinpath(I.dir === nothing ? pwd() : I.dir, f)
     vars = I.scope_stack[end].vars
     isempty(names) && (names = sort(collect(keys(vars))))
+    _keep_original(path)
     _save_mat(path, vars, names; append="-append" in opts, globals=I.globals)
     Any[]
 end

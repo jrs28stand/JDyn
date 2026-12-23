@@ -237,6 +237,9 @@ end
 "`save_params_and_steady_state(file)`: parameters, steady state and exogenous steady state, one `name value` line each (`%.16g`)."
 function _save_params_and_steady_state(m::Model, filename::AbstractString)
     path = isabspath(filename) ? filename : joinpath(m.mod_dir, filename)
+    # the file it names is replaced, as in Dynare, but never through a link and never a model source or a program (Jacob, 23 December)
+    (islink(path) || lowercase(splitext(path)[2]) in (".mod", ".dyn", ".inc", ".m", ".jl", ".py")) &&
+        throw(ModelError("save_params_and_steady_state: $(basename(path)) is a link, a model file or a program, which JDyn does not overwrite"))
     sess = m.session
     sess !== nothing && sess.pending !== nothing && resolve!(sess)
     open(path, "w") do io

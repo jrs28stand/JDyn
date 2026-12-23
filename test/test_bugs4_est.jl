@@ -2,7 +2,7 @@
 # forecast-exo-det-order2-rows, simulated-moments-me-columns, stale-sigma-e-diagonal, reloaded-moments-old-drop): the corrected values; Dynare's own, under
 # replicate_dynare_bugs, are compared with Octave's in test_dynare_review.jl (test/review/{est,sol}/refs.mat). And the places where Dynare stops and JDyn runs
 # (DYNARE_STOPS): each file against one with the same solution that Dynare runs (also in refs.mat).
-using JDyn, Test, Logging, LinearAlgebra
+using JDyn, Test, Logging, LinearAlgebra, Random
 import JDyn.JDynCore
 const JC4 = JDynCore
 
@@ -146,7 +146,7 @@ end
 end
 
 @testset "reloaded-moments-old-drop" begin
-    MAT = JC4.MAT
+    MAT = Base.require(JC4, :MAT)
     draws(work, name) = MAT.matread(joinpath(work, name, "metropolis", name * "_posterior_draws1.mat"))
     chain(work, name) = MAT.matread(joinpath(work, name, "metropolis", name * "_mh1_blck1.mat"))["x2"]
     inside(D, X) = all(x -> any(i -> X[i, :] == vec(x), axes(X, 1)), D["pdraws"][:, 1])
@@ -240,4 +240,19 @@ end
     f = joinpath(work, "empty_estim.mod")
     write(f, replace(read(f, String), "estim_params_=[];" => "estim_params_=3;"))
     @test_throws "replacing the global estim_params_" b4_run("pydyn_est", "empty_estim"; work=work)
+end
+
+@testset "mh-posterior-variance-parts" begin
+    rng = Xoshiro(5); X = randn(rng, 2, 50, 3) .+ reshape([0.0, 2.0], 2, 1, 1)                  # two chains around different means
+    mc = JDyn.MCMCResult(X, zeros(2, 50), [0.3, 0.3], ["a", "b", "c"], zeros(2, 3), 0.2, trues(2, 50))
+    kept = reshape(X[:, 11:50, :], :, 3); mu = vec(sum(kept; dims=1)) / 80
+    m1, V1 = JDyn._mh_mean_variance(mc)
+    @test m1 ≈ mu rtol = 1e-13
+    @test V1 ≈ (kept .- mu')' * (kept .- mu') / 80 rtol = 1e-13
+    # Dynare's: the first chain around its own mean
+    m2, V2 = JDyn._mh_mean_variance(mc; bugs=true)
+    A, B = X[1, 11:50, :], X[2, 11:50, :]; ma = vec(sum(A; dims=1)) / 40
+    @test m2 ≈ mu rtol = 1e-13
+    @test V2 ≈ ((A .- ma')' * (A .- ma') + (B .- mu')' * (B .- mu')) / 80 rtol = 1e-13
+    @test all(diag(V2) .< diag(V1))
 end

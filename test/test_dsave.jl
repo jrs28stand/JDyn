@@ -128,3 +128,18 @@ end
         @test !isfile(joinpath(d, "example1.mat"))               # substitution.mod deletes it
     end
 end
+
+@testset "save over a file JDyn did not write: replaced, the original kept once" begin
+    mktempdir() do d
+        f = joinpath(d, "x.mat"); write(f, "someone else's")
+        @test_logs (:warn, r"was not written by JDyn") JDyn._keep_original(f)
+        JDyn.mat5_write(f, "a" => 1.0)
+        @test_logs JDyn._keep_original(f)                                    # JDyn's own: replaced without a word
+        @test read(f * ".orig", String) == "someone else's"
+        write(f, "another"); @test_logs (:warn, r"kept as x.mat.orig2") JDyn._keep_original(f)
+        write(f, "another"); @test_logs (:warn, r"kept as x.mat.orig2") JDyn._keep_original(f)
+        @test sort(readdir(d)) == ["x.mat", "x.mat.orig", "x.mat.orig2"]
+        @test_throws JDyn.Unsupported JDyn._keep_original(joinpath(d, "x.txt"))
+        symlink(f, joinpath(d, "l.mat")); @test_throws JDyn.Unsupported JDyn._keep_original(joinpath(d, "l.mat"))
+    end
+end

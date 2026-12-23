@@ -935,9 +935,10 @@ function _posterior_density(draws::AbstractVector, d::DensityOptions, repeats)
 end
 
 """
-GetPosteriorMeanVariance.m, the Metropolis branch: mean and variance updated file by file (chain by chain, files of `ceil(1e8/(npar+2)/8)` draws),
-each file's draws demeaned with the updated mean. This is not the plain variance of the kept draws (it differs by about 1e-7 relative for a few
-thousand draws), and `oo_.posterior.metropolis.Variance` of Dynare is this quantity.
+GetPosteriorMeanVariance.m, the Metropolis branch: mean and variance updated file by file (chain by chain, files of `ceil(1e8/(npar+2)/8)` draws).
+Dynare demeans each file's draws with the mean so far and leaves out the term for the change of the mean, so that with more than one chain
+or file `oo_.posterior.metropolis.Variance` is too small (`mh-posterior-variance-parts`): by default the variance around the mean of all kept draws,
+divided by their number as in Dynare.
 """
 function _mh_mean_variance(mc::MCMCResult; maxbytes::Real=1e8, bugs::Bool=false)
     nb, T, npar = size(mc.draws)
@@ -960,9 +961,13 @@ function _mh_mean_variance(mc::MCMCResult; maxbytes::Real=1e8, bugs::Bool=false)
             nf = size(x2, 1)
             bg = (nf == 1 && npar > 1) ? dynare_bug("mh-posterior-mean-variance", bugs) : bugs
             sx = (bg && nf == 1) ? sum(x2) : vec(_seqsum_cols(x2))
+            old = mu
             mu = (nk .* mu .+ sx) ./ (nk + nf)
             xd = x2 .- (mu isa Number ? mu : mu')
             V = (nk .* V .+ xd' * xd) ./ (nk + nf)
+            if nk > 0 && old != mu && !dynare_bug("mh-posterior-variance-parts", bugs)
+                V .+= (nk / (nk + nf)) .* ((mu .- old) * (mu .- old)')      # the draws before this file, around the new mean
+            end
             nblock += nfile; nk += nf
         end
     end

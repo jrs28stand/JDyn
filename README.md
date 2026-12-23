@@ -452,6 +452,14 @@ Where Dynare 7.2 has what looks like a bug, JDyn gives the corrected result by d
 - **Evidence**: test/test_ports1.jl (the replicated mean is the running sum of sum(x2)').
 - **Switch**: `replicate_dynare_bugs=true` reproduces Dynare; `false` (the default) corrects it.
 
+<a id="dynare-bug-mh-posterior-variance-parts"></a>
+### `mh-posterior-variance-parts`: GetPosteriorMeanVariance: the posterior variance is too small with several chains
+
+- **Dynare 7.2** (GetPosteriorMeanVariance.m, line 95): GetPosteriorMeanVariance.m adds up the chains and their files one after another and takes each file's draws around the mean so far, without the term for the change in the mean, so that oo_.posterior.metropolis.Variance is too small whenever there is more than one chain or file: by a few percent when the chains mix slowly.
+- **JDyn by default**: gives the variance around the mean of all kept draws (divided by their number, as Dynare).
+- **Evidence**: test/test_bugs4_est.jl. Same id as pydyn.
+- **Switch**: `replicate_dynare_bugs=true` reproduces Dynare; `false` (the default) corrects it.
+
 <a id="dynare-bug-mh-recover-function-evals"></a>
 ### `mh-recover-function-evals`: mh_recover: acceptance ratio stored as FunctionEvalPerIteration
 
