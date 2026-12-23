@@ -341,6 +341,11 @@ _driver_cmd!(PKG_FUNCS, "occbin.solver") do I, ws, a, nout
     _firstn(Any[ws.oo_.dr, ws.oo_.occbin.simul], nout)
 end
 
+# irfs = occbin.irf(M_, oo_, options_)
+_driver_cmd!(PKG_FUNCS, "occbin.irf") do I, ws, a, nout
+    Any[_occbin_irf_struct(_sync_model!(ws), ws.options_)]
+end
+
 # [dr, info, params] = resol(check_flag, M_, options_, dr_in, endo_steady_state, exo_steady_state, exo_det_steady_state)   (Dynare 7.2's
 # stochastic_solver/resol.m). Solves at the current M_.params (edits are taken in) and returns the decision rules of options_.order without storing
 # them: as in Dynare the caller assigns `oo_.dr = dr`. The steady state is recomputed at M_.params (the steady-state arguments are not used);

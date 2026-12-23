@@ -1,0 +1,11 @@
+var y i lam mu b a z; varexo ea ez; parameters rb ph pz ilo ihi al; rb=0.6982; ph=0.7414; pz=0.6892; ilo=-0.0276; ihi=0.0070; al=0.3;
+model; y = 0.6*y(+1)+0.2*y(-1)-0.3*i+a; b=0.8*b(-1)+0.1*y+z;
+[name='c1',relax='LO'] lam=0; [name='c1',bind='LO'] i=ilo; [name='c2',relax='HI'] mu=0; [name='c2',bind='HI'] i=ihi;
+i = 0.8*y+rb*b(-1)+lam-mu; a=ph*a(-1)+ea; z=pz*z(-1)+ez; end;
+occbin_constraints; name 'LO'; bind i<ilo; relax lam<0; name 'HI'; bind i>ihi; relax mu<0; end;
+steady_state_model; y=0;i=0;lam=0;mu=0;b=0;a=0;z=0; end; steady;
+shocks; var ea; stderr 0.0217; var ez; stderr 0.0233; end;
+estimated_params; pz, 0.815; end;
+varobs y;
+occbin_setup(likelihood_piecewise_kalman_filter,smoother_piecewise_kalman_filter);
+estimation(datafile=DD_b2,mode_compute=0,mh_replic=0,plot_priors=0,cova_compute=0,nograph,smoother) y b i;

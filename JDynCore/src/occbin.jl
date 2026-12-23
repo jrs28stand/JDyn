@@ -861,8 +861,8 @@ end
 The shock sequence of the model's `shocks(surprise)` blocks as Dynare's `occbin.setup` builds it: the columns that
 are not entirely zero, and their (1-based) positions among the exogenous variables.
 """
-function surprise_shocks(ob::Occbin)
-    m = ob.model
+surprise_shocks(ob::Occbin) = surprise_shocks(ob.model)
+function surprise_shocks(m::Model)
     blocks = [st for st in get(m.options, "shock_paths", Any[]) if get(st, "surprise", false) == true]
     isempty(blocks) && throw(ModelError("the model has no shocks(surprise) block"))
     last = maximum(Int(_numval(v["period2"])) for st in blocks for s in st["surprise_shocks"] for v in s["values"])

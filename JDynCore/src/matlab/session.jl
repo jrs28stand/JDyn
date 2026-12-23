@@ -425,6 +425,8 @@ set_field!(O::HostOptions, name, value) = (O.store[name] = value; delete!(O.unkn
 # workspace's struct, read and written by MATLAB lines with value semantics.
 _oo_results(O::HostOO) = O.results
 _no_oo(what) = throw(Unsupported(what, "results"))
+"Fields of oo_ that global_initialization.m sets to [] before the first statement (they stay out of JDyn's oo_ until something fills them)."
+const _OO_EMPTY = ("exo_simul", "endo_simul", "dr", "exo_det_simul", "initial_steady_state", "initial_exo_steady_state")
 snapshot(O::HostOO) = O.results === nothing ? _no_oo("oo_ (results) is not available while the model is loaded") : deepcopy(O.results)
 function restore!(O::HostOO, value)
     O.results === nothing && _no_oo("assignment to oo_")
@@ -435,7 +437,7 @@ function restore!(O::HostOO, value)
         r[k] = deepcopy(value[k])
     end
 end
-has_field(O::HostOO, name) = O.results === nothing ? _no_oo("oo_ (results) is not available while the model is loaded") : haskey(O.results, name)
+has_field(O::HostOO, name) = O.results === nothing ? _no_oo("oo_ (results) is not available while the model is loaded") : haskey(O.results, name) || name in _OO_EMPTY
 field_names(O::HostOO) = O.results === nothing ? _no_oo("oo_ (results) is not available while the model is loaded") : copy(keys(O.results))
 function get_field(O::HostOO, name)
     if O.results !== nothing && haskey(O.results, name)
@@ -443,7 +445,7 @@ function get_field(O::HostOO, name)
     end
     (O.session !== nothing && name in ("steady_state", "exo_steady_state")) && return oo_vector(O.session, name)
     (O.results === nothing && O.session !== nothing && _semi_oo_has(O.session.model, name)) && return O.session.model.cache[:semi_oo][name]
-    O.results !== nothing && merr("Reference to non-existent field '$name'.")
+    O.results !== nothing && (name in _OO_EMPTY ? (return zeros(0, 0)) : merr("Reference to non-existent field '$name'."))
     throw(Unsupported("oo_.$name: results are not available while the model is loaded", "results"))
 end
 function peek_field(O::HostOO, name; raw=false)

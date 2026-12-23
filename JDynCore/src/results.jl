@@ -1046,39 +1046,11 @@ options in `options_.occbin` (keywords use the .mod file's names: `occbin_solver
 function occbin_solver!(ws::DynareWorkspace; options...)
     _sync_model!(ws)
     _take_options!(ws, Dict(Symbol("occbin." * _occbin_path(String(k))) => v for (k, v) in options))
-    # Dynare 7.2 runs OccBin under options_.loglinear by combining the level model's derivatives at the logged steady
-    # state with log-linearised rules: neither levels nor logs. JDyn's piecewise-linear solution is in levels, so the
-    # combination is refused rather than silently answered in levels.
-    _optb(ws, "loglinear", false) && throw(ModelError("occbin_solver with loglinear is not supported: Dynare 7.2 mixes the " *
-        "level model with log-linearised rules here, and JDyn's piecewise-linear solution is in levels; drop the loglinear option"))
-    ob = Occbin(ws.model)
+    ob, r, sim, dobc = _occbin_simulation(ws.model, ws.options_)
     # occbin.solver: [oo_.dr, oo_.occbin.simul] = ...; oo_.dr is resol's first-order rule of the reference regime
     _store_dr!(ws.oo_, as_dr(ob.ref), ws.model.n_endo; sol=ob.ref)
     ws.oo_.dr.eigval = _eigcol(ob.ref.eigenvalues)
-    occ_opts = _getpath(ws.options_, "occbin", MStruct())
-    flat = occ_opts isa MStruct ? _flat_options(occ_opts) : Dict{String,Any}()
-    kw = Dict{Symbol,Any}()
-    for (key, (sym, T)) in _OCCBIN_MOD_OPTIONS
-        haskey(flat, key) || continue
-        v = flat[key]
-        kw[sym] = T === Bool ? _asbool(v) : T === Int ? Int(round(_asnum(v))) : _asnum(v)
-    end
-    merge!(kw, _obc_flat_options(flat))              # obc_method, obc_horizon, obc_order, obc_cubature, ... (src/obc_filter.jl)
-    dobc = _obc_dobc_options(flat)                   # DynareOBC's moments and IRFs (src/obc_irf.jl)
-    if get(dobc, :obc_moments, false) && get(dobc, :obc_moments_periods, 0) == 0
-        kw[:obc_moments] = true
-        haskey(dobc, :obc_moments_drop) && (kw[:obc_moments_drop] = dobc[:obc_moments_drop])
-    end
-    r = simulate(ob; kw...)
     ws.state[:occbin_result] = r
-    sim = MStruct()
-    sim.piecewise = Matrix{Float64}(r.piecewise)
-    sim.linear = Matrix{Float64}(r.linear)
-    sim.shocks_sequence = Matrix{Float64}(r.shocks)
-    sim.exo_pos = _col(r.exo_pos)
-    sim.regime_history = _regime_history_cell(r.regime_history)
-    sim.ys = _col(r.ys)
-    sim.error_flag = 0.0
     occ = get(ws.oo_, "occbin", MStruct())
     occ.simul = sim
     r.news === nothing || (occ.news = _news_struct(r.news))
@@ -1096,6 +1068,105 @@ function occbin_solver!(ws::DynareWorkspace; options...)
     isempty(dobc) || _obc_occbin_solver_extras!(occ, ob, r, dobc)
     ws.oo_.occbin = occ
     ws
+end
+
+"""
+occbin.solver.m at the parameters of `m` with the options and shocks of `options_.occbin.simul` in `O`: the model's
+OccBin object, the result, Dynare's output struct (`oo_.occbin.simul`) and the options of DynareOBC's moments and IRFs.
+"""
+function _occbin_simulation(m::Model, O::MStruct)
+    # Dynare 7.2 runs OccBin under options_.loglinear by combining the level model's derivatives at the logged steady
+    # state with log-linearised rules: neither levels nor logs. JDyn's piecewise-linear solution is in levels, so the
+    # combination is refused rather than silently answered in levels.
+    _asbool(_getpath(O, "loglinear", false)) && throw(ModelError("occbin_solver with loglinear is not supported: Dynare 7.2 mixes the " *
+        "level model with log-linearised rules here, and JDyn's piecewise-linear solution is in levels; drop the loglinear option"))
+    ob = Occbin(m)
+    occ_opts = _getpath(O, "occbin", MStruct())
+    flat = occ_opts isa MStruct ? _flat_options(occ_opts) : Dict{String,Any}()
+    kw = Dict{Symbol,Any}()
+    for (key, (sym, T)) in _OCCBIN_MOD_OPTIONS
+        haskey(flat, key) || continue
+        v = flat[key]
+        kw[sym] = T === Bool ? _asbool(v) : T === Int ? Int(round(_asnum(v))) : _asnum(v)
+    end
+    simopt = _getpath(O, "occbin.simul", MStruct())
+    given(k) = (v = simopt isa MStruct && haskey(simopt, k) ? simopt[k] : nothing; v === nothing || (v isa Union{AbstractArray,Cell} && isempty(v)) ? nothing : v)
+    # options_.occbin.simul.SHOCKS and exo_pos as occbin.setup or a MATLAB line left them; Dynare's defaults are zero shocks on every variable
+    pos = given("exo_pos")
+    kw[:exo_pos] = pos === nothing ? collect(1:m.n_exo) : Int[Int(x) for x in (pos isa Real ? [pos] : vec(pos))]
+    SH = given("SHOCKS")
+    shocks = SH === nothing ? zeros(1, length(kw[:exo_pos])) : SH isa Real ? fill(Float64(SH), 1, 1) : Matrix{Float64}(SH isa AbstractVector ? reshape(SH, :, 1) : SH)
+    size(shocks, 2) == length(kw[:exo_pos]) ||
+        throw(ModelError("occbin_solver: options_.occbin.simul.SHOCKS has $(size(shocks, 2)) columns for the $(length(kw[:exo_pos])) shock(s) of options_.occbin.simul.exo_pos"))
+    v = given("endo_init"); v === nothing || (kw[:init] = Float64[Float64(x) for x in (v isa Real ? [v] : vec(v))])
+    v = given("init_regime"); v isa Union{Cell,MStruct} && (kw[:init_regime] = _regimes_from_cell(v isa Cell ? v : Cell(Any[v], (1, 1))))
+    given("init_binding_indicator") === nothing || throw(ModelError("options_.occbin.simul.init_binding_indicator is not supported by occbin_solver"))
+    merge!(kw, _obc_flat_options(flat))              # obc_method, obc_horizon, obc_order, obc_cubature, ... (src/obc_filter.jl)
+    dobc = _obc_dobc_options(flat)                   # DynareOBC's moments and IRFs (src/obc_irf.jl)
+    if get(dobc, :obc_moments, false) && get(dobc, :obc_moments_periods, 0) == 0
+        kw[:obc_moments] = true
+        haskey(dobc, :obc_moments_drop) && (kw[:obc_moments_drop] = dobc[:obc_moments_drop])
+    end
+    for (k, v) in pairs(mod_options(ob))             # the options of JDyn's other methods from MATLAB lines (obc_*)
+        any(p -> first(last(p)) == k, _OCCBIN_MOD_OPTIONS) || haskey(kw, k) || (kw[k] = v)
+    end
+    r = simulate(ob, shocks; kw...)
+    sim = MStruct()
+    sim.piecewise = Matrix{Float64}(r.piecewise)
+    sim.linear = Matrix{Float64}(r.linear)
+    sim.shocks_sequence = Matrix{Float64}(r.shocks)
+    sim.exo_pos = _col(r.exo_pos)
+    sim.regime_history = _regime_history_cell(r.regime_history)
+    sim.ys = _col(r.ys)
+    sim.error_flag = 0.0
+    ob, r, sim, dobc
+end
+
+"""
+occbin.setup.m: the options it copies into `options_.occbin` (the simulation's; the filters read theirs from the statements, src/occbin_filter.jl), and the
+shocks of the `shocks(surprise)` blocks executed so far. Without such a block SHOCKS stays as it was; a block after the last occbin_setup has no effect.
+"""
+function _occbin_setup_statement!(ws, st)
+    m = ws.model
+    for (k, v) in get_or(st, "options", Dict{String,Any}())
+        startswith(String(k), "simul.") || continue
+        if String(k) in _OCC_SETUP_COPIED
+            _setpath!(ws.options_, "occbin." * String(k), _option_value("occbin." * String(k), v))
+        else
+            warn_once(m, "occbin_setup: Dynare 7.2's occbin.setup does not copy the option $(replace(String(k), "." => "_"; count=1)): without effect (give it to occbin_solver)")
+        end
+    end
+    if any(b -> get(b, "surprise", false) == true, get(m.options, "shock_paths", Any[]))
+        sh, pos = surprise_shocks(m)
+        _setpath!(ws.options_, "occbin.simul.SHOCKS", sh)
+        _setpath!(ws.options_, "occbin.simul.exo_pos", _row(pos))
+    end
+    ws
+end
+
+"`irfs = occbin.irf(M_, oo_, options_)`: the responses (options_.irf + 1 periods) as `<variable>_<shock>_<sign>` in `irfs.piecewise` and `irfs.linear`."
+function _occbin_irf_struct(m::Model, O::MStruct)
+    g(k, d) = (v = _getpath(O, "occbin.irf." * k, nothing); v === nothing || (v isa Union{AbstractArray,Cell} && isempty(v)) ? d : v)
+    Float64(only(g("t0", 0.0))) == 0 || throw(ModelError("occbin.irf conditional on smoothed states (options_.occbin.irf.t0 > 0) is not supported"))
+    names(v) = v isa AbstractString ? [String(v)] : String[String(x) for x in (v isa Cell ? v.items : v)]
+    flat = _flat_options(_getpath(O, "occbin", MStruct()))
+    kw = Dict{Symbol,Any}()
+    for (key, (sym, T)) in _OCCBIN_MOD_OPTIONS
+        (haskey(flat, key) && !(sym in (:periods, :maxit, :check_ahead_periods))) || continue
+        kw[sym] = T === Bool ? _asbool(flat[key]) : T === Int ? Int(round(_asnum(flat[key]))) : _asnum(flat[key])
+    end
+    sz = g("shocksize", nothing); ir = g("init_regime", nothing)
+    r = irf_occbin(Occbin(m); periods=Int(only(_getpath(O, "irf", 40.0))), shocksize=sz === nothing ? nothing : sz isa Real ? Float64(sz) : Float64.(vec(sz)),
+                   exo_names=names(g("exo_names", m.exo_names)), shocksigns=names(g("shocksigns", ["pos", "neg"])),
+                   check_ahead_periods=Int(only(g("check_ahead_periods", 30.0))), maxit=Int(only(g("maxit", 30.0))),
+                   init_regime=ir isa Cell ? _regimes_from_cell(ir) : nothing, replicate_dynare_bugs=_asbool(_getpath(O, "replicate_dynare_bugs", false)), kw...)
+    out = MStruct(); lin, pw = MStruct(), MStruct()
+    out.linear = lin; out.piecewise = pw
+    for sign in r.signs, shock in r.shocks, (j, v) in enumerate(m.endo_names)
+        x = r.responses[(shock, sign)]
+        pw[string(v, "_", shock, "_", sign)] = _col(x.piecewise[:, j]); lin[string(v, "_", shock, "_", sign)] = _col(x.linear[:, j])
+    end
+    out
 end
 
 "simul_periods -> simul.periods (the .mod file's option names to options_.occbin's paths)."
@@ -1303,6 +1374,7 @@ function _run_in_place_!(ws, st, nss, shocks, rng)
         return
     end
     _apply_options!(ws.options_, st)
+    kind == "occbin_setup" && _occbin_setup_statement!(ws, st)
     kind in ("perfect_foresight_setup", "perfect_foresight_with_expectation_errors_setup") && _publish_simul_options!(ws)
     if kind in _VAR_LIST_STATEMENTS            # the driver's `var_list_ = {'a';'y'};` (a cell column; {} without a list) before the call
         vl = String.(get_or(st, "symbol_list", String[]))

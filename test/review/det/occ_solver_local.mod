@@ -1,0 +1,18 @@
+var y r rn a; varexo e u; parameters rlb; rlb=-0.01;
+model; y = y(+1) - 0.5*(r-0.2*y(+1)) + a; rn = 0.5*rn(-1)+0.75*y; [name='rate',relax='elb'] r = rn; [name='rate',bind='elb'] r = rlb; a = 0.8*a(-1)+e+0.5*u; end;
+occbin_constraints; name 'elb'; bind rn < rlb; relax rn > rlb; end;
+steady_state_model; y=0; r=0; rn=0; a=0; end; steady;
+shocks; var e; stderr 0.01; var u; stderr 0.02; end;
+occbin_setup(simul_periods=20);
+opts = options_; Ml = M_;
+opts.occbin.simul.SHOCKS = [0 -0.05; -0.02 0];
+opts.occbin.simul.endo_init = [0; 0; -0.01; 0];
+[dr, out] = occbin.solver(Ml,opts,oo_.dr,oo_.steady_state,oo_.exo_steady_state,oo_.exo_det_steady_state);
+oo_.a1 = out.piecewise; oo_.a1l = out.linear; oo_.a2 = dr.ghx;
+Ml.params(1) = -0.005;
+[~, out2] = occbin.solver(Ml,opts,oo_.dr,oo_.steady_state,oo_.exo_steady_state,oo_.exo_det_steady_state);
+oo_.b1 = out2.piecewise;
+opts.occbin.irf.exo_names = {'u'}; opts.occbin.irf.shocksigns = {'neg','pos'}; opts.occbin.irf.shocksize = 0.04; opts.irf = 12;
+irfs = occbin.irf(M_,oo_,opts); oo_.c1 = irfs.piecewise; oo_.c2 = irfs.linear;
+oo_.n = M_.params(1);
+occbin_solver;
