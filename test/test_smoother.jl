@@ -457,7 +457,7 @@ end
     @test maximum(abs.(good.init_state .- res.init_state)) > 0.1
     # the block matters: without it the smoothed path differs
     saved = m.cache[:executed]
-    m.cache[:executed] = [st for st in saved if get(st, "statementName", "") != "filter_initial_state"]
+    m.cache[:executed] = Any[st for st in saved if get(st, "statementName", "") != "filter_initial_state"]
     plain = try
         quiet(() -> JDyn.smooth(m))
     finally
