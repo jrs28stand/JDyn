@@ -397,3 +397,26 @@ the first spreadsheet read. Install (three steps, same machine): 265 + 283 + 278
   them as PrecompileTools does (`jl_tag_newly_inferred_enable`) made no difference. A custom system image would remove this and most of the load time.
 - `simulate` (OccBin) and `smooth` are compiled once per combination of options (8 and 18 variants in the traces, up to 5 s each):
 one normalised inner function would serve all of them.
+
+## 12. Loading and cold calls, second round (23 and 24 December 2026)
+
+**Packages that are loaded on demand.** Loading a package can invalidate compiled code. `using JDyn` threw away 2,954 compiled methods, among them parts
+of Julia's own compiler (FillArrays' method of `any`, through Distributions) and of its logging and package loading (HDF5's and StringEncodings' methods
+of `convert`, through MAT); Julia compiled them again in every session. Distributions (the unseeded gamma, beta and Weibull draws), MatrixEquations (`lik_init=4`)
+and MAT are now loaded by the first model that needs them, as XLSX before. 54 invalidated methods are left, and 61 packages are loaded instead of 141.
+MAT-files of levels 5 and 7 are read and written by JDyn itself (`JDynCore/src/matv5.jl`: the reader gives what MAT.jl gives on the 1,319 files at hand, and
+Octave and scipy read what the writer writes); MAT.jl remains for level 7.3 and 4 files.
+To list invalidations: `ccall(:jl_debug_method_invalidation, Any, (Cint,), 1)` before `using JDyn`.
+
+**No garbage collection while loading.** Everything read is compiled code that stays; the two or three collections took a quarter of the loading time. JDynStart, loaded first,
+switches the collector off, and JDyn's `__init__` switches it on again.
+
+**Base's methods.** About half of the traced statements are methods of Base on Base's own types. Named in JDyn's list, most were not kept:
+Julia does not store the code of a method that a package loaded before already holds without native code. The image of a package without dependencies has no such
+neighbours, so JDynStart compiles them (`JDynStart/src/precompile_statements.txt`); only what Julia's system image itself holds without native code is still
+compiled in the session.
+
+**One body for every set of keywords.** A function with keywords is compiled again for each set of names and types. `Estimation(m; ...)` got the options of the
+estimation command as keywords, so every new command cost 5 seconds or more; `first_order`, `smooth`, `posterior_mode`, `newrat`, `csolve` and `_dynare_solve` a second
+or more for each combination or each caller's closure. They now collect the keywords (`_kwdict`) or wrap the function (`_Fn`) and run one compiled body.
+The rule for new code: options that come from the user's file go into a dictionary, not into keywords.
