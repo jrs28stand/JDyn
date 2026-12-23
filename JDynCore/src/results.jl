@@ -334,6 +334,13 @@ function _store_partial_dr!(ws, oo::MStruct, eigenvalues; ys=nothing)
     oo.dr = D
 end
 
+"k_order_pert.m catches the solver's error: info is 9 alone, and dr holds what set_state_space and resol.m wrote before."
+function _korder_partial_dr!(ws, oo::MStruct, e; ys=nothing)
+    _store_partial_dr!(ws, oo, e.eigenvalues; ys=ys)
+    for k in ("ghx", "ghu", "state_var", "eigval", "sdim", "edim"); delete!(oo.dr, k); end
+    [9.0]
+end
+
 "Eigenvalues as a column; real when they all are (MATLAB shows those as real too)."
 _eigcol(e) = all(x -> imag(x) == 0, e) ? reshape(Float64.(real.(e)), :, 1) : reshape(ComplexF64.(e), :, 1)
 const _SOLVE_KINDS = ("options_", "check", "stoch_simul", "estimation", "calib_smoother", "steady")   # "options_": the accumulated table stoch_options reads
@@ -488,7 +495,11 @@ function stoch_simul!(ws::DynareWorkspace, var_list=String[]; shocks=nothing, rn
             (e isa Union{SteadyStateError,BlanchardKahnError} && _optb(ws, "noprint", false)) || rethrow()
             # info(1) for the function form ([info, ...] = stoch_simul(...)): Dynare's codes as in the estimation objective
             ws.state[:stoch_simul_info] = e isa SteadyStateError ? [Float64(e.code == 0 ? 20 : e.code), e.penalty] : (iv = bk_info_vector(e); isnan(iv[2]) ? iv[1:1] : iv[1:2])
-            e isa BlanchardKahnError && !isempty(e.eigenvalues) && _store_partial_dr!(ws, oo, e.eigenvalues)
+            if e isa BlanchardKahnError && _optb(ws, "k_order_solver", false)
+                ws.state[:stoch_simul_info] = _korder_partial_dr!(ws, oo, e)
+            else
+                e isa BlanchardKahnError && !isempty(e.eigenvalues) && _store_partial_dr!(ws, oo, e.eigenvalues)
+            end
             # stoch_simul.m has set oo_.var_list (check_list_of_variables) before the solver ran
             haskey(oo, "var_list") || (oo.var_list = _cellcol(isempty(var_list) ? orig_endo_names(m) : String.(collect(var_list))))
         end
@@ -996,8 +1007,16 @@ and values written by MATLAB lines count.
 function _pf_live(ws::DynareWorkspace, m::Model)
     pws = _pfo_workspace(m, ws.oo_, nothing)
     h = get(ws.M_, "endo_histval", nothing)                      # as the histval block left it, or as edited since
-    if pws.endo_histval !== nothing && h isa AbstractArray && length(h) == m.n_endo
+    if h isa AbstractArray && length(h) == m.n_endo && (pws.endo_histval !== nothing || get(ws.state, :ss_histval, false) === true || any(!iszero, h))
         pws.endo_histval = Float64.(vec(h))
+    elseif h isa AbstractArray && isempty(h) && Int(m.info["maximum_lag"]) > 0
+        pws.endo_histval = nothing                               # M_.endo_histval = []; in a MATLAB line
+    end
+    x = get(ws.M_, "exo_histval", nothing)
+    if x isa AbstractArray && length(x) == m.n_exo && pws.exo_histval !== nothing
+        pws.exo_histval = Float64.(vec(x))
+    elseif x isa AbstractArray && isempty(x) && Int(m.info["maximum_lag"]) > 0
+        pws.exo_histval = nothing
     end
     pws
 end
@@ -1025,6 +1044,7 @@ function perfect_foresight_setup!(ws::DynareWorkspace; options...)
     ws.oo_.steady_state = _col(pws.ss)
     ws.oo_.exo_steady_state = _col(pws.xss)
     pws.ss0 === nothing || (ws.oo_.initial_steady_state = _col(pws.ss0))
+    pws.xss0 === nothing || (ws.oo_.initial_exo_steady_state = _col(pws.xss0))
     ws
 end
 

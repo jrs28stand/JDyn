@@ -35,9 +35,15 @@ function _ext_raw(t::ExternalFunctions, name::AbstractString, nout::Int, args)
         t.caller = matlab_function_caller(t.mod_dir)
     end
     parts = split(name, ".")
-    isfile(joinpath(t.mod_dir, [("+" * p) for p in parts[1:end-1]]..., parts[end] * ".m")) || throw(_ext_missing(name))
+    own = isfile(joinpath(t.mod_dir, [("+" * p) for p in parts[1:end-1]]..., parts[end] * ".m"))
+    own || haskey(BUILTINS, name) || throw(_ext_missing(name))
     try
-        out = t.caller(name, Any[args...], nout)
+        out = if own
+            t.caller(name, Any[args...], nout)
+        else                                                      # a function of MATLAB or Octave itself (normcdf, logncdf ...)
+            r = BUILTINS[name](Interp(t.mod_dir, nothing), Any[args...], nout)
+            r isa Vector{Any} ? r : Any[r]
+        end
         length(out) >= nout || throw(ModelError("external function $(repr(name)) returned $(length(out)) outputs, $nout expected"))
         return Any[out[i] for i in 1:nout]
     catch e

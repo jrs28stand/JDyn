@@ -287,7 +287,7 @@ function ramsey_steady_state(m::Model, params=nothing, guess=nothing, x=nothing;
         resids = static_resid(m, ys0, x, p1)
         any(isnan, resids[lo:hi]) &&
             throw(OptimalPolicyError("The steady state file computation for the Ramsey problem resulted in NaNs (Dynare's error 84): if the initial values of the instruments are not admissible, change them in an initval block", 84))
-        maximum(abs, resids[lo:hi]) > tolf &&
+        maximum(abs, resids[lo:hi]) > tolf && (m.cache[:ramsey_penalty] = sum(abs2, resids)) isa Real &&
             throw(OptimalPolicyError("The steady state file does not solve the steady state for the Ramsey problem (Dynare's error 85)", 85))
     end
     check = 0
@@ -331,7 +331,7 @@ function ramsey_steady_state(m::Model, params=nothing, guess=nothing, x=nothing;
         throw(OptimalPolicyError("The steady state computation for the Ramsey problem resulted in NaNs (Dynare's error 82)", 82))
     any(isnan, resids[1:lo-1]) &&
         throw(OptimalPolicyError("The steady state computation for the Ramsey problem resulted in NaNs in the auxiliary equations (Dynare's error 83)", 83))
-    maximum(abs, resids) > tolf &&
+    maximum(abs, resids) > tolf && (m.cache[:ramsey_penalty] = sum(abs2, resids)) isa Real &&
         throw(OptimalPolicyError("The steady state for the Ramsey problem could not be computed (Dynare's error 81): max |residual| = $(round(maximum(abs, resids); sigdigits=4))", 81))
     ys, p_out
 end

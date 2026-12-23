@@ -402,7 +402,6 @@ function _register_pf_functions!()
         Any[_pfo_pfwee_setup!(ws.model, O, oo, params)]
     end
     bi!("perfect_foresight_with_expectation_errors_solver") do I, a, nout
-        nout > 1 && throw(Unsupported("perfect_foresight_with_expectation_errors_solver with a second output (the dseries of the simulation)", "feature"))
         ws, oo, O, params = _pfo_args(I, a, "perfect_foresight_with_expectation_errors_solver")
         try
             _pfo_pfwee_solve!(ws.model, O, oo, params)
@@ -410,7 +409,7 @@ function _register_pf_functions!()
             e isa PerfectForesightError && merr(e.msg)
             rethrow()
         end
-        Any[oo]
+        nout > 1 ? Any[oo, _simulated_dseries(ws, oo)] : Any[oo]
     end
     bi!("k_order_welfare") do I, a, nout
         # W = k_order_welfare(dr, M_, options_): Dynare 7.2's MEX file (the derivatives W_0 ... W_order of the conditional welfare of a

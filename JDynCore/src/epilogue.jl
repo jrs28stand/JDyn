@@ -115,7 +115,7 @@ each runs from the first period at which every variable it uses has been observe
 (recursively when the variable appears on the right-hand side); a definition that fails (a lead beyond the sample, a variable never
 observed) leaves the series untouched (NaN for a new variable). Returns a new Dict with the epilogue variables added or updated.
 """
-function epilogue_dynamic(e::Epilogue, series::AbstractDict; params=nothing, replicate_dynare_bugs::Bool=false)
+function epilogue_dynamic(e::Epilogue, series::AbstractDict; params=nothing, replicate_dynare_bugs::Bool=false, order::Vector{String}=String[])
     m = e.model
     S = Dict{String,Vector{Float64}}(String(k) => Float64.(vec(collect(v))) for (k, v) in series)
     T = length(first(values(S)))
@@ -124,6 +124,7 @@ function epilogue_dynamic(e::Epilogue, series::AbstractDict; params=nothing, rep
     for def in e.defs
         name = def.name
         haskey(S, name) || (S[name] = fill(NaN, T))
+        name in order || push!(order, name)              # [ds dseries(...)] appends; an assignment ds.name(t) = ... merges, which sorts the names
         vars = unique(u[1] for u in def.uses)
         lags = Dict(v => maximum([max(0, -s) for (w, s, _) in def.uses if w == v]) for v in vars)
         leads = Dict(v => maximum([max(0, s) for (w, s, _) in def.uses if w == v]) for v in vars)
@@ -170,6 +171,7 @@ function epilogue_dynamic(e::Epilogue, series::AbstractDict; params=nothing, rep
             target = rounded
         end
         S[name] = target
+        sort!(order)
     end
     S
 end

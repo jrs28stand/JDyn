@@ -35,14 +35,40 @@ end
 "`[dr, out] = occbin.solver(M_, options_, dr, ys, exo_ys, exo_det_ys)` in the MATLAB lines of a .mod file."
 function _p2_occbin_solver(I, a, nout)
     length(a) == 6 || merr("occbin.solver needs six arguments")
-    nout > 2 && throw(Unsupported("the third output of occbin.solver (the state-space matrices)", "function"))
     _p2_at_M(_pfo_ws(I), _df_struct(a, 1, "occbin.solver", "M_"), a[2]) do m, O
-        ob, _, sim, _ = _occbin_simulation(m, O)
+        ob, r, sim, _ = _occbin_simulation(m, O)
         oo = MStruct(); oo.dr = a[3] isa MStruct ? deepcopy(a[3]) : MStruct()
         _store_dr!(oo, as_dr(ob.ref), m.n_endo; sol=ob.ref)
         oo.dr.eigval = _eigcol(ob.ref.eigenvalues)
-        Any[oo.dr, sim][1:max(nout, 1)]
+        ss = MStruct()                                       # the state space of every shock period, in decision-rule order
+        if nout > 2
+            isempty(r.ss) && throw(Unsupported("the third output of occbin.solver with this obc_method", "function"))
+            ss.T = cat((x[1] for x in r.ss)...; dims=3); ss.R = cat((x[2] for x in r.ss)...; dims=3); ss.C = reduce(hcat, (x[3] for x in r.ss))
+        end
+        Any[oo.dr, sim, ss][1:max(nout, 1)]
     end
+end
+
+const _OCC_SETUP_KEYS = vcat(["simul.$k" for k in ("periods", "curb_retrench", "maxit", "check_ahead_periods", "debug", "periodic_solution")],
+    ["smoother.$k" for k in ("periods", "curb_retrench", "maxit", "check_ahead_periods", "debug", "periodic_solution", "inversion_filter")],
+    ["likelihood.$k" for k in ("periods", "curb_retrench", "maxit", "check_ahead_periods", "periodic_solution", "max_number_of_iterations", "inversion_filter")], ["filter.use_relaxation"])
+"`[M_, options_] = occbin.setup(M_, options_, options_occbin_)`: copies the options Dynare's setup.m copies and rebuilds SHOCKS and exo_pos."
+function _p2_occbin_setup(I, a, nout)
+    length(a) == 3 || merr("occbin.setup needs three arguments")
+    ws = _cmd_ws(I, "occbin.setup")
+    M = _df_struct(a, 1, "occbin.setup", "M_"); O = deepcopy(_df_struct(a, 2, "occbin.setup", "options_")); given = a[3]
+    if given isa MStruct
+        for key in _OCC_SETUP_KEYS
+            v = _getpath(given, key, nothing)
+            v === nothing || _setpath!(O, "occbin." * key, deepcopy(v))
+        end
+    end
+    if any(b -> get(b, "surprise", false) == true, get(ws.model.options, "shock_paths", Any[]))
+        sh, pos = surprise_shocks(ws.model)
+        _setpath!(O, "occbin.simul.SHOCKS", sh)
+        _setpath!(O, "occbin.simul.exo_pos", _row(pos))
+    end
+    Any[M, O][1:max(nout, 1)]
 end
 
 "`irfs = occbin.irf(M_, oo_, options_)` in the MATLAB lines of a .mod file."
@@ -241,6 +267,7 @@ function _register_parity2!()
     PKG_FUNCS["occbin.forecast"] = _p2_occbin_forecast
     PKG_FUNCS["occbin.solver"] = _p2_occbin_solver            # src/matlab_driver.jl adds the workspace's own commands for driver scripts
     PKG_FUNCS["occbin.irf"] = _p2_occbin_irf
+    PKG_FUNCS["occbin.setup"] = _p2_occbin_setup
     PKG_FUNCS["pruned_SS.pruned_state_space_system"] = _p2_pruned_state_space_system
     bi!(_p2_qmc_sequence, "qmc_sequence")
     nothing
