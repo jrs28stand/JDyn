@@ -205,6 +205,53 @@ function _seqsum2(M::AbstractMatrix)
 end
 
 """
+Default arithmetic: `(log det F, true)` with the inverse of the positive definite `F` (its lower triangle) in `iF`, from a Cholesky factorisation without allocations (`L`
+is a work matrix); `(0.0, false)` when F is not positive definite or its reciprocal condition number (1-norm, from the inverse itself) is below
+`kalman_tol`: `_forecast_error_inverse` then decides as Dynare does.
+"""
+function _forecast_error_inverse!(iF::Matrix{Float64}, L::Matrix{Float64}, F::Matrix{Float64}, kalman_tol::Float64, n::Int=size(F, 1))
+    d = 1.0
+    @inbounds begin
+        for j in 1:n
+            s = F[j, j]
+            for k in 1:j-1; s -= L[j, k]^2; end
+            (s > 0 && s < Inf) || return 0.0, false
+            d *= s
+            c = sqrt(s); L[j, j] = c
+            for i in j+1:n
+                t = F[i, j]
+                for k in 1:j-1; t -= L[i, k] * L[j, k]; end
+                L[i, j] = t / c
+            end
+        end
+        # L := inv(L), then iF = L' L
+        for j in 1:n
+            L[j, j] = 1.0 / L[j, j]
+            for i in j+1:n
+                t = 0.0
+                for k in j:i-1; t -= L[i, k] * L[k, j]; end
+                L[i, j] = t / L[i, i]
+            end
+        end
+        a = b = 0.0
+        for j in 1:n
+            for i in 1:j
+                t = 0.0
+                for k in j:n; t += L[k, i] * L[k, j]; end
+                iF[i, j] = iF[j, i] = t
+            end
+        end
+        for j in 1:n
+            sa = sb = 0.0
+            for i in 1:n; sa += abs(F[i, j]); sb += abs(iF[i, j]); end
+            a = max(a, sa); b = max(b, sb)
+        end
+        (d > 0 && d < Inf && 1.0 / (a * b) >= kalman_tol) || return 0.0, false
+    end
+    _mlog(d), true
+end
+
+"""
 Conditioning tests of kalman_filter.m: `(log det F, inverse of F)`, or `nothing` when F is treated as singular.
 `rescale` forces the computations on the correlation matrix. `rcond(F)`, `det(F)` and `inv(F)` are those of Octave 8.4
 (src/octave_la.jl: Cholesky or LU factorisation by matrix type, dpocon/dgecon estimates) for orders below 64; larger matrices
@@ -252,6 +299,128 @@ function _forecast_error_inverse(F::AbstractMatrix, kalman_tol, rescale)
     (dFs >= 0 ? _mlog(dFs) : NaN) + 2 * lsig, iFs ./ ss
 end
 
+"`C[1:m, 1:n] = A[1:m, 1:k] * B[1:k, 1:n]` (`t`: `* B[1:n, 1:k]'`): plain loops for small blocks, where a BLAS call costs more than the product."
+function _smul!(C::Matrix{Float64}, A::Matrix{Float64}, B::Matrix{Float64}, m::Int, k::Int, n::Int, t::Bool=false)
+    if m * k * n > 6000
+        t ? mul!(view(C, 1:m, 1:n), view(A, 1:m, 1:k), transpose(view(B, 1:n, 1:k))) : mul!(view(C, 1:m, 1:n), view(A, 1:m, 1:k), view(B, 1:k, 1:n))
+        return C
+    end
+    @inbounds for j in 1:n
+        @simd for i in 1:m; C[i, j] = 0.0; end
+        for l in 1:k
+            b = t ? B[j, l] : B[l, j]
+            b == 0.0 && continue
+            @simd for i in 1:m; C[i, j] = muladd(A[i, l], b, C[i, j]); end
+        end
+    end
+    C
+end
+
+"""
+The recursion of `kalman_filter` in default arithmetic, without allocations per period. A column of `T` that is zero (an observed variable that
+is no state) takes part in no product, so the update runs over the other columns only: `T (P - K P[z,:]) T' = Ts (P - K P[z,:])[s,s] Ts'`.
+Returns `nothing` when a forecast-error covariance fails the Cholesky or conditioning test.
+"""
+function _kalman_filter_work(Y::Matrix{Float64}, a::Vector{Float64}, P::Matrix{Float64}, T::Matrix{Float64}, QQ::Matrix{Float64}, H::Matrix{Float64},
+                             z::Vector{Int}, kalman_tol::Float64, riccati_tol::Float64, presample::Int, diffuse_periods::Int, data_index, no_more_missing::Int)
+    pp, smpl = size(Y)
+    mm = size(T, 1)
+    st = Int[j for j in 1:mm if any(!iszero, view(T, :, j))]
+    ns = length(st)
+    Ts = T[:, st]
+    new() = Matrix{Float64}(undef, mm, mm)
+    F, L, iF = (Matrix{Float64}(undef, pp, pp) for _ in 1:3)
+    Pz, K, oldK, Ks = (Matrix{Float64}(undef, mm, pp) for _ in 1:4)
+    Pr = Matrix{Float64}(undef, pp, ns)
+    X, Y1, Pn = Matrix{Float64}(undef, ns, ns), Matrix{Float64}(undef, mm, ns), new()
+    v, as = Vector{Float64}(undef, pp), Vector{Float64}(undef, ns)
+    lik = zeros(smpl)
+    all_obs = collect(1:pp)
+    if data_index !== nothing
+        @inbounds for j in 1:mm, i in 1:j-1; P[i, j] = P[j, i]; end
+    end
+    log_dF = 0.0
+    p = pp
+    nK = 0                                                # length of the last gain (0: none)
+    notsteady = true
+    t = 1
+    @inbounds while notsteady && t <= smpl
+        d = data_index === nothing ? all_obs : convert(Vector{Int}, data_index[t])::Vector{Int}
+        p = length(d)
+        if p > 0
+            for i in 1:p; v[i] = Y[d[i], t] - a[z[d[i]]]; end
+            for j in 1:p, i in 1:p; F[i, j] = P[z[d[i]], z[d[j]]] + H[d[i], d[j]]; end
+            log_dF, ok = _forecast_error_inverse!(iF, L, F, kalman_tol, p)
+            ok || return nothing
+            q = 0.0
+            for j in 1:p
+                s = 0.0
+                for i in 1:p; s += iF[i, j] * v[i]; end
+                q += s * v[j]
+            end
+            lik[t] = log_dF + q + p * LOG2PI
+            for j in 1:p
+                c = z[d[j]]
+                @simd for i in 1:mm; Pz[i, j] = P[i, c]; end
+                for i in 1:ns; Pr[j, i] = P[c, st[i]]; end
+            end
+            _smul!(K, Pz, iF, mm, p, p)
+            for j in 1:p, i in 1:ns; Ks[i, j] = K[st[i], j]; end
+            _smul!(X, Ks, Pr, ns, p, ns)
+            for j in 1:ns
+                c = st[j]
+                for i in 1:ns; X[i, j] = P[st[i], c] - X[i, j]; end
+            end
+            for i in 1:ns; as[i] = a[st[i]]; end
+            for j in 1:p, i in 1:ns; as[i] += Ks[i, j] * v[j]; end
+        else
+            for j in 1:ns, i in 1:ns; X[i, j] = P[st[i], st[j]]; end
+            for i in 1:ns; as[i] = a[st[i]]; end
+        end
+        _smul!(Y1, Ts, X, mm, ns, ns)
+        _smul!(Pn, Y1, Ts, mm, ns, mm, true)
+        for j in 1:mm, i in 1:j                           # kept symmetric: with a unit root the difference of P and P' would grow
+            P[i, j] = P[j, i] = 0.5 * (Pn[i, j] + Pn[j, i]) + QQ[i, j]
+        end
+        fill!(a, 0.0)
+        for j in 1:ns
+            c = as[j]
+            @simd for i in 1:mm; a[i] += Ts[i, j] * c; end
+        end
+        if p > 0 && (data_index === nothing || t >= no_more_missing)
+            if nK == mm * p
+                mx = 0.0
+                for i in 1:nK; mx = max(mx, abs(K[i] - oldK[i])); end
+                notsteady = mx > riccati_tol
+            end
+            nK = mm * p
+            copyto!(oldK, 1, K, 1, nK)
+        end
+        t += 1
+    end
+    t1 = t - 1
+    @inbounds for s in 1:t1; lik[s] *= 0.5; end
+    @inbounds for s in t:smpl                             # steady-state gain
+        for i in 1:pp; v[i] = Y[i, s] - a[z[i]]; end
+        q = 0.0
+        for j in 1:pp
+            w = 0.0
+            for i in 1:pp; w += iF[i, j] * v[i]; end
+            q += w * v[j]
+        end
+        lik[s] = 0.5 * (q + log_dF + pp * LOG2PI)
+        for i in 1:ns; as[i] = a[st[i]]; end
+        for j in 1:pp, i in 1:ns; as[i] += Ks[i, j] * v[j]; end
+        fill!(a, 0.0)
+        for j in 1:ns
+            c = as[j]
+            @simd for i in 1:mm; a[i] += Ts[i, j] * c; end
+        end
+    end
+    start = presample > diffuse_periods ? presample - diffuse_periods : 0
+    _seqsum(@view lik[start+1:end]), lik
+end
+
 """
     kalman_filter(Y, a, P, T, QQ, H, z; kalman_tol, riccati_tol, presample, rescale, diffuse_periods, data_index, no_more_missing) -> (LIK, lik)
 
@@ -263,6 +432,11 @@ after the presample (Inf if singular) and the per-period values (halved, as Dyna
 function kalman_filter(Y::AbstractMatrix, a::AbstractVector, P::AbstractMatrix, T::AbstractMatrix, QQ::AbstractArray,
                        H::AbstractMatrix, z::AbstractVector{<:Integer}; kalman_tol=1e-10, riccati_tol=1e-6, presample=0,
                        rescale=false, diffuse_periods=0, data_index=nothing, no_more_missing=1, zflag::Bool=false)
+    if !octave_exact() && QQ isa AbstractMatrix && size(Y, 1) > 0 && !rescale
+        r = _kalman_filter_work(Matrix{Float64}(Y), Vector{Float64}(a), Matrix{Float64}(P), Matrix{Float64}(T), Matrix{Float64}(QQ), Matrix{Float64}(H),
+                                Vector{Int}(z), Float64(kalman_tol), Float64(riccati_tol), Int(presample), Int(diffuse_periods), data_index, Int(no_more_missing))
+        r === nothing || return r                          # nothing: an F that is not positive definite or nearly singular: Dynare's own steps below
+    end
     pp, smpl = size(Y)
     Tt = T'
     lik = zeros(smpl)
@@ -275,70 +449,11 @@ function kalman_filter(Y::AbstractMatrix, a::AbstractVector, P::AbstractMatrix, 
     missing_obs && (P = tril(P) + tril(P, -1)')
     K = zeros(0, 0); iF = zeros(0, 0); log_dF = 0.0
     Hz = H
-    # Preallocated work matrices for the plain (no missing observations) multivariate recursion: the same BLAS calls with the same
-    # arguments as `T * (P - K * P[z, :]) * Tt + QQ` (a 3-argument `*` of square matrices is `(T * X) * Tt`), so the results are bit for bit
-    # those of the allocating code; only the temporaries are gone.
-    fastpath = !missing_obs && T isa Matrix{Float64} && QQ isa Matrix{Float64} && !octave_exact()
     # Octave mode: kalman_filter.m's products as Octave computes them (reference BLAS; src/reflapack.jl)
     oct = octave_exact()
     mm_(A, B) = oct ? omtimes(Matrix{Float64}(A), Matrix{Float64}(B)) : A * B
     mv_(A, x) = oct ? vec(omtimes(Matrix{Float64}(A), Vector{Float64}(x))) : A * x
-    if fastpath
-        mm = size(T, 1); ppz = length(z)
-        Pz = Matrix{Float64}(undef, mm, ppz); Pr = Matrix{Float64}(undef, ppz, mm)
-        Kb = Matrix{Float64}(undef, mm, ppz); oldKb = Matrix{Float64}(undef, mm, ppz)
-        KP = Matrix{Float64}(undef, mm, mm); Xb = Matrix{Float64}(undef, mm, mm)
-        Y1 = Matrix{Float64}(undef, mm, mm); Pn = Matrix{Float64}(undef, mm, mm)
-        have_old = false
-        vb = Vector{Float64}(undef, ppz); iFv = Vector{Float64}(undef, ppz); Fb = Matrix{Float64}(undef, ppz, ppz)
-        Kv = Vector{Float64}(undef, mm); asum = Vector{Float64}(undef, mm); anew = Vector{Float64}(undef, mm)
-    end
     while notsteady && t <= smpl
-        if fastpath
-            @inbounds for i in 1:ppz
-                vb[i] = Y[i, t] - a[z[i]]
-            end
-            @inbounds for j in 1:ppz, i in 1:ppz
-                Fb[i, j] = P[z[i], z[j]] + H[i, j]
-            end
-            v = vb
-            res = _forecast_error_inverse(Fb, kalman_tol, rescale)
-            res === nothing && return Inf, lik
-            log_dF, iF = res
-            lik[t] = log_dF + _oct_quad(vb, iF) + ppz * LOG2PI
-            @inbounds for j in 1:ppz, i in 1:mm
-                Pz[i, j] = P[i, z[j]]
-            end
-            @inbounds for j in 1:mm, i in 1:ppz
-                Pr[i, j] = P[z[i], j]
-            end
-            mul!(Kb, Pz, iF)
-            mul!(KP, Kb, Pr)
-            @. Xb = P - KP
-            mul!(Y1, T, Xb)
-            mul!(Pn, Y1, Tt)
-            @. Pn = Pn + QQ
-            P, Pn = Pn, P
-            mul!(Kv, Kb, vb)
-            @. asum = a + Kv
-            mul!(anew, T, asum)
-            a, anew = anew, a
-            K = Kb
-            if !missing_obs || t >= no_more_missing
-                if !have_old
-                    notsteady = true
-                else
-                    mx = abs(Kb[1] - oldKb[1])
-                    @inbounds for q in 2:length(Kb)
-                        mx = max(mx, abs(Kb[q] - oldKb[q]))
-                    end
-                    notsteady = mx > riccati_tol
-                end
-                copyto!(oldKb, Kb); have_old = true
-            end
-            t += 1
-            continue
-        end
         if missing_obs
             d = data_index[t]
             if isempty(d)
