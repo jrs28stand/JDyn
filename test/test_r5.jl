@@ -86,7 +86,10 @@ const GHX_LR200 = [0.03510112947605569, 1.0084749868172465, 0, 0.001626142658809
         end
         # tol = 200 stops after the first recursion step: Dynare's coarse solution (decision_rules/first_order/walsh)
         @test vec(drv(r5_run("order=1,dr=cycle_reduction,dr_cycle_reduction_tol=200"))["ghx"]) ≈ GHX_CR200 atol = 1e-8
-        @test vec(drv(r5_run("order=1,dr=default", "order=1,dr=logarithmic_reduction,dr_logarithmic_reduction_tol=200"))["ghx"]) ≈ GHX_LR200 atol = 1e-8
+        # (logarithmic-reduction-unchecked: Dynare returns it unchecked; by default JDyn stops)
+        lr200 = ("order=1,dr=default", "order=1,dr=logarithmic_reduction,dr_logarithmic_reduction_tol=200")
+        @test vec(drv(r5_run(lr200...; replicate_dynare_bugs=true))["ghx"]) ≈ GHX_LR200 atol = 1e-8
+        @test_throws "does not solve the matrix equation" r5_run(lr200...)
         # the options persist from one stoch_simul to the next and the cycle reduction wins; dr=default resets both
         @test vec(drv(r5_run("order=1,dr=cycle_reduction,dr_cycle_reduction_tol=200", "order=1,dr=logarithmic_reduction"))["ghx"]) ≈ GHX_CR200 atol = 1e-8
         @test vec(drv(r5_run("order=1,dr=cycle_reduction,dr_cycle_reduction_tol=200", "order=1,dr=default"))["ghx"]) ≈ GHX_QZ atol = 1e-12
