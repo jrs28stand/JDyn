@@ -71,7 +71,7 @@ using JDyn: OPTION_SPECS, GRAMMAR_OPTIONS, UNIMPLEMENTED_STATEMENTS, classify_op
         raw = reinterpret(Float64, read(joinpath(d, "m", "Output", "m_simul")))
         @test length(raw) == 3 * 4 * 30
         @test reshape(raw, 4, 30, 3)[:, :, 1] ≈ ws.oo_.endo_simul
-        write(joinpath(d, "m.mod"), mod("stoch_simul(order=1,irf=0,periods=30,nograph);"))
+        write(joinpath(d, "m.mod"), mod("stoch_simul(order=1,irf=0,periods=30,drop=10,nograph);"))
         ws1 = JDyn.dynare(joinpath(d, "m.mod"))
         @test ws1.oo_.endo_simul ≈ ws.oo_.endo_simul                                  # the first replication is the single run
         # SpectralDensity.trigger: filled at order 1, silent at order 2 (UnivariateSpectralDensity.m)
