@@ -71,7 +71,9 @@ const P5_BASE = "estimation(order=1,datafile=fsdat_simul,nobs=150,first_obs=3,lo
         d = p5_dir("fsdat_simul.m", "est_conv_mode.mat")
         a = p5_run(d, "a", base * "data(file=fsdat_simul,first_obs=3Y,nobs=150);\nestimation(order=1,loglinear,mode_compute=0,mode_file=est_conv_mode,mh_replic=0,silent_optimizer,nograph) gp_obs;\n")
         b = p5_run(d, "b", base * P5_BASE * ") gp_obs;\n")
-        @test a.oo_.MarginalDensity.LaplaceApproximation == b.oo_.MarginalDensity.LaplaceApproximation
+        # data(first_obs=) leaves options_.first_obs at 1, so the observation trends count from the sample's first period: another number (Octave 8.4)
+        @test a.oo_.MarginalDensity.LaplaceApproximation ≈ 909.2174288169722 atol = 1e-8
+        @test b.oo_.MarginalDensity.LaplaceApproximation ≈ 909.2193678044927 atol = 1e-8
     end
 
     @testset "order-2 particle estimation under dynare()" begin

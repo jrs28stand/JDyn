@@ -33,10 +33,10 @@ end
         lp = -JDyn._dsge_likelihood(est, est.x0)[1]
         @test abs(lp - lref) < 6e-5
     end
-    # the diffuse filter does not take the prescribed state (Dynare 7.2 applies T twice there): refused
+    # the diffuse filter takes it too (numbers: test_dynare_review.jl)
     est = JDyn.Estimation(p6_load("fis.mod"; defs=["-DFIS"], extra_files=files))
     est.options["lik_init"] = 3
-    @test_throws JDyn.EstimationError JDyn._dsge_likelihood(est, est.x0)
+    @test isfinite(JDyn._dsge_likelihood(est, est.x0)[1])
 end
 
 @testset "interpreter: c{:} arguments, cov, fataltest, fopen/fprintf/fclose" begin

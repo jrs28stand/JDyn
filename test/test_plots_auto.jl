@@ -43,7 +43,8 @@ end
     @test !haskey(ws.state, :figure_files) || isempty(ws.state[:figure_files])
     f = sdmod(; est="estimation(datafile=est_nk_data, mode_compute=4, mh_replic=0, nodisplay);", sdcmds="shock_decomposition(parameter_set=posterior_mode);")
     ws = quiet(() -> dynare(f; plots=true, extra_args=["-DCASE=1"]))
-    @test stems(ws) == sort(["sd_nk_Priors1", "sd_nk_Priors2"][1:length(stems(ws))]) && all(startswith("sd_nk_Priors"), stems(ws))     # only plot_priors by default
+    # plot_priors, and the smoother at the mode (dynare_estimation_1.m runs and plots it without a Metropolis run)
+    @test stems(ws) == ["sd_nk_HistoricalAndSmoothedVariables1", "sd_nk_Priors1", "sd_nk_Priors2", "sd_nk_SmoothedObservationErrors1", "sd_nk_SmoothedShocks1"]
     ws = quiet(() -> dynare(f; extra_args=["-DCASE=1"]))                              # plots off: nothing written
     @test !haskey(ws.state, :figure_files)
     # re-running a command with plots=true

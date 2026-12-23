@@ -130,7 +130,7 @@ const GHX_LR200 = [0.03510112947605569, 1.0084749868172465, 0, 0.001626142658809
         @test_throws Exception r5_run("order=1,dr=logarithmic_reduction,k_order_solver")
         # statements whose path is not ported refuse while a reduction is set (never QZ); the solving statements run the reductions (below)
         flag(k) = k == "dr_cycle_reduction" ? true : nothing
-        @test JDyn.persisted_reduction_refusal("forecast", flag) !== nothing
+        @test JDyn.persisted_reduction_refusal("forecast", flag) === nothing          # it reads the rules in oo_.dr
         @test JDyn.persisted_reduction_refusal("identification", flag) !== nothing
         @test JDyn.persisted_reduction_refusal("forecast", k -> nothing) === nothing
         @test JDyn.persisted_reduction_refusal("estimation", flag) === nothing

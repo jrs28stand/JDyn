@@ -69,7 +69,7 @@ function _check_estim_params_global!(ws)
     m = ws.model
     vars = m.session.sc.vars
     v = get(vars, "estim_params_", nothing)
-    (v === nothing || v isa DynareOpaque) && return
+    (v === nothing || v isa DynareOpaque || v isa Tainted) && return              # Tainted: a statement was skipped (with a warning)
     (v isa AbstractArray || v isa Cell) && isempty(v isa Cell ? v.items : v) || throw(Unsupported("replacing the global estim_params_ by something else than []", "results"))
     ex = executed(m)
     insert!(ex, max(length(ex), 1), Dict{String,Any}("statementName" => "estim_params_ cleared"))
