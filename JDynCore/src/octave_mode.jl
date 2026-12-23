@@ -500,15 +500,17 @@ function _octave_complex_module(m::Model)
         return g1_v
         end
         """
-        mod = Module(gensym(:JDynOctC))
-        Core.eval(mod, _OC_DEFS)
-        try
-            Base.include_string(_matlab_comparisons, mod, src, joinpath(dir, "complex.jl"))
-        catch e
-            @debug "Octave mode: complex evaluation module not built" e
-            return nothing
+        _model_cache_get!((:complex, _text_key([src]))) do          # the same model text: the functions compiled before
+            mod = Module(gensym(:JDynOctC))
+            Core.eval(mod, _OC_DEFS)
+            try
+                Base.include_string(_matlab_comparisons, mod, src, joinpath(dir, "complex.jl"))
+                mod
+            catch e
+                @debug "Octave mode: complex evaluation module not built" e
+                nothing
+            end
         end
-        mod
     end
 end
 

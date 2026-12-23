@@ -304,7 +304,8 @@ function _dynare_ssm_steady(m::Model, p_in::Vector{Float64}, x::Vector{Float64},
         (e isa SteadyStateError || e isa DomainError) || rethrow()
         err = e
     end
-    real_ok = ys !== nothing && all(isfinite, ys) && all(isfinite, p1)
+    # a parameter that was never set (NaN) and that the block leaves alone changes nothing: with a finite steady state no complex evaluation is needed
+    real_ok = ys !== nothing && all(isfinite, ys) && all(k -> isfinite(p1[k]) || (isnan(p1[k]) && isnan(p_in[k])), eachindex(p1))
     cv = real_ok ? nothing : _oc_steady_state(m, p_in, x, _initval_vector(m))
     n = m.n_endo
     if cv === nothing
