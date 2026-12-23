@@ -51,6 +51,7 @@ const OCCBIN_FILTER_DEFAULTS = Dict{String,Any}(
     "filter.init_periods_using_particles" => false,
     "smoother.curb_retrench" => false,
     "smoother.debug" => false,
+    "smoother.status" => true,                        # set by the occbin_constraints block
     "smoother.fast" => false,
     "smoother.first_period_occbin_update" => 1,
     "smoother.inversion_filter" => false,
@@ -1406,9 +1407,10 @@ function occbin_smoother(ob::Occbin, Y::AbstractMatrix, Q::AbstractMatrix, H::Ab
     regime_history0 = [copy(regime_history)]
     sim = _occ_sim(o, "smoother")
     init_regime = copy(regime_history)
-    function simulate_(eta, alpha0)
+    function simulate_(eta, alpha0; maxit=nothing)
         shocks = vcat(Matrix(eta'), zeros(1, ctx.nexo))
         kw = copy(sim); kw[:periods] = size(shocks, 1)
+        maxit === nothing || (kw[:maxit] = maxit)
         _occ_solve(ob, shocks, to_decl(alpha0), kw; init_regime=init_regime)
     end
     matrices(res) = ([t_[1][order_var, order_var] for t_ in res.ss], [t_[2][order_var, :] for t_ in res.ss], [t_[3][order_var] for t_ in res.ss])
@@ -1531,6 +1533,7 @@ function occbin_smoother(ob::Occbin, Y::AbstractMatrix, Q::AbstractMatrix, H::Ab
         alphahat, etahat, alphahat0 = sto.alphahat, sto.etahat, sto.alphahat0
         V, V0 = sto.V, sto.V0
         final_regimes = realtime_regimes
+        _, out = simulate_(etahat, alphahat0; maxit=1)            # the simulation of the realtime regimes (sto_realtime.opts_simul, one iteration)
         is_changed = false
     end
     if is_changed && is_periodic

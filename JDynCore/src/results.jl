@@ -1115,7 +1115,7 @@ function _occbin_simulation(m::Model, O::MStruct)
     sim.piecewise = Matrix{Float64}(r.piecewise)
     sim.linear = Matrix{Float64}(r.linear)
     sim.shocks_sequence = Matrix{Float64}(r.shocks)
-    sim.exo_pos = _col(r.exo_pos)
+    sim.exo_pos = _row(r.exo_pos)
     sim.regime_history = _regime_history_cell(r.regime_history)
     sim.ys = _col(r.ys)
     sim.error_flag = 0.0

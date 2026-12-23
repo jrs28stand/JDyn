@@ -277,6 +277,7 @@ function _occbin_smooth(m::Model, data=nothing; occbin=nothing, estimation=nothi
     oc = (est !== nothing && occbin === nothing && occbin_options(est) !== nothing) ? occbin_options(est) :
          occbin_filter_options(m, occbin; what="OccBin smoother")
     lin = _smooth_linear(m, data; estimation=est, kw...)
+    oc["smoother.status"] === false && return lin                 # options_.occbin.smoother.status = false: DsgeSmoother alone
     for (k, v) in (("filter_covariance", lin.FilteredVariablesKStepAheadVariances),)
         v === nothing || throw(SmootherError("$k is not implemented for the OccBin smoother"))
     end

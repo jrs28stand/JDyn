@@ -1260,7 +1260,31 @@ function eval_value(s::ModSession, text::AbstractString, locals=nothing; vector:
     end
 end
 
-"`load file` in a .mod file: numeric and char variables of a MAT-file next to it."
+"""
+A text file of numbers as `load` reads it: columns separated by blanks, commas or semicolons, the same number in every row, `%` and `#`
+comments. `nothing` for any other file.
+"""
+function _ascii_matrix(path)
+    rows = Vector{Float64}[]
+    for line in eachline(path)
+        isvalid(line) || return nothing
+        line = strip(first(split(line, ('%', '#'); limit=2)))
+        isempty(line) && continue
+        row = Float64[]
+        for w in split(line, (' ', '\t', ',', ';', '\r'); keepempty=false)
+            x = tryparse(Float64, replace(w, r"[dD]" => "e"))
+            x === nothing && return nothing
+            push!(row, x)
+        end
+        isempty(rows) || length(row) == length(rows[1]) || return nothing
+        push!(rows, row)
+    end
+    isempty(rows) ? nothing : permutedims(reduce(hcat, rows))
+end
+"The variable that `load file.txt` creates."
+_ascii_name(path) = (n = replace(splitext(basename(path))[1], r"[^A-Za-z0-9_]" => "_"); occursin(r"^[0-9]", n) ? "X" * n : n)
+
+"`load file` in a .mod file: numeric and char variables of a MAT-file next to it, or a text file of numbers."
 function _mod_load(I::Interp, args, sc)
     s = I.session
     name = strip(args[1], ['\'', '"'])
@@ -1277,7 +1301,9 @@ function _mod_load(I::Interp, args, sc)
     data = try
         MAT.matread(path)
     catch
-        throw(Unsupported("load: $(basename(path)) is not a MAT-file that can be read", "file"))
+        A = _ascii_matrix(path)
+        A === nothing && throw(Unsupported("load: $(basename(path)) is neither a MAT-file nor a text file of numbers that can be read", "file"))
+        Dict{String,Any}(_ascii_name(path) => A)
     end
     wanted = [n for n in keys(data) if isempty(names) || n in names]
     hit = intersect(Set(wanted), Set(HOST_GLOBALS))

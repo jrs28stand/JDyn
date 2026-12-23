@@ -8,4 +8,4 @@ shocks; var ea; stderr 0.0217; var ez; stderr 0.0233; end;
 estimated_params; pz, 0.815; end;
 varobs y;
 occbin_setup(likelihood_piecewise_kalman_filter,smoother_piecewise_kalman_filter);
-estimation(datafile=DD_b2,mode_compute=0,mh_replic=0,plot_priors=0,cova_compute=0,nograph,smoother) y b i;
+estimation(datafile=DD_b2,mode_compute=0,mh_replic=0,plot_priors=0,cova_compute=0,nograph,nodisplay,smoother) y b i;
