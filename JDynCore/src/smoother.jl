@@ -48,13 +48,14 @@ const _ESTIMATION_ONLY = Set(["estimate_initial_states_endogenous_prior", "direc
     "mh_tune_guess", "load_results_after_load_mh", "geweke.geweke_interval", "geweke.taper_steps", "rafterylewis.indicator",
     "rafterylewis.qrs", "brooksgelman.plotrows", "no_init_estimation_check_first_obs", "MCMC_jumping_covariance"])
 const _SM_COSMETIC = union(COSMETIC, Set(["use_univariate_smoother_if_singularity_is_detected",
-    "consider_all_endogenous", "consider_only_observed", "selected_variables_only", "plot_priors"]))
+    "consider_all_endogenous", "consider_only_observed", "selected_variables_only", "plot_priors",
+    "noconstant"]))                 # dynare_estimation_init.m sets options_.noconstant = 0 in every case: no effect in Dynare 7.2
 # options of the decomposition statements that only concern Dynare's figure files and menus
 const _DECOMP_COSMETIC = Set(["colormap", "fig_name", "graph_format", "nodisplay", "interactive", "nograph",
     "shock_decomposition", "plot_shock_decomposition"])
 # options the code cannot honour: refused rather than ignored
 const _SM_REFUSED = Dict(
-    "occbin" => "OccBin smoothing", "noconstant" => "noconstant (Dynare's store_smoother_results ignores it, so its output mixes two conventions)", "partial_information" => "partial information", "kalman_algo5" => "the pruned skewed filter")
+    "occbin" => "OccBin smoothing", "partial_information" => "partial information", "kalman_algo5" => "the pruned skewed filter")
 
 _unwrap1(v) = (v isa AbstractArray && length(v) == 1) ? v[1] : v
 _flag(v) = !(v === false || v === 0 || v === 0.0 || v === nothing || v == "")

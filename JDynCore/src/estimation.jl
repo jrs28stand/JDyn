@@ -920,12 +920,18 @@ end
 
 """
 For each `estimated_params` block of the file, in order: does it have the `overwrite` option? Read from the text of the .mod
-file (comments removed); `nothing` when the number of keywords found is not `nblocks` (macro directives can hide or repeat blocks).
+file (comments removed; after macro processing when it has macro directives, which can include, hide or repeat blocks); `nothing` when the
+number of keywords found is not `nblocks`.
 """
 function _estimated_params_overwrite_flags(m::Model, nblocks::Int)
     f = joinpath(m.mod_dir, m.name * ".mod")
     isfile(f) || return nothing
     txt = read(f, String)
+    if nblocks > 1 && occursin("@#", txt)
+        txt = get!(m.cache, :macro_expanded) do
+            try macro_expanded_text(f) catch e; e isa InterruptException ? rethrow() : txt end
+        end
+    end
     txt = replace(txt, r"/\*.*?\*/"s => " ")
     txt = replace(txt, r"(//|%)[^\n]*" => "")
     hits = [occursin(r"overwrite", something(mt.captures[1], "")) for mt in eachmatch(r"(?<![\w.])estimated_params\s*(\([^)]*\))?\s*;", txt)]
@@ -1705,6 +1711,10 @@ function _dsge_likelihood_body(est::Estimation, theta::AbstractVector; bounds=(e
             a = zeros(size(P0, 1))
             dLIK, dlik, a, P = univariate_kalman_filter_d(Y, a, Pinf0, P0, Tu, QQu, Hdiag, Zu; kalman_tol=kt,
                                                           diffuse_kalman_tol=o["diffuse_kalman_tol"], presample=pre, data_index=di_all)
+            # correlated measurement errors: they are now states (their covariance is in Q), so the remaining periods go through the filter of the
+            # augmented system. Dynare 7.2 (dsge_likelihood.m, kalman_algo 0 or 3) goes on with the augmented T, Q and P and the original H, which
+            # counts the measurement errors twice (review L1; not reproduced)
+            expanded && (algo = 4)
         end
         isnan(dLIK) && return reject(45, 0.1, "the diffuse filter did not leave the diffuse stage, or a variance is negative (info 45)")
         dp = length(dlik)
@@ -2785,7 +2795,7 @@ function apply_estimates!(m::Model, est::Estimation, theta::AbstractVector)
     end
     # what depends on the parameters is dropped; the state of the run stays: the statements executed so far, the paths of varexo_det variables,
     # the loaded steady-state file (a _steadystate.jl is included once per Model), discretionary_policy_1.m's persistent Hold
-    kept = Dict{Symbol,Any}(k => m.cache[k] for k in (:executed, :det_shocks_exo_det, :dynare_driver, :params_after_file, :semi_M, :ssfile, :dp_Hold) if haskey(m.cache, k))
+    kept = Dict{Symbol,Any}(k => m.cache[k] for k in (:executed, :macro_expanded, :det_shocks_exo_det, :dynare_driver, :params_after_file, :semi_M, :ssfile, :dp_Hold) if haskey(m.cache, k))
     empty!(m.cache)
     merge!(m.cache, kept)
     m

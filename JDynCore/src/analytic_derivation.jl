@@ -746,7 +746,8 @@ end
 `univariate_kalman_filter_ss.m`). `Z`: index vector (`Zmat === nothing`) or the rows of the selection matrix `Zmat` (augmented
 state); `DHu` (pp x k). Returns `(ok, DLIK, dlik)`; `ok` false when a forecast-error variance is negative (Dynare's NaN likelihood).
 """
-function _ad_univariate_filter(Y, a, P, T, QQ, H1, z, Zmat, D, DHu; kalman_tol, riccati_tol, presample, ss_bug=false)
+function _ad_univariate_filter(Y, a, P, T, QQ, H1, z, Zmat, D, DHu; kalman_tol, riccati_tol, presample, ss_bug=false,
+                               data_index=nothing, no_more_missing::Int=1)
     pp, smpl = size(Y)
     k = D.k
     mm = size(T, 1)
@@ -781,11 +782,11 @@ function _ad_univariate_filter(Y, a, P, T, QQ, H1, z, Zmat, D, DHu; kalman_tol, 
     score(DF, Dv, Fi, pe) = DF ./ Fi .+ ((2 .* Dv) ./ Fi) .* pe .- (_opow2(pe) / _opow2(Fi)) .* DF
     while notsteady && t <= smpl
         P = (P + P') / 2
-        for i in 1:pp
+        for (n, i) in enumerate(data_index === nothing ? (1:pp) : data_index[t])      # n: position among the observations of the period
             zr, pe, PZ, Fi = obs(P, i)
             if Fi > kalman_tol
                 Ki = PZ / Fi
-                K[:, i] = Ki
+                t >= no_more_missing && (K[:, n] = Ki)
                 Dv = dv(zr)
                 DF = zeros(k); DK = zeros(mm, k)
                 for j in 1:k
@@ -802,7 +803,7 @@ function _ad_univariate_filter(Y, a, P, T, QQ, H1, z, Zmat, D, DHu; kalman_tol, 
                         DK[:, j] = DP[j][:, zr] ./ Fi - (PZ .* DF[j]) ./ F2
                     end
                 end
-                DDK[i] = DK; DDF[i, :] = DF
+                DDK[n] = DK; DDF[n, :] = DF
                 DLt = score(DF, Dv, Fi, pe)
                 t > presample && (DLIK = DLIK + DLt)
                 dlik[t, :] = dlik[t, :] + DLt
@@ -829,9 +830,11 @@ function _ad_univariate_filter(Y, a, P, T, QQ, H1, z, Zmat, D, DHu; kalman_tol, 
         Da = Da1
         a = _sq(T, a)
         P = _sqT(_sq(T, P), T) + QQ
-        Kv = vec(K)
-        notsteady = _omaxabs(Kv - oldK) > riccati_tol           # NaN entries are ignored; all NaN: false
-        oldK = copy(Kv)                    # K is filled in place: keep a copy
+        if t >= no_more_missing
+            Kv = vec(K)
+            notsteady = _omaxabs(Kv - oldK) > riccati_tol       # NaN entries are ignored; all NaN: false
+            oldK = copy(Kv)                # K is filled in place: keep a copy
+        end
         t += 1
     end
     DLIK = DLIK / 2
@@ -955,7 +958,7 @@ function _ad_check_options(est::Estimation)
     dsge_var_active(est) && throw(AnalyticDerivationError("dsge_var: Dynare's dsge_var_likelihood has no analytic score"))
     get(o, "occbin", nothing) === nothing || throw(AnalyticDerivationError("OccBin's likelihood has no analytic score"))
     Int(o["lik_init"]) in (1, 2) || throw(AnalyticDerivationError("lik_init=$(o["lik_init"]) is not supported"))
-    est.data_index === nothing || throw(AnalyticDerivationError("missing observations: Dynare's missing_observations_kalman_filter has no derivative recursion (Dynare stops with an indexing error)"))
+    est.data_index === nothing || Int(o["kalman_algo"]) == 2 || throw(AnalyticDerivationError("missing observations (with a kalman_algo other than 2): Dynare's missing_observations_kalman_filter has no derivative recursion (Dynare stops with an indexing error)"))
     est.trend_expr === nothing || throw(AnalyticDerivationError("observation_trends: Dynare ignores the dependence of the trends on the parameters (a wrong score)"))
     est.prior_restrictions === nothing || throw(AnalyticDerivationError("a prior restrictions file: Dynare subtracts its value but not its derivative"))
     _ad_check_steady_state_params(est)
@@ -1045,7 +1048,7 @@ function analytic_score(est::Estimation, theta::AbstractVector; hessian::Abstrac
                 DHu[i, j] = D.DH[j][i, i]
             end
             ok, DLIK, dlik = _ad_univariate_filter(Y, a, P0, T, QQ, diag(Hm), z, nothing, D, DHu; kalman_tol=kt, riccati_tol=rt,
-                                                   presample=pre, ss_bug=bug)
+                                                   presample=pre, ss_bug=bug, data_index=est.data_index, no_more_missing=est.no_more_missing)
         else
             Z, Te, Qe, Re, Pe, _ = _expand_for_univariate(T, R, Q, P0, nothing, _measurement_matrix(est, mm), Hm)
             QQe = o.oct ? omtimes(omtimes(Re, Qe), Re; tb=true) : Re * Qe * Re'
@@ -1054,7 +1057,7 @@ function analytic_score(est::Estimation, theta::AbstractVector; hessian::Abstrac
             Da = (k=k, DT=[pad(D.DT[j], zeros(pp, pp)) for j in 1:k], DYss=vcat(D.DYss, zeros(pp, k)),
                   DOm=[pad(D.DOm[j], D.DH[j]) for j in 1:k], DP=[pad(D.DP[j], D.DH[j]) for j in 1:k])
             ok, DLIK, dlik = _ad_univariate_filter(Y, zeros(n2), Pe, Te, QQe, zeros(pp), z, Z, Da, zeros(pp, k); kalman_tol=kt,
-                                                   riccati_tol=rt, presample=pre, ss_bug=bug)
+                                                   riccati_tol=rt, presample=pre, ss_bug=bug, data_index=est.data_index, no_more_missing=est.no_more_missing)
         end
         ok || throw(AnalyticDerivationError("the univariate filter found a negative forecast-error variance during the score"))
     end
@@ -1976,6 +1979,7 @@ dynare_estimation_1.m takes after the optimiser with `analytic_derivation`): the
 """
 function analytic_hessian_full(est::Estimation, theta::AbstractVector; o::_ADOps=_ad_ops())
     _ad_check_options(est)
+    est.data_index === nothing || throw(AnalyticDerivationError("missing observations with analytic_Hessian = 'full' are not supported"))
     r = _dsge_likelihood(est, theta)
     r[2] == 0 || throw(AnalyticDerivationError("the objective is not defined at the mode (info $(r[2])): no analytic Hessian"))
     opts = est.options

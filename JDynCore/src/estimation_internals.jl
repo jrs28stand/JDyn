@@ -292,8 +292,8 @@ dynare_estimation_init.m: when `<M_.fname>_prior_restrictions.m` is a file of th
 and dsge_likelihood.m (dsge_conditional_likelihood_1.m, OccBin's likelihood) subtract
 `feval(routine, M_, dr, endo_steady_state, exo_steady_state, exo_det_steady_state, options_, dataset_, dataset_info)` from fval, with
 M_.params those dynare_resolve returned. non_linear_dsge_likelihood.m and dsge_var_likelihood.m do not call it (JDyn's paths for them
-return before the subtraction). The routine runs in the MATLAB interpreter; `dr`, `dataset_` and `dataset_info` are opaque (a routine
-that reads them is refused, not given other values).
+return before the subtraction). The routine runs in the MATLAB interpreter; the fields of `dr` (the decision rules at the parameters evaluated)
+are computed when it reads one; `dataset_` and `dataset_info` are opaque (a routine that reads them is refused, not given other values).
 """
 function _attach_prior_restrictions!(ws, est::Estimation)
     sess = ws.model.session
@@ -307,11 +307,21 @@ function _attach_prior_restrictions!(ws, est::Estimation)
     pr isa MStruct || (pr = MStruct(); O.prior_restrictions = pr)
     pr.status = 1.0
     g(k, why) = get(sc.vars, k, DynareOpaque(k, why))
-    dr = DynareOpaque("dr", "the decision rules are not passed to $name.m")
     est.prior_restrictions = (e, th) -> begin
         M = set_all_parameters_value(ws, e, th)
         M.params = _col(Float64.(solve(e, th)[4]))      # dynare_resolve's M_.params (a steady-state file may update them)
         oo = ws.oo_
+        full = Ref{Any}(nothing)
+        function rules()
+            if full[] === nothing
+                tmp = MStruct(["dr" => deepcopy(get(ws.oo_, "dr", MStruct()))])
+                _store_dr_estimation!(tmp, e.model, first_order(e.model; params=model_params(e, th), qz_criterium=e.options["qz_criterium"], loglinear=e.options["loglinear"]))
+                full[] = tmp.dr
+            end
+            full[]
+        end
+        dr = DynareOpaque("dr", "a field that is not built", Dict{String,Function}(f => (() -> rules()[f]) for f in
+             ("ys", "ghx", "ghu", "state_var", "order_var", "inv_order_var", "restrict_var_list", "restrict_columns", "eigval", "sdim", "edim", "gx", "Gy")))
         out = mcall(I, name, Any[M, dr, oo.steady_state, get(oo, "exo_steady_state", zeros(0, 0)), get(oo, "exo_det_steady_state", zeros(0, 0)),
                                  O, g("dataset_", _EST_WHY), g("dataset_info", _EST_WHY)], 1, sc)
         v = out isa AbstractVector ? (isempty(out) ? merr("$name: the routine returned no value") : out[1]) : out
