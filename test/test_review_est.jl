@@ -4,9 +4,13 @@ using JDyn, Test, Logging
 import JDyn.JDynCore
 
 const EST_DIR = joinpath(@__DIR__, "review", "est")
-function est_run(name; kw...)
+function est_copy(name)
     work = mktempdir()
     foreach(f -> cp(joinpath(EST_DIR, f), joinpath(work, f)), filter(f -> !endswith(f, ".mat") && (!endswith(f, ".mod") || f == name * ".mod"), readdir(EST_DIR)))
+    work
+end
+function est_run(name; kw...)
+    work = est_copy(name)
     ws = with_logger(NullLogger()) do
         redirect_stdout(devnull) do
             cd(() -> JDyn.dynare(name * ".mod"; plots=false, kw...), work)
@@ -16,7 +20,7 @@ function est_run(name; kw...)
 end
 
 @testset "L1: correlated measurement errors after a singular diffuse stage" begin
-    m = with_logger(() -> JDyn.load(joinpath(EST_DIR, "l01_rw_corr_me0.mod")), NullLogger())
+    m = with_logger(() -> JDyn.load(joinpath(est_copy("l01_rw_corr_me0"), "l01_rw_corr_me0.mod")), NullLogger())
     ll = map((0, 3, 4)) do algo
         e = JDynCore.Estimation(m; statement=1, kalman_algo=algo)
         JDynCore.log_likelihood(e, e.x0)

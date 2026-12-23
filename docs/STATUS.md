@@ -152,8 +152,8 @@ and `decomposition_plot_data` / `decomposition_table` (CSV through `write_csv`) 
   smoother, not a Dynare reference.
 - Smets-Wouters scale (sw_* references): see the timing lines of test/test_smoother.jl output (about 0.02 s for the stationary
   cases including the first-order solve; diffuse cases use the univariate filter and match both Dynare algorithms).
-- Refused with an error: `noconstant`, `partial_information`,
-  `kalman_algo=5`, `lik_init` 4/5, `Harvey_scale_factor=0`, `filter_initial_state` with the diffuse filter. Variable lists of
+- Refused with an error: `partial_information`,
+  `kalman_algo=5`, `smoother_redux` with a diffuse phase and variables outside the restricted state space. Variable lists of
   decomposition statements are ignored with a warning; the drawn-figure references (drawn_*) are not compared.
 - `Init_State_uncertainty` is trimmed to the state (Dynare leaves it untrimmed under the expanded state).
 

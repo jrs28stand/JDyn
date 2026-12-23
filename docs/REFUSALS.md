@@ -343,7 +343,7 @@ The other files that pydyn lists as D (`mode_file` consumers, `MH_recover`, `var
 
 ## O: other
 
-- **deliberate_refusal** (1): `filter_initial_state` with the diffuse filter is refused on purpose (Dynare 7.2 applies the transition matrix twice to the prescribed state; replicate_dynare_bugs=true is the documented route)
+- **deliberate_refusal** (1): `filter_initial_state` with the diffuse filter is refused on purpose (Dynare 7.2 applies the transition matrix twice to the prescribed state; replicate_dynare_bugs=true is the documented route) **Resolved (23 Dec review): estimation applies it once, as dsge_likelihood.m does; the smoother corrects Dynare's second application by default**
   - `kalman_initial_state/fs2000_smoother_only_initial_state`
 
 ## Memory: files that die of out of memory (JDyn finding, not a toolbox gap)
