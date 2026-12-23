@@ -1477,7 +1477,7 @@ function osr(m::Model; param_names=nothing, opt_algo=nothing, order=nothing, bou
         iters = it_; nfev = nf_ + ng_
         exitflag = exitflag_ > 0 ? 1 : exitflag_
     elseif opt_algo == 8
-        fcn = th -> (r = prob(th); (r[1], r[2][1] == 0))
+        fcn = th -> (prob(th)[1], true)                    # osr.objective returns exit_flag = 1 whatever happens
         mf = get(oo, "MaxFunEvals", nothing)
         xh, fval, exitflag, iters, nfev, msg = simplex_optimization(fcn, x0; maxiter=Int(get(oo, "MaxIter", 10000)), tolx=Float64(get(oo, "TolX", 1e-4)),
             tolf=Float64(get(oo, "TolFun", 1e-4)), maxfcall=mf === nothing ? nothing : Int(mf), maxfcallfactor=Float64(get(oo, "MaxFunEvalFactor", 500)),

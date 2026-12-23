@@ -419,6 +419,9 @@ function first_order(m::Model; ys=nothing, params=nothing, qz_criterium=nothing,
                 # info(1) = 0: the error() of dyn_first_order_solver.m (current-variable matrix not invertible), not a return code
                 e.info[1] == 0 && throw(ModelError(e.msg))
                 throw(BlanchardKahnError(e.msg, e.info[2], ComplexF64[], e.info[1]))      # info(2) is the estimation's penalty
+            elseif e isa LinearAlgebra.SingularException
+                # Octave warns about the singular matrix and iterates on with a least-squares solution: the rules can then be anything
+                throw(ModelError("dr=$(reduction.kind)_reduction: the iteration meets a singular matrix (the model has no solution this algorithm finds); use the default solver"))
             end
             rethrow()
         end
