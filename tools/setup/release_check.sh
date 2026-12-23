@@ -7,8 +7,10 @@ W=$(realpath -m "$1"); mkdir -p "$W"; cd "$(dirname "$0")/../.."; P=tools/precom
 say() { echo "$(date +%H:%M) $*" >> "$W/progress"; }
 stage() { [ -f "$W/$1.done" ] && return 0; say "$1 starts"; if "_$1" >> "$W/$1.log" 2>&1; then touch "$W/$1.done"; say "$1 done"; else say "$1 FAILED (see $W/$1.log)"; exit 1; fi; }
 _build_level() { JULIA_NUM_PRECOMPILE_TASKS=1 JDYN_PRECOMPILE_WORKLOAD=$1 julia --project=. -e 'using Pkg; Pkg.precompile(); using JDyn'; }
+# this clone's images (the level they were built with is not something Julia checks); other clones keep theirs
+_forget() { julia --project=. -e 'for n in ("JDyn", "JDynWarm", "JDynCore"); p = Base.compilecache_path(Base.identify_package(n)); p === nothing || foreach(e -> rm(replace(p, r"\.ji$" => e); force=true), (".ji", ".so")); end'; }
 _trace() {
-  rm -rf ~/.julia/compiled/v1.12/JDyn ~/.julia/compiled/v1.12/JDynCore ~/.julia/compiled/v1.12/JDynWarm
+  _forget
   _build_level order1 || return 1
   export JDYN_PRECOMPILE_WORKLOAD=order1 PROBE_ONCE=1
   python3 bench/tier2/cold_probe.py "$W/first" $(cat $P/corpus_first.txt) && python3 bench/tier2/cold_probe.py "$W/corpus" $(cat $P/corpus.txt) &&
@@ -18,7 +20,7 @@ _lists() {
   python3 $P/select.py "$W/raw" "$W/first" "$W/corpus" && julia --project=. $P/encode.jl "$W/raw" . &&
   git add -A src JDynWarm && git commit -m "Install-time compile lists made again"
 }
-_build() { rm -rf ~/.julia/compiled/v1.12/JDyn ~/.julia/compiled/v1.12/JDynCore ~/.julia/compiled/v1.12/JDynWarm; _build_level estimation; }
+_build() { _forget; _build_level estimation; }
 _held_out() { python3 bench/tier2/cold_probe.py "$W/check" $(cat $P/held_out.txt); python3 bench/tier2/cold_report.py "$W/check/jdyn"; }
 _sweep() { JDYN_CHECK_OPTIONS=1 tools/setup/sweep.sh "$W/sweep"; grep -q SWEEP-DONE "$W/sweep/sweep.log"; }
 _suite() { tools/setup/suite.sh "$W/suite"; cat "$W"/suite/done/*; [ -f "$W/suite/ALLDONE" ]; }

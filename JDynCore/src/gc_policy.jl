@@ -13,7 +13,6 @@ const _GC_SWITCH = Ref{Ptr{Cvoid}}(C_NULL)
 const _GC_GROWTH = Ref{Int}(0)
 const _GC_FULLS = Ref{Int}(0)        # full collections when the account was last closed
 const _GC_BASE = Ref{Int}(0)         # memory in use then
-const _GC_LOADING = Ref{Union{Nothing,Timer}}(nothing)
 
 _gc_auto_full(on::Bool) = (ccall(_GC_SWITCH[], Cint, (Cint,), on); nothing)
 
@@ -46,26 +45,11 @@ function set_full_gc_growth!(mb::Integer)
 end
 
 function _init_gc!()
-    _GC_LOADING[] = nothing
+    JDynStart.loading_jdyn() || JDynStart.loaded!()
     _GC_SWITCH[] = something(Libdl.dlsym(Libdl.dlopen("libjulia-internal"; throw_error=false), :jl_gc_enable_auto_full_collection; throw_error=false), C_NULL)
     (ccall(:jl_generating_output, Cint, ()) == 1 || Base.JLOptions().heap_size_hint > 0) && return
     mb = something(tryparse(Int, get(ENV, "JDYN_FULL_GC_MB", "")), min(500, Int(Sys.total_memory() ÷ 16 ÷ 10^6)))
     mb > 0 || return
     set_full_gc_growth!(mb)
-    # JDyn itself is being loaded: its compiled code is all kept, so a collection meanwhile frees nothing and takes half a second. JDyn's
-    # own __init__ switches the collector on again (the timer is for a load that fails)
-    if any(p -> p.name == "JDyn", keys(Base.package_locks))
-        GC.enable(false)
-        _GC_LOADING[] = Timer(_ -> _gc_loaded!(), 60)
-    end
-    nothing
-end
-
-function _gc_loaded!()
-    t = _GC_LOADING[]
-    t === nothing && return
-    _GC_LOADING[] = nothing
-    close(t)
-    GC.enable(true)
     nothing
 end

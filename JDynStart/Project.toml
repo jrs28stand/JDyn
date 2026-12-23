@@ -1,0 +1,7 @@
+name = "JDynStart"
+uuid = "5e4b7a90-1c6d-4f28-8b35-9d0a7c2e61f4"
+version = "0.1.0"
+authors = ["Jacob", "Claude"]
+
+[compat]
+julia = "1.11"

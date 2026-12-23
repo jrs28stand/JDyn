@@ -9,6 +9,7 @@ other, and an install needs as much memory as the largest of the three (docs/BUI
 """
 module JDyn
 
+import JDynStart
 using JDynCore
 import JDynWarm          # compiled code only (the first half of the statements below)
 # the same `using`s as JDynCore, so that names it gets from them (`JDyn.lu`, `JDyn.I`) resolve here too
@@ -17,7 +18,7 @@ using LinearAlgebra: lu, issuccess, schur, ordschur!, qr, UpperTriangular, opnor
 
 # Re-export JDynCore's exports; forward every other name so that `JDyn.<internal>` (tests, docs, extensions) keeps working. The
 # forwarded names (including the modules and names JDynCore imports, as `JDyn.Random`, `JDyn.SpecialFunctions`) are imported bindings: `JDyn.x` is `JDynCore.x` (the same function, type, constant or global).
-let skip = (:JDynCore, :eval, :include, :__init__)
+let skip = (:JDynCore, :eval, :include, :__init__, :JDynStart)
     exported = [n for n in names(JDynCore) if !(n in skip)]
     allnames = [n for n in names(JDynCore; all=true, imported=true) if !(n in skip) && !startswith(String(n), "#") && !occursin("##", String(n))]
     Core.eval(JDyn, Expr(:import, Expr(:(:), Expr(:., :JDynCore), [Expr(:., n) for n in allnames]...)))
@@ -35,6 +36,6 @@ if ccall(:jl_generating_output, Cint, ()) == 1 && JDynCore._precompile_level() i
     precompile(JDynCore._estimation!, (JDynCore.DynareWorkspace, Dict{String,Any}, Vector{String}, Nothing, Int, typeof((;))))
 end
 
-__init__() = JDynCore._gc_loaded!()
+__init__() = JDynStart.loaded!()
 
 end

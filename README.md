@@ -30,8 +30,8 @@ against Dynare 7.2; the Kalman smoother and shock decompositions are not yet. Se
 
 ## Requirements
 
-- Julia 1.11 or later (tested with 1.12). JDyn is three packages in this repository: `JDynCore` (all of the code), `JDynWarm` (compiled methods only) and `JDyn` (a thin wrapper that
-  re-exports it); the split needs `[sources]` in `Project.toml`, which Julia 1.10 does not read. See "Install" below.
+- Julia 1.11 or later (tested with 1.12). JDyn is four packages in this repository: `JDynCore` (all of the code), `JDynWarm` (compiled methods only), `JDynStart` (a few lines that
+  keep Julia's garbage collector off while the others load) and `JDyn` (a thin wrapper that re-exports the code); the split needs `[sources]` in `Project.toml`, which Julia 1.10 does not read. See "Install" below.
 - The Dynare 7.2 preprocessor, built from the Dynare 7.2 sources without Octave or MATLAB:
 
 ```sh
@@ -48,24 +48,26 @@ export DYNARE_PREPROCESSOR=$PWD/../../pp/src/dynare-preprocessor
 `using JDyn` is all a user writes; the code lives in `JDynCore/` and `JDyn` re-exports every name of it (exported or not: `JDyn.<internal>` works).
 Installing compiles JDyn's functions once, so that the first `dynare()` call of a session does not have to: about 14 minutes on a slow
 2-core machine, once per install or update. The work is spread over three packages that compile one after the other, each needing about
-3 GB of memory (`JDynWarm` holds only compiled code). Pkg ignores `[sources]` of a package added by URL, so add the three in one call:
+3 GB of memory (`JDynWarm` holds only compiled code; the fourth, `JDynStart`, is tiny). Pkg ignores `[sources]` of a package added by URL, so add all
+four in one call:
 
 ```julia
 using Pkg
 ENV["JULIA_HEAP_SIZE_HINT"] = "1500M"   # recommended: limits the memory the install needs (see below)
 url = "https://github.com/jrs28stand/JDyn"
-Pkg.add([PackageSpec(url=url, subdir="JDynCore"), PackageSpec(url=url, subdir="JDynWarm"), PackageSpec(url=url)])
+Pkg.add([PackageSpec(url=url, subdir="JDynStart"), PackageSpec(url=url, subdir="JDynCore"),
+         PackageSpec(url=url, subdir="JDynWarm"), PackageSpec(url=url)])
 ```
 
 `JULIA_HEAP_SIZE_HINT` tells Julia's garbage collector how much memory to aim for; it is a target, not a hard cap, and changes no
 results. The precompile processes inherit it from the session that installs; the 3 GB above were measured with it. Set it the same way before
 `Pkg.update()` or any rebuild. Do not set it for sessions that run models: near the limit every garbage collection is a full one, and
-files with large simulations run up to six times slower. An installation made before 22 December 2026 has two
-packages: run the call above once more. For a quicker install and slower first calls, see `JDYN_PRECOMPILE_WORKLOAD` under
+files with large simulations run up to six times slower. An installation made before 24 December 2026 has two
+or three packages: run the call above once more. For a quicker install and slower first calls, see `JDYN_PRECOMPILE_WORKLOAD` under
 "Build time and the development loop".
 
-From a clone, `julia --project=. -e 'using Pkg; Pkg.instantiate()'` is enough (`[sources]` points JDyn at `JDynCore/` and `JDynWarm/`). Adding only the JDyn URL fails
-with "JDynCore has no known versions".
+From a clone, `julia --project=. -e 'using Pkg; Pkg.instantiate()'` is enough (`[sources]` points JDyn at the others). Adding only the JDyn URL fails
+with "JDynStart has no known versions".
 
 ### Higher order (optional): Dynare's k-order library
 
@@ -1111,6 +1113,12 @@ and the whole test suite in one process reached 3.5 GB. Two things are on by def
 a dropped workspace (and its model) is garbage collected (the generated code of the last 32 models stays, for reuse: see "Performance" above), and `dynare()` returns freed heap pages to the
 operating system (`malloc_trim`, glibc) when it finishes.
 
+Julia's *full* garbage collections walk every object of the loaded packages, 0.3 to 0.6 seconds each time with JDyn loaded, and by its own rule
+Julia ran them every few collections: up to half of the time of a run. JDyn lets them wait until the memory in use has grown by 500 MB since the last one
+(or a sixteenth of the machine's memory, if that is less); ordinary collections are unchanged. `JDYN_FULL_GC_MB=<n>` (read when JDyn is
+loaded) or `JDyn.set_full_gc_growth!(n)` sets another amount, `0` gives back Julia's own rule, and with `--heap-size-hint` JDyn leaves
+the collector alone. Results do not depend on it.
+
 For a long loop over many models:
 
 ```julia
@@ -1123,7 +1131,7 @@ wall time. Numbers and the options that were measured and rejected are in `docs/
 
 ## Build time and the development loop
 
-JDyn is three packages (`JDynCore/src/` holds the code; an edit there rebuilds all three). `JDYN_PRECOMPILE_WORKLOAD` (read when the images are
+`JDynCore/src/` holds the code; an edit there rebuilds JDynCore, JDynWarm and JDyn. `JDYN_PRECOMPILE_WORKLOAD` (read when the images are
 built) chooses how much is compiled at install:
 
 | level | compiled | install (slow 2-core machine) | first `dynare()` of a session |

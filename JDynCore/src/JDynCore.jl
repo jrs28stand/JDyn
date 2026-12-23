@@ -10,6 +10,7 @@ No MATLAB or Octave is needed at run time.
 """
 module JDynCore
 
+import JDynStart         # first: no garbage collection while the packages are read
 using LinearAlgebra
 using SparseArrays
 using LinearAlgebra: lu, issuccess, schur, ordschur!, qr, UpperTriangular, opnorm, pinv

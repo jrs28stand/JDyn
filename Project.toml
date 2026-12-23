@@ -4,6 +4,7 @@ version = "0.1.0"
 authors = ["Jacob", "Claude"]
 
 [deps]
+JDynStart = "5e4b7a90-1c6d-4f28-8b35-9d0a7c2e61f4"
 FFTW = "7a1cc6ca-52ef-59f5-83cd-3a7055c09341"
 Distributions = "31c24e10-a181-5473-b8eb-7969acd0382f"
 MatrixEquations = "99c1a7ee-ab34-5fd5-8076-27c950a045f4"
@@ -26,6 +27,7 @@ Test = "8dfed614-e22c-5e08-85e1-65c5234f0b40"
 XLSX = "fdbf4ff8-1666-58a4-91e7-1b58723a45e0"
 
 [sources]
+JDynStart = {path = "JDynStart"}
 JDynCore = {path = "JDynCore"}
 JDynWarm = {path = "JDynWarm"}
 
