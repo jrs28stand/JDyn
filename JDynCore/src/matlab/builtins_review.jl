@@ -168,21 +168,3 @@ for (n, g) in ("abs" => abs, "real" => real, "imag" => imag)
     end
 end
 let f0 = BUILTINS["isreal"]; BUILTINS["isreal"] = (I, a, nout) -> a[1] isa AbstractMatrix{<:Complex} ? false : f0(I, a, nout); end
-
-"The numbers of a text file as `load file.txt` reads them: a matrix (rows of numbers separated by blanks, tabs, commas or semicolons; % and # start a comment)."
-function _load_text_matrix(path::AbstractString)
-    rows = Vector{Float64}[]
-    for l in eachline(path)
-        s = strip(first(split(l, r"[%#]"; limit=2)))
-        isempty(s) && continue
-        t = [tryparse(Float64, w) for w in split(s, r"[\s,;]+"; keepempty=false)]
-        any(isnothing, t) && _unsup("load: $(basename(path)) is neither a MAT-file nor a matrix of numbers", "file")
-        push!(rows, Float64.(t))
-    end
-    isempty(rows) && _unsup("load: $(basename(path)) holds no numbers", "file")
-    all(r -> length(r) == length(rows[1]), rows) || merr("load: unable to determine file format of '$(basename(path))'")
-    permutedims(reduce(hcat, rows))
-end
-"The variable that `load file.txt` creates."
-_load_text_name(path) = (n = replace(splitext(basename(path))[1], r"\W" => "_"); occursin(r"^\d", n) ? "X" * n : n)
-_is_mat_file(path) = (h = open(io -> read(io, 8), path); length(h) == 8 && (String(copy(h[1:6])) == "MATLAB" || h == UInt8[0x89, 0x48, 0x44, 0x46, 0x0d, 0x0a, 0x1a, 0x0a]))

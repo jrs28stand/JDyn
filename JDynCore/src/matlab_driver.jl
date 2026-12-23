@@ -279,6 +279,12 @@ _driver_cmd!(PKG_FUNCS, "occbin.solver") do I, ws, a, nout
     end
 end
 
+# irfs = occbin.irf(M_, oo_, options_)
+_driver_cmd!(PKG_FUNCS, "occbin.irf") do I, ws, a, nout
+    length(a) == 3 || merr("Invalid call to occbin.irf")
+    _on_structs(() -> Any[_occbin_irf_struct(_sync_model!(ws), ws.options_)], I, ws, _own(ws, a[1]), _own(ws, a[3]), _own(ws, a[2]), "occbin.irf")
+end
+
 # oo_.conditional_forecast = conditional_forecasts.run(M_, options_, oo_, bayestopt_, estim_params_, constrained_paths_, constrained_vars_, options_cond_fcst_)
 # (Dynare 7.2's +conditional_forecasts/run.m, as the preprocessor calls it). constrained_vars_ are indices into M_.endo_names, constrained_paths_
 # the m x p targets (NaN where unconstrained). The estimated parameters come from oo_ (parameter_set) and the model's estimated_params, not from

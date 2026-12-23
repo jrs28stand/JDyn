@@ -51,6 +51,7 @@ const OCCBIN_FILTER_DEFAULTS = Dict{String,Any}(
     "filter.init_periods_using_particles" => false,
     "smoother.curb_retrench" => false,
     "smoother.debug" => false,
+    "smoother.status" => true,                        # set by the occbin_constraints block
     "smoother.fast" => false,
     "smoother.first_period_occbin_update" => 1,
     "smoother.inversion_filter" => false,
@@ -61,6 +62,7 @@ const OCCBIN_FILTER_DEFAULTS = Dict{String,Any}(
     "smoother.periods" => 3,
     "smoother.check_ahead_periods" => 200,
     "smoother.periodic_solution" => false,
+    "smoother.piecewise_only" => true,
     "smoother.plot" => true,
     "smoother.init_regime_history" => nothing,
     "smoother.init_binding_indicator" => nothing,
@@ -1312,6 +1314,7 @@ Base.@kwdef mutable struct OccbinSmootherResult
     warning_flag::Int = 0
     iterations::Int = 1
     regime_history_iter::Vector{Vector{OccRegime}} = Vector{OccRegime}[]
+    piecewise_only::Bool = true                      # the linear path is not stored in oo_.occbin.smoother.simul
     piecewise::Union{Nothing,Matrix{Float64}} = nothing
     linear::Union{Nothing,Matrix{Float64}} = nothing
     ys::Vector{Float64} = Float64[]
@@ -1406,9 +1409,10 @@ function occbin_smoother(ob::Occbin, Y::AbstractMatrix, Q::AbstractMatrix, H::Ab
     regime_history0 = [copy(regime_history)]
     sim = _occ_sim(o, "smoother")
     init_regime = copy(regime_history)
-    function simulate_(eta, alpha0)
+    function simulate_(eta, alpha0; maxit=nothing)
         shocks = vcat(Matrix(eta'), zeros(1, ctx.nexo))
         kw = copy(sim); kw[:periods] = size(shocks, 1)
+        maxit === nothing || (kw[:maxit] = maxit)
         _occ_solve(ob, shocks, to_decl(alpha0), kw; init_regime=init_regime)
     end
     matrices(res) = ([t_[1][order_var, order_var] for t_ in res.ss], [t_[2][order_var, :] for t_ in res.ss], [t_[3][order_var] for t_ in res.ss])
@@ -1531,6 +1535,7 @@ function occbin_smoother(ob::Occbin, Y::AbstractMatrix, Q::AbstractMatrix, H::Ab
         alphahat, etahat, alphahat0 = sto.alphahat, sto.etahat, sto.alphahat0
         V, V0 = sto.V, sto.V0
         final_regimes = realtime_regimes
+        _, out = simulate_(etahat, alphahat0; maxit=1)            # the simulation of the realtime regimes (sto_realtime.opts_simul, one iteration)
         is_changed = false
     end
     if is_changed && is_periodic
@@ -1541,6 +1546,7 @@ function occbin_smoother(ob::Occbin, Y::AbstractMatrix, Q::AbstractMatrix, H::Ab
         filtered=Matrix(to_decl(aK[:, 2:T+1])'), smoothed0=to_decl(alphahat0), regime_history=final_regimes,
         realtime_regime_history=realtime_regimes, linear_smoothed=Matrix(to_decl(lin_alpha)'), linear_shocks=Matrix(lin_eta'),
         error_flag=error_flag, warning_flag=warning_flag, iterations=it, regime_history_iter=regime_history0, ys=copy(ob.ys),
+        piecewise_only=Bool(o["smoother.piecewise_only"]),
         converged=converged, endo_names=copy(m.endo_names), exo_names=copy(m.exo_names))
     if want_V
         res.V, res.V0, res.lin_V, res.lin_V0, res.T0dr, res.order_var = V, V0, lin_V, lin_V0, T0, order_var

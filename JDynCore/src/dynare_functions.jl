@@ -430,7 +430,7 @@ function _df_search(I, a)
     eqs === nothing && merr("Please use the json option (See the Dynare invocation section in the reference manual).")
     a[1] isa AbstractString || merr("First input argument must be a string.")
     v = String(a[1])
-    (haskey(m.ie, v) || haskey(m.ix, v)) || merr("There is no variable named $v!")
+    (haskey(m.ie, v) || haskey(m.ix, v)) || merr("There is no variable named $(v)!")
     vals = false
     if length(a) == 2
         a[2] isa AbstractString || merr("Second input argument must be a row character array.")

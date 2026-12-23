@@ -12,7 +12,7 @@
 # * order > 0 with the full tree of future innovations (`ep.stochastic.algo = 0`), integration by Tensor-Gaussian-Quadrature or
 #   Unscented, models with maximum lag and lead one.
 #
-# Refused: calibrated innovations, `ep.use_first_order_solution_as_initial_guess`, extended_path_mc.
+# Refused: calibrated innovations, extended_path_mc.
 #
 # Julia API: ts, status = extended_path(ws, samplesize; initialconditions=nothing, exogenousvariables=nothing)
 # fills `oo_.endo_simul` (`n_endo x (maximum_lag + samplesize)`), `oo_.exo_simul` and `oo_.extended_path.status`.
@@ -361,7 +361,7 @@ function _ep_integration_nodes(algorithm::AbstractString, nodes_per_shock::Int, 
         nodes0, weights0 = _ep_stroud(n, 5)
         return permutedims(permutedims(Omega) * nodes0), weights0 ./ sum(weights0)
     end
-    throw(EPError("Stochastic extended path:: Unknown integration algorithm $algorithm!"))
+    throw(EPError("Stochastic extended path:: Unknown integration algorithm $(algorithm)!"))
 end
 
 "cubature_with_gaussian_weight.m (method 'Stroud'): `(nodes (d x m), weights (m))` of the cubature of order `n` (3 or 5)."
@@ -678,7 +678,6 @@ function extended_path(ws::DynareWorkspace, samplesize::Integer; initialconditio
     n_exo_det(m) == 0 || throw(EPError("Extended path does not support varexo_det."))
     ep.order > 0 && uses_bytecode(m) && throw(EPError("extended path: order > 0 is not compatible with bytecode option."))
     ep.order > 0 && uses_block(m) && throw(EPError("extended path: order > 0 is not compatible with block option."))
-    ep.first_order_guess && throw(Unsupported("ep.use_first_order_solution_as_initial_guess", "feature"))
     ep.hybrid_order < 0 && throw(EPError("extended_path: options_.ep.stochastic.hybrid_order must be non-negative"))
     ep.hybrid_order == 1 && @warn "extended_path:: hybrid=1 is equivalent to hybrid=0 (option value must be an integer greater than 1 to be effective)."
     ep.algo in (0, 1) || throw(EPError("extended_path_core: unknown ep.stochastic.algo = $(ep.algo)"))
@@ -693,6 +692,15 @@ function extended_path(ws::DynareWorkspace, samplesize::Integer; initialconditio
         (h isa AbstractArray && length(h) == n) ? Float64.(vec(h)) : copy(ss)
     else
         Float64.(vec(initialconditions))
+    end
+    # the first-order solution as the starting path of every period (extended_path_core.m: simult_ from the current state with the period's shocks)
+    guess = nothing
+    if ep.first_order_guess
+        _getpath(options, "loglinear", false) == true && throw(Unsupported("extended_path(use_first_order_solution) with loglinear", "feature"))
+        sol = first_order(m; ys=copy(ss), params=copy(m.params))
+        guess = as_dr(sol)
+        _store_dr!(oo, guess, n; sol=sol)
+        oo.dr.eigval = _eigcol(sol.eigenvalues)
     end
     ep.set_dynare_seed_to_default && set_dynare_seed!(ws, "default")
     pos = findall(>(0), diag(m.Sigma_e))
@@ -749,6 +757,7 @@ function extended_path(ws::DynareWorkspace, samplesize::Integer; initialconditio
         exo = copy(exo_full)
         exo[2, :] = shocks[t-1, :]
         init = t > 2 ? hcat(endopath[:, 2:end], ss) : hcat(paths[:, t-1], repeat(ss, 1, ep.periods + lead))
+        guess === nothing || (init = hcat(paths[:, t-1], permutedims(simulate(guess, exo[2:end, :]; order=1, y0=paths[:, t-1]))))
         success = false
         if ep.order == 0
             endo, success = _ep_core0(E, init, Matrix(exo'), ep.periods)
