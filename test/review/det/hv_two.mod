@@ -1,0 +1,11 @@
+var y z; varexo e; parameters r; r=0.7;
+model; y=0.5*y(-1)+z; z=r*z(-1)+e; end;
+steady; shocks; var e; stderr 0.01; end;
+histval; y(0)=1; z(0)=0.2; end;
+stoch_simul(order=1,irf=0,periods=120,noprint);
+forecast(periods=4) y z;
+oo_.run1.sim=oo_.endo_simul(:,1:3); oo_.run1.fc=oo_.forecast.Mean.y; oo_.run1.hv=M_.endo_histval;
+r=0.3;
+histval; y(0)=-1; end;
+stoch_simul(order=1,irf=0,periods=120,noprint);
+forecast(periods=4) y z;

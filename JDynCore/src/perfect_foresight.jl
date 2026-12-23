@@ -786,6 +786,21 @@ _pf_cp_active(cp) = cp !== nothing && any(q -> !isempty(q.exo_ids), cp)
 const _PF_SIMPLE_AUX = r"^\s*([A-Za-z_]\w*)\s*(?:\(\s*(-?\d+)\s*\))?\s*$"
 
 """
+One period-`t` value of the definition of an auxiliary variable (`y-y(-1)`, `log(y)`, `y(1)*AUX_ENDO_LEAD_60(1)`): the names are read from
+`series` at their lead or lag, NaN outside the periods, as Dynare's dynamic_set_auxiliary_series.m does on a dseries.
+"""
+function _aux_definition_value(m::Model, expr::AbstractString, series, t::Int, L::Int)
+    text = replace(expr, r"([A-Za-z_]\w*)(\s*\(\s*([+-]?\d+)\s*\))?" => function (hit)
+        mo = match(r"^([A-Za-z_]\w*)(?:\s*\(\s*([+-]?\d+)\s*\))?$", hit)
+        haskey(series, mo[1]) || return hit                       # a function, a parameter
+        k = t + (mo[2] === nothing ? 0 : parse(Int, mo[2]))
+        v = 1 <= k <= L ? series[mo[1]][k] : NaN
+        string("(", v, ")")
+    end)
+    Float64(_value(m, text))
+end
+
+"""
 M_.endo_histval and M_.exo_histval as the histval block and dynamic_set_auxiliary_series build them.
 Variables the block does not mention are 0 in period 0 (not their steady state).
 """
@@ -794,37 +809,55 @@ function _pf_histval!(m::Model, ws::PFWorkspace, st)
     L = Int(get(info, "orig_maximum_lag_with_diffs_expanded", get(info, "orig_maximum_lag", 1)))
     info["maximum_lag"] == 0 && return                   # M_.endo_histval has no column: ignored by Dynare
     L < 1 && return
-    series = Dict{String,Vector{Float64}}(v => zeros(L) for v in vcat(orig_endo_names(m), m.exo_names))     # dates -L+1 .. 0
+    series = Dict{String,Vector{Float64}}(v => zeros(L) for v in vcat(orig_endo_names(m), m.exo_names, exo_det_names(m)))     # dates -L+1 .. 0
     for d in get_or(st, "vals", [])
         lag = Int(_numval(d["lag"]))
-        -L < lag <= 0 || throw(ModelError("histval: $(d["name"])($lag) is outside the lags of the model"))
+        lag <= 0 || throw(ModelError("histval: $(d["name"])($lag): the period must be 0 or negative"))
+        lag > -L || continue                                      # before the lags of the model: without effect in Dynare
         haskey(series, d["name"]) && (series[d["name"]][L+lag] = Float64(_value(m, d["value"])))
     end
     defs = Dict{Any,Any}(get(eq, "lhs", nothing) => get(eq, "rhs", nothing) for eq in get_or(m.raw, "model", []) if eq isa AbstractDict)
+    todo = Any[]
     for a in get_or(m.raw, "aux_vars", [])
         name = m.endo_names[Int(a["endo_index"])]
-        mo = match(_PF_SIMPLE_AUX, string(get(defs, name, "")))
-        if get(a, "type", -1) == 6
+        typ = get(a, "type", -1)
+        if typ == 6
             series[name] = zeros(L)      # a Lagrange multiplier has no history (0 in M_.endo_histval; evaluate_planner_objective ignores it)
             continue
         end
-        if get(a, "type", -1) in (0, 2) && !(mo !== nothing && haskey(series, mo.captures[1]))
-            series[name] = zeros(L)      # a lead auxiliary variable is never lagged: its period-0 value plays no role
-            continue
+        # var(log): the equation defines the original variable; the auxiliary one is its log
+        expr = typ == 7 ? get(a, "orig_expr", nothing) : get(defs, name, get(a, "orig_expr", nothing))
+        expr isa AbstractString || throw(ModelError("histval: the preprocessor gives no definition of the auxiliary variable $name"))
+        push!(todo, (name, String(expr)))
+    end
+    auxnames = Set(first.(todo))
+    while !isempty(todo)
+        left = empty(todo)
+        for (name, expr) in todo
+            if any(mt -> mt.match in auxnames && !haskey(series, mt.match), eachmatch(r"[A-Za-z_]\w*", expr))
+                push!(left, (name, expr))                         # defined from an auxiliary variable that comes later in the list
+                continue
+            end
+            series[name] = Float64[_aux_definition_value(m, expr, series, t, L) for t in 1:L]
         end
-        (get(a, "type", -1) in (0, 1, 2, 3) && mo !== nothing && haskey(series, mo.captures[1])) ||
-            throw(ModelError("histval with the auxiliary variable $name = $(get(defs, name, nothing)) is not supported"))
-        src, shift = series[mo.captures[1]], mo.captures[2] === nothing ? 0 : parse(Int, mo.captures[2])
-        out = fill(NaN, L)
-        for t in 1:L
-            1 <= t + shift <= L && (out[t] = src[t+shift])
-        end
-        series[name] = out
+        length(left) == length(todo) && throw(ModelError("histval: the auxiliary variable $(first(left)[1]) cannot be built from its definition"))
+        todo = left
     end
     h = Float64[series[v][end] for v in m.endo_names]
     ws.endo_histval = replace(h, NaN => 0.0)
     ws.exo_histval = Float64[series[v][end] for v in m.exo_names]
     nothing
+end
+
+"M_.endo_histval and M_.exo_histval of the last histval block executed (each block starts afresh), or nothing without one."
+function _histval_state(m::Model)
+    sts = executed(m)
+    k = findlast(st -> get(st, "statementName", "") == "histval", sts)
+    k === nothing && return nothing
+    ws = PFWorkspace(copy(m.params), zeros(m.n_endo), zeros(m.n_exo), nothing, nothing, Tuple{Int,Int,Int,Float64,String}[],
+                     Dict{String,Any}[], Dict{String,Any}[], nothing, nothing, false, false, false)
+    _pf_histval!(m, ws, sts[k])
+    ws.endo_histval === nothing ? nothing : (endo=ws.endo_histval, exo=ws.exo_histval)
 end
 
 "make_ex_.m and make_y_.m: oo_.endo_simul (n x rows) and oo_.exo_simul transposed (n_exo x rows)."
@@ -1045,8 +1078,11 @@ function _pf_lu_solve(A::SparseMatrixCSC, b::AbstractVector, pat=nothing)
         else
             F = lu(A; check=false)
         end
-        issuccess(F) || return fill(NaN, length(b))
-        return F \ b
+        x = issuccess(F) ? F \ b : fill(NaN, length(b))
+        all(isfinite, x) && return x
+        # singular: Octave's backslash returns a least-squares solution after its warning, which solves a consistent system (a redundant equation)
+        (osparse_available() && size(A, 1) == size(A, 2) && all(isfinite, A.nzval) && all(isfinite, b)) || return x
+        return osparse_mldivide(A, b)
     catch e
         e isa LinearAlgebra.SingularException || e isa LinearAlgebra.LAPACKException || e isa ArgumentError || rethrow()
         return fill(NaN, length(b))
@@ -1208,7 +1244,9 @@ function _pf_lin_solve_robust(A::SparseMatrixCSC, b::AbstractVector, allow_nonfi
     x = clean(x)
     old_r < relres(x) && (x = old_x)
     old_x, old_r = x, relres(x)
-    x = clean(pinv(Matrix(A)) * b)
+    D = Matrix(A)
+    all(isfinite, D) && all(isfinite, b) || return x           # a Newton step went to NaN or Inf: the step fails, the homotopy goes on
+    x = clean(pinv(D) * b)
     old_r < relres(x) && (x = old_x)
     x
 end
@@ -1372,7 +1410,17 @@ function _pf_sim1_linear(m::Model, P::PFStacked, endo, exo, periods, ss, xss, pa
     if cp !== nothing
         A = _pf_cp_substitute(m, P, A, repeat(ss, 1, periods), ss, ss, repeat(xss, 1, periods), cp, J)
     end
-    mdy = reshape(_pf_lu_solve(A, res), n, periods)
+    if Int(get(o, "stack_solve_algo", 0)) == 7
+        # solve_stacked_linear_problem.m: dynare_solve with solve_algo, dynatol.f, dynatol.x and simul.maxit on the linear stacked system
+        (!nocheck && maximum(abs, d1) > 1e-12) && throw(PerfectForesightError("Jacobian is not evaluated at the steady state!"))
+        z, ok = _dynare_solve(z -> residuals(reshape(z, n, periods)), z -> A, vec(copy(Y)); tolf=o["dynatol.f"], tolx=o["dynatol.x"], maxit=o["simul.maxit"],
+                              algo=Int(get(o, "solve_algo", 4)), rng=dynare_rng(m), bugs=_model_replicate_bugs(m), warn=msg -> warn_once(m, msg), ilu=_steady_ilu(m))
+        Y = reshape(z, n, periods)
+        out = copy(endo)
+        out[:, lag+1:lag+periods] .= Y .+ ss
+        return out, ok && all(isfinite, Y), _pf_norm_inf(residuals(Y)), 0
+    end
+    mdy = reshape(octave_exact() && osparse_available() ? osparse_mldivide(A, res) : _pf_lu_solve(A, res), n, periods)
     Y = Y .- mdy
     if cp !== nothing
         for p in 1:periods
@@ -2158,6 +2206,12 @@ end
 function _pf_solve(s::PFSim, periods::Int)
     m, o, lag, lead = s.m, s.o, s.lag, s.lead
     _pf_check_homotopy_options(o)
+    if _pf_cp_active(s.cp)
+        for c in s.cp, j in c.endo_ids
+            m.exo_names[j] in o["simul.homotopy_exclude_varexo"] && throw(PerfectForesightError("Exogenous $(m.exo_names[j]) cannot be in the homotopy_exclude_varexo option and a " *
+                "perfect_foresight_controlled_paths or shock_paths+exogenize block at the same time"))
+        end
+    end
     rows = lag + periods + lead
     (size(s.endo) == (m.n_endo, rows) && size(s.exo) == (m.n_exo, rows)) ||
         throw(ArgumentError("endo and exo must have $rows columns (maximum_lag + periods + maximum_lead)"))

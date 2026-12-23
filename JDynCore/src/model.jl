@@ -657,7 +657,7 @@ function Model(json_dir::AbstractString; functions=Dict{String,Any}(), steady_st
     m = Model(json_dir, mod_dir, name, raw, endo, exo, par,
               Dict(v => i for (i, v) in enumerate(endo)), Dict(v => i for (i, v) in enumerate(exo)),
               Dict(v => i for (i, v) in enumerate(par)), n, length(exo), lead_lag, info,
-              String.(get_or(raw, "varobs", String[])), collect(Any, get_or(raw, "statements", [])), fns,
+              String.(get_or(raw, "varobs", String[])), _expand_simul(get_or(raw, "statements", [])), fns,
               fnames, mfuns, ssm, isempty(mfuns), isfile(ssfile) ? ssfile : nothing, steady_state_fn,
               fill(NaN, length(par)), Dict{String,Float64}(), Dict{String,Float64}(), Tuple{Int,Int,Int,Float64}[],
               zeros(length(exo), length(exo)), Dict{String,Float64}(), Any[], Dict{String,Any}(), MStruct(), Any[],
@@ -710,6 +710,7 @@ function _read_modfile_json_text(path)
     text = replace(text, r"\"(lower_bound|upper_bound)\":\s*\((-[^)\"]*)\)" => s"\"\1\": \"\2\"")
     text = replace(text, r"\\(.)" => m -> (m[2] in "\"\\/bfnrtu") ? m : "\\\\" * m[2:2])
     text = replace(text, r"(\"period2\"\s*:\s*\"[^\"\n]*\")\"" => s"\1")
+    text = replace(text, r"(\"period2\"\s*:\s*-?\d+)\"" => s"\1")            # shock_paths with integer periods
     text = replace(text, r"(\"name\":\s*\"[^\"\n]*\")(\"prior\":)" => s"\1, \2")
     text = replace(text, r"(\"exo\d\":\s*)([A-Za-z_]\w*\")" => s"\1\"\2")
     text = replace(text, r"(\"[\w.]*colormap\":\s*)([A-Za-z_]\w*)(?=\s*[,}])" => s"\1\"\2\"")
@@ -924,6 +925,22 @@ function _dynamic_sparse_derivs(m::Model, order::Int, yy, x=nothing, params=noth
 end
 
 # ---------------------------------------------------------------------- statements
+"`simul(...)`, the old command: the preprocessor's driver runs perfect_foresight_setup and perfect_foresight_solver with its options."
+function _expand_simul(statements)
+    out = Any[]
+    for st in statements
+        if st isa AbstractDict && get(st, "statementName", "") == "simul"
+            o = get_or(st, "options", Dict{String,Any}())
+            setup = Dict{String,Any}(k => v for (k, v) in o if k in ("periods", "datafile"))
+            push!(out, Dict{String,Any}("statementName" => "perfect_foresight_setup", "options" => setup))
+            push!(out, Dict{String,Any}("statementName" => "perfect_foresight_solver", "options" => Dict{String,Any}(k => v for (k, v) in o if !haskey(setup, k))))
+        else
+            push!(out, st)
+        end
+    end
+    out
+end
+
 """
 The Dynare statements of the .mod file executed so far, in the order of execution (all of them once the file has run). Dynare's driver runs the
 file line by line: a command sees the blocks above it, never those below, and a block's expressions have the values of the moment the block ran.

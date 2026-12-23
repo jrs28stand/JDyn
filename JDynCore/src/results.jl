@@ -977,6 +977,9 @@ function perfect_foresight_solver!(ws::DynareWorkspace; raise_on_failure::Bool=t
     for (name, key) in PF_SOLVER_KEYS
         haskey(flat, key) && (kw[Symbol(name)] = flat[key])
     end
+    for name in ("endval_steady", "endval_steady_nocheck")       # options_.simul.*, set by the setup statement or a MATLAB line
+        haskey(flat, "simul." * name) && (kw[Symbol(name)] = flat["simul." * name])
+    end
     r = perfect_foresight(m; periods=T, exo=Matrix{Float64}(oo.exo_simul),
                           y_init=lag > 0 ? E[:, 1:lag] : nothing, y_term=lead > 0 ? E[:, lag+T+1:end] : nothing,
                           guess=E[:, lag+1:lag+T], raise_on_failure=raise_on_failure, _state=_pf_live(ws, m), kw...)
@@ -994,6 +997,8 @@ function _store_pf!(ws, r)
     ds.status = r.status
     ds.iterations = Float64(r.iterations)
     ds.error = r.max_residual
+    ds.homotopy_completion_share = Float64(r.homotopy_completion_share)
+    ds.homotopy_iterations = Float64(r.homotopy_iterations)
     _pf_store_sims!(ds, merge(Dict{String,Any}(k => v for (k, v) in r.info if k in ("sim1", "sim2")),
                              Dict{String,Any}("linearization" => r.homotopy_linearization, "marginal" => r.homotopy_marginal_linearization)))
     oo.deterministic_simulation = ds
@@ -1612,14 +1617,11 @@ end
 
 "M_.endo_histval from the histval block (Dynare: unset values are 0), as stoch_simul starts from it."
 function _histval!(ws)
-    h = try
-        is_ramsey(ws.model) ? _op_histval_vector(ws.model) : _pf_replay(ws.model, nothing, nothing, (), ()).endo_histval
-    catch e
-        e isa Union{ModelError,PerfectForesightError,SteadyStateError,ArgumentError} || rethrow()
-        warn_once(ws.model, "histval could not be evaluated for M_.endo_histval ($(sprint(showerror, e)))")
-        nothing
-    end
-    h === nothing || (ws.M_.endo_histval = _col(h))
+    h = _histval_state(ws.model)
+    h === nothing && return
+    ws.M_.endo_histval = _col(h.endo)
+    ws.M_.exo_histval = _col(h.exo)
+    nothing
 end
 
 """

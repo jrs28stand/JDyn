@@ -676,7 +676,7 @@ function _dynare_solve(fun, jac, x0::Vector{Float64}; tolf, tolx, maxit, rng=Ran
         x, errorflag = _dynare_trust_region(fun, jac, x, collect(1:nn), collect(1:nn); tolf=tolf, tolx=tolx, maxiter=maxit, factor=factor, sparsejac=jacflag)
         return x, !errorflag, collect(1:nn), collect(1:nn), errorflag ? :failed : :none
     elseif algo == 13 || algo == 14
-        x, errorflag, _ = _block_trust_region(fun, jac, x, fvec, fjac; tolf=tolf, tolx=tolx, maxit=maxit, factor=factor, decompose=algo == 13)
+        x, errorflag, _ = _block_trust_region(fun, z -> Matrix{Float64}(jac(z)), x, fvec, Matrix{Float64}(fjac); tolf=tolf, tolx=tolx, maxit=maxit, factor=factor, decompose=algo == 13)
         return x, !errorflag, collect(1:nn), collect(1:nn), errorflag ? :failed : :none
     end
     j1, j2, r, s = dmperm(fjac)

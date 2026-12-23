@@ -5,7 +5,15 @@
 # statement: the model enters as a function `dynamicmodel(it)` of the period (the model's own functions, or Dynare's bytecode MEX file
 # with `options_.bytecode`). In Octave mode (`octave_exact()`) the dense `\` and the products are Octave's (src/reflapack.jl).
 
-_lbj_solve(A::AbstractMatrix{Float64}, B::AbstractMatrix{Float64}) = octave_exact() ? omldivide(A, B) : A \ B
+function _lbj_solve(A::AbstractMatrix{Float64}, B::AbstractMatrix{Float64})
+    octave_exact() && return omldivide(A, B)
+    try
+        return A \ B
+    catch e
+        e isa LinearAlgebra.SingularException || rethrow()
+        return omldivide(A, B)                    # singular: the least-squares solution MATLAB and Octave return after their warning
+    end
+end
 _lbj_mul(A::AbstractMatrix{Float64}, B::AbstractMatrix{Float64}) = octave_exact() ? omtimes(A, B) : A * B
 
 "back_subst_lbj.m (`iyf`: the variables with a lead, 1-based); returns `dy` (`ny x periods`)."

@@ -129,7 +129,7 @@ function _histval_dseries(ws)
     h = Float64.(vec(h))
     eh = get(ws.M_, "exo_histval", nothing)
     if !(eh isa AbstractMatrix && size(eh) == (m.n_exo, 1))
-        eh = try _pf_replay(m, nothing, nothing, (), ()).exo_histval catch; nothing end
+        eh = (hs = _histval_state(m); hs === nothing ? nothing : hs.exo)
     end
     xh = eh === nothing ? zeros(m.n_exo) : Float64.(vec(eh))
     L = Int(get(m.info, "orig_maximum_lag", get(m.info, "maximum_lag", 1)))

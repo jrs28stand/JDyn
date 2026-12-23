@@ -1,0 +1,14 @@
+var(log) k c; var y z;
+varexo e;
+parameters alp bet del rho siz; alp=0.33; bet=0.99; del=0.025; rho=0.95; siz=0.01;
+model;
+1/c=bet/c(+1)*(alp*exp(z(+1))*k^(alp-1)+1-del);
+c+k=exp(z)*k(-1)^alp+(1-del)*k(-1);
+y=exp(z)*k(-1)^alp;
+z=rho*z(-1)+siz*e;
+end;
+initval; y=3; k=28; c=2.3; z=0; end;
+steady; 
+shocks; var e; stderr 1; end;
+histval; k(0)=25; c(0)=2.2; z(0)=0.01; end;
+extended_path(periods=10);

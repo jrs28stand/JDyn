@@ -572,14 +572,7 @@ end
 M_.endo_histval as the histval block builds it (unset variables are 0), or nothing without histval. Built from the block alone: a
 Ramsey model's steady state cannot be computed where the block stands (the planner is declared after it).
 """
-function _op_histval_vector(m::Model)
-    sts = _statements(m, "histval")
-    isempty(sts) && return nothing
-    ws = PFWorkspace(copy(m.params), zeros(m.n_endo), zeros(m.n_exo), nothing, nothing, Tuple{Int,Int,Int,Float64,String}[],
-                     Dict{String,Any}[], Dict{String,Any}[], nothing, nothing, false, false, false)
-    _pf_histval!(m, ws, sts[end])
-    ws.endo_histval
-end
+_op_histval_vector(m::Model) = (h = _histval_state(m); h === nothing ? nothing : h.endo)
 
 """
 `planner-objective-det-shocks-empty-exo-simul`: get_initial_state tests `all(oo_.exo_simul(1,:)==0)` before it reads M_.det_shocks, and oo_.exo_simul is 0x0 until a
