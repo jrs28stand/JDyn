@@ -7,7 +7,7 @@ function probe(mod, out)
     cd(dirname(abspath(mod)))
     JDyn.JDynCore._PP_TIMER[] = 0.0
     res = @timed try
-        Logging.with_logger(() -> Base.invokelatest(JDyn.dynare, mod; kw...), Logging.NullLogger()); "ok"
+        Base.invokelatest(JDyn.dynare, mod; kw...); "ok"             # with the usual logger: printing the first warning is part of a cold call
     catch e
         first(sprint(showerror, e), 300)
     end
