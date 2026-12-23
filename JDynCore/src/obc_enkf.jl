@@ -313,9 +313,10 @@ struct LinearTransition <: _SFTransition
     R::Matrix{Float64}
     root0::Matrix{Float64}
     obs_rows::Vector{Int}
+    # an inner constructor only: the default one would take P0 for its own square root
+    LinearTransition(T::AbstractMatrix, R::AbstractMatrix, P0::AbstractMatrix, obs_rows) =
+        new(Matrix{Float64}(T), Matrix{Float64}(R), _sf_sym_root(P0), collect(Int, obs_rows))
 end
-LinearTransition(T::AbstractMatrix, R::AbstractMatrix, P0::AbstractMatrix, obs_rows) =
-    LinearTransition(Matrix{Float64}(T), Matrix{Float64}(R), _sf_sym_root(P0), collect(Int, obs_rows))
 sf_dim(tr::LinearTransition) = size(tr.T, 1)
 sf_initial(tr::LinearTransition, d::SFDraws) = tr.root0 * draws_initial(d, sf_dim(tr))
 sf_step(tr::LinearTransition, X, U) = (tr.T * X .+ tr.R * U, falses(size(U, 2), 0), falses(size(U, 2)))

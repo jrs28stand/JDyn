@@ -37,6 +37,14 @@ function _sim_native(m::Model)
     out
 end
 
+# whether obc_filter (keyword, live override or native line) selects a simulation filter
+function _sim_filter_selected(m::Model, live::Dict{String,Any}, kw::Dict{String,Any})
+    v = get(kw, "obc_filter", nothing)
+    v === nothing && (v = get(live, "obc_filter", nothing))
+    v === nothing && (v = get(_sim_native(m), "obc_filter", nothing))
+    v !== nothing && _obc_filter_value(v) in _SIM_FILTERS
+end
+
 """
 The choice of the likelihood filter and the settings of the simulation filters, from keywords (`kw`), the `obc_*` entries of
 `occbin=Dict(...)` (`live`) and the .mod file's lines, in that order of precedence. Returns `(filter, ObcSimSettings or nothing)`.
@@ -375,12 +383,11 @@ function _sim_smooth_problem(est::Estimation, theta::AbstractVector, Q, H)
     all(A -> all(isfinite, A), (ghx, ghu, ghxx, ghxu, ghuu, ghs2)) || throw(_SimReject("the decision rule contains NaN or Inf"))
     _sim_stationary(ghx[sv, :]) || throw(_SimReject(_SIM_NO_UNIT_ROOT))
     P0 = isempty(sv) ? zeros(0, 0) : _obc_lyapunov(ghx[sv, :], ghu[sv, :] * Q * ghu[sv, :]')
-    tr = SecondOrderTransition(ghx, ghu, ghxx, ghxu, ghuu, ghs2, sv, Matrix{Float64}(Q), Vector{Int}(est.obs_decl), (P0 .+ P0') ./ 2, 200)
+    tr = SecondOrderTransition(ghx, ghu, ghxx, ghxu, ghuu, ghs2, sv, Matrix{Float64}(Q), 2 * length(ys) .+ est.obs_decl, (P0 .+ P0') ./ 2, 200)
     ys = Vector{Float64}(ys)
     tr, permutedims(est.data) .- ys[est.obs_decl], H, Q, ys
 end
 
-# `obs_rows` of the smooth transition: the observed variables in the `total` block
 function _sim_run_smooth_model(est::Estimation, theta::AbstractVector; store::Bool=false)
     Q, H = covariances(est, theta)
     s::EnKFSettings = est.options["enkf"]
@@ -393,8 +400,7 @@ function _sim_run_smooth_model(est::Estimation, theta::AbstractVector; store::Bo
     end
     draws = get!(() -> FilterDraws(s), est.options, "enkf_draws")
     res = try
-        enkf_filter(tr, Y, H, Q, s; draws=draws, presample=Int(est.options["presample"]), store=store,
-                    obs_rows=2 * length(ys) .+ est.obs_decl)
+        enkf_filter(tr, Y, H, Q, s; draws=draws, presample=Int(est.options["presample"]), store=store)
     catch e
         e isa EnKFError && throw(_SimReject("ensemble Kalman filter: $(e.msg)"))
         rethrow()

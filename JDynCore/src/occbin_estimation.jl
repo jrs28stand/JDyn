@@ -20,7 +20,7 @@ function _setup_occbin!(est::Estimation, overrides; obc=NamedTuple(), sim=Dict{S
     o = est.options
     overrides, live_obc = _split_obc_overrides(overrides)          # obc_method, obc_horizon, obc_selection in `occbin=Dict(...)` (src/obc_filter.jl)
     oc = occbin_filter_options(m, overrides; what="OccBin estimation")
-    st = _obc_est_settings(m, live_obc; obc...)
+    st = _obc_est_settings(m, live_obc; obc..., sim_filter=_sim_filter_selected(m, live_obc, sim))
     filt, st.sim = _sim_est_settings(m, live_obc, sim, st)          # obc_filter and its options (src/obc_sim_estimation.jl)
     if filt != :default
         oc["likelihood.inversion_filter"] = filt == :inversion

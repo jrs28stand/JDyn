@@ -78,3 +78,53 @@ function with_native(lines; file=NKM_FILE)
         JDyn.load(joinpath(d, "native.mod"))
     end
 end
+
+"""
+The exact likelihood of `nk_occ.mod` (one shock: the observables are a function of the exogenous state alone), a sequence
+of one-dimensional integrals on a grid. The port of `_exact` of pydyn's tests/test_obc_pf.py.
+"""
+function exact_nk(tr, rows, Y, R; sig=0.006, G=2001, width=8, rho=0.8)
+    sda = sig / sqrt(1 - rho^2)
+    a = collect(range(-width, width, G)) .* sda
+    d = a[2] - a[1]
+    g = JDyn.sf_step(tr, zeros(JDyn.sf_dim(tr), G), reshape(a ./ sig, 1, G))[1][rows, :]
+    f = exp.(-0.5 .* (a ./ sda) .^ 2) ./ sda ./ sqrt(2pi)
+    K = [exp(-0.5 * ((a[i] - rho * a[j]) / sig)^2) / sig / sqrt(2pi) * d for i in 1:G, j in 1:G]
+    ll = 0.0
+    for t in 1:size(Y, 2)
+        f = K * f
+        o = findall(isfinite, view(Y, :, t))
+        isempty(o) && continue
+        v = diag(R)[o]
+        lp = [-0.5 * sum((Y[o[k], t] - g[o[k], i])^2 / v[k] for k in eachindex(o)) - 0.5 * sum(log.(2pi .* v)) for i in 1:G]
+        mx = maximum(lp)
+        f .*= exp.(lp .- mx)
+        z = sum(f) * d
+        f ./= z
+        ll += mx + log(z)
+    end
+    ll
+end
+
+"Data simulated from a transition with one shock: `(Y, R, binding)`, measurement error `me` times the variance."
+function simulate_transition(tr, rows, seed, T, me; burn=50)
+    rng = Xoshiro(seed)
+    X = zeros(JDyn.sf_dim(tr), 1)
+    Y, B = zeros(length(rows), T), falses(T)
+    for t in 1:burn+T
+        X, flags, _ = JDyn.sf_step(tr, X, fill(randn(rng), 1, 1))
+        t > burn && (Y[:, t-burn] = X[rows, 1]; B[t-burn] = flags[1, 1])
+    end
+    v = [sum(abs2, Y[j, :] .- sum(Y[j, :]) / T) / T for j in 1:length(rows)]
+    Y .+ sqrt.(me .* v) .* randn(rng, length(rows), T), Matrix(Diagonal(me .* v)), B
+end
+
+"The message of the error that `f` throws (\"\" when it does not)."
+function errmsg(f)
+    try
+        with_logger(f, NullLogger())
+    catch e
+        return sprint(showerror, e)
+    end
+    ""
+end

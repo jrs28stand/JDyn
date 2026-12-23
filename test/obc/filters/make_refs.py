@@ -151,6 +151,44 @@ for tag, kw, d_ in cases:
         out[key] = new
 savemat(OUT / "nkm.mat", out, do_compression=True)
 
+# ------------------------------------------------------------------------- filter_algorithm = enkf, smooth second order
+from pydyn import estimation, enkf_estimation as ee                                                      # noqa: E402
+from pydyn.nonlinear_estimation import NonlinearEstimation                                                # noqa: E402
+
+rbc = load(REF / "nl_rbc.mod")
+shutil.copy(REF / "nl_rbc_data.m", Path(tempfile.gettempdir()) / "nl_rbc_data.m")
+table = estimation.read_m_data(Path(tempfile.gettempdir()) / "nl_rbc_data.m")
+Y = np.column_stack([table[v] for v in rbc.varobs]).astype(float)[:30]
+
+
+def rbc_est(Y):
+    e = NonlinearEstimation(rbc, data={v: Y[:, j] for j, v in enumerate(rbc.varobs)}, nobs=30, first_obs=1,
+                            filter_algorithm="enkf", enkf_members=60)
+    th = np.array(e.x0)
+    for v in rbc.varobs:
+        th[list(e.names).index(f"stderr {v}")] = 0.01
+    return e, th
+
+
+e, th = rbc_est(Y)
+tr, _, H, Q, ys = ee.smooth_problem(e, th)
+obs = np.array([rbc._ie[v] for v in rbc.varobs])
+rng = np.random.default_rng(0)
+x = tr.initial(en.Draws(en.settings(dict(members=20), "")))[:, :1]
+for t in range(30):
+    x, _ = tr.step(x, en.sym_root(Q) @ rng.standard_normal((1, 1)))
+    Y[t] = tr.total(x)[obs, 0] + ys[obs] + 0.01 * rng.standard_normal(len(obs))
+Y[::3, 1] = np.nan
+Y[7] = np.nan
+e, th = rbc_est(Y)
+tr, Yd, H, Q, ys = ee.smooth_problem(e, th)
+ll = e.log_likelihood(th)
+sm = e.smoother(th)
+ns, k = len(tr.ist), tr.n_exo
+savemat(OUT / "rbc.mat", dict(Y=Y, theta=th, loglik=ll, smoothed=sm.smoothed, shocks=sm.shocks,
+                              draws=enkf_draws(e, 30, k, len(rbc.varobs), ns, k, 200)), do_compression=True)
+print("rbc", ll, (OUT / "rbc.mat").stat().st_size)
+
 for f in ("pf_nk.mat", "nkm.mat"):
     print(f, (OUT / f).stat().st_size)
 for k_, v in nkout.items():

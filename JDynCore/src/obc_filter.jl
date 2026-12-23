@@ -550,7 +550,8 @@ function _split_obc_overrides(overrides)
 end
 
 "Settings from keywords, the live overrides and the native `options_.occbin.obc_*` lines of the .mod file (in that order of precedence)."
-function _obc_est_settings(m::Model, live::Dict{String,Any}; method=nothing, horizon=nothing, selection=nothing, milp_time_limit=nothing, horizon_max=nothing, formulation=nothing)
+function _obc_est_settings(m::Model, live::Dict{String,Any}; method=nothing, horizon=nothing, selection=nothing, milp_time_limit=nothing, horizon_max=nothing, formulation=nothing,
+                           sim_filter::Bool=false)
     native = Dict{String,Any}()
     o = get(m.matlab_options, "occbin", nothing)
     if o isa MStruct
@@ -566,7 +567,7 @@ function _obc_est_settings(m::Model, live::Dict{String,Any}; method=nothing, hor
     sel = sel === nothing ? :occbin : _obc_selection(sel)
     meth in (:occbin, :news, :minnorm) || throw(ArgumentError("unknown obc_method $meth"))
     meth, sel = _obc_canonical(meth, sel)
-    if meth != :occbin && o isa MStruct &&
+    if meth != :occbin && !sim_filter && o isa MStruct &&       # (the simulation filters use or refuse them themselves)
        (haskey(o, "obc_linearisation") && _obc_linearisation(o["obc_linearisation"]) != :steady_state ||
         haskey(o, "obc_pruning") && _obc_pruning(o["obc_pruning"]) != :dynare)
         throw(ArgumentError("options_.occbin.obc_linearisation / obc_pruning are simulation options (simulate, occbin_solver): the inversion " *
