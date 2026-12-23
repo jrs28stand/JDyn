@@ -240,6 +240,8 @@ csolve.m (Sims): Newton steps with backtracking on sum(|f|). `gradfun(x)` return
 success. The random search (when no progress is made) draws from `rng`.
 """
 function csolve(fun, x0::AbstractVector, gradfun, crit, itmax; rng=Random.default_rng(), randfun=nothing)
+    fun isa _Fn && (gradfun === nothing || gradfun isa _Fn) ||
+        return csolve(_ResFn(fun), x0, gradfun === nothing ? nothing : _Fn{Any}(gradfun), crit, itmax; rng=rng, randfun=randfun)
     delta, alpha = 1e-6, 1e-3
     x = Vector{Float64}(x0)
     nv = length(x)

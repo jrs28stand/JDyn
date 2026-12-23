@@ -549,6 +549,20 @@ function _dogleg_octave(r::Matrix{Float64}, b::Vector{Float64}, d::Vector{Float6
 end
 rcond_ok(F, r) = (c = try; 1 / cond(r, 1); catch; 0.0; end; c > eps())
 
+"""
+A function given to a solver, behind one type for all of them. A solver is compiled again for every type of its arguments, and every closure has
+a type of its own: with the closures behind this, one compilation (at install) serves every caller. `R` is what the function returns.
+"""
+struct _Fn{R} <: Function
+    f::Any
+end
+const _JacMat = Union{Matrix{Float64},SparseMatrixCSC{Float64,Int}}
+const _ResFn = _Fn{Vector{Float64}}
+const _JacFn = _Fn{_JacMat}
+(g::_Fn{Any})(x) = g.f(x)
+(g::_ResFn)(x) = convert(Vector{Float64}, g.f(x))::Vector{Float64}
+(g::_JacFn)(x) = (J = g.f(x); (J isa _JacMat ? J : J isa SparseMatrixCSC ? SparseMatrixCSC{Float64,Int}(J) : Matrix{Float64}(J))::_JacMat)
+
 "`fun(x)[rows]` and `jac(x)[rows, cols]`; a stacked system evaluates only the periods of the block (src/perfect_foresight.jl)."
 _eval_rows(fun, x, rows) = fun(x)[rows]
 _eval_block(jac, x, rows, cols) = jac(x)[rows, cols]
@@ -663,6 +677,9 @@ the block's own columns by default, Dynare's with `bugs`).
 """
 function _dynare_solve(fun, jac, x0::Vector{Float64}; tolf, tolx, maxit, rng=Random.default_rng(), jacflag::Bool=true, algo::Int=4, factor::Float64=1.0, bugs::Bool=false,
                        warn=nothing, ilu=("ilutp", 1e-10), fsolve_options=nothing)
+    fun isa Function && !(fun isa _Fn) &&
+        return _dynare_solve(_ResFn(fun), _JacFn(jac), x0; tolf=Float64(tolf), tolx=Float64(tolx), maxit=maxit, rng=rng, jacflag=jacflag, algo=algo, factor=factor, bugs=bugs,
+                             warn=warn === nothing ? nothing : _Fn{Any}(warn), ilu=ilu, fsolve_options=fsolve_options)
     x = copy(x0)
     nn = length(x)
     _pftrace(() -> "DS in algo=$algo maxit=$maxit tolf=$(_pfhex(tolf)) tolx=$(_pfhex(tolx)) x=$(_pfhex(x))")
