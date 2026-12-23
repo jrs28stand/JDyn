@@ -63,6 +63,9 @@ smoother, filtered variables or forecasts (\"Particle Smoothers are not yet impl
 without a mode search.
 """
 function _check_nonlinear_options!(est::Estimation; smoother=false, filtered=false, forecast=0, mh=false)
+    smoother && haskey(est.options, "enkf") &&
+        throw(EstimationError("estimation: the `smoother` option is not available with filter_algorithm = enkf; " *
+                              "the ensemble smoother is enkf_smoother_result(est, theta)"))
     smoother && throw(EstimationError("Estimation:: Particle Smoothers are not yet implemented."))
     filtered && throw(EstimationError("estimation: filtered_vars / filter_step_ahead with a nonlinear filter: Particle Smoothers are not yet implemented."))
     forecast > 0 && throw(EstimationError("estimation: forecast with a nonlinear filter needs a smoother, which Dynare does not have for particle filters"))
@@ -486,12 +489,21 @@ end
     nonlinear_filter_likelihood(est, theta) -> (LIK, lik, rf)
 
 The filter alone at `theta` (no prior, no bounds): minus the log likelihood from period presample+1, the log density of
-every period and the reduced form used. Throws `EstimationError` when the point is rejected.
+every period and the reduced form used (`nothing` with `filter_algorithm = enkf`). Throws `EstimationError` when the point is rejected.
 """
 function nonlinear_filter_likelihood(est::Estimation, theta::AbstractVector)
     Int(est.options["order"]) >= 2 && haskey(est.options, "nl") || throw(EstimationError("not a nonlinear-filter estimation"))
     nl::NLSetup = est.options["nl"]
     theta = Float64.(theta)
+    if haskey(est.options, "enkf")                       # filter_algorithm = enkf has no particle reduced form
+        res = try
+            _sim_run_smooth_model(est, theta)
+        catch e
+            e isa _SimReject && throw(EstimationError(e.msg))
+            rethrow()
+        end
+        return res.LIK, res.lik, nothing
+    end
     Q, Hm = covariances(est, theta)
     rf = try
         _nl_reduced_form(est, theta, Q, Hm)
@@ -598,7 +610,7 @@ function _particle_struct(po::ParticleOptions)
     P.mixture_measurement_shocks = Float64(po.mixture_measurement_shocks)
     P.cpf_weights_method = flags(["amisanotristani", "murrayjonesparslow"], po.cpf_weights)
     P.particle_filter_options = ""
-    P.algorithm = _PARTICLE_ALGORITHMS[po.filter_algorithm]
+    P.algorithm = get(_PARTICLE_ALGORITHMS, po.filter_algorithm, "Ensemble Kalman Filter")          # enkf is not Dynare's
     P
 end
 

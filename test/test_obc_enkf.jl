@@ -239,6 +239,8 @@ end
     e = mk(; enkf_members=60)
     a = JDyn.log_likelihood(e, th)
     @test a == JDyn.log_likelihood(e, th)
+    LIK, lik, _ = JDyn.nonlinear_filter_likelihood(e, th)
+    @test -LIK ≈ a && sum(JDyn.log_likelihood_contributions(e, th)) ≈ a
     Q, H = JDyn.covariances(e, th)
     tr, Yd, H, Q, ys = JDyn._sim_smooth_problem(e, th, Q, H)
     s = JDyn.enkf_settings(Dict{String,Any}("members" => 60), "")
@@ -253,6 +255,15 @@ end
     @test isfinite(JDyn.log_likelihood(f, th)) && JDyn.log_likelihood_contributions(f, th)[8] == 0
     @test isfinite(sum(JDyn.enkf_smoother_result(f, th).smoothed))
     @test occursin("enkf_members", errmsg(() -> mk(; filter_algorithm="sis", enkf_members=10)))
+    # the .mod file routes: estimation(..., filter_algorithm=enkf) and options_.particle.enkf
+    for (pre, extra) in (("", "filter_algorithm=enkf, "), ("options_.particle.enkf = true;\n", ""))
+        d = mktempdir()
+        src = replace(read(nl, String), "estimation(order=2, " => pre * "estimation(" * extra * "order=2, ")
+        cp(joinpath(@__DIR__, "ref_nonlinear", "nl_rbc_data.m"), joinpath(d, "nl_rbc_data.m"))
+        write(joinpath(d, "run.mod"), src)
+        r = with_logger(() -> dynare(joinpath(d, "run.mod")), NullLogger())
+        @test haskey(r.oo_, "posterior_mode")
+    end
 end
 
 @testset "ensemble filter: simulation lines of the file are used" begin
