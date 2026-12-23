@@ -1,0 +1,7 @@
+{"steady_state_model": [{"lhs": "y", "rhs":"0"}
+,{"lhs": "p", "rhs":"0"}
+,{"lhs": "r", "rhs":"0"}
+,{"lhs": "a", "rhs":"0"}
+,{"lhs": "u", "rhs":"0"}
+,{"lhs": "yo", "rhs":"cy"}
+]}

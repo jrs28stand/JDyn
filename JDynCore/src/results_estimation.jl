@@ -333,7 +333,8 @@ function _store_dr_estimation!(oo::MStruct, m::Model, sol=nothing)
         ex = hasproperty(sol, :extra) ? sol.extra : (;)
         if haskey(ex, :gx)                        # the resolution's own QZ results (levels, as Dynare's dr)
             isempty(sol.eigenvalues) || (D.eigval = _eigcol(sol.eigenvalues))
-            D.sdim = Float64(ex.sdim); D.edim = Float64(ex.edim)
+            # cycle and logarithmic reduction leave no sdim and edim
+            get(ex, :reduced, false) || (D.sdim = Float64(ex.sdim); D.edim = Float64(ex.edim))
             if ex.backward
                 D.full_rank = 1.0
             else
