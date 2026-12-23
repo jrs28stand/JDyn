@@ -205,3 +205,28 @@ end
         @test z[2, end, :] ≈ d["p"] atol = 1e-8
     end
 end
+
+@testset "pydyn's review cases, user's mode (test/review/pydyn_est)" begin
+    # a chain reloaded with the same mh_drop uses the stored sub-draws; with another one it draws anew
+    same, ids = b4_run("pydyn_est", "reload_same")
+    @test !("reloaded-moments-old-drop" in ids)
+    rep, _ = b4_run("pydyn_est", "reload_same"; rep=true)
+    @test same.oo_.PosteriorTheoreticalMoments.dsge.covariance.Mean.x.x ≈ rep.oo_.PosteriorTheoreticalMoments.dsge.covariance.Mean.x.x rtol = 1e-6
+    _, ids = b4_run("pydyn_est", "reload_drop")
+    @test "reloaded-moments-old-drop" in ids
+    # p has no measurement error: its ordinary decomposition and 0 (pydyn's values; x's are Dynare's with x as the only observed variable)
+    ws, _ = b4_run("pydyn_est", "b_me")
+    @test ws.oo_.variance_decomposition_ME ≈ [9.51756753349469 71.13942835770067 14.896462226244655; 0.2591486707770103 100.30778816288874 0.0] rtol = 1e-7
+    # no code of Dynare reads updated_covariance: refused, but accepted in Octave mode (refs.mat)
+    @test_throws JC4.ModelError b4_run("pydyn_est", "updcov")
+    # a trend with an estimated parameter has no analytic score
+    work = b4_copy("pydyn_est", "ad_trend")
+    f = joinpath(work, "ad_trend.mod")
+    write(f, replace(read(f, String), "y (0.01)" => "y (a/100)"))
+    @test_throws JC4.AnalyticDerivationError b4_run("pydyn_est", "ad_trend"; work=work)
+    # estim_params_ may only be emptied
+    work = b4_copy("pydyn_est", "empty_estim")
+    f = joinpath(work, "empty_estim.mod")
+    write(f, replace(read(f, String), "estim_params_=[];" => "estim_params_=3;"))
+    @test_throws "replacing the global estim_params_" b4_run("pydyn_est", "empty_estim"; work=work)
+end
