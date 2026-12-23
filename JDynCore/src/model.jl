@@ -1038,7 +1038,7 @@ end
 
 const _STORED_KINDS = Set(["stoch_simul", "estimation", "occbin_solver", "estimated_params",
     "estimated_params_init", "estimated_params_remove", "varobs", "perfect_foresight_setup", "perfect_foresight_solver", "calib_smoother",
-    "shock_decomposition", "initial_condition_decomposition", "shock_groups", "observation_trends",
+    "shock_decomposition", "initial_condition_decomposition", "shock_groups", "observation_trends", "heteroskedastic_shocks",
     "estimated_params_bounds", "plot_shock_decomposition", "realtime_shock_decomposition",
     "squeeze_shock_decomposition", "init2shocks", "filter_initial_state",
     "perfect_foresight_with_expectation_errors_setup", "perfect_foresight_with_expectation_errors_solver",
