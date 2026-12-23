@@ -94,10 +94,21 @@ function _unseeded_draws_notice()
     @warn "gamma, beta, inverse gamma and Weibull draws are made with Distributions.jl's samplers: Dynare uses Octave's gamrnd, betarnd and wblrnd (randg, rande), whose generator it does not seed, so its draws cannot be reproduced either; the distribution is the same, the numbers are not Dynare's (replay a recording of Octave's draws, src/replay.jl, to reproduce a run)"
     nothing
 end
-_gamma_draw(rng, a::Real) = (_unseeded_draws_notice(); rand(rng, Distributions.Gamma(Float64(a), 1.0)))
-_beta_draw(rng, a::Real, b::Real) = (_unseeded_draws_notice(); rand(rng, Distributions.Beta(Float64(a), Float64(b))))
-_weibull_draw(rng, shape::Real, scale::Real) = (_unseeded_draws_notice(); rand(rng, Distributions.Weibull(Float64(shape), Float64(scale))))
-_exponential_draw(rng) = (_unseeded_draws_notice(); rand(rng, Distributions.Exponential(1.0)))
+# Distributions.jl takes 0.4 seconds to load and only these draws need it: it is loaded by the first of them. The samplers are then compiled
+# with its types known; a call goes through `invokelatest`, in the world after the load.
+const _SAMPLERS = Ref{Union{Nothing,NamedTuple{(:gamma, :beta, :weibull, :exponential),NTuple{4,Function}}}}(nothing)
+function _samplers()
+    s = _SAMPLERS[]
+    s === nothing || return s
+    D = Base.require(@__MODULE__, :Distributions)
+    of(f) = Base.invokelatest(getproperty, D, f)
+    mk(T, args) = Core.eval(@__MODULE__, :((rng, $(args...)) -> rand(rng, $(of(T))($(args...)))))
+    _SAMPLERS[] = (gamma=mk(:Gamma, (:a, :b)), beta=mk(:Beta, (:a, :b)), weibull=mk(:Weibull, (:a, :b)), exponential=mk(:Exponential, (:a,)))
+end
+_gamma_draw(rng, a::Real) = (_unseeded_draws_notice(); Base.invokelatest(_samplers().gamma, rng, Float64(a), 1.0)::Float64)
+_beta_draw(rng, a::Real, b::Real) = (_unseeded_draws_notice(); Base.invokelatest(_samplers().beta, rng, Float64(a), Float64(b))::Float64)
+_weibull_draw(rng, shape::Real, scale::Real) = (_unseeded_draws_notice(); Base.invokelatest(_samplers().weibull, rng, Float64(shape), Float64(scale))::Float64)
+_exponential_draw(rng) = (_unseeded_draws_notice(); Base.invokelatest(_samplers().exponential, rng, 1.0)::Float64)
 
 "Octave's `randg(a, sz, cls)` (`sz` `nothing` or a size tuple): the recording's numbers when one is active, else gamma numbers of a Julia generator."
 function replay_randg(a, sz=nothing, cls::String="double")

@@ -464,7 +464,7 @@ function _scale_file(est::Estimation, name::String)
     for b in (isabspath(name) ? [""] : [est.model.mod_dir, pwd()]), ext in ("", ".mat")
         p = isempty(b) ? name * ext : joinpath(b, name * ext)
         if isfile(p)
-            d = MAT.matread(p)
+            d = mat_read(p)
             haskey(d, "Scale") || throw(EstimationError("scale_file $p: no variable Scale"))
             return Float64(only(d["Scale"]))
         end
@@ -474,7 +474,7 @@ end
 
 function _load_slice_modes(est::Estimation, name::String)
     p = resolve_mat_file(est.model, name)
-    d = MAT.matread(p)
+    d = mat_read(p)
     haskey(d, "xparams") || throw(EstimationError("mode_files $name: no variable xparams"))
     xp = Matrix{Float64}(d["xparams"])
     size(xp, 2) < 2 && throw(EstimationError("check_posterior_sampler_options:: Variable xparams loaded in file <$name> has size [$(size(xp, 1))x$(size(xp, 2))]: it must contain at least two columns, to allow multi-modal sampling."))

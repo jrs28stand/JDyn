@@ -61,7 +61,7 @@ function _data_start_date(path::AbstractString; xls_sheet=nothing, xls_range=not
         mt = match(r"^\s*INIT__\s*=\s*['\"]([^'\"]+)['\"]"m, read(path, String))
         return mt === nothing ? year_one() : string2date(String(mt.captures[1]))
     elseif ext == ".mat"
-        t = try MAT.matread(path) catch; return nothing end
+        t = try mat_read(path) catch; return nothing end
         v = get(t, "INIT__", nothing)
         return v isa AbstractString ? string2date(v) : year_one()
     elseif ext == ".csv"
@@ -741,7 +741,7 @@ function _estimation!(ws::DynareWorkspace, st, var_list, data, seed, options)
                     md = Dict{String,Any}("xparam1" => reshape(copy(mode.x), :, 1), "parameter_names" => reshape(copy(est.names), :, 1),
                                           "fval" => -mode.log_posterior)
                     o["cova_compute"] != 0 && mode.hessian !== nothing && (md["hh"] = Matrix{Float64}(mode.hessian))
-                    MAT.matwrite(joinpath(out, m.name * "_mode.mat"), md)
+                    mat_write(joinpath(out, m.name * "_mode.mat"), md)
                 catch e
                     @debug "mode file not written" e
                 end

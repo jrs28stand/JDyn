@@ -1357,7 +1357,7 @@ function _mod_load(I::Interp, args, sc)
     path === nothing && ALLOW_RANDOM[] && merr("load: unable to find file $name")       # run by dynare(): Octave's error (see _load_to_struct)
     path === nothing && throw(Unsupported("load: $name does not exist next to the .mod file (yet)", "file"))
     data = try
-        MAT.matread(path)
+        mat_read(path)
     catch
         A = _ascii_matrix(path)
         A === nothing && throw(Unsupported("load: $(basename(path)) is neither a MAT-file nor a text file of numbers that can be read", "file"))

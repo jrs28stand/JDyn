@@ -2,7 +2,7 @@
 # written by `tools/dev/trio --save`), with Octave's random numbers and Dynare's bugs reproduced. Files that Dynare stops must stop here too.
 using JDyn, Test, Logging
 import JDyn.JDynCore
-const MATLIB = JDynCore.MAT
+import MAT as MATLIB
 
 function review_compare(oo, ref, tol)
     names, vals = vec(ref["names"]), vec(ref["values"])

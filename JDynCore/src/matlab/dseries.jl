@@ -124,7 +124,7 @@ end
 
 function _mat_struct(path)
     data = try
-        MAT.matread(path)
+        mat_read(path)
     catch
         throw(Unsupported("dseries: $(basename(path)) is not a MAT-file that can be read", "file"))
     end
@@ -1400,7 +1400,7 @@ dm!("dseries", "save") do I, a, nout
         d = Dict{String,Any}("INIT__" => date2string(o.dates.time[1], o.dates.freq), "FREQ__" => Float64(dsfreq(o)),
                              "NAMES__" => Any[o.name...], "TEX__" => Any[o.tex...],
                              "OPS__" => Any[isempty(x) ? zeros(0, 0) : x for x in o.ops], "DATA__" => o.data)
-        MAT.matwrite(p, d)
+        mat_write(p, d)
     else
         _unsup("dseries save in format $fmt")
     end
@@ -1427,9 +1427,9 @@ dot!("dseries", "baxter_king_filter", "baxter_king_filter_", "cumsum", "cumsum_"
 # tex (the Octave 8.4 files of the reference store: solve_algo_12_14/simul_backward_reference/simul_backward_ref.mat,
 # pac/var-5/example1/example1.mat), the dates as an object of class "dates" with freq and time (a column, one row per observation),
 # name / tex / ops as cell columns (an op not set is []) and tags as a struct with one cell column per tag. `load` of such an object
-# gives back a dseries (a dates). JDyn writes the same objects (MAT.jl's MatlabClassObject; JDyn's `save` files are MAT v7.3).
+# gives back a dseries (a dates). JDyn writes the same objects (`MatObject`, src/matv5.jl).
 function _mat_dates_obj(d::MDates)
-    MAT.MatlabClassObject(Dict{String,Any}("freq" => d.freq == 0 ? zeros(0, 0) : Float64(d.freq),
+    MatObject(Dict{String,Any}("freq" => d.freq == 0 ? zeros(0, 0) : Float64(d.freq),
                                            "time" => reshape(copy(d.time), :, 1)), "dates")
 end
 _to_mat(d::MDates) = _mat_dates_obj(d)
@@ -1440,7 +1440,7 @@ function _to_mat(o::MDseries)
         tags[k] = cellcol(Any[x === nothing ? zeros(0, 0) : _to_mat(x) for x in v])
     end
     length(o.tags) > 1 && (tags[_FIELD_ORDER_KEY] = Any[k for (k, _) in o.tags])
-    MAT.MatlabClassObject(Dict{String,Any}("data" => copy(o.data), "dates" => _mat_dates_obj(o.dates),
+    MatObject(Dict{String,Any}("data" => copy(o.data), "dates" => _mat_dates_obj(o.dates),
                                            "name" => cellcol(o.name), "ops" => cellcol(Any[isempty(x) ? zeros(0, 0) : x for x in o.ops]),
                                            "tags" => tags, "tex" => cellcol(o.tex)), "dseries")
 end
@@ -1486,7 +1486,7 @@ function _dseries_from_mat(v::AbstractDict)
     end
     MDseries(Matrix{Float64}(data), names, tex, d, ops, tags)
 end
-function _mat_value(v::MAT.MatlabClassObject)
+function _mat_value(v::MatObject)
     v.class == "dseries" && return _dseries_from_mat(v)
     v.class == "dates" && return _dates_from_mat(v)
     throw(Unsupported("load: an object of class $(v.class) in the MAT-file (JDyn reads dseries and dates objects only)", "file"))

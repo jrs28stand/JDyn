@@ -32,7 +32,7 @@ end
 @testset "dseries and dates in MAT-files" begin
     w = JDyn.mrun(DS_SCRIPT)
     @testset "Octave's file reads back as the dseries / dates JDyn builds" begin
-        f = MAT.matread(joinpath(DSDIR, "dsave_octave.mat"))
+        f = JDyn.mat_read(joinpath(DSDIR, "dsave_octave.mat"))
         for k in ("ts", "q", "e")
             o = JDyn._mat_value(f[k])
             @test o isa JDyn.MDseries
@@ -93,7 +93,7 @@ delete cf_x.mat
     end
 
     @testset "an object of another class is refused on load" begin
-        @test_throws JDyn.Unsupported JDyn._mat_value(MAT.MatlabClassObject(Dict{String,Any}("a" => 1.0), "myclass"))
+        @test_throws JDyn.Unsupported JDyn._mat_value(JDyn.MatObject(Dict{String,Any}("a" => 1.0), "myclass"))
     end
 end
 

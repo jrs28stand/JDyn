@@ -219,7 +219,7 @@ function write_prior_definition!(est::Estimation)
     bt = Dict{String,Vector{Float64}}("pshape" => Float64.(pr.shape), "p1" => pr.p1, "p2" => pr.p2, "p3" => pr.p3, "p4" => pr.p4, "p5" => mode,
                                       "p6" => pr.p6, "p7" => pr.p7, "jscale" => Float64.(js))
     if isfile(path)
-        old = try MAT.matread(path)["bayestopt_"] catch; nothing end
+        old = try mat_read(path)["bayestopt_"] catch; nothing end
         if old !== nothing && all(k -> haskey(old, k) && length(old[k]) == length(bt[k]), ("p1", "p2", "p3", "p4", "p5", "p6", "p7"))
             same = true
             for k in ("p1", "p2", "p3", "p4", "p5", "p6", "p7")
@@ -402,7 +402,7 @@ function _prior_draws_from_files(m::Model, npar::Int)
     P = Vector{Vector{Float64}}(); I = Int[]
     numeric = false
     for f in _prior_draw_files(m)
-        pd = MAT.matread(f)["pdraws"]
+        pd = mat_read(f)["pdraws"]
         numeric = pd isa AbstractMatrix{Float64}
         if numeric
             for j in axes(pd, 1)

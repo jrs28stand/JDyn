@@ -18,20 +18,20 @@ using Printf
 using Logging
 using Random
 import JSON
-import MAT
+import Zlib_jll
 import TOML
 import Artifacts
 import NLsolve
 import SpecialFunctions
 import FFTW
-import Distributions
-import MatrixEquations
+# Distributions, MatrixEquations, MAT and XLSX are loaded by the first model that needs them (src/replay.jl, estimation.jl, matv5.jl, xlsx.jl)
 
 include("gc_policy.jl")
 include("glibc_math.jl")
 include("dynare_bugs.jl")
 include("dynare_errors.jl")
 include("repeated_draws.jl")
+include("matv5.jl")
 include("matlab/values.jl")
 include("matlab/parser.jl")
 include("matlab/builtins.jl")
@@ -154,7 +154,6 @@ include("plots_occbin.jl")
 include("plots_forecast.jl")
 include("plots_hooks.jl")
 include("latex_outputs.jl")
-include("matv5.jl")
 include("mh_files.jl")
 include("mh_session.jl")
 include("samplers.jl")
@@ -209,6 +208,6 @@ export release!, set_model_cache_size!, model_cache_info, clear_model_cache!, po
 include("statements.jl")
 include("precompile.jl")
 
-__init__() = (_init_libm!(); _init_model_cache!(); _LIBM_TGAMMA[] = C_NULL; _SS_LIBS[] = nothing; _init_glibc!(); _UNSEEDED_DRAWS_WARNED[] = false; _ARED_WARNED[] = false; _GH_WARNED[] = false; _PF_ROBUST_WARNED[] = false; _PF_ROBUST_SPARSE_WARNED[] = false; _init_octave_exact!(); _init_compile!(); _init_libm_lgamma(); _init_gc!(); nothing)
+__init__() = (_init_libm!(); _init_model_cache!(); _LIBM_TGAMMA[] = C_NULL; _SS_LIBS[] = nothing; _init_glibc!(); _UNSEEDED_DRAWS_WARNED[] = false; _ARED_WARNED[] = false; _GH_WARNED[] = false; _SAMPLERS[] = nothing; _PF_ROBUST_WARNED[] = false; _PF_ROBUST_SPARSE_WARNED[] = false; _init_octave_exact!(); _init_compile!(); _init_libm_lgamma(); _init_gc!(); nothing)
 
 end

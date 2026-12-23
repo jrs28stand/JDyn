@@ -115,7 +115,7 @@ struct MHChainFile
 end
 
 function _read_chain_file(path::AbstractString)
-    d = MAT.matread(path)
+    d = mat_read(path)
     sd = Pair{Int,ChainSeeds}[]
     ls = get(d, "LastSeeds", nothing)
     if ls isa AbstractDict
@@ -356,7 +356,7 @@ function mh_prepare_recover!(est::Estimation, rec::MHRecord, replic::Int, max_nr
     for b in 1:nb
         nfiles[b] = length(_mh_files(dir, name, "_mh\\d+_blck$(b)\\.mat"))
         if expected_per == last_file_prev
-            lp = _vecf(MAT.matread(_mh_blck(dir, name, last_file_prev, b))["logpo2"])
+            lp = _vecf(mat_read(_mh_blck(dir, name, last_file_prev, b))["logpo2"])
             length(lp) == last_line_prev && (complete[b] = false)
         end
     end
@@ -369,7 +369,7 @@ function mh_prepare_recover!(est::Estimation, rec::MHRecord, replic::Int, max_nr
             saved = nfiles[k]
             if !last_full
                 if saved == newfile[k]
-                    loaded = MAT.matread(_mh_blck(dir, name, newfile[k], k))
+                    loaded = mat_read(_mh_blck(dir, name, newfile[k], k))
                     if size(_matmat(loaded["x2"]), 1) == max_nruns
                         newfile[k] += 1; fline[k] = 1
                         existing_last[k] = max_nruns - Int(md[end-1, 3])

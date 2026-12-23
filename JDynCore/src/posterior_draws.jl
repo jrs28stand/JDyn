@@ -272,7 +272,7 @@ function _reloaded_posterior_draws(ws, est::Estimation, mc::MCMCResult)
     rows = Vector{Float64}[]
     drop = nothing
     for k in 1:last_file
-        D = MAT.matread(path(k))
+        D = mat_read(path(k))
         haskey(D, "mh_drop") && (drop = Float64(D["mh_drop"]))
         for x in D["pdraws"][:, 1]
             isempty(x) || push!(rows, x isa Real ? [Float64(x)] : Float64.(vec(x)))

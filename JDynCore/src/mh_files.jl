@@ -27,7 +27,7 @@ _matstr(x) = x isa AbstractString ? String[String(x)] : x isa AbstractArray ? St
 Reads Dynare's mode file (variables `xparam1`, `hh`, `parameter_names`, `fval`; `hh` and `fval` may be absent).
 """
 function read_mode_file(m::Model, name::AbstractString)
-    d = MAT.matread(resolve_mat_file(m, name))
+    d = mat_read(resolve_mat_file(m, name))
     haskey(d, "xparam1") || throw(EstimationError("mode_file $name: no variable xparam1"))
     hh = haskey(d, "hh") ? Matrix{Float64}(d["hh"]) : nothing
     (xparam1=_matvec(d["xparam1"]), hh=hh, parameter_names=haskey(d, "parameter_names") ? _matstr(d["parameter_names"]) : nothing,
@@ -142,7 +142,7 @@ end
 _seedstruct(x, nb) = begin
     x === nothing && return nothing
     out = ChainSeeds[]
-    if x isa MAT.MatlabStructArray
+    if x isa MatSArray
         iu, inn = findfirst(==("Unifor"), x.names), findfirst(==("Normal"), x.names)
         (iu === nothing || inn === nothing) && return nothing
         for j in 1:length(x.values[iu])
@@ -189,7 +189,7 @@ end
 
 "The `record` of a history file (`load(RecordFile).record`); `id` is its number."
 function _read_mh_history(path::AbstractString, id::Int)
-    d = MAT.matread(path)
+    d = mat_read(path)
     r = d["record"]
     nb = Int(only(r["Nblck"]))
     getv(k, default=nothing) = haskey(r, k) ? r[k] : default
@@ -217,7 +217,7 @@ function load_mh_draws(m::Model, nblck::Int, nfiles::Int; dir=mh_directory(m))
         for k in 1:nfiles
             f = joinpath(dir, "$(m.name)_mh$(k)_blck$(j).mat")
             isfile(f) || throw(EstimationError("load_mh_file: the file $f is missing (use mh_recover?)"))
-            d = MAT.matread(f)
+            d = mat_read(f)
             push!(xs, _matmat(d["x2"])); push!(ls, _vecf(d["logpo2"]))
         end
         push!(X, xs); push!(L, ls)

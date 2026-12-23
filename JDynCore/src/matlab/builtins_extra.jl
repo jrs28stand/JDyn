@@ -379,7 +379,7 @@ _mat_value(v::AbstractArray) = Cell(Any[_mat_value(x) for x in vec(v)], ndims(v)
 # complex values are kept as oo_.dr.eigval holds them (a struct read from a file may carry them along); arithmetic on them stays refused
 _mat_value(v::Complex) = iszero(imag(v)) ? Float64(real(v)) : fill(ComplexF64(v), 1, 1)
 _mat_value(v::AbstractVecOrMat{<:Complex}) = all(iszero ∘ imag, v) ? _mat_value(real.(v)) : Matrix{ComplexF64}(reshape(v, size(v, 1), size(v, 2)))
-function _mat_value(v::MAT.MatlabStructArray)
+function _mat_value(v::MatSArray)
     names = String[string(k) for k in v.names]
     isempty(names) && throw(Unsupported("load: a struct array without fields", "file"))
     shape = size(v.values[1])
@@ -402,7 +402,7 @@ function _load_to_struct(I, a)
     end
     p = cands[path]
     data = try
-        MAT.matread(p)
+        mat_read(p)
     catch
         A = _ascii_matrix(p)
         A === nothing && throw(Unsupported("load: $(basename(p)) is neither a MAT-file nor a text file of numbers that can be read", "file"))
@@ -511,7 +511,7 @@ function _to_mat(v::MStruct)
 end
 function _to_mat(v::SArray)
     values = Matrix{Any}[reshape(Any[_to_mat(x[k]) for x in v.items], v.shape) for k in v.names]
-    MAT.MatlabStructArray(v.names, values)
+    MatSArray(v.names, values)
 end
 function _to_mat(v::Cell)
     a = Array{Any}(undef, v.shape...)
@@ -526,7 +526,7 @@ _to_mat(v) = throw(Unsupported("save of a $(mclass(v)) value", "file"))
 function _save_mat(path::String, vars::Dict{String,Any}, names; append=false, globals=nothing)
     d = Dict{String,Any}()
     if append && isfile(path)
-        merge!(d, MAT.matread(path))
+        merge!(d, mat_read(path))
     end
     for n in names
         if haskey(vars, n)
@@ -537,7 +537,7 @@ function _save_mat(path::String, vars::Dict{String,Any}, names; append=false, gl
             merr("save: no such variable '$n'")
         end
     end
-    MAT.matwrite(path, d)
+    mat_write(path, d)
 end
 
 bi!("save") do I, a, nout
@@ -610,7 +610,7 @@ function save_results_mat(dir::AbstractString, fname::AbstractString, M_, oo_, o
             @warn "$(fname)_results.mat: $n was not saved ($(first(replace(sprint(showerror, e), r"\s+" => " "), 200)))"
         end
     end
-    MAT.matwrite(joinpath(out, fname * "_results.mat"), d)
+    mat_write(joinpath(out, fname * "_results.mat"), d)
 end
 
 # ---------------------------------------------------------------------- regexp / regexpi / regexprep

@@ -99,7 +99,7 @@ function _previous_mcmc_init(est::Estimation, nblck::Int; replicate_dynare_bugs:
         print("$disp: Wrong value for mh_initialize_from_previous_mcmc_prior option.")
         throw(EstimationError("$disp: Path to prior file is not found!"))
     end
-    names0 = String[string(x) for x in vec(MAT.matread(pf)["bayestopt_"]["name"])]
+    names0 = String[string(x) for x in vec(mat_read(pf)["bayestopt_"]["name"])]
     lb, ub = prior_bounds(est.prior, o["prior_trunc"])                 # mh_bounds
     new = BitVector([!(nm in names0) for nm in est.names])
     ix2 = zeros(nblck, est.n)
@@ -227,7 +227,7 @@ function _mcmc_block!(ws, m::Model, est::Estimation, mode, vl, seed)
         V = _mh_covariance(MCMCResult(mc.draws, mc.log_posterior, mc.acceptance_rate, mc.names, mc.x0, mc.drop, mc.accepted, mc.neval, Dict{Symbol,Any}(:first_kept => fd)))[2]
         _fill_by_name!(oo, "posterior_mode", est, xb); _fill_by_name!(oo, "posterior_std_at_mode", est, sqrt.(diag(V)))
         out = output_folder(m, "Output"); mkpath(out)
-        MAT.matwrite(joinpath(out, m.name * "_mh_mode.mat"), Dict{String,Any}("xparam1" => reshape(xb, :, 1), "hh" => inv(V), "fval" => lp,
+        mat_write(joinpath(out, m.name * "_mh_mode.mat"), Dict{String,Any}("xparam1" => reshape(xb, :, 1), "hh" => inv(V), "fval" => lp,
                                                                              "parameter_names" => reshape(copy(est.names), :, 1)))
         return mc, nothing, copy(est.x0)                                    # dynare_estimation_1.m returns here: M_ stays at the initial values
     end

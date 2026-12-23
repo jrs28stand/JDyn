@@ -335,7 +335,7 @@ with_octave(f) = (prev = JDyn.set_octave_exact!(true); try f() finally JDyn.set_
         @test mean(D[:, 5]) ≈ want[5] rtol = 0.02
         # the sampler is Distributions.jl's: the same stream gives Distributions.jl's number
         r1 = Random.Xoshiro(3); r2 = Random.Xoshiro(3)
-        @test Jm._gamma_draw(r1, 2.5) == rand(r2, Jm.Distributions.Gamma(2.5, 1.0))
+        @test Jm._gamma_draw(r1, 2.5) == rand(r2, Base.require(Jm, :Distributions).Gamma(2.5, 1.0))
         # an OctaveRNG (random=:octave) works with the samplers too
         ro = Jm.OctaveRNG(3)
         @test all(isfinite, [Jm._gamma_draw(ro, 0.7), Jm._beta_draw(ro, 2.0, 3.0), Jm._weibull_draw(ro, 2.0, 1.5), Jm._exponential_draw(ro)])

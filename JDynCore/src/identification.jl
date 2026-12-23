@@ -2421,7 +2421,7 @@ end
 
 function _id_write_mat(dir::AbstractString, fname::AbstractString, variables::AbstractDict)
     mkpath(dir)
-    MAT.matwrite(joinpath(dir, fname), Dict{String,Any}(k => _id_mat(v, k) for (k, v) in variables))
+    mat_write(joinpath(dir, fname), Dict{String,Any}(k => _id_mat(v, k) for (k, v) in variables))
 end
 
 """

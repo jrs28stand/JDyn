@@ -389,7 +389,7 @@ function set_mcmc_jumping_covariance(invhess, n::Int, kind::AbstractString, est:
         isfile(p) && (path = p; break)
     end
     path === nothing && throw(EstimationError("dynare_estimation_1: No matrix named 'jumping_covariance' could be found in $kind.mat!"))
-    d = MAT.matread(path)
+    d = mat_read(path)
     haskey(d, "jumping_covariance") || throw(EstimationError("dynare_estimation_1: No matrix named 'jumping_covariance' could be found in $kind.mat!"))
     hess = Matrix{Float64}(d["jumping_covariance"])
     (size(hess, 1) == size(hess, 2) == n) ||

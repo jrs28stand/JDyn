@@ -78,7 +78,7 @@ function _read_csv(path)
 end
 
 function _read_mat(path)
-    d = MAT.matread(path)
+    d = mat_read(path)
     out = Dict{String,Vector{Float64}}()
     for (k, v) in d
         M = _as_matrix(v)
@@ -1516,7 +1516,9 @@ function _kalman_steady_state(T::AbstractMatrix, R::AbstractMatrix, Q::AbstractM
     QQ = Matrix{Float64}(R * Q * R')
     QQ = (QQ + QQ') / 2
     Hs = (Matrix{Float64}(H) + Matrix{Float64}(H)') / 2
-    Matrix{Float64}(MatrixEquations.ared(Matrix{Float64}(T'), B, Hs, QQ)[1])
+    ME = Base.require(@__MODULE__, :MatrixEquations)                     # only needed here
+    ared = Base.invokelatest(getproperty, ME, :ared)
+    Matrix{Float64}(Base.invokelatest(ared, Matrix{Float64}(T'), B, Hs, QQ)[1])
 end
 
 """
