@@ -806,7 +806,12 @@ function conditional_forecast!(ws::DynareWorkspace; paths=nothing, draws=nothing
         _cf_calibrated(m, sol, isempty(h) ? nothing : vec(h[:, end]), cnames, cpaths, instruments; periods=periods, replic=replic,
                        conf_sig=conf_sig, draws=draws, rng=rng, loglinear=loglinear, Sigma_e=Matrix{Float64}(ws.M_.Sigma_e))
     else
-        est = estimation === nothing ? Estimation(m; allow_unsupported=true) : estimation
+        # conditional_forecasts.run: the smoother on the data set and with the filter options that options_ holds now
+        est = estimation !== nothing ? estimation : _with_options(ws, _SOLVE_KINDS) do
+            kw = _estimation_kwargs(ws, ())
+            delete!(kw, :parameter_set)
+            Estimation(m; statement=0, allow_unsupported=true, kw...)
+        end
         theta = if mode !== nothing || mcmc !== nothing || pset in ("prior_mode", "prior_mean")
             parameter_vector(est, pset; mode=mode, mcmc=mcmc)
         else
