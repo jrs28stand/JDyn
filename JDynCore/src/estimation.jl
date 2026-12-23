@@ -1625,7 +1625,6 @@ function _dsge_likelihood_body(est::Estimation, theta::AbstractVector; bounds=(e
     a0 = get!(() -> !isempty(_statements_of(est.model, "filter_initial_state")), est.model.cache, :has_filter_initial_state)::Bool ?
          _fis_state(est.model, dr_ordering(est.model.lead_lag_incidence)[2], ys, params, _est_flag(o["loglinear"])) : nothing
     if a0 !== nothing && any(!iszero, a0)
-        o["lik_init"] == 3 && throw(EstimationError("filter_initial_state with the diffuse filter is not supported (Dynare 7.2 applies the transition matrix twice to the prescribed state there)"))
         a = T * a0[r]
     end
     a_tm0 = nothing
@@ -1714,7 +1713,7 @@ function _dsge_likelihood_body(est::Estimation, theta::AbstractVector; bounds=(e
         end
         if singular || algo == 4
             P0, Pinf0 = prepare_univariate!(Pstar, Pinf)
-            a = zeros(size(P0, 1))
+            a = vcat(a, zeros(size(P0, 1) - length(a)))           # T times the prescribed period-0 state (zero without filter_initial_state)
             dLIK, dlik, a, P = univariate_kalman_filter_d(Y, a, Pinf0, P0, Tu, QQu, Hdiag, Zu; kalman_tol=kt,
                                                           diffuse_kalman_tol=o["diffuse_kalman_tol"], presample=pre, data_index=di_all)
             # correlated measurement errors: they are now states (their covariance is in Q), so the remaining periods go through the filter of the
