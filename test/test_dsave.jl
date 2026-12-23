@@ -143,3 +143,11 @@ end
         symlink(f, joinpath(d, "l.mat")); @test_throws JDyn.Unsupported JDyn._keep_original(joinpath(d, "l.mat"))
     end
 end
+
+@testset "a MAT-file of level 7.3 goes through MAT.jl, loaded by the first one" begin
+    mktempdir() do d
+        f = joinpath(d, "a.mat"); MAT.matwrite(f, Dict("x" => [1.0 2.0], "s" => Dict("q" => "t")))
+        code = "using JDyn; r = JDyn.mat_read(ARGS[1]); print(r[\"x\"][2], r[\"s\"][\"q\"], any(k -> k.name == \"MAT\", keys(Base.loaded_modules)))"
+        @test readchomp(`$(Base.julia_cmd()) --startup-file=no --project=$(dirname(Base.active_project())) -e $code $f`) == "2.0ttrue"
+    end
+end

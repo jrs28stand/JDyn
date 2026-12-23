@@ -178,7 +178,7 @@ function mat_write(path::AbstractString, d::AbstractDict)
     catch e
         e isa InexactError || rethrow()
         M = _matjl()
-        Base.invokelatest(getproperty(M, :matwrite), path, Dict{String,Any}(k => _to_matjl(M, v) for (k, v) in vars))
+        _latest(M, :matwrite, path, Dict{String,Any}(k => _to_matjl(M, v) for (k, v) in vars))
     end
     path
 end
@@ -353,11 +353,12 @@ function mat_read(path::AbstractString)
         end
     end
     M = _matjl()
-    _from_matjl(Base.invokelatest(getproperty(M, :matread), path))
+    _from_matjl(_latest(M, :matread, path))
 end
 
 # ------------------------------------------------------------------------------------------------------------- MAT.jl
 _matjl() = Base.require(@__MODULE__, :MAT)
+_latest(M::Module, f::Symbol, args...) = Base.invokelatest(Base.invokelatest(getproperty, M, f), args...)       # in the world after the load
 _from_matjl(@nospecialize(x)) = begin
     n = nameof(typeof(x))
     n === :MatlabStructArray && return MatSArray(copy(x.names), Array{Any}[Array{Any}(map(_from_matjl, v)) for v in x.values], x.class)
@@ -367,8 +368,8 @@ _from_matjl(@nospecialize(x)) = begin
     x
 end
 function _to_matjl(M, @nospecialize(x))
-    x isa MatSArray && return Base.invokelatest(getproperty(M, :MatlabStructArray), x.names, [map(v -> _to_matjl(M, v), a) for a in x.values], x.class)
-    x isa MatObject && return Base.invokelatest(getproperty(M, :MatlabClassObject), Dict{String,Any}(k => _to_matjl(M, v) for (k, v) in x.d), x.class)
+    x isa MatSArray && return _latest(M, :MatlabStructArray, x.names, [map(v -> _to_matjl(M, v), a) for a in x.values], x.class)
+    x isa MatObject && return _latest(M, :MatlabClassObject, Dict{String,Any}(k => _to_matjl(M, v) for (k, v) in x.d), x.class)
     x isa AbstractDict && return Dict{String,Any}(String(k) => _to_matjl(M, v) for (k, v) in x)
     x isa Array{Any} && return Array{Any}(map(v -> _to_matjl(M, v), x))
     x
