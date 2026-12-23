@@ -70,6 +70,14 @@ end
 function _p2_occbin_forecast(I, a, nout)
     length(a) == 7 || merr("occbin.forecast needs seven arguments")
     ws = _pfo_ws(I)
+    a[2] isa MStruct || return _p2_occbin_forecast_at(ws, a, nout)
+    try                                                # at the parameters and variances of the M_ passed
+        _p2_at_M((m, O) -> _p2_occbin_forecast_at(ws, a, nout), ws, a[2], a[1])
+    finally
+        _model_to_M!(ws)
+    end
+end
+function _p2_occbin_forecast_at(ws, a, nout)
     horizon = Int(round(scalar(a[7])))
     _model_to_M!(ws)                                   # while the file runs the model is the source of truth for M_.params / Sigma_e
     opts = _pfo_options_struct(ws, a[1])
