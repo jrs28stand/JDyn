@@ -457,18 +457,21 @@ end
 "`conditional_forecasts.get_shock_paths`: the path of the state and of the controlled shocks (`pre`: `_cf_period_data`, computed once per forecast)."
 function _cf_shock_paths!(forcs, cL, Hh, mcValue, shocks, T, R, mv, mu, pre=_cf_period_data(cL, mcValue, R, mv, mu))
     e = zeros(size(mcValue, 1), cL)
+    n = size(T, 1)
+    Tx, Rs = Vector{Float64}(undef, n), Vector{Float64}(undef, n)
+    step!(t, s) = (mul!(Tx, T, view(forcs, :, t)); mul!(Rs, R, s); @inbounds for i in 1:n; forcs[i, t+1] = Tx[i] + Rs[i]; end)
     for t in 1:cL
         pt = pre[t]
         if pt === nothing
-            forcs[:, t+1] = T * forcs[:, t] + R * shocks[:, t]
+            step!(t, view(shocks, :, t))
             continue
         end
         k, iA, mvk, muk, mck = pt
         e[k, t] = iA * (mck - mvk * T * forcs[:, t] - mvk * R * shocks[:, t])
-        forcs[:, t+1] = T * forcs[:, t] + R * (muk * e[k, t] + shocks[:, t])
+        step!(t, muk * e[k, t] + shocks[:, t])
     end
     for t in cL+1:Hh
-        forcs[:, t+1] = T * forcs[:, t] + R * shocks[:, t]
+        step!(t, view(shocks, :, t))
     end
     e
 end
@@ -510,13 +513,14 @@ function _conditional_forecast_core(T, R, Sigma_e, init, trend, cvars, cpaths, c
     F1 = zeros(n, periods + 1, replic)
     E1 = zeros(n1, cL, replic)
     pre = _cf_period_data(cL, mc, R, mv, mu)            # the same for every replication
+    shocks, f = Matrix{Float64}(undef, nx, periods), Matrix{Float64}(undef, n, periods + 1)
+    T, R, draws = Matrix{Float64}(T), Matrix{Float64}(R), Array{Float64,3}(draws)
     for b in 1:replic
-        shocks = sQ * draws[:, :, b]
+        mul!(shocks, sQ, view(draws, :, :, b))
         shocks[controlled_exo, :] .= 0.0
-        f = zeros(n, periods + 1)
         f[:, 1] = init
         E1[:, :, b] = _cf_shock_paths!(f, cL, periods, mc, shocks, T, R, mv, mu, pre)
-        F1[:, :, b] = f .+ trend
+        F1[:, :, b] .= f .+ trend
     end
     err = 0.0
     for b in 1:replic, i in 1:n1, t in 1:cL
@@ -525,17 +529,25 @@ function _conditional_forecast_core(T, R, Sigma_e, init, trend, cvars, cpaths, c
     err > 1e-4 && @warn "conditional_forecast: controlling of variables was not successful (numerical imprecision, e.g. explosive simulations, or instruments that do not allow controlling the variables)"
     F2 = zeros(n, periods + 1, replic)
     for b in 1:replic
-        shocks = sQ * draws[:, :, replic+b]
+        mul!(shocks, sQ, view(draws, :, :, replic + b))
         shocks[controlled_exo, :] .= 0.0
-        f = zeros(n, periods + 1)
         f[:, 1] = init
         _cf_shock_paths!(f, 0, periods, mc, shocks, T, R, mv, mu)
-        F2[:, :, b] = f .+ trend
+        F2[:, :, b] .= f .+ trend
     end
     tt = (1 - conf_sig) / 2
     t1 = max(1, _iround(replic * tt))
     t2 = min(replic, _iround(replic * (1 - tt)))
-    band(X, i) = (s = sort(X[i, :, :]; dims=2); vcat(reshape(s[:, t1], 1, :), reshape(s[:, t2], 1, :)))
+    buf = Vector{Float64}(undef, replic)
+    function band(X, i)                                    # the t1-th and t2-th smallest value of every period
+        out = Matrix{Float64}(undef, 2, size(X, 2))
+        for t in axes(X, 2)
+            @inbounds for b in 1:replic; buf[b] = X[i, t, b]; end
+            sort!(buf)
+            out[1, t] = buf[t1]; out[2, t] = buf[t2]
+        end
+        out
+    end
     meanr(X) = dropdims(sum(X; dims=3); dims=3) ./ size(X, 3)
     F1, E1, F2, meanr(F1), meanr(E1), meanr(F2), band, err
 end

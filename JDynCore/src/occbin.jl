@@ -105,6 +105,7 @@ struct _Constraint
     ebind::Function
     relax::Union{Nothing,Function}
     erelax::Function
+    all::Function                                          # the four conditions for every row of a matrix (`_condition_rows`)
 end
 
 """
@@ -205,13 +206,34 @@ _parse_constraint(s::AbstractString) = Meta.parse(replace(String(s), "~=" => "!=
 
 # Compiled constraint conditions are a function of the model's text only: memoise them per model (Core.eval costs milliseconds,
 # and a new Occbin is built for every parameter set of an estimation).
-const _CONDITION_CACHE = WeakKeyDict{Model,Dict{Expr,Function}}()
+const _CONDITION_CACHE = WeakKeyDict{Any,Dict{Expr,Function}}()          # by the model's compiled functions, which the model cache keeps
 function _compiled_condition(m::Model, mod, body)
-    cache = get!(() -> Dict{Expr,Function}(), _CONDITION_CACHE, m)
+    cache = get!(() -> Dict{Expr,Function}(), _CONDITION_CACHE, m.fns)
     ex = _translate(body, m)
     get!(cache, ex) do
         Base.invokelatest(Core.eval, mod, :((z, p, ss) -> $ex))
     end
+end
+
+"""
+One function for the four conditions of a constraint over all periods: `f(Z, p, ss, z, B, R, Eb, Er)`, `z` a work vector. A condition that has no
+real value (DomainError) counts as NaN: false, or an error of NaN.
+"""
+function _condition_rows(m::Model, mod, bind, ebind, relax, erelax)
+    cache = get!(() -> Dict{Expr,Function}(), _CONDITION_CACHE, m.fns)
+    val(ex) = :(try; $(_translate(ex, m)); catch e; e isa DomainError || rethrow(); NaN; end)
+    truth(v) = :($v === true || ($v isa Number && !isnan($v) && $v != 0))
+    rel = relax === nothing ? :(R[t] = !B[t]) : :(r = $(val(relax)); R[t] = $(truth(:r)))
+    ex = :((Z, p, ss, z, B, R, Eb, Er) -> begin
+        for t in axes(Z, 1)
+            for i in eachindex(z); z[i] = Z[t, i]; end
+            b = $(val(bind)); B[t] = $(truth(:b))
+            $rel
+            Eb[t] = $(val(ebind)); Er[t] = $(val(erelax))
+        end
+        nothing
+    end)
+    get!(() -> Base.invokelatest(Core.eval, mod, ex), cache, ex)
 end
 
 function _compile_constraints!(ob::Occbin)
@@ -232,7 +254,8 @@ function _compile_constraints!(ob::Occbin)
         # the defaults of ComputingTasks.cc (OccbinConstraintsStatement::writeOutput)
         ebind = eb !== nothing ? eb : absdiff(bind)
         erelax = er !== nothing ? er : relax !== nothing ? absdiff(relax) : absdiff(bind)
-        push!(ob.cons, _Constraint(mk(bind), mk(ebind), relax === nothing ? nothing : mk(relax), mk(erelax)))
+        push!(ob.cons, _Constraint(mk(bind), mk(ebind), relax === nothing ? nothing : mk(relax), mk(erelax),
+                                   _condition_rows(m, mod, bind, ebind, relax, erelax)))
     end
     ob
 end
@@ -271,20 +294,10 @@ function _check_constraints_loop(ob::Occbin, z::AbstractMatrix)
     T, k = size(z, 1), ob.k
     binding, relax = falses(T, k), falses(T, k)
     eb, er = zeros(T, k), zeros(T, k)
-    for t in 1:T
-        zt = view(z, t, :)
-        for (j, c) in enumerate(ob.cons)
-            b = _call_now(c.bind, zt, ob.params, ob.ys)
-            binding[t, j] = b === true || (b isa Number && !isnan(b) && b != 0)
-            if c.relax === nothing
-                relax[t, j] = !binding[t, j]
-            else
-                r = _call_now(c.relax, zt, ob.params, ob.ys)
-                relax[t, j] = r === true || (r isa Number && !isnan(r) && r != 0)
-            end
-            eb[t, j] = _call_now(c.ebind, zt, ob.params, ob.ys)
-            er[t, j] = _call_now(c.erelax, zt, ob.params, ob.ys)
-        end
+    Z, row, B, R, E1, E2 = z isa Matrix{Float64} ? z : Matrix{Float64}(z), zeros(size(z, 2)), zeros(Bool, T), zeros(Bool, T), zeros(T), zeros(T)
+    for (j, c) in enumerate(ob.cons)
+        c.all(Z, ob.params, ob.ys, row, B, R, E1, E2)
+        binding[:, j] = B; relax[:, j] = R; eb[:, j] = E1; er[:, j] = E2
     end
     binding, relax, eb, er
 end
