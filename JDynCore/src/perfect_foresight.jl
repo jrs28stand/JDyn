@@ -1389,6 +1389,48 @@ function _pf_sim1(m::Model, P::PFStacked, endo, exo, periods, o, log, cp=nothing
     endo, success, err, it                    # Dynare's count: residual evaluations + 1
 end
 
+"Residuals of the linear stacked system `J * [y(t-1); y(t); y(t+1); x(t)]` as a function of the unknowns, for `dynare_solve`'s blocks."
+struct PFLinEval
+    J::SparseMatrixCSC{Float64,Int}
+    y0::Vector{Float64}
+    yT::Vector{Float64}
+    dx::Matrix{Float64}                       # n_exo x T
+    n::Int
+    T::Int
+end
+function _pf_lin_period(f::PFLinEval, z, t)
+    n = f.n
+    f.J * vcat(t == 1 ? f.y0 : view(z, (t-2)*n+1:(t-1)*n), view(z, (t-1)*n+1:t*n), t == f.T ? f.yT : view(z, t*n+1:(t+1)*n), view(f.dx, :, t))
+end
+(f::PFLinEval)(z) = reduce(vcat, [_pf_lin_period(f, z, t) for t in 1:f.T])
+function _eval_rows(f::PFLinEval, z, rows)
+    n = f.n; out = Vector{Float64}(undef, length(rows)); last = 0; r = Float64[]
+    for (i, k) in enumerate(rows)
+        t = (k - 1) ÷ n + 1
+        t == last || (r = _pf_lin_period(f, z, t); last = t)
+        out[i] = r[(k - 1) % n + 1]
+    end
+    out
+end
+"The constant Jacobian of a linear stacked system."
+struct PFConstJac
+    A::SparseMatrixCSC{Float64,Int}
+end
+(j::PFConstJac)(z) = j.A
+_eval_block(j::PFConstJac, z, rows, cols) = _sparse_block(j.A, rows, cols)
+"`A[rows, cols]` without `getindex`'s work arrays of the size of `A`."
+function _sparse_block(A::SparseMatrixCSC, rows, cols)
+    8 * length(rows) > size(A, 1) && return A[rows, cols]
+    rpos = Dict{Int,Int}(r => i for (i, r) in enumerate(rows))
+    I, J, W = Int[], Int[], Float64[]
+    rv, nz = rowvals(A), nonzeros(A)
+    for (j, c) in enumerate(cols), k in nzrange(A, c)
+        i = get(rpos, rv[k], 0); i == 0 && continue
+        push!(I, i); push!(J, j); push!(W, nz[k])
+    end
+    sparse(I, J, W, length(rows), length(cols))
+end
+
 "sim1_linear.m: one linear solve around the (terminal) steady state."
 function _pf_sim1_linear(m::Model, P::PFStacked, endo, exo, periods, ss, xss, params, o, nocheck, cp=nothing)
     lag, n, nx = m.info["maximum_lag"], m.n_endo, m.n_exo
@@ -1438,7 +1480,7 @@ function _pf_sim1_linear(m::Model, P::PFStacked, endo, exo, periods, ss, xss, pa
     if Int(get(o, "stack_solve_algo", 0)) == 7
         # solve_stacked_linear_problem.m: dynare_solve with solve_algo, dynatol.f, dynatol.x and simul.maxit on the linear stacked system
         (!nocheck && maximum(abs, d1) > 1e-12) && throw(PerfectForesightError("Jacobian is not evaluated at the steady state!"))
-        z, ok = _dynare_solve(z -> residuals(reshape(z, n, periods)), z -> A, vec(copy(Y)); tolf=o["dynatol.f"], tolx=o["dynatol.x"], maxit=o["simul.maxit"],
+        z, ok = _dynare_solve(PFLinEval(J, y0, yT, Matrix{Float64}(dx[:, lag+1:lag+periods]), n, periods), PFConstJac(A), vec(copy(Y)); tolf=o["dynatol.f"], tolx=o["dynatol.x"], maxit=o["simul.maxit"],
                               algo=Int(get(o, "solve_algo", 4)), rng=dynare_rng(m), bugs=_model_replicate_bugs(m), warn=msg -> warn_once(m, msg), ilu=_steady_ilu(m))
         Y = reshape(z, n, periods)
         out = copy(endo)
@@ -2006,6 +2048,59 @@ function _pf_core(s::PFSim, endo, exo, ss, xss, periods, cp=s.cp)
     _pf_sim1(m, P, endo, exo, periods, o, _pf_log(s), cp)
 end
 
+"The stacked residuals (`jac=false`) or Jacobian as a function of the unknowns, for `dynare_solve`: its blocks are often a single equation of one period."
+struct PFStackEval
+    P::PFStacked
+    y0::Vector{Float64}
+    yT::Vector{Float64}
+    X::Matrix{Float64}
+    T::Int
+    jac::Bool
+end
+function (f::PFStackEval)(z)
+    r, A = evaluate!(f.P, reshape(z, f.P.n, f.T), f.y0, f.yT, f.X, f.jac)
+    f.jac ? SparseMatrixCSC(A.m, A.n, copy(A.colptr), copy(A.rowval), copy(A.nzval)) : copy(r)
+end
+
+"Residuals and (with `jac`) the Jacobian's entries of the periods `ts`, computed as `evaluate!` does: `(res, V)` with one column per period."
+function _pf_eval_some(f::PFStackEval, z, ts::Vector{Int})
+    P = f.P; n, T = P.n, f.T
+    res = Matrix{Float64}(undef, n, length(ts)); V = Matrix{Float64}(undef, length(P.er), f.jac ? length(ts) : 0)
+    full = Vector{Float64}(undef, 3n)
+    fn = P.m.fns
+    for (c, t) in enumerate(ts)
+        copyto!(full, 1, t == 1 ? f.y0 : z, t == 1 ? 1 : (t - 2) * n + 1, n)
+        copyto!(full, n + 1, z, (t - 1) * n + 1, n)
+        copyto!(full, 2n + 1, t == T ? f.yT : z, t == T ? 1 : t * n + 1, n)
+        Base.invokelatest(_pf_eval_periods!, view(res, :, c), f.jac ? view(V, :, c:c) : V, fn.dyn_resid_tt, fn.dyn_resid, fn.dyn_g1_tt, fn.dyn_g1, full,
+                          view(f.X, :, t:t), P.params, P.ss, 1, n, P.nx, P.tbuf, P.rbuf, P.gbuf, P.yy, P.xx, P.sel, P.eq_pos, f.jac)
+    end
+    res, V
+end
+_pf_block_periods(f::PFStackEval, rows) = unique!(sort!(Int[(r - 1) ÷ f.P.n + 1 for r in rows]))
+
+function _eval_rows(f::PFStackEval, x, rows)
+    ts = _pf_block_periods(f, rows)
+    3 * length(ts) > f.T && return f(x)[rows]
+    res, _ = _pf_eval_some(f, x, ts)
+    n = f.P.n
+    Float64[res[(r - 1) % n + 1, searchsortedfirst(ts, (r - 1) ÷ n + 1)] for r in rows]
+end
+function _eval_block(f::PFStackEval, x, rows, cols)
+    ts = _pf_block_periods(f, rows)
+    3 * length(ts) > f.T && return f(x)[rows, cols]
+    P = f.P; n = P.n
+    _, V = _pf_eval_some(f, x, ts)
+    rpos = Dict{Int,Int}(r => i for (i, r) in enumerate(rows)); cpos = Dict{Int,Int}(c => i for (i, c) in enumerate(cols))
+    I, J, W = Int[], Int[], Float64[]
+    for (c, t) in enumerate(ts), k in eachindex(P.er)
+        i = get(rpos, (t - 1) * n + P.er[k], 0); i == 0 && continue
+        j = get(cpos, (t - 2) * n + P.ec[k], 0); j == 0 && continue
+        push!(I, i); push!(J, j); push!(W, V[k, c])
+    end
+    sparse(I, J, W, length(rows), length(cols))
+end
+
 """
 solve_stacked_problem.m (`stack_solve_algo = 7`, the non-complementarity case): `dynare_solve` on the stacked system `perfect_foresight_problem`
 with `options_.solve_algo`, `options_.simul.maxit`, `options_.dynatol.f` and `options_.dynatol.x`, the Jacobian being the sparse stacked
@@ -2068,7 +2163,8 @@ function _pf_solve_stacked_problem(s::PFSim, P::PFStacked, endo, exo, periods, c
         end
     else
         r = try
-            _dynare_solve(fun, jac, z0; tolf=tolf, tolx=tolx, maxit=maxit, algo=algo, rng=dynare_rng(m), bugs=_model_replicate_bugs(m),
+            f1, j1 = cp === nothing ? (PFStackEval(P, Vector{Float64}(y0), Vector{Float64}(yT), X, periods, false), PFStackEval(P, Vector{Float64}(y0), Vector{Float64}(yT), X, periods, true)) : (fun, jac)
+            _dynare_solve(f1, j1, z0; tolf=tolf, tolx=tolx, maxit=maxit, algo=algo, rng=dynare_rng(m), bugs=_model_replicate_bugs(m),
                           warn=msg -> warn_once(m, msg), ilu=_steady_ilu(m))
         catch e
             e isa Union{LinearAlgebra.SingularException,LinearAlgebra.LAPACKException,DomainError} || rethrow()

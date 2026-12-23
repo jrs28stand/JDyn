@@ -549,6 +549,10 @@ function _dogleg_octave(r::Matrix{Float64}, b::Vector{Float64}, d::Vector{Float6
 end
 rcond_ok(F, r) = (c = try; 1 / cond(r, 1); catch; 0.0; end; c > eps())
 
+"`fun(x)[rows]` and `jac(x)[rows, cols]`; a stacked system evaluates only the periods of the block (src/perfect_foresight.jl)."
+_eval_rows(fun, x, rows) = fun(x)[rows]
+_eval_block(jac, x, rows, cols) = jac(x)[rows, cols]
+
 """
 Dynare's `trust_region.m` (the default `solve_algo = 4` solver) on the equations `j1` and the unknowns `j2` of
 `fun(x)` (residual vector) with Jacobian `jac(x)`. Returns `(x, errorflag)`.
@@ -559,8 +563,8 @@ function _dynare_trust_region(fun, jac, x::Vector{Float64}, j1, j2; tolf, tolx, 
     errorflag = true
     iter = 1; info = 0; delta = 0.0; ncsucc = 0; ncslow = 0
     xinit = copy(x)
-    fval = fun(x)[j1]
-    fjac = jac(x)[j1, j2]
+    fval = _eval_rows(fun, x, j1)
+    fjac = _eval_block(jac, x, j1, j2)
     ox = octave_exact()
     nrm(v) = ox ? _onorm(v) : norm(v)
     sq(v) = ox ? _gpow(v, 2.0) : v^2
@@ -587,7 +591,7 @@ function _dynare_trust_region(fun, jac, x::Vector{Float64}, j1, j2; tolf, tolx, 
         xx = copy(x); x0 = copy(x)
         xx[j2] .= x[j2] .- p
         ww = fval .- (ox ? vec(omtimes(Matrix{Float64}(fjac), Vector{Float64}(p))) : fjac * p)
-        fval1 = fun(xx)[j1]
+        fval1 = _eval_rows(fun, xx, j1)
         if !all(isfinite, fval1)
             delta *= radiusfactor
             iter += 1
@@ -640,7 +644,7 @@ function _dynare_trust_region(fun, jac, x::Vector{Float64}, j1, j2; tolf, tolx, 
             continue
         end
         fjac0 = fjac
-        fjac = jac(x)[j1, j2]
+        fjac = _eval_block(jac, x, j1, j2)
         if !all(isfinite, fjac)
             x = x0; fjac = fjac0
             delta *= radiusfactor

@@ -17,6 +17,20 @@ function _csc_pattern(A::AbstractMatrix)
     m, n, Ap, Ai
 end
 
+function _csc_pattern(A::SparseMatrixCSC)
+    m, n = size(A)
+    Ap = zeros(Int, n + 1)
+    Ai = Int[]; sizehint!(Ai, nnz(A))
+    rv, nz = rowvals(A), nonzeros(A)
+    for j in 1:n
+        for k in nzrange(A, j)
+            nz[k] != 0 && push!(Ai, rv[k] - 1)
+        end
+        Ap[j+1] = length(Ai)
+    end
+    m, n, Ap, Ai
+end
+
 function _transpose_pattern(m, n, Ap, Ai)
     Cp = zeros(Int, m + 1)
     for p in eachindex(Ai)
