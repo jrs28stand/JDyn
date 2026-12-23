@@ -299,20 +299,14 @@ function _forecast_error_inverse(F::AbstractMatrix, kalman_tol, rescale)
     (dFs >= 0 ? _mlog(dFs) : NaN) + 2 * lsig, iFs ./ ss
 end
 
-"`C[1:m, 1:n] = A[1:m, 1:k] * B[1:k, 1:n]` (`t`: `* B[1:n, 1:k]'`): plain loops for small blocks, where a BLAS call costs more than the product."
+"`C[1:m, 1:n] = A[1:m, 1:k] * B[1:k, 1:n]` (`t`: `* B[1:n, 1:k]'`) by dgemm on the leading blocks, without views."
 function _smul!(C::Matrix{Float64}, A::Matrix{Float64}, B::Matrix{Float64}, m::Int, k::Int, n::Int, t::Bool=false)
-    if m * k * n > 6000
-        t ? mul!(view(C, 1:m, 1:n), view(A, 1:m, 1:k), transpose(view(B, 1:n, 1:k))) : mul!(view(C, 1:m, 1:n), view(A, 1:m, 1:k), view(B, 1:k, 1:n))
-        return C
-    end
-    @inbounds for j in 1:n
-        @simd for i in 1:m; C[i, j] = 0.0; end
-        for l in 1:k
-            b = t ? B[j, l] : B[l, j]
-            b == 0.0 && continue
-            @simd for i in 1:m; C[i, j] = muladd(A[i, l], b, C[i, j]); end
-        end
-    end
+    (m == 0 || n == 0) && return C
+    @assert size(C, 1) >= m && size(C, 2) >= n && size(A, 1) >= m && size(A, 2) >= k && size(B, 1) >= (t ? n : k) && size(B, 2) >= (t ? k : n)
+    ccall((LinearAlgebra.BLAS.@blasfunc(dgemm_), LinearAlgebra.BLAS.libblastrampoline), Cvoid,
+          (Ref{UInt8}, Ref{UInt8}, Ref{LinearAlgebra.BlasInt}, Ref{LinearAlgebra.BlasInt}, Ref{LinearAlgebra.BlasInt}, Ref{Float64}, Ptr{Float64},
+           Ref{LinearAlgebra.BlasInt}, Ptr{Float64}, Ref{LinearAlgebra.BlasInt}, Ref{Float64}, Ptr{Float64}, Ref{LinearAlgebra.BlasInt}, Clong, Clong),
+          'N', t ? 'T' : 'N', m, n, k, 1.0, A, max(1, size(A, 1)), B, max(1, size(B, 1)), 0.0, C, max(1, size(C, 1)), 1, 1)
     C
 end
 

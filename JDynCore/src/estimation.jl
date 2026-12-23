@@ -1366,8 +1366,18 @@ end
 function _trend(est::Estimation, params, nobs)
     est.trend_expr === nothing && return nothing
     m = est.model
-    locals = Dict{String,Float64}(zip(m.param_names, params))
-    coeff = Float64[e === nothing ? 0.0 : Float64(_value(m, e; locals=locals)) for e in est.trend_expr]
+    locals = nothing
+    coeff = zeros(length(est.trend_expr))
+    for (i, e) in enumerate(est.trend_expr)
+        e === nothing && continue
+        k = get(m.ip, e isa AbstractString ? strip(e, ('(', ')', ' ')) : "", 0)
+        if k > 0                                                  # a parameter alone, the usual case: no interpreter in every likelihood evaluation
+            coeff[i] = params[k]
+        else
+            locals === nothing && (locals = Dict{String,Float64}(zip(m.param_names, params)))
+            coeff[i] = Float64(_value(m, e; locals=locals))
+        end
+    end
     first = _first_period(est.options)
     add = coeff * collect(Float64, first:first+nobs-1)'
     est.options["prefilter"] != 0 && (add = add .- sum(add; dims=2) ./ nobs)
