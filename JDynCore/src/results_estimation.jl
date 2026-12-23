@@ -867,8 +867,11 @@ function _posterior_density(draws::AbstractVector; ngrid::Union{Int,DensityOptio
     scale = 1 / (total * inc * n)
     f = zeros(ngrid)
     kv = Float64[kern(l) for l in 1-ngrid:ngrid-1]               # kern(t - s) = kv[t - s + ngrid]
-    @inbounds for s in 1:ngrid, t in 1:ngrid
-        f[t] += xi[s] * kv[t-s+ngrid]
+    @inbounds for s in 1:ngrid
+        xi[s] == 0 && continue
+        for t in 1:ngrid
+            f[t] += xi[s] * kv[t-s+ngrid]
+        end
     end
     hcat(absc, f .* scale)
 end

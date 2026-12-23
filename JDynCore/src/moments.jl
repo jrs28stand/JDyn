@@ -363,7 +363,25 @@ function conditional_variance_decomposition(m, dr, steps; var_list=nothing, Sigm
     B = diagonal ? R.ghu .* sqrt.(diag(Sigma))' : octave_exact() ? omtimes(Matrix{Float64}(R.ghu), _octave_chol_u(Sigma); tb=true) :
         R.ghu * _octave_chol_u(Sigma)'
     cv = zeros(n, length(steps), nexo)
+    # default mode: the variance after h periods is the sum of the squared responses, so the response vector is enough (no n x n products)
+    fast = !once && !octave_exact()
+    x, y, w = zeros(fast ? n : 0), zeros(fast ? n : 0), zeros(fast ? n : 0)
+    xs = zeros(fast ? length(R.index_states) : 0)
     for i in 1:nexo
+        if fast
+            copyto!(x, view(B, :, i)); fill!(w, 0.0)
+            for h in 1:maximum(steps)
+                if h > 1
+                    for (k, j) in enumerate(R.index_states); xs[k] = x[j]; end
+                    mul!(y, R.ghx, xs); x, y = y, x
+                end
+                w .+= abs2.(x)
+                for k in eachindex(steps)
+                    steps[k] == h && (cv[R.order_var, k, i] .= w)
+                end
+            end
+            continue
+        end
         BB = B[:, i] * B[:, i]'
         V = zeros(n, n)
         j = 1
