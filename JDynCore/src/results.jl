@@ -220,8 +220,10 @@ function _sync_model!(ws)
     for (f, names) in (("steady_state", m.endo_names), ("exo_steady_state", m.exo_names), ("exo_det_steady_state", exo_det_names(m)))
         v = haskey(ws.oo_, f) ? ws.oo_[f] : nothing
         v isa Union{Real,AbstractArray} && length(v) == length(names) || continue
-        for (n, x) in zip(names, v)
-            x isa Real && (m.oo[n] = Float64(x))
+        # after stoch_simul(loglinear) oo_.steady_state holds logs (`_log_ss!`): the solves of JDyn's commands start from the levels
+        lg = f == "steady_state" && get(ws.state, :logged_ss, false) === true ? log_mask(m) : nothing
+        for (i, (n, x)) in enumerate(zip(names, v))
+            x isa Real && (m.oo[n] = lg !== nothing && lg[i] ? exp(Float64(x)) : Float64(x))
         end
     end
     S = ws.M_.Sigma_e
@@ -878,6 +880,11 @@ steady!(ws::DynareWorkspace; options...) = _steady!(ws, any(k -> k === :homotopy
 function _steady!(ws::DynareWorkspace, homotopy::Bool; options...)
     m = _sync_model!(ws)
     _take_options!(ws, options)
+    if get(ws.state, :logged_ss, false) === true && _optb(ws, "replicate_dynare_bugs", false)
+        # after stoch_simul(loglinear) oo_.steady_state holds logs, and Dynare's steady starts its solver from them (it then finds the steady
+        # state inaccurately or not at all): only reproduced on request, as for the commands of `_estimation_init_logged_ss!`
+        for (v, x) in zip(m.endo_names, ws.oo_.steady_state); m.oo[v] = Float64(x); end
+    end
     if homotopy
         x0 = get(ws.oo_, "initial_exo_steady_state", nothing)
         o = _flat_options(ws.options_)

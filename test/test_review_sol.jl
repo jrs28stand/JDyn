@@ -35,8 +35,10 @@ end
     try
         for ox in (true, false)
             JDyn.set_octave_exact!(ox)
-            ws, _ = rs_text(replace(RS_AR, "var y k;" => "var y k z;", "model;" => "model; [name='c'] z=0.9*z(-1)+k;", "y=m; k" => "y=m; k") * "stoch_simul(order=1,irf=0,nograph);";
-                            extra_args=["exclude_eqs=[name='c']"])
+            ws, _ = rs_text("""
+                var y k z; varexo e; parameters r; r=0.5;
+                model; [name='a'] y=r*y(-1)+e; [name='b'] k=0.3*y+0.2*k(-1); [name='c'] z=0.9*z(-1)+k; end;
+                steady_state_model; y=0; k=0; end; shocks; var e; stderr 1; end; stoch_simul(order=1,irf=0,nograph);"""; extra_args=["exclude_eqs=[name='c']"])
             @test collect(ws.M_.endo_names) == ["y", "k"] && ws.oo_.dr.ghx ≈ [0.5 0.0; 0.15 0.2]
         end
     finally
@@ -46,7 +48,9 @@ end
 
 @testset "S-J1: the simulation is not longer than drop: message, the earlier moments stay" begin
     ws, w = rs_text(RS_AR * "stoch_simul(order=1,irf=3,nograph); stoch_simul(order=1,irf=2,periods=50,drop=100,nograph);")
-    @test length(ws.oo_.irfs.y_e) == 3 && all(isfinite, ws.oo_.mean) && any(occursin("shorter than the number of observations"), w)
+    @test length(ws.oo_.irfs.y_e) == 3
+    @test all(isfinite, ws.oo_.mean)
+    @test any(x -> occursin("shorter than the number of observations", x), w)
 end
 
 @testset "M1: run_matlab: a command on copies leaves M_, options_ and oo_ alone" begin
