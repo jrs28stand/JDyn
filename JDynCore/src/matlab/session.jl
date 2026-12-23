@@ -686,7 +686,7 @@ function _scan!(s::ModSession, stmts, info::Info, seen::Set{String})
             end
         elseif st isa CommandS
             st.name in ("load", "clear", "clearvars") && (info.all = true)
-            if st.name in ("dynare", "run") || (st.name in ("clear", "clearvars") && !isempty(strip(st.args)))
+            if st.name in ("dynare", "run", "cd", "chdir") || (st.name in ("clear", "clearvars") && !isempty(strip(st.args)))
                 info.calib === nothing && (info.calib = "it runs '$(first(join(split(something(st.text, st.name)), " "), 60))'")
             end
         elseif st isa Unparsed
@@ -941,8 +941,9 @@ function run_stmt!(s::ModSession, st)
                 return record!(s, st.text, "function", "$(st.rhs.base.name) is not run while loading")
             end
             return exec_simple(I, st, sc)
-        catch e
-            e isa Unsupported || rethrow()
+        catch e0
+            e = matlab_error(e0)                    # a Julia exception of an operator: a MATLAB error or something the interpreter cannot do
+            e isa Unsupported || (e === e0 ? rethrow() : throw(e))
             tb = toolbox_call(st.text)
             tb === nothing || throw(session_error(s, "$(tb[1]) is not supported: Dynare's $(tb[2]) is not ported (excluded by decision) ($(_where(s)))"))
             s.host.nwrites != n0 && throw(session_error(s, "MATLAB statement changed the model before failing: $(_where(s)): $(e.msg)"))
@@ -1115,7 +1116,22 @@ function exec_dyn!(s::ModSession, st)
         after_compute!(s, kind, "it may have been changed by '$kind'")
     end
     s.on_command === nothing && return
-    s.on_command(stj)
+    if s.in_try == 0
+        s.on_command(stj)
+    else
+        # inside the file's `try`: an error() of the command is caught there (a refusal of JDyn's is not), and M_ and oo_ are then as before the
+        # command, because Dynare's commands are functions that return them (steady works on the global ones)
+        oo = h.oo.results
+        before = kind == "steady" || oo === nothing ? nothing : (_content(deepcopy(oo)), copy(m.params), copy(m.Sigma_e))
+        try
+            s.on_command(stj)
+        catch e
+            e2 = _as_matlab_error(e)
+            e2 === e && rethrow()
+            before === nothing || (_set_content!(oo, before[1]); m.params .= before[2]; m.Sigma_e .= before[3])
+            throw(e2)
+        end
+    end
     if kind in ("steady", "stoch_simul")
         setdiff!(h.tainted, ss_params(s))
         h.nwrites += 1
@@ -1291,8 +1307,14 @@ function _mod_load(I::Interp, args, sc)
     end
     path === nothing && ALLOW_RANDOM[] && merr("load: unable to find file $name")       # run by dynare(): Octave's error (see _load_to_struct)
     path === nothing && throw(Unsupported("load: $name does not exist next to the .mod file (yet)", "file"))
+    if !_is_mat_file(path) && lowercase(splitext(path)[2]) != ".mat"
+        isempty(names) || throw(Unsupported("load of variables from a text file", "file"))
+        nm = _load_text_name(path)
+        nm in HOST_GLOBALS && throw(session_error(s, "'load $name' would replace $nm: JDyn cannot follow this"))
+        sc.vars[nm] = ret(_load_text_matrix(path))
+        return nothing
+    end
     data = try
-        MAT.matread(path)
     catch
         throw(Unsupported("load: $(basename(path)) is not a MAT-file that can be read", "file"))
     end

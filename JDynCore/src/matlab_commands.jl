@@ -185,7 +185,7 @@ bi!("check") do I, a, nout
     _on_structs(I, ws, _own(ws, a[1]), _own(ws, a[2]), _own(ws, a[3]), "check") do
         info = 0.0; ok = true
         try
-            check!(ws; on_failure=iv -> (info = iv; ok = false))
+            check!(ws; on_failure=iv -> (info = iv[1] == 5 ? 0.0 : iv; ok = false))      # a rank failure is in `result` only
         catch e
             rethrow(_as_matlab_error(e))
         end
@@ -294,6 +294,7 @@ function _resol_rules!(tmp::MStruct, ws, m, ys, p, task::Bool)
         else
             tmp.dr.eigval = _eigcol(sol.eigenvalues)
         end
+        task && (tmp.dr.full_rank = 1.0)
         if task && any(>(0), m.lead_lag_incidence[:, 3])              # dyn_first_order_solver.m returns before the rules
             for k in ("ghx", "ghu", "gx", "Gy"); delete!(tmp.dr, k); end
         end
@@ -302,6 +303,7 @@ function _resol_rules!(tmp::MStruct, ws, m, ys, p, task::Bool)
         if e isa BlanchardKahnError
             _store_partial_dr!(ws, tmp, e.eigenvalues; ys=ys)
             iv = bk_info_vector(e)
+            task && iv[1] == 5 && (tmp.dr.full_rank = 0.0; return [0.0])          # task 1 reports the rank in dr.full_rank only
             return isnan(iv[2]) ? iv[1:1] : iv[1:2]
         elseif e isa LoglinearError
             tmp.dr = MStruct(["ys" => _col(ys)])

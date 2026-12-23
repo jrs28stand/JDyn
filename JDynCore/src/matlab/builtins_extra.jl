@@ -384,6 +384,10 @@ function _load_to_struct(I, a)
         throw(Unsupported("load: unable to find file $name (it may be written by another run)", "file"))
     end
     p = cands[path]
+    if !_is_mat_file(p) && lowercase(splitext(p)[2]) != ".mat"
+        length(a) == 1 || _unsup("load of variables from a text file", "file")
+        return ret(_load_text_matrix(p))
+    end
     data = try
         MAT.matread(p)
     catch

@@ -135,7 +135,7 @@ shocks; var epsilon = 0.01^2; end;
 stoch_simul(order=1, irf=0, noprint);
 """)
     @test ws.oo_.dr.exo_det_length == 0 && size(ws.oo_.dr.ghud) == (1, 1) && size(ws.oo_.dr.ghud[1]) == (2, 1)
-    # check leaves the first-order decision rule
+    # check changes oo_.dr.eigval only (the driver: `oo_.dr.eigval = check(M_,options_,oo_);`; Octave: fieldnames(oo_.dr) = {eigval})
     ws = run1("""
 var y z; varexo e; parameters rho; rho=0.5;
 model; y = rho*y(-1) + e; z = 0.5*z(+1) + y; end;
@@ -143,5 +143,5 @@ steady_state_model; y = 0; z = 0; end;
 shocks; var e; stderr 1; end;
 check;
 """)
-    @test all(k -> haskey(ws.oo_.dr, k), ("ys", "order_var", "inv_order_var", "state_var", "ghx", "ghu", "gx", "Gy", "sdim", "edim", "eigval"))
+    @test collect(keys(ws.oo_.dr)) == ["eigval"] && vec(ws.oo_.dr.eigval) ≈ [0.5, 2.0]
 end

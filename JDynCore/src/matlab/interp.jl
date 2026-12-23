@@ -726,7 +726,7 @@ function mexec(I::Interp, s, sc)
             return exec_block(I, s.body, sc)
         catch e0
             e = matlab_error(e0)                 # a Julia exception from an operator is a MATLAB error too
-            e isa MatlabError || rethrow()
+            e isa MatlabError || (e === e0 ? rethrow() : throw(e))
             resize!(I.scope_stack, saved_scopes)
             resize!(I.end_stack, saved_end)
             I.depth = saved_depth

@@ -464,6 +464,7 @@ change a parameter (`M_.params[i] = x` or `set_param_value!`) and call it again.
 function stoch_simul!(ws::DynareWorkspace, var_list=String[]; shocks=nothing, rng=nothing, plots=nothing, display=nothing, options...)
     m, oo = _sync_model!(ws), ws.oo_
     _take_options!(ws, options)
+    _undo_logged_ss!(ws)                                   # before `_with_options` takes the starting values
     _with_options(ws, _SOLVE_KINDS) do
         try
             _stoch_simul(ws, m, oo, var_list, shocks, rng)
@@ -500,6 +501,9 @@ function _undo_logged_ss!(ws)
     mask = log_mask(m)
     unlog(v) = (x = vec(Float64.(v)); length(x) == m.n_endo ? _col([mask[i] ? exp(x[i]) : x[i] for i in 1:m.n_endo]) : v)
     haskey(oo, "steady_state") && (oo.steady_state = unlog(oo.steady_state))
+    if haskey(oo, "steady_state") && length(oo.steady_state) == m.n_endo          # the next solve starts from the levels
+        for (v, x) in zip(m.endo_names, vec(oo.steady_state)); m.oo[v] = x; end
+    end
     D = get(oo, "dr", nothing)
     D isa MStruct && haskey(D, "ys") && (D.ys = unlog(D.ys))
     ws.state[:logged_ss] = false
