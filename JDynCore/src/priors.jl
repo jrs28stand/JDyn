@@ -46,15 +46,15 @@ function _ig1fun(nu, mu2, sigma2)
     log(2 * mu2) - log((sigma2 + mu2) * (nu - 2)) + 2 * (SpecialFunctions.loggamma(nu / 2) - SpecialFunctions.loggamma((nu - 1) / 2))
 end
 
-"(s, nu) of an inverse gamma distribution of type 1 or 2, shifted by lb (inverse_gamma_specification.m)."
-function inverse_gamma_specification(mu, sigma2, lb=0.0, type=1)
+"(s, nu) of an inverse gamma distribution of type 1 or 2, shifted by lb (inverse_gamma_specification.m; its bug `inv-gamma2-shifted` with `replicate_dynare_bugs`)."
+function inverse_gamma_specification(mu, sigma2, lb=0.0, type=1; replicate_dynare_bugs::Bool=false)
     sigma2 <= 0 && throw(PriorError("inverse gamma prior: the variance must be positive"))
     mu <= lb && throw(PriorError("inverse gamma prior: mean $mu must be above the lower bound $lb"))
     sigma = sqrt(sigma2)
     mu2 = (mu - lb) * (mu - lb)
     if type == 2
         nu = 2 * (2 + mu2 / sigma2)
-        s = 2 * mu * (1 + mu2 / sigma2)          # sic: Dynare uses mu here, not mu-lb
+        s = 2 * (lb != 0 && !dynare_bug("inv-gamma2-shifted", replicate_dynare_bugs) ? mu - lb : mu) * (1 + mu2 / sigma2)     # Dynare: mu
         return s, nu
     end
     type == 1 || throw(PriorError("inverse gamma prior: type must be 1 or 2"))
@@ -404,7 +404,7 @@ struct Prior
     names::Vector{String}
 end
 
-function Prior(shape, p1, p2, p3=nothing, p4=nothing; names=nothing)
+function Prior(shape, p1, p2, p3=nothing, p4=nothing; names=nothing, replicate_dynare_bugs::Bool=false)
     n = length(shape)
     sh = Int[s isa AbstractString ? SHAPE_CODES[s] : Int(s) for s in shape]
     p1 = Float64.(collect(p1)); p2 = Float64.(collect(p2))
@@ -415,7 +415,7 @@ function Prior(shape, p1, p2, p3=nothing, p4=nothing; names=nothing)
     any((sh .!= 0) .& (p2 .== 0)) && throw(PriorError("a prior standard deviation of zero is not allowed"))
     for i in 1:n
         try
-            _specify!(sh[i], p1, p2, p3, p4, p6, p7, i)
+            _specify!(sh[i], p1, p2, p3, p4, p6, p7, i, replicate_dynare_bugs)
         catch e
             e isa PriorError && throw(PriorError("$(nm[i]): $(e.msg)"))
             rethrow()
@@ -424,7 +424,7 @@ function Prior(shape, p1, p2, p3=nothing, p4=nothing; names=nothing)
     Prior(sh, p1, p2, p3, p4, p6, p7, nm)
 end
 
-function _specify!(sh, p1, p2, p3, p4, p6, p7, i)
+function _specify!(sh, p1, p2, p3, p4, p6, p7, i, replicate_dynare_bugs)
     sh == 0 && return
     a1, a2, a3, a4 = p1[i], p2[i], p3[i], p4[i]
     if sh == 1
@@ -442,7 +442,7 @@ function _specify!(sh, p1, p2, p3, p4, p6, p7, i)
     elseif sh == 4 || sh == 6
         a3 = isnan(a3) ? 0.0 : a3
         a4 = isnan(a4) ? Inf : a4
-        p6[i], p7[i] = inverse_gamma_specification(a1, _opow2(a2), a3, sh == 4 ? 1 : 2)
+        p6[i], p7[i] = inverse_gamma_specification(a1, _opow2(a2), a3, sh == 4 ? 1 : 2; replicate_dynare_bugs)
     elseif sh == 5
         p1[i], p2[i], p6[i], p7[i] = uniform_specification(a1, a2, a3, a4)
         a3, a4 = p6[i], p7[i]

@@ -133,7 +133,7 @@ per replication) and quantiles. `me` lists (position in ivar, measurement-error 
 """
 function _forecast_paths(dr::AbstractDict, y0::AbstractVector, horizon::Int, ivar::Vector{Int}; order::Int=1, pruning::Bool=false,
                          Sigma_e::AbstractMatrix, me=nothing, me_obs=nothing, H=nothing, conf_sig::Real=0.9, replic::Int=1000,
-                         draws=nothing, me_draws=nothing, rng=nothing, max_lag::Int=1, xd=nothing)
+                         draws=nothing, me_draws=nothing, rng=nothing, max_lag::Int=1, xd=nothing, replicate_dynare_bugs::Bool=false)
     nx = size(Sigma_e, 1)
     n = length(dr["ys"])
     iter = horizon + max_lag - 1                 # columns simulated after the initial one (simult_)
@@ -144,7 +144,9 @@ function _forecast_paths(dr::AbstractDict, y0::AbstractVector, horizon::Int, iva
         horizon = iter - max_lag + 1
     end
     yfull = sim(zeros(max(iter, 0), nx))
-    yf = yfull[ivar, :]
+    # simult_varexo_det.m at order 2 returns the mean paths of all the variables, in declaration order (`forecast-exo-det-order2-rows`)
+    rows = xd !== nothing && order == 2 && ivar != 1:length(ivar) && dynare_bug("forecast-exo-det-order2-rows", replicate_dynare_bugs) ? (1:length(ivar)) : ivar
+    yf = yfull[rows, :]
     fact = _norminv((1 - conf_sig) / 2)
     with_me = me !== nothing && !isempty(me)
     lo = hi = lo_me = hi_me = nothing
@@ -302,7 +304,7 @@ function _forecast_simul(dr, y0, vl, m; periods, conf_sig, order, pruning, Sigma
     me_obs = [m.ie[v] for v in varobs]
     yf, lo, hi, lo_me, hi_me = _forecast_paths(dr, Float64.(vec(y0)), horizon, ivar; order=order, pruning=pruning, Sigma_e=Sigma_e,
                                                me=me, me_obs=me_obs, H=H, conf_sig=conf_sig, replic=replic, draws=draws,
-                                               me_draws=me_draws, rng=rng, max_lag=max_lag, xd=xd)
+                                               me_draws=me_draws, rng=rng, max_lag=max_lag, xd=xd, replicate_dynare_bugs=_model_replicate_bugs(m))
     _forecast_result(vl, yf, lo, hi, lo_me, hi_me, me_vars, horizon, max_lag, conf_sig, order)
 end
 

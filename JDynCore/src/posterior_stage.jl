@@ -56,9 +56,12 @@ function _posterior_stage!(ws, m::Model, est::Estimation, mc::MCMCResult, vl)
         # posterior_analysis.m: select_posterior_draws saves the sub-sample (and its decision rules) in <fname>_posterior_draws<k>.mat, then the moments
         # are computed from those draws
         # (get_posterior_subsample.m always picks the sub-sample at random: the "first B pooled draws" rule is prior_posterior_statistics.m's)
-        P = Matrix{Float64}(posterior_subsample(mc, number_of_subdraws(mc, est; drop=mc.drop); drop=mc.drop, rng=dynare_rng(m))[1])
-        ws.state[:draw_rules] = nothing
-        write_posterior_draws!(ws, est, P; store_rules=nl === nothing)
+        P = flag("load_mh_file") && Int(o["mh_replic"]) == 0 && !(sampling_method(est) in SMC_METHODS) ? _reloaded_posterior_draws(ws, est, mc) : nothing
+        if P === nothing
+            P = Matrix{Float64}(posterior_subsample(mc, number_of_subdraws(mc, est; drop=mc.drop); drop=mc.drop, rng=dynare_rng(m), file_draws=_max_nruns(o, est.n))[1])
+            ws.state[:draw_rules] = nothing
+            write_posterior_draws!(ws, est, P; store_rules=nl === nothing)
+        end
         nl === nothing || println("Estimation::compute_moments_varendo: (conditional) variance decomposition only available at order=1. Skipping computations")
         store_moments!(oo, posterior_theoretical_moments(est, mc; params=P, var_list=vls, stored_rules=get(ws.state, :draw_rules, nothing)))
     end

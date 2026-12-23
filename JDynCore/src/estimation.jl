@@ -1071,7 +1071,7 @@ function _setup_parameters!(est::Estimation)
     shape = Int[Int(o[1]["prior_distribution"]) for o in ordered]
     (any(==(0), shape) && any(!=(0), shape)) && throw(EstimationError("estimation must be either fully ML or fully Bayesian"))
     est.prior = try
-        Prior(shape, get_("mean"), get_("std"), get_("p3"), get_("p4"); names=est.names)
+        Prior(shape, get_("mean"), get_("std"), get_("p3"), get_("p4"); names=est.names, replicate_dynare_bugs=_model_replicate_bugs(m))
     catch e
         e isa PriorError && throw(EstimationError(e.msg))
         rethrow()
@@ -1201,6 +1201,20 @@ end
 
 "Structural-shock and measurement-error covariance matrices implied by `theta` (`set_all_parameters.m`)."
 covariances(est::Estimation, theta::AbstractVector) = _covariances(est, theta)[1:2]
+
+"""
+`covariances` as `set_parameters_locally.m` gives them (posterior and prior moments, posterior IRFs, `prior`): this function rebuilds Sigma_e from the
+standard deviations and M_.Correlation_matrix also when neither is estimated, and so drops a calibrated covariance that the likelihood has
+(`check-calibrated-covariances-no-correlation`).
+"""
+function local_covariances(est::Estimation, theta::AbstractVector)
+    Q, H = covariances(est, theta)
+    (isempty(est.groups.vx) && isempty(est.groups.cx) && !isdiag(Q)) || return Q, H
+    sd = sqrt.(diag(Q))
+    L = (sd .* est.Corr_decl) .* sd'
+    isapprox(L, Q; rtol=1e-12) || !dynare_bug("check-calibrated-covariances-no-correlation", _model_replicate_bugs(est.model)) || (Q = L)
+    Q, H
+end
 
 "`(Sigma_e, H, Correlation_matrix_ME)` implied by `theta` (the last as `set_all_parameters.m` stores it)."
 function _covariances(est::Estimation, theta::AbstractVector; Sigma_e=est.Sigma_e0, Corr=est.Corr_decl, H0=est.H0, CorrME=est.corrME0)
@@ -1654,7 +1668,7 @@ function _dsge_likelihood_body(est::Estimation, theta::AbstractVector; bounds=(e
     dlik = Float64[]
     P = zeros(mm, mm)
     Pinf = nothing
-    expanded = false
+    expanded = double_h = false
     Zu, Tu, Qu, Ru, QQu, Hdiag = nothing, T, Q, R, QQf, nothing
     function prepare_univariate!(P_, Pinf_)
         # diagonal measurement-error covariance: Z is a selector; otherwise the errors are added to the state vector
@@ -1725,9 +1739,12 @@ function _dsge_likelihood_body(est::Estimation, theta::AbstractVector; bounds=(e
             dLIK, dlik, a, P = univariate_kalman_filter_d(Y, a, Pinf0, P0, Tu, QQu, Hdiag, Zu; kalman_tol=kt,
                                                           diffuse_kalman_tol=o["diffuse_kalman_tol"], presample=pre, data_index=di_all)
             # correlated measurement errors: they are now states (their covariance is in Q), so the remaining periods go through the filter of the
-            # augmented system. Dynare 7.2 (dsge_likelihood.m, kalman_algo 0 or 3) goes on with the augmented T, Q and P and the original H, which
-            # counts the measurement errors twice (review L1; not reproduced)
-            expanded && (algo = 4)
+            # augmented system. Dynare 7.2 (dsge_likelihood.m, kalman_algo 0 or 3) goes on with the multivariate filter on the augmented T, Q, R,
+            # Z and P with the original H, which counts the measurement errors twice (`diffuse-corr-me-double-h`)
+            if expanded && algo == 3
+                double_h = dynare_bug("diffuse-corr-me-double-h", _model_replicate_bugs(est.model))
+                double_h || (algo = 4)
+            end
         end
         isnan(dLIK) && return reject(45, 0.1, "the diffuse filter did not leave the diffuse stage, or a variance is negative (info 45)")
         dp = length(dlik)
@@ -1750,7 +1767,9 @@ function _dsge_likelihood_body(est::Estimation, theta::AbstractVector; bounds=(e
         end
     elseif algo == 1 || algo == 3
         _KF_INPUT_TRACE[] === nothing || _KF_INPUT_TRACE[](Ys, a, P, T, QQ, Hm, z)
-        LIK, lik = kalman_filter(Ys, a, P, T, het ? QQf[:, :, dp+1:end] : QQ, Hm, z; kalman_tol=kt, riccati_tol=rt, presample=pre, diffuse_periods=dp,
+        LIK, lik = double_h ? kalman_filter_zmatrix(Ys, a, P, Tu, het ? QQu[:, :, dp+1:end] : QQu, Hm, Zu; kalman_tol=kt, riccati_tol=rt, presample=pre,
+                                                    diffuse_periods=dp, data_index=di, no_more_missing=nmm, rescale=o["rescale_prediction_error_covariance"]) :
+                   kalman_filter(Ys, a, P, T, het ? QQf[:, :, dp+1:end] : QQ, Hm, z; kalman_tol=kt, riccati_tol=rt, presample=pre, diffuse_periods=dp,
                                  data_index=di, no_more_missing=nmm, rescale=o["rescale_prediction_error_covariance"],
                                  zflag=o["lik_init"] == 3)
         if isinf(LIK)
@@ -2864,7 +2883,7 @@ function apply_estimates!(m::Model, est::Estimation, theta::AbstractVector)
     end
     # what depends on the parameters is dropped; the state of the run stays: the statements executed so far, the paths of varexo_det variables,
     # the loaded steady-state file (a _steadystate.jl is included once per Model), discretionary_policy_1.m's persistent Hold
-    kept = Dict{Symbol,Any}(k => m.cache[k] for k in (:executed, :macro_expanded, :det_shocks_exo_det, :dynare_driver, :params_after_file, :semi_M, :ssfile, :dp_Hold) if haskey(m.cache, k))
+    kept = Dict{Symbol,Any}(k => m.cache[k] for k in (:executed, :macro_expanded, :det_shocks_exo_det, :sigma_e_is_diagonal, :dynare_driver, :params_after_file, :semi_M, :ssfile, :dp_Hold) if haskey(m.cache, k))
     empty!(m.cache)
     merge!(m.cache, kept)
     m

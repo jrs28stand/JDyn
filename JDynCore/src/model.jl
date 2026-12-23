@@ -1338,9 +1338,26 @@ dname(m::Model) = String(get(m.options, "M_.dname", m.name))
 "The output folder `<dname>` (Dynare's CheckPath), and its subfolder `sub`."
 output_folder(m::Model, sub...) = joinpath(m.mod_dir, dname(m), sub...)
 
+"""
+`M_.sigma_e_is_diagonal`: Dynare's driver starts with true; a `shocks` block with a covariance or a correlation makes it false, `shocks(overwrite)`
+without one true again, and the estimation command sets it anew. A MATLAB line that changes M_.Sigma_e leaves it as it is.
+"""
+sigma_e_flag(m::Model) = get(m.cache, :sigma_e_is_diagonal, true)::Bool
+function set_sigma_e_flag!(m::Model, v::Bool)
+    m.cache[:sigma_e_is_diagonal] = v
+    M = m.session === nothing ? nothing : m.session.host.M.results          # the workspace's M_ while the file runs
+    M === nothing || (M["sigma_e_is_diagonal"] = v)
+    v
+end
+
 "One shocks block, applied in Dynare's order: reset, variances, covariances, correlations."
 function _shocks!(m::Model, st)
     ix, S = m.ix, m.Sigma_e
+    if any(k -> !isempty(get_or(st, k, [])), ("covariance", "correlation"))       # Shocks.cc: of measurement errors too
+        set_sigma_e_flag!(m, false)
+    elseif get(st, "overwrite", false) == true
+        set_sigma_e_flag!(m, true)
+    end
     if get(st, "overwrite", false) == true
         S .= 0
         empty!(m.det_shocks)                                  # the driver's `M_.det_shocks = struct([])` (also the varexo_det entries)

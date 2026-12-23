@@ -190,6 +190,7 @@ function _posterior_draw_rules(ws, est::Estimation, P::AbstractMatrix{<:Real}, d
     # the moments read these rules instead of solving again (dsge_simulated_theoretical_covariance.m: `dr = temp.pdraws{linee,2}`)
     # where a solution depends on the previous ones (discretionary_policy_1.m's persistent starting point)
     ws.state[:draw_rules] = is_discretionary(m) ? sols : nothing
+    ws.state[:draw_rules_params] = Matrix{Float64}(P)
     out
 end
 
@@ -244,11 +245,54 @@ function write_posterior_draws!(ws, est::Estimation, P::AbstractMatrix{<:Real}; 
         if (fnum < nfiles && linee == per_file) || (fnum <= nfiles && i == ns)
             linee = 0
             f = joinpath(dir, "$(m.name)_posterior_draws$(fnum).mat")
-            mat5_write(f, "pdraws" => cell, "estim_params_" => ep_ms)
+            # mh_drop is JDyn's own addition: the burn-in the sub-sample was drawn with (`_reloaded_posterior_draws`)
+            mat5_write(f, "pdraws" => cell, "estim_params_" => ep_ms, "mh_drop" => Float64(get(est.options, "mh_drop", 0.5)))
             push!(files, f)
             fnum += 1
             cell = blank(fnum < nfiles ? per_file : last_)
         end
     end
     files
+end
+
+"""
+The sub-sample the posterior moments of a reloaded chain (load_mh_file, mh_replic=0) use, or `nothing` when a new one is to be drawn.
+check_posterior_analysis_data.m: the draws of `<fname>_posterior_draws<k>.mat` as long as these files are not older than the chains. Dynare never
+looks at the burn-in (or the number of sub-draws) they were drawn with (`reloaded-moments-old-drop`): JDyn draws anew when one of them has changed.
+"""
+function _reloaded_posterior_draws(ws, est::Estimation, mc::MCMCResult)
+    m = est.model
+    dir = mh_directory(m)
+    path(k) = joinpath(dir, "$(m.name)_posterior_draws$k.mat")
+    isfile(path(1)) || return nothing
+    last_file = 1
+    while isfile(path(last_file + 1)); last_file += 1; end
+    chains = [joinpath(dir, f) for f in readdir(dir) if startswith(f, m.name * "_mh") && occursin(r"_mh\d+_blck\d+\.mat$", f)]
+    isempty(chains) || mtime(path(last_file)) >= maximum(mtime, chains) || return nothing
+    rows = Vector{Float64}[]
+    drop = nothing
+    for k in 1:last_file
+        D = MAT.matread(path(k))
+        haskey(D, "mh_drop") && (drop = Float64(D["mh_drop"]))
+        for x in D["pdraws"][:, 1]
+            isempty(x) || push!(rows, x isa Real ? [Float64(x)] : Float64.(vec(x)))
+        end
+    end
+    n = length(rows)
+    n > 0 && all(r -> length(r) == est.n, rows) || return nothing
+    size_ = number_of_subdraws(mc, est; drop=mc.drop)
+    T = size(mc.draws, 2)
+    # the first draw kept then (files written by Dynare do not say: the burn-in that the history file recorded before this run) and now
+    now_ = floor(Int, mc.drop * T) + 1
+    then_ = drop !== nothing ? floor(Int, drop * T) + 1 : something(get(ws.state, :mh_first_kept, nothing), now_)
+    rep = _optb(ws, "replicate_dynare_bugs", false)
+    (then_ != now_ || size_ != n) && !dynare_bug("reloaded-moments-old-drop", rep) && return nothing
+    # dsge_simulated_theoretical_covariance.m, ... write the moments to their file each time `sub_draws` draws are done: with more draws stored
+    # than sub_draws the last incomplete group is lost, with fewer nothing is written and the correlations stop (posterior_analysis.m, line 92)
+    size_ > n && throw(EstimationError("'vartan' undefined (posterior_analysis: $n posterior draws are stored, sub_draws is $size_)"))
+    P = permutedims(reduce(hcat, rows))
+    used = n ÷ size_ * size_
+    rules = get(ws.state, :draw_rules, nothing)
+    rules === nothing || (ws.state[:draw_rules] = isequal(get(ws.state, :draw_rules_params, nothing), P) ? rules[1:used] : nothing)
+    P[1:used, :]
 end

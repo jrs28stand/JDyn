@@ -663,6 +663,8 @@ function _estimation!(ws::DynareWorkspace, st, var_list, data, seed, options)
                 est.solve_cache = nothing
             end
         end
+        # dynare_estimation_1.m: M_.sigma_e_is_diagonal from the estimated and the declared correlations (not from a calibrated covariance)
+        ws.M_.sigma_e_is_diagonal = set_sigma_e_flag!(m, isempty(est.groups.cx) && isdiag(est.Corr_decl))
         initial_estimation_checks(est, x_init)          # at xparam1, which a mode file has replaced (dynare_estimation_init.m)
         if _optb(ws, "debug", false)         # initial_estimation_checks.m: with options_.debug the objective at the initial (or mode-file) values
             theta_init = isempty(mfile) ? est.x0 : match_mode_file(est, read_mode_file(m, mfile); mode_compute=o["mode_compute"])[1]

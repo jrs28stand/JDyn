@@ -100,7 +100,7 @@ function build_M(m::Model)
     M.params = _col(m.params)
     M.Sigma_e = copy(m.Sigma_e)
     M.Correlation_matrix = copy(declared_correlation_matrix(m))
-    M.sigma_e_is_diagonal = isdiag(m.Sigma_e)
+    M.sigma_e_is_diagonal = sigma_e_flag(m)
     M.H, M.Correlation_matrix_ME = _me_export(m)
     aux = Any[]
     for a in get_or(m.raw, "aux_vars", [])
@@ -230,6 +230,8 @@ function _sync_model!(ws)
     end
     S = ws.M_.Sigma_e
     S isa Real && (S = fill(Float64(S), 1, 1); ws.M_.Sigma_e = S)      # one shock: MATLAB lines hand back a scalar
+    f = get(ws.M_, "sigma_e_is_diagonal", nothing)                      # a field that MATLAB lines may set
+    f isa Real && (m.cache[:sigma_e_is_diagonal] = f != 0)
     size(S) == size(m.Sigma_e) || throw(ModelError("M_.Sigma_e has size $(size(S)), expected $(size(m.Sigma_e))"))
     lastS = get(ws.state, :Sigma_e, nothing)
     if lastS === nothing || !isequal(S, lastS)

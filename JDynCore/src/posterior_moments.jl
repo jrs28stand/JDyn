@@ -136,7 +136,7 @@ function _moments_one(est::Estimation, theta::Vector{Float64}, ivar::Vector{Int}
         return (variance=Var_y, autocorr=ac, decomposition=nothing, decomposition_me=nothing, conditional=nothing, conditional_me=nothing)
     end
     sol = stored !== nothing ? stored : first_order(m; params=model_params(est, theta), qz_criterium=est.options["qz_criterium"], loglinear=est.options["loglinear"])
-    Sigma, Hm = covariances(est, theta)
+    Sigma, Hm = local_covariances(est, theta)
     Hd = Float64.(diag(Hm))
     R = Rules(m, as_dr(sol))
     vid = est.obs_decl

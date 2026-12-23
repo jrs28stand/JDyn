@@ -175,6 +175,7 @@ function _mcmc_block!(ws, m::Model, est::Estimation, mode, vl, seed)
         else
             if load_mh
                 previous, rec = load_previous_mcmc(est)
+                ws.state[:mh_first_kept] = get(previous.info, :first_kept, nothing)       # before CutSample changes it
             end
             init_prev = (!load_mh && _est_flag(get(o, "mh_initialize_from_previous_mcmc.status", false))) ?
                         _previous_mcmc_init(est, Int(o["mh_nblck"]); replicate_dynare_bugs=bugs) : nothing
