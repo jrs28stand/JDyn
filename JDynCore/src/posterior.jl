@@ -350,10 +350,12 @@ end
 function store_posterior_irf!(oo::MStruct, r::PosteriorIRF; field::AbstractString="dsge")
     P = get(oo, "PosteriorIRF", nothing)
     P isa MStruct || (P = MStruct(); oo.PosteriorIRF = P)
-    D = MStruct()
+    D = get(P, field, nothing)                    # the fields of an earlier estimation for other variables stay, as in Dynare
+    D isa MStruct || (D = MStruct())
     fields = (("Mean", r.mean), ("Median", r.median), ("Var", r.var), ("deciles", nothing), ("HPDinf", r.hpd_inf), ("HPDsup", r.hpd_sup))
     for (f, a) in fields
-        S = MStruct()
+        S = get(D, f, nothing)
+        S isa MStruct || (S = MStruct())
         for (k, nm) in enumerate(r.names)
             S[nm] = a === nothing ? Matrix{Float64}(r.deciles[:, :, k]) : _col(a[:, k])
         end

@@ -48,11 +48,18 @@ function _mc_result(draws, logpo, acc, names, x0, drop, accepted; neval=nothing,
     MCMCResult(draws, logpo, acc, names, x0, drop, accepted, neval, info)
 end
 
-"Mean and covariance of the kept draws of an earlier run (`compute_mh_covariance_matrix.m`)."
+"""
+Mean and covariance of the kept draws of an earlier run (`compute_mh_covariance_matrix.m`): those after the burn-in its history file records
+(`record.KeepedDraws`, in `info[:first_kept]`), whatever `mh_drop` is now.
+"""
 function _mh_covariance(prev::MCMCResult)
     # compute_mh_covariance_matrix.m: recursive_moments.m over the kept draws, block after block (Dynare's arithmetic, so that the rotated slice's
     # directions, the eigenvectors of this matrix, are Octave's)
     X = kept_draws(prev)
+    if haskey(prev.info, :first_kept)
+        k = clamp(Int(prev.info[:first_kept]), 1, size(prev.draws, 2))
+        X = reduce(vcat, [prev.draws[b, k:end, :] for b in axes(prev.draws, 1)])
+    end
     n = size(X, 2)
     m0 = zeros(n); s0 = zeros(n, n)
     for t in 1:size(X, 1)

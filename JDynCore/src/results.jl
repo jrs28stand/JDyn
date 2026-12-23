@@ -683,7 +683,7 @@ function _stoch_simul(ws, m, oo, var_list, shocks, rng)
         U = isempty(iv) ? zeros(0, 0) : octave_exact() ? ochol(m.Sigma_e[iv, iv]) : Matrix(cholesky(Symmetric(m.Sigma_e[iv, iv])).U)
         # stoch_simul.m: the simulation starts from M_.endo_histval (histval), else from the steady state
         h = ws.M_.endo_histval
-        y0 = isempty(h) ? nothing : (_optb(ws, "loglinear", false) ? log.(vec(h[:, end])) : vec(h[:, end]))
+        y0 = isempty(h) ? nothing : (_optb(ws, "loglinear", false) ? _log_histval(m, vec(h[:, end])) : vec(h[:, end]))
         io = nothing
         if nrep > 1 && haskey(ws.state, :modfile)
             fn = splitext(basename(ws.state[:modfile]))[1]
