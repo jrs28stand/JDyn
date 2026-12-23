@@ -1087,6 +1087,27 @@ function evaluate!(P::PFStacked, Y::AbstractMatrix, y0, yT, X::AbstractMatrix, j
     res, nothing
 end
 
+# The last sparse factorisation of a matrix of 100 or more rows. The Jacobians of successive Newton steps mostly have the same pattern, and then
+# UMFPACK's symbolic analysis is reused; the same matrix again (its determinant after a failed step) needs no factorisation at all.
+const _LU_KEPT = Ref{Union{Nothing,SparseArrays.UMFPACK.UmfpackLU{Float64,Int}}}(nothing)
+
+"`lu(A; check=false)`, with the analysis (or all) of the last factorisation where it applies. The result is valid until the next call."
+function _lu_kept(A::SparseMatrixCSC{Float64,Int})
+    size(A, 1) < 100 && return lu(A; check=false)
+    F = _LU_KEPT[]
+    if F !== nothing && _ep_same_pattern(F, A)
+        issuccess(F) && F.nzval == nonzeros(A) && return F
+        copyto!(F.nzval, nonzeros(A))
+        _LU_KEPT[] = nothing                    # not kept if the factorisation throws
+        lu!(F; check=false)
+    else
+        _LU_KEPT[] = nothing
+        F = lu(A; check=false)
+    end
+    _LU_KEPT[] = F
+end
+_lu_kept(A::SparseMatrixCSC) = lu(A; check=false)
+
 """
 A \\ b with a sparse LU factorisation; a singular matrix gives NaN. With `pat` (the pattern `A` was built
 from) the symbolic analysis of the first factorisation is reused by the next ones.
@@ -1100,8 +1121,10 @@ function _pf_lu_solve(A::SparseMatrixCSC, b::AbstractVector, pat=nothing)
                 lu!(pat.F, A; check=false)
             end
             F = pat.F
+        elseif size(A) == (1, 1) && nnz(A) == 1 && isfinite(b[1] / A.nzval[1])
+            return [b[1] / A.nzval[1]]
         else
-            F = lu(A; check=false)
+            F = _lu_kept(A)
         end
         x = issuccess(F) ? F \ b : fill(NaN, length(b))
         all(isfinite, x) && return x

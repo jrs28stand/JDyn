@@ -52,6 +52,7 @@ end
 
 # called by dynare() when it returns
 function _after_dynare!()
+    _LU_KEPT[] = nothing
     time() - _LAST_TRIM[] > 1.0 && trim_memory!()
     nothing
 end

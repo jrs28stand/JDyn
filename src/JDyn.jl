@@ -35,4 +35,6 @@ if ccall(:jl_generating_output, Cint, ()) == 1 && JDynCore._precompile_level() i
     precompile(JDynCore._estimation!, (JDynCore.DynareWorkspace, Dict{String,Any}, Vector{String}, Nothing, Int, typeof((;))))
 end
 
+__init__() = JDynCore._gc_loaded!()
+
 end

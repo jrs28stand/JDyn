@@ -50,7 +50,7 @@ _bd_det(A::AbstractMatrix) = isempty(A) ? 1.0 : det(A)
 function _bd_det(A::SparseMatrixCSC)
     isempty(A) && return 1.0
     try
-        det(lu(A; check=false))
+        det(_lu_kept(A))
     catch e
         e isa Union{LinearAlgebra.SingularException,LinearAlgebra.LAPACKException,ArgumentError} || rethrow()
         0.0

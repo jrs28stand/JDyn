@@ -151,6 +151,7 @@ function _bd_block_problem(B::BlockFunctions, blk::Int, yy::Matrix{Float64}, y0:
                 G = G0
             end
             rv, cv, nz = rowvals(G), 1:size(G, 2), nonzeros(G)
+            t == 1 && foreach(v -> sizehint!(v, periods * length(nz)), (rows, cols, vals))
             for c in cv
                 d = (c - 1) ÷ mfs                    # 0: y_{t-1}, 1: y_t, 2: y_{t+1}
                 tt = t + d - 1
