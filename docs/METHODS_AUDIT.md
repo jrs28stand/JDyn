@@ -204,7 +204,7 @@ Dynare: `perfect_foresight_solver_core.m`, `sim1.m`, `lin_solve.m`, `sim1_lbj.m`
 | 52 | `ep.stack_solve_algo` 2/3 | `_pf_core` -> `iter_solvers` | EQUIV-W | 2 (approved) | code |
 | 53 | `ep.stack_solve_algo=0`; `ep.solve_algo=10` | `_pf_core` sim1; lmmcp | EXACT | 1 | code |
 | 54 | `ep.stack_solve_algo` 1/6 | `_pf_core` -> LBJ | EXACT | 1 | code |
-| 55 | `ep.solve_algo=11`; `use_first_order_solution_as_initial_guess`; `innovation_distribution=calibrated` | `Unsupported` | REFUSED | 3 / 1 | code |
+| 55 | `ep.solve_algo=11`; `innovation_distribution=calibrated` (`use_first_order_solution_as_initial_guess` is honoured since 23 Dec 2026) | `Unsupported` | REFUSED | 3 / 1 | code |
 | 56 | stochastic EP (`order>0`): `ep.stochastic.algo` 0/1 (`ep_problem_0/1.m`), integration Tensor-Gaussian / Stroud 3, 5 / unscented, hybrid correction | `extended_path._ep_problem1`, `_ep_solve_tree`, `_ep_hybrid_correction` [r2] | EXACT | 1 | code; R2_PROGRESS (4 ids match) |
 | 57 | Stroud cubature with one shock (Dynare warns, Gauss-Hermite 3) | the same, with Dynare's warning [r2] | EXACT | 1 | code |
 | 58 | `ep.stack_solve_algo=7` with `ep.solve_algo` 0-8, 12-14 | condition for `_ep_trust_region` fails; `_pf_core` with stack_solve_algo 7 -> stacked Newton (`_pf_sim1`); warning only if the PF options record it as given **[FIXED m1: m1: ep.stack_solve_algo=7 runs solve_stacked_problem with ep.solve_algo]** | FIXED (m1) | 1 with D2 (dynare_solve on the stacked system) | code; P5 |
