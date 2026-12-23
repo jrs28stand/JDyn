@@ -708,8 +708,14 @@ by keyword arguments with Dynare's names (`first_obs`, `nobs`, `loglinear`, `log
 default the `datafile` option. Options the code does not act on raise an `EstimationError` (listing them) unless
 `allow_unsupported=true`, which turns the error into one warning.
 """
-function Estimation(m::Model; data=nothing, allow_unsupported::Bool=false, statement=nothing, occbin=nothing,
-                    obc_method=nothing, obc_horizon=nothing, obc_selection=nothing, obc_milp_time_limit=nothing, obc_horizon_max=nothing, obc_formulation=nothing, options...)
+Estimation(m::Model; options...) = _make_estimation(m, _kwdict(values(options)))
+# one compiled body for every set of options: every estimation command has its own, and compiling this for one takes 5 seconds or more
+function _make_estimation(m::Model, options::Dict{String,Any})
+    data, statement, occbin = pop!(options, "data", nothing), pop!(options, "statement", nothing), pop!(options, "occbin", nothing)
+    allow_unsupported::Bool = pop!(options, "allow_unsupported", false)
+    obc_method, obc_horizon, obc_selection = pop!(options, "obc_method", nothing), pop!(options, "obc_horizon", nothing), pop!(options, "obc_selection", nothing)
+    obc_milp_time_limit, obc_horizon_max = pop!(options, "obc_milp_time_limit", nothing), pop!(options, "obc_horizon_max", nothing)
+    obc_formulation = pop!(options, "obc_formulation", nothing)
     raw = Dict{String,Any}()
     ests = [st for st in executed(m) if get(st, "statementName", "") == "estimation"]
     if statement === nothing
@@ -720,8 +726,7 @@ function Estimation(m::Model; data=nothing, allow_unsupported::Bool=false, state
         merge!(raw, get_or(st, "options", Dict{String,Any}()))
     end
     simkw = Dict{String,Any}()                       # obc_filter, obc_order, obc_enkf_*, obc_pf_* (src/obc_sim_estimation.jl)
-    for (k, v) in options
-        ks = string(k)
+    for (ks, v) in options
         if ks == "obc_filter" || ks == "obc_order" || startswith(ks, "obc_enkf_") || startswith(ks, "obc_pf_")
             v === nothing || (simkw[ks] = v)
             continue
