@@ -26,4 +26,5 @@
 
 ## State / next step
 
-Parts A and B done. Final clean run (no Revise) of the OBC, OccBin and nonlinear test files.
+Parts A and B done. Final clean run (no Revise) at 1fd3d7a: 23 test files (nonlinear, r3, ports6, mech3, parity5, dynare_bugs,
+moments*, obc*, occbin*) all passed, exit 0. origin/main was merged up to 64feade. Full suite not run.
