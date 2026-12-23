@@ -176,7 +176,8 @@ function arr(v)
     v isa AbstractString && _unsup("arithmetic or numeric use of a char array")
     (v isa Array{Float64} || v isa Array{Bool}) && ndims(v) > 2 && _unsup("this operation on an array with more than two dimensions", "ndarray")
     v isa Tainted && _unsup("value depends on a statement that was not executed: $(v.why)", "tainted")
-    merr("a $(mclass(v)) was used where a number is required")
+    v isa Union{Complex,AbstractArray{<:Complex}} && _unsup("a complex value where the interpreter takes a real one", "complex")
+    _unsup("a $(mclass(v)) where the interpreter takes a number")
 end
 
 function farr(v)

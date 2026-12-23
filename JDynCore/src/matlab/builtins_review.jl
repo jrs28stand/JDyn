@@ -160,6 +160,15 @@ bi!("meshgrid") do I, a, nout
     Any[ret(repeat(permutedims(x), length(y), 1)), ret(repeat(y, 1, length(x)))][1:max(nout, 1)]
 end
 
+# complex values reach MATLAB code as results only (oo_.dr.eigval): the functions that make them real
+for (n, g) in ("abs" => abs, "real" => real, "imag" => imag)
+    let f0 = BUILTINS[n], g = g
+        BUILTINS[n] = (I, a, nout) -> length(a) == 1 && a[1] isa AbstractMatrix{<:Complex} ? ret(Matrix{Float64}(g.(a[1]))) :
+                                      length(a) == 1 && n == "imag" && is_num(a[1]) ? ret(zeros(shape_of(a[1]))) : f0(I, a, nout)
+    end
+end
+let f0 = BUILTINS["isreal"]; BUILTINS["isreal"] = (I, a, nout) -> a[1] isa AbstractMatrix{<:Complex} ? false : f0(I, a, nout); end
+
 "The numbers of a text file as `load file.txt` reads them: a matrix (rows of numbers separated by blanks, tabs, commas or semicolons; % and # start a comment)."
 function _load_text_matrix(path::AbstractString)
     rows = Vector{Float64}[]
