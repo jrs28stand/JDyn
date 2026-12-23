@@ -45,6 +45,12 @@ function _homotopy_rows(m::Model, initial_exo=nothing)
     rows
 end
 
+"Whether walking the homotopy_setup block again would move a parameter or an exogenous value from where it is now."
+function _homotopy_would_move(m::Model, initial_exo=nothing)
+    exo = vcat(_hom_exo(m), exo_det_steady(m))
+    any(r -> (r.isparam ? m.params[r.idx] : exo[r.idx]) != r.final, _homotopy_rows(m, initial_exo))
+end
+
 mutable struct _HomState
     m::Model
     params::Vector{Float64}

@@ -1233,10 +1233,12 @@ function _exec_statement!(m::Model, st)
         kind == "check" && _accumulate_options!(m, o)
         # homotopy_setup + steady(homotopy_mode=...): stepped as Dynare's homotopy1/2/3 (src/homotopy.jl); moves the parameters and
         # exogenous variables to their final values and leaves the steady state there
-        # Under dynare() steady! does it, from the live oo_. (That homotopy_mode stays in options_ for a later `steady;` in Dynare, review S-B2,
-        # waits for a ruling: only a statement with the option walks)
-        kind == "steady" && haskey(get_or(st, "options", Dict()), "homotopy_mode") && (m.session === nothing || m.session.on_command === nothing) &&
-            _steady_homotopy!(m, m.options["steady"])
+        # Under dynare() steady! does it, from the live oo_. homotopy_mode stays in options_ for a later `steady;` in Dynare
+        # (`homotopy-mode-persists`): by default only a statement with the option walks
+        if kind == "steady" && get(m.options["steady"], "homotopy_mode", 0) != 0 && (m.session === nothing || m.session.on_command === nothing)
+            (haskey(get_or(st, "options", Dict()), "homotopy_mode") || (m.homotopy !== nothing && _homotopy_would_move(m) &&
+                dynare_bug("homotopy-mode-persists", _model_replicate_bugs(m)))) && _steady_homotopy!(m, m.options["steady"])
+        end
     elseif kind in _STORED_KINDS
         if kind == "estimated_params"
             m.options[kind] = st
