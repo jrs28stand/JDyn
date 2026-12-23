@@ -450,10 +450,13 @@ bi!("isequal") do I, a, nout
         (x isa Tainted || y isa Tainted) && arr(x isa Tainted ? x : y)
         if x isa AbstractString || y isa AbstractString
             (x isa AbstractString && y isa AbstractString) && return x == y
-            return (x isa Cell || x isa MStruct || y isa Cell || y isa MStruct) ? false : _unsup("isequal of char and numeric")
+            return (x isa Cell || _is_struct(x) || y isa Cell || _is_struct(y)) ? false : _unsup("isequal of char and numeric")
         end
         if x isa Cell || y isa Cell
             return x isa Cell && y isa Cell && x.shape == y.shape && all(same(p, q) for (p, q) in zip(x.items, y.items))
+        end
+        if x isa SArray || y isa SArray
+            return x isa SArray && y isa SArray && x.shape == y.shape && issetequal(x.names, y.names) && all(same(p, q) for (p, q) in zip(x.items, y.items))
         end
         if x isa MStruct || y isa MStruct
             return x isa MStruct && y isa MStruct && Set(keys(x)) == Set(keys(y)) && all(same(x[k], y[k]) for k in keys(x))
@@ -978,15 +981,6 @@ bi!("cell") do I, a, nout
     r, c = _dims(a)
     Cell(Any[zeros(0, 0) for _ in 1:(r*c)], (r, c))
 end
-bi!("struct") do I, a, nout
-    length(a) % 2 == 1 && merr("struct: arguments must be field/value pairs")
-    s = MStruct()
-    for i in 1:2:length(a)
-        a[i+1] isa Cell && _unsup("struct arrays")
-        s[_str(a[i], "struct")] = a[i+1]
-    end
-    s
-end
 bi!("fieldnames") do I, a, nout
     v = a[1]
     names = v isa HostStruct ? field_names(v) : v isa MStruct ? (v._kind === nothing ? copy(v._keys) : _snapshot_field_names(v)) : merr("fieldnames: a struct is required")
@@ -995,6 +989,7 @@ end
 _snapshot_field_names(v::MStruct) = throw(Unsupported("the complete list of fields of $(v._kind) is not known to JDyn", "results"))
 function _has_field(s, name)
     s isa HostStruct && return has_field(s, name)
+    s isa SArray && return name isa AbstractString && name in s.names
     if s isa MStruct && name isa AbstractString
         haskey(s, name) && return true
         s._kind !== nothing && throw(Unsupported("JDyn does not know whether $(s._kind) has a field '$name'", "results"))

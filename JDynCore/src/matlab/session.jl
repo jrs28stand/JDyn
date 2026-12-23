@@ -365,6 +365,7 @@ _live_names(O::HostOptions) = unique(vcat(collect(String, keys(_base_options(O))
 "Whether two MATLAB values are the same (NaN equals NaN)."
 function _same_value(x, y)
     x isa MStruct && y isa MStruct && return Set(keys(x)) == Set(keys(y)) && all(_same_value(x[k], y[k]) for k in keys(x))
+    x isa SArray && y isa SArray && return x.shape == y.shape && issetequal(x.names, y.names) && all(_same_value(p, q) for (p, q) in zip(x.items, y.items))
     x isa Cell && y isa Cell && return x.shape == y.shape && all(_same_value(p, q) for (p, q) in zip(x.items, y.items))
     (x isa AbstractArray) == (y isa AbstractArray) ? isequal(x, y) : false
 end

@@ -794,7 +794,7 @@ function nd_hook(I, name::String, a::Vector{Any}, nout::Int)
     end
     if name == "size"
         (anynd || nout > 2 || length(a) > 1) || return nothing
-        (length(a) >= 1 && (a[1] isa Cell || a[1] isa AbstractString || a[1] isa MStruct || a[1] isa HostStruct || a[1] isa Handle || a[1] isa MObject)) && return nothing
+        (length(a) >= 1 && (a[1] isa Cell || a[1] isa AbstractString || a[1] isa MStruct || a[1] isa SArray || a[1] isa HostStruct || a[1] isa Handle || a[1] isa MObject)) && return nothing
         return _nd_size(a, nout)
     end
     if name in ("ndims", "numel", "length", "isempty", "isscalar", "isvector", "isrow", "iscolumn", "ismatrix", "issquare", "rows", "columns")

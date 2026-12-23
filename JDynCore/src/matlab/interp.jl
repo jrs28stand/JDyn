@@ -331,6 +331,7 @@ Comma-separated lists: the arguments of a call, the elements of `[ ]` and of `{ 
 contributing all its elements (`max(c{1:2})`, `[c{:}]`, `horzcat(c{:})`, `f(c{:}, 3)`).
 """
 function ev_list(I::Interp, n, sc)
+    n isa FieldE && return push_field!(Any[], I, n, sc)
     if n isa IndexE && n.brace
         base = n.base
         v = base isa Id ? getvar(I, sc, base.name) : (base isa FieldE || base isa IndexE ? ev(I, base, sc) : MISSING_)
@@ -348,6 +349,8 @@ function ev_arglist(I::Interp, argnodes, sc)
             push!(out, ":")
         elseif a isa IndexE && a.brace
             append!(out, ev_list(I, a, sc))
+        elseif a isa FieldE
+            push_field!(out, I, a, sc)
         else
             push!(out, ev(I, a, sc))              # ev_list's one-element vector, without the allocation
         end
@@ -435,6 +438,8 @@ function getfield_(I::Interp, v, name)
         return v[name]
     end
     v isa Tainted && arr(v)
+    v isa SArray && merr(name in v.names ? "a comma-separated list (field '$name' of a struct array) cannot be used here" :
+                         "invalid use of an undefined value: the struct array has no member '$name'")
     throw(Unsupported("field access '.$name' on a $(mclass(v)) value (objects and packages are not supported)", "function"))
 end
 function field_base(I::Interp, b, sc)
@@ -464,8 +469,31 @@ function _ev_borrow(I::Interp, n, sc)
     n isa FieldE || return ev(I, n, sc), false
     b = n.base
     v, borrowed = b isa FieldE ? _ev_borrow(I, b, sc) : (field_base(I, b, sc), false)
+    _ev_member(I, n, sc, v, borrowed)
+end
+function _field_name(I::Interp, n, sc)
     name = n.name !== nothing ? n.name : ev(I, n.dyn, sc)
     name isa AbstractString || merr("dynamic field name must be a char array")
+    name
+end
+"Push onto `out` what `n` stands for in a list: one value, or for a field of a struct array one value per element."
+function push_field!(out::Vector{Any}, I::Interp, n::FieldE, sc)
+    b = n.base
+    v, borrowed = b isa FieldE ? _ev_borrow(I, b, sc) : (field_base(I, b, sc), false)
+    if v isa SArray
+        name = _field_name(I, n, sc)
+        name in v.names || merr("invalid use of an undefined value: the struct array has no member '$name'")
+        for s in v.items
+            push!(out, borrowed ? deepcopy(s[name]) : s[name])
+        end
+    else
+        r, borrowed = _ev_member(I, n, sc, v, borrowed)
+        push!(out, borrowed ? deepcopy(r) : r)
+    end
+    out
+end
+function _ev_member(I::Interp, n, sc, v, borrowed)
+    name = _field_name(I, n, sc)
     if v isa HostOO && v.results !== nothing && haskey(v.results, name)
         r, borrowed = peek_field(v, name), true
     else
@@ -498,6 +526,8 @@ function ev_multi(I::Interp, n, sc, nargout)
         end
     elseif n isa Id && getvar(I, sc, n.name) === MISSING_ && !(n.name in ("nargin", "nargout"))
         return mcall(I, n.name, Any[], nargout, sc)
+    elseif n isa FieldE || (n isa IndexE && n.brace && nargout > 1)
+        return ev_list(I, n, sc)
     end
     Any[ev(I, n, sc)]
 end
@@ -746,6 +776,11 @@ end
 for_values(I::Interp, s, sc) = for_values_of(I, ev(I, s.e, sc))
 function for_values_of(I::Interp, v)
     I.empty_loop_value = (v isa AbstractMatrix && size(v) == (0, 0)) ? zeros(0, 0) : zeros(1, 0)
+    v isa MStruct && return Any[v]
+    if v isa SArray
+        r, c = v.shape
+        return r * c == 0 ? Any[] : Any[_sarray(v.names, v.items[(j-1)*r+1:j*r], (r, 1)) for j in 1:c]
+    end
     if v isa Cell
         v.shape[1] <= 1 || _unsup("for over a cell matrix")
         return Any[Cell(Any[x], (1, 1)) for x in v.items]
@@ -778,7 +813,7 @@ end
 function exec_simple(I::Interp, s, sc)
     if s isa Assign
         tg = s.targets
-        if length(tg) == 1
+        if length(tg) == 1 && !s.list
             rhs = s.rhs
             if rhs isa MatrixLit && isempty(rhs.rows) && tg[1] isa IndexE && !tg[1].brace
                 return assign_to(I, tg[1], zeros(0, 0), sc)        # x(idx) = []
@@ -787,6 +822,7 @@ function exec_simple(I::Interp, s, sc)
             isempty(vals) && merr("the right-hand side of the assignment returns no value")
             return assign_to(I, tg[1], vals[1], sc)
         end
+        any(_cs_target, tg) && (tg = _expand_targets(I, tg, sc))
         vals = ev_multi(I, s.rhs, sc, length(tg))
         last = something(findlast(x -> x !== nothing, tg), 0)
         length(vals) < last && merr("the right-hand side returns $(length(vals)) value(s), $last requested")
@@ -902,6 +938,83 @@ end
 
 load_file(I::Interp, args, sc) = I.load_hook === nothing ? throw(Unsupported("load", "file")) : I.load_hook(I, args, sc)
 
+_cs_target(t) = t isa FieldE || (t isa IndexE && t.brace)
+"The value an assignment target starts from, for counting the elements of a comma-separated list; `nothing` if there is none."
+function _cs_value(I::Interp, e, sc)
+    if e isa Id
+        v = getvar(I, sc, e.name)
+        return v === MISSING_ ? nothing : v
+    end
+    v = _cs_value(I, e.base, sc)
+    v === nothing && return nothing
+    if e isa FieldE
+        name = _field_name(I, e, sc)
+        v isa MStruct && return get(v, name, nothing)
+        v isa HostStruct && return try peek_field(v, name) catch; nothing end
+        return nothing
+    end
+    args = index_args(I, v, e.args, sc)
+    try
+        e.brace ? index_brace(v, args) : mindex(v, args)
+    catch x
+        x isa MatlabError || rethrow()
+        nothing
+    end
+end
+"""
+The targets of `[...] = rhs` with `s.name` of a struct array and `c{idx}` written out as one target per element: `[s.a] = deal(1, 2)`,
+`[c{1:2}] = size(x)`.
+"""
+function _expand_targets(I::Interp, tgs, sc)
+    out = Any[]
+    for t in tgs
+        if t isa FieldE
+            b = t.base
+            if b isa IndexE && !b.brace && length(b.args) == 1          # s(1:2).a: the elements the subscript names
+                whole = _cs_value(I, b.base, sc)
+                if whole === nothing || _is_struct(whole)
+                    args = index_args(I, whole, b.args, sc)
+                    n = whole === nothing ? 0 : prod(shape_of(whole))
+                    ks = _lin_index(args[1], n; grow=true)
+                    if length(ks) != 1
+                        for k in ks
+                            push!(out, FieldE(IndexE(b.base, Any[Num(Float64(k))], false), t.name, t.dyn))
+                        end
+                        continue
+                    end
+                    push!(out, t)
+                    continue
+                end
+            end
+            v = _cs_value(I, b, sc)
+            if v isa SArray
+                for k in 1:length(v)
+                    push!(out, FieldE(IndexE(t.base, Any[Num(Float64(k))], false), t.name, t.dyn))
+                end
+                continue
+            end
+        elseif t isa IndexE && t.brace
+            v = _cs_value(I, t.base, sc)
+            args = index_args(I, v, t.args, sc)
+            ks = if length(args) == 1
+                args[1] === COLON ? (v === nothing ? _unsup("[c{:}] = ... for an undefined c") : collect(1:prod(shape_of(v)))) :
+                                    _lin_index(args[1], 0; grow=true)
+            else
+                nothing
+            end
+            if ks !== nothing
+                for k in ks
+                    push!(out, IndexE(t.base, Any[Num(Float64(k))], true))
+                end
+                continue
+            end
+            _unsup("a comma-separated list on the left with several subscripts")
+        end
+        push!(out, t)
+    end
+    out
+end
+
 function assign_to(I::Interp, t, value, sc)
     value isa Tainted && arr(value)
     t isa Id && return setvar(I, sc, t.name, value)
@@ -942,6 +1055,7 @@ function _assign_chain(I::Interp, cur, chain, i, value, sc)
             return cur
         end
         (cur === nothing || (cur isa AbstractMatrix && isempty(cur))) && (cur = MStruct())
+        cur isa SArray && merr("invalid use of a struct array in a field assignment: name the element, as in s(i).$name")
         cur isa MStruct || merr("field assignment to a $(mclass(cur)) value")
         s = clone(cur)
         s[name] = last ? value : _assign_chain(I, get(s, name, nothing), chain, i + 1, value, sc)
@@ -958,11 +1072,16 @@ function _assign_chain(I::Interp, cur, chain, i, value, sc)
         end
         return assign_brace(cur, args, _assign_chain(I, sub, chain, i + 1, value, sc))
     end
-    last && return assign_index(cur, args, value)
+    blank = cur === nothing || (cur isa AbstractMatrix && size(cur) == (0, 0))
+    if last
+        (cur isa MStruct || cur isa SArray || (blank && _is_struct(value))) && return _sa_assign(cur, args, value)
+        return assign_index(cur, args, value)
+    end
     if (cur === nothing || cur isa MStruct) && all(x -> x isa Real && x == 1, args)
         return _assign_chain(I, cur, chain, i + 1, value, sc)
     end
-    _unsup("struct arrays")
+    (blank || _is_struct(cur)) && return _sa_element(I, cur, args, chain, i, value, sc)
+    merr("invalid use of an indexed field assignment on a $(mclass(cur)) value")
 end
 
 "Run MATLAB source in a fresh interpreter (no model); returns the workspace."

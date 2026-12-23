@@ -130,6 +130,24 @@ function Base.show(io::IO, ::MIME"text/plain", s::MStruct)
 end
 Base.show(io::IO, s::MStruct) = print(io, "struct(", join(getfield(s, :_keys), ", "), ")")
 
+"""
+A struct array of any size but 1x1 (a 1x1 struct array is an `MStruct`): the common field names in order and the elements in column-major order, each
+an `MStruct` with exactly those fields. Like the other values it is never changed in place (src/matlab/sarray.jl).
+"""
+struct SArray
+    names::Vector{String}
+    items::Vector{MStruct}
+    shape::Tuple{Int,Int}
+end
+"Julia code reads struct arrays like a vector: `M_.det_shocks[2].value`."
+Base.getindex(s::SArray, i::Integer) = s.items[i]
+Base.length(s::SArray) = length(s.items)
+Base.size(s::SArray) = s.shape
+Base.iterate(s::SArray, st=1) = st > length(s.items) ? nothing : (s.items[st], st + 1)
+Base.eltype(::Type{SArray}) = MStruct
+Base.lastindex(s::SArray) = length(s.items)
+Base.show(io::IO, s::SArray) = print(io, s.shape[1], "x", s.shape[2], " struct array(", join(s.names, ", "), ")")
+
 # cells index and iterate like Julia vectors (column-major), e.g. M_.endo_names[1]
 Base.getindex(c::Cell, i::Integer) = c.items[i]
 Base.getindex(c::Cell, i::Integer, j::Integer) = c.items[(j - 1) * c.shape[1] + i]
@@ -219,7 +237,7 @@ end
 function mclass(v)
     (v isa AbstractString || v isa CharMat) && return "char"
     v isa Cell && return "cell"
-    (v isa MStruct || v isa HostStruct) && return "struct"
+    (v isa MStruct || v isa SArray || v isa HostStruct) && return "struct"
     v isa Handle && return "function_handle"
     (v isa Bool || v isa AbstractArray{Bool}) && return "logical"
     "double"
@@ -231,6 +249,7 @@ function shape_of(v)
     is_nd(v) && _unsup("this operation on an array with more than two dimensions", "ndarray")
     v isa AbstractString && return isempty(v) ? (0, 0) : (1, length(v))
     v isa Cell && return v.shape
+    v isa SArray && return v.shape
     v isa Tainted && arr(v)
     (1, 1)
 end
@@ -397,6 +416,7 @@ function mtranspose(a)
     if a isa AbstractString && length(a) > 1
         return _cm_mk(permutedims(reshape(_chars(a), 1, :)))
     end
+    a isa SArray && return _sa_transpose(a)
     if a isa Cell
         (1 in a.shape || isempty(a.items)) || _unsup("transpose of a cell matrix")
         return Cell(a.items, (a.shape[2], a.shape[1]))
@@ -503,6 +523,7 @@ function mhcat(vals)
     any(v -> v isa MObject, vals) && return obj_cat(vals, 2)
     any(v -> v isa CharMat, vals) && return _cm_cat(vals, 2)
     any(is_nd, vals) && return _nd_hvcat(vals, 2)
+    any(v -> v isa MStruct || v isa SArray, vals) && !any(v -> v isa Cell, vals) && return _sa_cat(vals, 2)
     nz = [v for v in vals if !_is00(v)]
     isempty(nz) && return zeros(0, 0)
     if length(nz) == 1
@@ -542,6 +563,7 @@ function mvcat(vals)
     any(v -> v isa MObject, vals) && return obj_cat(vals, 1)
     any(v -> v isa CharMat, vals) && return _cm_cat(vals, 1)
     any(is_nd, vals) && return _nd_hvcat(vals, 1)
+    any(v -> v isa MStruct || v isa SArray, vals) && !any(v -> v isa Cell, vals) && return _sa_cat(vals, 1)
     nz = [v for v in vals if !_is00(v)]
     isempty(nz) && return zeros(0, 0)
     if length(nz) == 1
@@ -626,8 +648,10 @@ function mindex(v, args)
         size(sub, 1) > 1 && return _cm_mk(sub)
         return String([Char(Int(c)) for c in vec(sub)])
     end
+    v isa SArray && return _sa_index(v, args)
     if v isa MStruct || v isa Handle || v isa HostStruct
         all(x -> x isa Real && x == 1, args) && return v
+        v isa MStruct && v._kind === nothing && return _sa_index(SArray(v._keys, MStruct[v], (1, 1)), args)
         _unsup("indexing a struct or function handle")
     end
     (is_nd(v) || length(args) > 2 || any(is_nd, args)) && return nd_index(v, args)

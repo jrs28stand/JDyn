@@ -115,6 +115,13 @@ function conv(x, path::String, refused::Dict{String,String}, depth::Int=0)
             push!(d.keys, k); push!(d.vals, c)
         end
         return d
+    elseif x isa JD.SArray                                           # struct array: a cell of structs, as accept_save.m
+        a = Array{Any}(undef, x.shape...)
+        for (i, it) in enumerate(x.items)
+            c = conv(it, string(path, "(", i, ")"), refused, depth + 1)
+            a[i] = c === nothing ? zeros(0, 0) : c
+        end
+        return a
     elseif x isa JD.Cell
         a = Array{Any}(undef, x.shape...)
         for (i, it) in enumerate(x.items)

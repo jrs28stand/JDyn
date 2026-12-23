@@ -1,0 +1,4 @@
+var yy_; varexo ee_; parameters rho_; rho_=0.5;
+model(linear); yy_=rho_*yy_(-1)+ee_; end;
+shocks; var ee_; stderr 1; end;
+stoch_simul(order=1, irf=0, noprint, nograph);
