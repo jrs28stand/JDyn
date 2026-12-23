@@ -16,6 +16,41 @@ function _p2_occbin_sim_kw(O::MStruct)
     kw
 end
 
+"Runs `f(m, options)` with the parameters and the covariance matrix of an `M_` argument, and puts the model's own back."
+function _p2_at_M(f, ws, Marg::MStruct, optarg)
+    m = ws.model
+    _df_same_model(m, Marg) || throw(Unsupported("occbin functions called with the M_ of another model", "function"))
+    O = _pfo_options_struct(ws, optarg)
+    p0, S0 = copy(m.params), copy(m.Sigma_e)
+    try
+        haskey(Marg, "params") && (m.params .= vec(farr(Marg["params"])))
+        haskey(Marg, "Sigma_e") && (m.Sigma_e = Matrix{Float64}(farr(Marg["Sigma_e"])))
+        f(m, O)
+    finally
+        m.params .= p0
+        m.Sigma_e = S0
+    end
+end
+
+"`[dr, out] = occbin.solver(M_, options_, dr, ys, exo_ys, exo_det_ys)` in the MATLAB lines of a .mod file."
+function _p2_occbin_solver(I, a, nout)
+    length(a) == 6 || merr("occbin.solver needs six arguments")
+    nout > 2 && throw(Unsupported("the third output of occbin.solver (the state-space matrices)", "function"))
+    _p2_at_M(_pfo_ws(I), _df_struct(a, 1, "occbin.solver", "M_"), a[2]) do m, O
+        ob, _, sim, _ = _occbin_simulation(m, O)
+        oo = MStruct(); oo.dr = a[3] isa MStruct ? deepcopy(a[3]) : MStruct()
+        _store_dr!(oo, as_dr(ob.ref), m.n_endo; sol=ob.ref)
+        oo.dr.eigval = _eigcol(ob.ref.eigenvalues)
+        Any[oo.dr, sim][1:max(nout, 1)]
+    end
+end
+
+"`irfs = occbin.irf(M_, oo_, options_)` in the MATLAB lines of a .mod file."
+function _p2_occbin_irf(I, a, nout)
+    length(a) == 3 || merr("occbin.irf needs three arguments")
+    _p2_at_M((m, O) -> Any[_occbin_irf_struct(m, O)], _pfo_ws(I), _df_struct(a, 1, "occbin.irf", "M_"), a[3])
+end
+
 _p2_empty(v) = v === nothing || (v isa AbstractArray && isempty(v)) || (v isa AbstractString && isempty(v))
 
 function _p2_stat_struct(d::Dict{String,Dict{String,Matrix{Float64}}}, names)
@@ -196,6 +231,8 @@ end
 
 function _register_parity2!()
     PKG_FUNCS["occbin.forecast"] = _p2_occbin_forecast
+    PKG_FUNCS["occbin.solver"] = _p2_occbin_solver            # src/matlab_driver.jl adds the workspace's own commands for driver scripts
+    PKG_FUNCS["occbin.irf"] = _p2_occbin_irf
     PKG_FUNCS["pruned_SS.pruned_state_space_system"] = _p2_pruned_state_space_system
     bi!(_p2_qmc_sequence, "qmc_sequence")
     nothing

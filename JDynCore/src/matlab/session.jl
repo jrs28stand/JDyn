@@ -433,6 +433,8 @@ set_field!(O::HostOptions, name, value) = (O.store[name] = value; delete!(O.unkn
 # workspace's struct, read and written by MATLAB lines with value semantics.
 _oo_results(O::HostOO) = O.results
 _no_oo(what) = throw(Unsupported(what, "results"))
+"Fields of oo_ that global_initialization.m sets to [] before the first statement (they stay out of JDyn's oo_ until something fills them)."
+const _OO_EMPTY = ("exo_simul", "endo_simul", "dr", "exo_det_simul", "initial_steady_state", "initial_exo_steady_state")
 snapshot(O::HostOO) = O.results === nothing ? _no_oo("oo_ (results) is not available while the model is loaded") : deepcopy(O.results)
 function restore!(O::HostOO, value)
     O.results === nothing && _no_oo("assignment to oo_")
@@ -443,7 +445,7 @@ function restore!(O::HostOO, value)
         r[k] = deepcopy(value[k])
     end
 end
-has_field(O::HostOO, name) = O.results === nothing ? _no_oo("oo_ (results) is not available while the model is loaded") : haskey(O.results, name)
+has_field(O::HostOO, name) = O.results === nothing ? _no_oo("oo_ (results) is not available while the model is loaded") : haskey(O.results, name) || name in _OO_EMPTY
 field_names(O::HostOO) = O.results === nothing ? _no_oo("oo_ (results) is not available while the model is loaded") : copy(keys(O.results))
 function get_field(O::HostOO, name)
     if O.results !== nothing && haskey(O.results, name)
@@ -451,7 +453,7 @@ function get_field(O::HostOO, name)
     end
     (O.session !== nothing && name in ("steady_state", "exo_steady_state")) && return oo_vector(O.session, name)
     (O.results === nothing && O.session !== nothing && _semi_oo_has(O.session.model, name)) && return O.session.model.cache[:semi_oo][name]
-    O.results !== nothing && merr("Reference to non-existent field '$name'.")
+    O.results !== nothing && (name in _OO_EMPTY ? (return zeros(0, 0)) : merr("Reference to non-existent field '$name'."))
     throw(Unsupported("oo_.$name: results are not available while the model is loaded", "results"))
 end
 function peek_field(O::HostOO, name; raw=false)
@@ -1266,7 +1268,31 @@ function eval_value(s::ModSession, text::AbstractString, locals=nothing; vector:
     end
 end
 
-"`load file` in a .mod file: numeric and char variables of a MAT-file next to it."
+"""
+A text file of numbers as `load` reads it: columns separated by blanks, commas or semicolons, the same number in every row, `%` and `#`
+comments. `nothing` for any other file.
+"""
+function _ascii_matrix(path)
+    rows = Vector{Float64}[]
+    for line in eachline(path)
+        isvalid(line) || return nothing
+        line = strip(first(split(line, ('%', '#'); limit=2)))
+        isempty(line) && continue
+        row = Float64[]
+        for w in split(line, (' ', '\t', ',', ';', '\r'); keepempty=false)
+            x = tryparse(Float64, replace(w, r"[dD]" => "e"))
+            x === nothing && return nothing
+            push!(row, x)
+        end
+        isempty(rows) || length(row) == length(rows[1]) || return nothing
+        push!(rows, row)
+    end
+    isempty(rows) ? nothing : permutedims(reduce(hcat, rows))
+end
+"The variable that `load file.txt` creates."
+_ascii_name(path) = (n = replace(splitext(basename(path))[1], r"[^A-Za-z0-9_]" => "_"); occursin(r"^[0-9]", n) ? "X" * n : n)
+
+"`load file` in a .mod file: numeric and char variables of a MAT-file next to it, or a text file of numbers."
 function _mod_load(I::Interp, args, sc)
     s = I.session
     name = strip(args[1], ['\'', '"'])
@@ -1283,7 +1309,9 @@ function _mod_load(I::Interp, args, sc)
     data = try
         MAT.matread(path)
     catch
-        throw(Unsupported("load: $(basename(path)) is not a MAT-file that can be read", "file"))
+        A = _ascii_matrix(path)
+        A === nothing && throw(Unsupported("load: $(basename(path)) is neither a MAT-file nor a text file of numbers that can be read", "file"))
+        Dict{String,Any}(_ascii_name(path) => A)
     end
     wanted = [n for n in keys(data) if isempty(names) || n in names]
     hit = intersect(Set(wanted), Set(HOST_GLOBALS))

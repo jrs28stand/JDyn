@@ -372,7 +372,7 @@ _mat_value(v::Complex) = iszero(imag(v)) ? Float64(real(v)) : fill(ComplexF64(v)
 _mat_value(v::AbstractVecOrMat{<:Complex}) = all(iszero ∘ imag, v) ? _mat_value(real.(v)) : Matrix{ComplexF64}(reshape(v, size(v, 1), size(v, 2)))
 _mat_value(v) = throw(Unsupported("load: a value of class $(typeof(v)) in the MAT-file", "file"))
 
-"`s = load(file)`: the variables of a MAT-file (or an ASCII matrix file) as a struct."
+"`s = load(file)`: the variables of a MAT-file as a struct, or the matrix of a text file of numbers."
 function _load_to_struct(I, a)
     name = String(a[1])
     cands = isabspath(name) ? [name, name * ".mat"] : [joinpath(I.dir === nothing ? pwd() : I.dir, name), joinpath(I.dir === nothing ? pwd() : I.dir, name * ".mat"), name, name * ".mat"]
@@ -387,7 +387,9 @@ function _load_to_struct(I, a)
     data = try
         MAT.matread(p)
     catch
-        throw(Unsupported("load: $(basename(p)) is not a MAT-file that can be read", "file"))
+        A = _ascii_matrix(p)
+        A === nothing && throw(Unsupported("load: $(basename(p)) is neither a MAT-file nor a text file of numbers that can be read", "file"))
+        return ret(A)
     end
     names = String[x for x in a[2:end]]
     s = MStruct()

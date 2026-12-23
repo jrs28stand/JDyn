@@ -1393,7 +1393,6 @@ function _setup_data!(est::Estimation, data)
     if _est_flag(get(o, "endogenous_prior", false)) && any(nan) && !(est.no_more_missing < nobs - 10)
         throw(EstimationError("The endogenous_prior-option does not support your missing data (it needs a consistent sample of at least 10 full observations at the end)."))
     end
-    o["presample"] >= nobs && throw(EstimationError("presample must be smaller than the number of observations"))
     est
 end
 

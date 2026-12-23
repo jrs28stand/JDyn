@@ -79,7 +79,7 @@ end
 "`update_last_mh_history_file.m`: rewrites the last history file."
 function _update_history!(dir, name, r::MHRecord)
     fs = _mh_files(dir, name, "_mh_history_.*\\.mat")
-    isempty(fs) && throw(EstimationError("update_last_mh_history_file: I cannot find any mh-history file in $dir!"))
+    isempty(fs) && throw(EstimationError("update_last_mh_history_file: I cannot find any mh-history file in $(dir)!"))
     n = length(fs) - 1
     mat5_write(_mh_hist(dir, name, n), "record" => _record_ms(r), "version" => 2.0)
     r.id = n

@@ -353,11 +353,13 @@ end
         -> (deviations::Dict, baseline::MDseries)
 
 `backward_model.irf` for stochastic shocks given by name: the unit-standard-deviation impulse (a column of the lower
-Cholesky factor of `Sigma_e`) is added to the first-period innovations; `deviations[name]` is the dseries of the
+Cholesky factor of `Sigma_e`) is added to the first-period innovations. An element of `shocks` may also be a pair
+`name => matrix` of added innovations (periods x exogenous variables). `deviations[name]` is the dseries of the
 differences to the baseline of the chosen variables (default: all the model's endogenous variables), followed by the innovations.
+With `levels=true` a third output holds the paths themselves.
 """
-function backward_model_irf(ws::DynareWorkspace, shocks::AbstractVector{<:AbstractString}; periods::Integer=40,
-                            initialconditions=nothing, innovationbaseline=nothing, variables=nothing)
+function backward_model_irf(ws::DynareWorkspace, shocks::AbstractVector; periods::Integer=40,
+                            initialconditions=nothing, innovationbaseline=nothing, variables=nothing, levels::Bool=false)
     m = ws.model
     get(m.info, "maximum_lead", 0) == 0 || throw(BackwardError("backward_model_irf:: The specified model is not backward looking!"))
     linear = _bwd_linear(ws)
@@ -372,8 +374,9 @@ function backward_model_irf(ws::DynareWorkspace, shocks::AbstractVector{<:Abstra
             j = findfirst(==(nm), d.name); j === nothing || (Inn[:, i] = d.data[1:T, j])
         end
     end
-    any(!iszero, m.Sigma_e) || throw(BackwardError("You did not specify the size of the shocks!"))
-    C = get_lower_cholesky_covariance(m.Sigma_e; add_tiny=1e-14)
+    stochastic = any(sh -> sh isa AbstractString, shocks)
+    stochastic && !any(!iszero, m.Sigma_e) && throw(BackwardError("You did not specify the size of the shocks!"))
+    C = stochastic ? get_lower_cholesky_covariance(m.Sigma_e; add_tiny=1e-14) : zeros(0, 0)
     no = orig_endo_nbr(m)
     vars = variables === nothing ? m.endo_names[1:no] : String.(variables)
     idv = [something(findfirst(==(v), m.endo_names), 0) for v in vars]
@@ -382,19 +385,29 @@ function backward_model_irf(ws::DynareWorkspace, shocks::AbstractVector{<:Abstra
     err && throw(BackwardError("Simulation failed. Cannot simulate baseline."))
     N = size(Yb, 2); n0 = N - T
     mk(data, names) = MDseries(data, names, copy(names), MDates(1, collect(1.0:size(data, 1))), fill("", length(names)), Pair{String,Vector{Any}}[])
-    out = Dict{String,MDseries}()
-    for sh in shocks
-        j = findfirst(==(sh), m.exo_names)
-        j === nothing && throw(BackwardError("backward_model_irf: Exogenous variable $sh is unknown!"))
-        inn = copy(Inn); inn[1, :] .+= C[:, j]
+    out = Dict{String,MDseries}(); lev = Dict{String,MDseries}()
+    for shock in shocks
+        inn = copy(Inn)
+        if shock isa Pair
+            sh = String(first(shock))
+            size(last(shock), 1) <= T || throw(BackwardError("backward_model_irf: the shocks of $sh go beyond the last period"))
+            inn[1:size(last(shock), 1), :] .+= last(shock)
+        else
+            sh = String(shock)
+            j = findfirst(==(sh), m.exo_names)
+            j === nothing && throw(BackwardError("backward_model_irf: Exogenous variable $sh is unknown!"))
+            inn[1, :] .+= C[:, j]
+        end
         Y1, _, err1, _ = _bwd_core(ws, Y0, X0, inn, linear)
         err1 && (@warn "Simulation failed. Cannot compute IRF for $sh."; continue)
         dev = Matrix((Y1[idv, :] .- Yb[idv, :])')
         # as Dynare: the innovations dseries starts after the initial conditions, the union with the deviations is a merge
         innfull = vcat(fill(NaN, n0, m.n_exo), inn)
         out[sh] = mk(hcat(dev, innfull), vcat(vars, m.exo_names))
+        levels && (lev[sh] = mk(hcat(Matrix(Y1[idv, :]'), innfull), vcat(vars, m.exo_names)))
     end
-    out, mk(hcat(Matrix(Yb[1:no, :]'), vcat(fill(NaN, n0, m.n_exo), Inn)), vcat(m.endo_names[1:no], m.exo_names))
+    base = mk(hcat(Matrix(Yb[1:no, :]'), vcat(fill(NaN, n0, m.n_exo), Inn)), vcat(m.endo_names[1:no], m.exo_names))
+    levels ? (out, base, lev) : (out, base)
 end
 
 """
@@ -427,9 +440,10 @@ function backward_model_forecast(ws::DynareWorkspace, variables; periods::Intege
         A[:, :, i] = Yi[idy, :]
     end
     sorted = sort(A; dims=3)
-    st = dropdims(sqrt.(max.(sum(abs2, A .- mean(A; dims=3); dims=3) ./ B, 0)); dims=3)
-    med = dropdims(mapslices(median, A; dims=3); dims=3)
-    (; pointforecast=point, variables=vars, mean=Matrix(dropdims(mean(A; dims=3); dims=3)'), median=Matrix(med'), std=Matrix(st'),
+    avg = sum(A; dims=3) ./ B
+    st = dropdims(sqrt.(sum(abs2, A .- avg; dims=3) ./ B); dims=3)
+    med = isodd(B) ? sorted[:, :, (B + 1) ÷ 2] : (sorted[:, :, B ÷ 2] .+ sorted[:, :, B ÷ 2 + 1]) ./ 2
+    (; pointforecast=point, variables=vars, mean=Matrix(dropdims(avg; dims=3)'), median=Matrix(med'), std=Matrix(st'),
        lb=Matrix(sorted[:, :, round(Int, 0.025B)]'), ub=Matrix(sorted[:, :, round(Int, 0.975B)]'))
 end
 
@@ -822,23 +836,45 @@ bi!("backward_model_irf") do I, a, nout
     base = a[2] isa MDseries && !isempty(a[2].data) ? a[2] : nothing
     shocks = a[3]
     shocks isa Cell || merr("Third input argument has to be a cell of string or dseries objects!")
-    all(x -> x isa AbstractString, shocks.items) || throw(Unsupported("backward_model_irf with deterministic shocks given as dseries", "feature"))
-    nout > 2 && throw(Unsupported("backward_model_irf with a third output (irfs)", "feature"))
+    exo = ws.model.exo_names
+    if all(x -> x isa AbstractString, shocks.items)
+        list = Any[_bwd_cellstrs(shocks, "Third input argument")...]
+    elseif all(x -> x isa MDseries, shocks.items)
+        init === nothing && throw(Unsupported("backward_model_irf with deterministic shocks and the initial condition of histval", "feature"))
+        list = Any[]
+        for (i, d) in enumerate(shocks.items)
+            all(in(exo), d.name) || merr("In experiment n°$i, some of the declared shocks are unknown!")
+            at = Int.(d.dates.time .- init.dates.time[end])
+            minimum(at) >= 1 || merr("In experiment n°$i, the shock period must follow the initial condition!")
+            X = zeros(maximum(at), length(exo))
+            for (j, nm) in enumerate(d.name), (l, t) in enumerate(at); X[t, findfirst(==(nm), exo)] += d.data[l, j]; end
+            push!(list, "experiment_$i" => X)
+        end
+    else
+        merr("Elements of third input argument must all be char arrays or dseries objects!")
+    end
     vars = length(a) >= 4 && a[4] isa Cell ? _bwd_cellstrs(a[4], "Fourth input argument") : nothing
     periods = length(a) >= 5 && !(a[5] isa AbstractMatrix && isempty(a[5])) ? Int(round(scalar(a[5], "backward_model_irf"))) : 40
     length(a) >= 6 && !(a[6] isa AbstractMatrix && isempty(a[6])) && throw(Unsupported("backward_model_irf with a transformation", "feature"))
-    dev, basel = try
-        backward_model_irf(ws, _bwd_cellstrs(shocks, "Third input argument"); periods=periods, initialconditions=init, innovationbaseline=base, variables=vars)
+    dev, basel, lev = try
+        backward_model_irf(ws, list; periods=periods, initialconditions=init, innovationbaseline=base, variables=vars, levels=true)
     catch e
         e isa BackwardError && merr(e.msg)
         rethrow()
     end
-    S = MStruct()
-    for sh in _bwd_cellstrs(shocks, "shocks")
-        haskey(dev, sh) && (S[sh] = _with_dates(dev[sh], _bwd_dates(init, size(dev[sh].data, 1))))
+    S = MStruct(); L = MStruct()
+    for sh in list
+        sh = String(sh isa Pair ? first(sh) : sh)
+        haskey(dev, sh) || continue
+        S[sh] = _with_dates(dev[sh], _bwd_dates(init, size(dev[sh].data, 1)))
+        L[sh] = _with_dates(lev[sh], _bwd_dates(init, size(lev[sh].data, 1)))
     end
     _with_dates(basel, _bwd_dates(init, size(basel.data, 1)))
-    Any[S, basel][1:max(nout, 1)]
+    # irf.m: the endogenous variables merged with the second argument (nothing is added when that is empty)
+    no = orig_endo_nbr(ws.model)
+    basel = MDseries(basel.data[:, 1:no], basel.name[1:no], copy(basel.name[1:no]), basel.dates, fill("", no), Pair{String,Vector{Any}}[])
+    base === nothing || (basel = ds_merge(basel, copy_ds(base)))
+    Any[S, basel, L][1:max(nout, 1)]
 end
 
 bi!("backward_model_forecast") do I, a, nout

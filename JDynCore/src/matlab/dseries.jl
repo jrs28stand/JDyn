@@ -44,7 +44,7 @@ end
 
 # ---------------------------------------------------------------------- file readers
 function ds_read_csv(path)
-    isfile(path) || merr("load_csv_file_data: I can't find file $path!")
+    isfile(path) || merr("load_csv_file_data: I can't find file $(path)!")
     lines = readlines(path)
     isempty(lines) && merr("load_csv_file_data: $path is empty")
     varlist = String.(split(lines[1], ','))
@@ -184,7 +184,7 @@ function ds_load_data(I, filename)
         init = first === nothing ? MDates(1, [1.0]) : MDates(first[1], [Float64(first[2])])
         tex = nothing; ops = fill("", length(names)); tags = Pair{String,Vector{Any}}[]
     else
-        dserr("I'm not able to load data from $filename!", "dseries:WrongInputArguments")
+        dserr("I'm not able to load data from $(filename)!", "dseries:WrongInputArguments")
     end
     tex === nothing && (tex = [name2tex(n) for n in names])
     init, data, names, tex, ops, tags

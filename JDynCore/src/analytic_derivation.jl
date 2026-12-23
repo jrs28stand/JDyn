@@ -1761,7 +1761,8 @@ end
 `univariate_kalman_filter.m` + `univariate_kalman_filter_ss.m` with `analytic_Hessian = 'full'` (univariate_computeDLIK.m and
 univariate_computeDstate.m with the second derivatives): `(ok, DLIK, Hess)`. `D2Hu` is pp x k x k.
 """
-function _ad_univariate_filter_full(Y, a, P, T, QQ, H1, z, Zmat, D, DHu, D2, D2Hu; kalman_tol, riccati_tol, presample, ss_bug=false)
+function _ad_univariate_filter_full(Y, a, P, T, QQ, H1, z, Zmat, D, DHu, D2, D2Hu; kalman_tol, riccati_tol, presample, ss_bug=false,
+                                    data_index=nothing, no_more_missing::Int=1)
     pp, smpl = size(Y)
     k = D.k
     mm = size(T, 1)
@@ -1781,7 +1782,7 @@ function _ad_univariate_filter_full(Y, a, P, T, QQ, H1, z, Zmat, D, DHu, D2, D2H
     zf = Zmat !== nothing
     F2(F) = _opow2(F); F3(F) = _gpow(F, 3.0)
     # univariate_computeDLIK with full_Hess: returns (DLt, Hesst) and updates Da, D2a, DP, D2P (notsteady) in the closure's state
-    function dlik!(i, zr, v, Ki, PZ, F, ns::Bool)
+    function dlik!(n, i, zr, v, Ki, PZ, F, ns::Bool)
         if ns
             Dv = zf ? (-_sqvt(zr, Da) - _sqvt(zr, DYss)) : (-Da[zr, :] - DYss[zr, :])
             DF = zeros(k); DK = zeros(mm, k)
@@ -1830,11 +1831,11 @@ function _ad_univariate_filter_full(Y, a, P, T, QQ, H1, z, Zmat, D, DHu, D2, D2H
                     D2K[:, j, ii] = D2K[:, ii, j]
                 end
             end
-            DD2K[i] = D2K; DD2F[i, :, :] = D2F
-            DDK[i] = DK; DDF[i, :] = DF
+            DD2K[n] = D2K; DD2F[n, :, :] = D2F
+            DDK[n] = DK; DDF[n, :] = DF
         else
-            DK = DDK[i]; DF = DDF[i, :]
-            D2K = DD2K[i]; D2F = DD2F[i, :, :]
+            DK = DDK[n]; DF = DDF[n, :]
+            D2K = DD2K[n]; D2F = DD2F[n, :, :]
             Dv = zf ? (-_sqvt(zr, Da) - _sqvt(zr, DYss)) : (-Da[zr, :] - DYss[zr, :])
             D2v = zeros(k, k)
             for j in 1:k, ii in 1:k
@@ -1915,12 +1916,12 @@ function _ad_univariate_filter_full(Y, a, P, T, QQ, H1, z, Zmat, D, DHu, D2, D2H
     end
     while notsteady && t <= smpl
         P = (P + P') / 2
-        for i in 1:pp
+        for (n, i) in enumerate(data_index === nothing ? (1:pp) : data_index[t])      # n: position among the observations of the period
             zr, pe, PZ, Fi = obs(P, i, t)
             if Fi > kalman_tol
                 Ki = PZ / Fi
-                K[:, i] = Ki
-                DLt, Ht = dlik!(i, zr, pe, Ki, PZ, Fi, true)
+                t >= no_more_missing && (K[:, n] = Ki)
+                DLt, Ht = dlik!(n, i, zr, pe, Ki, PZ, Fi, true)
                 if t > presample
                     DLIK = DLIK + DLt
                     Hess = Hess + Ht
@@ -1935,9 +1936,11 @@ function _ad_univariate_filter_full(Y, a, P, T, QQ, H1, z, Zmat, D, DHu, D2, D2H
         dstate!(true)
         a = _sq(T, a)
         P = _sqT(_sq(T, P), T) + QQ
-        Kv = vec(K)
-        notsteady = _omaxabs(Kv - oldK) > riccati_tol
-        oldK = copy(Kv)                    # K is filled in place: keep a copy
+        if t >= no_more_missing
+            Kv = vec(K)
+            notsteady = _omaxabs(Kv - oldK) > riccati_tol
+            oldK = copy(Kv)                # K is filled in place: keep a copy
+        end
         t += 1
     end
     DLIK = DLIK / 2
@@ -1952,7 +1955,7 @@ function _ad_univariate_filter_full(Y, a, P, T, QQ, H1, z, Zmat, D, DHu, D2, D2H
                     Ki = PPZ / Fi
                     a = a + Ki .* pe
                     PP = PP - PPZ * Ki'
-                    DLt, Ht = dlik!(i, zr, pe, Ki, PPZ, Fi, false)
+                    DLt, Ht = dlik!(i, i, zr, pe, Ki, PPZ, Fi, false)
                     if t > presample || dynare_bug("ad-presample-score", ss_bug)
                         DL2 = DL2 + DLt
                         H2 = H2 + Ht
@@ -1979,7 +1982,6 @@ dynare_estimation_1.m takes after the optimiser with `analytic_derivation`): the
 """
 function analytic_hessian_full(est::Estimation, theta::AbstractVector; o::_ADOps=_ad_ops())
     _ad_check_options(est)
-    est.data_index === nothing || throw(AnalyticDerivationError("missing observations with analytic_Hessian = 'full' are not supported"))
     r = _dsge_likelihood(est, theta)
     r[2] == 0 || throw(AnalyticDerivationError("the objective is not defined at the mode (info $(r[2])): no analytic Hessian"))
     opts = est.options
@@ -2037,7 +2039,7 @@ function analytic_hessian_full(est::Estimation, theta::AbstractVector; o::_ADOps
                 D2Hu[i, :, :] = D2.D2H[i, i, :, :]
             end
             ok, _, Hess = _ad_univariate_filter_full(Y, a, P0, T, QQ, diag(Hm), z, nothing, D, DHu, D2, D2Hu; kalman_tol=kt,
-                                                     riccati_tol=rt, presample=pre, ss_bug=bug)
+                                                     riccati_tol=rt, presample=pre, ss_bug=bug, data_index=est.data_index, no_more_missing=est.no_more_missing)
         else
             Z, Te, Qe, Re, Pe, _ = _expand_for_univariate(T, R, Q, P0, nothing, _measurement_matrix(est, mm), Hm)
             QQe = o.oct ? omtimes(omtimes(Re, Qe), Re; tb=true) : Re * Qe * Re'
@@ -2063,7 +2065,8 @@ function analytic_hessian_full(est::Estimation, theta::AbstractVector; o::_ADOps
             end
             D2u = (D2T=D2Ta, D2Yss=D2Ya, D2Om=D2Oa, D2P=D2Pa)
             ok, _, Hess = _ad_univariate_filter_full(Y, zeros(n2), Pe, Te, QQe, zeros(pp), z, Z, Du, zeros(pp, k), D2u, zeros(pp, k, k);
-                                                     kalman_tol=kt, riccati_tol=rt, presample=pre, ss_bug=bug)
+                                                     kalman_tol=kt, riccati_tol=rt, presample=pre, ss_bug=bug, data_index=est.data_index,
+                                                     no_more_missing=est.no_more_missing)
         end
         ok || throw(AnalyticDerivationError("the univariate filter found a negative forecast-error variance during the Hessian"))
     end

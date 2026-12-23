@@ -349,7 +349,7 @@ function _rules(ob::Occbin, ind::AbstractMatrix, Tmax::Int)
         if id == 0
             Tn, Cn = node == 0 ? (ob.P, zeros(n)) : node > 0 ? (trie.rules[node][1], trie.rules[node][3]) : (prev[1], prev[3])
             C, B, A, J, D = regime_matrices(ob, reg)
-            sol = -((B + A * Tn) \ hcat(C, J, A * Cn + D))
+            sol = -_rule_solve(B + A * Tn, hcat(C, J, A * Cn + D))
             rule = (sol[:, 1:n], sol[:, n+1:n+ob.n_exo], sol[:, end])
             if node >= 0 && trie.bytes + rule_bytes <= OCCBIN_RULE_MEMO_BYTES[]
                 push!(trie.rules, rule)
@@ -372,6 +372,17 @@ end
 
 "Deviations from steady state for `size(ind, 1)` periods given a regime guess `ind` (periods x constraints)."
 _path(ob::Occbin, ind::AbstractMatrix, init::AbstractVector, shock::AbstractVector, Tmax::Int) = _path_rules(ob, ind, init, shock, Tmax)[1]
+
+"""
+`A \\ B` of a regime's rule. A singular matrix (two bounds on one variable, both binding) gives the minimum-norm least-squares solution, as in
+Octave (mkdatap_anticipated_dyn.m: "otherwise it yields the minimum state solution"): that regime guess then fails and the next one is tried.
+"""
+function _rule_solve(A::AbstractMatrix{Float64}, B::AbstractMatrix{Float64})
+    F = lu(A; check=false)
+    issuccess(F) && return F \ B
+    (all(isfinite, A) && all(isfinite, B)) || return fill(NaN, size(A, 2), size(B, 2))
+    octave_exact() ? _rlssolve(A, B) : LinearAlgebra.LAPACK.gelsd!(copy(A), copy(B), -1.0)[1]
+end
 
 "`_path` and the time-varying rules it used (Dynare's `ss.T/R/C` of `occbin.solver`)."
 function _path_rules(ob::Occbin, ind::AbstractMatrix, init::AbstractVector, shock::AbstractVector, Tmax::Int)
@@ -861,8 +872,8 @@ end
 The shock sequence of the model's `shocks(surprise)` blocks as Dynare's `occbin.setup` builds it: the columns that
 are not entirely zero, and their (1-based) positions among the exogenous variables.
 """
-function surprise_shocks(ob::Occbin)
-    m = ob.model
+surprise_shocks(ob::Occbin) = surprise_shocks(ob.model)
+function surprise_shocks(m::Model)
     blocks = [st for st in get(m.options, "shock_paths", Any[]) if get(st, "surprise", false) == true]
     isempty(blocks) && throw(ModelError("the model has no shocks(surprise) block"))
     last = maximum(Int(_numval(v["period2"])) for st in blocks for s in st["surprise_shocks"] for v in s["values"])
