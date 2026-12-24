@@ -3,7 +3,8 @@ using JDyn, Logging
 const CMDARGS = let s = get(ENV, "T2_ARGS", "[]"); String[m.captures[1] for m in eachmatch(r"\"((?:[^\"\\]|\\.)*)\"", s)]; end
 JDyn._INTERACTIVE[] = false
 function probe(mod, out)
-    kw = merge(get(ENV, "T2_REPLICATE", "") == "1" ? (; replicate_dynare_bugs=true) : (;), isempty(CMDARGS) ? (;) : (; extra_args=CMDARGS))
+    kw = merge(get(ENV, "T2_REPLICATE", "") == "1" ? (; replicate_dynare_bugs=true) : (;), isempty(CMDARGS) ? (;) : (; extra_args=CMDARGS),
+               get(ENV, "PROBE_RNG", "") == "octave" ? (; random=:octave, particle_rng=:octave, mcmc_rng=:octave) : (;))      # as the timing worker
     cd(dirname(abspath(mod)))
     JDyn.JDynCore._PP_TIMER[] = 0.0
     res = @timed try
