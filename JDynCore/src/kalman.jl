@@ -20,6 +20,20 @@ _qq(QQ::AbstractArray{<:Any,3}, t) = @view QQ[:, :, t+1]
 
 _norm1(A) = isempty(A) ? 0.0 : maximum(sum(abs, A; dims=1))
 
+"`_inv_rcond` of [a c; b d]: elimination with partial pivoting written out."
+function _inv_rcond2(a::Float64, b::Float64, c::Float64, d::Float64)
+    swap = abs(b) > abs(a)
+    p, q, r, s = swap ? (b, a, d, c) : (a, b, c, d)                # rows [p r; q s], |p| >= |q|
+    p == 0 && return nothing, 0.0
+    l = q / p; u = s - l * r
+    u == 0 && return nothing, 0.0
+    # columns of the inverse of the (swapped) matrix
+    y1 = -l / u; x1 = (1.0 - r * y1) / p
+    y2 = 1.0 / u; x2 = -(r * y2) / p
+    iF = swap ? [x2 x1; y2 y1] : [x1 x2; y1 y2]
+    all(isfinite, iF) || return nothing, 0.0
+    iF, 1.0 / (max(abs(a) + abs(b), abs(c) + abs(d)) * max(abs(iF[1, 1]) + abs(iF[2, 1]), abs(iF[1, 2]) + abs(iF[2, 2])))
+end
 "Inverse and reciprocal 1-norm condition number (what MATLAB's `rcond` estimates); `(nothing, 0.0)` if singular or not finite."
 function _inv_rcond(F::AbstractMatrix)
     all(isfinite, F) || return nothing, 0.0
@@ -27,6 +41,7 @@ function _inv_rcond(F::AbstractMatrix)
         F[1, 1] == 0 && return nothing, 0.0
         return reshape([1.0 / F[1, 1]], 1, 1), 1.0
     end
+    size(F) == (2, 2) && !octave_exact() && return _inv_rcond2(F[1, 1], F[2, 1], F[1, 2], F[2, 2])
     iF = try
         inv(F)
     catch e

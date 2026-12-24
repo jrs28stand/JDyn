@@ -232,31 +232,42 @@ function _sm_inv_rcond(A::AbstractMatrix)
 end
 _smv(A, x; ta=false) = octave_exact() ? vec(omtimes(Matrix{Float64}(A), Vector{Float64}(x); ta=ta)) : (ta ? A' : A) * x
 
-# The stationary part of the smoother in the default mode: the same products in the same order as the general loop below (hence the same numbers),
-# written into work arrays. At each period the general loop makes about 15 state-by-state temporaries, a third of the time of a posterior run went
-# into collecting them.
+# The stationary part of the smoother in the default mode, written into work arrays and with the zero columns of T left out: only the state variables
+# (`sc`, often a quarter of all variables) have non-zero columns, T = Tk S with S selecting them. Dynare's recursions become
+#     P(t+1) = T P L' + QQ = Tk (P - P Z' iF Z P)[sc, sc] Tk' + QQ
+#     r(t)   = Z' iF v + L' r(t+1) = Z' (iF v - (P Z' iF)' w) + w,   w = T' r(t+1)
+# with L = T - T P Z' iF Z, which is formed only when the smoothed state uncertainty is wanted.
 struct _SmootherWork
-    A::Matrix{Float64}; B::Matrix{Float64}; x::Vector{Float64}; y::Vector{Float64}
+    A::Matrix{Float64}; B::Matrix{Float64}; x::Vector{Float64}; w::Vector{Float64}
+    sc::Vector{Int}; Tk::Matrix{Float64}; Tkt::Matrix{Float64}; U::Matrix{Float64}; TU::Matrix{Float64}; xs::Vector{Float64}
+    PZI::Vector{Matrix{Float64}}                                 # P Z' iF of each period
 end
-_SmootherWork(mm::Int) = _SmootherWork(zeros(mm, mm), zeros(mm, mm), zeros(mm), zeros(mm))
+function _SmootherWork(T::Matrix{Float64}, smpl::Int)
+    mm = size(T, 1)
+    sc = findall(j -> any(!=(0.0), view(T, :, j)), 1:mm); k = length(sc)
+    Tk = T[:, sc]
+    _SmootherWork(zeros(mm, mm), zeros(mm, mm), zeros(mm), zeros(mm), sc, Tk, permutedims(Tk), zeros(k, k), zeros(mm, k), zeros(k), Vector{Matrix{Float64}}(undef, smpl))
+end
 "Period t of the forward pass (`P[:, :, t]`, `a[:, t]` to t + 1). Returns false for a singular F (errors 420 and 422 of the caller)."
 function _smoother_forward_step!(w::_SmootherWork, a, atilde, v, P, L, iFv, T::Matrix{Float64}, Zd::Matrix{Float64}, Hd::Matrix{Float64}, y::Vector{Float64},
-                                 d_::Vector{Int}, QQ::Matrix{Float64}, t::Int, kalman_tol::Float64)
-    mm = size(T, 1)
+                                 d_::Vector{Int}, QQ::Matrix{Float64}, t::Int, kalman_tol::Float64, want_L::Bool)
+    mm, sc, k, U = size(T, 1), w.sc, length(w.sc), w.U
     Pt, Pn = view(P, :, :, t), view(P, :, :, t + 1)
     @inbounds for j in 1:mm, i in 1:j-1
         Pt[i, j] = Pt[j, i]                                        # _lowersym
     end
-    at = view(a, :, t)
+    @inbounds for j in 1:k, i in 1:k
+        U[i, j] = Pt[sc[i], sc[j]]
+    end
+    at, up = view(a, :, t), view(atilde, :, t)
     if isempty(d_)
-        atilde[:, t] .= at
-        L[t] = copy(T)
-        mul!(w.A, T, Pt); mul!(w.B, w.A, T'); Pn .= w.B .+ QQ
+        up .= at
+        want_L && (L[t] = copy(T))
     else
         vt = y .- Zd * at
-        for (k, i) in enumerate(d_); v[i, t] = vt[k]; end
+        for (i, o) in enumerate(d_); v[o, t] = vt[i]; end
         PZ = Pt * Zd'
-        F = (Zd * Pt) * Zd' .+ Hd
+        F = Zd * PZ .+ Hd
         dF = diag(F)
         any(<(kalman_tol), dF) && return false
         sig = sqrt.(dF)
@@ -266,34 +277,51 @@ function _smoother_forward_step!(w::_SmootherWork, a, atilde, v, P, L, iFv, T::M
         iFt = iFs ./ ss
         iFv[t] = iFt
         PZI = PZ * iFt
+        w.PZI[t] = PZI
         mul!(w.x, PZI, vt)
-        atilde[:, t] .= at .+ w.x
-        Lt = Matrix{Float64}(undef, mm, mm)
-        mul!(w.B, T * PZI, Zd)
-        Lt .= T .- w.B
-        L[t] = Lt
-        mul!(w.A, T, Pt); mul!(w.B, w.A, Lt'); Pn .= w.B .+ QQ
+        up .= at .+ w.x
+        @inbounds for o in 1:length(d_), j in 1:k
+            z = PZ[sc[j], o]
+            @simd for i in 1:k
+                U[i, j] -= PZI[sc[i], o] * z
+            end
+        end
+        if want_L
+            Lt = Matrix{Float64}(undef, mm, mm)
+            mul!(w.B, T * PZI, Zd)
+            Lt .= T .- w.B
+            L[t] = Lt
+        end
     end
-    mul!(view(a, :, t + 1), T, view(atilde, :, t))
+    mul!(w.TU, w.Tk, U); mul!(w.A, w.TU, w.Tkt); Pn .= w.A .+ QQ
+    @inbounds for i in 1:k; w.xs[i] = up[sc[i]]; end
+    mul!(view(a, :, t + 1), w.Tk, w.xs)
     true
 end
 "Period t of the backward pass; N and V only when `want_V`."
-function _smoother_backward_step!(w::_SmootherWork, alphahat, etahat, r, N, V, a, P, L::Matrix{Float64}, iFv, v, Zd::Matrix{Float64}, d_::Vector{Int}, QRt::Matrix{Float64},
+function _smoother_backward_step!(w::_SmootherWork, alphahat, etahat, r, N, V, a, P, L, iFv, v, Zd::Matrix{Float64}, d_::Vector{Int}, QRt::Matrix{Float64},
                                   t::Int, want_V::Bool)
-    rt, rn, Pt = view(r, :, t), view(r, :, t + 1), view(P, :, :, t)
+    rt, Pt, sc = view(r, :, t), view(P, :, :, t), w.sc
+    mul!(w.xs, w.Tkt, view(r, :, t + 1))
     if isempty(d_)
-        mul!(rt, L', rn)
-        want_V && (mul!(w.A, L', N[t+1]); mul!(N[t], w.A, L))
+        fill!(rt, 0.0)
+        want_V && (Lt = L[t]; mul!(w.A, Lt', N[t+1]); mul!(N[t], w.A, Lt))
     else
-        iFt = iFv[t]
-        ZF = Zd' * iFt
-        mul!(w.x, ZF, v[d_, t]); mul!(w.y, L', rn)
-        rt .= w.x .+ w.y
+        iFt, PZI = iFv[t], w.PZI[t]
+        c = iFt * v[d_, t]
+        @inbounds for o in eachindex(c)
+            x = 0.0
+            for i in eachindex(sc); x += PZI[sc[i], o] * w.xs[i]; end
+            c[o] -= x
+        end
+        mul!(rt, Zd', c)
         if want_V
-            mul!(w.A, L', N[t+1]); mul!(w.B, w.A, L); mul!(w.A, ZF, Zd)
+            Lt = L[t]
+            mul!(w.A, Lt', N[t+1]); mul!(w.B, w.A, Lt); mul!(w.A, Zd' * iFt, Zd)
             N[t] .= w.A .+ w.B
         end
     end
+    @inbounds for i in eachindex(sc); rt[sc[i]] += w.xs[i]; end
     mul!(w.x, Pt, rt)
     alphahat[:, t] .= view(a, :, t) .+ w.x
     mul!(view(etahat, :, t), QRt, rt)
@@ -326,7 +354,7 @@ function _smoother_multivariate_(T, Z, R, Q, H, @nospecialize(Pinf1), Pstar1, Y,
     PK = want_PK ? zeros(nk, mm, mm, smpl + nk) : nothing
     iFv = Vector{Matrix{Float64}}(undef, smpl)
     L = Vector{Matrix{Float64}}(undef, smpl)
-    P = zeros(mm, mm, smpl + 1)
+    P = Array{Float64,3}(undef, mm, mm, smpl + 1)               # the periods of the diffuse phase are set to zero below
     # heteroskedastic_filter: Q is (n_exo, n_exo, smpl + 1); period t predicts with Q[:, :, t + 1] and its smoothed shocks use Q[:, :, t]
     qvec = ndims(Q) == 3
     Qv = Q
@@ -430,11 +458,12 @@ function _smoother_multivariate_(T, Z, R, Q, H, @nospecialize(Pinf1), Pstar1, Y,
         new_rank = _rank_(Z * Pinf[t] * Z', dk_tol)
     end
     d = t - 1
+    fill!(view(P, :, :, 1:d), 0.0)
     P[:, :, d+1] = Pstar[d+1]
 
     fast = !octave_exact()
-    work = _SmootherWork(mm)
     Tm, Zm, Hm = Matrix{Float64}(T), Matrix{Float64}(Z), Matrix{Float64}(H)
+    work = _SmootherWork(Tm, smpl)
     Zd, Hd, d_last = Zm, Hm, collect(1:pp)
     while t <= smpl
         fast || (P[:, :, t] = _lowersym(P[:, :, t]))
@@ -442,7 +471,7 @@ function _smoother_multivariate_(T, Z, R, Q, H, @nospecialize(Pinf1), Pstar1, Y,
         QQ = QQ_at(t)
         if fast
             d_ == d_last || (Zd = Zm[d_, :]; Hd = Hm[d_, d_]; d_last = d_)
-            _smoother_forward_step!(work, a, atilde, v, P, L, iFv, Tm, Zd, Hd, Float64[Y[i, t] for i in d_], d_, Matrix{Float64}(QQ), t, Float64(kalman_tol)) ||
+            _smoother_forward_step!(work, a, atilde, v, P, L, iFv, Tm, Zd, Hd, Float64[Y[i, t] for i in d_], d_, convert(Matrix{Float64}, QQ), t, Float64(kalman_tol), want_V) ||
                 (_SINGULAR_F[] = true; return nothing)            # error 422
         elseif isempty(d_)
             atilde[:, t] = a[:, t]
@@ -475,7 +504,7 @@ function _smoother_multivariate_(T, Z, R, Q, H, @nospecialize(Pinf1), Pstar1, Y,
                 PK[j+1, :, :, t+1+j] = Pf
             end
             if j > 0 && fast
-                work.x .= view(aK, j, :, t + j); mul!(work.y, Tm, work.x); aK[j+1, :, t+1+j] .= work.y
+                work.x .= view(aK, j, :, t + j); mul!(work.w, Tm, work.x); aK[j+1, :, t+1+j] .= work.w
             elseif j > 0
                 aK[j+1, :, t+1+j] = T * aK[j, :, t+j]
             end
@@ -516,7 +545,7 @@ function _smoother_multivariate_(T, Z, R, Q, H, @nospecialize(Pinf1), Pstar1, Y,
         d_ = di[t]
         if fast
             d_ == d_last || (Zd = Zm[d_, :]; d_last = d_)
-            _smoother_backward_step!(work, alphahat, etahat, r, N, V, a, P, L[t], iFv, v, Zd, d_, Matrix{Float64}(QRt_at(t)), t, want_V)
+            _smoother_backward_step!(work, alphahat, etahat, r, N, V, a, P, L, iFv, v, Zd, d_, convert(Matrix{Float64}, QRt_at(t)), t, want_V)
             continue
         end
         if isempty(d_)
