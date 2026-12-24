@@ -6,21 +6,17 @@
 const SHIPPED_DIR = normpath(joinpath(@__DIR__, "..", "..", "matlab"))
 "The shipped files, by function name (test/test_dynare_callable.jl checks the list against the folder)."
 const SHIPPED_MFILES = Set{String}(split("""
-GetPosteriorMeanVariance apprgrdn beta_specification betacdf betainv betapdf bfgsi1 build_selection_matrix
-cellofchararraymaxlength check_name chi2cdf chi2inv chol_SE common_size compare_vectors compute_Pinf_Pstar compute_prior_mode corr
-csminit1 demean disp_dr dyn2vec dyn_unvech dyn_vech dynare_solve dynare_squeeze dynasave dynatype dynsec2hms evaluate_static_model
-exactcontains exactstrrep exprnd fastgensylv gamcdf gaminv gamma_specification gampdf gensylv_fp get_all_parameters get_cells_id
-get_file_extension get_irf get_lower_cholesky_covariance get_mean get_mean_no_globals get_parameter_set_name get_pstar
-get_shock_skew_by_name get_shock_stderr_by_name get_variables_and_parameters_in_expression ig1fun inverse_gamma_specification
-isaletter isanynan isbayes isconst iseven isint isodd ispd isquare jacobian kalman_transition_matrix kurtosis lagged lnsrch1
-log_variable long_run_variance lpdfgam lpdfgbeta lpdfgweibull lpdfig1 lpdfig2 lpdfnorm lyapunov_solver mh_autocorrelation_function
-mh_optimal_bandwidth moments multivariate_normal_pdf multivariate_sample_autocovariance multivariate_student_pdf mvncdf name2index
-nanautocovariance nancovariance nandemean nanmean nanvariance ndim numgrad2 numgrad3 numgrad5 one_sided_hp_filter printline
-prior_dist_names qr2 quadratic_matrix_equation_solver quarterly2annual rand_inverse_wishart rand_matrix_normal
-rand_multivariate_normal rand_multivariate_student recursive_moments row_header_width set_default_option set_param_value_locally
-set_parameters set_shock_skew_value set_shock_stderr_value_locally simult size_of_the_reduced_form_model skewness skipline solve1
-subst_auxvar substitute symmetric_matrix_index trust_region update_all_parameters_in_workspace vec ver_greater_than
-ver_greater_than_equal ver_less_than wblcdf wblinv wblrnd writecellofchar
+beta_specification betacdf betainv betapdf build_selection_matrix cellofchararraymaxlength check_name chi2cdf chi2inv chol_SE
+compare_vectors compute_prior_mode corr demean dyn_unvech dyn_vech dynare_solve dynare_squeeze dynsec2hms evaluate_static_model
+exactcontains exactstrrep fastgensylv gamcdf gaminv gamma_specification gampdf get_all_parameters get_cells_id get_file_extension
+get_irf get_lower_cholesky_covariance get_mean get_mean_no_globals get_parameter_set_name get_shock_stderr_by_name
+inverse_gamma_specification isaletter isanynan isbayes isconst iseven isint isodd ispd isquare jacobian kurtosis lagged lnsrch1
+long_run_variance lpdfgam lpdfgbeta lpdfgweibull lpdfig1 lpdfig2 lpdfnorm mh_optimal_bandwidth moments multivariate_normal_pdf
+multivariate_sample_autocovariance multivariate_student_pdf name2index nanautocovariance nancovariance nandemean nanmean
+nanvariance ndim one_sided_hp_filter prior_dist_names quadratic_matrix_equation_solver quarterly2annual rand_matrix_normal
+rand_multivariate_normal rand_multivariate_student recursive_moments set_param_value_locally set_parameters
+set_shock_stderr_value_locally size_of_the_reduced_form_model skewness solve1 symmetric_matrix_index trust_region vec
+ver_greater_than ver_greater_than_equal ver_less_than wblcdf wblinv
 """))
 is_shipped(name) = name in SHIPPED_MFILES
 
@@ -119,4 +115,26 @@ bi!("kernel_density_estimate") do I, a, nout
     ks = circshift(kk, n)
     f = [sum(ks[mod(i - j + 1, 2n)+1] * xi[j] for j in 1:min(n + 2, 2n)) for i in 0:n-1]      # xi is zero beyond n+2
     Any[ret(reshape(grid, :, 1)), ret(reshape(f, :, 1))][1:max(nout, 1)]
+end
+
+bi!("dmperm") do I, a, nout                                      # src/dmperm.jl (CSparse's, as Octave's)
+    _nargs(a, 1, 1, "dmperm")
+    A = farr(a[1])
+    nout >= 3 || (nout <= 1 && size(A, 1) == size(A, 2)) || _unsup("dmperm with this number of outputs")
+    r = dmperm(Matrix{Float64}(A))
+    Any[ret(reshape(Float64.(v), 1, :)) for v in r[1:max(nout, 1)]]
+end
+
+bi!("issparse") do I, a, nout
+    _nargs(a, 1, 1, "issparse")
+    farr(a[1]) isa SparseMatrixCSC
+end
+bi!("rcond") do I, a, nout                                       # LAPACK's estimate in the 1-norm, as Octave's
+    _nargs(a, 1, 1, "rcond")
+    A = Matrix{Float64}(farr(a[1]))
+    size(A, 1) == size(A, 2) || merr("rcond: matrix must be square")
+    isempty(A) && return Inf
+    any(isnan, A) && return NaN
+    F = lu(A; check=false)
+    any(iszero, diag(F.U)) ? 0.0 : LinearAlgebra.LAPACK.gecon!('1', F.factors, opnorm(A, 1))
 end
