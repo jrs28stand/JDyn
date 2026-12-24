@@ -785,7 +785,22 @@ function sf_step(tr::OccbinTransition, X::AbstractMatrix, U::AbstractMatrix; thr
     Xn = zeros(ob.n, N)
     flags = zeros(Bool, N, ob.k)
     failed = zeros(Bool, N)
+    fast = !_OCC_FAST[] || octave_exact() || !_fast_sim_ok(tr.sim) ? nothing : _occ_fast(ob)
     for i in 1:N
+        if fast !== nothing
+            r = _occ_step_fast(fast, U[:, i], X[:, i], tr.sim)
+            if r !== nothing
+                code, out = r
+                if code != 0
+                    failed[i] = true
+                    tr.last_error[] = "OccBin solver: error $code"
+                else
+                    Xn[:, i] = _fast_first(fast, out, U[:, i])
+                    for c in 1:ob.k; flags[i, c] = out.regime_history[1][c][1][1] != 0; end
+                end
+                continue
+            end
+        end
         code, res = _occ_solve(ob, reshape(U[:, i], 1, :), X[:, i], tr.sim)
         if code != 0
             failed[i] = true

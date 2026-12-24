@@ -1,0 +1,68 @@
+{"static_model": {"model_local_variables": [], "external_functions_temporary_terms_": [], "temporary_terms_": [{"temporary_term": "T24", "value": "1-varphip*(pigap-1)^2/2"}
+, {"temporary_term": "T40", "value": "inomnot^rhoi"}
+, {"temporary_term": "T44", "value": "inombar*pigap^phipi"}
+, {"temporary_term": "T46", "value": "yg^phiy"}
+, {"temporary_term": "T47", "value": "T44*T46"}
+, {"temporary_term": "T49", "value": "T47^(1-rhoi)"}
+, {"temporary_term": "T67", "value": "chi*n^eta"}
+], 
+"residuals":[
+{"residual": {"lhs": "yf", "rhs": "n"}}
+, {"residual": {"lhs": "w", "rhs": "yf*mc/n"}}
+, {"residual": {"lhs": "y", "rhs": "yf*(1-varphip*(pigap-1)^2/2)"}}
+, {"residual": {"lhs": "c", "rhs": "y"}}
+, {"residual": {"lhs": "w", "rhs": "wf"}}
+, {"residual": {"lhs": "yg", "rhs": "y*g/(y*gbar)"}}
+, {"residual": {"lhs": "inomnot", "rhs": "inomnot^rhoi*(inombar*pigap^phipi*yg^phiy)^(1-rhoi)"}}
+, {"residual": {"lhs": "inom-inomnot*exp(mp)", "rhs": "0"}}
+, {"residual": {"lhs": "lam", "rhs": "c-c*h/g"}}
+, {"residual": {"lhs": "wf", "rhs": "lam*chi*n^eta"}}
+, {"residual": {"lhs": "1", "rhs": "inom*beta*s/(pigap*g*pibar)"}}
+, {"residual": {"lhs": "pigap*varphip*(pigap-1)", "rhs": "1-thetap+mc*thetap+pigap*(pigap-1)*varphip*beta"}}
+, {"residual": {"lhs": "g", "rhs": "gbar+sigz*epsg"}}
+, {"residual": {"lhs": "s", "rhs": "(1-rhos)*sbar+s*rhos+sigs*epss"}}
+, {"residual": {"lhs": "mp", "rhs": "sigi*epsi"}}
+, {"residual": {"lhs": "pi", "rhs": "pigap*pibar"}}
+
+]
+, "external_functions_temporary_terms_jacobian": [], "temporary_terms_jacobian": [{"temporary_term": "T135", "value": "get_power_deriv(T47,1-rhoi,1)"}
+], "jacobian": {"dims": [16, 16], "entries": [{"indices": [1, 2], "eq": 1, "var": "n", "val": "(-1)"}
+, {"indices": [1, 4], "eq": 1, "var": "yf", "val": "1"}
+, {"indices": [2, 2], "eq": 2, "var": "n", "val": "(-((-(yf*mc))/(n*n)))"}
+, {"indices": [2, 4], "eq": 2, "var": "yf", "val": "(-(mc/n))"}
+, {"indices": [2, 6], "eq": 2, "var": "w", "val": "1"}
+, {"indices": [2, 11], "eq": 2, "var": "mc", "val": "(-(yf/n))"}
+, {"indices": [3, 3], "eq": 3, "var": "y", "val": "1"}
+, {"indices": [3, 4], "eq": 3, "var": "yf", "val": "(-T24)"}
+, {"indices": [3, 8], "eq": 3, "var": "pigap", "val": "(-(yf*(-(varphip*2*(pigap-1)/2))))"}
+, {"indices": [4, 1], "eq": 4, "var": "c", "val": "1"}
+, {"indices": [4, 3], "eq": 4, "var": "y", "val": "(-1)"}
+, {"indices": [5, 6], "eq": 5, "var": "w", "val": "1"}
+, {"indices": [5, 7], "eq": 5, "var": "wf", "val": "(-1)"}
+, {"indices": [6, 3], "eq": 6, "var": "y", "val": "(-((g*y*gbar-y*g*gbar)/(y*gbar*y*gbar)))"}
+, {"indices": [6, 5], "eq": 6, "var": "yg", "val": "1"}
+, {"indices": [6, 13], "eq": 6, "var": "g", "val": "(-(y/(y*gbar)))"}
+, {"indices": [7, 5], "eq": 7, "var": "yg", "val": "(-(T40*T44*get_power_deriv(yg,phiy,1)*T135))"}
+, {"indices": [7, 8], "eq": 7, "var": "pigap", "val": "(-(T40*T135*T46*inombar*get_power_deriv(pigap,phipi,1)))"}
+, {"indices": [7, 10], "eq": 7, "var": "inomnot", "val": "1-T49*get_power_deriv(inomnot,rhoi,1)"}
+, {"indices": [8, 9], "eq": 8, "var": "inom", "val": "1"}
+, {"indices": [8, 10], "eq": 8, "var": "inomnot", "val": "(-exp(mp))"}
+, {"indices": [8, 15], "eq": 8, "var": "mp", "val": "(-(inomnot*exp(mp)))"}
+, {"indices": [9, 1], "eq": 9, "var": "c", "val": "(-(1-h/g))"}
+, {"indices": [9, 12], "eq": 9, "var": "lam", "val": "1"}
+, {"indices": [9, 13], "eq": 9, "var": "g", "val": "(-(c*h))/(g*g)"}
+, {"indices": [10, 2], "eq": 10, "var": "n", "val": "(-(lam*chi*get_power_deriv(n,eta,1)))"}
+, {"indices": [10, 7], "eq": 10, "var": "wf", "val": "1"}
+, {"indices": [10, 12], "eq": 10, "var": "lam", "val": "(-T67)"}
+, {"indices": [11, 8], "eq": 11, "var": "pigap", "val": "(-((-(inom*beta*s*g*pibar))/(pigap*g*pibar*pigap*g*pibar)))"}
+, {"indices": [11, 9], "eq": 11, "var": "inom", "val": "(-(beta*s/(pigap*g*pibar)))"}
+, {"indices": [11, 13], "eq": 11, "var": "g", "val": "(-((-(inom*beta*s*pigap*pibar))/(pigap*g*pibar*pigap*g*pibar)))"}
+, {"indices": [11, 14], "eq": 11, "var": "s", "val": "(-(inom*beta/(pigap*g*pibar)))"}
+, {"indices": [12, 8], "eq": 12, "var": "pigap", "val": "varphip*(pigap-1)+varphip*pigap-((pigap-1)*varphip*beta+pigap*varphip*beta)"}
+, {"indices": [12, 11], "eq": 12, "var": "mc", "val": "(-thetap)"}
+, {"indices": [13, 13], "eq": 13, "var": "g", "val": "1"}
+, {"indices": [14, 14], "eq": 14, "var": "s", "val": "1-rhos"}
+, {"indices": [15, 15], "eq": 15, "var": "mp", "val": "1"}
+, {"indices": [16, 8], "eq": 16, "var": "pigap", "val": "(-pibar)"}
+, {"indices": [16, 16], "eq": 16, "var": "pi", "val": "1"}
+]}, "external_functions_temporary_terms_hessian": [], "temporary_terms_hessian": [], "hessian": {"dims": [16, 16, 16], "entries": []}, "external_functions_temporary_terms_third_derivative": [], "temporary_terms_third_derivative": [], "third_derivative": {"dims": [16, 16, 16, 16], "entries": []}}}

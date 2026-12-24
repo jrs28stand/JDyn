@@ -352,6 +352,30 @@ InversionFilterResult(f, r, E, s, rh, code, t, pen, LIK, lik, ob) = InversionFil
 begin_period!(::Any, t) = nothing
 failure_info(::Any) = nothing
 
+"One period with occbin_fast.jl's solver: `(code, solution)`, or nothing where `simulate` has to do it."
+function _occ_step_fast(f::_OccFast, shock::Vector{Float64}, y0::Vector{Float64}, sim::Dict{Symbol,Any})
+    try
+        return _fast_solve(f, shock, y0, 1, sim[:periods]::Int, sim[:check_ahead_periods]::Int, sim[:maxit]::Int)
+    catch e
+        e isa _FastGiveUp || rethrow()
+        return nothing
+    end
+end
+
+"One evaluation of the inversion filter's residuals with occbin_fast.jl's solver (nothing: `simulate` has to do it)."
+function _ivf_match_fast(f::_OccFast, err::Vector{Float64}, shock::Vector{Float64}, y0::Vector{Float64}, ep, oi, cur, ys::Vector{Float64}, sim::Dict{Symbol,Any})
+    fill!(shock, 0.0)
+    for (i, e) in enumerate(ep); shock[e] = err[i]; end
+    r = _occ_step_fast(f, shock, y0, sim)
+    r === nothing && return nothing
+    flag, out = r
+    flag != 0 && return (fill(100.0, length(oi)), fill(NaN, length(oi), length(ep)), nothing, nothing, nothing)
+    x = _fast_first(f, out, shock)
+    R = f.rule[out.node[1]+1]
+    c = f.ns .+ ep
+    ((x[oi] .+ ys[oi]) .- cur, R[oi, c], x, R[:, c], out)
+end
+
 """
     inversion_filter(ob, data, obs_idx, err_index, options; rng) -> InversionFilterResult
 
@@ -372,6 +396,8 @@ function inversion_filter(ob::Occbin, data::AbstractMatrix, obs_idx::AbstractVec
     errs = zeros(T, nobs)
     regimes = OccRegime[]
     init = zeros(n)
+    fast = solver !== nothing || !_OCC_FAST[] || octave_exact() || !_fast_sim_ok(sim) ? nothing : _occ_fast(ob)
+    shock = zeros(ob.n_exo)
     out(code, t, pen) = InversionFilterResult(errs, resids, Emat, stateval, regimes, code, t, pen, Inf, Float64[], ob,
                                               code == 304 ? failure_info(solver) : nothing)
     for t in 1:T
@@ -384,6 +410,10 @@ function inversion_filter(ob::Occbin, data::AbstractMatrix, obs_idx::AbstractVec
         function match(err)
             key = Vector{Float64}(err)
             haskey(cache, key) && return cache[key]
+            if fast !== nothing
+                r = _ivf_match_fast(fast, key, shock, y0, ep, oi, cur, ob.ys, sim)
+                r === nothing || return cache[key] = r
+            end
             flag, res = solver === nothing ? _occ_solve(ob, reshape(key, 1, :), y0, sim; exo_pos=ep) :
                         filter_solve(solver, reshape(key, 1, :), y0, ep)       # src/obc_filter.jl: obc_method = news
             r = if flag != 0
@@ -454,6 +484,23 @@ function inversion_filter_loglik!(ivf::InversionFilterResult, data::AbstractMatr
 end
 
 # ====================================================================== piecewise Kalman filter
+"A decision rule on the filter's states: T (all columns, and those of the predetermined variables), R, C, R Q and R Q R'."
+struct _FRule
+    T::Matrix{Float64}
+    Ts::Matrix{Float64}
+    R::Matrix{Float64}
+    C::Vector{Float64}
+    RQ::Matrix{Float64}
+    QQ::Matrix{Float64}
+end
+"Work arrays of one update."
+struct _PKFWork
+    a1::Vector{Float64}; P1::Matrix{Float64}; X::Matrix{Float64}; W::Matrix{Float64}; F::Matrix{Float64}
+    v::Vector{Float64}; u::Vector{Float64}; a2::Vector{Float64}; eta::Vector{Float64}; ts::Vector{Float64}; alpha1::Vector{Float64}
+    init::Vector{Float64}
+end
+_PKFWork(mm, q, p, nx, n) = _PKFWork(zeros(mm), zeros(mm, mm), zeros(mm, q), zeros(p, mm), zeros(p, p), zeros(p), zeros(p), zeros(mm), zeros(nx), zeros(q), zeros(mm), zeros(n))
+
 "What the PKF needs besides the filter quantities: solver, state space (`r`: declaration indices of the filter states in
 Dynare's decision-rule order), selection matrix `Z`, covariances and options; `prefix` selects `likelihood.*` or `smoother.*`."
 mutable struct _PKFContext
@@ -473,11 +520,39 @@ mutable struct _PKFContext
     n::Int
     kalman_tol::Float64
     rescale::Bool
+    fast::Union{Nothing,_OccFast}                # default mode: the solver of occbin_fast.jl and the update `_algo_fast`
+    frules::Vector{Union{Nothing,_FRule}}        # node + 1: the rules on the filter's states
+    sr::Vector{Int}                              # the filter states with a non-zero column in some rule, and
+    sj::Vector{Int}                              # their places in `fast.sc`
+    obs::Vector{Int}                             # the filter state that each observation reads (Z has one 1 a row)
+    work::_PKFWork
 end
 function _PKFContext(ob::Occbin, r, Z, H, Q, o::Dict{String,Any}; prefix="likelihood", kalman_tol=1e-10, rescale=false)
     r = Vector{Int}(r)
-    _PKFContext(ob, r, Matrix{Float64}(Z), Matrix{Float64}(H), Matrix{Float64}(Q), o, ob.k, base_regime(ob.k), _occ_sim(o, prefix),
-                ob.P[r, r], ob.Q[r, :], length(r), ob.n_exo, ob.n, Float64(kalman_tol), rescale)
+    sim = _occ_sim(o, prefix)
+    fast = !_OCC_FAST[] || octave_exact() || !_fast_sim_ok(sim) ? nothing : _occ_fast(ob)
+    pos = Dict(v => i for (i, v) in enumerate(r))
+    sj = fast === nothing ? Int[] : [j for (j, v) in enumerate(fast.sc) if haskey(pos, v)]
+    sr = fast === nothing ? Int[] : [pos[fast.sc[j]] for j in sj]
+    _PKFContext(ob, r, Matrix{Float64}(Z), Matrix{Float64}(H), Matrix{Float64}(Q), o, ob.k, base_regime(ob.k), sim,
+                ob.P[r, r], ob.Q[r, :], length(r), ob.n_exo, ob.n, Float64(kalman_tol), rescale, fast, Union{Nothing,_FRule}[], sr, sj,
+                [something(findfirst(!iszero, view(Z, i, :)), 0) for i in 1:size(Z, 1)],
+                _PKFWork(length(r), length(sr), size(Z, 1), ob.n_exo, ob.n))
+end
+"The rule of a node of `ctx.fast` on the filter's states."
+function _frule(ctx::_PKFContext, node::Int)
+    A = ctx.frules
+    while length(A) <= node; push!(A, nothing); end
+    x = A[node+1]
+    x === nothing || return x
+    f = ctx.fast::_OccFast
+    G, r, mm = f.rule[node+1], ctx.r, ctx.mm
+    Ts = G[r, ctx.sj]
+    T = zeros(mm, mm); T[:, ctx.sr] = Ts
+    R = G[r, f.ns+1:f.ns+f.nx]
+    RQ = R * ctx.Q
+    QQ = RQ * R'
+    A[node+1] = _FRule(T, Ts, R, G[r, end], RQ, (QQ .+ QQ') ./ 2)
 end
 _rule(ctx::_PKFContext, trc) = (trc[1][ctx.r, ctx.r], trc[2][ctx.r, :], trc[3][ctx.r])
 
@@ -510,7 +585,13 @@ function _Step(ctx, a_prev, a1_1, P_prev, P1_1, di1, di2, y2, TT2, RR2, CC2, v1,
     s = _Step(ctx, Vector{Float64}(a_prev), Vector{Float64}(a1_1), Matrix{Float64}(P_prev), Matrix{Float64}(P1_1), Vector{Int}(di1),
               Vector{Int}(di2), Vector{Float64}(y2), TT2, RR2, CC2, Vector{Float64}(v1), Vector{Float64}(Fi1), Matrix{Float64}(Ki1),
               univariate, 0, zeros(0, 0), zeros(0, 0), zeros(0, 0))
-    if !univariate
+    univariate || ctx.fast !== nothing || _step_previous!(s)
+    s
+end
+"The update of the previous period's prediction (multivariate form); its errors go to `pre_error`."
+function _step_previous!(s::_Step)
+    ctx = s.ctx
+    begin
         Z, H, mm = ctx.Z, ctx.H, ctx.mm
         ZZ1 = Z[s.di1, :]
         F = ZZ1 * s.P1_1 * ZZ1' + H[s.di1, s.di1]
@@ -657,9 +738,9 @@ Base.@kwdef mutable struct _PKFUpdate
     v2::Union{Nothing,Vector{Float64}} = nothing
     Fi2::Union{Nothing,Vector{Float64}} = nothing
     Ki2::Union{Nothing,Matrix{Float64}} = nothing
-    T::Any = nothing                                 # (T_t, T_t+1), filter state space
-    R::Any = nothing
-    C::Any = nothing
+    T::Union{Nothing,Tuple{Matrix{Float64},Matrix{Float64}}} = nothing            # (T_t, T_t+1), filter state space
+    R::Union{Nothing,Tuple{Matrix{Float64},Matrix{Float64}}} = nothing
+    C::Union{Nothing,Tuple{Vector{Float64},Vector{Float64}}} = nothing
     etahat::Union{Nothing,Vector{Float64}} = nothing
     alphahat::Union{Nothing,Matrix{Float64}} = nothing
 end
@@ -668,6 +749,14 @@ end
 function _algo(ctx::_PKFContext, step::_Step; regimes0=nothing, guess_regime::Bool=false)
     o, base = ctx.o, ctx.base
     uni = step.univariate
+    if ctx.fast !== nothing && !uni && !Bool(o["likelihood.IF_likelihood"])
+        try
+            return _algo_fast(ctx, step, regimes0, guess_regime)
+        catch e
+            e isa _FastGiveUp || rethrow()
+        end
+    end
+    ctx.fast !== nothing && !uni && isempty(step.L1) && _step_previous!(step)
     fail(code) = _PKFUpdate(error_flag=code, lik=Inf, regimes=[base, base, base])
     step.pre_error != 0 && return fail(step.pre_error)
     if regimes0 !== nothing
@@ -755,6 +844,204 @@ function _algo(ctx::_PKFContext, step::_Step; regimes0=nothing, guess_regime::Bo
                Fi2=up.Fi2, Ki2=up.Ki2, T=(T1, T2n), R=(R1, R2n), C=(C1, C2n), etahat=up.etahat2, alphahat=up.alphahat)
 end
 
+"""
+The two-period update for a rule (`_update_multi` in fewer products): predictions of period t from the state filtered at t-1 (`work.a1`, `P1`), the
+innovations' Cholesky factor, the filtered state `a2` (which is also the smoothed one), the shocks `eta` and the smoothed state of period t-1 (`alpha1`,
+the predetermined variables only). Returns (error flag, minus twice the log density).
+"""
+function _update_fast!(ctx::_PKFContext, s::_Step, fr::_FRule)
+    w, mm, q, sr = ctx.work, ctx.mm, length(ctx.sr), ctx.sr
+    Ts, X, P1, a1, P = fr.Ts, w.X, w.P1, w.a1, s.P_prev
+    di, p, H = s.di2, length(s.di2), ctx.H
+    @inbounds begin
+        copyto!(a1, fr.C)
+        for j in 1:q
+            t = s.a_prev[sr[j]]
+            @simd for i in 1:mm; a1[i] += Ts[i, j] * t; end
+        end
+        for j in 1:q
+            @simd for i in 1:mm; X[i, j] = 0.0; end
+            for l in 1:q
+                t = P[sr[l], sr[j]]
+                @simd for i in 1:mm; X[i, j] += Ts[i, l] * t; end
+            end
+        end
+        for j in 1:mm
+            @simd for i in 1:mm; P1[i, j] = fr.QQ[i, j]; end
+            for l in 1:q
+                t = Ts[j, l]
+                t == 0 && continue
+                @simd for i in 1:mm; P1[i, j] += X[i, l] * t; end
+            end
+        end
+        copyto!(w.a2, a1)
+        lik = 0.0
+        nx = ctx.nexo
+        for e in 1:nx; w.eta[e] = 0.0; end
+        for j in 1:q; w.ts[j] = 0.0; end
+        if p > 0
+            F, W, v, u, obs = w.F, w.W, w.v, w.u, ctx.obs
+            for j in 1:p, i in j:p; F[i, j] = P1[obs[di[i]], obs[di[j]]] + H[di[i], di[j]]; end
+            for i in 1:p; v[i] = s.y2[di[i]] - a1[obs[di[i]]]; end
+            tr = 0.0
+            for i in 1:p
+                isnan(F[i, i]) && return 325, Inf
+                tr = max(tr, F[i, i])
+            end
+            for j in 1:p                                   # Cholesky factor in the lower triangle
+                d = F[j, j]
+                for l in 1:j-1; d -= F[j, l]^2; end
+                d > 1e-13 * tr || throw(_FastGiveUp())   # close to singular: Dynare's test of the rank
+                d = sqrt(d); F[j, j] = d
+                for i in j+1:p
+                    t = F[i, j]
+                    for l in 1:j-1; t -= F[i, l] * F[j, l]; end
+                    F[i, j] = t / d
+                end
+            end
+            # u = L^-1 v, W = L^-1 Z P1
+            for i in 1:p
+                t = v[i]
+                for l in 1:i-1; t -= F[i, l] * u[l]; end
+                u[i] = t / F[i, i]
+                lik += 2 * log(F[i, i]) + u[i]^2
+            end
+            isnan(lik) && return 325, Inf
+            lik += p * LOG2PI
+            for j in 1:mm, i in 1:p
+                t = P1[obs[di[i]], j]
+                for l in 1:i-1; t -= F[i, l] * W[l, j]; end
+                W[i, j] = t / F[i, i]
+            end
+            for j in 1:mm
+                t = 0.0
+                for i in 1:p; t += W[i, j] * u[i]; end
+                w.a2[j] += t
+            end
+            for i in p:-1:1                                # v = F^-1 v
+                t = u[i]
+                for l in i+1:p; t -= F[l, i] * v[l]; end
+                v[i] = t / F[i, i]
+            end
+            for i in 1:p
+                o, t = obs[di[i]], v[i]
+                for e in 1:nx; w.eta[e] += fr.RQ[o, e] * t; end
+                for j in 1:q; w.ts[j] += Ts[o, j] * t; end
+            end
+        end
+        for i in 1:q
+            t = s.a_prev[sr[i]]
+            for j in 1:q; t += P[sr[i], sr[j]] * w.ts[j]; end
+            w.alpha1[i] = t
+        end
+    end
+    0, lik
+end
+
+"`_algo` with the solver of occbin_fast.jl and `_update_fast!` (default mode; the same steps, tests and error codes)."
+function _algo_fast(ctx::_PKFContext, step::_Step, regimes0, guess_regime::Bool)
+    o, base, f, w, sim = ctx.o, ctx.base, ctx.fast::_OccFast, ctx.work, ctx.sim
+    fail(code) = _PKFUpdate(error_flag=code, lik=Inf, regimes=[base, base, base])
+    if regimes0 !== nothing
+        regimes0 = OccRegime[_copy_regime(r) for r in regimes0]
+        if guess_regime
+            fr = _frule(ctx, _fast_regime_node(f, regimes0[1]))
+            r1 = _shift_regime(regimes0[1])
+            regimes0 = [regimes0[1], r1, _shift_regime(r1)]
+        else
+            fr = _FRule(step.TT2, step.TT2[:, ctx.sr], step.RR2, step.CC2, step.RR2 * ctx.Q, step.RR2 * ctx.Q * step.RR2')
+        end
+    else
+        fr = _frule(ctx, 0)
+        regimes0 = [base, base, base]
+    end
+    code, lik = _update_fast!(ctx, step, fr)
+    code != 0 && return fail(code)
+    ca, maxit0, periods = sim[:check_ahead_periods]::Int, sim[:maxit]::Int, sim[:periods]::Int
+    sr = ctx.sr
+    function solve(maxit, init_regime)
+        for i in eachindex(sr); w.init[ctx.r[sr[i]]] = w.alpha1[i]; end
+        _fast_solve(f, w.eta, w.init, 3, periods, ca, maxit, init_regime)
+    end
+    flag, out = solve(maxit0, guess_regime ? regimes0 : nothing)
+    flag != 0 && ((flag, out) = solve(maxit0, guess_regime ? nothing : regimes0))
+    flag != 0 && return fail(flag)
+    out = out::_OccFastOut
+    regs = out.regime_history
+    regime_hist, lik_hist, niter, is_periodic = OccRegime[regimes0[1]], Float64[lik], 1, false
+    maxiter = Int(o["likelihood.max_number_of_iterations"])
+    while regs[1] != regimes0[1] && !is_periodic && niter <= maxiter
+        niter += 1
+        push!(regime_hist, regs[1])
+        code, lik = _update_fast!(ctx, step, _frule(ctx, out.node[1]))
+        code != 0 && return _PKFUpdate(error_flag=code, lik=lik, regimes=regs)
+        push!(lik_hist, lik)
+        periods = max(periods, _max_start(regs))
+        flag, out2 = solve(maxit0, [regs[1]])
+        flag != 0 && ((flag, out2) = solve(maxit0, nothing))
+        flag != 0 && return _PKFUpdate(error_flag=flag, lik=Inf, regimes=regs)
+        out = out2::_OccFastOut
+        regimes0 = regs
+        regs = out.regime_history
+        i0 = findfirst(==(regs[1]), view(regime_hist, 1:niter-1))
+        if i0 !== nothing
+            is_periodic = true
+            Bool(o["filter.periodic_solution"]) || return _PKFUpdate(error_flag=330, lik=Inf, regimes=regs)
+            im = argmin(lik_hist[i0:end]) - 1
+            periods = max(periods, _max_start(regimes0))
+            flag, out2 = solve(1, [regime_hist[i0+im]])
+            flag != 0 && return _PKFUpdate(error_flag=flag, lik=Inf, regimes=regs)
+            out = out2::_OccFastOut
+            regs = out.regime_history
+            code, lik = _update_fast!(ctx, step, _frule(ctx, out.node[1]))
+            code != 0 && return _PKFUpdate(error_flag=code, lik=lik, regimes=regs)
+        end
+    end
+    error_flag = (niter > maxiter && regs[1] != regimes0[1]) ? 331 : 0
+    error_flag != 0 && (lik = Inf)
+    mm, sj, q = ctx.mm, ctx.sj, length(sr)
+    f1, f2 = _frule(ctx, out.node[1]), _frule(ctx, out.node[2])
+    a, a1 = Matrix{Float64}(undef, mm, 2), Matrix{Float64}(undef, mm, 2)
+    P_t, P_next, P1_2 = Matrix{Float64}(undef, mm, mm), copy(f2.QQ), copy(w.P1)
+    v2 = zeros(size(ctx.Z, 1))
+    p = length(step.di2)
+    alphahat = Matrix{Float64}(undef, mm, 2)
+    @inbounds begin
+        for i in 1:mm
+            x = f1.C[i]
+            for j in 1:q; x += f1.Ts[i, j] * out.s0[sj[j]]; end
+            for e in 1:ctx.nexo; x += f1.R[i, e] * w.eta[e]; end
+            z = f2.C[i]
+            for j in 1:q; z += f2.Ts[i, j] * out.s1[sj[j]]; end
+            a[i, 1] = x; a[i, 2] = z
+            a1[i, 1] = step.a1_1[i]; a1[i, 2] = w.a1[i]
+            y = step.a_prev[i]
+            for j in 1:q; y += step.P_prev[i, sr[j]] * w.ts[j]; end
+            alphahat[i, 1] = y; alphahat[i, 2] = w.a2[i]
+        end
+        for (i, d) in enumerate(step.di2); v2[d] = step.y2[d] - w.a1[ctx.obs[d]]; end
+        for j in 1:mm, i in 1:j
+            t = P1_2[i, j]
+            for l in 1:p; t -= w.W[l, i] * w.W[l, j]; end
+            P_t[i, j] = t; P_t[j, i] = t
+        end
+        X, Ts = w.X, f2.Ts
+        for j in 1:q
+            for i in 1:mm; X[i, j] = 0.0; end
+            for l in 1:q
+                t = P_t[sr[l], sr[j]]
+                @simd for i in 1:mm; X[i, j] += Ts[i, l] * t; end
+            end
+        end
+        for j in 1:mm, l in 1:q
+            t = Ts[j, l]
+            @simd for i in 1:mm; P_next[i, j] += X[i, l] * t; end
+        end
+    end
+    _PKFUpdate(error_flag=error_flag, lik=lik, regimes=regs, a=a, a1=a1, P=(P_t, P_next), P1_2=P1_2, v2=v2, T=(f1.T, f2.T), R=(f1.R, f2.R),
+               C=(f1.C, f2.C), etahat=copy(w.eta), alphahat=alphahat)
+end
+
 "Debugging hook: `f(t, best, alt)` at kalman_update_engine.m's comparison of the two candidate updates; nothing by default."
 const _PKF_TRACE = Ref{Any}(nothing)
 
@@ -803,7 +1090,9 @@ function _engine(ctx::_PKFContext, t::Int, step::_Step, regimes_pair)
     t < Int(o["likelihood.first_period_binding_regime_allowed"]) && return best
     diffstart, which = 0, 1
     if best.error_flag == 0 && length(regvec) == 1
-        diffs = [best.regimes[1][j][2][end] - regimes_pair[1][j][2][end] for j in 1:ctx.k]
+        diffs = let reg = best.regimes[1]          # (a captured `best` would be boxed)
+            [reg[j][2][end] - regimes_pair[1][j][2][end] for j in 1:ctx.k]
+        end
         which = argmax(diffs)
         diffstart = diffs[which]
     end
@@ -1032,7 +1321,7 @@ function _pkf_forward(ctx::_PKFContext, Y::AbstractMatrix, a::AbstractVector, P:
         a1[:, t] = a
         P1[t] = P
         C, R, T = CC[t+1], RR[t+1], TT[t+1]
-        QQ = R * Q * R'
+        QQ = (univariate ? t == 1 : (t < fpou || !use_updated)) ? R * Q * R' : R          # (used in the linear branches only)
         t == 1 && (Pinit = copy(P1[1]); ainit = a1[:, 1])
         di = data_index[t]
         if univariate && t < fpou

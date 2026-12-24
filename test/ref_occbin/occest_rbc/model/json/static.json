@@ -1,0 +1,25 @@
+{"static_model": {"model_local_variables": [], "external_functions_temporary_terms_": [], "temporary_terms_": [{"temporary_term": "T34", "value": "exp(c)^(-GAMMAC)"}
+, {"temporary_term": "T43", "value": "ALPHA*exp(a)*exp(k)^(ALPHA-1)"}
+, {"temporary_term": "T57", "value": "exp(a)*exp(k)^ALPHA"}
+], 
+"residuals":[
+{"residual": {"lhs": "BETA*exp(c)^(-GAMMAC)*(1-DELTAK+ALPHA*exp(a)*exp(k)^(ALPHA-1))-exp(c)^(-GAMMAC)-(BETA*(1-DELTAK)*lambdak-lambdak)", "rhs": "0"}}
+, {"residual": {"lhs": "exp(c)+exp(k)-(1-DELTAK)*exp(k)-exp(a)*exp(k)^ALPHA", "rhs": "0"}}
+, {"residual": {"lhs": "exp(i)", "rhs": "exp(k)-(1-DELTAK)*exp(k)"}}
+, {"residual": {"lhs": "lambdak", "rhs": "0"}}
+, {"residual": {"lhs": "a", "rhs": "a*RHOA+erra"}}
+
+]
+, "external_functions_temporary_terms_jacobian": [], "temporary_terms_jacobian": [{"temporary_term": "T74", "value": "exp(c)*get_power_deriv(exp(c),(-GAMMAC),1)"}
+], "jacobian": {"dims": [5, 5], "entries": [{"indices": [1, 1], "eq": 1, "var": "a", "val": "BETA*T34*T43"}
+, {"indices": [1, 2], "eq": 1, "var": "c", "val": "(1-DELTAK+T43)*BETA*T74-T74"}
+, {"indices": [1, 4], "eq": 1, "var": "k", "val": "BETA*T34*ALPHA*exp(a)*exp(k)*get_power_deriv(exp(k),ALPHA-1,1)"}
+, {"indices": [1, 5], "eq": 1, "var": "lambdak", "val": "(-(BETA*(1-DELTAK)-1))"}
+, {"indices": [2, 1], "eq": 2, "var": "a", "val": "(-T57)"}
+, {"indices": [2, 2], "eq": 2, "var": "c", "val": "exp(c)"}
+, {"indices": [2, 4], "eq": 2, "var": "k", "val": "exp(k)-(1-DELTAK)*exp(k)-exp(a)*exp(k)*get_power_deriv(exp(k),ALPHA,1)"}
+, {"indices": [3, 3], "eq": 3, "var": "i", "val": "exp(i)"}
+, {"indices": [3, 4], "eq": 3, "var": "k", "val": "(-(exp(k)-(1-DELTAK)*exp(k)))"}
+, {"indices": [4, 5], "eq": 4, "var": "lambdak", "val": "1"}
+, {"indices": [5, 1], "eq": 5, "var": "a", "val": "1-RHOA"}
+]}, "external_functions_temporary_terms_hessian": [], "temporary_terms_hessian": [], "hessian": {"dims": [5, 5, 5], "entries": []}, "external_functions_temporary_terms_third_derivative": [], "temporary_terms_third_derivative": [], "third_derivative": {"dims": [5, 5, 5, 5], "entries": []}}}

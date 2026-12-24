@@ -1,0 +1,222 @@
+{
+"endogenous": [{"name":"c", "texName":"c", "longName":"Consumption"}
+, {"name":"n", "texName":"n", "longName":"Labor"}
+, {"name":"y", "texName":"y", "longName":"Output"}
+, {"name":"yf", "texName":"yf", "longName":"Final goods"}
+, {"name":"yg", "texName":"yg", "longName":"Output growth gap"}
+, {"name":"w", "texName":"w", "longName":"Real wage rate"}
+, {"name":"wf", "texName":"wf", "longName":"Flexible real wage"}
+, {"name":"pigap", "texName":"pigap", "longName":"Inflation rate -> pi(t)/pibar = pigap"}
+, {"name":"inom", "texName":"{i^{nom}}", "longName":"Nominal interest rate"}
+, {"name":"inomnot", "texName":"inomnot", "longName":"Notional interest rate"}
+, {"name":"mc", "texName":"mc", "longName":"Real marginal cost"}
+, {"name":"lam", "texName":"{\\lambda}", "longName":"Inverse marginal utility of wealth"}
+, {"name":"g", "texName":"g", "longName":"Growth shock"}
+, {"name":"s", "texName":"s", "longName":"Risk premium shock"}
+, {"name":"mp", "texName":"mp", "longName":"Monetary policy shock"}
+, {"name":"pi", "texName":"{\\pi}", "longName":"Observed inflation"}
+]
+, "exogenous":[{"name":"epsg", "texName":"{\\varepsilon_g}", "longName":"Productivity growth shock"}
+, {"name":"epsi", "texName":"epsi", "longName":"Notional interest rate shock"}
+, {"name":"epss", "texName":"epss", "longName":"Risk premium shock"}
+]
+, "exogenous_deterministic": []
+, "parameters": [{"name":"beta", "texName":"\\beta", "longName":"Discount factor"}
+, {"name":"chi", "texName":"chi", "longName":"Labor disutility scale"}
+, {"name":"thetap", "texName":"thetap", "longName":"Elasticity of subs. between intermediate goods"}
+, {"name":"thetaw", "texName":"thetaw", "longName":"Elasticity of subs. between labor types"}
+, {"name":"nbar", "texName":"nbar", "longName":"Steady state labor"}
+, {"name":"eta", "texName":"eta", "longName":"Inverse frish elasticity of labor supply"}
+, {"name":"delta", "texName":"delta", "longName":"Depreciation"}
+, {"name":"alpha", "texName":"alpha", "longName":"Capital share"}
+, {"name":"gbar", "texName":"gbar", "longName":"Mean growth rate"}
+, {"name":"pibar", "texName":"pibar", "longName":"Inflation target"}
+, {"name":"inombar", "texName":"inombar", "longName":"Steady gross nom interest rate"}
+, {"name":"inomlb", "texName":"inomlb", "longName":"Effective lower bound on gross nominal interest rate"}
+, {"name":"sbar", "texName":"sbar", "longName":"Average risk premium"}
+, {"name":"varphip", "texName":"varphip", "longName":"Rotemberg price adjustment cost"}
+, {"name":"varphiw", "texName":"varphiw", "longName":"Rotemberg wage adjustment cost"}
+, {"name":"h", "texName":"h", "longName":"Habit persistence"}
+, {"name":"rhos", "texName":"rhos", "longName":"Persistence"}
+, {"name":"rhoi", "texName":"rhoi", "longName":"Persistence"}
+, {"name":"sigz", "texName":"sigz", "longName":"Standard deviation technology"}
+, {"name":"sigs", "texName":"sigs", "longName":"Standard deviation risk premia"}
+, {"name":"sigi", "texName":"sigi", "longName":"Standard deviation mon pol"}
+, {"name":"phipi", "texName":"phipi", "longName":"Inflation responsiveness"}
+, {"name":"phiy", "texName":"phiy", "longName":"Output responsiveness"}
+, {"name":"nu", "texName":"nu", "longName":"Investment adjustment cost"}
+, {"name":"sigups", "texName":"sigups", "longName":"Utilization"}
+, {"name":"occbin_zlb_bind", "texName":"occbin\\_zlb\\_bind", "longName":"occbin_zlb_bind"}
+]
+, "varobs": ["yg", "inom", "pi"]
+, "varobs_ids": [5, 9, 16]
+, "orig_endo_nbr": 16
+, "aux_vars": [], "model_local_variables": [], 
+"model":[
+{"lhs": "yf", "rhs": "n", "line": 141, "tags": {"name": "Production function (2)"}}
+, {"lhs": "w", "rhs": "yf*mc/n", "line": 144, "tags": {"name": "Firm FOC labor (5)"}}
+, {"lhs": "y", "rhs": "yf*(1-varphip*(pigap-1)^2/2)", "line": 147, "tags": {"name": "Output definition (7)"}}
+, {"lhs": "c", "rhs": "y", "line": 150, "tags": {"name": "ARC (13)"}}
+, {"lhs": "w", "rhs": "wf", "line": 153, "tags": {"name": "Household labpur supply equals flex wage"}}
+, {"lhs": "yg", "rhs": "y*g/(gbar*y(-1))", "line": 169, "tags": {"name": "Output growth gap (8)"}}
+, {"lhs": "inomnot", "rhs": "inomnot(-1)^rhoi*(inombar*pigap^phipi*yg^phiy)^(1-rhoi)", "line": 172, "tags": {"name": "Notional Interest Rate (9)"}}
+, {"lhs": "(inom-inomlb*exp(mp))*occbin_zlb_bind+(inom-inomnot*exp(mp))*(1-occbin_zlb_bind)", "rhs": "0", "line": 175, "tags": {"dynamic": "", "name": "Nominal Interest Rate (10)"}}
+, {"lhs": "lam", "rhs": "c-h*c(-1)/g", "line": 180, "tags": {"name": "Inverse MUC (11)"}}
+, {"lhs": "wf", "rhs": "lam*chi*n^eta", "line": 183, "tags": {"name": "Flexible real wage definition (12)"}}
+, {"lhs": "1", "rhs": "inom*beta*lam/lam(1)*s/(g(1)*pibar*pigap(1))", "line": 186, "tags": {"name": "HH FOC bond (16)"}}
+, {"lhs": "pigap*varphip*(pigap-1)", "rhs": "1-thetap+mc*thetap+pigap(1)*lam/lam(1)*varphip*beta*(pigap(1)-1)*yf(1)/yf", "line": 189, "tags": {"name": "Price Phillips Curve (19)"}}
+, {"lhs": "g", "rhs": "gbar+sigz*epsg", "line": 192, "tags": {"name": "Stochastic productivity growth (21)"}}
+, {"lhs": "s", "rhs": "(1-rhos)*sbar+rhos*s(-1)+sigs*epss", "line": 195, "tags": {"name": "Risk premium shock (22)"}}
+, {"lhs": "mp", "rhs": "sigi*epsi", "line": 198, "tags": {"name": "Notional interest rate shock (23)"}}
+, {"lhs": "pi", "rhs": "pigap*pibar", "line": 201, "tags": {"name": "Observed inflation (24)"}}
+
+]
+, "xrefs": {"parameters": [], "endogenous": [], "exogenous": [], "exogenous_deterministic": []}
+, "abstract_syntax_tree":[
+{ "number":0, "line":141, "tags": {"name": "Production function (2)"}, "AST": {"node_type" : "BinaryOpNode", "op" : "=", "arg1" : {"node_type" : "VariableNode", "name" : "yf", "type" : "endogenous", "lag" : 0}, "arg2" : {"node_type" : "VariableNode", "name" : "n", "type" : "endogenous", "lag" : 0}}}, { "number":1, "line":144, "tags": {"name": "Firm FOC labor (5)"}, "AST": {"node_type" : "BinaryOpNode", "op" : "=", "arg1" : {"node_type" : "VariableNode", "name" : "w", "type" : "endogenous", "lag" : 0}, "arg2" : {"node_type" : "BinaryOpNode", "op" : "/", "arg1" : {"node_type" : "BinaryOpNode", "op" : "*", "arg1" : {"node_type" : "VariableNode", "name" : "yf", "type" : "endogenous", "lag" : 0}, "arg2" : {"node_type" : "VariableNode", "name" : "mc", "type" : "endogenous", "lag" : 0}}, "arg2" : {"node_type" : "VariableNode", "name" : "n", "type" : "endogenous", "lag" : 0}}}}, { "number":2, "line":147, "tags": {"name": "Output definition (7)"}, "AST": {"node_type" : "BinaryOpNode", "op" : "=", "arg1" : {"node_type" : "VariableNode", "name" : "y", "type" : "endogenous", "lag" : 0}, "arg2" : {"node_type" : "BinaryOpNode", "op" : "*", "arg1" : {"node_type" : "VariableNode", "name" : "yf", "type" : "endogenous", "lag" : 0}, "arg2" : {"node_type" : "BinaryOpNode", "op" : "-", "arg1" : {"node_type" : "NumConstNode", "value" : 1}, "arg2" : {"node_type" : "BinaryOpNode", "op" : "/", "arg1" : {"node_type" : "BinaryOpNode", "op" : "*", "arg1" : {"node_type" : "VariableNode", "name" : "varphip", "type" : "parameter", "lag" : 0}, "arg2" : {"node_type" : "BinaryOpNode", "op" : "^", "arg1" : {"node_type" : "BinaryOpNode", "op" : "-", "arg1" : {"node_type" : "VariableNode", "name" : "pigap", "type" : "endogenous", "lag" : 0}, "arg2" : {"node_type" : "NumConstNode", "value" : 1}}, "arg2" : {"node_type" : "NumConstNode", "value" : 2}}}, "arg2" : {"node_type" : "NumConstNode", "value" : 2}}}}}}, { "number":3, "line":150, "tags": {"name": "ARC (13)"}, "AST": {"node_type" : "BinaryOpNode", "op" : "=", "arg1" : {"node_type" : "VariableNode", "name" : "c", "type" : "endogenous", "lag" : 0}, "arg2" : {"node_type" : "VariableNode", "name" : "y", "type" : "endogenous", "lag" : 0}}}, { "number":4, "line":153, "tags": {"name": "Household labpur supply equals flex wage"}, "AST": {"node_type" : "BinaryOpNode", "op" : "=", "arg1" : {"node_type" : "VariableNode", "name" : "w", "type" : "endogenous", "lag" : 0}, "arg2" : {"node_type" : "VariableNode", "name" : "wf", "type" : "endogenous", "lag" : 0}}}, { "number":5, "line":169, "tags": {"name": "Output growth gap (8)"}, "AST": {"node_type" : "BinaryOpNode", "op" : "=", "arg1" : {"node_type" : "VariableNode", "name" : "yg", "type" : "endogenous", "lag" : 0}, "arg2" : {"node_type" : "BinaryOpNode", "op" : "/", "arg1" : {"node_type" : "BinaryOpNode", "op" : "*", "arg1" : {"node_type" : "VariableNode", "name" : "y", "type" : "endogenous", "lag" : 0}, "arg2" : {"node_type" : "VariableNode", "name" : "g", "type" : "endogenous", "lag" : 0}}, "arg2" : {"node_type" : "BinaryOpNode", "op" : "*", "arg1" : {"node_type" : "VariableNode", "name" : "gbar", "type" : "parameter", "lag" : 0}, "arg2" : {"node_type" : "VariableNode", "name" : "y", "type" : "endogenous", "lag" : -1}}}}}, { "number":6, "line":172, "tags": {"name": "Notional Interest Rate (9)"}, "AST": {"node_type" : "BinaryOpNode", "op" : "=", "arg1" : {"node_type" : "VariableNode", "name" : "inomnot", "type" : "endogenous", "lag" : 0}, "arg2" : {"node_type" : "BinaryOpNode", "op" : "*", "arg1" : {"node_type" : "BinaryOpNode", "op" : "^", "arg1" : {"node_type" : "VariableNode", "name" : "inomnot", "type" : "endogenous", "lag" : -1}, "arg2" : {"node_type" : "VariableNode", "name" : "rhoi", "type" : "parameter", "lag" : 0}}, "arg2" : {"node_type" : "BinaryOpNode", "op" : "^", "arg1" : {"node_type" : "BinaryOpNode", "op" : "*", "arg1" : {"node_type" : "BinaryOpNode", "op" : "*", "arg1" : {"node_type" : "VariableNode", "name" : "inombar", "type" : "parameter", "lag" : 0}, "arg2" : {"node_type" : "BinaryOpNode", "op" : "^", "arg1" : {"node_type" : "VariableNode", "name" : "pigap", "type" : "endogenous", "lag" : 0}, "arg2" : {"node_type" : "VariableNode", "name" : "phipi", "type" : "parameter", "lag" : 0}}}, "arg2" : {"node_type" : "BinaryOpNode", "op" : "^", "arg1" : {"node_type" : "VariableNode", "name" : "yg", "type" : "endogenous", "lag" : 0}, "arg2" : {"node_type" : "VariableNode", "name" : "phiy", "type" : "parameter", "lag" : 0}}}, "arg2" : {"node_type" : "BinaryOpNode", "op" : "-", "arg1" : {"node_type" : "NumConstNode", "value" : 1}, "arg2" : {"node_type" : "VariableNode", "name" : "rhoi", "type" : "parameter", "lag" : 0}}}}}}, { "number":7, "line":175, "tags": {"dynamic": "", "name": "Nominal Interest Rate (10)"}, "AST": {"node_type" : "BinaryOpNode", "op" : "=", "arg1" : {"node_type" : "BinaryOpNode", "op" : "+", "arg1" : {"node_type" : "BinaryOpNode", "op" : "*", "arg1" : {"node_type" : "BinaryOpNode", "op" : "-", "arg1" : {"node_type" : "VariableNode", "name" : "inom", "type" : "endogenous", "lag" : 0}, "arg2" : {"node_type" : "BinaryOpNode", "op" : "*", "arg1" : {"node_type" : "VariableNode", "name" : "inomlb", "type" : "parameter", "lag" : 0}, "arg2" : {"node_type" : "UnaryOpNode", "op" : "exp", "arg" : {"node_type" : "VariableNode", "name" : "mp", "type" : "endogenous", "lag" : 0}}}}, "arg2" : {"node_type" : "VariableNode", "name" : "occbin_zlb_bind", "type" : "parameter", "lag" : 0}}, "arg2" : {"node_type" : "BinaryOpNode", "op" : "*", "arg1" : {"node_type" : "BinaryOpNode", "op" : "-", "arg1" : {"node_type" : "VariableNode", "name" : "inom", "type" : "endogenous", "lag" : 0}, "arg2" : {"node_type" : "BinaryOpNode", "op" : "*", "arg1" : {"node_type" : "VariableNode", "name" : "inomnot", "type" : "endogenous", "lag" : 0}, "arg2" : {"node_type" : "UnaryOpNode", "op" : "exp", "arg" : {"node_type" : "VariableNode", "name" : "mp", "type" : "endogenous", "lag" : 0}}}}, "arg2" : {"node_type" : "BinaryOpNode", "op" : "-", "arg1" : {"node_type" : "NumConstNode", "value" : 1}, "arg2" : {"node_type" : "VariableNode", "name" : "occbin_zlb_bind", "type" : "parameter", "lag" : 0}}}}, "arg2" : {"node_type" : "NumConstNode", "value" : 0}}}, { "number":8, "line":180, "tags": {"name": "Inverse MUC (11)"}, "AST": {"node_type" : "BinaryOpNode", "op" : "=", "arg1" : {"node_type" : "VariableNode", "name" : "lam", "type" : "endogenous", "lag" : 0}, "arg2" : {"node_type" : "BinaryOpNode", "op" : "-", "arg1" : {"node_type" : "VariableNode", "name" : "c", "type" : "endogenous", "lag" : 0}, "arg2" : {"node_type" : "BinaryOpNode", "op" : "/", "arg1" : {"node_type" : "BinaryOpNode", "op" : "*", "arg1" : {"node_type" : "VariableNode", "name" : "h", "type" : "parameter", "lag" : 0}, "arg2" : {"node_type" : "VariableNode", "name" : "c", "type" : "endogenous", "lag" : -1}}, "arg2" : {"node_type" : "VariableNode", "name" : "g", "type" : "endogenous", "lag" : 0}}}}}, { "number":9, "line":183, "tags": {"name": "Flexible real wage definition (12)"}, "AST": {"node_type" : "BinaryOpNode", "op" : "=", "arg1" : {"node_type" : "VariableNode", "name" : "wf", "type" : "endogenous", "lag" : 0}, "arg2" : {"node_type" : "BinaryOpNode", "op" : "*", "arg1" : {"node_type" : "VariableNode", "name" : "lam", "type" : "endogenous", "lag" : 0}, "arg2" : {"node_type" : "BinaryOpNode", "op" : "*", "arg1" : {"node_type" : "VariableNode", "name" : "chi", "type" : "parameter", "lag" : 0}, "arg2" : {"node_type" : "BinaryOpNode", "op" : "^", "arg1" : {"node_type" : "VariableNode", "name" : "n", "type" : "endogenous", "lag" : 0}, "arg2" : {"node_type" : "VariableNode", "name" : "eta", "type" : "parameter", "lag" : 0}}}}}}, { "number":10, "line":186, "tags": {"name": "HH FOC bond (16)"}, "AST": {"node_type" : "BinaryOpNode", "op" : "=", "arg1" : {"node_type" : "NumConstNode", "value" : 1}, "arg2" : {"node_type" : "BinaryOpNode", "op" : "/", "arg1" : {"node_type" : "BinaryOpNode", "op" : "*", "arg1" : {"node_type" : "VariableNode", "name" : "inom", "type" : "endogenous", "lag" : 0}, "arg2" : {"node_type" : "BinaryOpNode", "op" : "*", "arg1" : {"node_type" : "BinaryOpNode", "op" : "*", "arg1" : {"node_type" : "VariableNode", "name" : "beta", "type" : "parameter", "lag" : 0}, "arg2" : {"node_type" : "BinaryOpNode", "op" : "/", "arg1" : {"node_type" : "VariableNode", "name" : "lam", "type" : "endogenous", "lag" : 0}, "arg2" : {"node_type" : "VariableNode", "name" : "lam", "type" : "endogenous", "lag" : 1}}}, "arg2" : {"node_type" : "VariableNode", "name" : "s", "type" : "endogenous", "lag" : 0}}}, "arg2" : {"node_type" : "BinaryOpNode", "op" : "*", "arg1" : {"node_type" : "BinaryOpNode", "op" : "*", "arg1" : {"node_type" : "VariableNode", "name" : "g", "type" : "endogenous", "lag" : 1}, "arg2" : {"node_type" : "VariableNode", "name" : "pibar", "type" : "parameter", "lag" : 0}}, "arg2" : {"node_type" : "VariableNode", "name" : "pigap", "type" : "endogenous", "lag" : 1}}}}}, { "number":11, "line":189, "tags": {"name": "Price Phillips Curve (19)"}, "AST": {"node_type" : "BinaryOpNode", "op" : "=", "arg1" : {"node_type" : "BinaryOpNode", "op" : "*", "arg1" : {"node_type" : "VariableNode", "name" : "pigap", "type" : "endogenous", "lag" : 0}, "arg2" : {"node_type" : "BinaryOpNode", "op" : "*", "arg1" : {"node_type" : "VariableNode", "name" : "varphip", "type" : "parameter", "lag" : 0}, "arg2" : {"node_type" : "BinaryOpNode", "op" : "-", "arg1" : {"node_type" : "VariableNode", "name" : "pigap", "type" : "endogenous", "lag" : 0}, "arg2" : {"node_type" : "NumConstNode", "value" : 1}}}}, "arg2" : {"node_type" : "BinaryOpNode", "op" : "+", "arg1" : {"node_type" : "BinaryOpNode", "op" : "+", "arg1" : {"node_type" : "BinaryOpNode", "op" : "-", "arg1" : {"node_type" : "NumConstNode", "value" : 1}, "arg2" : {"node_type" : "VariableNode", "name" : "thetap", "type" : "parameter", "lag" : 0}}, "arg2" : {"node_type" : "BinaryOpNode", "op" : "*", "arg1" : {"node_type" : "VariableNode", "name" : "mc", "type" : "endogenous", "lag" : 0}, "arg2" : {"node_type" : "VariableNode", "name" : "thetap", "type" : "parameter", "lag" : 0}}}, "arg2" : {"node_type" : "BinaryOpNode", "op" : "*", "arg1" : {"node_type" : "BinaryOpNode", "op" : "*", "arg1" : {"node_type" : "VariableNode", "name" : "pigap", "type" : "endogenous", "lag" : 1}, "arg2" : {"node_type" : "BinaryOpNode", "op" : "*", "arg1" : {"node_type" : "BinaryOpNode", "op" : "*", "arg1" : {"node_type" : "BinaryOpNode", "op" : "/", "arg1" : {"node_type" : "VariableNode", "name" : "lam", "type" : "endogenous", "lag" : 0}, "arg2" : {"node_type" : "VariableNode", "name" : "lam", "type" : "endogenous", "lag" : 1}}, "arg2" : {"node_type" : "BinaryOpNode", "op" : "*", "arg1" : {"node_type" : "VariableNode", "name" : "varphip", "type" : "parameter", "lag" : 0}, "arg2" : {"node_type" : "VariableNode", "name" : "beta", "type" : "parameter", "lag" : 0}}}, "arg2" : {"node_type" : "BinaryOpNode", "op" : "-", "arg1" : {"node_type" : "VariableNode", "name" : "pigap", "type" : "endogenous", "lag" : 1}, "arg2" : {"node_type" : "NumConstNode", "value" : 1}}}}, "arg2" : {"node_type" : "BinaryOpNode", "op" : "/", "arg1" : {"node_type" : "VariableNode", "name" : "yf", "type" : "endogenous", "lag" : 1}, "arg2" : {"node_type" : "VariableNode", "name" : "yf", "type" : "endogenous", "lag" : 0}}}}}}, { "number":12, "line":192, "tags": {"name": "Stochastic productivity growth (21)"}, "AST": {"node_type" : "BinaryOpNode", "op" : "=", "arg1" : {"node_type" : "VariableNode", "name" : "g", "type" : "endogenous", "lag" : 0}, "arg2" : {"node_type" : "BinaryOpNode", "op" : "+", "arg1" : {"node_type" : "VariableNode", "name" : "gbar", "type" : "parameter", "lag" : 0}, "arg2" : {"node_type" : "BinaryOpNode", "op" : "*", "arg1" : {"node_type" : "VariableNode", "name" : "sigz", "type" : "parameter", "lag" : 0}, "arg2" : {"node_type" : "VariableNode", "name" : "epsg", "type" : "exogenous", "lag" : 0}}}}}, { "number":13, "line":195, "tags": {"name": "Risk premium shock (22)"}, "AST": {"node_type" : "BinaryOpNode", "op" : "=", "arg1" : {"node_type" : "VariableNode", "name" : "s", "type" : "endogenous", "lag" : 0}, "arg2" : {"node_type" : "BinaryOpNode", "op" : "+", "arg1" : {"node_type" : "BinaryOpNode", "op" : "+", "arg1" : {"node_type" : "BinaryOpNode", "op" : "*", "arg1" : {"node_type" : "BinaryOpNode", "op" : "-", "arg1" : {"node_type" : "NumConstNode", "value" : 1}, "arg2" : {"node_type" : "VariableNode", "name" : "rhos", "type" : "parameter", "lag" : 0}}, "arg2" : {"node_type" : "VariableNode", "name" : "sbar", "type" : "parameter", "lag" : 0}}, "arg2" : {"node_type" : "BinaryOpNode", "op" : "*", "arg1" : {"node_type" : "VariableNode", "name" : "rhos", "type" : "parameter", "lag" : 0}, "arg2" : {"node_type" : "VariableNode", "name" : "s", "type" : "endogenous", "lag" : -1}}}, "arg2" : {"node_type" : "BinaryOpNode", "op" : "*", "arg1" : {"node_type" : "VariableNode", "name" : "sigs", "type" : "parameter", "lag" : 0}, "arg2" : {"node_type" : "VariableNode", "name" : "epss", "type" : "exogenous", "lag" : 0}}}}}, { "number":14, "line":198, "tags": {"name": "Notional interest rate shock (23)"}, "AST": {"node_type" : "BinaryOpNode", "op" : "=", "arg1" : {"node_type" : "VariableNode", "name" : "mp", "type" : "endogenous", "lag" : 0}, "arg2" : {"node_type" : "BinaryOpNode", "op" : "*", "arg1" : {"node_type" : "VariableNode", "name" : "sigi", "type" : "parameter", "lag" : 0}, "arg2" : {"node_type" : "VariableNode", "name" : "epsi", "type" : "exogenous", "lag" : 0}}}}, { "number":15, "line":201, "tags": {"name": "Observed inflation (24)"}, "AST": {"node_type" : "BinaryOpNode", "op" : "=", "arg1" : {"node_type" : "VariableNode", "name" : "pi", "type" : "endogenous", "lag" : 0}, "arg2" : {"node_type" : "BinaryOpNode", "op" : "*", "arg1" : {"node_type" : "VariableNode", "name" : "pigap", "type" : "endogenous", "lag" : 0}, "arg2" : {"node_type" : "VariableNode", "name" : "pibar", "type" : "parameter", "lag" : 0}}}}], "variable_mapping":[
+{"name": "c", "equations":["ARC (13)", "Inverse MUC (11)"]}
+, {"name": "n", "equations":["Production function (2)", "Firm FOC labor (5)", "Flexible real wage definition (12)"]}
+, {"name": "y", "equations":["Output definition (7)", "ARC (13)", "Output growth gap (8)"]}
+, {"name": "yf", "equations":["Production function (2)", "Firm FOC labor (5)", "Output definition (7)", "Price Phillips Curve (19)"]}
+, {"name": "yg", "equations":["Output growth gap (8)", "Notional Interest Rate (9)"]}
+, {"name": "w", "equations":["Firm FOC labor (5)", "Household labpur supply equals flex wage"]}
+, {"name": "wf", "equations":["Household labpur supply equals flex wage", "Flexible real wage definition (12)"]}
+, {"name": "pigap", "equations":["Output definition (7)", "Notional Interest Rate (9)", "HH FOC bond (16)", "Price Phillips Curve (19)", "Observed inflation (24)"]}
+, {"name": "inom", "equations":["Nominal Interest Rate (10)", "HH FOC bond (16)"]}
+, {"name": "inomnot", "equations":["Notional Interest Rate (9)", "Nominal Interest Rate (10)"]}
+, {"name": "mc", "equations":["Firm FOC labor (5)", "Price Phillips Curve (19)"]}
+, {"name": "lam", "equations":["Inverse MUC (11)", "Flexible real wage definition (12)", "HH FOC bond (16)", "Price Phillips Curve (19)"]}
+, {"name": "g", "equations":["Output growth gap (8)", "Inverse MUC (11)", "HH FOC bond (16)", "Stochastic productivity growth (21)"]}
+, {"name": "s", "equations":["HH FOC bond (16)", "Risk premium shock (22)"]}
+, {"name": "mp", "equations":["Nominal Interest Rate (10)", "Notional interest rate shock (23)"]}
+, {"name": "pi", "equations":["Observed inflation (24)"]}
+, {"name": "epsg", "equations":["Stochastic productivity growth (21)"]}
+, {"name": "epsi", "equations":["Notional interest rate shock (23)"]}
+, {"name": "epss", "equations":["Risk premium shock (22)"]}
+], "dynamic_tmp_nbr": [12, 14, 1, 0], "dynamic_g1_sparse_rowval": [9, 6, 7, 14, 4, 9, 1, 2, 10, 3, 4, 6, 1, 2, 3, 12, 6, 7, 2, 5, 5, 10, 3, 7, 12, 16, 8, 11, 7, 8, 2, 12, 9, 10, 11, 12, 6, 9, 13, 11, 14, 8, 15, 16, 12, 11, 12, 11, 12, 11, 13, 15, 14], 
+"dynamic_g1_sparse_colval": [1, 3, 10, 14, 17, 17, 18, 18, 18, 19, 19, 19, 20, 20, 20, 20, 21, 21, 22, 22, 23, 23, 24, 24, 24, 24, 25, 25, 26, 26, 27, 27, 28, 28, 28, 28, 29, 29, 29, 30, 30, 31, 31, 32, 36, 40, 40, 44, 44, 45, 49, 50, 51], 
+"dynamic_g1_sparse_colptr": [1, 2, 2, 3, 3, 3, 3, 3, 3, 3, 4, 4, 4, 4, 5, 5, 5, 7, 10, 13, 17, 19, 21, 23, 27, 29, 31, 33, 37, 40, 42, 44, 45, 45, 45, 45, 46, 46, 46, 46, 48, 48, 48, 48, 50, 51, 51, 51, 51, 52, 53, 54]
+, "dynamic_g2_sparse_indices": [[2, 18, 18]
+, [2, 18, 20]
+, [2, 18, 27]
+, [2, 20, 27]
+, [3, 20, 24]
+, [3, 24, 24]
+, [6, 3, 3]
+, [6, 3, 19]
+, [6, 3, 29]
+, [6, 19, 29]
+, [7, 21, 21]
+, [7, 21, 24]
+, [7, 21, 10]
+, [7, 24, 24]
+, [7, 24, 10]
+, [7, 10, 10]
+, [8, 26, 31]
+, [8, 31, 31]
+, [9, 1, 29]
+, [9, 29, 29]
+, [10, 18, 18]
+, [10, 18, 28]
+, [11, 40, 40]
+, [11, 40, 25]
+, [11, 40, 28]
+, [11, 40, 44]
+, [11, 40, 45]
+, [11, 40, 30]
+, [11, 25, 28]
+, [11, 25, 44]
+, [11, 25, 45]
+, [11, 25, 30]
+, [11, 28, 44]
+, [11, 28, 45]
+, [11, 28, 30]
+, [11, 44, 44]
+, [11, 44, 45]
+, [11, 44, 30]
+, [11, 45, 45]
+, [11, 45, 30]
+, [12, 20, 20]
+, [12, 20, 36]
+, [12, 20, 40]
+, [12, 20, 28]
+, [12, 20, 44]
+, [12, 36, 40]
+, [12, 36, 28]
+, [12, 36, 44]
+, [12, 24, 24]
+, [12, 40, 40]
+, [12, 40, 28]
+, [12, 40, 44]
+, [12, 28, 44]
+, [12, 44, 44]
+]
+, "static_tmp_nbr": [7, 1, 0, 0], "static_g1_sparse_rowval": [4, 9, 1, 2, 10, 3, 4, 6, 1, 2, 3, 6, 7, 2, 5, 5, 10, 3, 7, 11, 12, 16, 8, 11, 7, 8, 2, 12, 9, 10, 6, 9, 11, 13, 11, 14, 8, 15, 16], 
+"static_g1_sparse_colval": [1, 1, 2, 2, 2, 3, 3, 3, 4, 4, 4, 5, 5, 6, 6, 7, 7, 8, 8, 8, 8, 8, 9, 9, 10, 10, 11, 11, 12, 12, 13, 13, 13, 13, 14, 14, 15, 15, 16], 
+"static_g1_sparse_colptr": [1, 3, 6, 9, 12, 14, 16, 18, 23, 25, 27, 29, 31, 35, 37, 39, 40]
+, "statements": [{"statementName": "param_init", "name": "beta", "value": "0.9949"}, 
+{"statementName": "param_init", "name": "thetap", "value": "6"}, 
+{"statementName": "param_init", "name": "thetaw", "value": "6"}, 
+{"statementName": "param_init", "name": "nbar", "value": "0.3333333333333333"}, 
+{"statementName": "param_init", "name": "eta", "value": "0.3333333333333333"}, 
+{"statementName": "param_init", "name": "delta", "value": "0.025"}, 
+{"statementName": "param_init", "name": "alpha", "value": "0.35"}, 
+{"statementName": "param_init", "name": "gbar", "value": "1.0034"}, 
+{"statementName": "param_init", "name": "pibar", "value": "1.0053"}, 
+{"statementName": "param_init", "name": "sbar", "value": "1.0058"}, 
+{"statementName": "native", "string": "rkbar    = 1/beta;"}, 
+{"statementName": "param_init", "name": "varphiw", "value": "100"}, 
+{"statementName": "param_init", "name": "nu", "value": "4"}, 
+{"statementName": "param_init", "name": "sigups", "value": "5"}, 
+{"statementName": "param_init", "name": "varphip", "value": "100"}, 
+{"statementName": "param_init", "name": "h", "value": "0.80"}, 
+{"statementName": "param_init", "name": "rhos", "value": "0.80"}, 
+{"statementName": "param_init", "name": "rhoi", "value": "0.80"}, 
+{"statementName": "param_init", "name": "sigz", "value": "0.005"}, 
+{"statementName": "param_init", "name": "sigs", "value": "0.005"}, 
+{"statementName": "param_init", "name": "sigi", "value": "0.002"}, 
+{"statementName": "param_init", "name": "phipi", "value": "2.0"}, 
+{"statementName": "param_init", "name": "phiy", "value": "0.5"}, 
+{"statementName": "param_init", "name": "inomlb", "value": "1"}, 
+{"statementName": "param_init", "name": "occbin_zlb_bind", "value": "0"}, 
+{"statementName": "occbin_constraints", "constraints": [
+{ "name": "zlb", "bind": "inomnot<=inomlb", "relax": "inomnot>inomlb", "error_bind": "", "error_relax": "" }
+]}
+, 
+{"statementName": "steady"}, 
+{"statementName": "check"}, 
+{"statementName": "shocks", "overwrite": false, "variance": [{"name": "epsg", "variance": "1"}, {"name": "epsi", "variance": "1"}, {"name": "epss", "variance": "1"}], "stderr": [], "covariance": [], "correlation": [], "skewness": []}, 
+{"statementName": "steady"}, 
+{"statementName": "check"}, 
+{"statementName": "estimated_params", "params": [{"param": "phipi", "init_val": "NaN", "lower_bound": "NaN", "upper_bound": "NaN", "prior_distribution": 3, "mean": "2", "std": "0.25", "p3": "NaN", "p4": "NaN", "jscale": "NaN"}
+, {"param": "rhos", "init_val": "NaN", "lower_bound": "NaN", "upper_bound": "NaN", "prior_distribution": 1, "mean": "0.8", "std": "0.1", "p3": "NaN", "p4": "NaN", "jscale": "NaN"}
+, {"param": "sigs", "init_val": "NaN", "lower_bound": "NaN", "upper_bound": "NaN", "prior_distribution": 4, "mean": "0.005", "std": "0.005", "p3": "NaN", "p4": "NaN", "jscale": "NaN"}
+]}, 
+{"statementName": "occbin_setup", "options": {"likelihood.inversion_filter": false}}, 
+{"statementName": "estimation", "options": {"datafile": "dataobsfile", "first_obs": [1], "mh_replic": 0, "mode_compute": 4, "nobs": [120], "nograph": true, "plot_priors": 0}}]
+,"model_info": {"lead_lag_incidence": [[ 1, 5, 0],[ 0, 6, 0],[ 2, 7, 0],[ 0, 8, 21],[ 0, 9, 0],[ 0, 10, 0],[ 0, 11, 0],[ 0, 12, 22],[ 0, 13, 0],[ 3, 14, 0],[ 0, 15, 0],[ 0, 16, 23],[ 0, 17, 24],[ 4, 18, 0],[ 0, 19, 0],[ 0, 20, 0]], "nstatic": 8, 
+"nfwrd": 4, 
+"npred": 4, 
+"nboth": 0, 
+"nsfwrd": 4, 
+"nspred": 4, 
+"ndynamic": 8, 
+"maximum_endo_lag": 1, 
+"maximum_endo_lead": 1, 
+"maximum_exo_lag": 0, 
+"maximum_exo_lead": 0, 
+"maximum_exo_det_lag": 0, 
+"maximum_exo_det_lead": 0, 
+"maximum_lag": 1, 
+"maximum_lead": 1, 
+"orig_maximum_endo_lag": 1,
+"orig_maximum_endo_lead": 1,
+"orig_maximum_exo_lag": 0,
+"orig_maximum_exo_lead": 0,
+"orig_maximum_exo_det_lag": 0,
+"orig_maximum_exo_det_lead": 0,
+"orig_maximum_lag": 1,
+"orig_maximum_lead": 1,
+"orig_maximum_lag_with_diffs_expanded": 1}
+, "steady_state_model": true
+}

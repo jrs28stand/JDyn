@@ -1,0 +1,320 @@
+{"dynamic_model": {"model_local_variables": [], "external_functions_temporary_terms_": [], "temporary_terms_": [{"temporary_term": "T38", "value": "lam/lam(1)"}
+, {"temporary_term": "T60", "value": "1-nu*(xg-1)^2/2"}
+, {"temporary_term": "T71", "value": "xg(1)^2"}
+, {"temporary_term": "T100", "value": "yf(1)/yf"}
+, {"temporary_term": "T112", "value": "k(-1)/g"}
+, {"temporary_term": "T124", "value": "(ups*k(-1)/g)^alpha"}
+, {"temporary_term": "T126", "value": "n^(1-alpha)"}
+, {"temporary_term": "T143", "value": "1-varphip*(pigap-1)^2/2-varphiw*(wg-1)^2/2"}
+, {"temporary_term": "T161", "value": "inomnot(-1)^rhoi"}
+, {"temporary_term": "T165", "value": "inombar*pigap^phipi"}
+, {"temporary_term": "T167", "value": "yg^phiy"}
+, {"temporary_term": "T168", "value": "T165*T167"}
+, {"temporary_term": "T170", "value": "T168^(1-rhoi)"}
+, {"temporary_term": "T200", "value": "chi*n^eta"}
+], 
+"residuals":[
+{"residual": {"lhs": "rk", "rhs": "STEADY_STATE(rk)*exp(sigups*(ups-1))"}}
+, {"residual": {"lhs": "u", "rhs": "STEADY_STATE(rk)*(exp(sigups*(ups-1))-1)/sigups"}}
+, {"residual": {"lhs": "rk", "rhs": "mc*alpha*g*yf/(ups*k(-1))"}}
+, {"residual": {"lhs": "q", "rhs": "beta*lam/lam(1)*(rk(1)*ups(1)-u(1)+(1-delta)*q(1))/g(1)"}}
+, {"residual": {"lhs": "1", "rhs": "q*(1-nu*(xg-1)^2/2-xg*nu*(xg-1))+lam/lam(1)*q(1)*beta*nu*gbar*xg(1)^2*(xg(1)-1)/g(1)"}}
+, {"residual": {"lhs": "wg*varphiw*(wg-1)", "rhs": "((1-thetaw)*w+thetaw*wf)*n/yf+wg(1)*lam/lam(1)*beta*varphiw*(wg(1)-1)*yf(1)/yf"}}
+, {"residual": {"lhs": "wg", "rhs": "w*g*pigap/(gbar*w(-1))"}}
+, {"residual": {"lhs": "k", "rhs": "(1-delta)*k(-1)/g+(1-nu*(xg-1)^2/2)*x"}}
+, {"residual": {"lhs": "xg", "rhs": "g*x/(gbar*x(-1))"}}
+, {"residual": {"lhs": "yf", "rhs": "(ups*k(-1)/g)^alpha*n^(1-alpha)"}}
+, {"residual": {"lhs": "w", "rhs": "yf*mc*(1-alpha)/n"}}
+, {"residual": {"lhs": "y", "rhs": "yf*(1-varphip*(pigap-1)^2/2-varphiw*(wg-1)^2/2)-u*k(-1)/g"}}
+, {"residual": {"lhs": "x", "rhs": "y-c"}}
+, {"residual": {"lhs": "yg", "rhs": "g*y/(gbar*y(-1))"}}
+, {"residual": {"lhs": "inomnot", "rhs": "inomnot(-1)^rhoi*(inombar*pigap^phipi*yg^phiy)^(1-rhoi)"}}
+, {"residual": {"lhs": "(inom-inomlb*exp(mp))*occbin_zlb_bind+(inom-inomnot*exp(mp))*(1-occbin_zlb_bind)", "rhs": "0"}}
+, {"residual": {"lhs": "lam", "rhs": "c-h*c(-1)/g"}}
+, {"residual": {"lhs": "wf", "rhs": "lam*chi*n^eta"}}
+, {"residual": {"lhs": "1", "rhs": "inom*beta*lam/lam(1)*s/(g(1)*pibar*pigap(1))"}}
+, {"residual": {"lhs": "pigap*varphip*(pigap-1)", "rhs": "1-thetap+mc*thetap+yf(1)/yf*pigap(1)*lam/lam(1)*beta*varphip*(pigap(1)-1)"}}
+, {"residual": {"lhs": "g", "rhs": "gbar+sigz*epsg"}}
+, {"residual": {"lhs": "s", "rhs": "(1-rhos)*sbar+rhos*s(-1)+sigs*epss"}}
+, {"residual": {"lhs": "mp", "rhs": "sigi*epsi"}}
+, {"residual": {"lhs": "pi", "rhs": "pigap*pibar"}}
+
+]
+, "external_functions_temporary_terms_jacobian": [], "temporary_terms_jacobian": [{"temporary_term": "T254", "value": "get_power_deriv(n,1-alpha,1)"}
+, {"temporary_term": "T262", "value": "chi*get_power_deriv(n,eta,1)"}
+, {"temporary_term": "T278", "value": "(-yf(1))/(yf*yf)"}
+, {"temporary_term": "T287", "value": "1/yf"}
+, {"temporary_term": "T292", "value": "get_power_deriv(yg,phiy,1)"}
+, {"temporary_term": "T293", "value": "T165*T292"}
+, {"temporary_term": "T294", "value": "get_power_deriv(T168,1-rhoi,1)"}
+, {"temporary_term": "T321", "value": "inombar*get_power_deriv(pigap,phipi,1)"}
+, {"temporary_term": "T331", "value": "g(1)*pibar*pigap(1)*g(1)*pibar*pigap(1)"}
+, {"temporary_term": "T340", "value": "get_power_deriv(inomnot(-1),rhoi,1)"}
+, {"temporary_term": "T353", "value": "1/lam(1)"}
+, {"temporary_term": "T380", "value": "(-lam)/(lam(1)*lam(1))"}
+, {"temporary_term": "T418", "value": "(-(ups*k(-1)))/(g*g)"}
+, {"temporary_term": "T419", "value": "get_power_deriv(ups*k(-1)/g,alpha,1)"}
+, {"temporary_term": "T468", "value": "ups/g"}
+], "jacobian": {"dims": [24, 75], "entries": [{"indices": [1, 44], "eq": 1, "var": "ups", "shift": 0, "val": "(-(STEADY_STATE(rk)*sigups*exp(sigups*(ups-1))))"}
+, {"indices": [1, 47], "eq": 1, "var": "rk", "shift": 0, "val": "1"}
+, {"indices": [2, 43], "eq": 2, "var": "u", "shift": 0, "val": "1"}
+, {"indices": [2, 44], "eq": 2, "var": "ups", "shift": 0, "val": "(-(STEADY_STATE(rk)*sigups*exp(sigups*(ups-1))/sigups))"}
+, {"indices": [3, 28], "eq": 3, "var": "yf", "shift": 0, "val": "(-(mc*alpha*g/(ups*k(-1))))"}
+, {"indices": [3, 35], "eq": 3, "var": "mc", "shift": 0, "val": "(-(yf*alpha*g/(ups*k(-1))))"}
+, {"indices": [3, 37], "eq": 3, "var": "g", "shift": 0, "val": "(-(mc*alpha*yf/(ups*k(-1))))"}
+, {"indices": [3, 18], "eq": 3, "var": "k", "shift": -1, "val": "(-((-(ups*mc*alpha*g*yf))/(ups*k(-1)*ups*k(-1))))"}
+, {"indices": [3, 44], "eq": 3, "var": "ups", "shift": 0, "val": "(-((-(mc*alpha*g*yf*k(-1)))/(ups*k(-1)*ups*k(-1))))"}
+, {"indices": [3, 47], "eq": 3, "var": "rk", "shift": 0, "val": "1"}
+, {"indices": [4, 36], "eq": 4, "var": "lam", "shift": 0, "val": "(-((rk(1)*ups(1)-u(1)+(1-delta)*q(1))*beta*T353/g(1)))"}
+, {"indices": [4, 60], "eq": 4, "var": "lam", "shift": 1, "val": "(-((rk(1)*ups(1)-u(1)+(1-delta)*q(1))*beta*T380/g(1)))"}
+, {"indices": [4, 61], "eq": 4, "var": "g", "shift": 1, "val": "(-((-(beta*T38*(rk(1)*ups(1)-u(1)+(1-delta)*q(1))))/(g(1)*g(1))))"}
+, {"indices": [4, 67], "eq": 4, "var": "u", "shift": 1, "val": "(-((-(beta*T38))/g(1)))"}
+, {"indices": [4, 68], "eq": 4, "var": "ups", "shift": 1, "val": "(-(beta*T38*rk(1)/g(1)))"}
+, {"indices": [4, 71], "eq": 4, "var": "rk", "shift": 1, "val": "(-(beta*T38*ups(1)/g(1)))"}
+, {"indices": [4, 48], "eq": 4, "var": "q", "shift": 0, "val": "1"}
+, {"indices": [4, 72], "eq": 4, "var": "q", "shift": 1, "val": "(-(beta*T38*(1-delta)/g(1)))"}
+, {"indices": [5, 36], "eq": 5, "var": "lam", "shift": 0, "val": "(-((xg(1)-1)*T71*q(1)*beta*nu*gbar*T353/g(1)))"}
+, {"indices": [5, 60], "eq": 5, "var": "lam", "shift": 1, "val": "(-((xg(1)-1)*T71*q(1)*beta*nu*gbar*T380/g(1)))"}
+, {"indices": [5, 61], "eq": 5, "var": "g", "shift": 1, "val": "(-((-(T38*q(1)*beta*nu*gbar*T71*(xg(1)-1)))/(g(1)*g(1))))"}
+, {"indices": [5, 46], "eq": 5, "var": "xg", "shift": 0, "val": "(-(q*((-(nu*2*(xg-1)/2))-(nu*(xg-1)+nu*xg))))"}
+, {"indices": [5, 70], "eq": 5, "var": "xg", "shift": 1, "val": "(-((T38*q(1)*beta*nu*gbar*T71+(xg(1)-1)*T38*q(1)*beta*nu*gbar*2*xg(1))/g(1)))"}
+, {"indices": [5, 48], "eq": 5, "var": "q", "shift": 0, "val": "(-(T60-xg*nu*(xg-1)))"}
+, {"indices": [5, 72], "eq": 5, "var": "q", "shift": 1, "val": "(-((xg(1)-1)*T71*T38*beta*nu*gbar/g(1)))"}
+, {"indices": [6, 26], "eq": 6, "var": "n", "shift": 0, "val": "(-(((1-thetaw)*w+thetaw*wf)/yf))"}
+, {"indices": [6, 28], "eq": 6, "var": "yf", "shift": 0, "val": "(-((-(((1-thetaw)*w+thetaw*wf)*n))/(yf*yf)+wg(1)*T38*beta*varphiw*(wg(1)-1)*T278))"}
+, {"indices": [6, 52], "eq": 6, "var": "yf", "shift": 1, "val": "(-(wg(1)*T38*beta*varphiw*(wg(1)-1)*T287))"}
+, {"indices": [6, 30], "eq": 6, "var": "w", "shift": 0, "val": "(-((1-thetaw)*n/yf))"}
+, {"indices": [6, 31], "eq": 6, "var": "wf", "shift": 0, "val": "(-(thetaw*n/yf))"}
+, {"indices": [6, 36], "eq": 6, "var": "lam", "shift": 0, "val": "(-(T100*wg(1)*(wg(1)-1)*beta*varphiw*T353))"}
+, {"indices": [6, 60], "eq": 6, "var": "lam", "shift": 1, "val": "(-(T100*wg(1)*(wg(1)-1)*beta*varphiw*T380))"}
+, {"indices": [6, 45], "eq": 6, "var": "wg", "shift": 0, "val": "varphiw*(wg-1)+varphiw*wg"}
+, {"indices": [6, 69], "eq": 6, "var": "wg", "shift": 1, "val": "(-(T100*(T38*beta*varphiw*(wg(1)-1)+T38*beta*varphiw*wg(1))))"}
+, {"indices": [7, 6], "eq": 7, "var": "w", "shift": -1, "val": "(-((-(gbar*w*g*pigap))/(gbar*w(-1)*gbar*w(-1))))"}
+, {"indices": [7, 30], "eq": 7, "var": "w", "shift": 0, "val": "(-(g*pigap/(gbar*w(-1))))"}
+, {"indices": [7, 32], "eq": 7, "var": "pigap", "shift": 0, "val": "(-(g*w/(gbar*w(-1))))"}
+, {"indices": [7, 37], "eq": 7, "var": "g", "shift": 0, "val": "(-(w*pigap/(gbar*w(-1))))"}
+, {"indices": [7, 45], "eq": 7, "var": "wg", "shift": 0, "val": "1"}
+, {"indices": [8, 37], "eq": 8, "var": "g", "shift": 0, "val": "(-((1-delta)*(-k(-1))/(g*g)))"}
+, {"indices": [8, 41], "eq": 8, "var": "x", "shift": 0, "val": "(-T60)"}
+, {"indices": [8, 18], "eq": 8, "var": "k", "shift": -1, "val": "(-((1-delta)*1/g))"}
+, {"indices": [8, 42], "eq": 8, "var": "k", "shift": 0, "val": "1"}
+, {"indices": [8, 46], "eq": 8, "var": "xg", "shift": 0, "val": "(-(x*(-(nu*2*(xg-1)/2))))"}
+, {"indices": [9, 37], "eq": 9, "var": "g", "shift": 0, "val": "(-(x/(gbar*x(-1))))"}
+, {"indices": [9, 17], "eq": 9, "var": "x", "shift": -1, "val": "(-((-(gbar*g*x))/(gbar*x(-1)*gbar*x(-1))))"}
+, {"indices": [9, 41], "eq": 9, "var": "x", "shift": 0, "val": "(-(g/(gbar*x(-1))))"}
+, {"indices": [9, 46], "eq": 9, "var": "xg", "shift": 0, "val": "1"}
+, {"indices": [10, 26], "eq": 10, "var": "n", "shift": 0, "val": "(-(T124*T254))"}
+, {"indices": [10, 28], "eq": 10, "var": "yf", "shift": 0, "val": "1"}
+, {"indices": [10, 37], "eq": 10, "var": "g", "shift": 0, "val": "(-(T126*T418*T419))"}
+, {"indices": [10, 18], "eq": 10, "var": "k", "shift": -1, "val": "(-(T126*T419*T468))"}
+, {"indices": [10, 44], "eq": 10, "var": "ups", "shift": 0, "val": "(-(T126*T112*T419))"}
+, {"indices": [11, 26], "eq": 11, "var": "n", "shift": 0, "val": "(-((-(yf*mc*(1-alpha)))/(n*n)))"}
+, {"indices": [11, 28], "eq": 11, "var": "yf", "shift": 0, "val": "(-(mc*(1-alpha)/n))"}
+, {"indices": [11, 30], "eq": 11, "var": "w", "shift": 0, "val": "1"}
+, {"indices": [11, 35], "eq": 11, "var": "mc", "shift": 0, "val": "(-(yf*(1-alpha)/n))"}
+, {"indices": [12, 27], "eq": 12, "var": "y", "shift": 0, "val": "1"}
+, {"indices": [12, 28], "eq": 12, "var": "yf", "shift": 0, "val": "(-T143)"}
+, {"indices": [12, 32], "eq": 12, "var": "pigap", "shift": 0, "val": "(-(yf*(-(varphip*2*(pigap-1)/2))))"}
+, {"indices": [12, 37], "eq": 12, "var": "g", "shift": 0, "val": "(-(u*k(-1)))/(g*g)"}
+, {"indices": [12, 18], "eq": 12, "var": "k", "shift": -1, "val": "u/g"}
+, {"indices": [12, 43], "eq": 12, "var": "u", "shift": 0, "val": "T112"}
+, {"indices": [12, 45], "eq": 12, "var": "wg", "shift": 0, "val": "(-(yf*(-(varphiw*2*(wg-1)/2))))"}
+, {"indices": [13, 25], "eq": 13, "var": "c", "shift": 0, "val": "1"}
+, {"indices": [13, 27], "eq": 13, "var": "y", "shift": 0, "val": "(-1)"}
+, {"indices": [13, 41], "eq": 13, "var": "x", "shift": 0, "val": "1"}
+, {"indices": [14, 3], "eq": 14, "var": "y", "shift": -1, "val": "(-((-(gbar*g*y))/(gbar*y(-1)*gbar*y(-1))))"}
+, {"indices": [14, 27], "eq": 14, "var": "y", "shift": 0, "val": "(-(g/(gbar*y(-1))))"}
+, {"indices": [14, 29], "eq": 14, "var": "yg", "shift": 0, "val": "1"}
+, {"indices": [14, 37], "eq": 14, "var": "g", "shift": 0, "val": "(-(y/(gbar*y(-1))))"}
+, {"indices": [15, 29], "eq": 15, "var": "yg", "shift": 0, "val": "(-(T161*T293*T294))"}
+, {"indices": [15, 32], "eq": 15, "var": "pigap", "shift": 0, "val": "(-(T161*T294*T167*T321))"}
+, {"indices": [15, 10], "eq": 15, "var": "inomnot", "shift": -1, "val": "(-(T170*T340))"}
+, {"indices": [15, 34], "eq": 15, "var": "inomnot", "shift": 0, "val": "1"}
+, {"indices": [16, 33], "eq": 16, "var": "inom", "shift": 0, "val": "1"}
+, {"indices": [16, 34], "eq": 16, "var": "inomnot", "shift": 0, "val": "(1-occbin_zlb_bind)*(-exp(mp))"}
+, {"indices": [16, 39], "eq": 16, "var": "mp", "shift": 0, "val": "occbin_zlb_bind*(-(inomlb*exp(mp)))+(1-occbin_zlb_bind)*(-(inomnot*exp(mp)))"}
+, {"indices": [17, 1], "eq": 17, "var": "c", "shift": -1, "val": "h/g"}
+, {"indices": [17, 25], "eq": 17, "var": "c", "shift": 0, "val": "(-1)"}
+, {"indices": [17, 36], "eq": 17, "var": "lam", "shift": 0, "val": "1"}
+, {"indices": [17, 37], "eq": 17, "var": "g", "shift": 0, "val": "(-(h*c(-1)))/(g*g)"}
+, {"indices": [18, 26], "eq": 18, "var": "n", "shift": 0, "val": "(-(lam*T262))"}
+, {"indices": [18, 31], "eq": 18, "var": "wf", "shift": 0, "val": "1"}
+, {"indices": [18, 36], "eq": 18, "var": "lam", "shift": 0, "val": "(-T200)"}
+, {"indices": [19, 56], "eq": 19, "var": "pigap", "shift": 1, "val": "(-((-(inom*beta*T38*s*g(1)*pibar))/T331))"}
+, {"indices": [19, 33], "eq": 19, "var": "inom", "shift": 0, "val": "(-(beta*T38*s/(g(1)*pibar*pigap(1))))"}
+, {"indices": [19, 36], "eq": 19, "var": "lam", "shift": 0, "val": "(-(inom*s*beta*T353/(g(1)*pibar*pigap(1))))"}
+, {"indices": [19, 60], "eq": 19, "var": "lam", "shift": 1, "val": "(-(inom*s*beta*T380/(g(1)*pibar*pigap(1))))"}
+, {"indices": [19, 61], "eq": 19, "var": "g", "shift": 1, "val": "(-((-(inom*beta*T38*s*pibar*pigap(1)))/T331))"}
+, {"indices": [19, 38], "eq": 19, "var": "s", "shift": 0, "val": "(-(beta*T38*inom/(g(1)*pibar*pigap(1))))"}
+, {"indices": [20, 28], "eq": 20, "var": "yf", "shift": 0, "val": "(-(pigap(1)*T38*beta*varphip*(pigap(1)-1)*T278))"}
+, {"indices": [20, 52], "eq": 20, "var": "yf", "shift": 1, "val": "(-(pigap(1)*T38*beta*varphip*(pigap(1)-1)*T287))"}
+, {"indices": [20, 32], "eq": 20, "var": "pigap", "shift": 0, "val": "varphip*(pigap-1)+pigap*varphip"}
+, {"indices": [20, 56], "eq": 20, "var": "pigap", "shift": 1, "val": "(-(T100*(T38*beta*varphip*(pigap(1)-1)+pigap(1)*T38*beta*varphip)))"}
+, {"indices": [20, 35], "eq": 20, "var": "mc", "shift": 0, "val": "(-thetap)"}
+, {"indices": [20, 36], "eq": 20, "var": "lam", "shift": 0, "val": "(-(T100*pigap(1)*(pigap(1)-1)*beta*varphip*T353))"}
+, {"indices": [20, 60], "eq": 20, "var": "lam", "shift": 1, "val": "(-(T100*pigap(1)*(pigap(1)-1)*beta*varphip*T380))"}
+, {"indices": [21, 37], "eq": 21, "var": "g", "shift": 0, "val": "1"}
+, {"indices": [21, 73], "eq": 21, "var": "epsg", "shift": 0, "val": "(-sigz)"}
+, {"indices": [22, 14], "eq": 22, "var": "s", "shift": -1, "val": "(-rhos)"}
+, {"indices": [22, 38], "eq": 22, "var": "s", "shift": 0, "val": "1"}
+, {"indices": [22, 75], "eq": 22, "var": "epss", "shift": 0, "val": "(-sigs)"}
+, {"indices": [23, 39], "eq": 23, "var": "mp", "shift": 0, "val": "1"}
+, {"indices": [23, 74], "eq": 23, "var": "epsi", "shift": 0, "val": "(-sigi)"}
+, {"indices": [24, 32], "eq": 24, "var": "pigap", "shift": 0, "val": "(-pibar)"}
+, {"indices": [24, 40], "eq": 24, "var": "pi", "shift": 0, "val": "1"}
+]}, "external_functions_temporary_terms_hessian": [], "temporary_terms_hessian": [{"temporary_term": "T592", "value": "(-1)/(lam(1)*lam(1))"}
+, {"temporary_term": "T616", "value": "(-((-lam)*(lam(1)+lam(1))))/(lam(1)*lam(1)*lam(1)*lam(1))"}
+, {"temporary_term": "T846", "value": "get_power_deriv(ups*k(-1)/g,alpha,2)"}
+, {"temporary_term": "T922", "value": "get_power_deriv(T168,1-rhoi,2)"}
+], "hessian": {"dims": [24, 75, 75], "entries": [{"indices": [1, 44, 44], "eq": 1, "var1": "ups", "shift1": 0, "var2": "ups", "shift2": 0, "val": "(-(STEADY_STATE(rk)*sigups*sigups*exp(sigups*(ups-1))))"}
+, {"indices": [2, 44, 44], "eq": 2, "var1": "ups", "shift1": 0, "var2": "ups", "shift2": 0, "val": "(-(STEADY_STATE(rk)*sigups*sigups*exp(sigups*(ups-1))/sigups))"}
+, {"indices": [3, 28, 35], "eq": 3, "var1": "yf", "shift1": 0, "var2": "mc", "shift2": 0, "val": "(-(alpha*g/(ups*k(-1))))"}
+, {"indices": [3, 28, 37], "eq": 3, "var1": "yf", "shift1": 0, "var2": "g", "shift2": 0, "val": "(-(mc*alpha/(ups*k(-1))))"}
+, {"indices": [3, 28, 18], "eq": 3, "var1": "yf", "shift1": 0, "var2": "k", "shift2": -1, "val": "(-((-(ups*mc*alpha*g))/(ups*k(-1)*ups*k(-1))))"}
+, {"indices": [3, 28, 44], "eq": 3, "var1": "yf", "shift1": 0, "var2": "ups", "shift2": 0, "val": "(-((-(mc*alpha*g*k(-1)))/(ups*k(-1)*ups*k(-1))))"}
+, {"indices": [3, 35, 37], "eq": 3, "var1": "mc", "shift1": 0, "var2": "g", "shift2": 0, "val": "(-(alpha*yf/(ups*k(-1))))"}
+, {"indices": [3, 35, 18], "eq": 3, "var1": "mc", "shift1": 0, "var2": "k", "shift2": -1, "val": "(-((-(ups*yf*alpha*g))/(ups*k(-1)*ups*k(-1))))"}
+, {"indices": [3, 35, 44], "eq": 3, "var1": "mc", "shift1": 0, "var2": "ups", "shift2": 0, "val": "(-((-(k(-1)*yf*alpha*g))/(ups*k(-1)*ups*k(-1))))"}
+, {"indices": [3, 37, 18], "eq": 3, "var1": "g", "shift1": 0, "var2": "k", "shift2": -1, "val": "(-((-(ups*mc*alpha*yf))/(ups*k(-1)*ups*k(-1))))"}
+, {"indices": [3, 37, 44], "eq": 3, "var1": "g", "shift1": 0, "var2": "ups", "shift2": 0, "val": "(-((-(k(-1)*mc*alpha*yf))/(ups*k(-1)*ups*k(-1))))"}
+, {"indices": [3, 18, 18], "eq": 3, "var1": "k", "shift1": -1, "var2": "k", "shift2": -1, "val": "(-((-((-(ups*mc*alpha*g*yf))*(ups*ups*k(-1)+ups*ups*k(-1))))/(ups*k(-1)*ups*k(-1)*ups*k(-1)*ups*k(-1))))"}
+, {"indices": [3, 18, 44], "eq": 3, "var1": "k", "shift1": -1, "var2": "ups", "shift2": 0, "val": "(-((ups*k(-1)*ups*k(-1)*(-(mc*alpha*g*yf))-(-(ups*mc*alpha*g*yf))*(k(-1)*ups*k(-1)+k(-1)*ups*k(-1)))/(ups*k(-1)*ups*k(-1)*ups*k(-1)*ups*k(-1))))"}
+, {"indices": [3, 44, 44], "eq": 3, "var1": "ups", "shift1": 0, "var2": "ups", "shift2": 0, "val": "(-((-((-(mc*alpha*g*yf*k(-1)))*(k(-1)*ups*k(-1)+k(-1)*ups*k(-1))))/(ups*k(-1)*ups*k(-1)*ups*k(-1)*ups*k(-1))))"}
+, {"indices": [4, 36, 60], "eq": 4, "var1": "lam", "shift1": 0, "var2": "lam", "shift2": 1, "val": "(-((rk(1)*ups(1)-u(1)+(1-delta)*q(1))*beta*T592/g(1)))"}
+, {"indices": [4, 36, 61], "eq": 4, "var1": "lam", "shift1": 0, "var2": "g", "shift2": 1, "val": "(-((-((rk(1)*ups(1)-u(1)+(1-delta)*q(1))*beta*T353))/(g(1)*g(1))))"}
+, {"indices": [4, 36, 67], "eq": 4, "var1": "lam", "shift1": 0, "var2": "u", "shift2": 1, "val": "(-((-(beta*T353))/g(1)))"}
+, {"indices": [4, 36, 68], "eq": 4, "var1": "lam", "shift1": 0, "var2": "ups", "shift2": 1, "val": "(-(rk(1)*beta*T353/g(1)))"}
+, {"indices": [4, 36, 71], "eq": 4, "var1": "lam", "shift1": 0, "var2": "rk", "shift2": 1, "val": "(-(ups(1)*beta*T353/g(1)))"}
+, {"indices": [4, 36, 72], "eq": 4, "var1": "lam", "shift1": 0, "var2": "q", "shift2": 1, "val": "(-((1-delta)*beta*T353/g(1)))"}
+, {"indices": [4, 60, 60], "eq": 4, "var1": "lam", "shift1": 1, "var2": "lam", "shift2": 1, "val": "(-((rk(1)*ups(1)-u(1)+(1-delta)*q(1))*beta*T616/g(1)))"}
+, {"indices": [4, 60, 61], "eq": 4, "var1": "lam", "shift1": 1, "var2": "g", "shift2": 1, "val": "(-((-((rk(1)*ups(1)-u(1)+(1-delta)*q(1))*beta*T380))/(g(1)*g(1))))"}
+, {"indices": [4, 60, 67], "eq": 4, "var1": "lam", "shift1": 1, "var2": "u", "shift2": 1, "val": "(-((-(beta*T380))/g(1)))"}
+, {"indices": [4, 60, 68], "eq": 4, "var1": "lam", "shift1": 1, "var2": "ups", "shift2": 1, "val": "(-(rk(1)*beta*T380/g(1)))"}
+, {"indices": [4, 60, 71], "eq": 4, "var1": "lam", "shift1": 1, "var2": "rk", "shift2": 1, "val": "(-(ups(1)*beta*T380/g(1)))"}
+, {"indices": [4, 60, 72], "eq": 4, "var1": "lam", "shift1": 1, "var2": "q", "shift2": 1, "val": "(-((1-delta)*beta*T380/g(1)))"}
+, {"indices": [4, 61, 61], "eq": 4, "var1": "g", "shift1": 1, "var2": "g", "shift2": 1, "val": "(-((-((-(beta*T38*(rk(1)*ups(1)-u(1)+(1-delta)*q(1))))*(g(1)+g(1))))/(g(1)*g(1)*g(1)*g(1))))"}
+, {"indices": [4, 61, 67], "eq": 4, "var1": "g", "shift1": 1, "var2": "u", "shift2": 1, "val": "(-(beta*T38/(g(1)*g(1))))"}
+, {"indices": [4, 61, 68], "eq": 4, "var1": "g", "shift1": 1, "var2": "ups", "shift2": 1, "val": "(-((-(beta*T38*rk(1)))/(g(1)*g(1))))"}
+, {"indices": [4, 61, 71], "eq": 4, "var1": "g", "shift1": 1, "var2": "rk", "shift2": 1, "val": "(-((-(beta*T38*ups(1)))/(g(1)*g(1))))"}
+, {"indices": [4, 61, 72], "eq": 4, "var1": "g", "shift1": 1, "var2": "q", "shift2": 1, "val": "(-((-(beta*T38*(1-delta)))/(g(1)*g(1))))"}
+, {"indices": [4, 68, 71], "eq": 4, "var1": "ups", "shift1": 1, "var2": "rk", "shift2": 1, "val": "(-(beta*T38/g(1)))"}
+, {"indices": [5, 36, 60], "eq": 5, "var1": "lam", "shift1": 0, "var2": "lam", "shift2": 1, "val": "(-((xg(1)-1)*T71*q(1)*beta*nu*gbar*T592/g(1)))"}
+, {"indices": [5, 36, 61], "eq": 5, "var1": "lam", "shift1": 0, "var2": "g", "shift2": 1, "val": "(-((-((xg(1)-1)*T71*q(1)*beta*nu*gbar*T353))/(g(1)*g(1))))"}
+, {"indices": [5, 36, 70], "eq": 5, "var1": "lam", "shift1": 0, "var2": "xg", "shift2": 1, "val": "(-((T71*q(1)*beta*nu*gbar*T353+(xg(1)-1)*q(1)*beta*nu*gbar*T353*2*xg(1))/g(1)))"}
+, {"indices": [5, 36, 72], "eq": 5, "var1": "lam", "shift1": 0, "var2": "q", "shift2": 1, "val": "(-((xg(1)-1)*T71*beta*nu*gbar*T353/g(1)))"}
+, {"indices": [5, 60, 60], "eq": 5, "var1": "lam", "shift1": 1, "var2": "lam", "shift2": 1, "val": "(-((xg(1)-1)*T71*q(1)*beta*nu*gbar*T616/g(1)))"}
+, {"indices": [5, 60, 61], "eq": 5, "var1": "lam", "shift1": 1, "var2": "g", "shift2": 1, "val": "(-((-((xg(1)-1)*T71*q(1)*beta*nu*gbar*T380))/(g(1)*g(1))))"}
+, {"indices": [5, 60, 70], "eq": 5, "var1": "lam", "shift1": 1, "var2": "xg", "shift2": 1, "val": "(-((T71*q(1)*beta*nu*gbar*T380+(xg(1)-1)*q(1)*beta*nu*gbar*T380*2*xg(1))/g(1)))"}
+, {"indices": [5, 60, 72], "eq": 5, "var1": "lam", "shift1": 1, "var2": "q", "shift2": 1, "val": "(-((xg(1)-1)*T71*beta*nu*gbar*T380/g(1)))"}
+, {"indices": [5, 61, 61], "eq": 5, "var1": "g", "shift1": 1, "var2": "g", "shift2": 1, "val": "(-((-((-(T38*q(1)*beta*nu*gbar*T71*(xg(1)-1)))*(g(1)+g(1))))/(g(1)*g(1)*g(1)*g(1))))"}
+, {"indices": [5, 61, 70], "eq": 5, "var1": "g", "shift1": 1, "var2": "xg", "shift2": 1, "val": "(-((-(T38*q(1)*beta*nu*gbar*T71+(xg(1)-1)*T38*q(1)*beta*nu*gbar*2*xg(1)))/(g(1)*g(1))))"}
+, {"indices": [5, 61, 72], "eq": 5, "var1": "g", "shift1": 1, "var2": "q", "shift2": 1, "val": "(-((-((xg(1)-1)*T71*T38*beta*nu*gbar))/(g(1)*g(1))))"}
+, {"indices": [5, 46, 46], "eq": 5, "var1": "xg", "shift1": 0, "var2": "xg", "shift2": 0, "val": "(-(q*((-nu)-(nu+nu))))"}
+, {"indices": [5, 46, 48], "eq": 5, "var1": "xg", "shift1": 0, "var2": "q", "shift2": 0, "val": "(-((-(nu*2*(xg-1)/2))-(nu*(xg-1)+nu*xg)))"}
+, {"indices": [5, 70, 70], "eq": 5, "var1": "xg", "shift1": 1, "var2": "xg", "shift2": 1, "val": "(-((T38*q(1)*beta*nu*gbar*2*xg(1)+T38*q(1)*beta*nu*gbar*2*xg(1)+(xg(1)-1)*2*T38*q(1)*beta*nu*gbar)/g(1)))"}
+, {"indices": [5, 70, 72], "eq": 5, "var1": "xg", "shift1": 1, "var2": "q", "shift2": 1, "val": "(-((T71*T38*beta*nu*gbar+(xg(1)-1)*2*xg(1)*T38*beta*nu*gbar)/g(1)))"}
+, {"indices": [6, 26, 28], "eq": 6, "var1": "n", "shift1": 0, "var2": "yf", "shift2": 0, "val": "(-((-((1-thetaw)*w+thetaw*wf))/(yf*yf)))"}
+, {"indices": [6, 26, 30], "eq": 6, "var1": "n", "shift1": 0, "var2": "w", "shift2": 0, "val": "(-((1-thetaw)/yf))"}
+, {"indices": [6, 26, 31], "eq": 6, "var1": "n", "shift1": 0, "var2": "wf", "shift2": 0, "val": "(-(thetaw/yf))"}
+, {"indices": [6, 28, 28], "eq": 6, "var1": "yf", "shift1": 0, "var2": "yf", "shift2": 0, "val": "(-((-((-(((1-thetaw)*w+thetaw*wf)*n))*(yf+yf)))/(yf*yf*yf*yf)+wg(1)*T38*beta*varphiw*(wg(1)-1)*(-((-yf(1))*(yf+yf)))/(yf*yf*yf*yf)))"}
+, {"indices": [6, 28, 52], "eq": 6, "var1": "yf", "shift1": 0, "var2": "yf", "shift2": 1, "val": "(-(wg(1)*T38*beta*varphiw*(wg(1)-1)*(-1)/(yf*yf)))"}
+, {"indices": [6, 28, 30], "eq": 6, "var1": "yf", "shift1": 0, "var2": "w", "shift2": 0, "val": "(-((-((1-thetaw)*n))/(yf*yf)))"}
+, {"indices": [6, 28, 31], "eq": 6, "var1": "yf", "shift1": 0, "var2": "wf", "shift2": 0, "val": "(-((-(thetaw*n))/(yf*yf)))"}
+, {"indices": [6, 28, 36], "eq": 6, "var1": "yf", "shift1": 0, "var2": "lam", "shift2": 0, "val": "(-(T278*wg(1)*(wg(1)-1)*beta*varphiw*T353))"}
+, {"indices": [6, 28, 60], "eq": 6, "var1": "yf", "shift1": 0, "var2": "lam", "shift2": 1, "val": "(-(T278*wg(1)*(wg(1)-1)*beta*varphiw*T380))"}
+, {"indices": [6, 28, 69], "eq": 6, "var1": "yf", "shift1": 0, "var2": "wg", "shift2": 1, "val": "(-(T278*(T38*beta*varphiw*(wg(1)-1)+T38*beta*varphiw*wg(1))))"}
+, {"indices": [6, 52, 36], "eq": 6, "var1": "yf", "shift1": 1, "var2": "lam", "shift2": 0, "val": "(-(T287*wg(1)*(wg(1)-1)*beta*varphiw*T353))"}
+, {"indices": [6, 52, 60], "eq": 6, "var1": "yf", "shift1": 1, "var2": "lam", "shift2": 1, "val": "(-(T287*wg(1)*(wg(1)-1)*beta*varphiw*T380))"}
+, {"indices": [6, 52, 69], "eq": 6, "var1": "yf", "shift1": 1, "var2": "wg", "shift2": 1, "val": "(-(T287*(T38*beta*varphiw*(wg(1)-1)+T38*beta*varphiw*wg(1))))"}
+, {"indices": [6, 36, 60], "eq": 6, "var1": "lam", "shift1": 0, "var2": "lam", "shift2": 1, "val": "(-(T100*wg(1)*(wg(1)-1)*beta*varphiw*T592))"}
+, {"indices": [6, 36, 69], "eq": 6, "var1": "lam", "shift1": 0, "var2": "wg", "shift2": 1, "val": "(-(T100*((wg(1)-1)*beta*varphiw*T353+wg(1)*beta*varphiw*T353)))"}
+, {"indices": [6, 60, 60], "eq": 6, "var1": "lam", "shift1": 1, "var2": "lam", "shift2": 1, "val": "(-(T100*wg(1)*(wg(1)-1)*beta*varphiw*T616))"}
+, {"indices": [6, 60, 69], "eq": 6, "var1": "lam", "shift1": 1, "var2": "wg", "shift2": 1, "val": "(-(T100*((wg(1)-1)*beta*varphiw*T380+wg(1)*beta*varphiw*T380)))"}
+, {"indices": [6, 45, 45], "eq": 6, "var1": "wg", "shift1": 0, "var2": "wg", "shift2": 0, "val": "varphiw+varphiw"}
+, {"indices": [6, 69, 69], "eq": 6, "var1": "wg", "shift1": 1, "var2": "wg", "shift2": 1, "val": "(-(T100*(T38*beta*varphiw+T38*beta*varphiw)))"}
+, {"indices": [7, 6, 6], "eq": 7, "var1": "w", "shift1": -1, "var2": "w", "shift2": -1, "val": "(-((-((-(gbar*w*g*pigap))*(gbar*gbar*w(-1)+gbar*gbar*w(-1))))/(gbar*w(-1)*gbar*w(-1)*gbar*w(-1)*gbar*w(-1))))"}
+, {"indices": [7, 6, 30], "eq": 7, "var1": "w", "shift1": -1, "var2": "w", "shift2": 0, "val": "(-((-(gbar*g*pigap))/(gbar*w(-1)*gbar*w(-1))))"}
+, {"indices": [7, 6, 32], "eq": 7, "var1": "w", "shift1": -1, "var2": "pigap", "shift2": 0, "val": "(-((-(gbar*g*w))/(gbar*w(-1)*gbar*w(-1))))"}
+, {"indices": [7, 6, 37], "eq": 7, "var1": "w", "shift1": -1, "var2": "g", "shift2": 0, "val": "(-((-(gbar*w*pigap))/(gbar*w(-1)*gbar*w(-1))))"}
+, {"indices": [7, 30, 32], "eq": 7, "var1": "w", "shift1": 0, "var2": "pigap", "shift2": 0, "val": "(-(g/(gbar*w(-1))))"}
+, {"indices": [7, 30, 37], "eq": 7, "var1": "w", "shift1": 0, "var2": "g", "shift2": 0, "val": "(-(pigap/(gbar*w(-1))))"}
+, {"indices": [7, 32, 37], "eq": 7, "var1": "pigap", "shift1": 0, "var2": "g", "shift2": 0, "val": "(-(w/(gbar*w(-1))))"}
+, {"indices": [8, 37, 37], "eq": 8, "var1": "g", "shift1": 0, "var2": "g", "shift2": 0, "val": "(-((1-delta)*(-((-k(-1))*(g+g)))/(g*g*g*g)))"}
+, {"indices": [8, 37, 18], "eq": 8, "var1": "g", "shift1": 0, "var2": "k", "shift2": -1, "val": "(-((1-delta)*(-1)/(g*g)))"}
+, {"indices": [8, 41, 46], "eq": 8, "var1": "x", "shift1": 0, "var2": "xg", "shift2": 0, "val": "nu*2*(xg-1)/2"}
+, {"indices": [8, 46, 46], "eq": 8, "var1": "xg", "shift1": 0, "var2": "xg", "shift2": 0, "val": "(-(x*(-nu)))"}
+, {"indices": [9, 37, 17], "eq": 9, "var1": "g", "shift1": 0, "var2": "x", "shift2": -1, "val": "(-((-(gbar*x))/(gbar*x(-1)*gbar*x(-1))))"}
+, {"indices": [9, 37, 41], "eq": 9, "var1": "g", "shift1": 0, "var2": "x", "shift2": 0, "val": "(-(1/(gbar*x(-1))))"}
+, {"indices": [9, 17, 17], "eq": 9, "var1": "x", "shift1": -1, "var2": "x", "shift2": -1, "val": "(-((-((-(gbar*g*x))*(gbar*gbar*x(-1)+gbar*gbar*x(-1))))/(gbar*x(-1)*gbar*x(-1)*gbar*x(-1)*gbar*x(-1))))"}
+, {"indices": [9, 17, 41], "eq": 9, "var1": "x", "shift1": -1, "var2": "x", "shift2": 0, "val": "(-((-(g*gbar))/(gbar*x(-1)*gbar*x(-1))))"}
+, {"indices": [10, 26, 26], "eq": 10, "var1": "n", "shift1": 0, "var2": "n", "shift2": 0, "val": "(-(T124*get_power_deriv(n,1-alpha,2)))"}
+, {"indices": [10, 26, 37], "eq": 10, "var1": "n", "shift1": 0, "var2": "g", "shift2": 0, "val": "(-(T254*T418*T419))"}
+, {"indices": [10, 26, 18], "eq": 10, "var1": "n", "shift1": 0, "var2": "k", "shift2": -1, "val": "(-(T254*T419*T468))"}
+, {"indices": [10, 26, 44], "eq": 10, "var1": "n", "shift1": 0, "var2": "ups", "shift2": 0, "val": "(-(T254*T112*T419))"}
+, {"indices": [10, 37, 37], "eq": 10, "var1": "g", "shift1": 0, "var2": "g", "shift2": 0, "val": "(-(T126*(T419*(-((-(ups*k(-1)))*(g+g)))/(g*g*g*g)+T418*T418*T846)))"}
+, {"indices": [10, 37, 18], "eq": 10, "var1": "g", "shift1": 0, "var2": "k", "shift2": -1, "val": "(-(T126*(T419*(-ups)/(g*g)+T418*T468*T846)))"}
+, {"indices": [10, 37, 44], "eq": 10, "var1": "g", "shift1": 0, "var2": "ups", "shift2": 0, "val": "(-(T126*((-k(-1))/(g*g)*T419+T418*T112*T846)))"}
+, {"indices": [10, 18, 18], "eq": 10, "var1": "k", "shift1": -1, "var2": "k", "shift2": -1, "val": "(-(T126*T468*T468*T846))"}
+, {"indices": [10, 18, 44], "eq": 10, "var1": "k", "shift1": -1, "var2": "ups", "shift2": 0, "val": "(-(T126*(T468*T112*T846+T419*1/g)))"}
+, {"indices": [10, 44, 44], "eq": 10, "var1": "ups", "shift1": 0, "var2": "ups", "shift2": 0, "val": "(-(T126*T112*T112*T846))"}
+, {"indices": [11, 26, 26], "eq": 11, "var1": "n", "shift1": 0, "var2": "n", "shift2": 0, "val": "(-((-((-(yf*mc*(1-alpha)))*(n+n)))/(n*n*n*n)))"}
+, {"indices": [11, 26, 28], "eq": 11, "var1": "n", "shift1": 0, "var2": "yf", "shift2": 0, "val": "(-((-(mc*(1-alpha)))/(n*n)))"}
+, {"indices": [11, 26, 35], "eq": 11, "var1": "n", "shift1": 0, "var2": "mc", "shift2": 0, "val": "(-((-(yf*(1-alpha)))/(n*n)))"}
+, {"indices": [11, 28, 35], "eq": 11, "var1": "yf", "shift1": 0, "var2": "mc", "shift2": 0, "val": "(-((1-alpha)/n))"}
+, {"indices": [12, 28, 32], "eq": 12, "var1": "yf", "shift1": 0, "var2": "pigap", "shift2": 0, "val": "varphip*2*(pigap-1)/2"}
+, {"indices": [12, 28, 45], "eq": 12, "var1": "yf", "shift1": 0, "var2": "wg", "shift2": 0, "val": "varphiw*2*(wg-1)/2"}
+, {"indices": [12, 32, 32], "eq": 12, "var1": "pigap", "shift1": 0, "var2": "pigap", "shift2": 0, "val": "(-(yf*(-varphip)))"}
+, {"indices": [12, 37, 37], "eq": 12, "var1": "g", "shift1": 0, "var2": "g", "shift2": 0, "val": "(-((-(u*k(-1)))*(g+g)))/(g*g*g*g)"}
+, {"indices": [12, 37, 18], "eq": 12, "var1": "g", "shift1": 0, "var2": "k", "shift2": -1, "val": "(-u)/(g*g)"}
+, {"indices": [12, 37, 43], "eq": 12, "var1": "g", "shift1": 0, "var2": "u", "shift2": 0, "val": "(-k(-1))/(g*g)"}
+, {"indices": [12, 18, 43], "eq": 12, "var1": "k", "shift1": -1, "var2": "u", "shift2": 0, "val": "1/g"}
+, {"indices": [12, 45, 45], "eq": 12, "var1": "wg", "shift1": 0, "var2": "wg", "shift2": 0, "val": "(-(yf*(-varphiw)))"}
+, {"indices": [14, 3, 3], "eq": 14, "var1": "y", "shift1": -1, "var2": "y", "shift2": -1, "val": "(-((-((-(gbar*g*y))*(gbar*gbar*y(-1)+gbar*gbar*y(-1))))/(gbar*y(-1)*gbar*y(-1)*gbar*y(-1)*gbar*y(-1))))"}
+, {"indices": [14, 3, 27], "eq": 14, "var1": "y", "shift1": -1, "var2": "y", "shift2": 0, "val": "(-((-(g*gbar))/(gbar*y(-1)*gbar*y(-1))))"}
+, {"indices": [14, 3, 37], "eq": 14, "var1": "y", "shift1": -1, "var2": "g", "shift2": 0, "val": "(-((-(gbar*y))/(gbar*y(-1)*gbar*y(-1))))"}
+, {"indices": [14, 27, 37], "eq": 14, "var1": "y", "shift1": 0, "var2": "g", "shift2": 0, "val": "(-(1/(gbar*y(-1))))"}
+, {"indices": [15, 29, 29], "eq": 15, "var1": "yg", "shift1": 0, "var2": "yg", "shift2": 0, "val": "(-(T161*(T294*T165*get_power_deriv(yg,phiy,2)+T293*T293*T922)))"}
+, {"indices": [15, 29, 32], "eq": 15, "var1": "yg", "shift1": 0, "var2": "pigap", "shift2": 0, "val": "(-(T161*(T294*T292*T321+T293*T167*T321*T922)))"}
+, {"indices": [15, 29, 10], "eq": 15, "var1": "yg", "shift1": 0, "var2": "inomnot", "shift2": -1, "val": "(-(T293*T294*T340))"}
+, {"indices": [15, 32, 32], "eq": 15, "var1": "pigap", "shift1": 0, "var2": "pigap", "shift2": 0, "val": "(-(T161*(T167*T321*T167*T321*T922+T294*T167*inombar*get_power_deriv(pigap,phipi,2))))"}
+, {"indices": [15, 32, 10], "eq": 15, "var1": "pigap", "shift1": 0, "var2": "inomnot", "shift2": -1, "val": "(-(T294*T167*T321*T340))"}
+, {"indices": [15, 10, 10], "eq": 15, "var1": "inomnot", "shift1": -1, "var2": "inomnot", "shift2": -1, "val": "(-(T170*get_power_deriv(inomnot(-1),rhoi,2)))"}
+, {"indices": [16, 34, 39], "eq": 16, "var1": "inomnot", "shift1": 0, "var2": "mp", "shift2": 0, "val": "(1-occbin_zlb_bind)*(-exp(mp))"}
+, {"indices": [16, 39, 39], "eq": 16, "var1": "mp", "shift1": 0, "var2": "mp", "shift2": 0, "val": "occbin_zlb_bind*(-(inomlb*exp(mp)))+(1-occbin_zlb_bind)*(-(inomnot*exp(mp)))"}
+, {"indices": [17, 1, 37], "eq": 17, "var1": "c", "shift1": -1, "var2": "g", "shift2": 0, "val": "(-h)/(g*g)"}
+, {"indices": [17, 37, 37], "eq": 17, "var1": "g", "shift1": 0, "var2": "g", "shift2": 0, "val": "(-((-(h*c(-1)))*(g+g)))/(g*g*g*g)"}
+, {"indices": [18, 26, 26], "eq": 18, "var1": "n", "shift1": 0, "var2": "n", "shift2": 0, "val": "(-(lam*chi*get_power_deriv(n,eta,2)))"}
+, {"indices": [18, 26, 36], "eq": 18, "var1": "n", "shift1": 0, "var2": "lam", "shift2": 0, "val": "(-T262)"}
+, {"indices": [19, 56, 56], "eq": 19, "var1": "pigap", "shift1": 1, "var2": "pigap", "shift2": 1, "val": "(-((-((-(inom*beta*T38*s*g(1)*pibar))*(g(1)*pibar*g(1)*pibar*pigap(1)+g(1)*pibar*g(1)*pibar*pigap(1))))/(T331*T331)))"}
+, {"indices": [19, 56, 33], "eq": 19, "var1": "pigap", "shift1": 1, "var2": "inom", "shift2": 0, "val": "(-((-(beta*T38*s*g(1)*pibar))/T331))"}
+, {"indices": [19, 56, 36], "eq": 19, "var1": "pigap", "shift1": 1, "var2": "lam", "shift2": 0, "val": "(-((-(g(1)*pibar*inom*s*beta*T353))/T331))"}
+, {"indices": [19, 56, 60], "eq": 19, "var1": "pigap", "shift1": 1, "var2": "lam", "shift2": 1, "val": "(-((-(g(1)*pibar*inom*s*beta*T380))/T331))"}
+, {"indices": [19, 56, 61], "eq": 19, "var1": "pigap", "shift1": 1, "var2": "g", "shift2": 1, "val": "(-((T331*(-(inom*beta*T38*s*pibar))-(-(inom*beta*T38*s*g(1)*pibar))*(g(1)*pibar*pigap(1)*pibar*pigap(1)+g(1)*pibar*pigap(1)*pibar*pigap(1)))/(T331*T331)))"}
+, {"indices": [19, 56, 38], "eq": 19, "var1": "pigap", "shift1": 1, "var2": "s", "shift2": 0, "val": "(-((-(g(1)*pibar*beta*T38*inom))/T331))"}
+, {"indices": [19, 33, 36], "eq": 19, "var1": "inom", "shift1": 0, "var2": "lam", "shift2": 0, "val": "(-(s*beta*T353/(g(1)*pibar*pigap(1))))"}
+, {"indices": [19, 33, 60], "eq": 19, "var1": "inom", "shift1": 0, "var2": "lam", "shift2": 1, "val": "(-(s*beta*T380/(g(1)*pibar*pigap(1))))"}
+, {"indices": [19, 33, 61], "eq": 19, "var1": "inom", "shift1": 0, "var2": "g", "shift2": 1, "val": "(-((-(beta*T38*s*pibar*pigap(1)))/T331))"}
+, {"indices": [19, 33, 38], "eq": 19, "var1": "inom", "shift1": 0, "var2": "s", "shift2": 0, "val": "(-(beta*T38/(g(1)*pibar*pigap(1))))"}
+, {"indices": [19, 36, 60], "eq": 19, "var1": "lam", "shift1": 0, "var2": "lam", "shift2": 1, "val": "(-(inom*s*beta*T592/(g(1)*pibar*pigap(1))))"}
+, {"indices": [19, 36, 61], "eq": 19, "var1": "lam", "shift1": 0, "var2": "g", "shift2": 1, "val": "(-((-(inom*s*beta*T353*pibar*pigap(1)))/T331))"}
+, {"indices": [19, 36, 38], "eq": 19, "var1": "lam", "shift1": 0, "var2": "s", "shift2": 0, "val": "(-(inom*beta*T353/(g(1)*pibar*pigap(1))))"}
+, {"indices": [19, 60, 60], "eq": 19, "var1": "lam", "shift1": 1, "var2": "lam", "shift2": 1, "val": "(-(inom*s*beta*T616/(g(1)*pibar*pigap(1))))"}
+, {"indices": [19, 60, 61], "eq": 19, "var1": "lam", "shift1": 1, "var2": "g", "shift2": 1, "val": "(-((-(inom*s*beta*T380*pibar*pigap(1)))/T331))"}
+, {"indices": [19, 60, 38], "eq": 19, "var1": "lam", "shift1": 1, "var2": "s", "shift2": 0, "val": "(-(inom*beta*T380/(g(1)*pibar*pigap(1))))"}
+, {"indices": [19, 61, 61], "eq": 19, "var1": "g", "shift1": 1, "var2": "g", "shift2": 1, "val": "(-((-((-(inom*beta*T38*s*pibar*pigap(1)))*(g(1)*pibar*pigap(1)*pibar*pigap(1)+g(1)*pibar*pigap(1)*pibar*pigap(1))))/(T331*T331)))"}
+, {"indices": [19, 61, 38], "eq": 19, "var1": "g", "shift1": 1, "var2": "s", "shift2": 0, "val": "(-((-(pibar*pigap(1)*beta*T38*inom))/T331))"}
+, {"indices": [20, 28, 28], "eq": 20, "var1": "yf", "shift1": 0, "var2": "yf", "shift2": 0, "val": "(-(pigap(1)*T38*beta*varphip*(pigap(1)-1)*(-((-yf(1))*(yf+yf)))/(yf*yf*yf*yf)))"}
+, {"indices": [20, 28, 52], "eq": 20, "var1": "yf", "shift1": 0, "var2": "yf", "shift2": 1, "val": "(-(pigap(1)*T38*beta*varphip*(pigap(1)-1)*(-1)/(yf*yf)))"}
+, {"indices": [20, 28, 56], "eq": 20, "var1": "yf", "shift1": 0, "var2": "pigap", "shift2": 1, "val": "(-(T278*(T38*beta*varphip*(pigap(1)-1)+pigap(1)*T38*beta*varphip)))"}
+, {"indices": [20, 28, 36], "eq": 20, "var1": "yf", "shift1": 0, "var2": "lam", "shift2": 0, "val": "(-(T278*pigap(1)*(pigap(1)-1)*beta*varphip*T353))"}
+, {"indices": [20, 28, 60], "eq": 20, "var1": "yf", "shift1": 0, "var2": "lam", "shift2": 1, "val": "(-(T278*pigap(1)*(pigap(1)-1)*beta*varphip*T380))"}
+, {"indices": [20, 52, 56], "eq": 20, "var1": "yf", "shift1": 1, "var2": "pigap", "shift2": 1, "val": "(-(T287*(T38*beta*varphip*(pigap(1)-1)+pigap(1)*T38*beta*varphip)))"}
+, {"indices": [20, 52, 36], "eq": 20, "var1": "yf", "shift1": 1, "var2": "lam", "shift2": 0, "val": "(-(T287*pigap(1)*(pigap(1)-1)*beta*varphip*T353))"}
+, {"indices": [20, 52, 60], "eq": 20, "var1": "yf", "shift1": 1, "var2": "lam", "shift2": 1, "val": "(-(T287*pigap(1)*(pigap(1)-1)*beta*varphip*T380))"}
+, {"indices": [20, 32, 32], "eq": 20, "var1": "pigap", "shift1": 0, "var2": "pigap", "shift2": 0, "val": "varphip+varphip"}
+, {"indices": [20, 56, 56], "eq": 20, "var1": "pigap", "shift1": 1, "var2": "pigap", "shift2": 1, "val": "(-(T100*(T38*beta*varphip+T38*beta*varphip)))"}
+, {"indices": [20, 56, 36], "eq": 20, "var1": "pigap", "shift1": 1, "var2": "lam", "shift2": 0, "val": "(-(T100*((pigap(1)-1)*beta*varphip*T353+pigap(1)*beta*varphip*T353)))"}
+, {"indices": [20, 56, 60], "eq": 20, "var1": "pigap", "shift1": 1, "var2": "lam", "shift2": 1, "val": "(-(T100*((pigap(1)-1)*beta*varphip*T380+pigap(1)*beta*varphip*T380)))"}
+, {"indices": [20, 36, 60], "eq": 20, "var1": "lam", "shift1": 0, "var2": "lam", "shift2": 1, "val": "(-(T100*pigap(1)*(pigap(1)-1)*beta*varphip*T592))"}
+, {"indices": [20, 60, 60], "eq": 20, "var1": "lam", "shift1": 1, "var2": "lam", "shift2": 1, "val": "(-(T100*pigap(1)*(pigap(1)-1)*beta*varphip*T616))"}
+]}, "external_functions_temporary_terms_third_derivative": [], "temporary_terms_third_derivative": [], "third_derivative": {"dims": [24, 75, 75, 75], "entries": []}}}

@@ -1,0 +1,86 @@
+{"dynamic_model": {"model_local_variables": [], "external_functions_temporary_terms_": [], "temporary_terms_": [{"temporary_term": "T37", "value": "exp(c)^(-GAMMAC)"}
+, {"temporary_term": "T45", "value": "exp(k)/exp(k(-1))"}
+, {"temporary_term": "T46", "value": "T45-1"}
+, {"temporary_term": "T49", "value": "1+2*PSI*T46/exp(k(-1))"}
+, {"temporary_term": "T54", "value": "BETA*exp(c(1))^(-GAMMAC)"}
+, {"temporary_term": "T60", "value": "2*PSI*(exp(k(1))/exp(k)-1)"}
+, {"temporary_term": "T62", "value": "exp(k)^2"}
+, {"temporary_term": "T63", "value": "(-exp(k(1)))/T62"}
+, {"temporary_term": "T70", "value": "ALPHA*exp(a(1))*exp(k)^(ALPHA-1)"}
+, {"temporary_term": "T71", "value": "1-DELTAK-T60*T63+T70"}
+, {"temporary_term": "T104", "value": "exp(a)*exp(k(-1))^ALPHA"}
+, {"temporary_term": "T163", "value": "occbin_IRR_bind*(i-log(PHI*DELTAK*((1/BETA-1+DELTAK)/ALPHA)^(1/(ALPHA-1))))"}
+], 
+"residuals":[
+{"residual": {"lhs": "((-(exp(c)^(-GAMMAC)))*(1+2*PSI*(exp(k)/exp(k(-1))-1)/exp(k(-1)))+BETA*exp(c(1))^(-GAMMAC)*(1-DELTAK-2*PSI*(exp(k(1))/exp(k)-1)*(-exp(k(1)))/exp(k)^2+ALPHA*exp(a(1))*exp(k)^(ALPHA-1))-(BETA*(1-DELTAK)*lambdak(1)-lambdak))*occbin_INEG_bind+(BETA*exp(c(1))^(-GAMMAC)*(1-DELTAK+ALPHA*exp(a(1))*exp(k)^(ALPHA-1))-exp(c)^(-GAMMAC)-(BETA*(1-DELTAK)*lambdak(1)-lambdak))*(1-occbin_INEG_bind)", "rhs": "0"}}
+, {"residual": {"lhs": "occbin_INEG_bind*(exp(c)+exp(k)-exp(k(-1))*(1-DELTAK)+PSI*(exp(k)/exp(k(-1))-1)^2-exp(a)*exp(k(-1))^ALPHA)+(1-occbin_INEG_bind)*(exp(c)+exp(k)-exp(k(-1))*(1-DELTAK)-exp(a)*exp(k(-1))^ALPHA)", "rhs": "0"}}
+, {"residual": {"lhs": "exp(i)", "rhs": "exp(k)-exp(k(-1))*(1-DELTAK)"}}
+, {"residual": {"lhs": "lambdak*(1-occbin_IRR_bind)+occbin_INEG_bind*occbin_IRR_bind*(i-log(PHI*DELTAK*((1/BETA-1+DELTAK)/ALPHA)^(1/(ALPHA-1))))+(1-occbin_INEG_bind)*occbin_IRR_bind*(i-log(PHI*DELTAK*((1/BETA-1+DELTAK)/ALPHA)^(1/(ALPHA-1))))", "rhs": "0"}}
+, {"residual": {"lhs": "a", "rhs": "RHOA*a(-1)+erra"}}
+
+]
+, "external_functions_temporary_terms_jacobian": [], "temporary_terms_jacobian": [{"temporary_term": "T179", "value": "exp(c)*get_power_deriv(exp(c),(-GAMMAC),1)"}
+, {"temporary_term": "T180", "value": "(-T179)"}
+, {"temporary_term": "T189", "value": "exp(c(1))*get_power_deriv(exp(c(1)),(-GAMMAC),1)"}
+, {"temporary_term": "T190", "value": "BETA*T189"}
+, {"temporary_term": "T201", "value": "exp(k(-1))*exp(k(-1))"}
+, {"temporary_term": "T202", "value": "(-(exp(k)*exp(k(-1))))/T201"}
+, {"temporary_term": "T207", "value": "(exp(k(-1))*2*PSI*T202-exp(k(-1))*2*PSI*T46)/T201"}
+, {"temporary_term": "T216", "value": "exp(k(-1))*get_power_deriv(exp(k(-1)),ALPHA,1)"}
+, {"temporary_term": "T217", "value": "exp(a)*T216"}
+, {"temporary_term": "T230", "value": "2*PSI*(-(exp(k)*exp(k(1))))/(exp(k)*exp(k))"}
+, {"temporary_term": "T236", "value": "(-((-exp(k(1)))*exp(k)*2*exp(k)))/(T62*T62)"}
+, {"temporary_term": "T242", "value": "exp(k)*get_power_deriv(exp(k),ALPHA-1,1)"}
+, {"temporary_term": "T243", "value": "ALPHA*exp(a(1))*T242"}
+, {"temporary_term": "T244", "value": "T243-(T63*T230+T60*T236)"}
+, {"temporary_term": "T259", "value": "T63*2*PSI*exp(k(1))/exp(k)"}
+, {"temporary_term": "T261", "value": "(-(T60*T63+T259))"}
+], "jacobian": {"dims": [5, 16], "entries": [{"indices": [1, 11], "eq": 1, "var": "a", "shift": 1, "val": "occbin_INEG_bind*T54*T70+(1-occbin_INEG_bind)*T54*T70"}
+, {"indices": [1, 7], "eq": 1, "var": "c", "shift": 0, "val": "occbin_INEG_bind*T49*T180+(1-occbin_INEG_bind)*T180"}
+, {"indices": [1, 12], "eq": 1, "var": "c", "shift": 1, "val": "occbin_INEG_bind*T71*T190+(1-occbin_INEG_bind)*(1-DELTAK+T70)*T190"}
+, {"indices": [1, 4], "eq": 1, "var": "k", "shift": -1, "val": "occbin_INEG_bind*(-T37)*T207"}
+, {"indices": [1, 9], "eq": 1, "var": "k", "shift": 0, "val": "occbin_INEG_bind*((-T37)*2*PSI*T45/exp(k(-1))+T54*T244)+(1-occbin_INEG_bind)*T54*T243"}
+, {"indices": [1, 14], "eq": 1, "var": "k", "shift": 1, "val": "occbin_INEG_bind*T54*T261"}
+, {"indices": [1, 10], "eq": 1, "var": "lambdak", "shift": 0, "val": "1"}
+, {"indices": [1, 15], "eq": 1, "var": "lambdak", "shift": 1, "val": "occbin_INEG_bind*(-(BETA*(1-DELTAK)))+(1-occbin_INEG_bind)*(-(BETA*(1-DELTAK)))"}
+, {"indices": [2, 6], "eq": 2, "var": "a", "shift": 0, "val": "occbin_INEG_bind*(-T104)+(1-occbin_INEG_bind)*(-T104)"}
+, {"indices": [2, 7], "eq": 2, "var": "c", "shift": 0, "val": "exp(c)*occbin_INEG_bind+exp(c)*(1-occbin_INEG_bind)"}
+, {"indices": [2, 4], "eq": 2, "var": "k", "shift": -1, "val": "occbin_INEG_bind*(PSI*T202*2*T46-exp(k(-1))*(1-DELTAK)-T217)+(1-occbin_INEG_bind)*((-(exp(k(-1))*(1-DELTAK)))-T217)"}
+, {"indices": [2, 9], "eq": 2, "var": "k", "shift": 0, "val": "occbin_INEG_bind*(exp(k)+PSI*T45*2*T46)+exp(k)*(1-occbin_INEG_bind)"}
+, {"indices": [3, 8], "eq": 3, "var": "i", "shift": 0, "val": "exp(i)"}
+, {"indices": [3, 4], "eq": 3, "var": "k", "shift": -1, "val": "exp(k(-1))*(1-DELTAK)"}
+, {"indices": [3, 9], "eq": 3, "var": "k", "shift": 0, "val": "(-exp(k))"}
+, {"indices": [4, 8], "eq": 4, "var": "i", "shift": 0, "val": "occbin_INEG_bind*occbin_IRR_bind+(1-occbin_INEG_bind)*occbin_IRR_bind"}
+, {"indices": [4, 10], "eq": 4, "var": "lambdak", "shift": 0, "val": "1-occbin_IRR_bind"}
+, {"indices": [5, 1], "eq": 5, "var": "a", "shift": -1, "val": "(-RHOA)"}
+, {"indices": [5, 6], "eq": 5, "var": "a", "shift": 0, "val": "1"}
+, {"indices": [5, 16], "eq": 5, "var": "erra", "shift": 0, "val": "(-1)"}
+]}, "external_functions_temporary_terms_hessian": [], "temporary_terms_hessian": [{"temporary_term": "T278", "value": "(-(T179+exp(c)*exp(c)*get_power_deriv(exp(c),(-GAMMAC),2)))"}
+, {"temporary_term": "T291", "value": "BETA*(T189+exp(c(1))*exp(c(1))*get_power_deriv(exp(c(1)),(-GAMMAC),2))"}
+, {"temporary_term": "T309", "value": "((-(exp(k)*exp(k(-1))))*T201-(-(exp(k)*exp(k(-1))))*(T201+T201))/(T201*T201)"}
+, {"temporary_term": "T330", "value": "ALPHA*exp(a(1))*(T242+exp(k)*exp(k)*get_power_deriv(exp(k),ALPHA-1,2))"}
+, {"temporary_term": "T387", "value": "exp(a)*(T216+exp(k(-1))*exp(k(-1))*get_power_deriv(exp(k(-1)),ALPHA,2))"}
+], "hessian": {"dims": [5, 16, 16], "entries": [{"indices": [1, 11, 11], "eq": 1, "var1": "a", "shift1": 1, "var2": "a", "shift2": 1, "val": "occbin_INEG_bind*T54*T70+(1-occbin_INEG_bind)*T54*T70"}
+, {"indices": [1, 11, 12], "eq": 1, "var1": "a", "shift1": 1, "var2": "c", "shift2": 1, "val": "occbin_INEG_bind*T70*T190+(1-occbin_INEG_bind)*T70*T190"}
+, {"indices": [1, 11, 9], "eq": 1, "var1": "a", "shift1": 1, "var2": "k", "shift2": 0, "val": "(1-occbin_INEG_bind)*T54*T243+occbin_INEG_bind*T54*T243"}
+, {"indices": [1, 7, 7], "eq": 1, "var1": "c", "shift1": 0, "var2": "c", "shift2": 0, "val": "occbin_INEG_bind*T49*T278+(1-occbin_INEG_bind)*T278"}
+, {"indices": [1, 7, 4], "eq": 1, "var1": "c", "shift1": 0, "var2": "k", "shift2": -1, "val": "occbin_INEG_bind*T180*T207"}
+, {"indices": [1, 7, 9], "eq": 1, "var1": "c", "shift1": 0, "var2": "k", "shift2": 0, "val": "occbin_INEG_bind*T180*2*PSI*T45/exp(k(-1))"}
+, {"indices": [1, 12, 12], "eq": 1, "var1": "c", "shift1": 1, "var2": "c", "shift2": 1, "val": "occbin_INEG_bind*T71*T291+(1-occbin_INEG_bind)*(1-DELTAK+T70)*T291"}
+, {"indices": [1, 12, 9], "eq": 1, "var1": "c", "shift1": 1, "var2": "k", "shift2": 0, "val": "occbin_INEG_bind*T190*T244+(1-occbin_INEG_bind)*T190*T243"}
+, {"indices": [1, 12, 14], "eq": 1, "var1": "c", "shift1": 1, "var2": "k", "shift2": 1, "val": "occbin_INEG_bind*T190*T261"}
+, {"indices": [1, 4, 4], "eq": 1, "var1": "k", "shift1": -1, "var2": "k", "shift2": -1, "val": "occbin_INEG_bind*(-T37)*(T201*(exp(k(-1))*2*PSI*T202+exp(k(-1))*2*PSI*T309-(exp(k(-1))*2*PSI*T202+exp(k(-1))*2*PSI*T46))-(exp(k(-1))*2*PSI*T202-exp(k(-1))*2*PSI*T46)*(T201+T201))/(T201*T201)"}
+, {"indices": [1, 4, 9], "eq": 1, "var1": "k", "shift1": -1, "var2": "k", "shift2": 0, "val": "occbin_INEG_bind*(-T37)*(exp(k(-1))*2*PSI*T202-exp(k(-1))*2*PSI*T45)/T201"}
+, {"indices": [1, 9, 9], "eq": 1, "var1": "k", "shift1": 0, "var2": "k", "shift2": 0, "val": "occbin_INEG_bind*((-T37)*2*PSI*T45/exp(k(-1))+T54*(T330-(T230*T236+T63*2*PSI*((-(exp(k)*exp(k(1))))*exp(k)*exp(k)-(-(exp(k)*exp(k(1))))*(exp(k)*exp(k)+exp(k)*exp(k)))/(exp(k)*exp(k)*exp(k)*exp(k))+T230*T236+T60*(T62*T62*(-((-exp(k(1)))*(exp(k)*2*exp(k)+exp(k)*2*exp(k))))-(-((-exp(k(1)))*exp(k)*2*exp(k)))*(T62*exp(k)*2*exp(k)+T62*exp(k)*2*exp(k)))/(T62*T62*T62*T62))))+(1-occbin_INEG_bind)*T54*T330"}
+, {"indices": [1, 9, 14], "eq": 1, "var1": "k", "shift1": 0, "var2": "k", "shift2": 1, "val": "occbin_INEG_bind*T54*(-(T63*T230+T63*T230+T60*T236+T236*2*PSI*exp(k(1))/exp(k)))"}
+, {"indices": [1, 14, 14], "eq": 1, "var1": "k", "shift1": 1, "var2": "k", "shift2": 1, "val": "occbin_INEG_bind*T54*(-(T60*T63+T259+T259+T259))"}
+, {"indices": [2, 6, 6], "eq": 2, "var1": "a", "shift1": 0, "var2": "a", "shift2": 0, "val": "occbin_INEG_bind*(-T104)+(1-occbin_INEG_bind)*(-T104)"}
+, {"indices": [2, 6, 4], "eq": 2, "var1": "a", "shift1": 0, "var2": "k", "shift2": -1, "val": "occbin_INEG_bind*(-T217)+(1-occbin_INEG_bind)*(-T217)"}
+, {"indices": [2, 7, 7], "eq": 2, "var1": "c", "shift1": 0, "var2": "c", "shift2": 0, "val": "exp(c)*occbin_INEG_bind+exp(c)*(1-occbin_INEG_bind)"}
+, {"indices": [2, 4, 4], "eq": 2, "var1": "k", "shift1": -1, "var2": "k", "shift2": -1, "val": "occbin_INEG_bind*(PSI*(2*T46*T309+T202*2*T202)-exp(k(-1))*(1-DELTAK)-T387)+(1-occbin_INEG_bind)*((-(exp(k(-1))*(1-DELTAK)))-T387)"}
+, {"indices": [2, 4, 9], "eq": 2, "var1": "k", "shift1": -1, "var2": "k", "shift2": 0, "val": "occbin_INEG_bind*PSI*(T202*2*T46+T202*2*T45)"}
+, {"indices": [2, 9, 9], "eq": 2, "var1": "k", "shift1": 0, "var2": "k", "shift2": 0, "val": "exp(k)*(1-occbin_INEG_bind)+occbin_INEG_bind*(exp(k)+PSI*(T45*2*T46+T45*2*T45))"}
+, {"indices": [3, 8, 8], "eq": 3, "var1": "i", "shift1": 0, "var2": "i", "shift2": 0, "val": "exp(i)"}
+, {"indices": [3, 4, 4], "eq": 3, "var1": "k", "shift1": -1, "var2": "k", "shift2": -1, "val": "exp(k(-1))*(1-DELTAK)"}
+, {"indices": [3, 9, 9], "eq": 3, "var1": "k", "shift1": 0, "var2": "k", "shift2": 0, "val": "(-exp(k))"}
+]}, "external_functions_temporary_terms_third_derivative": [], "temporary_terms_third_derivative": [], "third_derivative": {"dims": [5, 16, 16, 16], "entries": []}}}
