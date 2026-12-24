@@ -92,13 +92,15 @@ end
     err = try r4run("lik4"); "" catch e; sprint(showerror, e) end
     @test occursin("lik_init=4 is refused", err)
 end
-@testset "files Dynare stops on run in both settings: $f, replicate=$rep" for f in ("stop_nonfinite", "stop_tune"), rep in (false, true)
-    ws, _, _ = r4run(f; rep=rep)
-    if f == "stop_nonfinite"
-        @test ws.oo_.deterministic_simulation.status && ws.oo_.deterministic_simulation.error < 1e-5
-    else
-        @test 0 < ws.oo_.posterior_mean.parameters.ra < 1
-    end
+@testset "a file Dynare stops on runs in both settings: stop_nonfinite, replicate=$rep" for rep in (false, true)
+    ws, _, _ = r4run("stop_nonfinite"; rep=rep)
+    @test ws.oo_.deterministic_simulation.status && ws.oo_.deterministic_simulation.error < 1e-5
+end
+# tune-jscale-student: the Student proposal is set by a MATLAB line here, which JDyn read as of 24 December (test_sampler_fields.jl); refused as
+# Dynare stops
+@testset "mh_tune_jscale with the Student proposal of a MATLAB line is refused" begin
+    err = try r4run("stop_tune"); "" catch e; sprint(showerror, e) end
+    @test occursin("nonconformant arguments (op1 is 1x25, op2 is 1x24)", err)
 end
 @testset "registry and README" begin
     for id in ("change-type-parameter-value", "ivf-shock-mapping-names", "ep-lmmcp-equation-order", "lin-solve-zero-step", "xls-options-ignored", "loglinear-flag-not-cleared")
