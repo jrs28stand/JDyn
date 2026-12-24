@@ -120,6 +120,19 @@ function _bd_fill_dynamic_endogenous(t::Int, periods::Int, ny::Int, y::Matrix{Fl
     end
 end
 
+"Append the entries of period `t`'s Jacobian (n x 3n) to those of the stacked one; on its own so that the loop is compiled for the matrix."
+function _bd_entries!(rows, cols, vals, G::SparseMatrixCSC, t::Int, mfs::Int, periods::Int)
+    rv, nz = rowvals(G), nonzeros(G)
+    for c in 1:size(G, 2)
+        d = (c - 1) ÷ mfs                            # 0: y_{t-1}, 1: y_t, 2: y_{t+1}
+        tt = t + d - 1
+        (1 <= tt <= periods) || continue
+        for k in nzrange(G, c)
+            nz[k] == 0.0 && continue
+            push!(rows, (t - 1) * mfs + rv[k]); push!(cols, (tt - 1) * mfs + c - d * mfs); push!(vals, nz[k])
+        end
+    end
+end
 """
 `[y, T, residual, jacobian] = perfect_foresight_block_problem(blk, y, y0, yT, x, params, ss, T, periods, M_, options_)` (the MEX file run with
 the MATLAB block functions, `options_.use_dll = false`): the residuals of the block's `mfs` equations in each period, stacked, and the
@@ -150,17 +163,8 @@ function _bd_block_problem(B::BlockFunctions, blk::Int, yy::Matrix{Float64}, y0:
             else
                 G = G0
             end
-            rv, cv, nz = rowvals(G), 1:size(G, 2), nonzeros(G)
-            t == 1 && foreach(v -> sizehint!(v, periods * length(nz)), (rows, cols, vals))
-            for c in cv
-                d = (c - 1) ÷ mfs                    # 0: y_{t-1}, 1: y_t, 2: y_{t+1}
-                tt = t + d - 1
-                (1 <= tt <= periods) || continue
-                for k in nzrange(G, c)
-                    nz[k] == 0.0 && continue
-                    push!(rows, (t - 1) * mfs + rv[k]); push!(cols, (tt - 1) * mfs + c - d * mfs); push!(vals, nz[k])
-                end
-            end
+            t == 1 && foreach(v -> sizehint!(v, periods * nnz(G)), (rows, cols, vals))
+            _bd_entries!(rows, cols, vals, G, t, mfs, periods)
         end
     end
     jac || return y, TT, res, nothing
