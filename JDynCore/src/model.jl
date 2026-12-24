@@ -260,6 +260,9 @@ const RUNTIME_DEFS = quote
     cbrt(x::Real) = $(GlobalRef(@__MODULE__, :_mcbrt))(x)
 end
 
+Core.eval(_TapeFns, MODEL_ARITH_DEFS)            # src/tape.jl: the same functions for models that are not compiled
+Core.eval(_TapeFns, RUNTIME_DEFS)
+
 # While the package is precompiled (src/precompile.jl) a model may only be loaded into modules of the package itself:
 # Core.eval into an anonymous module is refused then.
 _generating() = ccall(:jl_generating_output, Cint, ()) == 1
@@ -389,7 +392,7 @@ function _matlab_comparisons(ex)
     Expr(ex.head, args...)
 end
 
-"The model's modules (generated functions; steady_state_model block) and whether the Octave-mode translation was missing."
+"The model's modules (generated functions; steady_state_model block), whether the Octave-mode translation was missing, and the functions of src/tape.jl."
 function _build_model_modules(json_dir, jdir, files, helpers, oct::Bool, mod_dir=dirname(dirname(dirname(json_dir))))
     mod = _generating() ? _workload_module() : Module(gensym(:JDynModel))
     Core.eval(mod, MODEL_ARITH_DEFS)
@@ -397,6 +400,9 @@ function _build_model_modules(json_dir, jdir, files, helpers, oct::Bool, mod_dir
     for (name, f) in helpers                          # MATLAB helper functions called in steady_state_model
         Core.eval(mod, :($(Symbol(name))(args...) = $(f)(args...)))
     end
+    fns = Dict{Symbol,ModelFunction}()
+    # external functions (src/external.jl) change the files that use them, which call functions of the others: all are compiled then
+    tapes = !oct && TAPE_CALLS[] > 0 && !any(f -> endswith(f, ".jl") && f != "SteadyState2.jl" && _has_external(read(joinpath(jdir, f), String)), files)
     ssm_ok = !any(n -> n in SSM_RESERVED, keys(helpers))
     ssmod = steady_state_module(ssm_ok ? helpers : Dict{String,Any}())
     for f in files
@@ -417,6 +423,8 @@ function _build_model_modules(json_dir, jdir, files, helpers, oct::Bool, mod_dir
         if _has_external(text)                         # external functions (src/external.jl): rewrite the MATLAB-style lines
             isdefined(mod, :_EXT) || _install_external!(mod, ExternalFunctions(helpers, mod_dir))
             Base.include_string(_matlab_comparisons, mod, _rewrite_external(text), path)
+        elseif tapes && _model_functions!(fns, _matlab_comparisons, mod, text, path)
+            nothing                                    # compiled when they have been called often (src/tape.jl)
         else
             Base.include(_matlab_comparisons, mod, path)
         end
@@ -430,7 +438,8 @@ function _build_model_modules(json_dir, jdir, files, helpers, oct::Bool, mod_dir
             Base.include_string(_matlab_comparisons, mod, osrc, joinpath(dirname(json_dir), "octave_m", "translated.jl"))
         end
     end
-    mod, ssmod, owarn
+    _link_model_functions!(fns)
+    mod, ssmod, owarn, fns
 end
 
 # ---------------------------------------------------------------------- in-process cache of compiled generated code
@@ -542,10 +551,10 @@ function load_model_functions(json_dir::AbstractString, raw::Dict{String,Any}; h
         end
         cacheable && (key = (:model, _text_key(parts)...))
     end
-    mod, ssmod, owarn = key === nothing ? _build_model_modules(json_dir, jdir, files, helpers, oct, mod_dir) :
+    mod, ssmod, owarn, fns = key === nothing ? _build_model_modules(json_dir, jdir, files, helpers, oct, mod_dir) :
                         _model_cache_get!(() -> _build_model_modules(json_dir, jdir, files, helpers, oct, mod_dir), key)
     owarn && @warn "Octave mode: the model's MATLAB functions are not available or not translatable; the Julia output is used (derivatives may differ from Dynare's in the last bits)"
-    get(n, m=mod) = Base.invokelatest(isdefined, m, Symbol(n)) ? Base.invokelatest(getfield, m, Symbol(n)) : nothing
+    get(n, m=mod) = m === mod && haskey(fns, Symbol(n)) ? fns[Symbol(n)] : Base.invokelatest(isdefined, m, Symbol(n)) ? Base.invokelatest(getfield, m, Symbol(n)) : nothing
     req(n) = (f = get(n); f === nothing ? throw(ModelError("generated function $n is missing")) : f)
     dtmp = Int.(get_or(raw, "dynamic_tmp_nbr", [0, 0, 0, 0]))
     stmp = Int.(get_or(raw, "static_tmp_nbr", [0, 0, 0, 0]))

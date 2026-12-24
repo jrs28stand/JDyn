@@ -547,9 +547,9 @@ function _ep_node!(w::EPWork, m::Model, params, ss, eqi, jac::Bool)
     if jac                                     # the Jacobian's temporary terms begin with those of the residuals
         fill!(w.v, 0.0)
         try
-            Base.invokelatest(f.dyn_g1_tt, w.tg, w.z, w.xi, params, ss)
-            Base.invokelatest(f.dyn_g1, w.tg, w.v, w.z, w.xi, params, ss)
-            Base.invokelatest(f.dyn_resid, w.tg, r0, w.z, w.xi, params, ss)
+            Base.invokelatest(_direct(f.dyn_g1_tt), w.tg, w.z, w.xi, params, ss)
+            Base.invokelatest(_direct(f.dyn_g1), w.tg, w.v, w.z, w.xi, params, ss)
+            Base.invokelatest(_direct(f.dyn_resid), w.tg, r0, w.z, w.xi, params, ss)
         catch e
             e isa DomainError || rethrow()
             fill!(w.v, NaN); fill!(r0, 0.0)
@@ -558,8 +558,8 @@ function _ep_node!(w::EPWork, m::Model, params, ss, eqi, jac::Bool)
     end
     if !jac || !ok
         try
-            Base.invokelatest(f.dyn_resid_tt, w.tr, w.z, w.xi, params, ss)
-            Base.invokelatest(f.dyn_resid, w.tr, r0, w.z, w.xi, params, ss)
+            Base.invokelatest(_direct(f.dyn_resid_tt), w.tr, w.z, w.xi, params, ss)
+            Base.invokelatest(_direct(f.dyn_resid), w.tr, r0, w.z, w.xi, params, ss)
         catch e
             e isa DomainError || rethrow()
             fill!(r0, NaN)

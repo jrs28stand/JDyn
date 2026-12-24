@@ -1077,7 +1077,7 @@ function evaluate!(P::PFStacked, Y::AbstractMatrix, y0, yT, X::AbstractMatrix, j
     full = Matrix{Float64}(undef, n, T + 2)
     full[:, 1] .= y0; full[:, T+2] .= yT; full[:, 2:T+1] .= Y
     f = P.m.fns
-    Base.invokelatest(_pf_eval_periods!, res, V, f.dyn_resid_tt, f.dyn_resid, f.dyn_g1_tt, f.dyn_g1, full, X, P.params, P.ss, T, n, P.nx,
+    Base.invokelatest(_pf_eval_periods!, res, V, _direct(f.dyn_resid_tt), _direct(f.dyn_resid), _direct(f.dyn_g1_tt), _direct(f.dyn_g1), full, X, P.params, P.ss, T, n, P.nx,
                       P.tbuf, P.rbuf, P.gbuf, P.yy, P.xx, P.sel, P.eq_pos, jac)
     if jac
         nz = A.nzval
@@ -2113,7 +2113,7 @@ function _pf_eval_some(f::PFStackEval, z, ts::Vector{Int})
         copyto!(full, 1, t == 1 ? f.y0 : z, t == 1 ? 1 : (t - 2) * n + 1, n)
         copyto!(full, n + 1, z, (t - 1) * n + 1, n)
         copyto!(full, 2n + 1, t == T ? f.yT : z, t == T ? 1 : t * n + 1, n)
-        Base.invokelatest(_pf_eval_periods!, view(res, :, c), f.jac ? view(V, :, c:c) : V, fn.dyn_resid_tt, fn.dyn_resid, fn.dyn_g1_tt, fn.dyn_g1, full,
+        Base.invokelatest(_pf_eval_periods!, view(res, :, c), f.jac ? view(V, :, c:c) : V, _direct(fn.dyn_resid_tt), _direct(fn.dyn_resid), _direct(fn.dyn_g1_tt), _direct(fn.dyn_g1), full,
                           view(f.X, :, t:t), P.params, P.ss, 1, n, P.nx, P.tbuf, P.rbuf, P.gbuf, P.yy, P.xx, P.sel, P.eq_pos, f.jac)
     end
     res, V

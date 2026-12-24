@@ -435,3 +435,18 @@ uncompiled. This uses internals of Julia 1.12: other versions skip it and compil
 estimation command as keywords, so every new command cost 5 seconds or more; `first_order`, `smooth`, `posterior_mode`, `newrat`, `csolve` and `_dynare_solve` a second
 or more for each combination or each caller's closure. They now collect the keywords (`_kwdict`) or wrap the function (`_Fn`) and run one compiled body.
 The rule for new code: options that come from the user's file go into a dictionary, not into keywords.
+
+# 13. Generated model functions run before they are compiled (`src/tape.jl`, 24 December 2026)
+
+What a first call still compiled after section 12 was mostly the user's own model: the preprocessor writes its residuals and derivatives as Julia functions, new for
+every model, and Julia needs about 0.1 to 0.2 ms for each operation in them (`walsh`: 4 s; the fourth derivatives of `ep/hybrid/rs`: 3 s, for one call).
+These functions are plain lists of assignments, so they are translated when the model is loaded into instructions for a small register machine: no compilation, and
+the same operations in the same order, so the same bits (`test/test_tape.jl` compares them with the compiled functions on ten of Dynare's models).
+
+| | operations | evaluator | compiled | compilation saved |
+|---|---|---|---|---|
+| `walsh`, residuals | 1,906 | 12 us | 14 us | 1.1 s |
+| `walsh`, Jacobian | 4,540 | 57 us | 35 us | 3.0 s |
+
+A function is compiled after 20,000 calls (`JDyn.JDynCore.TAPE_CALLS[]`; 0: at the first call, as before). Compiled at once: functions with comparisons or
+functions the evaluator does not know, models with external functions, Octave mode, and any call with other arguments than `Vector{Float64}` (dual numbers).
