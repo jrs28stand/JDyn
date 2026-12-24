@@ -100,9 +100,9 @@ const _OWN_COPIES = v"1.12" <= VERSION < v"1.13-" && isdefined(Base, :StaticData
 function own!(own::Vector{Core.CodeInstance}, T)
     C = Core.Compiler
     world = Base.get_world_counter()
-    mi = ccall(:jl_get_compile_hint_specialization, Any, (Any, UInt, Cint), T, world, 0)
-    mi isa Core.MethodInstance && mi.def isa Method || return
     interp = C.NativeInterpreter(world)
+    mi = C.compileable_specialization_for_call(interp, T)
+    mi isa Core.MethodInstance && mi.def isa Method || return
     cache = C.code_cache(interp)
     old = C.get(cache, mi, nothing)
     old isa Core.CodeInstance && old.invoke == C_NULL && ccall(:jl_object_in_image, UInt8, (Any,), old) != 0 || return
@@ -136,7 +136,7 @@ _signature(root, ex) = ex isa Expr && ex.head == :call && ex.args[1] === :precom
 "Compile the statements of `file` into the image being built; prints how many no longer apply. A statement that fails is skipped: the list only saves time."
 function run(root::Module, file::AbstractString, label::AbstractString, own::Vector{Core.CodeInstance}=Core.CodeInstance[]; full::Bool=false)
     bind_modules!(root); empty!(_TABLE); empty!(_DONE); empty!(_ANON_KEYS)
-    ok = bad = 0
+    ok = bad = failed = 0
     for l in eachline(file)
         l == "#full" && !full && break                      # the rest of the list belongs to JDYN_PRECOMPILE_WORKLOAD=full
         (isempty(l) || startswith(l, "#")) && continue
@@ -144,7 +144,7 @@ function run(root::Module, file::AbstractString, label::AbstractString, own::Vec
             ex = Base.invokelatest(decode, root, l)
             if _OWN_COPIES
                 T = _signature(root, ex)
-                T === nothing || try own!(own, T) catch; end
+                T === nothing || try own!(own, T) catch; failed += 1; end
             end
             Core.eval(root, ex) === true
         catch
@@ -153,6 +153,7 @@ function run(root::Module, file::AbstractString, label::AbstractString, own::Vec
         r ? (ok += 1) : (bad += 1)
     end
     bad > 0 && println(stderr, label, " precompile: ", bad, " of ", ok + bad, " statements do not apply (regenerate: tools/precompile/README.md)")
+    failed > 0 && println(stderr, label, " precompile: no own copy could be made for ", failed, " methods")
     (ok, bad)
 end
 end
