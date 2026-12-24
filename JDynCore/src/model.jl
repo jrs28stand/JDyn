@@ -978,6 +978,18 @@ function dynamic_jac(m::Model, yy::AbstractVector, x=nothing, params=nothing, ss
     J
 end
 
+"The columns of the current variables of `dynamic_jac`: an n x n matrix."
+function dynamic_jac_current(m::Model, yy::AbstractVector, x=nothing, params=nothing, ss=nothing)
+    v = dynamic_jac_values(m, yy, x, params, ss)
+    rows, cols, n = m.fns.g1_rows, m.fns.g1_cols, m.n_endo
+    J = zeros(n, n)
+    @inbounds for k in eachindex(v)
+        c = cols[k] - n
+        1 <= c <= n && (J[rows[k], c] += v[k])
+    end
+    J
+end
+
 """
     dynamic_sparse_derivs(m, order, yy, x, params, ss) -> (rows, cols, vals)
 

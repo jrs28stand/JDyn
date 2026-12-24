@@ -1538,7 +1538,7 @@ function _pf_solve_period(m::Model, guess, fixed_lag, fixed_lead, x, params, ss,
     tolf, maxit = o["dynatol.f"], o["simul.maxit"]
     stack(z) = vcat(fixed_lag, z, fixed_lead)
     f(z) = dynamic_resid(m, stack(z), x, params, ss)
-    jac(z) = dynamic_jac(m, stack(z), x, params, ss)[:, n+1:2n]
+    jac(z) = dynamic_jac_current(m, stack(z), x, params, ss)
     # sim1_purely_backward/forward/static.m: dynare_solve(..., options_.simul.maxit, options_.dynatol.f, options_.dynatol.x, options_, ...)
     algo = Int(get(o, "solve_algo", 4))
     tolx = Float64(get(o, "dynatol.x", 1e-5))

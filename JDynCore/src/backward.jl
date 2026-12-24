@@ -55,16 +55,17 @@ function _aux_series(m, Y::AbstractMatrix, X::AbstractMatrix, params, ss)
     rows = _aux_rows(m, idx)
     Y = Matrix{Float64}(Y)
     nanv = fill(NaN, n)
+    at = [findall(k -> m.fns.g1_rows[k] == row && m.fns.g1_cols[k] == n + i, eachindex(m.fns.g1_rows)) for (i, row) in zip(idx, rows)]      # the places of the derivative
     for t in 1:size(Y, 2)
         lag = t > 1 ? Y[:, t-1] : nanv
         cur = Y[:, t]
         cur[idx] .= NaN
         for _ in 1:2
-            for (i, row) in zip(idx, rows)
+            for (i, row, ks) in zip(idx, rows, at)
                 cur[i] = isfinite(cur[i]) ? cur[i] : 0.0
                 yy = vcat(lag, cur, nanv)
                 r = try dynamic_resid(m, yy, X[t, :], params, ss)[row] catch; NaN end
-                d = try dynamic_jac(m, yy, X[t, :], params, ss)[row, n+i] catch; NaN end
+                d = try (v = dynamic_jac_values(m, yy, X[t, :], params, ss); sum(k -> v[k], ks; init=0.0)) catch; NaN end
                 cur[i] = isfinite(r) && isfinite(d) && d != 0.0 ? cur[i] - r / d : NaN
             end
         end
@@ -265,7 +266,7 @@ function _bwd_core(ws, Y0, X0, X, linear::Bool)
     for it in n0+1:n0+T
         ylag = Y[:, it-1]; x = Xall[it, :]
         fun = z -> dynamic_resid(m, vcat(ylag, z, z0), x, p, ss)
-        jac = z -> dynamic_jac(m, vcat(ylag, z, z0), x, p, ss)[:, n+1:2n]
+        jac = z -> dynamic_jac_current(m, vcat(ylag, z, z0), x, p, ss)
         z, ok = try
             r = _dynare_solve(fun, jac, _bwd_repair_guess(ws, fun, jac, copy(ylag)); tolf=tolf, tolx=tolx, maxit=maxit, rng=dynare_rng(ws), algo=algo, bugs=_optb(ws, "replicate_dynare_bugs", false), warn=msg -> warn_once(ws.model, msg), ilu=_steady_ilu(ws.model))
             r[1], r[2]

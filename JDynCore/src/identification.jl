@@ -58,6 +58,111 @@ function _id_cosn(H::AbstractMatrix)
     _id_rank(reshape(yhat, :, 1)) > 0 ? abs(sum(y .* yhat) / sqrt(sum(abs2, y) * sum(abs2, yhat))) : 0.0
 end
 
+"""
+The sum over the frequencies of w_f dO_f' dO_f (real part), w = 1 for the first and 2 for the others, where dO_f holds the derivatives of the spectral density
+O = T Sig T' / 2pi, T = D + C (zI - A)^-1 B, z = exp(i f), with respect to each parameter: the matrices of get_identification_jacobians.m, regrouped.
+With R = (zI - A)^-1, G = Sig T' and K = [G; R B G],
+
+    dO = (X + X' + T dSig T') / 2pi,    X = [dD dC] K + C R [dB dA] K .
+
+`dSig_j` has one matrix a parameter, the others one for each of the last parameters (`mdA_j`: -dA).
+"""
+function _id_spectrum(A::Matrix{Float64}, B::Matrix{Float64}, C::Matrix{Float64}, D::Matrix{Float64}, Sig::Matrix{Float64}, dSig_j, mdA_j, dB_j, dC_j, dD_j, freqs)
+    n, m, o, np, nq = size(A, 1), size(B, 2), size(C, 1), length(dSig_j), length(mdA_j)
+    nsc = np - nq
+    nm = n + m
+    Mo, Mn = zeros(o * nq, nm), zeros(n * nq, nm)              # [dD dC] and [dB dA] of the parameters below each other
+    for q in 1:nq
+        Mo[(q-1)*o+1:q*o, 1:m] = dD_j[q]; Mo[(q-1)*o+1:q*o, m+1:nm] = dC_j[q]
+        Mn[(q-1)*n+1:q*n, 1:m] = dB_j[q]; Mn[(q-1)*n+1:q*n, m+1:nm] = .-mdA_j[q]
+    end
+    entries = [[(a, b, dSig_j[j][a, b]) for b in 1:m for a in 1:m if dSig_j[j][a, b] != 0] for j in 1:np]
+    zA, IB, CI = Matrix{ComplexF64}(undef, n, n), Matrix{ComplexF64}(undef, n, m), Matrix{ComplexF64}(undef, n, o)      # CI = (C R) transposed
+    T, G, RG = Matrix{ComplexF64}(undef, o, m), Matrix{ComplexF64}(undef, m, o), Matrix{ComplexF64}(undef, n, o)
+    K = Matrix{Float64}(undef, nm, 2o)                          # real parts, then imaginary parts
+    Xo, Xn = Matrix{Float64}(undef, o * nq, 2o), Matrix{Float64}(undef, n * nq, 2o)
+    X = Matrix{ComplexF64}(undef, o, o)
+    chunk = 32
+    rows = 2 * o * o
+    O = Matrix{Float64}(undef, rows * chunk, np)
+    S = zeros(np, np)
+    Ct = permutedims(C)
+    scale = 1 / (2π)
+    used = 0
+    for (ig, f) in enumerate(freqs)
+        z = exp(1im * f)
+        @inbounds for b in 1:n, a in 1:n
+            zA[a, b] = (a == b ? z : 0.0) - A[a, b]
+        end
+        F = lu!(zA; check=false)
+        if any(i -> iszero(F.factors[i, i]), 1:n) || !all(isfinite, F.factors)
+            R = _id_mldivide(z * I - A, Matrix{Float64}(I, n, n))                   # Octave's treatment of a singular matrix
+            IB .= R * B; CI .= transpose(C * R)
+        else
+            IB .= B; ldiv!(F, IB)
+            CI .= Ct; ldiv!(transpose(F), CI)
+        end
+        T .= D
+        @inbounds for b in 1:m, a in 1:o, i in 1:n
+            T[a, b] += C[a, i] * IB[i, b]
+        end
+        @inbounds for a in 1:o, b in 1:m
+            x = zero(ComplexF64)
+            for c in 1:m
+                x += Sig[b, c] * conj(T[a, c])
+            end
+            G[b, a] = x
+        end
+        mul!(RG, IB, G)
+        @inbounds for a in 1:o
+            for i in 1:m
+                K[i, a] = real(G[i, a]); K[i, o+a] = imag(G[i, a])
+            end
+            for i in 1:n
+                K[m+i, a] = real(RG[i, a]); K[m+i, o+a] = imag(RG[i, a])
+            end
+        end
+        if nq > 0
+            mul!(Xo, Mo, K)
+            mul!(Xn, Mn, K)
+        end
+        w = scale * (ig == 1 ? 1.0 : sqrt(2.0))
+        @inbounds for j in 1:np
+            fill!(X, 0)
+            if j > nsc
+                q = j - nsc
+                ro, rn = (q - 1) * o, (q - 1) * n
+                for b in 1:o, a in 1:o
+                    re, im_ = Xo[ro+a, b], Xo[ro+a, o+b]
+                    for i in 1:n
+                        c = CI[i, a]
+                        u, v = Xn[rn+i, b], Xn[rn+i, o+b]
+                        re += real(c) * u - imag(c) * v
+                        im_ += real(c) * v + imag(c) * u
+                    end
+                    X[a, b] = complex(re, im_)
+                end
+            end
+            r = used
+            for b in 1:o, a in 1:o
+                x = j > nsc ? X[a, b] + conj(X[b, a]) : zero(ComplexF64)
+                for (k, l, v) in entries[j]
+                    x += T[a, k] * v * conj(T[b, l])
+                end
+                O[r+1, j] = w * real(x); O[r+2, j] = w * imag(x)
+                r += 2
+            end
+        end
+        used += rows
+        if used == rows * chunk || ig == length(freqs)
+            V = view(O, 1:used, :)
+            mul!(S, V', V, 1.0, 1.0)
+            used = 0
+        end
+    end
+    S
+end
+
 "Octave's `A\\B` for a square `A`: LU, also where singular to machine precision; minimum-norm least squares only for an exactly zero pivot."
 function _id_mldivide(A0::AbstractMatrix, B0::AbstractVecOrMat)
     isempty(A0) && return B0 isa AbstractVector ? zeros(size(A0, 2)) : zeros(size(A0, 2), size(B0, 2))
@@ -1072,46 +1177,42 @@ function _id_get_jacobians(m::Model, ghx, ghu, ys, pp, Sigma, derivs, indvobs, n
         dB_j = [pdB[:, :, j] for j in nsc+1:totparam]
         dC_j = [pdC[:, :, j] for j in nsc+1:totparam]
         dD_j = [pdD[:, :, j] for j in nsc+1:totparam]
-        # Octave mode: the products of dynare's get_identification_jacobians.m in its order, those that do not depend on the parameter
-        # taken once. Default mode: dT = dD + dC*(inv*B) + (C*inv)*(dA*(inv*B) + dB), the same matrix with small products only
-        exact = octave_exact()
-        n_, m_ = size(A, 1), size(B, 2)
-        c_(k, l) = Matrix{ComplexF64}(undef, k, l)
-        W1, W2, W3, W4 = c_(n_, n_), c_(n_, n_), c_(obs_nbr, n_), c_(n_, m_)
-        dT, oxm, oxm2, oxo, t = c_(obs_nbr, m_), c_(obs_nbr, m_), c_(obs_nbr, m_), c_(obs_nbr, obs_nbr), c_(obs_nbr, obs_nbr)
-        dO = c_(obs_nbr^2, totparam)
-        scale = 1 / (2π)
-        for (ig, fr) in enumerate(freqs)
-            z = exp(1im * fr)
-            inv_ = _id_mldivide(z * IA - A, IA)
-            CI = C * inv_
-            IB = exact ? inv_ : inv_ * B
-            T = D + (exact ? CI * B : C * IB)
-            Th = T'
-            TS = T * Sig
-            minv = -inv_
-            for j in 1:totparam
-                mul!(oxm, T, dSig_j[j])
-                if j <= nsc
-                    mul!(t, oxm, Th)
-                else
-                    q = j - nsc
-                    if exact
+        if octave_exact()
+            # the products of dynare's get_identification_jacobians.m in its order, those that do not depend on the parameter taken once
+            n_, m_ = size(A, 1), size(B, 2)
+            c_(k, l) = Matrix{ComplexF64}(undef, k, l)
+            W1, W2, W3 = c_(n_, n_), c_(n_, n_), c_(obs_nbr, n_)
+            dT, oxm, oxm2, oxo, t = c_(obs_nbr, m_), c_(obs_nbr, m_), c_(obs_nbr, m_), c_(obs_nbr, obs_nbr), c_(obs_nbr, obs_nbr)
+            dO = c_(obs_nbr^2, totparam)
+            scale = 1 / (2π)
+            for (ig, fr) in enumerate(freqs)
+                z = exp(1im * fr)
+                inv_ = _id_mldivide(z * IA - A, IA)
+                CI = C * inv_
+                T = D + CI * B
+                Th = T'
+                TS = T * Sig
+                minv = -inv_
+                for j in 1:totparam
+                    mul!(oxm, T, dSig_j[j])
+                    if j <= nsc
+                        mul!(t, oxm, Th)
+                    else
+                        q = j - nsc
                         mul!(W1, minv, mdA_j[q]); mul!(W2, W1, inv_)
                         mul!(W3, dC_j[q], inv_); mul!(dT, W3, B); dT .= dD_j[q] .+ dT
                         mul!(W3, C, W2); mul!(oxm2, W3, B); dT .+= oxm2
                         mul!(oxm2, CI, dB_j[q]); dT .+= oxm2
-                    else
-                        mul!(W4, mdA_j[q], IB); W4 .= dB_j[q] .- W4
-                        mul!(dT, CI, W4); mul!(dT, dC_j[q], IB, true, true); dT .+= dD_j[q]
+                        mul!(oxm2, dT, Sig); mul!(t, oxm2, Th)
+                        mul!(oxo, oxm, Th); t .+= oxo
+                        mul!(oxo, TS, dT'); t .+= oxo
                     end
-                    mul!(oxm2, dT, Sig); mul!(t, oxm2, Th)
-                    mul!(oxo, oxm, Th); t .+= oxo
-                    mul!(oxo, TS, dT'); t .+= oxo
+                    @views dO[:, j] .= scale .* vec(t)
                 end
-                @views dO[:, j] .= scale .* vec(t)
+                S += (ig == 1 ? 1.0 : 2.0) * (dO' * dO)
             end
-            S += (ig == 1 ? 1.0 : 2.0) * (dO' * dO)
+        else
+            S = _id_spectrum(Matrix{Float64}(A), Matrix{Float64}(B), Matrix{Float64}(C), Matrix{Float64}(D), Matrix{Float64}(Sig), dSig_j, mdA_j, dB_j, dC_j, dD_j, freqs)
         end
         S = real(2π * S / (2nf - 1))
         r[:dSPECTRUM_NO_MEAN] = S
