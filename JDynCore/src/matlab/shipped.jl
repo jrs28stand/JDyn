@@ -13,13 +13,13 @@ display_conditional_variance_decomposition display_unconditional_variance_decomp
 dynare_solve dynare_squeeze dynsec2hms evaluate_static_model exactcontains exactstrrep fastgensylv gamcdf gaminv
 gamma_specification gampdf get_all_parameters get_cells_id get_file_extension get_irf get_labels_transformed_vars
 get_lower_cholesky_covariance get_mean get_mean_no_globals get_parameter_set_name get_posterior_parameters
-get_shock_stderr_by_name inverse_gamma_specification isaletter isanynan isbayes isconst iseven isint isodd ispd isquare jacobian
-kurtosis lagged lnsrch1 long_run_variance lpdfgam lpdfgbeta lpdfgweibull lpdfig1 lpdfig2 lpdfnorm mh_optimal_bandwidth moments
-multivariate_normal_pdf multivariate_sample_autocovariance multivariate_student_pdf name2index nanautocovariance nancovariance
-nandemean nanmean nanvariance ndim one_sided_hp_filter prior_dist_names quadratic_matrix_equation_solver quarterly2annual
-rand_matrix_normal rand_multivariate_normal rand_multivariate_student recursive_moments set_param_value_locally set_parameters
-set_shock_stderr_value_locally size_of_the_reduced_form_model skewness solve1 symmetric_matrix_index th_autocovariances
-trust_region vec ver_greater_than ver_greater_than_equal ver_less_than wblcdf wblinv
+get_shock_stderr_by_name ig1fun inverse_gamma_specification isaletter isanynan isbayes isconst iseven isint isodd ispd isquare
+jacobian kurtosis lagged lnsrch1 long_run_variance lpdfgam lpdfgbeta lpdfgweibull lpdfig1 lpdfig2 lpdfnorm mh_optimal_bandwidth
+moments multivariate_normal_pdf multivariate_sample_autocovariance multivariate_student_pdf name2index nanautocovariance
+nancovariance nandemean nanmean nanvariance ndim one_sided_hp_filter prior_dist_names quadratic_matrix_equation_solver
+quarterly2annual rand_matrix_normal rand_multivariate_normal rand_multivariate_student recursive_moments set_param_value_locally
+set_parameters set_shock_stderr_value_locally size_of_the_reduced_form_model skewness solve1 symmetric_matrix_index
+th_autocovariances trust_region vec ver_greater_than ver_greater_than_equal ver_less_than wblcdf wblinv
 """))
 is_shipped(name) = name in SHIPPED_MFILES
 
@@ -33,7 +33,16 @@ function dynare_names()
 end
 
 "What to do instead, for the functions whose work JDyn does in another way."
-const _JDYN_WAY = Dict{String,String}()
+const _JDYN_WAY = Dict{String,String}(
+    "dynare_estimation" => "use the estimation command", "dynare_estimation_1" => "use the estimation command",
+    "dsge_likelihood" => "estimation(mode_compute=0, ...) evaluates it at given values", "evaluate_likelihood" => "estimation(mode_compute=0, ...) evaluates it at given values",
+    "shock_decomposition" => "use the shock_decomposition command", "realtime_shock_decomposition" => "use the realtime_shock_decomposition command",
+    "plot_shock_decomposition" => "use the plot_shock_decomposition command", "initial_condition_decomposition" => "use the initial_condition_decomposition command",
+    "dyn_first_order_solver" => "resol(0, ...) returns the decision rules", "stochastic_solvers" => "resol(0, ...) returns the decision rules",
+    "disp_dr" => "stoch_simul prints the decision rules", "disp_moments" => "stoch_simul with periods prints the simulated moments",
+    "disp_steady_state" => "the steady command prints it", "simult" => "simult_ simulates for the shocks given",
+    "dyn_latex_table" => "LaTeX tables come from the write_latex_* commands and the TeX option", "dynatype" => "use fprintf", "conditional_forecasts.run" => "use the conditional_forecast command",
+    "occbin.plot_irfs" => "use the occbin_graph command", "occbin.plot_regimes" => "use the occbin_graph command")
 _not_available(name) = "Dynare's $name.m is not available in JDyn" * (haskey(_JDYN_WAY, name) ? ": $(_JDYN_WAY[name])" : "")
 
 function _unknown_function(name, args)
