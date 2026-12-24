@@ -36,10 +36,10 @@ const DYNARE_BUGS = DynareBug[
         "ep/ep_problem_0.m, ep/solve_stochastic_perfect_foresight_model_0.m",
         "test/test_rulings4.jl (both settings; replicated path equals Octave's)."),
     DynareBug("lin-solve-zero-step", "Perfect foresight with a tight dynatol.f: lin_solve.m returns a zero Newton step",
-        "lin_solve.m returns x = 0 whenever norm(b) < sqrt(eps) = 1.5e-8: with dynatol.f below that, the iterations stand still at a residual that has not converged and the simulation fails.",
-        "solves the system until the residual meets dynatol.f.",
-        "perfect-foresight-models/lin_solve.m, sim1.m (lin_solve_robust)",
-        "test/test_rulings4.jl (both settings)."),
+        "lin_solve.m returns x = 0 whenever norm(b) < sqrt(eps) = 1.5e-8: with dynatol.f below that, the iterations stand still at a residual that has not converged and the simulation fails. The same test is used with stack_solve_algo 2 and 3, robust_lin_solve and model(block); in a linear model (sim1_linear.m) with tiny shocks the simulation reports success with the initial guess unchanged.",
+        "solves the system until the residual meets dynatol.f (a linear model: solves it).",
+        "perfect-foresight-models/lin_solve.m, sim1.m (lin_solve_robust), sim1_linear.m",
+        "test/test_rulings4.jl, test/test_zero_step.jl (both settings)."),
     DynareBug("xls-options-ignored", "data(xls_sheet=, xls_range=) is ignored",
         "the `data` command stores the two options in options_.dataset, but the file is read by dseries, whose load_data.m takes options_.xls_sheet and options_.xls_range: the first sheet is read.",
         "reads the sheet and range given.",
@@ -543,8 +543,6 @@ warning; listed in the README. Each `(id, what Dynare does, files)` was rerun in
 const DYNARE_STOPS = Tuple{String,String,String}[
     ("allow-nonfinite-after-failed-step", "`perfect_foresight_solver` with `options_.simul.allow_nonfinite_values` and a Newton step that gives NaN or Inf (without `noprint`): sim1.m hands display_critical_variables the step with periods in rows, and Dynare stops with \"endo_names(4): out of bound 3\".",
         "perfect-foresight-models/sim1.m:169, display_critical_variables.m"),
-    ("tune-jscale-student", "`mh_tune_jscale` with `options_.posterior_sampler_options.rwmh.proposal_distribution = 'rand_multivariate_student'`: the names are compared with `==`, and Dynare stops with \"nonconformant arguments (op1 is 1x25, op2 is 1x24)\".",
-        "estimation/calibrate_mh_scale_parameter.m"),
     ("forecast-missing-state-var", "`forecast` at order 1 after a `stoch_simul` with k_order_solver or aim_solver: these solvers leave no oo_.dr.state_var, and the forecast stops with \"structure has no member 'state_var'\".",
         "+forecasts/stochastic_classical.m:66"),
     ("forecast-linear-order2", "`forecast` after a `stoch_simul` without order=1 in a `model(linear)`: stoch_simul solves at order 1 but options_.order is 2 again afterwards, and the forecast stops with \"structure has no member 'ghs2'\".",
@@ -570,6 +568,9 @@ Places where Dynare 7.2's behaviour has no corrected counterpart to choose with 
 does and warns. Listed in the README. Each `(id, what Dynare does, what JDyn does, files)`.
 """
 const DYNARE_NOTES = Tuple{String,String,String,String}[
+    ("tune-jscale-student", "`mh_tune_jscale` with `options_.posterior_sampler_options.rwmh.proposal_distribution = 'rand_multivariate_student'` set by a MATLAB line: calibrate_mh_scale_parameter.m compares the two names with `==` and stops with \"nonconformant arguments (op1 is 1x25, op2 is 1x24)\". With the proposal set by `posterior_sampler_options=(...)` it runs, tuning the scale with the Gaussian proposal.",
+        "as Dynare: refuses the MATLAB line with mh_tune_jscale; with the estimation option it tunes with the Gaussian proposal and warns",
+        "estimation/calibrate_mh_scale_parameter.m:75-78"),
     ("analytic-derivation-lik-init-4", "`analytic_derivation` with `lik_init=4`: the score leaves out the derivative of the initial covariance, the solution of the Riccati equation.",
         "refused, with a message that says why.", "estimation/dsge_likelihood.m"),
     ("extended-path-lmmcp-option", "`extended_path(order>0, lmmcp)` ignores `lmmcp`: the complementarity conditions are not imposed.",

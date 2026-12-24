@@ -1521,7 +1521,10 @@ function _pf_sim1_linear(m::Model, P::PFStacked, endo, exo, periods, ss, xss, pa
         out[:, lag+1:lag+periods] .= Y .+ ss
         return out, ok && all(isfinite, Y), _pf_norm_inf(residuals(Y)), 0
     end
-    mdy = reshape(octave_exact() && osparse_available() ? osparse_mldivide(A, res) : _pf_lu_solve(A, res), n, periods)
+    # sim1_linear.m solves with lin_solve.m: a residual with norm below sqrt(eps) (tiny shocks) gives x = 0, and the simulation "succeeds"
+    # with the initial guess unchanged (bug `lin-solve-zero-step`). Corrected: the system is solved.
+    zero_step = norm(res) < sqrt(eps()) && !all(iszero, res) && dynare_bug("lin-solve-zero-step", get(o, "replicate_dynare_bugs", false))
+    mdy = reshape(zero_step ? zeros(length(res)) : octave_exact() && osparse_available() ? osparse_mldivide(A, res) : _pf_lu_solve(A, res), n, periods)
     Y = Y .- mdy
     if cp !== nothing
         for p in 1:periods
