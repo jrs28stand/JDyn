@@ -251,9 +251,10 @@ mutable struct _OpfWork{H}
     store::Dict{Vector{Int},Dict{Vector{UInt64},_OpfSet}}  # ... by the series observed
     key::Vector{UInt64}
     err::Base.RefValue{String}
+    evals::Dict{NTuple{3,Int},NTuple{3,Any}}               # the evaluations of `_opf_sides!`, by (p, k, R)
 end
 _OpfWork(h, n, ns, nx, k, nw) = _OpfWork(h, zeros(0, 0), zeros(nw, 0), Dict{Vector{UInt64},_OpfSet}(), Dict{Vector{Int},Dict{Vector{UInt64},_OpfSet}}(),
-                                         zeros(UInt64, cld(nw, 64)), Ref(""))
+                                         zeros(UInt64, cld(nw, 64)), Ref(""), Dict{NTuple{3,Int},NTuple{3,Any}}())
 
 # values of an evaluation at some particles
 struct _OpfEval
@@ -369,7 +370,8 @@ function _opf_eval!(E::_OpfEval, w::_OpfWork, m::_OpfModel, P::_OpfParticles, ix
     _opf_inputs!(F, m, P, ix, z, 1:m.nr)
     fill!(W, 0.0)
     ok = fill(true, R)
-    m.regime ? _opf_solve_regime!(W, ok, w, m, F) : _sf_lcp!(W, ok, h, view(F, p+1:m.nr, :), w.err; search=false)
+    # regime: points that the batched guess-and-verify leaves open count as unsolved. They can still be drawn, and are then solved by the true transition.
+    m.regime ? _hor_solve!(W, ok, h, view(F, p+1:p+nw, :), view(F, p+nw+1:m.nr, :)) : _sf_lcp!(W, ok, h, view(F, p+1:m.nr, :), w.err; search=false)
     e = Vector{Float64}(undef, p)
     Jr = Matrix{Float64}(undef, p, k)
     kk = m.kk
@@ -481,24 +483,6 @@ function _opf_eval!(E::_OpfEval, w::_OpfWork, m::_OpfModel, P::_OpfParticles, ix
         E.fl[r] = fl
     end
     m.regime && Base.invokelatest(_opf_condition!, E, h.rg, cv, dcv, fls)::Nothing
-    nothing
-end
-
-# `Engine._solve_regime` without its complete search: points that the batched guess-and-verify leaves open count as unsolved.
-# They can still be drawn, and are then solved by the true transition.
-function _opf_solve_regime!(W, ok, w::_OpfWork, m::_OpfModel, F)
-    h, p, nw = w.h, m.p, m.nw
-    pY = view(F, p+nw+1:m.nr, :)
-    rel, vbs = _hor_relevant(h, pY)
-    if !isempty(rel)
-        Wr, good = _hor_gv_many(h, F[p+1:p+nw, rel], pY[:, rel], vbs)
-        @inbounds for (j, r) in enumerate(rel)
-            good[j] || (ok[r] = false; continue)
-            for s in 1:nw
-                W[s, r] = Wr[s, j]
-            end
-        end
-    end
     nothing
 end
 
@@ -690,7 +674,7 @@ function _opf_sides!(logZ, mean, cov, w::_OpfWork, m::_OpfModel, P::_OpfParticle
     G = _OpfGauss(k)
     # mode without the bound: no model solutions needed
     z0 = zeros(k, R)
-    E0 = _OpfEval(p, k, R)
+    E0, E, Et = get!(() -> (_OpfEval(p, k, R), _OpfEval(p, k, R), _OpfEval(p, k, R)), w.evals, (p, k, R))::NTuple{3,_OpfEval}
     for _ in 1:(m.two ? 3 : 1)
         _opf_base!(E0, w, m, P, ids, z0, y, Li)
         fill!(E0.b, 0.0); fill!(E0.c, 0.0)
@@ -702,8 +686,6 @@ function _opf_sides!(logZ, mean, cov, w::_OpfWork, m::_OpfModel, P::_OpfParticle
         end
     end
     _opf_eval!(E0, w, m, P, ids, z0, y, Li)
-    E = _OpfEval(p, k, R)
-    Et = _OpfEval(p, k, R)
     zt = zeros(k, R)
     stuck = findall(!isfinite, E0.phi)                               # no model solution there: start closer to zero shocks
     for frac in (0.5, 0.25, 0.0)

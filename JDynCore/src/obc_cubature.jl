@@ -71,13 +71,18 @@ mutable struct CubState
     dropped_cls::NTuple{3,Int}         # dropped points of the last period by class (a, b, c)
     undecided_period_tolerance::Float64   # per-period share of class b or c that may be dropped (resolved obc_cubature_undecided_period_tolerance)
     undecided_run_start::Int           # relevant points a run needs before its running share is tested (obc_cubature_undecided_run_start)
+    Qn::Matrix{Float64}                # work space of the simulated filters (`_sf_lcp!`)
+    Yn::Matrix{Float64}
+    chk::Matrix{Float64}
+    good::Vector{Bool}
 end
 function CubState(M::AbstractMatrix, N::Integer)
     nws = size(M, 1)
     CubState(:cache, CubCache(), zeros(Bool, nws), zeros(nws), zeros(nws), zeros(nws), zeros(UInt64, cld(nws, 64)),
                UInt64[], Int[], zeros(nws), zeros(N), maximum(abs, M),
                zeros(Bool, nws, 0), zeros(UInt64, 120, 0), Int[], Int[], UInt64[], UInt64[], zeros(nws, 0), zeros(nws, 0), zeros(nws, nws),
-               zeros(N, 0), zeros(nws, 0), Bool[], nothing, 0.1, 0.0, nothing, nothing, 0, 0, nothing, 0.005, 3, (0, 0, 0), 0.02, OBC_CUB_RUN_START)
+               zeros(N, 0), zeros(nws, 0), Bool[], nothing, 0.1, 0.0, nothing, nothing, 0, 0, nothing, 0.005, 3, (0, 0, 0), 0.02, OBC_CUB_RUN_START,
+               zeros(N, 0), zeros(nws, 0), zeros(0, 0), Bool[])
 end
 
 @inline function _pack!(key::Vector{UInt64}, S::Vector{Bool})

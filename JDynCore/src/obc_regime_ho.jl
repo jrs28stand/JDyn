@@ -91,6 +91,7 @@ mutable struct ObcHORegime
     linearisation::Symbol
     pruning::Symbol
     y3::Vector{Float64}          # the current period's third-order component (zero below order 3)
+    work::Any                    # `_HorWork`, made on first use
 end
 Base.show(io::IO, h::ObcHORegime) = print(io, "ObcHORegime(order = ", h.order, ", T = ", h.T, ", N = ", h.N, ", ", h.nb, " wedge block(s)",
                                           h.cubature ? ", cubature: " * string(size(h.R, 2)) * " dims, " * string(size(h.xi, 2)) * " points" : "", ")")
@@ -138,7 +139,7 @@ function obc_ho_regime(ob::Occbin; order::Integer=2, horizon::Integer=40, check_
                     mtl, ftol, utol, umin, milp_time_limit === nothing ? REGIME_MILP_TIME_LIMIT[] : Float64(milp_time_limit), Float64(tol),
                     Dict(:regime => 0, :cubature_points => 0, :relevant_points => 0), 0, 0, (0, 0, 0), nothing, nothing,
                     ro.undecided_period_tolerance, ro.undecided_run_start,
-                    o3, y20, _obc_linearisation(linearisation), _obc_pruning(pruning), zeros(n))
+                    o3, y20, _obc_linearisation(linearisation), _obc_pruning(pruning), zeros(n), nothing)
     _hor_build_maps!(h)
     if cubature
         _hor_init_cubature!(h)
@@ -502,112 +503,177 @@ function _hor_relevant_now(h::ObcHORegime, pY::AbstractMatrix{Float64})
     rel, vbs
 end
 
-# a regime sequence as packed bits: the first `T` periods of every constraint, one after the other
-function _hor_key!(key::Vector{UInt64}, z::BitMatrix, T::Int)
-    fill!(key, 0)
-    i = 0
-    @inbounds for j in axes(z, 2), t in 1:T
-        z[t, j] && (key[i>>6+1] |= UInt64(1) << (i & 63))
-        i += 1
+# Work space of the batched search (one per solver copy)
+mutable struct _HorWork
+    Z::Array{Bool,3}                    # (N, nc, points): the guess of every point
+    keys::Matrix{UInt64}                # (nw, points): its first T periods as packed bits, constraint by constraint
+    seen::Array{UInt64,3}               # (nw, iterations, points): the sequences tried
+    nseen::Vector{Int}
+    state::Vector{Int8}                 # 0 active, 1 solved, 2 not settled
+    act::Vector{Int}
+    vb::Matrix{Bool}
+    vr::Matrix{Bool}
+    at::Vector{Int}
+    C::Matrix{Float64}                  # (nk N, points): the condition variables' paths of a group
+    WS::Matrix{Float64}                 # (nk N, wedges)
+    z0::Matrix{Bool}
+end
+const _HOR_MAXIT = 60
+function _hor_work!(h::ObcHORegime, P::Int)
+    N, nc, nkN = h.N, h.nc, h.nk * h.N
+    nw = cld(h.T * nc, 64)
+    w = h.work
+    if !(w isa _HorWork) || size(w.Z, 3) < P
+        P = max(P, 128)
+        w = h.work = _HorWork(Array{Bool}(undef, N, nc, P), Matrix{UInt64}(undef, nw, P), Array{UInt64}(undef, nw, _HOR_MAXIT + 1, P), zeros(Int, P), zeros(Int8, P), Int[],
+                              zeros(Bool, N, nc), zeros(Bool, N, nc), _condition_places(h.rg), Matrix{Float64}(undef, nkN, P), Matrix{Float64}(undef, nkN, h.nws), zeros(Bool, N, nc))
     end
-    key
+    w
+end
+function _hor_key!(w::_HorWork, i::Int, T::Int)
+    @inbounds for a in axes(w.keys, 1); w.keys[a, i] = 0; end
+    q = 0
+    @inbounds for j in axes(w.Z, 2), t in 1:T
+        w.Z[t, j, i] && (w.keys[q>>6+1, i] |= UInt64(1) << (q & 63))
+        q += 1
+    end
+    nothing
+end
+function _hor_keyless(keys::Matrix{UInt64}, a::Int, b::Int)
+    @inbounds for q in axes(keys, 1)
+        keys[q, a] == keys[q, b] || return keys[q, a] < keys[q, b]
+    end
+    false
 end
 
 """
-    _hor_gv_many(h, pa, pY, vb0; maxit=60) -> (W, ok)
+    _hor_gv_many(h, pa, pY, vb0) -> (W, ok)
 
 OccBin's guess-and-verify (`_regime_iterate`) on many perturbed points at once from the reference regime: `pa` (`nws x P`), `pY` (`k N x P`), `vb0` the bind violations at
 the reference regime, which are the guess of the second iteration (the first is the relevance test). Points are grouped by their guess so that each distinct regime sequence
 needs one LU with many right-hand sides. `ok[p]` false: the iteration could not settle the point (it cycles, wants a regime change beyond the horizon, or has a singular
 block): the caller runs the complete search on it.
 """
-_hor_gv_many(h::ObcHORegime, pa::Matrix{Float64}, pY::Matrix{Float64}, vb0::Vector{BitMatrix}; maxit::Int=60) =
-    Base.invokelatest(_hor_gv_many_now, h, pa, pY, vb0, maxit)::Tuple{Matrix{Float64},BitVector}
-function _hor_gv_many_now(h::ObcHORegime, pa::Matrix{Float64}, pY::Matrix{Float64}, vb0::Vector{BitMatrix}, maxit::Int)
-    rg, T, N, nc, nk, nws = h.rg, h.T, h.N, h.nc, h.nk, h.nws
+function _hor_gv_many(h::ObcHORegime, pa::AbstractMatrix{Float64}, pY::AbstractMatrix{Float64}, vb0::Vector{BitMatrix})
     P = size(pa, 2)
-    W = zeros(nws, P)
-    Z = [copy(v) for v in vb0]
-    nw = cld(T * nc, 64)
-    seen = [zeros(UInt64, nw) for _ in 1:P]                 # the sequences tried, `nw` words each: first the reference regime
-    keys = [_hor_key!(Vector{UInt64}(undef, nw), z, T) for z in Z]
-    state = zeros(Int8, P)                                  # 0 active, 1 solved, 2 not settled
-    vb, vr = falses(N, nc), falses(N, nc)
-    at = _condition_places(rg)
-    act = collect(1:P)
-    C = Matrix{Float64}(undef, nk * N, P)                   # the condition variables' paths of a group
-    for it in 1:maxit-1
+    w = _hor_work!(h, P)
+    for (i, v) in enumerate(vb0)
+        w.Z[:, :, i] = v
+    end
+    W, ok = zeros(h.nws, P), zeros(Bool, P)
+    Base.invokelatest(_hor_gv_now!, W, ok, h, w, pa, pY, collect(1:P))::Nothing
+    W, ok
+end
+"""
+    _hor_solve!(W, ok, h, pa, pY)
+
+`_hor_relevant` and `_hor_gv_many` on all columns: the wedges go to `W` (0 where the reference regime holds), `ok[p] = false` where the point is not settled.
+"""
+_hor_solve!(W, ok, h::ObcHORegime, pa, pY) = Base.invokelatest(_hor_solve_now!, W, ok, h, pa, pY)::Nothing      # the compiled conditions live in a newer world
+function _hor_solve_now!(W, ok, h::ObcHORegime, pa, pY)
+    R = size(pY, 2)
+    w = _hor_work!(h, R)
+    sel = Int[]
+    fill!(W, 0.0); fill!(ok, true)
+    fill!(w.vb, false); fill!(w.vr, false)
+    for p in 1:R
+        _regime_flags_col!(w.vb, w.vr, h.rg, w.z0, pY, p, w.at) || continue
+        push!(sel, p)
+        copyto!(view(w.Z, :, :, length(sel)), w.vb)
+        fill!(w.vb, false)
+    end
+    isempty(sel) || _hor_gv_now!(W, ok, h, w, pa, pY, sel)
+    nothing
+end
+# the iteration for the columns `sel` of `pa` and `pY`; the guess of `sel[i]` is `w.Z[:, :, i]`
+function _hor_gv_now!(W, ok, h::ObcHORegime, w::_HorWork, pa, pY, sel::Vector{Int})
+    rg, T, N, nc, nk, nws = h.rg, h.T, h.N, h.nc, h.nk, h.nws
+    nkN, nw = nk * N, size(w.keys, 1)
+    Z, keys, seen, nseen, state, act, vb, vr, C = w.Z, w.keys, w.seen, w.nseen, w.state, w.act, w.vb, w.vr, w.C
+    resize!(act, length(sel))
+    @inbounds for i in eachindex(sel)
+        act[i] = i; state[i] = 0; nseen[i] = 1
+        for q in 1:nw; seen[q, 1, i] = 0; end               # the reference regime has been tried
+        _hor_key!(w, i, T)
+    end
+    fill!(vb, false); fill!(vr, false)
+    less(a, b) = _hor_keyless(keys, a, b)
+    for it in 1:_HOR_MAXIT-1
         filter!(act) do i
             state[i] == 0 || return false
-            beyond = false                                  # a regime change after the last wedge period
             @inbounds for j in 1:nc, t in T+1:N
-                Z[i][t, j] && (beyond = true)
+                Z[t, j, i] && (state[i] = 2; return false)       # a regime change after the last wedge period
             end
-            beyond && (state[i] = 2)
-            !beyond
+            true
         end
         isempty(act) && break
-        groups = Dict{Vector{UInt64},Vector{Int}}()
-        for i in act
-            push!(get!(() -> Int[], groups, keys[i]), i)
-        end
-        for (_, idx) in groups
-            S = _regime_index(rg, Z[idx[1]])
+        sort!(act; lt=less, alg=MergeSort)
+        a0 = 1
+        while a0 <= length(act)
+            a1 = a0
+            while a1 < length(act) && !less(act[a0], act[a1+1]); a1 += 1; end
+            idx = view(act, a0:a1)
+            a0 = a1 + 1
+            S = _regime_index(rg, view(Z, :, :, idx[1]))
+            nS, g = length(S), length(idx)
             local X::Matrix{Float64}
-            if !isempty(S)
-                F = lu(rg.R[S, S]; check=false)
-                if !issuccess(F)
-                    state[idx] .= 2
+            if nS > 0
+                X = Matrix{Float64}(undef, nS, g)
+                @inbounds for c in 1:g, s in 1:nS
+                    X[s, c] = -pa[S[s], sel[idx[c]]]
+                end
+                F = lu!(rg.R[S, S]; check=false)
+                issuccess(F) && ldiv!(F, X)
+                if !issuccess(F) || !all(isfinite, X)
+                    for i in idx; state[i] = 2; end
                     continue
                 end
-                X = -pa[S, idx]
-                ldiv!(F, X)
-                if !all(isfinite, X)
-                    state[idx] .= 2
-                    continue
+                @inbounds for s in 1:nS, r in 1:nkN
+                    w.WS[r, s] = rg.Wcv[r, S[s]]
                 end
-                Vc = view(C, :, 1:length(idx))
-                mul!(Vc, rg.Wcv[:, S], X)                   # (k N) x |idx|
-                @inbounds for (c, i) in enumerate(idx), r in 1:nk*N
-                    C[r, c] = pY[r, i] + C[r, c]
+                mul!(view(C, :, 1:g), view(w.WS, :, 1:nS), X)                   # (k N) x g
+                @inbounds for c in 1:g, r in 1:nkN
+                    C[r, c] = pY[r, sel[idx[c]]] + C[r, c]
                 end
             else
                 X = Matrix{Float64}(undef, 0, 0)
-                @inbounds for (c, i) in enumerate(idx), r in 1:nk*N
-                    C[r, c] = pY[r, i]
+                @inbounds for c in 1:g, r in 1:nkN
+                    C[r, c] = pY[r, sel[idx[c]]]
                 end
             end
-            for (c, i) in enumerate(idx)
-                if !_regime_flags_col!(vb, vr, rg, Z[i], C, c, at)
-                    for (s, r) in enumerate(S)
-                        W[r, i] = X[s, c]
+            for c in 1:g
+                i = idx[c]
+                if !_regime_flags_col!(vb, vr, rg, view(Z, :, :, i), C, c, w.at)
+                    @inbounds for s in 1:nS
+                        W[S[s], sel[i]] = X[s, c]
                     end
                     state[i] = 1
                     continue
                 end
-                if _hor_seen(seen[i], keys[i], nw)
+                cyc = false
+                @inbounds for m in 1:nseen[i]
+                    same = true
+                    for q in 1:nw; same &= seen[q, m, i] == keys[q, i]; end
+                    same && (cyc = true; break)
+                end
+                if cyc
                     state[i] = 2
                 else
-                    append!(seen[i], keys[i])
-                    Z[i] = (Z[i] .& .!vr) .| vb
-                    keys[i] = _hor_key!(Vector{UInt64}(undef, nw), Z[i], T)
+                    m = nseen[i] += 1
+                    @inbounds for q in 1:nw; seen[q, m, i] = keys[q, i]; end
+                    @inbounds for j in 1:nc, t in 1:N
+                        Z[t, j, i] = (Z[t, j, i] & !vr[t, j]) | vb[t, j]
+                    end
+                    _hor_key!(w, i, T)
                 end
                 fill!(vb, false); fill!(vr, false)
             end
         end
     end
-    state[state .== 0] .= 2
-    W, state .== 1
-end
-function _hor_seen(seen::Vector{UInt64}, key::Vector{UInt64}, nw::Int)
-    @inbounds for a in 0:nw:length(seen)-nw
-        same = true
-        for b in 1:nw
-            same &= seen[a+b] == key[b]
-        end
-        same && return true
+    for i in eachindex(sel)
+        ok[sel[i]] = state[i] == 1
     end
-    false
+    nothing
 end
 
 "The wedges of one period with cubature (`hor_news_wedges`) see `_hor_cubature`; this is the result record of a period: `(w, info)`."

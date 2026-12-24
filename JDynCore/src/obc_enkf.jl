@@ -417,6 +417,7 @@ function _sf_worker(h::ObcHORegime)
     rg.zbuf = copy(h.rg.zbuf)
     c.rg = rg
     c.zvec = copy(h.zvec); c.vbuf = copy(h.vbuf)
+    c.work = nothing
     c.stats = copy(h.stats)
     c
 end
@@ -444,12 +445,19 @@ function _sf_lcp!(w::AbstractMatrix{Float64}, ok::AbstractVector{Bool}, h::ObcHO
     left = need
     if T <= 128
         m = length(need)
-        Qn = Q[:, need]
-        Y = zeros(T, m)
-        good = zeros(Bool, m)
-        _cub_group!(st, h.sys.M, st.Mscale, view(Qn, 1:T, :), T, tol, Y, good)
+        if size(st.Qn, 2) < m
+            c = max(m, _SF_CHUNK)
+            st.Qn, st.Yn, st.chk = Matrix{Float64}(undef, N, c), zeros(T, c), Matrix{Float64}(undef, N - T, c)
+        end
+        length(st.good) < m && (st.good = zeros(Bool, max(m, _SF_CHUNK)))
+        Qn, Y, good = st.Qn, st.Yn, st.good
+        @inbounds for (j, r) in enumerate(need), i in 1:N
+            Qn[i, j] = Q[i, r]
+        end
+        _cub_group!(st, h.sys.M, st.Mscale, view(Qn, 1:T, 1:m), T, tol, Y, good)
         left = Int[]
-        chk = N > T ? h.Mb * Y : zeros(0, m)
+        chk = view(st.chk, :, 1:m)
+        N > T && mul!(chk, h.Mb, view(Y, :, 1:m))
         for (j, r) in enumerate(need)
             g = good[j]
             if g && N > T
@@ -457,7 +465,11 @@ function _sf_lcp!(w::AbstractMatrix{Float64}, ok::AbstractVector{Bool}, h::ObcHO
                     Qn[T+i, j] + chk[i, j] < -tol && (g = false; break)
                 end
             end
-            g ? (w[:, r] = view(Y, :, j)) : push!(left, r)
+            if g
+                @inbounds for i in 1:T; w[i, r] = Y[i, j]; end
+            else
+                push!(left, r)
+            end
         end
     end
     if !search                                  # the particle filter's search: open points count as unsolved, no integer programme
@@ -661,11 +673,10 @@ function _sf_news!(tr::NewsTransition, h::ObcHORegime, w, ok, y, x1, o, prev, U,
             pY[(t-1)*nk+j, r] = v[(nb+j-1)*N+t, r]
         end
     end
-    rel, vbs = _hor_relevant(h, pY)
-    isempty(rel) && return
-    W, good = _hor_gv_many(h, pa[:, rel], pY[:, rel], vbs)
-    for (j, r) in enumerate(rel)
-        good[j] ? (w[:, r] = view(W, :, j)) : single(r)
+    good = Vector{Bool}(undef, R)
+    _hor_solve!(w, good, h, pa, pY)
+    for r in 1:R
+        good[r] || single(r)
     end
 end
 
