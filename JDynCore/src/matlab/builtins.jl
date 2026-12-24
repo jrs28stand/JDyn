@@ -1052,7 +1052,7 @@ function _noop(I, argnodes, sc, nout)
     nout > 0 && throw(Unsupported("output of a display or timing function", "display"))
     Any[]
 end
-lazy!(_noop, "disp", "display", "fprintf", "printf", "fdisp", "dprintf", "skipline", "warning", "more", "beep", "fflush",
+lazy!(_noop, "more", "beep", "fflush",             # what the .mod file displays: src/matlab/console.jl
       "format", "clc", "diary", "echo", "commandwindow", "dbstop", "profile",
       "close", "hold", "drawnow", "pause", "fclose", "print_info")
 

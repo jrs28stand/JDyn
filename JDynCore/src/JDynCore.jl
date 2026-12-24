@@ -55,6 +55,7 @@ include("matlab/dseries.jl")
 include("matlab/objects.jl")
 include("matlab/graphics.jl")
 include("matlab/builtins_user.jl")
+include("matlab/console.jl")
 include("octave_rng.jl")
 include("model.jl")
 include("matlab/session.jl")
@@ -173,7 +174,7 @@ include("matlab_commands.jl")
 include("obc_sim_estimation.jl")      # obc_filter = enkf / particle and filter_algorithm = enkf in estimation
 include("memory.jl")
 
-export release!, set_model_cache_size!, model_cache_info, clear_model_cache!, posterior_irf_dsgevar, dsge_var_posterior, endogenous_log_prior, sample_mcmc, sample_smc, set_mcmc_rng!, mode_from_file, mcmc_diagnostics, posterior_irf, posterior_forecast, posterior_subsample, posterior_theoretical_moments,
+export release!, console_output!, set_model_cache_size!, model_cache_info, clear_model_cache!, posterior_irf_dsgevar, dsge_var_posterior, endogenous_log_prior, sample_mcmc, sample_smc, set_mcmc_rng!, mode_from_file, mcmc_diagnostics, posterior_irf, posterior_forecast, posterior_subsample, posterior_theoretical_moments,
        posterior_smoother_statistics,
        run_preprocessor, load, Model, ModelError, steady_state, SteadyStateError, DynareSolveError, first_order, FirstOrderSolution,
        BlanchardKahnError, ghx, ghu, irf, simulate, set_param!, set_params!, get_param, set_shock_stderr!,

@@ -23,8 +23,11 @@ against Dynare 7.2; the Kalman smoother and shock decompositions are not yet. Se
    `set_param_value`, `M_.params(i) = ...`, helper functions, `_steadystate.m` files) go through a
    MATLAB-subset interpreter. Code it cannot follow is refused with an error when it could change the
    model, and skipped with a warning otherwise; it never silently gives a different calibration. Common Dynare functions work there
-   (`simult_`, `forecasts.run`, `sample_hp_filter`, `lyapunov_symm`, `<model>.epilogue_dynamic`, ...: docs/CAPABILITIES.md), and
-   `options_` reads as it would in Dynare at that line, defaults included.
+   (`simult_`, `irf`, `forecasts.run`, `sample_hp_filter`, `lyapunov_symm`, `<model>.epilogue_dynamic`, ...: docs/CAPABILITIES.md), and
+   `options_` reads as it would in Dynare at that line, defaults included. What these lines print (`disp`, `display`, `fprintf`,
+   `printf`, `warning`) appears while `dynare()` runs the file; `JDyn.console_output!(false)` turns it off. The value of a
+   statement without a semicolon is not shown. `JDyn.load` only reads the model: lines that need results, plots or random
+   numbers are left for `dynare()`, and it says so.
 3. The numerical work (steady state, QZ-based first-order solution as Dynare's `dyn_first_order_solver`,
    Lyapunov-based moments) is in Julia. Orders 2 and 3 use Dynare's own C++ k-order library (see below).
 

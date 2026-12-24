@@ -77,29 +77,6 @@ function _fopen6(I, argnodes, sc, nout)
     nout >= 2 ? Any[Float64(fid), ""] : Any[Float64(fid)]
 end
 lazy!(_fopen6, "fopen")
-function _fprintf6(I, argnodes, sc, nout)
-    if isempty(FOPEN) || isempty(argnodes)
-        return _noop(I, argnodes, sc, nout)
-    end
-    first = ev_multi(I, argnodes[1], sc, 1)
-    v = isempty(first) ? nothing : first[1]
-    if v isa Real && !(v isa Bool) && v == round(v) && v >= 3
-        io = get(FOPEN, Int(v), nothing)
-        io === nothing && merr("fprintf: invalid stream number = $(Int(v))")
-        rest = ev_arglist(I, argnodes[2:end], sc)
-        isempty(rest) && merr("fprintf: format TEMPLATE must be a string")
-        write(io, BUILTINS["sprintf"](I, rest, 1))
-        flush(io)
-        nout > 0 && return Any[0.0]
-        return Any[]
-    end
-    for x in argnodes[2:end]
-        (x isa Str || x isa Num || x isa ColonAll) || ev_multi(I, x, sc, 1)
-    end
-    nout > 0 && throw(Unsupported("output of a display or timing function", "display"))
-    Any[]
-end
-lazy!(_fprintf6, "fprintf")
 function _fclose6(I, argnodes, sc, nout)
     isempty(FOPEN) && return _noop(I, argnodes, sc, nout)
     vals = ev_arglist(I, argnodes, sc)

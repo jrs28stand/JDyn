@@ -598,7 +598,7 @@ end
 _whymsg(w) = w isa Exception ? (hasfield(typeof(w), :msg) ? w.msg : sprint(showerror, w)) : string(w)
 
 function warn_skipped(s::ModSession)
-    s.path_edits && @warn "MATLAB code in the .mod file writes simulation paths or results (oo_.*); JDyn ignores these assignments, so a perfect-foresight simulation may differ from Dynare's"
+    s.path_edits && ALLOW_RANDOM[] && @warn "MATLAB code in the .mod file writes simulation paths or results (oo_.*); JDyn ignores these assignments, so a perfect-foresight simulation may differ from Dynare's"
     isempty(s.skipped) && return
     kinds = Dict{String,Int}()
     for (_, k, _, n) in s.skipped
@@ -608,9 +608,16 @@ function warn_skipped(s::ModSession)
                  "file" => "file input/output", "random" => "random numbers", "syntax" => "unsupported syntax",
                  "tainted" => "dependent on skipped statements", "eval" => "dynamic code", "environment" => "MATLAB environment",
                  "display" => "display", "block" => "blocks with an unknown condition", "feature" => "unsupported features")
-    parts = join(["$n $(get(label, k, k))" for (k, n) in sort(collect(kinds); by=kv -> -kv[2])], ", ")
-    firsts = join(["$(repr(t)) ($w)" for (t, _, w, _) in s.skipped[1:min(end, 3)]], "; ")
-    @warn "MATLAB code in the .mod file: $(sum(values(kinds))) statement(s) not executed ($parts). In them JDyn found no write to M_ or to a parameter; variables they assign are treated as unknown. First: $firsts. Full list: model.matlab_skipped"
+    parts(ks) = join(["$n $(get(label, k, k))" for (k, n) in sort(collect(ks); by=kv -> -kv[2])], ", ")
+    firsts(l) = join(["$(repr(t)) ($w)" for (t, _, w, _) in l[1:min(end, 3)]], "; ")
+    later = ALLOW_RANDOM[] ? () : ("plot", "results", "random", "file", "display")
+    # JDyn.load reads the model without running the file: what needs results, random numbers, plots or files is dynare()'s to run, and so is what depends on it
+    if !isempty(later) && any(k -> haskey(kinds, k), later)
+        (any(x -> x[2] == "function" || x[2] == "syntax" || x[2] == "eval" || x[2] == "feature", s.skipped)) || (later = (later..., "tainted", "block"))
+    end
+    wait, never = filter(p -> p[1] in later, kinds), filter(p -> !(p[1] in later), kinds)
+    isempty(wait) || @info "JDyn.load reads the model without running the file. $(sum(values(wait))) statement(s) of its MATLAB code need a run ($(parts(wait))): dynare() executes them. First: $(firsts([x for x in s.skipped if x[2] in later])). Full list: model.matlab_skipped"
+    isempty(never) || @warn "MATLAB code in the .mod file: $(sum(values(never))) statement(s) not executed ($(parts(never))). In them JDyn found no write to M_ or to a parameter; variables they assign are treated as unknown. First: $(firsts([x for x in s.skipped if !(x[2] in later)])). Full list: model.matlab_skipped"
 end
 
 # ---- static analysis

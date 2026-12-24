@@ -9,6 +9,7 @@
 #                  <workdir>/done.<n>         when the whole command (incl. the second call) is finished; reply.<n>.json is final
 #   driver writes  <workdir>/quit             to stop the worker
 using JDyn, Logging, JSON, SparseArrays, Zlib_jll
+JDyn.console_output!(false)                    # what the .mod files print is not wanted here
 # JDYN_PATCH=file1.jl:file2.jl: definitions loaded into JDyn after `using JDyn` (development only: avoids a precompile per edit)
 for f in split(get(ENV, "JDYN_PATCH", ""), ":"; keepempty=false)
     Base.include(JDyn, f)

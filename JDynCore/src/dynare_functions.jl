@@ -1,6 +1,7 @@
 # Dynare functions that .mod files call from their MATLAB lines (ports of the calling conventions; the computations are JDyn's own):
 #
 #     y_ = simult_(M_, options_, y0, dr, ex_, iorder)                                  matlab/simult_.m
+#     y = irf(M_, options_, dr, e1, long, drop, replic, iorder)                        matlab/stochastic_solver/irf.m
 #     forecast = forecasts.run(var_list, M_, options_, oo_, task [, dataset_info])     matlab/+forecasts/run.m
 #     [CheckCO, minns, minSYS] = identification.get_minimal_state_representation(SYS [, derivs_flag])
 #     [hptrend, hpcycle] = sample_hp_filter(y [, s])
@@ -72,6 +73,49 @@ function _df_simult(m::Model, Marg::MStruct, O::MStruct, y0, drs::MStruct, ex, i
     cols >= 1 || return zeros(n, 0)
     u = cols - 1 <= T ? ex[1:cols-1, :] : merr("simult_: Index exceeds matrix dimensions (ex_)")
     hcat(y0, permutedims(simulate(dr, u; order=iorder, pruning=pruning, y0=y0)))
+end
+
+# ---------------------------------------------------------------------------------------------------- irf
+"""
+irf.m: the response of every endogenous variable (declaration order, `n x long`) to the shock `e1` in the first period, at order 1 around the steady state, above it as
+the mean over `replic` pairs of simulations with and without `e1` after `drop` periods. `randn(r, c)` draws as the MATLAB line itself would.
+"""
+function _df_irf(m::Model, Marg::MStruct, O::MStruct, drs::MStruct, e1, long::Int, drop::Int, replic::Int, iorder::Int, randn_)
+    n, nx = m.n_endo, m.n_exo
+    _df_same_model(m, Marg) || throw(Unsupported("irf with the M_ of another model", "function"))
+    e1 = Float64.(vec(farr(e1)))
+    length(e1) == nx || merr("irf: e1 has $(length(e1)) elements, the model has $nx exogenous variables")
+    if _df_flag(O, "loglinear") && !_df_flag(O, "logged_steady_state")
+        ys = Float64.(vec(farr(drs["ys"]))); mask = log_mask(m)
+        ys[mask] = _merge_log.(ys[mask])
+        drs, O = copy(drs), copy(O)
+        drs["ys"] = reshape(ys, :, 1); O["logged_steady_state"] = 1.0
+    end
+    ys = Float64.(vec(farr(drs["ys"])))
+    ml = Int(scalar(_df_opt(Marg, "maximum_lag", Float64(m.info["maximum_lag"])), "M_.maximum_lag"))
+    y0 = reshape(ml >= 1 ? ys : zeros(n), :, 1)               # zeros: unused values for purely forward models
+    iorder != 1 && _df_flag(Marg, "hessian_eq_zero") && (iorder = 1)
+    if iorder == 1
+        ex = zeros(long, nx)
+        ex[1, :] = e1
+        return _df_simult(m, Marg, O, y0, drs, ex, 1)[:, ml+1:end] .- ys
+    end
+    S = Matrix{Float64}(farr(Marg["Sigma_e"]))
+    iv = findall(!=(0), diag(S))
+    F = cholesky(Symmetric(S[iv, iv]); check=false)
+    issuccess(F) || merr("chol: input matrix must be positive definite")
+    C = Matrix(F.U)
+    y = zeros(n, long)
+    ex1 = zeros(long + drop, nx)
+    for _ in 1:replic
+        ex1[:, iv] = randn_(long + drop, length(iv)) * C
+        ex2 = copy(ex1)
+        ex2[drop+1, :] .+= e1
+        y1 = _df_simult(m, Marg, O, y0, drs, ex1, iorder)
+        y2 = _df_simult(m, Marg, O, y0, drs, ex2, iorder)
+        y .+= y2[:, ml+drop+1:end] .- y1[:, ml+drop+1:end]
+    end
+    y ./ replic
 end
 
 # ---------------------------------------------------------------------------------------------------- forecasts.run
@@ -247,6 +291,13 @@ function _register_dynare_functions!()
         ws = _pfo_ws(I)
         M, O, dr = _df_struct(a, 1, "simult_", "M_"), _df_struct(a, 2, "simult_", "options_"), _df_struct(a, 4, "simult_", "dr")
         ret(_df_simult(ws.model, M, O, a[3], dr, Matrix{Float64}(farr(a[5])), Int(scalar(a[6], "iorder"))))
+    end
+    bi!("irf") do I, a, nout
+        length(a) == 8 || merr("Invalid call to irf")
+        M, O, dr = _df_struct(a, 1, "irf", "M_"), _df_struct(a, 2, "irf", "options_"), _df_struct(a, 3, "irf", "dr")
+        k = [Int(scalar(a[i], s)) for (i, s) in ((5, "long"), (6, "drop"), (7, "replic"), (8, "iorder"))]
+        draw(r, c) = (x = BUILTINS["randn"](I, Any[Float64(r), Float64(c)], 1); Matrix{Float64}(farr(x isa Vector{Any} ? x[1] : x)))
+        ret(_df_irf(_pfo_ws(I).model, M, O, dr, a[4], k..., draw))
     end
     bi!("sample_hp_filter") do I, a, nout
         _nargs(a, 1, 2, "sample_hp_filter")
