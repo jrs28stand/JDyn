@@ -1,5 +1,4 @@
 AIM_first_order_solver
-A_times_B_kronecker_C
 AnalyseComputationalEnvironment
 CheckPath
 Contents
@@ -62,10 +61,6 @@ backward_model.simul_static_model
 backward_model_forecast
 backward_model_irf
 beta_specification
-betacdf
-betainv
-betapdf
-betarnd
 bfgsi1
 bgp.write
 buildGmatrix
@@ -80,7 +75,6 @@ bvar.forecast
 bvar.graph_init
 bvar.irf
 bvar.toolbox
-bvncdf
 calibrate_mh_scale_parameter
 calibrateresiduals
 cartesian_product_of_sets
@@ -114,8 +108,6 @@ checkdatabase
 checkdatabaseforinversion
 checkoptioncompatibility
 cherrypick
-chi2cdf
-chi2inv
 chol_SE
 clean_current_folder
 clean_files_for_second_type_of_mex
@@ -141,9 +133,7 @@ cmaes
 collapse_figures_in_tabgroup
 collect_latex_files
 colorspace
-columns
 common_parsing
-common_size
 common_strings_in_cell_arrays
 compare_vectors
 computeDLIK
@@ -166,11 +156,9 @@ conditional_variance_decomposition
 conditional_variance_decomposition_ME_mc_analysis
 conditional_variance_decomposition_mc_analysis
 construct_simulation_dseries
-contains
 controlled_paths_by_period
 controlled_paths_substitute_stacked_jacobian
 convert_mdbnomics
-corr
 correlation_mc_analysis
 covariance_mc_analysis
 create_dir
@@ -188,7 +176,6 @@ csolve
 cubature_with_gaussian_weight
 cumprodnan
 cumsumnan
-cycle_reduction
 dassert
 data2txt
 datatomfile
@@ -211,7 +198,6 @@ describe_missing_data
 descriptive_statistics
 dime
 disc_riccati_fast
-disclyap_fast
 discretionary_policy
 discretionary_policy_1
 discretionary_policy_engine
@@ -318,7 +304,6 @@ exactstrrep
 exclusions
 execute_prior_posterior_function
 expand_group
-exprnd
 extended_path
 extended_path_core
 extended_path_homotopy
@@ -359,19 +344,7 @@ formdata
 freq2string
 from
 fwriten
-gamcdf
-gaminv
 gamma_specification
-gampdf
-gamrnd
-gamrnd.ahrens_dieter
-gamrnd.berman
-gamrnd.best_1978
-gamrnd.best_1983
-gamrnd.cheng
-gamrnd.johnk
-gamrnd.knuth
-gamrnd.weibull_rejection
 gauss_hermite_weights_and_nodes
 gauss_legendre_weights_and_nodes
 gauss_newton
@@ -383,7 +356,6 @@ gaussian_mixture_densities
 gaussian_mixture_filter
 gaussian_mixture_filter_bank
 generate_trace_plots
-gensylv
 gensylv_fp
 getEquationsByTags
 getIrfShocksIndx
@@ -591,7 +563,6 @@ isprior
 isquare
 isquarterly
 issmc
-issquare
 isstringdate
 issubperiod
 isvalidday
@@ -613,7 +584,6 @@ kalman_smoother_pruned_skewed
 kalman_transition_matrix
 kernel_density_estimate
 kitagawa
-kurtosis
 lagged
 lin_solve
 linear_perfect_foresight_problem
@@ -633,9 +603,7 @@ load_mat_file_data
 load_mat_file_data_legacy
 load_xls_file_data
 loadjson_
-local_state_space_iteration_2
 log_variable
-logarithmic_reduction
 logsumexp
 long_run_variance
 longyearsince
@@ -669,7 +637,6 @@ missing_DiffuseKalmanSmootherH1_Z
 missing_DiffuseKalmanSmootherH3_Z
 missing_observations_kalman_filter
 missing_observations_kalman_filter_d
-mjdgges
 mode_and_variance_to_mean
 mode_check
 model_comparison
@@ -715,15 +682,12 @@ multivariate_normal_pdf
 multivariate_sample_autocovariance
 multivariate_smooth_resampling
 multivariate_student_pdf
-mvncdf
-mvtcdfqmc
 mydelete
 name2index
 name2tex
 nanautocovariance
 nancovariance
 nandemean
-nanmean
 nanmoments
 nanvariance
 ndim
@@ -732,10 +696,6 @@ newrat
 newton_solve
 non_linear_dsge_likelihood
 nonlinear_kalman_filter
-normcdf
-norminv
-normpdf
-num_procs
 numgrad2
 numgrad3
 numgrad3_
@@ -813,8 +773,6 @@ pac.print
 pac.update.equation
 pac.update.expectation
 pac.update.parameters
-pagemldivide
-pagemtimes
 parse_ols_style_equation
 penalty_objective_function
 perfect_foresight_mcp_problem
@@ -881,7 +839,6 @@ qmc_scrambled
 qmc_sequence
 qr2
 quadratic_matrix_equation_solver
-quantile
 quarterly2annual
 raftery_lewis
 rand_inverse_wishart
@@ -911,7 +868,6 @@ rewrite_aux_variable
 rewrite_equation_with_tables
 rotated_slice_sampler
 row_header_width
-rows
 rplot
 run_unit_tests
 run_unit_tests_in_directory
@@ -966,7 +922,6 @@ setup_integration_nodes
 setup_parallel_execution
 setup_stochastic_perfect_foresight_model_solver
 setup_time_recursive_block_simul
-shiftS
 shock_decomposition
 shock_decomposition_backward
 sim1
@@ -988,7 +943,6 @@ simult
 simult_
 simult_varexo_det
 size_of_the_reduced_form_model
-skewness
 skipline
 slaveParallel
 slice_sampler
@@ -1005,14 +959,9 @@ solve_stochastic_perfect_foresight_model_1
 solve_two_boundaries_lbj
 solve_two_boundaries_stacked
 solvopt
-sparse_hessian_times_B_kronecker_C
 spherical_radial_sigma_points
-splitlines
 squeeze_shock_decomposition
 static_model_inversion
-stdnormal_cdf
-stdnormal_inv
-stdnormal_pdf
 steady
 steady_state_kalman_gain
 step_length_correction
@@ -1022,7 +971,6 @@ storeGlobalVars
 store_smoother_results
 string2date
 string2freq
-struct2array
 struct2dseries
 struct2local
 subst_auxvar
@@ -1041,7 +989,6 @@ trace_plot_dime
 traditional_resampling
 trust_region
 tune_mcmc_mh_jscale_wrapper
-tvncdf
 uniform_specification
 univariate_computeDLIK
 univariate_computeDstate
@@ -1064,7 +1011,6 @@ var_sample_moments
 variance_decomposition_ME_mc_analysis
 variance_decomposition_mc_analysis
 varlist_indices
-vec
 ver_greater_than
 ver_greater_than_equal
 ver_less_than
@@ -1072,9 +1018,6 @@ wait_bar.close
 wait_bar.multi
 wait_bar.run
 warning_config
-wblcdf
-wblinv
-wblrnd
 weeksince
 weibull_specification
 writeVarExpectationFunction

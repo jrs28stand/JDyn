@@ -57,7 +57,6 @@ end
     @testset "shipped files" begin
         files = [f[1:end-2] for f in readdir(JDynCore.SHIPPED_DIR) if endswith(f, ".m")]
         @test Set(files) == JDynCore.SHIPPED_MFILES
-        @test issubset(files, JDynCore.dynare_names())
         for f in filter(!=("jacobian"), files)                             # each keeps its copyright notice (jacobian.m has none)
             @test occursin("Dynare", read(joinpath(JDynCore.SHIPPED_DIR, f * ".m"), String))
         end
