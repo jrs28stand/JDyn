@@ -1,9 +1,0 @@
-{"steady_state_model": [{"lhs": "kss", "rhs":"((1/BETA-1+DELTAK)/ALPHA)^(1/(ALPHA-1))"}
-,{"lhs": "css", "rhs":"kss*(-DELTAK)+kss^ALPHA"}
-,{"lhs": "iss", "rhs":"DELTAK*kss"}
-,{"lhs": "k", "rhs":"log(kss)"}
-,{"lhs": "c", "rhs":"log(css)"}
-,{"lhs": "i", "rhs":"log(iss)"}
-,{"lhs": "lambdak", "rhs":"0"}
-,{"lhs": "a", "rhs":"0"}
-]}
