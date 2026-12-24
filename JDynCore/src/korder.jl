@@ -328,6 +328,16 @@ function k_order_welfare(m::Model; order=nothing, ys=nothing, params=nothing, pr
     U = objective_value(po, ys, params)
     dr = Int32.(order_var .- 1)
     klib = _korder_active()
+    # the planner objective and a k_order_welfare(...) line of one file ask for the same solve
+    ckey = (:welfare, klib == _korder_ref_lib[] && klib != C_NULL, replicate_dynare_bugs, order, cnt, nx, qz, pruning, beta, U, ys, sigma, params, dr, nnz, rows, cols, vals, onnz, ocols, ovals)
+    chash = hash(ckey)
+    cached = lock(_korder_lock) do
+        for (hh, k, r) in _KORDER_CACHE
+            hh == chash && isequal(k, ckey) && return r
+        end
+        nothing
+    end
+    cached === nothing || return Dict{String,Matrix{Float64}}(k => copy(v) for (k, v) in cached)
     call(sort_keys) = lock(_korder_lock) do
         ccall(_ksym(:jdyn_korder_welfare, klib), Ptr{Cvoid},
               (Cint, Cint, Cint, Cint, Cint, Cint, Cint, Ptr{Float64}, Ptr{Float64}, Ptr{Float64}, Ptr{Cint},
@@ -359,6 +369,10 @@ function k_order_welfare(m::Model; order=nothing, ys=nothing, params=nothing, pr
             a = Matrix{Float64}(undef, nr[], nc[])
             ccall(_ksym(:jdyn_korder_copy, klib), Cvoid, (Ptr{Cvoid}, Cstring, Ptr{Float64}), h, "W_$i", a)
             out["W_$i"] = a
+        end
+        lock(_korder_lock) do
+            length(_KORDER_CACHE) >= _KORDER_CACHE_MAX && popfirst!(_KORDER_CACHE)
+            push!(_KORDER_CACHE, (chash, deepcopy(ckey), Dict{String,Any}(k => copy(v) for (k, v) in out)))
         end
         return out
     finally

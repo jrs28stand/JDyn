@@ -200,7 +200,7 @@ from Octave mode in the last digits where a formula was regrouped; Octave mode k
 
 ## Tried and left
 
-- KLU instead of UMFPACK for the perfect foresight systems: slower on the large models.
+- KLU instead of UMFPACK for the perfect foresight systems: no gain overall.
 - The k-order library (Dynare's C++ code): its time is the computation itself. Two threads help from order 6 (4.2 instead of 5.4 s at order 7) and cost time below.
 - `decision_rules/first_order/walsh` (14.7 s): 700 cycle reductions with 180 variables; the time is OpenBLAS.
 - Estimation with analytic derivatives: spread evenly over many small products.
