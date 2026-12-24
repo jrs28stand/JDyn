@@ -1113,6 +1113,7 @@ function _store_pf!(ws, r)
     ds.homotopy_iterations = Float64(r.homotopy_iterations)
     _pf_store_sims!(ds, merge(Dict{String,Any}(k => v for (k, v) in r.info if k in ("sim1", "sim2")),
                              Dict{String,Any}("linearization" => r.homotopy_linearization, "marginal" => r.homotopy_marginal_linearization)))
+    (bs = get(r.info, "block_status", nothing)) === nothing || (ds.block = bs)            # model(block): per_block_status
     oo.deterministic_simulation = ds
     # perfect_foresight_solver.m: the terminal steady state recomputed by the homotopy (endval_steady, ...) replaces
     # oo_.steady_state; with the linearization fallback it is the last column of the extrapolated paths

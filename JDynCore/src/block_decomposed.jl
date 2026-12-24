@@ -255,11 +255,13 @@ function solve_block_decomposed_problem(s::PFSim, endo, exo, ss, periods)
     success = true
     log = _pf_log(s)
     s.verbose && println("MODEL SIMULATION (method=LBJ with LU solver):\n")
+    status = Tuple[]
     for blk in sort!(collect(keys(blocks)))
         b = blocks[blk]
         fh = _bd_block_function(m, blk, b, s.params, ss)
         st = b["Simulation_Type"]
         maxblkerror = 0.0
+        iter = zeros(0, 0)                                  # an evaluate block has none
         if st in (1, 2)                                     # evaluate{Forward,Backward}
             rng = st == 1 ? (lag+1:lag+periods) : (lag+periods:-1:lag+1)
             for it_ in rng
@@ -271,10 +273,10 @@ function solve_block_decomposed_problem(s::PFSim, endo, exo, ss, periods)
         elseif st in (3, 4, 6, 7)                           # solve{Forward,Backward}{Simple,Complete}
             is_forward = st == 3 || st == 6
             y_index = b["variable"][end-b["mfs"]+1:end]
-            y, T, success, maxblkerror, _ = _bd_solve_one_boundary(fh, y, x, T, y_index, periods, b["is_linear"], blk, lag, o["simul.maxit"],
+            y, T, success, maxblkerror, iter = _bd_solve_one_boundary(fh, y, x, T, y_index, periods, b["is_linear"], blk, lag, o["simul.maxit"],
                                                                    o["dynatol.f"], cutoff, o, is_forward, n, s.verbose)
         elseif st in (5, 8)                                 # solveTwoBoundaries{Simple,Complete}
-            y, T, success, maxblkerror, _ = _bd_solve_two_boundaries_lbj(fh, y, x, T, b, periods, lag, o["simul.maxit"], o["dynatol.x"], n, s.verbose, log)
+            y, T, success, maxblkerror, iter = _bd_solve_two_boundaries_lbj(fh, y, x, T, b, periods, lag, o["simul.maxit"], o["dynatol.x"], n, s.verbose, log)
         else
             throw(BytecodeError("block $blk has Simulation_Type=$st, which Dynare's solve_block_decomposed_problem.m does not know"))
         end
@@ -284,7 +286,9 @@ function solve_block_decomposed_problem(s::PFSim, endo, exo, ss, periods)
             success = false
         end
         maxerror = isnan(maxblkerror) ? maxerror : (isnan(maxerror) ? maxblkerror : max(maxblkerror, maxerror))      # MATLAB's max drops a NaN
+        push!(status, (success, Float64(maxblkerror), iter isa Integer ? Float64(iter) : iter))
         success || break
     end
+    o["_block_status"] = _bd_block_status(status, length(blocks))
     y, success, maxerror, 0
 end

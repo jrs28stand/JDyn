@@ -272,6 +272,21 @@ end
 
 # ------------------------------------------------------------------------------------------ solve_block_decomposed_problem.m
 """
+`per_block_status` of solve_block_decomposed_problem.m, which perfect_foresight_solver.m leaves in `oo_.deterministic_simulation.block`: a 1 x
+`nblocks` struct array. Dynare creates it with the field `iterations` and then assigns `iter`, so both are there and the first stays empty;
+a block the loop did not reach has every field empty.
+"""
+function _bd_block_status(done::Vector{<:Tuple}, nblocks::Int)
+    none = zeros(0, 0)
+    items = MStruct[]
+    for k in 1:nblocks
+        success, err, iter = k <= length(done) ? done[k] : (none, none, none)
+        push!(items, MStruct(["success" => success, "error" => err, "iterations" => none, "iter" => iter]))
+    end
+    _sarray(["success", "error", "iterations", "iter"], items, (1, nblocks))
+end
+
+"""
 solve_block_decomposed_problem.m without the bytecode option: block after block (see the header). `endo` is
 `endo_nbr x (lag + periods + lead)`, `exo` `exo_nbr x (lag + periods + lead)`. Returns `(endo, success, maxerror, iterations)`.
 """
@@ -297,10 +312,12 @@ function solve_block_decomposed_problem_mfile(s::PFSim, endo, exo, ss, periods)
     solve_tolx = Float64(solver_option(m, "solve_tolx", eps(Float64)^(2 / 3)))
     s.verbose && println("MODEL SIMULATION (method=", algo == 0 ? "Sparse LU on stacked system, using mldivide" : algo in (1, 6) ? "LBJ with LU solver" :
                          algo == 4 ? "Sparse LU solver with optimal path length on stacked system" : "Solver from solve_algo option on stacked system", "):\n")
+    status = Tuple[]
     for blk in sort!(collect(keys(B.blocks)))
         b = B.blocks[blk]
         st = b["Simulation_Type"]
         maxblkerror = 0.0
+        iter = zeros(0, 0)                                  # an evaluate block has none
         if st in (1, 2)                                     # evaluate{Forward,Backward}
             fh = _bd_mfile_function(B, blk, s.params, ss)
             rng = st == 1 ? (lag+1:lag+periods) : (lag+periods:-1:lag+1)
@@ -315,15 +332,15 @@ function solve_block_decomposed_problem_mfile(s::PFSim, endo, exo, ss, periods)
             fh = _bd_mfile_function(B, blk, s.params, ss)
             is_forward = st == 3 || st == 6
             y_index = b["variable"][end-b["mfs"]+1:end]
-            y, T, success, maxblkerror, _ = _bd_solve_one_boundary(fh, y, x, T, y_index, periods, get(b, "is_linear", false), blk, lag, o["simul.maxit"],
+            y, T, success, maxblkerror, iter = _bd_solve_one_boundary(fh, y, x, T, y_index, periods, get(b, "is_linear", false), blk, lag, o["simul.maxit"],
                                                                    o["dynatol.f"], cutoff, o, is_forward, n, verbose; algo=algo, solve_tolx=solve_tolx)
         elseif st in (5, 8)                                 # solveTwoBoundaries{Simple,Complete}
             if algo in (1, 6)
                 fh = _bd_mfile_function(B, blk, s.params, ss; dense=true)
-                y, T, success, maxblkerror, _ = _bd_solve_two_boundaries_lbj(fh, y, x, T, b, periods, lag, o["simul.maxit"], o["dynatol.x"], n, verbose, log)
+                y, T, success, maxblkerror, iter = _bd_solve_two_boundaries_lbj(fh, y, x, T, b, periods, lag, o["simul.maxit"], o["dynatol.x"], n, verbose, log)
             else
                 algo == 7 && throw(PerfectForesightError("Unsupported stack_solve_algo value", nothing))
-                y, T, success, maxblkerror, _ = _bd_solve_two_boundaries_stacked(B, y, x, s.params, ss, T, blk, cutoff, o, periods, lag, lead, solve_tolx, verbose, log)
+                y, T, success, maxblkerror, iter = _bd_solve_two_boundaries_stacked(B, y, x, s.params, ss, T, blk, cutoff, o, periods, lag, lead, solve_tolx, verbose, log)
             end
         else
             throw(PerfectForesightError("block $blk has Simulation_Type=$st, which Dynare's solve_block_decomposed_problem.m does not know", nothing))
@@ -334,7 +351,9 @@ function solve_block_decomposed_problem_mfile(s::PFSim, endo, exo, ss, periods)
             success = false
         end
         maxerror = isnan(maxblkerror) ? maxerror : (isnan(maxerror) ? maxblkerror : max(maxblkerror, maxerror))      # MATLAB's max drops a NaN
+        push!(status, (success, Float64(maxblkerror), iter isa Integer ? Float64(iter) : iter))
         success || break
     end
+    o["_block_status"] = _bd_block_status(status, length(B.blocks))
     y, success, maxerror, 0
 end

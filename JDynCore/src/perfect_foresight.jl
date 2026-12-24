@@ -2326,6 +2326,7 @@ function _pf_homotopy(s::PFSim, max_share, shareorig, endoorig, exoorig, endobas
         end
         ok, endo, exo, ss, xss, cps = _pf_scenario(s, new_share, shareorig, endoorig, exoorig, endobase, exobase, recompute, endo, ss, xss, periods; exo_cur=exo)
         success = false
+        delete!(s.o, "_block_status")           # per_block_status = [] unless this step's solve gives one
         if ok
             if completed == 0 && !(iteration == 1 && new_share == shareorig)
                 # guess: the terminal steady state (the base scenario for models without leads)
@@ -2398,11 +2399,13 @@ function _pf_solve(s::PFSim, periods::Int)
     # first raw simulation of the previous information period
     shareorig0, endoorig0, exoorig0 = _pf_prev_start(s, :sim1, exoorig, exobase, lag, periods)
     completed, endo, exo, ss, xss, iteration, maxerror, solver_iter = _pf_homotopy(s, max_share, shareorig0, endoorig0 === nothing ? endoorig : endoorig0, exoorig0 === nothing ? exoorig : exoorig0, endobase, exobase, recompute, periods)
+    # oo_.deterministic_simulation.block is that of the homotopy loop's last solve (the extra simulation of the marginal linearization has none)
+    block_status = pop!(o, "_block_status", nothing)
     # oo_.exo_simul is left as perfect_foresight_setup built it unless the simulation fails
     cpa = _pf_cp_active(s.cp)
     out = Dict{String,Any}("endo" => endo, "exo" => cpa ? exo : exoorig, "cp" => cpa, "ss" => s.ss, "xss" => s.xss, "status" => false, "linearization" => false,
                            "marginal" => false, "share" => completed, "homotopy_iterations" => iteration, "iterations" => solver_iter,
-                           "recompute" => recompute)
+                           "recompute" => recompute, "block_status" => block_status)
     marg = o["simul.homotopy_marginal_linearization_fallback"]
     if completed == 1
         out["status"] = true
@@ -2736,7 +2739,7 @@ function perfect_foresight(m::Model; periods=nothing, params=nothing, exo=nothin
         out["solver"] = sim.solver
         ss0, xss0 = ws.ss0, ws.xss0
     end
-    info = Dict{String,Any}(k => out[k] for k in ("solves", "shocks_info", "terminal_info", "recompute", "sim1", "sim2") if haskey(out, k))
+    info = Dict{String,Any}(k => out[k] for k in ("solves", "shocks_info", "terminal_info", "recompute", "sim1", "sim2", "block_status") if haskey(out, k))
     info["tolf"] = o["dynatol.f"]
     res = PerfectForesightResult(out["endo"], Matrix{Float64}(permutedims(out["exo"])), Int(something(out["iterations"], 0)),
                                  Float64(out["maxerror"]), out["status"] === true, copy(m.endo_names), copy(m.exo_names), T, lag, lead,
