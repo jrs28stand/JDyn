@@ -568,6 +568,9 @@ Places where Dynare 7.2's behaviour has no corrected counterpart to choose with 
 does and warns. Listed in the README. Each `(id, what Dynare does, what JDyn does, files)`.
 """
 const DYNARE_NOTES = Tuple{String,String,String,String}[
+    ("korder-fortran-memory-leak", "`local_state_space_iteration_3`, `local_state_space_iteration_k`, `k_order_simul`, `k_order_mean` and `folded_to_unfolded_dr` allocate tensors through pointers and never free them: every call (a likelihood evaluation of a nonlinear filter at order 3 or more makes one per period) leaves the memory behind.",
+        "frees them at the end of each call (deps/korder/free_tensors.patch, applied by build_mex.sh); the numbers are bit for bit the same",
+        "mex/sources/local_state_space_iterations, k_order_simul, k_order_mean, folded_to_unfolded_dr, libkordersim/simulation.f08"),
     ("tune-jscale-student", "`mh_tune_jscale` with `options_.posterior_sampler_options.rwmh.proposal_distribution = 'rand_multivariate_student'` set by a MATLAB line: calibrate_mh_scale_parameter.m compares the two names with `==` and stops with \"nonconformant arguments (op1 is 1x25, op2 is 1x24)\". With the proposal set by `posterior_sampler_options=(...)` it runs, tuning the scale with the Gaussian proposal.",
         "as Dynare: refuses the MATLAB line with mh_tune_jscale; with the estimation option it tunes with the Gaussian proposal and warns",
         "estimation/calibrate_mh_scale_parameter.m:75-78"),
