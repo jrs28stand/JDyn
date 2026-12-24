@@ -222,18 +222,20 @@ MATLAB helper functions with Julia code when wanted.
 
 ### Data files and `data(...)`: where JDyn differs from Dynare
 
-- **Spreadsheets (`.xlsx`).** JDyn opens `.xlsx` files with [XLSX.jl](https://github.com/felipenoris/XLSX.jl) (a dependency of
-  JDynCore, compat `0.13.5`, which brings ZipArchives, XML and a few small packages; no Python or Java), and applies Dynare's
-  `load_xls_file_data.m` with Octave's `xlsread` on top of the cells it returns (`JDynCore/src/xlsx.jl`): numeric cells are
-  read as the stored doubles, empty cells are NaN, and the first column holds the dates if it contains text, the first row the
-  names (else `Variable_i`); `xls_sheet` (number or name) and `xls_range` (e.g. `a1:b54`) are honoured. Date- or time-typed
-  cells, unknown sheets, bad ranges and unreadable files are refused with a message; boolean cells are ignored. The values
-  and refusals are those of the reader JDyn used before XLSX.jl (a hand-written zip/XML reader, now removed), checked on every
-  sheet of the repository's spreadsheets (`test/data/datainputs/xlsx_old_reader.tsv`, bit for bit). The old binary `.xls`
-  (BIFF) format is refused ("not supported"), as in pydyn and Octave's io package: no maintained pure-Julia reader exists
-  (ExcelReaders.jl and ExcelFiles.jl call Python's xlrd, Taro.jl calls Java), and JDyn adds no Python or Java bridge; save the
-  file as `.xlsx`. `dseries('x.xlsx')` reads the first sheet whole. XLSX.jl and its dependencies add about 1 s to the first load
-  of a session that has to load them (`using XLSX`: 1.0 s with a warm precompile cache, measured once).
+- **Spreadsheets (`.xlsx`).** JDyn reads the cells of an `.xlsx` file itself (`JDynCore/src/xlsx_cells.jl`: a zip archive of XML
+  files, unpacked with zlib) and applies Dynare's `load_xls_file_data.m` with Octave's `xlsread` on top of them
+  (`JDynCore/src/xlsx.jl`): numeric cells are read as the stored doubles, empty cells are NaN, and the first column holds the dates
+  if it contains text, the first row the names (else `Variable_i`); `xls_sheet` (number or name) and `xls_range` (e.g. `a1:b54`)
+  are honoured. Date- or time-typed cells, unknown sheets, bad ranges and unreadable files are refused with a message; boolean
+  cells are ignored. A workbook the reader does not understand is opened with [XLSX.jl](https://github.com/felipenoris/XLSX.jl).
+  The two agree on the 349 sheets of 161 workbooks (JDyn's, XLSX.jl's own tests, and files written by Excel, LibreOffice and
+  openpyxl); `test/test_file_readers.jl` repeats the comparison. XLSX.jl is not used first because a package loaded during a run
+  makes Julia discard thousands of JDyn's compiled methods: the run then takes up to a minute longer. The old binary `.xls`
+  (BIFF) format is refused ("not supported"), as in pydyn and Octave's io package; save the file as `.xlsx`.
+  `dseries('x.xlsx')` reads the first sheet whole.
+- **MAT-files.** JDyn reads levels 5 and 7 (MATLAB's default) itself and version 7.3 through the HDF5 library; files of version 4
+  and files that hold MATLAB's own objects (string, datetime, table, classdef) are read by MAT.jl. The first file of that kind makes
+  the run slower for the same reason as above. A function handle in a file is read as the struct that describes it and cannot be called.
 - **`data(series=...)` together with the `datafile` option.** Dynare 7.2 silently uses the datafile and ignores the series.
   JDyn refuses this combination by default (an option is never silently ignored); in Octave mode (`JDYN_OCTAVE_EXACT=1`, the
   testing standard) it reproduces Dynare's behaviour, with a warning.
@@ -288,7 +290,7 @@ algorithm in an approved equivalent implementation and says so once per run, or 
 | `lik_init=4` | MatrixEquations.jl `ared` | SLICOT `SB02OD` (`kalman_steady_state.mex`): same Riccati equation, extended pencil and ordered generalised Schur form; the likelihood agrees to about 1e-12 |
 | `simul.robust_lin_solve` Krylov steps | JDyn's own BiCGStab and GMRES loops, unpreconditioned, tolerance 1e-6, Octave's iteration caps | Octave's `bicgstab.m`, `gmres.m` |
 | `stack_solve_algo=2/3`, `incomplete_lu` (type `ilutp` or `crout`) | UMFPACK LU with the entries of L and U below `droptol` dropped (`ilu0`: JDyn's own ILU(0)) | Octave's `ilu` |
-| unseeded gamma, beta, inverse gamma and Weibull prior draws | Distributions.jl's samplers | Octave's `gamrnd`, `betarnd`, `wblrnd`, whose generator Dynare does not seed: Dynare's own runs are not reproducible either |
+| unseeded gamma, beta, inverse gamma and Weibull prior draws | the algorithms of Distributions.jl's samplers, bit for bit | Octave's `gamrnd`, `betarnd`, `wblrnd`, whose generator Dynare does not seed: Dynare's own runs are not reproducible either |
 | `hp_filter` (`sample_hp_filter.m`) | dense LU | banded Cholesky (`dpbtrf`) |
 | Gauss-Hermite nodes (stochastic extended path) | LAPACK MRRR for the tridiagonal Jacobi matrix | `eig` of the full matrix (`dsyev`) |
 

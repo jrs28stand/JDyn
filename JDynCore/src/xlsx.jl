@@ -1,13 +1,13 @@
 # Spreadsheet data files (.xlsx): Dynare's dseries/src/read/load_xls_file_data.m with the part of Octave's io-package xlsread that it
-# uses. The workbook is opened with XLSX.jl (zip, workbook and cell parsing); what is left here is xlsread's selection of the cells
-# (sheet by number or name, range) and load_xls_file_data's reading of the layout. Port of pydyn/xlsread.py.
+# uses. The cells are read by xlsx_cells.jl, or by XLSX.jl where that does not understand the workbook; what is left here is xlsread's selection
+# of the cells (sheet by number or name, range) and load_xls_file_data's reading of the layout. Port of pydyn/xlsread.py.
 #
 # xlsread(file, sheet, range) returns `num` (the smallest rectangle holding the numeric cells of the range, other cells NaN) and
 # `txt` (the text cells, in a rectangle anchored at the top left of the range and as large as the text). load_xls_file_data then
 # decides from the shape of `txt` whether the first column holds dates and the first row names. Old binary .xls files are not read
 # (Octave's io package does not read them either: "XLS files not supported with Octave! Please use XLSX instead.").
 
-# XLSX.jl is loaded by the first model that reads a spreadsheet. Its versions from 0.11 on load Colors.jl and FixedPointNumbers.jl, whose
+# XLSX.jl is loaded by the first spreadsheet that needs it. Its versions from 0.11 on load Colors.jl and FixedPointNumbers.jl, whose
 # methods make Julia discard thousands of JDyn's compiled ones (the next model then took 40 s), so Project.toml holds it at 0.10. The functions
 # below reach it through `_XLSX[]`, in the world after the load (`Base.invokelatest` in `read_xlsx`).
 const _XLSX = Ref{Union{Module,Nothing}}(nothing)
@@ -37,10 +37,8 @@ function _range_bounds(rng::AbstractString)
     min(r1, r2), min(c1, c2), max(r1, r2), max(c1, c2)
 end
 
-"The worksheet of an opened workbook given by number (1-based) or by name."
-function _xlsx_sheet(xf, sheet)
-    XLSX = _XLSX[]::Module
-    names = XLSX.sheetnames(xf)
+"The position among `names` of the sheet given by number (1-based) or by name."
+function _xlsx_sheet(names::Vector{String}, sheet)::Int
     local idx
     if sheet === nothing || (sheet isa Real && !(sheet isa Bool)) || (sheet isa AbstractString && occursin(r"^\s*[0-9]+\s*$", sheet))
         k = sheet === nothing ? 1 : sheet isa AbstractString ? parse(Int, strip(sheet)) : Int(round(sheet))
@@ -51,14 +49,14 @@ function _xlsx_sheet(xf, sheet)
         idx = findfirst(==(nm), names)
         idx === nothing && throw(XlsxError("xls_sheet $(repr(nm)) is not a sheet of the file (sheets: $names)"))
     end
-    xf[names[idx]]
+    idx
 end
 
 """
 The cells of a worksheet as (row, column, value) with value a Float64 (numeric cell), a String (text cell) or `nothing` (an empty
 cell, a boolean). Date and time cells are refused. A cell with an error value counts as text (Octave's xlsread puts it in `txt`).
 """
-function _xlsx_cells(ws)
+function _xlsx_jl_cells(ws)
     XLSX = _XLSX[]::Module
     cells = Tuple{Int,Int,Union{Float64,String,Nothing}}[]
     for row in XLSX.eachrow(ws)
@@ -84,6 +82,24 @@ function _xlsx_cells(ws)
     cells
 end
 
+function _xlsx_jl_cells(path::AbstractString, sheet)
+    _load_xlsx!()
+    xf = try
+        Base.invokelatest(_XLSX[].readxlsx, path)
+    catch e
+        e isa InterruptException && rethrow()
+        throw(XlsxError("$path is not a readable xlsx file ($(first(split(sprint(showerror, e), '\n'))))"))
+    end
+    try
+        names = String.(Base.invokelatest(_XLSX[].sheetnames, xf))
+        Base.invokelatest(_xlsx_jl_cells, Base.invokelatest(getindex, xf, names[_xlsx_sheet(names, sheet)]))
+    catch e
+        e isa XlsxError && rethrow()
+        e isa InterruptException && rethrow()
+        throw(XlsxError("the xlsx file is damaged ($(first(split(sprint(showerror, e), '\n'))))"))
+    end
+end
+
 """
     read_xlsx(path, sheet=nothing, range=nothing) -> (names, data, init)
 
@@ -93,19 +109,12 @@ pair (`nothing`: the data have no dates; Dynare then counts from 1Y).
 function read_xlsx(path::AbstractString, sheet=nothing, rng=nothing)
     lowercase(splitext(path)[2]) == ".xls" && throw(XlsxError("XLS files are not supported (as in Octave): use XLSX"))
     isfile(path) || throw(XlsxError("$path not found"))
-    _load_xlsx!()
-    xf = try
-        Base.invokelatest(_XLSX[].readxlsx, path)
-    catch e
-        e isa InterruptException && rethrow()
-        throw(XlsxError("$path is not a readable xlsx file ($(first(split(sprint(showerror, e), '\n'))))"))
-    end
     cells = try
-        Base.invokelatest(_xlsx_cells, Base.invokelatest(_xlsx_sheet, xf, sheet))
+        B = _xlsx_book(path)
+        _xlsx_cells(B, _xlsx_sheet(B.names, sheet))
     catch e
-        e isa XlsxError && rethrow()
-        e isa InterruptException && rethrow()
-        throw(XlsxError("the xlsx file is damaged ($(first(split(sprint(showerror, e), '\n'))))"))
+        e isa Union{XlsxError,InterruptException} && rethrow()
+        _xlsx_jl_cells(path, sheet)                    # a workbook that JDyn's own reader (xlsx_cells.jl) does not understand
     end
     if rng === nothing || isempty(strip(strip(String(rng)), ['\'', '"']))
         isempty(cells) && return String[], zeros(0, 0), nothing

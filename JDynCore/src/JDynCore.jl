@@ -18,13 +18,14 @@ using Printf
 using Logging
 using Random
 import JSON
-import Zlib_jll
+import Zlib_jll, Libdl
 import TOML
 import Artifacts
 import NLsolve
 import SpecialFunctions
 import FFTW
-# Distributions, MatrixEquations, MAT and XLSX are loaded by the first model that needs them (src/replay.jl, estimation.jl, matv5.jl, xlsx.jl)
+# MatrixEquations, MAT and XLSX are loaded by the first model that needs them (estimation.jl, matv5.jl, xlsx.jl). That is rare on purpose: a package
+# loaded during a run adds methods to Base's functions, and Julia then throws away the compiled code of thousands of JDyn's
 
 include("gc_policy.jl")
 include("glibc_math.jl")
@@ -32,6 +33,7 @@ include("dynare_bugs.jl")
 include("dynare_errors.jl")
 include("repeated_draws.jl")
 include("matv5.jl")
+include("matv73.jl")
 include("matlab/values.jl")
 include("matlab/parser.jl")
 include("matlab/builtins.jl")
@@ -87,6 +89,7 @@ include("nonlinear_filters.jl")
 include("nonlinear_filters_corrected.jl")
 include("nonlinear_mex_functions.jl")
 include("xlsx.jl")
+include("xlsx_cells.jl")
 include("estimation.jl")
 include("gmhmaxlik.jl")
 include("nonlinear_estimation.jl")

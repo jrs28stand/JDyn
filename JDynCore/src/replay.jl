@@ -85,30 +85,60 @@ end
 
 # Unseeded gamma / beta / inverse gamma / Weibull draws (SMC's initial draws, prior_function, identification's prior_mc, the prior command):
 # Dynare calls Octave's gamrnd / betarnd / wblrnd (randg, rande), whose streams it never seeds, so no run of Dynare can be replayed (without a
-# recording, src/replay.jl); JDyn draws with Distributions.jl's samplers (approved equivalent, audit row 160: the same distributions), and says
+# recording, src/replay.jl); JDyn draws with the algorithms of Distributions.jl's samplers (approved equivalent, audit row 160: the same distributions), and says
 # so once per run.
 const _UNSEEDED_DRAWS_WARNED = Ref(false)
 function _unseeded_draws_notice()
     _UNSEEDED_DRAWS_WARNED[] && return
     _UNSEEDED_DRAWS_WARNED[] = true
-    @warn "gamma, beta, inverse gamma and Weibull draws are made with Distributions.jl's samplers: Dynare uses Octave's gamrnd, betarnd and wblrnd (randg, rande), whose generator it does not seed, so its draws cannot be reproduced either; the distribution is the same, the numbers are not Dynare's (replay a recording of Octave's draws, src/replay.jl, to reproduce a run)"
+    @warn "gamma, beta, inverse gamma and Weibull draws are made with the algorithms of Distributions.jl's samplers: Dynare uses Octave's gamrnd, betarnd and wblrnd (randg, rande), whose generator it does not seed, so its draws cannot be reproduced either; the distribution is the same, the numbers are not Dynare's (replay a recording of Octave's draws, src/replay.jl, to reproduce a run)"
     nothing
 end
-# Distributions.jl takes 0.4 seconds to load and only these draws need it: it is loaded by the first of them. The samplers are then compiled
-# with its types known; a call goes through `invokelatest`, in the world after the load.
-const _SAMPLERS = Ref{Union{Nothing,NamedTuple{(:gamma, :beta, :weibull, :exponential),NTuple{4,Function}}}}(nothing)
-function _samplers()
-    s = _SAMPLERS[]
-    s === nothing || return s
-    D = Base.require(@__MODULE__, :Distributions)
-    of(f) = Base.invokelatest(getproperty, D, f)
-    mk(T, args) = Core.eval(@__MODULE__, :((rng, $(args...)) -> rand(rng, $(of(T))($(args...)))))
-    _SAMPLERS[] = (gamma=mk(:Gamma, (:a, :b)), beta=mk(:Beta, (:a, :b)), weibull=mk(:Weibull, (:a, :b)), exponential=mk(:Exponential, (:a,)))
+# The algorithms are those of Distributions.jl 0.25 (samplers/gamma.jl, beta.jl; MIT licence), which give its numbers bit for bit. The package
+# itself is not loaded: its dependencies add methods to Base's functions, on which Julia throws away about 20,000 of JDyn's compiled methods.
+"A gamma number of shape `a` and scale 1 (Marsaglia and Tsang, 2000)."
+function _gamma_sample(rng, a::Float64)::Float64
+    a == 1.0 && return randexp(rng)
+    if a < 1.0                                         # a draw of shape a + 1, scaled down
+        x = _gamma_sample(rng, a + 1.0)
+        return x * exp(-inv(a) * randexp(rng))
+    end
+    d = a - 1 // 3
+    c = inv(3 * sqrt(d))
+    while true
+        x = randn(rng)
+        cv = 1 + c * x
+        while cv <= 0.0
+            x = randn(rng)
+            cv = 1 + c * x
+        end
+        v = cv^3
+        u = rand(rng)
+        xsq = x^2
+        (u < 1 - 0.0331 * xsq^2 || log(u) < xsq / 2 + d * (log(v) - v + 1)) && return v * d
+    end
 end
-_gamma_draw(rng, a::Real) = (_unseeded_draws_notice(); Base.invokelatest(_samplers().gamma, rng, Float64(a), 1.0)::Float64)
-_beta_draw(rng, a::Real, b::Real) = (_unseeded_draws_notice(); Base.invokelatest(_samplers().beta, rng, Float64(a), Float64(b))::Float64)
-_weibull_draw(rng, shape::Real, scale::Real) = (_unseeded_draws_notice(); Base.invokelatest(_samplers().weibull, rng, Float64(shape), Float64(scale))::Float64)
-_exponential_draw(rng) = (_unseeded_draws_notice(); Base.invokelatest(_samplers().exponential, rng, 1.0)::Float64)
+function _beta_sample(rng, a::Float64, b::Float64)::Float64
+    if a <= 1.0 && b <= 1.0                            # Joehnk's method
+        while true
+            u, v = rand(rng), rand(rng)
+            x, y = u^inv(a), v^inv(b)
+            x + y <= 1.0 || continue
+            x + y > 0 && return x / (x + y)
+            lx, ly = log(u) / a, log(v) / b
+            m = lx > ly ? lx : ly
+            lx -= m; ly -= m
+            return exp(lx - log(exp(lx) + exp(ly)))
+        end
+    end
+    g1 = _gamma_sample(rng, a)
+    g2 = _gamma_sample(rng, b)
+    g1 / (g1 + g2)
+end
+_gamma_draw(rng, a::Real) = (_unseeded_draws_notice(); _gamma_sample(rng, Float64(a)))
+_beta_draw(rng, a::Real, b::Real) = (_unseeded_draws_notice(); _beta_sample(rng, Float64(a), Float64(b)))
+_weibull_draw(rng, shape::Real, scale::Real) = (_unseeded_draws_notice(); Float64(scale) * randexp(rng)^(1 / Float64(shape)))
+_exponential_draw(rng) = (_unseeded_draws_notice(); randexp(rng))
 
 "Octave's `randg(a, sz, cls)` (`sz` `nothing` or a size tuple): the recording's numbers when one is active, else gamma numbers of a Julia generator."
 function replay_randg(a, sz=nothing, cls::String="double")

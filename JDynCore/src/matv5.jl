@@ -1,6 +1,6 @@
 # MAT-files. JDyn writes level 5 (MATLAB's and Octave's `save -v6`, uncompressed) and reads levels 5 and 7 (MATLAB's default, compressed)
-# itself; MAT.jl, which takes a quarter of a second to load and several to compile, is loaded by the first file of another kind (7.3 and 4, a
-# file with classdef objects of MATLAB's own format or function handles) or by a variable too large for level 5 (4 GB).
+# itself, and version 7.3 through the HDF5 library (matv73.jl). MAT.jl is loaded by the first file of another kind (version 4, a file with
+# objects of MATLAB's own format) or by a variable too large for level 5 (4 GB); loading it makes Julia compile much of JDyn again.
 #
 # The writer keeps the order of the variables and of the struct fields: Dynare's files of the posterior sampler (<fname>_mh<k>_blck<b>.mat,
 # <fname>_mh_history_<n>.mat, ...) are written in the order Dynare saves them. Values: Float64 / UInt32 / complex arrays and scalars, Bool, strings,
@@ -191,7 +191,9 @@ const _M5_CLASSES = Dict{Int,DataType}(6 => Float64, 7 => Float32, 8 => Int8, 9 
 mutable struct _M5In
     b::Vector{UInt8}
     at::Int                                            # position of the next byte
+    handle::Bool                                       # inside a function handle
 end
+_M5In(b, at) = _M5In(b, at, false)
 _m5_u32(s::_M5In, i::Int=s.at) = (i + 3 <= length(s.b) || throw(EOFError()); reinterpret(UInt32, view(s.b, i:i+3))[1])
 "The tag of the next element: `(type, position of its data, number of bytes)`; the position moves on to the element after it."
 function _m5_tag!(s::_M5In)
@@ -279,14 +281,18 @@ end
 "The next variable (or element of a cell or struct): `(name, value)`."
 function _m5_read(s::_M5In)::Tuple{String,Any}
     t, at, n = _m5_tag!(s)
-    t == 15 && return _m5_read(_M5In(_m5_inflate(view(s.b, at:at+n-1)), 1))
+    t == 15 && return _m5_read(_M5In(_m5_inflate(view(s.b, at:at+n-1)), 1, s.handle))
     t == 14 || error("MAT-file: unexpected element of type $t")
     n == 0 && return "", Matrix{Union{}}(undef, 0, 0)
     after = s.at
     s.at = at
     flags = _m5_next(s, UInt32)[1]
     class = Int(flags & 0xff)
-    class in (16, 17) && throw(_M5Other())
+    if class == 17                                     # an object of MATLAB's own format (string, datetime, table, classdef)
+        s.handle || throw(_M5Other())                  # in a function handle: the workspace of an anonymous function, which JDyn cannot use
+        name = _m5_text(s); s.at = after
+        return name, Dict{String,Any}()
+    end
     dims = Int.(_m5_next(s, Int32))
     name = _m5_text(s)
     v = if class == 1
@@ -299,6 +305,14 @@ function _m5_read(s::_M5In)::Tuple{String,Any}
         _m5_string(s, dims)
     elseif class == 5
         _m5_sparse(s, dims, flags)
+    elseif class == 16                                 # a function handle: a struct that describes it
+        if prod(dims) == 0
+            Array{Any}(undef, dims...)
+        else
+            was, s.handle = s.handle, true
+            h = _m5_read(s)[2]; s.handle = was
+            h
+        end
     else
         haskey(_M5_CLASSES, class) || throw(_M5Other())
         _m5_array(s, dims, flags, _M5_CLASSES[class])
@@ -324,7 +338,8 @@ function _m5_sparse(s::_M5In, dims::Vector{Int}, flags::UInt32)
     length(dims) == 2 || throw(_M5Other())
     ir, jc = Int.(_m5_next(s, Int32)) .+ 1, Int.(_m5_next(s, Int32)) .+ 1
     if flags & 0x200 != 0
-        pr = Bool[x != 0 for x in _m5_next(s, Float64)]
+        t, at, n = _m5_tag!(s)                         # one byte a value, though the element may say that it holds doubles
+        pr = Bool[x != 0 for x in (n < 8 * (jc[end] - 1) ? _m5_numbers(s.b, 2, at, n, UInt8) : _m5_numbers(s.b, t, at, n, Float64))]
     else
         pr = _m5_next(s, Float64)
         flags & 0x800 != 0 && (pr = complex.(pr, _m5_next(s, Float64)))
@@ -333,24 +348,29 @@ function _m5_sparse(s::_M5In, dims::Vector{Int}, flags::UInt32)
     SparseMatrixCSC(dims[1], dims[2], jc, ir, pr)
 end
 
+const _HDF5_SIGNATURE = UInt8[0x89, 0x48, 0x44, 0x46, 0x0d, 0x0a, 0x1a, 0x0a]
 """
     mat_read(path) -> Dict{String,Any}
 
 The variables of a MAT-file, as MAT.jl's `matread` gives them.
 """
 function mat_read(path::AbstractString)
-    b = open(io -> read(io, 128), path)
-    # level 5 or 7, little-endian, without MATLAB's own objects (the position of their data in bytes 117 to 124 is 0 or blank)
-    if length(b) == 128 && b[125:128] == [0x00, 0x01, UInt8('I'), UInt8('M')] && (all(iszero, b[117:124]) || all(==(0x20), b[117:124]))
-        try
+    b = open(io -> read(io, 520), path)
+    try
+        # level 5 or 7, little-endian; bytes 117 to 124 are the position of MATLAB's own data on objects, 0 or blank without them
+        if length(b) >= 128 && b[125:128] == [0x00, 0x01, UInt8('I'), UInt8('M')]
+            own = all(==(0x20), b[117:124]) ? 0 : Int(reinterpret(UInt64, b[117:124])[1])
             s = _M5In(read(path), 129); d = Dict{String,Any}()
             while s.at <= length(s.b)
+                if own != 0 && s.at == own + 1; _m5_tag!(s); continue; end
                 k, v = _m5_read(s); d[k] = v
             end
             return d
-        catch e
-            e isa _M5Other || rethrow()
+        elseif any(i -> length(b) >= i + 7 && b[i:i+7] == _HDF5_SIGNATURE, (513, 1))      # version 7.3
+            return _mat73_read(String(path))
         end
+    catch e
+        e isa _M5Other || rethrow()
     end
     M = _matjl()
     _from_matjl(_latest(M, :matread, path))
@@ -364,6 +384,8 @@ _from_matjl(@nospecialize(x)) = begin
     n === :MatlabStructArray && return MatSArray(copy(x.names), Array{Any}[Array{Any}(map(_from_matjl, v)) for v in x.values], x.class)
     n === :MatlabClassObject && return MatObject(Dict{String,Any}(k => _from_matjl(v) for (k, v) in x.d), x.class)
     x isa Dict{String,Any} && return Dict{String,Any}(k => _from_matjl(v) for (k, v) in x)
+    # a type of MAT.jl that behaves as a dictionary: its methods are newer than the code that runs
+    x isa AbstractDict && return Dict{String,Any}(String(k) => _from_matjl(v) for (k, v) in Base.invokelatest(collect, x)::Vector)
     x isa Array{Any} && return Array{Any}(map(_from_matjl, x))
     x
 end

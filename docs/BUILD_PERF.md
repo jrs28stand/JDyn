@@ -405,7 +405,15 @@ of Julia's own compiler (FillArrays' method of `any`, through Distributions) and
 of `convert`, through MAT); Julia compiled them again in every session. Distributions (the unseeded gamma, beta and Weibull draws), MatrixEquations (`lik_init=4`)
 and MAT are now loaded by the first model that needs them, as XLSX before. 54 invalidated methods are left, and 61 packages are loaded instead of 141.
 MAT-files of levels 5 and 7 are read and written by JDyn itself (`JDynCore/src/matv5.jl`: the reader gives what MAT.jl gives on the 1,319 files at hand, and
-Octave and scipy read what the writer writes); MAT.jl remains for level 7.3 and 4 files.
+Octave and scipy read what the writer writes); MAT.jl remains for version 4 files and MATLAB's own objects.
+
+**But a package loaded during a run costs far more than one loaded at the start.** At the start its methods are there before JDyn's compiled code is
+checked in; during a run they invalidate code that is in use. Counts of JDynCore's compiled methods thrown away: XLSX 21,700, Distributions 20,000, HDF5 10,000,
+MAT 14,000 with HDF5, MatrixEquations 6,100, HDF5_jll 0. `occbin/filter/NKM_0_std_shocks` (a 7.3 data file) went from 8 to 64 s on its first call this way, all of it
+compilation. So the common cases no longer load any of them (24 December): version 7.3 files are read through the HDF5 C library alone (`matv73.jl`),
+spreadsheets by `xlsx_cells.jl`, and the gamma, beta and Weibull samplers are in `replay.jl`, bit for bit those of Distributions.jl. Left: MatrixEquations
+(`lik_init=4`), MAT.jl and XLSX.jl for unusual files. `test/test_file_readers.jl` checks that a run loads none of them.
+A library (`*_jll`) adds no methods and is free. Any new dependency on demand should be checked with the call below.
 To list invalidations: `ccall(:jl_debug_method_invalidation, Any, (Cint,), 1)` before `using JDyn`.
 
 **No garbage collection while loading.** Everything read is compiled code that stays; the two or three collections took a quarter of the loading time. JDynStart, loaded first,
