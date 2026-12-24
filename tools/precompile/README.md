@@ -19,6 +19,7 @@ After source changes that made statements stale or added features. Build at the 
     python3 $P/add.py $D/raw $D/corpus && julia --project=. $P/encode.jl --add $D/raw .
 
 The methods of Julia's Base on its own types go to `JDynStart/src/precompile_statements.txt`: only a package without dependencies keeps their code.
+Methods that a loaded image holds inferred but not compiled get a copy in the package that lists them (`own!` in `JDynStart/src/statements.jl`).
 
 ## Making the lists again (about 2.5 hours; needs the set-up of `tools/setup/setup.sh`)
 

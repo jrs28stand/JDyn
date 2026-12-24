@@ -421,8 +421,15 @@ switches the collector off, and JDyn's `__init__` switches it on again.
 
 **Base's methods.** About half of the traced statements are methods of Base on Base's own types. Named in JDyn's list, most were not kept:
 Julia does not store the code of a method that a package loaded before already holds without native code. The image of a package without dependencies has no such
-neighbours, so JDynStart compiles them (`JDynStart/src/precompile_statements.txt`); only what Julia's system image itself holds without native code is still
-compiled in the session.
+neighbours, so JDynStart compiles them (`JDynStart/src/precompile_statements.txt`).
+
+**Own copies of what Julia's image holds without machine code** (24 December). Julia's system image contains many methods of Base type-inferred but not compiled, such as
+`in(::String, ::Set{String})`. `precompile` finds the inferred code, and the native code made for it is not saved, because it belongs to another image; a copy made
+while the package is built is dropped at load ("we already got a code instance"). About 80 such methods were compiled in nearly every session, 0.5 s or more
+of each first call. `own!` in `JDynStart/src/statements.jl` infers a copy of its own, which the package keeps in a vector and saves with its machine code; `register!`, called
+from `__init__`, passes the copies to `Base.StaticData._insert_backedges`, the check Julia applies to any package's code, and puts the valid ones into the method caches.
+They are discarded like all other code when a method they use is redefined (`test/test_precompile_list.jl`). JDynWarm and JDyn do the same for what the images before them hold
+uncompiled. This uses internals of Julia 1.12: other versions skip it and compile at run time, as before. Registering 300 copies takes 0.2 ms.
 
 **One body for every set of keywords.** A function with keywords is compiled again for each set of names and types. `Estimation(m; ...)` got the options of the
 estimation command as keywords, so every new command cost 5 seconds or more; `first_order`, `smooth`, `posterior_mode`, `newrat`, `csolve` and `_dynare_solve` a second
