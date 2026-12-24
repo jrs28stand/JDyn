@@ -285,6 +285,7 @@ function _df_pf_problem(m::Model, y, y0, yT, exo::Matrix{Float64}, params, ss, p
 end
 
 # ---------------------------------------------------------------------------------------------------- registration
+const _LYAPUNOV_A = Ref{Matrix{Float64}}(zeros(0, 0))
 function _register_dynare_functions!()
     bi!("simult_") do I, a, nout
         length(a) == 6 || merr("Invalid call to simult_")
@@ -342,7 +343,10 @@ function _register_dynare_functions!()
         method = length(a) < 6 || isempty(farr(a[6])) ? 0 : Int(scalar(a[6], "method"))
         isempty(farr(a[4])) && merr("lyapunov_symm: qz_criterium is empty")
         kw = (qz_criterium=Float64(scalar(a[4], "qz_criterium")), complex_threshold=Float64(scalar(a[5], "lyapunov_complex_threshold")))
-        method in (0, 1, 3) || throw(Unsupported("lyapunov_symm with method = $method (the Schur decomposition of an earlier call)", "function"))
+        method in (0, 1, 2, 3) || throw(Unsupported("lyapunov_symm with method = $method", "function"))
+        # 1 keeps the Schur decomposition of `a` for the calls with 2: recomputing it from the same `a` gives the same numbers
+        method == 1 && (_LYAPUNOV_A[] = copy(A))
+        method == 2 && A != _LYAPUNOV_A[] && throw(Unsupported("lyapunov_symm with method = 2 and another matrix than in the call with method = 1", "function"))
         if method == 3
             nout > 1 && throw(Unsupported("the second output of lyapunov_symm with method = 3", "function"))
             return ret(_lyapunov_fixed_point(_need_host(I).model, A, B; tol=Float64(scalar(a[3], "lyapunov_fixed_point_tol")), kw...))
