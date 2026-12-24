@@ -327,7 +327,7 @@ end
 
 """
 The recursion of `kalman_filter` in default arithmetic, without allocations per period. A column of `T` that is zero (an observed variable that
-is no state) takes part in no product, so the update runs over the other columns only: `T (P - K P[z,:]) T' = Ts (P - K P[z,:])[s,s] Ts'`.
+is no state) takes part in no product, so the update runs over the other columns only: `T (P - K P[z,:]) T' = Ts (P - W'W)[s,s] Ts'`.
 Returns `nothing` when a forecast-error covariance fails the Cholesky or conditioning test.
 """
 function _kalman_filter_work(Y::Matrix{Float64}, a::Vector{Float64}, P::Matrix{Float64}, T::Matrix{Float64}, QQ::Matrix{Float64}, H::Matrix{Float64},
@@ -340,7 +340,7 @@ function _kalman_filter_work(Y::Matrix{Float64}, a::Vector{Float64}, P::Matrix{F
     new() = Matrix{Float64}(undef, mm, mm)
     F, L, iF = (Matrix{Float64}(undef, pp, pp) for _ in 1:3)
     Pz, K, oldK, Ks = (Matrix{Float64}(undef, mm, pp) for _ in 1:4)
-    Pr = Matrix{Float64}(undef, pp, ns)
+    Pr, W = Matrix{Float64}(undef, ns, pp), Matrix{Float64}(undef, ns, pp)
     X, Y1, Pn = Matrix{Float64}(undef, ns, ns), Matrix{Float64}(undef, mm, ns), new()
     v, as = Vector{Float64}(undef, pp), Vector{Float64}(undef, ns)
     lik = zeros(smpl)
@@ -371,15 +371,28 @@ function _kalman_filter_work(Y::Matrix{Float64}, a::Vector{Float64}, P::Matrix{F
             for j in 1:p
                 c = z[d[j]]
                 @simd for i in 1:mm; Pz[i, j] = P[i, c]; end
-                for i in 1:ns; Pr[j, i] = P[c, st[i]]; end
+                for i in 1:ns; Pr[i, j] = P[st[i], c]; end
             end
             _smul!(K, Pz, iF, mm, p, p)
             for j in 1:p, i in 1:ns; Ks[i, j] = K[st[i], j]; end
-            _smul!(X, Ks, Pr, ns, p, ns)
+            # P - W' W with W = inv(chol F) P[z, :]: where F is badly conditioned this is 10 to 500 times more accurate than P - K P[z, :] (pydyn's finding)
+            for i in 1:p                                      # W transposed, one column an observed variable
+                l = L[i, 1]
+                @simd for j in 1:ns; W[j, i] = l * Pr[j, 1]; end
+                for k in 2:i
+                    l = L[i, k]
+                    @simd for j in 1:ns; W[j, i] += l * Pr[j, k]; end
+                end
+            end
             for j in 1:ns
                 c = st[j]
-                for i in 1:ns; X[i, j] = P[st[i], c] - X[i, j]; end
+                for i in 1:j; X[i, j] = P[st[i], c]; end
             end
+            for k in 1:p, j in 1:ns
+                w = W[j, k]
+                @simd for i in 1:j; X[i, j] -= W[i, k] * w; end
+            end
+            for j in 1:ns, i in 1:j-1; X[j, i] = X[i, j]; end
             for i in 1:ns; as[i] = a[st[i]]; end
             for j in 1:p, i in 1:ns; as[i] += Ks[i, j] * v[j]; end
         else
