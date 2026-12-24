@@ -47,8 +47,8 @@ end
         theirs = try Base.CoreLogging.with_logger(() -> Base.invokelatest(M.matread, f), Base.CoreLogging.NullLogger()) catch; continue end
         ours = Base.CoreLogging.with_logger(() -> _FR.mat_read(f), Base.CoreLogging.NullLogger())
         for (k, v) in theirs
-            # tables and dates hold MAT.jl's own values, each read anew
-            occursin(r"table|timezone|datetime", basename(f)) ? (@test haskey(ours, k)) : (@test Base.invokelatest(_fr_same, ours[k], v))
+            # tables, dates and MATLAB's type descriptions hold MAT.jl's own values, each read anew
+            occursin(r"table|timezone|datetime|type_systems", basename(f)) ? (@test haskey(ours, k)) : (@test Base.invokelatest(_fr_same, ours[k], v))
         end
     end
 end
