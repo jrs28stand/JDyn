@@ -47,8 +47,9 @@ mutable struct EPFactor
     x::Vector{Float64}
     a::Vector{Float64}                         # work vectors of the dogleg
     b::Vector{Float64}
+    slu::Union{Nothing,StackedLU}              # the default mode's solver of the tree (stacked_lu.jl); its pivots serve the following periods of a run too
 end
-EPFactor() = EPFactor(nothing, Float64[], Float64[], Float64[])
+EPFactor(slu=nothing) = EPFactor(nothing, Float64[], Float64[], Float64[], slu)
 
 function _ep_same_pattern(F, A::SparseMatrixCSC)
     cp, rv = SparseArrays.getcolptr(A), rowvals(A)
@@ -61,6 +62,7 @@ end
 "`A \\ b` (NaN for a singular matrix); the result is the work vector `fac.x`."
 function _ep_solve(fac::EPFactor, A::SparseMatrixCSC, b::Vector{Float64})
     resize!(fac.x, length(b))
+    fac.slu !== nothing && !octave_exact() && slu_solve!(fac.x, fac.slu, A, b; check=false) && return fac.x
     try
         F = fac.F
         if F !== nothing && _ep_same_pattern(F, A)
@@ -456,7 +458,7 @@ function EPWork(m::Model, eqi::Vector{Int}, rows::Int, W::Int, P::Int, dimension
     f, n = m.fns, m.n_endo
     EPWork(zeros(3n), zeros(m.n_exo), _tmp(f.dyn_tmp[1]), _tmp(f.dyn_tmp[1] + f.dyn_tmp[2]), zeros(n), zeros(n), zeros(length(f.g1_rows)),
            zeros(n, 3n), invperm(eqi), Vector{Int}(f.g1_rows), Vector{Int}(f.g1_cols), Int[], Int[], Int[], Float64[], zeros(rows, W), zeros(n, P, W),
-           zeros(Int, dimension), zeros(Int, dimension + 1), Int[], Float64[], Int[], Int[], Float64[], EPFactor())
+           zeros(Int, dimension), zeros(Int, dimension + 1), Int[], Float64[], Int[], Int[], Float64[], EPFactor(StackedLU(n, true)))
 end
 
 # ------------------------------------------------------------------------------------------------ the full tree

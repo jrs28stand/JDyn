@@ -999,6 +999,7 @@ mutable struct PFPattern
     res::Vector{Float64}
     V::Matrix{Float64}
     F::Any
+    slu::StackedLU
 end
 
 function _pf_pattern(P::PFStacked, T::Int)::PFPattern
@@ -1014,7 +1015,7 @@ function _pf_pattern(P::PFStacked, T::Int)::PFPattern
         A = sparse(rows, cols, Float64.(1:length(rows)), T * n, T * n)
         nnz(A) == length(rows) || throw(ModelError("stacked Jacobian has duplicate entries"))
         perm = Int[lin[Int(v)] for v in A.nzval]                 # position in V (K x T) of each stored entry
-        PFPattern(A, perm, zeros(T * n), zeros(K, T), nothing)
+        PFPattern(A, perm, zeros(T * n), zeros(K, T), nothing, StackedLU(n))
     end
 end
 
@@ -1116,6 +1117,8 @@ from) the symbolic analysis of the first factorisation is reused by the next one
 function _pf_lu_solve(A::SparseMatrixCSC, b::AbstractVector, pat=nothing)
     try
         if pat !== nothing && pat.A === A
+            x = Vector{Float64}(undef, length(b))
+            slu_solve!(x, pat.slu, A, b) && return x
             if pat.F === nothing
                 pat.F = lu(A; check=false)
             else
@@ -1376,6 +1379,7 @@ function _pf_sim1(m::Model, P::PFStacked, endo, exo, periods, o, log, cp=nothing
     T, tolf, maxit = periods, o["dynatol.f"], o["simul.maxit"]
     it, converged, err = 1, false, NaN
     first_iter = Ref{Any}(nothing)
+    slu_restart!(_pf_pattern(P, periods).slu)
     while !converged && it <= maxit
         res, A = evaluate!(P, Y, y0, yT, X[:, 1:T])
         if o["endogenous_terminal_period"] && it > 1
