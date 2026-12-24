@@ -657,7 +657,7 @@ function _scan_expr!(s::ModSession, e, info::Info, seen::Set{String})
         end
         if name in MUTATORS
             info.calib === nothing && (info.calib = "it calls $name")
-        elseif haskey(dir_files(s.I), name) && !(name in seen)
+        elseif has_mfile(s.I, name) && !(name in seen)
             push!(seen, name)
             u = unit(s.I, name)
             if u isa ParseError
@@ -713,7 +713,7 @@ function _scan!(s::ModSession, stmts, info::Info, seen::Set{String})
         elseif st isa ExprStmt
             _scan_expr!(s, st.e, info, seen)
             if st.e isa Id && !has_var(s.I, s.sc, st.e.name) && !haskey(BUILTINS, st.e.name) &&
-               !haskey(LAZY, st.e.name) && !haskey(dir_files(s.I), st.e.name)
+               !haskey(LAZY, st.e.name) && !has_mfile(s.I, st.e.name)
                 info.all = true          # could be a script that is not next to the .mod file
             end
         elseif st isa CommandS

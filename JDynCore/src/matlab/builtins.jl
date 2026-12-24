@@ -959,8 +959,15 @@ bi!("strfind") do I, a, nout
     isempty(k) ? zeros(0, 0) : ret(reshape(k, 1, :))
 end
 BUILTINS["contains"] = (I, a, nout) -> occursin(_str(a[2], "contains"), _str(a[1], "contains"))
-BUILTINS["startsWith"] = (I, a, nout) -> startswith(_str(a[1], "startsWith"), _str(a[2], "startsWith"))
-BUILTINS["endsWith"] = (I, a, nout) -> endswith(_str(a[1], "endsWith"), _str(a[2], "endsWith"))
+"startsWith / endsWith: a char array or a cell of them against one or several patterns."
+function _affix(f, a, name)
+    length(a) == 2 || merr("$name: two arguments expected")
+    pats = a[2] isa Cell ? String[_str(x, name) for x in a[2].items] : String[_str(a[2], name)]
+    hit(x) = (s = _str(x, name); any(p -> f(s, p), pats))
+    a[1] isa Cell ? ret(reshape(Bool[hit(x) for x in a[1].items], a[1].shape)) : hit(a[1])
+end
+BUILTINS["startsWith"] = (I, a, nout) -> _affix(startswith, a, "startsWith")
+BUILTINS["endsWith"] = (I, a, nout) -> _affix(endswith, a, "endsWith")
 bi!("strmatch") do I, a, nout
     _nargs(a, 2, 3, "strmatch")
     s = _str(a[1], "strmatch")
@@ -1178,7 +1185,7 @@ bi!("exist") do I, a, nout
     sc = I.scope_stack[end]
     has_var(I, sc, name) && return 1.0
     (kind == "var" && !I.open_world) && return 0.0
-    (kind in (nothing, "file") && haskey(dir_files(I), name) && !haskey(BUILTINS, name) && !haskey(LAZY, name)) && return 2.0
+    (kind in (nothing, "file") && has_mfile(I, name) && !haskey(BUILTINS, name) && !haskey(LAZY, name)) && return 2.0
     throw(Unsupported("exist() for files or functions depends on the MATLAB path", "environment"))
 end
 BUILTINS["isvarname"] = (I, a, nout) -> a[1] isa AbstractString && occursin(r"^[A-Za-z]\w*$", a[1]) && !(a[1] in KEYWORDS)

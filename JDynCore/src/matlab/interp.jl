@@ -110,10 +110,11 @@ _first_func(funcs::Dict) = begin
     best
 end
 
-"Parsed `name.m` from the model directory, a ParseError, or nothing."
+"Parsed `name.m` from the model directory (failing that, among Dynare's files shipped with JDyn), a ParseError, or nothing."
 function unit(I::Interp, name)
     haskey(I.units, name) && return I.units[name]
     p = get(dir_files(I), name, nothing)
+    p === nothing && is_shipped(name) && (p = joinpath(SHIPPED_DIR, name * ".m"))
     u = nothing
     if p !== nothing
         try
@@ -402,6 +403,7 @@ end
 "`base.f(args)` where `base.f` is a field access: a method call or index of an object, a handle in a struct, an index."
 function ev_index_fieldbase(I::Interp, n, sc, nargout)
     base = n.base
+    _check_package_function(I, sc, base)
     bb = base.base isa FieldE ? nothing : field_base(I, base.base, sc)
     if bb isa MObject
         return obj_method_call(I, bb, base.name, n.args, sc, nargout)
@@ -564,13 +566,18 @@ function mcall(I::Interp, name, args, nargout, sc)
         r === nothing || return r
     end
     f = get(BUILTINS, name, nothing)
+    if f === nothing && !haskey(LAZY, name) && !haskey(_ND_NAMES, name) && is_shipped(name)
+        u = unit(I, name)
+        u isa ParseError && throw(Unsupported("Dynare's $name.m cannot be parsed: $(u.msg)", "syntax"))
+        return call_user(I, u.main, u.funcs, args, nargout)
+    end
     if f !== nothing || haskey(_ND_NAMES, name)
         push!(I.scope_stack, sc)
         r = try
             ndr = nd_hook(I, name, args, nargout)
             ndr === nothing && (ndr = rng_hook(I, name, args, nargout))
             if ndr === nothing && f === nothing
-                throw(Unsupported("unknown function or variable '$name'", "function"))
+                throw(_unknown_function(name, args))
             end
             ndr === nothing ? f(I, args, nargout) : ndr
         catch e
@@ -582,7 +589,7 @@ function mcall(I::Interp, name, args, nargout, sc)
     end
     haskey(LAZY, name) && return _aslist(LAZY[name](I, Any[], sc, nargout))
     (I.host !== nothing && host_is_param(I.host, name) && !I.open_world) && merr("'$name' undefined (the parameter has no value yet)")
-    throw(Unsupported("unknown function or variable '$name'", "function"))
+    throw(_unknown_function(name, args))
 end
 
 _to_julia(v::Real) = Float64(v)

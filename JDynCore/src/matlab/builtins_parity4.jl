@@ -8,9 +8,11 @@ const _RX_OPTS = Set(["once", "matchcase", "ignorecase", "stringanchors", "linea
                       "noemptymatch", "emptymatch", "dotall", "dotexceptnewline", "start", "end", "tokenextents", "match",
                       "tokens", "names", "split"])
 const _RX_OUT = ("start", "end", "tokenextents", "match", "tokens", "names", "split")
-const _RX_ESC_OK = Set("dDwWsSbBAntrfa")
+const _RX_ESC_OK = Set("dDwWsSbBAntrfa<>")
+"Octave's word boundaries `\\<` and `\\>` (start and end of a word) in PCRE."
+_rx_words(pat) = replace(pat, r"(?<!\\)((?:\\\\)*)\\<" => s"\1\\b(?=\\w)", r"(?<!\\)((?:\\\\)*)\\>" => s"\1\\b(?<=\\w)")
 
-"Refuses the PCRE constructs whose meaning could differ between Julia's PCRE2 and Octave's (ALT_BSUX escapes, \\< and \\>, `{,n}`)."
+"Refuses the PCRE constructs whose meaning could differ between Julia's PCRE2 and Octave's (ALT_BSUX escapes, `{,n}`)."
 function _rx_check(pat::AbstractString)
     isascii(pat) || _unsup("regexp with non-ASCII characters", "function")
     cs = collect(pat)
@@ -30,8 +32,6 @@ function _rx_check(pat::AbstractString)
             elseif d in "123456789" && !in_cls
                 (i + 2 <= n && isdigit(cs[i+2])) && _unsup("regexp: back-reference with several digits", "function")
                 i += 2
-            elseif d in "<>"
-                _unsup("regexp: \\< and \\> word boundaries", "function")
             elseif !isletter(d) && !isdigit(d)
                 i += 2
             else
@@ -112,7 +112,7 @@ function _rx_one(s::String, pat::String, o::_RxOpts, want::Set{String})
     isascii(s) || _unsup("regexp on non-ASCII text", "function")
     flags = (o.dotall ? "s" : "") * (o.icase ? "i" : "") * (o.multiline ? "m" : "") * (o.extended ? "x" : "")
     rx = try
-        Regex(pat, flags)
+        Regex(_rx_words(pat), flags)
     catch e
         e isa ErrorException ? merr("regexp: " * replace(e.msg, "PCRE compilation error: " => "")) : rethrow()
     end
