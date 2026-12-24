@@ -538,6 +538,7 @@ mutable struct NewsTransition{H} <: _SFTransition
     counts::Vector{Int}          # cubature points: relevant, dropped, classes a, b, c
     last_error::String
     map::_SFMap                  # the solver's inputs
+    guide::Dict{Vector{Int},Any} # `_sf_observer`: the reduced model and its work space, by the series observed
 end
 "`c + G v` for every column of `y` (y1 + y2), `x1` (first-order states) and `o` (P o(-1))."
 function _sf_map(mp::_SFMap, y, x1, o)
@@ -555,7 +556,7 @@ function _sf_map(mp::_SFMap, y, x1, o)
 end
 function NewsTransition(h; burnin::Int=200, obc_burnin::Int=0)
     P0 = isempty(h.sv) ? zeros(0, 0) : _obc_lyapunov(h.ghxs, h.SigS)
-    NewsTransition{typeof(h)}(h, h.order == 2 ? 4 : 3, [h], (P0 .+ P0') ./ 2, burnin, obc_burnin, zeros(Int, 5), "", _SFMap(h))
+    NewsTransition{typeof(h)}(h, h.order == 2 ? 4 : 3, [h], (P0 .+ P0') ./ 2, burnin, obc_burnin, zeros(Int, 5), "", _SFMap(h), Dict{Vector{Int},Any}())
 end
 _sf_nx(tr::NewsTransition) = tr.h.nx
 sf_dim(tr::NewsTransition) = tr.blocks * tr.h.n
@@ -1084,6 +1085,33 @@ function enkf_smoother(res::EnKFResult; rcond::Real=1e-9)
 end
 
 # ---------------------------------------------------------------------------- guided shocks, importance density
+"""
+`f(z) -> observables (p, N)` after one period from the members `X` with shocks B z: the rows `rows` of `sf_step`. With the news method, one constraint and no
+cubature they come from the particle filter's reduced form (`_OpfModel`), which is several times faster; columns its solver leaves open go through `sf_step`.
+"""
+_sf_observer(trans, X, rows, B, threads) = z -> sf_step(trans, X, B * z, threads)[1][rows, :]
+function _sf_observer(tr::NewsTransition, X, rows, B, threads)
+    h = tr.h
+    (h.nc == 1 && h.order <= 2 && !_sf_cubature(h)) || return z -> sf_step(tr, X, B * z, threads)[1][rows, :]
+    N, nt = size(X, 2), max(1, min(threads, Threads.nthreads()))
+    while length(tr.workers) < nt
+        push!(tr.workers, _sf_worker(h))
+    end
+    m, P, works = get!(tr.guide, collect(Int, rows)) do
+        m = _OpfModel(tr, collect(Int, rows), Matrix{Float64}(B))
+        m, _OpfParticles(m, N), [_OpfWork(i == 1 ? h : _sf_worker(h), h.n, h.ns, h.nx, m.k, m.nw) for i in 1:nt]
+    end
+    size(P.F0, 2) == N || (P = _OpfParticles(m, N))
+    _sf_blocks((w, cols) -> _opf_prepare!(P, m, X, cols), N, nt)
+    function (z)
+        H, ok = Matrix{Float64}(undef, length(rows), N), Vector{Bool}(undef, N)
+        _sf_blocks((w, cols) -> _opf_observe!(H, ok, works[w], m, P, cols, z), N, nt)
+        bad = findall(!, ok)
+        isempty(bad) || (H[:, bad] = sf_step(tr, X[:, bad], B * z[:, bad], threads)[1][rows, :])
+        H
+    end
+end
+
 # Shocks (n_exo, N) from the guided proposal and log p(u) - log q(u) (N,): `newton` Gauss-Newton steps with a finite-difference
 # Jacobian per member, then a Student proposal mixed with draws from the shock distribution. u = B z.
 function _sf_guided(trans, X, y::Vector{Float64}, rows, H::Matrix{Float64}, rootQ, fixed, defensive, scale, newton, threads)
@@ -1091,36 +1119,80 @@ function _sf_guided(trans, X, y::Vector{Float64}, rows, H::Matrix{Float64}, root
     B = _sf_shock_basis(rootQ)
     k = size(B, 2)
     Hi = inv(H)
-    obs(z) = sf_step(trans, X, B * z, threads)[1][rows, :]
+    obs = _sf_observer(trans, X, rows, B, threads)
     m = zeros(k, N)
     step = 1e-4
     J = zeros(p, k, N)
     A = zeros(k, k, N)
+    HJ, g, An = zeros(p, k), zeros(k), zeros(k, k)
     for _ in 1:newton
         h0 = obs(m)
         for i in 1:k
             mp = copy(m); mp[i, :] .+= step
-            J[:, i, :] = (obs(mp) .- h0) ./ step
+            h1 = obs(mp)
+            @inbounds for n in 1:N, a in 1:p
+                J[a, i, n] = (h1[a, n] - h0[a, n]) / step
+            end
         end
-        for n in 1:N
-            Jn = J[:, :, n]
-            An = Jn' * Hi * Jn + I
-            g = Jn' * (Hi * (y .- h0[:, n])) .- m[:, n]
-            A[:, :, n] = An
-            m[:, n] .+= An \ g
+        @inbounds for n in 1:N                           # m += (J' Hi J + I) \ (J' Hi (y - h0) - m)
+            for i in 1:k, a in 1:p
+                s = 0.0
+                for b in 1:p; s += Hi[a, b] * J[b, i, n]; end
+                HJ[a, i] = s
+            end
+            for j in 1:k, i in 1:k
+                s = i == j ? 1.0 : 0.0
+                for a in 1:p; s += J[a, i, n] * HJ[a, j]; end
+                A[i, j, n] = s; An[i, j] = s
+            end
+            for i in 1:k
+                s = -m[i, n]
+                for a in 1:p; s += HJ[a, i] * (y[a] - h0[a, n]); end
+                g[i] = s
+            end
+            _opf_chol!(An) || fill!(An, NaN)
+            for i in 1:k
+                s = g[i]
+                for q in 1:i-1; s -= An[i, q] * g[q]; end
+                g[i] = s / An[i, i]
+            end
+            for i in k:-1:1
+                s = g[i]
+                for q in i+1:k; s -= An[q, i] * g[q]; end
+                g[i] = s / An[i, i]
+                m[i, n] += g[i]
+            end
         end
     end
     eta, chi, un = fixed
     z = Matrix{Float64}(undef, k, N)
     lq_ = zeros(N)
     cst = SpecialFunctions.loggamma(0.5 * (_SF_DOF + k)) - SpecialFunctions.loggamma(0.5 * _SF_DOF) - 0.5 * k * log(_SF_DOF * pi)
-    for n in 1:N
-        L = Matrix(cholesky(Symmetric(inv(A[:, :, n]))).L) .* scale
-        zn = un[n] < defensive ? eta[:, n] : m[:, n] .+ L * (eta[:, n] ./ sqrt(chi[n]))     # multivariate Student around m
-        z[:, n] = zn
-        lp = -0.5 * dot(zn, zn) - 0.5 * k * _SF_LOG2PI
-        e = LowerTriangular(L) \ (zn .- m[:, n])
-        lg = cst - sum(i -> log(abs(L[i, i])), 1:k; init=0.0) - 0.5 * (_SF_DOF + k) * log1p(dot(e, e) / _SF_DOF)
+    S, Li, e = zeros(k, k), zeros(k, k), zeros(k)
+    @inbounds for n in 1:N
+        An .= view(A, :, :, n)
+        ok = _opf_chol!(An)
+        ok && (_opf_cholinv!(S, An, Li); ok = _opf_chol!(S))         # S: Cholesky factor of the inverse
+        ok || throw(EnKFError("a proposal covariance of the ensemble filter is not positive definite", :singular))
+        sq = sqrt(chi[n])
+        e2 = lz = ld = 0.0
+        for i in 1:k
+            if un[n] < defensive
+                z[i, n] = eta[i, n]
+            else
+                s = 0.0
+                for j in 1:i; s += S[i, j] * scale * (eta[j, n] / sq); end
+                z[i, n] = m[i, n] + s                                 # multivariate Student around m
+            end
+        end
+        for i in 1:k
+            s = z[i, n] - m[i, n]
+            for j in 1:i-1; s -= S[i, j] * scale * e[j]; end
+            e[i] = s / (S[i, i] * scale)
+            e2 += e[i]^2; lz += z[i, n]^2; ld += log(S[i, i] * scale)
+        end
+        lp = -0.5 * lz - 0.5 * k * _SF_LOG2PI
+        lg = cst - ld - 0.5 * (_SF_DOF + k) * log1p(e2 / _SF_DOF)
         lq = defensive > 0 ? _sf_logaddexp(log1p(-defensive) + lg, log(defensive) + lp) : lg
         lq_[n] = lp - lq
     end

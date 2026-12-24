@@ -314,6 +314,25 @@ function _opf_room!(w::_OpfWork, m::_OpfModel, R::Int)
     nothing
 end
 
+"The observables with the bound of the particles `cols` at the shocks `z[:, cols]`; `ok` is false where the fast solver leaves the point open."
+function _opf_observe!(H, ok, w::_OpfWork, m::_OpfModel, P::_OpfParticles, cols::UnitRange{Int}, z)
+    R, p, nw = length(cols), m.p, m.nw
+    _opf_room!(w, m, R)
+    F, W, okb = view(w.F, :, 1:R), view(w.W, :, 1:R), view(ok, cols)
+    _opf_inputs!(F, m, P, cols, view(z, :, cols), 1:m.nr)
+    fill!(W, 0.0)
+    m.regime ? _hor_solve!(W, okb, w.h, view(F, p+1:p+nw, :), view(F, p+nw+1:m.nr, :)) : _sf_lcp!(W, okb, w.h, view(F, p+1:m.nr, :), w.err; search=false)
+    @inbounds for (r, i) in enumerate(cols), a in 1:p
+        s = F[a, r]
+        for q in 1:nw
+            x = W[q, r]
+            x != 0 && (s += m.V0o[a, q] * x)
+        end
+        H[a, i] = s
+    end
+    nothing
+end
+
 # observables without the bound, whitened: (r, J)
 function _opf_base!(E::_OpfEval, w::_OpfWork, m::_OpfModel, P::_OpfParticles, ix, z, y, Li)
     p, k = m.p, m.k
