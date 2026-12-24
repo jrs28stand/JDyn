@@ -61,14 +61,17 @@ function _sd_smoother(ws, pset)
     O, oo = ws.options_, ws.oo_
     saved = MStruct(); for k in keys(oo); saved[k] = deepcopy(oo[k]); end
     ps_saved = get(O, "parameter_set", nothing)
+    ng_saved = get(O, "nograph", nothing)
     O.parameter_set = pset
     try
+        O.nograph = true                      # shock_decomposition.m, initial_condition_decomposition.m, ...: no figures of the smoother
         _calib_smoother!(ws, nothing, String[], Dict{Symbol,Any}(:parameter_set => pset))
         return ws.state[:last_smoother]
     finally
         for k in collect(keys(oo)); haskey(saved, k) || delete!(oo, k); end
         for k in keys(saved); oo[k] = saved[k]; end
         ps_saved === nothing || (O.parameter_set = ps_saved)
+        ng_saved === nothing ? delete!(O, "nograph") : (O.nograph = ng_saved)
     end
 end
 "The parameter set of a decomposition statement: the option, else the best the estimation left in oo_."
@@ -271,15 +274,18 @@ function _icd_statement!(ws, st)
     (haskey(oo, "initval_decomposition")) && return nothing
     saved = MStruct(); for k in keys(oo); saved[k] = deepcopy(oo[k]); end
     ps_saved = get(O, "parameter_set", nothing)
+    ng_saved = get(O, "nograph", nothing)
     O.parameter_set = pset
     res = nothing
     try
+        O.nograph = true                      # shock_decomposition.m, initial_condition_decomposition.m, ...: no figures of the smoother
         _calib_smoother!(ws, nothing, String[], Dict{Symbol,Any}(:parameter_set => pset))
         res = ws.state[:last_smoother]
     finally
         for k in collect(keys(oo)); haskey(saved, k) || delete!(oo, k); end
         for k in keys(saved); oo[k] = saved[k]; end
         ps_saved === nothing || (O.parameter_set = ps_saved)
+        ng_saved === nothing ? delete!(O, "nograph") : (O.nograph = ng_saved)
     end
     n = length(m.endo_names)
     T = size(res.smoothed, 1)

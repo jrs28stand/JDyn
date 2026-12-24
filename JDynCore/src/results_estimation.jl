@@ -808,7 +808,7 @@ function _estimation!(ws::DynareWorkspace, st, var_list, data, seed, options)
             res = smooth(m; estimation=est, theta=smooth_at, sk...)
         end
         ws.state[:est_last] = (est=est, mode=mode, mc=mc)
-        _fig_est!(ws, :smoother, est; res=res)
+        mc0 && !mcmc_wanted && !nl_mc0 || _fig_est!(ws, :smoother, est; res=res)      # no figures when only the smoother was asked for (mode_compute=0)
         (est, theta, res, est.nobs, o["lik_init"])
     end
     est, theta, res, nobs, lik_init = result

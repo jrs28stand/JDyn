@@ -25,6 +25,9 @@ shocks; var e; stderr 1; end;
 @testset "M14: what the interpreter lacks is not caught by the file's try" begin
     e, _ = rs_run(joinpath(@__DIR__, "data", "review_sol"), "m14_refuse.mod")         # Dynare: M_.params(1) = 0.7
     @test e isa JDyn.ModelError && occursin("cannot be interpreted", e.msg)
+    # a feature it has since learnt runs in the try
+    ws, _ = rs_text(RS_AR * "verbatim;\ntry\n q=containers.Map(); M_.params(1)=0.7;\ncatch\n M_.params(1)=0.9;\nend\nend;\nstoch_simul(order=1,irf=0,nograph);")
+    @test ws.M_.params[1] == 0.7
     # an error MATLAB raises is caught
     ws, _ = rs_text(RS_AR * "try\n x=ones(2,3)*ones(2,3); r=0.7;\ncatch\n r=0.9;\nend\nstoch_simul(order=1,irf=0,nograph);")
     @test ws.M_.params[1] == 0.9

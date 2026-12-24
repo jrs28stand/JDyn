@@ -131,7 +131,8 @@ function _fig_est!(ws::DynareWorkspace, stage::Symbol, est; kw...)
             sd === nothing || append!(figs, posterior_series_figures(m, sd, name3))
         end
     elseif stage == :smoother
-        _optb(ws, "smoother", false) && kw[:res] !== nothing && append!(figs, smoother_figures(m, kw[:res], est.rawdata, est.varobs))
+        # save_display_classical_smoother_results.m, evaluate_smoother.m: whether or not the `smoother` option is given
+        kw[:res] !== nothing && append!(figs, smoother_figures(m, kw[:res], est.rawdata, est.varobs))
     end
     _emit_figures!(ws, figs; sub=sub)
     nothing

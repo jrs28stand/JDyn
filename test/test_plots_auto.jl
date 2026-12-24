@@ -81,5 +81,6 @@ end
               est="estimation(datafile=est_nk_data, mode_compute=4, mh_replic=0, plot_priors=0, nodisplay);")
     ws = quiet(() -> dynare(f; plots=true, extra_args=["-DCASE=1"]))
     fl = get(ws.state, :figure_files, String[])
-    @test length(fl) == 1 && occursin("sd_nk_shock_decomposition_pi_group_grp", fl[1])
+    # the smoother at the mode (three figures), then the one decomposition without `nograph`
+    @test length(fl) == 4 && occursin("sd_nk_shock_decomposition_pi_group_grp", fl[4])
 end
