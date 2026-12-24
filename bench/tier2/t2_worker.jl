@@ -5,7 +5,6 @@
 # Environment: T2_REPLICATE=1 (dynare(...; replicate_dynare_bugs=true)), T2_RNG=octave (random, particle_rng, mcmc_rng = :octave, as
 # the acceptance worker), T2_ARGS (json list: the entry's dynare command-line options).
 # Records: load_s = process start -> `using JDyn` done; the cold (first) dynare() call and warm repeats in this process, each split
-JDyn.console_output!(false)                    # what the .mod files print is not wanted here
 # into the preprocessor (JDynCore's off-by-default timing hook `_PP_TIMER`, see JDynCore/src/model.jl) and the rest ("compute").
 # The json is rewritten after every call, so a run that is killed or crashes keeps what it finished.
 using JDyn, Logging
@@ -21,6 +20,7 @@ function proc_age()
     end
 end
 const LOAD_S = proc_age()
+JDyn.console_output!(false)                    # what the .mod files print is not wanted here
 
 const MOD, OUT = ARGS[1], ARGS[2]
 const THR, NSHORT, NLONG = parse(Float64, ARGS[3]), parse(Int, ARGS[4]), parse(Int, ARGS[5])
