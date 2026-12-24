@@ -1306,6 +1306,7 @@ bi!("func2str") do I, a, nout
     _unsup("func2str of an anonymous function")
 end
 const _EVAL_CACHE = Dict{String,Any}()
+const _EVAL_NAMES = Dict{String,Vector{String}}()             # the names in an expression of _EVAL_CACHE (eval_value)
 bi!("eval") do I, a, nout
     _nargs(a, 1, 2, "eval")
     code = a[1]

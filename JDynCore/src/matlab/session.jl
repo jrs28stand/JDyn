@@ -1278,6 +1278,12 @@ function shadow_results!(s::ModSession, kind)
     end
 end
 
+function _expression_names(text::String, e)
+    names = unique!(String[n.name for n in walk(e) if n isa Id])
+    length(_EVAL_NAMES) < 5000 && (_EVAL_NAMES[text] = names)
+    names
+end
+
 "Value of an expression in a Dynare statement. Parameter names mean M_.params, as in Dynare's driver."
 function eval_value(s::ModSession, text::AbstractString, locals=nothing; vector::Bool=false)
     m, h = s.model, s.host
@@ -1291,9 +1297,7 @@ function eval_value(s::ModSession, text::AbstractString, locals=nothing; vector:
         (!isempty(funcs) || length(body) != 1 || !(body[1] isa ExprStmt)) && throw(ParseError("not an expression"))
         sc = Scope(copy(s.sc.vars); funcs=s.sc.funcs)
         sc.global_names = Set(HOST_GLOBALS)
-        for n in walk(body[1].e)
-            n isa Id || continue
-            name = n.name
+        for name in (names = get(_EVAL_NAMES, text, nothing); names === nothing ? _expression_names(String(text), body[1].e) : names)
             if haskey(m.ip, name) && !(locals !== nothing && haskey(locals, name))
                 m.ip[name] in h.tainted && throw(Unsupported("the value of parameter $name is unknown ($(h.taint_why))", "tainted"))
                 sc.vars[name] = m.params[m.ip[name]]

@@ -97,6 +97,125 @@ function _simulate_korder_mex(dr, shocks, order, pruning, y0)
     out
 end
 
+# ---- the default mode's simulations at orders 2 and 3: the same formulas with each product of two or three symmetric terms formed once
+# (a column of ghxx for (i, j) and one for (j, i) are added up beforehand) and, with pruning, whole blocks of periods in one matrix product:
+# the first-order states follow a linear recursion of their own, the second-order ones a linear recursion driven by them, and so on.
+_fold2(G::Matrix{Float64}, n::Int) = (F = zeros(size(G, 1), n * (n + 1) ÷ 2); c = 0;
+    for i in 1:n, j in i:n; c += 1; F[:, c] .+= view(G, :, (i-1)*n+j); i == j || (F[:, c] .+= view(G, :, (j-1)*n+i)); end; F)
+function _fold3(G::Matrix{Float64}, n::Int)
+    F = zeros(size(G, 1), n * (n + 1) * (n + 2) ÷ 6)
+    pos = Dict{NTuple{3,Int},Int}(); c = 0
+    for i in 1:n, j in i:n, k in j:n; pos[(i, j, k)] = (c += 1); end
+    for i in 1:n, j in 1:n, k in 1:n
+        F[:, pos[Tuple(sort!([i, j, k]))]] .+= view(G, :, ((i-1)*n+j-1)*n+k)
+    end
+    F
+end
+# columns (1..na) x (1..nb) of a tensor whose first two indices (n of them each) are symmetric / whose last two are
+_foldfirst(G::Matrix{Float64}, n::Int, m::Int) = (F = zeros(size(G, 1), n * (n + 1) ÷ 2 * m); c = 0;
+    for i in 1:n, j in i:n, k in 1:m; c += 1; F[:, c] .+= view(G, :, ((i-1)*n+j-1)*m+k); i == j || (F[:, c] .+= view(G, :, ((j-1)*n+i-1)*m+k)); end; F)
+_foldlast(G::Matrix{Float64}, m::Int, n::Int) = (F = zeros(size(G, 1), m * (n * (n + 1) ÷ 2)); c = 0;
+    for k in 1:m, i in 1:n, j in i:n; c += 1; F[:, c] .+= view(G, :, ((k-1)*n+i-1)*n+j); i == j || (F[:, c] .+= view(G, :, ((k-1)*n+j-1)*n+i)); end; F)
+"Column by column: the products `a_i b_j` (the order of `kron(a, b)`), or for one matrix `a_i a_j`, i <= j, and `a_i a_j a_k`, i <= j <= k."
+function _colkron!(K, A, B)
+    @inbounds for t in axes(K, 2)
+        c = 0
+        for i in axes(A, 1); a = A[i, t]; for j in axes(B, 1); K[c+=1, t] = a * B[j, t]; end; end
+    end
+    K
+end
+function _colsym2!(K, A)
+    n = size(A, 1)
+    @inbounds for t in axes(K, 2)
+        c = 0
+        for i in 1:n; a = A[i, t]; for j in i:n; K[c+=1, t] = a * A[j, t]; end; end
+    end
+    K
+end
+function _colsym3!(K, A)
+    n = size(A, 1)
+    @inbounds for t in axes(K, 2)
+        c = 0
+        for i in 1:n, j in i:n; a = A[i, t] * A[j, t]; for k in j:n; K[c+=1, t] = a * A[k, t]; end; end
+    end
+    K
+end
+
+function _simulate2!(out::Matrix{Float64}, ghx, ghu, ghxx, ghxu, ghuu, ghs2, shocks, ys, ov, sv, y0)
+    T, ns, nu, N = size(shocks, 1), length(sv), size(ghu, 2), length(ov)
+    nxx, nuu = ns * (ns + 1) ÷ 2, nu * (nu + 1) ÷ 2
+    G = hcat(ghx, ghu, 0.5 .* _fold2(ghxx, ns), 0.5 .* _fold2(ghuu, nu), ghxu)      # one product per period
+    z = zeros(size(G, 2), 1); yh = zeros(N)
+    cst = ys[ov] .+ 0.5 .* ghs2
+    x, u = zeros(ns, 1), zeros(nu, 1)
+    x[:, 1] .= y0[sv] .- ys[sv]
+    r1, r2, r3 = ns + nu, ns + nu + nxx, ns + nu + nxx + nuu
+    zxx, zuu, zxu = view(z, r1+1:r2, :), view(z, r2+1:r3, :), view(z, r3+1:r3+ns*nu, :)
+    zv = view(z, :, 1)
+    @inbounds for t in 1:T
+        for j in 1:nu; u[j, 1] = shocks[t, j]; end
+        for i in 1:ns; z[i, 1] = x[i, 1]; end
+        for j in 1:nu; z[ns+j, 1] = u[j, 1]; end
+        _colsym2!(zxx, x); _colsym2!(zuu, u); _colkron!(zxu, x, u)
+        mul!(yh, G, zv)
+        for i in 1:N; out[t, ov[i]] = cst[i] + yh[i]; end
+        for i in 1:ns; x[i, 1] = out[t, sv[i]] - ys[sv[i]]; end
+    end
+    out
+end
+
+"`X[:, t + 1] = hx * X[:, t] + C[ipred, t]` from `x0`; leaves the state after the last period in `x0`."
+function _recursion!(X, hx, C, ipred, x0, y)
+    @inbounds for t in axes(X, 2)
+        for i in eachindex(x0); X[i, t] = x0[i]; end
+        mul!(y, hx, x0)
+        for i in eachindex(x0); x0[i] = y[i] + C[ipred[i], t]; end
+    end
+    X
+end
+
+function _simulate_pruned!(out::Matrix{Float64}, ghx, ghu, ghxx, ghxu, ghuu, ghs2, third, shocks, ys, ov, sv, y0)
+    T, ns, nu, N = size(shocks, 1), length(sv), size(ghu, 2), length(ov)
+    pos = Dict{Int,Int}(v => i for (i, v) in enumerate(ov)); ipred = Int[pos[v] for v in sv]
+    hx = ghx[ipred, :]
+    U = permutedims(shocks)
+    Fxx, Fuu = _fold2(ghxx, ns), _fold2(ghuu, nu)
+    T == 0 && return out
+    B = min(T, 512)
+    W(k) = zeros(k, B)
+    X1, X2, Y, C1, C2, y = W(ns), W(ns), W(N), W(N), W(N), zeros(ns)
+    Kxx, Kuu, Kxu = W(size(Fxx, 2)), W(size(Fuu, 2)), W(ns * nu)
+    x1, x2, x3 = y0[sv] .- ys[sv], zeros(ns), zeros(ns)
+    if third !== nothing
+        Gxxx, Gxxu, Gxuu, Guuu = _fold3(third.xxx, ns), _foldfirst(third.xxu, ns, nu), _foldlast(third.xuu, ns, nu), _fold3(third.uuu, nu)
+        X3, C3, K12, K2u = W(ns), W(N), W(ns * ns), W(ns * nu)
+        Kxxx, Kxxu, Kxuu, Kuuu = W(size(Gxxx, 2)), W(size(Gxxu, 2)), W(size(Gxuu, 2)), W(size(Guuu, 2))
+    end
+    for lo in 1:B:T
+        b = min(B, T - lo + 1); r = 1:b
+        v(M) = view(M, :, r)
+        u = view(U, :, lo:lo+b-1)
+        mul!(v(C1), ghu, u); _recursion!(v(X1), hx, C1, ipred, x1, y)
+        mul!(v(Y), ghx, v(X1)); v(Y) .+= v(C1)
+        mul!(v(C2), Fxx, _colsym2!(v(Kxx), X1), 0.5, 0.0); mul!(v(C2), Fuu, _colsym2!(v(Kuu), u), 0.5, 1.0)
+        mul!(v(C2), ghxu, _colkron!(v(Kxu), X1, u), 1.0, 1.0); v(C2) .+= 0.5 .* ghs2
+        _recursion!(v(X2), hx, C2, ipred, x2, y)
+        mul!(v(Y), ghx, v(X2), 1.0, 1.0); v(Y) .+= v(C2)
+        if third !== nothing
+            mul!(v(C3), ghxx, _colkron!(v(K12), X1, X2)); mul!(v(C3), ghxu, _colkron!(v(K2u), X2, u), 1.0, 1.0)
+            mul!(v(C3), Gxxx, _colsym3!(v(Kxxx), X1), 1 / 6, 1.0); mul!(v(C3), Guuu, _colsym3!(v(Kuuu), u), 1 / 6, 1.0)
+            mul!(v(C3), Gxxu, _colkron!(v(Kxxu), Kxx, u), 0.5, 1.0); mul!(v(C3), Gxuu, _colkron!(v(Kxuu), X1, Kuu), 0.5, 1.0)
+            mul!(v(C3), third.xss, v(X1), 0.5, 1.0); mul!(v(C3), third.uss, u, 0.5, 1.0)
+            _recursion!(v(X3), hx, C3, ipred, x3, y)
+            mul!(v(Y), ghx, v(X3), 1.0, 1.0); v(Y) .+= v(C3)
+        end
+        @inbounds for i in 1:N, t in r
+            out[lo+t-1, ov[i]] = ys[ov[i]] + Y[i, t]
+        end
+    end
+    out
+end
+
 """
     simulate(dr, shocks; order=dr order, pruning=false, y0=steady state) -> (T, n) levels
 
@@ -133,6 +252,12 @@ function simulate(dr::AbstractDict, shocks::AbstractMatrix; order=nothing, pruni
         return _simulate2_octave(Matrix{Float64}(ghx_), Matrix{Float64}(ghu_), Matrix{Float64}(ghxx), Matrix{Float64}(ghxu),
                                  Matrix{Float64}(ghuu), Vector{Float64}(ghs2), Matrix{Float64}(shocks), Vector{Float64}(ys),
                                  Vector{Int}(ov), Vector{Int}(sv), Vector{Float64}(y0), pruning)
+    end
+    if !octave_exact()
+        third = order == 3 ? map(k -> Matrix{Float64}(dr[k]), (xxx="ghxxx", xxu="ghxxu", xuu="ghxuu", uuu="ghuuu", xss="ghxss", uss="ghuss")) : nothing
+        args = (Matrix{Float64}(ghx_), Matrix{Float64}(ghu_), Matrix{Float64}(ghxx), Matrix{Float64}(ghxu), Matrix{Float64}(ghuu), Vector{Float64}(ghs2))
+        rest = (Matrix{Float64}(shocks), Vector{Float64}(ys), Vector{Int}(ov), Vector{Int}(sv), Vector{Float64}(y0))
+        return pruning ? _simulate_pruned!(out, args..., third, rest...) : _simulate2!(out, args..., rest...)
     end
     if order == 2
         cst = ys[ov] .+ 0.5 .* ghs2
