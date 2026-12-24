@@ -96,6 +96,88 @@ end
 _rd_asmat(A::Matrix{Float64}) = A
 _rd_asmat(A::AbstractMatrix) = Matrix{Float64}(A)
 
+"First to last column with a non-zero."
+function _rd_span(A::Matrix{Float64})
+    a = findfirst(j -> any(!=(0.0), view(A, :, j)), axes(A, 2))
+    a === nothing && return 1:0
+    a:findlast(j -> any(!=(0.0), view(A, :, j)), axes(A, 2))
+end
+_rd_rows(A, S) = [i for i in axes(A, 1) if any(!=(0.0), view(A, i, S))]
+
+"""
+The iteration of `cycle_reduction` without the columns and rows of `A0` and `A2` that are zero (they stay zero): the lagged matrix has non-zeros in the columns of the
+states only, the led one in those of the jumpers. `(X, iterations)`, or nothing where it does not simply converge (the full version then says what Dynare reports).
+Default mode only; as pydyn's `_cycle_reduction_columns`.
+"""
+function _cycle_reduction_columns(A0::Matrix{Float64}, A1::Matrix{Float64}, A2::Matrix{Float64}, tol::Real, max_it::Integer)
+    n = size(A0, 1)
+    S, F = _rd_span(A0), _rd_span(A2)
+    (isempty(S) || isempty(F)) && return nothing
+    s, f = length(S), length(F); m = s + f
+    r0, r2 = _rd_rows(A0, S), _rd_rows(A2, F)
+    a0, a2 = A0[r0, S], A2[r2, F]
+    A1i, Ahat, LU = copy(A1), copy(A1), similar(A1)
+    x, Q0, Q2 = zeros(n, m), zeros(length(r0), m), zeros(length(r2), m)
+    for it in 0:max_it
+        fill!(x, 0.0)
+        @inbounds for j in 1:s, i in eachindex(r0); x[r0[i], j] = a0[i, j]; end
+        @inbounds for j in 1:f, i in eachindex(r2); x[r2[i], s+j] = a2[i, j]; end
+        copyto!(LU, A1i)
+        lu_ = lu!(LU; check=false)
+        issuccess(lu_) || return nothing
+        ldiv!(lu_, x)
+        mul!(Q0, a0, view(x, S, :)); mul!(Q2, a2, view(x, F, :))
+        @inbounds for j in 1:f, i in eachindex(r0); A1i[r0[i], F[j]] -= Q0[i, s+j]; end
+        @inbounds for j in 1:s, i in eachindex(r2)
+            A1i[r2[i], S[j]] -= Q2[i, j]; Ahat[r2[i], S[j]] -= Q2[i, j]
+        end
+        @inbounds for j in 1:s, i in eachindex(r0); a0[i, j] = -Q0[i, j]; end
+        @inbounds for j in 1:f, i in eachindex(r2); a2[i, j] = -Q2[i, s+j]; end
+        c0, c2 = _rd_norm1(a0), _rd_norm1(a2)
+        isfinite(c0 + c2) || return nothing
+        if c0 < tol && c2 < tol
+            lu_ = lu!(Ahat; check=false)
+            issuccess(lu_) || return nothing
+            y = ldiv!(lu_, -A0[:, S])
+            all(isfinite, y) || return nothing
+            X = zeros(n, n); X[:, S] = y
+            return X, it + 1
+        end
+    end
+    nothing
+end
+
+"The iteration of `logarithmic_reduction` without the zero columns, as `_cycle_reduction_columns`."
+function _logarithmic_reduction_columns(A0::Matrix{Float64}, A1::Matrix{Float64}, A2::Matrix{Float64}, tol::Real, max_it::Integer)
+    n = size(A0, 1)
+    S, F = _rd_span(A0), _rd_span(A2)
+    (isempty(S) || isempty(F)) && return nothing
+    s = length(S); is, jf = 1:s, s+1:s+length(F)
+    solve!(M, B) = (l = lu!(M; check=false); issuccess(l) ? ldiv!(l, B) : nothing)
+    d = solve!(-A1, hcat(A0[:, S], A2[:, F]))
+    d === nothing && return nothing
+    G, P = d[:, is], d[:, jf]
+    M, t = zeros(n, n), similar(d)
+    for it in 0:max_it
+        D0, D2 = view(d, :, is), view(d, :, jf)
+        fill!(M, 0.0); for i in 1:n; M[i, i] = 1.0; end
+        mul!(view(M, :, F), D0, view(D2, S, :), -1.0, 1.0)
+        mul!(view(M, :, S), D2, view(D0, F, :), -1.0, 1.0)
+        mul!(view(t, :, is), D0, view(D0, S, :)); mul!(view(t, :, jf), D2, view(D2, F, :))
+        solve!(M, t) === nothing && return nothing
+        Gn = G + P * view(t, F, is)
+        crit = _rd_norm1(Gn - G)
+        isfinite(crit) || return nothing
+        if crit < tol
+            X = zeros(n, n); X[:, S] = G
+            return X, it + 1
+        end
+        G, P = Gn, P * view(t, F, jf)
+        d, t = t, d
+    end
+    nothing
+end
+
 """
     cycle_reduction(A0, A1, A2, tol, max_it; check=false, dynare_call=false, stats=nothing) -> (X, info)
 
@@ -110,6 +192,13 @@ function cycle_reduction(A0::AbstractMatrix, A1::AbstractMatrix, A2::AbstractMat
     A0, A1, A2 = _rd_asmat(A0), _rd_asmat(A1), _rd_asmat(A2)          # read only
     n = size(A0, 1)
     info = (0, 0.0)
+    if !octave_exact() && n > 0
+        r = _cycle_reduction_columns(A0, A1, A2, tol, max_it)
+        if r !== nothing && !((check || dynare_call) && _rd_norm1(A0 + (A1 + A2 * r[1]) * r[1]) > tol)
+            stats === nothing || (stats[:iterations] = r[2])
+            return r[1], info
+        end
+    end
     # the iteration's matrices, updated in place (views of column blocks instead of slices; the same products and solves)
     A02 = hcat(A0, A2)
     Ahat = copy(A1)
@@ -168,8 +257,15 @@ function logarithmic_reduction(A::AbstractMatrix, B::AbstractMatrix, C::Abstract
                                check::Bool=false, stats=nothing)
     A2, A1, A0 = _rd_asmat(A), _rd_asmat(B), _rd_asmat(C)     # the mex's names: A0 + A1 G + A2 G^2 = 0 (read only)
     n = size(A0, 1)
-    Id = Matrix{Float64}(I, n, n)
     info = (0, 0.0)
+    if !octave_exact() && n > 0
+        r = _logarithmic_reduction_columns(A0, A1, A2, tol, max_it)
+        if r !== nothing && !(check && _rd_norm1(A0 + (A1 + A2 * r[1]) * r[1]) > tol)
+            stats === nothing || (stats[:iterations] = r[2])
+            return r[1], info
+        end
+    end
+    Id = Matrix{Float64}(I, n, n)
     D02, _ = _rd_ldiv(-A1, hcat(A0, A2))
     G = D02[:, 1:n]
     P = D02[:, n+1:end]
