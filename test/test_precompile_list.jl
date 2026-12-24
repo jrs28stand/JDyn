@@ -47,8 +47,7 @@ end
         trace = tempname()
         out = read(pipeline(`$(Base.julia_cmd()) --startup-file=no --project=$(Base.active_project()) --trace-compile=$trace -e $code`; stderr=devnull), String)
         @test out == "truetruetruefalsefalse"
-        first_in = findfirst(l -> occursin("typeof(Base.in), String, Base.Set{String}", l), readlines(trace))
-        first_new = findfirst(l -> occursin("ht_keyindex", l), readlines(trace))
-        @test first_in === nothing || (first_new !== nothing && first_in > first_new) || count(l -> occursin("typeof(Base.in), String, Base.Set{String}", l), readlines(trace)) == 1
+        # compiled once in the session: for the redefinition
+        @test count(l -> occursin("typeof(Base.in), String, Base.Set{String}", l), readlines(trace)) == 1
     end
 end
