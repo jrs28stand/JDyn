@@ -541,9 +541,8 @@ function _undo_logged_ss!(ws)
         (flag isa Real && flag != 0) || return ws
         dynare_bug("loglinear-flag-not-cleared", rep) || (_set_logged_flag!(ws, 0.0); return ws)
         mask = trues(m.n_endo)
-    elseif rep && !all(mask)
-        dynare_bug("loglinear-flag-not-cleared", rep)                      # exp() of the variables that were never logged as well
-        mask = trues(m.n_endo)
+    elseif !all(mask) && dynare_bug("loglinear-flag-not-cleared", rep)
+        mask = trues(m.n_endo)                                             # exp() of the variables that were never logged as well
     end
     unlog(v) = (x = vec(Float64.(v)); length(x) == m.n_endo ? _col([mask[i] ? exp(x[i]) : x[i] for i in 1:m.n_endo]) : v)
     haskey(oo, "steady_state") && (oo.steady_state = unlog(oo.steady_state))
@@ -1282,6 +1281,12 @@ function _occbin_irf_struct(m::Model, O::MStruct)
                    init_regime=ir isa Cell ? _regimes_from_cell(ir) : nothing, replicate_dynare_bugs=_asbool(_getpath(O, "replicate_dynare_bugs", false)), kw...)
     out = MStruct(); lin, pw = MStruct(), MStruct()
     out.linear = lin; out.piecewise = pw
+    # irf.m stores a response only `if ismember('pos', shocksigns)`: without 'pos' in the list it returns nothing
+    if !("pos" in r.signs)
+        warn_once(m, "occbin.irf returns nothing when options_.occbin.irf.shocksigns lacks 'pos', as in Dynare 7.2 (+occbin/irf.m): " *
+                     "the responses are computed but not stored; list both signs, {'pos','neg'}, to get the negative ones")
+        return out
+    end
     for sign in r.signs, shock in r.shocks, (j, v) in enumerate(m.endo_names)
         x = r.responses[(shock, sign)]
         pw[string(v, "_", shock, "_", sign)] = _col(x.piecewise[:, j]); lin[string(v, "_", shock, "_", sign)] = _col(x.linear[:, j])

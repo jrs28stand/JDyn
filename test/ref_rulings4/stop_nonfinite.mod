@@ -1,0 +1,10 @@
+var c k; varexo a;
+model;
+c + k = a*k(-1)^0.33 + 0.9*k(-1);
+c^(-3) = 0.96*c(+1)^(-3)*(0.33*a(+1)*k^(-0.67) + 0.9);
+end;
+initval; a = 1; k = 5; c = 1; end; steady;
+shocks; var a; periods 1:10; values 0.001; end;
+options_.simul.allow_nonfinite_values = true;
+perfect_foresight_setup(periods=50);
+perfect_foresight_solver;

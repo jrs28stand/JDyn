@@ -1,0 +1,12 @@
+var y i; varexo e;
+model;
+[mcp = 'i > -0.01'] i = 1.5*y;
+y = 0.6*y(-1) + 0.2*y(+1) - 0.3*i + 0.05*y^2 + e;
+end;
+steady_state_model; y = 0; i = 0; end; steady;
+shocks; var e; stderr 0.05; end;
+set_dynare_seed(1);
+options_.ep.stochastic.quadrature.nodes = 3;
+options_.ep.periods = 12;
+extended_path(periods=6, order=1, lmmcp);
+oo_.ep_data = Simulated_time_series.data;
