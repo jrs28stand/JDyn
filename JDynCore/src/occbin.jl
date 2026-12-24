@@ -106,6 +106,8 @@ struct _Constraint
     relax::Union{Nothing,Function}
     erelax::Function
     all::Function                                          # the four conditions for every row of a matrix (`_condition_rows`)
+    flags::Function                                        # the bind or relax test along a path of the condition variables (`_condition_flags`)
+    margin::Function                                       # the distance to the other side of the constraint (`_condition_margin`)
 end
 
 """
@@ -236,6 +238,67 @@ function _condition_rows(m::Model, mod, bind, ebind, relax, erelax)
     get!(() -> Base.invokelatest(Core.eval, mod, ex), cache, ex)
 end
 
+_truth_expr(v) = :($v === true || ($v isa Number && !isnan($v) && $v != 0))
+"`ex` with every `z[i]` replaced by a local variable; the indices go to `used`."
+function _named_z(ex, used::Vector{Int})
+    ex isa Expr || return ex
+    if ex.head == :ref && ex.args[1] === :z
+        i = ex.args[2]::Int
+        i in used || push!(used, i)
+        return Symbol(:z_, i)
+    end
+    Expr(ex.head, (_named_z(a, used) for a in ex.args)...)
+end
+
+"""
+`f(vb, vr, j, reg, P, col, nk, N, at, ys, p, ss)`: OccBin's test in each of the periods `1:N` of the path in column `col` of `P` (`nk` condition variables
+a period, deviations from `ys`; variable `i` is the `at[i]`-th of them). Where the regime `reg[t, j]` binds, `vr[t, j]` says that it can be relaxed;
+elsewhere `vb[t, j]` says that it must bind. Only `true` is written. Returns whether anything was. A condition without a real value throws its DomainError.
+"""
+function _condition_flags(m::Model, mod, bind, relax)
+    cache = get!(() -> Dict{Expr,Function}(), _CONDITION_CACHE, m.fns)
+    ub, ur = Int[], Int[]
+    eb = _named_z(_translate(bind, m), ub)
+    er = relax === nothing ? eb : _named_z(_translate(relax, m), ur)
+    relax === nothing && (ur = ub)
+    vars = sort(union(ub, ur))
+    setup = [:($(Symbol(:o_, i)) = at[$i]; $(Symbol(:y_, i)) = ys[$i]) for i in vars]
+    load(u) = [:($(Symbol(:z_, i)) = P[o+$(Symbol(:o_, i)), col] + $(Symbol(:y_, i))) for i in u]
+    ex = :((vb, vr, j, reg, P, col, nk, N, at, ys, p, ss) -> begin
+        hit = false
+        $(setup...)
+        @inbounds for t in 1:N
+            o = (t - 1) * nk
+            if reg[t, j]
+                $(load(ur)...)
+                r = $er
+                if $(relax === nothing ? :(!$(_truth_expr(:r))) : _truth_expr(:r)); vr[t, j] = true; hit = true; end
+            else
+                $(load(ub)...)
+                b = $eb
+                if $(_truth_expr(:b)); vb[t, j] = true; hit = true; end
+            end
+        end
+        hit
+    end)
+    get!(() -> Base.invokelatest(Core.eval, mod, ex), cache, ex)
+end
+
+"""
+`f(z, p, ss, binding)`: the signed distance to the side of the constraint opposite to `binding`, positive while on this side (the error of the bind condition,
+in a binding period that of the relax condition where there is one). DomainErrors are the caller's.
+"""
+function _condition_margin(m::Model, mod, bind, ebind, relax, erelax)
+    cache = get!(() -> Dict{Expr,Function}(), _CONDITION_CACHE, m.fns)
+    rel = relax === nothing ? :(return binding ? -nb : nb) :
+          :(binding || return nb; r = $(_translate(relax, m)); er = abs(Float64($(_translate(erelax, m)))); return $(_truth_expr(:r)) ? -er : er)
+    ex = :((z, p, ss, binding) -> begin
+        b = $(_translate(bind, m)); eb = abs(Float64($(_translate(ebind, m)))); nb = $(_truth_expr(:b)) ? -eb : eb
+        $rel
+    end)
+    get!(() -> Base.invokelatest(Core.eval, mod, ex), cache, ex)
+end
+
 function _compile_constraints!(ob::Occbin)
     m = ob.model
     mod = m.fns.mod
@@ -255,7 +318,8 @@ function _compile_constraints!(ob::Occbin)
         ebind = eb !== nothing ? eb : absdiff(bind)
         erelax = er !== nothing ? er : relax !== nothing ? absdiff(relax) : absdiff(bind)
         push!(ob.cons, _Constraint(mk(bind), mk(ebind), relax === nothing ? nothing : mk(relax), mk(erelax),
-                                   _condition_rows(m, mod, bind, ebind, relax, erelax)))
+                                   _condition_rows(m, mod, bind, ebind, relax, erelax), _condition_flags(m, mod, bind, relax),
+                                   _condition_margin(m, mod, bind, ebind, relax, erelax)))
     end
     ob
 end

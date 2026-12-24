@@ -480,31 +480,37 @@ function _hor_other_roots(h::ObcHORegime)
     h.Ro
 end
 
-# OccBin's flags for one path into the buffers `vb`, `vr` (the compiled conditions live in a newer world)
-function _hor_flags!(vb::BitMatrix, vr::BitMatrix, rg::RegimeOBC, z::AbstractMatrix{Bool}, pcv::AbstractMatrix)
-    fill!(vb, false); fill!(vr, false)
-    Base.invokelatest(_regime_flags!, vb, vr, rg, z, pcv)
-    nothing
-end
-
 """
 The relevance test of every point: the reference-regime path (no wedges anywhere) fails OccBin's bind test somewhere. Returns the indices of the relevant points and, for them,
 the bind violations (`N x nc`), which are the next guess of the guess-and-verify (iteration 0 of the search is this test).
 """
-function _hor_relevant(h::ObcHORegime, pY::AbstractMatrix)
-    rg, N, nk = h.rg, h.N, h.nk
+_hor_relevant(h::ObcHORegime, pY::AbstractMatrix{Float64}) = Base.invokelatest(_hor_relevant_now, h, pY)::Tuple{Vector{Int},Vector{BitMatrix}}      # the compiled conditions live in a newer world
+function _hor_relevant_now(h::ObcHORegime, pY::AbstractMatrix{Float64})
+    rg, N = h.rg, h.N
     rel = Int[]
     vbs = BitMatrix[]
     z0 = falses(N, h.nc)
     vb, vr = falses(N, h.nc), falses(N, h.nc)
+    at = _condition_places(rg)
     for p in 1:size(pY, 2)
-        _hor_flags!(vb, vr, rg, z0, reshape(view(pY, :, p), nk, N))
-        if any(vb)
+        if _regime_flags_col!(vb, vr, rg, z0, pY, p, at)
             push!(rel, p)
             push!(vbs, copy(vb))
+            fill!(vb, false)
         end
     end
     rel, vbs
+end
+
+# a regime sequence as packed bits: the first `T` periods of every constraint, one after the other
+function _hor_key!(key::Vector{UInt64}, z::BitMatrix, T::Int)
+    fill!(key, 0)
+    i = 0
+    @inbounds for j in axes(z, 2), t in 1:T
+        z[t, j] && (key[i>>6+1] |= UInt64(1) << (i & 63))
+        i += 1
+    end
+    key
 end
 
 """
@@ -515,71 +521,93 @@ the reference regime, which are the guess of the second iteration (the first is 
 needs one LU with many right-hand sides. `ok[p]` false: the iteration could not settle the point (it cycles, wants a regime change beyond the horizon, or has a singular
 block): the caller runs the complete search on it.
 """
-function _hor_gv_many(h::ObcHORegime, pa::AbstractMatrix, pY::AbstractMatrix, vb0::Vector{BitMatrix}; maxit::Int=60)
+_hor_gv_many(h::ObcHORegime, pa::Matrix{Float64}, pY::Matrix{Float64}, vb0::Vector{BitMatrix}; maxit::Int=60) =
+    Base.invokelatest(_hor_gv_many_now, h, pa, pY, vb0, maxit)::Tuple{Matrix{Float64},BitVector}
+function _hor_gv_many_now(h::ObcHORegime, pa::Matrix{Float64}, pY::Matrix{Float64}, vb0::Vector{BitMatrix}, maxit::Int)
     rg, T, N, nc, nk, nws = h.rg, h.T, h.N, h.nc, h.nk, h.nws
     P = size(pa, 2)
     W = zeros(nws, P)
     Z = [copy(v) for v in vb0]
-    zero_key = falses(N, nc)
-    seen = [Set{BitMatrix}([zero_key]) for _ in 1:P]
+    nw = cld(T * nc, 64)
+    seen = [zeros(UInt64, nw) for _ in 1:P]                 # the sequences tried, `nw` words each: first the reference regime
+    keys = [_hor_key!(Vector{UInt64}(undef, nw), z, T) for z in Z]
     state = zeros(Int8, P)                                  # 0 active, 1 solved, 2 not settled
     vb, vr = falses(N, nc), falses(N, nc)
-    pcv = Matrix{Float64}(undef, nk, N)
+    at = _condition_places(rg)
+    act = collect(1:P)
+    C = Matrix{Float64}(undef, nk * N, P)                   # the condition variables' paths of a group
     for it in 1:maxit-1
-        act = findall(==(0), state)
-        isempty(act) && break
-        for i in act
-            any(view(Z[i], T+1:N, :)) && (state[i] = 2)
+        filter!(act) do i
+            state[i] == 0 || return false
+            beyond = false                                  # a regime change after the last wedge period
+            @inbounds for j in 1:nc, t in T+1:N
+                Z[i][t, j] && (beyond = true)
+            end
+            beyond && (state[i] = 2)
+            !beyond
         end
-        act = findall(==(0), state)
         isempty(act) && break
-        groups = Dict{BitMatrix,Vector{Int}}()
+        groups = Dict{Vector{UInt64},Vector{Int}}()
         for i in act
-            push!(get!(() -> Int[], groups, Z[i][1:T, :]), i)
+            push!(get!(() -> Int[], groups, keys[i]), i)
         end
         for (_, idx) in groups
             S = _regime_index(rg, Z[idx[1]])
-            X = nothing
-            Vc = nothing
+            local X::Matrix{Float64}
             if !isempty(S)
                 F = lu(rg.R[S, S]; check=false)
                 if !issuccess(F)
                     state[idx] .= 2
                     continue
                 end
-                X = F \ (-pa[S, idx])
+                X = -pa[S, idx]
+                ldiv!(F, X)
                 if !all(isfinite, X)
                     state[idx] .= 2
                     continue
                 end
-                Vc = rg.Wcv[:, S] * X                       # (k N) x |idx|
+                Vc = view(C, :, 1:length(idx))
+                mul!(Vc, rg.Wcv[:, S], X)                   # (k N) x |idx|
+                @inbounds for (c, i) in enumerate(idx), r in 1:nk*N
+                    C[r, c] = pY[r, i] + C[r, c]
+                end
+            else
+                X = Matrix{Float64}(undef, 0, 0)
+                @inbounds for (c, i) in enumerate(idx), r in 1:nk*N
+                    C[r, c] = pY[r, i]
+                end
             end
             for (c, i) in enumerate(idx)
-                @inbounds for r in 1:nk*N
-                    pcv[r] = pY[r, i] + (Vc === nothing ? 0.0 : Vc[r, c])
-                end
-                _hor_flags!(vb, vr, rg, Z[i], pcv)
-                if !(any(vb) || any(vr))
-                    if X !== nothing
-                        for (s, r) in enumerate(S)
-                            W[r, i] = X[s, c]
-                        end
+                if !_regime_flags_col!(vb, vr, rg, Z[i], C, c, at)
+                    for (s, r) in enumerate(S)
+                        W[r, i] = X[s, c]
                     end
                     state[i] = 1
-                else
-                    key = Z[i]
-                    if key in seen[i]
-                        state[i] = 2
-                    else
-                        push!(seen[i], copy(key))
-                        Z[i] = (key .& .!vr) .| vb
-                    end
+                    continue
                 end
+                if _hor_seen(seen[i], keys[i], nw)
+                    state[i] = 2
+                else
+                    append!(seen[i], keys[i])
+                    Z[i] = (Z[i] .& .!vr) .| vb
+                    keys[i] = _hor_key!(Vector{UInt64}(undef, nw), Z[i], T)
+                end
+                fill!(vb, false); fill!(vr, false)
             end
         end
     end
     state[state .== 0] .= 2
     W, state .== 1
+end
+function _hor_seen(seen::Vector{UInt64}, key::Vector{UInt64}, nw::Int)
+    @inbounds for a in 0:nw:length(seen)-nw
+        same = true
+        for b in 1:nw
+            same &= seen[a+b] == key[b]
+        end
+        same && return true
+    end
+    false
 end
 
 "The wedges of one period with cubature (`hor_news_wedges`) see `_hor_cubature`; this is the result record of a period: `(w, info)`."

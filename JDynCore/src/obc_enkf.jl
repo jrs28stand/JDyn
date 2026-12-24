@@ -427,7 +427,7 @@ const _SF_SEARCH_LOCK = ReentrantLock()
 _sf_solve_error(e) = e isa Union{ObcError,LinearAlgebra.SingularException,LinearAlgebra.LAPACKException,DomainError}
 
 # LCP formulation: wedges of the columns of Q (NR x R); `ok[r] = false` where no solution is found
-function _sf_lcp!(w::AbstractMatrix{Float64}, ok::AbstractVector{Bool}, h::ObcHO, Q::Matrix{Float64}, err::Ref{String}; search::Bool=true)
+function _sf_lcp!(w::AbstractMatrix{Float64}, ok::AbstractVector{Bool}, h::ObcHO, Q::AbstractMatrix{Float64}, err::Ref{String}; search::Bool=true)
     T, N, tol = h.nT, h.NR, h.tol
     R = size(Q, 2)
     need = Int[]
@@ -481,6 +481,38 @@ function _sf_lcp!(w::AbstractMatrix{Float64}, ok::AbstractVector{Bool}, h::ObcHO
 end
 
 """
+The solver's inputs without the lag and shock terms, `c + G v`: LCP the gaps `q`, regime the first `(nb + nk) N` functionals. `v[j] = z[ia[j]]`, or `x[ia[j]] x[ib[j]]`
+where `ib[j] > 0`; z = (y1 + y2, P o(-1)), x the first-order states. Columns of zeros are left out and the two of each product `x_a x_b`, a != b, are one.
+"""
+struct _SFMap
+    G::Matrix{Float64}
+    c::Vector{Float64}
+    ia::Vector{Int}
+    ib::Vector{Int}
+end
+function _SFMap(h)
+    n, ns, two = h.n, h.ns, h.order == 2
+    if h isa ObcHO
+        Gy, Gk, Go, c = h.Q1, two ? h.Qw : zeros(h.NR, 0), h.Qo, h.qc
+    else
+        rr, nk2 = 1:(h.nb+h.nk)*h.N, two ? ns^2 : 0
+        Gy, Gk, Go, c = h.Gall[rr, 1:n], h.Gall[rr, n+1:n+nk2], h.Gall[rr, n+nk2+1:2n+nk2], h.c0all[rr]
+    end
+    ia, ib = collect(1:2n), zeros(Int, 2n)
+    parts = [Gy, Go]
+    if two
+        for b in 1:ns, a in 1:b
+            push!(ia, a); push!(ib, b)
+            g = Gk[:, (a-1)*ns+b]
+            a == b || (g .+= view(Gk, :, (b-1)*ns+a))
+            push!(parts, reshape(g, :, 1))
+        end
+    end
+    G = reduce(hcat, parts)
+    use = [j for j in axes(G, 2) if any(!=(0), view(G, :, j))]
+    _SFMap(G[:, use], Vector{Float64}(c), ia[use], ib[use])
+end
+"""
 The news-shock method (`obc_method = news`), orders 1 and 2. Carried rows: `y1`, `y2` (order 2 only), `o` (effect of past
 news shocks) and `total`, all in declaration order, deviations from the deterministic steady state.
 """
@@ -493,10 +525,25 @@ mutable struct NewsTransition{H} <: _SFTransition
     obc_burnin::Int              # constrained periods before the sample
     counts::Vector{Int}          # cubature points: relevant, dropped, classes a, b, c
     last_error::String
+    map::_SFMap                  # the solver's inputs
+end
+"`c + G v` for every column of `y` (y1 + y2), `x1` (first-order states) and `o` (P o(-1))."
+function _sf_map(mp::_SFMap, y, x1, o)
+    R, n = size(y, 2), size(y, 1)
+    V = Matrix{Float64}(undef, length(mp.ia), R)
+    @inbounds for r in 1:R, j in eachindex(mp.ia)
+        a, b = mp.ia[j], mp.ib[j]
+        V[j, r] = b > 0 ? x1[a, r] * x1[b, r] : a <= n ? y[a, r] : o[a-n, r]
+    end
+    Q = Matrix{Float64}(undef, length(mp.c), R)
+    @inbounds for r in 1:R, i in eachindex(mp.c)
+        Q[i, r] = mp.c[i]
+    end
+    mul!(Q, mp.G, V, 1.0, 1.0)
 end
 function NewsTransition(h; burnin::Int=200, obc_burnin::Int=0)
     P0 = isempty(h.sv) ? zeros(0, 0) : _obc_lyapunov(h.ghxs, h.SigS)
-    NewsTransition{typeof(h)}(h, h.order == 2 ? 4 : 3, [h], (P0 .+ P0') ./ 2, burnin, obc_burnin, zeros(Int, 5), "")
+    NewsTransition{typeof(h)}(h, h.order == 2 ? 4 : 3, [h], (P0 .+ P0') ./ 2, burnin, obc_burnin, zeros(Int, 5), "", _SFMap(h))
 end
 _sf_nx(tr::NewsTransition) = tr.h.nx
 sf_dim(tr::NewsTransition) = tr.blocks * tr.h.n
@@ -527,22 +574,10 @@ function _sf_news_block!(tr::NewsTransition, h, Xn, flags, failed, X, U, cols, e
     orow = (tr.blocks - 2) * n
     o = h.P * X[orow+1:orow+n, cols]
     prev = X[orow+n+1:orow+2n, cols]
-    nk2 = two ? ns^2 : 0
-    Z = Matrix{Float64}(undef, 2n + nk2, R)
-    @inbounds for r in 1:R
-        for i in 1:n
-            Z[i, r] = y1[i, r] + y2[i, r]
-            Z[n+nk2+i, r] = o[i, r]
-        end
-        if two
-            for a in 1:ns, b in 1:ns
-                Z[n+(a-1)*ns+b, r] = y1[sv[a], r] * y1[sv[b], r]
-            end
-        end
-    end
+    y = two ? y1 .+ y2 : y1
     w = zeros(h isa ObcHO ? h.nT : h.nws, R)
     ok = fill(true, R)
-    _sf_news!(tr, h, w, ok, Z, prev, Uc, err)
+    _sf_news!(tr, h, w, ok, y, y1[sv, :], o, prev, Uc, err)
     mul!(o, _engine_V0(h), w, 1.0, 1.0)
     T = h isa ObcHO ? h.nT ÷ h.nc : h.T
     nb = size(w, 1) ÷ T
@@ -570,12 +605,9 @@ function _sf_news_block!(tr::NewsTransition, h, Xn, flags, failed, X, U, cols, e
     nothing
 end
 
-function _sf_news!(tr::NewsTransition, h::ObcHO, w, ok, Z, prev, U, err)
-    n, ns, R = h.n, h.ns, size(Z, 2)
-    Q = repeat(h.qc, 1, R)
-    mul!(Q, h.Q1, view(Z, 1:n, :), 1.0, 1.0)
-    h.order == 2 && mul!(Q, h.Qw, view(Z, n+1:n+ns^2, :), 1.0, 1.0)
-    mul!(Q, h.Qo, view(Z, size(Z, 1)-n+1:size(Z, 1), :), 1.0, 1.0)
+function _sf_news!(tr::NewsTransition, h::ObcHO, w, ok, y, x1, o, prev, U, err)
+    R = size(y, 2)
+    Q = _sf_map(tr.map, y, x1, o)
     first = h.rows[1, :]
     Q[first, :] .+= h.aC * prev .+ h.aJ * U
     if !_sf_cubature(h)
@@ -594,12 +626,13 @@ function _sf_news!(tr::NewsTransition, h::ObcHO, w, ok, Z, prev, U, err)
     end
 end
 
-function _sf_news!(tr::NewsTransition, h::ObcHORegime, w, ok, Z, prev, U, err)
-    N, T, nk, nb, n, R = h.N, h.T, h.nk, h.nb, h.n, size(Z, 2)
+function _sf_news!(tr::NewsTransition, h::ObcHORegime, w, ok, y, x1, o, prev, U, err)
+    N, T, nk, nb, n, R = h.N, h.T, h.nk, h.nb, h.n, size(y, 2)
     function single(r)                      # the complete search (or the cubature average) of one column
         try
             @lock _SF_SEARCH_LOCK begin
-                a, Ycv, A = _hor_inputs(h, view(Z, :, r), prev[:, r], U[:, r])
+                z = vcat(y[:, r], h.order == 2 ? kron(x1[:, r], x1[:, r]) : Float64[], o[:, r])
+                a, Ycv, A = _hor_inputs(h, z, prev[:, r], U[:, r])
                 w[:, r] = _hor_period(h, a, Ycv, A, 0)[1]
             end
             _sf_cubature(h) && _sf_count!(tr, h.relevant_last, h.dropped_last, h.dropped_cls)
@@ -614,8 +647,7 @@ function _sf_news!(tr::NewsTransition, h::ObcHORegime, w, ok, Z, prev, U, err)
         foreach(single, 1:R)
         return
     end
-    v = h.Gall * Z
-    v .+= h.c0all
+    v = _sf_map(tr.map, y, x1, o)
     pa, pY = zeros(h.nws, R), zeros(nk * N, R)
     lag = view(h.rg.alt_rows, :, 1:n) * prev .+ view(h.rg.alt_rows, :, 3n+1:3n+h.nx) * U
     @inbounds for r in 1:R

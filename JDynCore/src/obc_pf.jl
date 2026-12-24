@@ -68,162 +68,192 @@ Base.show(io::IO, r::ObcPFResult) = print(io, "ObcPFResult(log likelihood ", -r.
                                           isempty(r.ess) ? 0.0 : round(minimum(r.ess); digits=1), ", ", r.failed_members, " failed draws)")
 
 # ------------------------------------------------------------------------------------------------ local derivatives
-# Everything that depends on the solver and the set of observed series only.
+# Everything the search needs of a particle is quadratic in the period's shocks z: the observables without the bound and the solver's inputs (LCP: the gaps
+# `q`; regime: the right-hand sides of the wedge equations and the path of the condition variables). With these stacked in `F` (`nr` rows),
+#
+#     F(z) = F0 + FL z + sum over pairs b <= c of F2[:, (b, c)] z_b z_c ,
+#
+# where F0 is a fixed linear function of the particle's carried rows and their products, FL of its lagged states (constant at order 1), and F2 is constant.
+# F0 and FL are computed once per particle and period (`_OpfParticles`), so that an evaluation costs a few short vector operations.
 struct _OpfModel{H}
     h::H
     regime::Bool
-    n::Int
     k::Int                       # shock directions
     nw::Int                      # wedges
     two::Bool
-    B::Matrix{Float64}           # (nx, k): u = B z
-    obs::Vector{Int}             # observed variables (declaration order)
-    V0o::Matrix{Float64}         # (p, nw)
-    gB::Matrix{Float64}          # (n, k)
-    sB::Matrix{Float64}          # (ns, k)
-    quad::Array{Float64,3}       # (k, k, n)
-    xu::Array{Float64,3}         # (n, k, ns)
-    Gv::Matrix{Float64}          # derivative of the wedge equations' constants w.r.t. the variables, transposed (n, nw)
-    Gk::Matrix{Float64}          # ... w.r.t. kron(x1, x1), transposed (ns^2, nw)
-    aJB::Matrix{Float64}         # (blocks, k): response of the first row of each block to z
-    first::Vector{Int}           # ... and those rows
+    p::Int                       # observed series: rows 1:p of F, the observables without wedges
+    nr::Int
+    kk::Int                      # regime: condition variables of the current period, rows p + nw + (1:kk)
+    first::Vector{Int}           # first wedge equation of each block
+    c::Vector{Float64}           # F0 = c + A u, u[j] = X[ia[j], i] (ib[j] = 0) or X[ia[j], i] X[ib[j], i]
+    A::Matrix{Float64}
+    ia::Vector{Int}
+    ib::Vector{Int}
+    sv::Vector{Int}
+    FL0::Matrix{Float64}         # (nr, k)
+    FLs::Matrix{Float64}         # (nr k, ns): FL = FL0 + sum_a X[sv[a], i] FLs[:, a]
+    F2::Matrix{Float64}          # (nr, pairs)
+    V0o::Matrix{Float64}         # (p, nw): response of the observables to the wedges
     M::Matrix{Float64}           # (nw, nw)
-    cv_v::Matrix{Float64}        # regime: condition variables of the current period w.r.t. the variables, transposed (n, kk)
-    cv_k::Matrix{Float64}        # ... kron (ns^2, kk)
     Wcv0::Matrix{Float64}        # (kk, nw)
 end
+_opf_pair(b::Int, c::Int) = b <= c ? c * (c - 1) ÷ 2 + b : b * (b - 1) ÷ 2 + c
 
 function _OpfModel(tr::NewsTransition, rows::Vector{Int}, B::Matrix{Float64})
     h = tr.h
     h.nc == 1 || throw(ArgumentError("the regime-by-regime particle filter takes models with one constraint"))
     (h.order <= 2 && !h.cubature) || throw(ArgumentError("the regime-by-regime particle filter takes orders 1 and 2 without cubature"))
-    n, ns, k = h.n, h.ns, size(B, 2)
+    n, ns, k, sv, p = h.n, h.ns, size(B, 2), h.sv, length(rows)
     two = h.order == 2
     regime = h isa ObcHORegime
     obs = rows .- (tr.blocks - 1) * n
-    gB = h.ghu * B
-    sB = h.ghus * B
-    quad, xu = zeros(k, k, n), zeros(n, k, ns)
-    if two
-        nx = size(h.ghu, 2)
-        for i in 1:n
-            G = permutedims(reshape(h.ghuu[i, :], nx, nx))
-            Q = B' * G * B
-            quad[:, :, i] = 0.5 .* (Q .+ Q')
-        end
-        for a in 1:ns                              # ghxu columns: (state a, shock e), e fastest
-            xu[:, :, a] = h.ghxu[:, (a-1)*nx+1:a*nx] * B
-        end
-    end
+    # rows of F as functions of y = y1 + y2 (all variables), kron(x1, x1), P o(-1), the previous total and the shocks
     nk2 = two ? ns^2 : 0
     if regime
         rg = h.rg
-        N, T, nb, kk = h.N, h.T, h.nb, h.nk
-        rr = [(b - 1) * N + t for b in 1:nb for t in 1:T]
-        Gv = permutedims(h.Gall[rr, 1:n])
-        Gk = permutedims(h.Gall[rr, n+1:n+nk2])
+        N, T, nb, kk, nw = h.N, h.T, h.nb, h.nk, h.nws
+        rr = vcat([(b - 1) * N + t for b in 1:nb for t in 1:T], [(nb + j - 1) * N + t for t in 1:N for j in 1:kk])
+        Sy, Sk, So, c0 = h.Gall[rr, 1:n], h.Gall[rr, n+1:n+nk2], h.Gall[rr, n+nk2+1:2n+nk2], h.c0all[rr]
+        for b in 1:nb, t in 1:T
+            c0[(b-1)*T+t] += rg.alt_rows[b, end]
+        end
         first_ = [(b - 1) * T + 1 for b in 1:nb]
-        aJB = rg.alt_rows[:, 3n+1:3n+h.nx] * B
-        rcv = [nb * N + N * (j - 1) + 1 for j in 1:kk]                 # condition variables, current period
-        cv_v = permutedims(h.Gall[rcv, 1:n])
-        cv_k = permutedims(h.Gall[rcv, n+1:n+nk2])
-        _OpfModel(h, true, n, k, h.nws, two, B, obs, _engine_V0(h)[obs, :], gB, sB, quad, xu, Gv, Gk, aJB, first_,
-                  Matrix{Float64}(rg.R), cv_v, cv_k, Matrix{Float64}(rg.Wcv[1:kk, :]))
+        lag, aJB = rg.alt_rows[:, 1:n], rg.alt_rows[:, 3n+1:3n+h.nx] * B
+        M, Wcv0 = Matrix{Float64}(rg.R), Matrix{Float64}(rg.Wcv[1:kk, :])
     else
-        nT = h.nT
-        Gv = permutedims(h.Q1[1:nT, :])
-        Gk = two ? permutedims(h.Qw[1:nT, :]) : zeros(0, nT)
+        kk, nw = 0, h.nT
+        Sy, Sk, So, c0 = h.Q1, two ? h.Qw : zeros(h.NR, 0), h.Qo, h.qc
         first_ = h.rows[1, :]
-        aJB = h.aJ * B
-        _OpfModel(h, false, n, k, nT, two, B, obs, _engine_V0(h)[obs, :], gB, sB, quad, xu, Gv, Gk, aJB, first_,
-                  Matrix{Float64}(h.sys.M), zeros(n, 0), zeros(0, 0), zeros(0, nT))
+        lag, aJB = h.aC, h.aJ * B
+        M, Wcv0 = Matrix{Float64}(h.sys.M), zeros(0, nw)
     end
+    nr = p + length(c0)
+    Rv, Rk, Ro = zeros(nr, n), zeros(nr, nk2), zeros(nr, n)
+    for (a, j) in enumerate(obs)
+        Rv[a, j] = 1.0; Ro[a, j] = 1.0
+    end
+    Rv[p+1:end, :] = Sy; Rk[p+1:end, :] = Sk; Ro[p+1:end, :] = So
+    Rl = zeros(nr, n)
+    Rl[p .+ first_, :] = lag
+    c = vcat(zeros(p), c0)
+    # F0 = c + A u
+    gB, sB = h.ghu * B, h.ghus * B
+    parts, ia, ib = Matrix{Float64}[], Int[], Int[]
+    add!(R, i, j) = (push!(parts, R); append!(ia, i); append!(ib, j))
+    add!(Rv * h.ghx, sv, zeros(Int, ns))
+    np = k * (k + 1) ÷ 2
+    FLs, F2 = zeros(nr * k, two ? ns : 0), zeros(nr, two ? np : 0)
+    if two
+        c .+= Rv * h.cst2
+        add!(Rv * h.ghx, n .+ sv, zeros(Int, ns))
+        K = 0.5 .* (Rv * h.ghxx) .+ Rk * kron(h.ghxs, h.ghxs)
+        prs = [(a, b) for b in 1:ns for a in 1:b]
+        add!(reduce(hcat, [a == b ? K[:, (a-1)*ns+b] : K[:, (a-1)*ns+b] .+ K[:, (b-1)*ns+a] for (a, b) in prs]; init=zeros(nr, 0)),
+             [sv[a] for (a, _) in prs], [sv[b] for (_, b) in prs])
+        nx = size(h.ghu, 2)
+        for a in 1:ns                              # ghxu columns: (state a, shock e), e fastest
+            Fa = Rv * (h.ghxu[:, (a-1)*nx+1:a*nx] * B)
+            for e in 1:k
+                Fa[:, e] .+= Rk * (kron(h.ghxs[:, a], sB[:, e]) .+ kron(sB[:, e], h.ghxs[:, a]))
+            end
+            FLs[:, a] = vec(Fa)
+        end
+        quad = zeros(n, k, k)
+        for i in 1:n
+            G = permutedims(reshape(h.ghuu[i, :], nx, nx))
+            Q = B' * G * B
+            quad[i, :, :] = 0.5 .* (Q .+ Q')
+        end
+        for e in 1:k, b in 1:e
+            f = Rv * quad[:, b, e] .+ Rk * (kron(sB[:, b], sB[:, e]) .+ kron(sB[:, e], sB[:, b]))
+            F2[:, _opf_pair(b, e)] = b == e ? 0.5 .* f : f
+        end
+    end
+    orow = (tr.blocks - 2) * n
+    add!(Ro * h.P, orow .+ (1:n), zeros(Int, n))
+    add!(Rl, orow + n .+ (1:n), zeros(Int, n))
+    A = reduce(hcat, parts)
+    use = [j for j in axes(A, 2) if any(!=(0), view(A, :, j))]
+    FL0 = Rv * gB
+    FL0[p .+ first_, :] .+= aJB
+    _OpfModel(h, regime, k, nw, two, p, nr, kk, collect(Int, first_), c, A[:, use], ia[use], ib[use], collect(Int, sv), FL0, FLs, F2,
+              _engine_V0(h)[obs, :], M, Wcv0)
 end
 
 # The particles of one period
 struct _OpfParticles
-    y1c::Matrix{Float64}         # ghx x1
-    vc::Matrix{Float64}          # constant of y1 + y2
-    L::Array{Float64,3}          # (n, k, N): d(y1 + y2)/dz at z = 0
-    o_pre::Matrix{Float64}
-    qpre::Matrix{Float64}        # constants of the solver's inputs that do not depend on z
-    cvpre::Matrix{Float64}       # regime: condition variables of the current period (kk, N)
+    F0::Matrix{Float64}          # (nr, N)
+    FL::Array{Float64,3}         # (nr, k, N), at order 1 (nr, k, 1)
 end
+_OpfParticles(m::_OpfModel, N::Int) = _OpfParticles(Matrix{Float64}(undef, m.nr, N), m.two ? Array{Float64}(undef, m.nr, m.k, N) : reshape(copy(m.FL0), m.nr, m.k, 1))
 
-function _opf_prepare(m::_OpfModel, tr::NewsTransition, X::Matrix{Float64})
-    h = m.h
-    n, ns, sv, N, k = m.n, h.ns, h.sv, size(X, 2), m.k
-    x1 = X[sv, :]
-    orow = (tr.blocks - 2) * n
-    o_pre = h.P * X[orow+1:orow+n, :]
-    prev = X[orow+n+1:orow+2n, :]
-    y1c = h.ghx * x1
-    vc = copy(y1c)
-    L = zeros(n, k, N)
-    for i in 1:N, a in 1:k, j in 1:n
-        L[j, a, i] = m.gB[j, a]
+"F0 and FL of the particles `cols` with the carried rows `X`."
+function _opf_prepare!(P::_OpfParticles, m::_OpfModel, X::Matrix{Float64}, cols::UnitRange{Int})
+    R = length(cols)
+    U = Matrix{Float64}(undef, length(m.ia), R)
+    @inbounds for (r, i) in enumerate(cols), j in eachindex(m.ia)
+        U[j, r] = m.ib[j] == 0 ? X[m.ia[j], i] : X[m.ia[j], i] * X[m.ib[j], i]
     end
+    F0 = view(P.F0, :, cols)
+    @inbounds for r in 1:R, j in 1:m.nr
+        F0[j, r] = m.c[j]
+    end
+    mul!(F0, m.A, U, 1.0, 1.0)
     if m.two
-        x2 = X[n .+ sv, :]
-        mul!(vc, h.ghx, x2, 1.0, 1.0)                    # ghx (x1 + x2)
-        kxx = Matrix{Float64}(undef, ns^2, N)
-        _sf_kron!(kxx, x1, x1)
-        mul!(vc, h.ghxx, kxx, 0.5, 1.0)
-        vc .+= h.cst2
-        for i in 1:N, a in 1:ns
-            x = x1[a, i]
-            for b in 1:k, j in 1:n
-                L[j, b, i] += m.xu[j, b, a] * x
+        nl = m.nr * m.k
+        L = unsafe_wrap(Matrix{Float64}, pointer(P.FL, (first(cols) - 1) * nl + 1), (nl, R))
+        GC.@preserve P begin
+            @inbounds for r in 1:R, j in 1:nl
+                L[j, r] = m.FL0[j]
             end
+            mul!(L, m.FLs, X[m.sv, cols], 1.0, 1.0)
         end
     end
-    local qpre, cvpre
-    if m.regime
-        rg = h.rg
-        NN, T, nb, kk = h.N, h.T, h.nb, h.nk
-        oc = size(h.Gall, 2) - n
-        nrows = (nb + kk) * NN
-        a = h.Gall[1:nrows, oc+1:end] * o_pre
-        a .+= h.c0all[1:nrows]
-        lag = rg.alt_rows[:, 1:n] * prev
-        qpre = a                                         # (nb + kk) N x N_particles, functional blocks
-        for i in 1:N, b in 1:nb
-            for t in 1:T
-                qpre[(b-1)*NN+t, i] += rg.alt_rows[b, end]
+    nothing
+end
+_opf_prepare(m::_OpfModel, tr::NewsTransition, X::Matrix{Float64}) = (P = _OpfParticles(m, size(X, 2)); _opf_prepare!(P, m, X, 1:size(X, 2)); P)
+
+# An active set: the periods with a wedge, and what the wedges there add to the derivatives. With dw_S = -M_SS \ dq_S,
+# d(observables) = V dq_S and d(extra) = G dq_S; extra: LCP the first wedge and the first gap without its own dq, regime the condition variables.
+struct _OpfSet
+    S::Vector{Int}
+    V::Matrix{Float64}
+    G::Matrix{Float64}
+end
+function _OpfSet(m::_OpfModel, S::Vector{Int})
+    nS = length(S)
+    ne = m.regime ? m.kk : 2
+    B = zeros(nS, m.p + ne)
+    for (b, q) in enumerate(S)
+        for a in 1:m.p
+            B[b, a] = -m.V0o[a, q]
+        end
+        if m.regime
+            for a in 1:m.kk
+                B[b, m.p+a] = -m.Wcv0[a, q]
             end
-            qpre[(b-1)*NN+1, i] += lag[b, i]
+        else
+            q == 1 && (B[b, m.p+1] = -1.0)
+            B[b, m.p+2] = -m.M[m.first[1], q]
         end
-        cvpre = Matrix{Float64}(undef, kk, N)
-        for i in 1:N, j in 1:kk
-            cvpre[j, i] = a[nb*NN+NN*(j-1)+1, i]
-        end
-    else
-        qpre = h.Qo * o_pre
-        qpre .+= h.qc
-        lag = h.aC * prev
-        for i in 1:N, (c, r) in enumerate(m.first)
-            qpre[r, i] += lag[c, i]
-        end
-        cvpre = zeros(0, N)
     end
-    _OpfParticles(y1c, vc, L, o_pre, qpre, cvpre)
+    F = lu(m.M[S, S]; check=false)
+    issuccess(F) ? ldiv!(transpose(F), B) : fill!(B, 0.0)
+    _OpfSet(S, permutedims(B[:, 1:m.p]), permutedims(B[:, m.p+1:end]))
 end
 
 # Work space of one block (one thread)
 mutable struct _OpfWork{H}
     h::H                         # the solver copy of the thread
-    v::Matrix{Float64}           # (n, R)
-    D::Array{Float64,3}          # (n, k, R)
-    y1::Matrix{Float64}
-    x1::Matrix{Float64}
-    U::Matrix{Float64}
-    cache::Dict{Vector{UInt64},LU{Float64,Matrix{Float64},Vector{Int}}}
+    F::Matrix{Float64}           # (nr, R)
+    W::Matrix{Float64}           # (nw, R)
+    sets::Dict{Vector{UInt64},_OpfSet}                     # of the series observed this period
+    store::Dict{Vector{Int},Dict{Vector{UInt64},_OpfSet}}  # ... by the series observed
     key::Vector{UInt64}
-    S::Vector{Int}
     err::Base.RefValue{String}
 end
-_OpfWork(h, n, ns, nx, k, nw) = _OpfWork(h, zeros(n, 0), zeros(n, k, 0), zeros(n, 0), zeros(ns, 0), zeros(nx, 0),
-                                         Dict{Vector{UInt64},LU{Float64,Matrix{Float64},Vector{Int}}}(), zeros(UInt64, cld(nw, 64)), Int[], Ref(""))
+_OpfWork(h, n, ns, nx, k, nw) = _OpfWork(h, zeros(0, 0), zeros(nw, 0), Dict{Vector{UInt64},_OpfSet}(), Dict{Vector{Int},Dict{Vector{UInt64},_OpfSet}}(),
+                                         zeros(UInt64, cld(nw, 64)), Ref(""))
 
 # values of an evaluation at some particles
 struct _OpfEval
@@ -236,52 +266,67 @@ struct _OpfEval
 end
 _OpfEval(p, k, R) = _OpfEval(zeros(R), zeros(p, R), zeros(p, k, R), zeros(Bool, R), zeros(R), zeros(k, R))
 
-# v = y1 + y2 without the bound and D = dv/dz, for the particles `ix` at the shocks `z`
-function _opf_smooth!(w::_OpfWork, m::_OpfModel, P::_OpfParticles, ix::AbstractVector{Int}, z::AbstractMatrix{Float64})
-    n, k, R = m.n, m.k, length(ix)
-    if size(w.v, 2) < R
-        w.v = zeros(n, R); w.D = zeros(n, k, R)
-    end
-    v, D = w.v, w.D
-    @inbounds for r in 1:R
+# The rows `rows` of F at the shocks `z`
+function _opf_inputs!(F, m::_OpfModel, P::_OpfParticles, ix, z, rows::UnitRange{Int})
+    k = m.k
+    @inbounds for r in eachindex(ix)
         i = ix[r]
-        for j in 1:n
-            v[j, r] = P.vc[j, i]
+        il = m.two ? i : 1
+        @simd for j in rows
+            F[j, r] = P.F0[j, i]
         end
-        for a in 1:k, j in 1:n
-            D[j, a, r] = P.L[j, a, i]
-            v[j, r] += P.L[j, a, i] * z[a, r]
+        for c in 1:k
+            x = z[c, r]
+            @simd for j in rows
+                F[j, r] += P.FL[j, c, il] * x
+            end
         end
         if m.two
-            for j in 1:n
-                s = 0.0
-                for a in 1:k
-                    q = 0.0
-                    for b in 1:k
-                        q += m.quad[a, b, j] * z[b, r]
-                    end
-                    D[j, a, r] += q
-                    s += q * z[a, r]
+            q = 0
+            for c in 1:k, b in 1:c
+                q += 1
+                x = z[b, r] * z[c, r]
+                @simd for j in rows
+                    F[j, r] += m.F2[j, q] * x
                 end
-                v[j, r] += 0.5 * s
             end
         end
     end
     nothing
 end
+"dF[j] / dz_c of the particle in column `r` of `z` (`il` its place in `P.FL`)."
+@inline function _opf_dF(m::_OpfModel, P::_OpfParticles, j::Int, c::Int, il::Int, z, r::Int)
+    @inbounds begin
+        s = P.FL[j, c, il]
+        if m.two
+            for b in 1:m.k
+                f = m.F2[j, _opf_pair(b, c)] * z[b, r]
+                s += b == c ? 2f : f
+            end
+        end
+    end
+    s
+end
+function _opf_room!(w::_OpfWork, m::_OpfModel, R::Int)
+    (size(w.F, 1) != m.nr || size(w.F, 2) < R) && (w.F = Matrix{Float64}(undef, m.nr, max(R, _SF_CHUNK)))
+    size(w.W, 2) < R && (w.W = Matrix{Float64}(undef, m.nw, max(R, _SF_CHUNK)))
+    nothing
+end
 
 # observables without the bound, whitened: (r, J)
 function _opf_base!(E::_OpfEval, w::_OpfWork, m::_OpfModel, P::_OpfParticles, ix, z, y, Li)
-    _opf_smooth!(w, m, P, ix, z)
-    p, k = length(m.obs), m.k
+    p, k = m.p, m.k
+    _opf_room!(w, m, length(ix))
+    F = w.F
+    _opf_inputs!(F, m, P, ix, z, 1:p)
     h = Vector{Float64}(undef, p)
     Jr = Matrix{Float64}(undef, p, k)
     @inbounds for r in eachindex(ix)
-        i = ix[r]
-        for (a, j) in enumerate(m.obs)
-            h[a] = y[a] - w.v[j, r] - P.o_pre[j, i]
+        il = m.two ? ix[r] : 1
+        for a in 1:p
+            h[a] = y[a] - F[a, r]
             for c in 1:k
-                Jr[a, c] = w.D[j, c, r]
+                Jr[a, c] = _opf_dF(m, P, a, c, il, z, r)
             end
         end
         _opf_whiten!(E, r, Li, h, Jr)
@@ -317,151 +362,106 @@ arrays `(obs, J, ok)` that receive the unwhitened observables and Jacobian.
 function _opf_eval!(E::_OpfEval, w::_OpfWork, m::_OpfModel, P::_OpfParticles, ix::AbstractVector{Int}, z::AbstractMatrix{Float64},
                     y::Vector{Float64}, Li::Matrix{Float64}; raw=nothing)
     h = w.h
-    n, k, nw, R = m.n, m.k, m.nw, length(ix)
-    ns, sv, p = h.ns, h.sv, length(m.obs)
-    _opf_smooth!(w, m, P, ix, z)
-    v, D = w.v, w.D
-    U = m.B * view(z, :, 1:R)
-    y1 = Matrix{Float64}(undef, n, R)
-    @inbounds for r in 1:R
-        i = ix[r]
-        for j in 1:n
-            s = P.y1c[j, i]
-            for a in 1:k
-                s += m.gB[j, a] * z[a, r]
-            end
-            y1[j, r] = s
-        end
-    end
-    x1 = y1[sv, :]
-    vR = view(v, :, 1:R)
-    kxx = m.two ? _sf_kron!(Matrix{Float64}(undef, ns^2, R), x1, x1) : zeros(0, R)
-    W = zeros(nw, R)
+    p, k, nw, R = m.p, m.k, m.nw, length(ix)
+    _opf_room!(w, m, R)
+    F = view(w.F, :, 1:R)
+    W = view(w.W, :, 1:R)
+    _opf_inputs!(F, m, P, ix, z, 1:m.nr)
+    fill!(W, 0.0)
     ok = fill(true, R)
-    Q = m.regime ? _opf_solve_regime!(W, ok, w, m, P, ix, vR, kxx, U) : _opf_solve_lcp!(W, ok, w, m, P, ix, vR, kxx, U)
+    m.regime ? _opf_solve_regime!(W, ok, w, m, F) : _sf_lcp!(W, ok, h, view(F, p+1:m.nr, :), w.err; search=false)
     e = Vector{Float64}(undef, p)
     Jr = Matrix{Float64}(undef, p, k)
-    kk = m.regime ? h.nk : 0
+    kk = m.kk
     cv = zeros(kk, R)
     dcv = zeros(kk, k, R)
-    dkr = zeros(m.two ? ns^2 : 0, k)
-    dw = zeros(nw, k)            # rows of the active set, packed
-    db = zeros(k)
-    S = w.S
     fls = Vector{Bool}(undef, R)
+    dq = zeros(nw)
     T = m.regime ? h.T : nw
+    nb = nw ÷ T
+    f1 = p + m.first[1]
+    set = nothing
+    key = w.key
+    lastkey = zeros(UInt64, length(key))
     @inbounds for r in 1:R
         i = ix[r]
+        il = m.two ? i : 1
         big = 1.0
-        empty!(S)
-        fill!(w.key, 0)
+        fill!(key, 0)
         for s in 1:nw
             x = W[s, r]
             big = max(big, abs(x))
-            x != 0 && (push!(S, s); w.key[(s-1)>>6+1] |= UInt64(1) << ((s - 1) & 63))
+            x != 0 && (key[(s-1)>>6+1] |= UInt64(1) << ((s - 1) & 63))
         end
         fl = false
-        for b in 1:size(W, 1)÷T
+        for b in 1:nb
             x = W[(b-1)*T+1, r]
             (m.regime ? abs(x) : x) > 1e-9 * big && (fl = true)
         end
         fls[r] = fl
-        if m.two
-            for c in 1:k, a in 1:ns, b in 1:ns
-                dkr[(a-1)*ns+b, c] = m.sB[a, c] * x1[b, r] + x1[a, r] * m.sB[b, c]
+        if set === nothing || key != lastkey
+            set = get(w.sets, key, nothing)
+            if set === nothing
+                length(w.sets) > 3000 && empty!(w.sets)
+                set = _OpfSet(m, Int[s for s in 1:nw if W[s, r] != 0])
+                w.sets[copy(key)] = set
             end
+            copyto!(lastkey, key)
         end
-        for (a, j) in enumerate(m.obs)
-            s = v[j, r] + P.o_pre[j, i]
+        st = set::_OpfSet
+        S, nS = st.S, length(st.S)
+        for a in 1:p
+            s = F[a, r]
             for q in S
                 s += m.V0o[a, q] * W[q, r]
             end
             e[a] = s
-            for c in 1:k
-                Jr[a, c] = D[j, c, r]
-            end
         end
-        # derivative of the wedges on the active set: dw_S = -M_SS \ dQ_S
-        nS = length(S)
-        if nS > 0
-            F = get(w.cache, w.key, nothing)
-            if F === nothing
-                length(w.cache) > 3000 && empty!(w.cache)
-                F = lu(m.M[S, S]; check=false)
-                w.cache[copy(w.key)] = F
+        for j in 1:kk
+            s = F[p+nw+j, r]
+            for q in S
+                s += m.Wcv0[j, q] * W[q, r]
             end
-            for c in 1:k, (a, q) in enumerate(S)
-                dw[a, c] = -_opf_dq(m, D, dkr, q, c, r)
-            end
-            if issuccess(F)
-                ldiv!(F, view(dw, 1:nS, 1:k))
-            else
-                dw[1:nS, :] .= 0.0
-            end
-            for c in 1:k, (a, j) in enumerate(m.obs)
-                s = 0.0
-                for (b, q) in enumerate(S)
-                    s += m.V0o[a, q] * dw[b, c]
-                end
-                Jr[a, c] += s
-            end
+            cv[j, r] = s
         end
-        if m.regime
-            for j in 1:kk
-                s = P.cvpre[j, i]
-                for a in 1:n
-                    s += m.cv_v[a, j] * v[a, r]
-                end
-                if m.two
-                    for a in 1:ns^2
-                        s += m.cv_k[a, j] * kxx[a, r]
-                    end
-                end
-                for q in S
-                    s += m.Wcv0[j, q] * W[q, r]
-                end
-                cv[j, r] = s
-                for c in 1:k
-                    t = 0.0
-                    for a in 1:n
-                        t += m.cv_v[a, j] * D[a, c, r]
-                    end
-                    if m.two
-                        for a in 1:ns^2
-                            t += m.cv_k[a, j] * dkr[a, c]
-                        end
-                    end
-                    for (b, q) in enumerate(S)
-                        t += m.Wcv0[j, q] * dw[b, c]
-                    end
-                    dcv[j, c, r] = t
-                end
-            end
-        else
-            r0 = m.first[1]
+        if !m.regime
             if fl
                 E.c[r] = W[1, r]
-                for c in 1:k
-                    db[c] = 0.0
-                    for (a, q) in enumerate(S)
-                        q == 1 && (db[c] = dw[a, c])
-                    end
-                end
             else
-                s = Q[r0, r]
+                s = F[f1, r]
                 for q in S
-                    s += m.M[r0, q] * W[q, r]
+                    s += m.M[f1-p, q] * W[q, r]
                 end
                 E.c[r] = s
-                for c in 1:k
-                    t = _opf_dq(m, D, dkr, r0, c, r)
-                    for (a, q) in enumerate(S)
-                        t += m.M[r0, q] * dw[a, c]
-                    end
-                    db[c] = t
-                end
             end
-            E.b[:, r] .= db
+        end
+        for c in 1:k
+            for b in 1:nS
+                dq[b] = _opf_dF(m, P, p + S[b], c, il, z, r)
+            end
+            for a in 1:p
+                s = _opf_dF(m, P, a, c, il, z, r)
+                for b in 1:nS
+                    s += st.V[a, b] * dq[b]
+                end
+                Jr[a, c] = s
+            end
+            if m.regime
+                for j in 1:kk
+                    s = _opf_dF(m, P, p + nw + j, c, il, z, r)
+                    for b in 1:nS
+                        s += st.G[j, b] * dq[b]
+                    end
+                    dcv[j, c, r] = s
+                end
+            else
+                s = fl ? 0.0 : _opf_dF(m, P, f1, c, il, z, r)
+                g = fl ? 1 : 2
+                for b in 1:nS
+                    s += st.G[g, b] * dq[b]
+                end
+                E.b[c, r] = s
+            end
         end
         if raw !== nothing
             raw.obs[:, r] = e; raw.J[:, :, r] = Jr; raw.ok[r] = ok[r]
@@ -484,106 +484,64 @@ function _opf_eval!(E::_OpfEval, w::_OpfWork, m::_OpfModel, P::_OpfParticles, ix
     nothing
 end
 
-# derivative of the constant of wedge equation q with respect to z_c (particle r)
-@inline function _opf_dq(m::_OpfModel, D, dkr, q, c, r)
-    s = 0.0
-    @inbounds for j in 1:m.n
-        s += m.Gv[j, q] * D[j, c, r]
-    end
-    if m.two
-        @inbounds for a in 1:size(dkr, 1)
-            s += m.Gk[a, q] * dkr[a, c]
-        end
-    end
-    @inbounds for (b, f) in enumerate(m.first)
-        f == q && (s += m.aJB[b, c])
-    end
-    s
-end
-
-function _opf_solve_lcp!(W, ok, w::_OpfWork, m::_OpfModel, P::_OpfParticles, ix, v, kxx, U)
-    h = w.h
-    R = length(ix)
-    Q = P.qpre[:, ix]
-    mul!(Q, h.Q1, v, 1.0, 1.0)
-    m.two && mul!(Q, h.Qw, kxx, 1.0, 1.0)
-    lead = h.aJ * U
-    @inbounds for r in 1:R, (c, row) in enumerate(m.first)
-        Q[row, r] += lead[c, r]
-    end
-    _sf_lcp!(W, ok, h, Q, w.err; search=false)
-    Q
-end
-
 # `Engine._solve_regime` without its complete search: points that the batched guess-and-verify leaves open count as unsolved.
 # They can still be drawn, and are then solved by the true transition.
-function _opf_solve_regime!(W, ok, w::_OpfWork, m::_OpfModel, P::_OpfParticles, ix, v, kxx, U)
-    h = w.h
-    N, T, nb, kk, n, R = h.N, h.T, h.nb, h.nk, m.n, length(ix)
-    nrows = (nb + kk) * N
-    a = P.qpre[:, ix]
-    mul!(a, view(h.Gall, 1:nrows, 1:n), v, 1.0, 1.0)
-    m.two && mul!(a, view(h.Gall, 1:nrows, n+1:n+h.ns^2), kxx, 1.0, 1.0)
-    pa, pY = Matrix{Float64}(undef, h.nws, R), Matrix{Float64}(undef, kk * N, R)
-    lead = view(h.rg.alt_rows, :, 3n+1:3n+h.nx) * U
-    @inbounds for r in 1:R
-        for b in 1:nb
-            for t in 1:T
-                pa[(b-1)*T+t, r] = a[(b-1)*N+t, r]
-            end
-            pa[(b-1)*T+1, r] += lead[b, r]
-        end
-        for t in 1:N, j in 1:kk
-            pY[(t-1)*kk+j, r] = a[(nb+j-1)*N+t, r]
-        end
-    end
+function _opf_solve_regime!(W, ok, w::_OpfWork, m::_OpfModel, F)
+    h, p, nw = w.h, m.p, m.nw
+    pY = view(F, p+nw+1:m.nr, :)
     rel, vbs = _hor_relevant(h, pY)
     if !isempty(rel)
-        Wr, good = _hor_gv_many(h, pa[:, rel], pY[:, rel], vbs)
-        for (j, r) in enumerate(rel)
-            good[j] ? (W[:, r] = view(Wr, :, j)) : (ok[r] = false)
+        Wr, good = _hor_gv_many(h, F[p+1:p+nw, rel], pY[:, rel], vbs)
+        @inbounds for (j, r) in enumerate(rel)
+            good[j] || (ok[r] = false; continue)
+            for s in 1:nw
+                W[s, r] = Wr[s, j]
+            end
         end
     end
-    a
+    nothing
 end
 
 # Signed distance to OccBin's relax (binding columns) or bind condition and its gradient w.r.t. z
 function _opf_condition!(E::_OpfEval, rg::RegimeOBC, cv::Matrix{Float64}, dcv::Array{Float64,3}, fl::Vector{Bool})
     ob = rg.ob
     cons = ob.cons[1]
-    _opf_distance!(E, cons.bind, cons.ebind, cons.relax, cons.erelax, copy(ob.ys), rg.cv, ob.ys, _ss_det(ob), ob.params, cv, dcv, fl)
-end
-function _opf_distance!(E, bind::F1, ebind::F2, relax::F3, erelax::F4, zl, cvi, ys, yss, params, cv, dcv, fl) where {F1,F2,F3,F4}
-    kk, k, R = size(dcv)
-    function dist(binding)
-        for (j, i) in enumerate(cvi)
-            zl[i] = cv_buf[j] + ys[i]
-        end
-        ib = _truth(_call_now(bind, zl, params, yss))
-        eb = abs(Float64(_call_now(ebind, zl, params, yss)))
-        nb = ib ? -eb : eb
-        relax === nothing && return binding ? -nb : nb
-        binding || return nb
-        ir = _truth(_call_now(relax, zl, params, yss))
-        er = abs(Float64(_call_now(erelax, zl, params, yss)))
-        ir ? -er : er
+    try
+        _opf_distance!(E, cons.margin, copy(ob.ys), rg.cv, ob.ys, _ss_det(ob), ob.params, cv, dcv, fl)
+    catch e
+        e isa DomainError || rethrow()                               # a condition without a real value: NaN, one evaluation at a time
+        slow = _OpfMargin(cons)
+        _opf_distance!(E, slow, copy(ob.ys), rg.cv, ob.ys, _ss_det(ob), ob.params, cv, dcv, fl)
     end
-    cv_buf = zeros(kk)
-    for r in 1:R
-        for j in 1:kk
-            cv_buf[j] = cv[j, r]
+end
+struct _OpfMargin{C}; c::C; end
+function (f::_OpfMargin)(z, params, yss, binding)
+    ib = _truth(_call_now(f.c.bind, z, params, yss))
+    eb = abs(Float64(_call_now(f.c.ebind, z, params, yss)))
+    nb = ib ? -eb : eb
+    f.c.relax === nothing && return binding ? -nb : nb
+    binding || return nb
+    ir = _truth(_call_now(f.c.relax, z, params, yss))
+    er = abs(Float64(_call_now(f.c.erelax, z, params, yss)))
+    ir ? -er : er
+end
+function _opf_distance!(E, margin::F, zl, cvi, ys, yss, params, cv, dcv, fl) where {F}
+    kk, k, R = size(dcv)
+    @inbounds for r in 1:R
+        for (j, i) in enumerate(cvi)
+            zl[i] = cv[j, r] + ys[i]
         end
-        E.c[r] = dist(fl[r])
+        E.c[r] = margin(zl, params, yss, fl[r])::Float64
         for c in 1:k
             E.b[c, r] = 0.0
         end
-        for j in 1:kk
-            x = cv_buf[j]
-            cv_buf[j] = x + 1e-6
-            up = dist(fl[r])
-            cv_buf[j] = x - 1e-6
-            dn = dist(fl[r])
-            cv_buf[j] = x
+        for (j, i) in enumerate(cvi)
+            x = cv[j, r]
+            zl[i] = (x + 1e-6) + ys[i]
+            up = margin(zl, params, yss, fl[r])::Float64
+            zl[i] = (x - 1e-6) + ys[i]
+            dn = margin(zl, params, yss, fl[r])::Float64
+            zl[i] = x + ys[i]
             g = (up - dn) / 2e-6
             for c in 1:k
                 E.b[c, r] += g * dcv[j, c, r]
@@ -641,7 +599,6 @@ end
 
 # Linearised problem at z: precision A, covariance S, gradient g, step d to the mode, margin there and its sd
 struct _OpfGauss
-    A::Matrix{Float64}
     L::Matrix{Float64}
     Li::Matrix{Float64}
     S::Matrix{Float64}
@@ -649,44 +606,58 @@ struct _OpfGauss
     d::Vector{Float64}
     Sb::Vector{Float64}
 end
-_OpfGauss(k) = _OpfGauss(zeros(k, k), zeros(k, k), zeros(k, k), zeros(k, k), zeros(k), zeros(k), zeros(k))
+_OpfGauss(k) = _OpfGauss(zeros(k, k), zeros(k, k), zeros(k, k), zeros(k), zeros(k), zeros(k))
 
-# returns (s, margin at the mode)
-function _opf_gauss!(G::_OpfGauss, E::_OpfEval, r::Int, z::AbstractMatrix, zi::Int)
-    p, k = size(E.r, 1), size(z, 1)
-    A = G.A
-    @inbounds for j in 1:k, i in 1:k
-        s = i == j ? 1.0 : 0.0
-        for q in 1:p
-            s += E.J[q, i, r] * E.J[q, j, r]
+"""
+The linearised problem of column `r` of `E` at `z[:, zi]`: fills `G.g` (gradient), `G.d` (step to the mode), `G.Sb` = S b, `G.L` (Cholesky factor of the precision A = I + J'J, `NaN`
+where it is not positive definite) and returns `(sqrt(b' S b), margin at the mode, d' A d, d' b)`. `K` shocks: straight-line code, as loops this short cost three times as much.
+"""
+@generated function _opf_gauss!(G::_OpfGauss, E::_OpfEval, r::Int, z::AbstractMatrix{Float64}, zi::Int, ::Val{K}) where {K}
+    v(x, i...) = Symbol(x, :_, join(i, "_"))
+    q = Expr[]
+    sum_(terms) = isempty(terms) ? 0.0 : foldl((a, b) -> :($a + $b), terms)
+    append!(q, [:($(v(:a, i, j)) = $(i == j ? 1.0 : 0.0)) for j in 1:K for i in j:K])
+    append!(q, [:($(v(:g, i)) = z[$i, zi]) for i in 1:K])
+    push!(q, quote
+        for w in 1:size(J, 1)
+            $([:($(v(:x, i)) = J[w, $i, r]) for i in 1:K]...)
+            e = Er[w, r]
+            $([:($(v(:a, i, j)) += $(v(:x, i)) * $(v(:x, j))) for j in 1:K for i in j:K]...)
+            $([:($(v(:g, i)) -= $(v(:x, i)) * e) for i in 1:K]...)
         end
-        A[i, j] = s
-    end
-    copyto!(G.L, A)
-    _opf_chol!(G.L) || fill!(G.L, NaN)
-    _opf_cholinv!(G.S, G.L, G.Li)
-    @inbounds for i in 1:k
-        s = z[i, zi]
-        for q in 1:p
-            s -= E.J[q, i, r] * E.r[q, r]
+    end)
+    for j in 1:K
+        push!(q, :(x = $(foldl((a, b) -> :($a - $b), Any[v(:a, j, j); [:($(v(:l, j, m)) * $(v(:l, j, m))) for m in 1:j-1]]))))
+        push!(q, :($(v(:l, j, j)) = x > 0 ? sqrt(x) : NaN), :($(v(:i, j)) = 1 / $(v(:l, j, j))))
+        for i in j+1:K
+            push!(q, :($(v(:l, i, j)) = $(foldl((a, b) -> :($a - $b), Any[v(:a, i, j); [:($(v(:l, i, m)) * $(v(:l, j, m))) for m in 1:j-1]])) * $(v(:i, j))))
         end
-        G.g[i] = s
     end
-    ss = 0.0
-    cm = E.c[r]
-    @inbounds for i in 1:k
-        d = 0.0; sb = 0.0
-        for j in 1:k
-            d += G.S[i, j] * G.g[j]
-            sb += G.S[i, j] * E.b[j, r]
+    for (x, y) in ((:u, :g), (:w, :b))                     # u = A \ g, w = A \ b
+        x === :w && append!(q, [:($(v(:b, i)) = Eb[$i, r]) for i in 1:K])
+        for i in 1:K
+            push!(q, :($(v(x, i)) = $(foldl((a, b) -> :($a - $b), Any[v(y, i); [:($(v(:l, i, m)) * $(v(x, m))) for m in 1:i-1]])) * $(v(:i, i))))
         end
-        G.d[i] = -d
-        G.Sb[i] = sb
-        ss += sb * E.b[i, r]
-        cm += E.b[i, r] * (-d)
+        for i in K:-1:1
+            push!(q, :($(v(x, i)) = $(foldl((a, b) -> :($a - $b), Any[v(x, i); [:($(v(:l, m, i)) * $(v(x, m))) for m in i+1:K]])) * $(v(:i, i))))
+        end
     end
-    sqrt(max(ss, 1e-300)), cm
+    append!(q, [:(G.g[$i] = $(v(:g, i))) for i in 1:K])
+    append!(q, [:(G.d[$i] = -$(v(:u, i))) for i in 1:K])
+    append!(q, [:(G.Sb[$i] = $(v(:w, i))) for i in 1:K])
+    append!(q, [:(G.L[$i, $j] = $(v(:l, i, j))) for j in 1:K for i in j:K])
+    quote
+        @inbounds begin
+            J, Er, Eb = E.J, E.r, E.b
+            $(q...)
+            ss = $(sum_([:($(v(:w, i)) * $(v(:b, i))) for i in 1:K]))
+            db = -$(sum_([:($(v(:u, i)) * $(v(:b, i))) for i in 1:K]))
+            dd = $(sum_([:($(v(:u, i)) * $(v(:g, i))) for i in 1:K]))
+            sqrt(max(ss, 1e-300)), E.c[r] + db, dd, db
+        end
+    end
 end
+_opf_cov!(G::_OpfGauss) = _opf_cholinv!(G.S, G.L, G.Li)
 
 # log of the normal distribution function
 _opf_logcdf(x) = x < 0 ? SpecialFunctions.logerfc(-x / sqrt(2.0)) - log(2.0) : log1p(-SpecialFunctions.erfc(x / sqrt(2.0)) / 2)
@@ -711,8 +682,10 @@ function _opf_put!(E::_OpfEval, zc, j, zt, Et::_OpfEval, s)
 end
 
 # For every particle of the block `ix` and side: log evidence (2, N), mean (k, 2, N), covariance (k, k, 2, N)
-function _opf_sides!(logZ, mean, cov, w::_OpfWork, m::_OpfModel, P::_OpfParticles, ix::UnitRange{Int}, y, Li, const_, iterations)
-    k, p, R = m.k, length(y), length(ix)
+_opf_sides!(logZ, mean, cov, w::_OpfWork, m::_OpfModel, P::_OpfParticles, ix::UnitRange{Int}, y, Li, const_, iterations) =
+    _opf_sides!(logZ, mean, cov, w, m, P, ix, y, Li, const_, iterations, Val(m.k))
+function _opf_sides!(logZ, mean, cov, w::_OpfWork, m::_OpfModel, P::_OpfParticles, ix::UnitRange{Int}, y, Li, const_, iterations, kv::Val{k}) where {k}
+    p, R = length(y), length(ix)
     ids = collect(ix)
     G = _OpfGauss(k)
     # mode without the bound: no model solutions needed
@@ -722,7 +695,7 @@ function _opf_sides!(logZ, mean, cov, w::_OpfWork, m::_OpfModel, P::_OpfParticle
         _opf_base!(E0, w, m, P, ids, z0, y, Li)
         fill!(E0.b, 0.0); fill!(E0.c, 0.0)
         for r in 1:R
-            _opf_gauss!(G, E0, r, z0, r)
+            _opf_gauss!(G, E0, r, z0, r, kv)
             for a in 1:k
                 z0[a, r] += G.d[a]
             end
@@ -768,7 +741,7 @@ function _opf_sides!(logZ, mean, cov, w::_OpfWork, m::_OpfModel, P::_OpfParticle
             isempty(todo) && break
             nt = 0
             for r in todo
-                s, _ = _opf_gauss!(G, E, r, zc, r)
+                s, = _opf_gauss!(G, E, r, zc, r, kv)
                 fac = (E.c[r] / s + push_) / s
                 bad = false
                 for a in 1:k
@@ -799,15 +772,12 @@ function _opf_sides!(logZ, mean, cov, w::_OpfWork, m::_OpfModel, P::_OpfParticle
             isempty(act) && break
             nt = 0
             for r in act
-                s, cm = _opf_gauss!(G, E, r, zc, r)
+                s, cm, dd, db = _opf_gauss!(G, E, r, zc, r, kv)
                 lift = max(0.02 * s - cm, 0.0) / (s * s)
                 for a in 1:k
                     G.d[a] += G.Sb[a] * lift
                 end
-                len2 = 0.0
-                for i in 1:k, j in 1:k
-                    len2 += G.d[i] * G.A[i, j] * G.d[j]
-                end
+                len2 = dd + 2 * lift * db + (lift * s)^2             # d' A d of the lifted step
                 len2 < 0.02 && (conv[r] = true)
                 (len2 >= 0.02 && alpha[r] > 0.02) || continue
                 nt += 1
@@ -831,7 +801,8 @@ function _opf_sides!(logZ, mean, cov, w::_OpfWork, m::_OpfModel, P::_OpfParticle
         for r in 1:R
             have[r] || continue
             best[r] = min(best[r], E.phi[r])
-            s, cm = _opf_gauss!(G, E, r, zc, r)
+            s, cm = _opf_gauss!(G, E, r, zc, r, kv)
+            _opf_cov!(G)
             delta = cm / s
             lPhi = _opf_logcdf(delta)
             gain = 0.0
@@ -863,6 +834,71 @@ function _opf_sides!(logZ, mean, cov, w::_OpfWork, m::_OpfModel, P::_OpfParticle
                 end
             end
         end
+    end
+    nothing
+end
+
+"Shocks of the particles `cols` from component `comp` of their ancestor's mixture, with their log densities under the prior (`lp`) and the mixture (`lq_`)."
+function _opf_draw!(z, lp, lq_, bad, cols, anc, comp, mean_, cov_, mix, eta, chi, dof::Float64, scale::Float64)
+    k = size(z, 1)
+    L, ld, lq, e = zeros(k, k, 2), zeros(2), zeros(3), zeros(k)
+    cg = isfinite(dof) ? SpecialFunctions.loggamma(0.5 * (dof + k)) - SpecialFunctions.loggamma(0.5 * dof) - 0.5 * k * log(dof * pi) : 0.0
+    sc = scale^2
+    @inbounds for n in cols
+        a = anc[n]
+        for c in 1:2                                     # Cholesky factors of the two covariances
+            x = 0.0
+            for j in 1:k
+                d = cov_[j, j, c, a] * sc
+                for q in 1:j-1
+                    d -= L[j, q, c]^2
+                end
+                d > 0 || (bad[n] = true; d = NaN)
+                d = sqrt(d)
+                L[j, j, c] = d
+                x += log(d)
+                for i in j+1:k
+                    s = cov_[i, j, c, a] * sc
+                    for q in 1:j-1
+                        s -= L[i, q, c] * L[j, q, c]
+                    end
+                    L[i, j, c] = s / d
+                end
+            end
+            ld[c] = x
+        end
+        c = comp[n]
+        if c < 3
+            sq = sqrt(chi[n])
+            for i in 1:k
+                s = mean_[i, c, a]
+                for j in 1:i
+                    s += L[i, j, c] * (eta[j, n] / sq)
+                end
+                z[i, n] = s
+            end
+        end
+        s = 0.0
+        for i in 1:k
+            s += z[i, n]^2
+        end
+        lp[n] = -0.5 * s - 0.5 * k * _SF_LOG2PI
+        lq[3] = log(mix[3, a]) + lp[n]
+        for c in 1:2
+            e2 = 0.0
+            for i in 1:k
+                s = z[i, n] - mean_[i, c, a]
+                for j in 1:i-1
+                    s -= L[i, j, c] * e[j]
+                end
+                e[i] = s / L[i, i, c]
+                e2 += e[i]^2
+            end
+            dens = isfinite(dof) ? cg - ld[c] - 0.5 * (dof + k) * log1p(e2 / dof) : -0.5 * e2 - ld[c] - 0.5 * k * _SF_LOG2PI
+            lq[c] = log(mix[c, a]) + dens
+        end
+        mx = max(lq[1], lq[2], lq[3])
+        lq_[n] = mx + log(exp(lq[1] - mx) + exp(lq[2] - mx) + exp(lq[3] - mx))
     end
     nothing
 end
@@ -911,7 +947,7 @@ function obc_particle_filter(trans::NewsTransition, Y::AbstractMatrix, H::Abstra
     X = sf_initial(trans, d; threads=Int(threads))
     nt = max(1, min(Int(threads), Threads.nthreads()))
     works = [_OpfWork(i == 1 ? h : _sf_worker(h), h.n, h.ns, h.nx, k, h isa ObcHO ? h.nT : h.nws) for i in 1:nt]
-    models = Dict{Vector{Int},Any}()
+    models = Dict{Vector{Int},Tuple{_OpfModel{typeof(h)},_OpfParticles}}()       # by the series observed
     lW = fill(-log(N), N)                                            # normalised log weights
     res = ObcPFResult(0.0, zeros(T), Matrix{Float64}(undef, T, size(X, 1)), zeros(T), zeros(T), 0, Tuple{Int,Int}[], trans, Float64[], Y, zeros(T))
     logZ = zeros(2, N)
@@ -927,15 +963,17 @@ function obc_particle_filter(trans::NewsTransition, Y::AbstractMatrix, H::Abstra
             lw = copy(lW)
         else
             Li = Matrix(inv(cholesky(Symmetric(H[o, o])).L))
-            m = get!(() -> _OpfModel(trans, rows[o], B), models, o)
-            P = _opf_prepare(m, trans, X)
+            m, P = get!(() -> (md = _OpfModel(trans, rows[o], B); (md, _OpfParticles(md, N))), models, o)
             y = Y[o, t]
             fill!(logZ, -Inf); fill!(mean_, 0.0); fill!(cov_, 0.0)
             for n in 1:N, side in 1:2, i in 1:k
                 cov_[i, i, side, n] = 1.0
             end
             const_ = sum(log, diag(Li)) - 0.5 * length(o) * _SF_LOG2PI
+            foreach(w -> (w.sets = get!(() -> Dict{Vector{UInt64},_OpfSet}(), w.store, o)), works)
+            Xt = X
             _sf_blocks(N, nt) do w, cols
+                _opf_prepare!(P, m, Xt, cols)
                 _opf_sides!(logZ, mean_, cov_, works[w], m, P, cols, y, Li, const_, Int(iterations))
             end
             lev = [_sf_logaddexp(logZ[1, n], logZ[2, n]) for n in 1:N]
@@ -967,55 +1005,12 @@ function obc_particle_filter(trans::NewsTransition, Y::AbstractMatrix, H::Abstra
             anc = [(q - 1) ÷ 3 + 1 for q in pick]
             comp = [(q - 1) % 3 + 1 for q in pick]
             z = copy(eta)
-            lq_ = zeros(N)
-            lp = zeros(N)
-            L = zeros(k, k, 2)
-            lq = zeros(3)
-            e = zeros(k)
-            cg = isfinite(dof) ? SpecialFunctions.loggamma(0.5 * (dof + k)) - SpecialFunctions.loggamma(0.5 * dof) - 0.5 * k * log(dof * pi) : 0.0
-            for n in 1:N
-                a = anc[n]
-                for c in 1:2
-                    for i in 1:k, j in 1:k
-                        L[i, j, c] = i >= j ? cov_[i, j, c, a] * scale^2 : 0.0
-                    end
-                    _opf_chol!(view(L, :, :, c)) ||
-                        throw(EnKFError("period $t: a proposal covariance of the particle filter is not positive definite", :singular, t))
-                end
-                c = comp[n]
-                if c < 3
-                    sq = sqrt(chi[n])
-                    for i in 1:k
-                        s = mean_[i, c, a]
-                        for j in 1:i
-                            s += L[i, j, c] * (eta[j, n] / sq)
-                        end
-                        z[i, n] = s
-                    end
-                end
-                s = 0.0
-                for i in 1:k
-                    s += z[i, n]^2
-                end
-                lp[n] = -0.5 * s - 0.5 * k * _SF_LOG2PI
-                lq[3] = log(mix[3, a]) + lp[n]
-                for c in 1:2
-                    e2 = 0.0; ld = 0.0
-                    for i in 1:k
-                        s = z[i, n] - mean_[i, c, a]
-                        for j in 1:i-1
-                            s -= L[i, j, c] * e[j]
-                        end
-                        e[i] = s / L[i, i, c]
-                        e2 += e[i]^2
-                        ld += log(L[i, i, c])
-                    end
-                    dens = isfinite(dof) ? cg - ld - 0.5 * (dof + k) * log1p(e2 / dof) : -0.5 * e2 - ld - 0.5 * k * _SF_LOG2PI
-                    lq[c] = log(mix[c, a]) + dens
-                end
-                mx = max(lq[1], lq[2], lq[3])
-                lq_[n] = mx + log(exp(lq[1] - mx) + exp(lq[2] - mx) + exp(lq[3] - mx))
+            lq_, lp = zeros(N), zeros(N)
+            bad = zeros(Bool, N)
+            _sf_blocks(N, nt) do _, cols
+                _opf_draw!(z, lp, lq_, bad, cols, anc, comp, mean_, cov_, mix, eta, chi, dof, Float64(scale))
             end
+            any(bad) && throw(EnKFError("period $t: a proposal covariance of the particle filter is not positive definite", :singular, t))
             X, flags, failed = sf_step(trans, X[:, anc], B * z; threads=nt)
             resid = Li * (Y[o, t] .- X[rows[o], :])
             cly = -0.5 * length(o) * _SF_LOG2PI + sum(log, diag(Li))

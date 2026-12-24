@@ -344,6 +344,28 @@ function _regime_violations(rg::RegimeOBC, z::_ZMat, pcv::AbstractMatrix)
     Base.invokelatest(_regime_flags!, vb, vr, rg, z, pcv)      # the compiled conditions live in a newer world
     vb, vr
 end
+"""
+The same flags for column `col` of `P` (a path a column, `k N` rows) into the cleared `vb`, `vr`; returns whether anything was flagged. The conditions are
+compiled over all periods; where one has no real value the path is done again period by period. To be called in the latest world.
+"""
+function _regime_flags_col!(vb, vr, rg::RegimeOBC, z, P::AbstractMatrix{Float64}, col::Int, at::Vector{Int})
+    ob = rg.ob
+    hit = false
+    try
+        for (j, cn) in enumerate(ob.cons)
+            hit |= cn.flags(vb, vr, j, z, P, col, length(rg.cv), rg.N, at, ob.ys, ob.params, _ss_det(ob))::Bool
+        end
+        return hit
+    catch e
+        e isa DomainError || rethrow()
+    end
+    fill!(vb, false); fill!(vr, false)
+    _regime_flags!(vb, vr, rg, z, reshape(P[:, col], length(rg.cv), rg.N))
+    any(vb) || any(vr)
+end
+"`at[i]`: the place of variable `i` among the condition variables."
+_condition_places(rg::RegimeOBC) = (at = zeros(Int, rg.ob.n); for (c, i) in enumerate(rg.cv); at[i] = c; end; at)
+
 function _regime_flags!(vb, vr, rg::RegimeOBC, z, pcv)
     ob, zr, cv = rg.ob, rg.zbuf, rg.cv
     for (j, cn) in enumerate(ob.cons)
