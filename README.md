@@ -23,7 +23,9 @@ against Dynare 7.2; the Kalman smoother and shock decompositions are not yet. Se
    `set_param_value`, `M_.params(i) = ...`, helper functions, `_steadystate.m` files) go through a
    MATLAB-subset interpreter. Code it cannot follow is refused with an error when it could change the
    model, and skipped with a warning otherwise; it never silently gives a different calibration. Common Dynare functions work there
-   (`simult_`, `irf`, `forecasts.run`, `sample_hp_filter`, `lyapunov_symm`, `<model>.epilogue_dynamic`, ...: docs/CAPABILITIES.md), and
+   (`simult_`, `irf`, `forecasts.run`, `sample_hp_filter`, `lyapunov_symm`, `<model>.epilogue_dynamic`, ...: docs/CAPABILITIES.md).
+   Many of Dynare's own helper functions (`get_irf`, `set_parameters`, `disp_th_moments`, `dynare_resolve`, ...) run from Dynare's
+   `.m` files shipped with JDyn, and a Dynare function that JDyn does not have is named as such. Also there,
    `options_` reads as it would in Dynare at that line, defaults included. What these lines print (`disp`, `display`, `fprintf`,
    `printf`, `warning`) appears while `dynare()` runs the file; `JDyn.console_output!(false)` turns it off. The value of a
    statement without a semicolon is not shown. `JDyn.load` only reads the model: lines that need results, plots or random
