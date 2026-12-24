@@ -358,9 +358,9 @@ Where Dynare 7.2 has what looks like a bug, JDyn gives the corrected result by d
 <a id="dynare-bug-lin-solve-zero-step"></a>
 ### `lin-solve-zero-step`: Perfect foresight with a tight dynatol.f: lin_solve.m returns a zero Newton step
 
-- **Dynare 7.2** (perfect-foresight-models/lin_solve.m, sim1.m (lin_solve_robust)): lin_solve.m returns x = 0 whenever norm(b) < sqrt(eps) = 1.5e-8: with dynatol.f below that, the iterations stand still at a residual that has not converged and the simulation fails.
-- **JDyn by default**: solves the system until the residual meets dynatol.f.
-- **Evidence**: test/test_rulings4.jl (both settings).
+- **Dynare 7.2** (perfect-foresight-models/lin_solve.m, sim1.m (lin_solve_robust), sim1_linear.m): lin_solve.m returns x = 0 whenever norm(b) < sqrt(eps) = 1.5e-8: with dynatol.f below that, the iterations stand still at a residual that has not converged and the simulation fails. The same test is used with stack_solve_algo 2 and 3, robust_lin_solve and model(block); in a linear model (sim1_linear.m) with tiny shocks the simulation reports success with the initial guess unchanged.
+- **JDyn by default**: solves the system until the residual meets dynatol.f (a linear model: solves it).
+- **Evidence**: test/test_rulings4.jl, test/test_zero_step.jl (both settings).
 - **Switch**: `replicate_dynare_bugs=true` reproduces Dynare; `false` (the default) corrects it.
 
 <a id="dynare-bug-xls-options-ignored"></a>
@@ -1130,7 +1130,6 @@ Dynare 7.2 stops with an error on these valid inputs. JDyn runs them, with eithe
 | Id | What Dynare does | Where |
 |---|---|---|
 | `allow-nonfinite-after-failed-step` | `perfect_foresight_solver` with `options_.simul.allow_nonfinite_values` and a Newton step that gives NaN or Inf (without `noprint`): sim1.m hands display_critical_variables the step with periods in rows, and Dynare stops with "endo_names(4): out of bound 3". | perfect-foresight-models/sim1.m:169, display_critical_variables.m |
-| `tune-jscale-student` | `mh_tune_jscale` with `options_.posterior_sampler_options.rwmh.proposal_distribution = 'rand_multivariate_student'`: the names are compared with `==`, and Dynare stops with "nonconformant arguments (op1 is 1x25, op2 is 1x24)". | estimation/calibrate_mh_scale_parameter.m |
 | `forecast-missing-state-var` | `forecast` at order 1 after a `stoch_simul` with k_order_solver or aim_solver: these solvers leave no oo_.dr.state_var, and the forecast stops with "structure has no member 'state_var'". | +forecasts/stochastic_classical.m:66 |
 | `forecast-linear-order2` | `forecast` after a `stoch_simul` without order=1 in a `model(linear)`: stoch_simul solves at order 1 but options_.order is 2 again afterwards, and the forecast stops with "structure has no member 'ghs2'". | stochastic_solver/stoch_simul.m, +forecasts/stochastic_classical.m:58, stochastic_solver/simult_.m:81 |
 | `cvd-nonstationary-only` | `stoch_simul` with conditional_variance_decomposition when all the variables listed are non-stationary (without `noprint`): "'ME_present' undefined", because the variable is only set when there is a stationary one. | moments/disp_th_moments.m:97,120 |
@@ -1147,6 +1146,8 @@ Dynare 7.2 stops with an error on these valid inputs. JDyn runs them, with eithe
 
 | Id | Dynare 7.2 | JDyn, in both settings | Where |
 |---|---|---|---|
+| `korder-fortran-memory-leak` | `local_state_space_iteration_3`, `local_state_space_iteration_k`, `k_order_simul`, `k_order_mean` and `folded_to_unfolded_dr` allocate tensors through pointers and never free them: every call (a likelihood evaluation of a nonlinear filter at order 3 or more makes one per period) leaves the memory behind. | frees them at the end of each call (deps/korder/free_tensors.patch, applied by build_mex.sh); the numbers are bit for bit the same | mex/sources/local_state_space_iterations, k_order_simul, k_order_mean, folded_to_unfolded_dr, libkordersim/simulation.f08 |
+| `tune-jscale-student` | `mh_tune_jscale` with `options_.posterior_sampler_options.rwmh.proposal_distribution = 'rand_multivariate_student'` set by a MATLAB line: calibrate_mh_scale_parameter.m compares the two names with `==` and stops with "nonconformant arguments (op1 is 1x25, op2 is 1x24)". With the proposal set by `posterior_sampler_options=(...)` it runs, tuning the scale with the Gaussian proposal. | as Dynare: refuses the MATLAB line with mh_tune_jscale; with the estimation option it tunes with the Gaussian proposal and warns | estimation/calibrate_mh_scale_parameter.m:75-78 |
 | `analytic-derivation-lik-init-4` | `analytic_derivation` with `lik_init=4`: the score leaves out the derivative of the initial covariance, the solution of the Riccati equation. | refused, with a message that says why. | estimation/dsge_likelihood.m |
 | `extended-path-lmmcp-option` | `extended_path(order>0, lmmcp)` ignores `lmmcp`: the complementarity conditions are not imposed. | the same, with a warning that names `options_.ep.solve_algo = 10`, which does impose them. | ep/solve_stochastic_perfect_foresight_model_0.m, ep/extended_path_initialization.m |
 | `occbin-irf-negative-only` | `occbin.irf` stores no response when `options_.occbin.irf.shocksigns` lacks `'pos'` (`{'neg'}` returns nothing). | the same, with a warning. | +occbin/irf.m |

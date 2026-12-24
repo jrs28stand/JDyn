@@ -174,7 +174,8 @@ function _estimation_kwargs(ws, user)
         o = get_or(st, "options", nothing)
         o isa AbstractDict && union!(stmt, String.(keys(o)))
     end
-    allowed = union(_HONOURED_EST, _COSMETIC_EST, stmt, Set(String.(collect(user))))
+    allowed = union(_HONOURED_EST, _COSMETIC_EST, stmt, Set(String.(collect(user))),
+                    ("posterior_sampler_options.posterior_sampling_method", "posterior_sampler_options.sampling_opt"))     # also set by MATLAB lines
     # order 2 and 3: options_.pruning and options_.particle.pruning set by MATLAB lines before the statement are read by the filters
     _opti(ws, "order", 1) in (2, 3) && union!(allowed, ("pruning", "particle.pruning", "particle.number_of_particles", "k_order_solver"))
     kw = Dict{Symbol,Any}()

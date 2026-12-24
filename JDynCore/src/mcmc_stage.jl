@@ -25,7 +25,8 @@ function samples_without_mode(est::Estimation)
     meth in SMC_METHODS && return true
     (Int(something(get(est.options, "mh_replic", 0), 0)) > 0 || _est_flag(get(est.options, "load_mh_file", false))) || return false
     meth == SLICE || return false
-    !_est_flag(get(_kv_dict(_estopt(est, "posterior_sampler_options", nothing)), "slice_initialize_with_mode", 0))
+    !_est_flag(get(merge(Dict{String,Any}(_estopt(est, "posterior_sampler_fields", Pair{String,Any}[])),
+                         _kv_dict(_estopt(est, "posterior_sampler_options", nothing))), "slice_initialize_with_mode", 0))
 end
 _kv_dict(spec) = Dict{String,Any}(_kv_pairs(spec))
 

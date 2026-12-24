@@ -124,7 +124,8 @@ function sample_mcmc(est::Estimation; method=nothing, replic=nothing, nblocks=no
     method in SMC_METHODS && throw(EstimationError("$method is a sequential Monte Carlo sampler: use sample_smc"))
     method in MCMC_METHODS || (JDynCore.sampler_options(method, nothing); throw(EstimationError("unknown posterior_sampling_method $method")))
     spec = sampler_options === nothing ? get(o, "posterior_sampler_options", nothing) : sampler_options
-    opts = JDynCore.sampler_options(method, spec)
+    fields = sampler_options === nothing ? get(o, "posterior_sampler_fields", Pair{String,Any}[]) : Pair{String,Any}[]
+    opts = JDynCore.sampler_options(method, spec; fields=fields)
     kind = _mcmc_kind(est, rng)
     replic = Int(replic === nothing ? o["mh_replic"] : replic)
     drop = drop === nothing ? o["mh_drop"] : Float64(drop)
@@ -202,6 +203,10 @@ function sample_mcmc(est::Estimation; method=nothing, replic=nothing, nblocks=no
     inv_h = cov !== nothing ? Matrix{Float64}(cov) : (mode isa ModeResult && mode.inv_hessian !== nothing ? Matrix{Float64}(mode.inv_hessian) : nothing)
     jcov = jumping_covariance === nothing ? String(get(o, "mcmc_jumping_covariance", "hessian")) : String(jumping_covariance)
     use_mh_cov = _est_flag(get(opts, "use_mh_covariance_matrix", 0))
+    # options_.use_mh_covariance_matrix (posterior_sampler_initialization.m): the estimation option sets it, a MATLAB line may. Without it
+    # the proposal of the earlier chain is restored whatever the sampler's field says; with it and without the field, RWMH and IMH take
+    # the covariance of this run's mode
+    use_mh_top = _has_key(spec, "use_mh_covariance_matrix") ? use_mh_cov : get(o, "use_mh_covariance_matrix_line", false)
     function mode_covariance()
         cov !== nothing && return Matrix{Float64}(cov)
         (inv_h === nothing && jcov == "hessian") && throw(EstimationError("check_posterior_sampler_options:: I cannot start the MCMC because the Hessian of the posterior kernel at the mode was not computed or there is no previous MCMC to load"))
@@ -263,16 +268,16 @@ function sample_mcmc(est::Estimation; method=nothing, replic=nothing, nblocks=no
             end
         end
         (!_est_flag(opts["rotated"]) && !with_mode && previous === nothing) && (V = nothing)
-    elseif previous !== nothing && use_mh_cov
+    elseif previous !== nothing && use_mh_cov && (use_mh_top || !(method in (RWMH, IMH)))
         V = _mh_covariance(previous)[2]
-    elseif previous === nothing
+    elseif previous === nothing || (method in (RWMH, IMH) && use_mh_top)
         V = mode_covariance()
     end
     d = nothing
     if method == IMH && previous !== nothing && mode === nothing && haskey(previous.info, :proposal_center)
         xmode = Float64.(previous.info[:proposal_center])
     end
-    if previous !== nothing && method in (RWMH, IMH) && !use_mh_cov
+    if previous !== nothing && method in (RWMH, IMH) && !use_mh_top
         haskey(previous.info, :proposal_chol) || throw(EstimationError("load_mh_file: the stored chains carry no proposal density"))
         d = Matrix{Float64}(previous.info[:proposal_chol])
         js = Float64.(previous.info[:jscale_vector]); base = Float64(previous.info[:jscale])
@@ -285,6 +290,14 @@ function sample_mcmc(est::Estimation; method=nothing, replic=nothing, nblocks=no
         if method != RWMH
             @warn "mh_tune_jscale is only available with Random Walk Metropolis Hastings!"
         else
+            # calibrate_mh_scale_parameter.m goes by options_.posterior_sampler_options.rwmh, which only a MATLAB line changes, not the
+            # proposal_distribution of posterior_sampler_options=(...) (registered bug tune-jscale-student)
+            any(==("proposal_distribution" => "rand_multivariate_student"), fields) &&
+                throw(EstimationError("estimation: mh_tune_jscale with options_.posterior_sampler_options.rwmh.proposal_distribution=" *
+                                      "'rand_multivariate_student': Dynare 7.2 stops there (calibrate_mh_scale_parameter.m compares the two names " *
+                                      "with ==): nonconformant arguments (op1 is 1x25, op2 is 1x24)"))
+            get(opts, "proposal_distribution", "") == "rand_multivariate_student" &&
+                @warn "mh_tune_jscale tunes the scale with the Gaussian proposal, as in Dynare 7.2, although the chains use the Student proposal of posterior_sampler_options"
             V0 = mode_covariance()
             tr = tune_rng === nothing ? (kind == :octave ? OctaveRNG(Int(seed)) : Random.Xoshiro(Int(seed) + 17)) : tune_rng
             guess = tune_guess === nothing ? get(o, "mh_tune_guess", nothing) : tune_guess

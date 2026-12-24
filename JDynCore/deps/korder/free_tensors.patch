@@ -1,0 +1,103 @@
+diff -ruN a/folded_to_unfolded_dr/mexFunction.f08 b/folded_to_unfolded_dr/mexFunction.f08
+--- a/folded_to_unfolded_dr/mexFunction.f08
++++ b/folded_to_unfolded_dr/mexFunction.f08
+@@ -89,4 +89,8 @@
+       end do
+    end if
+ 
++   do d = 0, order
++      deallocate(fdr(d)%m)          ! JDyn: Dynare 7.2 never frees them
++   end do
++
+ end subroutine mexFunction
+diff -ruN a/k_order_mean/mexFunction.f08 b/k_order_mean/mexFunction.f08
+--- a/k_order_mean/mexFunction.f08
++++ b/k_order_mean/mexFunction.f08
+@@ -183,4 +183,9 @@
+       mxGetDoubles(plhs(2)) = reshape(sim, [size(sim)])
+    end if
+ 
++   ! JDyn: free the tensors allocated through pointers (Dynare 7.2 never does)
++   do i = 0, order
++      deallocate(fdr(i)%m, udr(i)%m, h(i)%m)
++   end do
++
+ end subroutine mexFunction
+diff -ruN a/libkordersim/simulation.f08 b/libkordersim/simulation.f08
+--- a/libkordersim/simulation.f08
++++ b/libkordersim/simulation.f08
+@@ -212,6 +212,10 @@
+             sim(:,t) = sim(:,t)+psim(l)%m(:,1)
+          end do
+       end do
++      do l=1,order
++         deallocate(psim(l)%m)      ! JDyn: Dynare 7.2 never frees them
++      end do
++
+    end subroutine simulate_pruning
+ 
+    ! Simulates the a model around the steady state
+@@ -267,6 +271,14 @@
+          sim(:,t) = h(0)%m(:,1) + ysteady
+          dyu(1:nys) = h(0)%m(nstatic+1:nstatic+nys,1)
+       end do
++      ! JDyn: free what was allocated through pointers (ug(0), ug(1) and fg point into the MATLAB arrays)
++      do d=0,order
++         deallocate(h(d)%m)
++      end do
++      do d=2,order
++         deallocate(ug(d)%m)
++      end do
++
+    end subroutine simulate
+ 
+ 
+diff -ruN a/local_state_space_iterations/local_state_space_iteration_3.f08 b/local_state_space_iterations/local_state_space_iteration_3.f08
+--- a/local_state_space_iterations/local_state_space_iteration_3.f08
++++ b/local_state_space_iterations/local_state_space_iteration_3.f08
+@@ -598,4 +598,21 @@
+       end do
+    end if
+ 
++   ! JDyn: free what this call allocated through pointers (Dynare 7.2 never does)
++   do i = 1, xx_size                  ! gfortran 13 leaves the allocatable components of a pointer array allocated
++      deallocate(td3%xx_idcs(i)%coor)
++   end do
++   do i = 1, uu_size
++      deallocate(td3%uu_idcs(i)%coor)
++   end do
++   do i = 1, xxx_size
++      deallocate(td3%xxx_idcs(i)%coor)
++   end do
++   do i = 1, uuu_size
++      deallocate(td3%uuu_idcs(i)%coor)
++   end do
++   deallocate(td3%xx_idcs, td3%uu_idcs, td3%xxx_idcs, td3%uuu_idcs)
++   deallocate(td3%ghx, td3%ghu, td3%ghuu, td3%ghxu, td3%ghxx, td3%ghxxx, &
++              td3%ghuuu, td3%ghxxu, td3%ghxuu, td3%ghxss, td3%ghuss)
++
+ end subroutine mexFunction
+diff -ruN a/local_state_space_iterations/local_state_space_iteration_k.f08 b/local_state_space_iterations/local_state_space_iteration_k.f08
+--- a/local_state_space_iterations/local_state_space_iteration_k.f08
++++ b/local_state_space_iterations/local_state_space_iteration_k.f08
+@@ -71,6 +71,11 @@
+          end do
+       end do
+ 
++      ! JDyn: free the tensors allocated through pointers (Dynare 7.2 never does)
++      do i=0, thread_data%order
++         deallocate(h(i)%m)
++      end do
++
+    end subroutine thread_eval
+ 
+ end module pparticle
+@@ -230,4 +235,8 @@
+    plhs(1) = mxCreateDoubleMatrix(int(size(restrict_var_list), mwSize), int(nparticles, mwSize), mxREAL)
+    mxGetDoubles(plhs(1)) = reshape(thread_data%ynext, [size(thread_data%ynext)])
+ 
++   do i = 0, order
++      deallocate(udr(i)%m)          ! JDyn
++   end do
++
+ end subroutine mexFunction

@@ -1,0 +1,12 @@
+var c k z; varexo x; parameters alph gam delt bet aa;
+alph = 0.5; gam = 0.5; delt = 0.02; bet = 0.05; aa = 0.5;
+model(block);
+z = 0.5*z(-1) + x - 1;
+c + k - aa*x*k(-1)^alph - (1-delt)*k(-1);
+c^(-gam) - (1+bet)^(-1)*(aa*alph*x(+1)*k^(alph-1) + 1 - delt)*c(+1)^(-gam);
+end;
+initval; x = 1; z = 0; k = ((delt+bet)/(1.0*aa*alph))^(1/(alph-1)); c = aa*k^alph-delt*k; end;
+steady;
+shocks; var x; periods 1; values 1.2; end;
+perfect_foresight_setup(periods=30);
+perfect_foresight_solver(no_homotopy);
