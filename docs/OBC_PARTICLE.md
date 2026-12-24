@@ -135,6 +135,7 @@ what else the session holds.
 ## Not established
 
 - Models with many more states or shocks (tested: at most 7 states and 3 shocks), and spells much longer than these.
-- Parameter recovery and long MCMC chains. The likelihood is noisy but fixed for a given seed, so it has small jumps in the
+- Parameter recovery and long MCMC chains beyond one model: pydyn's `docs/OBC_RECOVERY.md` tests recovery on NKM (4 parameters,
+  10 simulated data sets per design) and runs one chain of 4,000 draws. The likelihood is noisy but fixed for a given seed, so it has small jumps in the
   parameters: use a sampler or a derivative-free optimiser.
 - Whether a smoother built on these particles would work.
