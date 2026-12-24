@@ -60,7 +60,7 @@ and 317 within their tolerance class; 0 partial, 0 refused, 0 wrong; 60 dynare-f
 | Homotopy in simulations, expectation errors (`learnt_in`), controlled paths | acceptance `deterministic_simulations/homotopy`, `deterministic_simulations/pfwee_learnt_in`, `deterministic_simulations/ramst_pf_controlled_paths`, `deterministic_simulations/ramst_shock_paths_controlled` |  |
 | `lmmcp` / mixed complementarity | acceptance `lmmcp/` (8 match), `ep/rbcii_MCP` | PATH (`solve_algo=11`) is not available, as under Octave |
 | `model(block)` and `model(bytecode)` (Dynare's MEX file compiled unchanged) | acceptance `block_bytecode/` (5 match); `test/test_blocks.jl`, `test/test_bytecode.jl` | some `solve_algo` / `stack_solve_algo` values are refused with these (METHODS_AUDIT rows 16, 18, 19, 43). Needs the MEX build (README) |
-| Extended path, including stochastic (tree, quadrature, unscented) | acceptance `ep/` (13 match; 1 dynare-failed, 3 xfail); `test/test_gaps_ep.jl`, `test/test_r2.jl` | 3 xfail and 1 dynare-failed in `ep/` |
+| Extended path, including stochastic (tree, quadrature, unscented) | acceptance `ep/` (13 match; 1 dynare-failed, 3 xfail); `test/test_gaps_ep.jl`, `test/test_r2.jl` | 3 xfail and 1 dynare-failed in `ep/`; order > 0 solves with `ep.solve_algo` 9 or 10 (LMMCP), not 11 (PATH) |
 
 ## 5 Local solution, simulation, moments
 
@@ -86,7 +86,7 @@ and 317 within their tolerance class; 0 partial, 0 refused, 0 wrong; 60 dynare-f
 | Estimated initial states with an endogenous prior | acceptance `estimation/slice/fs2000_estimate_initial_states`, `estimation/slice/bf`; `test/test_eis.jl` |  |
 | Samplers: random-walk MH, TaRB, independent MH, slice, HSSMC; `mh_recover` | acceptance `estimation/MH_recover/` (6 match), `estimation/TaRB/fs2000_tarb`, `estimation/independent_mh/fs2000_independent_mh`, `estimation/hssmc/dsge_base_hssmc`; `test/test_samplers.jl` | DSMH has no acceptance evidence (`estimation/dsmh/dsge_base_DSMH` is dynare-failed); chains equal Dynare's only with Octave's random numbers |
 | DSGE-VAR, endogenous prior | acceptance `dsge-var/` (3 match); `test/test_dsge_var.jl` |  |
-| Analytic derivatives (score, Hessian) | acceptance `analytic_derivatives/` (2 match; 1 dynare-failed, 2 excluded); `test/test_analytic.jl` | refused when a steady-state function changes parameters (mode -2) |
+| Analytic derivatives (score, Hessian) | acceptance `analytic_derivatives/` (2 match; 1 dynare-failed, 2 excluded); `test/test_analytic.jl` | refused when a steady-state function changes parameters (mode -2) and with `lik_init=4` |
 | Nonlinear (particle) filters at orders 2 and 3: sis, apf, cpf, gf, gmf, nlkf | acceptance `particle/` (12 match; 1 dynare-failed, 1 excluded, 2 xfail); `test/test_r3.jl`, `test/test_nonlinear_estimation.jl` | online (Liu-West) excluded; pruned filters at order 3 refused. apf, cpf, gf, gmf, nlkf corrected by default, missing data accepted (docs/NONLINEAR_FILTERS.md); `gmf` with `montecarlo` only without replicate_dynare_bugs |
 | Posterior analysis: moments, IRFs, smoother, forecasts over draws; diagnostics | acceptance `prior_posterior_function/fs2000_prior_posterior_function`; `test/test_posterior.jl`, `test/test_posterior_density_repeats.jl` |  |
 | Several MCMC chains, parallel options of the test files | acceptance `parallel/` (6 match) | matching results says nothing about speed-up |
