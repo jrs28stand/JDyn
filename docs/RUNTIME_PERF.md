@@ -167,3 +167,40 @@ the model cache off; "cache" = all fixes, cache hit.
 | steady_state/fs2000_ssfile (default / Octave) | | | 0.721 / 0.977 | 0.093 / 0.261 | fix 8 |
 
 Compile share on the third call (cache off -> on): fs2000_ssfile 56% -> 0% (Octave mode 46% -> 0%), fs2000k3_p 79% -> 0%, use_dll 55% -> 0%.
+
+# Round perf48 (23 to 25 December 2026): repeat calls and first calls
+
+Loading and first calls are in `docs/BUILD_PERF.md`, section 12. This section is about the running time of code that is already compiled. The default mode may differ
+from Octave mode in the last digits where a formula was regrouped; Octave mode keeps Dynare's order of operations and its bits.
+
+## What changed
+
+| Where | Change | Effect |
+|---|---|---|
+| Garbage collection | Full collections wait until memory has really grown | up to half of a run's time |
+| `stack_solve_algo=7`, block models | A block evaluates only its own periods; UMFPACK's analysis is kept between Newton steps | Smets-Wouters file 9.8 to 1 s |
+| Simulations at orders 2 and 3 (default mode) | Folded tensors, whole blocks of periods | 3 to 15 times faster |
+| OccBin | One compiled function per constraint for all periods, kept with the model cache | same bits |
+| Particle and ensemble filters with a bound | See `docs/OBC_PARTICLE.md`, Speed | 1.5 to 3 times faster, 65% less memory |
+| Identification, spectrum criterion | One real matrix product for all parameters at a frequency | `fs2000_corr` 5.5 to 3.4 s |
+| Backward models | Only the Jacobian of the current variables is built | `shock_decomp_backward` 2.6 to 2.0 s |
+| HP filter of long series | Five-diagonal solver written out (`_penta_solve!`) instead of a general sparse Cholesky factorisation | 2.5 million observations in 0.1 s and 80 MB |
+| `sample_autocovariance`, `max`, `min`, `conv`, `filter` in MATLAB lines | Loops in functions of their own, so that Julia knows the types | 10 to 200 times faster |
+
+`moments/example1_hp_test` (simulations of 2.5 million periods) needed more than 5.7 GB and was stopped by an 8 GB machine; it now needs 2.9 GB and 7 s on a repeat call.
+
+**Identification rank.** With more precise products the default mode can find a lower rank than Dynare where Dynare's own rounding errors lie above its tolerance.
+`fl1` has one observable, which is white noise: its spectrum is one number and the rank is 1. Dynare finds 3 (singular values 3, 8e-14, 4e-14); so does Octave mode.
+
+## Rules that came out of it
+
+- A loop over data inside a function registered with `bi!` or in a closure is slow if the array comes from `farr` (its type is not known there): put the loop in a function
+  of its own that takes the array as an argument.
+- Look at the whole test corpus, not only the benchmark files: the slowest and the most memory-hungry file were not among the 80.
+
+## Tried and left
+
+- KLU instead of UMFPACK for the perfect foresight systems: slower on the large models.
+- The k-order library (Dynare's C++ code): its time is the computation itself. Two threads help from order 6 (4.2 instead of 5.4 s at order 7) and cost time below.
+- `decision_rules/first_order/walsh` (14.7 s): 700 cycle reductions with 180 variables; the time is OpenBLAS.
+- Estimation with analytic derivatives: spread evenly over many small products.
