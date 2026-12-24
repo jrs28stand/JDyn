@@ -57,6 +57,65 @@ const _SAMPLER_ACCEPTED = Dict{String,Set{String}}(
     DSMH => Set(["H", "M", "N", "G", "K", "tau", "alpha0", "alpha1"]))
 const _SAMPLER_WARN = Dict(RWMH => "rwmh_sampler", TARB => "tarb_sampler", IMH => "imh_sampler", SLICE => "slice_sampler", HSSMC => "hssmc", DSMH => "dsmh")
 
+# ------------------------------------------------------------------------------------- fields set by MATLAB lines
+# the sampler of each struct options_.posterior_sampler_options.<name> (default_option_values.m)
+const _SAMPLER_STRUCTS = Dict("rwmh" => RWMH, "tarb" => TARB, "slice" => SLICE, "imh" => IMH, "hssmc" => HSSMC, "dsmh" => DSMH,
+                              "dime" => "dime_mcmc", "online" => "online")
+
+_flat_fields!(out, pre, v) = v isa MStruct ? (for k in keys(v); _flat_fields!(out, pre == "" ? k : pre * "." * k, v[k]); end; out) :
+                             push!(out, pre => v)
+
+"""
+    sampler_matlab_fields(written, method, use_mh) -> (fields, notes)
+
+What MATLAB lines of the .mod file wrote to `options_.posterior_sampler_options.<struct>.<field>` (`written`), as the pairs of `method`'s
+sampler. check_posterior_sampler_options.m copies every field of the sampler's struct into its options at each estimation command, and the
+estimation option `posterior_sampler_options=(...)` overrides them. `notes` says what has no effect; what JDyn cannot honour raises an
+`EstimationError`. `use_mh`: options_.use_mh_covariance_matrix, which posterior_sampler_initialization.m goes by for the proposal.
+"""
+function sampler_matlab_fields(written, method::AbstractString, use_mh::Bool)
+    fields = Pair{String,Any}[]
+    notes = String[]
+    written isa MStruct || return (fields, notes)
+    for struct_ in keys(written)
+        struct_ in ("posterior_sampling_method", "sampling_opt", "bounds") && continue
+        top = "options_.posterior_sampler_options.$struct_"
+        if struct_ == "current_options"
+            push!(notes, "$top has no effect: each estimation command fills it anew")
+            continue
+        elseif !haskey(_SAMPLER_STRUCTS, struct_) || !(written[struct_] isa MStruct)
+            push!(notes, "$top has no effect: Dynare 7.2 does not read it")
+            continue
+        end
+        for (field, raw) in _flat_fields!(Pair{String,Any}[], "", written[struct_])
+            name = "$top.$field"
+            v = _jval(raw)
+            v === nothing && (v = raw)
+            (v isa Union{AbstractArray,AbstractString} && isempty(v) && field != "optim_opt") && continue     # [] is Dynare's "not set"
+            v isa AbstractArray && length(v) == 1 && (v = v[1])
+            if _SAMPLER_STRUCTS[struct_] != method
+                push!(notes, "$name has no effect: the sampler is $method")
+            elseif startswith(field, "use_prior_draws")
+                field == "use_prior_draws.status" || throw(EstimationError("$name: only options_.posterior_sampler_options.slice.use_prior_draws.status is supported"))
+                push!(fields, "use_prior_draws" => _est_flag(v))
+            elseif field in ("mode", "mode_files", "WR")
+                throw(EstimationError("$name set by a MATLAB line is not supported: give the modes with posterior_sampler_options=('mode_files',...)"))
+            elseif field == "use_mh_covariance_matrix" && method in (RWMH, IMH)
+                push!(fields, field => v)
+                _est_flag(v) && !use_mh && push!(notes, "$name alone does not change the proposal, as in Dynare 7.2: set " *
+                                                 "options_.use_mh_covariance_matrix too, or give posterior_sampler_options=('use_mh_covariance_matrix',1)")
+            elseif haskey(_SAMPLER_DEFAULTS[method], field) || (field == "student_degrees_of_freedom" && method == IMH)
+                field == "proposal_distribution" && (v = String(v))
+                push!(fields, (field == "optim_opt" ? "optim" : field) => v)
+                field == "save_tmp_file" && _est_flag(v) && push!(notes, "$name has no effect: JDyn writes no temporary files inside a block of draws")
+            else
+                push!(notes, "$name has no effect: Dynare 7.2 does not read it")
+            end
+        end
+    end
+    (fields, notes)
+end
+
 # ---------------------------------------------------------------------------------------------------- option strings
 "MATLAB's `str2num` for the values of option strings: numbers, `true`/`false`, vectors and matrices; `nothing` if it is not numeric."
 function _str2num(s::AbstractString)
@@ -122,18 +181,22 @@ _kv_pairs(spec) = spec === nothing ? Pair{String,Any}[] : spec isa AbstractStrin
 _has_key(spec, key) = any(p -> first(p) == key, _kv_pairs(spec))
 
 """
-    sampler_options(method, spec) -> Dict
+    sampler_options(method, spec; fields) -> Dict
 
 Options of `method` (`check_posterior_sampler_options.m`, first call): Dynare's defaults overridden by `spec` (the
 `posterior_sampler_options` string `'key',value,...`, a Dict or a list of pairs). Unknown keys give Dynare's warning; invalid
-values raise an `EstimationError` with Dynare's message.
+values raise an `EstimationError` with Dynare's message. `fields`: what MATLAB lines wrote (`sampler_matlab_fields`), which `spec` overrides.
 """
-function sampler_options(method::AbstractString, spec=nothing; warn::Bool=true)
+function sampler_options(method::AbstractString, spec=nothing; warn::Bool=true, fields=Pair{String,Any}[])
     haskey(_NOT_PORTED, method) && throw(EstimationError("posterior_sampling_method=$method: $(_NOT_PORTED[method])"))
     haskey(_SAMPLER_DEFAULTS, method) || throw(EstimationError("check_posterior_sampler_options:: Unknown posterior_sampling_method option $method"))
     opts = Dict{String,Any}(k => deepcopy(v) for (k, v) in _SAMPLER_DEFAULTS[method])
-    for (key, val) in _kv_pairs(spec)
-        if !(key in _SAMPLER_ACCEPTED[method])
+    # (slice_sampler.m indexes use_prior_draws.mh_blck, which only the estimation option fills)
+    method == SLICE && any(p -> first(p) == "use_prior_draws" && p[2] === true, fields) && !_has_key(spec, "use_prior_draws") &&
+        throw(EstimationError("options_.posterior_sampler_options.slice.use_prior_draws.status without use_prior_draws.mh_blck: Dynare 7.2 stops " *
+                              "(slice_sampler.m indexes the empty mh_blck); use posterior_sampler_options=('use_prior_draws',1)"))
+    for (key, val) in vcat(fields, _kv_pairs(spec))
+        if !(key in _SAMPLER_ACCEPTED[method]) && !any(p -> first(p) == key, fields)
             warn && @warn "$(_SAMPLER_WARN[method]): Unknown option ($key)!"
             continue
         end

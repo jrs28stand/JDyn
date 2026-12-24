@@ -826,6 +826,14 @@ function _make_estimation(m::Model, options::Dict{String,Any})
     let psm = get(opts, "posterior_sampling_method", "random_walk_metropolis_hastings")
         psm isa AbstractString && haskey(_NOT_PORTED, psm) && throw(EstimationError("posterior_sampling_method=$psm: $(_NOT_PORTED[psm])"))
     end
+    # MATLAB lines: options_.posterior_sampler_options.<sampler>.<field> (src/samplers.jl)
+    let psm = get(opts, "posterior_sampling_method", RWMH), mo = m.matlab_options
+        use_mh = _est_flag(_jval(get(mo, "use_mh_covariance_matrix", false)))
+        fields, notes = sampler_matlab_fields(get(mo, "posterior_sampler_options", nothing), psm isa AbstractString ? psm : RWMH, use_mh)
+        foreach(t -> warn_once(m, t), notes)
+        opts["posterior_sampler_fields"] = fields
+        opts["use_mh_covariance_matrix_line"] = use_mh
+    end
     opts["estimate_initial_states_endogenous_prior"] = _est_flag(opts["estimate_initial_states_endogenous_prior"])
     if opts["estimate_initial_states_endogenous_prior"]
         # dynare_estimation_init.m lines 95-107
