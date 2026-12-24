@@ -298,6 +298,23 @@ BUILTINS["diff"] = function (I, a, nout)
     ret(x)
 end
 
+"max or min along dimension `ax` with the positions; NaN is skipped (position 1 when all are NaN)."
+function _extrema_along(x, ax, better::F) where {F}              # on its own, so that Julia compiles the loop for the array's type
+    n, m = ax == 1 ? size(x) : reverse(size(x))
+    vals, idx = fill(NaN, m), ones(m)
+    for j in 1:m
+        best, bi = NaN, 0
+        @inbounds for k in 1:n
+            v = Float64(ax == 1 ? x[k, j] : x[j, k])
+            isnan(v) && continue
+            if bi == 0 || better(v, best)
+                best, bi = v, k
+            end
+        end
+        vals[j] = best; bi == 0 || (idx[j] = bi)
+    end
+    vals, idx
+end
 function _minmax!(name, better)
     BUILTINS[name] = function (I, a, nout)
         _nargs(a, 1, 3, name)
@@ -312,18 +329,7 @@ function _minmax!(name, better)
         if ax === nothing
             return nout > 1 ? Any[ret(x), ret(ones(size(x)))] : ret(x)
         end
-        slices = ax == 1 ? [x[:, j] for j in 1:size(x, 2)] : [x[i, :] for i in 1:size(x, 1)]
-        vals = Float64[]; idx = Float64[]
-        for s in slices
-            best, bi = NaN, 0
-            for (k, v) in enumerate(s)
-                isnan(v) && continue
-                if isnan(best) || better(v, best)
-                    best, bi = v, k
-                end
-            end
-            push!(vals, best); push!(idx, bi == 0 ? 1.0 : Float64(bi))
-        end
+        vals, idx = _extrema_along(x, ax, better)
         shp = ax == 1 ? (1, length(vals)) : (length(vals), 1)
         nout <= 1 && return ret(reshape(vals, shp))
         Any[ret(reshape(vals, shp)), ret(reshape(idx, shp))]

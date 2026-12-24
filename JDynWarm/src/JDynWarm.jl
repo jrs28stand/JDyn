@@ -6,9 +6,11 @@ all of it in one would need more than 4 GB of memory. See tools/precompile/READM
 module JDynWarm
 using JDynCore
 module _PC end
+const _OWN = Core.CodeInstance[]                                 # compiled copies of methods of earlier images (JDynStart's statements.jl)
 const _FILE = joinpath(@__DIR__, "precompile_statements.txt")
 include_dependency(_FILE)
 if ccall(:jl_generating_output, Cint, ()) == 1 && JDynCore._precompile_level() in ("estimation", "full")
-    Base.invokelatest(JDynCore.Statements.run, _PC, _FILE, "JDynWarm"; full=JDynCore._precompile_level() == "full")
+    Base.invokelatest(JDynCore.Statements.run, _PC, _FILE, "JDynWarm", _OWN; full=JDynCore._precompile_level() == "full")
 end
+__init__() = JDynCore.Statements.register!(_OWN)
 end

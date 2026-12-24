@@ -89,14 +89,67 @@ function bind_modules!(root::Module)
     end
     root
 end
+# A method that Julia's image (or that of a package loaded earlier) holds inferred but not compiled. Julia would compile it again in every
+# session: `precompile` finds the inferred code and marks it, but code of another image is not written into the one being built, and a copy of one's
+# own is dropped at load because "we already got a code instance". So the package infers its own copy, keeps it in a vector (`own`), which
+# is saved with its machine code, and `register!`, called from the package's `__init__`, checks the copies with Julia's own function for the code of a
+# package (they are valid only if everything they were inferred from is unchanged, and are discarded like any other code when a method they use is
+# redefined) and puts them into the method caches. Julia 1.12's internals: any other version compiles these methods at run time as before.
+const _OWN_COPIES = v"1.12" <= VERSION < v"1.13-" && isdefined(Base, :StaticData) && isdefined(Base.StaticData, :_insert_backedges)
+"Add a compiled copy of the method `T` (a signature) to `own` if a loaded image holds it without machine code."
+function own!(own::Vector{Core.CodeInstance}, T)
+    C = Core.Compiler
+    world = Base.get_world_counter()
+    mi = ccall(:jl_get_compile_hint_specialization, Any, (Any, UInt, Cint), T, world, 0)
+    mi isa Core.MethodInstance && mi.def isa Method || return
+    interp = C.NativeInterpreter(world)
+    cache = C.code_cache(interp)
+    old = C.get(cache, mi, nothing)
+    old isa Core.CodeInstance && old.invoke == C_NULL && ccall(:jl_object_in_image, UInt8, (Any,), old) != 0 || return
+    ci = C.engine_reserve(interp, mi)
+    result = C.InferenceResult(mi, C.typeinf_lattice(interp)); result.ci = ci
+    frame = C.InferenceState(result, :global, interp)
+    frame === nothing && (C.engine_reject(interp, ci); return)
+    C.typeinf(interp, frame)
+    ci = result.ci
+    ci.max_world == typemax(UInt) && isdefined(ci, :inferred) && ci.inferred !== nothing || return
+    c = mi.cache                                                 # typeinf leaves the cache alone when it holds an equivalent
+    while c !== ci && isdefined(c, :next); c = c.next; end
+    c === ci || C.setindex!(cache, ci, mi)
+    push!(own, ci)
+    nothing
+end
+"Put a package's copies into the method caches (from its `__init__`)."
+function register!(own::Vector{Core.CodeInstance})
+    _OWN_COPIES && !isempty(own) || return
+    try
+        Base.StaticData._insert_backedges(Vector{Any}(own), Core.CodeInstance[], IdDict{Core.CodeInstance,Int}())
+        for ci in own
+            ci.max_world == typemax(UInt) && ci.invoke != C_NULL && ccall(:jl_mi_cache_insert, Cvoid, (Any, Any), ci.def, ci)
+        end
+    catch                                                        # without them the methods are compiled when first called
+    end
+    nothing
+end
+"The signature of a `precompile(Tuple{...})` statement."
+_signature(root, ex) = ex isa Expr && ex.head == :call && ex.args[1] === :precompile && length(ex.args) == 2 ? Core.eval(root, ex.args[2]) : nothing
 "Compile the statements of `file` into the image being built; prints how many no longer apply. A statement that fails is skipped: the list only saves time."
-function run(root::Module, file::AbstractString, label::AbstractString; full::Bool=false)
+function run(root::Module, file::AbstractString, label::AbstractString, own::Vector{Core.CodeInstance}=Core.CodeInstance[]; full::Bool=false)
     bind_modules!(root); empty!(_TABLE); empty!(_DONE); empty!(_ANON_KEYS)
     ok = bad = 0
     for l in eachline(file)
         l == "#full" && !full && break                      # the rest of the list belongs to JDYN_PRECOMPILE_WORKLOAD=full
         (isempty(l) || startswith(l, "#")) && continue
-        r = try Core.eval(root, Base.invokelatest(decode, root, l)) === true catch; false end
+        r = try
+            ex = Base.invokelatest(decode, root, l)
+            if _OWN_COPIES
+                T = _signature(root, ex)
+                T === nothing || try own!(own, T) catch; end
+            end
+            Core.eval(root, ex) === true
+        catch
+            false
+        end
         r ? (ok += 1) : (bad += 1)
     end
     bad > 0 && println(stderr, label, " precompile: ", bad, " of ", ok + bad, " statements do not apply (regenerate: tools/precompile/README.md)")

@@ -349,13 +349,17 @@ end
 
 # polynomials and filtering
 _polyvector(v, who) = (x = farr(v); (minimum(size(x)) == 1 || (isempty(x) && who != "conv")) || merr("$who: argument must be a vector"); vec(x))
-bi!("conv") do I, a, nout
-    length(a) == 2 || _unsup("conv with a shape argument")
-    x, y = _polyvector(a[1], "conv"), _polyvector(a[2], "conv")
+function _conv_sums(x, y)
     out = zeros(length(x) + length(y) - 1)
     for j in eachindex(y), i in eachindex(x)
         out[i+j-1] += x[i] * y[j]
     end
+    out
+end
+bi!("conv") do I, a, nout
+    length(a) == 2 || _unsup("conv with a shape argument")
+    x, y = _polyvector(a[1], "conv"), _polyvector(a[2], "conv")
+    out = _conv_sums(x, y)
     row = (length(x) > length(y) && shape_of(a[1])[1] == 1) || (length(x) <= length(y) && shape_of(a[2])[1] == 1)
     ret(row ? reshape(out, 1, :) : reshape(out, :, 1))
 end
@@ -374,15 +378,7 @@ bi!("polyint") do I, a, nout
     k = length(a) == 2 ? scalar(a[2], "polyint: K") : 0.0
     ret(reshape(vcat(p ./ collect(length(p):-1.0:1), k), 1, :))
 end
-# filter.cc: direct form II transposed, on each column of a matrix (a vector along its length)
-bi!("filter") do I, a, nout
-    (length(a) == 3 && nout <= 1) || _unsup("filter with initial conditions or a dimension")
-    b, d = _polyvector(a[1], "filter"), _polyvector(a[2], "filter")
-    X = farr(a[3])
-    (isempty(d) || d[1] == 0) && merr("filter: a(1) must be nonzero")
-    n = max(length(b), length(d))
-    b = vcat(b, zeros(n - length(b))) ./ d[1]
-    d = vcat(d, zeros(n - length(d))) ./ d[1]
+function _filter_columns(b, d, X, n)
     Y = zeros(size(X))
     row = size(X, 1) == 1
     for c in 1:(row ? 1 : size(X, 2))
@@ -396,7 +392,18 @@ bi!("filter") do I, a, nout
             row ? (Y[1, i] = y) : (Y[i, c] = y)
         end
     end
-    ret(Y)
+    Y
+end
+# filter.cc: direct form II transposed, on each column of a matrix (a vector along its length)
+bi!("filter") do I, a, nout
+    (length(a) == 3 && nout <= 1) || _unsup("filter with initial conditions or a dimension")
+    b, d = _polyvector(a[1], "filter"), _polyvector(a[2], "filter")
+    X = farr(a[3])
+    (isempty(d) || d[1] == 0) && merr("filter: a(1) must be nonzero")
+    n = max(length(b), length(d))
+    b = vcat(b, zeros(n - length(b))) ./ d[1]
+    d = vcat(d, zeros(n - length(d))) ./ d[1]
+    ret(_filter_columns(b, d, X, n))
 end
 _isprime(n) = n >= 2 && all(p -> n % p != 0, 2:isqrt(n))
 bi!("isprime") do I, a, nout

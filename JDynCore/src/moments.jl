@@ -97,7 +97,8 @@ end
 # ------------------------------------------------------------------------------------ filters
 """
 Dynare's sample_hp_filter.m: returns (trend, cycle) for a (T, n) array. The pentadiagonal system is sparse, as in Dynare (series of millions of
-observations are ordinary input); in Octave mode it is solved by the banded Cholesky factorisation that Octave's `D\\y` chooses.
+observations are ordinary input); in Octave mode it is solved by the banded Cholesky factorisation that Octave's `D\\y` chooses, otherwise by the
+same factorisation (as L D L') written out for five diagonals.
 """
 function hp_filter(y::AbstractMatrix, lamb=1600.0)
     T = size(y, 1); s = Float64(lamb)
@@ -113,10 +114,37 @@ function hp_filter(y::AbstractMatrix, lamb=1600.0)
     end
     d0 = fill(1 + 6s, T); d0[1] = d0[T] = 1 + s; d0[2] = d0[T-1] = 1 + 5s
     d1 = fill(-4s, T - 1); d1[1] = d1[T-1] = -2s
-    D = spdiagm(-2 => fill(s, T - 2), -1 => d1, 0 => d0, 1 => d1, 2 => fill(s, T - 2))
-    trend = octave_exact() && eltype(y) == Float64 ? osparse_mldivide(D, y) : cholesky(Symmetric(D)) \ Matrix{Float64}(y)
+    if octave_exact() && eltype(y) == Float64
+        trend = osparse_mldivide(spdiagm(-2 => fill(s, T - 2), -1 => d1, 0 => d0, 1 => d1, 2 => fill(s, T - 2)), y)
+    else
+        trend = _penta_solve!(d0, d1, s, Matrix{Float64}(y))
+    end
     trend isa AbstractMatrix || (trend = reshape(trend, T, :))
     trend, y - trend
+end
+
+"""
+Solves A x = y in place for the symmetric positive definite A with diagonal `d`, first off-diagonal `e` and a constant second off-diagonal `s`:
+A = L D L', L with ones on its diagonal. `d` and `e` are overwritten by D and L's first off-diagonal.
+"""
+function _penta_solve!(d::Vector{Float64}, e::Vector{Float64}, s::Float64, y::Matrix{Float64})
+    T = length(d)
+    @inbounds for i in 1:T                                       # L[i+2, i] = s / d[i]
+        i > 1 && (d[i] -= e[i-1]^2 * d[i-1])
+        i > 2 && (d[i] -= s * (s / d[i-2]))
+        i < T && (e[i] = (e[i] - (i > 1 ? e[i-1] * s : 0.0)) / d[i])
+    end
+    @inbounds for j in axes(y, 2)
+        for i in 2:T
+            y[i, j] -= e[i-1] * y[i-1, j] + (i > 2 ? s / d[i-2] * y[i-2, j] : 0.0)
+        end
+        for i in T:-1:1
+            y[i, j] /= d[i]
+            i < T && (y[i, j] -= e[i] * y[i+1, j])
+            i < T - 1 && (y[i, j] -= s / d[i] * y[i+2, j])
+        end
+    end
+    y
 end
 
 "Dynare's one_sided_hp_filter.m (Kalman filter of the local linear trend), default initialisation."

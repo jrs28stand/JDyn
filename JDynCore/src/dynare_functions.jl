@@ -285,6 +285,14 @@ function _df_pf_problem(m::Model, y, y0, yT, exo::Matrix{Float64}, params, ss, p
 end
 
 # ---------------------------------------------------------------------------------------------------- registration
+"The sums of sample_autocovariance.m: g[l+1] = sum over t of d[t+q] d[t+q-l]."
+function _acov_sums(d::Vector{Float64}, q::Int)
+    g = zeros(q + 1)
+    @inbounds for t in 1:length(d)-q, l in 0:q
+        g[l+1] += d[t+q] * d[t+q-l]
+    end
+    g
+end
 const _LYAPUNOV_A = Ref{Matrix{Float64}}(zeros(0, 0))
 function _register_dynare_functions!()
     bi!("simult_") do I, a, nout
@@ -313,10 +321,7 @@ function _register_dynare_functions!()
         n = length(d) - q
         mu = BUILTINS["mean"](I, Any[reshape(d, :, 1)], 1)
         d .-= Float64(scalar(mu isa Vector{Any} ? mu[1] : mu, "mean"))
-        g = zeros(q + 1)
-        for t in 1:n, l in 0:q
-            @inbounds g[l+1] += d[t+q] * d[t+q-l]
-        end
+        g = _acov_sums(d, q)
         g ./= n
         Any[ret(reshape(g, :, 1)), ret(reshape(g ./ g[1], :, 1))][1:max(nout, 1)]
     end

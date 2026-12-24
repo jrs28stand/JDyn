@@ -28,14 +28,15 @@ end
 # The specializations that dynare() compiles by runtime dispatch over a corpus of Dynare's test files (tools/precompile), named explicitly,
 # because only those are kept in an image: the first half in JDynWarm, the second here.
 module _PC end
+const _OWN = Core.CodeInstance[]                                 # compiled copies of methods of earlier images (JDynStart's statements.jl)
 const _STATEMENTS = joinpath(@__DIR__, "precompile_statements.txt")
 include_dependency(_STATEMENTS)
 
 if ccall(:jl_generating_output, Cint, ()) == 1 && JDynCore._precompile_level() in ("estimation", "full")
-    Base.invokelatest(JDynCore.Statements.run, _PC, _STATEMENTS, "JDyn"; full=JDynCore._precompile_level() == "full")
+    Base.invokelatest(JDynCore.Statements.run, _PC, _STATEMENTS, "JDyn", _OWN; full=JDynCore._precompile_level() == "full")
     precompile(JDynCore._estimation!, (JDynCore.DynareWorkspace, Dict{String,Any}, Vector{String}, Nothing, Int, typeof((;))))
 end
 
-__init__() = JDynStart.loaded!()
+__init__() = (JDynCore.Statements.register!(_OWN); JDynStart.loaded!())
 
 end
