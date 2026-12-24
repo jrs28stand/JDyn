@@ -137,8 +137,8 @@ Seconds per likelihood with 400 members, one thread, same machine (2 cores):
 
 | | periods | JDyn | pydyn |
 |---|---|---|---|
-| NKM order 1, `lcp` / `regime` | 120 | 0.19 / 0.32 | 0.22 / 0.56 |
-| NKM order 2, `lcp` / `regime` | 120 | 0.21 / 0.42 | 0.25 / 0.97 |
+| NKM order 1, `lcp` / `regime` (24 December 2026) | 120 | 0.13 / 0.26 | 0.22 / 0.56 |
+| NKM order 2, `lcp` / `regime` (24 December 2026) | 120 | 0.28 / 0.23 | 0.25 / 0.97 |
 | bf order 1 | 100 | 0.37 | 1.56 |
 | bf order 2 (a faster host) | 100 | 0.25 | 1.40 |
 | `nk` order 1 / 2 / 2 `regime` (same faster host) | 80 | 0.03 / 0.05 / 0.17 | 0.11 / 0.14 / 0.33 |

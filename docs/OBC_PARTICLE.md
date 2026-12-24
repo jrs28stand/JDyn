@@ -113,14 +113,15 @@ flat at the bound were also covered there.
 
 ## Speed
 
-Seconds per likelihood with 1,000 particles, one thread unless stated, same machine (2 cores):
+Seconds per likelihood with 1,000 particles, one thread unless stated, same machine (2 cores); the NKM rows for JDyn on 24 December 2026, the others and pydyn's before the
+performance round of those days:
 
 | | periods | JDyn | JDyn, 2 threads | pydyn |
 |---|---|---|---|---|
-| NKM order 1, `lcp` | 120 | 1.7 | 1.6 | 3.8 |
-| NKM order 1, `regime` | 120 | 6.0 | 3.6 | 8.1 |
-| NKM order 2, `lcp` | 120 | 3.2 | 2.7 | 4.3 |
-| NKM order 2, `regime` | 120 | 5.6 | 4.9 | 9.8 |
+| NKM order 1, `lcp` | 120 | 1.0 | 1.2 | 3.8 |
+| NKM order 1, `regime` | 120 | 1.3 | 1.4 | 8.1 |
+| NKM order 2, `lcp` | 120 | 1.4 | 1.5 | 4.3 |
+| NKM order 2, `regime` | 120 | 2.1 | 1.8 | 9.8 |
 | bf order 1 | 100 | 4.2 | 3.3 | 6.5 |
 | bf order 2 (a faster host) | 100 | 2.9 | 1.9 | 5.3 |
 | `nk` order 1 / 2 / 2 `regime` (same faster host) | 80 | 0.52 / 0.62 / 2.5 | 0.58 / 0.66 / 1.4 | 1.1 / 1.2 / 3.0 |
