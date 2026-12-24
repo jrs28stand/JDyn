@@ -53,7 +53,7 @@ export DYNARE_PREPROCESSOR=$PWD/../../pp/src/dynare-preprocessor
 `using JDyn` is all a user writes; the code lives in `JDynCore/` and `JDyn` re-exports every name of it (exported or not: `JDyn.<internal>` works).
 Installing compiles JDyn's functions once, so that the first `dynare()` call of a session does not have to: about 14 minutes on a slow
 2-core machine, once per install or update. The work is spread over three packages that compile one after the other, each needing about
-3 GB of memory (`JDynWarm` holds only compiled code; the fourth, `JDynStart`, is tiny). Pkg ignores `[sources]` of a package added by URL, so add all
+4 GB of memory (`JDynWarm` holds only compiled code; the fourth, `JDynStart`, is tiny). Pkg ignores `[sources]` of a package added by URL, so add all
 four in one call:
 
 ```julia
@@ -65,7 +65,7 @@ Pkg.add([PackageSpec(url=url, subdir="JDynStart"), PackageSpec(url=url, subdir="
 ```
 
 `JULIA_HEAP_SIZE_HINT` tells Julia's garbage collector how much memory to aim for; it is a target, not a hard cap, and changes no
-results. The precompile processes inherit it from the session that installs; the 3 GB above were measured with it. Set it the same way before
+results. The precompile processes inherit it from the session that installs; the 4 GB above were measured with it. Set it the same way before
 `Pkg.update()` or any rebuild. Do not set it for sessions that run models: near the limit every garbage collection is a full one, and
 files with large simulations run up to six times slower. An installation made before 24 December 2026 has two
 or three packages: run the call above once more. For a quicker install and slower first calls, see `JDYN_PRECOMPILE_WORKLOAD` under

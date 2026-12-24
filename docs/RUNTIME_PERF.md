@@ -185,6 +185,10 @@ from Octave mode in the last digits where a formula was regrouped; Octave mode k
 | Identification, spectrum criterion | One real matrix product for all parameters at a frequency | `fs2000_corr` 5.5 to 3.4 s |
 | Backward models | Only the Jacobian of the current variables is built | `shock_decomp_backward` 2.6 to 2.0 s |
 | HP filter of long series | Five-diagonal solver written out (`_penta_solve!`) instead of a general sparse Cholesky factorisation | 2.5 million observations in 0.1 s and 80 MB |
+| OccBin likelihoods (piecewise Kalman filter and inversion filter) | A solver of their own (`occbin_fast.jl`): rules with the states' columns only and from a system of the size of the states, a guess tested on the variables that the constraints read, guesses as bits, the periods after the last binding one from one product. Same regimes and error codes as `simulate` (`test/test_occbin_fast.jl`) | NKM, 120 periods: 80 to 280 ms down to 3.3 to 4 ms (22 ms where the guesses need 3,300 rules); two constraints: 240 to 7 ms |
+| Extended path, stacked systems | LU factorisation written for their structure (`stacked_lu.jl`, after pydyn's), kept between Newton steps; the Jacobian's temporary terms are used for the residuals too; non-zeros placed directly | `ep/hybrid/rs` 25.8 to 7.0 s |
+| Cycle reduction, logarithmic reduction | Only the columns of the predetermined and lead variables are carried | `walsh` 32 to 17 s on a busy machine |
+| Kalman filter | Covariance update `P - W'W` with the Cholesky factor of the forecast error covariance | same speed; errors against a 256-bit filter 3 to 45 times smaller where that covariance is badly conditioned |
 | `sample_autocovariance`, `max`, `min`, `conv`, `filter` in MATLAB lines | Loops in functions of their own, so that Julia knows the types | 10 to 200 times faster |
 
 `moments/example1_hp_test` (simulations of 2.5 million periods) needed more than 5.7 GB and was stopped by an 8 GB machine; it now needs 2.9 GB and 7 s on a repeat call.
@@ -202,5 +206,5 @@ from Octave mode in the last digits where a formula was regrouped; Octave mode k
 
 - KLU instead of UMFPACK for the perfect foresight systems: no gain overall.
 - The k-order library (Dynare's C++ code): its time is the computation itself. Two threads help from order 6 (4.2 instead of 5.4 s at order 7) and cost time below.
-- `decision_rules/first_order/walsh` (14.7 s): 700 cycle reductions with 180 variables; the time is OpenBLAS.
+- First-order solution of small models inside an estimation (`optimizers/fs2000_2`): spread over LAPACK's QZ (15%), the Kalman filter, Lyapunov equation and steady state; no single place left.
 - Estimation with analytic derivatives: spread evenly over many small products.
