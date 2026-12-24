@@ -213,7 +213,7 @@ function _driver_cmd!(f, table::Dict, name)
     f0 = get(table, name, nothing)
     table[name] = function (I, a, nout)
         if !_in_driver(I)
-            f0 === nothing && throw(Unsupported("unknown function or variable '$name'", "function"))
+            f0 === nothing && throw(_unknown_function(name, a))
             return f0(I, a, nout)
         end
         ws = CURRENT[]
@@ -234,18 +234,23 @@ _driver_cmd!(BUILTINS, "dynare_estimation") do I, ws, a, nout
 end
 
 # [oo_, M_, options_, bayestopt_] = evaluate_smoother('calibration', var_list_, M_, oo_, options_, bayestopt_, estim_params_)
-_driver_cmd!(BUILTINS, "evaluate_smoother") do I, ws, a, nout
+bi!("evaluate_smoother") do I, a, nout
+    ws = _cmd_ws(I, "evaluate_smoother")
     isempty(a) && merr("evaluate_smoother: not enough input arguments")
+    where_ = _in_driver(I) ? "from a driver script" : "from a MATLAB line"
     p = a[1]
     p isa AbstractString && p == "calibration" ||
-        throw(Unsupported("evaluate_smoother at '$(p isa AbstractString ? p : "a parameter vector")' from a driver script (only 'calibration')", "function"))
-    nout > 4 && throw(Unsupported("evaluate_smoother with more than 4 outputs from a driver script", "function"))
+        throw(Unsupported("evaluate_smoother at '$(p isa AbstractString ? p : "a parameter vector")' $where_ (only 'calibration')", "function"))
+    nout > 4 && throw(Unsupported("evaluate_smoother with more than 4 outputs $where_", "function"))
     length(a) >= 5 || merr("evaluate_smoother: not enough input arguments")
+    _in_driver(I) && _driver_sync_in!(I, ws)
     M, oo, O = _own(ws, a[3]), _own(ws, a[4]), _own(ws, a[5])
-    _on_structs(I, ws, M, O, oo, "evaluate_smoother") do
-        calib_smoother!(ws, _driver_varlist(a[2]); plots=_plots_kw(), display=_display_kw())
+    out = _on_structs(I, ws, M, O, oo, "evaluate_smoother") do
+        calib_smoother!(ws, _driver_varlist(a[2]); _cmd_plots(I)...)
         _firstn(Any[_oo_out(ws), _M_out(ws, M), _O_out(ws, O), get(ws.vars, "bayestopt_", MStruct())], nout)
     end
+    _in_driver(I) && _driver_sync_out!(I, ws)
+    out
 end
 
 # oo_.forecast = forecasts.run(var_list_, M_, options_, oo_, 'simul')

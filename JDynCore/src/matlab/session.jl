@@ -108,6 +108,7 @@ function snapshot(M::HostM)
     for f in _M_SHOCK_LISTS
         s[f] = get_field(M, f)
     end
+    s["hessian_eq_zero"] = peek_field(M, "hessian_eq_zero")
     s
 end
 ret_(v) = v isa AbstractMatrix{Float64} ? ret(v) : v
@@ -117,6 +118,7 @@ function restore!(M::HostM, value)
     for f in keys(value)
         f in ("params", "Sigma_e") && continue
         v = value[f]
+        f == "hessian_eq_zero" && v == peek_field(M, f) && continue
         if f in _M_SHOCK_LISTS
             _same_value(v, get_field(M, f)) || set_field!(M, f, v)
             continue
@@ -145,7 +147,7 @@ function restore!(M::HostM, value)
     set_field!(M, "Sigma_e", value["Sigma_e"])
 end
 _m_result(M::HostM, name) = M.results !== nothing && name in ("osr", "lead_lag_incidence", "sigma_e_is_diagonal") && haskey(M.results, name)
-has_field(M::HostM, name) = name in _M_SHOCK_LISTS || _m_result(M, name) || name in field_names(M) || name in _M_COUNTS || (name in _M_SPARSE && haskey(M.h.model.raw, name)) || name in ("H", "Correlation_matrix_ME", "Correlation_matrix") ? true : (name in _M_HISTVAL && M.results !== nothing) ? true : _semi_has(M.h.model, name) ? true : throw(Unsupported("JDyn does not know whether M_ has a field '$name'", "results"))
+has_field(M::HostM, name) = name in _M_SHOCK_LISTS || name == "hessian_eq_zero" || _m_result(M, name) || name in field_names(M) || name in _M_COUNTS || (name in _M_SPARSE && haskey(M.h.model.raw, name)) || name in ("H", "Correlation_matrix_ME", "Correlation_matrix") ? true : (name in _M_HISTVAL && M.results !== nothing) ? true : _semi_has(M.h.model, name) ? true : throw(Unsupported("JDyn does not know whether M_ has a field '$name'", "results"))
 get_field(M::HostM, name) = peek_field(M, name)
 function peek_field(M::HostM, name; raw=false)
     h = M.h; m = h.model
@@ -163,6 +165,7 @@ function peek_field(M::HostM, name; raw=false)
         (h.sigma_tainted && !raw) && throw(Unsupported("M_.Sigma_e is unknown ($(h.taint_why))", "tainted"))
         return ret(copy(h.sigma))
     end
+    name == "hessian_eq_zero" && return _hessian_eq_zero_dynare(m)         # a logical in Dynare's M_ (disp_th_moments reads it)
     name == "param_nbr" && return Float64(length(m.param_names))
     name == "endo_nbr" && return Float64(m.n_endo)
     name == "exo_nbr" && return Float64(m.n_exo)
@@ -657,7 +660,7 @@ function _scan_expr!(s::ModSession, e, info::Info, seen::Set{String})
         end
         if name in MUTATORS
             info.calib === nothing && (info.calib = "it calls $name")
-        elseif haskey(dir_files(s.I), name) && !(name in seen)
+        elseif has_mfile(s.I, name) && !(name in seen)
             push!(seen, name)
             u = unit(s.I, name)
             if u isa ParseError
@@ -713,7 +716,7 @@ function _scan!(s::ModSession, stmts, info::Info, seen::Set{String})
         elseif st isa ExprStmt
             _scan_expr!(s, st.e, info, seen)
             if st.e isa Id && !has_var(s.I, s.sc, st.e.name) && !haskey(BUILTINS, st.e.name) &&
-               !haskey(LAZY, st.e.name) && !haskey(dir_files(s.I), st.e.name)
+               !haskey(LAZY, st.e.name) && !has_mfile(s.I, st.e.name)
                 info.all = true          # could be a script that is not next to the .mod file
             end
         elseif st isa CommandS
@@ -963,7 +966,7 @@ function run_stmt!(s::ModSession, st)
         try
             if st isa Assign && st.rhs isa IndexE && st.rhs.base isa Id && st.rhs.base.name in SOLVE_FUNCS &&
                !has_var(I, sc, st.rhs.base.name) &&
-               (!haskey(BUILTINS, st.rhs.base.name) || s.host.oo.results === nothing)   # under dynare() they run (matlab_commands.jl)
+               (!(haskey(BUILTINS, st.rhs.base.name) || is_shipped(st.rhs.base.name)) || s.host.oo.results === nothing)   # under dynare() they run
                 s.in_try > 0 && throw(TryUnknown(Unsupported("$(st.rhs.base.name) is not run while loading", "function")))
                 info = analyze(s, Any[st])
                 info.calib = nothing

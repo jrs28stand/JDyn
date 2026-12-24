@@ -703,7 +703,7 @@ bi!("regexprep") do I, a, nout
     length(a) >= 3 || merr("Invalid call to regexprep")
     rep = replace(_str(a[3], "regexprep"), r"\$(\d)" => s"\\\1")
     once = any(o -> o isa AbstractString && o == "once", a[4:end])
-    f(x) = replace(x, Regex(_str(a[2], "regexprep")) => SubstitutionString(rep); count=once ? 1 : typemax(Int))
+    f(x) = replace(x, Regex(_rx_words(_str(a[2], "regexprep"))) => SubstitutionString(rep); count=once ? 1 : typemax(Int))
     a[1] isa Cell ? Cell(Any[f(x) for x in a[1].items], a[1].shape) : f(_str(a[1], "regexprep"))
 end
 

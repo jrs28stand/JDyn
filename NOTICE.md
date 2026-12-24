@@ -3,7 +3,9 @@
 JDyn is free software, released under the GNU General Public License, version 3 (see `LICENSE`). It comes
 with no warranty. It is an independent project and is not affiliated with or endorsed by the Dynare Team.
 
-The repository contains no copy of Dynare's or Octave's program code. It is a Julia port of parts of
+`JDynCore/matlab/` holds unchanged copies of some of Dynare 7.2's helper functions (`.m` files, each with its
+Dynare Team copyright header; GPL v3 or later), which JDyn's MATLAB interpreter runs when a `.mod` file calls them.
+Apart from those, the repository contains no copy of Dynare's or Octave's program code. It is a Julia port of parts of
 pydyn (GPL v3 or later, same owner), and through it parts are derived from Dynare 7.2
 (https://www.dynare.org), distributed under the GPL, version 3 or later (Copyright 1996-2026 Dynare Team,
 see Dynare's `license.txt`):
