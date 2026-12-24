@@ -427,7 +427,7 @@ const _SF_SEARCH_LOCK = ReentrantLock()
 _sf_solve_error(e) = e isa Union{ObcError,LinearAlgebra.SingularException,LinearAlgebra.LAPACKException,DomainError}
 
 # LCP formulation: wedges of the columns of Q (NR x R); `ok[r] = false` where no solution is found
-function _sf_lcp!(w::AbstractMatrix{Float64}, ok::AbstractVector{Bool}, h::ObcHO, Q::Matrix{Float64}, err::Ref{String})
+function _sf_lcp!(w::AbstractMatrix{Float64}, ok::AbstractVector{Bool}, h::ObcHO, Q::Matrix{Float64}, err::Ref{String}; search::Bool=true)
     T, N, tol = h.nT, h.NR, h.tol
     R = size(Q, 2)
     need = Int[]
@@ -459,6 +459,13 @@ function _sf_lcp!(w::AbstractMatrix{Float64}, ok::AbstractVector{Bool}, h::ObcHO
             end
             g ? (w[:, r] = view(Y, :, j)) : push!(left, r)
         end
+    end
+    if !search                                  # the particle filter's search: open points count as unsolved, no integer programme
+        for r in left
+            ok[r] = false
+            w[:, r] .= 0.0
+        end
+        return w
     end
     for r in left
         try

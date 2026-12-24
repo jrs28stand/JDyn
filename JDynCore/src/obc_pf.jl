@@ -49,7 +49,7 @@ end
 Result of the particle filter: `LIK` (minus the log likelihood after the presample), `lik` (minus the log density of each
 period, 0 where nothing is observed), `filtered` (periods x carried rows), `ess` (effective sample size after each period),
 `binding_share` (filtered probability that the bound binds), `failed_members` / `failed_periods` (draws without a solution:
-weight zero).
+weight zero), `unguided` (weight of the particles for which the search found nothing on either side of the bound).
 """
 mutable struct ObcPFResult
     LIK::Float64
@@ -62,6 +62,7 @@ mutable struct ObcPFResult
     transition::Any
     ys::Vector{Float64}
     data::Matrix{Float64}
+    unguided::Vector{Float64}
 end
 Base.show(io::IO, r::ObcPFResult) = print(io, "ObcPFResult(log likelihood ", -r.LIK, ", ", length(r.lik), " periods, smallest effective sample size ",
                                           isempty(r.ess) ? 0.0 : round(minimum(r.ess); digits=1), ", ", r.failed_members, " failed draws)")
@@ -510,7 +511,7 @@ function _opf_solve_lcp!(W, ok, w::_OpfWork, m::_OpfModel, P::_OpfParticles, ix,
     @inbounds for r in 1:R, (c, row) in enumerate(m.first)
         Q[row, r] += lead[c, r]
     end
-    _sf_lcp!(W, ok, h, Q, w.err)
+    _sf_lcp!(W, ok, h, Q, w.err; search=false)
     Q
 end
 
@@ -728,10 +729,22 @@ function _opf_sides!(logZ, mean, cov, w::_OpfWork, m::_OpfModel, P::_OpfParticle
         end
     end
     _opf_eval!(E0, w, m, P, ids, z0, y, Li)
-    best = copy(E0.phi)                                              # smallest objective seen
     E = _OpfEval(p, k, R)
     Et = _OpfEval(p, k, R)
     zt = zeros(k, R)
+    stuck = findall(!isfinite, E0.phi)                               # no model solution there: start closer to zero shocks
+    for frac in (0.5, 0.25, 0.0)
+        isempty(stuck) && break
+        for (s, r) in enumerate(stuck), a in 1:k
+            zt[a, s] = z0[a, r] * frac
+        end
+        _opf_eval!(Et, w, m, P, ids[stuck], view(zt, :, 1:length(stuck)), y, Li)
+        for (s, r) in enumerate(stuck)
+            isfinite(Et.phi[s]) && _opf_put!(E0, z0, r, zt, Et, s)
+        end
+        stuck = [r for (s, r) in enumerate(stuck) if !isfinite(Et.phi[s])]
+    end
+    best = copy(E0.phi)                                              # smallest objective seen
     zc = zeros(k, R)
     for side in 1:2
         binding = side == 2
@@ -900,7 +913,7 @@ function obc_particle_filter(trans::NewsTransition, Y::AbstractMatrix, H::Abstra
     works = [_OpfWork(i == 1 ? h : _sf_worker(h), h.n, h.ns, h.nx, k, h isa ObcHO ? h.nT : h.nws) for i in 1:nt]
     models = Dict{Vector{Int},Any}()
     lW = fill(-log(N), N)                                            # normalised log weights
-    res = ObcPFResult(0.0, zeros(T), Matrix{Float64}(undef, T, size(X, 1)), zeros(T), zeros(T), 0, Tuple{Int,Int}[], trans, Float64[], Y)
+    res = ObcPFResult(0.0, zeros(T), Matrix{Float64}(undef, T, size(X, 1)), zeros(T), zeros(T), 0, Tuple{Int,Int}[], trans, Float64[], Y, zeros(T))
     logZ = zeros(2, N)
     mean_ = zeros(k, 2, N)
     cov_ = zeros(k, k, 2, N)
@@ -937,6 +950,7 @@ function obc_particle_filter(trans::NewsTransition, Y::AbstractMatrix, H::Abstra
                 end
             end
             W = exp.(lW)
+            res.unguided[t] = sum(W[n] for n in 1:N if !isfinite(lev[n]); init=0.0)
             a1 = lW .+ lev
             top = maximum(a1)
             pi_ = if isfinite(top)
@@ -1047,6 +1061,8 @@ function obc_particle_filter(trans::NewsTransition, Y::AbstractMatrix, H::Abstra
         res.binding_share[t] = sb
         replace!(x -> isfinite(x) ? x : 0.0, X)
     end
+    maximum(res.unguided; init=0.0) > 0.5 &&
+        @warn "particle filter: in some periods the search found no solution near the data for more than half of the particles, so the likelihood is unreliable at these parameters (see the result's `unguided` and `ess`)" maxlog = 1
     res.LIK = sum(view(res.lik, presample+1:T); init=0.0)
     res
 end
