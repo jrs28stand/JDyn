@@ -993,7 +993,8 @@ function check!(ws::DynareWorkspace; on_failure=nothing, options...)
         @warn (code == 5 ? "check: The rank condition is NOT verified." : "check: $(dynare_error_message(iv)) (the order condition is NOT verified)")
         e.eigenvalues
     end
-    D = _set_state_space!(ws)
+    D = get(ws.oo_, "dr", nothing)              # the driver: `oo_.dr.eigval = check(M_,options_,oo_)`; check.m's own oo_.dr is not returned
+    D isa MStruct || (ws.oo_.dr = D = MStruct())
     D.eigval = _eigcol(eig)
     ws
 end
