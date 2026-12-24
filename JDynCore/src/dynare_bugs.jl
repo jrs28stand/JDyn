@@ -20,6 +20,31 @@ end
 DynareBug(id, title, dynare, jdyn, files, evidence) = DynareBug(id, title, dynare, jdyn, files, evidence, false)
 
 const DYNARE_BUGS = DynareBug[
+    DynareBug("change-type-parameter-value", "A value given to a symbol that `change_type` has moved out of the parameters overwrites a parameter",
+        "for `parameters r t q; t = 0.4; change_type(var) t;` the driver writes `M_.params(k) = 0.4` with k the number of t among the variables of its new type, so another parameter (q) silently takes the value.",
+        "the value is that of a workspace variable only.",
+        "preprocessor/src/NumericalInitialization.cc (InitParamStatement::writeOutput)",
+        "test/test_rulings4.jl (both settings; replicated M_.params and rules equal Octave's)."),
+    DynareBug("ivf-shock-mapping-names", "OccBin inversion filter: smoothed shocks stored under each other's names",
+        "IVF_posterior.m stores the filtered shocks, which are in the order of IVF_shock_observable_mapping, in the rows of the shocks with a non-zero variance in declaration order: with `[3 2]` the smoothed series of the two shocks are swapped.",
+        "each series is stored under its own shock.",
+        "+occbin/IVF_posterior.m, line 124",
+        "test/test_rulings4.jl (both settings; replicated oo_.SmoothedShocks equal Octave's)."),
+    DynareBug("ep-lmmcp-equation-order", "Stochastic extended path, full tree, ep.solve_algo=10: LMMCP pairs the bounds with the wrong equations",
+        "ep_problem_0.m leaves the equations in the order of the model block instead of M_.dynamic_mcp_equations_reordering (which ep_problem_1.m applies), so the lower and upper bounds of a variable act on another equation.",
+        "each bound acts on its own equation.",
+        "ep/ep_problem_0.m, ep/solve_stochastic_perfect_foresight_model_0.m",
+        "test/test_rulings4.jl (both settings; replicated path equals Octave's)."),
+    DynareBug("lin-solve-zero-step", "Perfect foresight with a tight dynatol.f: lin_solve.m returns a zero Newton step",
+        "lin_solve.m returns x = 0 whenever norm(b) < sqrt(eps) = 1.5e-8: with dynatol.f below that, the iterations stand still at a residual that has not converged and the simulation fails.",
+        "solves the system until the residual meets dynatol.f.",
+        "perfect-foresight-models/lin_solve.m, sim1.m (lin_solve_robust)",
+        "test/test_rulings4.jl (both settings)."),
+    DynareBug("xls-options-ignored", "data(xls_sheet=, xls_range=) is ignored",
+        "the `data` command stores the two options in options_.dataset, but the file is read by dseries, whose load_data.m takes options_.xls_sheet and options_.xls_range: the first sheet is read.",
+        "reads the sheet and range given.",
+        "dseries/src/read/load_data.m, utilities/dataset/makedataset.m",
+        "test/test_rulings4.jl (both settings)."),
     DynareBug("smoother-multivariate-diffuse", "Multivariate diffuse smoother drops terms of the backward recursion",
         "missing_DiffuseKalmanSmootherH1_Z.m (kalman_algo=3), in a diffuse period without observations or with F_inf = 0: it leaves the forecast aK and the updated state at zero, takes Lstar = 0 where F_star is zero, flips the sign of Lstar' r0 in the backward recursion and uses T' twice in N2.",
         "the textbook recursion (equal to Dynare's own univariate smoother, kalman_algo=4).",
@@ -516,6 +541,10 @@ Places where Dynare 7.2 stops with an error on valid input and JDyn runs, in bot
 warning; listed in the README. Each `(id, what Dynare does, files)` was rerun in Octave on a small model. The ids are shared with pydyn.
 """
 const DYNARE_STOPS = Tuple{String,String,String}[
+    ("allow-nonfinite-after-failed-step", "`perfect_foresight_solver` with `options_.simul.allow_nonfinite_values` and a Newton step that gives NaN or Inf (without `noprint`): sim1.m hands display_critical_variables the step with periods in rows, and Dynare stops with \"endo_names(4): out of bound 3\".",
+        "perfect-foresight-models/sim1.m:169, display_critical_variables.m"),
+    ("tune-jscale-student", "`mh_tune_jscale` with `options_.posterior_sampler_options.rwmh.proposal_distribution = 'rand_multivariate_student'`: the names are compared with `==`, and Dynare stops with \"nonconformant arguments (op1 is 1x25, op2 is 1x24)\".",
+        "estimation/calibrate_mh_scale_parameter.m"),
     ("forecast-missing-state-var", "`forecast` at order 1 after a `stoch_simul` with k_order_solver or aim_solver: these solvers leave no oo_.dr.state_var, and the forecast stops with \"structure has no member 'state_var'\".",
         "+forecasts/stochastic_classical.m:66"),
     ("forecast-linear-order2", "`forecast` after a `stoch_simul` without order=1 in a `model(linear)`: stoch_simul solves at order 1 but options_.order is 2 again afterwards, and the forecast stops with \"structure has no member 'ghs2'\".",
@@ -534,6 +563,19 @@ const DYNARE_STOPS = Tuple{String,String,String}[
     ("steady-after-loglinear", "`steady` after `stoch_simul(loglinear)` starts from the logged steady state and may stop with \"Impossible to find the steady state\"", "steady.m, stoch_simul.m"),
     ("initval-file-nobs-caller", "`initval_file(nobs=...)` always stops: histvalf_initvalf.m tests the caller 'INITVAL', the driver passes 'INITVALF'", "histvalf_initvalf.m, NumericalInitialization.cc"),
     ("occbin-inversion-smoother-ml", "`estimation(smoother)` with OccBin's inversion filter and parameters without priors stops with \"prior_bounds: unknown distribution shape (index 1, type 0)\"", "dynare_estimation_1.m, prior_bounds.m"),
+]
+
+"""
+Places where Dynare 7.2's behaviour has no corrected counterpart to choose with `replicate_dynare_bugs`: JDyn refuses, or does what Dynare
+does and warns. Listed in the README. Each `(id, what Dynare does, what JDyn does, files)`.
+"""
+const DYNARE_NOTES = Tuple{String,String,String,String}[
+    ("analytic-derivation-lik-init-4", "`analytic_derivation` with `lik_init=4`: the score leaves out the derivative of the initial covariance, the solution of the Riccati equation.",
+        "refused, with a message that says why.", "estimation/dsge_likelihood.m"),
+    ("extended-path-lmmcp-option", "`extended_path(order>0, lmmcp)` ignores `lmmcp`: the complementarity conditions are not imposed.",
+        "the same, with a warning that names `options_.ep.solve_algo = 10`, which does impose them.", "ep/solve_stochastic_perfect_foresight_model_0.m, ep/extended_path_initialization.m"),
+    ("occbin-irf-negative-only", "`occbin.irf` stores no response when `options_.occbin.irf.shocksigns` lacks `'pos'` (`{'neg'}` returns nothing).",
+        "the same, with a warning.", "+occbin/irf.m"),
 ]
 
 """
@@ -583,6 +625,12 @@ function dynare_bugs_markdown()
     println(io, "| Id | What Dynare does | Where |\n|---|---|---|")
     for (id, what, files) in DYNARE_STOPS
         println(io, "| `$id` | $what | $files |")
+    end
+    println(io)
+    println(io, "### Refused, or done as Dynare does, with no choice\n")
+    println(io, "| Id | Dynare 7.2 | JDyn, in both settings | Where |\n|---|---|---|---|")
+    for (id, what, does, files) in DYNARE_NOTES
+        println(io, "| `$id` | $what | $does | $files |")
     end
     println(io)
     String(take!(io))

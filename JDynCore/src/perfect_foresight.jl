@@ -185,6 +185,7 @@ function _pf_resolve_options(m::Model, pfwee::Bool, kw)
     # stack_solve_algo=7 with solve_algo=10 is the mixed-complementarity path of solve_stacked_problem.m (lmmcp on the stacked system with the model's
     # complementarity bounds, infinite when it has none)
     _pf_normalize_options!(m, o, given)
+    o["replicate_dynare_bugs"], o["bytecode"] = _model_replicate_bugs(m), uses_bytecode(m)          # read by _pf_zero_step
     get(o, "stack_solve_algo", 0) == 7 && get(o, "solve_algo", 4) == 10 && (o["lmmcp.status"] = true)
     for (st, src) in zip(names, (setup, solver))
         notes = ["$k ($(PF_NOTES[k]))" for k in keys(src) if haskey(PF_NOTES, k) && !(uses_bytecode(m) && k in ("solve_algo", "markowitz", "minimal_solving_periods", "simul.steady_markowitz"))]
@@ -1137,16 +1138,25 @@ function _pf_lu_solve(A::SparseMatrixCSC, b::AbstractVector, pat=nothing)
     end
 end
 
+# lin_solve.m returns x = 0 when norm(b) < sqrt(eps), converged or not: with `dynatol.f` below that the Newton iterations then stand still and
+# the simulation "fails" (bug `lin-solve-zero-step`). Corrected: a zero step only for a converged residual. The bytecode MEX file has no such test.
+function _pf_zero_step(nb, b, o)
+    nb < sqrt(eps()) || return false
+    maximum(abs, b; init=0.0) < o["dynatol.f"] && return true
+    get(o, "bytecode", false) && return false
+    dynare_bug("lin-solve-zero-step", get(o, "replicate_dynare_bugs", false))
+end
+
 """
 lin_solve.m with stack_solve_algo = 0: x = 0 when norm(b) < sqrt(eps); else `A \\ b` (Octave's sparse backslash in Octave mode,
 src/octave_sparse.jl: UMFPACK with Octave's settings, its singular fallback included; Julia's sparse LU otherwise); non-finite
 entries set to 0 unless allow_nonfinite_values (Dynare #1975).
 """
-function _pf_lin_solve(A::SparseMatrixCSC, b::AbstractVector, allow_nonfinite::Bool, pat=nothing)
+function _pf_lin_solve(A::SparseMatrixCSC, b::AbstractVector, o, pat=nothing)
     ox = octave_exact() && osparse_available()
-    (ox ? _onorm(b) : norm(b)) < sqrt(eps(1.0)) && return zeros(length(b))
+    _pf_zero_step(ox ? _onorm(b) : norm(b), b, o) && return zeros(length(b))
     x = ox ? osparse_mldivide(A, b) : _pf_lu_solve(A, b, pat)
-    allow_nonfinite || (x[.!isfinite.(x)] .= 0.0)
+    o["simul.allow_nonfinite_values"] || (x[.!isfinite.(x)] .= 0.0)
     x
 end
 
@@ -1266,10 +1276,11 @@ function _pf_robust_notice(kind::Symbol)
 end
 
 "lin_solve_robust of sim1.m: A\\b, BiCGSTAB from it, from zero, GMRES from the better of the two, from zero, then the pseudo-inverse."
-function _pf_lin_solve_robust(A::SparseMatrixCSC, b::AbstractVector, allow_nonfinite::Bool)
+function _pf_lin_solve_robust(A::SparseMatrixCSC, b::AbstractVector, o)
     n = length(b)
     nb = norm(b)
-    nb < sqrt(eps()) && return zeros(n)
+    allow_nonfinite = o["simul.allow_nonfinite_values"]
+    _pf_zero_step(nb, b, o) && return zeros(n)
     clean(x) = allow_nonfinite ? x : map(v -> isfinite(v) ? v : 0.0, x)
     relres(x) = (r = norm(b - A * x) / nb; isfinite(r) ? r : Inf)
     tol = 1e-6
@@ -1388,9 +1399,9 @@ function _pf_sim1(m::Model, P::PFStacked, endo, exo, periods, o, log, cp=nothing
             converged = true
         else
             cp === nothing || (A = _pf_cp_substitute(m, P, A, Y, y0, yT, X, cp))
-            dy = o["simul.robust_lin_solve"] ? _pf_lin_solve_robust(A, res, o["simul.allow_nonfinite_values"]) :
+            dy = o["simul.robust_lin_solve"] ? _pf_lin_solve_robust(A, res, o) :
                  o["stack_solve_algo"] in (2, 3) && !o["lmmcp.status"] ? _pf_lin_solve_iter(A, res, o, first_iter, periods, tolf) :
-                                               _pf_lin_solve(A, res, o["simul.allow_nonfinite_values"], cp === nothing ? _pf_pattern(P, periods) : nothing)
+                                               _pf_lin_solve(A, res, o, cp === nothing ? _pf_pattern(P, periods) : nothing)
             _pftrace(() -> "L sing=? dy1=$(_pfhex(dy[1])) dyn=$(_pfhex(_ssum(abs.(dy)))) nnz=$(nnz(A))")
             mdy = reshape(dy, n, T)
             Y = Y .- mdy

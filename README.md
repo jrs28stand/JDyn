@@ -331,6 +331,46 @@ there, which is not ported.
 
 Where Dynare 7.2 has what looks like a bug, JDyn gives the corrected result by default, and `replicate_dynare_bugs=true`(a keyword of `dynare()`, `smooth` and the functions below, or `options_.replicate_dynare_bugs = true` in the `.mod` file) reproduces Dynare's outputinstead. A run that reaches one of these places logs one warning per bug (`@warn`, `_group = :dynare_bug`, `_id = :dynare-bug-<id>`)that names it, says what JDyn does and how to get the other behaviour. The ids are the ones pydyn uses for the same bugs (`planner-objective-order2-wyu-kron` is JDyn's own: pydyn does not have that bug).
 
+<a id="dynare-bug-change-type-parameter-value"></a>
+### `change-type-parameter-value`: A value given to a symbol that `change_type` has moved out of the parameters overwrites a parameter
+
+- **Dynare 7.2** (preprocessor/src/NumericalInitialization.cc (InitParamStatement::writeOutput)): for `parameters r t q; t = 0.4; change_type(var) t;` the driver writes `M_.params(k) = 0.4` with k the number of t among the variables of its new type, so another parameter (q) silently takes the value.
+- **JDyn by default**: the value is that of a workspace variable only.
+- **Evidence**: test/test_rulings4.jl (both settings; replicated M_.params and rules equal Octave's).
+- **Switch**: `replicate_dynare_bugs=true` reproduces Dynare; `false` (the default) corrects it.
+
+<a id="dynare-bug-ivf-shock-mapping-names"></a>
+### `ivf-shock-mapping-names`: OccBin inversion filter: smoothed shocks stored under each other's names
+
+- **Dynare 7.2** (+occbin/IVF_posterior.m, line 124): IVF_posterior.m stores the filtered shocks, which are in the order of IVF_shock_observable_mapping, in the rows of the shocks with a non-zero variance in declaration order: with `[3 2]` the smoothed series of the two shocks are swapped.
+- **JDyn by default**: each series is stored under its own shock.
+- **Evidence**: test/test_rulings4.jl (both settings; replicated oo_.SmoothedShocks equal Octave's).
+- **Switch**: `replicate_dynare_bugs=true` reproduces Dynare; `false` (the default) corrects it.
+
+<a id="dynare-bug-ep-lmmcp-equation-order"></a>
+### `ep-lmmcp-equation-order`: Stochastic extended path, full tree, ep.solve_algo=10: LMMCP pairs the bounds with the wrong equations
+
+- **Dynare 7.2** (ep/ep_problem_0.m, ep/solve_stochastic_perfect_foresight_model_0.m): ep_problem_0.m leaves the equations in the order of the model block instead of M_.dynamic_mcp_equations_reordering (which ep_problem_1.m applies), so the lower and upper bounds of a variable act on another equation.
+- **JDyn by default**: each bound acts on its own equation.
+- **Evidence**: test/test_rulings4.jl (both settings; replicated path equals Octave's).
+- **Switch**: `replicate_dynare_bugs=true` reproduces Dynare; `false` (the default) corrects it.
+
+<a id="dynare-bug-lin-solve-zero-step"></a>
+### `lin-solve-zero-step`: Perfect foresight with a tight dynatol.f: lin_solve.m returns a zero Newton step
+
+- **Dynare 7.2** (perfect-foresight-models/lin_solve.m, sim1.m (lin_solve_robust)): lin_solve.m returns x = 0 whenever norm(b) < sqrt(eps) = 1.5e-8: with dynatol.f below that, the iterations stand still at a residual that has not converged and the simulation fails.
+- **JDyn by default**: solves the system until the residual meets dynatol.f.
+- **Evidence**: test/test_rulings4.jl (both settings).
+- **Switch**: `replicate_dynare_bugs=true` reproduces Dynare; `false` (the default) corrects it.
+
+<a id="dynare-bug-xls-options-ignored"></a>
+### `xls-options-ignored`: data(xls_sheet=, xls_range=) is ignored
+
+- **Dynare 7.2** (dseries/src/read/load_data.m, utilities/dataset/makedataset.m): the `data` command stores the two options in options_.dataset, but the file is read by dseries, whose load_data.m takes options_.xls_sheet and options_.xls_range: the first sheet is read.
+- **JDyn by default**: reads the sheet and range given.
+- **Evidence**: test/test_rulings4.jl (both settings).
+- **Switch**: `replicate_dynare_bugs=true` reproduces Dynare; `false` (the default) corrects it.
+
 <a id="dynare-bug-smoother-multivariate-diffuse"></a>
 ### `smoother-multivariate-diffuse`: Multivariate diffuse smoother drops terms of the backward recursion
 
@@ -1089,6 +1129,8 @@ Dynare 7.2 stops with an error on these valid inputs. JDyn runs them, with eithe
 
 | Id | What Dynare does | Where |
 |---|---|---|
+| `allow-nonfinite-after-failed-step` | `perfect_foresight_solver` with `options_.simul.allow_nonfinite_values` and a Newton step that gives NaN or Inf (without `noprint`): sim1.m hands display_critical_variables the step with periods in rows, and Dynare stops with "endo_names(4): out of bound 3". | perfect-foresight-models/sim1.m:169, display_critical_variables.m |
+| `tune-jscale-student` | `mh_tune_jscale` with `options_.posterior_sampler_options.rwmh.proposal_distribution = 'rand_multivariate_student'`: the names are compared with `==`, and Dynare stops with "nonconformant arguments (op1 is 1x25, op2 is 1x24)". | estimation/calibrate_mh_scale_parameter.m |
 | `forecast-missing-state-var` | `forecast` at order 1 after a `stoch_simul` with k_order_solver or aim_solver: these solvers leave no oo_.dr.state_var, and the forecast stops with "structure has no member 'state_var'". | +forecasts/stochastic_classical.m:66 |
 | `forecast-linear-order2` | `forecast` after a `stoch_simul` without order=1 in a `model(linear)`: stoch_simul solves at order 1 but options_.order is 2 again afterwards, and the forecast stops with "structure has no member 'ghs2'". | stochastic_solver/stoch_simul.m, +forecasts/stochastic_classical.m:58, stochastic_solver/simult_.m:81 |
 | `cvd-nonstationary-only` | `stoch_simul` with conditional_variance_decomposition when all the variables listed are non-stationary (without `noprint`): "'ME_present' undefined", because the variable is only set when there is a stationary one. | moments/disp_th_moments.m:97,120 |
@@ -1100,6 +1142,14 @@ Dynare 7.2 stops with an error on these valid inputs. JDyn runs them, with eithe
 | `steady-after-loglinear` | `steady` after `stoch_simul(loglinear)` starts from the logged steady state and may stop with "Impossible to find the steady state" | steady.m, stoch_simul.m |
 | `initval-file-nobs-caller` | `initval_file(nobs=...)` always stops: histvalf_initvalf.m tests the caller 'INITVAL', the driver passes 'INITVALF' | histvalf_initvalf.m, NumericalInitialization.cc |
 | `occbin-inversion-smoother-ml` | `estimation(smoother)` with OccBin's inversion filter and parameters without priors stops with "prior_bounds: unknown distribution shape (index 1, type 0)" | dynare_estimation_1.m, prior_bounds.m |
+
+### Refused, or done as Dynare does, with no choice
+
+| Id | Dynare 7.2 | JDyn, in both settings | Where |
+|---|---|---|---|
+| `analytic-derivation-lik-init-4` | `analytic_derivation` with `lik_init=4`: the score leaves out the derivative of the initial covariance, the solution of the Riccati equation. | refused, with a message that says why. | estimation/dsge_likelihood.m |
+| `extended-path-lmmcp-option` | `extended_path(order>0, lmmcp)` ignores `lmmcp`: the complementarity conditions are not imposed. | the same, with a warning that names `options_.ep.solve_algo = 10`, which does impose them. | ep/solve_stochastic_perfect_foresight_model_0.m, ep/extended_path_initialization.m |
+| `occbin-irf-negative-only` | `occbin.irf` stores no response when `options_.occbin.irf.shocksigns` lacks `'pos'` (`{'neg'}` returns nothing). | the same, with a warning. | +occbin/irf.m |
 
 ## Tests
 

@@ -327,6 +327,13 @@ function _occbin_smooth(m::Model, @nospecialize(data), kw::Dict{String,Any})
         end
         ivf = inversion_filter(ob, lin.data .+ ob.ys[obs]', obs, err, oc; rng=_ivf_rng(m), solver=sol)
         sm = inversion_filter_smoother(ivf, ob.ys, err, ob.n_exo; endo_names=m.endo_names, exo_names=m.exo_names)
+        # IVF_posterior.m:124 stores the filtered shocks (mapping order) in the rows of the shocks with a variance (declaration order).
+        # With more such shocks than observables Dynare stops there; JDyn keeps the names.
+        nz = findall(diag(lin.Sigma_e) .!= 0)
+        if length(nz) == length(err) && nz != err && sm.error_flag == 0 && dynare_bug("ivf-shock-mapping-names", _model_replicate_bugs(m))
+            fill!(sm.shocks, 0.0)
+            sm.shocks[:, nz] = ivf.filtered_errs
+        end
     else
         (est !== nothing ? obc_settings(est).method : _obc_est_settings(m, live_obc).method) == :occbin ||
             throw(SmootherError(_PKF_NEWS_MSG))

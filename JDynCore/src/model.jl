@@ -1188,7 +1188,15 @@ function _exec_statement!(m::Model, st)
     if kind == "param_init"
         # change_type: a value given to what is no parameter (any more) is a workspace variable only (Dynare's driver writes it into M_.params at
         # the symbol's number among the variables of its new type, where a later assignment or nothing reads it; the size of M_.params grows)
-        haskey(m.ip, st["name"]) && (m.params[m.ip[st["name"]]] = _value(m, st["value"]))
+        if haskey(m.ip, st["name"])
+            m.params[m.ip[st["name"]]] = _value(m, st["value"])
+        else
+            k = something(findfirst(==(st["name"]), m.endo_names), findfirst(==(st["name"]), m.exo_names),
+                          findfirst(==(st["name"]), exo_det_names(m)), 0)
+            # only a number inside M_.params changes a parameter (bug `change-type-parameter-value`)
+            1 <= k <= length(m.params) && dynare_bug("change-type-parameter-value", _model_replicate_bugs(m)) &&
+                (m.params[k] = _value(m, st["value"]))
+        end
     elseif kind == "endval" && haskey(st, "learnt_in")
         # endval(learnt_in=...) is news for perfect_foresight_with_expectation_errors, not a terminal condition
         # (perfect_foresight.jl reads these blocks from the statements)

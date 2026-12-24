@@ -229,7 +229,7 @@ lin_solve.m for stack_solve_algo 2 and 3. `state` is a `Ref` holding first_iter_
 Jacobian, kept for the later iterations as Dynare does). Returns the Newton step.
 """
 function _pf_lin_solve_iter(A::SparseMatrixCSC, b::AbstractVector, o, state::Base.RefValue, periods::Int, tolf::Real)
-    norm(b) < sqrt(eps()) && return zeros(length(b))
+    _pf_zero_step(norm(b), b, o) && return zeros(length(b))
     pre = o["simul.preconditioner"]
     pre in ("first_iter_lu", "block_diagonal_lu", "incomplete_lu") || throw(PerfectForesightError("perfect_foresight_solver: unknown preconditioner '$pre'"))
     first_iter = pre == "first_iter_lu" && state[] === nothing

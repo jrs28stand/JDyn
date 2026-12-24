@@ -259,8 +259,8 @@ with_octave(f) = (prev = JDyn.set_octave_exact!(true); try f() finally JDyn.set_
         # the Krylov steps of the robust solve are announced once per run (own loops, category 2)
         Jm._PF_ROBUST_WARNED[] = false
         A = Jm.sparse([1.0 2.0 0.0; 2.0 4.0 0.0; 0.0 0.0 1.0]); b = [1.0, 3.0, 1.0]       # inconsistent: the direct solve leaves a residual
-        @test_logs (:warn, r"BiCGStab and GMRES steps use JDyn's own loops") match_mode=:any Jm._pf_lin_solve_robust(A, b, false)
-        @test_logs Jm._pf_lin_solve_robust(A, b, false)
+        @test_logs (:warn, r"BiCGStab and GMRES steps use JDyn's own loops") match_mode=:any Jm._pf_lin_solve_robust(A, b, Dict{String,Any}("simul.allow_nonfinite_values" => false, "dynatol.f" => 1e-5))
+        @test_logs Jm._pf_lin_solve_robust(A, b, Dict{String,Any}("simul.allow_nonfinite_values" => false, "dynatol.f" => 1e-5))
     end
 
     @testset "11: mode_compute=6 (gmhmaxlik.m) is Octave's, run for run; TaRB block optimisers and osr opt_algo 2 and 101 run" begin

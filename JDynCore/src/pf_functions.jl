@@ -90,6 +90,7 @@ function _pfo_options(m::Model, O::MStruct, pfwee::Bool)
     end
     _pf_normalize_options!(m, o, given)
     o["linear"] = _pf_model_is_linear(m)
+    o["replicate_dynare_bugs"], o["bytecode"] = _model_replicate_bugs(m), uses_bytecode(m)          # read by _pf_zero_step
     try
         o["lmmcp.tolfun"] = Float64(scalar(m.matlab_options["lmmcp"]["TolFun"], "options_.lmmcp.TolFun"))
     catch

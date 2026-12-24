@@ -73,11 +73,11 @@ _bd_backslash(A::SparseMatrixCSC, b::AbstractVector) =
 _bd_backslash(A::AbstractMatrix, b::AbstractVector) = Matrix{Float64}(A) \ b
 
 # lin_solve.m for a sparse matrix (the block functions of a model without the bytecode option return sparse Jacobians)
-_bd_lin_solve(A::SparseMatrixCSC{Float64}, b::AbstractVector{Float64}, o) = _pf_lin_solve(A, b, o["simul.allow_nonfinite_values"])
+_bd_lin_solve(A::SparseMatrixCSC{Float64}, b::AbstractVector{Float64}, o) = _pf_lin_solve(A, b, o)
 
 "lin_solve.m for `force_lu` (stack_solve_algo 1 and 6): `A \\ b`, a vanishing `b` giving 0, non-finite values set to 0."
 function _bd_lin_solve(A::AbstractMatrix{Float64}, b::AbstractVector{Float64}, o)
-    norm(b) < sqrt(eps()) && return zeros(length(b))
+    _pf_zero_step(norm(b), b, o) && return zeros(length(b))
     x = try
         octave_exact() ? vec(omldivide(Matrix{Float64}(A), reshape(b, :, 1))) : Matrix{Float64}(A) \ b
     catch e

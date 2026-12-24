@@ -491,9 +491,9 @@ mutable struct EPTree
 end
 
 function EPTree(m::Model, params, ss, Sigma_e, order::Int, periods::Int, nodes::Matrix{Float64}, weights::Vector{Float64};
-                algo::Int=0, hyb=nothing)
+                algo::Int=0, hyb=nothing, reorder::Bool=true)
     n = m.n_endo
-    eqi = has_complementarity(m) ? complementarity_conditions(m)[3] : collect(1:n)
+    eqi = reorder && has_complementarity(m) ? complementarity_conditions(m)[3] : collect(1:n)
     (m.info["maximum_lag"] == 1 && m.info["maximum_lead"] == 1) ||
         throw(Unsupported("the stochastic extended path for models whose maximum lag or lead differs from one", "feature"))
     L = m.lead_lag_incidence .> 0                                       # n x 3
@@ -752,14 +752,20 @@ function _ep_problem1(T::EPTree, y::Vector{Float64}, endo_simul::Matrix{Float64}
 end
 
 "solve_stochastic_perfect_foresight_model_0.m: `(errorflag, endo_simul, y)`; only the second column of `endo_simul` is updated."
-function _ep_solve_tree(T::EPTree, endo_simul::Matrix{Float64}, exo::Matrix{Float64}, y::Union{Nothing,Vector{Float64}}, o, maxit::Int)
+function _ep_solve_tree(T::EPTree, endo_simul::Matrix{Float64}, exo::Matrix{Float64}, y::Union{Nothing,Vector{Float64}}, o, maxit::Int, mcp=nothing)
     n = T.n
     y === nothing && (y = repeat(T.ss, T.dimension ÷ n))
     tolf, tolx = o["dynatol.f"], o["dynatol.x"]
     fun = T.algo == 0 ? ((z, jac=true) -> _ep_problem0(T, z, endo_simul, exo, jac)) : ((z, jac=true) -> _ep_problem1(T, z, endo_simul, exo, jac))
-    f0 = _ep_safe(z -> fun(z, false)[1], y)
+    f0 = mcp === nothing ? _ep_safe(z -> fun(z, false)[1], y) : nothing
     ynew, err = y, true
-    if f0 !== nothing && all(isfinite, f0) && maximum(abs, f0) < tolf
+    if mcp !== nothing                 # ep.solve_algo = 10: dynare_solve.m runs lmmcp with the bounds of every block of unknowns
+        K = T.dimension ÷ n
+        g = (z, jac) -> (r = fun(z, jac); (r[1], r[2] === nothing ? nothing : copy(r[2])))
+        ynew, _, flag, _ = lmmcp(g, y, repeat(mcp[1], K), repeat(mcp[2], K); tolfun=get(o, "lmmcp.tolfun", nothing),
+                                 maxiter=get(o, "lmmcp.maxiter", 500))
+        err = !(flag == 1 && all(isfinite, ynew))
+    elseif f0 !== nothing && all(isfinite, f0) && maximum(abs, f0) < tolf
         err = false
     else
         ynew, err = _ep_trust_region(fun, copy(y), tolf, tolx, maxit, get(o, "trust_region_initial_step_bound_factor", 1.0); fac=T.work.fac)
@@ -845,11 +851,16 @@ function extended_path(ws::DynareWorkspace, samplesize::Integer; initialconditio
     paths[:, 1] = y0
     status = true
     E = ep.order == 0 ? _ep_state(ws, ep, ss, xss) : nothing
-    tree = nothing; o_tree = nothing
+    tree = nothing; o_tree = nothing; mcp = nothing
     if ep.order > 0
         o_tree = _pfo_options(m, deepcopy(ws.options_), false)
         o_tree["simul.maxit"] = ep.maxit
-        ep.solve_algo == 9 || throw(Unsupported("ep.solve_algo = $(ep.solve_algo) in the stochastic extended path (implemented: 9)", "feature"))
+        ep.solve_algo in (9, 10) || throw(Unsupported("ep.solve_algo = $(ep.solve_algo) in the stochastic extended path (implemented: 9, 10)", "feature"))
+        # extended_path(..., lmmcp) only sets options_.lmmcp.status, which the tree solver does not read
+        o_tree["lmmcp.status"] && ep.solve_algo != 10 && has_complementarity(m) &&
+            warn_once(m, "extended_path with order > 0 ignores the lmmcp option, as Dynare 7.2 does, and the complementarity conditions are not imposed: " *
+                         "set options_.ep.solve_algo = 10 to solve the stochastic extended path with LMMCP")
+        reorder = true
         nodes, weights = _ep_integration_nodes(ep.integration, ep.nodes, Omega)
         hyb = nothing
         if ep.hybrid_order > 1       # extended_path_initialization.m: the rule of order hybrid_order; oo_.dr = set_state_space(oo_.dr, M_)
@@ -862,7 +873,13 @@ function extended_path(ws::DynareWorkspace, samplesize::Integer; initialconditio
             dr.inv_order_var = _row(inv)
             oo.dr = dr
         end
-        tree = EPTree(m, m.params, ss, m.Sigma_e, ep.order, ep.periods, nodes, weights; algo=ep.algo, hyb=hyb)
+        if ep.solve_algo == 10
+            lb, ub, order = has_complementarity(m) ? complementarity_conditions(m) : (fill(-Inf, n), fill(Inf, n), collect(1:n))
+            mcp = (lb, ub)
+            # ep_problem_0.m (full tree) leaves the equations in model order, so the bounds act on the wrong ones; ep_problem_1.m reorders them
+            ep.algo == 0 && order != 1:n && dynare_bug("ep-lmmcp-equation-order", _model_replicate_bugs(m)) && (reorder = false)
+        end
+        tree = EPTree(m, m.params, ss, m.Sigma_e, ep.order, ep.periods, nodes, weights; algo=ep.algo, hyb=hyb, reorder=reorder)
     end
     ytree = nothing
     endopath = zeros(n, 0)
@@ -880,7 +897,7 @@ function extended_path(ws::DynareWorkspace, samplesize::Integer; initialconditio
                 success, endo = _ep_homotopy0(E, endo, Matrix(exo'), ep.periods, 2)
             end
         else
-            err, endo, ytree = _ep_solve_tree(tree, init, exo, ytree, o_tree, ep.maxit)
+            err, endo, ytree = _ep_solve_tree(tree, init, exo, ytree, o_tree, ep.maxit, mcp)
             success = !err
         end
         if !success

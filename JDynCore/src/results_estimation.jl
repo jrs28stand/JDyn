@@ -118,8 +118,14 @@ function _apply_dataset!(ws, kw)
             found = [p * e for e in (".m", ".mat", ".csv", ".xls", ".xlsx") if isfile(p * e)]
             length(found) == 1 && (p = found[1])
         end
-        xsheet === nothing || (kw[:xls_sheet] = xsheet)
-        xrange === nothing || (kw[:xls_range] = xrange)
+        # makedataset.m has dseries read the file, and load_data.m takes options_.xls_sheet / xls_range, not those of the `data` command
+        if (xsheet !== nothing || xrange !== nothing) && lowercase(splitext(p)[2]) in (".xlsx", ".xls") &&
+           dynare_bug("xls-options-ignored", _optb(ws, "replicate_dynare_bugs", false))
+            xsheet, xrange = get(kw, :xls_sheet, nothing), get(kw, :xls_range, nothing)
+        else
+            xsheet === nothing || (kw[:xls_sheet] = xsheet)
+            xrange === nothing || (kw[:xls_range] = xrange)
+        end
         start = _data_start_date(p; xls_sheet=xsheet, xls_range=xrange)
         nobs_ds = nothing
     end
@@ -218,7 +224,9 @@ function _smoother_kwargs(ws; full::Bool)
         end
         if haskey(ws.state, :dataset)               # the `data` command (makedataset.m's new interface): file or series, first_obs, last_obs, nobs
             ds = Dict{Symbol,Any}()
-            haskey(kw, :datafile) && (ds[:datafile] = kw[:datafile])
+            for k in (:datafile, :xls_sheet, :xls_range)
+                haskey(kw, k) && (ds[k] = kw[k])
+            end
             _apply_dataset!(ws, ds)
             for k in (:data, :datafile, :first_obs, :first_period, :first_date, :xls_sheet, :xls_range)
                 haskey(ds, k) && (kw[k] = ds[k])
