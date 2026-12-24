@@ -80,7 +80,8 @@ function _from_rank(mod, s::Symbol)
 end
 "A traced statement as it is stored / a stored statement as it is evaluated (`root` holds the loaded modules by name)."
 encode(root::Module, line::AbstractString) = string(_walk(_to_rank, root, Meta.parse(line)))
-decode(root::Module, line::AbstractString) = _walk(_from_rank, root, Meta.parse(line))
+# (a trace writes 'd' in Val{'d'}, Printf's format types, by its bits as Char(0x64000000), which is no call that gives it back)
+decode(root::Module, line::AbstractString) = _walk(_from_rank, root, Meta.parse(replace(line, r"\bChar\((0x[0-9a-f]{8})\)" => s"reinterpret(Char, \1)")))
 "Bind every loaded package in `root`, as the statements name them."
 function bind_modules!(root::Module)
     for (id, m) in Base.loaded_modules
