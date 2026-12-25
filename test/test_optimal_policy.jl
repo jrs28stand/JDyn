@@ -169,8 +169,10 @@ end
     end
     @testset "pol_osr_planner: same csminwel path (welfare at order 2)" begin
         r = opref("pol_osr_planner")
-        ws = run_op("pol_osr_planner")
-        o = ws.oo_.osr
+        # welfare hardly depends on alpha (51.15717845 at 250, 51.15717802 at 400), so in default mode the last digits decide where csminwel stops
+        @test isapprox(run_op("pol_osr_planner").oo_.osr.objective_function, r["osr_f"]; rtol=1e-8)
+        before = JDyn.octave_exact(); JDyn.set_octave_exact!(true)
+        o = try; run_op("pol_osr_planner").oo_.osr; finally; JDyn.set_octave_exact!(before); end
         info = r["osr_info"]
         @test (o.optimization_info.iterations, o.optimization_info.funcCount, o.optimization_info.exitflag) ==
               (Float64(info["iterations"]), Float64(info["funcCount"]), Float64(info["exitflag"]))

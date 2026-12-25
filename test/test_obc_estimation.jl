@@ -291,7 +291,8 @@ end
     eo, en = mkest(NKMS, data; mode_compute=4), mkest(NKMS, data; mode_compute=4, obc_method="news")
     to = @elapsed mo = with_logger(NullLogger()) do; JDyn.posterior_mode(eo; compute_hessian=false); end
     tn = @elapsed mn = with_logger(NullLogger()) do; JDyn.posterior_mode(en; compute_hessian=false); end
-    @test mo.success && mn.success
+    # csminwel's exit code at the mode (a normal step, or no better point along the last direction) depends on the last digits; a stop on a slope does not pass
+    @test !any(m -> occursin("steep slope", m.message), (mo, mn))
     @test isapprox(mo.log_posterior, 1518.4359618; atol=1e-6) && isapprox(mn.log_posterior, mo.log_posterior; atol=1e-6)
     sd = sqrt.(diag(inv(md["hh"])))
     @test all(abs.(mo.x .- mn.x) .< 1e-3 .* sd)
