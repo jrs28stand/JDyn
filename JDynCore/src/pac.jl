@@ -24,11 +24,11 @@ _has_semi_statements(json_text::AbstractString) =
 
 """
 Run the preprocessor in MATLAB mode (on the macro-expanded file, in a scratch folder) and keep driver.m and the coefficient
-files in `<model>/model/semi`: they hold what the language=julia output leaves out (M_.var, M_.pac, ..., varmatrices.m).
+files in `<model>/model/semi`: they hold what the language=julia output leaves out (M_.var, M_.pac, ..., varmatrices.m). Without `always` only for a
+model with one of the semi-structural statements.
 """
-function _semi_prepare(exe, modfile, extra_args, jd)
-    text = read(joinpath(jd, "modfile.json"), String)
-    _has_semi_statements(text) || return
+function _semi_prepare(exe, modfile, extra_args, jd; always::Bool=false)
+    always || _has_semi_statements(read(joinpath(jd, "modfile.json"), String)) || return
     name = splitext(basename(modfile))[1]
     dest = joinpath(dirname(jd), "semi")
     tmp = mktempdir()

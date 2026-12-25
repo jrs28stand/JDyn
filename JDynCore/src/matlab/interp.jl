@@ -911,6 +911,14 @@ function command(I::Interp, s, sc)
             pop!(I.scope_stack)
         end
     end
+    if name == "plot_contributions"                          # `plot_contributions eq ds1 ds0`: the dseries are variables of the caller
+        push!(I.scope_stack, sc)
+        try
+            return BUILTINS[name](I, Any[String(strip(a, ['\'', '"'])) for a in args], 0)
+        finally
+            pop!(I.scope_stack)
+        end
+    end
     if name == "run"
         push!(I.scope_stack, sc)
         try

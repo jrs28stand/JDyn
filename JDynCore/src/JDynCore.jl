@@ -197,6 +197,11 @@ include("dynare_functions.jl")
 include("identification_functions.jl")
 include("matlab_commands.jl")
 include("mom_run.jl")                 # the method_of_moments command
+include("semi_parse.jl")              # semi-structural tools (port of pydyn/semistructural): what they share
+include("semi_ols.jl")                # dyn_ols, sur, pooled_ols, pooled_fgls
+include("semi_gibbs.jl")              # olsgibbs, surgibbs
+include("semi_text.jl")               # cherrypick, aggregate
+include("semi_eval.jl")               # equation.evaluate, plot_contributions, and the calls from MATLAB lines
 include("obc_sim_estimation.jl")      # obc_filter = enkf / particle and filter_algorithm = enkf in estimation
 include("memory.jl")
 

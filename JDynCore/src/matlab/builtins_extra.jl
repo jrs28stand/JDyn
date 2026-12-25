@@ -566,6 +566,9 @@ bi!("save") do I, a, nout
     _need_exec("save")
     isempty(a) && merr("save: not enough input arguments")
     all(x -> x isa AbstractString, a) || _unsup("save with computed variable names or a struct argument")
+    k = findfirst(x -> !startswith(x, "-"), a)                 # Octave takes the options before the file name too: save('-v7', 'out.mat', 'x')
+    k === nothing && merr("save: not enough input arguments")
+    a = vcat(a[k:k], a[1:k-1], a[k+1:end])
     opts = [x for x in a[2:end] if startswith(x, "-") || x in ("mat", "ascii")]
     names = [x for x in a[2:end] if !(x in opts)]
     any(o -> o in ("-ascii", "ascii", "-text", "-binary"), opts) && _unsup("save with option $(join(opts, ' '))")
