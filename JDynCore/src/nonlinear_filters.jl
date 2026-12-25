@@ -598,7 +598,10 @@ function multivariate_smooth_resampling(particles::AbstractMatrix{Float64}, weig
             throw(NonlinearFilterError("multivariate_smooth_resampling: complex eigenvalues"))
         D, P = real.(E.values), real.(E.vectors)
     end
-    vectors = P .* sqrt.(D)'
+    # moments without variation in some direction: the eigenvalue is rounding noise and may be negative (Dynare goes on with complex numbers, whose
+    # imaginary parts cancel in the last product)
+    any(<(-1e-10 * maximum(abs, D)), D) && throw(NonlinearFilterError("multivariate_smooth_resampling: negative eigenvalue"))
+    vectors = P .* sqrt.(abs.(D))'
     orth = (particles * vectors) ./ D'
     new = zeros(N, s)
     for j in 1:s
