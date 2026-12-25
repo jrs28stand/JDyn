@@ -556,22 +556,25 @@ function ochol(A::AbstractMatrix{Float64})
 end
 
 """
-    osvd_full(A) -> (U, s, Vt)
+    osvd_full(A; econ=false) -> (U, s, Vt)
 
 Octave's `[U, S, V] = svd (A)` (full `U` and `V`, svd_driver `gesvd`): the reference `dgesvd` with jobu = jobvt = 'A' and the workspace of its
-query. `s` is the vector of singular values and `Vt = V'`. Without the reference libraries Julia's `svd` (LAPACK gesdd).
+query. `s` is the vector of singular values and `Vt = V'`. `econ`: `svd (A, "econ")`
+(jobu = jobvt = 'S').  Without the reference libraries Julia's `svd` (LAPACK gesdd).
 """
-function osvd_full(A::AbstractMatrix{Float64})
-    ref_available() || (F = svd(Matrix{Float64}(A); full=true); return F.U, F.S, Matrix(F.Vt))
+function osvd_full(A::AbstractMatrix{Float64}; econ::Bool=false)
+    ref_available() || (F = svd(Matrix{Float64}(A); full=!econ); return F.U, F.S, Matrix(F.Vt))
     a = Matrix{Float64}(A)
     m, n = size(a)
     k = min(m, n)
-    s = zeros(max(1, k)); u = zeros(m, m); vt = zeros(n, n)
+    job = econ ? UInt8('S') : UInt8('A')
+    ldvt = econ ? k : n
+    s = zeros(max(1, k)); u = zeros(m, econ ? k : m); vt = zeros(ldvt, n)
     info = Ref{Int32}(0)
     wq = zeros(1)
     call(work, lwork) = ccall(_rsym(:dgesvd_), Cvoid, (Ref{UInt8}, Ref{UInt8}, _BI, _BI, Ptr{Float64}, _BI, Ptr{Float64}, Ptr{Float64}, _BI, Ptr{Float64}, _BI,
                                                        Ptr{Float64}, _BI, Ptr{Int32}, Csize_t, Csize_t),
-                              UInt8('A'), UInt8('A'), m, n, a, max(1, m), s, u, max(1, m), vt, max(1, n), work, lwork, info, 1, 1)
+                              job, job, m, n, a, max(1, m), s, u, max(1, m), vt, max(1, ldvt), work, lwork, info, 1, 1)
     call(wq, -1)
     lwork = max(1, Int(wq[1]))
     call(zeros(lwork), lwork)
