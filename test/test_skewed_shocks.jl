@@ -80,7 +80,7 @@ end
 @testset "closed skew normal distribution, $(exact ? "Octave" : "default") mode" for exact in (true, false)
     exactly(exact) do
         same(a, b, tol=1e-9) = exact ? isequal(vec(collect(a)), vec(b)) : isapprox(vec(collect(a)), vec(b); rtol=tol, atol=1e-10, nans=true)
-        for (i, s) in sort(collect(CSN_UNITS))
+        for (i, s) in sort(collect(CSN_UNITS); by=first)
             mu, nu, S, G, D = vec(s["mu"]), vec(s["nu"]), s["Sigma"], s["Gamma"], s["Delta"]
             q = length(nu)
             @testset "case $i, $q skewness dimensions" begin
@@ -149,6 +149,7 @@ function sk_system(seed; n=6, ne=3, pp=2, smpl=30)
     u(a, b, d...) = a .+ (b - a) .* rand(rng, d...)
     T = randn(rng, n, n) * 0.3
     T[:, 1] .= 0
+    T .*= min(1.0, 0.9 / maximum(abs, eigvals(T)))
     R = randn(rng, n, ne)
     s = u(-0.99, 0.99, ne)
     csn = JC.csn_update_specification(Matrix(Diagonal(u(0.2, 2, ne))), hcat(1.0:ne, 1.0:ne, 1.0:ne, s))

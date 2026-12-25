@@ -140,30 +140,29 @@ function oqz_complex(A::Matrix{ComplexF64}, B::Matrix{ComplexF64})
     a, b = copy(A), copy(B)
     ilo, ihi, info = Ref{Int32}(0), Ref{Int32}(0), Ref{Int32}(0)
     ls, rs, rwork = zeros(n), zeros(n), zeros(6n)
-    CP = Ptr{ComplexF64}
-    ccall(_rsym(:zggbal_), Cvoid, (Ref{UInt8}, _BI, CP, _BI, CP, _BI, Ptr{Int32}, Ptr{Int32}, Ptr{Float64}, Ptr{Float64}, Ptr{Float64}, Ptr{Int32}, Csize_t),
+    ccall(_rsym(:zggbal_), Cvoid, (Ref{UInt8}, _BI, Ptr{ComplexF64}, _BI, Ptr{ComplexF64}, _BI, Ptr{Int32}, Ptr{Int32}, Ptr{Float64}, Ptr{Float64}, Ptr{Float64}, Ptr{Int32}, Csize_t),
           UInt8('P'), n, a, n, b, n, ilo, ihi, ls, rs, rwork, info, 1)
     tau, wq = zeros(ComplexF64, n), zeros(ComplexF64, 1)
     f = copy(b)
-    geqrf(work, lw) = ccall(_rsym(:zgeqrf_), Cvoid, (_BI, _BI, CP, _BI, CP, CP, _BI, Ptr{Int32}), n, n, f, n, tau, work, lw, info)
+    geqrf(work, lw) = ccall(_rsym(:zgeqrf_), Cvoid, (_BI, _BI, Ptr{ComplexF64}, _BI, Ptr{ComplexF64}, Ptr{ComplexF64}, _BI, Ptr{Int32}), n, n, f, n, tau, work, lw, info)
     geqrf(wq, -1)
     lw = max(1, Int(real(wq[1])))
     geqrf(zeros(ComplexF64, lw), lw)
     b = triu(f)
-    ungqr(work, lw) = ccall(_rsym(:zungqr_), Cvoid, (_BI, _BI, _BI, CP, _BI, CP, CP, _BI, Ptr{Int32}), n, n, n, f, n, tau, work, lw, info)
+    ungqr(work, lw) = ccall(_rsym(:zungqr_), Cvoid, (_BI, _BI, _BI, Ptr{ComplexF64}, _BI, Ptr{ComplexF64}, Ptr{ComplexF64}, _BI, Ptr{Int32}), n, n, n, f, n, tau, work, lw, info)
     ungqr(wq, -1)
     lw = max(1, Int(real(wq[1])))
     ungqr(zeros(ComplexF64, lw), lw)
     a = ozgemm(Matrix{ComplexF64}(f'), a)
     Q = ozgemm(Matrix{ComplexF64}(I, n, n), f)
     Z = Matrix{ComplexF64}(I, n, n)
-    ccall(_rsym(:zgghrd_), Cvoid, (Ref{UInt8}, Ref{UInt8}, _BI, Ptr{Int32}, Ptr{Int32}, CP, _BI, CP, _BI, CP, _BI, CP, _BI, Ptr{Int32}, Csize_t, Csize_t),
+    ccall(_rsym(:zgghrd_), Cvoid, (Ref{UInt8}, Ref{UInt8}, _BI, Ptr{Int32}, Ptr{Int32}, Ptr{ComplexF64}, _BI, Ptr{ComplexF64}, _BI, Ptr{ComplexF64}, _BI, Ptr{ComplexF64}, _BI, Ptr{Int32}, Csize_t, Csize_t),
           UInt8('V'), UInt8('V'), n, ilo, ihi, a, n, b, n, Q, n, Z, n, info, 1, 1)
     al, be, work = zeros(ComplexF64, n), zeros(ComplexF64, n), zeros(ComplexF64, n)
-    ccall(_rsym(:zhgeqz_), Cvoid, (Ref{UInt8}, Ref{UInt8}, Ref{UInt8}, _BI, Ptr{Int32}, Ptr{Int32}, CP, _BI, CP, _BI, CP, CP, CP, _BI, CP, _BI, CP, _BI, Ptr{Float64}, Ptr{Int32}, Csize_t, Csize_t, Csize_t),
+    ccall(_rsym(:zhgeqz_), Cvoid, (Ref{UInt8}, Ref{UInt8}, Ref{UInt8}, _BI, Ptr{Int32}, Ptr{Int32}, Ptr{ComplexF64}, _BI, Ptr{ComplexF64}, _BI, Ptr{ComplexF64}, Ptr{ComplexF64}, Ptr{ComplexF64}, _BI, Ptr{ComplexF64}, _BI, Ptr{ComplexF64}, _BI, Ptr{Float64}, Ptr{Int32}, Csize_t, Csize_t, Csize_t),
           UInt8('S'), UInt8('V'), UInt8('V'), n, ilo, ihi, a, n, b, n, al, be, Q, n, Z, n, work, n, rwork, info, 1, 1, 1)
     for (side, X) in (('L', Q), ('R', Z))
-        ccall(_rsym(:zggbak_), Cvoid, (Ref{UInt8}, Ref{UInt8}, _BI, Ptr{Int32}, Ptr{Int32}, Ptr{Float64}, Ptr{Float64}, _BI, CP, _BI, Ptr{Int32}, Csize_t, Csize_t),
+        ccall(_rsym(:zggbak_), Cvoid, (Ref{UInt8}, Ref{UInt8}, _BI, Ptr{Int32}, Ptr{Int32}, Ptr{Float64}, Ptr{Float64}, _BI, Ptr{ComplexF64}, _BI, Ptr{Int32}, Csize_t, Csize_t),
               UInt8('P'), UInt8(side), n, ilo, ihi, ls, rs, n, X, n, info, 1, 1)
     end
     a, b, Matrix{ComplexF64}(Q'), Z
