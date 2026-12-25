@@ -45,6 +45,7 @@ function _setup_occbin!(est::Estimation, overrides; obc=NamedTuple(), sim=Dict{S
             throw(EstimationError("IVF-filter: Measurement errors are not allowed with the inversion filter."))
     end
     o["occbin"] = oc
+    _periodic_advisory(oc)
     o["obc"] = st
     o["obc"].method == :news && !ivf && st.sim === nothing && throw(EstimationError(_PKF_NEWS_MSG))
     o["obc"].formulation == :lcp && _check_lcp_model(m)                # an error unless every constraint is one complementary pair
@@ -93,6 +94,14 @@ function _ivf_mapped_shocks(m::Model, oc, Sigma_e, observed)
     mp = get(oc, "likelihood.IVF_shock_observable_mapping", nothing)
     (mp isa AbstractArray && isempty(mp)) && (mp = nothing)
     _ivf_shocks(m, diag(Sigma_e) .!= 0, mp === nothing ? nothing : _ivf_indices(m, mp), observed, SmootherError)
+end
+
+"`likelihood_periodic_solution` (off by default, as in Dynare) does two things a user should know about; said once."
+function _periodic_advisory(oc)
+    oc["likelihood.periodic_solution"] === true && oc["likelihood.inversion_filter"] !== true || return
+    @warn "likelihood_periodic_solution = true: where the search for the regimes does not converge, the filter goes on, as Dynare's does, with regimes that violate the " *
+          "constraint. The likelihood of such a parameter vector is finite but can be hundreds or thousands of log points too low, next to vectors with ordinary values. " *
+          "Without the option such a vector is rejected. The option also uses the slower of JDyn's two solvers. See docs/OBC_ESTIMATION.md." _id = :occbin_periodic_solution maxlog = 1
 end
 
 "OccBin options of an estimation (nothing for a model without occbin_constraints)."

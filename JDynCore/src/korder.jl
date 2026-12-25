@@ -32,12 +32,39 @@ function _download_korder_library()
     _KORDER_DOWNLOAD[] = try
         @info "JDyn: downloading Dynare's k-order library (needed once, for approximation orders above 1)"
         pkg = Base.require(Base.PkgId(Base.UUID("44cfe95a-1eb2-52ea-b672-e2afdf69b78f"), "Pkg"))
-        Base.invokelatest(getproperty(getproperty(pkg, :Artifacts), :ensure_artifact_installed), "korder", _ARTIFACTS_TOML)
+        try
+            Base.invokelatest(getproperty(getproperty(pkg, :Artifacts), :ensure_artifact_installed), "korder", _ARTIFACTS_TOML)
+        catch e
+            (e isa InterruptException || !Base.invokelatest(_git_korder_library, pkg)) && rethrow()
+        end
         true
     catch e
         e isa InterruptException && rethrow()
         _KORDER_DOWNLOAD_ERROR[] = first(sprint(showerror, e), 300)
         false
+    end
+end
+
+"""
+The same file through git, for a clone of a private repository: its web address answers without a password only when the repository is public, but
+whoever has cloned it can fetch its `binaries` branch. The contents are checked against `Artifacts.toml` in the same way.
+"""
+function _git_korder_library(pkg)
+    root = dirname(dirname(_ARTIFACTS_TOML))
+    ispath(joinpath(root, ".git")) && Sys.which("git") !== nothing || return false
+    meta = Artifacts.artifact_meta("korder", _ARTIFACTS_TOML)
+    dl = first(meta["download"])
+    file = basename(dl["url"])
+    env = merge(Dict{String,String}(ENV), Dict("GIT_TERMINAL_PROMPT" => "0"))
+    run_(cmd; out=devnull) = success(pipeline(setenv(cmd, env); stdout=out, stderr=devnull))
+    mktempdir() do tmp
+        tar = joinpath(tmp, file)
+        ok = any((`git -C $root fetch --quiet --depth 1 origin binaries`, `git -C $root rev-parse --verify --quiet origin/binaries`)) do cmd
+            run_(cmd) && run_(`git -C $root show $(cmd.exec[4] == "fetch" ? "FETCH_HEAD" : "origin/binaries"):$file`; out=tar)
+        end
+        (ok && pkg.PlatformEngines.verify(tar, dl["sha256"])) || return false
+        h = pkg.Artifacts.create_artifact(dir -> pkg.PlatformEngines.unpack(tar, dir))
+        h == Base.SHA1(meta["git-tree-sha1"])
     end
 end
 
@@ -81,22 +108,26 @@ function korder_library(path=nothing)
         path !== nothing && push!(cands, String(path))
         haskey(ENV, "JDYN_KORDER_LIB") && push!(cands, ENV["JDYN_KORDER_LIB"])
         push!(cands, default_korder_library())
-        if !any(isfile, cands)                          # nothing is downloaded when a library is at hand
-            art = artifact_korder_library()
-            art === nothing || push!(cands, art)
-        end
-        for c in cands
-            if isfile(c)
-                if _korder_lib[] != C_NULL && _korder_path[] == abspath(c)
-                    return _korder_path[]
-                end
-                _preload_dependencies(c)
-                _korder_lib[] = Libdl.dlopen(c, Libdl.RTLD_LAZY | Libdl.RTLD_LOCAL)
-                _korder_path[] = abspath(c)
-                return _korder_path[]
+        failed = ""
+        function open_(c)
+            isfile(c) || return false
+            _korder_lib[] != C_NULL && _korder_path[] == abspath(c) && return true
+            _preload_dependencies(c)
+            h = try
+                Libdl.dlopen(c, Libdl.RTLD_LAZY | Libdl.RTLD_LOCAL)
+            catch e
+                c == path && rethrow()                  # the file that the caller asked for
+                failed *= " $c could not be opened: $(first(sprint(showerror, e), 200))."
+                return false
             end
+            _korder_lib[], _korder_path[] = h, abspath(c)
+            true
         end
-        throw(KOrderError("Dynare's k-order library was not found (looked for $(join(cands, ", "))). JDyn ships a " *
+        any(open_, cands) && return _korder_path[]
+        # the published library is asked for (and downloaded) only when none at hand can be used
+        art = artifact_korder_library()
+        art === nothing || (push!(cands, art); open_(art) && return _korder_path[])
+        throw(KOrderError("Dynare's k-order library was not found (looked for $(join(cands, ", "))).$failed JDyn ships a " *
                           "prebuilt one for x86_64 Linux (glibc >= 2.38) and Windows, downloaded when it is first needed" *
                           (isempty(_KORDER_DOWNLOAD_ERROR[]) ? "" : " (the download failed: $(_KORDER_DOWNLOAD_ERROR[]))") * "; otherwise build " *
                           "it with `deps/korder/build.sh /path/to/dynare-7.2` (needs g++ >= 13, BLAS and LAPACK; " *
