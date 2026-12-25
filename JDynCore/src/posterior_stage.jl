@@ -44,6 +44,7 @@ function _posterior_stage!(ws, m::Model, est::Estimation, mc::MCMCResult, vl)
     if flag("bayesian_irf")
         ir = posterior_irf(est, mc; var_list=vls, replic=_opti(ws, "replic", 50), girf_drop=_opti(ws, "drop", 100))
         store_posterior_irf!(oo, ir)
+        Base.invokelatest(_gsa_store_param_irf, ws, ir.params)      # read by sensitivity(ppost = 1)
         _fig_est!(ws, :birf, est; ir=ir)            # src/plots_hooks.jl
         dsge_var_active(est) && store_posterior_irf!(oo, posterior_irf_dsgevar(est, ir.params; var_list=vls, rng=dynare_rng(m)); field="bvardsge")
     end

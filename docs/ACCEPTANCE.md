@@ -23,6 +23,8 @@ pydyn's current `tools/accept_compare.py` and `PYDYN_ACCEPT_REF_REPLAY` pointing
 **Excluded by decision.** `test/acceptance/accept_scope_jdyn.json` lists the files outside JDyn's scope, each with its reason;
 the comparator counts them as `excluded`, not as refusals. Toolboxes excluded by Jacob's decision rather than "not ported yet":
 - (BVAR à la Sims, excluded on 9 Dec 2026, is ported since 25 Dec 2026: docs/BVAR.md.)
+- (Global sensitivity analysis and the `irf_calibration` / `moment_calibration` blocks, excluded on 16 Dec 2026, are ported since
+  25 Dec 2026: docs/GSA.md.)
 - **15 Dec 2026, matching pydyn's exclusions:** the method-of-moments toolbox (now also `discretionary_policy/dennis_1_estim_MoM`
   and `examples/estimation/rbc_irf_matching`), identification at orders 2–3 (`identification/as2007/as2007_order3_no_stoch_simul`,
   `as2007_order_1_2_3`), and Dynare's online (Liu–West) particle sampler (`particle/dsge_base_Liu_West`). Every other refusal is

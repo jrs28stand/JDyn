@@ -99,6 +99,19 @@ function _gsa_store_posterior_files(ws, est::Estimation, params::Matrix{Float64}
     nothing
 end
 
+"`<dname>/metropolis/<fname>_param_irf1.mat` (PosteriorIRF.m): the parameter draws of the posterior impulse responses."
+function _gsa_store_param_irf(ws, params::AbstractMatrix)
+    _gsa_wanted(ws.model) || return nothing
+    dir = joinpath(output_folder(ws.model), "metropolis")
+    mkpath(dir)
+    name = ws.model.name
+    for f in readdir(dir)
+        occursin(Regex("^" * name * "_param_irf\\d+\\.mat\$"), f) && rm(joinpath(dir, f))
+    end
+    _mat5_write(joinpath(dir, "$(name)_param_irf1.mat"), Pair{String,Any}["stock" => Matrix{Float64}(params)])
+    nothing
+end
+
 "`<dname>/Output/<fname>_mean.mat` (marginal_density.m)."
 function _gsa_store_posterior_mean(ws, est::Estimation, mean_, cov_)
     _gsa_wanted(ws.model) || return nothing
