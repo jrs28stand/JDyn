@@ -25,6 +25,8 @@ the comparator counts them as `excluded`, not as refusals. Toolboxes excluded by
 - (BVAR à la Sims, excluded on 9 Dec 2026, is ported since 25 Dec 2026: docs/BVAR.md.)
 - (Global sensitivity analysis and the `irf_calibration` / `moment_calibration` blocks, excluded on 16 Dec 2026, are ported since
   25 Dec 2026: docs/GSA.md.)
+- (Skewed shocks and the pruned skewed Kalman filter, `kalman_skewed/*`, and partial information, `partial_information/*`, are ported since 25 Dec 2026:
+  docs/SKEWED_SHOCKS.md, docs/PARTIAL_INFORMATION.md.)
 - **15 Dec 2026, matching pydyn's exclusions:** Dynare's online (Liu–West) particle sampler (`particle/dsge_base_Liu_West`). Every other
   refusal is on the porting list. The method-of-moments toolbox was on this list until 25 Dec 2026: `estimation/method_of_moments/*`,
   `discretionary_policy/dennis_1_estim_MoM` and `examples/estimation/rbc_irf_matching` are in scope now. Identification at orders 2–3 was on this list until 25 Dec 2026: `identification/as2007/as2007_order3_no_stoch_simul`, `as2007_order_1_2_3`

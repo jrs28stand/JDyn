@@ -1402,7 +1402,7 @@ function _id_context(m::Model, raw::AbstractDict; rng=nothing, no_priors::Bool=f
     catch e
         e isa SkewedFilterError ? throw(IdentificationError(e.msg)) : rethrow()
     end
-    algo == 5 && _id_int(get(raw, "analytic_derivation", 1)) != 0 && throw(IdentificationError("analytic derivation is incompatible with pruned skewed Kalman filter"))
+    algo == 5 && _id_int(get(raw, "order", 1)) == 1 && _id_int(get(raw, "analytic_derivation", 1)) != 0 && throw(IdentificationError("analytic derivation is incompatible with pruned skewed Kalman filter"))
     size(skew_table(m), 1) > 0 && _id_int(get(raw, "order", 1)) > 1 && _warn_skewness_ignored(m, "identification at order > 1")
     if !no_priors && has_estimated_params(m)
         est = try
