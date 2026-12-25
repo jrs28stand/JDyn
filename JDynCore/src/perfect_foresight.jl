@@ -189,7 +189,11 @@ function _pf_resolve_options(m::Model, pfwee::Bool, kw)
     get(o, "stack_solve_algo", 0) == 7 && get(o, "solve_algo", 4) == 10 && (o["lmmcp.status"] = true)
     for (st, src) in zip(names, (setup, solver))
         notes = ["$k ($(PF_NOTES[k]))" for k in keys(src) if haskey(PF_NOTES, k) && !(uses_bytecode(m) && k in ("solve_algo", "markowitz", "minimal_solving_periods", "simul.steady_markowitz"))]
-        other = sort([k for k in keys(src) if !haskey(PF_DEFAULTS, k) && !haskey(PF_NOTES, k) && !(k in COSMETIC) && k != "stack_solve_algo"])
+        # solve_algo is dynare_solve's: it counts with stack_solve_algo=7, solve_algo=10 (lmmcp), block and bytecode models and models without leads or without lags
+        haskey(src, "solve_algo") && get(o, "stack_solve_algo", 0) != 7 && get(o, "solve_algo", 4) != 10 && !uses_bytecode(m) && !uses_block(m) &&
+            m.info["maximum_endo_lead"] > 0 && m.info["maximum_endo_lag"] > 0 &&
+            push!(notes, "solve_algo (the stacked system is not solved with dynare_solve, in Dynare either; stack_solve_algo=7 does)")
+        other = sort([k for k in keys(src) if !haskey(PF_DEFAULTS, k) && !haskey(PF_NOTES, k) && !(k in COSMETIC) && !(k in ("stack_solve_algo", "solve_algo"))])
         isempty(notes) && isempty(other) ||
             warn_once(m, "perfect_foresight does not act on these $st options from the .mod file: " * join(vcat(sort(notes), other), "; "))
     end
