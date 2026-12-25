@@ -1336,6 +1336,8 @@ Where Dynare 7.2 has what looks like a bug, JDyn gives the corrected result by d
 - **Dynare 7.2** (+identification/vnorm.m, +identification/run.m (lines 826 to 835)): vnorm.m of a matrix with one row is the norm over all the parameters, so with one non-zero row of derivatives every parameter gets the same number before scaling (1.4 times too large in the example examined).
 - **JDyn by default**: one number for each parameter.
 - **Evidence**: test/test_rulings5.jl (both settings). Same id as pydyn; approved by Jacob, 25 Dec 2026.
+- **Switch**: `replicate_dynare_bugs=true` reproduces Dynare; `false` (the default) corrects it.
+
 <a id="dynare-bug-gsa-fit-at-mode-mixes-series"></a>
 ### `gsa-fit-at-mode-mixes-series`: sensitivity(rmse=1): with two or more observed series the fit at the mode or posterior mean mixes series and dates
 

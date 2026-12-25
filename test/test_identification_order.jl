@@ -73,6 +73,22 @@ end
     @test [k for k in (:dghxxx, :dghxxu, :dghxuu, :dghuuu, :dghxss, :dghuss, :dghs2) if a[k] != b[k]] == [:dghuss]
 end
 
+@testset "the derivatives of the spectrum below each other (rank of the spectrum criterion)" begin
+    d = mktempdir(); write(joinpath(d, "id3.mod"), read(joinpath(RIO, "id3.mod"), String))
+    m = with_logger(() -> JC.load(joinpath(d, "id3.mod")), NullLogger())
+    for order in (2, 3)
+        c = with_logger(() -> JC._id_context(m, Dict{String,Any}("order" => order, "grid_nbr" => 10, "parameter_set" => "calibration")), NullLogger())
+        J = with_logger(NullLogger()) do
+            sol = JC._id_solve(c, JC._id_point(c)[1]); q = sol[:derivs]
+            JC._id_get_jacobians(m, q[:ghx], q[:ghu], sol[:ys], sol[:pp], sol[:Sigma], q, c.indvobs, c.nstatic, c.nspred, c.nsc, c.opts; fd=JC._id_fd_for(c, sol))
+        end
+        K, rows = J[:SPECTRUM_STACK]
+        n = length(m.varobs)
+        @test rows == 2 * n^2 * 6 + n
+        @test K' * K ≈ J[:dSPECTRUM] rtol = 1e-10
+    end
+end
+
 @testset "derivatives of the solution against the true ones" begin
     d = mktempdir()
     src = joinpath(get(ENV, "JDYN_DYNARE_SRC", "/root/ref/dynare-7.2"), "tests", "analytic_derivatives")
