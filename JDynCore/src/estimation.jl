@@ -1577,7 +1577,20 @@ function _kalman_steady_state(T::AbstractMatrix, R::AbstractMatrix, Q::AbstractM
     Hs = (Matrix{Float64}(H) + Matrix{Float64}(H)') / 2
     ME = Base.require(@__MODULE__, :MatrixEquations)                     # only needed here
     ared = Base.invokelatest(getproperty, ME, :ared)
-    Matrix{Float64}(Base.invokelatest(ared, Matrix{Float64}(T'), B, Hs, QQ)[1])
+    P = Matrix{Float64}(Base.invokelatest(ared, Matrix{Float64}(T'), B, Hs, QQ)[1])
+    # steps of the filter until they move P by rounding errors only: they take out the solver's error (1e-7 in a log-likelihood of 250 without them)
+    TT = Matrix{Float64}(T)
+    for _ in 1:50
+        F = cholesky(Symmetric(P[mf, mf] + Hs); check=false)
+        issuccess(F) || break
+        W = P[:, mf] / F.U
+        P1 = TT * (P - W * W') * TT' + QQ
+        P1 = (P1 + P1') / 2
+        d = maximum(abs, P1 - P)
+        P = P1
+        d <= 1e-3 * eps() * maximum(abs, P1) && break
+    end
+    P
 end
 
 """
