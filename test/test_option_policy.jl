@@ -62,9 +62,9 @@ using JDyn: OPTION_SPECS, GRAMMAR_OPTIONS, UNIMPLEMENTED_STATEMENTS, classify_op
         shocks; var e; stderr 0.01; end;
         $stmt
         """
-        write(joinpath(d, "m.mod"), mod("stoch_simul(order=1,irf=0,periods=50,partial_information,nograph);"))
+        write(joinpath(d, "m.mod"), mod("steady(fsolve_options=('TolFun',1e-3));"))
         err = try JDyn.dynare(joinpath(d, "m.mod")); nothing catch e; e end
-        @test err isa JDyn.ModelError && occursin("partial_information", err.msg) && occursin("stoch_simul", err.msg)
+        @test err isa JDyn.ModelError && occursin("fsolve_options", err.msg) && occursin("steady", err.msg)
         write(joinpath(d, "m.mod"), mod("stoch_simul(order=1,irf=0,nograph,nomodelsummary,dr=cycle_reduction,dr_cycle_reduction_tol=1e-9);"))
         ws = JDyn.dynare(joinpath(d, "m.mod"))
         @test size(ws.oo_.dr.ghx, 1) == 4
