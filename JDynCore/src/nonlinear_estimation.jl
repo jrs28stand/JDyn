@@ -93,9 +93,11 @@ end
 The particle options of an estimation statement (the preprocessor's `particle.*` names, flags and all) or of keywords
 (`filter_algorithm`, `number_of_particles`, `resampling`, `resampling_threshold`, `resampling_method`,
 `proposal_approximation`, `distribution_approximation`, `cpf_weights`, `nonlinear_filter_initialization`,
-`particle_filter_options`, `unscented_alpha`, ...; keywords win over the statement), as check_particle_filter_options.m.
+`particle_filter_options`, `unscented_alpha`, ...; keywords win over the statement), as check_particle_filter_options.m. That file refuses
+a negative `unscented_kappa`, which the unscented transform allows (above minus the number of dimensions, see `_check_unscented`): it is
+refused here with `replicate` only.
 """
-function particle_options(raw::AbstractDict)
+function particle_options(raw::AbstractDict; replicate::Bool=false)
     po = ParticleOptions()
     pfo = nothing
     kws = Set(k for k in keys(raw) if k in _PARTICLE_KW)
@@ -157,7 +159,7 @@ function particle_options(raw::AbstractDict)
                 v isa Bool || throw(EstimationError("check_particle_filter_options:: the pruning options takes only true or false"))
                 po.pruning = v
             elseif k in ("unscented_alpha", "unscented_beta", "unscented_kappa", "initial_state_prior_std")
-                ((k in ("unscented_alpha", "initial_state_prior_std") && v <= 0) || v < 0) &&
+                ((k in ("unscented_alpha", "initial_state_prior_std") && v <= 0) || (v < 0 && (k != "unscented_kappa" || replicate))) &&
                     throw(EstimationError("check_particle_filter_options:: the $k option takes a positive argument"))
                 setfield!(po, Symbol(k), Float64(v))
             elseif k in ("mixture_state_variables", "mixture_structural_shocks", "mixture_measurement_shocks")
@@ -207,6 +209,26 @@ function _check_as_dynare(po::ParticleOptions, missing_data::Bool)
 end
 
 """
+The scale of the unscented sigma points for `n` states and `q` shocks. The points lie `sqrt(alpha^2 (dim + kappa))` standard deviations from the mean: with Dynare's
+default (alpha = kappa = 1) the further out the larger the model. The default is Dynare's; `nlkf` gets an advisory from six dimensions on
+(docs/NONLINEAR_FILTERS.md has the measurements).
+"""
+function _check_unscented(po::ParticleOptions, n::Int, q::Int)
+    alg = po.filter_algorithm
+    alg in ("nlkf", "gf", "gmf", "cpf") || return nothing
+    "unscented" in (alg == "gf" || alg == "gmf" ? (po.proposal_approximation, po.distribution_approximation) : (po.proposal_approximation,)) || return nothing
+    dim = alg == "cpf" ? q : n + q
+    dim + po.unscented_kappa > 0 ||
+        throw(EstimationError("unscented_kappa = $(po.unscented_kappa): it must be greater than minus the number of $(alg == "cpf" ? "shocks" : "states and shocks") ($dim)"))
+    if alg == "nlkf" && !po.replicate_dynare_bugs && dim >= 6 && po.unscented_alpha == 1 && po.unscented_kappa == 1
+        @warn "filter_algorithm = nlkf: the model has $dim states and shocks, and Dynare's default unscented_kappa = 1 puts the filter's sigma points " *
+              "$(round(sqrt(dim + 1); digits=1)) standard deviations from the mean. The likelihood can then be off by several log points. A better value is 3 minus the number of " *
+              "states and shocks: particle_filter_options = ('unscented_kappa', $(3 - dim)) in the estimation command. See docs/NONLINEAR_FILTERS.md." _id = :nlkf_unscented_kappa maxlog = 1
+    end
+    nothing
+end
+
+"""
 Complete an order-2 `Estimation`: the particle options, the checks of initial_estimation_checks.m and
 select_qz_criterium_value.m, and the restricted variable lists of dynare_estimation_init.m.
 """
@@ -223,7 +245,7 @@ function _setup_nonlinear!(est::Estimation, raw::Dict{String,Any})
     est.trend_expr === nothing || throw(EstimationError("initial_estimation_checks:: particle filtering does not support trends"))
     isempty(m.occbin_constraints) || throw(Unsupported("OccBin constraints with a second-order approximation (nonlinear filters) are not a Dynare feature"))
     enkf = _nl_enkf_options!(m, raw)              # filter_algorithm = enkf (not in Dynare): its options, else nothing
-    po = particle_options(raw)
+    po = particle_options(raw; replicate=_model_replicate_bugs(m))
     po.replicate_dynare_bugs = _model_replicate_bugs(m)
     _check_as_dynare(po, any(isnan, est.data))
     model_pruning = _est_flag(get(raw, "pruning", false))
@@ -246,6 +268,7 @@ function _setup_nonlinear!(est::Estimation, raw::Dict{String,Any})
     mf0 = Int[findfirst(==(s), k2) for s in state_dr]
     mf1 = Int[findfirst(==(s), k2) for s in obs_dr]
     o["particle"] = po
+    enkf === nothing && _check_unscented(po, length(mf0), length(m.exo_names))
     if enkf !== nothing
         ord == 2 || throw(Unsupported("filter_algorithm=enkf is available at order 2 only"))
         po.filter_algorithm = "enkf"

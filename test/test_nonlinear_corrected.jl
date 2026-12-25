@@ -539,6 +539,37 @@ varobs y;
     end
 end
 
+@testset "unscented_kappa: the advisory, a negative value, and the same points through alpha and beta" begin
+    d = mktempdir()
+    text(k) = """
+var x y junk; varexo e$(join([" u$i" for i in 1:k])); parameters r; r=0.8;
+model; x=r*x(-1)+e; y=x+0.15*x^2; junk=0.9*junk(+1)$(join([" + u$i" for i in 1:k])); end;
+steady_state_model; x=0; y=0; junk=0; end;
+shocks; var e; stderr 1; $(join(["var u$i; stderr 1;" for i in 1:k])) end;
+estimated_params; r, beta_pdf, 0.8, 0.05; stderr y, inv_gamma_pdf, 0.3, 2; end;
+varobs y;
+"""
+    data = 1.5 * randn(Xoshiro(3), 60, 1)
+    ms = map((0, 3, 4, 16)) do k                                             # 2, 5, 6 and 18 states and shocks
+        write(joinpath(d, "k$k.mod"), text(k))
+        quietly(() -> J.Model(J.run_preprocessor(joinpath(d, "k$k.mod"))))
+    end
+    mk(m; filter_algorithm="nlkf", kw...) = Estimation(m; data=data, order=2, filter_algorithm=filter_algorithm, kw...)
+    logs(f) = (lg = Test.TestLogger(respect_maxlog=false); with_logger(f, lg); [r.message for r in lg.logs if r.id == :nlkf_unscented_kappa])
+    lik(m; kw...) = quietly(() -> (est = mk(m; kw...); J.nonlinear_filter_likelihood(est, est.x0)[1]))
+    @test isempty(logs(() -> mk(ms[2]))) && length(logs(() -> mk(ms[3]))) == 1
+    @test occursin("('unscented_kappa', -15)", only(logs(() -> mk(ms[4]))))
+    @test isempty(logs(() -> mk(ms[4]; particle_filter_options="'unscented_kappa', -15")))
+    @test isempty(logs(() -> mk(ms[4]; filter_algorithm="sis")))
+    base = lik(ms[1])
+    @test lik(ms[4]; particle_filter_options="'unscented_kappa', -15") ≈ base atol = 1e-8
+    @test lik(ms[4]; unscented_kappa=-15) ≈ base atol = 1e-8
+    @test lik(ms[4]; particle_filter_options="'unscented_alpha', $(sqrt(3 / 19)), 'unscented_beta', $(1 + 3 / 19)") ≈ base atol = 1e-8
+    @test abs(lik(ms[4]) - base) > 0.5                                        # the default moves
+    @test_throws J.EstimationError quietly(() -> mk(ms[4]; unscented_kappa=-18))
+    @test_throws J.EstimationError J.particle_options(Dict{String,Any}("particle_filter_options" => "'unscented_kappa', -15"); replicate=true)
+end
+
 for k in sort(collect(keys(worst)))
     println("  ", rpad(k, 80), worst[k])
 end

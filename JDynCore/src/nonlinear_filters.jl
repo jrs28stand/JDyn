@@ -265,6 +265,7 @@ end
 # ---------------------------------------------------------------------------------------------------- sigma points
 "Nodes ((2n+1) x n) and the weights W_m, W_c of the unscented transform."
 function unscented_sigma_points(n::Int, alpha=1.0, beta=1.0, kappa=1.0)
+    n + kappa > 0 || throw(ArgumentError("unscented_kappa = $kappa: it must be greater than minus the number of dimensions ($n)"))
     lam = alpha^2 * (n + kappa) - n
     nodes = zeros(2n + 1, n)
     f = sqrt(n + lam)
