@@ -474,17 +474,6 @@ function _linspace(a)
     end
     reshape(_olinspace(lo, hi, n), 1, n)
 end
-"Octave's linspace: built from both ends towards the middle, whose element is the mean for an odd number."
-function _olinspace(lo::Float64, hi::Float64, n::Int)
-    out = Vector{Float64}(undef, n)
-    out[1], out[n] = lo, hi
-    d = (hi - lo) / (n - 1)
-    for i in 1:(n+1)÷2-1
-        out[i+1] = lo + i * d; out[n-i] = hi - i * d
-    end
-    isodd(n) && (out[(n+1)÷2] = lo == -hi ? 0.0 : (lo + hi) / 2)
-    out
-end
 BUILTINS["linspace"] = (I, a, nout) -> _linspace(a)
 bi!("logspace") do I, a, nout
     n = length(a) == 3 ? as_index_int(a[3]) : 50
