@@ -984,7 +984,7 @@ function _mh_mean_variance(mc::MCMCResult; maxbytes::Real=1e8, bugs::Bool=false)
             old = mu
             mu = (nk .* mu .+ sx) ./ (nk + nf)
             xd = x2 .- (mu isa Number ? mu : mu')
-            V = (nk .* V .+ xd' * xd) ./ (nk + nf)
+            V = (nk .* V .+ (octave_exact() ? omtimes(xd, xd; ta=true, same=true) : xd' * xd)) ./ (nk + nf)
             if nk > 0 && old != mu && !dynare_bug("mh-posterior-variance-parts", bugs)
                 V .+= (nk / (nk + nf)) .* ((mu .- old) * (mu .- old)')      # the draws before this file, around the new mean
             end

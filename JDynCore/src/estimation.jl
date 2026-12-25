@@ -2146,6 +2146,7 @@ function _parse_optim_opt(s)
     for i in 1:2:length(parts)
         key = strip(parts[i], ['\'', '"'])
         val = strip(parts[i+1], ['\'', '"'])
+        occursin(r"^[-+]?(\d+\.?\d*|\.\d+)[dD][-+]?\d+$", val) && (val = replace(val, r"[dD]" => "e"))          # 1D-6
         out[key] = something(tryparse(Float64, val), val)
     end
     out

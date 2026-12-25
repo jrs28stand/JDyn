@@ -150,37 +150,56 @@ end
 "Dynare's one_sided_hp_filter.m (Kalman filter of the local linear trend), default initialisation."
 function one_sided_hp_filter(y::AbstractMatrix, lamb=1600.0)
     T, n = size(y)
-    F = [2.0 -1.0; 1.0 0.0]; H = [1.0, 0.0]; Q = [1/lamb 0.0; 0.0 0.0]; R = 1.0
-    trend = fill(NaN, T, n)
-    for k in 1:n
-        x = [2y[1, k] - y[2, k], 3y[1, k] - 2y[2, k]]
-        P = 1e5 * Matrix{Float64}(I, 2, 2)
+    Y = Matrix{Float64}(y)
+    # F = [2 -1; 1 0], H = [1 0], Q = [1/lambda 0; 0 0], R = 1; the gains are the same for every series
+    k1, k2 = zeros(T), zeros(T)
+    q = 1 / Float64(lamb)
+    p11, p21, p12, p22 = 1e5, 0.0, 0.0, 1e5
+    @inbounds for j in 1:T
+        S = p11 + 1.0
+        a = (2.0 * p11 + -1.0 * p21) / S
+        b = p11 / S
+        k1[j], k2[j] = a, b
+        t11, t21, t12, t22 = 2.0 - a, 1.0 - b, -1.0, 0.0                            # Tm = F - K*H
+        m11, m21 = t11 * p11 + t12 * p21, t21 * p11 + t22 * p21                      # Tm*P
+        m12, m22 = t11 * p12 + t12 * p22, t21 * p12 + t22 * p22
+        p11 = (m11 * t11 + m12 * t12) + q + a * a                                   # (Tm*P)*Tm' + Q + R*(K*K')
+        p21 = (m21 * t11 + m22 * t12) + b * a
+        p12 = (m11 * t21 + m12 * t22) + a * b
+        p22 = (m21 * t21 + m22 * t22) + b * b
+    end
+    trend = zeros(T, n)
+    @inbounds for k in 1:n
+        x1, x2 = 2 * Y[1, k] - Y[2, k], 3 * Y[1, k] - 2 * Y[2, k]
         for j in 1:T
-            S = dot(H, P * H) + R
-            K = (F * P * H) / S
-            x = F * x + K * (y[j, k] - dot(H, x))
-            Tm = F - K * H'
-            P = Tm * P * Tm' + Q + R * (K * K')
-            trend[j, k] = x[2]
+            e = Y[j, k] - x1
+            x1, x2 = (2.0 * x1 + -1.0 * x2) + k1[j] * e, x1 + k2[j] * e
+            trend[j, k] = x2
         end
     end
-    trend, y - trend
+    trend, Y - trend
 end
 
 "Baxter-King filter as dseries' baxter_king_filter: returns the T - 2K filtered rows."
 function baxter_king_filter(y::AbstractMatrix, high=6, low=32, K=12)
     hf, lf = 2pi / high, 2pi / low
-    lp = 1:K
     w = zeros(K + 1)
-    w[2:end] .= (sin.(lp .* hf) .- sin.(lp .* lf)) ./ (lp .* pi)
+    s = 0.0
+    for j in 1:K
+        w[j+1] = (_gsin(j * hf) - _gsin(j * lf)) / (j * pi)
+        s += w[j+1]
+    end
     w[1] = (hf - lf) / pi
     target = low > 1000 ? 1.0 : 0.0
-    w .+= (target - (w[1] + 2 * sum(w[2:end]))) / (2K + 1)
+    w .+= (target - (w[1] + 2 * s)) / (2K + 1)
     w = vcat(reverse(w[2:end]), w)
     T = size(y, 1)
-    out = zeros(T - 2K, size(y, 2))
-    for t in K+1:T-K
-        out[t-K, :] .= vec(w' * y[t-K:t+K, :])
+    Y = Matrix{Float64}(y)
+    out = zeros(max(T - 2K, 0), size(Y, 2))
+    # weights'*data(t-K:t+K,:): the products are added in the order of the weights, as dgemv does
+    @inbounds for c in axes(Y, 2), k in 1:2K+1
+        v = w[k]
+        for t in axes(out, 1); out[t, c] += v * Y[t+k-1, c]; end
     end
     out
 end

@@ -55,13 +55,31 @@ function prior_density(p::Prior, i::Integer; truncprior::Real=1e-3, steps::Int=2
     else
         throw(PriorError("draw_prior_density: unknown distribution shape $sh"))
     end
-    x = collect(range(lo, hi; length=steps))
-    f = sh == 5 ? fill(1 / (p7 - p6), steps) : [exp(logpdf_each(p, fill(xi, length(p)))[i]) for xi in x]
+    x = _olinspace(Float64(lo), Float64(hi), steps)
+    f = sh == 5 ? fill(1 / (p7 - p6), steps) : sh <= 3 ? _prior_pdf.(sh, x, p3, p4, p6, p7) :
+        [_gexp(sh == 4 ? lpdf_ig1(v - p3, p6, p7) : sh == 6 ? lpdf_ig2(v - p3, p6, p7) : lpdf_weibull(v, p6, p7, p3)) for v in x]
     if sh != 5
         k = argmax(replace(f, NaN => -Inf))
         (k == 1 || k == length(f)) && (f[f .> 10] .= NaN)
     end
     x, f
+end
+
+"betapdf, gampdf and normpdf of Octave's statistics package, as draw_prior_density.m calls them for the prior shapes 1, 2 and 3"
+function _prior_pdf(sh::Int, x::Float64, p3, p4, a, b)
+    if sh == 1
+        z = (x - p3) / (p4 - p3)
+        y = a == 1 && b == 1 ? (0 <= z <= 1 ? 1.0 : 0.0) :
+            0 < z < 1 ? _gexp((a - 1) * _glog(z) + (b - 1) * _glog(1 - z) + _glgamma(a + b) - _glgamma(a) - _glgamma(b)) :
+            (z == 0 && a < 1) || (z == 1 && b < 1) ? Inf : (z == 0 && a == 1) || (z == 1 && b == 1) ? _gexp(_glgamma(a + b) - _glgamma(a) - _glgamma(b)) : 0.0
+        return y / (p4 - p3)
+    elseif sh == 2
+        z = x - p3
+        z < 0 && return 0.0
+        return a <= 1 ? _gpow(z, a - 1) * _gexp(-z / b) / _gtgamma(a) / _gpow(b, a) : _gexp(-a * _glog(b) + (a - 1) * _glog(z) - z / b - _glgamma(a))
+    end
+    z = (x - a) / b
+    _gpow(2 * pi, -1 / 2) * _gexp(-(z * z) / 2) / b
 end
 
 "Prior figures (`plot_priors`): one panel per estimated parameter, grey line; files `<fname>_Priors<k>`."
@@ -100,10 +118,11 @@ function mode_check_data(est, x::AbstractVector; neighbourhood_size=nothing, num
             l1 = max(lb, (1 - sign(xk) * ll) * xk); m1 = false
             l2 = min(ub, (1 + sign(xk) * ll) * xk)
         else
-            up = isinf(lb) ? -1e-6 * 1e8 : lb
-            lo = isinf(ub) ? -1e-6 * 1e8 : ub
-            l1 = max(lo, -est.prior.p2[k]); m1 = false
-            l2 = min(up, est.prior.p2[k])
+            huge = Float64(get(o, "huge_number", 1e7))
+            up = isinf(lb) ? -1e-6 * huge : lb
+            lo = isinf(ub) ? -1e-6 * huge : ub
+            l1 = _matlab_max(lo, -est.prior.p2[k]); m1 = false          # p2 is NaN without a prior
+            l2 = _matlab_min(up, est.prior.p2[k])
         end
         bl = abs(xk - lb) < tol
         bu = abs(xk - ub) < tol

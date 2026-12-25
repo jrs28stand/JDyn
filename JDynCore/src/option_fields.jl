@@ -71,6 +71,7 @@ const _UNREAD_OPTIONS = (
      "one_step.hessian one_step.outer_product optimizer_vec risky_steadystate rwgmh.init_scale rwgmh.scale_chain " *
      "rwgmh.scale_shock timeless variance_correction_factor vector_output"),
     (:noeffect, "Dynare 7.2 chooses it itself wherever it computes a Hessian", "analytic_Hessian"),
+    (:noeffect, "solvopt reads it for constraints given as functions only, which Dynare never passes", "solveopt.TolXConstraint"),
     (:noeffect, "no particle filter of Dynare 7.2 reads it", "particle.mixture_measurement_shocks"),
     (:noeffect, "estimation(order=2 or 3) switches the particle filter on; the field alone selects nothing", "particle.status"),
     (:refused, "Dynare acts on it and JDyn does not read it",
@@ -95,7 +96,7 @@ const _UNREAD_OPTIONS = (
     (:refused, "no key of optim=(...) sets it and JDyn's optimiser does not read it",
      "cmaes.LogModulo cmaes.LogTime cmaes.Resume cmaes.SaveVariables cmaes.WarnOnEqualFunctionValues saopt.maximizer_indicator " *
      "simpsa.COOL_RATE simpsa.INITIAL_ACCEPTANCE_RATIO simpsa.MAX_ITER_TEMP simpsa.MAX_ITER_TEMP_FIRST simpsa.MAX_ITER_TEMP_LAST " *
-     "simpsa.MAX_TIME simpsa.MIN_COOLING_FACTOR solveopt.TolXConstraint solveopt.minimizer_indicator"),
+     "simpsa.MAX_TIME simpsa.MIN_COOLING_FACTOR solveopt.minimizer_indicator"),
     (:refused, "a particle filter setting that JDyn takes from the estimation statement only",
      "particle.algorithm particle.approximation_method particle.cpf_weights_method.amisanotristani " *
      "particle.cpf_weights_method.murrayjonesparslow particle.distribution_approximation.cubature " *

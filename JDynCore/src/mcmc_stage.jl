@@ -227,7 +227,7 @@ function _mcmc_block!(ws, m::Model, est::Estimation, mode, vl, seed)
         lp, at = findmax(view(mc.log_posterior, :, from:size(mc.draws, 2)))
         xb = mc.draws[at[1], from-1+at[2], :]
         V = _mh_covariance(MCMCResult(mc.draws, mc.log_posterior, mc.acceptance_rate, mc.names, mc.x0, mc.drop, mc.accepted, mc.neval, Dict{Symbol,Any}(:first_kept => fd)))[2]
-        _fill_by_name!(oo, "posterior_mode", est, xb); _fill_by_name!(oo, "posterior_std_at_mode", est, sqrt.(diag(V)))
+        _fill_by_name!(oo, "posterior_mode", est, xb); _fill_by_name!(oo, "posterior_std_at_mode", est, haskey(o, "mom") ? fill(NaN, est.n) : sqrt.(diag(V)))
         out = output_folder(m, haskey(o, "mom") ? "method_of_moments" : "Output"); mkpath(out)
         mat_write(joinpath(out, m.name * "_mh_mode.mat"), Dict{String,Any}("xparam1" => reshape(xb, :, 1), "hh" => inv(V), "fval" => lp,
                                                                              "parameter_names" => reshape(copy(est.names), :, 1)))

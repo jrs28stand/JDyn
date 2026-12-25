@@ -1348,8 +1348,9 @@ function _dynare(modfile::AbstractString, @nospecialize(output), @nospecialize(s
     rdb === nothing || (kw = [p for p in pairs(kw) if first(p) !== :replicate_dynare_bugs])
     dispres = _resolve_display(display)                    # :auto -> shown only in an interactive session
     if output === nothing
-        # derivatives up to the highest order a stoch_simul statement asks for (Dynare's default is 2)
-        output = occursin(r"order\s*=\s*3", read(modfile, String)) ? "third" : "second"
+        # derivatives up to order 2, or up to the highest order a statement of the file asks for: the preprocessor sees to that itself. A MATLAB line that
+        # sets the order is not a statement. (Asking for more than Dynare's own run has changes the temporary terms, and with them the last digits.)
+        output = occursin(r"options_(mom_|ident)?\.order\s*=\s*3", read(modfile, String)) ? "third" : "second"
     end
     wsref = Ref{Any}(nothing)
     nss = Ref(0)
@@ -1408,7 +1409,7 @@ function _dynare(modfile::AbstractString, @nospecialize(output), @nospecialize(s
     h = ws.M_.endo_histval
     h_x = get(ws.M_, "exo_histval", nothing)
     osr_s = get(ws.M_, "osr", nothing)                         # M_.osr (param_names, param_indices) as the osr statement left it: a driver script reads it
-    kept = [k => ws.M_[k] for k in ("matched_moments", "matched_irfs", "matched_irfs_weights") if haskey(ws.M_, k)]
+    kept = [k => ws.M_[k] for k in keys(ws.M_) if startswith(k, "matched_")]
     fresh = build_M(m)
     empty!(ws.M_._keys); empty!(ws.M_._vals)
     for k in keys(fresh)

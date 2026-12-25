@@ -83,7 +83,8 @@ function default_option_mom_values!(R::MomRun, O::MStruct, dname_::AbstractStrin
         _mom_warn(_MOM_E * "The 'use_penalized_objective_for_hessian' option is not supported yet and will be skipped.")
     o["hessian"] = MStruct(["use_penalized_objective" => false])
     (haskey(O, "trend_coeffs") || !isempty(_statements_of(R.ws.model, "observation_trends"))) && _mom_stop("$method does not allow for trend in data")
-    given = [!isempty(_statements_of(R.ws.model, k)) for k in ("irf_calibration", "moment_calibration")]
+    ep = opt("endogenous_prior_restrictions")
+    given = [ep isa MStruct && !_mom_empty(get(ep, f, nothing)) || !isempty(_statements_of(R.ws.model, k)) for (f, k) in (("irf", "irf_calibration"), ("moment", "moment_calibration"))]
     # default_option_mom_values.m asks for both kinds (&&)
     (all(given) || any(given) && !dynare_bug("mom-prior-restriction-warning", R.replicate)) &&
         _mom_warn(_MOM_E * "Endogenous prior restrictions are not supported yet and will be skipped.")
@@ -400,9 +401,14 @@ function _mom_run!(ws::DynareWorkspace, o::MStruct; rng=nothing)
         post["optimization"] = MStruct(["mode" => e, "Variance" => e, "log_density" => e])
     end
     R.ws = DynareWorkspace(m, ws.M_, o, mom, ws.vars, ws.state)          # options_mom_ and oo_.mom stand in for options_ and oo_
+    given = R.graph_format !== nothing                                   # otherwise JDyn's own default for the figures; Dynare's eps goes back into options_mom_
+    given ? (o["graph_format"] = R.graph_format) : delete!(o, "graph_format")
+    replicate && (o["replicate_dynare_bugs"] = true)                      # for the functions of estimation, which read it there
     try
         _with_options(() -> _mom_estimate!(R, method, mcmc, ws.oo_), R.ws, _SOLVE_KINDS)
     finally
+        delete!(o, "replicate_dynare_bugs")
+        given || (o["graph_format"] = "eps")
         delete!(m.cache, :initial_check)
     end
     o
@@ -1106,22 +1112,9 @@ function _mom_mode_check!(R::MomRun, x)
         emin[d.name] = d.xmode
     end
     _mom_write_mat(R, est.model.name * "_check_plot_data.mat", Dict{String,Any}("mcheck" => Dict{String,Any}("cross" => cross, "emin" => emin)); sub="graphs")
-    _mom_emit!(R, () -> mode_check_figures(est, x; minimum=true, data=data))
+    _figs_on(R.ws) && _emit_figures!(R.ws, mode_check_figures(est, x; minimum=true, data=data))
     nothing
 end
-"Figures in the graph_format the user gave (options_mom_ holds Dynare's default)."
-function _mom_emit!(R::MomRun, make)
-    _figs_on(R.ws) || return nothing
-    keep = R.o["graph_format"]
-    R.graph_format === nothing ? delete!(R.o, "graph_format") : (R.o["graph_format"] = R.graph_format)
-    try
-        _emit_figures!(R.ws, make())
-    finally
-        R.o["graph_format"] = keep
-    end
-    nothing
-end
-
 # ---------------------------------------------------------------------------------------------------- MCMC
 const _MOM_BARS = Dict(RWMH => (50, 20, "RWMH", "RW Metropolis-Hastings"), "tailored_random_block_metropolis_hastings" => (50, 20, "TaRB-MH", "TaRB Metropolis-Hastings"),
     "independent_metropolis_hastings" => (50, 10, "IMH", "Ind. Metropolis-Hastings"), SLICE => (1, 1, "SLICE", "SLICE"))
@@ -1184,20 +1177,44 @@ function _mom_mcmc!(R::MomRun, theta, mode, mh_mode::Bool, slice_prior::Bool, co
     o["mh_posterior_mode_estimation"] = final_mode ? 1.0 : false
     est.options["mh_posterior_mode_estimation"] = final_mode
     est.options["mode_compute"] = 0
-    keep = R.o["graph_format"]
-    R.graph_format === nothing ? delete!(o, "graph_format") : (o["graph_format"] = R.graph_format)
-    mc, _, mean_ = try
-        _mcmc_block!(ws, ws.model, est, slice_prior || mh_mode ? nothing : mode, String[], 0)
-    finally
-        o["graph_format"] = keep
-    end
+    mc, _, mean_ = _mcmc_block!(ws, ws.model, est, slice_prior || mh_mode ? nothing : mode, String[], 0)
     d = get(mc.info, :proposal_chol, nothing)
     d isa AbstractMatrix && !isempty(d) && (o["posterior_sampler_options"]["current_options"]["invhess"] = d' * d)
     ws.state[:mom_mcmc] = mc
     final_mode && (R.theta = copy(theta); return nothing)
+    if !_mom_true(o["nograph"])                                      # PlotPosteriorDistributions.m
+        S = MStruct()
+        for (grp, nm, i) in _slots(est)
+            _mom_struct!(S, grp)[nm] = hcat(prior_density(est.prior, i)...)
+        end
+        oomom["prior_density"] = S
+    end
+    if _mom_true(o["load_mh_file"]) && _mom_true(o["load_results_after_load_mh"])
+        mean_ = _mom_earlier_results!(R, oomom)
+    end
     _mom_chain_files(R, mc)
     _mom_empty(get(o, "sub_draws", zeros(0, 0))) && (o["sub_draws"] = Float64(number_of_subdraws(mc, est)))
     Vector{Float64}(mean_)
+end
+"""
+`load_results_after_load_mh`: the fields that the diagnostics, the marginal density and the posterior statistics fill are those of the results file of an earlier run (read
+before this one replaces it). Returns the posterior mean.
+"""
+function _mom_earlier_results!(R::MomRun, oomom::MStruct)
+    file = joinpath(output_folder(R.ws.model, "method_of_moments"), R.ws.model.name * "_mom_results.mat")
+    old = _mat_value(mat_read(file)["oo_"])
+    old = old isa MStruct ? get(old, "mom", nothing) : nothing
+    old isa MStruct || _mom_stop("load_results_after_load_mh: $(basename(file)) has no oo_.mom")
+    for f in ("convergence", "posterior_mode", "posterior_std_at_mode", "posterior_mean", "posterior_hpdinf", "posterior_hpdsup", "posterior_median", "posterior_variance",
+              "posterior_std", "posterior_deciles", "posterior_density", "prior_density")
+        haskey(old, f) && (oomom[f] = old[f])
+    end
+    md, po = get(old, "MarginalDensity", nothing), get(old, "posterior", nothing)
+    md isa MStruct && haskey(md, "ModifiedHarmonicMean") && (_mom_struct!(oomom, "MarginalDensity")["ModifiedHarmonicMean"] = md["ModifiedHarmonicMean"])
+    po isa MStruct && haskey(po, "metropolis") && (_mom_struct!(oomom, "posterior")["metropolis"] = po["metropolis"])
+    x = zeros(R.est.n)
+    for (grp, nm, i) in _slots(R.est); x[i] = Float64(oomom["posterior_mean"][grp][nm]); end
+    x
 end
 "<fname>_mh_mode.mat (compute_posterior_covariance_matrix.m) and <fname>_mean.mat (marginal_density.m)"
 function _mom_chain_files(R::MomRun, mc::MCMCResult)
@@ -1228,6 +1245,7 @@ function _mom_comparison!(R::MomRun, last::MomEvaluation, method)
     if method == "IRF_MATCHING"
         title, headers = "COMPARISON OF MATCHED DATA IRFS AND MODEL IRFS", ["IRF", "Data", "Model"]
         for (v, s, rows) in _mom_irf_rows(ws.M_["matched_irfs"]), (p, _, _) in rows, t in p
+            "$v $s ($(Int(t)))" in labels && continue                          # a period given twice (mom-duplicate-irf-periods) is one number
             push!(labels, "$v $s ($(Int(t)))"); push!(tex, "$(endo[m.ie[v]]) $(exo[m.ix[s]]) ($(Int(t)))")
         end
         right = ["$a $b ($t)" for (a, b, t) in _mom_irf_labels(P, m)]
@@ -1315,7 +1333,8 @@ function _mom_graph_irfs!(R::MomRun, last::MomEvaluation)
         dir = output_folder(m, "latex"); mkpath(dir)
         write(joinpath(dir, m.name * "_irf_matching_plot.tex"), take!(io))
     end
-    _mom_emit!(R, () -> figs)
+    _emit_figures!(ws, figs)
+    nothing
 end
 
 "`save([M_.dname '/method_of_moments/' M_.fname '_mom_results.mat'], 'oo_', 'options_mom_', 'M_', 'estim_params_', 'bayestopt_')`"
