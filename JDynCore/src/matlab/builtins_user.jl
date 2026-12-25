@@ -630,7 +630,7 @@ end
 # Two of Dynare's functions with a registered bug.
 _host_replicates(I) = (m = I.host.model; m isa Model && _model_replicate_bugs(m))
 
-"nanmean.m of the dseries toolbox, which Dynare uses under Octave: for a row vector it averages down the columns (bug `nanmean-row-vector`)."
+# nanmean.m of the dseries toolbox, which Dynare uses under Octave: for a row vector it averages down the columns (bug `nanmean-row-vector`).
 BUILTINS["nanmean"] = function (I, a, nout)
     _nargs(a, 1, 2, "nanmean")
     a[1] isa Union{AbstractString,Cell,MStruct} && _unsup("nanmean of this kind of argument")
@@ -649,10 +649,8 @@ BUILTINS["nanmean"] = function (I, a, nout)
     dim == 1 ? ret(reshape(Float64[avg(view(x, :, j)) for j in axes(x, 2)], 1, :)) : ret(reshape(Float64[avg(view(x, i, :)) for i in axes(x, 1)], :, 1))
 end
 
-"""
-get_irf.m, which without a list of variables takes their names from the first fields of oo_.irfs instead of the fields of the shock asked for (bug
-`get-irf-without-list`): with them the shipped file does what was meant.
-"""
+# get_irf.m, which without a list of variables takes their names from the first fields of oo_.irfs instead of the fields of the shock asked for (bug
+# `get-irf-without-list`): with them the shipped file does what was meant.
 BUILTINS["get_irf"] = function (I, a, nout)
     if length(a) == 1 && a[1] isa AbstractString && I.host.model isa Model
         oo = I.host.oo.results
