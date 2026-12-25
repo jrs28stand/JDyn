@@ -1233,7 +1233,7 @@ function _occbin_simulation(m::Model, O::MStruct)
     r = simulate(ob, shocks; kw...)
     sim = MStruct()
     sim.piecewise = Matrix{Float64}(r.piecewise)
-    sim.linear = Matrix{Float64}(r.linear)
+    _asbool(_getpath(O, "occbin.simul.piecewise_only", false)) || (sim.linear = Matrix{Float64}(r.linear))      # as solver.m
     sim.shocks_sequence = Matrix{Float64}(r.shocks)
     sim.exo_pos = _row(r.exo_pos)
     sim.regime_history = _regime_history_cell(r.regime_history)

@@ -83,7 +83,7 @@ const _UNREAD_OPTIONS = (
      "likelihood_base_value lmmcp.lb lmmcp.ub marginal_data_density.harmonic_mean.tolerance mc_marginal_density mcppath.A " *
      "mcppath.b mcppath.lb mcppath.mu0 mcppath.t mcppath.ub mh_autocorrelation_function_size mh_init_scale nk " *
      "number_of_observed_variables obs_nbr occbin.filter.guess_regime occbin.likelihood.piecewise_only " *
-     "occbin.likelihood.status occbin.shock_decomp.i_var occbin.simul.irfshock occbin.simul.piecewise_only " *
+     "occbin.likelihood.status occbin.shock_decomp.i_var occbin.simul.irfshock " *
      "occbin.smoother.linear_smoother occbin.smoother.store_results partial_information plot_shock_decomp.endo_names " *
      "plot_shock_decomp.endo_names_tex plot_shock_decomp.expand plot_shock_decomp.filepath plot_shock_decomp.init_cond_decomp " *
      "plot_shock_decomp.initval plot_shock_decomp.orig_varlist plot_shock_decomp.q2a.qname plot_shock_decomp.steady_state " *
@@ -185,6 +185,11 @@ function check_option_fields(m, name::AbstractString, v, before::MStruct, defaul
             # back to Dynare's default (a saved copy of options_ restored), or an absent field set to off
             default !== missing && _same_value(default, x) && continue
             old === missing && (x === false || _empty_field(x)) && continue
+            if any(st -> (k = get(st, "statementName", ""); haskey(TOOLBOX_STATEMENTS, k) || k in ("method_of_moments", "bvar_density", "bvar_forecast")), get_or(m.raw, "statements", []))
+                # the run stops at that statement in any case, and its message says more
+                warn_once(m, "MATLAB code in the .mod file: options_.$field is set and JDyn does not act on it: $why")
+                continue
+            end
             throw(ModelError("options_.$field is set by a MATLAB line, and JDyn does not act on it: $why. It could change results or " *
                              "saved files, so JDyn stops instead of ignoring it (remove the line)"))
         end

@@ -59,6 +59,11 @@ last_component(p) = split(p, '.')[end]
 # its products (8e-14) are above its tolerance. Octave mode does the same; the default mode's products are more precise and it finds 1.
 const ID_WHITE_NOISE = ("fl1", "forward_looking_varobs_x")
 
+# Two observables and one shock: the second forecast error variance is zero up to rounding, and where its rounding error is negative the likelihood's
+# Hessian does not exist and the strength is simulated, with random numbers that the next point then does not get. Moving Dynare's own T, R and Pstar by
+# 2e-16 changes the sign too (one try in six). All fields are compared in Octave mode, the default mode without those that depend on the simulation.
+const ID_SIGN_OF_ZERO = Dict("kim2" => ("ide_hess_point.deltaM", "ide_hess_point.AHess", "ide_hess_point.ide_strength_dMOMENTS"))
+
 function id_run_case(case; exact=false)
     d = mktempdir(); before = JDyn.octave_exact()
     JDyn.set_octave_exact!(exact)
@@ -86,10 +91,10 @@ function _id_run_case(case, d)
 end
 
 @testset "identification (order 1) vs Dynare 7.2" begin
-    @testset "$case" for case in ID_CASES
-        out = id_run_case(case; exact=case in ID_WHITE_NOISE)
+    @testset "$case" for (case, exact) in vcat([(c, c in ID_WHITE_NOISE) for c in ID_CASES], [(c, true) for c in ID_CASES if haskey(ID_SIGN_OF_ZERO, c)])
+        out = id_run_case(case; exact=exact)
         case in ID_WHITE_NOISE && @test matread(joinpath(id_run_case(case), case * "_identif.mat"))["ide_spectrum_point"]["rank"] == 1
-        skip = (get(ID_BASIS, case, ())..., get(ID_SINGULAR, case, ())...)
+        skip = (get(ID_BASIS, case, ())..., get(ID_SINGULAR, case, ())..., (exact ? () : get(ID_SIGN_OF_ZERO, case, ()))...)
         stems = [case * "_identif"; [splitext(f)[1] for f in sort(readdir(RI)) if occursin(Regex("^" * case * "_identif_\\d+\\.mat\$"), f)]]
         for stem in stems
             ref = matread(joinpath(RI, stem * ".mat"))
