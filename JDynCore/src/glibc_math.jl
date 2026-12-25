@@ -47,7 +47,7 @@ for (i, nm) in enumerate(_GLIBC_NAMES)
     @eval function $fn(x::Float64)
         p = _GLP[][$i]
         if p == C_NULL
-            _glibc_missing() || return _GLIBC_FALLBACK[$(QuoteNode(nm))](x)
+            _glibc_missing() || return _GLIBC_FALLBACK[$(QuoteNode(nm))](x)::Float64      # typed: else every caller boxes its numbers
             p = _GLP[][$i]
         end
         ccall(p, Float64, (Float64,), x)
