@@ -52,7 +52,7 @@ function _register_model_functions!()
             for k in eachindex(v)
                 G[m.fns.g1_rows[k], m.fns.g1_cols[k]] += v[k]
             end
-            return ret(G)
+            return Any[ret(G), zeros(0, 1), zeros(0, 1)][1:max(nout, 1)]
         end
         J = dynamic_jac(m, args...)
         ret(Matrix{Float64}(J[:, _mf_columns(m)]))

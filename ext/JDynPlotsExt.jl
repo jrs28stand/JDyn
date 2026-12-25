@@ -25,6 +25,9 @@ function _figure_plot(fig::JDyn.Figure)
         haslabel = any(c -> !isempty(c.label), p.curves)
         pl = plot(; title=p.title, titlefontsize=10, legend=haslabel ? :outerright : false, legendfontsize=6, framestyle=:axes, grid=true, gridalpha=0.25,
                   tickfontsize=7)
+        isempty(p.xnames) || plot!(pl; xticks=(1:length(p.xnames), p.xnames), xrotation=90, xlims=(0.5, length(p.xnames) + 0.5))
+        isempty(p.ynames) || plot!(pl; yticks=(1:length(p.ynames), p.ynames), ylims=(0.5, length(p.ynames) + 0.5))
+        half = isempty(p.xnames) ? 0.5 : 0.4 / max(1, count(c -> c.kind == :bar, p.curves))
         pos = Dict{Float64,Float64}(); neg = Dict{Float64,Float64}()
         for (j, c) in enumerate(p.curves)
             col = isempty(c.color) ? JDyn._palette[mod1(j, length(JDyn._palette))] : c.color
@@ -39,12 +42,16 @@ function _figure_plot(fig::JDyn.Figure)
                     (isfinite(y) && y != 0) || continue
                     base = y >= 0 ? get(pos, x, 0.0) : get(neg, x, 0.0)
                     (y >= 0 ? (pos[x] = base + y) : (neg[x] = base + y))
-                    plot!(pl, Shape([x - 0.5, x + 0.5, x + 0.5, x - 0.5], [base, base, base + y, base + y]); color=col, linealpha=0,
+                    plot!(pl, Shape([x - half, x + half, x + half, x - half], [base, base, base + y, base + y]); color=col, linealpha=0,
                           label=first_bar ? lab : "")
                     first_bar = false
                 end
             elseif c.kind == :vline
                 vline!(pl, c.x; color=col, linestyle=:dash, label=lab)
+            elseif c.kind == :cells
+                for (x, y, v) in zip(c.x, c.y, c.y2)
+                    isfinite(v) && plot!(pl, Shape([x - 0.5, x + 0.5, x + 0.5, x - 0.5], [y - 0.5, y - 0.5, y + 0.5, y + 0.5]); color=col, fillalpha=clamp(v, 0, 1), linealpha=0, label="")
+                end
             elseif c.kind == :scatter
                 scatter!(pl, c.x, c.y; color=col, markersize=3, label=lab)
             end

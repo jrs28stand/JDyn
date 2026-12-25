@@ -7,7 +7,8 @@
     Curve(x, y; label="", kind=:line, color="", y2=Float64[])
 
 One drawn object. `kind`: `:line`, `:dashed`, `:dotted`, `:band` (filled between `y` and `y2`), `:bar` (bars at `x`, stacked with the other `:bar`
-curves of the panel, positive and negative parts separately, as Dynare's shock decompositions), `:vline` (a vertical line at each `x`), `:scatter`.
+curves of the panel, positive and negative parts separately, as Dynare's shock decompositions), `:vline` (a vertical line at each `x`), `:scatter`,
+`:cells` (a shaded unit square at each `(x, y)`, the darker the closer `y2` is to 1).
 """
 struct Curve
     x::Vector{Float64}
@@ -26,8 +27,11 @@ struct Panel
     title::String
     curves::Vector{Curve}
     zeroline::Bool
+    xnames::Vector{String}           # names at x = 1, 2, ... instead of numbers
+    ynames::Vector{String}           # the same for y
 end
-Panel(title, curves; zeroline::Bool=false) = Panel(String(title), collect(Curve, curves), zeroline)
+Panel(title, curves; zeroline::Bool=false, xnames=String[], ynames=String[]) =
+    Panel(String(title), collect(Curve, curves), zeroline, collect(String, xnames), collect(String, ynames))
 
 "One figure: `name` is the file stem (Dynare's), `title` the window name, panels in row-major order on `nrows` x `ncols`; `legend` is `(label, color)`."
 struct Figure
@@ -96,11 +100,18 @@ function _panel_range(p::Panel)
     isfinite(xlo) || (xlo = 0.0; xhi = 1.0)
     lo == hi && (hi = lo + 1)
     xlo == xhi && (xhi = xlo + 1)
+    isempty(p.xnames) || ((xlo, xhi) = (0.5, length(p.xnames) + 0.5))
+    isempty(p.ynames) || return (xlo, xhi, 0.5, length(p.ynames) + 0.5)
     (xlo, xhi, lo - 0.05 * (hi - lo), hi + 0.05 * (hi - lo))
 end
 
 "Render a `Figure` as a self-contained SVG string."
 function svg_figure(fig::Figure; panel_w=320, panel_h=210)
+    below = maximum(p -> maximum(length, p.xnames; init=0), fig.panels; init=0)                  # room for names under the axis
+    below = below == 0 ? 0 : min(max(5 * below - 14, 0), 90)
+    any(p -> !isempty(p.xnames), fig.panels) && (panel_w = max(panel_w, 24 * maximum(p -> length(p.xnames), fig.panels) + 90))
+    any(p -> !isempty(p.ynames), fig.panels) && (panel_h = max(panel_h, 14 * maximum(p -> length(p.ynames), fig.panels) + 70))
+    panel_h += below
     W, H = fig.ncols * panel_w, fig.nrows * panel_h + 34 + (isempty(fig.legend) ? 0 : 22)
     ink, muted, grid = "#2b2b29", "#6b6b67", "#e6e5e1"
     io = IOBuffer()
@@ -109,17 +120,25 @@ function svg_figure(fig::Figure; panel_w=320, panel_h=210)
     println(io, """<text x="$(W / 2)" y="22" text-anchor="middle" font-size="14" fill="$ink">$(_xml(fig.title))</text>""")
     for (k, p) in enumerate(fig.panels)
         r, c = fld(k - 1, fig.ncols), mod(k - 1, fig.ncols)
-        x0, y0 = c * panel_w + 46, 34 + r * panel_h + 30
-        pw, ph = panel_w - 66, panel_h - 66
+        left = isempty(p.ynames) ? 46 : max(46, 5 * maximum(length, p.ynames) + 10)
+        x0, y0 = c * panel_w + left, 34 + r * panel_h + 30
+        pw, ph = panel_w - 20 - left, panel_h - 66 - below
         xlo, xhi, lo, hi = _panel_range(p)
         sx(t) = x0 + (t - xlo) / (xhi - xlo) * pw
         sy(v) = y0 + ph - (v - lo) / (hi - lo) * ph
         println(io, """<text x="$(x0 + pw / 2)" y="$(y0 - 10)" text-anchor="middle" font-size="12" fill="$ink">$(_xml(p.title))</text>""")
-        for tv in _nice_ticks(lo, hi)
+        for (i, nm) in enumerate(p.ynames)
+            println(io, """<text x="$(x0 - 5)" y="$(sy(i) + 3.5)" text-anchor="end" font-size="8" fill="$muted">$(_xml(nm))</text>""")
+        end
+        for tv in (isempty(p.ynames) ? _nice_ticks(lo, hi) : Float64[])
             println(io, """<line x1="$x0" x2="$(x0 + pw)" y1="$(sy(tv))" y2="$(sy(tv))" stroke="$grid" stroke-width="1"/>""")
             println(io, """<text x="$(x0 - 5)" y="$(sy(tv) + 3.5)" text-anchor="end" font-size="9" fill="$muted">$(_fmt_tick(tv))</text>""")
         end
-        for tv in _nice_ticks(xlo, xhi; n=5)
+        for (i, nm) in enumerate(p.xnames)
+            X, Y = sx(i) + 3, y0 + ph + 6
+            println(io, """<text x="$X" y="$Y" text-anchor="end" font-size="9" fill="$muted" transform="rotate(-90 $X $Y)">$(_xml(nm))</text>""")
+        end
+        for tv in (isempty(p.xnames) ? _nice_ticks(xlo, xhi; n=5) : Float64[])
             println(io, """<text x="$(sx(tv))" y="$(y0 + ph + 14)" text-anchor="middle" font-size="9" fill="$muted">$(_fmt_tick(tv))</text>""")
         end
         println(io, """<line x1="$x0" x2="$x0" y1="$y0" y2="$(y0 + ph)" stroke="$muted" stroke-width="1"/>""")
@@ -127,6 +146,7 @@ function svg_figure(fig::Figure; panel_w=320, panel_h=210)
         pos = Dict{Float64,Float64}(); neg = Dict{Float64,Float64}()
         nx = maximum(c -> length(c.x), p.curves; init=1)
         bw = max(1.0, 0.8 * pw / max(nx, 1))
+        isempty(p.xnames) || (bw = max(1.0, 0.8 * pw / (length(p.xnames) * max(1, count(c -> c.kind == :bar, p.curves)))))      # bars side by side
         for (j, cv) in enumerate(p.curves)
             col = _curve_color(cv, j)
             if cv.kind in (:line, :dashed, :dotted)
@@ -149,6 +169,11 @@ function svg_figure(fig::Figure; panel_w=320, panel_h=210)
             elseif cv.kind == :vline
                 for x in cv.x
                     println(io, """<line x1="$(sx(x))" x2="$(sx(x))" y1="$y0" y2="$(y0 + ph)" stroke="$col" stroke-width="1.5" stroke-dasharray="3 3"/>""")
+                end
+            elseif cv.kind == :cells
+                w, h = pw / (xhi - xlo), ph / (hi - lo)
+                for (x, y, v) in zip(cv.x, cv.y, cv.y2)
+                    isfinite(v) && println(io, """<rect x="$(@sprintf("%.2f", sx(x) - w / 2))" y="$(@sprintf("%.2f", sy(y) - h / 2))" width="$(@sprintf("%.2f", w))" height="$(@sprintf("%.2f", h))" fill="$col" fill-opacity="$(@sprintf("%.3f", clamp(v, 0, 1)))"/>""")
                 end
             elseif cv.kind == :scatter
                 for (x, y) in zip(cv.x, cv.y)

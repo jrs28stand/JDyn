@@ -399,12 +399,13 @@ end
     _ad_perturbation_params_derivs(m, ys, params, ghx, ghu, Sigma_e, Corr, indpmodel, indpstderr, indpcorr; d2flag=false)
 
 `get_perturbation_params_derivs.m` at order 1 with `analytic_derivation_mode = 0` (1-based indices; `indpcorr` pairs). `ghx`,
-`ghu`: Dynare's `dr.ghx`, `dr.ghu` (decision-rule order). Returns a NamedTuple with Octave's layouts: `dYss` [endo x modparam]
+`ghu`: Dynare's `dr.ghx`, `dr.ghu` (decision-rule order). `fd = (dys, dg1)`: mode -2, the derivatives of the steady state [endo x all parameters] and
+of g1 [endo x legacy columns x modparam] by finite differences (`_ad_finite_differences`). Returns a NamedTuple with Octave's layouts: `dYss` [endo x modparam]
 (DR order), `dghx` [endo x nspred x totparam], `dghu`, `dOm` [endo x endo x totparam], `dSigma_e`, and the intermediates.
 """
 function _ad_perturbation_params_derivs(m::Model, ys::AbstractVector, params::AbstractVector, ghx::AbstractMatrix, ghu::AbstractMatrix,
                                        Sigma_e::AbstractMatrix, Corr::AbstractMatrix, indpmodel::Vector{Int}, indpstderr::Vector{Int},
-                                       indpcorr::Vector{Tuple{Int,Int}}; o::_ADOps=_ad_ops(), fixed_cov=Tuple{Int,Int}[])
+                                       indpcorr::Vector{Tuple{Int,Int}}; o::_ADOps=_ad_ops(), fixed_cov=Tuple{Int,Int}[], fd=nothing)
     n_exo_det(m) > 0 && throw(AnalyticDerivationError("get_perturbation_params_derivs: not compatible with deterministic exogenous variables, please declare as endogenous."))
     lli = m.lead_lag_incidence
     n, nexo = m.n_endo, m.n_exo
@@ -428,9 +429,11 @@ function _ad_perturbation_params_derivs(m::Model, ys::AbstractVector, params::Ab
     x = Vector{Float64}(exo_steady(m))
     # static model: dys = -g1_static \ rp_static (implicit function theorem)
     g1_static = static_jac(m, ys, x, params)
-    rp_static = _ad_rp_dense(m, :static, ys, x, params)
+    rp_static = fd === nothing ? _ad_rp_dense(m, :static, ys, x, params) : zeros(n, param_nbr)
     size(rp_static, 1) == n || throw(AnalyticDerivationError("static parameter derivatives: $(size(rp_static, 1)) equations for $n variables"))
-    dys = if o.oct
+    dys = if fd !== nothing                       # analytic_derivation_mode = -2: finite differences of the steady state and of g1
+        fd.dys
+    elseif o.oct
         r = osparse_mldivide(sparse(-g1_static), rp_static)
         r isa AbstractVector ? reshape(r, :, 1) : Matrix{Float64}(r)
     else
@@ -443,7 +446,7 @@ function _ad_perturbation_params_derivs(m::Model, ys::AbstractVector, params::Ab
     newcols = [findfirst(==(l), leg) for l in 1:yy0ex0_nbr]
     g1 = J[:, newcols]
     rows2, cols2, vals2 = dynamic_sparse_derivs(m, 2, y3n, x, params, ys)
-    g1p_t = _ad_param_eval(m, :dynamic, "g1p", y3n, x, params, ys)
+    g1p_t = fd === nothing ? _ad_param_eval(m, :dynamic, "g1p", y3n, x, params, ys) : zeros(0, 4)
     g1p = zeros(n, yy0ex0_nbr, param_nbr)
     for r in axes(g1p_t, 1)
         g1p[Int(g1p_t[r, 1]), leg[Int(g1p_t[r, 2])], Int(g1p_t[r, 3])] = g1p_t[r, 4]
@@ -478,7 +481,7 @@ function _ad_perturbation_params_derivs(m::Model, ys::AbstractVector, params::Ab
         end
     end
     dg1 = g1p + dg1
-    dg1 = dg1[:, :, indpmodel]
+    dg1 = fd === nothing ? dg1[:, :, indpmodel] : fd.dg1
     # dSigma_e
     dSigma_e = zeros(nexo, nexo, totparam_nbr)
     isdiag_ = !any(Sigma_e[i, j] != 0 for i in 1:nexo for j in 1:nexo if i != j)
@@ -1233,9 +1236,10 @@ end
 The second-order part of `get_perturbation_params_derivs.m` (`d2flag`, analytic_derivation_mode 0, order 1): `d2Yss`
 [endo x modparam x modparam] (DR order), `d2KalmanA` [endo^2 x totparam*(totparam+1)/2], `d2Om` [vech x same], each column a
 pair (i <= j) in the order j = 1.., i = 1..j. `D` is the first-order result of `_ad_perturbation_params_derivs` for the same point.
+`numerical = (d2Yss, d2g1)` (mode -2): finite differences of the steady state (DR order) and the list of the non-zero ones of the dynamic Jacobian.
 """
 function _ad_perturbation_params_derivs2(m::Model, ys, params, ghx, ghu, Sigma_e, Corr, indpmodel::Vector{Int}, indpstderr::Vector{Int},
-                                        indpcorr::Vector{Tuple{Int,Int}}, D; o::_ADOps=_ad_ops(), fixed_cov=Tuple{Int,Int}[])
+                                        indpcorr::Vector{Tuple{Int,Int}}, D; o::_ADOps=_ad_ops(), fixed_cov=Tuple{Int,Int}[], numerical=nothing)
     lli = m.lead_lag_incidence
     n, nexo = m.n_endo, m.n_exo
     ys = Vector{Float64}(ys); params = Vector{Float64}(params)
@@ -1255,102 +1259,107 @@ function _ad_perturbation_params_derivs2(m::Model, ys, params, ghx, ghu, Sigma_e
     leg = _ad_legacy_cols(m)
     x = Vector{Float64}(exo_steady(m))
     g1_static, dys, g1 = D.g1_static, D.dys, D.g1
-    # ---- d2ys (Ratto and Iskrev 2012, equation 15)
-    g2_static = _ad_static_g2(m, ys, x, params)
-    g1p_t = _ad_param_eval(m, :static, "g1p", ys, x, params)
-    g1p_static = zeros(n, n, P)
-    for r in axes(g1p_t, 1)
-        g1p_static[Int(g1p_t[r, 1]), Int(g1p_t[r, 2]), Int(g1p_t[r, 3])] = g1p_t[r, 4]
-    end
-    rpp_t = _ad_param_eval(m, :static, "rpp", ys, x, params)
-    rpp_static = zeros(n, P, P)
-    for r in axes(rpp_t, 1)
-        e, p1, p2 = Int(rpp_t[r, 1]), Int(rpp_t[r, 2]), Int(rpp_t[r, 3])
-        rpp_static[e, p1, p2] = rpp_t[r, 4]
-        rpp_static[e, p2, p1] = rpp_t[r, 4]
-    end
-    msolve(B) = o.oct ? (r = osparse_mldivide(sparse(-g1_static), B); r isa AbstractVector ? reshape(r, :, 1) : Matrix{Float64}(r)) :
-                        (-g1_static) \ B
-    d2ys = zeros(n, P, P)
-    if all(iszero, g2_static)
-        for j in 1:P
-            d2ys[:, :, j] = msolve(rpp_static[:, :, j])
-        end
-    else
-        gam = zeros(n, P, P)
-        for j in 1:n
-            tmp = _sq(Matrix(transpose(g1p_static[j, :, :])), dys)
-            G2j = reshape(g2_static[j, :], n, n)
-            gam[j, :, :] = _sq(Matrix(transpose(_sq(G2j, dys))), dys) + tmp + Matrix(transpose(tmp))
-        end
-        for j in 1:P
-            d2ys[:, :, j] = msolve(rpp_static[:, :, j] + gam[:, :, j])
-        end
-    end
-    any(isnan, d2ys) && throw(AnalyticDerivationError("the second derivative of the steady state is NaN (non-stationary variables are not supported)"))
-    # ---- dynamic: g2 (legacy, both triangles), g3 (legacy, unfolded), g1pp and g2p (legacy, symmetric entries appended)
-    y3n = repeat(ys, 3)
-    rows2, cols2, vals2 = dynamic_sparse_derivs(m, 2, y3n, x, params, ys)
-    g2 = zeros(n, ny * ny)
-    for k in eachindex(rows2)
-        l1, l2 = leg[cols2[k, 1]] - 1, leg[cols2[k, 2]] - 1
-        g2[rows2[k], l1*ny+l2+1] = vals2[k]
-        l1 != l2 && (g2[rows2[k], l2*ny+l1+1] = vals2[k])
-    end
-    g3 = _ad_dynamic_g3(m, y3n, x, params, ys, leg, ny)
-    g1pp_t = _ad_param_eval(m, :dynamic, "g1pp", y3n, x, params, ys)
-    g1pp = Matrix{Float64}(g1pp_t)
-    g1pp[:, 2] = [leg[Int(c)] for c in g1pp[:, 2]]
-    g1pp = vcat(g1pp, [g1pp[r, [1, 2, 4, 3, 5]]' for r in axes(g1pp, 1) if g1pp[r, 3] != g1pp[r, 4]]...)
-    g2p_t = _ad_param_eval(m, :dynamic, "g2p", y3n, x, params, ys)
-    g2p = Matrix{Float64}(g2p_t)
-    g2p[:, 2] = [leg[Int(c)] for c in g2p[:, 2]]
-    g2p[:, 3] = [leg[Int(c)] for c in g2p[:, 3]]
-    g2p = vcat(g2p, [g2p[r, [1, 3, 2, 4, 5]]' for r in axes(g2p, 1) if g2p[r, 2] != g2p[r, 3]]...)
-    Ivar = zeros(Int, yy0_nbr)
-    for c in 1:3, v in 1:n
-        lli[v, c] != 0 && (Ivar[lli[v, c]] = v)
-    end
-    dyy0ex0 = vcat(dys[Ivar, :], zeros(nexo, P))
-    # ---- d2g1 (Ratto and Iskrev 2012, formula 16): five parts
-    g3_tmp = reshape(g3, n * ny * ny, ny)
-    part4_left = _sq(g3_tmp, dyy0ex0)                            # (eq, l1, l2) x param
-    d2ysI = reshape(d2ys[Ivar, :, :], yy0_nbr, P * P)
     d2g1 = Vector{NTuple{5,Float64}}()
-    d2g1_cols = Dict{Tuple{Int,Int},Vector{Tuple{Int,Float64}}}()     # (eq, col) -> [(linear modparam pair, value)]
-    lin = LinearIndices((modparam_nbr, modparam_nbr))
-    for j in 1:n
-        part5 = _sq(reshape(g2[j, :], ny, ny)[:, 1:yy0_nbr], d2ysI)          # ny x P^2
-        for i in 1:ny
-            rows4 = [(j - 1) + n * (i - 1) + n * ny * (k - 1) + 1 for k in 1:ny]
-            p4 = _sq(Matrix(transpose(part4_left[rows4, :])), dyy0ex0)
-            h2 = zeros(ny, P)
-            for r in axes(g2p, 1)
-                (Int(g2p[r, 1]) == j && Int(g2p[r, 2]) == i) && (h2[Int(g2p[r, 3]), Int(g2p[r, 4])] = g2p[r, 5])
+    d2ys = g2_static = nothing
+    if numerical !== nothing
+        append!(d2g1, numerical.d2g1)
+    else
+        # ---- d2ys (Ratto and Iskrev 2012, equation 15)
+        g2_static = _ad_static_g2(m, ys, x, params)
+        g1p_t = _ad_param_eval(m, :static, "g1p", ys, x, params)
+        g1p_static = zeros(n, n, P)
+        for r in axes(g1p_t, 1)
+            g1p_static[Int(g1p_t[r, 1]), Int(g1p_t[r, 2]), Int(g1p_t[r, 3])] = g1p_t[r, 4]
+        end
+        rpp_t = _ad_param_eval(m, :static, "rpp", ys, x, params)
+        rpp_static = zeros(n, P, P)
+        for r in axes(rpp_t, 1)
+            e, p1, p2 = Int(rpp_t[r, 1]), Int(rpp_t[r, 2]), Int(rpp_t[r, 3])
+            rpp_static[e, p1, p2] = rpp_t[r, 4]
+            rpp_static[e, p2, p1] = rpp_t[r, 4]
+        end
+        msolve(B) = o.oct ? (r = osparse_mldivide(sparse(-g1_static), B); r isa AbstractVector ? reshape(r, :, 1) : Matrix{Float64}(r)) :
+                            (-g1_static) \ B
+        d2ys = zeros(n, P, P)
+        if all(iszero, g2_static)
+            for j in 1:P
+                d2ys[:, :, j] = msolve(rpp_static[:, :, j])
             end
-            p23 = _sq(Matrix(transpose(h2)), dyy0ex0)
-            p1 = zeros(P, P)
-            for r in axes(g1pp, 1)
-                (Int(g1pp[r, 1]) == j && Int(g1pp[r, 2]) == i) && (p1[Int(g1pp[r, 3]), Int(g1pp[r, 4])] = g1pp[r, 5])
+        else
+            gam = zeros(n, P, P)
+            for j in 1:n
+                tmp = _sq(Matrix(transpose(g1p_static[j, :, :])), dys)
+                G2j = reshape(g2_static[j, :], n, n)
+                gam[j, :, :] = _sq(Matrix(transpose(_sq(G2j, dys))), dys) + tmp + Matrix(transpose(tmp))
             end
-            tmp = p1 + p23 + Matrix(transpose(p23)) + p4 + reshape(part5[i, :], P, P)
-            tmp = tmp[indpmodel, indpmodel]
-            any(!iszero, tmp) || continue
-            for c in 1:modparam_nbr, r in 1:c
-                tmp[r, c] != 0 && push!(get!(() -> Tuple{Int,Float64}[], d2g1_cols, (j, i)), (lin[r, c], tmp[r, c]))
+            for j in 1:P
+                d2ys[:, :, j] = msolve(rpp_static[:, :, j] + gam[:, :, j])
             end
         end
-    end
-    # find(d2g1_full): column-major, by modparam pair, then by (eq, col) = sub2ind([endo ny], eq, col)
-    ents = Tuple{Int,Int,Int,Float64}[]                          # (pair, rowlin, ...)
-    for ((j, i), lst) in d2g1_cols, (pl, v) in lst
-        push!(ents, (pl, (i - 1) * n + j, 0, v))
-    end
-    sort!(ents; by=e -> (e[1], e[2]))
-    for (pl, rl, _, v) in ents
-        ig2, ig1 = divrem(rl - 1, n) .+ (1, 1)
-        ip2, ip1 = divrem(pl - 1, modparam_nbr) .+ (1, 1)
-        push!(d2g1, (ig1, ig2, ip1, ip2, v))
+        any(isnan, d2ys) && throw(AnalyticDerivationError("the second derivative of the steady state is NaN (non-stationary variables are not supported)"))
+        # ---- dynamic: g2 (legacy, both triangles), g3 (legacy, unfolded), g1pp and g2p (legacy, symmetric entries appended)
+        y3n = repeat(ys, 3)
+        rows2, cols2, vals2 = dynamic_sparse_derivs(m, 2, y3n, x, params, ys)
+        g2 = zeros(n, ny * ny)
+        for k in eachindex(rows2)
+            l1, l2 = leg[cols2[k, 1]] - 1, leg[cols2[k, 2]] - 1
+            g2[rows2[k], l1*ny+l2+1] = vals2[k]
+            l1 != l2 && (g2[rows2[k], l2*ny+l1+1] = vals2[k])
+        end
+        g3 = _ad_dynamic_g3(m, y3n, x, params, ys, leg, ny)
+        g1pp_t = _ad_param_eval(m, :dynamic, "g1pp", y3n, x, params, ys)
+        g1pp = Matrix{Float64}(g1pp_t)
+        g1pp[:, 2] = [leg[Int(c)] for c in g1pp[:, 2]]
+        g1pp = vcat(g1pp, [g1pp[r, [1, 2, 4, 3, 5]]' for r in axes(g1pp, 1) if g1pp[r, 3] != g1pp[r, 4]]...)
+        g2p_t = _ad_param_eval(m, :dynamic, "g2p", y3n, x, params, ys)
+        g2p = Matrix{Float64}(g2p_t)
+        g2p[:, 2] = [leg[Int(c)] for c in g2p[:, 2]]
+        g2p[:, 3] = [leg[Int(c)] for c in g2p[:, 3]]
+        g2p = vcat(g2p, [g2p[r, [1, 3, 2, 4, 5]]' for r in axes(g2p, 1) if g2p[r, 2] != g2p[r, 3]]...)
+        Ivar = zeros(Int, yy0_nbr)
+        for c in 1:3, v in 1:n
+            lli[v, c] != 0 && (Ivar[lli[v, c]] = v)
+        end
+        dyy0ex0 = vcat(dys[Ivar, :], zeros(nexo, P))
+        # ---- d2g1 (Ratto and Iskrev 2012, formula 16): five parts
+        g3_tmp = reshape(g3, n * ny * ny, ny)
+        part4_left = _sq(g3_tmp, dyy0ex0)                            # (eq, l1, l2) x param
+        d2ysI = reshape(d2ys[Ivar, :, :], yy0_nbr, P * P)
+                d2g1_cols = Dict{Tuple{Int,Int},Vector{Tuple{Int,Float64}}}()     # (eq, col) -> [(linear modparam pair, value)]
+        lin = LinearIndices((modparam_nbr, modparam_nbr))
+        for j in 1:n
+            part5 = _sq(reshape(g2[j, :], ny, ny)[:, 1:yy0_nbr], d2ysI)          # ny x P^2
+            for i in 1:ny
+                rows4 = [(j - 1) + n * (i - 1) + n * ny * (k - 1) + 1 for k in 1:ny]
+                p4 = _sq(Matrix(transpose(part4_left[rows4, :])), dyy0ex0)
+                h2 = zeros(ny, P)
+                for r in axes(g2p, 1)
+                    (Int(g2p[r, 1]) == j && Int(g2p[r, 2]) == i) && (h2[Int(g2p[r, 3]), Int(g2p[r, 4])] = g2p[r, 5])
+                end
+                p23 = _sq(Matrix(transpose(h2)), dyy0ex0)
+                p1 = zeros(P, P)
+                for r in axes(g1pp, 1)
+                    (Int(g1pp[r, 1]) == j && Int(g1pp[r, 2]) == i) && (p1[Int(g1pp[r, 3]), Int(g1pp[r, 4])] = g1pp[r, 5])
+                end
+                tmp = p1 + p23 + Matrix(transpose(p23)) + p4 + reshape(part5[i, :], P, P)
+                tmp = tmp[indpmodel, indpmodel]
+                any(!iszero, tmp) || continue
+                for c in 1:modparam_nbr, r in 1:c
+                    tmp[r, c] != 0 && push!(get!(() -> Tuple{Int,Float64}[], d2g1_cols, (j, i)), (lin[r, c], tmp[r, c]))
+                end
+            end
+        end
+        # find(d2g1_full): column-major, by modparam pair, then by (eq, col) = sub2ind([endo ny], eq, col)
+        ents = Tuple{Int,Int,Int,Float64}[]                          # (pair, rowlin, ...)
+        for ((j, i), lst) in d2g1_cols, (pl, v) in lst
+            push!(ents, (pl, (i - 1) * n + j, 0, v))
+        end
+        sort!(ents; by=e -> (e[1], e[2]))
+        for (pl, rl, _, v) in ents
+            ig2, ig1 = divrem(rl - 1, n) .+ (1, 1)
+            ip2, ip1 = divrem(pl - 1, modparam_nbr) .+ (1, 1)
+            push!(d2g1, (ig1, ig2, ip1, ip2, v))
+        end
     end
     # ---- d2Sigma_e: (stderr x stderr) and (stderr x corr); then the upper-triangle pairs in (j, i <= j) order
     tp = totparam_nbr
@@ -1466,7 +1475,7 @@ function _ad_perturbation_params_derivs2(m::Model, ys, params, ghx, ghu, Sigma_e
             end
         end
     end
-    (d2Yss=d2ys[order_var, indpmodel, indpmodel], d2KalmanA=d2KalmanA, d2Om=d2Om, d2ys=d2ys, g2_static=g2_static, d2g1=d2g1, x2x=x2x)
+    (d2Yss=numerical === nothing ? d2ys[order_var, indpmodel, indpmodel] : numerical.d2Yss, d2KalmanA=d2KalmanA, d2Om=d2Om, d2ys=d2ys, g2_static=g2_static, d2g1=d2g1, x2x=x2x)
 end
 
 # ------------------------------------------------------------------------------------------ compute_analytic_derivation_info, full_Hess

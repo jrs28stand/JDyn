@@ -2552,7 +2552,7 @@ function _id_no_priors(m::Model)
 end
 
 "The `identification` statement: runs the analysis and writes `<fname>/identification/*_identif.mat` (nothing is changed in `oo_`)."
-function _identification_run!(m::Model, st; rng=nothing, warn=nothing, posterior=nothing, tex::Bool=false)
+function _identification_run!(m::Model, st; rng=nothing, warn=nothing, posterior=nothing, tex::Bool=false, figures=nothing)
     raw = Dict{String,Any}(string(k) => v for (k, v) in get_or(st, "options", Dict{String,Any}()))
     c = _id_context(m, raw; rng=rng, no_priors=_id_no_priors(m), posterior=posterior, tex=tex)
     out = _id_run(c)
@@ -2572,6 +2572,7 @@ function _identification_run!(m::Model, st; rng=nothing, warn=nothing, posterior
     for (k, f) in enumerate(out[:sto])
         _id_write_mat(dir, "$(name)_identif_$k.mat", f)
     end
+    figures === nothing || figures(c, out)
     out
 end
 
@@ -2598,6 +2599,7 @@ function _identification_statement!(ws, st, rng)
     end
     with_aim_solver(aim) do
         _identification_run!(m, st; rng=r, warn=msg -> warn_once(m, "identification: " * msg), tex=texon,
+                             figures=_figs_on(ws) ? (c, out) -> _id_emit_figures!(ws, c, out) : nothing,
                              posterior=(kind, est) -> _xparam_from_oo(ws, est, "posterior_", kind))
     end
     nothing
