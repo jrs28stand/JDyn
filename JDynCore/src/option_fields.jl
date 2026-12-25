@@ -24,7 +24,7 @@ const _OPTION_PARENTS = let s = Set{String}()
 end
 
 "Toolboxes whose commands JDyn refuses: their settings need no message."
-_toolbox_field(path) = first(split(path, '.')) in ("opt_gsa", "mom", "ms", "heterogeneity")
+_toolbox_field(path) = first(split(path, '.')) in ("mom", "ms", "heterogeneity")
 
 # Read by JDyn and not in Dynare's list (JDyn's own settings, and fields Dynare creates on the way).
 const _JDYN_FIELDS = Set(["replicate_dynare_bugs", "occbin.forecast.SHOCKS0", "occbin.forecast.frcst_regimes", "lmmcp.TolFun",
@@ -133,6 +133,7 @@ const UNREAD_OPTION_FIELDS = Dict{String,Tuple{Symbol,String}}(String(f) => (c, 
 "What becomes of `options_.<path> = value;`: `nothing` when JDyn acts on it, else `(class, reason)` (`:unknown`: nobody knows the field)."
 function classify_option_field(path::AbstractString)
     haskey(UNREAD_OPTION_FIELDS, path) && return UNREAD_OPTION_FIELDS[path]
+    startswith(path, "opt_gsa.") && return (:noeffect, "the sensitivity command puts its own options there (as Dynare's run.m)")
     (path in DYNARE_OPTION_FIELDS || path in _OPTION_PARENTS || path in _JDYN_FIELDS || _toolbox_field(path) ||
      any(p -> startswith(path, p), _JDYN_PREFIXES)) && return nothing
     # OccBin's options that Dynare reads without listing a default
