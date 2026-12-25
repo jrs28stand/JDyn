@@ -27,8 +27,8 @@ using JDyn: OPTION_SPECS, GRAMMAR_OPTIONS, UNIMPLEMENTED_STATEMENTS, classify_op
         @test classify_option("stoch_simul", "irf_opt.EM.tolf") === :harmless                 # no consumer in Dynare 7.2
         @test classify_option("sensitivity", "rmse") === :honoured
         @test classify_option("a_statement_without_a_table", "rmse") === nothing
-        msg = option_policy_message("identification", Dict{String,Any}("skewed_kalman.mvnlogcdf" => 1, "order" => 1))
-        @test msg !== nothing && occursin("skewed_kalman.mvnlogcdf", msg) && !occursin("order (", msg)
+        msg = option_policy_message("sensitivity", Dict{String,Any}("skewed_kalman.mvnlogcdf" => 1, "rmse" => 1))
+        @test msg !== nothing && occursin("skewed_kalman.mvnlogcdf", msg) && !occursin("rmse (", msg)
     end
     @testset "value-aware options" begin
         ok = Dict{String,Any}("dr_cycle_reduction" => "true", "dr_cycle_reduction_tol" => "1e-7", "dr_cycle_reduction_maxiter" => 300,
