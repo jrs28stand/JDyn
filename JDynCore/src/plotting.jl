@@ -85,7 +85,7 @@ Dynare's `stoch_simul` does. Defaults come from the model's `stoch_simul` option
 are Dynare's generalised IRFs (simulation averages with `replic` replications; pass `rng` to fix the draws).
 """
 function irf_figures(m, sol=first_order(m); var_list=nothing, shocks=nothing, periods=nothing, threshold=nothing,
-                     relative=nothing, order=nothing, pruning=nothing, drop=nothing, replic=nothing, rng=nothing)
+                     relative=nothing, order=nothing, pruning=nothing, drop=nothing, replic=nothing, rng=nothing, responses=nothing)
     o = _stoch_simul_options(m)
     ord = order === nothing ? (try Int(_opt(o, "order", 1)) catch; 1 end) : Int(order)
     pruning = pruning === nothing ? _truthy(_opt(o, "pruning", false)) : pruning
@@ -114,7 +114,9 @@ function irf_figures(m, sol=first_order(m); var_list=nothing, shocks=nothing, pe
             push!(skipped_shocks, sname)
             continue
         end
-        if ord == 1
+        if responses !== nothing                       # given (stoch_simul(partial_information)): periods x endo
+            y = responses[i]
+        elseif ord == 1
             y = irf(sol, L[:, i]; periods=periods)     # periods x endo
             relative && (y = 100 .* y ./ L[i, i])
         else                                           # generalised IRFs from simulations (Dynare's irf.m at order > 1)

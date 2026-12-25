@@ -402,6 +402,8 @@ First-order solution at the steady state (computed unless `ys` is given). `qz_cr
 """
 first_order(m::Model; ys=nothing, params=nothing, qz_criterium=nothing, loglinear=nothing, store_hold::Bool=true, reduction=:ambient, aim=:auto) =
     _first_order(m, ys, params, qz_criterium, loglinear, store_hold, reduction, aim)::FirstOrderSolution
+"Whether the run knows about partial information: the commands of dynare() do, and say themselves what they do with it."
+_model_pinfo_known(m::Model) = m.session !== nothing || haskey(m.cache, :dynare_driver)
 # one compiled body for every combination of keywords and types (a second of compilation each otherwise)
 function _first_order(m::Model, @nospecialize(ys), @nospecialize(params), @nospecialize(qz_criterium), @nospecialize(loglinear), store_hold::Bool,
                       @nospecialize(reduction), @nospecialize(aim))
@@ -421,7 +423,9 @@ function _first_order(m::Model, @nospecialize(ys), @nospecialize(params), @nospe
     # for a "dr" key that the JSON never has, so it missed them). The solution is the same up to the
     # solver's tolerance, except for partial_information, which solves a different problem.
     # (dr=cycle_reduction / logarithmic_reduction are honoured by stoch_simul through `reduction=`; other callers solve with QZ)
-    for key in ("partial_information", "dr", "sylvester", "sylvester_fixed_point_tol")
+    get(so, "partial_information", false) !== false && !_model_pinfo_known(m) &&
+        warn_once(m, "the .mod file sets partial_information: this function solves the model under full information; stoch_simul of dynare() gives the solution under partial information")
+    for key in ("dr", "sylvester", "sylvester_fixed_point_tol")
         (haskey(so, key) && so[key] !== false) && warn_once(m, "the .mod file sets $key: JDyn always uses its QZ-based solver")
     end
     if ys === nothing

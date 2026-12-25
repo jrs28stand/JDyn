@@ -96,6 +96,10 @@ _promote!("estimation", ["fast_kalman_filter", "conditional_likelihood.status", 
                          "lyapunov_db", "lyapunov_srs", "lyapunov_doubling_tol", "lyapunov_fp", "lyapunov_fixed_point_tol", "mh_initialize_from_previous_mcmc.status",
                          "mh_initialize_from_previous_mcmc.directory", "mh_initialize_from_previous_mcmc.record", "mh_initialize_from_previous_mcmc.prior",
                          "estimate_initial_states_endogenous_prior", "dirname", "huge_number", "noconstant"])
+# partial_information (src/results_pinfo.jl): stoch_simul and what ends in one; estimation(partial_information) only leaves out the classical smoother
+for st in ("stoch_simul", "osr", "ramsey_policy", "estimation")
+    _promote!(st, ["partial_information"])
+end
 # kalman_algo=5 (src/skewed_kalman.jl)
 for st in ("estimation", "calib_smoother", "shock_decomposition")
     _promote!(st, ["skewed_kalman.prune_tol", "skewed_kalman.mvnlogcdf", "skewed_kalman.rank_deficiency_transform"])

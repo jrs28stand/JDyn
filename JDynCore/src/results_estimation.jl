@@ -646,7 +646,12 @@ function _estimation!(ws::DynareWorkspace, st, var_list, data, seed, options)
     early_return = (_optf(ws, "mode_compute", 4.0) == 0 && isempty(string(_optf(ws, "mode_file", ""))) && _opti(ws, "order", 1) == 1) ||
                    _opti(ws, "order", 1) > 1        # with a particle filter dynare_estimation_1.m returns before the reset too
     result = _with_options(ws, _SOLVE_KINDS) do
+        if _optb(ws, "partial_information", false)
+            warn_once(m, "estimation(partial_information): Dynare 7.2 computes the likelihood of the model under full information; the option only turns the classical smoother off. JDyn does the same")
+            _opti(ws, "forecast", 0) > 0 && _opti(ws, "mh_replic", 20000) == 0 && throw(EstimationError("estimation: forecast without the classical smoother (partial_information)"))
+        end
         kw = _estimation_kwargs(ws, keys(options))
+        delete!(kw, :partial_information)
         _check_skewed_command(ws)                      # src/results_skew.jl
         est = Estimation(m; data=data, statement=0, kw...)
         _attach_prior_restrictions!(ws, est)          # <fname>_prior_restrictions.m (dynare_estimation_init.m)
@@ -734,7 +739,7 @@ function _estimation!(ws::DynareWorkspace, st, var_list, data, seed, options)
                 # dynare_estimation_1.m: the frequentist smoother runs at the posterior mean (get_posterior_parameters('mean'), also
                 # after an SMC sampler) unless the Bayesian smoother ran over the draws (smoother with mh_replic > 0 or load_mh_file:
                 # the test is the same for SMC, whose mh_replic keeps its default 20000); none with a particle filter
-                post !== nothing && _optb(ws, "frequentist_smoother", true) && !haskey(o, "nl") && !(smoother_flag && (o["mh_replic"] > 0 || load_mh)) &&
+                post !== nothing && _optb(ws, "frequentist_smoother", true) && !_optb(ws, "partial_information", false) && !haskey(o, "nl") && !(smoother_flag && (o["mh_replic"] > 0 || load_mh)) &&
                     (smooth_at = theta)
             elseif nl_mc0
                 # dynare_estimation_1.m: oo_.posterior.optimization.mode = xparam1 (no fval, no Hessian: log_density and Variance stay empty),
@@ -828,7 +833,7 @@ function _estimation!(ws::DynareWorkspace, st, var_list, data, seed, options)
             end
             # the frequentist smoother runs at the mode / posterior mean unless a Bayesian smoother was asked for
             # (Dynare skips it when the Bayesian smoother ran over the posterior draws)
-            _optb(ws, "frequentist_smoother", true) && !haskey(o, "nl") && !(smoother_flag && mcmc_wanted) && (smooth_at = theta)     # no smoother with a particle filter
+            _optb(ws, "frequentist_smoother", true) && !_optb(ws, "partial_information", false) && !haskey(o, "nl") && !(smoother_flag && mcmc_wanted) && (smooth_at = theta)     # no smoother with a particle filter
         end
         res = nothing
         if smooth_at !== nothing

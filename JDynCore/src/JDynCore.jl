@@ -141,6 +141,8 @@ include("sobol.jl")
 include("occbin_forecast.jl")
 include("results.jl")
 include("results_policy.jl")
+include("partial_info.jl")           # stoch_simul(partial_information): the numbers (port of pydyn/partial_info.py)
+include("results_pinfo.jl")          # ... and the command
 include("results_skew.jl")           # skewed shocks: M_.csn, set_shock_skew_value, the csn_* functions
 include("pf_functions.jl")
 include("results_parity2.jl")

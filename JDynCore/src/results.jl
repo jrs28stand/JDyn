@@ -503,7 +503,8 @@ function stoch_simul!(ws::DynareWorkspace, var_list=String[]; shocks=nothing, rn
     m, oo = _sync_model!(ws), ws.oo_
     _take_options!(ws, options)
     flag0 = _getpath(ws.options_, "logged_steady_state", 0.0)
-    _undo_logged_ss!(ws)                                   # before `_with_options` takes the starting values
+    # before `_with_options` takes the starting values (stoch_simul.m skips it with partial_information, `pinfo-loglinear`)
+    _optb(ws, "partial_information", false) && _optb(ws, "replicate_dynare_bugs", false) || _undo_logged_ss!(ws)
     _with_options(ws, _SOLVE_KINDS) do
         try
             _stoch_simul(ws, m, oo, var_list, shocks, rng)
@@ -699,6 +700,11 @@ function _stoch_simul(ws, m, oo, var_list, shocks, rng)
         order = 1
     end
     pruning = _optb(ws, "pruning", false)
+    partial = _optb(ws, "partial_information", false)
+    if partial && order != 1
+        warn_once(m, "stoch_simul:: forcing order=1 since you are using partial_information")
+        order = 1
+    end
     order > 1 && m.max_deriv_order < order && throw(ModelError("stoch_simul(order=$order) needs derivatives of order $order: run dynare(...; output=\"$(order == 2 ? "second" : order == 3 ? "third" : "third")\") (orders above 3 come from the .mod file's own order option)"))
     solved = pop!(ws.state, :solved_dr, nothing)        # discretionary_policy: the rules are not the perturbation solution
     # stoch_simul.m: oo_.exo_simul is filled with the exogenous steady state over max(periods,1) + lags + leads before anything is solved
@@ -707,6 +713,14 @@ function _stoch_simul(ws, m, oo, var_list, shocks, rng)
         oo.exo_simul = repeat(permutedims(Float64.(exo_steady(m))), nper, 1)
     end
     _check_model(ws)
+    if partial
+        solved === nothing || _pinfo_stop("discretionary_policy has no solution under partial information (Dynare 7.2 stops: it gives the solver the model without an equation for the policy instrument)")
+        vl = isempty(var_list) ? orig_endo_names(m) : unique(String.(collect(var_list)))
+        for v in vl; haskey(m.ie, v) || throw(ModelError("stoch_simul: $v isn't an endogenous variable")); end
+        oo.var_list = _cellcol(vl)
+        return _stoch_simul_partial!(ws, vl)                  # src/results_pinfo.jl
+    end
+    delete!(ws.state, :pinfo_irf)
     _undo_logged_ss!(ws)                       # "if options_.logged_steady_state: undo this"
     kos = _optb(ws, "k_order_solver", false)       # Dynare solves with the k-order library (g_0 ... g_k, no gx or Gy)
     if solved === nothing && _optb(ws, "aim_solver", false)
