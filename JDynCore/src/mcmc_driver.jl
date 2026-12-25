@@ -99,6 +99,49 @@ function _rotated_init_draws!(istates, logpost, x, lp, nev, slb, sub, r, rejpost
 end
 
 """
+The number of threads that run the chains side by side (1: one after the other). Every chain has its own random numbers, so the draws are the same
+bit for bit; the condition is that an evaluation of the likelihood leaves nothing behind for the next one (`parallel_objections`), and the
+default arithmetic (Octave mode replays Dynare, which runs the chains one after the other). The environment variable `JDYN_PARALLEL=0` keeps
+the chains in one thread.
+"""
+function _chain_threads(est::Estimation, nblocks::Int, replic::Int)
+    (nblocks < 2 || replic < 1 || octave_exact() || get(ENV, "JDYN_PARALLEL", "1") == "0") && return 1
+    isempty(parallel_objections(est)) || return 1
+    if Threads.nthreads() < 2
+        nblocks * replic >= 20_000 && Sys.CPU_THREADS > 1 &&
+            @info "The $nblocks chains run one after the other, because Julia was started with one thread. Started with `julia -t auto` (or JULIA_NUM_THREADS=auto) they run side by side, with the same draws."
+        return 1
+    end
+    Threads.threadid() == 1 ? min(nblocks, Threads.nthreads()) : 1
+end
+
+"""
+Run `job(j, worker)` for the chains `j`, spread over `threads` threads; `make(e)` gives a thread's worker for its own copy `e` of the estimation
+(the first one keeps `est`). `x_warm`: a point at which each copy is evaluated once before, so that what is filled at the first use is there
+when the threads start. The error of the first chain that fails is thrown.
+"""
+function _parallel_chains(job, est::Estimation, nblocks::Int, threads::Int, make, x_warm::Vector{Float64})
+    workers = Any[make(k == 1 ? est : deepcopy(est)) for k in 1:threads]
+    with_logger(NullLogger()) do
+        for w in workers; w[2](x_warm); end
+    end
+    errs = Vector{Any}(nothing, nblocks)
+    Threads.@threads :static for k in 1:Threads.nthreads()
+        for j in k:threads:nblocks
+            k <= threads || break
+            try
+                job(j, workers[k])
+            catch e
+                errs[j] = e
+            end
+        end
+    end
+    for e in errs
+        e === nothing || throw(e)
+    end
+end
+
+"""
     sample_mcmc(est; method, replic, nblocks, mode, cov, jscale, seed, x0, drop, init_scale_factor, jumping_covariance, previous,
                 rng, sampler_options, tune_jscale, tune_guess, sampler_bounds, kernel_bounds, rotation, modes) -> MCMCResult
 
@@ -167,15 +210,18 @@ function sample_mcmc(est::Estimation; method=nothing, replic=nothing, nblocks=no
         # M_.endo_initial_state.values, which only dynare_estimation_init.m creates
         throw(EstimationError("structure has no member 'values' (get_init_state.m: draw_init_state_from_smoother / draw_init_state_with_rotated_slice need estimate_initial_states_endogenous_prior)"))
     end
-    logpost(x) = try
-        Float64(log_posterior(est, x; bounds=(mlb, mub)))
-    catch
+    logpost_of(e) = x -> try
+        Float64(log_posterior(e, x; bounds=(mlb, mub)))
+    catch err
+        err isa InterruptException && rethrow()
         -Inf
     end
+    logpost = logpost_of(est)
     # slice: fast_likelihood_evaluation_for_rejection (rejection_objective_function.m)
-    rejpost = (method == SLICE && _est_flag(get(opts, "fast_likelihood_evaluation_for_rejection", false))) ? ((x, thr) -> try
-        Float64(rejection_log_posterior(est, x, thr; bounds=(mlb, mub)))
-    catch
+    rejpost_of(e) = (method == SLICE && _est_flag(get(opts, "fast_likelihood_evaluation_for_rejection", false))) ? ((x, thr) -> try
+        Float64(rejection_log_posterior(e, x, thr; bounds=(mlb, mub)))
+    catch err
+        err isa InterruptException && rethrow()
         -Inf
     end) : nothing
     rej_pen = Float64(get(opts, "fast_likelihood_evaluation_for_rejection_penalty", 10.0))
@@ -379,12 +425,10 @@ function sample_mcmc(est::Estimation; method=nothing, replic=nothing, nblocks=no
     # each hold the states at their end: src/mh_session.jl); a vector for all chains or one vector per chain
     snaps = snapshots === nothing ? nothing : (eltype(snapshots) <: Integer ? [Int.(snapshots) for _ in 1:nblocks] : [Int.(s) for s in snapshots])
     snapshot_states = snaps === nothing ? nothing : [ChainSeeds[] for _ in 1:nblocks]
-    try
-    for j in 1:nblocks
+    function run_chain(j, est, logpost, rejpost)
+        # nothing of a chain may be shared with the enclosing function: chains can run in several threads
+        local r, x, lp, pdraw, a, ne, Vm, nev, nev2, nfe, center, par, lpp, ratio, qo, qn
         r = chain_rng[j]
-        # Dynare's chains draw from the global stream, which a likelihood evaluation also uses (nonlinear_filter_initialization=2 simulates
-        # the initial state distribution from it): the evaluations inside the chain use the chain's generator
-        kind == :octave && (NL_ACTIVE_STREAM[] = r)
         x = copy(starts[j, :]); lp = lp0[j]
         # Dynare's draws (prior_draw.m: gamrnd/betarnd through randg, replayed from a recording) on Octave's stream
         pdraw = () -> (kind == :octave ? prior_draw_dynare : prior_draw)(est.prior, mlb, mub, r)
@@ -435,8 +479,20 @@ function sample_mcmc(est::Estimation; method=nothing, replic=nothing, nblocks=no
             snapshot_states === nothing || push!(snapshot_states[j], seeds_of(r))
         end
     end
-    finally
-        NL_ACTIVE_STREAM[] = nothing
+    threads = istates === nothing ? _chain_threads(est, nblocks, replic) : 1
+    if threads > 1
+        _parallel_chains((j, w) -> run_chain(j, w...), est, nblocks, threads, e -> (e, logpost_of(e), rejpost_of(e)), starts[1, :])
+    else
+        try
+            for j in 1:nblocks
+                # Dynare's chains draw from the global stream, which a likelihood evaluation also uses (nonlinear_filter_initialization=2 simulates
+                # the initial state distribution from it): the evaluations inside the chain use the chain's generator
+                kind == :octave && (NL_ACTIVE_STREAM[] = chain_rng[j])
+                run_chain(j, est, logpost, rejpost_of(est))
+            end
+        finally
+            NL_ACTIVE_STREAM[] = nothing
+        end
     end
     info = Dict{Symbol,Any}(:method => method, :jscale => base, :jscale_vector => Float64.(js), :sampler_options => opts,
                             :feval => vec(sum(neval; dims=2)) ./ max(replic, 1), :new_draws => replic,

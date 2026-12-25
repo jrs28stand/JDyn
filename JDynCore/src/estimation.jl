@@ -2066,7 +2066,8 @@ function model_parallel_objections(m::Model)
     is_ramsey(m) && push!(r, "a Ramsey planner model")
     isdefined(m.fns.mod, :_EXT) && push!(r, "external functions")
     ssm_pure = m.steady_state_model === nothing ||
-        (m.ssm_compiled_ok && m.fns.steady_state !== nothing && !_ssm_assigns_params(m) && !_ssm_multi_output(m))
+        (m.ssm_compiled_ok && m.fns.steady_state !== nothing && !_ssm_multi_output(m) &&
+         (!_ssm_assigns_params(m) || _ssm_same(m, m.params, zeros(m.n_exo))))
     (m.steady_state_fn !== nothing || m.steady_state_file !== nothing || !ssm_pure || !isempty(m.matlab_functions)) &&
         push!(r, "steady-state or MATLAB function code that is not known to be reentrant")
     !isempty(m.occbin_constraints) && push!(r, "OccBin (the regime guess carries over)")

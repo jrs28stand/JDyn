@@ -220,45 +220,29 @@ function _seqsum2(M::AbstractMatrix)
 end
 
 """
-Default arithmetic: `(log det F, true)` with the inverse of the positive definite `F` (its lower triangle) in `iF`, from a Cholesky factorisation without allocations (`L`
-is a work matrix); `(0.0, false)` when F is not positive definite or its reciprocal condition number (1-norm, from the inverse itself) is below
-`kalman_tol`: `_forecast_error_inverse` then decides as Dynare does.
+Default arithmetic: `(log det F, true)` for the positive definite `F` (its lower triangle counts), with `U = inv(chol F)'` (upper triangular, `F = L L'`) and
+`iF = U U'`; `(0.0, false)` when F is not positive definite or its reciprocal condition number (1-norm, from the inverse itself) is below `kalman_tol`:
+`_forecast_error_inverse` then decides as Dynare does. All are padded matrices (tiles.jl); `L` is a work matrix, `E` the identity.
 """
-function _forecast_error_inverse!(iF::Matrix{Float64}, L::Matrix{Float64}, F::Matrix{Float64}, kalman_tol::Float64, n::Int=size(F, 1))
+function _forecast_error_inverse!(iF::Matrix{Float64}, U::Matrix{Float64}, L::Matrix{Float64}, F::Matrix{Float64}, E::Matrix{Float64}, kalman_tol::Float64, n::Int)
     d = 1.0
+    M = _pad8(n)
     @inbounds begin
         for j in 1:n
             s = F[j, j]
             for k in 1:j-1; s -= L[j, k]^2; end
             (s > 0 && s < Inf) || return 0.0, false
             d *= s
-            c = sqrt(s); L[j, j] = c
-            for i in j+1:n
-                t = F[i, j]
-                for k in 1:j-1; t -= L[i, k] * L[j, k]; end
-                L[i, j] = t / c
-            end
+            r = 1.0 / sqrt(s)
+            _elimination_column!(L, F, L, j, r, M)
+            _elimination_column!(U, E, L, j, r, M)        # row j of inv(L), as the column j of U
         end
-        # L := inv(L), then iF = L' L
-        for j in 1:n
-            L[j, j] = 1.0 / L[j, j]
-            for i in j+1:n
-                t = 0.0
-                for k in j:i-1; t -= L[i, k] * L[k, j]; end
-                L[i, j] = t / L[i, i]
-            end
-        end
+        fill!(iF, 0.0)
+        _tmul!(iF, U, U, n, n, n, 1.0, true, false)
         a = b = 0.0
         for j in 1:n
-            for i in 1:j
-                t = 0.0
-                for k in j:n; t += L[k, i] * L[k, j]; end
-                iF[i, j] = iF[j, i] = t
-            end
-        end
-        for j in 1:n
             sa = sb = 0.0
-            for i in 1:n; sa += abs(F[i, j]); sb += abs(iF[i, j]); end
+            @simd for i in 1:n; sa += abs(F[i, j]); sb += abs(iF[i, j]); end
             a = max(a, sa); b = max(b, sb)
         end
         (d > 0 && d < Inf && 1.0 / (a * b) >= kalman_tol) || return 0.0, false
@@ -336,30 +320,40 @@ function _kalman_filter_work(Y::Matrix{Float64}, a::Vector{Float64}, P::Matrix{F
     mm = size(T, 1)
     st = Int[j for j in 1:mm if any(!iszero, view(T, :, j))]
     ns = length(st)
-    Ts = T[:, st]
-    new() = Matrix{Float64}(undef, mm, mm)
-    F, L, iF = (Matrix{Float64}(undef, pp, pp) for _ in 1:3)
-    Pz, K, oldK, Ks = (Matrix{Float64}(undef, mm, pp) for _ in 1:4)
-    Pr, W = Matrix{Float64}(undef, ns, pp), Matrix{Float64}(undef, ns, pp)
-    X, Y1, Pn = Matrix{Float64}(undef, ns, ns), Matrix{Float64}(undef, mm, ns), new()
-    v, as = Vector{Float64}(undef, pp), Vector{Float64}(undef, ns)
+    Ts = _padded(T[:, st])
+    F, L, iF, U, E = (_padded(pp, pp) for _ in 1:5)
+    for j in 1:pp; E[j, j] = 1.0; end
+    Pz, W, K, oldK = (_padded(mm, pp) for _ in 1:4)
+    Ws, Ks = (_padded(ns, pp) for _ in 1:2)
+    X, Y1 = _padded(ns, ns), _padded(mm, ns)
+    Q0 = _padded(QQ)
+    @inbounds for j in 1:mm, i in 1:j; Q0[i, j] = 0.5 * (QQ[i, j] + QQ[j, i]); end
+    v, as, ac = zeros(pp), zeros(_pad8(ns)), zeros(_pad8(mm))
     lik = zeros(smpl)
     all_obs = collect(1:pp)
-    if data_index !== nothing
+    P = _padded(P)
+    if data_index !== nothing                             # the lower triangle counts there; below, only the upper one of P is kept
         @inbounds for j in 1:mm, i in 1:j-1; P[i, j] = P[j, i]; end
     end
+    @inbounds for i in 1:mm; ac[i] = a[i]; end
     log_dF = 0.0
     p = pp
-    nK = 0                                                # length of the last gain (0: none)
+    nK = 0                                                # number of columns of the last gain (0: none)
     notsteady = true
     t = 1
     @inbounds while notsteady && t <= smpl
         d = data_index === nothing ? all_obs : convert(Vector{Int}, data_index[t])::Vector{Int}
         p = length(d)
+        for i in 1:ns; as[i] = ac[st[i]]; end
         if p > 0
-            for i in 1:p; v[i] = Y[d[i], t] - a[z[d[i]]]; end
-            for j in 1:p, i in 1:p; F[i, j] = P[z[d[i]], z[d[j]]] + H[d[i], d[j]]; end
-            log_dF, ok = _forecast_error_inverse!(iF, L, F, kalman_tol, p)
+            for j in 1:p
+                c = z[d[j]]
+                v[j] = Y[d[j], t] - ac[c]
+                for i in 1:c; Pz[i, j] = P[i, c]; end
+                for i in c+1:mm; Pz[i, j] = P[c, i]; end
+            end
+            for j in 1:p, i in 1:p; F[i, j] = Pz[z[d[i]], j] + H[d[i], d[j]]; end
+            log_dF, ok = _forecast_error_inverse!(iF, U, L, F, E, kalman_tol, p)
             ok || return nothing
             q = 0.0
             for j in 1:p
@@ -368,62 +362,46 @@ function _kalman_filter_work(Y::Matrix{Float64}, a::Vector{Float64}, P::Matrix{F
                 q += s * v[j]
             end
             lik[t] = log_dF + q + p * LOG2PI
+            # P - W W' with W = P[:, z] inv(chol F)': where F is badly conditioned this is 10 to 500 times more accurate than P - K P[z, :] (pydyn's finding)
+            fill!(W, 0.0)
+            _tmul!(W, Pz, U, mm, p, p, 1.0, false, false)
+            fill!(K, 0.0)
+            _tmul!(K, W, U, mm, p, p, 1.0, true, false)
             for j in 1:p
-                c = z[d[j]]
-                @simd for i in 1:mm; Pz[i, j] = P[i, c]; end
-                for i in 1:ns; Pr[i, j] = P[st[i], c]; end
+                u = v[j]
+                for i in 1:ns; Ws[i, j] = W[st[i], j]; Ks[i, j] = K[st[i], j]; end
+                @simd for i in 1:ns; as[i] += Ks[i, j] * u; end
             end
-            _smul!(K, Pz, iF, mm, p, p)
-            for j in 1:p, i in 1:ns; Ks[i, j] = K[st[i], j]; end
-            # P - W' W with W = inv(chol F) P[z, :]: where F is badly conditioned this is 10 to 500 times more accurate than P - K P[z, :] (pydyn's finding)
-            for i in 1:p                                      # W transposed, one column an observed variable
-                l = L[i, 1]
-                @simd for j in 1:ns; W[j, i] = l * Pr[j, 1]; end
-                for k in 2:i
-                    l = L[i, k]
-                    @simd for j in 1:ns; W[j, i] += l * Pr[j, k]; end
-                end
-            end
-            for j in 1:ns
-                c = st[j]
-                for i in 1:j; X[i, j] = P[st[i], c]; end
-            end
-            for k in 1:p, j in 1:ns
-                w = W[j, k]
-                @simd for i in 1:j; X[i, j] -= W[i, k] * w; end
-            end
-            for j in 1:ns, i in 1:j-1; X[j, i] = X[i, j]; end
-            for i in 1:ns; as[i] = a[st[i]]; end
-            for j in 1:p, i in 1:ns; as[i] += Ks[i, j] * v[j]; end
-        else
-            for j in 1:ns, i in 1:ns; X[i, j] = P[st[i], st[j]]; end
-            for i in 1:ns; as[i] = a[st[i]]; end
         end
-        _smul!(Y1, Ts, X, mm, ns, ns)
-        _smul!(Pn, Y1, Ts, mm, ns, mm, true)
-        for j in 1:mm, i in 1:j                           # kept symmetric: with a unit root the difference of P and P' would grow
-            P[i, j] = P[j, i] = 0.5 * (Pn[i, j] + Pn[j, i]) + QQ[i, j]
-        end
-        fill!(a, 0.0)
         for j in 1:ns
-            c = as[j]
-            @simd for i in 1:mm; a[i] += Ts[i, j] * c; end
+            c = st[j]
+            for i in 1:j; X[i, j] = P[st[i], c]; end
         end
+        p > 0 && _tmul!(X, Ws, Ws, ns, p, ns, -1.0, true, true)
+        _mirror!(X, ns)
+        fill!(Y1, 0.0)
+        _tmul!(Y1, Ts, X, mm, ns, ns, 1.0, false, false)
+        copyto!(P, Q0)
+        _tmul!(P, Y1, Ts, mm, ns, mm, 1.0, true, true)
+        _tmulv!(ac, Ts, as, ns)
         if p > 0 && (data_index === nothing || t >= no_more_missing)
-            if nK == mm * p
+            if nK == p
                 mx = 0.0
-                for i in 1:nK; mx = max(mx, abs(K[i] - oldK[i])); end
+                for j in 1:p, i in 1:mm
+                    e = abs(K[i, j] - oldK[i, j])
+                    e > riccati_tol && (mx = e; break)
+                end
                 notsteady = mx > riccati_tol
             end
-            nK = mm * p
-            copyto!(oldK, 1, K, 1, nK)
+            nK = p
+            K, oldK = oldK, K
         end
         t += 1
     end
     t1 = t - 1
     @inbounds for s in 1:t1; lik[s] *= 0.5; end
     @inbounds for s in t:smpl                             # steady-state gain
-        for i in 1:pp; v[i] = Y[i, s] - a[z[i]]; end
+        for i in 1:pp; v[i] = Y[i, s] - ac[z[i]]; end
         q = 0.0
         for j in 1:pp
             w = 0.0
@@ -431,13 +409,12 @@ function _kalman_filter_work(Y::Matrix{Float64}, a::Vector{Float64}, P::Matrix{F
             q += w * v[j]
         end
         lik[s] = 0.5 * (q + log_dF + pp * LOG2PI)
-        for i in 1:ns; as[i] = a[st[i]]; end
-        for j in 1:pp, i in 1:ns; as[i] += Ks[i, j] * v[j]; end
-        fill!(a, 0.0)
-        for j in 1:ns
-            c = as[j]
-            @simd for i in 1:mm; a[i] += Ts[i, j] * c; end
+        for i in 1:ns; as[i] = ac[st[i]]; end
+        for j in 1:pp
+            u = v[j]
+            @simd for i in 1:ns; as[i] += Ks[i, j] * u; end
         end
+        _tmulv!(ac, Ts, as, ns)
     end
     start = presample > diffuse_periods ? presample - diffuse_periods : 0
     _seqsum(@view lik[start+1:end]), lik

@@ -47,9 +47,10 @@ only uses model symbols and Julia-known functions, otherwise interpreted. May up
 (returns copies). As in Dynare, variables the block does not set keep their initval (default 0).
 """
 function _from_steady_state_model(m::Model, params::Vector{Float64}, x::Vector{Float64})
+    p0 = params
     params = copy(params)
     y = _initval_vector(m)
-    if m.ssm_compiled_ok && m.fns.steady_state !== nothing && !_ssm_assigns_params(m) && !_ssm_multi_output(m)
+    if m.ssm_compiled_ok && m.fns.steady_state !== nothing && !_ssm_multi_output(m) && (!_ssm_assigns_params(m) || _ssm_switch!(m, p0, x))
         try
             Base.invokelatest(m.fns.steady_state, y, copy(x), params)
             return y, params
@@ -58,9 +59,9 @@ function _from_steady_state_model(m::Model, params::Vector{Float64}, x::Vector{F
                 # a name the bare steady-state module does not have (a MATLAB helper with several outputs, a function
                 # JDyn does not know, exit(...)): interpreted, where it is resolved or refused
                 m.ssm_compiled_ok = false
-                y = _initval_vector(m)
+                y = _initval_vector(m); params = copy(p0)
             elseif e isa DomainError || e isa Unsupported || e isa MatlabError
-                y = _initval_vector(m)               # complex value or unsupported case: let the interpreter decide
+                y = _initval_vector(m); params = copy(p0)      # complex value or unsupported case: let the interpreter decide
             else
                 rethrow()
             end
@@ -71,6 +72,32 @@ end
 
 _ssm_assigns_params(m::Model) = get!(m.cache, :ssm_params) do
     any(lhs -> (lhs isa String ? haskey(m.ip, lhs) : any(n -> haskey(m.ip, n), lhs)), first.(m.steady_state_model))
+end
+const SSM_CALLS = Ref(300)
+"""
+A block that sets parameters is interpreted (compiling its function would cost the first call more than it saves) until it has run `SSM_CALLS[]` times,
+in an estimation say. Then the compiled function takes over, if it gives the interpreter's numbers bit for bit at this point.
+"""
+function _ssm_switch!(m::Model, params, x)
+    n = get(m.cache, :ssm_calls, 0)::Int
+    n < 0 && return n == -1
+    n < SSM_CALLS[] && (m.cache[:ssm_calls] = n + 1; return false)
+    same = _ssm_same(m, params, x)
+    m.cache[:ssm_calls] = same ? -1 : -2
+    same
+end
+"Whether the compiled steady_state_model gives the interpreter's numbers at `params` (so it calls nothing but functions JDyn knows)."
+function _ssm_same(m::Model, params, x)
+    m.ssm_compiled_ok && m.fns.steady_state !== nothing && !_ssm_multi_output(m) || return false
+    try
+        y, p = _initval_vector(m), copy(params)
+        Base.invokelatest(m.fns.steady_state, y, copy(x), p)
+        yi, pi_ = _from_steady_state_model_interpreted(m, copy(params), x, _initval_vector(m))
+        isequal(y, yi) && isequal(p, pi_)
+    catch e
+        e isa InterruptException && rethrow()
+        false
+    end
 end
 _ssm_multi_output(m::Model) = get!(m.cache, :ssm_multi) do
     any(lhs -> !(lhs isa String), first.(m.steady_state_model))

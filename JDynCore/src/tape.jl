@@ -250,14 +250,17 @@ function _tape_run(f::ModelFunction, T::_TV, out::_TV, y::_TV, x::_TV, p::_TV, s
     true
 end
 
+const _NATIVE_LOCK = ReentrantLock()
 "The compiled function."
 function _native!(f::ModelFunction)
     f.native === nothing || return f.native::Function
-    f.first === nothing || _native!(f.first::ModelFunction)
-    if !Base.invokelatest(isdefined, f.mod, f.name)
-        Core.eval(f.mod, f.ex)
+    lock(_NATIVE_LOCK) do                                  # chains in several threads reach the count of calls together
+        f.first === nothing || _native!(f.first::ModelFunction)
+        if !Base.invokelatest(isdefined, f.mod, f.name)
+            Core.eval(f.mod, f.ex)
+        end
+        f.native = Base.invokelatest(getfield, f.mod, f.name)::Function
     end
-    f.native = Base.invokelatest(getfield, f.mod, f.name)::Function
 end
 "The function to call in a loop: the compiled one if there is one."
 _direct(f::ModelFunction) = f.native === nothing ? f : f.native::Function

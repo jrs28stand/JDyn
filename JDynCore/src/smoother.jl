@@ -241,16 +241,73 @@ struct _SmootherWork
     A::Matrix{Float64}; B::Matrix{Float64}; x::Vector{Float64}; w::Vector{Float64}
     sc::Vector{Int}; Tk::Matrix{Float64}; Tkt::Matrix{Float64}; U::Matrix{Float64}; TU::Matrix{Float64}; xs::Vector{Float64}
     PZI::Vector{Matrix{Float64}}                                 # P Z' iF of each period
+    z::Vector{Int}                                               # Z y = y[z]; empty when Z does more than select variables
+    M::Vector{Matrix{Float64}}                                   # padded matrices of `_smoother_forward_tiles!`
 end
-function _SmootherWork(T::Matrix{Float64}, smpl::Int)
-    mm = size(T, 1)
+function _SmootherWork(T::Matrix{Float64}, smpl::Int, Z::Matrix{Float64})
+    mm, pp = size(T, 1), size(Z, 1)
     sc = findall(j -> any(!=(0.0), view(T, :, j)), 1:mm); k = length(sc)
+    z = Int[something(findfirst(==(1.0), view(Z, i, :)), 0) for i in 1:pp]
+    all(i -> z[i] > 0 && count(!=(0.0), view(Z, i, :)) == 1, 1:pp) || (z = Int[])
     Tk = T[:, sc]
-    _SmootherWork(zeros(mm, mm), zeros(mm, mm), zeros(mm), zeros(mm), sc, Tk, permutedims(Tk), zeros(k, k), zeros(mm, k), zeros(k), Vector{Matrix{Float64}}(undef, smpl))
+    _SmootherWork(zeros(mm, mm), zeros(mm, mm), zeros(mm), zeros(mm), sc, Tk, permutedims(Tk), zeros(k, k), zeros(mm, k), zeros(k), Vector{Matrix{Float64}}(undef, smpl),
+                  z, [_padded(Tk), _padded(k, k), _padded(mm, k), _padded(mm, mm), _padded(mm, pp), _padded(mm, pp), _padded(mm, pp), _padded(k, pp),
+                      _padded(pp, pp), _padded(pp, pp), _padded(pp, pp), _padded(pp, pp), _padded(Matrix{Float64}(I, pp, pp))])
+end
+
+"""
+`_smoother_forward_step!` where Z selects variables and L is not wanted, with the products of tiles.jl and `P - P Z' iF Z P` as `P - W W'`,
+`W = P Z' inv(chol F)'`. 0: not done (the F of this period is near singular; nothing has been changed), 1: done.
+"""
+function _smoother_forward_tiles!(w::_SmootherWork, a, atilde, v, P::Array{Float64,3}, iFv, Hd::Matrix{Float64}, y::Vector{Float64}, d_::Vector{Int},
+                                  QQ::Matrix{Float64}, t::Int, kalman_tol::Float64)
+    Tk, U, TU, Pn, PZ, W, PZI, Ws, F, iF, Ui, L, E = w.M
+    sc, z = w.sc, w.z
+    mm, k, p = size(P, 1), length(sc), length(d_)
+    @inbounds begin
+        for i in 1:mm; w.x[i] = a[i, t]; end
+        if p > 0
+            for j in 1:p
+                c = z[d_[j]]
+                s = P[c, c, t] + Hd[j, j]                       # the diagonal of F
+                s < kalman_tol && return 0
+                w.w[j] = s = 1.0 / sqrt(s)
+                for i in 1:c; PZ[i, j] = P[c, i, t] * s; end     # _lowersym: the lower triangle counts
+                for i in c+1:mm; PZ[i, j] = P[i, c, t] * s; end
+            end
+            for j in 1:p, i in 1:p; F[i, j] = PZ[z[d_[i]], j] * w.w[i] + Hd[i, j] * w.w[i] * w.w[j]; end
+            _forecast_error_inverse!(iF, Ui, L, F, E, kalman_tol, p)[2] || return 0
+            fill!(W, 0.0); _tmul!(W, PZ, Ui, mm, p, p, 1.0, false, false)
+            fill!(PZI, 0.0); _tmul!(PZI, W, Ui, mm, p, p, 1.0, true, false)
+            iFt, K = Matrix{Float64}(undef, p, p), Matrix{Float64}(undef, mm, p)
+            for j in 1:p
+                for i in 1:p; iFt[i, j] = iF[i, j] * w.w[i] * w.w[j]; end
+                vt = v[d_[j], t] = y[j] - a[z[d_[j]], t]
+                s = w.w[j]
+                @simd for i in 1:mm; K[i, j] = PZI[i, j] * s; end
+                @simd for i in 1:mm; w.x[i] += K[i, j] * vt; end
+                for i in 1:k; Ws[i, j] = W[sc[i], j]; end
+            end
+            iFv[t] = iFt; w.PZI[t] = K
+        end
+        for j in 1:mm, i in 1:j-1; P[i, j, t] = P[j, i, t]; end
+        for j in 1:k, i in 1:j; U[i, j] = P[sc[i], sc[j], t]; end
+        p > 0 && _tmul!(U, Ws, Ws, k, p, k, -1.0, true, true)
+        _mirror!(U, k)
+        fill!(TU, 0.0); _tmul!(TU, Tk, U, mm, k, k, 1.0, false, false)
+        for j in 1:mm; @simd for i in 1:mm; Pn[i, j] = QQ[i, j]; end; end
+        _tmul!(Pn, TU, Tk, mm, k, mm, 1.0, true, true)
+        for j in 1:mm, i in 1:j; P[i, j, t+1] = P[j, i, t+1] = Pn[i, j]; end
+        for i in 1:mm; atilde[i, t] = w.x[i]; end
+        for i in 1:k; w.xs[i] = w.x[sc[i]]; end
+    end
+    mul!(view(a, :, t + 1), w.Tk, w.xs)
+    1
 end
 "Period t of the forward pass (`P[:, :, t]`, `a[:, t]` to t + 1). Returns false for a singular F (errors 420 and 422 of the caller)."
 function _smoother_forward_step!(w::_SmootherWork, a, atilde, v, P, L, iFv, T::Matrix{Float64}, Zd::Matrix{Float64}, Hd::Matrix{Float64}, y::Vector{Float64},
                                  d_::Vector{Int}, QQ::Matrix{Float64}, t::Int, kalman_tol::Float64, want_L::Bool)
+    !want_L && !isempty(w.z) && _smoother_forward_tiles!(w, a, atilde, v, P, iFv, Hd, y, d_, QQ, t, kalman_tol) == 1 && return true
     mm, sc, k, U = size(T, 1), w.sc, length(w.sc), w.U
     Pt, Pn = view(P, :, :, t), view(P, :, :, t + 1)
     @inbounds for j in 1:mm, i in 1:j-1
@@ -463,7 +520,7 @@ function _smoother_multivariate_(T, Z, R, Q, H, @nospecialize(Pinf1), Pstar1, Y,
 
     fast = !octave_exact()
     Tm, Zm, Hm = Matrix{Float64}(T), Matrix{Float64}(Z), Matrix{Float64}(H)
-    work = _SmootherWork(Tm, smpl)
+    work = _SmootherWork(Tm, smpl, Zm)
     Zd, Hd, d_last = Zm, Hm, collect(1:pp)
     while t <= smpl
         fast || (P[:, :, t] = _lowersym(P[:, :, t]))

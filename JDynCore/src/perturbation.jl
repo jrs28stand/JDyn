@@ -104,7 +104,7 @@ end
 # The criterion is read from a per-thread slot set just before the ccall (no task switch can happen
 # between the two).
 const _QZ_CRIT = fill(QZ_CRITERIUM, 1)
-const _BlasInt = LinearAlgebra.BlasInt
+
 function _qz_select(ar::Ptr{Float64}, ai::Ptr{Float64}, b::Ptr{Float64})::LinearAlgebra.BlasInt
     c = @inbounds _QZ_CRIT[Threads.threadid()]
     re, im, bb = unsafe_load(ar), unsafe_load(ai), unsafe_load(b)
@@ -115,10 +115,10 @@ end
     _ordered_qz(E, D, qz_criterium) -> (S, T, Z, alpha, beta, sdim)
 
 Real generalised Schur form of the pencil (E, D) with the generalised eigenvalues alpha/beta of modulus
-below `qz_criterium` first. Falls back to `schur` + `ordschur!` when LAPACK reports that rounding made
+below `qz_criterium` first. In default mode the ordering is `_reorder_qz!` (qz_reorder.jl), otherwise dgges's own. Falls back to `schur` + `ordschur!` when LAPACK reports that rounding made
 the reordering ambiguous (info n+2 / n+3).
 """
-function _ordered_qz(E::Matrix{Float64}, D::Matrix{Float64}, qz_criterium::Real)
+function _ordered_qz(E::Matrix{Float64}, D::Matrix{Float64}, qz_criterium::Real, own::Bool=!octave_exact())
     n = size(E, 1)
     A, B = copy(E), copy(D)
     sdim = Ref{_BlasInt}(0); info = Ref{_BlasInt}(0)
@@ -135,8 +135,15 @@ function _ordered_qz(E::Matrix{Float64}, D::Matrix{Float64}, qz_criterium::Real)
            Ptr{Float64}, Ref{_BlasInt}, Ref{_BlasInt}, Ptr{Float64}, Ptr{Float64}, Ptr{Float64}, Ptr{Float64},
            Ref{_BlasInt}, Ptr{Float64}, Ref{_BlasInt}, Ptr{Float64}, Ref{_BlasInt}, Ptr{_BlasInt}, Ref{_BlasInt},
            Clong, Clong, Clong),
-          'N', 'V', 'S', sel, n, A, max(1, n), B, max(1, n), sdim, alphar, alphai, beta, vsl, 1, vsr, max(1, n),
+          'N', 'V', own ? 'N' : 'S', sel, n, A, max(1, n), B, max(1, n), sdim, alphar, alphai, beta, vsl, 1, vsr, max(1, n),
           work, lwork, bwork, info, 1, 1, 1)
+    if own
+        if info[] == 0
+            sd = _reorder_qz!(A, B, vsr, Float64(qz_criterium), alphar, alphai, beta)
+            sd >= 0 && return A, B, vsr, complex.(alphar, alphai), beta, sd
+        end
+        return _ordered_qz(E, D, qz_criterium, false)
+    end
     if info[] == 0
         return A, B, vsr, complex.(alphar, alphai), beta, Int(sdim[])
     elseif info[] < 0 || info[] <= n
