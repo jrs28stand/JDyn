@@ -568,10 +568,18 @@ bi!("save") do I, a, nout
     all(x -> x isa AbstractString, a) || _unsup("save with computed variable names or a struct argument")
     opts = [x for x in a[2:end] if startswith(x, "-") || x in ("mat", "ascii")]
     names = [x for x in a[2:end] if !(x in opts)]
-    any(o -> o in ("-ascii", "ascii", "-struct", "-text", "-binary"), opts) && _unsup("save with option $(join(opts, ' '))")
+    any(o -> o in ("-ascii", "ascii", "-text", "-binary"), opts) && _unsup("save with option $(join(opts, ' '))")
     f = String(a[1]); occursin('.', basename(f)) || (f *= ".mat")
     path = isabspath(f) ? f : joinpath(I.dir === nothing ? pwd() : I.dir, f)
     vars = I.scope_stack[end].vars
+    if "-struct" in opts                                      # save(file, '-struct', 's', fields...): the fields of s as variables
+        isempty(names) && merr("save: missing struct name")
+        S = get(vars, names[1], nothing)
+        S isa MStruct || merr("save: '$(names[1])' is not a scalar structure")
+        fields = names[2:end]
+        for f in fields; haskey(S, f) || merr("save: no such field '$(names[1]).$f'"); end
+        vars, names = Dict{String,Any}(k => S[k] for k in keys(S)), isempty(fields) ? copy(keys(S)) : fields
+    end
     isempty(names) && (names = sort(collect(keys(vars))))
     _keep_original(path)
     _save_mat(path, vars, names; append="-append" in opts, globals=I.globals)

@@ -97,7 +97,7 @@ The sections of a generated params-derivs file: the temporary-term lines and, pe
 `g3p`), its allocation and assignment lines.
 """
 function _ad_split_generated(path::AbstractString)
-    lines = readlines(path)
+    lines = endswith(path, ".m") ? _ad_matlab_lines(path) : readlines(path)
     temps = String[]
     secs = Dict{String,Vector{String}}()
     alloc = Dict{String,String}()
@@ -129,6 +129,46 @@ function _ad_split_generated(path::AbstractString)
 end
 
 """
+The lines of the MATLAB output `static_params_derivs.m` / `dynamic_params_derivs.m` as the Julia output would have them. It is what Octave
+evaluates (its temporary terms are not quite those of the Julia output), and the preprocessor writes it for models with STEADY_STATE() too, for which the Julia
+output does not exist: `ss_param_deriv(i, j)` is the derivative of a steady-state value.
+"""
+function _ad_matlab_lines(path::AbstractString)
+    out = String[]
+    for line in eachline(path)
+        l = strip(line)
+        (isempty(l) || startswith(l, "%") || startswith(l, "function ") || startswith(l, "if ") || l == "end" || occursin(r"^T\s*=\s*NaN", l)) && continue
+        if (mt = match(r"^(rp_[ijv]) = NaN\((\d+), ?1\);$", l)) !== nothing
+            push!(out, "$(mt[1]) = fill(NaN, $(mt[2]))"); continue
+        elseif (mt = match(r"^(\w+) = NaN\((\d+), ?(\d+)\);$", l)) !== nothing
+            push!(out, "$(mt[1]) = fill(NaN, $(mt[2]), $(mt[3]))"); continue
+        elseif (mt = match(r"^rp = sparse\((.*)\);$", l)) !== nothing
+            push!(out, "rp = sparse($(join(strip.(split(mt[1], ",")), ", ")))"); continue
+        end
+        mt = match(r"^(T|rp_[ijv]|g1p|rpp|g1pp|g2p|g3p)\((\d+)(?:, ?(\d+))?\) ?= ?(.*);$", l)
+        mt === nothing && throw(AnalyticDerivationError("unexpected line in $(basename(path)): $l"))
+        rhs = replace(mt[4], r"\b(y|x|params|T|steady_state)\((\d+)\)" => s"\1[\2]", r"\bss_param_deriv\((\d+), ?(\d+)\)" => s"ss_param_deriv[\1, \2]",
+                      r"\bss_param_2nd_deriv\([^()]*\)" => "NaN", r"\bgetPowerDeriv\(" => "get_power_deriv(", "~=" => "!=")
+        for f in eachmatch(r"\b([A-Za-z_]\w*)\s*\(", rhs)
+            f.captures[1] in _OCTM_ALLOWED || throw(AnalyticDerivationError("$(basename(path)) calls $(f.captures[1])"))
+        end
+        push!(out, "$(mt[1])[$(mt[2])$(mt[3] === nothing ? "" : ", " * mt[3])] = $rhs")
+    end
+    out
+end
+"The generated file to use: the MATLAB output in Octave mode and where the model has STEADY_STATE(), the Julia output otherwise."
+function _ad_generated_file(m::Model, kind::Symbol)
+    name = kind === :static ? "static_params_derivs" : "dynamic_params_derivs"
+    mfile = joinpath(dirname(m.json_dir), "octave_m", name * ".m")
+    octave_exact() && isfile(mfile) && return mfile
+    file = joinpath(dirname(m.json_dir), "julia", kind === :static ? "StaticParamsDerivs.jl" : "DynamicParamsDerivs.jl")
+    isfile(file) && !occursin("ss_param_deriv", read(file, String)) && return file
+    _ensure_octave_m(m)
+    isfile(mfile) && return mfile
+    throw(AnalyticDerivationError("the preprocessor wrote no parameter derivatives ($(basename(file)) is missing); Dynare needs static_params_derivs.m and dynamic_params_derivs.m (identification or analytic_derivation in the .mod file)"))
+end
+
+"""
 A module next to the model's own whose code Julia interprets instead of compiling: the larger sections of the parameter derivatives (thousands of
 scalar statements) are evaluated a few times per run in under a millisecond, but take seconds to compile. It sees every name of the model's module.
 """
@@ -145,29 +185,31 @@ function _ad_plain_module(mod::Module)
 end
 """
 Compile (once per model) the parts of the preprocessor's parameter derivatives that `which` names into the model's module:
-functions `T = __ad_<kind>_T(y, x, params[, steady_state])` and `__ad_<kind>_<sec>(T, y, x, params[, steady_state])`.
+functions `T = __ad_<kind>_T(y, x, params[, steady_state[, ss_param_deriv]])` and `__ad_<kind>_<sec>(T, y, x, params[, steady_state[, ss_param_deriv]])`
+(the last argument with the MATLAB output). Returns them with the size of `rp` and whether they take `ss_param_deriv`.
 """
 function _ad_param_fns(m::Model, kind::Symbol, sec::String)
-    cache = get!(() -> Dict{Tuple{Symbol,String},Any}(), m.cache, :ad_param_fns)::Dict{Tuple{Symbol,String},Any}
-    key = (kind, sec)
+    cache = get!(() -> Dict{Tuple{Symbol,String,Bool},Any}(), m.cache, :ad_param_fns)::Dict{Tuple{Symbol,String,Bool},Any}
+    key = (kind, sec, octave_exact())
     haskey(cache, key) && (v = cache[key]; v isa Exception && throw(v); return v)
     try
-        file = joinpath(dirname(m.json_dir), "julia", kind === :static ? "StaticParamsDerivs.jl" : "DynamicParamsDerivs.jl")
-        isfile(file) || throw(AnalyticDerivationError("the preprocessor wrote no parameter derivatives ($(basename(file)) is missing); Dynare needs static_params_derivs.m and dynamic_params_derivs.m (identification or analytic_derivation in the .mod file)"))
-        parsed = get!(() -> Dict{Symbol,Any}(), m.cache, :ad_param_parsed)::Dict{Symbol,Any}
-        temps, secs, alloc = get!(() -> _ad_split_generated(file), parsed, kind)
-        (any(l -> occursin("ss_param_deriv", l), temps) || any(l -> occursin("ss_param_deriv", l), get(secs, sec, String[]))) &&
-            throw(AnalyticDerivationError("the model uses STEADY_STATE(): the parameter derivatives need ss_param_deriv, which is not supported"))
-        args = kind === :static ? "y, x, params" : "y, x, params, steady_state"
+        file = _ad_generated_file(m, kind)
+        parsed = get!(() -> Dict{String,Any}(), m.cache, :ad_param_parsed)::Dict{String,Any}
+        temps, secs, alloc = get!(() -> _ad_split_generated(file), parsed, file)
+        fromm = endswith(file, ".m")
+        fromm && sec in ("rpp", "g1pp") && occursin("ss_param_2nd_deriv(", replace(read(file, String), r"^(function|%).*$"m => "")) &&
+            throw(AnalyticDerivationError("the model uses STEADY_STATE(): its second derivatives with respect to the parameters are not supported"))
+        ssp = fromm && kind === :dynamic
+        args = kind === :static ? "y, x, params" : ssp ? "y, x, params, steady_state, ss_param_deriv" : "y, x, params, steady_state"
         nT = isempty(temps) ? 0 : maximum(parse(Int, match(r"^T\[(\d+)\]", l)[1]) for l in temps)
-        tname = Symbol("__ad_$(kind)_T")
+        tname = Symbol(fromm ? "__adm_$(kind)_T" : "__ad_$(kind)_T")
         mod = m.fns.mod
         if !Base.invokelatest(isdefined, mod, tname)
             src = "function $tname($args)\nT = fill(NaN, $(max(nT, 1)))\n@inbounds begin\n" * join(temps, "\n") * "\nend\nreturn T\nend\n"
             Base.include_string(_matlab_comparisons, mod, src, "params_derivs_$(kind)_T.jl")
         end
         haskey(secs, sec) || throw(AnalyticDerivationError("the preprocessor's $(kind) parameter derivatives have no $sec"))
-        fname = Symbol("__ad_$(kind)_$sec")
+        fname = Symbol(fromm ? "__adm_$(kind)_$sec" : "__ad_$(kind)_$sec")
         outs = sec == "rp" ? "(rp_i, rp_j, rp_v)" : sec
         smod = sec in ("rp", "g1p") ? mod : _ad_plain_module(mod)            # rp and g1p are evaluated at every score of the optimiser
         if !Base.invokelatest(isdefined, smod, fname)                         # a later run of the same model finds them
@@ -177,7 +219,7 @@ function _ad_param_fns(m::Model, kind::Symbol, sec::String)
         fT = Base.invokelatest(getfield, mod, tname)
         fS = Base.invokelatest(getfield, smod, fname)
         dims = sec == "rp" ? Tuple(parse.(Int, split(alloc["rp_dims"], ","))) : nothing
-        cache[key] = (fT, fS, dims)
+        cache[key] = (fT, fS, dims, ssp)
     catch e
         e isa AnalyticDerivationError || (e = AnalyticDerivationError("the preprocessor's parameter derivatives could not be compiled: " * sprint(showerror, e)))
         cache[key] = e
@@ -186,9 +228,13 @@ function _ad_param_fns(m::Model, kind::Symbol, sec::String)
     cache[key]
 end
 
-"Evaluate one section of the generated parameter derivatives (Octave's scalar operations; a domain error gives NaN, as in MATLAB)."
-function _ad_param_eval(m::Model, kind::Symbol, sec::String, args...)
-    fT, fS, dims = _ad_param_fns(m, kind, sec)
+"""
+Evaluate one section of the generated parameter derivatives (Octave's scalar operations; a domain error gives NaN, as in MATLAB). `dys`: the derivative of the steady
+state with respect to all parameters, for the values STEADY_STATE() brings in.
+"""
+function _ad_param_eval(m::Model, kind::Symbol, sec::String, args...; dys=zeros(0, 0))
+    fT, fS, dims, ssp = _ad_param_fns(m, kind, sec)
+    ssp && (args = (args..., dys))
     T = try
         Base.invokelatest(fT, args...)
     catch e
@@ -446,7 +492,7 @@ function _ad_perturbation_params_derivs(m::Model, ys::AbstractVector, params::Ab
     newcols = [findfirst(==(l), leg) for l in 1:yy0ex0_nbr]
     g1 = J[:, newcols]
     rows2, cols2, vals2 = dynamic_sparse_derivs(m, 2, y3n, x, params, ys)
-    g1p_t = fd === nothing ? _ad_param_eval(m, :dynamic, "g1p", y3n, x, params, ys) : zeros(0, 4)
+    g1p_t = fd === nothing ? _ad_param_eval(m, :dynamic, "g1p", y3n, x, params, ys; dys=dys) : zeros(0, 4)
     g1p = zeros(n, yy0ex0_nbr, param_nbr)
     for r in axes(g1p_t, 1)
         g1p[Int(g1p_t[r, 1]), leg[Int(g1p_t[r, 2])], Int(g1p_t[r, 3])] = g1p_t[r, 4]
@@ -947,6 +993,7 @@ Dynare's refusals of `analytic_derivation` (dynare_estimation_init.m, dsge_likel
 refusals of what Dynare cannot do or does wrongly (an `AnalyticDerivationError`).
 """
 function _ad_check_options(est::Estimation)
+    _mom_problem(est) === nothing || return nothing                 # GMM's analytic Jacobian (src/mom.jl)
     o = est.options
     _est_flag(o["loglinear"]) && throw(EstimationError("The analytic_derivation and loglinear options are not compatible"))
     _est_flag(get(o, "endogenous_prior", false)) && throw(EstimationError("The analytic_derivation and endogenous_prior options are not compatible"))
@@ -1088,6 +1135,8 @@ gradient (where the objective is not defined, Dynare's placeholder: NaN after a 
 the steady state or of the solution) and the Hessian of `analytic_Hessian` (`"opg"`; else `nothing`).
 """
 function objective_score(est::Estimation, theta::AbstractVector; hessian::AbstractString="")
+    P = _mom_problem(est)
+    P === nothing || return mom_score(est, P, theta)
     r = _dsge_likelihood(est, theta)
     code = r[2]
     if code != 0
@@ -1311,11 +1360,11 @@ function _ad_perturbation_params_derivs2(m::Model, ys, params, ghx, ghu, Sigma_e
             l1 != l2 && (g2[rows2[k], l2*ny+l1+1] = vals2[k])
         end
         g3 = _ad_dynamic_g3(m, y3n, x, params, ys, leg, ny)
-        g1pp_t = _ad_param_eval(m, :dynamic, "g1pp", y3n, x, params, ys)
+        g1pp_t = _ad_param_eval(m, :dynamic, "g1pp", y3n, x, params, ys; dys=dys)
         g1pp = Matrix{Float64}(g1pp_t)
         g1pp[:, 2] = [leg[Int(c)] for c in g1pp[:, 2]]
         g1pp = vcat(g1pp, [g1pp[r, [1, 2, 4, 3, 5]]' for r in axes(g1pp, 1) if g1pp[r, 3] != g1pp[r, 4]]...)
-        g2p_t = _ad_param_eval(m, :dynamic, "g2p", y3n, x, params, ys)
+        g2p_t = _ad_param_eval(m, :dynamic, "g2p", y3n, x, params, ys; dys=dys)
         g2p = Matrix{Float64}(g2p_t)
         g2p[:, 2] = [leg[Int(c)] for c in g2p[:, 2]]
         g2p[:, 3] = [leg[Int(c)] for c in g2p[:, 3]]

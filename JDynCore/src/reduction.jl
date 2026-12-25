@@ -266,6 +266,7 @@ function logarithmic_reduction(A::AbstractMatrix, B::AbstractMatrix, C::Abstract
         end
     end
     Id = Matrix{Float64}(I, n, n)
+    acc = octave_exact() && ref_available()
     D02, _ = _rd_ldiv(-A1, hcat(A0, A2))
     G = D02[:, 1:n]
     P = D02[:, n+1:end]
@@ -278,12 +279,20 @@ function logarithmic_reduction(A::AbstractMatrix, B::AbstractMatrix, C::Abstract
     it = 0
     while true
         D0, D2 = view(D02, :, c1), view(D02, :, c2)
-        _rd_mul!(M1, D0, D2); _rd_mul!(M2, D2, D0)
-        tmp_inv .= Id .- M1 .- M2
+        if acc                                          # matmul_add with beta = 1: the products are added to Id one by one (the sums differ in the last bit)
+            copyto!(tmp_inv, _rdgemm_acc('N', 'N', D2, .-D0, _rdgemm_acc('N', 'N', D0, .-D2, Id)))
+        else
+            _rd_mul!(M1, D0, D2); _rd_mul!(M2, D2, D0)
+            tmp_inv .= Id .- M1 .- M2
+        end
         _rd_mul!(view(rhs, :, c1), D0, D0); _rd_mul!(view(rhs, :, c2), D2, D2)
         info_inv = _rd_ldiv!(tmp, LU, tmp_inv, rhs)
-        _rd_mul!(M1, P, view(tmp, :, c1))
-        G_new .= G .+ M1
+        if acc
+            copyto!(G_new, _rdgemm_acc('N', 'N', P, view(tmp, :, c1), G))
+        else
+            _rd_mul!(M1, P, view(tmp, :, c1))
+            G_new .= G .+ M1
+        end
         _rd_mul!(P_new, P, view(tmp, :, c2))
         dG .= G_new .- G
         crit = _rd_norm1(dG)
@@ -498,7 +507,7 @@ function second_order_dynare(m::Model, sol::FirstOrderSolution; Sigma_e=nothing,
     fuu = vec(mul(RHS, reshape(vec(Matrix{Float64}(Sg)), :, 1)))
     ghs2 = vec(ldiv(LHS, reshape(-fuu, :, 1)))
     Dict{String,Any}("ys" => sol.ys, "order_var" => ov, "state_var" => sv, "ghx" => ghx, "ghu" => ghu, "ghxx" => ghxx, "ghxu" => ghxu,
-                     "ghuu" => ghuu, "ghs2" => ghs2, "fuu" => fuu, "order" => 2, "params" => copy(sol.params), "_counts" => cnt)
+                     "ghuu" => ghuu, "ghs2" => ghs2, "fuu" => fuu, "order" => 2, "params" => copy(sol.params), "_counts" => cnt, "_risk" => (LHS, RHS))
 end
 
 # A * (B kron C) (or B kron B) for the dense fallback, A a sparse Hessian that is symmetric in the way the MEX file assumes

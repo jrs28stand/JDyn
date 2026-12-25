@@ -96,11 +96,11 @@ end
 
 # dr=cycle_reduction / dr=logarithmic_reduction: every statement that solves the model reads them (dyn_first_order_solver.m takes them
 # from options_): stoch_simul, estimation, osr, ramsey_policy, ... run the ported reductions (src/reduction.jl, `first_order(reduction=:ambient)`).
-# discretionary_policy has its own solver (discretionary_policy_1.m) that never reads them. The method of moments has its own options_mom_.
+# discretionary_policy has its own solver (discretionary_policy_1.m) that never reads them. The method of moments (options_mom_) solves through the same functions.
 const _DR_REDUCTION_KEYS = ["dr_cycle_reduction", "dr_cycle_reduction_tol", "dr_cycle_reduction_maxiter", "dr_logarithmic_reduction",
                             "dr_logarithmic_reduction_tol", "dr_logarithmic_reduction_maxiter"]
 for (st, s) in collect(OPTION_SPECS)
-    st in ("method_of_moments", "prior_posterior_function") && continue
+    st == "prior_posterior_function" && continue
     ks = [k for k in _DR_REDUCTION_KEYS if k in s.honoured || k in s.harmless || k in s.refused]
     isempty(ks) || _promote!(st, ks)
 end
@@ -126,6 +126,9 @@ function persisted_reduction_refusal(statement::AbstractString, get)
     end
     nothing
 end
+
+# method_of_moments (src/mom_run.jl) acts on every option of its grammar
+OPTION_SPECS["method_of_moments"] = (honoured=Set(GRAMMAR_OPTIONS["method_of_moments"]), harmless=Set{String}(), refused=Set{String}())
 
 # prior_function / posterior_function (src/estimation_internals.jl)
 OPTION_SPECS["prior_posterior_function"] = (honoured=Set(GRAMMAR_OPTIONS["prior_posterior_function"]), harmless=Set{String}(), refused=Set{String}())

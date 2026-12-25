@@ -513,7 +513,7 @@ function _ad_model_dg2(m::Model, ys, params, dys, indpmodel)
         end
     end
     foreach(sort!, values(g3))
-    g2p = _ad_param_eval(m, :dynamic, "g2p", y3n, x, params, ys)
+    g2p = _ad_param_eval(m, :dynamic, "g2p", y3n, x, params, ys; dys=dys)
     map(indpmodel) do p
         d = Dict{NTuple{3,Int},Float64}()
         for (key, lst) in g3

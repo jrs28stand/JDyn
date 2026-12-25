@@ -88,7 +88,10 @@ const _M_NAMES = ["param_names", "endo_names", "exo_names"]
 const _M_COUNTS = ("nstatic", "npred", "nboth", "nfwrd", "nspred", "nsfwrd")
 const _M_HISTVAL = ("endo_histval", "exo_histval")
 "Fields of M_ that only the workspace holds (dynare()): in a copy of M_ too."
-const _M_RESULTS = ("endo_histval", "exo_histval", "H", "Correlation_matrix", "Correlation_matrix_ME", "sigma_e_is_diagonal", "osr", "lead_lag_incidence")
+const _M_RESULTS = ("endo_histval", "exo_histval", "H", "Correlation_matrix", "Correlation_matrix_ME", "sigma_e_is_diagonal", "osr", "lead_lag_incidence",
+                    "matched_moments", "matched_irfs", "matched_irfs_weights")
+"The blocks of method_of_moments (src/mom_run.jl): plain fields that MATLAB lines read and write."
+const _M_MOM = ("matched_moments", "matched_irfs", "matched_irfs_weights")
 "The sparsity patterns of the model's Jacobians (the preprocessor's JSON; Dynare's driver writes them as int32 rows, here doubles):
 the arguments the generated `<fname>.dynamic_g1` / `<fname>.static_g1` take (src/model_functions.jl)."
 const _M_SPARSE = ("dynamic_g1_sparse_rowval", "dynamic_g1_sparse_colval", "dynamic_g1_sparse_colptr",
@@ -142,7 +145,7 @@ function restore!(M::HostM, value)
         end
         if f in _M_RESULTS && M.results !== nothing
             haskey(M.results, f) && _same_value(v, ret_(M.results[f])) && continue
-            f in ("osr", "sigma_e_is_diagonal") && (M.results[f] = deepcopy(v); continue)
+            (f in ("osr", "sigma_e_is_diagonal") || f in _M_MOM) && (M.results[f] = deepcopy(v); continue)
         end
         ok = haskey(cur, f) && (v === cur[f] || (is_num(v) && is_num(cur[f]) && arr(v) == arr(cur[f])) ||
                                 (v isa AbstractString && v == cur[f]) || (v isa Cell && cur[f] isa Cell && v.items == cur[f].items))
@@ -152,7 +155,7 @@ function restore!(M::HostM, value)
     set_field!(M, "params", value["params"])
     set_field!(M, "Sigma_e", value["Sigma_e"])
 end
-_m_result(M::HostM, name) = M.results !== nothing && name in ("osr", "lead_lag_incidence", "sigma_e_is_diagonal") && haskey(M.results, name)
+_m_result(M::HostM, name) = M.results !== nothing && (name in ("osr", "lead_lag_incidence", "sigma_e_is_diagonal") || name in _M_MOM) && haskey(M.results, name)
 has_field(M::HostM, name) = name in _M_SHOCK_LISTS || name == "hessian_eq_zero" || _m_result(M, name) || name in field_names(M) || name in _M_COUNTS || (name in _M_SPARSE && haskey(M.h.model.raw, name)) || name in ("H", "Correlation_matrix_ME", "Correlation_matrix") ? true : (name in _M_HISTVAL && M.results !== nothing) ? true : _semi_has(M.h.model, name) ? true : throw(Unsupported("JDyn does not know whether M_ has a field '$name'", "results"))
 get_field(M::HostM, name) = peek_field(M, name)
 function peek_field(M::HostM, name; raw=false)
@@ -246,7 +249,7 @@ function set_field!(M::HostM, name, value)
         h.sigma .= v
         h.sigma_tainted = false
         h.nwrites += 1
-    elseif name in _M_HISTVAL && M.results !== nothing
+    elseif (name in _M_HISTVAL || name in _M_MOM) && M.results !== nothing
         M.results[name] = deepcopy(value)
     elseif name == "H" && M.results !== nothing
         v = farr(value)
@@ -280,8 +283,8 @@ function assign_sub!(M::HostM, name, args, value)
         size(new) != size(h.sigma) && merr("M_.Sigma_e must not change size")
         h.sigma .= new
         h.nwrites += 1
-    elseif name in _M_HISTVAL && M.results !== nothing
-        cur = haskey(M.results, name) ? M.results[name] : zeros(0, 0)
+    elseif (name in _M_HISTVAL || name in _M_MOM) && M.results !== nothing
+        cur = haskey(M.results, name) ? M.results[name] : name in _M_MOM ? Cell(Any[], (0, 0)) : zeros(0, 0)
         M.results[name] = assign_index(cur, args, value)
     elseif name == "H" && M.results !== nothing
         set_field!(M, "H", assign_index(me_H(h.model, h.model.varobs), args, value))
@@ -1301,7 +1304,7 @@ function _expression_names(text::String, e)
 end
 
 "Value of an expression in a Dynare statement. Parameter names mean M_.params, as in Dynare's driver."
-function eval_value(s::ModSession, text::AbstractString, locals=nothing; vector::Bool=false)
+function eval_value(s::ModSession, text::AbstractString, locals=nothing; vector::Bool=false, raw::Bool=false)
     m, h = s.model, s.host
     try
         parsed = get(_EVAL_CACHE, text, nothing)
@@ -1327,6 +1330,7 @@ function eval_value(s::ModSession, text::AbstractString, locals=nothing; vector:
         push!(s.I.scope_stack, sc)
         try
             val = ev(s.I, body[1].e, sc)
+            raw && return val                                          # the MATLAB value as it is
             return vector && val isa AbstractArray && length(val) > 1 ? Float64.(vec(val)) : scalar(val, "value")
         finally
             pop!(s.I.scope_stack)

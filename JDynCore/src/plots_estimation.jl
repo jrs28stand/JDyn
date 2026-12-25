@@ -91,7 +91,9 @@ function mode_check_data(est, x::AbstractVector; neighbourhood_size=nothing, num
     x = Float64.(x)
     tol = 1e-8
     out = NamedTuple{(:name, :z, :logpost, :loglik, :xmode),Tuple{String,Vector{Float64},Vector{Float64},Vector{Float64},Float64}}[]
-    dy = nolik ? 0.0 : logpdf(est.prior, x)
+    P = _mom_problem(est)
+    prior_part(v) = P === nothing ? logpdf(est.prior, v) : mom_penalty_or_prior(est, P, v)        # lnprior of mode_check.m
+    dy = nolik ? 0.0 : prior_part(x)
     for k in 1:est.n
         xk, lb, ub = x[k], est.lb[k], est.ub[k]
         if xk != 0 && !isinf(lb) && !isinf(ub)
@@ -122,7 +124,7 @@ function mode_check_data(est, x::AbstractVector; neighbourhood_size=nothing, num
             r = _dsge_likelihood(est, xx)
             if r[2] == 0
                 y1[i] = r[1]
-                nolik || (y2[i] = r[1] + logpdf(est.prior, xx) - dy)
+                nolik || (y2[i] = r[1] + prior_part(xx) - dy)
             end
         end
         push!(out, (name=dynare_parameter_name(est, k), z=z, logpost=-y1, loglik=-y2, xmode=xk))
@@ -131,16 +133,18 @@ function mode_check_data(est, x::AbstractVector; neighbourhood_size=nothing, num
 end
 
 "Mode-check figures: log posterior (and log-likelihood kernel) around the mode, a vertical line at the mode, red points where the model could not be solved. Files `<fname>_CheckPlots<k>`."
-function mode_check_figures(est, x; kw...)
-    data = mode_check_data(est, x; kw...)
+function mode_check_figures(est, x; minimum::Bool=false, data=nothing, kw...)
+    data === nothing && (data = mode_check_data(est, x; kw...))
+    minimum && (data = [(; d..., logpost=-d.logpost, loglik=-d.loglik) for d in data])        # method_of_moments: the minimised function
+    l1, l2 = minimum ? ("objective", "without the prior or penalty") : ("log-post", "log-lik kernel")
     nolik = all(d -> all(isnan, d.loglik), data)
     panels = Panel[]
     for d in data
-        cv = Curve[Curve(d.z, d.logpost; color="#2a78d6", label="log-post")]
-        nolik || push!(cv, Curve(d.z, d.loglik; color="#3a9d5d", label="log-lik kernel"))
+        cv = Curve[Curve(d.z, d.logpost; color="#2a78d6", label=l1)]
+        nolik || push!(cv, Curve(d.z, d.loglik; color="#3a9d5d", label=l2))
         push!(cv, Curve([d.xmode]; kind=:vline, color="#00b8b8"))
         bad = findall(isnan, d.logpost)
-        isempty(bad) || push!(cv, Curve(d.z[bad], fill(minimum(filter(!isnan, d.logpost); init=0.0), length(bad)); kind=:scatter, color="#d62a2a"))
+        isempty(bad) || push!(cv, Curve(d.z[bad], fill(Base.minimum(filter(!isnan, d.logpost); init=0.0), length(bad)); kind=:scatter, color="#d62a2a"))
         push!(panels, Panel(d.name, cv))
     end
     _uniform_figures(string(est.model.name, "_CheckPlots"), "Mode check plots", panels)

@@ -579,6 +579,25 @@ function osvd_full(A::AbstractMatrix{Float64})
     u, s[1:k], vt
 end
 
+"`[U, S, V] = svd (A, \"econ\")` of Octave: `dgesvd` with jobu = jobvt = 'S'. Returns `(U, s, Vt)`, `U` m x min(m, n)."
+function osvd_econ(A::AbstractMatrix{Float64})
+    ref_available() || (F = svd(Matrix{Float64}(A)); return F.U, F.S, Matrix(F.Vt))
+    a = Matrix{Float64}(A)
+    m, n = size(a)
+    k = min(m, n)
+    s = zeros(max(1, k)); u = zeros(m, k); vt = zeros(k, n)
+    info = Ref{Int32}(0)
+    wq = zeros(1)
+    call(work, lwork) = ccall(_rsym(:dgesvd_), Cvoid, (Ref{UInt8}, Ref{UInt8}, _BI, _BI, Ptr{Float64}, _BI, Ptr{Float64}, Ptr{Float64}, _BI, Ptr{Float64}, _BI,
+                                                       Ptr{Float64}, _BI, Ptr{Int32}, Csize_t, Csize_t),
+                              UInt8('S'), UInt8('S'), m, n, a, max(1, m), s, u, max(1, m), vt, max(1, k), work, lwork, info, 1, 1)
+    call(wq, -1)
+    lwork = max(1, Int(wq[1]))
+    call(zeros(lwork), lwork)
+    info[] == 0 || throw(LinearAlgebra.LAPACKException(Int(info[])))
+    u, s[1:k], vt
+end
+
 # ------------------------------------------------------------------------------------------ dgemm with beta = 1, SLICOT
 "`C + op(A) * op(B)` by the reference `dgemm` with `beta = 1` (each column of C accumulates the products in place, as a Fortran caller such as Dynare's `matmul_add` gets it)."
 function _rdgemm_acc(ta::Char, tb::Char, A::AbstractMatrix{Float64}, B::AbstractMatrix{Float64}, C::AbstractMatrix{Float64})

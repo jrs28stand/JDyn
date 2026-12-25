@@ -101,6 +101,12 @@ function _run_preprocessor(modfile::AbstractString; preprocessor=nothing, output
     out = IOBuffer(); err = IOBuffer()
     proc = run(pipeline(ignorestatus(Cmd(`$exe $args`; dir=dirname(modfile))); stdout=out, stderr=err))
     name = splitext(basename(modfile))[1]
+    if process_signaled_(proc) && !any(startswith("params_derivs_order"), args)
+        # the Julia output of the parameter derivatives stops on an assertion for a model with STEADY_STATE() (ExprNode.cc: ss_param_deriv is written
+        # for MATLAB only), before the last files: once more without them; src/analytic_derivation.jl takes the MATLAB output instead
+        proc = run(pipeline(ignorestatus(Cmd(`$exe $args params_derivs_order=0`; dir=dirname(modfile))); stdout=out, stderr=err))
+    end
+    process_signaled_(proc) && error("preprocessor failed:\n" * String(take!(out)) * "\n" * String(take!(err)))
     if proc.exitcode != 0
         msg = String(take!(out)) * "\n" * String(take!(err))
         if occursin("`use_dll` option is not compatible with Julia", msg)
@@ -119,6 +125,9 @@ function _run_preprocessor(modfile::AbstractString; preprocessor=nothing, output
     _PP_ARGS[jd] = (exe, modfile, copy(extra_args))
     jd
 end
+"Did the process end by a signal (an assertion that failed: SIGABRT)? `sh` as a parent reports 128 + the signal."
+process_signaled_(p::Base.Process) = p.termsignal != 0 || p.exitcode in (134, 139)
+
 """
 The preprocessor options that still matter once the macros are expanded (exclude_eqs, include_eqs, nostrict, ...), for a second run on the expanded
 file in the folder `tmp`; a file such an option names is copied there.
@@ -398,6 +407,19 @@ function _matlab_comparisons(ex)
     Expr(ex.head, args...)
 end
 
+"Whether the MATLAB output (Octave mode) and the Julia output have the same temporary terms, by their numbers, in the residuals and the Jacobian of `kind`."
+function _same_temporary_terms(json_dir, jdir, files, kind)
+    "Sparse$(kind)G2TT!.jl" in files || return true
+    dir = joinpath(dirname(json_dir), "octave_m")
+    isdir(dir) || return true
+    last_(path, rx) = isfile(path) ? maximum(parse(Int, x[1]) for x in eachmatch(rx, read(path, String)); init=0) : -1
+    all((("ResidTT", "resid_tt"), ("G1TT", "g1_tt"))) do (a, b)
+        j = last_(joinpath(jdir, "Sparse$(kind)$(a)!.jl"), r"^\s*T\[(\d+)\] ="m)
+        o = last_(joinpath(dir, "$(lowercase(kind))_$b.m"), r"^\s*T\((\d+)\) ="m)
+        j < 0 || o < 0 || j == o
+    end
+end
+
 "The model's modules (generated functions; steady_state_model block), whether the Octave-mode translation was missing, and the functions of src/tape.jl."
 function _build_model_modules(json_dir, jdir, files, helpers, oct::Bool, mod_dir=dirname(dirname(dirname(json_dir))))
     mod = _generating() ? _workload_module() : Module(gensym(:JDynModel))
@@ -409,6 +431,12 @@ function _build_model_modules(json_dir, jdir, files, helpers, oct::Bool, mod_dir
     fns = Dict{Symbol,ModelFunction}()
     # external functions (src/external.jl) change the files that use them, which call functions of the others: all are compiled then
     tapes = !oct && TAPE_CALLS[] > 0 && !any(f -> endswith(f, ".jl") && f != "SteadyState2.jl" && _has_external(read(joinpath(jdir, f), String)), files)
+    # Octave mode: the temporary terms come from the MATLAB output, and the higher derivatives of the Julia output go on from them. That needs the same
+    # terms: with another derivation order (output=third) they are others, and the higher derivatives then get the Julia output's own.
+    own_terms = String[k for k in (oct ? ("Dynamic", "Static") : ()) if !_same_temporary_terms(json_dir, jdir, files, k)]
+    for k in own_terms, f in ("Sparse$(k)ResidTT!.jl", "Sparse$(k)G1TT!.jl")
+        Base.include_string(_matlab_comparisons, mod, replace(read(joinpath(jdir, f), String), "Sparse$(k)" => "Own$(k)"), joinpath(jdir, f))
+    end
     ssm_ok = !any(n -> n in SSM_RESERVED, keys(helpers))
     ssmod = steady_state_module(ssm_ok ? helpers : Dict{String,Any}())
     for f in files
@@ -426,13 +454,16 @@ function _build_model_modules(json_dir, jdir, files, helpers, oct::Bool, mod_dir
         end
         path = joinpath(jdir, f)
         text = read(path, String)
+        for k in own_terms
+            startswith(f, "Sparse$(k)G2TT") && (text = replace(text, "Sparse$(k)G1TT!(" => "Own$(k)G1TT!("))
+        end
         if _has_external(text)                         # external functions (src/external.jl): rewrite the MATLAB-style lines
             isdefined(mod, :_EXT) || _install_external!(mod, ExternalFunctions(helpers, mod_dir))
             Base.include_string(_matlab_comparisons, mod, _rewrite_external(text), path)
         elseif tapes && _model_functions!(fns, _matlab_comparisons, mod, text, path)
             nothing                                    # compiled when they have been called often (src/tape.jl)
         else
-            Base.include(_matlab_comparisons, mod, path)
+            Base.include_string(_matlab_comparisons, mod, text, path)
         end
     end
     owarn = false
@@ -1308,6 +1339,8 @@ function _exec_statement!(m::Model, st)
         # the statement rather than run without their results (docs/ACCEPTANCE.md, "Excluded by decision")
         (name, toolbox) = TOOLBOX_STATEMENTS[kind]
         throw(ModelError("$name is not supported: Dynare's $toolbox is not ported (excluded by decision)"))
+    elseif kind in ("matched_moments", "matched_irfs", "matched_irfs_weights", "method_of_moments") && m.session !== nothing && m.session.on_command !== nothing
+        # run where they stand by dynare() (src/mom_run.jl)
     elseif kind in ("native", "verbatim", "perfect_foresight_controlled_paths", "shock_paths", "initval_file") || kind in _LATEX_KINDS || kind in _SEMI_KINDS
         # native lines are run by the MATLAB session
     else

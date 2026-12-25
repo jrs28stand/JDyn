@@ -142,9 +142,28 @@ function _fm_dfdp(func, p::Vector{Float64}, diffp::Vector{Float64}, typicalx::Ve
                   lbound::Vector{Float64}, ubound::Vector{Float64}, fixed::BitVector; f=nothing, gather=nothing)
     n = length(p)
     f === nothing && (f = Float64(func(copy(p))))
+    pts, idxs, del = _fm_dfdp_points(p, diffp, typicalx, onesided, lbound, ubound, fixed)
+    vals = gather === nothing ? Float64[Float64(func(pt)) for pt in pts] : gather(pts)
+    prt = zeros(n)
+    k = 0
+    for j in 1:n
+        fixed[j] && continue
+        k += 1
+        if idxs[j]
+            prt[j] = (vals[k] - f) / del[j]
+        else
+            prt[j] = (vals[k] - vals[k+1]) / del[j]
+            k += 1
+        end
+    end
+    prt
+end
+"The evaluation points of `__dfdp__.m`, in Octave's order (one-sided j: one point; centred j: two), which parameters are one-sided, and the steps."
+function _fm_dfdp_points(p::Vector{Float64}, diffp::Vector{Float64}, typicalx::Vector{Float64}, onesided::BitVector,
+                         lbound::Vector{Float64}, ubound::Vector{Float64}, fixed::BitVector)
+    n = length(p)
     dp = [isnan(v) ? 0.001 : v for v in diffp]
     tx = [isnan(v) ? 0.0001 : abs(v) for v in typicalx]
-    prt = zeros(n)
     del = dp .* max.(abs.(p), tx)
     for i in 1:n
         p[i] < 0 && (del[i] = -del[i])
@@ -198,19 +217,7 @@ function _fm_dfdp(func, p::Vector{Float64}, diffp::Vector{Float64}, typicalx::Ve
             ps2 = copy(p); ps2[j] = p2[j]; push!(pts, ps2)
         end
     end
-    vals = gather === nothing ? Float64[Float64(func(pt)) for pt in pts] : gather(pts)
-    k = 0
-    for j in 1:n
-        fixed[j] && continue
-        k += 1
-        if idxs[j]
-            prt[j] = (vals[k] - f) / del[j]
-        else
-            prt[j] = (vals[k] - vals[k+1]) / del[j]
-            k += 1
-        end
-    end
-    prt
+    pts, idxs, del
 end
 
 # ------------------------------------------------------------------------------------------------------------- qp (__qp__)

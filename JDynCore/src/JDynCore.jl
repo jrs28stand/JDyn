@@ -178,11 +178,14 @@ include("params_derivs_higher.jl")      # parameter derivatives of the solution 
 include("pruned_system.jl")            # pruned state space with parameter derivatives
 include("identification_higher.jl")    # identification at orders 2 and 3
 include("identification_plots.jl")
+include("mom.jl")                     # method of moments (GMM, SMM, IRF matching): the numbers
 include("fmincon_octave.jl")
+include("lsqnonlin_octave.jl")
 include("matlab_driver.jl")
 include("dynare_functions.jl")
 include("identification_functions.jl")
 include("matlab_commands.jl")
+include("mom_run.jl")                 # the method_of_moments command
 include("obc_sim_estimation.jl")      # obc_filter = enkf / particle and filter_algorithm = enkf in estimation
 include("memory.jl")
 
@@ -206,7 +209,7 @@ export release!, console_output!, set_model_cache_size!, model_cache_info, clear
        perfect_foresight, PerfectForesightResult, PerfectForesightError, unanticipated_shocks,
        dynare, @dynare, to_workspace, run_matlab, @run_matlab, DynareWorkspace, build_M, build_options, MStruct, Cell,
        stoch_simul!, ramsey_policy!, discretionary_policy!, evaluate_planner_objective!, osr!, steady!, check!, perfect_foresight_setup!, perfect_foresight_solver!, occbin_solver!, set_param_value!,
-       estimation!, calib_smoother!, set_dynare_seed!,
+       estimation!, calib_smoother!, set_dynare_seed!, method_of_moments!, mom_report, matched_irfs_table,
        simul_backward_model, simul_static_model, backward_model_irf, backward_model_forecast, set_historical_values, model_inversion, BackwardError,
        extended_path, EPError,
        ramsey_info, is_ramsey, is_discretionary, planner_discount, ramsey_steady_state, planner_objective, evaluate_planner_objective,

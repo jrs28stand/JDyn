@@ -533,9 +533,11 @@ function dynare_inverse_hessian(hh::AbstractMatrix)
     # sqrt(diag(hh)) is real when no element is negative (a zero gives 0/0 = NaN below), complex otherwise
     hsd = all(>=(0), d) ? sqrt.(d) : sqrt.(complex.(d))
     s = hsd * hsd'                                     # Octave's hsd*hsd' (conjugate transpose)
+    eltype(s) <: Complex && all(x -> imag(x) == 0, s) && (s = real.(s))      # every diagonal element is negative: Octave narrows s to a real matrix
     S = hh ./ s
     # Octave's inv of a matrix with a NaN is all NaN, with an Inf (and no NaN) all Inf
     all(isfinite, S) || return fill(any(isnan, S) ? NaN : Inf, size(hh)) ./ s
+    eltype(S) <: Real && octave_exact() && return oinv(Matrix{Float64}(S)) ./ s
     inv(S) ./ s
 end
 
@@ -716,6 +718,7 @@ Estimation(m::Model; options...) = _make_estimation(m, _kwdict(values(options)))
 function _make_estimation(m::Model, options::Dict{String,Any})
     data, statement, occbin = pop!(options, "data", nothing), pop!(options, "statement", nothing), pop!(options, "occbin", nothing)
     allow_unsupported::Bool = pop!(options, "allow_unsupported", false)
+    mom = pop!(options, "mom", nothing)                             # method_of_moments: the MomProblem whose objective replaces the likelihood (src/mom.jl)
     obc_method, obc_horizon, obc_selection = pop!(options, "obc_method", nothing), pop!(options, "obc_horizon", nothing), pop!(options, "obc_selection", nothing)
     obc_milp_time_limit, obc_horizon_max = pop!(options, "obc_milp_time_limit", nothing), pop!(options, "obc_horizon_max", nothing)
     obc_formulation = pop!(options, "obc_formulation", nothing)
@@ -784,13 +787,14 @@ function _make_estimation(m::Model, options::Dict{String,Any})
             push!(unsupported, k)
         end
     end
+    mom === nothing || (opts["mom"] = mom)
     sort!(unsupported)
     if !isempty(unsupported)
         msg = "Estimation does not act on these estimation options: " * join(unsupported, ", ") *
               " (forecasts, posterior IRFs and moments, higher orders, other samplers and optimisers are not implemented)"
         allow_unsupported ? warn_once(m, msg) : throw(EstimationError(msg))
     end
-    haskey(raw, "mode_check.status") && _est_flag(raw["mode_check.status"]) && warn_once(m, "estimation: mode_check draws plots only; no plots are made")
+    mom === nothing && haskey(raw, "mode_check.status") && _est_flag(raw["mode_check.status"]) && warn_once(m, "estimation: mode_check draws plots only; no plots are made")
     Int(opts["order"]) in (1, 2, 3) || throw(EstimationError("estimation is implemented for order=1 (Kalman filter) and order=2 or 3 (nonlinear filters) only"))
     opts["loglinear"] = _est_flag(opts["loglinear"])
     opts["logdata"] = _est_flag(opts["logdata"])
@@ -829,7 +833,7 @@ function _make_estimation(m::Model, options::Dict{String,Any})
     # MATLAB lines: options_.posterior_sampler_options.<sampler>.<field> (src/samplers.jl)
     let psm = get(opts, "posterior_sampling_method", RWMH), mo = m.matlab_options
         use_mh = _est_flag(_jval(get(mo, "use_mh_covariance_matrix", false)))
-        fields, notes = sampler_matlab_fields(get(mo, "posterior_sampler_options", nothing), psm isa AbstractString ? psm : RWMH, use_mh)
+        fields, notes = sampler_matlab_fields(mom === nothing ? get(mo, "posterior_sampler_options", nothing) : nothing, psm isa AbstractString ? psm : RWMH, use_mh)
         foreach(t -> warn_once(m, t), notes)
         opts["posterior_sampler_fields"] = fields
         opts["use_mh_covariance_matrix_line"] = use_mh
@@ -877,11 +881,11 @@ function _make_estimation(m::Model, options::Dict{String,Any})
     if qz === nothing
         qz = opts["lik_init"] == 1 ? 1 - 1e-6 : 1 + 1e-6
     elseif opts["lik_init"] == 1
-        qz > 1 - eps() && throw(EstimationError("option qz_criterium is too large for estimating a stationary model. If your model contains unit roots, use option diffuse_filter"))
+        mom === nothing && qz > 1 - eps() && throw(EstimationError("option qz_criterium is too large for estimating a stationary model. If your model contains unit roots, use option diffuse_filter"))
     elseif qz <= 1
         qz = 1 + 1e-6
     end
-    opts["qz_criterium"] = qz
+    opts["qz_criterium"] = mom === nothing ? qz : Float64(solver_option(m, "qz_criterium", 1 - 1e-6))
     opts["Harvey_scale_factor"] = Float64(solver_option(m, "Harvey_scale_factor", opts["Harvey_scale_factor"]))
     opts["estimate_initial_states_endogenous_prior"] && (opts["Harvey_scale_factor"] = 0.0)
     opts["lyapunov_complex_threshold"] = Float64(solver_option(m, "lyapunov_complex_threshold", opts["lyapunov_complex_threshold"]))
@@ -905,6 +909,11 @@ function _make_estimation(m::Model, options::Dict{String,Any})
                      unsupported, "", "", 0, nothing, nothing)
     _setup_parameters!(est)
     _setup_state_space!(est)
+    if mom !== nothing                                              # mom.run: no trends, no data for IRF matching, none of the filters
+        _mom_model!(mom, m, est.obs_decl)
+        mom.method == :IRF_MATCHING ? (est.data = est.rawdata = zeros(0, length(varobs))) : _setup_data!(est, data)
+        return est
+    end
     _setup_trends!(est)
     _setup_data!(est, data)
     if nlraw !== nothing
@@ -1180,7 +1189,7 @@ function _setup_parameters!(est::Estimation)
         est.lb, est.ub = lb, ub
     end
     bad = findall((init .< est.lb) .| (init .> est.ub))
-    isempty(bad) || throw(EstimationError("initial value(s) of $(join(est.names[bad], ", ")) outside the parameter bounds [$(join(["$(est.lb[i]), $(est.ub[i])" for i in bad], "; "))]"))
+    isempty(bad) || haskey(est.options, "mom") ||                  # (mom.run sets the bounds of the penalised estimators itself and then checks) throw(EstimationError("initial value(s) of $(join(est.names[bad], ", ")) outside the parameter bounds [$(join(["$(est.lb[i]), $(est.ub[i])" for i in bad], "; "))]"))
     est
 end
 
@@ -1641,6 +1650,8 @@ function _dsge_likelihood_body(est::Estimation, theta::AbstractVector; bounds=(e
         return reject(72, 2 * sum(Hm[i, j]^2 for (i, j) in est.calibrated_cov_ME),
                       "the calibrated covariances of the measurement errors are inconsistent with their variances (info 72)")
     end
+    mom = get(o, "mom", nothing)
+    mom === nothing || return _mom_objective(est, mom::MomProblem, theta, Q, Hm, reject, with_lik)   # src/mom.jl
     get(o, "occbin", nothing) === nothing ||                                                     # src/occbin_estimation.jl
         return _occbin_likelihood(est, theta, with_lik; base_value=base_value, unconditional=unconditional)
     # options_.likelihood_base_value only acts on the piecewise Kalman filter; the unconditional likelihood is only asked for with OccBin
@@ -2335,7 +2346,9 @@ function _posterior_mode(est::Estimation, @nospecialize(x0), @nospecialize(compu
                 throw(EstimationError("newrat: analytic_derivation is incompatible with numerical Hessian. Using analytic Hessian"))
             newratflag in (0, 1, 2) || throw(EstimationError("newrat: optim 'Hessian' must be 0, 1 or 2"))
             # dsge_likelihood's fourth output: [-log prior; minus the log-likelihood contribution of each period]
-            fcn = th -> (r = _dsge_likelihood(est, th; with_lik=:opg); (r[1], r[2], r[3], r[2] == 0 ? vcat(-r[5], r[6]) : Float64[]))
+            # (mom.objective_function has none: its fourth output is empty)
+            none = haskey(est.options, "mom")
+            fcn = th -> (r = _dsge_likelihood(est, th; with_lik=:opg); (r[1], r[2], r[3], r[2] == 0 && !none ? vcat(-r[5], r[6]) : Float64[]))
             sfcn = analytic ? (th -> objective_score(est, th; hessian="opg")) : nothing
             xh, hh_nr, _, fval_nr, _, iters, nfev, exitflag, msg, hi_nr = newrat(fcn, x, est.lb, est.ub; scorefcn=sfcn,
                 ftol=Float64(something(tol, get(opt, "TolFun", analytic ? 1e-7 : 1e-5))),
@@ -2346,6 +2359,7 @@ function _posterior_mode(est::Estimation, @nospecialize(x0), @nospecialize(compu
             x = xh
             nr_state = (flag=newratflag, hh=hh_nr, fval=fval_nr, hi=hi_nr, fcn=fcn)
             success = exitflag in (1, -1)
+            none && (est.options["optimizer_hessian"] = hh_nr)
         elseif mode_compute == 6
             # dynare_minimize_objective.m case 6: gmhmaxlik.m (src/gmhmaxlik.jl) on dsge_likelihood's fval with options_.gmhmaxlik, the mh_jscale and
             # the prior standard deviations; it returns the inverse of the posterior covariance it estimated (no Hessian is computed afterwards)
@@ -2355,10 +2369,12 @@ function _posterior_mode(est::Estimation, @nospecialize(x0), @nospecialize(compu
             optkv = Dict{String,Any}(k => (v isa AbstractString ? strip(String(v), ['\'', '"']) : v) for (k, v) in opt)
             jsc = est.options["mh_jscale"] === nothing ? 2.38 / sqrt(length(x)) : Float64(est.options["mh_jscale"])
             fcn = th -> _dsge_likelihood(est, th)[1]
-            xh, hh6, scale6, fval6, nfev = gmhmaxlik(fcn, Vector{Float64}(x), nothing, jsc, hcat(est.lb, est.ub), Vector{Float64}(est.prior.p2), gopts, optkv, rng; replicate_dynare_bugs=replicate_dynare_bugs)
+            # (mom.run hands the Hessian of the optimiser before, or of the mode file, on)
+            xh, hh6, scale6, fval6, nfev = gmhmaxlik(fcn, Vector{Float64}(x), get(est.options, "initial_hessian", nothing), jsc, hcat(est.lb, est.ub), Vector{Float64}(est.prior.p2), gopts, optkv, rng; replicate_dynare_bugs=replicate_dynare_bugs)
             x = xh
             est.options["mh_jscale"] = scale6
             gm_hessian = hh6
+            haskey(est.options, "mom") && (est.options["optimizer_hessian"] = hh6)
             iters = 0
             success = true
             msg = "Optimization successful."

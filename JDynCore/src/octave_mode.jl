@@ -243,7 +243,7 @@ function _octave_m_prepare(exe, modfile, extra_args, jd)
         proc = run(pipeline(ignorestatus(Cmd(`$exe $(name).mod nolog $(_args_after_macros(extra_args, modfile, tmp))`; dir=tmp)); stdout=devnull, stderr=devnull))
         proc.exitcode == 0 || return
         mkpath(dest)
-        for f in vcat(_OCTAVE_M_FILES, ["steadystate.m", "set_auxiliary_variables.m"])
+        for f in vcat(_OCTAVE_M_FILES, ["steadystate.m", "set_auxiliary_variables.m", "static_params_derivs.m", "dynamic_params_derivs.m"])
             p = joinpath(tmp, "+" * name, f)
             isfile(p) && cp(p, joinpath(dest, f))
         end
@@ -535,7 +535,7 @@ end
 """
     _ensure_octave_m(m) -> Bool
 
-The model's MATLAB-output files (<name>/model/octave_m: the eight model functions, steadystate.m, set_auxiliary_variables.m). Octave mode
+The model's MATLAB-output files (<name>/model/octave_m: the eight model functions, steadystate.m, set_auxiliary_variables.m, the parameter derivatives if any). Octave mode
 makes them when the model is loaded; in the default mode they are made the first time a Dynare checkpoint needs Octave's complex
 evaluation (one more run of the preprocessor, with the arguments of the first).
 """

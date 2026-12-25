@@ -1408,6 +1408,7 @@ function _dynare(modfile::AbstractString, @nospecialize(output), @nospecialize(s
     h = ws.M_.endo_histval
     h_x = get(ws.M_, "exo_histval", nothing)
     osr_s = get(ws.M_, "osr", nothing)                         # M_.osr (param_names, param_indices) as the osr statement left it: a driver script reads it
+    kept = [k => ws.M_[k] for k in ("matched_moments", "matched_irfs", "matched_irfs_weights") if haskey(ws.M_, k)]
     fresh = build_M(m)
     empty!(ws.M_._keys); empty!(ws.M_._vals)
     for k in keys(fresh)
@@ -1415,6 +1416,7 @@ function _dynare(modfile::AbstractString, @nospecialize(output), @nospecialize(s
     end
     ws.M_.endo_histval = h
     h_x === nothing || (ws.M_.exo_histval = h_x)
+    foreach(((k, v),) -> ws.M_[k] = v, kept)
     osr_s === nothing || haskey(ws.M_, "osr") || (ws.M_.osr = osr_s)
     _mark_synced!(ws)
     # Dynare writes <fname>/Output/<fname>_results.mat; not while precompiling (the fixture lives in the package source)
@@ -1532,6 +1534,7 @@ function _run_in_place_!(ws, st, nss, shocks, rng)
         Base.invokelatest(_ramsey_model_statement!, ws, st)           # src/results_policy.jl
         return
     end
+    kind in ("matched_moments", "matched_irfs", "matched_irfs_weights") && return Base.invokelatest(_mom_block!, ws, kind, st)       # src/mom_run.jl
     if kind == "optim_weights"                      # in force from here to the next block (read by osr!)
         ws.state[:osr_weights] = st
         return
@@ -1583,14 +1586,7 @@ function _run_in_place_!(ws, st, nss, shocks, rng)
         Base.invokelatest(occbin_write_regimes!, ws)                       # src/occbin_estimation.jl
     elseif kind == "estimation"
         Base.invokelatest(_estimation!, ws, st, String.(get_or(st, "symbol_list", String[])), nothing, 0, (;))
-        # the run has put the estimates into M_.params and M_.Sigma_e (the live host shares the model's arrays): the MATLAB lines may read them
-        sess = m.session
-        if sess !== nothing
-            for n in sess.est_params
-                haskey(m.ip, n) && delete!(sess.host.tainted, m.ip[n])
-            end
-            sess.host.sigma_tainted = false
-        end
+        _known_estimates!(m)
     elseif kind == "calib_smoother"
         Base.invokelatest(_calib_smoother!, ws, st, String.(get_or(st, "symbol_list", String[])), (;))
     elseif kind in ("forecast", "conditional_forecast", "plot_conditional_forecast")
@@ -1598,13 +1594,25 @@ function _run_in_place_!(ws, st, nss, shocks, rng)
     elseif kind == "identification"
         Base.invokelatest(_identification_statement!, ws, st, rng)          # src/identification.jl
     elseif kind == "method_of_moments"
-        throw(Unsupported("method_of_moments (GMM / SMM / IRF matching) is not implemented: JDyn does not compute it, and continuing would leave oo_.mom empty", "feature"))
+        Base.invokelatest(_mom_statement!, ws, st, rng)                    # src/mom_run.jl
+        _known_estimates!(m)
     elseif kind in _P2_KINDS
         Base.invokelatest(_p2_statement!, ws, kind, st)                    # src/results_parity2.jl
     elseif !(kind in _QUIET_KINDS)
         warn_once(m, "dynare(): '$kind' does not fill oo_ yet")
     end
     _figs_on(ws) && Base.invokelatest(_statement_figures!, ws, kind, st)      # src/plots_hooks.jl
+    nothing
+end
+
+"The run has put the estimates into M_.params and M_.Sigma_e (the live host shares the model's arrays): the MATLAB lines may read them."
+function _known_estimates!(m::Model)
+    sess = m.session
+    sess === nothing && return nothing
+    for n in sess.est_params
+        haskey(m.ip, n) && delete!(sess.host.tainted, m.ip[n])
+    end
+    sess.host.sigma_tainted = false
     nothing
 end
 
