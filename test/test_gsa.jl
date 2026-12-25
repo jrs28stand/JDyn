@@ -2,7 +2,8 @@
 # References: test/ref_gsa holds cases and data of pydyn's tests/data/gsa; expected.mat is the part of its expected.npz that is plain
 # arrays of the files under gsa/: per array its shape and up to 20 values. Cases: g_lhs (Latin hypercube), g_calrel (relative_irf),
 # g_cal (calibration blocks, load_stab), g_scr2 (threshold mapping, scrambled Sobol points), g_scr3t (Morris screening), g_width
-# (neighborhood_width), g_ll (loglinear, fit of the series). g_lik, g_scr3, g_wid2, g_load and g_mcm reach Dynare bugs.
+# (neighborhood_width), g_ll (loglinear, fit of the series), g_trd (observation trends), g_two (two commands, the second with the
+# univariate smoother). g_lik, g_scr3, g_wid2, g_load and g_mcm reach Dynare bugs.
 include("common.jl")
 
 const GV = joinpath(@__DIR__, "ref_gsa")
@@ -66,7 +67,7 @@ function gv_differences(dir, name; exact=true)
     bad, n
 end
 
-@testset "GSA against Dynare: $name" for name in ("g_lhs", "g_calrel", "g_cal", "g_scr2", "g_scr3t", "g_width", "g_ll")
+@testset "GSA against Dynare: $name" for name in ("g_lhs", "g_calrel", "g_cal", "g_scr2", "g_scr3t", "g_width", "g_ll", "g_trd", "g_two")
     _, d = gv_run(name)
     bad, n = gv_differences(d, name)
     @test n > 10

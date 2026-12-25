@@ -1140,6 +1140,70 @@ Where Dynare 7.2 has what looks like a bug, JDyn gives the corrected result by d
 - **Evidence**: test/test_bugs4.jl (both settings; replicated NaN as Octave). Same id as pydyn; approved by Jacob, 23 Dec 2026.
 - **Switch**: `replicate_dynare_bugs=true` reproduces Dynare; `false` (the default) corrects it.
 
+<a id="dynare-bug-gsa-fit-at-mode-mixes-series"></a>
+### `gsa-fit-at-mode-mixes-series`: sensitivity(rmse=1): with two or more observed series the fit at the mode or posterior mean mixes series and dates
+
+- **Dynare 7.2** (+gsa/monte_carlo_filtering.m): monte_carlo_filtering.m reshapes the one-step-ahead forecasts (series x time) to (time x series) without a transpose.
+- **JDyn by default**: transposes them.
+- **Evidence**: test/test_gsa.jl.
+- **Switch**: `replicate_dynare_bugs=true` reproduces Dynare; `false` (the default) corrects it.
+
+<a id="dynare-bug-gsa-first-likelihood-data"></a>
+### `gsa-first-likelihood-data`: a later sensitivity command with other data computes the posterior kernel at the draws with the first data set
+
+- **Dynare 7.2** (estimation/evaluate_likelihood.m): evaluate_likelihood.m keeps the data set it read first (persistent dataset_).
+- **JDyn by default**: uses the data of the command.
+- **Evidence**: test/test_gsa.jl.
+- **Switch**: `replicate_dynare_bugs=true` reproduces Dynare; `false` (the default) corrects it.
+
+<a id="dynare-bug-gsa-loglinear-r2-levels"></a>
+### `gsa-loglinear-r2-levels`: sensitivity with loglinear: the R2 centres the logged series with the steady state in levels
+
+- **Dynare 7.2** (+gsa/monte_carlo_filtering.m): the filtered series are in logs and the steady state subtracted from them is in levels.
+- **JDyn by default**: subtracts the log of the steady state.
+- **Evidence**: test/test_gsa.jl.
+- **Switch**: `replicate_dynare_bugs=true` reproduces Dynare; `false` (the default) corrects it.
+
+<a id="dynare-bug-gsa-screening-tex-names"></a>
+### `gsa-screening-tex-names`: the Morris screening charts with TeX names label the bars with the names of other parameters
+
+- **Dynare 7.2** (+gsa/reduced_form_screening.m): reduced_form_screening.m gives get_the_name the number of the parameter in M_.params instead of its position among the estimated parameters.
+- **JDyn by default**: labels each bar with its own parameter.
+- **Evidence**: test/test_gsa.jl.
+- **Switch**: `replicate_dynare_bugs=true` reproduces Dynare; `false` (the default) corrects it.
+
+<a id="dynare-bug-gsa-single-series-first-parameter"></a>
+### `gsa-single-series-first-parameter`: with one observed series the RMSE trade-off figure shows the first parameter instead of the significant ones
+
+- **Dynare 7.2** (+gsa/monte_carlo_filtering.m): squeeze(PPV(iy,:,:)) is a column then, so any() gives one value and find() gives 1.
+- **JDyn by default**: shows the significant parameters.
+- **Evidence**: test/test_gsa.jl.
+- **Switch**: `replicate_dynare_bugs=true` reproduces Dynare; `false` (the default) corrects it.
+
+<a id="dynare-bug-gsa-reduced-form-needs-tex"></a>
+### `gsa-reduced-form-needs-tex`: reduced-form mapping with a threshold, and the screening of reduced-form coefficients, stop unless options_.TeX = 1
+
+- **Dynare 7.2** (+gsa/run.m, reduced_form_mapping.m, reduced_form_screening.m): run.m fills the TeX names of namendo, namexo and namlagendo only with options_.TeX, and both analyses read them always.
+- **JDyn by default**: runs without options_.TeX.
+- **Evidence**: test/test_gsa.jl.
+- **Switch**: `replicate_dynare_bugs=true` reproduces Dynare; `false` (the default) corrects it.
+
+<a id="dynare-bug-gsa-likelihood-only-stops"></a>
+### `gsa-likelihood-only-stops`: sensitivity(rmse=1, lik_only=1) stops with "'r2_MC' undefined"
+
+- **Dynare 7.2** (+gsa/monte_carlo_filtering.m): monte_carlo_filtering.m plots r2_MC whatever lik_only is, and computes it only without it.
+- **JDyn by default**: does the likelihood filtering and goes on.
+- **Evidence**: test/test_gsa.jl.
+- **Switch**: `replicate_dynare_bugs=true` reproduces Dynare; `false` (the default) corrects it.
+
+<a id="dynare-bug-gsa-screening-prior-file"></a>
+### `gsa-screening-prior-file`: Morris screening with neighborhood_width stops: it reads <fname>_prior.mat, the sample is in <fname>_mc.mat
+
+- **Dynare 7.2** (+gsa/reduced_form_screening.m): reduced_form_screening.m loads the prior sample whatever sample was made.
+- **JDyn by default**: reads the sample that was made.
+- **Evidence**: test/test_gsa.jl.
+- **Switch**: `replicate_dynare_bugs=true` reproduces Dynare; `false` (the default) corrects it.
+
 <a id="dynare-bug-bvar-irf-impact-not-transposed"></a>
 ### `bvar-irf-impact-not-transposed`: bvar_irf with Cholesky identification: the responses after impact are wrong
 

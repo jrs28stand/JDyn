@@ -265,7 +265,7 @@ end
 "The fit at one parameter vector (updated variables against one-step-ahead forecasts, as at the draws)."
 function _gsa_rmse_at(r::GsaRun, theta, js, gend, istart, ratio_of_sums)
     res = smooth(r.m; estimation=r.est, theta=theta, _gsa_smoother_kw(r.ws)...)
-    y0 = permutedims(res.filtered_dev[js, 1:gend])        # (periods, series), deviations as `res.updated`
+    y0 = permutedims(res.filtered_dev[1, js, 1:gend])        # (periods, series), deviations as `res.updated`
     y = res.updated[:, js]
     if size(y0, 2) > 1 && dynare_bug("gsa-fit-at-mode-mixes-series", r.replicate)
         # reshape(squeeze(aK(1,jxj,1:gend)), [gend length(jxj)]): the matrix (series, time) is not transposed, so with two or more series

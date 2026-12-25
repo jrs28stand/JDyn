@@ -36,12 +36,15 @@ In Octave mode (what the acceptance runs use) the files under `gsa/` are compare
   gamma and beta generators, so its draws and shares differ between any two runs, also of Dynare.)
 - The cases of `test/test_gsa.jl`: identical.
 
-Known differences, all of them rounding in code outside the toolbox:
+- The other cases of pydyn's `tests/data/gsa`: identical to pydyn's reference values; `g_trd` (observation trends) and `g_two` (two
+  commands, the second with the univariate smoother) were also compared with real Dynare, every file identical.
 
-- the smoother's state of period 0 (`_init_state*.mat`), about 1e-13;
-- the variance decomposition in the identification screening with correlated shocks, one unit in the last place;
-- the smoothed series of the univariate smoother (`kalman_algo=2`) in one case of pydyn's, about 1e-6 relative; the fit statistics agree
-  to 1e-15 there.
+One known difference, in code outside the toolbox: with correlated shocks the variance decomposition of the identification screening
+(`g_ide`) differs from the reference in the last place (relative 5e-16; 5e-14 in the sensitivity indices computed from it).
+
+Porting the toolbox showed four places where JDyn's Octave mode was not bit for bit, now mended for every command that uses them: the
+univariate smoother (its state order and its matrix products), the smoothed state of period 0, the k-step forecasts of the posterior
+smoother with observation trends, and the gamma and beta quantiles of a vector of draws.
 
 ## Differences from Dynare
 

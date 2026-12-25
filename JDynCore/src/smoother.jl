@@ -170,7 +170,7 @@ Base.@kwdef mutable struct SmootherResult
     Init_State_uncertainty::Union{Nothing,Matrix{Float64}} = nothing
     smoothed::Matrix{Float64} = zeros(0, 0)         # (T, n_endo) smoothed deviations
     updated::Matrix{Float64} = zeros(0, 0)
-    filtered_dev::Matrix{Float64} = zeros(0, 0)     # (n_endo, T + max step): aK(1,:,:), deviations without constant and trend
+    filtered_dev::Array{Float64,3} = zeros(0, 0, 0) # (max step, n_endo, T + max step): aK, deviations without constant and trend
     init_state::Vector{Float64} = Float64[]         # smoothed deviation in period 0
     shocks::Matrix{Float64} = zeros(0, 0)           # (T, n_exo)
     measurement_errors::Matrix{Float64} = zeros(0, 0)   # (T, n_obs); NaN where the observation is missing
@@ -208,14 +208,15 @@ In Octave mode the multivariate smoother runs on the state vector in Dynare's de
 T, R, Z, Pstar are, because the order fixes the summation order of every matrix product (declaration order gave 26-27 of 30 smoothed
 values bit for bit on the r6 lsConv model, the dr order 30 of 30); the results go back to declaration order (a re-indexing, exact).
 """
-function _smoother_multivariate_dr(m::Model, T, Z, R, Q, H, Pinf1, Pstar1, Y, di, nk, ktol, dtol, want_V, want_PK, compat, a_pred, a_zero; want_decomp=false, P0=nothing)
+function _smoother_multivariate_dr(m::Model, T, Z, R, Q, H, Pinf1, Pstar1, Y, di, nk, ktol, dtol, want_V, want_PK, compat, a_pred, a_zero; want_decomp=false, P0=nothing,
+                                   core=_smoother_multivariate)          # the univariate smoother (H the diagonal) runs in this order too
     if !octave_exact() || Pinf1 !== nothing || size(T, 1) != m.n_endo || ndims(Q) == 3
-        return _smoother_multivariate(T, Z, R, Q, H, Pinf1, Pstar1, Y, di, nk, ktol, dtol, want_V, want_PK, compat, a_pred, a_zero; want_decomp, P0=P0)
+        return core(T, Z, R, Q, H, Pinf1, Pstar1, Y, di, nk, ktol, dtol, want_V, want_PK, compat, a_pred, a_zero; want_decomp, P0=P0)
     end
     p = collect(Int, dr_ordering(m.lead_lag_incidence)[1])
     ip = invperm(p)
     pv(x) = x === nothing ? nothing : x[p]
-    out = _smoother_multivariate(T[p, p], Z[:, p], R[p, :], Q, H, Pinf1, Pstar1[p, p], Y, di, nk, ktol, dtol, want_V, want_PK, compat, pv(a_pred), pv(a_zero); want_decomp, P0=P0 === nothing ? nothing : P0[p, p])
+    out = core(T[p, p], Z[:, p], R[p, :], Q, H, Pinf1, Pstar1[p, p], Y, di, nk, ktol, dtol, want_V, want_PK, compat, pv(a_pred), pv(a_zero); want_decomp, P0=P0 === nothing ? nothing : P0[p, p])
     out === nothing && return nothing
     u(x, f) = x === nothing ? nothing : f(x)
     (alphahat=out.alphahat[ip, :], etahat=out.etahat, updated=out.updated[ip, :], P=out.P[ip, ip, :], aK=out.aK[:, ip, :],
@@ -622,7 +623,7 @@ function _smoother_multivariate_(T, Z, R, Q, H, @nospecialize(Pinf1), Pstar1, Y,
         want_V && (V[:, :, t] = P[:, :, t] - P[:, :, t] * N[t] * P[:, :, t])
     end
     if d == 0
-        alphahat0 = a0 + P0c * (Tt * r[:, 1])
+        alphahat0 = a0 + _smv(P0c, _smv(T, r[:, 1]; ta=true))       # P0*r0, r0 = L0'*r(:,1) (reference dgemv in Octave mode)
         want_V && (V0 = P0c - P0c * (Tt * N[1] * T) * P0c)
     else
         r0 = zeros(mm, d + 1)
@@ -702,6 +703,12 @@ function _smoother_univariate_(T, Z, R, Q, Hd, @nospecialize(Pinf1), Pstar1, Y, 
     pp, smpl = size(Y)
     Tt = T'
     Id = Matrix{Float64}(I, mm, mm)
+    # Octave mode: every product with the transition, a covariance or L_i by the reference BLAS, as the .m file's (_sm)
+    mv(A, x) = octave_exact() ? vec(_sm(A, reshape(x, :, 1))) : A * x                    # A * x
+    mtv(A, x) = octave_exact() ? vec(_sm(A, reshape(x, :, 1); ta=true)) : A' * x         # A' * x
+    TPT(X) = octave_exact() ? _sm(_sm(T, X), T; tb=true) : T * X * Tt                    # T * X * T'
+    tAB(A, X, B) = octave_exact() ? _sm(_sm(A, X; ta=true), B) : A' * X * B              # A' * X * B
+    XNX(X, N) = octave_exact() ? _sm(_sm(X, N), X) : X * N * X
     a = zeros(mm, smpl)
     a1 = zeros(mm, smpl + 1)
     v = zeros(pp, smpl)
@@ -738,7 +745,7 @@ function _smoother_univariate_(T, Z, R, Q, Hd, @nospecialize(Pinf1), Pstar1, Y, 
     new_rank = diffuse ? _rank_(Z * Pinf[1] * Z', dk_tol) : 0
     if new_rank > 0
         Pinf_init, Pstar_init = copy(Pinf[1]), copy(Pstar[1])
-        Pstar[1] = T * Pstar[1] * Tt + QQ
+        Pstar[1] = TPT(Pstar[1]) + QQ
     end
     while new_rank > 0 && t <= smpl
         a[:, t] = a1[:, t]
@@ -764,13 +771,13 @@ function _smoother_univariate_(T, Z, R, Q, Hd, @nospecialize(Pinf1), Pstar1, Y, 
                 Ps = Ps - Ks * Ks' / Fstar[i, t]
             end
         end
-        a1[:, t+1] = T * a[:, t]
+        a1[:, t+1] = mv(T, a[:, t])
         aK[1, :, t+1] = a1[:, t+1]
         for j in 1:nk-1
-            aK[j+1, :, t+1+j] = T * aK[j, :, t+j]
+            aK[j+1, :, t+1+j] = mv(T, aK[j, :, t+j])
         end
-        Pstar[t+1] = T * Ps * Tt + QQ_at(t)
-        Pinf[t+1] = T * Pi * Tt
+        Pstar[t+1] = TPT(Ps) + QQ_at(t)
+        Pinf[t+1] = TPT(Pi)
         t += 1
         new_rank = _rank_(Z * Pinf[t] * Z', dk_tol)
     end
@@ -792,18 +799,18 @@ function _smoother_univariate_(T, Z, R, Q, Hd, @nospecialize(Pinf1), Pstar1, Y, 
                 Pt = (Pt + Pt') / 2
             end
         end
-        a1[:, t+1] = T * a[:, t]
+        a1[:, t+1] = mv(T, a[:, t])
         QQt = QQ_at(t)
-        P[:, :, t+1] = T * Pt * Tt + QQt
+        P[:, :, t+1] = TPT(Pt) + QQt
         P[:, :, t+1] = (P[:, :, t+1] + P[:, :, t+1]') / 2
         Pf = P[:, :, t+1]
         aK[1, :, t+1] = a1[:, t+1]
         for j in 0:nk-1
             if want_PK
-                j > 0 && (Pf = T * Pf * Tt + QQt)
+                j > 0 && (Pf = TPT(Pf) + QQt)
                 PK[j+1, :, :, t+1+j] = Pf
             end
-            j > 0 && (aK[j+1, :, t+1+j] = T * aK[j, :, t+j])
+            j > 0 && (aK[j+1, :, t+1+j] = mv(T, aK[j, :, t+j]))
         end
         t += 1
     end
@@ -849,21 +856,21 @@ function _smoother_univariate_(T, Z, R, Q, Hd, @nospecialize(Pinf1), Pstar1, Y, 
             if Fi[i, t] > kalman_tol
                 Zi = Z[i, :]
                 Li = Id - Ki[:, i, t] * Zi' / Fi[i, t]
-                ri = Zi / Fi[i, t] * v[i, t] + Li' * ri
-                want_V && (Ni = Zi * Zi' / Fi[i, t] + Li' * Ni * Li)
+                ri = Zi / Fi[i, t] * v[i, t] + mtv(Li, ri)
+                want_V && (Ni = Zi * Zi' / Fi[i, t] + tAB(Li, Ni, Li))
             end
         end
-        alphahat[:, t] = a1[:, t] + P1[:, :, t] * ri
-        etahat[:, t] = QRt_at(t) * ri
-        ri = Tt * ri
+        alphahat[:, t] = a1[:, t] + mv(P1[:, :, t], ri)
+        etahat[:, t] = mv(QRt_at(t), ri)
+        ri = mtv(T, ri)
         if want_V
-            V[:, :, t] = P1[:, :, t] - P1[:, :, t] * Ni * P1[:, :, t]
-            Ni = Tt * Ni * T
+            V[:, :, t] = P1[:, :, t] - XNX(P1[:, :, t], Ni)
+            Ni = tAB(T, Ni, T)
         end
     end
     if d == 0
-        alphahat0 = ainit + Pinit * ri
-        want_V && (V0 = Pinit - Pinit * Ni * Pinit)
+        alphahat0 = ainit + mv(Pinit, ri)
+        want_V && (V0 = Pinit - XNX(Pinit, Ni))
     else
         r0, r1 = ri, zeros(mm)
         N0, N1, N2 = Ni, zeros(mm, mm), zeros(mm, mm)
@@ -1384,7 +1391,7 @@ function _smooth_linear_body(m::Model, @nospecialize(data), @nospecialize(sol), 
         end
         # estimated initial states: P0 = Pstar(:,:,1) = 0 (blkdiag(0, H) when the measurement errors are in the state vector)
         P0u = P0_init === nothing ? nothing : (expanded ? _blkdiag(P0_init, Hme) : P0_init)
-        out = _smoother_univariate(ST, Zx, R1, Qx, Hd, Pinf, Pstar, Yd, di, nk, ktol, dtol, want_V, want_PK, compat, ap, az; want_decomp, P0=P0u)
+        out = _smoother_multivariate_dr(m, ST, Zx, R1, Qx, Hd, Pinf, Pstar, Yd, di, nk, ktol, dtol, want_V, want_PK, compat, ap, az; want_decomp, P0=P0u, core=_smoother_univariate)
     end
     alphahat, etahat, updated, aK, Pout = out.alphahat, out.etahat, out.updated, out.aK, out.P
     PKout, Vout, V0out, alpha0 = out.PK, out.V, out.V0, out.alphahat0
@@ -1445,7 +1452,7 @@ function _smooth_linear_body(m::Model, @nospecialize(data), @nospecialize(sol), 
         FilteredVariablesKStepAhead=kstep, FilteredVariablesKStepAheadVariances=kvar, FilteredVariablesShockDecomposition=kdec, filter_step_ahead=copy(fsa),
         Variance=want_PK ? Pout : nothing, State_uncertainty=want_V ? Vout : nothing,
         Init_State_uncertainty=want_V ? V0out : nothing,
-        smoothed=alpha, updated=upd, filtered_dev=aK[1, :, :], init_state=alpha0, shocks=permutedims(etahat), measurement_errors=eps,
+        smoothed=alpha, updated=upd, filtered_dev=aK, init_state=alpha0, shocks=permutedims(etahat), measurement_errors=eps,
         data=permutedims(Yd), obs_constant=obs_const, me_variance=diag(Hme), G=G, H=Hs, obs_index=mf,
         kalman_algo=algo, diffuse_periods=out.d, options=opts,
         Trend=cols(full_trend, nm), TrendCoeffs=step,
