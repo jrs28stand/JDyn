@@ -452,7 +452,12 @@ function _skew_filter_work(ops::Union{_SeqOps,_TileOps}, Y::Matrix{Float64}, a::
             logdet = inn[1]
             for j in 1:pp, i in 1:pp; iO[i, j] = inn[2][i, j]; end
         end
-        _sk_mm!(ops, K, PZ, iO, n, pp, pp)
+        if fast && ok                                           # W = P Z' inv(chol Omega)': P - W W' is more accurate than P - K Z P where Omega is badly conditioned (as in kalman.jl)
+            _sk_mm!(ops, Ko, PZ, FU, n, pp, pp)
+            _sk_mm!(ops, K, Ko, FU, n, pp, pp, true)
+        else
+            _sk_mm!(ops, K, PZ, iO, n, pp, pp)
+        end
         # ---- the two distribution functions
         if fast
             for k in 1:pp
@@ -505,7 +510,7 @@ function _skew_filter_work(ops::Union{_SeqOps,_TileOps}, Y::Matrix{Float64}, a::
         for i in 1:n; mu[i] = m[i] + dmu[i]; end
         if fast
             _sk_copy!(Sig, P, n, n)
-            _tmul!(Sig, K, PZ, n, pp, n, -1.0, true, false)
+            ok ? _tmul!(Sig, Ko, Ko, n, pp, n, -1.0, true, false) : _tmul!(Sig, K, PZ, n, pp, n, -1.0, true, false)
         else                                                    # K*Z*P: the sums run over the state vector
             for j in 1:n
                 @simd for i in 1:n; TS[i, j] = 0.0; end
