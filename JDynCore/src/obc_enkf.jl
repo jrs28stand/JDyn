@@ -1037,13 +1037,18 @@ function enkf_filter(trans::_SFTransition, Y::AbstractMatrix, H::AbstractMatrix,
                 X = X .+ (G * ZL') * innov ./ (N - 1)
                 Ut = U .+ (Gu * ZL') * innov ./ (N - 1)
             else
-                b = ZL' * a ./ (N - 1)                    # mean shift in member space
-                F = svd(ZL ./ sqrt(N - 1))
-                c = [1 - sv^2 < 1e-12 ? -1.0 : sqrt(max(1 - sv^2, 0.0)) - 1 for sv in F.S]     # exactly observed: no spread left
-                X = (mean .+ G * b) .+ G
-                mul!(X, (G * F.V) .* c', F.Vt, 1.0, 1.0)
-                Ut = (um .+ Gu * b) .+ Gu
-                mul!(Ut, (Gu * F.V) .* c', F.Vt, 1.0, 1.0)
+                # the transform in member space is I + V diag(sqrt(1 - s^2) - 1) V' with the singular values s of A = ZL / sqrt(N - 1) and its right vectors
+                # V = A' Q / s: with the eigenvectors Q of the small matrix A A' it is I - A' Q diag(1 / (1 + sqrt(1 - s^2))) Q' A, without a division by s
+                A = ZL ./ sqrt(N - 1)
+                F = eigen(Symmetric(A * A'))
+                c = [1 - l < 1e-12 ? 1 / l : 1 / (1 + sqrt(1 - max(l, 0.0))) for l in F.values]     # exactly observed: no spread left
+                M = (F.vectors .* c') * F.vectors'
+                function transform(m, G)
+                    GA = G * A'
+                    mul!((m .+ GA * (a ./ sqrt(N - 1))) .+ G, GA * M, A, -1.0, 1.0)
+                end
+                X = transform(mean, G)
+                Ut = transform(um, Gu)
             end
         end
         if s.rotation

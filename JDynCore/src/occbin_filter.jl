@@ -484,7 +484,7 @@ function inversion_filter_loglik!(ivf::InversionFilterResult, data::AbstractMatr
 end
 
 # ====================================================================== piecewise Kalman filter
-"A decision rule on the filter's states: T (all columns, and those of the predetermined variables), R, C, R Q and R Q R'."
+"A decision rule on the filter's states: T (all columns, and those of the predetermined variables, padded for tiles.jl), R, C, R Q and R Q R'."
 struct _FRule
     T::Matrix{Float64}
     Ts::Matrix{Float64}
@@ -493,13 +493,14 @@ struct _FRule
     RQ::Matrix{Float64}
     QQ::Matrix{Float64}
 end
-"Work arrays of one update."
+"Work arrays of an update (`_update_fast!`: To, Xo, Pss, F, v, u, eta, ts, alpha1, init) and of its completion (`_finish_update!`: a1, a2, Pq, P1, X, W, Y, Pt)."
 struct _PKFWork
-    a1::Vector{Float64}; P1::Matrix{Float64}; X::Matrix{Float64}; W::Matrix{Float64}; F::Matrix{Float64}
-    v::Vector{Float64}; u::Vector{Float64}; a2::Vector{Float64}; eta::Vector{Float64}; ts::Vector{Float64}; alpha1::Vector{Float64}
-    init::Vector{Float64}
+    To::Matrix{Float64}; Xo::Matrix{Float64}; Pss::Matrix{Float64}; F::Matrix{Float64}
+    v::Vector{Float64}; u::Vector{Float64}; eta::Vector{Float64}; ts::Vector{Float64}; alpha1::Vector{Float64}; init::Vector{Float64}
+    a1::Vector{Float64}; a2::Vector{Float64}; Pq::Matrix{Float64}; P1::Matrix{Float64}; X::Matrix{Float64}; W::Matrix{Float64}; Y::Matrix{Float64}; Pt::Matrix{Float64}
 end
-_PKFWork(mm, q, p, nx, n) = _PKFWork(zeros(mm), zeros(mm, mm), zeros(mm, q), zeros(p, mm), zeros(p, p), zeros(p), zeros(p), zeros(mm), zeros(nx), zeros(q), zeros(mm), zeros(n))
+_PKFWork(mm, q, p, nx, n) = _PKFWork(zeros(q, p), zeros(q, p), zeros(q, q), zeros(p, p), zeros(p), zeros(p), zeros(nx), zeros(q), zeros(q), zeros(n),
+                                     zeros(mm), zeros(mm), _padded(q, q), _padded(mm, mm), _padded(mm, q), _padded(mm, p), _padded(mm, q), _padded(mm, mm))
 
 "What the PKF needs besides the filter quantities: solver, state space (`r`: declaration indices of the filter states in
 Dynare's decision-rule order), selection matrix `Z`, covariances and options; `prefix` selects `likelihood.*` or `smoother.*`."
@@ -554,7 +555,7 @@ function _frule(ctx::_PKFContext, node::Int)
     R = G[r, f.ns+1:f.ns+f.nx]
     RQ = R * ctx.Q
     QQ = RQ * R'
-    A[node+1] = _FRule(T, Ts, R, G[r, end], RQ, (QQ .+ QQ') ./ 2)
+    A[node+1] = _FRule(T, _padded(Ts), R, G[r, end], RQ, (QQ .+ QQ') ./ 2)
 end
 _rule(ctx::_PKFContext, trc) = (trc[1][ctx.r, ctx.r], trc[2][ctx.r, :], trc[3][ctx.r])
 
@@ -848,44 +849,42 @@ function _algo(ctx::_PKFContext, step::_Step; regimes0=nothing, guess_regime::Bo
 end
 
 """
-The two-period update for a rule (`_update_multi` in fewer products): predictions of period t from the state filtered at t-1 (`work.a1`, `P1`), the
-innovations' Cholesky factor, the filtered state `a2` (which is also the smoothed one), the shocks `eta` and the smoothed state of period t-1 (`alpha1`,
-the predetermined variables only). Returns (error flag, minus twice the log density).
+The two-period update for a rule (`_update_multi` in fewer products), as far as the search for the regime needs it: the innovations of the observed
+variables and their Cholesky factor, the shocks `eta` and the smoothed state of period t-1 (`alpha1`, the predetermined variables only). Only the observed
+rows of the prediction are formed; `_finish_update!` gives the rest for the rule that is accepted. Returns (error flag, minus twice the log density).
+`work.Pss`: the block of the predetermined variables of the covariance matrix filtered at t-1.
 """
 function _update_fast!(ctx::_PKFContext, s::_Step, fr::_FRule)
-    w, mm, q, sr = ctx.work, ctx.mm, length(ctx.sr), ctx.sr
-    Ts, X, P1, a1, P = fr.Ts, w.X, w.P1, w.a1, s.P_prev
+    w, q, sr = ctx.work, length(ctx.sr), ctx.sr
+    Ts, To, Xo, P = fr.Ts, w.To, w.Xo, w.Pss
     di, p, H = s.di2, length(s.di2), ctx.H
+    lik = 0.0
     @inbounds begin
-        copyto!(a1, fr.C)
-        for j in 1:q
-            t = s.a_prev[sr[j]]
-            @simd for i in 1:mm; a1[i] += Ts[i, j] * t; end
-        end
-        for j in 1:q
-            @simd for i in 1:mm; X[i, j] = 0.0; end
-            for l in 1:q
-                t = P[sr[l], sr[j]]
-                @simd for i in 1:mm; X[i, j] += Ts[i, l] * t; end
-            end
-        end
-        for j in 1:mm
-            @simd for i in 1:mm; P1[i, j] = fr.QQ[i, j]; end
-            for l in 1:q
-                t = Ts[j, l]
-                t == 0 && continue
-                @simd for i in 1:mm; P1[i, j] += X[i, l] * t; end
-            end
-        end
-        copyto!(w.a2, a1)
-        lik = 0.0
         nx = ctx.nexo
         for e in 1:nx; w.eta[e] = 0.0; end
         for j in 1:q; w.ts[j] = 0.0; end
         if p > 0
-            F, W, v, u, obs = w.F, w.W, w.v, w.u, ctx.obs
-            for j in 1:p, i in j:p; F[i, j] = P1[obs[di[i]], obs[di[j]]] + H[di[i], di[j]]; end
-            for i in 1:p; v[i] = s.y2[di[i]] - a1[obs[di[i]]]; end
+            F, v, u, obs = w.F, w.v, w.u, ctx.obs
+            for i in 1:p
+                o = obs[di[i]]
+                t = fr.C[o]
+                for j in 1:q
+                    To[j, i] = x = Ts[o, j]
+                    t += x * s.a_prev[sr[j]]
+                    Xo[j, i] = 0.0
+                end
+                v[i] = s.y2[di[i]] - t
+                for l in 1:q
+                    x = To[l, i]
+                    x == 0 && continue
+                    @simd for j in 1:q; Xo[j, i] += P[j, l] * x; end
+                end
+            end
+            for j in 1:p, i in j:p
+                t = fr.QQ[obs[di[i]], obs[di[j]]] + H[di[i], di[j]]
+                @simd for l in 1:q; t += Xo[l, i] * To[l, j]; end
+                F[i, j] = t
+            end
             tr = 0.0
             for i in 1:p
                 isnan(F[i, i]) && return 325, Inf
@@ -902,8 +901,7 @@ function _update_fast!(ctx::_PKFContext, s::_Step, fr::_FRule)
                     F[i, j] = t / d
                 end
             end
-            # u = L^-1 v, W = L^-1 Z P1
-            for i in 1:p
+            for i in 1:p                                   # u = L^-1 v
                 t = v[i]
                 for l in 1:i-1; t -= F[i, l] * u[l]; end
                 u[i] = t / F[i, i]
@@ -911,16 +909,6 @@ function _update_fast!(ctx::_PKFContext, s::_Step, fr::_FRule)
             end
             isnan(lik) && return 325, Inf
             lik += p * LOG2PI
-            for j in 1:mm, i in 1:p
-                t = P1[obs[di[i]], j]
-                for l in 1:i-1; t -= F[i, l] * W[l, j]; end
-                W[i, j] = t / F[i, i]
-            end
-            for j in 1:mm
-                t = 0.0
-                for i in 1:p; t += W[i, j] * u[i]; end
-                w.a2[j] += t
-            end
             for i in p:-1:1                                # v = F^-1 v
                 t = u[i]
                 for l in i+1:p; t -= F[l, i] * v[l]; end
@@ -929,16 +917,55 @@ function _update_fast!(ctx::_PKFContext, s::_Step, fr::_FRule)
             for i in 1:p
                 o, t = obs[di[i]], v[i]
                 for e in 1:nx; w.eta[e] += fr.RQ[o, e] * t; end
-                for j in 1:q; w.ts[j] += Ts[o, j] * t; end
+                @simd for j in 1:q; w.ts[j] += To[j, i] * t; end
             end
         end
         for i in 1:q
             t = s.a_upd[sr[i]]
-            for j in 1:q; t += P[sr[i], sr[j]] * w.ts[j]; end
+            @simd for j in 1:q; t += P[j, i] * w.ts[j]; end
             w.alpha1[i] = t
         end
     end
     0, lik
+end
+
+"""
+The rest of the last `_update_fast!`, for its rule `fr`: the prediction of period t from the state filtered at t-1 (`work.a1`, `P1`), the filtered state (`a2`,
+which is also the smoothed one) and its covariance matrix `Pt`.
+"""
+function _finish_update!(ctx::_PKFContext, s::_Step, fr::_FRule)
+    w, mm, q, sr = ctx.work, ctx.mm, length(ctx.sr), ctx.sr
+    Ts, X, P1, Pt, a1, W, F, u = fr.Ts, w.X, w.P1, w.Pt, w.a1, w.W, w.F, w.u
+    di, p, obs = s.di2, length(s.di2), ctx.obs
+    @inbounds begin
+        copyto!(a1, fr.C)
+        for j in 1:q
+            t = s.a_prev[sr[j]]
+            @simd for i in 1:mm; a1[i] += Ts[i, j] * t; end
+        end
+        for j in 1:q, i in 1:q; w.Pq[i, j] = w.Pss[i, j]; end
+        fill!(X, 0.0)
+        _tmul!(X, Ts, w.Pq, mm, q, q, 1.0, false, false)
+        for j in 1:mm; @simd for i in 1:mm; P1[i, j] = fr.QQ[i, j]; end; end
+        _tmul!(P1, X, Ts, mm, q, mm, 1.0, true, true)
+        _mirror!(P1, mm)
+        copyto!(w.a2, a1)
+        for i in 1:p                                       # W' = L^-1 Z P1
+            c = obs[di[i]]
+            @simd for j in 1:mm; W[j, i] = P1[j, c]; end
+            for l in 1:i-1
+                t = F[i, l]
+                @simd for j in 1:mm; W[j, i] -= t * W[j, l]; end
+            end
+            t, x = 1 / F[i, i], u[i]
+            @simd for j in 1:mm; W[j, i] *= t; end
+            @simd for j in 1:mm; w.a2[j] += W[j, i] * x; end
+        end
+        copyto!(Pt, P1)
+        p > 0 && _tmul!(Pt, W, W, mm, p, mm, -1.0, true, true)
+        _mirror!(Pt, mm)
+    end
+    nothing
 end
 
 """
@@ -958,12 +985,13 @@ function _algo_fast(ctx::_PKFContext, step::_Step, regimes0, guess_regime::Bool)
             r1 = _shift_regime(regimes0[1])
             regimes0 = [regimes0[1], r1, _shift_regime(r1)]
         else
-            fr = _FRule(step.TT2, step.TT2[:, ctx.sr], step.RR2, step.CC2, step.RR2 * ctx.Q, step.RR2 * ctx.Q * step.RR2')
+            fr = _FRule(step.TT2, _padded(step.TT2[:, ctx.sr]), step.RR2, step.CC2, step.RR2 * ctx.Q, step.RR2 * ctx.Q * step.RR2')
         end
     else
         fr = _frule(ctx, 0)
         regimes0 = [base, base, base]
     end
+    @inbounds for (j, b) in enumerate(ctx.sr), (i, a) in enumerate(ctx.sr); w.Pss[i, j] = step.P_prev[a, b]; end
     code, lik = _update_fast!(ctx, step, fr)
     code != 0 && return fail(code)
     ca, maxit0, periods = sim[:check_ahead_periods]::Int, sim[:maxit]::Int, sim[:periods]::Int
@@ -984,7 +1012,8 @@ function _algo_fast(ctx::_PKFContext, step::_Step, regimes0, guess_regime::Bool)
     while regs[1] != regimes0[1] && !is_periodic && niter <= maxiter
         niter += 1
         push!(regime_hist, regs[1])
-        code, lik = _update_fast!(ctx, step, _frule(ctx, out.node[1]))
+        fr = _frule(ctx, out.node[1])
+        code, lik = _update_fast!(ctx, step, fr)
         code != 0 && return _PKFUpdate(error_flag=code, lik=lik, regimes=regs)
         push!(lik_hist, lik)
         periods = max(periods, _max_start(regs))
@@ -1004,7 +1033,8 @@ function _algo_fast(ctx::_PKFContext, step::_Step, regimes0, guess_regime::Bool)
             flag != 0 && return _PKFUpdate(error_flag=flag, lik=Inf, regimes=regs)
             out = out2::_OccFastOut
             regs = out.regime_history
-            code, lik = _update_fast!(ctx, step, _frule(ctx, out.node[1]))
+            fr = _frule(ctx, out.node[1])
+            code, lik = _update_fast!(ctx, step, fr)
             code != 0 && return _PKFUpdate(error_flag=code, lik=lik, regimes=regs)
         end
     end
@@ -1013,9 +1043,9 @@ function _algo_fast(ctx::_PKFContext, step::_Step, regimes0, guess_regime::Bool)
     mm, sj, q = ctx.mm, ctx.sj, length(sr)
     f1, f2 = _frule(ctx, out.node[1]), _frule(ctx, out.node[2])
     a, a1 = Matrix{Float64}(undef, mm, 2), Matrix{Float64}(undef, mm, 2)
-    P_t, P_next, P1_2 = Matrix{Float64}(undef, mm, mm), copy(f2.QQ), copy(w.P1)
+    _finish_update!(ctx, step, fr)
+    P_t, P_next, P1_2 = w.Pt[1:mm, 1:mm], Matrix{Float64}(undef, mm, mm), w.P1[1:mm, 1:mm]
     v2 = zeros(size(ctx.Z, 1))
-    p = length(step.di2)
     alphahat = Matrix{Float64}(undef, mm, 2)
     @inbounds begin
         for i in 1:mm
@@ -1031,23 +1061,13 @@ function _algo_fast(ctx::_PKFContext, step::_Step, regimes0, guess_regime::Bool)
             alphahat[i, 1] = y; alphahat[i, 2] = w.a2[i]
         end
         for (i, d) in enumerate(step.di2); v2[d] = step.y2[d] - w.a1[ctx.obs[d]]; end
-        for j in 1:mm, i in 1:j
-            t = P1_2[i, j]
-            for l in 1:p; t -= w.W[l, i] * w.W[l, j]; end
-            P_t[i, j] = t; P_t[j, i] = t
-        end
-        X, Ts = w.X, f2.Ts
-        for j in 1:q
-            for i in 1:mm; X[i, j] = 0.0; end
-            for l in 1:q
-                t = P_t[sr[l], sr[j]]
-                @simd for i in 1:mm; X[i, j] += Ts[i, l] * t; end
-            end
-        end
-        for j in 1:mm, l in 1:q
-            t = Ts[j, l]
-            @simd for i in 1:mm; P_next[i, j] += X[i, l] * t; end
-        end
+        Y = w.Y
+        for j in 1:q, i in 1:q; w.Pq[i, j] = P_t[sr[i], sr[j]]; end
+        fill!(Y, 0.0)
+        _tmul!(Y, f2.Ts, w.Pq, mm, q, q, 1.0, false, false)
+        for j in 1:mm; @simd for i in 1:mm; w.P1[i, j] = f2.QQ[i, j]; end; end
+        _tmul!(w.P1, Y, f2.Ts, mm, q, mm, 1.0, true, true)
+        for j in 1:mm, i in 1:j; P_next[i, j] = P_next[j, i] = w.P1[i, j]; end
     end
     _PKFUpdate(error_flag=error_flag, lik=lik, regimes=regs, a=a, a1=a1, P=(P_t, P_next), P1_2=P1_2, v2=v2, T=(f1.T, f2.T), R=(f1.R, f2.R),
                C=(f1.C, f2.C), etahat=copy(w.eta), alphahat=alphahat)
