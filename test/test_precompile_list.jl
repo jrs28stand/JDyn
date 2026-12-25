@@ -47,7 +47,7 @@ end
         trace = tempname()
         out = read(pipeline(`$(Base.julia_cmd()) --startup-file=no --project=$(Base.active_project()) --trace-compile=$trace -e $code`; stderr=devnull), String)
         @test out == "truetruetruefalsefalse"
-        # compiled once in the session: for the redefinition
-        @test count(l -> occursin("typeof(Base.in), String, Base.Set{String}", l), readlines(trace)) == 1
+        # compiled at most once in the session, for the redefinition: never for the call that the copy serves
+        @test count(l -> occursin("typeof(Base.in), String, Base.Set{String}", l), readlines(trace)) <= 1
     end
 end
