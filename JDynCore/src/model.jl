@@ -905,8 +905,15 @@ function _read_modfile_json_text(path)
     text = replace(text, r"(\"[\w.]*colormap\":\s*)([A-Za-z_]\w*)(?=\s*[,}])" => s"\1\"\2\"")
     text = replace(text, r"([:\[,]\s*)\.(\d)" => s"\g<1>0.\2")
     text = replace(text, r"([:\[,]\s*)0+(\d+)(?=\s*[,\]}])" => s"\1\2")
-    # a bare Inf inside a numeric option (sensitivity(threshold_redform = [0 Inf]))
-    JSON.parse(text; dicttype=Dict{String,Any}, allownan=true, inf="Inf")
+    # a bare Inf inside a numeric option (sensitivity(threshold_redform = [0 Inf])). Not with `allownan`: it reads every whole number of the file as a Float64
+    text = replace(text, r"([:\[,]\s*)(-?)Inf(?=\s*[,\]}])" => s"\1\"\2__Inf__\"")
+    _json_inf(JSON.parse(text; dicttype=Dict{String,Any}))
+end
+_json_inf(x) = x == "__Inf__" ? Inf : x == "-__Inf__" ? -Inf : x
+_json_inf(x::AbstractVector) = Any[_json_inf(v) for v in x]
+function _json_inf(d::AbstractDict)
+    for (k, v) in d; w = _json_inf(v); w === v || (d[k] = w); end
+    d
 end
 
 orig_endo_nbr(m::Model) = Int(get_or(m.raw, "orig_endo_nbr", m.n_endo))

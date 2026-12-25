@@ -65,3 +65,12 @@ end
     @test isempty(bad)
     isempty(bad) || foreach(println, bad)
 end
+
+@testset "repaired JSON keeps whole numbers" begin
+    # Dynare's JSON of shock_paths blocks is invalid and gets repaired; a bare Inf (sensitivity(threshold_redform=[0 Inf])) must not turn the file's integers into decimals
+    f = joinpath(mktempdir(), "modfile.json")
+    write(f, """{"a": 1, "b": [0, Inf], "c": {"d": [-Inf , 2.5]}, "g": [1, 2], "s": "Inf, x", "period2" :"end""}""")
+    r = JDyn.JDynCore._read_modfile_json_text(f)
+    @test r["a"] === 1 && r["g"][1] === 1
+    @test r["b"] == [0, Inf] && r["c"]["d"] == [-Inf, 2.5] && r["s"] == "Inf, x"
+end
