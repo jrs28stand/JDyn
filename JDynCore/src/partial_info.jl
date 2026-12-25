@@ -46,23 +46,6 @@ end
 _pi_rcond(A::Matrix{Float64}) = isempty(A) ? Inf : octave_exact() ? orcond(A) : _rcond(A)
 _pi_eye(n) = Matrix{Float64}(I, n, n)
 
-"Octave's `svd(A)` without vectors: dgesvd with jobu = jobvt = 'N'."
-function osvd_values(A::AbstractMatrix{Float64})
-    a = Matrix{Float64}(A)
-    m, n = size(a)
-    k = min(m, n)
-    k == 0 && return Float64[]
-    ref_available() || return svdvals(a)
-    s, u, vt, wq, info = zeros(k), zeros(1), zeros(1), zeros(1), Ref{Int32}(0)
-    call(work, lwork) = ccall(_rsym(:dgesvd_), Cvoid, (Ref{UInt8}, Ref{UInt8}, _BI, _BI, Ptr{Float64}, _BI, Ptr{Float64}, Ptr{Float64}, _BI, Ptr{Float64}, _BI,
-                                                       Ptr{Float64}, _BI, Ptr{Int32}, Csize_t, Csize_t),
-                              UInt8('N'), UInt8('N'), m, n, a, m, s, u, 1, vt, 1, work, lwork, info, 1, 1)
-    call(wq, -1)
-    lw = max(1, Int(wq[1]))
-    call(zeros(lw), lw)
-    info[] == 0 || throw(LinearAlgebra.LAPACKException(Int(info[])))
-    s
-end
 "`[U, S, V] = svd(A)`: `(U, s, V)`."
 function _pi_svd(A::Matrix{Float64})
     isempty(A) && return _pi_eye(size(A, 1)), Float64[], _pi_eye(size(A, 2))
@@ -71,7 +54,7 @@ function _pi_svd(A::Matrix{Float64})
 end
 function _pi_rank(A::Matrix{Float64})
     isempty(A) && return 0
-    s = octave_exact() ? osvd_values(A) : svdvals(A)
+    s = octave_exact() ? osvdvals(A) : svdvals(A)
     count(>(maximum(size(A)) * s[1] * eps()), s)
 end
 _pi_dmat(s::Vector{Float64}) = Matrix{Float64}(Diagonal(s))

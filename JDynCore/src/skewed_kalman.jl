@@ -261,7 +261,14 @@ function first_skewed_prediction(lik_init::Int, P::Matrix{Float64}, T::Matrix{Fl
     known && return zeros(size(P)), false
     if lik_init == 4
         PZ = P[:, z]
-        Pf = P - PZ * ((P[z, z] + H) \ PZ')
+        F = P[z, z] + H
+        C = cholesky(Symmetric(F); check=false)                 # W W' with W = P Z' inv(chol F): more accurate where F is badly conditioned
+        Pf = if issuccess(C)
+            W = PZ / C.U
+            P - W * W'
+        else
+            P - PZ * (F \ PZ')
+        end
         return 0.5 * (Pf + Pf'), false
     end
     P, true

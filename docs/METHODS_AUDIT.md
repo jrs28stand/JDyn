@@ -272,7 +272,7 @@ Dynare: `perfect_foresight_solver_core.m`, `sim1.m`, `lin_solve.m`, `sim1_lbj.m`
 | 100 | `lyapunov=fixed_point/doubling/square_root_solver` (`lyapunov_symm` method 3 with persistent warm start; `disclyap_fast`; `dlyapchol` = SLICOT SB03OD) | `octave_mode.lyapunov_solver`, `lyapunov_fixed_point!`, `lyapunov_srs` (libslicot SB03OD; refused if missing) | EXACT | 1 | code. Outside estimation these options are refused (`ALWAYS_REFUSED`) |
 | 101 | `fast_kalman_filter`, `kalman_tol`, `riccati_tol`, `diffuse_kalman_tol`, `heteroskedastic_filter`, `filter_initial_state`, `use_univariate_filters_if_singularity_is_detected` | honoured | EXACT | 1 | code |
 | 102 | smoother (`DsgeSmoother.m`): state vector in `dr.order_var` order | default: declaration order; Octave mode (stationary multivariate, no heteroskedastic): dr order with Octave's products [r6]; diffuse/univariate/PK branches in declaration order | EQUIV-U (default) / EXACT (Octave mode, partly) | accepted (D23) | code; R6_PROGRESS |
-| 103 | `kalman_algo=5` (skewed Kalman) | refused | REFUSED | 3 | code |
+| 103 | `kalman_algo=5` (skewed Kalman) | `skewed_kalman.jl` [25 Dec]: the m-file's steps with Octave's products (Octave mode); a pivoted Cholesky generalised inverse and an unscaled Mendell-Elston approximation (default) | EXACT (Octave mode) / EQUIV-U (default) | 1 | test/test_skewed_shocks.jl |
 
 ## 8. Mode finding (`mode_compute`, `optim`, Hessian)
 

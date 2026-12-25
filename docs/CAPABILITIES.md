@@ -99,6 +99,7 @@ and 317 within their tolerance class; 0 partial, 0 refused, 0 wrong; 60 dynare-f
 | `forecast`, conditional forecasts | acceptance `forecast/` (10 match; 1 dynare-failed), `conditional_forecasts/` (6 match); `test/test_forecast.jl` | 1 dynare-failed in `forecast/` |
 | Shock and historical decompositions, `smoother2histval` | acceptance `shock_decomposition/` (5 match; 2 dynare-failed), `smoother2histval/` (5 match); `test/test_shock_decomposition.jl` | 2 dynare-failed in `shock_decomposition/` |
 | Global sensitivity analysis, `irf_calibration` and `moment_calibration` ([GSA.md](GSA.md)); Bayesian VAR à la Sims ([BVAR.md](BVAR.md)) | `test/test_gsa.jl`, `test/test_bvar.jl` | see the guides |
+| Skewed shocks and `kalman_algo=5` ([SKEWED_SHOCKS.md](SKEWED_SHOCKS.md)); `stoch_simul(partial_information)` ([PARTIAL_INFORMATION.md](PARTIAL_INFORMATION.md)) | `test/test_skewed_shocks.jl`, `test/test_partial_info.jl` | see the guides |
 | Method of moments: GMM, SMM, IRF matching, frequentist and Bayesian ([METHOD_OF_MOMENTS.md](METHOD_OF_MOMENTS.md)) | acceptance `estimation/method_of_moments/`, `discretionary_policy/dennis_1_estim_MoM`; `test/test_mom.jl`, `test/test_mom_rulings.jl` | the chains of `examples/estimation/rbc_irf_matching` start from Octave's unseeded draws and have no recording |
 | Identification at orders 1 to 3, figures ([IDENTIFICATION.md](IDENTIFICATION.md)) | acceptance `identification/`, `analytic_derivatives/*_PertParamsDerivs`; `test/test_identification.jl`, `test/test_identification_order.jl` | 2 xfail; not bit-identical |
 | Ramsey, discretionary policy, optimal simple rules | acceptance `optimal_policy/` (32 match; 2 xfail), `discretionary_policy/` (6 match; 1 excluded); `test/test_optimal_policy.jl`, `test/test_discretion.jl` | 2 xfail in `optimal_policy/` |
@@ -128,18 +129,16 @@ and 317 within their tolerance class; 0 partial, 0 refused, 0 wrong; 60 dynare-f
 
 ## Excluded or refused
 
-**Excluded from the acceptance set (79 files), by decision or because not ported.** Source: the report's "Excluded" section and
+**Excluded from the acceptance set (71 files), by decision or because not ported.** Source: the report's "Excluded" section and
 `test/acceptance/accept_scope_jdyn.json`. Except for heterogeneous-agent files (excluded whatever the port reports), a scope entry excludes a file only when JDyn refuses it. Refusal
 messages for several of the toolboxes are tested in `test/test_toolbox_refusals.jl` (reporting, bgp, cherrypick/aggregate,
-`equation.*`, `dyn_ols`, contribution plots, skewness among them); not every row below has a test.
+`equation.*`, `dyn_ols`, contribution plots among them); not every row below has a test.
 
 | area | files | why |
 |---|---|---|
 | semi-structural equation-by-equation estimation (`dyn_ols`, `sur`, pooled OLS/FGLS, Gibbs), `cherrypick`, `equation.*` | 28 | parked by decision (Jacob, 16 Dec) |
 | heterogeneous-agent models | 26 | no port supports them yet |
 | Markov-switching SBVAR and DSGE | 11 | toolbox not ported |
-| skewed shocks and the skewed Kalman filter | 4 | not ported; excluded by decision (Jacob, 16 Dec) |
-| `partial_information` | 4 | not ported |
 | balanced growth path package (`bgp.write`) | 2 | not ported; excluded by decision (Jacob, 16 Dec) |
 | contribution plots | 2 | not ported; excluded by decision (Jacob, 16 Dec) |
 | reporting package | 1 | not ported; excluded by decision (Jacob, 16 Dec) |
