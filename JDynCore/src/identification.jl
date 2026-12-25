@@ -59,6 +59,27 @@ function _id_cosn(H::AbstractMatrix)
 end
 
 """
+The derivatives of the spectrum at all the frequencies below each other, `K`, with `K'K` equal to Dynare's dSPECTRUM. The rank of the spectrum criterion is taken from
+`K`, whose rounding errors are those of the derivatives, and not from their summed product (bug `ident-spectrum-rank-rounding`; after pydyn). Only
+the triangular factor of the QR decomposition of `K` is kept.
+"""
+mutable struct _IdSpectrumStack
+    nf::Int
+    rows::Int
+    R::Matrix{Float64}
+end
+_IdSpectrumStack(tot::Int, nf::Int) = _IdSpectrumStack(nf, 0, zeros(0, tot))
+"Add rows: real parts and imaginary parts, with the weight of the frequency (1 for the first, sqrt(2) for the others, which stand for two)."
+function _id_stack!(s::_IdSpectrumStack, V::AbstractMatrix{Float64})
+    s.R = qr!(vcat(s.R, V)).R
+    s.rows += size(V, 1)
+    nothing
+end
+_id_stack!(s::_IdSpectrumStack, dO::AbstractMatrix{ComplexF64}, ig::Int) = (w = ig == 1 ? 1.0 : sqrt(2.0); _id_stack!(s, vcat(w .* real.(dO), w .* imag.(dO))))
+"`(K, rows)` of dSPECTRUM: with the derivatives of the mean."
+_id_stack_result(s::_IdSpectrumStack, dE_y) = (Matrix(qr!(vcat(s.R .* sqrt(2π / (2 * s.nf - 1)), dE_y)).R), s.rows + size(dE_y, 1))
+
+"""
 The sum over the frequencies of w_f dO_f' dO_f (real part), w = 1 for the first and 2 for the others, where dO_f holds the derivatives of the spectral density
 O = T Sig T' / 2pi, T = D + C (zI - A)^-1 B, z = exp(i f), with respect to each parameter: the matrices of get_identification_jacobians.m, regrouped.
 With R = (zI - A)^-1, G = Sig T' and K = [G; R B G],
@@ -67,7 +88,7 @@ With R = (zI - A)^-1, G = Sig T' and K = [G; R B G],
 
 `dSig_j` has one matrix a parameter, the others one for each of the last parameters (`mdA_j`: -dA).
 """
-function _id_spectrum(A::Matrix{Float64}, B::Matrix{Float64}, C::Matrix{Float64}, D::Matrix{Float64}, Sig::Matrix{Float64}, dSig_j, mdA_j, dB_j, dC_j, dD_j, freqs)
+function _id_spectrum(A::Matrix{Float64}, B::Matrix{Float64}, C::Matrix{Float64}, D::Matrix{Float64}, Sig::Matrix{Float64}, dSig_j, mdA_j, dB_j, dC_j, dD_j, freqs, stack::Union{Nothing,_IdSpectrumStack}=nothing)
     n, m, o, np, nq = size(A, 1), size(B, 2), size(C, 1), length(dSig_j), length(mdA_j)
     nsc = np - nq
     nm = n + m
@@ -157,6 +178,7 @@ function _id_spectrum(A::Matrix{Float64}, B::Matrix{Float64}, C::Matrix{Float64}
         if used == rows * chunk || ig == length(freqs)
             V = view(O, 1:used, :)
             mul!(S, V', V, 1.0, 1.0)
+            stack === nothing || _id_stack!(stack, V)
             used = 0
         end
     end
@@ -195,7 +217,7 @@ _id_empty_checks() = Dict{Symbol,Any}(:cond => 0.0, :rank => 0.0, :ind0 => zeros
 `identification.checks`: Dict with cond, rank, ind0 (vector), indno (matrix, one row per null direction), ino, Mco (column),
 Pco, jweak, jweak_pair (Dynare's names).
 """
-function _id_checks(X0::AbstractMatrix, test_flag::Int, tol_rank, tol_sv, param_nbr=nothing)
+function _id_checks(X0::AbstractMatrix, test_flag::Int, tol_rank, tol_sv, param_nbr=nothing; stack=nothing)
     X = Matrix{Float64}(X0)
     isempty(X) && return _id_empty_checks()
     (tol_rank === nothing || tol_rank isa AbstractString) && (tol_rank = maximum(size(X)) * eps(opnorm(X, 2)))
@@ -214,9 +236,12 @@ function _id_checks(X0::AbstractMatrix, test_flag::Int, tol_rank, tol_sv, param_
     svdV(M) = _id_svd(M; full=size(M, 1) < size(M, 2)).V
     Xn = nonzero(ind1)
     M = nrest == 0 ? Xn : hcat(Xn, Xrest)
-    ee1 = svdV(M)
+    # stack = (K, tolerance): the rank and the null space come from K, the collinearity from the Gram matrix X
+    vectors() = stack === nothing ? svdV(M) : svdV(stack[1][:, ind1])
+    ranking() = stack === nothing ? _id_rank(X, tol_rank) : _id_rank(stack...)
+    ee1 = vectors()
     condX = _id_cond(M)
-    rankX = _id_rank(X, tol_rank)
+    rankX = ranking()
     icheck = false
     if param_nbr > 0 && rankX < rankrequired
         ind11 = ones(length(ind1))
@@ -232,9 +257,9 @@ function _id_checks(X0::AbstractMatrix, test_flag::Int, tol_rank, tol_sv, param_
     if icheck
         Xn = nonzero(ind1)
         M = nrest == 0 ? Xn : hcat(Xn, Xrest)
-        ee1 = svdV(M)
+        ee1 = vectors()
         condX = _id_cond(M)
-        rankX = _id_rank(X, tol_rank)
+        rankX = ranking()
     end
     ind0 = zeros(param_nbr)
     ind0[ind1] .= 1
@@ -1122,6 +1147,7 @@ function _id_get_jacobians(m::Model, ghx, ghu, ys, pp, Sigma, derivs, indvobs, n
         r[:MOMENTS], r[:dMOMENTS] = zeros(0), zeros(0, totparam)
     end
     A, B, C, D = pr[:A], pr[:B], pr[:C], pr[:D]
+    stack = mode in (0, 1) ? _IdSpectrumStack(totparam, grid_nbr ÷ 2 + 1) : nothing          # numerical derivatives: their own errors are larger
     if opts["no_identification_spectrum"] == 0 && mode == -1
         nf = grid_nbr ÷ 2 + 1
         dOm_all = fd(2, nlags, useautocorr, grid_nbr)
@@ -1158,6 +1184,7 @@ function _id_get_jacobians(m::Model, ghx, ghu, ys, pp, Sigma, derivs, indvobs, n
             dTf = dD + deriv_abcd(C, dC, zIAinv, dzIAinv, B, dB)
             dTf_conjt = K_obs_exo * conj(dTf)
             dO = (1 / (2π)) * deriv_abcd(Tf, dTf, Sig, dVarinov, Tf', dTf_conjt)
+            stack === nothing || _id_stack!(stack, dO, ig)
             S += (ig == 1 ? 1.0 : 2.0) * (dO' * dO)
         end
         S = real(2π * S / (2nf - 1))
@@ -1209,10 +1236,11 @@ function _id_get_jacobians(m::Model, ghx, ghu, ys, pp, Sigma, derivs, indvobs, n
                     end
                     @views dO[:, j] .= scale .* vec(t)
                 end
+                stack === nothing || _id_stack!(stack, dO, ig)
                 S += (ig == 1 ? 1.0 : 2.0) * (dO' * dO)
             end
         else
-            S = _id_spectrum(Matrix{Float64}(A), Matrix{Float64}(B), Matrix{Float64}(C), Matrix{Float64}(D), Matrix{Float64}(Sig), dSig_j, mdA_j, dB_j, dC_j, dD_j, freqs)
+            S = _id_spectrum(Matrix{Float64}(A), Matrix{Float64}(B), Matrix{Float64}(C), Matrix{Float64}(D), Matrix{Float64}(Sig), dSig_j, mdA_j, dB_j, dC_j, dD_j, freqs, stack)
         end
         S = real(2π * S / (2nf - 1))
         r[:dSPECTRUM_NO_MEAN] = S
@@ -1220,6 +1248,7 @@ function _id_get_jacobians(m::Model, ghx, ghu, ys, pp, Sigma, derivs, indvobs, n
     else
         r[:dSPECTRUM_NO_MEAN] = r[:dSPECTRUM] = zeros(0, 0)
     end
+    stack === nothing || opts["no_identification_spectrum"] != 0 || any(isnan, stack.R) || (r[:SPECTRUM_STACK] = _id_stack_result(stack, pr[:dE_y]))
     r[:dMINIMAL] = nothing
     r[:minimal_message] = ""
     if opts["no_identification_minimal"] == 0
@@ -1642,6 +1671,29 @@ end
 _id_merge!(dst::Dict{String,Any}, src::Dict{Symbol,Any}) = (for (k, v) in src; dst[string(k)] = v; end; dst)
 _id_merge!(dst::Dict{String,Any}, src::Dict{String,Any}) = merge!(dst, src)
 
+"""
+The matrix from which the rank of the spectrum criterion is taken, `(K, tolerance)`, where that rank differs from Dynare's (bug
+`ident-spectrum-rank-rounding`); nothing where Dynare's test stands.
+"""
+function _id_spectrum_rank_matrix(c::_IdCtx, stacked, ide_spectrum, norm::Bool)
+    K, rows = stacked
+    tilda, tol_rank = ide_spectrum["tilda_dSPECTRUM"], c.opts["tol_rank"]
+    if norm                                                   # columns of unit length, as tilda_dSPECTRUM has
+        ind = ide_spectrum["ind_dSPECTRUM"]
+        scale = zeros(size(K, 2))
+        scale[ind] = 1 ./ sqrt.(diag(ide_spectrum["dSPECTRUM"])[ind])
+        K = K .* scale'
+    end
+    if tol_rank === nothing || tol_rank isa AbstractString
+        old = isempty(tilda) ? 0 : _id_rank(tilda, maximum(size(tilda)) * eps(opnorm(tilda, 2)))
+        tol = max(rows, size(K, 2)) * eps(opnorm(K, 2))
+    else
+        old, tol = _id_rank(tilda, tol_rank), Float64(tol_rank)
+    end
+    (_id_rank(K, tol) == old || dynare_bug("ident-spectrum-rank-rounding", _model_replicate_bugs(c.m))) && return nothing
+    K, tol
+end
+
 function _id_analysis(c::_IdCtx, theta; init::Bool=true)
     o = c.opts
     tot, modn = c.totparam_nbr, c.modparam_nbr
@@ -1664,6 +1716,16 @@ function _id_analysis(c::_IdCtx, theta; init::Bool=true)
     if !init
         ind_dMOMENTS, ind_dREDUCEDFORM, ind_dDYNAMIC = (get(c.pers, k, nothing) for k in (:moments, :reducedform, :dynamic))
         (o["no_identification_moments"] == 0 && ind_dMOMENTS === nothing) && throw(IdentificationError("identification: no stored indices of the first analysis"))
+        beyond = o["no_identification_moments"] != 0 ? Int[] : filter(>(length(MOMENTS)), ind_dMOMENTS)
+        if !isempty(beyond)
+            # the first analysis raised ar until there were as many moments as parameters; Dynare computes the draws with the ar of the options, and
+            # the stored indices point beyond their moments
+            dynare_bug("ident-prior-mc-one-observable", _model_replicate_bugs(c.m)) &&
+                throw(IdentificationError("MOMENTS($(beyond[1])): out of bound $(length(MOMENTS)) (dimensions are $(length(MOMENTS))x1)"))
+            nlags = c.pers[:nlags]
+            Jl = jac(merge(copy(o), Dict{String,Any}("ar" => nlags, "no_identification_minimal" => 1, "no_identification_spectrum" => 1)))
+            MOMENTS, dMOMENTS = Jl[:MOMENTS], Jl[:dMOMENTS]
+        end
     end
     if init
         if o["no_identification_moments"] == 0
@@ -1750,7 +1812,7 @@ function _id_analysis(c::_IdCtx, theta; init::Bool=true)
             ide_reducedform["si_dREDUCEDFORMnorm"] = st[:si_dREDUCEDFORMnorm]
         end
     end
-    init && (c.pers = Dict{Symbol,Any}(:moments => ind_dMOMENTS, :reducedform => ind_dREDUCEDFORM, :dynamic => ind_dDYNAMIC))
+    init && (c.pers = Dict{Symbol,Any}(:moments => ind_dMOMENTS, :reducedform => ind_dREDUCEDFORM, :dynamic => ind_dDYNAMIC, :nlags => nlags))
     norm = o["normalize_jacobians"] != 0
     norm_dDYNAMIC = norm ? _id_norm_rows(si_dDYNAMIC) : 1
     merge!(ide_dynamic, Dict{String,Any}("ind_dDYNAMIC" => ind_dDYNAMIC, "norm_dDYNAMIC" => norm_dDYNAMIC, "si_dDYNAMIC" => si_dDYNAMIC,
@@ -1794,9 +1856,10 @@ function _id_analysis(c::_IdCtx, theta; init::Bool=true)
         merge!(ide_spectrum, Dict{String,Any}("ind_dSPECTRUM" => ind_dSPECTRUM, "norm_dSPECTRUM" => norm_dSPEC, "tilda_dSPECTRUM" => tilda,
             "dSPECTRUM" => dSPECTRUM, "dSPECTRUM_NO_MEAN" => J[:dSPECTRUM_NO_MEAN]))
     end
+    stack = haskey(J, :SPECTRUM_STACK) && !isempty(ide_spectrum) ? _id_spectrum_rank_matrix(c, J[:SPECTRUM_STACK], ide_spectrum, norm) : nothing
     nd(a) = norm ? a ./ norm_dDYNAMIC : a
     if o["checks_via_subsets"] != 0
-        _id_checks_via_subsets!(c, dDYNAMIC, ide_dynamic, ide_reducedform, ide_moments, ide_spectrum, ide_minimal, err)
+        _id_checks_via_subsets!(c, dDYNAMIC, ide_dynamic, ide_reducedform, ide_moments, ide_spectrum, ide_minimal, err, stack)
         ide_minimal["minimal_state_space"] = err["identification_minimal"] != 0 ? 0.0 : 1.0
     else
         _id_merge!(ide_dynamic, _id_checks(nd(dDYNAMIC[ind_dDYNAMIC, :]), 1, tol_rank, tol_sv, modn))
@@ -1811,7 +1874,7 @@ function _id_analysis(c::_IdCtx, theta; init::Bool=true)
             end
         end
         if o["no_identification_spectrum"] == 0 && err["identification_spectrum"] == 0
-            _id_merge!(ide_spectrum, _id_checks(ide_spectrum["tilda_dSPECTRUM"], 3, tol_rank, tol_sv, tot))
+            _id_merge!(ide_spectrum, _id_checks(ide_spectrum["tilda_dSPECTRUM"], 3, tol_rank, tol_sv, tot; stack=stack))
         end
     end
     Dict{Symbol,Any}(:ide_moments => ide_moments, :ide_spectrum => ide_spectrum, :ide_minimal => ide_minimal, :ide_hess => ide_hess,
@@ -2116,7 +2179,7 @@ function _id_remove_problematic(idx, problparset)
     idx
 end
 
-function _id_checks_via_subsets!(c::_IdCtx, dDYNAMIC, ide_dynamic, ide_reducedform, ide_moments, ide_spectrum, ide_minimal, err)
+function _id_checks_via_subsets!(c::_IdCtx, dDYNAMIC, ide_dynamic, ide_reducedform, ide_moments, ide_spectrum, ide_minimal, err, stack=nothing)
     o = c.opts
     tot, modn = c.totparam_nbr, c.modparam_nbr
     tol_rank = o["tol_rank"]
@@ -2169,7 +2232,7 @@ function _id_checks_via_subsets!(c::_IdCtx, dDYNAMIC, ide_dynamic, ide_reducedfo
     end
     active, indparam, ranks = Dict{String,Bool}(), Dict{String,Vector{Int}}(), Dict{String,Int}()
     for k in ks
-        ranks[k] = rk(mats[k])
+        ranks[k] = k == "spectrum" && stack !== nothing ? _id_rank(stack...) : rk(mats[k])
         ides[k]["rank"] = Float64(ranks[k])
         active[k] = ranks[k] != need[k]
         indparam[k] = active[k] ? collect(1:tot) : Int[]
@@ -2205,7 +2268,7 @@ function _id_checks_via_subsets!(c::_IdCtx, dDYNAMIC, ide_dynamic, ide_reducedfo
             idx = _id_remove_problematic(indexj, probl[k])
             rj = zeros(length(idx))
             for (r, row) in enumerate(idx)
-                rj[r] = k == "spectrum" ? rk(D[row, row]) : k == "minimal" ? rk(hcat(D[:, 1:tot][:, row], D[:, tot+1:end])) : rk(D[:, row])
+                rj[r] = k == "spectrum" ? (stack === nothing ? rk(D[row, row]) : _id_rank(stack[1][:, row], stack[2])) : k == "minimal" ? rk(hcat(D[:, 1:tot][:, row], D[:, tot+1:end])) : rk(D[:, row])
             end
             thr = j + (k == "minimal" ? fixed : 0)
             probl[k][j] = [row for (row, rv) in zip(idx, rj) if rv < thr]
@@ -2268,9 +2331,9 @@ function _id_grow(a, n)
     vcat(a, zeros(n - size(a, 1), size(a, 2)))
 end
 
-"`identification.vnorm(A)` exactly: the norm runs along the first non-singleton dimension (a single row gives one number)."
-function _id_vnorm_matlab(A::AbstractMatrix)
-    size(A, 1) == 1 && size(A, 2) > 1 && return fill(sqrt(sum(abs2, A)), 1)
+"The norm of each column; with one row Dynare's `identification.vnorm(A)` runs along it and gives one number for all (bug `ident-prior-mc-one-row-norm`)."
+function _id_vnorm_matlab(A::AbstractMatrix, replicate::Bool)
+    size(A, 1) == 1 && size(A, 2) > 1 && dynare_bug("ident-prior-mc-one-row-norm", replicate) && return fill(sqrt(sum(abs2, A)), 1)
     _id_vnorm(A)
 end
 
@@ -2401,14 +2464,14 @@ function _id_monte_carlo!(c::_IdCtx, out, point_res)
             res_dyn = _id_grow(res_dyn, iter_)
             res_rf = _id_grow(res_rf, iter_)
             if irun <= runs[1]
-                res_dyn[iter_, :] = _id_vnorm_matlab(f["STO_si_dDYNAMIC"][:, :, irun] ./ norm_dyn) .* normaliz1[nsc+1:end]
+                res_dyn[iter_, :] = _id_vnorm_matlab(f["STO_si_dDYNAMIC"][:, :, irun] ./ norm_dyn, _model_replicate_bugs(c.m)) .* normaliz1[nsc+1:end]
             end
             if irun <= runs[2]
-                res_rf[iter_, :] = _id_vnorm_matlab(f["STO_si_dREDUCEDFORM"][:, :, irun] ./ norm_rf) .* normaliz1
+                res_rf[iter_, :] = _id_vnorm_matlab(f["STO_si_dREDUCEDFORM"][:, :, irun] ./ norm_rf, _model_replicate_bugs(c.m)) .* normaliz1
             end
             if !no_mom
                 res_mom = _id_grow(res_mom, iter_)
-                irun <= size(f["STO_si_dMOMENTS"], 3) && (res_mom[iter_, :] = _id_vnorm_matlab(f["STO_si_dMOMENTS"][:, :, irun] ./ norm_mom) .* normaliz1)
+                irun <= size(f["STO_si_dMOMENTS"], 3) && (res_mom[iter_, :] = _id_vnorm_matlab(f["STO_si_dMOMENTS"][:, :, irun] ./ norm_mom, _model_replicate_bugs(c.m)) .* normaliz1)
             end
         end
     end

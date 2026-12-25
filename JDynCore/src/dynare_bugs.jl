@@ -515,6 +515,31 @@ const DYNARE_BUGS = DynareBug[
         "computes every period, in the order asked.",
         "moments/conditional_variance_decomposition.m",
         "test/test_bugs4.jl (both settings; replicated NaN as Octave). Same id as pydyn; approved by Jacob, 23 Dec 2026."),
+    DynareBug("nanmean-row-vector", "nanmean of a row vector does nothing under Octave",
+        "without a dimension, the nanmean.m that Dynare uses under Octave averages down the columns of a row vector too and returns it unchanged: `nanmean([1 NaN 3])` gives `[1 NaN 3]`, and `demean` of a row vector gives zeros.",
+        "averages along the row (2 in the example).",
+        "matlab/dseries/src/utilities/missing/nanmean/nanmean.m",
+        "test/test_rulings5.jl (both settings). Same id as pydyn; approved by Jacob, 25 Dec 2026."),
+    DynareBug("get-irf-without-list", "get_irf without a list of variables looks up the wrong fields",
+        "get_irf.m takes the variables' names from the first fields of oo_.irfs instead of the fields of the shock asked for: unless the shock is the first one, it stops (\"invalid use of undefined value\") or returns other variables.",
+        "takes the fields of the shock.",
+        "matlab/accessors/get_irf.m",
+        "test/test_rulings5.jl (both settings). Same id as pydyn; approved by Jacob, 25 Dec 2026."),
+    DynareBug("ident-spectrum-rank-rounding", "Identification: the spectrum criterion counts rounding error as identified parameters",
+        "the rank is taken from the sum over the frequencies of dO'dO; the sum's rounding error is above the tolerance, so parameters that are not identified can count as identified. With one white-noise observable, where the rank is 1, Dynare says 3.",
+        "takes the rank and the null space from the derivatives at all the frequencies below each other, whose rounding error the tolerance does cover (a warning where the rank differs).",
+        "+identification/get_jacobians.m, checks.m, checks_via_subsets.m",
+        "test/test_rulings5.jl, test/test_identification.jl. Same id as pydyn; approved by Jacob, 25 Dec 2026."),
+    DynareBug("ident-prior-mc-one-observable", "identification(prior_mc) with one observed variable stops",
+        "the first analysis raises `ar` until there are as many moments as parameters, the draws are computed with the `ar` of the options, and the run stops with \"MOMENTS(4): out of bound 3\".",
+        "computes the draws with the `ar` of the first analysis.",
+        "+identification/analysis.m",
+        "test/test_rulings5.jl (both settings; equal to a run that asks for that `ar`). Same id as pydyn; approved by Jacob, 25 Dec 2026."),
+    DynareBug("ident-prior-mc-one-row-norm", "identification(prior_mc): sensitivity of a single row of derivatives",
+        "vnorm.m of a matrix with one row is the norm over all the parameters, so with one non-zero row of derivatives every parameter gets the same number before scaling (1.4 times too large in the example examined).",
+        "one number for each parameter.",
+        "+identification/vnorm.m, +identification/run.m (lines 826 to 835)",
+        "test/test_rulings5.jl (both settings). Same id as pydyn; approved by Jacob, 25 Dec 2026."),
 ]
 
 const _BUG_INDEX = Dict{String,Int}(b.id => i for (i, b) in enumerate(DYNARE_BUGS))
@@ -541,6 +566,8 @@ Places where Dynare 7.2 stops with an error on valid input and JDyn runs, in bot
 warning; listed in the README. Each `(id, what Dynare does, files)` was rerun in Octave on a small model. The ids are shared with pydyn.
 """
 const DYNARE_STOPS = Tuple{String,String,String}[
+    ("ident-one-endogenous", "`identification` of a model with one endogenous variable stops.", "+identification/analysis.m, run.m"),
+    ("ident-prior-mc-one-row-stop", "`identification(prior_mc=...)` of such a model stops at a second place, where one non-zero row of derivatives is stored.", "+identification/run.m"),
     ("allow-nonfinite-after-failed-step", "`perfect_foresight_solver` with `options_.simul.allow_nonfinite_values` and a Newton step that gives NaN or Inf (without `noprint`): sim1.m hands display_critical_variables the step with periods in rows, and Dynare stops with \"endo_names(4): out of bound 3\".",
         "perfect-foresight-models/sim1.m:169, display_critical_variables.m"),
     ("forecast-missing-state-var", "`forecast` at order 1 after a `stoch_simul` with k_order_solver or aim_solver: these solvers leave no oo_.dr.state_var, and the forecast stops with \"structure has no member 'state_var'\".",
