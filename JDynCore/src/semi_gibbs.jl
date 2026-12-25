@@ -54,14 +54,46 @@ function _ss_kde(x::Vector{Float64}, h::Float64)
     kk ./= _ss_sum(kk) * inc * n
     A, B = _ss_fft(circshift(kk, ng)), _ss_fft(xi)
     Q = ComplexF64[complex(real(p) * real(q) - imag(p) * imag(q), real(p) * imag(q) + imag(p) * real(q)) for (p, q) in zip(A, B)]
-    f = real.(FFTW.plan_bfft(Q; flags=FFTW.ESTIMATE) * Q ./ (2ng))
-    hcat(grid, f[1:ng])
+    hcat(grid, real.(_ss_bfft(Q) ./ (2ng))[1:ng])
 end
+
+# The FFTW library of the system, which Octave uses, for Octave mode: the one of FFTW.jl is compiled with other instructions and rounds differently. It is
+# opened in a namespace of its own (as LAPACK in reflapack.jl), or its calls of itself would go to the library of FFTW.jl.
+const _SS_FFTW = Ref{Any}(nothing)                         # the functions used | false; reset in __init__
+function _ss_fftw()
+    r = _SS_FFTW[]
+    r === nothing || return r
+    _SS_FFTW[] = false
+    Sys.islinux() || return false
+    for f in _reflib_candidates("fftw3")
+        h = ccall(:dlmopen, Ptr{Cvoid}, (Clong, Cstring, Cint), -1, f, 1)
+        h == C_NULL && continue
+        s = [_reflib_sym(h, x) for x in (:fftw_plan_dft_r2c_1d, :fftw_plan_dft_1d, :fftw_execute, :fftw_destroy_plan)]
+        any(==(C_NULL), s) || return _SS_FFTW[] = (r2c=s[1], dft=s[2], execute=s[3], destroy=s[4])
+    end
+    false
+end
+const _SS_FFTW_FLAGS = UInt32((1 << 6) | (1 << 4))         # FFTW_ESTIMATE | FFTW_PRESERVE_INPUT
 "`fft` of a real column: the transform of real data, the other half conjugated."
 function _ss_fft(x::Vector{Float64})
-    n = length(x)
-    half = FFTW.plan_rfft(x; flags=FFTW.ESTIMATE) * x
+    n, half = length(x), Vector{ComplexF64}(undef, length(x) ÷ 2 + 1)
+    L = octave_exact() ? _ss_fftw() : false
+    if L === false
+        half = FFTW.plan_rfft(x; flags=FFTW.ESTIMATE) * x
+    else
+        p = ccall(L.r2c, Ptr{Cvoid}, (Cint, Ptr{Float64}, Ptr{ComplexF64}, Cuint), n, x, half, _SS_FFTW_FLAGS)
+        ccall(L.execute, Cvoid, (Ptr{Cvoid},), p); ccall(L.destroy, Cvoid, (Ptr{Cvoid},), p)
+    end
     ComplexF64[k <= length(half) ? half[k] : conj(half[n-k+2]) for k in 1:n]
+end
+"The backward transform, not divided by the length."
+function _ss_bfft(x::Vector{ComplexF64})
+    L = octave_exact() ? _ss_fftw() : false
+    L === false && return FFTW.plan_bfft(x; flags=FFTW.ESTIMATE) * x
+    out = similar(x)
+    p = ccall(L.dft, Ptr{Cvoid}, (Cint, Ptr{ComplexF64}, Ptr{ComplexF64}, Cint, Cuint), length(x), x, out, 1, _SS_FFTW_FLAGS)
+    ccall(L.execute, Cvoid, (Ptr{Cvoid},), p); ccall(L.destroy, Cvoid, (Ptr{Cvoid},), p)
+    out
 end
 
 function _ss_density(c::SemiRun, x::Vector{Float64})

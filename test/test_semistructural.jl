@@ -28,13 +28,15 @@ function sm_case(case; exact=true)
 end
 sm_flat!(out, x, p) = (x isa AbstractDict ? foreach(k -> sm_flat!(out, x[k], "$p.$k"), keys(x)) :
                        x isa Array{Any} ? foreach(i -> sm_flat!(out, x[i], "$p{$i}"), eachindex(x)) : (out[p] = x); out)
-sm_saved(f) = sm_flat!(Dict{String,Any}(), JDyn.matread(f)["x"], "x")
+sm_saved(f) = sm_flat!(Dict{String,Any}(), JDyn.mat_read(f)["x"], "x")
 sm_num(x) = x isa Number ? fill(Float64(x), 1, 1) : Float64.(x)
 "The fields that differ from Dynare's: at all, or by more than `tol` of their size."
 function sm_differences(case, dir, tol)
     ref, got = sm_saved(joinpath(SM, case * ".mat")), sm_saved(joinpath(dir, "out.mat"))
     bad = String[]
-    sort(collect(keys(ref))) == sort(collect(keys(got))) || return ["the fields are not the same"]
+    # JDyn's mat files also keep the order of the fields
+    names(d) = sort([k for k in keys(d) if !occursin("jdyn_field_order", k)])
+    names(ref) == names(got) || return ["the fields are not the same"]
     for (k, a) in ref
         b = got[k]
         if a isa AbstractString
@@ -58,7 +60,7 @@ end
 
 @testset "error messages" begin
     _, d = sm_case("errmsg")
-    msgs(f) = [strip(replace(String(m), "\n" => "\\n")) for m in vec(JDyn.matread(f)["x"]["msg"])]
+    msgs(f) = [strip(replace(String(m), "\n" => "\\n")) for m in vec(JDyn.mat_read(f)["x"]["msg"])]
     @test msgs(joinpath(d, "out.mat")) == msgs(joinpath(SM, "errmsg.mat"))
 end
 
@@ -70,7 +72,7 @@ end
 end
 
 @testset "plot_contributions" begin
-    ref = JDyn.matread(joinpath(SM, "contrib.mat"))["x"]
+    ref = JDyn.mat_read(joinpath(SM, "contrib.mat"))["x"]
     text = read(joinpath(SM, "contrib.mod"), String)
     d = mktempdir(); f = joinpath(d, "contrib.mod"); write(f, text)
     ws = with_logger(() -> dynare(f; plots=true), NullLogger())

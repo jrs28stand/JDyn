@@ -25,7 +25,7 @@ function backward_innovations(ws, T::Int)
     X = zeros(T, size(S, 1))
     isempty(pos) && return X
     U = try
-        cholesky(Symmetric(S[pos, pos])).U
+        octave_exact() ? ochol(S[pos, pos]) : cholesky(Symmetric(S[pos, pos])).U
     catch
         throw(BackwardError("chol: the covariance matrix of the structural innovations is not positive definite"))
     end
@@ -36,7 +36,7 @@ function backward_innovations(ws, T::Int)
     R = dynare_rng(ws)
     Z = Matrix{Float64}(undef, T, length(pos))
     randn!(R, Z)
-    X[:, pos] = Z * U
+    X[:, pos] = octave_exact() ? _bv_mul(Z, U) : Z * U
     X
 end
 
@@ -228,6 +228,16 @@ function backward_simulate(ws, T::Int; innovations=nothing, initialconditions=no
     _bwd_core(ws, Y0, X0, X, linear)
 end
 
+# Sparse matrix times vector as Octave does it: column after column, each product rounded before it is added
+# (the `*` of SparseArrays uses `muladd`, which rounds once).
+function _osparse_vec(A::SparseMatrixCSC{Float64}, x::AbstractVector{Float64})
+    y = zeros(size(A, 1)); r = rowvals(A); z = nonzeros(A)
+    @inbounds for j in axes(A, 2), k in nzrange(A, j)
+        y[r[k]] += z[k] * x[j]
+    end
+    return y
+end
+
 "The simulation proper: `Y0` (n x n0) and `X0` (n0 x n_exo) are the initial periods, `X` (T x n_exo) the innovations."
 function _bwd_core(ws, Y0, X0, X, linear::Bool)
     m = ws.model
@@ -244,8 +254,16 @@ function _bwd_core(ws, Y0, X0, X, linear::Bool)
         # Dynare's Jacobian is sparse: structural zeros are not multiplied, so a NaN (an auxiliary variable whose lag lies before the sample) does not spread
         A0 = Matrix(J[:, n+1:2n]); A1 = sparse(J[:, 1:n]); B = sparse(J[:, 3n+1:3n+nx])
         F = try lu(A0) catch; return Y, Xall, true, "the Jacobian of the current variables is singular" end
-        for it in n0+1:n0+T
-            Y[:, it] = -(F \ (c + A1 * Y[:, it-1] + B * Xall[it, :]))
+        if octave_exact()
+            # Dynare multiplies by the inverse, a sparse matrix
+            Ai = sparse(oinv(A0))
+            for it in n0+1:n0+T
+                Y[:, it] = -_osparse_vec(Ai, c + _osparse_vec(A1, Y[:, it-1]) + _osparse_vec(B, Xall[it, :]))
+            end
+        else
+            for it in n0+1:n0+T
+                Y[:, it] = -(F \ (c + A1 * Y[:, it-1] + B * Xall[it, :]))
+            end
         end
         return Y, Xall, false, ""
     end
