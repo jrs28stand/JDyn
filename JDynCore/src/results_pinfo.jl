@@ -244,3 +244,7 @@ bi!("PCL_resol") do I, a, nout
         end
     end
 end
+
+"The solution under partial information has no `oo_.dr.order_var`: the commands that need the rules of the full-information solver stop, as in Dynare."
+_check_order_var(D, who="decision rules") = haskey(D, "order_var") ? nothing :
+    throw(ModelError("$who: oo_.dr has no order_var" * (haskey(D, "PI_ghx") ? ": it holds the solution of stoch_simul(partial_information), which this command cannot use (Dynare 7.2 stops here too)" : "")))

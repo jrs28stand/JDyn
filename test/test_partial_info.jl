@@ -245,6 +245,12 @@ end
     @test_logs (:warn, r"does not use the options periods, hp_filter") match_mode = :any pi_run("hand"; text=replace(pi_hand(), PI_CMD => "nograph,periods=100,hp_filter=1600"), logger=current_logger())
 end
 
+@testset "commands that need the ordinary decision rules stop afterwards" begin
+    for more in ("forecast;", "yy=simult_(M_,options_,oo_.dr.ys,oo_.dr,zeros(2,M_.exo_nbr),1);")
+        @test occursin(r"order_var", pi_message("hand"; text=pi_hand() * "\n" * more))
+    end
+end
+
 @testset "estimation uses the full information likelihood, without the classical smoother" begin
     text = split(pi_hand(), "varobs")[1] * """varobs s w;
 stoch_simul(order=1,periods=120,irf=0,nograph,nomoments);

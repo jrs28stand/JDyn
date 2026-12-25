@@ -54,6 +54,7 @@ _iround(x) = Int(_mround(Float64(x)))                                  # MATLAB 
 "Decision rule (oo_.dr layout) from an MStruct `oo_.dr` (shapes as MATLAB's) or a Dict."
 function _dr_dict(D, m=nothing)
     D isa AbstractDict && return D
+    _check_order_var(D)
     get_f(k) = D[k]
     out = Dict{String,Any}("ys" => vec(Float64.(get_f("ys"))), "order_var" => Int.(vec(get_f("order_var"))),
                            "state_var" => haskey(D, "state_var") ? Int.(vec(get_f("state_var"))) :      # the k-order and AIM solvers leave none
