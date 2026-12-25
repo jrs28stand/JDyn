@@ -534,7 +534,7 @@ const COMPUTE_KINDS = Set(["bvar_density", "bvar_forecast", "bvar_irf", "steady"
     "model_diagnostics", "model_info", "resid", "rplot", "perfect_foresight_setup",
     "perfect_foresight_solver", "shock_decomposition", "realtime_shock_decomposition",
     "plot_shock_decomposition", "initial_condition_decomposition", "conditional_forecast",
-    "plot_conditional_forecast", "sensitivity", "dynare_sensitivity", "extended_path", "simul",
+    "plot_conditional_forecast", "sensitivity", "dynare_sensitivity", "irf_calibration", "moment_calibration", "extended_path", "simul",
     "write_latex_dynamic_model", "write_latex_static_model", "write_latex_original_model",
     "write_latex_steady_state_model", "collect_latex_files", "write_latex_definitions", "occbin_solver",
     "occbin_graph", "occbin_write_regimes_xls", "method_of_moments", "ramsey_policy", "discretionary_policy",

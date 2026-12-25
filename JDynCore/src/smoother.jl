@@ -170,6 +170,7 @@ Base.@kwdef mutable struct SmootherResult
     Init_State_uncertainty::Union{Nothing,Matrix{Float64}} = nothing
     smoothed::Matrix{Float64} = zeros(0, 0)         # (T, n_endo) smoothed deviations
     updated::Matrix{Float64} = zeros(0, 0)
+    filtered_dev::Matrix{Float64} = zeros(0, 0)     # (n_endo, T + max step): aK(1,:,:), deviations without constant and trend
     init_state::Vector{Float64} = Float64[]         # smoothed deviation in period 0
     shocks::Matrix{Float64} = zeros(0, 0)           # (T, n_exo)
     measurement_errors::Matrix{Float64} = zeros(0, 0)   # (T, n_obs); NaN where the observation is missing
@@ -1444,7 +1445,7 @@ function _smooth_linear_body(m::Model, @nospecialize(data), @nospecialize(sol), 
         FilteredVariablesKStepAhead=kstep, FilteredVariablesKStepAheadVariances=kvar, FilteredVariablesShockDecomposition=kdec, filter_step_ahead=copy(fsa),
         Variance=want_PK ? Pout : nothing, State_uncertainty=want_V ? Vout : nothing,
         Init_State_uncertainty=want_V ? V0out : nothing,
-        smoothed=alpha, updated=upd, init_state=alpha0, shocks=permutedims(etahat), measurement_errors=eps,
+        smoothed=alpha, updated=upd, filtered_dev=aK[1, :, :], init_state=alpha0, shocks=permutedims(etahat), measurement_errors=eps,
         data=permutedims(Yd), obs_constant=obs_const, me_variance=diag(Hme), G=G, H=Hs, obs_index=mf,
         kalman_algo=algo, diffuse_periods=out.d, options=opts,
         Trend=cols(full_trend, nm), TrendCoeffs=step,

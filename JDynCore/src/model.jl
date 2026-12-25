@@ -874,7 +874,8 @@ function _read_modfile_json_text(path)
     text = replace(text, r"(\"[\w.]*colormap\":\s*)([A-Za-z_]\w*)(?=\s*[,}])" => s"\1\"\2\"")
     text = replace(text, r"([:\[,]\s*)\.(\d)" => s"\g<1>0.\2")
     text = replace(text, r"([:\[,]\s*)0+(\d+)(?=\s*[,\]}])" => s"\1\2")
-    JSON.parse(text; dicttype=Dict{String,Any})
+    # a bare Inf inside a numeric option (sensitivity(threshold_redform = [0 Inf]))
+    JSON.parse(text; dicttype=Dict{String,Any}, allownan=true, inf="Inf")
 end
 
 orig_endo_nbr(m::Model) = Int(get_or(m.raw, "orig_endo_nbr", m.n_endo))
@@ -1236,9 +1237,6 @@ Statements of Dynare toolboxes that JDyn does not port, by the preprocessor's st
 Reaching one is an error (the MATLAB-code counterparts are in `TOOLBOX_CALLS`, src/matlab/session.jl).
 """
 const TOOLBOX_STATEMENTS = Dict{String,Tuple{String,String}}(
-    "sensitivity" => ("sensitivity (dynare_sensitivity)", "global sensitivity analysis (GSA) toolbox"),
-    "irf_calibration" => ("irf_calibration", "global sensitivity analysis (GSA) toolbox, prior calibration"),
-    "moment_calibration" => ("moment_calibration", "global sensitivity analysis (GSA) toolbox, prior calibration"),
     "markov_switching" => ("markov_switching", "Markov-switching (MS-DSGE / MS-SBVAR) toolbox"))
 
 "One Dynare statement of the .mod file."
@@ -1340,6 +1338,11 @@ function _exec_statement!(m::Model, st)
         # run where it stands by dynare() (src/extended_path.jl); its options are written into options_.ep there
     elseif kind in ("estimation_data", "set_time")
         # the `data` command and set_time are read by dynare() where they stand (src/results.jl, src/results_estimation.jl)
+    elseif kind in ("irf_calibration", "moment_calibration")
+        # the restrictions of the blocks (src/gsa_restrictions.jl): declared where dynare() reaches them; the Julia API reads the file's
+    elseif kind in ("sensitivity", "dynare_sensitivity")
+        # run where it stands by dynare() (src/gsa_run.jl); the plain Model API cannot
+        (m.session !== nothing && m.session.on_command !== nothing) || push!(m.unhandled_statements, kind)
     elseif kind == "prior_posterior_function"
         # prior_function / posterior_function run where they stand under dynare() (src/estimation_internals.jl); the plain Model API cannot
         (m.session !== nothing && m.session.on_command !== nothing) || push!(m.unhandled_statements, kind)

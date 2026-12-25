@@ -70,6 +70,18 @@ for st in ("bvar_density", "bvar_forecast")
     delete!(UNIMPLEMENTED_STATEMENTS, st)
 end
 
+# sensitivity (src/gsa_run.jl) and the calibration blocks
+let grammar = GRAMMAR_OPTIONS["dynare_sensitivity"], no = Set(k for k in grammar if startswith(k, "skewed_kalman."))
+    GRAMMAR_OPTIONS["sensitivity"] = grammar
+    for st in ("sensitivity", "dynare_sensitivity")
+        OPTION_SPECS[st] = (honoured=setdiff(Set(grammar), no), harmless=Set{String}(), refused=no)
+    end
+end
+OPTION_SPECS["irf_calibration"] = (honoured=Set(["relative_irf"]), harmless=Set{String}(), refused=Set{String}())
+for st in ("sensitivity", "dynare_sensitivity", "irf_calibration")
+    delete!(UNIMPLEMENTED_STATEMENTS, st)
+end
+
 # options JDyn acts on now that the generated table lists as harmless or refused
 function _promote!(st, ks)
     s = OPTION_SPECS[st]

@@ -1675,6 +1675,11 @@ function _dsge_likelihood_body(est::Estimation, theta::AbstractVector; bounds=(e
     r = est.restrict
     T, R, z = G[r, r], Hs[r, :], est.mf
     (all(isfinite, T) && all(isfinite, R)) || return reject(3, 0.1, "the decision rule contains NaN or Inf")
+    restrictions = _endo_restrictions(est.model)                          # irf_calibration / moment_calibration (src/gsa_restrictions.jl)
+    if !isempty(restrictions) && !dsge_var_active(est)
+        v = _restriction_info(restrictions, est, theta, ys, G, Hs, params, Q)
+        v[1] == 0 || return reject(_ENDO_PRIOR_INFO, _restriction_penalty(v), "the endogenous prior restrictions are violated (info 49)")
+    end
     dsge_var_active(est) && return _dvar_likelihood(est, theta, ys, T, R, Q, z)
     mm = size(T, 1)
     pp = length(z)

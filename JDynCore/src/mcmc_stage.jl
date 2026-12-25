@@ -258,6 +258,7 @@ function _mcmc_block!(ws, m::Model, est::Estimation, mode, vl, seed)
         end
         xb === nothing || (_fill_by_name!(oo, "posterior_mode", est, xb); _fill_by_name!(oo, "posterior_std_at_mode", est, fill(NaN, est.n)))
     end
+    Base.invokelatest(_gsa_after_sampling!, ws, est, mc, post)
     _memtrace("before posterior stage")
     _posterior_stage!(ws, m, est, mc, vl)
     _memtrace("after posterior stage")

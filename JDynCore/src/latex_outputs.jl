@@ -142,9 +142,9 @@ end
 """
 function dyn_latex_table(m::Model, title::AbstractString, latex_title::AbstractString, headers::AbstractVector{<:AbstractString},
                          labels::AbstractVector{<:AbstractString}, values::AbstractMatrix, label_width, val_width, val_precis::Integer;
-                         optional_header=nothing, caller::AbstractString="disp_th_moments", header_cols_one::Bool=false)
+                         optional_header=nothing, caller::AbstractString="disp_th_moments", header_cols_one::Bool=false, dir=nothing)
     length(headers) < 2 && throw(ArgumentError("headers length must be >= 2"))
-    dd(xs) = (all(x -> startswith(x, "\$"), xs) && all(x -> endswith(x, "\$"), xs)) ? String[x[nextind(x, 1):prevind(x, lastindex(x) + 1)] for x in xs] : String.(xs)
+    dd(xs) = (all(x -> startswith(x, "\$"), xs) && all(x -> endswith(x, "\$"), xs)) ? String[x[nextind(x, 1):prevind(x, lastindex(x))] for x in xs] : String.(xs)
     labels = dd(labels)
     headers = dd(headers)
     values = Matrix{Float64}(values)
@@ -165,7 +165,7 @@ function dyn_latex_table(m::Model, title::AbstractString, latex_title::AbstractS
         header_string *= "\t & \t " * Printf.format(fmt_head, dbl(h))
     end
     header_string = replace(header_string, "\\\\" => "\\") * "\\\\\n"      # the string is then the format of fprintf: its escapes are processed
-    dir = output_folder(m, "latex")
+    dir = dir === nothing ? output_folder(m, "latex") : dir
     mkpath(dir)
     open(joinpath(dir, string(m.name, "_", latex_title, ".tex")), "w") do io
         print(io, "% ", _tex_datestr(), ", created by ", caller, " \n \n")

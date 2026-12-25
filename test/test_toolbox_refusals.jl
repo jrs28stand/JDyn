@@ -25,7 +25,6 @@ end
 
 @testset "toolbox refusals" begin
     for (body, pat) in [
-        ("sensitivity(redform=1);", r"sensitivity \(dynare_sensitivity\) is not supported: Dynare's global sensitivity analysis"),
         ("r = report();", r"report is not supported: Dynare's reporting package"),
         ("bgp.write(M_);", r"bgp\.write is not supported: Dynare's balanced growth path package"),
         ("cherrypick('a', 'b', {'eq:x'}, true);", r"cherrypick / aggregate is not supported"),

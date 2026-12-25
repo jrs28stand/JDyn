@@ -137,7 +137,7 @@ _corr(S) = (d = sqrt.(diag(S)); [d[i] > 0 && d[j] > 0 ? S[i, j] / (d[i] * d[j]) 
 # options_occbin_ for occbin_setup, ...) do not change options_ and are skipped here.
 const _OPTION_PREFIX = Dict("occbin_solver" => "occbin.", "occbin_write_regimes" => "occbin.", "occbin_write_regimes_xls" => "occbin.",
                            "data" => "dataset.")
-const _OPTION_ELSEWHERE = Set(["occbin_setup", "occbin_graph", "identification", "method_of_moments", "model_info",
+const _OPTION_ELSEWHERE = Set(["occbin_setup", "occbin_graph", "identification", "method_of_moments", "model_info", "sensitivity", "moment_calibration",
                                "conditional_forecast", "dynare_sensitivity", "model_diagnostics", "heterogeneity_solve"])
 
 """options_ before the first statement: Dynare's defaults known to JDyn and the MATLAB assignments of the
@@ -1478,6 +1478,7 @@ function _run_in_place_!(ws, st, nss, shocks, rng)
     kind = st["statementName"]
     msg = option_policy_message(kind, get_or(st, "options", nothing))          # src/option_policy.jl: honoured or refused, never ignored
     msg === nothing || throw(ModelError("$kind: $msg"))
+    kind == "estimation" && Base.invokelatest(_sync_restrictions!, ws)
     msg = persisted_reduction_refusal(kind, k -> (v = _getpath(ws.options_, k, nothing); v isa AbstractMatrix && isempty(v) ? nothing : v))
     msg === nothing || throw(ModelError("$kind: $msg"))
     _apply_matlab_options!(ws)
@@ -1599,6 +1600,10 @@ function _run_in_place_!(ws, st, nss, shocks, rng)
         Base.invokelatest(_bvar_statement!, ws, kind, st, rng)          # src/bvar.jl
     elseif kind == "identification"
         Base.invokelatest(_identification_statement!, ws, st, rng)          # src/identification.jl
+    elseif kind in ("irf_calibration", "moment_calibration")
+        Base.invokelatest(_declare_calibration!, ws, st)                    # src/gsa_restrictions.jl
+    elseif kind in ("sensitivity", "dynare_sensitivity")
+        Base.invokelatest(_sensitivity_statement!, ws, st, rng)             # src/gsa_run.jl
     elseif kind == "method_of_moments"
         throw(Unsupported("method_of_moments (GMM / SMM / IRF matching) is not implemented: JDyn does not compute it, and continuing would leave oo_.mom empty", "feature"))
     elseif kind in _P2_KINDS
