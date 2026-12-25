@@ -18,7 +18,9 @@ against Dynare 7.2; the Kalman smoother and shock decompositions are not yet. Se
 Also ported from Dynare's toolboxes: Bayesian VARs a la Sims ([docs/BVAR.md](docs/BVAR.md)) global sensitivity analysis with the
 `irf_calibration` / `moment_calibration` blocks ([docs/GSA.md](docs/GSA.md)), skewed shocks with the pruned skewed Kalman filter and smoother
 (`skew` in `shocks` and `estimated_params`, `kalman_algo=5`; [docs/SKEWED_SHOCKS.md](docs/SKEWED_SHOCKS.md)) and `stoch_simul(partial_information)`
-([docs/PARTIAL_INFORMATION.md](docs/PARTIAL_INFORMATION.md)).
+([docs/PARTIAL_INFORMATION.md](docs/PARTIAL_INFORMATION.md)), and the semi-structural tools: estimation of single equations and systems (`dyn_ols`, `sur`,
+`pooled_ols`, `pooled_fgls`, `olsgibbs`, `surgibbs`), `cherrypick`, `aggregate`, `equation.evaluate` and `plot_contributions`
+([docs/SEMI_STRUCTURAL.md](docs/SEMI_STRUCTURAL.md)).
 
 ## How it works
 

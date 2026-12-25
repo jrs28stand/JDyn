@@ -26,12 +26,7 @@ end
 @testset "toolbox refusals" begin
     for (body, pat) in [
         ("r = report();", r"report is not supported: Dynare's reporting package"),
-        ("bgp.write(M_);", r"bgp\.write is not supported: Dynare's balanced growth path package"),
-        ("cherrypick('a', 'b', {'eq:x'}, true);", r"cherrypick / aggregate is not supported"),
-        ("aggregate('toto.mod', {}, '', 'a', 'b');", r"cherrypick / aggregate is not supported"),
-        ("x = equation.evaluate(1, 'eq:x', 2004);", r"equation\.\* is not supported"),
-        ("dyn_ols('eq:x');", r"dyn_ols and the other equation estimators is not supported"),
-        ("plot_contributions y ds1 ds0;", r"plot_contributions is not supported: Dynare's contribution plots")]
+        ("bgp.write(M_);", r"bgp\.write is not supported: Dynare's balanced growth path package")]
         err = _tb_run(body)
         @test err !== nothing && occursin(pat, sprint(showerror, err))
     end

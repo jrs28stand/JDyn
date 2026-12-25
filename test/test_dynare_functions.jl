@@ -108,7 +108,7 @@ if isdir(joinpath(DF_DYN, "var-expectations"))
         # the `ds.<name> = ...` lines of Dynare's files
         for f in sort(readdir(joinpath(RF, "evaluators")))
             id = replace(f[1:end-4], "__" => "/")
-            _, _, d = df_dynare(id; edit=s -> first(split(s, "cherrypick(")))          # the semi-structural tools are not ported
+            _, _, d = df_dynare(id; edit=s -> first(split(s, "cherrypick(")))          # the evaluators are all this test needs
             kind = startswith(id, "var-") ? "var" : "pac"
             dir = joinpath(d, "+" * basename(id), "+$(kind)_expectations")
             ev = only(joinpath(dir, x, "evaluate.m") for x in readdir(dir))

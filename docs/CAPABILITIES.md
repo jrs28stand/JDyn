@@ -108,7 +108,8 @@ and 317 within their tolerance class; 0 partial, 0 refused, 0 wrong; 60 dynare-f
 
 | capability | evidence | caveats |
 |---|---|---|
-| `var_model`, `trend_component_model`, `var_expectation_model`, `pac_model` | acceptance `trend-component-and-var-models/` (25 match), `var-expectations/` (22 match; 1 xfail), `pac/` (46 match; 17 dynare-failed, 10 excluded); `test/test_pac.jl` | `pac/`: 17 dynare-failed (no evidence); equation-by-equation estimation and `cherrypick` excluded |
+| `var_model`, `trend_component_model`, `var_expectation_model`, `pac_model` | acceptance `trend-component-and-var-models/` (25 match), `var-expectations/` (22 match; 1 xfail), `pac/` (46 match, before the ten files that call `cherrypick` or `equation.evaluate` came into scope; 17 dynare-failed); `test/test_pac.jl` | `pac/`: 17 dynare-failed (no evidence) |
+| Estimation of equations (`dyn_ols`, `sur`, `pooled_ols`, `pooled_fgls`, `olsgibbs`, `surgibbs`), `cherrypick`, `aggregate`, `equation.evaluate`, `plot_contributions` ([SEMI_STRUCTURAL.md](SEMI_STRUCTURAL.md)) | acceptance `ecb/`, `estimation/univariate/`, ten files of `pac/`; `test/test_semistructural.jl` | `create_sur_report` (reporting toolbox) and `estimate.nls` are refused |
 
 ## 9 OccBin and occasionally binding constraints
 
@@ -129,18 +130,15 @@ and 317 within their tolerance class; 0 partial, 0 refused, 0 wrong; 60 dynare-f
 
 ## Excluded or refused
 
-**Excluded from the acceptance set (71 files), by decision or because not ported.** Source: the report's "Excluded" section and
+**Excluded from the acceptance set (41 files), by decision or because not ported.** Source: the report's "Excluded" section and
 `test/acceptance/accept_scope_jdyn.json`. Except for heterogeneous-agent files (excluded whatever the port reports), a scope entry excludes a file only when JDyn refuses it. Refusal
-messages for several of the toolboxes are tested in `test/test_toolbox_refusals.jl` (reporting, bgp, cherrypick/aggregate,
-`equation.*`, `dyn_ols`, contribution plots among them); not every row below has a test.
+messages for several of the toolboxes are tested in `test/test_toolbox_refusals.jl` (reporting and bgp among them); not every row below has a test.
 
 | area | files | why |
 |---|---|---|
-| semi-structural equation-by-equation estimation (`dyn_ols`, `sur`, pooled OLS/FGLS, Gibbs), `cherrypick`, `equation.*` | 28 | parked by decision (Jacob, 16 Dec) |
 | heterogeneous-agent models | 26 | no port supports them yet |
 | Markov-switching SBVAR and DSGE | 11 | toolbox not ported |
 | balanced growth path package (`bgp.write`) | 2 | not ported; excluded by decision (Jacob, 16 Dec) |
-| contribution plots | 2 | not ported; excluded by decision (Jacob, 16 Dec) |
 | reporting package | 1 | not ported; excluded by decision (Jacob, 16 Dec) |
 | online (Liu-West) particle estimation | 1 | excluded by decision (Jacob, 15 Dec) |
 
