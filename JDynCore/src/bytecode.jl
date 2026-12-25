@@ -199,7 +199,7 @@ function _bytecode_scratch(m::Model)
             isempty(strip(inner)) ? "model" : "model($inner)"
         end)
         tmp = mktempdir()
-        atexit(() -> rm(tmp; recursive=true, force=true))
+        _keep_private_folder!(m, tmp, tmp)               # deleted once the model is no longer in use
         write(joinpath(tmp, m.name * ".mod"), text)
         out = IOBuffer(); err = IOBuffer()
         proc = run(pipeline(ignorestatus(Cmd(`$exe $(m.name).mod onlymodel -I$(m.mod_dir)`; dir=tmp)); stdout=out, stderr=err))
