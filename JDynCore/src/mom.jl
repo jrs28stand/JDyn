@@ -374,11 +374,11 @@ function _mom_solution(est::Estimation, P::MomProblem, theta::Vector{Float64}, Q
         y, p = at === nothing ? steady_state(m; params=pm) : (P.rules_kept[at].ys, P.rules_kept[at].params)
         p = Vector{Float64}(p); y = Vector{Float64}(y)
         steady_state_introduced_nan(m, pm, p) && throw(SteadyStateError("the steady-state computation made a parameter NaN (info 24)", 24))
-        y, p, k_order(m; order=P.order, ys=y, params=p, pruning=P.pruning, loglinear=false, qz_criterium=qz, Sigma_e=Q)
+        y, p, Base.invokelatest(k_order, m; order=P.order, ys=y, params=p, pruning=P.pruning, loglinear=false, qz_criterium=qz, Sigma_e=Q)
     else
-        sol = first_order(m; params=pm, qz_criterium=qz, loglinear=false)
+        sol = Base.invokelatest(first_order, m; params=pm, qz_criterium=qz, loglinear=false)
         steady_state_introduced_nan(m, pm, sol.params) && throw(SteadyStateError("the steady-state computation made a parameter NaN (info 24)", 24))
-        Vector{Float64}(sol.ys), Vector{Float64}(sol.params), second_order_dr(m; sol=sol, Sigma_e=Q, pruning=P.pruning)
+        Vector{Float64}(sol.ys), Vector{Float64}(sol.params), Base.invokelatest(second_order_dr, m; sol=sol, Sigma_e=Q, pruning=P.pruning)
     end
     if key !== nothing
         at === nothing || deleteat!(P.rules_kept, at)
@@ -496,7 +496,7 @@ end
 function _mom_filter(P::MomProblem, y::Matrix{Float64})
     o = P.filter
     (o["hp_filter"] != 0 || o["one_sided_hp_filter"] != 0 || o["bandpass"]) || return y
-    z = Matrix{Float64}(get_filtered_time_series(y, zeros(size(y, 2)), o))
+    z = Matrix{Float64}(Base.invokelatest(get_filtered_time_series, y, zeros(size(y, 2)), o))
     o["bandpass"] && (pad = fill(NaN, Int(o["bandpass_K"]), size(y, 2)); z = vcat(pad, z, pad))
     z
 end
@@ -523,11 +523,28 @@ function mom_set_data_moments!(P::MomProblem, raw::Matrix{Float64})
 end
 
 _mom_chol_or_stop(a) = (r = _mom_chol(a); r === nothing ? _mom_error("chol: input matrix must be positive definite") : r)
+"The decision rules of the states and the observed variables only (a simulation needs no others), and the places of the observed variables among them."
+function _mom_observed_rules(dr, obs_decl::Vector{Int})
+    ys, ov, sv = dr["ys"]::Vector{Float64}, Vector{Int}(dr["order_var"]), Vector{Int}(dr["state_var"])
+    keep = sort(union(sv, obs_decl))
+    at = Dict{Int,Int}(v => i for (i, v) in enumerate(keep))
+    rows = findall(v -> haskey(at, v), ov)
+    out = Dict{String,Any}("ys" => ys[keep], "order_var" => Int[at[v] for v in ov[rows]], "state_var" => Int[at[v] for v in sv],
+                           "order" => dr["order"], "pruning" => get(dr, "pruning", false))
+    for k in ("ghx", "ghu", "ghxx", "ghxu", "ghuu", "ghs2", "ghxxx", "ghxxu", "ghxuu", "ghuuu", "ghxss", "ghuss")
+        g = get(dr, k, nothing)
+        g === nothing || (out[k] = g isa AbstractVector ? g[rows] : g[rows, :])
+    end
+    out, Int[at[v] for v in obs_decl]
+end
 "The moments of one long simulation (SMM)."
 function mom_simulated_moments(P::MomProblem, obs_decl::Vector{Int}, dr, Q::Matrix{Float64}, H::Matrix{Float64})
     active = findall(!=(0), diag(Q))
     ex = zeros(size(P.shock_series))
     ex[:, active] = _mom_mul(P.shock_series[:, active], _mom_chol_or_stop(Q[active, active]))
+    if !octave_exact() && (P.order < 3 || P.order == 3 && P.pruning)
+        dr, obs_decl = _mom_observed_rules(dr, obs_decl)
+    end
     sim = simulate(dr, ex; order=P.order, pruning=P.pruning)
     all(isfinite, sim) || throw(_Rejected(180, 0.1, "simulated moments: the simulation contains NaN or Inf (info 180)"))
     y = sim[end-P.long+1:end, obs_decl]
@@ -595,14 +612,14 @@ function _mom_solution_derivatives(est::Estimation, P::MomProblem, theta, ys, pa
         D = Dict{Symbol,Any}(:dYss => B.dYss, :dghx => B.dghx, :dghu => B.dghu, :dSigma_e => B.dSigma_e, :dOm => B.dOm)
         if order == 2
             dg2 = fd === nothing ? _ad_model_dg2(m, ys, params, B.dys, pars) : fd.dg2
-            S = _ad_second_order_derivs(m, B, dr, ys, params, ghx, ghu, Q, pars, length(stderr_) + length(corr), dg2)
+            S = Base.invokelatest(_ad_second_order_derivs, m, B, dr, ys, params, ghx, ghu, Q, pars, length(stderr_) + length(corr), dg2)
             for k in keys(S); D[k] = S[k]; end
         end
         D[:n_shock_params] = length(stderr_) + length(corr)
     else
         rules(p, Sg) = (r = steady_state(m; params=p); solve_decision_rule(m, order; ys=Vector{Float64}(r[1]), params=Vector{Float64}(r[2]), pruning=P.pruning, loglinear=false,
                                                                          qz_criterium=est.options["qz_criterium"], Sigma_e=Sg, kos=order > 2 || P.k_order_solver))
-        D = solution_derivatives(m, dr, Q, ys, params, pars, stderr_, corr; order=order, mode=mode, rules=rules, held=held, replicate=P.replicate,
+        D = Base.invokelatest(solution_derivatives, m, dr, Q, ys, params, pars, stderr_, corr; order=order, mode=mode, rules=rules, held=held, replicate=P.replicate,
                                  qz_criterium=est.options["qz_criterium"])
     end
     D[:indpstderr], D[:indpcorr] = stderr_, corr
@@ -616,10 +633,10 @@ _mom_penalty(est::Estimation, theta) = (d = theta .- est.prior.p1; _mom_dot(d ./
 function _mom_distance(est::Estimation, P::MomProblem, theta, ys, params, dr, Q, H)
     derivs = nothing
     if P.method == :GMM
-        D = P.compute_derivs ? _mom_solution_derivatives(est, P, theta, ys, params, dr, Q) : nothing
-        model, derivs = mom_theoretical_moments(P, dr, Q; derivs=D)
+        D = P.compute_derivs ? Base.invokelatest(_mom_solution_derivatives, est, P, theta, ys, params, dr, Q) : nothing
+        model, derivs = Base.invokelatest(mom_theoretical_moments, P, dr, Q; derivs=D)::Tuple{Vector{Float64},Any}
     else
-        model = mom_simulated_moments(P, est.obs_decl, dr, Q, H)
+        model = Base.invokelatest(mom_simulated_moments, P, est.obs_decl, dr, Q, H)::Vector{Float64}
     end
     Sw = sqrt(P.scaling) .* P.Sw
     r = _mom_mulv(Sw, P.data_moments .- model)
@@ -665,13 +682,13 @@ function _mom_objective(est::Estimation, P::MomProblem, theta::Vector{Float64}, 
     end
     try
         if P.method == :IRF_MATCHING
-            ll = _mom_irf_distance(P, est.model, theta, ys, params, dr, Q)
+            ll = Base.invokelatest(_mom_irf_distance, P, est.model, theta, ys, params, dr, Q)::Float64
             lp = logpdf(est.prior, theta)
             isinf(lp) && return reject(40, 0.1, "the prior density is zero or infinite (info 40)")
             isnan(lp) && return reject(47, 0.1, "the prior density is NaN (info 47)")
             return (-(ll + lp), 0, 0.0, ll, lp, Float64[])
         end
-        fval = _mom_distance(est, P, theta, ys, params, dr, Q, H)
+        fval = Base.invokelatest(_mom_distance, est, P, theta, ys, params, dr, Q, H)::Float64          # (compiled for the method in use only)
         return (fval, 0, 0.0, -fval, 0.0, Float64[])
     catch e
         e isa _Rejected && return reject(e.info, e.penalty, e.msg)

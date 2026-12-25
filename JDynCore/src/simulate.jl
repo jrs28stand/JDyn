@@ -2,6 +2,17 @@
 # Dynare's simult_.m and irf.m). Decision rules are Dicts with Dynare's oo_.dr fields: "ghx", "ghu",
 # "ghxx", ... (rows in decision-rule order), "ys", "order_var", "state_var" (1-based), "order".
 
+"`y = A * x` for one period of a simulation: the call of BLAS costs more than the product of small matrices."
+@inline function _period_mul!(y::Vector{Float64}, A::Matrix{Float64}, x::Vector{Float64})
+    length(A) > 1000 && return mul!(y, A, x)
+    fill!(y, 0.0)
+    @inbounds for j in eachindex(x)
+        v = x[j]
+        @simd for i in eachindex(y); y[i] += A[i, j] * v; end
+    end
+    y
+end
+
 function _simulate1!(out, ghx, ghu, shocks, ys, ov, sv, y0)    # function barrier: concrete types in the loop
     x = y0[sv] - ys[sv]
     nov = length(ov); nsv = length(sv)
@@ -11,7 +22,7 @@ function _simulate1!(out, ghx, ghu, shocks, ys, ov, sv, y0)    # function barrie
         @inbounds for j in eachindex(u)
             u[j] = shocks[t, j]
         end
-        mul!(t1, ghx, x); mul!(t2, ghu, u)
+        _period_mul!(t1, ghx, x); _period_mul!(t2, ghu, u)
         @inbounds for i in 1:nov
             out[t, ov[i]] = ysov[i] + (t1[i] + t2[i])
         end
@@ -168,7 +179,7 @@ end
 function _recursion!(X, hx, C, ipred, x0, y)
     @inbounds for t in axes(X, 2)
         for i in eachindex(x0); X[i, t] = x0[i]; end
-        mul!(y, hx, x0)
+        _period_mul!(y, hx, x0)
         for i in eachindex(x0); x0[i] = y[i] + C[ipred[i], t]; end
     end
     X

@@ -21,6 +21,8 @@
 # The command works on a second workspace that shares everything with the first but has options_mom_ for options_ and oo_.mom for oo_, so the
 # optimisers, samplers, posterior statistics and figures are those of `estimation`. What Dynare prints is kept as text: `mom_report(ws)`.
 
+# The stages are called by `Base.invokelatest`: a direct call makes Julia compile every method of moments, sampler and optimiser for the first command, whichever it needs.
+
 "What the command needs besides the workspace."
 mutable struct MomRun
     ws::DynareWorkspace
@@ -303,14 +305,14 @@ function method_of_moments!(ws::DynareWorkspace; mom_method, plots=nothing, disp
     end
     _sync_model!(ws)
     _with_plots(ws, plots, display) do
-        ws.vars["options_mom_"] = _mom_run!(ws, _mom_statement_options(opts))
+        ws.vars["options_mom_"] = Base.invokelatest(_mom_run!, ws, _mom_statement_options(opts))
     end
     ws
 end
 
 "The statement: `options_mom_ = struct(); options_mom_.x = ...; [oo_, options_mom_, M_] = mom.run(...)`."
 function _mom_statement!(ws, st, rng)
-    out = _mom_run!(ws, _mom_statement_options(get_or(st, "options", Dict{String,Any}())); rng=rng)
+    out = Base.invokelatest(_mom_run!, ws, _mom_statement_options(get_or(st, "options", Dict{String,Any}())); rng=rng)
     ws.vars["options_mom_"] = out
     ws.model.session === nothing || (ws.model.session.sc.vars["options_mom_"] = out)
     nothing
@@ -405,7 +407,7 @@ function _mom_run!(ws::DynareWorkspace, o::MStruct; rng=nothing)
     given ? (o["graph_format"] = R.graph_format) : delete!(o, "graph_format")
     replicate && (o["replicate_dynare_bugs"] = true)                      # for the functions of estimation, which read it there
     try
-        _with_options(() -> _mom_estimate!(R, method, mcmc, ws.oo_), R.ws, _SOLVE_KINDS)
+        _with_options(() -> Base.invokelatest(_mom_estimate!, R, method, mcmc, ws.oo_), R.ws, _SOLVE_KINDS)
     finally
         delete!(o, "replicate_dynare_bugs")
         given || (o["graph_format"] = "eps")
@@ -488,7 +490,7 @@ function _mom_setup!(R::MomRun, method, oomom::MStruct)
         oomom["weighting_info"] = MStruct(["W" => W, "Winv" => Winv, "Winv_logdet" => P.Winv_logdet])
         mm["irfIndex"] = _col(P.irf_index)
         o["irf"] = Float64(P.irf)
-        P.transform = _mom_transform!(R)
+        P.transform = Base.invokelatest(_mom_transform!, R)
         nmom = length(P.irf_index)
     else
         P.moments = matched_moments_block(_mom_moment_rows(ws.M_["matched_moments"]), method; log=log)
@@ -521,7 +523,7 @@ function _mom_setup!(R::MomRun, method, oomom::MStruct)
         est.x0, hessian0 = match_mode_file(est, read_mode_file(m, mfile); mode_compute=mc isa Real && mc == 0 ? 0 : 5)
     end
     try
-        write_prior_definition!(est)                                           # set_prior.m
+        Base.invokelatest(write_prior_definition!, est)                                           # set_prior.m
     catch e
         e isa InterruptException && rethrow()
         @warn "method_of_moments: <dirname>/prior/definition.mat could not be written" exception = e
@@ -532,7 +534,7 @@ function _mom_setup!(R::MomRun, method, oomom::MStruct)
                 log("\nPriors were specified, but the penalized_estimator-option was not set.\nDynare sets penalized_estimator to 1. Conducting $method with penalty.")
                 mm["penalized_estimator"] = 1.0
             end
-            est.prior = laplace_prior(est.prior; log=log, replicate=R.replicate)
+            est.prior = Base.invokelatest(laplace_prior, est.prior; log=log, replicate=R.replicate)
             P.penalized = true
         elseif _mom_true(mm["penalized_estimator"])
             log("Penalized estimation turned off as you did not declare priors")
@@ -734,22 +736,22 @@ function _mom_estimate!(R::MomRun, method, mcmc::Bool, host_oo::MStruct)
     ws, o = R.ws, R.o
     m, mm, oomom = ws.model, o["mom"], ws.oo_
     irfm = method == "IRF_MATCHING"
-    est, hessian0 = _mom_setup!(R, method, oomom)
+    est, hessian0 = Base.invokelatest(_mom_setup!, R, method, oomom)
     P = R.P
     _mom_prior_restrictions_file(R) &&
         _mom_warn("$(m.name)_prior_restrictions.m is not used by method_of_moments (Dynare 7.2 registers the file, its objective function never calls it).")
     if R.bayesian
-        _fig_est!(ws, :prior, est)
+        Base.invokelatest(_fig_est!, ws, :prior, est)
     elseif haskey(o, "mh_replic") && _mom_num(o["mh_replic"]) > 0
         _mom_log(R, "Setting 'mh_replic=0' as you did not declare priors.")
         o["mh_replic"] = 0.0
     end
     R.bayesian && _store_prior!(oomom, est)
     _mom_set_parameters!(R, est.x0)
-    slice_prior = mcmc && _mom_sampler_options!(R)
+    slice_prior = mcmc && Base.invokelatest(_mom_sampler_options!, R)
     mh_mode = R.bayesian && _mom_true(o["mh_posterior_mode_estimation"])
-    irfm || _mom_data!(R, method, oomom)
-    _mom_steady!(R, host_oo)
+    irfm || Base.invokelatest(_mom_data!, R, method, oomom)
+    Base.invokelatest(_mom_steady!, R, host_oo)
     # k_order_perturbation reads options_.verbosity, which default_option_mom_values.m does not hand over to options_mom_
     (P.order > 2 || P.k_order_solver) && dynare_bug("mom-order-3-stops", R.replicate) &&
         _mom_stop("structure has no member 'verbosity' (Dynare 7.2 stops here: method_of_moments with order=3 or k_order_solver does not run; JDyn runs it with " *
@@ -759,15 +761,15 @@ function _mom_estimate!(R::MomRun, method, mcmc::Bool, host_oo::MStruct)
         _mom_stop("structure has no member '$(method == "GMM" ? "ghxx" : "ghs2")' (Dynare 7.2 stops here: GMM and SMM above order 1 do not run for a linear model; JDyn runs " *
                   "them at order 1 with replicate_dynare_bugs=false)")
     _mom_initial_value!(R, oomom)
-    _mom_info(R, method)
+    Base.invokelatest(_mom_info, R, method)
     cova = _mom_true(o["cova_compute"])
     mode = nothing
     stdh = fill(NaN, est.n)
     if !irfm
-        theta = _mom_mode_gmm_smm!(R, method, oomom)
-        mode, stdh = _mom_covariance!(R, theta, cova, oomom)
+        theta = Base.invokelatest(_mom_mode_gmm_smm!, R, method, oomom)
+        mode, stdh = Base.invokelatest(_mom_covariance!, R, theta, cova, oomom)
     elseif !mh_mode
-        mode = _mom_mode_irf!(R, hessian0, cova, oomom)
+        mode = Base.invokelatest(_mom_mode_irf!, R, hessian0, cova, oomom)
         theta = copy(mode.x)
         if R.bayesian
             op = oomom["posterior"]["optimization"]
@@ -785,17 +787,17 @@ function _mom_estimate!(R::MomRun, method, mcmc::Bool, host_oo::MStruct)
     if R.bayesian && !P.penalized && !mh_mode
         _mom_table!(R, oomom, theta, stdh, "Posterior", "posterior")
         if cova
-            lap = mode.inv_hessian === nothing ? NaN : laplace(est, theta, mode.inv_hessian)
+            lap = mode.inv_hessian === nothing ? NaN : Base.invokelatest(laplace, est, theta, mode.inv_hessian)
             _mom_struct!(oomom, "MarginalDensity")["LaplaceApproximation"] = lap
             _mom_log(R, @sprintf("\nLog data density [Laplace approximation] is %f.", lap))
         end
     elseif !R.bayesian || P.penalized
         _mom_table!(R, oomom, theta, stdh, method, lowercase(method))
     end
-    cova && !mh_mode && _mom_check_hessian(R, theta, mode.hessian)
-    _mom_true(o["mode_check"]["status"]) && !mh_mode && _mom_mode_check!(R, theta)
+    cova && !mh_mode && Base.invokelatest(_mom_check_hessian, R, theta, mode.hessian)
+    _mom_true(o["mode_check"]["status"]) && !mh_mode && Base.invokelatest(_mom_mode_check!, R, theta)
     if mcmc
-        theta = _mom_mcmc!(R, theta, mode, mh_mode, slice_prior, cova, oomom)
+        theta = Base.invokelatest(_mom_mcmc!, R, theta, mode, mh_mode, slice_prior, cova, oomom)
         theta === nothing && return _mom_set_parameters!(R, R.theta)            # the return of run.m after mh_posterior_mode_estimation
     end
     _mom_set_parameters!(R, theta)
@@ -804,18 +806,18 @@ function _mom_estimate!(R::MomRun, method, mcmc::Bool, host_oo::MStruct)
     last = code == 0 ? P.last : nothing
     _mom_store_final!(oomom, last, irfm)
     if !irfm
-        J = last === nothing ? nothing : mom_j_test(est, P, theta, last.Q, last.model_moments)
+        J = last === nothing ? nothing : Base.invokelatest(mom_j_test, est, P, theta, last.Q, last.model_moments)
         oomom["J_test"] = J === nothing ? zeros(0, 0) : MStruct([String(k) => v for (k, v) in pairs(J)])
         J === nothing || _mom_log(R, @sprintf("\nValue of J-test statistic: %f\np-value of J-test statistic: %f", J.j_stat, J.p_val))
     elseif last !== nothing
-        _mom_graph_irfs!(R, last)
+        Base.invokelatest(_mom_graph_irfs!, R, last)
     end
-    last === nothing || _mom_comparison!(R, last, method)
+    last === nothing || Base.invokelatest(_mom_comparison!, R, last, method)
     ws.state[:mom_last] = (est=est, problem=P, mode=mode, theta=copy(theta), last=last)
     # run.m clears the function handle after the save(), so that Octave stops here
     _mom_prior_restrictions_file(R) && dynare_bug("mom-prior-restrictions-file", R.replicate) &&
         _mom_stop("save: error while writing '' to MAT file (Dynare 7.2 in Octave with a prior restrictions file; the estimation itself does not use the file)")
-    _mom_save_results(R)
+    Base.invokelatest(_mom_save_results, R)
     if P.k_order_solver && !P.pruning && method == "SMM"
         haskey(o, "DynareRandomStreams") && (o["DynareRandomStreams"]["seed"] = mm["seed"])
     end
@@ -843,7 +845,7 @@ function _mom_minimise!(R::MomRun, step, x::Vector{Float64}, hessian0)
     end
     est.model.cache[:initial_check] = (copy(x), 0)
     mode = try
-        posterior_mode(est; x0=x, mode_compute=n, compute_hessian=false, rng=R.rng, replicate_dynare_bugs=R.replicate)
+        Base.invokelatest(posterior_mode, est; x0=x, mode_compute=n, compute_hessian=false, rng=R.rng, replicate_dynare_bugs=R.replicate)
     finally
         eo["analytic_derivation"] = false
         eo["initial_hessian"] = nothing
@@ -869,13 +871,13 @@ function _mom_mode_irf!(R::MomRun, hessian0, cova::Bool, oomom::MStruct)
         if zero_
             fval = _dsge_likelihood(est, x)[1]
         else
-            x, fval, hh, info = _mom_minimise!(R, step, x, hh)
+            x, fval, hh, info = Base.invokelatest(_mom_minimise!, R, step, x, hh)
         end
         _mom_log(R, @sprintf("\nMode Compute Iteration %d: Value of minimized moment distance objective function: %12.10f.", it, fval))
         if verbose
             sd = Any[NaN for _ in 1:est.n]
             if cova
-                hh_iter = zero_ ? hh : hessian(est, x)
+                hh_iter = zero_ ? hh : Base.invokelatest(hessian, est, x)
                 if hh_iter !== nothing
                     _set_inv_hessian!(out, hh_iter)
                     sd = out.inv_hessian !== nothing ? mode_std(out) : dynare_std(out.inv_hessian_dyn)
@@ -890,7 +892,7 @@ function _mom_mode_irf!(R::MomRun, hessian0, cova::Bool, oomom::MStruct)
         end
     end
     out.x = copy(x); out.log_posterior = -fval
-    cova && (hh = verbose && hh_iter !== nothing ? hh_iter : hessian(est, x))
+    cova && (hh = verbose && hh_iter !== nothing ? hh_iter : Base.invokelatest(hessian, est, x))
     hh === nothing || (out.hessian = Matrix{Float64}(hh))
     cova && _set_inv_hessian!(out, out.hessian)
     oomom["verbose"] = tree
@@ -978,7 +980,7 @@ function _mom_mode_gmm_smm!(R::MomRun, method, oomom::MStruct)
     tree, moments = zeros(0, 0), Float64[]
     for (stage, name) in enumerate(names)
         _mom_log(R, "Estimation stage $stage")
-        W, P.Woptflag = _mom_weighting(R, name, stage, moments)
+        W, P.Woptflag = Base.invokelatest(_mom_weighting, R, name, stage, moments)
         U = _mom_chol(W)
         U === nothing && _mom_stop("Specified 'weighting_matrix' is not positive definite. Check whether your model implies stochastic singularity!")
         _mom_set_Sw!(R, U)
@@ -987,9 +989,9 @@ function _mom_mode_gmm_smm!(R::MomRun, method, oomom::MStruct)
             if step isa Real && step == 0
                 fval = _dsge_likelihood(est, x)[1]
             elseif step isa Real && step == 13
-                x, fval, info = _mom_lsqnonlin(R, x)
+                x, fval, info = Base.invokelatest(_mom_lsqnonlin, R, x)
             else
-                x, fval, _, info = _mom_minimise!(R, step, x, nothing)
+                x, fval, _, info = Base.invokelatest(_mom_minimise!, R, step, x, nothing)
             end
             _mom_log(R, @sprintf("\nStage %d Iteration %d: Value of minimized moment distance objective function: %12.10f.", stage, it, fval))
             if verbose
@@ -1038,7 +1040,7 @@ function _mom_covariance!(R::MomRun, theta, cova::Bool, oomom::MStruct)
     last = P.last
     last === nothing && _mom_stop("the model has no solution at the end point of the optimiser")
     _mom_store_final!(oomom, last, false)
-    se, cov = mom_standard_errors(est, P, theta, last.model_moments, last.derivs; log=t -> _mom_log(R, t), warn=_mom_warn)
+    se, cov = Base.invokelatest(mom_standard_errors, est, P, theta, last.model_moments, last.derivs; log=t -> _mom_log(R, t), warn=_mom_warn)
     mode = ModeResult(copy(theta), est.names, NaN)
     cova && (mode.hessian = octave_exact() ? oinv(cov) : (all(isfinite, cov) && (F = lu(cov; check=false); issuccess(F)) ? inv(F) : fill(any(isnan, cov) ? NaN : Inf, size(cov))))
     mode, se
@@ -1190,9 +1192,9 @@ function _mom_mcmc!(R::MomRun, theta, mode, mh_mode::Bool, slice_prior::Bool, co
         oomom["prior_density"] = S
     end
     if _mom_true(o["load_mh_file"]) && _mom_true(o["load_results_after_load_mh"])
-        mean_ = _mom_earlier_results!(R, oomom)
+        mean_ = Base.invokelatest(_mom_earlier_results!, R, oomom)
     end
-    _mom_chain_files(R, mc)
+    Base.invokelatest(_mom_chain_files, R, mc)
     _mom_empty(get(o, "sub_draws", zeros(0, 0))) && (o["sub_draws"] = Float64(number_of_subdraws(mc, est)))
     Vector{Float64}(mean_)
 end
@@ -1401,7 +1403,7 @@ function _mom_matlab_run(I, a)
     _on_structs(I, ws, M, O, oo, who) do
         for k in ("matched_moments", "matched_irfs", "matched_irfs_weights"); haskey(M, k) && (ws.M_[k] = deepcopy(M[k])); end
         out = try
-            _mom_run!(ws, o)
+            Base.invokelatest(_mom_run!, ws, o)
         catch e
             e isa EstimationError ? merr(e.msg) : rethrow()
         end
