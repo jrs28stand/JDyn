@@ -319,7 +319,7 @@ Dynare: `dynare_minimize_objective.m`. JDyn: `estimation.posterior_mode` (dispat
 | 130 | identification order 1 (`analytic_derivation_mode` 0, 1, -1, -2; `advanced`, `checks_via_subsets`, `prior_mc`) | `identification.jl` port | EXACT | 1 | code (header) |
 | 131 | Lyapunov solves in identification (`lyapunov_symm`, method 2 reusing the Schur form) | `lyapunov_symm` recomputed each call (the same factorisation of the same matrix) | EXACT | 1 | code (identification.jl l.315, 415, 528) |
 | 132 | `svd`, `rank`, `cosn` (`gelsd`) | `_id_svd` (gesvd, QRIteration), `LAPACK.gelsd!` | EXACT | 1 | code |
-| 133 | identification orders 2-3 | `IdentificationError` | REFUSED | 3 (decided) | code |
+| 133 | identification orders 2-3, `get_perturbation_params_derivs.m`, `pruned_state_space_system.m` with derivatives | `params_derivs_higher.jl` (the rules' own equations differentiated by complex step, `gensylv`), `pruned_system.jl` (forward differentiation; at orders 1 and 2 in Octave mode statement by statement) | EQUIV | 1 | docs/IDENTIFICATION.md |
 | 134 | `prior_mc` draws of gamma/beta/IG/Weibull priors | `samplers.prior_draw` with Distributions.jl's gamma/beta/Weibull samplers (row 125), announced once per run | EQUIV-W (m3) | 2 (D12) | code (identification.jl `_id_prior_draw`, samplers.jl, replay.jl) |
 | 135 | `parameter_set` variants, `gsa_sample_file`, `load_ident_files` | partly refused | NOT-EXAMINED | | |
 

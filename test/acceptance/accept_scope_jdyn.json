@@ -39,17 +39,6 @@
    "expect": "cherrypick|dyn_ols|\\bsur\\b|pooled_ols|pooled_fgls|surgibbs|olsgibbs|equation\\.|set_prior|cannot be interpreted"
   },
   {
-   "feature": "identification beyond the first-order moments' parameter Jacobians (get_perturbation_params_derivs at order > 1)",
-   "reason": "parked by decision",
-   "ids": [
-    "analytic_derivatives/BrockMirman_PertParamsDerivs",
-    "analytic_derivatives/burnside_3_order_PertParamsDerivs",
-    "identification/as2007/as2007_order3_no_stoch_simul",
-    "identification/as2007/as2007_order_1_2_3"
-   ],
-   "expect": "analytic|identification|orders|set_prior|cannot be interpreted"
-  },
-  {
    "feature": "Markov-switching SBVAR and DSGE (ms-sbvar toolbox: svar_identification, markov_switching, ms_estimation, ms_simulation, ms_compute_mdd, ms_irf, ms_forecast, ms_variance_decomposition; the ms-sbvar files: the preprocessor writes no Julia output; ms-dsge: JDyn refuses the markov_switching statement)",
    "reason": "toolbox not ported (yet)",
    "ids": [

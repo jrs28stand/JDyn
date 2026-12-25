@@ -929,6 +929,46 @@ Where Dynare 7.2 has what looks like a bug, JDyn gives the corrected result by d
 - **Evidence**: matlab/estimation/dsge_likelihood.m:1021-1022 (`DH(k,:,i+offset) = H(k,:) / sigma_k;`) against matlab/set_all_parameters.m:136 (calibrated_covariances_ME kept); test/test_analytic.jl.
 - **Switch**: `replicate_dynare_bugs=true` reproduces Dynare; `false` (the default) corrects it.
 
+<a id="dynare-bug-ident-autocovariance-derivative-lag"></a>
+### `ident-autocovariance-derivative-lag`: The derivatives of the autocovariances at order 3 use the covariance of the wrong lag
+
+- **Dynare 7.2** (+pruned_SS/pruned_state_space_system.m): pruned_state_space_system.m updates the covariance of the extended state before it differentiates the update, so the derivative of the transition matrix is multiplied with the covariance of the next lag (up to 54% off in as2007). Used by `identification(order=3)` and by the analytic derivatives of GMM at order 3.
+- **JDyn by default**: differentiates the update itself; the derivatives agree with numerical ones.
+- **Evidence**: test/test_identification_order.jl (each bug alone moves its own Jacobian away from the numerical one; replicated Jacobians equal Octave's).
+- **Switch**: `replicate_dynare_bugs=true` reproduces Dynare; `false` (the default) corrects it.
+
+<a id="dynare-bug-ident-ghuss-derivative-permutation"></a>
+### `ident-ghuss-derivative-permutation`: The derivative of ghuss at order 3 is put in the wrong order of the shocks
+
+- **Dynare 7.2** (+identification/get_perturbation_params_derivs.m): get_perturbation_params_derivs.m turns the three indices of one term round (P_uu_u) instead of swapping two.
+- **JDyn by default**: swaps the two shocks; the derivatives agree with numerical ones.
+- **Evidence**: test/test_identification_order.jl (both settings; the true derivatives of BrockMirman_PertParamsDerivs.mod).
+- **Switch**: `replicate_dynare_bugs=true` reproduces Dynare; `false` (the default) corrects it.
+
+<a id="dynare-bug-ident-fourth-moments-last-shock"></a>
+### `ident-fourth-moments-last-shock`: At order 3 the derivatives of the fourth moments do not move with the last shock parameter
+
+- **Dynare 7.2** (+pruned_SS/pruned_state_space_system.m): pruned_state_space_system.m takes the derivative of the fourth moments of the shocks for all shock parameters but the last (`<` for `<=`).
+- **JDyn by default**: takes it for all of them.
+- **Evidence**: test/test_identification_order.jl (both settings).
+- **Switch**: `replicate_dynare_bugs=true` reproduces Dynare; `false` (the default) corrects it.
+
+<a id="dynare-bug-ident-spectrum-shock-parameters"></a>
+### `ident-spectrum-shock-parameters`: At order 3 the spectrum criterion of identification ignores that the decision rules move with the shock parameters
+
+- **Dynare 7.2** (+identification/get_jacobians.m): with `analytic_derivation_mode` 0 and -2 get_jacobians.m lets the standard deviations and correlations move the covariance of the innovations only; at order 3 ghxss, ghuss and ghs2 move as well.
+- **JDyn by default**: takes all derivatives of the pruned state space.
+- **Evidence**: test/test_identification_order.jl (both settings).
+- **Switch**: `replicate_dynare_bugs=true` reproduces Dynare; `false` (the default) corrects it.
+
+<a id="dynare-bug-ident-dynamic-rank-third-derivatives"></a>
+### `ident-dynamic-rank-third-derivatives`: At order 3 the rank test of identification on the dynamic model uses the second derivatives where the third belong
+
+- **Dynare 7.2** (+identification/get_jacobians.m): get_jacobians.m stacks dg2 twice instead of dg2 and dg3.
+- **JDyn by default**: stacks the derivatives of the third derivatives.
+- **Evidence**: test/test_identification_order.jl (both settings).
+- **Switch**: `replicate_dynare_bugs=true` reproduces Dynare; `false` (the default) corrects it.
+
 <a id="dynare-bug-ad-calibrated-shock-covariance"></a>
 ### `ad-calibrated-shock-covariance`: analytic_derivation: the derivative for a shock standard deviation ignores that calibrated shock covariances stay constant
 

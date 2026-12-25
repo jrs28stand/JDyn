@@ -26,9 +26,9 @@ the comparator counts them as `excluded`, not as refusals. Toolboxes excluded by
   file that reaches `bvar_density` or `bvar_forecast` ("not supported ... excluded by decision"), so the comparator counts
   `bvar_a_la_sims/bvar_and_dsge` and `bvar_standalone` as excluded. pydyn refuses and excludes the same files.
 - **15 Dec 2026, matching pydyn's exclusions:** the method-of-moments toolbox (now also `discretionary_policy/dennis_1_estim_MoM`
-  and `examples/estimation/rbc_irf_matching`), identification at orders 2–3 (`identification/as2007/as2007_order3_no_stoch_simul`,
-  `as2007_order_1_2_3`), and Dynare's online (Liu–West) particle sampler (`particle/dsge_base_Liu_West`). Every other refusal is
-  on the porting list.
+  and `examples/estimation/rbc_irf_matching`) and Dynare's online (Liu–West) particle sampler (`particle/dsge_base_Liu_West`). Every other
+  refusal is on the porting list. Identification at orders 2–3 was on this list until 25 Dec 2026: `identification/as2007/as2007_order3_no_stoch_simul`, `as2007_order_1_2_3`
+  and `analytic_derivatives/{BrockMirman,burnside_3_order}_PertParamsDerivs` are in scope now.
 
 ## Result
 

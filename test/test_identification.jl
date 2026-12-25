@@ -123,8 +123,8 @@ end
 
 @testset "identification refusals" begin
     d0 = mktempdir(); cp(joinpath(RI, "forward_looking_common.inc"), joinpath(d0, "forward_looking_common.inc"))
-    base = replace(read(joinpath(RI, "forward_looking_empty_ghx.mod"), String), "identification;" => "identification(order=2);")
+    base = replace(read(joinpath(RI, "forward_looking_empty_ghx.mod"), String), "identification;" => "identification(load_ident_files=1);")
     write(joinpath(d0, "r.mod"), base)
     msg = try; with_logger(NullLogger()) do; JDyn.dynare(joinpath(d0, "r.mod"); random=:octave); end; ""; catch e; sprint(showerror, e); end
-    @test occursin("not ported", msg)
+    @test occursin("load_ident_files are not supported", msg)
 end

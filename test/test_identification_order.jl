@@ -95,3 +95,31 @@ end
         end
     end
 end
+
+@testset "MATLAB lines: Dynare's own checks of get_perturbation_params_derivs" begin
+    src = joinpath(get(ENV, "JDYN_DYNARE_SRC", "/root/ref/dynare-7.2"), "tests", "analytic_derivatives")
+    # each file compares the derivatives of all orders, in the four modes, with the true ones and stops where they are off
+    if isdir(src)
+        for f in ("BrockMirman_PertParamsDerivs", "burnside_3_order_PertParamsDerivs")
+            d = mktempdir()
+            write(joinpath(d, f * ".mod"), read(joinpath(src, f * ".mod"), String))
+            write(joinpath(d, "nBrockMirmanSYM.mat"), read(joinpath(src, "nBrockMirmanSYM.mat")))
+            ws = with_logger(() -> redirect_stdout(() -> JDyn.dynare(joinpath(d, f * ".mod"); replicate_dynare_bugs=true), devnull), NullLogger())
+            @test haskey(ws.oo_.dr, "ghxxx") && isempty(ws.model.matlab_skipped)
+        end
+    end
+end
+
+@testset "figures" begin
+    d = mktempdir()
+    s = replace(read(joinpath(RIO, "id2k0.mod"), String), r"identification\([^;]*\);" => "options_.TeX=1;\nidentification(order=2,parameter_set=calibration,grid_nbr=10,advanced=1);")
+    write(joinpath(d, "a.mod"), s)
+    ws = with_logger(() -> JDyn.dynare(joinpath(d, "a.mod"); plots=true), NullLogger())
+    fs = sort(basename.(ws.state[:figure_files]))
+    @test fs == ["a_$x.svg" for x in ("ident_collinearity_calibration_1", "ident_collinearity_calibration_2", "ident_pattern_calibration_1", "ident_pattern_calibration_2",
+                                      "ident_strength_calibration", "sensitivity_calibration")]
+    @test all(f -> occursin(joinpath("a", "identification"), f), ws.state[:figure_files])
+    write(joinpath(d, "a.mod"), replace(s, "advanced=1" => "advanced=1,nograph"))
+    ws = with_logger(() -> JDyn.dynare(joinpath(d, "a.mod"); plots=true), NullLogger())
+    @test isempty(get(ws.state, :figure_files, String[]))
+end
