@@ -1547,12 +1547,13 @@ end
 # lik_init = 4 and 5 (dsge_likelihood.m, DsgeSmoother.m).
 # kalman_steady_state.mex calls SLICOT's SB02OD for the filtering Riccati equation P = T P T' + R Q R' - T P Z' (Z P Z' + H)^-1 Z P T'
 # (A = T', B = Z', jobb 'B', R = H, tolerance 1e-16); MatrixEquations.jl's `ared` solves the same equation with the same extended-pencil
-# (generalised Schur) method. It is not SLICOT's code: a documented equivalent with a once-per-run warning (methods audit rule).
+# (generalised Schur) method. Octave mode runs SB02OD itself (`sb02od_discrete`, src/reflapack.jl); the default mode uses `ared`, polished by steps of the
+# filter, with a once-per-run warning (methods audit rule).
 const _ARED_WARNED = Ref(false)
 function _ared_notice()
     _ARED_WARNED[] && return
     _ARED_WARNED[] = true
-    @warn "lik_init=4: the steady-state Riccati equation is solved by MatrixEquations.jl's ared; Dynare's kalman_steady_state.mex uses SLICOT's SB02OD. Both solve the same discrete algebraic Riccati equation by the extended matrix pencil and ordered generalised Schur form, so the solutions agree to rounding (about 1e-12 on the likelihood), but they are different codes"
+    @warn "lik_init=4: the steady-state Riccati equation is solved by MatrixEquations.jl's ared; Dynare's kalman_steady_state.mex uses SLICOT's SB02OD. Both solve the same discrete algebraic Riccati equation by the extended matrix pencil and ordered generalised Schur form, so the solutions agree to rounding, but they are different codes (Octave mode runs SB02OD)"
     nothing
 end
 
