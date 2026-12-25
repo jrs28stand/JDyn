@@ -13,6 +13,13 @@ end
 "`cov(X; dims=2)`: covariance of the rows of `X` over its columns (n-1)."
 function _id_cov_rows(X::AbstractMatrix)
     n = size(X, 2)
+    if octave_exact()                                    # cov(X'): center, then x'*x/(n-1) (dsyrk)
+        x = permutedims(Matrix{Float64}(X))
+        for k in axes(x, 2)
+            x[:, k] .-= _ssum(view(x, :, k)) / n
+        end
+        return omtimes(x, x; ta=true, same=true) ./ (n - 1)
+    end
     Xc = X .- sum(X; dims=2) ./ n
     Xc * Xc' / (n - 1)
 end
@@ -26,17 +33,20 @@ _id_vech(M::AbstractMatrix) = isempty(M) ? Float64[] : reduce(vcat, [M[1:c, c] f
 "Octave's `svd` (LAPACK gesvd)."
 _id_svd(M; full=false) = svd(Matrix{Float64}(M); full=full, alg=LinearAlgebra.QRIteration())
 
+"Octave's `svd(X)` with one output."
+_id_svdvals(M) = octave_exact() ? osvdvals(Matrix{Float64}(M)) : _id_svd(M).S
+
 "Octave's `rank(X, tol)`: singular values above `tol` (default `max(size) eps(max sv)`)."
 function _id_rank(X::AbstractMatrix, tol=nothing)
     isempty(X) && return 0
-    s = _id_svd(X).S
+    s = _id_svdvals(X)
     t = tol === nothing ? maximum(size(X)) * eps(maximum(s)) : tol
     count(>(t), s)
 end
 
 function _id_cond(X::AbstractMatrix)
     isempty(X) && return 0.0
-    s = _id_svd(X).S
+    s = _id_svdvals(X)
     s[end] > 0 ? s[1] / s[end] : Inf
 end
 
@@ -47,6 +57,14 @@ _id_vnorm(A::AbstractMatrix) = vec(_id_sqrt.(sum(abs2, A; dims=1)))
 function _id_cosn(H::AbstractMatrix)
     y = H[:, 1]
     X = H[:, 2:end]
+    if size(X, 2) > 0 && octave_exact()                  # b = X \ y; yhat = X*b; |y'*yhat / sqrt((y'*y)*(yhat'*yhat))|
+        Xm, ym = Matrix{Float64}(X), reshape(Vector{Float64}(y), :, 1)
+        bm = reshape(Vector{Float64}(vec(omldivide(Xm, ym))), :, 1)
+        (any(isnan, bm) || any(isinf, bm)) && fill!(bm, 0.0)
+        yh = reshape(vec(omtimes(Xm, bm)), :, 1)
+        odot(u, v) = omtimes(u, v; ta=true)[1]
+        return _id_rank(yh) > 0 ? abs(odot(ym, yh) / sqrt(odot(ym, ym) * odot(yh, yh))) : 0.0
+    end
     if size(X, 2) == 0
         b = zeros(0)
     else
@@ -220,7 +238,7 @@ Pco, jweak, jweak_pair (Dynare's names).
 function _id_checks(X0::AbstractMatrix, test_flag::Int, tol_rank, tol_sv, param_nbr=nothing; stack=nothing)
     X = Matrix{Float64}(X0)
     isempty(X) && return _id_empty_checks()
-    (tol_rank === nothing || tol_rank isa AbstractString) && (tol_rank = maximum(size(X)) * eps(opnorm(X, 2)))
+    (tol_rank === nothing || tol_rank isa AbstractString) && (tol_rank = maximum(size(X)) * eps(maximum(_id_svdvals(X))))
     tol_sv === nothing && (tol_sv = 1e-3)
     param_nbr === nothing && (param_nbr = size(X, 2))
     indno = Vector{Vector{Float64}}([zeros(param_nbr)])
@@ -993,6 +1011,38 @@ function _id_kron_solution(G, H, f0, fp, fu, dJ, order_var, nm, nexo, n)
     dG, dH
 end
 
+# Octave mode, analytic_derivation_mode = 0: the derivatives as get_perturbation_params_derivs.m computes them, from the preprocessor's own
+# expressions (analytic_derivation.jl) -- dual numbers round a derivative such as sigm/(1-h)^2 otherwise, one unit in the last place.
+# `nothing` when the preprocessor wrote none for this model (or they cannot be evaluated): the dual numbers below then.
+function _id_params_derivs_generated(m::Model, indpmodel, indpstderr, indpcorr, Sigma, ys, params, G, H, order_var, st)
+    n, nexo = m.n_endo, m.n_exo
+    ns, nc = length(indpstderr), length(indpcorr)
+    sd = _id_sqrt.(diag(Sigma))
+    corr = Sigma ./ (sd * sd')
+    corr[.!isfinite.(corr)] .= 0.0
+    corr[diagind(corr)] .= 1.0
+    ghx, ghu = G[order_var, st], H[order_var, :]
+    D = try
+        _ad_perturbation_params_derivs(m, ys, params, ghx, ghu, Sigma, corr, collect(Int, indpmodel), collect(Int, indpstderr),
+                                       Tuple{Int,Int}[(i, k) for (i, k) in indpcorr])
+    catch e
+        e isa AnalyticDerivationError || rethrow()
+        return nothing
+    end
+    leg = _ad_legacy_cols(m)                         # per column of the 3n + n_exo layout its legacy Jacobian column (0: none)
+    dJ = zeros(n, 3n + nexo, length(indpmodel))
+    for (c, l) in enumerate(leg)
+        l == 0 || (dJ[:, c, :] = D.dg1[:, l, :])
+    end
+    dCorr = zeros(nexo, nexo, ns + nc + length(indpmodel))
+    for (jp, (i, k)) in enumerate(indpcorr)
+        dCorr[i, k, ns+jp] = dCorr[k, i, ns+jp] = 1.0
+    end
+    Dict{Symbol,Any}(:indpmodel => indpmodel, :indpstderr => indpstderr, :indpcorr => indpcorr,
+        :dYss => D.dYss, :dSigma_e => D.dSigma_e, :dCorrelation_matrix => dCorr, :dghx => D.dghx, :dghu => D.dghu,
+        :dOm => D.dOm, :dg1 => dJ, :ghx => ghx, :ghu => ghu, :order_var => order_var, :state_var => st)
+end
+
 """
 Derivatives of the first-order solution with respect to selected parameters, in Dynare's layout
 (`+identification/get_perturbation_params_derivs.m`).  `indpmodel` 1-based positions in `m.param_names`, `indpstderr` the
@@ -1010,6 +1060,10 @@ function _id_params_derivs(m::Model, indpmodel, indpstderr, indpcorr, Sigma, ys,
     sol = first_order(m; ys=ys, params=params, loglinear=false, qz_criterium=qz_criterium)
     G, H = sol.G, sol.H
     order_var, state_var = sol.order_var, sol.state_var
+    if !numerical && !kron && octave_exact()
+        d = _id_params_derivs_generated(m, indpmodel, indpstderr, indpcorr, Sigma, ys, params, G, H, order_var, state_var)
+        d === nothing || return d
+    end
     x = exo_steady(m)
     y3 = vcat(ys, ys, ys)
     J = dynamic_jac(m, y3, x, params, ys)
@@ -1934,10 +1988,12 @@ function _id_simulated_moment_uncertainty(c::_IdCtx, sol, indx, periods, replic,
         shocks[:, active] = permutedims(randn(c.rng, length(active), periods)) * R
         y = _id_simulate(c, sol, shocks)[101:end, ivar]
         N = size(y, 1)
-        mean_ = vec(sum(y; dims=1)) ./ N
+        oct = octave_exact()
+        colsum(a) = oct ? Float64[_ssum(view(a, :, k)) for k in axes(a, 2)] : vec(sum(a; dims=1))       # Octave's sum runs in order
+        mean_ = colsum(y) ./ N
         y = y .- mean_'
-        var = y' * y / N
-        s = vec(_id_sqrt.(sum(abs2, y; dims=1) ./ N))
+        var = oct ? omtimes(y, y; ta=true, same=true) ./ N : y' * y / N                              # y'*y: dsyrk
+        s = _id_sqrt.(colsum(abs2.(y)) ./ N)
         zero_ = abs.(s) .< 1e-10
         var[zero_, :] .= 0
         var[:, zero_] .= 0
@@ -1945,7 +2001,12 @@ function _id_simulated_moment_uncertainty(c::_IdCtx, sol, indx, periods, replic,
         sdv = _id_sqrt.(diag(var))
         for i in 1:nlags
             a0, a1 = y[nlags+1:end, :], y[nlags-i+1:N-i, :]
-            ac = a0' * a1 ./ ((N - nlags) .* (vec(_id_std(a0; dims=1)) * vec(_id_std(a1; dims=1))'))
+            ac = if oct                                  # a0'*a1 ./ ((size(y,1)-ar)*std(a0)'*std(a1)), left to right
+                sd_(a) = (mu = colsum(a) ./ size(a, 1); _id_sqrt.(colsum(abs2.(a .- mu')) ./ (size(a, 1) - 1)))
+                omtimes(a0, a1; ta=true) ./ (((N - nlags) .* sd_(a0)) * sd_(a1)')
+            else
+                a0' * a1 ./ ((N - nlags) .* (vec(_id_std(a0; dims=1)) * vec(_id_std(a1; dims=1))'))
+            end
             ac[zero_, :] .= NaN
             ac[:, zero_] .= NaN
             push!(dum, vec(ac .* (sdv * sdv')))
@@ -2052,10 +2113,12 @@ function _id_strength(c::_IdCtx, theta, sol, J, si_dMOMENTS, si_dREDUCEDFORM, si
         cmm = _id_simulated_moment_uncertainty(c, sol, ind_dMOMENTS, o["periods"], replic, nlags)
         sd = _id_sqrt.(diag(cmm))
         cc = cmm ./ (sd * sd')
-        DD, VV = eigen(Symmetric((cc + cc') / 2))
+        DD, VV = octave_exact() ? _oeig_real(Matrix{Float64}(cc)) : eigen(Symmetric((cc + cc') / 2))      # eig(cc)
         idd = findall(>(tol_deriv), DD)
         siTMP = si_dMOMENTS ./ sd
-        MIM = (siTMP' * VV[:, idd]) * Diagonal(1 ./ DD[idd]) * (VV[:, idd]' * siTMP)
+        # (siTMP'*VV(:,id))*(DD(id,id)\(WW(:,id)'*siTMP)): a diagonal system is solved by dividing each row
+        MIM = octave_exact() ? omtimes(omtimes(siTMP, VV[:, idd]; ta=true), omtimes(VV[:, idd], siTMP; ta=true) ./ DD[idd]) :
+              (siTMP' * VV[:, idd]) * Diagonal(1 ./ DD[idd]) * (VV[:, idd]' * siTMP)
         ide_hess["AHess"] = MIM
         deltaM = _id_sqrt.(diag(MIM))
         iflag = any(deltaM .* deltaM .== 0)

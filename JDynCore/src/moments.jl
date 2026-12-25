@@ -81,17 +81,29 @@ function _octave_chol_u(S::AbstractMatrix)
     issuccess(F) ? Matrix(F.U) : ochol(Matrix{Float64}(S))
 end
 
-"Lower Cholesky factor that ignores zero-variance shocks (get_lower_cholesky_covariance.m)."
+"""
+Lower Cholesky factor that ignores zero-variance shocks (get_lower_cholesky_covariance.m). `chol(S, 'lower')` reads the LOWER triangle, which
+differs from the upper one in the last bit when S was built as sd*corr*sd (set_shocks_param.m); in Octave mode it is the reference dpotrf 'L'.
+"""
 function get_lower_cholesky_covariance(S::AbstractMatrix; add_tiny=1e-14)
     nz = findall(!=(0), sqrt.(diag(S)))
     out = zeros(size(S))
-    sub = Symmetric(Matrix(S[nz, nz]))
-    C = cholesky(sub; check=false)
-    if !issuccess(C)
-        C = cholesky(Symmetric(Matrix(sub) + add_tiny * I); check=true)
-    end
-    out[nz, nz] .= Matrix(C.L)
+    sub = Matrix{Float64}(S[nz, nz])
+    L = _chol_lower(sub)
+    L === nothing && (L = _chol_lower(sub + add_tiny * I))
+    L === nothing && throw(PosDefException(1))
+    out[nz, nz] .= L
     out
+end
+
+# nothing when the matrix is not positive definite
+function _chol_lower(A::Matrix{Float64})
+    if octave_exact() && ref_available()
+        L, info = _rpotrf(A, 'L')
+        return info == 0 ? Matrix(LowerTriangular(L)) : nothing
+    end
+    C = cholesky(Symmetric(A, :L); check=false)
+    issuccess(C) ? Matrix(C.L) : nothing
 end
 
 # ------------------------------------------------------------------------------------ filters
