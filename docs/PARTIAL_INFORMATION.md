@@ -64,7 +64,8 @@ warning names the variable. With `replicate_dynare_bugs=true` Dynare's doubling 
 
 ## Accuracy
 
-ACCURACY
+In Octave mode the solution, moments and responses of the 30 reference models (`test/ref_pinfo`) equal Octave's bit for bit. The default mode agrees with them to rounding, except
+where a correction listed below changes the result.
 
 ## Places where Dynare 7.2 looks wrong
 

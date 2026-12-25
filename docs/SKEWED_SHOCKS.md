@@ -63,7 +63,9 @@ skewed filter predicts once more (`skew-lik-init-double-prediction`). JDyn:
 
 ## Accuracy and speed
 
-ACCURACY
+In Octave mode the distribution functions, the filter, the smoother and the results of the 18 reference models (`test/ref_skew`: calibration, estimation with every `lik_init`,
+missing data, measurement error, nonlinear simulations with skewed draws) equal Octave's bit for bit. In the default mode the log-likelihood of the example of Ireland (2004)
+agrees with a computation in 256-bit arithmetic to 1e-13; with `lik_init=2` (initial variances of 10) and `lik_init=4` to about 1e-8, as the ordinary filter does.
 
 In the default mode the filter takes other steps that are equal but for rounding: the state variables come first and the zero columns of the transition matrix take part in no product;
 the inverse of the prediction's covariance matrix is a generalised inverse from a pivoted Cholesky factorisation instead of an SVD (the rows it multiplies lie in the row space of
