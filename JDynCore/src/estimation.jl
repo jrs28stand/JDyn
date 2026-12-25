@@ -641,7 +641,8 @@ const _HONOURED_EST = Set(["first_period", "datafile", "xls_sheet", "xls_range",
     "estimation.moments_posterior_density.indicator", "estimation.moments_posterior_density.gridpoints",
     "estimation.moments_posterior_density.kernel_function", "estimation.moments_posterior_density.bandwidth",
     "dr_cycle_reduction", "dr_cycle_reduction_tol", "dr_cycle_reduction_maxiter", "dr_logarithmic_reduction", "dr_logarithmic_reduction_tol",
-    "dr_logarithmic_reduction_maxiter"])
+    "dr_logarithmic_reduction_maxiter",
+    "skewed_kalman.prune_tol", "skewed_kalman.mvnlogcdf", "skewed_kalman.rank_deficiency_transform"])      # kalman_algo=5 (src/skewed_kalman.jl)
 # preprocessor option names -> the names used here
 const _EST_ALIASES = Dict("conditional_likelihood.status" => "conditional_likelihood", "posterior_sampler_options.posterior_sampling_method" => "posterior_sampling_method",
     "posterior_sampler_options.sampling_opt" => "posterior_sampler_options", "MCMC_jumping_covariance" => "mcmc_jumping_covariance",
@@ -673,6 +674,7 @@ mutable struct Estimation
     groups::NamedTuple
     Sigma_e0::Matrix{Float64}
     corr0::Matrix{Float64}
+    Skew_e0::Matrix{Float64}           # M_.Skew_e
     H0::Matrix{Float64}
     corrME0::Matrix{Float64}           # declared M_.Correlation_matrix_ME
     calibrated_cov_ME::Vector{Tuple{Int,Int}}   # calibrated off-diagonal entries of M_.H that are not estimated (i > j)
@@ -878,7 +880,8 @@ function _make_estimation(m::Model, options::Dict{String,Any})
         throw(EstimationError("estimation option conflict: fast_kalman_filter is only available with kalman_algo = 0, 1 or 3"))
     opts["fast_kalman_filter"] && _est_flag(get(opts, "heteroskedastic_filter", false)) &&
         throw(EstimationError("estimation option conflict: \"heteroskedastic_filter\" incompatible with \"fast_kalman_filter\""))
-    opts["kalman_algo"] in (0, 1, 2, 3, 4) || throw(EstimationError("kalman_algo=$(opts["kalman_algo"]) is not implemented"))
+    opts["kalman_algo"] in (0, 1, 2, 3, 4, 5) || throw(EstimationError("kalman_algo=$(opts["kalman_algo"]) is not implemented"))
+    mom === nothing && _skewed_estimation_options!(m, opts, raw)              # src/skewed_kalman.jl (mom/run.m does not call dynare_estimation_init.m)
     (opts["kalman_algo"] in (1, 2) && opts["lik_init"] == 3) && throw(EstimationError("the diffuse filter needs kalman_algo 0, 3 or 4"))
     opts["lik_init"] in (1, 2, 3, 4, 5) || throw(EstimationError("dsge_likelihood:: Unknown initialization approach for the Kalman filter! (lik_init=$(opts["lik_init"]))"))
     # select_qz_criterium_value.m (qz_criterium is a global option, not an estimation option)
@@ -910,7 +913,7 @@ function _make_estimation(m::Model, options::Dict{String,Any})
     end
     obs_decl = Int[m.ie[v] for v in varobs]
     est = Estimation(m, opts, varobs, obs_decl, String[], Float64[], Float64[], Float64[], Prior(Int[], Float64[], Float64[]),
-                     Float64[], 0, (vx=Any[], vn=Any[], cx=Any[], cn=Any[], i=Any[], p=Any[]), zeros(0, 0), zeros(0, 0), zeros(0, 0), zeros(0, 0), Tuple{Int,Int}[], zeros(0, 0), Tuple{Int,Int}[],
+                     Float64[], 0, (vx=Any[], vn=Any[], cx=Any[], cn=Any[], sx=Any[], i=Any[], p=Any[]), zeros(0, 0), zeros(0, 0), zeros(0, 4), zeros(0, 0), zeros(0, 0), Tuple{Int,Int}[], zeros(0, 0), Tuple{Int,Int}[],
                      Int[], Int[], Int[], Int[], Int[], Int[], trues(0), nothing, zeros(0, 0), zeros(0, 0), 0, nothing, 1,
                      unsupported, "", "", 0, nothing, nothing)
     _setup_parameters!(est)
@@ -944,16 +947,10 @@ _num(est::Estimation, s) = s isa Real ? Float64(s) : Float64(_value(est.model, s
 
 # ------------------------------------------------------------------ parameters and priors
 """
-`skew <shock>, ...` lines of estimated_params blocks carry `"type": "skewness"` in the preprocessor's JSON (stderr lines have no type); keyed on
-(var, name) alone they would be read as `stderr <shock>`, i.e. a skewness prior estimated as a standard deviation. The skewed Kalman filter that
-gives them a meaning is not ported, so they are refused.
+Whether an entry of an estimated_params, _init, _bounds or _remove block is a `skew <shock>` line (estim_params_.skew_exo): the preprocessor's JSON gives
+those a `"type": "skewness"`, and `stderr` lines none.
 """
-function _refuse_skew_entry(e, where_::AbstractString)
-    ty = get(e, "type", nothing)
-    (ty isa AbstractString && occursin("skew", lowercase(ty))) &&
-        throw(EstimationError("$(where_): `skew` (skewness of a shock) is not supported (the skewed Kalman filter is not implemented)"))
-    nothing
-end
+_is_skew(e) = (ty = get(e, "type", nothing); ty isa AbstractString && ty == "skewness")
 
 """
 For each `estimated_params` block of the file, in order: does it have the `overwrite` option? Read from the text of the .mod
@@ -976,10 +973,12 @@ function _estimated_params_overwrite_flags(m::Model, nblocks::Int)
 end
 
 "What an entry of an estimated_params, _init, _bounds or _remove block is about: a parameter, a standard deviation or a (symmetric) correlation."
-_entry_key(e) = haskey(e, "param") ? ("param", e["param"]) : haskey(e, "var1") ? ("corr", minmax(String(e["var1"]), String(e["var2"]))) : ("var", e["var"])
+_entry_key(e) = haskey(e, "param") ? ("param", e["param"]) : _is_skew(e) ? ("skew", e["var"]) :
+                 haskey(e, "var1") ? ("corr", minmax(String(e["var1"]), String(e["var2"]))) : ("var", e["var"])
 function _entry_text(m::Model, e)
     k = _entry_key(e)
     k[1] == "param" && return "Parameter $(k[2])"
+    k[1] == "skew" && return "The skewness of $(k[2])"
     k[1] == "var" && return haskey(m.ix, k[2]) ? "The standard deviation of $(k[2])" : "The standard deviation of the measurement error on $(k[2])"
     haskey(m.ix, e["var1"]) ? "The correlation between $(e["var1"]) and $(e["var2"])" : "The correlation between measurement errors on $(e["var1"]) and $(e["var2"])"
 end
@@ -1010,7 +1009,6 @@ function _estimated_entries(m::Model)
             nb += 1
             flags[nb] && empty!(entries)
             for e in ps
-                _refuse_skew_entry(e, "estimated_params")
                 find(e) === nothing || throw(EstimationError("$(_entry_text(m, e)) has been specified twice in two concatenated 'estimated_params' blocks. " *
                     "Depending on your intention, you may want to use the 'overwrite' option or an 'estimated_params_remove' block."))
                 push!(entries, Dict{String,Any}(e))
@@ -1018,14 +1016,12 @@ function _estimated_entries(m::Model)
         elseif k == "estimated_params_init"
             (get(st, "use_calibration_initialization", 0) in (1, true) || get(st, "use_calibration", 0) in (1, true)) && (use_calibration = true)
             for e in ps
-                _refuse_skew_entry(e, "estimated_params_init")
                 i = find(e)
                 i === nothing ? println(_entry_text(m, e), " is not estimated (the value provided in estimated_params_init is not used).") :
                                 (entries[i]["init_val"] = e["init_val"])
             end
         elseif k == "estimated_params_bounds"
             for e in ps
-                _refuse_skew_entry(e, "estimated_params_bounds")
                 i = find(e)
                 i === nothing && continue
                 entries[i]["lower_bound"], entries[i]["upper_bound"] = e["lower_bound"], e["upper_bound"]
@@ -1062,12 +1058,14 @@ function _setup_parameters!(est::Estimation)
     has_params || throw(EstimationError("the model has no estimated_params block"))
     entries, use_calibration = _estimated_entries(m)
     isempty(entries) && throw(EstimationError("the estimated_params block is empty"))
-    vx, vn, cx, cn, p = Any[], Any[], Any[], Any[], Any[]
+    vx, vn, cx, cn, sx, p = Any[], Any[], Any[], Any[], Any[], Any[]
     for e in entries
-        _refuse_skew_entry(e, "estimated_params")
         if haskey(e, "param")
             haskey(m.ip, e["param"]) || throw(EstimationError("estimated_params: unknown parameter $(e["param"])"))
             push!(p, (e, m.ip[e["param"]], e["param"]))
+        elseif _is_skew(e)
+            haskey(m.ix, e["var"]) || throw(EstimationError("skew $(e["var"]): $(e["var"]) is not an exogenous variable"))
+            push!(sx, (e, m.ix[e["var"]], "skew $(e["var"])"))
         elseif haskey(e, "var")
             v = e["var"]
             if haskey(m.ix, v)
@@ -1100,8 +1098,8 @@ function _setup_parameters!(est::Estimation)
                                          "mean" => NaN, "std" => NaN, "p3" => -1e8, "p4" => 1e8, "jscale" => NaN), k, "init $(m.endo_names[k])"))
         end
     end
-    est.groups = (vx=vx, vn=vn, cx=cx, cn=cn, i=ini, p=p)
-    ordered = vcat(vx, vn, cx, cn, ini, p)
+    est.groups = (vx=vx, vn=vn, cx=cx, cn=cn, sx=sx, i=ini, p=p)
+    ordered = vcat(vx, vn, cx, cn, sx, ini, p)
     est.names = String[o[3] for o in ordered]
     get_(key) = Float64[_num(est, o[1][key]) for o in ordered]
     init, lb, ub = get_("init_val"), get_("lower_bound"), get_("upper_bound")
@@ -1110,6 +1108,10 @@ function _setup_parameters!(est::Estimation)
     ncorr1 = ncorr0 + length(cx) + length(cn)
     ub[ncorr0+1:ncorr1] = clamp.(ub[ncorr0+1:ncorr1], -1, 1)
     lb[ncorr0+1:ncorr1] = clamp.(lb[ncorr0+1:ncorr1], -1, 1)
+    for k in ncorr1+1:ncorr1+length(sx)                                    # set_prior.m: the bound of a skew normal variable (min and max drop a NaN)
+        ub[k] = _matlab_max(_matlab_min(ub[k], SKEW_BOUND), -SKEW_BOUND)
+        lb[k] = _matlab_min(_matlab_max(lb[k], -SKEW_BOUND), SKEW_BOUND)
+    end
     shape = Int[Int(o[1]["prior_distribution"]) for o in ordered]
     (any(==(0), shape) && any(!=(0), shape)) && throw(EstimationError("estimation must be either fully ML or fully Bayesian"))
     est.prior = try
@@ -1129,6 +1131,7 @@ function _setup_parameters!(est::Estimation)
         C[i, i] = 1.0
     end
     est.Sigma_e0, est.corr0 = S, C
+    est.Skew_e0 = copy(skew_table(m))
     # check_for_calibrated_covariances.m (called with ncx > 0 only): the calibrated off-diagonal entries of Sigma_e that are not estimated
     # keep their value; set_all_parameters.m rebuilds Sigma_e from the standard deviations and M_.Correlation_matrix (identity plus `corr`
     # statements), so with only standard deviations estimated Dynare drops the covariances a `corr` statement did not set
@@ -1214,7 +1217,7 @@ function _find_estimated(est, nm::AbstractString)
 end
 
 function _entry_name(e)
-    haskey(e, "param") ? e["param"] : haskey(e, "var") ? "stderr $(e["var"])" : "corr $(e["var1"]), $(e["var2"])"
+    haskey(e, "param") ? e["param"] : _is_skew(e) ? "skew $(e["var"])" : haskey(e, "var") ? "stderr $(e["var"])" : "corr $(e["var1"]), $(e["var2"])"
 end
 
 "Calibrated values of the estimated parameters (`get_all_parameters.m`)."
@@ -1233,6 +1236,11 @@ function _calibrated_values(est::Estimation)
     end
     for (_, (k1, k2), _) in est.groups.cn
         out[o+1] = est.corrME0[k1, k2]; o += 1
+    end
+    for (_, k, _) in est.groups.sx                  # get_all_parameters.m: NaN without a calibrated value
+        r = findfirst(r -> est.Skew_e0[r, 1] == est.Skew_e0[r, 2] == est.Skew_e0[r, 3] == k, axes(est.Skew_e0, 1))
+        r === nothing || (out[o+1] = est.Skew_e0[r, 4])
+        o += 1
     end
     for _ in est.groups.i
         o += 1                                  # an 'init' parameter has no calibrated value (NaN)
@@ -1258,6 +1266,16 @@ function local_covariances(est::Estimation, theta::AbstractVector)
     L = (sd .* est.Corr_decl) .* sd'
     isapprox(L, Q; rtol=1e-12) || !dynare_bug("check-calibrated-covariances-no-correlation", _model_replicate_bugs(est.model)) || (Q = L)
     Q, H
+end
+
+"`M_.Skew_e` implied by `theta` (`set_all_parameters.m`): the rows of the estimated coefficients go to the end."
+function skewness_table(est::Estimation, theta::AbstractVector, A::Matrix{Float64}=est.Skew_e0)
+    g = est.groups
+    o = length(g.vx) + length(g.vn) + length(g.cx) + length(g.cn)
+    for (i, (_, k, _)) in enumerate(g.sx)
+        A = with_skewness(A, (k, k, k), theta[o+i])
+    end
+    A
 end
 
 "`(Sigma_e, H, Correlation_matrix_ME)` implied by `theta` (the last as `set_all_parameters.m` stores it)."
@@ -1705,6 +1723,7 @@ function _dsge_likelihood_body(est::Estimation, theta::AbstractVector; bounds=(e
     # dsge_likelihood.m: trend = repmat(constant,1,nobs)+trend_addition; Y = transpose(dataset_.data)-trend (constant and trend first)
     trend = _trend(est, params, est.nobs)
     Y = trend === nothing ? permutedims(est.data) .- ys[est.obs_decl] : permutedims(est.data) .- (ys[est.obs_decl] .+ trend)
+    o["kalman_algo"] == 5 && !o["conditional_likelihood"] && return _skewed_dsge_likelihood(est, theta, G, Hs, Q, Hm, Y, ys, params, with_lik, reject)      # src/skewed_kalman.jl
     o["conditional_likelihood"] && return _conditional_likelihood(est, theta, T, R, Q, Hm, z, Y, with_lik, reject)
     oct = octave_exact()
     QQ = oct ? omtimes(omtimes(R, Q), R; tb=true) : R * Q * R'
@@ -2948,6 +2967,7 @@ function apply_estimates!(m::Model, est::Estimation, theta::AbstractVector)
     Q, H, CME = _covariances(est, theta)
     m.params .= p
     m.Sigma_e .= Q
+    set_skew_table!(m, skewness_table(est, theta))
     for (nm, _) in collect(m.measurement_errors)
         k = findfirst(==(nm), est.varobs)
         m.measurement_errors[nm] = H[k, k]

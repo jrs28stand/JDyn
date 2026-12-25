@@ -23,7 +23,7 @@ end
 "The argument, copied when it is the workspace's own struct (a run_matlab script holds that one)."
 _own(ws, x) = x === ws.M_ || x === ws.options_ || x === ws.oo_ ? deepcopy(x) : x
 
-const _M_CHANGEABLE = Set(["params", "Sigma_e", "H", "Correlation_matrix", "Correlation_matrix_ME", "endo_histval", "exo_histval", "sigma_e_is_diagonal", "csn", "osr", "dname"])
+const _M_CHANGEABLE = Set(["params", "Sigma_e", "H", "Correlation_matrix", "Correlation_matrix_ME", "endo_histval", "exo_histval", "sigma_e_is_diagonal", "Skew_e", "csn", "osr", "dname"])
 "JDyn solves the workspace's model: an M_ of another model, or with another structure than the live one, is refused."
 function _check_model_struct(ws, M, name)
     M isa MStruct || merr("$name: M_ must be a struct")
@@ -83,6 +83,12 @@ function _on_structs(f, I, ws, M, O, oo, name)
             size(S) == size(m.Sigma_e) || merr("$name: M_.Sigma_e has size $(size(S)), expected $(size(m.Sigma_e))")
             ws.M_.Sigma_e = S; m.Sigma_e .= S
         end
+        if haskey(M, "Skew_e")
+            set_skew_table!(m, _skew_matrix(M["Skew_e"]))
+            ws.M_["Skew_e"] = copy(skew_table(m))
+        end
+        m.options["csn"] = _csn_of(M)
+        haskey(M, "csn") ? (ws.M_["csn"] = deepcopy(M["csn"])) : delete!(ws.M_, "csn")
         diagonal = get(M, "sigma_e_is_diagonal", nothing)
         diagonal isa Real && (ws.M_.sigma_e_is_diagonal = diagonal; m.cache[:sigma_e_is_diagonal] = diagonal != 0)
         for k in ("endo_histval", "exo_histval")
@@ -128,6 +134,7 @@ function _M_out(ws, M::MStruct)
     s = clone(M)
     s["params"] = _like(M["params"], copy(ws.M_.params))
     haskey(ws.M_, "osr") && (s["osr"] = deepcopy(ws.M_.osr))
+    haskey(ws.M_, "csn") && (s["csn"] = deepcopy(ws.M_["csn"]))
     s
 end
 _like(x, v) = x isa Real ? Float64(only(v)) : (x isa AbstractMatrix && size(x, 1) == 1 && size(x, 2) > 1) ? permutedims(vec(v))[1:1, :] : v

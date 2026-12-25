@@ -14,6 +14,7 @@ function _tex_estimated_name(m, est, k::Integer)
     texof(names, raw, v) = (i = findfirst(==(v), names); i === nothing ? v : String(get(raw[i], "texName", v)))
     exo_tex(v) = texof(m.exo_names, m.raw["exogenous"], v)
     endo_tex(v) = texof(m.endo_names, m.raw["endogenous"], v)
+    startswith(nm, "skew ") && return "\$ skew({$(exo_tex(nm[6:end]))}) \$"
     if (mt = match(r"^stderr (.+)$", nm)) !== nothing
         v = String(mt.captures[1])
         return v in m.exo_names ? "\$ \\sigma_{$(exo_tex(v))} \$" : "\$ \\sigma^{ME}_{$(endo_tex(v))} \$"
@@ -297,6 +298,8 @@ function tex_trace_plots(ws, est::Estimation, chains::AbstractVector{<:Integer})
             cap = haskey(m.ix, a) ?
                 string("Trace plot for the correlation between structural shocks \$", tex_of(m.exo_names, exo_tex, a), "\$ and \$", tex_of(m.exo_names, exo_tex, b), "\$") :
                 string("Trace plot for the correlation between measurement errors \$", tex_of(m.endo_names, endo_tex, a), "\$ and \$", tex_of(m.endo_names, endo_tex, b), "\$")
+        elseif startswith(nm, "skew ")
+            cap = string("Trace plot for the skewness coefficient of structural shock \$", tex_of(m.exo_names, exo_tex, nm[6:end]), "\$")
         else
             cap = string("Trace plot for parameter \$", tex_of(m.param_names, par_tex, nm), "\$")
         end

@@ -13,6 +13,7 @@ function dynare_parameter_name(est, k::Integer)
     nm = est.names[k]
     m = est.model
     startswith(nm, "init ") && return "INIT_" * nm[6:end]
+    startswith(nm, "skew ") && return "SKEW_" * nm[6:end]
     if (mt = match(r"^stderr (.+)$", nm)) !== nothing
         v = String(mt.captures[1])
         return haskey(m.ix, v) ? "SE_" * v : "SE_EOBS_" * v

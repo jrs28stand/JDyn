@@ -207,6 +207,7 @@ function set_all_parameters_value(ws, est, th; M=ws.M_)
         p[k] = th[est.n-length(g.p)+i]
     end
     M.params = _col(p)
+    isempty(g.sx) || (M.Skew_e = skewness_table(est, Float64.(vec(th)), _skew_matrix(get(M, "Skew_e", zeros(0, 4)))))
     if !isempty(g.vx) || !isempty(g.cx)
         for (i, (_, (k1, k2), _)) in enumerate(g.cx)
             C[k1, k2] = C[k2, k1] = th[length(g.vx)+length(g.vn)+i]
@@ -216,7 +217,7 @@ function set_all_parameters_value(ws, est, th; M=ws.M_)
     if !isempty(g.vn) || !isempty(g.cn)
         M.H = Matrix{Float64}(H); M.Correlation_matrix_ME = Matrix{Float64}(CME)
     end
-    M
+    _with_csn!(M)
 end
 
 function _register_estimation_internals!()

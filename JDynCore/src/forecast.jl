@@ -864,6 +864,8 @@ function _theta_from_oo(est::Estimation, oo::MStruct, pset::AbstractString)
         if startswith(nm, "stderr ")
             v = nm[8:end]
             th[i] = haskey(m.ix, v) ? S.shocks_std[v] : S.measurement_errors_std[v]
+        elseif startswith(nm, "skew ")
+            th[i] = S.shocks_skew[nm[6:end]]
         elseif startswith(nm, "corr ")
             a, b = strip.(split(nm[6:end], ","))
             th[i] = haskey(m.ix, a) ? S.shocks_corr["$(a)_$(b)"] : S.measurement_errors_corr["$(a)_$(b)"]

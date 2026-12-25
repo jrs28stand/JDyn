@@ -521,6 +521,9 @@ function _gsa_setup!(r::GsaRun)
     r.qz = Float64(est.options["qz_criterium"])
     g = est.groups
     isempty(g.i) || _gsa_stop("the sensitivity analysis with estimated initial states is not supported")
+    (est.options["kalman_algo"] == 5 || _has_skewness(est)) &&
+        _gsa_stop("the sensitivity analysis with skewed shocks or the pruned skewed Kalman filter (kalman_algo = 5) is not supported (Dynare 7.2 stops: that filter " *
+                  "is not compatible with the filtered_vars option, which the command sets)")
     r.nshock = length(g.vx) + length(g.vn) + length(g.cx) + length(g.cn)
     r.np = length(g.p)
     r.plain = String[dynare_parameter_name(est, i) for i in 1:est.n]

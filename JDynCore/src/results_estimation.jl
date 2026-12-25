@@ -224,7 +224,8 @@ function _smoother_kwargs(ws; full::Bool)
         for k in ("loglinear", "logdata", "diffuse_filter")
             kw[Symbol(k)] = _optb(ws, k, false)
         end
-        for k in ("heteroskedastic_filter", "lyapunov_db", "lyapunov_srs", "lyapunov_fp", "lyapunov_doubling_tol", "lyapunov_fixed_point_tol")
+        for k in ("heteroskedastic_filter", "lyapunov_db", "lyapunov_srs", "lyapunov_fp", "lyapunov_doubling_tol", "lyapunov_fixed_point_tol",
+                  "skewed_kalman.prune_tol", "skewed_kalman.mvnlogcdf", "skewed_kalman.rank_deficiency_transform")
             v = _optf(ws, k, nothing)
             v === nothing || (kw[Symbol(k)] = v)
         end
@@ -255,13 +256,13 @@ end
 "The estimated parameters as Dynare names them in oo_: (group, field name, position in theta), group by group."
 function _slots(est::Estimation)
     m, g = est.model, est.groups
-    nvx, nvn, ncx, ncn, ni = length(g.vx), length(g.vn), length(g.cx), length(g.cn), length(g.i)
+    nvx, nvn, ncx, ncn, nsx, ni = length(g.vx), length(g.vn), length(g.cx), length(g.cn), length(g.sx), length(g.i)
     out = Tuple{String,String,Int}[]
     for (i, (_, k, _)) in enumerate(g.p)
-        push!(out, ("parameters", m.param_names[k], nvx + nvn + ncx + ncn + ni + i))
+        push!(out, ("parameters", m.param_names[k], nvx + nvn + ncx + ncn + nsx + ni + i))
     end
     for (i, (_, k, _)) in enumerate(g.i)                       # oo_.<field>.init_state.<variable> (estimated initial states)
-        push!(out, ("init_state", m.endo_names[k], nvx + nvn + ncx + ncn + i))
+        push!(out, ("init_state", m.endo_names[k], nvx + nvn + ncx + ncn + nsx + i))
     end
     for (i, (_, k, _)) in enumerate(g.vx)
         push!(out, ("shocks_std", m.exo_names[k], i))
@@ -274,6 +275,9 @@ function _slots(est::Estimation)
     end
     for (i, (_, (k1, k2), _)) in enumerate(g.cn)
         push!(out, ("measurement_errors_corr", string(est.varobs[k1], "_", est.varobs[k2]), nvx + nvn + ncx + i))
+    end
+    for (i, (_, k, _)) in enumerate(g.sx)
+        push!(out, ("shocks_skew", m.exo_names[k], nvx + nvn + ncx + ncn + i))
     end
     out
 end
@@ -470,6 +474,7 @@ function _apply_theta!(ws, est::Estimation, theta)
     end
     declared_correlation_matrix(m) .= C                  # M_ keeps them afterwards (the model's synchronisation reads this matrix)
     ws.M_.Correlation_matrix = copy(C)
+    _update_csn!(ws)                                     # set_all_parameters.m, with or without skewed shocks
     ws
 end
 
@@ -621,6 +626,8 @@ function _estimation!(ws::DynareWorkspace, st, var_list, data, seed, options)
     # no estimated_params block and no optimisation (mode_compute=0): Dynare runs the smoother at the calibrated values, as calib_smoother
     if !has_estimated_params(m) && _optf(ws, "mode_compute", 5.0) == 0 &&
        _optb(ws, "smoother", false)
+        _check_skewed_command(ws)
+        _update_csn!(ws)                       # dynare_estimation_1.m: set_all_parameters
         r_ = _calib_smoother!(ws, st, var_list, (;))
         # dynare_estimation.m (mode_compute=0 with the smoother): options_.varlist = check_list_of_variables(options_, M_, var_list)
         ws.options_.varlist = _cellcol(_check_list_of_variables(ws, nothing, String.(collect(var_list))))
@@ -640,6 +647,7 @@ function _estimation!(ws::DynareWorkspace, st, var_list, data, seed, options)
                    _opti(ws, "order", 1) > 1        # with a particle filter dynare_estimation_1.m returns before the reset too
     result = _with_options(ws, _SOLVE_KINDS) do
         kw = _estimation_kwargs(ws, keys(options))
+        _check_skewed_command(ws)                      # src/results_skew.jl
         est = Estimation(m; data=data, statement=0, kw...)
         _attach_prior_restrictions!(ws, est)          # <fname>_prior_restrictions.m (dynare_estimation_init.m)
         o = est.options
