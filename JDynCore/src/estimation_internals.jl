@@ -106,8 +106,9 @@ function _pp_est(ws)
     est = _with_options(ws, _SOLVE_KINDS) do
         kw = Dict{Symbol,Any}(pairs(_estimation_kwargs(ws, ())))
         # the priors do not depend on data: a placeholder sample when the file's datafile is only named by a later estimation
-        haskey(kw, :data) || get(ws.options_, "datafile", nothing) !== nothing ||
-            (kw[:data] = ones(2, length(ws.model.varobs)))
+        # (options_ passed back from a MATLAB line holds an empty datafile)
+        df = get(ws.options_, "datafile", nothing)
+        haskey(kw, :data) || !(df === nothing || isempty(df)) || (kw[:data] = ones(2, length(ws.model.varobs)))
         Estimation(ws.model; statement=0, kw...)
     end
     ws.state[:est_init] = est

@@ -198,8 +198,7 @@ from Octave mode in the last digits where a formula was regrouped; Octave mode k
 
 `moments/example1_hp_test` (simulations of 2.5 million periods) needed more than 5.7 GB and was stopped by an 8 GB machine; it now needs 2.9 GB and 7 s on a repeat call.
 
-**Identification rank.** With more precise products the default mode can find a lower rank than Dynare where Dynare's own rounding errors lie above its tolerance.
-`fl1` has one observable, which is white noise: its spectrum is one number and the rank is 1. Dynare finds 3 (singular values 3, 8e-14, 4e-14); so does Octave mode.
+**Identification rank.** Dynare counts rounding error as identified parameters in the spectrum criterion; the default mode corrects it (bug `ident-spectrum-rank-rounding` in the README).
 
 ## Rules that came out of it
 

@@ -138,7 +138,7 @@ end
 end
 
 @testset "mom-prior-restriction-warning" begin
-    # (irf_calibration and moment_calibration blocks belong to the sensitivity toolbox: the options are given here as those blocks leave them)
+    # (the options are given here as the blocks irf_calibration and moment_calibration leave them)
     ws = mr_run(MR_BASE * MR_EST).ws
     some, none = JC.Cell(Any["x"], (1, 1)), JC.Cell(Any[], (0, 0))
     for (irf, mom, corrected, dynare) in ((some, none, 1, 0), (none, some, 1, 0), (some, some, 1, 1), (none, none, 0, 0)), (replicate, want) in ((false, corrected), (true, dynare))

@@ -86,7 +86,7 @@ function default_option_mom_values!(R::MomRun, O::MStruct, dname_::AbstractStrin
     o["hessian"] = MStruct(["use_penalized_objective" => false])
     (haskey(O, "trend_coeffs") || !isempty(_statements_of(R.ws.model, "observation_trends"))) && _mom_stop("$method does not allow for trend in data")
     ep = opt("endogenous_prior_restrictions")
-    given = [ep isa MStruct && !_mom_empty(get(ep, f, nothing)) || !isempty(_statements_of(R.ws.model, k)) for (f, k) in (("irf", "irf_calibration"), ("moment", "moment_calibration"))]
+    given = [ep isa MStruct && !_mom_empty(get(ep, f, nothing)) for f in ("irf", "moment")]            # (set by the blocks irf_calibration, moment_calibration)
     # default_option_mom_values.m asks for both kinds (&&)
     (all(given) || any(given) && !dynare_bug("mom-prior-restriction-warning", R.replicate)) &&
         _mom_warn(_MOM_E * "Endogenous prior restrictions are not supported yet and will be skipped.")

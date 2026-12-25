@@ -56,7 +56,7 @@ end
 last_component(p) = split(p, '.')[end]
 
 # One white-noise observable: the spectrum is one number, so its rank with respect to the parameters is 1. Dynare finds 3, as the rounding errors of
-# its products (8e-14) are above its tolerance. Octave mode does the same; the default mode's products are more precise and it finds 1.
+# its products (8e-14) are above its tolerance (bug ident-spectrum-rank-rounding, reproduced in the comparison below).
 const ID_WHITE_NOISE = ("fl1", "forward_looking_varobs_x")
 
 # Two observables and one shock: the second forecast error variance is zero up to rounding, and where its rounding error is negative the likelihood's
@@ -64,16 +64,16 @@ const ID_WHITE_NOISE = ("fl1", "forward_looking_varobs_x")
 # 2e-16 changes the sign too (one try in six). All fields are compared in Octave mode, the default mode without those that depend on the simulation.
 const ID_SIGN_OF_ZERO = Dict("kim2" => ("ide_hess_point.deltaM", "ide_hess_point.AHess", "ide_hess_point.ide_strength_dMOMENTS"))
 
-function id_run_case(case; exact=false)
+function id_run_case(case; exact=false, replicate=false)
     d = mktempdir(); before = JDyn.octave_exact()
     JDyn.set_octave_exact!(exact)
     try
-        _id_run_case(case, d)
+        _id_run_case(case, d, replicate)
     finally
         JDyn.set_octave_exact!(before)
     end
 end
-function _id_run_case(case, d)
+function _id_run_case(case, d, replicate)
     for f in readdir(RI)
         (endswith(f, ".inc") || endswith(f, "_QT.mat")) && cp(joinpath(RI, f), joinpath(d, f))
     end
@@ -85,14 +85,14 @@ function _id_run_case(case, d)
             cp(joinpath(RI, pre * ".mod"), joinpath(d, pre * ".mod"))
             JDyn.dynare(joinpath(d, pre * ".mod"); random=:octave)
         end
-        JDyn.dynare(joinpath(d, case * ".mod"); random=:octave)
+        JDyn.dynare(joinpath(d, case * ".mod"); random=:octave, replicate_dynare_bugs=replicate)
     end
     joinpath(d, case, "identification")
 end
 
 @testset "identification (order 1) vs Dynare 7.2" begin
     @testset "$case" for (case, exact) in vcat([(c, c in ID_WHITE_NOISE) for c in ID_CASES], [(c, true) for c in ID_CASES if haskey(ID_SIGN_OF_ZERO, c)])
-        out = id_run_case(case; exact=exact)
+        out = id_run_case(case; exact=exact, replicate=exact)
         case in ID_WHITE_NOISE && @test matread(joinpath(id_run_case(case), case * "_identif.mat"))["ide_spectrum_point"]["rank"] == 1
         skip = (get(ID_BASIS, case, ())..., get(ID_SINGULAR, case, ())..., (exact ? () : get(ID_SIGN_OF_ZERO, case, ()))...)
         stems = [case * "_identif"; [splitext(f)[1] for f in sort(readdir(RI)) if occursin(Regex("^" * case * "_identif_\\d+\\.mat\$"), f)]]

@@ -16,7 +16,7 @@ quiet(f) = with_logger(f, NullLogger())
 
 @testset "registry" begin
     called = Dict{String,Vector{String}}()
-    for f in readdir(_SRC; join=true)
+    for f in vcat(readdir(_SRC; join=true), readdir(joinpath(_SRC, "matlab"); join=true))
         (endswith(f, ".jl") && basename(f) != "dynare_bugs.jl") || continue
         for mt in eachmatch(r"(?:dynare_bug|_derivatives_exo)\([^\"\n]*\"([a-z0-9-]+)\"", read(f, String))
             push!(get!(called, mt.captures[1], String[]), basename(f))

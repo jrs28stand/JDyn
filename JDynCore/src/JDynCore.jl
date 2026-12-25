@@ -173,6 +173,12 @@ include("smc.jl")
 include("mcmc_stage.jl")
 include("dsge_var.jl")
 include("identification.jl")
+include("bvar.jl")                  # Bayesian VARs a la Sims (port of pydyn/bvar.py)
+include("gsa.jl")                   # sensitivity analysis: the numerical routines (port of pydyn/gsa.py)
+include("gsa_restrictions.jl")      # irf_calibration / moment_calibration
+include("gsa_run.jl")               # the sensitivity command: stability mapping, filtering, calibration
+include("gsa_mapping.jl")           # reduced-form mapping and screening
+include("gsa_rmse.jl")              # fit analysis
 include("analytic_derivation.jl")
 include("params_derivs_higher.jl")      # parameter derivatives of the solution at orders 2 and 3
 include("pruned_system.jl")            # pruned state space with parameter derivatives

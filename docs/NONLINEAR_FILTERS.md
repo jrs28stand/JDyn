@@ -94,6 +94,32 @@ At mild curvature the rules' variance error does not matter next to the normal a
 to an error of 4 to 9. Suggestion, not applied: closed-form moments in `nlkf` at order 2 (they exist and cost little). Changing between the two
 rules does not solve the problem.
 
+**Unscented points drift outwards in larger models.** Their distance from the mean is `sqrt(alpha^2 (n + kappa))` standard deviations, n = states +
+shocks (all of them, also those without a variance or without influence on the data). Dynare's default, `unscented_alpha` = `unscented_kappa` = 1, gives 1.7 for n = 2 and 7 for n = 48.
+The default was kept (Jacob, 25 December 2026), with a warning for `nlkf` from n = 6 on if neither value is set. The better value is 3 - n, which keeps the points at
+1.7. Two ways to ask for it:
+
+```
+estimation(order=2, filter_algorithm=nlkf, particle_filter_options=('unscented_kappa', -45), ...);   // n = 48: 3 - n
+estimation(order=2, filter_algorithm=nlkf, particle_filter_options=('unscented_alpha', 0.2474, 'unscented_beta', 1.0612), ...);
+```
+
+The second form gives the same points and weights with positive values: alpha = sqrt(3/(n+1)), beta = 1 + 3/(n+1), kappa left at 1. Dynare 7.2 accepts only this one in the
+estimation command, because its option check refuses a negative kappa; JDyn does so with `replicate_dynare_bugs`. Also as keywords of `Estimation` (`unscented_kappa=-45`) and as MATLAB
+lines (`options_.particle.unscented.kappa = -45;`).
+
+Log likelihood of `nlkf`, 80 periods, one observable `y = x + quadratic terms`, with k more shocks. Left: they do not touch the data, so that nothing should
+change. Right: k more states that do. "Simulated" is the same filter with moments from simulation (60,000 to 200,000 draws):
+
+| k | n | default | 3 - n | simulated | | k | n | default | 3 - n | simulated |
+|---|---|---|---|---|---|---|---|---|---|---|
+| 0 | 2 | -110.28 | -110.28 | -110.30 | | 1 | 4 | -98.93 | -98.81 | -98.78 |
+| 4 | 6 | -111.01 | -110.28 | -110.31 | | 2 | 6 | -99.12 | -98.87 | -98.45 |
+| 8 | 10 | -112.40 | -110.28 | -110.34 | | 4 | 10 | -99.52 | -99.00 | -98.72 |
+| 16 | 18 | -115.95 | -110.28 | -110.31 | | 12 | 26 | -101.41 | -99.66 | -99.11 |
+
+With 3 - n the weight of the central point can be negative, and the covariance of a period then need not be positive definite; a parameter vector for which it is not is rejected.
+
 **The conditional and auxiliary filters look one period ahead.** With small measurement errors and a model whose shocks cannot be recovered
 from current observables (the matrix A - BKC, K the regression of the shocks on the observables, has an eigenvalue above 1), the particles of `cpf` can diverge
 when they are too few. In a linear model with 5 states, 2 shocks, 3 observables, 10% errors and an eigenvalue of 1.9, 2,000 particles gave an absurd likelihood;

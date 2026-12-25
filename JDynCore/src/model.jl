@@ -119,6 +119,7 @@ function _run_preprocessor(modfile::AbstractString; preprocessor=nothing, output
     jd = joinpath(dirname(modfile), name, "model", "json")
     isfile(joinpath(jd, "modfile.json")) || error("no JSON output in $jd")
     _surprise_overwrite_sidecar(exe, modfile, extra_args, jd)
+    _bvar_sidecar(exe, modfile, extra_args, jd)
     _semi_prepare(exe, modfile, extra_args, jd)       # src/pac.jl: MATLAB-mode output for var_model / pac_model / ... (a no-op otherwise)
     octave_exact() ? _octave_m_prepare(exe, modfile, extra_args, jd) : rm(joinpath(dirname(jd), "octave_m"); recursive=true, force=true)
     # the MATLAB-output model files are made later when a Dynare checkpoint needs Octave's complex evaluation (src/octave_mode.jl)
@@ -564,6 +565,8 @@ end
 
 function load_model_functions(json_dir::AbstractString, raw::Dict{String,Any}; helpers=Dict{String,Any}(), mod_dir=dirname(dirname(dirname(json_dir))))
     jdir = joinpath(dirname(json_dir), "julia")
+    # a file without a model block (a BVAR alone, src/bvar.jl): the preprocessor writes no Julia files
+    !isdir(jdir) && haskey(raw, "model") && isempty(raw["model"]) && return _no_model_functions()
     isdir(jdir) || throw(ModelError("no Julia output from the preprocessor in $jdir (run it with language=julia)"))
     files = readdir(jdir)
     oct = octave_exact() && !_generating()
@@ -605,6 +608,13 @@ function load_model_functions(json_dir::AbstractString, raw::Dict{String,Any}; h
                    _idx_matrix(get_or(raw, "dynamic_g2_sparse_indices", []), 3),
                    _idx_matrix(get_or(raw, "dynamic_g3_sparse_indices", []), 4),
                    _higher_derivs(raw, get), fns)
+end
+
+function _no_model_functions()
+    none(args...) = nothing
+    ModelFunctions(Module(:NoModel), none, none, none, none, nothing, nothing, nothing, nothing, none, none, none, none, nothing,
+                   zeros(Int, 4), zeros(Int, 4), Int[], Int[], Int[], Int[], zeros(Int, 0, 3), zeros(Int, 0, 4),
+                   Dict{Int,Tuple{Function,Function,Matrix{Int}}}(), Dict{Symbol,ModelFunction}())
 end
 
 "The preprocessor's derivatives of order 4 and above (written for `stoch_simul(order=k)`, `extended_path(hybrid=k)`: orders up to k)."
@@ -817,9 +827,43 @@ function _with_folder_lock(f, path::AbstractString; stale::Real=300.0)
     end
 end
 
+"""
+Dynare 7.2's JSON has the BVAR statements without their number of lags (and `bvar_irf` without its identification): both are read from
+the macro-expanded text (`bvar_arguments`, src/bvar.jl) into `bvar_arguments.txt` next to modfile.json.
+"""
+function _bvar_sidecar(exe, modfile, extra_args, jd)
+    sidecar = joinpath(jd, "bvar_arguments.txt")
+    rm(sidecar; force=true)
+    text = read(modfile, String)
+    (occursin("bvar_", text) || occursin("@#include", text)) || return
+    tmp = mktempdir()
+    try
+        expanded = joinpath(tmp, "expanded.mod")
+        proc = run(pipeline(ignorestatus(Cmd(`$exe $(basename(modfile)) savemacro=$expanded onlymacro $extra_args`; dir=dirname(modfile)));
+                            stdout=IOBuffer(), stderr=IOBuffer()))
+        (proc.exitcode == 0 && isfile(expanded)) || return
+        args = bvar_arguments(read(expanded, String))
+        isempty(args) || write(sidecar, join((join(a, "\t") for a in args), "\n"))
+    finally
+        rm(tmp; recursive=true, force=true)
+    end
+    nothing
+end
+
 "Read modfile.json, repairing the invalid JSON the 7.2 preprocessor writes for a few statements."
 function _read_modfile_json(path)
     raw = _read_modfile_json_text(path)
+    side = joinpath(dirname(path), "bvar_arguments.txt")
+    if isfile(side)
+        args = [split(l, '\t') for l in split(read(side, String), '\n')]
+        blocks = [st for st in get_or(raw, "statements", []) if startswith(get(st, "statementName", ""), "bvar_")]
+        length(args) == length(blocks) && all(a[1] == st["statementName"] for (a, st) in zip(args, blocks)) ||
+            throw(ModelError("the numbers of lags of the BVAR statements could not be matched to the statements of the file"))
+        for (a, st) in zip(args, blocks)
+            st["nlags"] = parse(Int, a[2])
+            a[1] == "bvar_irf" && (st["identification"] = String(a[3]))
+        end
+    end
     side = joinpath(dirname(path), "surprise_overwrite.txt")
     if isfile(side)
         flags = [l == "1" for l in split(strip(read(side, String)), "\n"; keepempty=false)]
@@ -861,7 +905,8 @@ function _read_modfile_json_text(path)
     text = replace(text, r"(\"[\w.]*colormap\":\s*)([A-Za-z_]\w*)(?=\s*[,}])" => s"\1\"\2\"")
     text = replace(text, r"([:\[,]\s*)\.(\d)" => s"\g<1>0.\2")
     text = replace(text, r"([:\[,]\s*)0+(\d+)(?=\s*[,\]}])" => s"\1\2")
-    JSON.parse(text; dicttype=Dict{String,Any})
+    # a bare Inf inside a numeric option (sensitivity(threshold_redform = [0 Inf]))
+    JSON.parse(text; dicttype=Dict{String,Any}, allownan=true, inf="Inf")
 end
 
 orig_endo_nbr(m::Model) = Int(get_or(m.raw, "orig_endo_nbr", m.n_endo))
@@ -1220,12 +1265,9 @@ _accumulate_options!(m::Model, o) = (m.options["options_"] = merge(get(m.options
 
 """
 Statements of Dynare toolboxes that JDyn does not port, by the preprocessor's statement kind: (name in the .mod file, toolbox).
-Reaching one is an error, as for `bvar_density` (the MATLAB-code counterparts are in `TOOLBOX_CALLS`, src/matlab/session.jl).
+Reaching one is an error (the MATLAB-code counterparts are in `TOOLBOX_CALLS`, src/matlab/session.jl).
 """
 const TOOLBOX_STATEMENTS = Dict{String,Tuple{String,String}}(
-    "sensitivity" => ("sensitivity (dynare_sensitivity)", "global sensitivity analysis (GSA) toolbox"),
-    "irf_calibration" => ("irf_calibration", "global sensitivity analysis (GSA) toolbox, prior calibration"),
-    "moment_calibration" => ("moment_calibration", "global sensitivity analysis (GSA) toolbox, prior calibration"),
     "markov_switching" => ("markov_switching", "Markov-switching (MS-DSGE / MS-SBVAR) toolbox"))
 
 "One Dynare statement of the .mod file."
@@ -1327,13 +1369,17 @@ function _exec_statement!(m::Model, st)
         # run where it stands by dynare() (src/extended_path.jl); its options are written into options_.ep there
     elseif kind in ("estimation_data", "set_time")
         # the `data` command and set_time are read by dynare() where they stand (src/results.jl, src/results_estimation.jl)
+    elseif kind in ("irf_calibration", "moment_calibration")
+        # the restrictions of the blocks (src/gsa_restrictions.jl): declared where dynare() reaches them; the Julia API reads the file's
+    elseif kind in ("sensitivity", "dynare_sensitivity")
+        # run where it stands by dynare() (src/gsa_run.jl); the plain Model API cannot
+        (m.session !== nothing && m.session.on_command !== nothing) || push!(m.unhandled_statements, kind)
     elseif kind == "prior_posterior_function"
         # prior_function / posterior_function run where they stand under dynare() (src/estimation_internals.jl); the plain Model API cannot
         (m.session !== nothing && m.session.on_command !== nothing) || push!(m.unhandled_statements, kind)
-    elseif kind in ("bvar_density", "bvar_forecast")
-        # excluded by decision (Jacob, 9 Dec 2026): Dynare's +bvar toolbox is not ported, so the file is refused rather than run
-        # without its BVAR results (docs/ACCEPTANCE.md, "Excluded by decision"; pydyn refuses the same statements)
-        throw(ModelError("$kind is not supported: Dynare's BVAR toolbox (bvar_density, bvar_forecast) is not ported (excluded by decision)"))
+    elseif kind in ("bvar_density", "bvar_forecast", "bvar_irf")
+        # run where it stands by dynare() (src/bvar.jl); the plain Model API cannot
+        (m.session !== nothing && m.session.on_command !== nothing) || push!(m.unhandled_statements, kind)
     elseif haskey(TOOLBOX_STATEMENTS, kind)
         # Dynare toolboxes JDyn does not port (excluded by decision, Jacob 16 Dec 2026, as pydyn): the file is refused where it reaches
         # the statement rather than run without their results (docs/ACCEPTANCE.md, "Excluded by decision")

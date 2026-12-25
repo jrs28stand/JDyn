@@ -43,8 +43,6 @@ function _setup_occbin!(est::Estimation, overrides; obc=NamedTuple(), sim=Dict{S
         oc["likelihood.IVF_shock_observable_mapping"] = _ivf_mapping(est, oc)
         (any(!=(0), est.H0) || !isempty(est.groups.vn) || !isempty(est.groups.cn)) &&
             throw(EstimationError("IVF-filter: Measurement errors are not allowed with the inversion filter."))
-        length(oc["likelihood.IVF_shock_observable_mapping"]) == length(est.varobs) ||
-            throw(EstimationError("The IVF requires exactly as many shocks as observables."))
     end
     o["occbin"] = oc
     o["obc"] = st
@@ -58,13 +56,43 @@ _ivf_indices(m::Model, mp) = Int[x isa AbstractString ? _exo_index(m, x) : Int(x
 
 "IVF_shock_observable_mapping (dynare_estimation_init.m): by default the shocks with a non-zero calibrated variance."
 function _ivf_mapping(est::Estimation, oc)
-    m = est.model
     mp = oc["likelihood.IVF_shock_observable_mapping"]
-    zero_var = findall(diag(est.Sigma_e0) .== 0)
-    (mp === nothing || (mp isa AbstractArray && isempty(mp))) && return findall(diag(est.Sigma_e0) .!= 0)
-    idx = _ivf_indices(m, mp)
-    any(in(zero_var), idx) && throw(EstimationError("IVF-filter: an observable is mapped to a zero variance shock."))
-    idx
+    (mp isa AbstractArray && isempty(mp)) && (mp = nothing)
+    _ivf_shocks(est.model, diag(est.Sigma_e0) .!= 0, mp === nothing ? nothing : _ivf_indices(est.model, mp), est.varobs, EstimationError)
+end
+
+"""
+The inversion filter's shocks: `mapping`, or else every shock with a variance. The method needs exactly one shock with a variance for each observed variable, in both
+settings of `replicate_dynare_bugs` (Jacob, 25 December 2026; Dynare only prints a message and stops later with an unclear error): `err` otherwise.
+"""
+function _ivf_shocks(m::Model, has_variance::AbstractVector{Bool}, mapping, observed::AbstractVector{<:AbstractString}, err::Type)
+    have = findall(has_variance)
+    nobs = length(observed)
+    count_(k, what) = "$k $what" * (k == 1 ? "" : "s")
+    listed(ii) = isempty(ii) ? "none" : join(m.exo_names[ii], ", ")
+    if mapping !== nothing && !all(in(1:length(m.exo_names)), mapping)
+        throw(err("IVF_shock_observable_mapping: the numbers must be between 1 and $(length(m.exo_names)) (the exogenous variables)"))
+    end
+    head = "IVF-filter: the inversion filter needs exactly as many shocks with a non-zero variance as there are observed variables. Here: " *
+           "$(count_(length(have), "shock")) with a variance ($(listed(have))) and $(count_(nobs, "observed variable")) ($(join(observed, ", ")))"
+    if length(have) > nobs
+        extra = mapping === nothing ? Int[] : setdiff(have, mapping)
+        k = length(have) - nobs
+        which = isempty(extra) ? "; $k of these shocks $(k == 1 ? "is" : "are") in excess" : "; IVF_shock_observable_mapping leaves out $(listed(extra))"
+        throw(err("$head$which. Observe another variable, or set the variance of the extra shock to zero."))
+    end
+    length(have) < nobs && throw(err("$head. Observe fewer variables, or give another shock a variance."))
+    mapping === nothing && return have
+    zero_ = setdiff(mapping, have)
+    isempty(zero_) || throw(err("IVF-filter: an observable is mapped to a zero variance shock ($(listed(zero_)))."))
+    sort(mapping) == have || throw(err("$head; IVF_shock_observable_mapping must name each of these shocks once, one for each observed variable."))
+    Vector{Int}(mapping)
+end
+
+function _ivf_mapped_shocks(m::Model, oc, Sigma_e, observed)
+    mp = get(oc, "likelihood.IVF_shock_observable_mapping", nothing)
+    (mp isa AbstractArray && isempty(mp)) && (mp = nothing)
+    _ivf_shocks(m, diag(Sigma_e) .!= 0, mp === nothing ? nothing : _ivf_indices(m, mp), observed, SmootherError)
 end
 
 "OccBin options of an estimation (nothing for a model without occbin_constraints)."
@@ -280,6 +308,8 @@ function _occbin_smooth(m::Model, @nospecialize(data), kw::Dict{String,Any})
     occbin, live_obc = _split_obc_overrides(occbin)              # obc_* entries of the overrides (src/obc_filter.jl)
     oc = (est !== nothing && occbin === nothing && occbin_options(est) !== nothing) ? occbin_options(est) :
          occbin_filter_options(m, occbin; what="OccBin smoother")
+    # before the linear smoother, which would stop first with too few shocks
+    est === nothing && Bool(oc["smoother.inversion_filter"]) && !isempty(m.varobs) && _ivf_mapped_shocks(m, oc, m.Sigma_e, m.varobs)
     lin = _smooth_linear(m, data, merge(kw, Dict{String,Any}("estimation" => est)))
     oc["smoother.status"] === false && return lin                 # options_.occbin.smoother.status = false: DsgeSmoother alone
     for (k, v) in (("filter_covariance", lin.FilteredVariablesKStepAheadVariances),)
@@ -315,9 +345,7 @@ function _occbin_smooth(m::Model, @nospecialize(data), kw::Dict{String,Any})
         th = lin.theta === nothing ? est.x0 : lin.theta
         sm = _sim_occbin_smoother(est, th, m)
     elseif Bool(oc["smoother.inversion_filter"])
-        err = (est !== nothing && haskey(oc, "likelihood.IVF_shock_observable_mapping") && oc["likelihood.IVF_shock_observable_mapping"] !== nothing) ?
-              _ivf_indices(m, oc["likelihood.IVF_shock_observable_mapping"]) : findall(diag(lin.Sigma_e) .!= 0)
-        length(err) == length(obs) || throw(SmootherError("The IVF requires exactly as many shocks as observables."))
+        err = _ivf_mapped_shocks(m, oc, lin.Sigma_e, m.endo_names[obs])
         any(!iszero, lin.me_cov) && throw(SmootherError("IVF-filter: Measurement errors are not allowed with the inversion filter."))
         sol = if est !== nothing
             _obc_solver(est, ob)

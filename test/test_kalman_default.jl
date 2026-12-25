@@ -14,7 +14,7 @@ function textbook(Y, P, T, QQ, H, z, idx)
             K = P[:, zo]
             a += K * iFv; P -= K * (F \ K')
         end
-        a = T * a; P = T * P * T' + QQ; P = (P + P') / 2
+        a = T * a; P = T * P * T' + (ndims(QQ) == 3 ? QQ[:, :, t+1] : QQ); P = (P + P') / 2
     end
     lik
 end
@@ -34,5 +34,24 @@ end
         ref = Float64.(textbook(Y, P, T, QQ, H, z, idx))
         @test maximum(abs, l - ref) < 1e-9 * maximum(abs, ref)
         @test L ≈ sum(ref) rtol = 1e-11
+        # the univariate filter: the same likelihood, observation by observation
+        Z = zeros(p, n); for i in 1:p; Z[i, z[i]] = 1.0; end
+        kw = missing_ ? (data_index=idx, no_more_missing=21) : NamedTuple()
+        Lu, lu, terms = JDyn.univariate_kalman_filter(Y, zeros(n), P, T, QQ, diag(H), Z; riccati_tol=0.0, kw...)
+        @test maximum(abs, lu - ref) < 1e-9 * maximum(abs, ref)
+        @test Lu ≈ sum(ref) rtol = 1e-11
+        @test size(terms) == (periods, p) && vec(sum(terms; dims=2)) ≈ lu
+        # the constant gain once the covariance matrix has converged, and one covariance matrix of the shocks per period
+        root < 1 && @test JDyn.univariate_kalman_filter(Y, zeros(n), P, T, QQ, diag(H), Z; riccati_tol=1e-9, kw...)[1] ≈ sum(ref) rtol = 1e-7
+        QQt = cat((QQ .* (1 + 0.3sin(t)) for t in 1:periods+1)...; dims=3)
+        kt = missing_ ? (data_index=idx, no_more_missing=21) : NamedTuple()
+        @test JDyn.univariate_kalman_filter(Y, zeros(n), P, T, QQt, diag(H), Z; kt...)[1] ≈ sum(Float64.(textbook(Y, P, T, QQt, H, z, idx))) rtol = 1e-10
+        # rows of Z that combine states: the observations in other coordinates (a unit triangular change, no measurement error)
+        if !missing_ && root < 1
+            U = Matrix(UnitUpperTriangular(randn(rng, p, p)))
+            Y0 = Y .- 0.0
+            A = JDyn.univariate_kalman_filter(Y0, zeros(n), P + 0.1I, T, QQ, zeros(p), Z; riccati_tol=0.0)[1]
+            @test JDyn.univariate_kalman_filter(U * Y0, zeros(n), P + 0.1I, T, QQ, zeros(p), U * Z; riccati_tol=0.0)[1] ≈ A rtol = 1e-8
+        end
     end
 end

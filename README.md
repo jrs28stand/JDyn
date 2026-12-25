@@ -15,6 +15,9 @@ moments, plain and pruned), OccBin (simulation and IRFs, one and two constraints
 estimation (priors, Kalman likelihood, posterior mode with mode_compute 0, 3 (Octave's fminunc), 4, 5 (also with optim Hessian 0/2), 7 (Octave's fminsearch), 8, 9 (Dynare's cmaes.m, draw for draw with Octave's RNG), 2 (simulated annealing), 10 (simpsa; Dynare's multiple-contraction bug only under replicate_dynare_bugs), 101 (solvopt, numerical gradients) -- 2, 10 and 101 replay Dynare's .m calls one for one under Octave's RNG; additional_optimizer_steps, estimated_params_remove, the geweke / Raftery-Lewis options, MCMC_jumping_covariance, the ME variance decompositions and the prior_function / posterior_function statements are supported; 1 is refused, Metropolis-Hastings) are implemented and checked
 against Dynare 7.2; the Kalman smoother and shock decompositions are not yet. See [docs/STATUS.md](docs/STATUS.md).
 
+Also ported from Dynare's toolboxes: Bayesian VARs a la Sims ([docs/BVAR.md](docs/BVAR.md)) and global sensitivity analysis with the
+`irf_calibration` / `moment_calibration` blocks ([docs/GSA.md](docs/GSA.md)).
+
 ## How it works
 
 1. The Dynare 7.2 preprocessor (C++) reads the `.mod` file and writes JSON (symbols, statements) plus Julia
@@ -1295,12 +1298,181 @@ Where Dynare 7.2 has what looks like a bug, JDyn gives the corrected result by d
 - **Evidence**: test/test_bugs4.jl (both settings; replicated NaN as Octave). Same id as pydyn; approved by Jacob, 23 Dec 2026.
 - **Switch**: `replicate_dynare_bugs=true` reproduces Dynare; `false` (the default) corrects it.
 
+<a id="dynare-bug-nanmean-row-vector"></a>
+### `nanmean-row-vector`: nanmean of a row vector does nothing under Octave
+
+- **Dynare 7.2** (matlab/dseries/src/utilities/missing/nanmean/nanmean.m): without a dimension, the nanmean.m that Dynare uses under Octave averages down the columns of a row vector too and returns it unchanged: `nanmean([1 NaN 3])` gives `[1 NaN 3]`, and `demean` of a row vector gives zeros.
+- **JDyn by default**: averages along the row (2 in the example).
+- **Evidence**: test/test_rulings5.jl (both settings). Same id as pydyn; approved by Jacob, 25 Dec 2026.
+- **Switch**: `replicate_dynare_bugs=true` reproduces Dynare; `false` (the default) corrects it.
+
+<a id="dynare-bug-get-irf-without-list"></a>
+### `get-irf-without-list`: get_irf without a list of variables looks up the wrong fields
+
+- **Dynare 7.2** (matlab/accessors/get_irf.m): get_irf.m takes the variables' names from the first fields of oo_.irfs instead of the fields of the shock asked for: unless the shock is the first one, it stops ("invalid use of undefined value") or returns other variables.
+- **JDyn by default**: takes the fields of the shock.
+- **Evidence**: test/test_rulings5.jl (both settings). Same id as pydyn; approved by Jacob, 25 Dec 2026.
+- **Switch**: `replicate_dynare_bugs=true` reproduces Dynare; `false` (the default) corrects it.
+
+<a id="dynare-bug-ident-spectrum-rank-rounding"></a>
+### `ident-spectrum-rank-rounding`: Identification: the spectrum criterion counts rounding error as identified parameters
+
+- **Dynare 7.2** (+identification/get_jacobians.m, checks.m, checks_via_subsets.m): the rank is taken from the sum over the frequencies of dO'dO; the sum's rounding error is above the tolerance, so parameters that are not identified can count as identified. With one white-noise observable, where the rank is 1, Dynare says 3.
+- **JDyn by default**: takes the rank and the null space from the derivatives at all the frequencies below each other, whose rounding error the tolerance does cover (a warning where the rank differs).
+- **Evidence**: test/test_rulings5.jl, test/test_identification.jl. Same id as pydyn; approved by Jacob, 25 Dec 2026.
+- **Switch**: `replicate_dynare_bugs=true` reproduces Dynare; `false` (the default) corrects it.
+
+<a id="dynare-bug-ident-prior-mc-one-observable"></a>
+### `ident-prior-mc-one-observable`: identification(prior_mc) with one observed variable stops
+
+- **Dynare 7.2** (+identification/analysis.m): the first analysis raises `ar` until there are as many moments as parameters, the draws are computed with the `ar` of the options, and the run stops with "MOMENTS(4): out of bound 3".
+- **JDyn by default**: computes the draws with the `ar` of the first analysis.
+- **Evidence**: test/test_rulings5.jl (both settings; equal to a run that asks for that `ar`). Same id as pydyn; approved by Jacob, 25 Dec 2026.
+- **Switch**: `replicate_dynare_bugs=true` reproduces Dynare; `false` (the default) corrects it.
+
+<a id="dynare-bug-ident-prior-mc-one-row-norm"></a>
+### `ident-prior-mc-one-row-norm`: identification(prior_mc): sensitivity of a single row of derivatives
+
+- **Dynare 7.2** (+identification/vnorm.m, +identification/run.m (lines 826 to 835)): vnorm.m of a matrix with one row is the norm over all the parameters, so with one non-zero row of derivatives every parameter gets the same number before scaling (1.4 times too large in the example examined).
+- **JDyn by default**: one number for each parameter.
+- **Evidence**: test/test_rulings5.jl (both settings). Same id as pydyn; approved by Jacob, 25 Dec 2026.
+<a id="dynare-bug-gsa-fit-at-mode-mixes-series"></a>
+### `gsa-fit-at-mode-mixes-series`: sensitivity(rmse=1): with two or more observed series the fit at the mode or posterior mean mixes series and dates
+
+- **Dynare 7.2** (+gsa/monte_carlo_filtering.m): monte_carlo_filtering.m reshapes the one-step-ahead forecasts (series x time) to (time x series) without a transpose.
+- **JDyn by default**: transposes them.
+- **Evidence**: test/test_gsa.jl.
+- **Switch**: `replicate_dynare_bugs=true` reproduces Dynare; `false` (the default) corrects it.
+
+<a id="dynare-bug-gsa-first-likelihood-data"></a>
+### `gsa-first-likelihood-data`: a later sensitivity command with other data computes the posterior kernel at the draws with the first data set
+
+- **Dynare 7.2** (estimation/evaluate_likelihood.m): evaluate_likelihood.m keeps the data set it read first (persistent dataset_).
+- **JDyn by default**: uses the data of the command.
+- **Evidence**: test/test_gsa.jl.
+- **Switch**: `replicate_dynare_bugs=true` reproduces Dynare; `false` (the default) corrects it.
+
+<a id="dynare-bug-gsa-loglinear-r2-levels"></a>
+### `gsa-loglinear-r2-levels`: sensitivity with loglinear: the R2 centres the logged series with the steady state in levels
+
+- **Dynare 7.2** (+gsa/monte_carlo_filtering.m): the filtered series are in logs and the steady state subtracted from them is in levels.
+- **JDyn by default**: subtracts the log of the steady state.
+- **Evidence**: test/test_gsa.jl.
+- **Switch**: `replicate_dynare_bugs=true` reproduces Dynare; `false` (the default) corrects it.
+
+<a id="dynare-bug-gsa-screening-tex-names"></a>
+### `gsa-screening-tex-names`: the Morris screening charts with TeX names label the bars with the names of other parameters
+
+- **Dynare 7.2** (+gsa/reduced_form_screening.m): reduced_form_screening.m gives get_the_name the number of the parameter in M_.params instead of its position among the estimated parameters.
+- **JDyn by default**: labels each bar with its own parameter.
+- **Evidence**: test/test_gsa.jl.
+- **Switch**: `replicate_dynare_bugs=true` reproduces Dynare; `false` (the default) corrects it.
+
+<a id="dynare-bug-gsa-single-series-first-parameter"></a>
+### `gsa-single-series-first-parameter`: with one observed series the RMSE trade-off figure shows the first parameter instead of the significant ones
+
+- **Dynare 7.2** (+gsa/monte_carlo_filtering.m): squeeze(PPV(iy,:,:)) is a column then, so any() gives one value and find() gives 1.
+- **JDyn by default**: shows the significant parameters.
+- **Evidence**: test/test_gsa.jl.
+- **Switch**: `replicate_dynare_bugs=true` reproduces Dynare; `false` (the default) corrects it.
+
+<a id="dynare-bug-gsa-reduced-form-needs-tex"></a>
+### `gsa-reduced-form-needs-tex`: reduced-form mapping with a threshold, and the screening of reduced-form coefficients, stop unless options_.TeX = 1
+
+- **Dynare 7.2** (+gsa/run.m, reduced_form_mapping.m, reduced_form_screening.m): run.m fills the TeX names of namendo, namexo and namlagendo only with options_.TeX, and both analyses read them always.
+- **JDyn by default**: runs without options_.TeX.
+- **Evidence**: test/test_gsa.jl.
+- **Switch**: `replicate_dynare_bugs=true` reproduces Dynare; `false` (the default) corrects it.
+
+<a id="dynare-bug-gsa-likelihood-only-stops"></a>
+### `gsa-likelihood-only-stops`: sensitivity(rmse=1, lik_only=1) stops with "'r2_MC' undefined"
+
+- **Dynare 7.2** (+gsa/monte_carlo_filtering.m): monte_carlo_filtering.m plots r2_MC whatever lik_only is, and computes it only without it.
+- **JDyn by default**: does the likelihood filtering and goes on.
+- **Evidence**: test/test_gsa.jl.
+- **Switch**: `replicate_dynare_bugs=true` reproduces Dynare; `false` (the default) corrects it.
+
+<a id="dynare-bug-gsa-screening-prior-file"></a>
+### `gsa-screening-prior-file`: Morris screening with neighborhood_width stops: it reads <fname>_prior.mat, the sample is in <fname>_mc.mat
+
+- **Dynare 7.2** (+gsa/reduced_form_screening.m): reduced_form_screening.m loads the prior sample whatever sample was made.
+- **JDyn by default**: reads the sample that was made.
+- **Evidence**: test/test_gsa.jl.
+- **Switch**: `replicate_dynare_bugs=true` reproduces Dynare; `false` (the default) corrects it.
+
+<a id="dynare-bug-bvar-irf-impact-not-transposed"></a>
+### `bvar-irf-impact-not-transposed`: bvar_irf with Cholesky identification: the responses after impact are wrong
+
+- **Dynare 7.2** (+bvar/irf.m): irf.m carries the rows of its first response forward but starts from the lower Cholesky factor itself, whose columns are the shocks: all responses after the first period are not those of the identified shocks.
+- **JDyn by default**: starts from the transpose, so that the responses are the companion matrix applied to the impact of each shock (SquareRoot is symmetric and not affected).
+- **Evidence**: test/test_bvar.jl (both settings).
+- **Switch**: `replicate_dynare_bugs=true` reproduces Dynare; `false` (the default) corrects it.
+
+<a id="dynare-bug-bvar-irf-fields-swapped"></a>
+### `bvar-irf-fields-swapped`: oo_.bvar.irf holds the responses under swapped names
+
+- **Dynare 7.2** (+bvar/irf.m): oo_.bvar.irf.<stat>.<variable>.<shock> holds the response of the variable <shock> to the shock in equation <variable> (the figures are right).
+- **JDyn by default**: stores the response of <variable> to <shock> (at impact Dynare's two mistakes cancel, so this belongs with bvar-irf-impact-not-transposed).
+- **Evidence**: test/test_bvar.jl (both settings).
+- **Switch**: `replicate_dynare_bugs=true` reproduces Dynare; `false` (the default) corrects it.
+
+<a id="dynare-bug-bvar-prefilter-realized-values"></a>
+### `bvar-prefilter-realized-values`: bvar_forecast with prefilter: the RMSE compares demeaned forecasts with data in levels
+
+- **Dynare 7.2** (+bvar/toolbox.m, +bvar/forecast.m): toolbox.m demeans the sample but leaves the data after it in levels, so the RMSE is wrong.
+- **JDyn by default**: takes the same mean off both (also in forecast_data.realized_val of bvar.toolbox).
+- **Evidence**: test/test_bvar.jl (both settings).
+- **Switch**: `replicate_dynare_bugs=true` reproduces Dynare; `false` (the default) corrects it.
+
+<a id="dynare-bug-bvar-one-draw-too-many"></a>
+### `bvar-one-draw-too-many`: bvar_forecast makes bvar_replic + 1 draws
+
+- **Dynare 7.2** (+bvar/forecast.m): makes bvar_replic + 1 draws and picks the bounds of the band as if there were bvar_replic.
+- **JDyn by default**: makes bvar_replic draws.
+- **Evidence**: test/test_bvar.jl (both settings).
+- **Switch**: `replicate_dynare_bugs=true` reproduces Dynare; `false` (the default) corrects it.
+
+<a id="dynare-bug-bvar-explosive-share-percent"></a>
+### `bvar-explosive-share-percent`: bvar_forecast: the share of explosive draws is a fraction called percent
+
+- **Dynare 7.2** (+bvar/forecast.m): prints the fraction of explosive draws (0.125) and calls it percent.
+- **JDyn by default**: prints the percentage.
+- **Evidence**: test/test_bvar.jl (both settings).
+- **Switch**: `replicate_dynare_bugs=true` reproduces Dynare; `false` (the default) corrects it.
+
+<a id="dynare-bug-bvar-one-period-forecast"></a>
+### `bvar-one-period-forecast`: bvar_forecast with forecast = 1 returns every draw as mean, median and variance
+
+- **Dynare 7.2** (+bvar/forecast.m): squeeze of a one-period array is a column, so Mean and Median (with shocks) and Var hold one number per draw.
+- **JDyn by default**: takes them over the draws.
+- **Evidence**: test/test_bvar.jl (both settings).
+- **Switch**: `replicate_dynare_bugs=true` reproduces Dynare; `false` (the default) corrects it.
+
+<a id="dynare-bug-bvar-first-obs-needed"></a>
+### `bvar-first-obs-needed`: Every BVAR command stops unless first_obs is given
+
+- **Dynare 7.2** (+bvar/toolbox.m): the default of options_.first_obs is NaN and the command stops in dataset(nan,_).
+- **JDyn by default**: starts at the first observation.
+- **Evidence**: test/test_bvar.jl (both settings).
+- **Switch**: `replicate_dynare_bugs=true` reproduces Dynare; `false` (the default) corrects it.
+
+<a id="dynare-bug-bvar-one-dummy-block"></a>
+### `bvar-one-dummy-block`: A BVAR with one variable, one lag and bvar_prior_omega=0 stops
+
+- **Dynare 7.2** (+bvar/toolbox.m): varprior stops on the size of its single block of dummy observations (dimy(3): out of bound).
+- **JDyn by default**: runs.
+- **Evidence**: test/test_bvar.jl (both settings).
+- **Switch**: `replicate_dynare_bugs=true` reproduces Dynare; `false` (the default) corrects it.
+
 ### Where Dynare 7.2 stops and JDyn runs
 
 Dynare 7.2 stops with an error on these valid inputs. JDyn runs them, with either setting of `replicate_dynare_bugs`.
 
 | Id | What Dynare does | Where |
 |---|---|---|
+| `particle-zero-variance-shock` | estimation with the `sis` particle filter when a shock has no variance: the filter calls chol on the covariance matrix of all shocks, and Dynare stops with an error. JDyn accepts it. | nonlinear-filters/sequential_importance_particle_filter.m |
+| `ident-one-endogenous` | `identification` of a model with one endogenous variable stops. | +identification/analysis.m, run.m |
+| `ident-prior-mc-one-row-stop` | `identification(prior_mc=...)` of such a model stops at a second place, where one non-zero row of derivatives is stored. | +identification/run.m |
 | `allow-nonfinite-after-failed-step` | `perfect_foresight_solver` with `options_.simul.allow_nonfinite_values` and a Newton step that gives NaN or Inf (without `noprint`): sim1.m hands display_critical_variables the step with periods in rows, and Dynare stops with "endo_names(4): out of bound 3". | perfect-foresight-models/sim1.m:169, display_critical_variables.m |
 | `forecast-missing-state-var` | `forecast` at order 1 after a `stoch_simul` with k_order_solver or aim_solver: these solvers leave no oo_.dr.state_var, and the forecast stops with "structure has no member 'state_var'". | +forecasts/stochastic_classical.m:66 |
 | `forecast-linear-order2` | `forecast` after a `stoch_simul` without order=1 in a `model(linear)`: stoch_simul solves at order 1 but options_.order is 2 again afterwards, and the forecast stops with "structure has no member 'ghs2'". | stochastic_solver/stoch_simul.m, +forecasts/stochastic_classical.m:58, stochastic_solver/simult_.m:81 |

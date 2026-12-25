@@ -626,3 +626,49 @@ function obj_assign(I, cur::MMap, chain, i, value, sc)
     length(args) == 1 || merr("containers.Map: only '()' indexing with exactly one key is supported")
     _map_store!(cur, args[1], value)
 end
+
+# Two of Dynare's functions with a registered bug.
+_host_replicates(I) = (m = I.host.model; m isa Model && _model_replicate_bugs(m))
+
+"nanmean.m of the dseries toolbox, which Dynare uses under Octave: for a row vector it averages down the columns (bug `nanmean-row-vector`)."
+BUILTINS["nanmean"] = function (I, a, nout)
+    _nargs(a, 1, 2, "nanmean")
+    a[1] isa Union{AbstractString,Cell,MStruct} && _unsup("nanmean of this kind of argument")
+    ndims(arr(a[1])) > 2 && merr("This function is not implemented for arrays with dimension greater than two!")
+    x = farr(a[1])
+    dim = if length(a) == 2
+        d = farr(a[2])
+        length(d) == 1 && isnan(d[1]) ? 0 : length(d) == 1 && d[1] == 1 ? 1 : 2
+    elseif size(x, 1) == 1 && size(x, 2) > 1
+        dynare_bug("nanmean-row-vector", _host_replicates(I)) ? 1 : 2
+    else
+        length(x) == 1 || isempty(x) ? 0 : 1
+    end
+    dim == 0 && return ret(copy(x))
+    avg(v) = (c = filter(!isnan, v); isempty(c) ? NaN : _ssum(c) / length(c))
+    dim == 1 ? ret(reshape(Float64[avg(view(x, :, j)) for j in axes(x, 2)], 1, :)) : ret(reshape(Float64[avg(view(x, i, :)) for i in axes(x, 1)], :, 1))
+end
+
+"""
+get_irf.m, which without a list of variables takes their names from the first fields of oo_.irfs instead of the fields of the shock asked for (bug
+`get-irf-without-list`): with them the shipped file does what was meant.
+"""
+BUILTINS["get_irf"] = function (I, a, nout)
+    if length(a) == 1 && a[1] isa AbstractString && I.host.model isa Model
+        oo = I.host.oo.results
+        r = oo isa MStruct && haskey(oo, "irfs") ? oo["irfs"] : nothing
+        if r isa MStruct
+            fields, tail = String[String(k) for k in keys(r)], "_" * a[1]
+            own = filter(f -> endswith(f, tail), fields)
+            names = String[chop(f; tail=length(tail)) for f in own]
+            filter!(in(I.host.model.endo_names), names)              # not the fields of a shock whose name ends in _<shock>
+            if !isempty(names) && fields[1:length(own)] != [n * tail for n in names] && !dynare_bug("get-irf-without-list", _host_replicates(I))
+                a = Any[a[1]; names]
+            end
+        end
+    end
+    u = unit(I, "get_irf")
+    u isa ParseError && throw(Unsupported("Dynare's get_irf.m cannot be parsed: $(u.msg)", "syntax"))
+    call_user(I, u.main, u.funcs, a, nout)
+end
+
