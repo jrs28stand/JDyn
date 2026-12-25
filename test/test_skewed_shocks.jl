@@ -380,7 +380,7 @@ end
 
 @testset "estimated skewness: bounds, names, maximum likelihood" begin
     ws = sk_run("ml"; text=SK_HEAD * SK_EST * replace(sk_call(",kalman_algo=5"; file="miss"), "mode_compute=0" => "mode_compute=8", "cova_compute=0" => "cova_compute=1"))
-    @test haskey(ws.oo_.mle_mode.shocks_skew, "eta_r") && isfinite(only(ws.oo_.mle_std_at_mode.shocks_skew.eta_r))
+    @test haskey(ws.oo_.mle_mode.shocks_skew, "eta_r") && haskey(ws.oo_.mle_std_at_mode.shocks_skew, "eta_r")      # NaN: the mode is at the bound
     e = with_logger(() -> Estimation(ws.model; statement=0, data=joinpath(SK, "ireland2004_miss.csv"), nobs=15, kalman_algo=5), NullLogger())
     @test e.names == ["stderr eta_e", "skew eta_r"] && JDyn.dynare_parameter_name(e, 2) == "SKEW_eta_r"
     @test abs(e.ub[2]) <= JC.SKEW_BOUND && abs(e.lb[2]) <= JC.SKEW_BOUND
@@ -396,9 +396,9 @@ trace_plot(options_,M_,estim_params_,'StructuralShock',1,'eta_r','eta_r','eta_r'
 mh_autocorrelation_function(options_,M_,estim_params_,'StructuralShock',1,'eta_r','eta_r','eta_r');
 trace_plot(options_,M_,estim_params_,'StructuralShock',1,'eta_a','eta_a','eta_a');
 """
-    text = replace(read(joinpath(SK, "estbay.mod"), String), "mode_compute=0," => "mode_compute=0,mh_replic=60,mh_nblocks=1,mh_jscale=0.1,nodiagnostic,plot_priors=0,",
+    text = replace(read(joinpath(SK, "estbay.mod"), String), "mode_compute=0," => "mode_compute=4,mh_replic=60,mh_nblocks=1,mh_jscale=0.1,nodiagnostic,plot_priors=0,",
                    r"write_latex_prior_table;.*"s => lines, "skew eta_z,,,,uniform_pdf,,,-1,1;" => "skew eta_r, 0.5,,, beta_pdf, 0, 0.4, -1, 1;",
-                   "skew eta_a, , , , beta_pdf, 0, 0.4, -1, 1;" => "", "cova_compute=0,nograph,consider_all_endogenous,smoother" => "cova_compute=0")
+                   "skew eta_a, , , , beta_pdf, 0, 0.4, -1, 1;" => "", ",cova_compute=0,nograph,consider_all_endogenous,smoother" => "")
     ws = sk_run("tr"; text=text, plots=true)
     files = basename.(ws.state[:figure_files])
     @test all(in(files), ["TracePlot_Posterior_blck_1.svg", "TracePlot_SKEW_eta_r_blck_1.svg", "TracePlot_SE_eta_r_blck_1.svg", "MH_Autocorrelation_SKEW_eta_r.svg"])

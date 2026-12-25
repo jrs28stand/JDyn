@@ -1445,7 +1445,7 @@ function _dynare(modfile::AbstractString, @nospecialize(output), @nospecialize(s
     h = ws.M_.endo_histval
     h_x = get(ws.M_, "exo_histval", nothing)
     osr_s = get(ws.M_, "osr", nothing)                         # M_.osr (param_names, param_indices) as the osr statement left it: a driver script reads it
-    kept = [k => ws.M_[k] for k in keys(ws.M_) if startswith(k, "matched_")]
+    kept = [k => ws.M_[k] for k in keys(ws.M_) if startswith(k, "matched_") || k == "csn"]
     fresh = build_M(m)
     empty!(ws.M_._keys); empty!(ws.M_._vals)
     for k in keys(fresh)
