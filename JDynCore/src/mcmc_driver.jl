@@ -106,9 +106,10 @@ the chains in one thread.
 """
 function _chain_threads(est::Estimation, nblocks::Int, replic::Int)
     (nblocks < 2 || replic < 1 || octave_exact() || get(ENV, "JDYN_PARALLEL", "1") == "0") && return 1
+    Threads.nthreads() < 2 && nblocks * replic < 20_000 && return 1
     isempty(parallel_objections(est)) || return 1
     if Threads.nthreads() < 2
-        nblocks * replic >= 20_000 && Sys.CPU_THREADS > 1 &&
+        Sys.CPU_THREADS > 1 &&
             @info "The $nblocks chains run one after the other, because Julia was started with one thread. Started with `julia -t auto` (or JULIA_NUM_THREADS=auto) they run side by side, with the same draws."
         return 1
     end
@@ -145,7 +146,7 @@ end
 `f(e, k)` for the draws `k = 1:n` that do not depend on each other and draw no random numbers, in the threads that `_chain_threads` allows; `e` is
 `est` or a thread's own copy of it. An error is that of the first draw that fails.
 """
-function _each_draw(f, est::Estimation, n::Int)
+function _each_draw(@nospecialize(f), est::Estimation, n::Int)
     threads = n >= 50 ? _chain_threads(est, n, 1) : 1
     if threads < 2
         for k in 1:n; f(est, k); end

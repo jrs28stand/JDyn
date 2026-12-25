@@ -42,15 +42,15 @@ const DYNARE_TOLF = eps(Float64)^(1 / 3)
 _initval_vector(m::Model) = Float64[get(m.initval, v, 0.0) for v in m.endo_names]
 
 """
-Evaluate the `steady_state_model` block: compiled (the preprocessor's Julia `steady_state!`) when it
-only uses model symbols and Julia-known functions, otherwise interpreted. May update parameters
+Evaluate the `steady_state_model` block: interpreted, or compiled (the preprocessor's Julia `steady_state!`) after many calls
+(`_ssm_switch!`) when it only uses model symbols and Julia-known functions. May update parameters
 (returns copies). As in Dynare, variables the block does not set keep their initval (default 0).
 """
 function _from_steady_state_model(m::Model, params::Vector{Float64}, x::Vector{Float64})
     p0 = params
     params = copy(params)
     y = _initval_vector(m)
-    if m.ssm_compiled_ok && m.fns.steady_state !== nothing && !_ssm_multi_output(m) && (!_ssm_assigns_params(m) || _ssm_switch!(m, p0, x))
+    if m.ssm_compiled_ok && m.fns.steady_state !== nothing && !_ssm_multi_output(m) && _ssm_switch!(m, p0, x)
         try
             Base.invokelatest(m.fns.steady_state, y, copy(x), params)
             return y, params
@@ -70,13 +70,9 @@ function _from_steady_state_model(m::Model, params::Vector{Float64}, x::Vector{F
     _from_steady_state_model_interpreted(m, params, x, y)
 end
 
-_ssm_assigns_params(m::Model) = get!(m.cache, :ssm_params) do
-    any(lhs -> (lhs isa String ? haskey(m.ip, lhs) : any(n -> haskey(m.ip, n), lhs)), first.(m.steady_state_model))
-end
-const SSM_CALLS = Ref(300)
+const SSM_CALLS = Ref(2_000)
 """
-A block that sets parameters is interpreted (compiling its function would cost the first call more than it saves) until it has run `SSM_CALLS[]` times,
-in an estimation say. Then the compiled function takes over, if it gives the interpreter's numbers bit for bit at this point.
+The block is interpreted (10 to 100 microseconds; compiling its function takes 50 ms) until it has run `SSM_CALLS[]` times, in an estimation say. Then the compiled function takes over, if it gives the interpreter's numbers bit for bit at this point.
 """
 function _ssm_switch!(m::Model, params, x)
     n = get(m.cache, :ssm_calls, 0)::Int

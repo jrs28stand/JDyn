@@ -149,6 +149,40 @@ Base.Experimental.@compiler_options compile=min optimize=0 infer=false
 end
 
 """
+Up to `_BC_CHUNK` statements of a block function. They run on the register machine of tape.jl (the same operations in the same order) until they have run
+`TAPE_CALLS[]` times and are compiled then: compiling takes 30 ms a chunk, and a model can have hundreds of blocks.
+"""
+mutable struct _BlockChunk
+    g1only::Bool
+    ex::Expr
+    into::Module
+    tape::Union{Nothing,Tape}
+    g1out::Bool                    # the tape's output is g1_v (otherwise residual)
+    calls::Int
+    native::Union{Nothing,Function}
+end
+function _BlockChunk(g1only::Bool, body::Vector{Any}, real::Bool)
+    ex = Expr(:function, Expr(:tuple, :y, :x, :params, :steady_state, :T, :residual, :g1_v),          # fixed signature: concretely typed calls
+              Expr(:block, Expr(:inbounds, true), body..., Expr(:inbounds, :pop), nothing))
+    t = real ? _tape_assignments(body) : nothing
+    _BlockChunk(g1only, ex, real ? _BlockCode : _BlockCodeComplex, t === nothing ? nothing : t[1], t !== nothing && t[2] === :g1_v, 0, nothing)
+end
+_block_native!(f::_BlockChunk) = f.native === nothing ? (f.native = Core.eval(f.into, f.ex)::Function) : f.native::Function
+function _run_chunk!(f::_BlockChunk, y::_TV, x::_TV, p::_TV, ss::_TV, T::_TV, residual::_TV, g1_v::_TV)
+    t = f.tape
+    if t === nothing || (f.calls += 1) > TAPE_CALLS[]
+        Base.invokelatest(_block_native!(f), y, x, p, ss, T, residual, g1_v)
+        return nothing
+    end
+    out = f.g1out ? g1_v : residual
+    regs = zeros(t.nreg)
+    GC.@preserve regs t T out y x p ss begin
+        _run_tape!(t, (pointer(regs), pointer(t.consts), pointer(T), pointer(out), pointer(y), pointer(x), pointer(p), pointer(ss)))
+    end
+    nothing
+end
+
+"""
 Build the Julia function of the parsed `FuncDef` `fd` (a block function; `rowval`, `colval` its sparse pattern). Throws `_BCFail`. The
 function takes `(y, x, params, ss, T, want_g1; cplx=false)` and returns `(y, T, residual, g1)`, `nothing` when an argument is too short for
 the literal indices, or throws (a complex result: `_pow` refuses it, `log` and `sqrt` of a negative number throw a DomainError). With
@@ -173,7 +207,6 @@ function _bc_build(fd, rowval::Vector{Int}, colval::Vector{Int})
     sparse_item = findfirst(it -> it[1] === :sparse, items)
     argsyms = [Symbol(x) for x in arrnames]
     all(k -> k in (:residual, :g1_v), keys(c.sizes)) || throw(_BCFail("local vectors $(collect(keys(c.sizes)))"))
-    allsyms = [:y, :x, :params, :steady_state, :T, :residual, :g1_v]          # fixed signature: concretely typed calls
     # the code of the statements, in chunks (the compile time of one huge function is superlinear)
     function chunk_functions(items, into::Module)
         chunks = Any[]
@@ -189,10 +222,9 @@ function _bc_build(fd, rowval::Vector{Int}, colval::Vector{Int})
         end
         isempty(cur) || push!(chunks, (in_g1, cur))
         # no bounds checks: the wrapper has compared the length of every argument with the largest index, and the locals have the declared size
-        Tuple{Bool,Any}[(g1, Core.eval(into, Expr(:function, Expr(:tuple, allsyms...), Expr(:block, Expr(:inbounds, true), body..., Expr(:inbounds, :pop), nothing))))
-         for (g1, body) in chunks]
+        _BlockChunk[_BlockChunk(g1, body, into === _BlockCode) for (g1, body) in chunks]
     end
-    chunkfns = chunk_functions(items, _BlockCode)
+    chunkfns = chunk_functions(items, _BlockCode)::Vector{_BlockChunk}
     cchunkfns = Ref{Any}(nothing)                      # the complex variant, built on first use
     # g1: the template of the sparse pattern
     template = nothing
@@ -233,9 +265,10 @@ function _bc_build(fd, rowval::Vector{Int}, colval::Vector{Int})
         else
             fns = chunkfns
         end
-        for (g1only, f) in fns
-            g1only && !want_g1 && continue
-            Base.invokelatest(f, yv, xv, pv, sv, Tv, rv0, gv0)
+        for f in fns
+            f.g1only && !want_g1 && continue
+            cplx ? Base.invokelatest(_block_native!(f), yv, xv, pv, sv, Tv, rv0, gv0) :
+                _run_chunk!(f, yv::Vector{Float64}, xv::Vector{Float64}, pv::Vector{Float64}, sv::Vector{Float64}, Tv::Vector{Float64}, rv0::Vector{Float64}, gv0::Vector{Float64})
         end
         real(v) = cplx ? Float64[x isa _OC ? NaN : Float64(x) for x in v] : v          # cmplxToReal: a complex element is NaN
         yv, Tv = real(yv), real(Tv)

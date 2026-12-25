@@ -107,3 +107,31 @@ end
         JT.TAPE_CALLS[] = old
     end
 end
+
+@testset "block functions on the register machine" begin
+    # statements as block_compile.jl translates them; the same bits as the compiled function, in both kinds of chunk
+    r(s, i) = Expr(:ref, s, i)
+    G(n) = GlobalRef(JT, n)
+    ex1 = Any[:(T[1] = $(Expr(:call, G(:_pow), r(:y, 2), r(:params, 1)))), :(y[3] = $(Expr(:call, G(:_mexp), :(T[1] * x[1] - 2.0)))),
+              :(residual[1] = y[3] - (-(steady_state[1])) / 3.0), :(residual[2] = 1.5)]
+    ex2 = Any[:(T[2] = $(Expr(:call, G(:_bf_get_power_deriv), r(:y, 2), r(:params, 1), 1))), :(g1_v[1] = T[2] * T[1]), :(g1_v[2] = $(Expr(:call, G(:_mlog), r(:y, 2))))]
+    run(calls) = begin
+        old = JT.TAPE_CALLS[]; JT.TAPE_CALLS[] = calls
+        try
+            y, T, res, g = [0.3, 1.7, 0.0], zeros(2), fill(NaN, 2), fill(NaN, 2)
+            for (g1, b) in ((false, ex1), (true, ex2))
+                c = JT._BlockChunk(g1, b, true)
+                @test c.tape !== nothing && c.g1out == g1
+                JT._run_chunk!(c, y, [0.11], [0.37], [2.2], T, res, g)
+                @test (c.native === nothing) == (calls > 0)
+            end
+            vcat(y, T, res, g)
+        finally
+            JT.TAPE_CALLS[] = old
+        end
+    end
+    @test run(100) == run(0)
+    c = JT._BlockChunk(false, Any[:(residual[1] = $(Expr(:call, G(:_pow), r(:y, 1), 0.5)))], true)
+    @test_throws JT.Unsupported JT._run_chunk!(c, [-1.0], Float64[], Float64[], Float64[], Float64[], [0.0], Float64[])         # complex: refused as in compiled code
+    @test JT._BlockChunk(false, Any[:(residual[1] = 1.0), :(g1_v[1] = 2.0)], true).tape === nothing                                # both outputs: compiled
+end

@@ -25,7 +25,8 @@ module _TapeFns end
 const _TAPE_OPS = Dict{Tuple{Symbol,Int},Int32}((:+, 2) => 1, (:-, 2) => 2, (:*, 2) => 3, (:/, 2) => 4, (:^, 2) => 5, (:-, 1) => 6, (:exp, 1) => 7, (:log, 1) => 8,
     (:sqrt, 1) => 9, (:get_power_deriv, 3) => 10, (:abs, 1) => 11, (:max, 2) => 12, (:min, 2) => 13, (:normcdf, 1) => 14, (:normcdf, 3) => 15, (:normpdf, 1) => 16,
     (:normpdf, 3) => 17, (:erf, 1) => 18, (:erfc, 1) => 19, (:ln, 1) => 8, (:cbrt, 1) => 20, (:sin, 1) => 21, (:cos, 1) => 22, (:tan, 1) => 23, (:asin, 1) => 24,
-    (:acos, 1) => 25, (:atan, 1) => 26, (:sinh, 1) => 27, (:cosh, 1) => 28, (:tanh, 1) => 29, (:asinh, 1) => 30, (:acosh, 1) => 31, (:atanh, 1) => 32)
+    (:acos, 1) => 25, (:atan, 1) => 26, (:sinh, 1) => 27, (:cosh, 1) => 28, (:tanh, 1) => 29, (:asinh, 1) => 30, (:acosh, 1) => 31, (:atanh, 1) => 32,
+    (:_mexp, 1) => 7, (:_mlog, 1) => 8, (:_pow, 2) => 33, (:_bf_get_power_deriv, 3) => 34)          # the block functions' names (block_compile.jl)
 const _TAPE_MOV = Int32(0)
 
 struct _NoTape <: Exception end
@@ -88,8 +89,9 @@ function _tape_value!(b::_TapeBuilder, @nospecialize(ex), d::Int)::Union{Int,Flo
         length(A) == 1 || throw(_NoTape())
         return _tape_value!(b, A[1], d)
     end
-    ex.head === :call && ex.args[1] isa Symbol || throw(_NoTape())
-    f, n = ex.args[1]::Symbol, length(ex.args) - 1
+    ex.head === :call && ex.args[1] isa Union{Symbol,GlobalRef} || throw(_NoTape())
+    f0, n = ex.args[1], length(ex.args) - 1
+    f = f0 isa GlobalRef ? f0.name : f0::Symbol
     if n > 2 && (f === :+ || f === :*)             # a + b + c is (a + b) + c
         v = _tape_value!(b, ex.args[2], d)
         for i in 3:n+1
@@ -115,12 +117,45 @@ function _tape_apply!(b::_TapeBuilder, f::Symbol, d::Int, A::Vararg{Union{Int,Fl
         g = op == 1 ? (+) : op == 2 || op == 6 ? (-) : op == 3 ? (*) : (/)
         return g(A...)::Union{Int,Float64}
     end
-    f === :get_power_deriv && !(A[3] isa Int) && throw(_NoTape())
+    (f === :get_power_deriv || f === :_bf_get_power_deriv) && !(A[3] isa Int) && throw(_NoTape())
     p = map(v -> v isa Int32 ? v : _tape_const!(b, v), A)
     b.nreg = max(b.nreg, d)
     dst = _place(0, d)
     push!(b.ops, TapeOp(op, dst, p[1], length(p) > 1 ? p[2] : Int32(0), length(p) > 2 ? p[3] : Int32(0)))
     dst
+end
+
+"The instruction(s) of `ref = ex`, into the place `dst`."
+function _tape_assign!(b::_TapeBuilder, dst::Int32, @nospecialize(ex))
+    v = _tape_value!(b, ex, 1)
+    if v isa Int32 && _isreg(v)               # the last instruction writes the result
+        o = b.ops[end]
+        b.ops[end] = TapeOp(o.op, dst, o.a, o.b, o.c)
+    else
+        push!(b.ops, TapeOp(_TAPE_MOV, dst, v isa Int32 ? v : _tape_const!(b, v), 0, 0))
+    end
+end
+
+"""
+The instructions of a list of assignments `name[i] = expression` of a block function, or nothing. One of `residual` and `g1_v` can take part (as the output);
+lengths are checked by the caller.
+"""
+function _tape_assignments(body::Vector{Any})
+    out = :residual
+    any(s -> s.args[1].args[1] === :g1_v, body) && (out = :g1_v)
+    b = _TapeBuilder(TapeOp[], Float64[], Dict{UInt64,Int32}(), out, 0)
+    try
+        for s in body
+            l = s.args[1]::Expr
+            nm = l.args[1]::Symbol
+            base = nm === out ? Int32(3) : nm === :T || nm === :y ? _TAPE_BASES[nm] : throw(_NoTape())
+            _tape_assign!(b, _place(base, l.args[2]::Int), s.args[2])
+        end
+    catch e
+        e isa Union{_NoTape,KeyError} || rethrow()
+        return nothing
+    end
+    Tape(b.ops, b.consts, b.nreg, Tuple{Int32,Bool,Int}[], true, true), out
 end
 
 "The instructions of a parsed `function ... end`, or nothing."
@@ -154,13 +189,7 @@ function _tape(@nospecialize(ex))
             l = s.args[1]
             l isa Expr && l.head === :ref && l.args[2] isa Int && (l.args[1] === out || l.args[1] === :T) || throw(_NoTape())
             dst = _place(l.args[1] === out ? 3 : 2, l.args[2]::Int)
-            v = _tape_value!(b, s.args[2], 1)
-            if v isa Int32 && _isreg(v)               # the last instruction writes the result
-                o = b.ops[end]
-                b.ops[end] = TapeOp(o.op, dst, o.a, o.b, o.c)
-            else
-                push!(b.ops, TapeOp(_TAPE_MOV, dst, v isa Int32 ? v : _tape_const!(b, v), 0, 0))
-            end
+            _tape_assign!(b, dst, s.args[2])
         elseif s.head === :call && s.args[1] isa Symbol && endswith(String(s.args[1]), "TT!") && isempty(b.ops) && first[] === nothing
             s.args[2:end] == args || throw(_NoTape())
             first[] = s.args[1]
@@ -185,7 +214,9 @@ end
     op == 21 ? F.sin(a) : op == 22 ? F.cos(a) : op == 23 ? F.tan(a) : op == 24 ? F.asin(a) : op == 25 ? F.acos(a) : op == 26 ? F.atan(a) : op == 27 ? F.sinh(a) :
     op == 28 ? F.cosh(a) : op == 29 ? F.tanh(a) : op == 30 ? F.asinh(a) : op == 31 ? F.acosh(a) : F.atanh(a))::Float64
 @noinline _tape_call3(op::Int32, a::Float64, b::Float64, c::Float64) = (F = _TapeFns;
-    op == 10 ? Float64(F.get_power_deriv(a, b, Int(c))) : op == 15 ? F.normcdf(a, b, c) : F.normpdf(a, b, c))::Float64
+    op == 10 ? Float64(F.get_power_deriv(a, b, Int(c))) : op == 34 ? Float64(_bf_get_power_deriv(a, b, Int(c))) : op == 15 ? F.normcdf(a, b, c) : F.normpdf(a, b, c))::Float64
+
+@noinline _tape_pow(a::Float64, b::Float64) = Float64(_pow(a, b))          # refuses a complex result
 
 function _run_tape!(t::Tape, P::NTuple{8,Ptr{Float64}})
     @inline at(p::Int32) = unsafe_load(@inbounds(P[(p>>28)+1]), p & 0x0fffffff)
@@ -215,7 +246,9 @@ function _run_tape!(t::Tape, P::NTuple{8,Ptr{Float64}})
             _TapeFns.max(a, at(o.b))::Float64
         elseif k == 13
             _TapeFns.min(a, at(o.b))::Float64
-        elseif k == 10 || k == 15 || k == 17
+        elseif k == 33
+            _tape_pow(a, at(o.b))
+        elseif k == 10 || k == 15 || k == 17 || k == 34
             _tape_call3(k, a, at(o.b), at(o.c))
         else
             _tape_call1(k, a)

@@ -192,7 +192,7 @@ from Octave mode in the last digits where a formula was regrouped; Octave mode k
 | Likelihood at first order: Kalman filter | The products of the covariance recursion and the small Cholesky factor with their sums kept in registers (`tiles.jl`); `P` is kept as one triangle | Smets-Wouters 2007 (40 variables, 230 periods): filter 1.2 to 0.7 ms |
 | First-order solution | The eigenvalues are ordered by JDyn's own swaps after dgges (`qz_reorder.jl`, after pydyn's), small QR and LU steps written out | same model: 0.60 to 0.37 ms; a whole likelihood 2.1 to 1.4 ms |
 | MCMC | The chains run in Julia threads if there are several (README) | two chains on two cores 1.65 times faster |
-| `steady_state_model` that sets parameters | Interpreted for 300 calls, then compiled if that gives the same bits | 9 to 0.2 microseconds for a small block |
+| `steady_state_model` that sets parameters | Interpreted for 2,000 calls, then compiled if that gives the same bits (before: always interpreted) | 9 to 0.2 microseconds for a small block |
 | Kalman smoother (posterior statistics) | Forward pass with the same products | one run 7.2 to 6.2 ms |
 | `sample_autocovariance`, `max`, `min`, `conv`, `filter` in MATLAB lines | Loops in functions of their own, so that Julia knows the types | 10 to 200 times faster |
 
