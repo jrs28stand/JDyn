@@ -1595,6 +1595,8 @@ function _run_in_place_!(ws, st, nss, shocks, rng)
         Base.invokelatest(_calib_smoother!, ws, st, String.(get_or(st, "symbol_list", String[])), (;))
     elseif kind in ("forecast", "conditional_forecast", "plot_conditional_forecast")
         Base.invokelatest(_forecast_statement!, ws, kind, st, rng)          # src/forecast.jl
+    elseif kind in ("bvar_density", "bvar_forecast", "bvar_irf")
+        Base.invokelatest(_bvar_statement!, ws, kind, st, rng)          # src/bvar.jl
     elseif kind == "identification"
         Base.invokelatest(_identification_statement!, ws, st, rng)          # src/identification.jl
     elseif kind == "method_of_moments"

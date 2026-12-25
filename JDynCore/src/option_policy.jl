@@ -64,6 +64,12 @@ for (st, s) in collect(OPTION_SPECS)
     OPTION_SPECS[st] = (honoured=s.honoured, harmless=h, refused=r)
 end
 
+# statements ported after the table was generated: every option of their grammar rules is acted on
+for st in ("bvar_density", "bvar_forecast")
+    OPTION_SPECS[st] = (honoured=Set(get(GRAMMAR_OPTIONS, st, String[])), harmless=Set{String}(), refused=Set{String}())
+    delete!(UNIMPLEMENTED_STATEMENTS, st)
+end
+
 # options JDyn acts on now that the generated table lists as harmless or refused
 function _promote!(st, ks)
     s = OPTION_SPECS[st]

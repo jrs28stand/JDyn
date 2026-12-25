@@ -1137,6 +1137,70 @@ Where Dynare 7.2 has what looks like a bug, JDyn gives the corrected result by d
 - **Evidence**: test/test_bugs4.jl (both settings; replicated NaN as Octave). Same id as pydyn; approved by Jacob, 23 Dec 2026.
 - **Switch**: `replicate_dynare_bugs=true` reproduces Dynare; `false` (the default) corrects it.
 
+<a id="dynare-bug-bvar-irf-impact-not-transposed"></a>
+### `bvar-irf-impact-not-transposed`: bvar_irf with Cholesky identification: the responses after impact are wrong
+
+- **Dynare 7.2** (+bvar/irf.m): irf.m carries the rows of its first response forward but starts from the lower Cholesky factor itself, whose columns are the shocks: all responses after the first period are not those of the identified shocks.
+- **JDyn by default**: starts from the transpose, so that the responses are the companion matrix applied to the impact of each shock (SquareRoot is symmetric and not affected).
+- **Evidence**: test/test_bvar.jl (both settings).
+- **Switch**: `replicate_dynare_bugs=true` reproduces Dynare; `false` (the default) corrects it.
+
+<a id="dynare-bug-bvar-irf-fields-swapped"></a>
+### `bvar-irf-fields-swapped`: oo_.bvar.irf holds the responses under swapped names
+
+- **Dynare 7.2** (+bvar/irf.m): oo_.bvar.irf.<stat>.<variable>.<shock> holds the response of the variable <shock> to the shock in equation <variable> (the figures are right).
+- **JDyn by default**: stores the response of <variable> to <shock> (at impact Dynare's two mistakes cancel, so this belongs with bvar-irf-impact-not-transposed).
+- **Evidence**: test/test_bvar.jl (both settings).
+- **Switch**: `replicate_dynare_bugs=true` reproduces Dynare; `false` (the default) corrects it.
+
+<a id="dynare-bug-bvar-prefilter-realized-values"></a>
+### `bvar-prefilter-realized-values`: bvar_forecast with prefilter: the RMSE compares demeaned forecasts with data in levels
+
+- **Dynare 7.2** (+bvar/toolbox.m, +bvar/forecast.m): toolbox.m demeans the sample but leaves the data after it in levels, so the RMSE is wrong.
+- **JDyn by default**: takes the same mean off both (also in forecast_data.realized_val of bvar.toolbox).
+- **Evidence**: test/test_bvar.jl (both settings).
+- **Switch**: `replicate_dynare_bugs=true` reproduces Dynare; `false` (the default) corrects it.
+
+<a id="dynare-bug-bvar-one-draw-too-many"></a>
+### `bvar-one-draw-too-many`: bvar_forecast makes bvar_replic + 1 draws
+
+- **Dynare 7.2** (+bvar/forecast.m): makes bvar_replic + 1 draws and picks the bounds of the band as if there were bvar_replic.
+- **JDyn by default**: makes bvar_replic draws.
+- **Evidence**: test/test_bvar.jl (both settings).
+- **Switch**: `replicate_dynare_bugs=true` reproduces Dynare; `false` (the default) corrects it.
+
+<a id="dynare-bug-bvar-explosive-share-percent"></a>
+### `bvar-explosive-share-percent`: bvar_forecast: the share of explosive draws is a fraction called percent
+
+- **Dynare 7.2** (+bvar/forecast.m): prints the fraction of explosive draws (0.125) and calls it percent.
+- **JDyn by default**: prints the percentage.
+- **Evidence**: test/test_bvar.jl (both settings).
+- **Switch**: `replicate_dynare_bugs=true` reproduces Dynare; `false` (the default) corrects it.
+
+<a id="dynare-bug-bvar-one-period-forecast"></a>
+### `bvar-one-period-forecast`: bvar_forecast with forecast = 1 returns every draw as mean, median and variance
+
+- **Dynare 7.2** (+bvar/forecast.m): squeeze of a one-period array is a column, so Mean and Median (with shocks) and Var hold one number per draw.
+- **JDyn by default**: takes them over the draws.
+- **Evidence**: test/test_bvar.jl (both settings).
+- **Switch**: `replicate_dynare_bugs=true` reproduces Dynare; `false` (the default) corrects it.
+
+<a id="dynare-bug-bvar-first-obs-needed"></a>
+### `bvar-first-obs-needed`: Every BVAR command stops unless first_obs is given
+
+- **Dynare 7.2** (+bvar/toolbox.m): the default of options_.first_obs is NaN and the command stops in dataset(nan,_).
+- **JDyn by default**: starts at the first observation.
+- **Evidence**: test/test_bvar.jl (both settings).
+- **Switch**: `replicate_dynare_bugs=true` reproduces Dynare; `false` (the default) corrects it.
+
+<a id="dynare-bug-bvar-one-dummy-block"></a>
+### `bvar-one-dummy-block`: A BVAR with one variable, one lag and bvar_prior_omega=0 stops
+
+- **Dynare 7.2** (+bvar/toolbox.m): varprior stops on the size of its single block of dummy observations (dimy(3): out of bound).
+- **JDyn by default**: runs.
+- **Evidence**: test/test_bvar.jl (both settings).
+- **Switch**: `replicate_dynare_bugs=true` reproduces Dynare; `false` (the default) corrects it.
+
 ### Where Dynare 7.2 stops and JDyn runs
 
 Dynare 7.2 stops with an error on these valid inputs. JDyn runs them, with either setting of `replicate_dynare_bugs`.

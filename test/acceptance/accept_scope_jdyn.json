@@ -59,15 +59,6 @@
    "expect": "no Julia output from the preprocessor|markov_switching"
   },
   {
-   "feature": "Bayesian VAR a la Sims (bvar toolbox: bvar_density, bvar_forecast). JDyn refuses a file that reaches either statement (bvar_and_dsge reaches bvar_density after its DSGE estimation)",
-   "reason": "excluded by decision (Jacob, 9 Dec 2026): the +bvar toolbox (~700 MATLAB lines) is not ported; pydyn excludes it too; bvar_and_dsge added 16 Dec 2026, as pydyn",
-   "ids": [
-    "bvar_a_la_sims/bvar_standalone",
-    "bvar_a_la_sims/bvar_and_dsge"
-   ],
-   "expect": "no Julia output from the preprocessor|bvar_density|bvar_forecast"
-  },
-  {
    "feature": "method of moments estimation (Dynare's method_of_moments toolbox: method_of_moments command with matched_moments and matched_irfs blocks; GMM, SMM, IRF matching)",
    "reason": "toolbox not ported (yet)",
    "ids": [

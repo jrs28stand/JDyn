@@ -530,7 +530,7 @@ const DECL_KINDS = Set(["param_init", "initval", "endval", "histval", "shocks", 
     "perfect_foresight_solver", "initval_file", "histval_file", "homotopy", "occbin_setup",
     "load_params_and_steady_state", "save_params_and_steady_state", "options", "model_info", "conditional_forecast_paths"])
 "Dynare statements that compute or display: inside a block whose condition is unknown they are skipped."
-const COMPUTE_KINDS = Set(["steady", "check", "stoch_simul", "estimation", "osr", "forecast", "calib_smoother", "identification",
+const COMPUTE_KINDS = Set(["bvar_density", "bvar_forecast", "bvar_irf", "steady", "check", "stoch_simul", "estimation", "osr", "forecast", "calib_smoother", "identification",
     "model_diagnostics", "model_info", "resid", "rplot", "perfect_foresight_setup",
     "perfect_foresight_solver", "shock_decomposition", "realtime_shock_decomposition",
     "plot_shock_decomposition", "initial_condition_decomposition", "conditional_forecast",
