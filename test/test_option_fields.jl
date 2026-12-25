@@ -241,15 +241,35 @@ end
     end
 
     @testset "calib_smoother" begin
-        sm(lines, opts) = vec(run("""var y; varexo e; parameters rho; rho=0.7;
-            model(linear); y=rho*y(-1)+e; end;
-            shocks; var e; stderr 0.02; end;
+        file(lines, opts="") = """var y z; varexo e u; parameters rho; rho=0.95;
+            model(linear); y=rho*y(-1)+0.3*z(-1)+e; z=0.5*z(-1)+u; end;
+            shocks; var e; stderr 0.02; var u; stderr 0.01; end;
             heteroskedastic_shocks; var e; periods 20:30; scales 5; end;
             shocks; var y; stderr 0.01; end;
             varobs y; $lines
-            calib_smoother(datafile=data$opts);""").oo_.SmoothedShocks.e)
-        default = sm("", "")
-        acts(sm("options_.heteroskedastic_filter = 1;", ""), sm("", ", heteroskedastic_filter"), default)
+            calib_smoother(datafile=data$opts);"""
+        sm(ws) = vec(ws.oo_.SmoothedShocks.e)
+        line(l) = sm(run(file(l)))
+        "The same smoother with the option given to the Julia call."
+        function api(; kw...)
+            ws = run(file(""))
+            with_logger(NullLogger()) do
+                JDyn.calib_smoother!(ws; datafile="data", kw...)
+            end
+            sm(ws)
+        end
+        default = line("")
+        acts(line("options_.heteroskedastic_filter = 1;"), sm(run(file("", ", heteroskedastic_filter"))), default)
+        # the square-root solver gives the default's numbers here, but it needs a positive definite Q: a shock of variance 0 shows it runs
+        zero(l) = try run(replace(file(l), "var u; stderr 0.01;" => "var u; stderr 0;")); "" catch e; sprint(showerror, e) end
+        @test occursin("lyapunov=square_root_solver", zero("options_.lyapunov_srs = 1;")) && zero("") == ""
+        acts(line("options_.lyapunov_fp = 1;"), api(lyapunov_fp=true), default)
+        # doubling converges to the default's solution: a loose tolerance shows that both fields act
+        loose = line("options_.lyapunov_db = 1; options_.lyapunov_doubling_tol = 0.1;")
+        acts(loose, api(lyapunov_db=true, lyapunov_doubling_tol=0.1), default)
+        @test loose != line("options_.lyapunov_doubling_tol = 0.1;")          # the tolerance alone selects nothing
+        acts(line("options_.lyapunov_fp = 1; options_.lyapunov_fixed_point_tol = 0.001;"), api(lyapunov_fp=true, lyapunov_fixed_point_tol=0.001),
+             line("options_.lyapunov_fp = 1;"))
     end
 
     @testset "evaluate_planner_objective: ramsey.periods and ramsey.drop" begin
