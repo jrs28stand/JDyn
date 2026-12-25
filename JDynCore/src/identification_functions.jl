@@ -29,7 +29,7 @@ function _hessian_sparse(f, x::Vector{Float64}, gstep)
 end
 
 "The second derivatives (`d2flag`): `d2KalmanA`, `d2Om` (unique pairs of parameters) and `d2Yss`."
-function _pd_second!(out::MStruct, m::Model, dr, S, C, ys, params, ip, is, ic, mode::Int, gstep, exo)
+function _pd_second!(out::MStruct, m::Model, dr, S, C, ys, params, ip, is, ic, mode::Int, gstep, exo, dynatol_x)
     n, nm, n0 = m.n_endo, length(ip), length(is) + length(ic)
     ov, _, cnt = dr_ordering(m.lead_lag_incidence)
     ns = cnt.npred + cnt.nboth
@@ -81,7 +81,7 @@ function _pd_second!(out::MStruct, m::Model, dr, S, C, ys, params, ip, is, ic, m
             push!(d2g1, (e + 1, c + 1, a + 1, b + 1, H[r, q]))
         end
         num = (d2Yss=d2Yss, d2g1=d2g1)
-        fd = _ad_finite_differences(m, ip, params, 1)
+        fd = _ad_finite_differences(m, ip, params, 1; dynatol_x=dynatol_x)
     end
     o = _ad_ops()
     gx, gu = Matrix{Float64}(dr["ghx"]), Matrix{Float64}(dr["ghu"])
@@ -91,6 +91,7 @@ function _pd_second!(out::MStruct, m::Model, dr, S, C, ys, params, ip, is, ic, m
     out
 end
 
+_df_dynatol(O) = haskey(O, "dynatol") && O["dynatol"] isa MStruct && haskey(O["dynatol"], "x") ? Float64(scalar(O["dynatol"]["x"], "options_.dynatol.x")) : 1e-5
 _pd_ints(v) = Int[Int(x) for x in vec(farr(v))]
 _pd_pairs(v) = (A = farr(v); isempty(A) ? Tuple{Int,Int}[] : Tuple{Int,Int}[(Int(A[i, 1]), Int(A[i, 2])) for i in axes(A, 1)])
 "The derivatives of the model's second and third derivatives in the legacy layout, `[dg_dp1 dg_dp2 ...]`, all symmetric entries."
@@ -130,7 +131,7 @@ function _df_params_derivs(ws, a)
     dr = _dr_dict(drs, m)
     kos = _df_flag(O, "k_order_solver") || order > 2
     rules(p, Sg) = (r = steady_state(m; params=p); solve_decision_rule(m, order; ys=r[1], params=r[2], pruning=false, loglinear=false, Sigma_e=Sg, kos=kos))
-    d = solution_derivatives(m, dr, S, ys, params, ip, is, ic; order=order, mode=mode == 1 && order > 1 ? 0 : mode, rules=rules, replicate=_model_replicate_bugs(m))
+    d = solution_derivatives(m, dr, S, ys, params, ip, is, ic; order=order, mode=mode == 1 && order > 1 ? 0 : mode, rules=rules, replicate=_model_replicate_bugs(m), dynatol_x=_df_dynatol(O))
     out = MStruct()
     out["indpmodel"], out["indpstderr"], out["indpcorr"] = a[8], a[9], a[10]
     leg = _ad_legacy_cols(m); nz = maximum(leg)
@@ -146,7 +147,7 @@ function _df_params_derivs(ws, a)
     if d2
         C = haskey(M, "Correlation_matrix") ? Matrix{Float64}(farr(M["Correlation_matrix"])) : (s = sqrt.(diag(S)); S ./ (s * s'))
         gs = haskey(O, "gstep") ? Float64.(vec(farr(O["gstep"]))) : [0.01, 1.0]
-        _pd_second!(out, m, dr, S, C, ys, params, ip, is, ic, mode, length(gs) == 1 ? [gs[1], 1.0] : gs, exo_steady(m))
+        _pd_second!(out, m, dr, S, C, ys, params, ip, is, ic, mode, length(gs) == 1 ? [gs[1], 1.0] : gs, exo_steady(m), _df_dynatol(O))
     end
     out
 end

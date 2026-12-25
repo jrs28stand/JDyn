@@ -105,7 +105,7 @@ const _UNREAD_OPTIONS = (
      "particle.resampling.method.stratified particle.resampling.number_of_partitions particle.resampling.status.generic " *
      "particle.resampling.status.none particle.resampling.status.systematic particle.smolyak_accuracy"),
     (:refused, "identification takes its settings from the command's options",
-     "options_ident options_ident.ar options_ident.load_ident_files options_ident.useautocorr analytic_derivation_mode"),
+     "options_ident options_ident.ar options_ident.load_ident_files options_ident.useautocorr"),
     (:noeffect, "only the OccBin particle filter reads it, and occbin.filter.particle.status (which JDyn refuses) switches that on",
      "occbin.filter.particle.diagnostics.graph_periods occbin.filter.particle.diagnostics.status " *
      "occbin.filter.particle.draw_states_from_empirical_density occbin.filter.particle.empirical_data_density.status " *

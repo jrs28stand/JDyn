@@ -905,12 +905,15 @@ function _id_steady_state_derivatives(m::Model, ys, params, qz_criterium)
     dys, rp
 end
 
+"options_.dynatol.x as MATLAB lines set it (fjaco.m's step; Dynare's default is 1e-5)."
+_line_dynatol_x(m::Model) = (v = _field_at(m.matlab_options, ["dynatol", "x"]); v === missing ? 1e-5 : Float64(scalar(v, "options_.dynatol.x")))
+
 """
 Two-sided finite differences (`fjaco.m`: step `dynatol.x * max(|p|, 1)`, divided by `(p+h)-(p-h)`) of the steady state and the
 dynamic Jacobian in the selected model parameters, the steady state (with the steady-state file's parameter changes) recomputed
 at each point (`analytic_derivation_mode = -2`).  Returns `dys` [endo x all parameters] and `dJ` [endo x columns x selected].
 """
-function _id_numerical_dys_dJ(m::Model, indpmodel, params, x; dynatol_x=1e-5)
+function _id_numerical_dys_dJ(m::Model, indpmodel, params, x; dynatol_x=_line_dynatol_x(m))
     n = m.n_endo
     ncol = 3n + m.n_exo
     dys = zeros(n, length(m.param_names))
@@ -976,7 +979,7 @@ is stderr, corr, model.  Returns a Dict with Dynare's names (`:dYss`, `:dSigma_e
 `:order_var`, `:state_var`...).
 """
 function _id_params_derivs(m::Model, indpmodel, indpstderr, indpcorr, Sigma, ys, params; numerical::Bool=false, kron::Bool=false,
-                           qz_criterium=nothing)
+                           qz_criterium=nothing, dynatol_x=_line_dynatol_x(m))
     n_exo_det(m) > 0 && throw(IdentificationError("get_perturbation_params_derivs: not compatible with deterministic exogenous variables, please declare as endogenous."))
     _id_check_analytic(m)
     n, nexo = m.n_endo, m.n_exo
@@ -992,7 +995,7 @@ function _id_params_derivs(m::Model, indpmodel, indpstderr, indpcorr, Sigma, ys,
     qzc = qz_criterium === nothing ? JDynCore.qz_criterium(m, nothing) : qz_criterium
     dJ = zeros(n, size(J, 2), nm)
     if numerical
-        dys, dJ = _id_numerical_dys_dJ(m, indpmodel, params, x)
+        dys, dJ = _id_numerical_dys_dJ(m, indpmodel, params, x; dynatol_x=dynatol_x)
     else
         dys, _ = _id_steady_state_derivatives(m, ys, params, qzc)
         npar = length(params)
@@ -1388,7 +1391,8 @@ function _id_context(m::Model, raw::AbstractDict; rng=nothing, no_priors::Bool=f
     order_var, _, cnt = dr_ordering(m.lead_lag_incidence)
     inv = invperm(order_var)
     indvobs = Int[inv[m.ie[v]] for v in m.varobs]
-    opts = _id_options(Dict{String,Any}(raw), tot, prior_exist)
+    line_mode = _field_at(m.matlab_options, ["analytic_derivation_mode"])            # run.m: options_.analytic_derivation_mode is the default
+    opts = _id_options(Dict{String,Any}(raw), tot, prior_exist, line_mode === missing ? 0 : _id_int(line_mode))
     c = _IdCtx(m, Dict{String,Any}(raw), opts, est, prior_exist, indpmodel, indpstderr, indpcorr, names, nsc, tot, length(indpmodel),
                length(indpstderr), length(indpcorr), order_var, indvobs, cnt.nstatic, cnt.npred + cnt.nboth, rng,
                Dict{Symbol,Any}(), nothing, false, String[], posterior, tex, "")
@@ -1522,10 +1526,10 @@ function _id_fd_point(c::_IdCtx, theta)
     Dict{Symbol,Any}(:ys => sol.ys, :pp => sol.params, :Sigma => Matrix{Float64}(Sigma), :ghx => ghx(sol), :ghu => ghu(sol))
 end
 
-"`identification.fjaco`: two-sided differences, step `dynatol.x * max(|x|, 1)`, `dynatol.x = 1e-5`."
+"`identification.fjaco`: two-sided differences, step `dynatol.x * max(|x|, 1)`."
 function _id_fjaco(c::_IdCtx, f, x)
     x = Vector{Float64}(x)
-    h = 1e-5 .* max.(abs.(x), 1.0)
+    h = _line_dynatol_x(c.m) .* max.(abs.(x), 1.0)
     xh1, xh0 = x .+ h, x .- h
     hh = xh1 .- xh0
     # fjaco.m evaluates the function at x first (`ff = feval(f,x)`) and again after the loop: each evaluation is a solve that moves

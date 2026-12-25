@@ -112,6 +112,7 @@ function snapshot(M::HostM)
     s
 end
 ret_(v) = v isa AbstractMatrix{Float64} ? ret(v) : v
+_is_correlation(C, n) = size(C) == (n, n) && all(i -> C[i, i] == 1, 1:n) && all(C[i, j] == C[j, i] && abs(C[i, j]) <= 1 for i in 1:n for j in 1:i)
 function restore!(M::HostM, value)
     (value isa MStruct && value._kind == "M_") || _unsup("replacing M_ by something that is not a copy of M_")
     cur = Dict(f => peek_field(M, f; raw=true) for f in field_names(M) if !(f in ("params", "Sigma_e")))
@@ -126,6 +127,11 @@ function restore!(M::HostM, value)
         if f in ("H", "Correlation_matrix", "Correlation_matrix_ME")
             # fields set_all_parameters / set_parameters_locally write: JDyn keeps the declared covariance structure, so the value must be that one
             cv = peek_field(M, f)
+            if f == "Correlation_matrix" && is_num(v) && _is_correlation(arr(v), M.h.model.n_exo)         # estimated correlations: the new matrix counts from now on
+                M.h.model.options["Correlation_matrix"] = Matrix{Float64}(arr(v))
+                M.results !== nothing && haskey(M.results, f) && (M.results[f] = Matrix{Float64}(arr(v)))
+                continue
+            end
             (is_num(v) && is_num(cv) && size(arr(v)) == size(arr(cv)) && arr(v) == arr(cv)) ||
                 _unsup("M_ is replaced by a struct whose field '$f' was changed (estimated correlations or measurement errors)")
             continue

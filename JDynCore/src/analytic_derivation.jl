@@ -964,6 +964,7 @@ function _ad_check_options(est::Estimation)
     Int(o["lik_init"]) in (1, 2) || throw(AnalyticDerivationError("lik_init=$(o["lik_init"]) is not supported"))
     est.data_index === nothing || Int(o["kalman_algo"]) == 2 || throw(AnalyticDerivationError("missing observations (with a kalman_algo other than 2): Dynare's missing_observations_kalman_filter has no derivative recursion (Dynare stops with an indexing error)"))
     _trend_estimated(est) && throw(AnalyticDerivationError("observation_trends: Dynare ignores the dependence of the trends on the parameters (a wrong score)"))
+    _ad_line_mode(est.model) == 0 || throw(AnalyticDerivationError("options_.analytic_derivation_mode = $(_ad_line_mode(est.model)) is set by a MATLAB line: the score of the likelihood is only available with mode 0"))
     est.prior_restrictions === nothing || throw(AnalyticDerivationError("a prior restrictions file: Dynare subtracts its value but not its derivative"))
     _ad_check_steady_state_params(est)
     nothing
@@ -1098,6 +1099,9 @@ function objective_score(est::Estimation, theta::AbstractVector; hessian::Abstra
     grad, hess = analytic_score(est, theta; hessian=hessian)
     r[1], 0, r[3], grad, hess
 end
+
+"options_.analytic_derivation_mode as MATLAB lines set it (0: Dynare's default)."
+_ad_line_mode(m::Model) = (v = _field_at(m.matlab_options, ["analytic_derivation_mode"]); v === missing ? 0 : Int(scalar(v, "options_.analytic_derivation_mode")))
 
 # ------------------------------------------------------------------------------------------ osr/objective.m, analytic branch
 """

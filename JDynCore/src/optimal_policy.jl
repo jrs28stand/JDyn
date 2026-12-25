@@ -1322,6 +1322,7 @@ function osr(m::Model; param_names=nothing, opt_algo=nothing, order=nothing, bou
     opt_algo === nothing && (opt_algo = get(opts, "osr.opt_algo", 4))
     order === nothing && (order = Int(get(opts, "order", get(so, "order", 2))))        # default_option_values.m: options_.order = 2
     analytic = get(opts, "analytic_derivation", false) in (true, 1, 1.0)
+    analytic && _ad_line_mode(m) != 0 && throw(OSRError("options_.analytic_derivation_mode = $(_ad_line_mode(m)) is set by a MATLAB line: osr(analytic_derivation) is only available with mode 0"))
     prob = OSRProblem(m, names, Int(order); replicate_dynare_bugs=replicate_dynare_bugs, analytic=analytic)
     prob.use_planner && _check_det_shocks_exo_simul(m, nothing, exo_simul_empty, replicate_dynare_bugs)     # osr.objective -> evaluate_planner_objective
     unknown = [k for k in keys(opts) if !(k in ("order", "osr.opt_algo", "optim_opt", "osr.maxit", "osr.tolf", "analytic_derivation") || k in COSMETIC || startswith(k, "osr."))]

@@ -274,7 +274,7 @@ function _id_dual_derivs(m::Model, k::Int, yy::Vector{_IdDual}, x::Vector{_IdDua
 end
 
 "`fjaco.m` on `[Yss; g1; g2; g3]`: the steady state and the values of the model's derivatives, two-sided differences."
-function _ho_finite_differences(m::Model, indpmodel, params, x, order; dynatol_x=1e-5)
+function _ho_finite_differences(m::Model, indpmodel, params, x, order; dynatol_x=_line_dynatol_x(m))
     dys = zeros(m.n_endo, length(indpmodel))
     dg = Vector{Vector{Float64}}[]
     for (j, jp) in enumerate(indpmodel)
@@ -316,9 +316,9 @@ model parameters).  `held`: pairs of shocks whose covariance is calibrated and s
 as if the correlation were fixed).  `rules(params, Sigma_e) -> dr` solves the model, steady state included (only `mode = -1` calls it).
 """
 function solution_derivatives(m::Model, dr, Sigma_e, ys, params, indpmodel, indpstderr, indpcorr; order::Int=1, mode::Int=0, rules=nothing,
-                              held=Tuple{Int,Int}[], replicate::Bool=false, qz_criterium=nothing, dynatol_x=1e-5)
+                              held=Tuple{Int,Int}[], replicate::Bool=false, qz_criterium=nothing, dynatol_x=_line_dynatol_x(m))
     Sigma = Matrix{Float64}(Sigma_e); ys = Vector{Float64}(ys); params = Vector{Float64}(params)
-    base = _id_params_derivs(m, indpmodel, indpstderr, indpcorr, Sigma, ys, params; numerical=mode < 0, kron=mode == 1 && order == 1, qz_criterium=qz_criterium)
+    base = _id_params_derivs(m, indpmodel, indpstderr, indpcorr, Sigma, ys, params; numerical=mode < 0, kron=mode == 1 && order == 1, qz_criterium=qz_criterium, dynatol_x=dynatol_x)
     base[:n_shock_params] = length(indpstderr) + length(indpcorr)
     isempty(held) || _ho_hold_covariances!(base, held, base[:ghu])
     if mode == -1
@@ -463,7 +463,7 @@ end
 `fjaco.m` on the 'dynamic_model' output of get_perturbation_params_derivs_numerical_objective.m: `(dys, dg1, dg2)`, the last a vector by parameter of
 Dict((equation, var1, var2) => value) in legacy columns.
 """
-function _ad_finite_differences(m::Model, indpmodel, params, order; dynatol_x=1e-5)
+function _ad_finite_differences(m::Model, indpmodel, params, order; dynatol_x=_line_dynatol_x(m))
     x = Vector{Float64}(exo_steady(m))
     leg = _ad_legacy_cols(m)
     n = m.n_endo
