@@ -121,7 +121,7 @@ function restore!(M::HostM, value)
     cur = Dict(f => peek_field(M, f; raw=true) for f in field_names(M) if !(f in ("params", "Sigma_e")))
     for f in keys(value)
         f in ("params", "Sigma_e") && continue
-        f == "Skew_e" && (_same_value(v, peek_field(M, f)) || set_field!(M, f, v); continue)
+        f == "Skew_e" && (_same_value(value[f], peek_field(M, f)) || set_field!(M, f, value[f]); continue)
         v = value[f]
         f == "hessian_eq_zero" && v == peek_field(M, f) && continue
         if f in _M_SHOCK_LISTS

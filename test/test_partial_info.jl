@@ -133,7 +133,8 @@ end
     me = replace(hand, "var e; stderr 1;" => "var e; stderr 1; var s; stderr 0.3;")
     for text in (setting(hand, "[0.09 0]"), setting(hand, "[0.09; 0]"), me, setting(me, "[0.5 0]"))
         ws, ids = pi_warned("hand"; text=text)
-        @test !("pinfo-added-measurement-error" in ids) && pi_irfs(ws)["y_e"] ≈ want rtol = 1e-11
+        @test !("pinfo-added-measurement-error" in ids)
+        @test pi_irfs(ws)["y_e"] ≈ want rtol = 1e-11
     end
     ws = pi_run("hand")
     with_logger(NullLogger()) do
