@@ -1558,12 +1558,20 @@ end
 
 "kalman_steady_state(T', R Q R', Z', H) of Dynare's mex file: the stabilising solution of the filtering Riccati equation (an exception when none exists)."
 function _kalman_steady_state(T::AbstractMatrix, R::AbstractMatrix, Q::AbstractMatrix, mf::AbstractVector{<:Integer}, H::AbstractMatrix)
-    _ared_notice()
     mm, p = size(T, 1), length(mf)
     B = zeros(mm, p)
     for (i, k) in enumerate(mf)
         B[k, i] = 1.0
     end
+    if octave_exact()                          # Octave mode: SLICOT's SB02OD, as the MEX file (src/reflapack.jl)
+        R1 = Matrix{Float64}(R)
+        out = sb02od_discrete(permutedims(T), B, omtimes(omtimes(R1, Matrix{Float64}(Q)), R1; tb=true), H)
+        if out !== nothing
+            out[2] == 0 || error(get(SB02OD_MESSAGES, out[2], "Unknown problem!"))
+            return out[1]
+        end
+    end
+    _ared_notice()
     QQ = Matrix{Float64}(R * Q * R')
     QQ = (QQ + QQ') / 2
     Hs = (Matrix{Float64}(H) + Matrix{Float64}(H)') / 2

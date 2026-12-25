@@ -935,7 +935,11 @@ function simulated_moments(y::AbstractMatrix; ivar=nothing, model=nothing, drop=
     _std1(x) = sqrt.(vec(sum((x .- sum(x; dims=1) ./ size(x, 1)) .^ 2; dims=1)) ./ (size(x, 1) - 1))
     for i in 1:ar
         a1, a0 = yf[ar+1:end, :], yf[ar-i+1:T-i, :]
-        c = a1' * a0 ./ ((T - ar) .* (_std1(a1) * _std1(a0)'))
+        c = if octave_exact()                  # y1'*y0 ./ ((n-ar)*std(y1)' * std(y0)) with Octave's sums; the scalar multiplies the column first
+            omtimes(Matrix{Float64}(a1), Matrix{Float64}(a0); ta=true) ./ (((T - ar) .* _ostd_columns(a1)) .* _ostd_columns(a0)')
+        else
+            a1' * a0 ./ ((T - ar) .* (_std1(a1) * _std1(a0)'))
+        end
         c[zero_, :] .= NaN; c[:, zero_] .= NaN
         push!(ac, c)
     end
@@ -1072,4 +1076,17 @@ function stoch_simul_moments(m::Model; var_list=nothing, dr=nothing, shocks=noth
     y = simulate(_as_dr(dr), shocks; order=order, pruning=o["pruning"] == true)
     keys_ = Dict(k => v for (k, v) in options if haskey(_MOM_DEFAULTS, string(k)) || string(k) in ("bandpass_filter", "steps"))
     simulated_moments(y; ivar=ivar, shocks=shocks, dr=dr, model=m, rng=rng, H=H, keys_...)
+end
+
+"Octave's `std(x)` of each column: `sqrt(sumsq(center(x)) / (n - 1))`, sums from the first row to the last."
+function _ostd_columns(x::AbstractMatrix{Float64})
+    n = size(x, 1)
+    map(axes(x, 2)) do j
+        m = 0.0
+        for i in 1:n; m += x[i, j]; end
+        m = m / n
+        t = 0.0
+        for i in 1:n; d = x[i, j] - m; t += d * d; end
+        sqrt(t / (n - 1))
+    end
 end
