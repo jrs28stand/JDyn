@@ -582,11 +582,12 @@ mutable struct _Step
     iF1::Matrix{Float64}
     L1::Matrix{Float64}
     P1_t::Matrix{Float64}            # the prediction covariance of period t (P1(:,:,2) of kalman_update_engine.m), for findmin's weights
+    a_upd::Vector{Float64}           # the updated state of period t-1: `a_prev` unless the regime search of that period was periodic (see `_algo_fast`)
 end
 function _Step(ctx, a_prev, a1_1, P_prev, P1_1, di1, di2, y2, TT2, RR2, CC2, v1, Fi1, Ki1, univariate::Bool)
     s = _Step(ctx, Vector{Float64}(a_prev), Vector{Float64}(a1_1), Matrix{Float64}(P_prev), Matrix{Float64}(P1_1), Vector{Int}(di1),
               Vector{Int}(di2), Vector{Float64}(y2), TT2, RR2, CC2, Vector{Float64}(v1), Vector{Float64}(Fi1), Matrix{Float64}(Ki1),
-              univariate, 0, zeros(0, 0), zeros(0, 0), zeros(0, 0))
+              univariate, 0, zeros(0, 0), zeros(0, 0), zeros(0, 0), Vector{Float64}(a_prev))
     univariate || ctx.fast !== nothing || _step_previous!(s)
     s
 end
@@ -932,7 +933,7 @@ function _update_fast!(ctx::_PKFContext, s::_Step, fr::_FRule)
             end
         end
         for i in 1:q
-            t = s.a_prev[sr[i]]
+            t = s.a_upd[sr[i]]
             for j in 1:q; t += P[sr[i], sr[j]] * w.ts[j]; end
             w.alpha1[i] = t
         end
@@ -940,7 +941,13 @@ function _update_fast!(ctx::_PKFContext, s::_Step, fr::_FRule)
     0, lik
 end
 
-"`_algo` with the solver of occbin_fast.jl and `_update_fast!` (default mode; the same steps, tests and error codes)."
+"""
+`_algo` with the solver of occbin_fast.jl and `_update_fast!` (default mode; the same steps, tests and error codes).
+
+Two states of a period have to be told apart. The accepted path (`a`, from which the next period is predicted) is that of the last simulation, with the shocks and the initial
+state it was given; the updated state (`alphahat[:, 2]`, from which the next period smooths this one) is that of the last update. They are equal when the search ends
+because the regimes agree. When it cycles, Dynare simulates once more, updates once more and stops, and they differ.
+"""
 function _algo_fast(ctx::_PKFContext, step::_Step, regimes0, guess_regime::Bool)
     o, base, f, w, sim = ctx.o, ctx.base, ctx.fast::_OccFast, ctx.work, ctx.sim
     fail(code) = _PKFUpdate(error_flag=code, lik=Inf, regimes=[base, base, base])
@@ -961,8 +968,10 @@ function _algo_fast(ctx::_PKFContext, step::_Step, regimes0, guess_regime::Bool)
     code != 0 && return fail(code)
     ca, maxit0, periods = sim[:check_ahead_periods]::Int, sim[:maxit]::Int, sim[:periods]::Int
     sr = ctx.sr
+    eta = similar(w.eta)                                     # the shocks of the last simulation
     function solve(maxit, init_regime)
         for i in eachindex(sr); w.init[ctx.r[sr[i]]] = w.alpha1[i]; end
+        copyto!(eta, w.eta)
         _fast_solve(f, w.eta, w.init, 3, periods, ca, maxit, init_regime)
     end
     flag, out = solve(maxit0, guess_regime ? regimes0 : nothing)
@@ -1012,12 +1021,12 @@ function _algo_fast(ctx::_PKFContext, step::_Step, regimes0, guess_regime::Bool)
         for i in 1:mm
             x = f1.C[i]
             for j in 1:q; x += f1.Ts[i, j] * out.s0[sj[j]]; end
-            for e in 1:ctx.nexo; x += f1.R[i, e] * w.eta[e]; end
+            for e in 1:ctx.nexo; x += f1.R[i, e] * eta[e]; end
             z = f2.C[i]
             for j in 1:q; z += f2.Ts[i, j] * out.s1[sj[j]]; end
             a[i, 1] = x; a[i, 2] = z
             a1[i, 1] = step.a1_1[i]; a1[i, 2] = w.a1[i]
-            y = step.a_prev[i]
+            y = step.a_upd[i]
             for j in 1:q; y += step.P_prev[i, sr[j]] * w.ts[j]; end
             alphahat[i, 1] = y; alphahat[i, 2] = w.a2[i]
         end
@@ -1308,6 +1317,7 @@ function _pkf_forward(ctx::_PKFContext, Y::AbstractMatrix, a::AbstractVector, P:
     fail(code, t) = PKFResult(LIK=Inf, lik=lik, a0=a0, a1=a1, P0=P0, P1=P1, regimes=regimes_[1:last], error_code=code,
                               error_period=t, TT=TT, RR=RR, CC=CC, v=vv, Fi=Fi, Ki=Ki)
     ainit, Pinit = zeros(mm), zeros(mm, mm)
+    a_upd = Float64[]                                        # the updated state of the period before (empty: a0)
     # options_.likelihood_base_value (rejection_objective_function.m): an upper bound of the likelihood, updated with each period's term, stops the
     # filter once it falls below the base value
     likUB = base_value === nothing ? nothing :
@@ -1389,6 +1399,7 @@ function _pkf_forward(ctx::_PKFContext, Y::AbstractMatrix, a::AbstractVector, P:
                       Fi[:, t-1], Ki[t-1], univariate)
             end
             step.P1_t = P
+            t == 1 || isempty(a_upd) || copyto!(step.a_upd, a_upd)
             res = _engine(ctx, t, step, (regimes_[t], regimes_[t+1]))
             likx = res.lik
             (!univariate && t < fbra && res.regimes[1] != base) && (likx = Inf)
@@ -1397,6 +1408,7 @@ function _pkf_forward(ctx::_PKFContext, Y::AbstractMatrix, a::AbstractVector, P:
             use_updated && (lik[t] = likx)
             regimes_[t:t+2] = res.regimes
             a0[:, t] = res.a[:, 1]
+            a_upd = univariate ? Float64[] : res.alphahat[:, 2]
             a1[:, t] = res.a1[:, 2]
             a = res.a[:, 2]
             aK[:, t+1] = a

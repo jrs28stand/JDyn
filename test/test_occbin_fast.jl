@@ -83,3 +83,33 @@ end
         end
     end
 end
+
+# a regime search that cycles: Dynare simulates and updates once more under the most likely guess and stops, and the accepted path then differs from the updated state
+@testset "the filter with a regime search that cycles" begin
+    r = matread(joinpath(FREF, "occest_nkm_lik.mat"))
+    d = Matrix{Float64}(r["data"])
+    m = load_copy(joinpath(FREF, "occest_nkm.mod"))
+    est_(data, kw...) = with_logger(NullLogger()) do
+        JDyn.Estimation(m; data=data, nobs=size(data, 1), first_obs=1, mode_compute=0, mh_replic=0, occbin=Dict{String,Any}(kw...))
+    end
+    mean_ = sum(d; dims=1) ./ size(d, 1)
+    sd = sqrt.(sum(abs2, d .- mean_; dims=1) ./ size(d, 1))
+    ncyc, ncompared = 0, 0
+    for q in 1:10
+        data = d .* (0.8 + 0.06q) .+ 0.25 .* sd .* [1.4 * sin(12.9898 * i * q + 78.233 * j * i) for i in axes(d, 1), j in axes(d, 2)]
+        est, strict = est_(data), est_(data, "filter_periodic_solution" => false)
+        X = size(r["X"], 1) == est.n ? r["X"] : Matrix(r["X"]')
+        x = X[:, 1+q%size(X, 2)]
+        a = JDyn.occbin_filter(est, x)
+        JC._OCC_FAST[] = false
+        b, c = try; JDyn.occbin_filter(est, x), JDyn.occbin_filter(strict, x); finally; JC._OCC_FAST[] = true; end
+        @test a.error_code == b.error_code && a.error_period == b.error_period
+        b.error_code == 0 || continue
+        ncompared += 1
+        ncyc += c.error_code == 330
+        @test isapprox(a.LIK, b.LIK; rtol=1e-7)
+        @test maximum(abs, a.a0 - b.a0) < 1e-6 * (1 + maximum(abs, b.a0))
+    end
+    println("cycling searches: ", ncyc, " of ", ncompared, " data sets compared")
+    @test ncyc >= 2
+end
