@@ -115,6 +115,10 @@ function particle_options(raw::AbstractDict)
             pfo = v
         elseif sub == "pruning"
             po.pruning = _est_flag(v)
+        elseif sub in ("initial_state_prior_std", "unscented.alpha", "unscented.beta", "unscented.kappa")          # MATLAB lines
+            setfield!(po, Symbol(replace(sub, "." => "_")), Float64(v))
+        elseif sub in ("mixture_state_variables", "mixture_structural_shocks", "mixture_measurement_shocks")
+            setfield!(po, Symbol(sub), Int(v))
         elseif sub == "status"
         elseif split(sub, ".")[1] in ("resampling", "proposal_approximation", "distribution_approximation", "cpf_weights_method")
         else
