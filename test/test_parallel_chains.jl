@@ -2,6 +2,7 @@
 # bit, for every sampler. The number of threads is fixed when Julia starts, so this file runs itself in a second process when it has one thread.
 using Test
 include("common.jl")
+using Random
 if Base.Threads.nthreads() < 2 && get(ENV, "JDYN_PARALLEL_CHILD", "") != "1"
     @testset "chains in threads (in a process with two)" begin
         cmd = `$(Base.julia_cmd()) -t 2 --project=$(Base.active_project()) $(@__FILE__)`
@@ -26,6 +27,15 @@ else
             @test a.draws == b.draws
             @test a.log_posterior == b.log_posterior
             @test a.accepted == b.accepted && repr(a.info[:last_seeds]) == repr(b.info[:last_seeds])
+        end
+        # statistics over posterior draws
+        params = est.x0' .+ 1e-3 .* randn(Xoshiro(4), 120, est.n) .* est.x0'
+        for f in (() -> JDyn.posterior_theoretical_moments(est; params=params), () -> JDyn.posterior_irf(est; params=params),
+                  () -> PCJ.posterior_smoother_statistics(est; params=params, smoother=true, filtered_vars=true))
+            quiet() = with_logger(f, NullLogger())
+            a = withenv(quiet, "JDYN_PARALLEL" => "0")
+            b = quiet()
+            @test all(k -> repr(getfield(a, k)) == repr(getfield(b, k)), fieldnames(typeof(a)))
         end
     end
 end

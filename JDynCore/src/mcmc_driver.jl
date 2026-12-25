@@ -142,6 +142,35 @@ function _parallel_chains(job, est::Estimation, nblocks::Int, threads::Int, make
 end
 
 """
+`f(e, k)` for the draws `k = 1:n` that do not depend on each other and draw no random numbers, in the threads that `_chain_threads` allows; `e` is
+`est` or a thread's own copy of it. An error is that of the first draw that fails.
+"""
+function _each_draw(f, est::Estimation, n::Int)
+    threads = n >= 50 ? _chain_threads(est, n, 1) : 1
+    if threads < 2
+        for k in 1:n; f(est, k); end
+        return nothing
+    end
+    f(est, 1)                                              # what is filled at the first use is copied with `est`
+    copies = [k == 1 ? est : deepcopy(est) for k in 1:threads]
+    err = Vector{Any}(nothing, threads); at = fill(n + 1, threads)
+    Threads.@threads :static for q in 1:Threads.nthreads()
+        for k in q+1:threads:n
+            q <= threads || break
+            try
+                f(copies[q], k)
+            catch e
+                err[q] = e; at[q] = k
+                break
+            end
+        end
+    end
+    q = argmin(at)
+    err[q] === nothing || throw(err[q])
+    nothing
+end
+
+"""
     sample_mcmc(est; method, replic, nblocks, mode, cov, jscale, seed, x0, drop, init_scale_factor, jumping_covariance, previous,
                 rng, sampler_options, tune_jscale, tune_guess, sampler_bounds, kernel_bounds, rotation, modes) -> MCMCResult
 

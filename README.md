@@ -231,6 +231,14 @@ end
 `Model(...; steady_state_fn=f)` and `functions=Dict("helper" => f)` replace a `_steadystate.m` file or
 MATLAB helper functions with Julia code when wanted.
 
+### Several chains at once: `julia -t auto`
+
+An estimation with `mh_nblocks` above 1 runs its chains side by side when Julia has several threads: start it with `julia -t auto` (or set
+`JULIA_NUM_THREADS=auto`). The number of threads is fixed when Julia starts, so JDyn cannot do this by itself. Every chain has its own random numbers and the draws are the
+same bit for bit as in one thread. The chains stay in one thread in Octave mode, with nonlinear filters, OccBin, discretionary policy and Ramsey models, with external functions,
+prior restrictions, estimated initial states, `lyapunov=fixed_point`, and with a steady-state file or a `steady_state_model` that calls the user's own functions, because
+an evaluation of the likelihood can leave something behind for the next one there. `JDYN_PARALLEL=0` switches it off.
+
 ### Data files and `data(...)`: where JDyn differs from Dynare
 
 - **Spreadsheets (`.xlsx`).** JDyn reads the cells of an `.xlsx` file itself (`JDynCore/src/xlsx_cells.jl`: a zip archive of XML

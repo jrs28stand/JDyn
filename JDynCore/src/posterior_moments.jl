@@ -260,7 +260,8 @@ function posterior_theoretical_moments(est::Estimation, mc::Union{Nothing,MCMCRe
     VDME = (VD !== nothing && me_present) ? zeros(nd, length(obs_pos), nexo + 1) : nothing
     CV = (nexo > 1 && !isempty(st)) ? zeros(nd, n, nexo, length(st)) : nothing
     CVME = (CV !== nothing && me_present) ? zeros(nd, length(obs_pos), nexo + 1, length(st)) : nothing
-    for k in 1:nd
+    _each_draw(est, nd) do est, k
+        local r
         r = try
             _moments_one(est, theta[k, :], ivar, o, ar, st, nodec; stored=stored_rules === nothing ? nothing : stored_rules[k], replicate=replicate_dynare_bugs)
         catch e
@@ -549,11 +550,13 @@ function posterior_smoother_statistics(est::Estimation, mc::Union{Nothing,MCMCRe
     first_step_bug = fv && fsa[1] != 1 && dynare_bug("pm3-filtered-variables-step", rep)
     fsa_run = (!fv || first_step_bug || 1 in fsa) ? fsa : vcat(fsa, 1)
     srt = sort(unique(fsa_run))
-    stores = []
     isempty(fsa_run) || (kw[:filter_step_ahead] = srt)
     _mt = _memtrace
     _mt("smoother start")
-    for k in 1:nd
+    stores = Vector{Any}(undef, nd)
+    _each_draw(est, nd) do est, k
+        local m, res, q, kw2_
+        m = est.model
         k % 10 == 0 && _mt("draw $k")
         _presolve_draw(est, theta[k, :])
         res = try
@@ -575,7 +578,7 @@ function posterior_smoother_statistics(est::Estimation, mc::Union{Nothing,MCMCRe
             e isa EstimationError && occursin("'endo_steady_state' undefined", e.msg) && rethrow()
             throw(EstimationError("posterior smoother: unable to smooth at draw $k ($(sprint(showerror, e)))"))
         end
-        push!(stores, _draw_series(est, res, srt))
+        stores[k] = _draw_series(est, res, srt)
     end
     _mt("draws done")
     T = size(stores[1].smooth, 1)

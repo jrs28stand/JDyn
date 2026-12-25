@@ -126,3 +126,88 @@ end
         end
     end
 end
+
+# ---------------------------------------------------------------- small dense factorisations (up to _SMALL_ORDER rows; LAPACK beyond that)
+const _SMALL_ORDER = 72
+"`y[i] += s * x[i]` for the vectors of 8 from the one that holds row `i0` up to `M`."
+@inline function _axpy_from!(y::Ptr{Float64}, x::Ptr{Float64}, s::Float64, i0::Int, M::Int)
+    t = _vset(s)
+    for i in ((i0 - 1) & ~7):8:M-1; _vstore(y, i, _vfma(_vload(x, i), t, _vload(y, i))); end
+end
+@inline function _dot_from(x::Ptr{Float64}, y::Ptr{Float64}, i0::Int, M::Int)
+    c = _vset(0.0)
+    for i in ((i0 - 1) & ~7):8:M-1; c = _vfma(_vload(x, i), _vload(y, i), c); end
+    s = 0.0
+    for v in c; s += v.value; end
+    s
+end
+
+"""
+    _solve_small!(A, B, n, r) -> Bool
+
+`B[1:n, 1:r] := A[1:n, 1:n] \\ B[1:n, 1:r]` by elimination with partial pivoting; padded matrices, `A` is overwritten. False for a pivot that is zero or not
+finite.
+"""
+function _solve_small!(A::Matrix{Float64}, B::Matrix{Float64}, n::Int, r::Int)
+    M, lda, ldb = _pad8(n), size(A, 1), size(B, 1)
+    (M <= lda && M <= ldb && n <= size(A, 2) && r <= size(B, 2)) || throw(DimensionMismatch("_solve_small!"))
+    w = zeros(M)
+    GC.@preserve A B w begin
+        a, b, q = pointer(A), pointer(B), pointer(w)
+        @inbounds for k in 1:n
+            p = k; mx = abs(A[k, k])
+            for i in k+1:n; abs(A[i, k]) > mx && (mx = abs(A[i, k]); p = i); end
+            (mx > 0 && mx < Inf) || return false
+            if p != k
+                for j in k:n; A[k, j], A[p, j] = A[p, j], A[k, j]; end
+                for j in 1:r; B[k, j], B[p, j] = B[p, j], B[k, j]; end
+            end
+            k == n && break
+            d = 1.0 / A[k, k]
+            for i in 1:k; w[i] = 0.0; end                           # the rows down to the pivot's stay as they are
+            for i in k+1:n; w[i] = A[i, k] * d; end
+            for j in k+1:n; (s = A[k, j]) == 0 || _axpy_from!(a + 8 * (j - 1) * lda, q, -s, k + 1, M); end
+            for j in 1:r; (s = B[k, j]) == 0 || _axpy_from!(b + 8 * (j - 1) * ldb, q, -s, k + 1, M); end
+        end
+        fill!(w, 0.0)
+        @inbounds for k in n:-1:1
+            d = 1.0 / A[k, k]
+            for i in 1:k-1; w[i] = A[i, k]; end
+            w[k] = 0.0
+            for j in 1:r
+                s = B[k, j] * d
+                B[k, j] = s
+                s == 0 || k == 1 || _axpy_from!(b + 8 * (j - 1) * ldb, q, -s, 1, _pad8(k - 1))
+            end
+        end
+    end
+    true
+end
+
+"Householder reflections that make the columns `c1 : c1+k-1` of the padded `A` (m rows) upper triangular, applied to all columns from `j0` on."
+function _eliminate_columns!(A::Matrix{Float64}, m::Int, c1::Int, k::Int, ncol::Int)
+    M, lda = _pad8(m), size(A, 1)
+    v = zeros(M)
+    GC.@preserve A v begin
+        a, q = pointer(A), pointer(v)
+        @inbounds for c in 1:min(k, m - 1)
+            jc = c1 + c - 1
+            s = 0.0
+            for i in c+1:m; s += A[i, jc]^2; end
+            s == 0 && continue
+            al = A[c, jc]; be = -copysign(sqrt(al * al + s), al); u = 1.0 / (al - be); tau = (be - al) / be
+            c > 1 && (v[c-1] = 0.0)
+            v[c] = 1.0
+            for i in c+1:m; v[i] = A[i, jc] * u; end
+            for j in 1:ncol
+                c1 <= j <= jc && continue
+                y = a + 8 * (j - 1) * lda
+                t = _dot_from(q, y, c, M)
+                t == 0 || _axpy_from!(y, q, -tau * t, c, M)
+            end
+            A[c, jc] = be
+            for i in c+1:m; A[i, jc] = 0.0; end
+        end
+    end
+    A
+end

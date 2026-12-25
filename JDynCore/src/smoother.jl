@@ -35,7 +35,9 @@ const _SM_DEFAULTS = Dict{String,Any}("datafile" => nothing, "xls_sheet" => noth
     "replicate_dynare_bugs" => false, "Harvey_scale_factor" => 10.0, "lyapunov_db" => false, "lyapunov_srs" => false, "lyapunov_doubling_tol" => 1e-16, "lyapunov_fp" => false, "lyapunov_fixed_point_tol" => 1e-10,
     "use_univariate_smoother_if_singularity_is_detected" => false, "noprint" => false, "heteroskedastic_filter" => false, "smoother_redux" => false)
 "Set by `_smoother_multivariate` when it stops because F is singular in a stationary period (Dynare's error flag 422)."
-const _SINGULAR_F = Ref(false)
+const _SINGULAR_F = fill(false, 64)                       # one a thread (posterior draws can be smoothed in several)
+_singular_f!(v::Bool) = (_SINGULAR_F[mod1(Threads.threadid(), 64)] = v)
+_singular_f() = _SINGULAR_F[mod1(Threads.threadid(), 64)]
 const PARAMETER_SETS = ("calibration", "posterior_mode", "posterior_mean", "posterior_median", "mle_mode", "prior_mode", "prior_mean")
 # options of the estimation statement that concern the optimiser, the sampler or its output, not the smoother
 const _ESTIMATION_ONLY = Set(["estimate_initial_states_endogenous_prior", "directory", "record", "prior", "status",   # mh_initialize_from_previous_mcmc.*
@@ -529,7 +531,7 @@ function _smoother_multivariate_(T, Z, R, Q, H, @nospecialize(Pinf1), Pstar1, Y,
         if fast
             d_ == d_last || (Zd = Zm[d_, :]; Hd = Hm[d_, d_]; d_last = d_)
             _smoother_forward_step!(work, a, atilde, v, P, L, iFv, Tm, Zd, Hd, Float64[Y[i, t] for i in d_], d_, convert(Matrix{Float64}, QQ), t, Float64(kalman_tol), want_V) ||
-                (_SINGULAR_F[] = true; return nothing)            # error 422
+                (_singular_f!(true); return nothing)            # error 422
         elseif isempty(d_)
             atilde[:, t] = a[:, t]
             L[t] = Matrix(T)
@@ -540,11 +542,11 @@ function _smoother_multivariate_(T, Z, R, Q, H, @nospecialize(Pinf1), Pstar1, Y,
             v[d_, t] = vt
             F = _sm(_sm(ZZ, P[:, :, t]), ZZ; tb=true) + H[d_, d_]
             dF = diag(F)
-            any(<(kalman_tol), dF) && (_SINGULAR_F[] = true; return nothing)      # error 422
+            any(<(kalman_tol), dF) && (_singular_f!(true); return nothing)      # error 422
             sig = sqrt.(dF)
             ss = sig * sig'
             iFs, rc = _sm_inv_rcond(F ./ ss)
-            rc < kalman_tol && (_SINGULAR_F[] = true; return nothing)             # error 422
+            rc < kalman_tol && (_singular_f!(true); return nothing)             # error 422
             iFt = iFs ./ ss
             iFv[t] = iFt
             PZI = _sm(_sm(P[:, :, t], ZZ; tb=true), iFt)
@@ -1338,12 +1340,12 @@ function _smooth_linear_body(m::Model, @nospecialize(data), @nospecialize(sol), 
     Qs = het ? heteroskedastic_qvec(Q, harr...) : Q
     out = nothing
     if algo in (1, 3)
-        _SINGULAR_F[] = false
+        _singular_f!(false)
         out = _smoother_multivariate_dr(m, G, Z, Hs, Qs, Hme, Pinf, Pstar, Yd, di, nk, ktol, dtol, want_V, want_PK, compat, a_pred, a_zero; want_decomp, P0=P0_init)
         if out === nothing
             # DsgeSmoother.m: stochastic singularity in a stationary period is an error (print_info) unless
             # use_univariate_smoother_if_singularity_is_detected is set (or noprint)
-            if _SINGULAR_F[] && !_flag(_unwrap1(opts["use_univariate_smoother_if_singularity_is_detected"])) && !_flag(_unwrap1(opts["noprint"]))
+            if _singular_f() && !_flag(_unwrap1(opts["use_univariate_smoother_if_singularity_is_detected"])) && !_flag(_unwrap1(opts["noprint"]))
                 throw(SmootherError("Kalman filter: F is singular in stationary period. Stochastic singularity detected. " *
                                     "(set use_univariate_smoother_if_singularity_is_detected to switch to the univariate smoother)"))
             end

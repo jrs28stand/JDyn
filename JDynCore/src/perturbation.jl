@@ -155,6 +155,30 @@ function _ordered_qz(E::Matrix{Float64}, D::Matrix{Float64}, qz_criterium::Real,
     GS.S, GS.T, GS.Z, Vector{ComplexF64}(GS.α), Vector{Float64}(real.(GS.β)), count(select)
 end
 
+"`A \\ B` of small matrices, or nothing for a singular `A`."
+function _small_solution(A, B)
+    n, r = size(B)
+    PB = _padded(B)
+    _solve_small!(_padded(A), PB, n, r) && all(isfinite, PB) ? PB[1:n, 1:r] : nothing
+end
+"`(w11 / T11) * (S11 / w11)` for the leading `k` rows and columns of the ordered Schur form, or nothing for a singular `w11`."
+function _small_transition(w::Matrix{Float64}, S::Matrix{Float64}, T::Matrix{Float64}, k::Int)
+    X, V, R, C = (_padded(k, k) for _ in 1:4)
+    @inbounds for j in 1:k
+        for i in 1:k; X[i, j] = w[i, j]; end                          # X T11 = w11, column by column
+        for l in 1:j-1
+            t = T[l, j]
+            @simd for i in 1:k; X[i, j] -= X[i, l] * t; end
+        end
+        d = 1.0 / T[j, j]
+        @simd for i in 1:k; X[i, j] *= d; end
+        for i in 1:k; V[i, j] = w[j, i]; R[i, j] = S[j, i]; end        # w11' Y' = S11'
+    end
+    _solve_small!(V, R, k, k) || return nothing
+    _tmul!(C, X, R, k, k, k, 1.0, true, false)
+    all(isfinite, C) ? C[1:k, 1:k] : nothing
+end
+
 """
     solve_linear_re(fm, f0, fp, fu; qz_criterium, lag, lead) -> (G, H, eigenvalues, extra)
 
@@ -176,10 +200,13 @@ function solve_linear_re(fm, f0, fp, fu; qz_criterium=QZ_CRITERIUM, lag=nothing,
     sv = ov[ns+1:ns+nspred]
     jv = ov[ns+npred+1:end]
     k = size(fu, 2)
+    small = !octave_exact() && n <= _SMALL_ORDER && nd <= _SMALL_ORDER
     # [A | B | C | fu]: lagged states, all current variables, led jumpers, shocks (DR order)
     aa = hcat(fm[:, sv], f0[:, ov], fp[:, jv], fu)
     all(isfinite, aa) || throw(BlanchardKahnError("the Jacobian of the dynamic model contains NaN or Inf"))
-    if ns > 0
+    if ns > 0 && small
+        aa = _eliminate_columns!(_padded(aa), n, nspred + 1, ns, size(aa, 2))[1:n, 1:size(aa, 2)]
+    elseif ns > 0
         F = qr(aa[:, nspred+1:nspred+ns])
         aa = F.Q' * aa
     end
@@ -227,7 +254,9 @@ function solve_linear_re(fm, f0, fp, fu; qz_criterium=QZ_CRITERIUM, lag=nothing,
     else
         gx = zeros(0, nspred)
     end
-    if nspred > 0
+    hx = nspred > 0 && small ? _small_transition(w, S, T, nspred) : nothing
+    if hx !== nothing
+    elseif nspred > 0
         # hx = w11 T11^-1 S11 w11^-1: transition matrix of the states
         hx = (w11 / UpperTriangular(T[1:nspred, 1:nspred])) * (S[1:nspred, 1:nspred] / w11)
     else
@@ -246,7 +275,10 @@ function solve_linear_re(fm, f0, fp, fu; qz_criterium=QZ_CRITERIUM, lag=nothing,
     G = zeros(n, n)
     H = zeros(n, k)
     G[ov, sv] .= ghx_
-    k > 0 && (H[ov, :] .= -(A_ \ FU))
+    if k > 0
+        X = small ? _small_solution(A_, FU) : nothing
+        H[ov, :] .= .-(X === nothing ? A_ \ FU : X)
+    end
     # Dynare's dr.gx, dr.Gy (= hx), dr.sdim and dr.edim; purely backward models (nsfwrd = 0, no leads) take the simplified branch of
     # stochastic_solvers.m: edim = number of eigenvalues above the criterion, sdim = nd - edim, full_rank = 1
     backward = !any(lead)

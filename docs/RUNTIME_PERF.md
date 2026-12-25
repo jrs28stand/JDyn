@@ -66,7 +66,7 @@ Slowest by first_s now: fs2000_filter_step_ahead_bayesian 42 s, Trend_prefilter_
 NKM_0_std_shocks 36, fs2000_smooth 33, Trend_prefilter_MC 26, Trend_loglin_no_prefilt 25, ls2003_bayesian 19, rbcii 17 (full list in the sweep json).
 
 ## Tried / not done
-* parallel_workers: not added. 2 cores, and bit-identical chains need per-chain RNG streams with the Octave RNG state copied back; left for later.
+* parallel_workers: done in December 2026 with Julia threads (see the round perf48 below).
 * Rewriting `_smoother_multivariate` (allocates ~400 MB per 10,000-period draw: P as a 3-d array, per-period matrices) and the
   per-draw `smooth()` result: not done; exactness risk and no longer the bottleneck after the density fix.
 * Lyapunov back-substitution, Schur caching, GIRF batching: did not appear above ~7% in profiles (B14), not done.
@@ -189,6 +189,11 @@ from Octave mode in the last digits where a formula was regrouped; Octave mode k
 | Extended path, stacked systems | LU factorisation written for their structure (`stacked_lu.jl`, after pydyn's), kept between Newton steps; the Jacobian's temporary terms are used for the residuals too; non-zeros placed directly | `ep/hybrid/rs` 25.8 to 7.0 s |
 | Cycle reduction, logarithmic reduction | Only the columns of the predetermined and lead variables are carried | `walsh` 32 to 17 s on a busy machine |
 | Kalman filter | Covariance update `P - W'W` with the Cholesky factor of the forecast error covariance | same speed; errors against a 256-bit filter 3 to 45 times smaller where that covariance is badly conditioned |
+| Likelihood at first order: Kalman filter | The products of the covariance recursion and the small Cholesky factor with their sums kept in registers (`tiles.jl`); `P` is kept as one triangle | Smets-Wouters 2007 (40 variables, 230 periods): filter 1.2 to 0.7 ms |
+| First-order solution | The eigenvalues are ordered by JDyn's own swaps after dgges (`qz_reorder.jl`, after pydyn's), small QR and LU steps written out | same model: 0.60 to 0.37 ms; a whole likelihood 2.1 to 1.4 ms |
+| MCMC | The chains run in Julia threads if there are several (README) | two chains on two cores 1.65 times faster |
+| `steady_state_model` that sets parameters | Interpreted for 300 calls, then compiled if that gives the same bits | 9 to 0.2 microseconds for a small block |
+| Kalman smoother (posterior statistics) | Forward pass with the same products | one run 7.2 to 6.2 ms |
 | `sample_autocovariance`, `max`, `min`, `conv`, `filter` in MATLAB lines | Loops in functions of their own, so that Julia knows the types | 10 to 200 times faster |
 
 `moments/example1_hp_test` (simulations of 2.5 million periods) needed more than 5.7 GB and was stopped by an 8 GB machine; it now needs 2.9 GB and 7 s on a repeat call.

@@ -310,7 +310,7 @@ function posterior_irf(est::Estimation, mc::Union{Nothing,MCMCResult}=nothing; p
     nexo = length(m.exo_names)
     stock = zeros(B, periods, length(vl), nexo)
     grng = nl === nothing ? nothing : (rng === nothing ? dynare_rng(m) : rng)      # the global stream, in Dynare's order: draw by draw, shock by shock
-    for k in 1:B
+    _each_draw(est, B) do est, k                                  # nonlinear models: in one thread (`parallel_objections`), so the stream keeps its order
         stock[k, :, :, :] = try
             nl === nothing ? irf_at(est, view(params, k, :); periods=periods, relative_irf=relative_irf, shocks=shocks, variables=vl) :
                 irf_at_order2(est, view(params, k, :), grng; periods=periods, relative_irf=relative_irf, shocks=shocks, variables=vl,
