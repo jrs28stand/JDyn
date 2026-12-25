@@ -1,5 +1,5 @@
-# Identification analysis at order 1: a port of Dynare 7.2's matlab/+identification (analysis.m, checks.m, get_jacobians.m,
-# get_minimal_state_representation.m, ...) following pydyn's identification.py.  Orders 2 and 3 are not supported.
+# Identification analysis: a port of Dynare 7.2's matlab/+identification (analysis.m, checks.m, get_jacobians.m,
+# get_minimal_state_representation.m, ...) following pydyn's identification.py.  What orders 2 and 3 add is in identification_higher.jl.
 
 const _ID_EPS = eps(Float64)
 
@@ -1095,7 +1095,10 @@ function _id_get_jacobians(m::Model, ghx, ghu, ys, pp, Sigma, derivs, indvobs, n
         dRF[:, j] = vcat(vec(derivs[:dghx][:, :, j]), _id_vech(derivs[:dOm][:, :, j]))
     end
     r[:dREDUCEDFORM] = vcat(hcat(zeros(n, nsc), derivs[:dYss]), dRF)
-    pr = _id_pruned_first_order(ghx, ghu, Sigma, Yss, indvobs, nlags, useautocorr, nstatic, nspred, merge(derivs, Dict{Symbol,Any}(:nsc => nsc)))
+    order = Int(get(opts, "order", 1))
+    order > 1 && _id_higher_jacobians!(r, m, derivs, cols, order, totparam)
+    pr = order > 1 ? _id_pruned_higher_order(derivs[:dr], Sigma, indvobs, nlags, useautocorr, nstatic, nspred, order, derivs, nsc, _model_replicate_bugs(m)) :
+         _id_pruned_first_order(ghx, ghu, Sigma, Yss, indvobs, nlags, useautocorr, nstatic, nspred, merge(derivs, Dict{Symbol,Any}(:nsc => nsc)))
     r[:pruned] = pr
     r[:MEAN], r[:dMEAN] = pr[:E_y], pr[:dE_y]
     if opts["no_identification_moments"] == 0
@@ -1131,6 +1134,10 @@ function _id_get_jacobians(m::Model, ghx, ghu, ys, pp, Sigma, derivs, indvobs, n
             S += (ig == 1 ? 1.0 : 2.0) * (dO' * dO)
         end
         S = real(2π * S / (2nf - 1))
+        r[:dSPECTRUM_NO_MEAN] = S
+        r[:dSPECTRUM] = S + pr[:dE_y]' * pr[:dE_y]
+    elseif opts["no_identification_spectrum"] == 0 && order > 1
+        S = _id_spectrum_higher(pr, nsc, grid_nbr, mode, order, _model_replicate_bugs(m))
         r[:dSPECTRUM_NO_MEAN] = S
         r[:dSPECTRUM] = S + pr[:dE_y]' * pr[:dE_y]
     elseif opts["no_identification_spectrum"] == 0 && mode == 1 && size(A, 1)^2 <= 6400
@@ -1309,6 +1316,7 @@ function _id_options(raw::AbstractDict, totparam_nbr::Int, prior_exist::Bool, de
         o["analytic_derivation"] = 0
     end
     o["order"] = _id_int(get(o, "order", 1))
+    o["order"] > 1 && (o["analytic_derivation"] = 0)          # run.m: not compatible with the analytic derivatives of the likelihood
     o["analytic_derivation_mode"] = _id_int(get(o, "analytic_derivation_mode", default_mode))
     if !prior_exist
         o["prior_mc"], o["prior_range"] = 1, 0
@@ -1390,7 +1398,8 @@ function _id_context(m::Model, raw::AbstractDict; rng=nothing, no_priors::Bool=f
         push!(c.messages_init, "identification.run: discretionary_policy and ramsey_policy require analytic_derivation_mode=-1. Resetting the option.")
     end
     (prior_exist && !is_bayesian(est.prior)) && (c.opts["prior_mc"] = 1)
-    c.opts["order"] == 1 || throw(IdentificationError("identification: orders 2 and 3 are not supported (not ported; order=1 only)"))
+    c.opts["order"] in (1, 2, 3) || throw(IdentificationError("identification: order=$(c.opts["order"]) is not supported (1, 2 or 3: Dynare's pruned state space goes up to order 3)"))
+    c.opts["order"] > 1 && is_discretionary(m) && throw(IdentificationError("identification: discretionary_policy is only supported at order=1"))
     c.opts["analytic_derivation_mode"] in (0, 1, -1, -2) || throw(IdentificationError("identification: analytic_derivation_mode must be 0, 1, -1 or -2"))
     c
 end
@@ -1472,7 +1481,8 @@ function _id_solve(c::_IdCtx, theta)
         if !numerical && any(i -> pp[i] != pvec[i] && !(isnan(pp[i]) && isnan(pvec[i])), eachindex(pp))
             throw(IdentificationError("identification: the steady-state file changes parameter values although analytic_derivation_mode is 0 or 1 (Dynare's analytic derivatives are then wrong); use analytic_derivation_mode=-2"))
         end
-        d = _id_params_derivs(m, c.indpmodel, c.indpstderr, c.indpcorr, Sigma, ys, pp; numerical=numerical, kron=mode == 1)
+        d = o["order"] > 1 ? _id_higher_derivs(c, ys, pp, Sigma, numerical) :
+            _id_params_derivs(m, c.indpmodel, c.indpstderr, c.indpcorr, Sigma, ys, pp; numerical=numerical, kron=mode == 1)
         Dict{Symbol,Any}(:ys => ys, :pp => pp, :Sigma => Sigma, :derivs => d)
     catch e
         (e isa SteadyStateError || e isa BlanchardKahnError) && throw(IdentificationStop(sprint(showerror, e)))
@@ -1500,6 +1510,7 @@ function _id_fd_point(c::_IdCtx, theta)
         Sigma = Diagonal(sd) * corr * Diagonal(sd)
         pvec = Vector{Float64}(theta[n_exo+1:end])
     end
+    c.opts["order"] > 1 && return _id_fd_point_higher(c, pvec, Matrix{Float64}(Sigma))
     sol = try
         s = first_order(m; params=pvec, loglinear=false)
         (all(isfinite, s.ys) && all(isfinite, s.params)) || throw(SteadyStateError("steady state or parameters are not finite"))
@@ -1555,12 +1566,12 @@ function _id_solve_fd(c::_IdCtx, theta, ys, pp, pvec, Sigma)
     end
     ghx_, ghu_ = base[:ghx], base[:ghu]
     Sig = base[:Sigma]
-    fsol(x) = (r = _id_fd_point(c, x); vcat(vec(r[:Sigma]), vec(r[:ghx]), vec(r[:ghu])))
+    fsol(x) = (r = _id_fd_point(c, x); vcat(vec(r[:Sigma]), vec(r[:ghx]), vec(r[:ghu]), _id_higher_rules_vec(c, r)))
     dSG = _id_fjaco(c, fsol, x0)
     a = nexo * nexo
     dSigma = reshape(dSG[1:a, :], nexo, nexo, tot)
     dghx = reshape(dSG[a+1:a+n*nspred, :], n, nspred, tot)
-    dghu = reshape(dSG[a+n*nspred+1:end, :], n, nexo, tot)
+    dghu = reshape(dSG[a+n*nspred+1:a+n*nspred+n*nexo, :], n, nexo, tot)
     dOm = zeros(n, n, tot)
     dCorr = zeros(nexo, nexo, tot)
     for jp in 1:ns+nco
@@ -1583,6 +1594,7 @@ function _id_solve_fd(c::_IdCtx, theta, ys, pp, pvec, Sigma)
     d = Dict{Symbol,Any}(:indpmodel => c.indpmodel, :indpstderr => c.indpstderr, :indpcorr => c.indpcorr,
         :dYss => dys[c.order_var, c.indpmodel], :dSigma_e => dSigma, :dCorrelation_matrix => dCorr, :dghx => dghx, :dghu => dghu,
         :dOm => dOm, :dg1 => dJ, :ghx => ghx_, :ghu => ghu_, :order_var => c.order_var, :state_var => Int[])
+    c.opts["order"] > 1 && _id_higher_fd_derivs!(c, d, base, dSG[a+n*nspred+n*nexo+1:end, :], pp)
     Dict{Symbol,Any}(:ys => base[:ys], :pp => base[:pp], :Sigma => Sig, :derivs => d, :x0 => x0)
 end
 
@@ -1596,7 +1608,8 @@ function _id_fd_objective(c::_IdCtx, x0, flag, nlags, useautocorr, grid_nbr)
     function f(x)
         r = _id_fd_point(c, x)
         Yss = r[:ys][c.order_var]
-        pr = _id_pruned_first_order(r[:ghx], r[:ghu], r[:Sigma], Yss, c.indvobs, nlags, useautocorr, c.nstatic, c.nspred)
+        pr = c.opts["order"] > 1 ? _id_pruned_higher_order(r[:dr], r[:Sigma], c.indvobs, nlags, useautocorr, c.nstatic, c.nspred, c.opts["order"]) :
+             _id_pruned_first_order(r[:ghx], r[:ghu], r[:Sigma], Yss, c.indvobs, nlags, useautocorr, c.nstatic, c.nspred)
         if flag == 1
             E = useautocorr ? pr[:Corr_yi] : pr[:Var_yi]
             return vcat(_id_vech(pr[:Var_y]), reduce(vcat, [vec(E[:, :, i]) for i in 1:nlags]))
@@ -1953,8 +1966,8 @@ function _id_strength(c::_IdCtx, theta, sol, J, si_dMOMENTS, si_dREDUCEDFORM, si
             end
         end
     end
-    data = _id_simulate_data(c, sol, o["periods"])
-    AHess = _id_try_asymptotic_hessian(c, theta, sol, data)
+    # analysis.m: the asymptotic Hessian is for order 1 only; the moments' uncertainty is simulated at order 1
+    AHess = o["order"] > 1 ? nothing : _id_try_asymptotic_hessian(c, theta, sol, _id_simulate_data(c, sol, o["periods"]))
     ide_hess = Dict{String,Any}()
     if AHess !== nothing && !(tol_rank isa AbstractString) && minimum(eigvals(Symmetric((AHess + AHess') / 2))) < -tol_rank
         AHess = nothing

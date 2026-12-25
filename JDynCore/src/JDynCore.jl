@@ -174,6 +174,10 @@ include("mcmc_stage.jl")
 include("dsge_var.jl")
 include("identification.jl")
 include("analytic_derivation.jl")
+include("params_derivs_higher.jl")      # parameter derivatives of the solution at orders 2 and 3
+include("pruned_system.jl")            # pruned state space with parameter derivatives
+include("identification_higher.jl")    # identification at orders 2 and 3
+include("identification_plots.jl")
 include("fmincon_octave.jl")
 include("matlab_driver.jl")
 include("dynare_functions.jl")
