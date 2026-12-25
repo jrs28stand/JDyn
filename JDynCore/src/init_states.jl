@@ -19,7 +19,7 @@ end
 Base.showerror(io::IO, e::InitStateError) = print(io, "InitStateError: ", e.msg)
 
 "Position of the first 'init ' parameter in the parameter vector (after the standard deviations and correlations)."
-_init_offset(est::Estimation) = length(est.groups.vx) + length(est.groups.vn) + length(est.groups.cx) + length(est.groups.cn)
+_init_offset(est::Estimation) = length(est.groups.vx) + length(est.groups.vn) + length(est.groups.cx) + length(est.groups.cn) + length(est.groups.sx)
 
 "`set_Kalman_starting_values.m` with `M_.endo_initial_state.status`: the deviation of the estimated initial states from the steady state `ys`, in declaration order (zero for the variables that are not states)."
 function _init_state_deviation(est::Estimation, theta::AbstractVector, ys::AbstractVector)

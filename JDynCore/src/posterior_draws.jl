@@ -16,7 +16,7 @@ function _estim_params_pairs(est::Estimation)
     m = est.model
     g = est.groups
     isempty(g.i) || throw(Unsupported("estim_params_ with estimated initial states (estim_params_.endo_init_vals)", "results"))
-    ordered = vcat(g.vx, g.vn, g.cx, g.cn, g.p)
+    ordered = vcat(g.vx, g.vn, g.cx, g.cn, g.sx, g.p)
     n = length(ordered)
     T = Matrix{Float64}(undef, n, 9)          # init, lb, ub, shape, mean, std, p3, p4, jscale
     for (i, o) in enumerate(ordered)
@@ -25,8 +25,8 @@ function _estim_params_pairs(est::Estimation)
                           _num(est, e["mean"]), _num(est, e["std"]), _num(est, e["p3"]), _num(est, e["p4"]), _num(est, e["jscale"])]
     end
     ie(v) = Float64(m.ie[v])
-    nvx, nvn, ncx, ncn, np = length(g.vx), length(g.vn), length(g.cx), length(g.cn), length(g.p)
-    off = Dict(:vx => 0, :vn => nvx, :cx => nvx + nvn, :cn => nvx + nvn + ncx, :p => nvx + nvn + ncx + ncn)
+    nvx, nvn, ncx, ncn, nsx, np = length(g.vx), length(g.vn), length(g.cx), length(g.cn), length(g.sx), length(g.p)
+    off = Dict(:vx => 0, :vn => nvx, :cx => nvx + nvn, :cn => nvx + nvn + ncx, :sx => nvx + nvn + ncx + ncn, :p => nvx + nvn + ncx + ncn + nsx)
     rows1(sym, grp, idx) = Matrix{Float64}(isempty(grp) ? zeros(0, 10) : vcat((hcat(idx(o), T[off[sym]+i:off[sym]+i, :]) for (i, o) in enumerate(grp))...))
     rows2(sym, grp, idx) = Matrix{Float64}(isempty(grp) ? zeros(0, 11) : vcat((hcat(idx(o)..., T[off[sym]+i:off[sym]+i, :]) for (i, o) in enumerate(grp))...))
     var_exo = rows1(:vx, g.vx, o -> Float64(o[2]))
@@ -34,6 +34,7 @@ function _estim_params_pairs(est::Estimation)
     corrx = rows2(:cx, g.cx, o -> (Float64(o[2][1]), Float64(o[2][2])))
     corrn = rows2(:cn, g.cn, o -> (ie(est.varobs[o[2][1]]), ie(est.varobs[o[2][2]])))
     param_vals = rows1(:p, g.p, o -> Float64(o[2]))
+    skew_exo = rows1(:sx, g.sx, o -> Float64(o[2]))
     full = np == 0 || !any(isnan, m.params[[o[2] for o in g.p]])
     # get_matrix_entries_for_psd_check: the columns of Sigma_e and H that are not all zero, united with the estimated ones (a column); M_.H is
     # the scalar 0 of a model without measurement errors
@@ -45,18 +46,18 @@ function _estim_params_pairs(est::Estimation)
     h_entries = nvn > 0 ? union_(h_rows, Float64[o[2] for o in g.vn]) : h_rows
     s_entries = nvx > 0 ? union_(s_rows, var_exo[:, 1]) : s_rows
     Pair{String,Any}["var_exo" => var_exo, "var_endo" => var_endo, "corrx" => corrx, "corrn" => corrn, "param_vals" => param_vals,
-                     "skew_exo" => zeros(0, 10), "nendoinit" => 0.0, "endo_init_vals" => zeros(0, 10),
-                     "nvx" => Float64(nvx), "nvn" => Float64(nvn), "ncx" => Float64(ncx), "ncn" => Float64(ncn), "nsx" => 0.0, "np" => Float64(np),
+                     "skew_exo" => skew_exo, "nendoinit" => 0.0, "endo_init_vals" => zeros(0, 10),
+                     "nvx" => Float64(nvx), "nvn" => Float64(nvn), "ncx" => Float64(ncx), "ncn" => Float64(ncn), "nsx" => Float64(nsx), "np" => Float64(np),
                      "full_calibration_detected" => full ? 1.0 : 0.0,
                      "H_entries_to_check_for_positive_definiteness" => h_entries,
                      "Sigma_e_entries_to_check_for_positive_definiteness" => s_entries]
 end
 
-const _ESTIM_PARAMS_TABLES = ("var_exo", "var_endo", "corrx", "corrn", "param_vals")
+const _ESTIM_PARAMS_TABLES = ("var_exo", "var_endo", "corrx", "corrn", "param_vals", "skew_exo")
 "The table of `estim_params_` an entry belongs to."
 function _estim_params_table(m::Model, e)
     k = _entry_key(e)
-    k[1] == "param" ? "param_vals" : k[1] == "var" ? (haskey(m.ix, k[2]) ? "var_exo" : "var_endo") : haskey(m.ix, e["var1"]) ? "corrx" : "corrn"
+    k[1] == "param" ? "param_vals" : k[1] == "skew" ? "skew_exo" : k[1] == "var" ? (haskey(m.ix, k[2]) ? "var_exo" : "var_endo") : haskey(m.ix, e["var1"]) ? "corrx" : "corrn"
 end
 "`estim_params_.<field>` (a matrix, one row per entry) after the blocks and MATLAB lines run so far."
 function _estim_params_matrix(m::Model, field)
@@ -75,11 +76,12 @@ end
 function _estim_params_entries(m::Model, field, A::AbstractMatrix)
     w = field in ("corrx", "corrn") ? 2 : 1
     size(A, 2) == w + 9 || merr("estim_params_.$field must have $(w + 9) columns")
-    names = field == "param_vals" ? m.param_names : field in ("var_exo", "corrx") ? m.exo_names : m.endo_names
+    names = field == "param_vals" ? m.param_names : field in ("var_exo", "corrx", "skew_exo") ? m.exo_names : m.endo_names
     map(axes(A, 1)) do i
         n(j) = names[Int(A[i, j])]
         e = Dict{String,Any}(zip(("init_val", "lower_bound", "upper_bound", "prior_distribution", "mean", "std", "p3", "p4", "jscale"), A[i, w+1:end]))
         w == 2 ? merge!(e, Dict("var1" => n(1), "var2" => n(2))) : (e[field == "param_vals" ? "param" : "var"] = n(1))
+        field == "skew_exo" && (e["type"] = "skewness")
         e
     end
 end
@@ -132,6 +134,10 @@ function _set_parameters_locally!(M::MStruct, est::Estimation, x::AbstractVector
         C[k2, k1] = C[k1, k2]
     end
     off += ncx + ncn
+    if !isempty(g.sx)
+        M["Skew_e"] = skewness_table(est, Float64.(vec(x)), _skew_matrix(get(M, "Skew_e", zeros(0, 4))))
+        off += length(g.sx)
+    end
     for (i, (_, k, _)) in enumerate(g.p)
         p[k] = x[off+i]
     end
@@ -139,7 +145,7 @@ function _set_parameters_locally!(M::MStruct, est::Estimation, x::AbstractVector
     M["Sigma_e"] = Matrix{Float64}(Diagonal(sd) * C * Diagonal(sd))
     M["Correlation_matrix"] = C
     M["params"] = _col(p)
-    M
+    _with_csn!(M)
 end
 
 # ------------------------------------------------------------------------------------------------------------ the files

@@ -14,6 +14,7 @@ function _tex_estimated_name(m, est, k::Integer)
     texof(names, raw, v) = (i = findfirst(==(v), names); i === nothing ? v : String(get(raw[i], "texName", v)))
     exo_tex(v) = texof(m.exo_names, m.raw["exogenous"], v)
     endo_tex(v) = texof(m.endo_names, m.raw["endogenous"], v)
+    startswith(nm, "skew ") && return "\$ skew({$(exo_tex(nm[6:end]))}) \$"
     if (mt = match(r"^stderr (.+)$", nm)) !== nothing
         v = String(mt.captures[1])
         return v in m.exo_names ? "\$ \\sigma_{$(exo_tex(v))} \$" : "\$ \\sigma^{ME}_{$(endo_tex(v))} \$"
@@ -258,60 +259,108 @@ end
 
 # ------------------------------------------------------------------------------------------------ generate_trace_plots.m / trace_plot.m: the TeX loaders
 """
-    tex_trace_plots(ws, est, chains)
+    tex_trace_plots(ws, est, chains; columns=0:est.n)
 
-The `options_.TeX` part of `generate_trace_plots.m` / `trace_plot.m`: `<dname>/graphs/<fname>_TracePlot_<name>_blck_<k>.tex` for the posterior density and every estimated
-parameter (the figures themselves come from `trace_figures`). `chains` are the chain numbers asked for; they are checked against the last MH history file.
+The `options_.TeX` part of `generate_trace_plots.m` / `trace_plot.m`: `<dname>/graphs/<fname>_TracePlot_<name>_blck_<k>.tex` for the posterior density (column 0) and
+the estimated parameters (the figures themselves come from `trace_figures`). `chains` are the chain numbers asked for.
 """
-function tex_trace_plots(ws, est::Estimation, chains::AbstractVector{<:Integer})
+function tex_trace_plots(ws, est::Estimation, chains::AbstractVector{<:Integer}; columns=0:est.n)
     m = est.model
-    isempty(est.groups.i) || throw(Unsupported("generate_trace_plots with estimated initial states", "results"))
-    nblck_rec = load_last_mh_history(m).nblck
-    maximum(chains) > nblck_rec && throw(EstimationError("generate_trace_plots:: chain number is bigger than existing number of chains"))
     nplot = length(chains)
     par_tex = String[String(get(d, "texName", d["name"])) for d in m.raw["parameters"]]
-    exo_tex, endo_tex = _tex_var_names(m, :exo), _tex_var_names(m, :endo)
-    tex_of(names, texs, v) = (i = findfirst(==(v), names); i === nothing ? v : texs[i])
+    lists = (exo=(m.exo_names, _tex_var_names(m, :exo)), endo=(m.endo_names, _tex_var_names(m, :endo)), param=(m.param_names, par_tex))
+    function tex_of(v, list)
+        names, texs = lists[list]
+        i = findfirst(==(v), names)
+        string("\$", i === nothing ? v : texs[i], "\$")
+    end
     nblck_opt = Int(get(est.options, "mh_nblck", 2))
     tail = nplot == 1 ? (nblck_opt > 1 ? string(" (block number ", chains[1], ").") : "") : string(" (blocks ", join(chains, ", "), ").")
-    suffix = nplot == 1 ? string("_blck_", chains[1]) : string("_blck_", join(chains, "_"))
+    suffix = string("_blck_", join(chains, "_"))
     dir = output_folder(m, "graphs")
     mkpath(dir)
-    function write_one(plot_name, caption)
+    for k in columns
+        plot_name = k == 0 ? "Posterior" : dynare_parameter_name(est, k)
+        caption = string("Trace plot for ", k == 0 ? "the posterior density" : _trace_subject(est, k, tex_of), tail)
         open(joinpath(dir, string(m.name, "_TracePlot_", plot_name, suffix, ".tex")), "w") do io
             print(io, "\\begin{figure}[H]\n\\centering\n")
             print(io, "  \\includegraphics[width=0.8\\textwidth]{", dname(m), "/graphs/TracePlot_", plot_name, suffix, "}\\\\\n")
-            print(io, "    \\caption{", caption, tail, "}\n\\end{figure}\n")
+            print(io, "    \\caption{", caption, "}\n\\end{figure}\n")
         end
     end
-    write_one("Posterior", "Trace plot for the posterior density")
-    for k in 1:est.n
-        nm = est.names[k]
-        pname = dynare_parameter_name(est, k)
-        if (mt = match(r"^stderr (.+)$", nm)) !== nothing
-            v = String(mt.captures[1])
-            cap = haskey(m.ix, v) ? string("Trace plot for the standard deviation of structural shock \$", tex_of(m.exo_names, exo_tex, v), "\$") :
-                  string("Trace plot for the standard deviation of measurement error \$", tex_of(m.endo_names, endo_tex, v), "\$")
-        elseif (mt = match(r"^corr (.+), (.+)$", nm)) !== nothing
-            a, b = String(mt.captures[1]), String(mt.captures[2])
-            cap = haskey(m.ix, a) ?
-                string("Trace plot for the correlation between structural shocks \$", tex_of(m.exo_names, exo_tex, a), "\$ and \$", tex_of(m.exo_names, exo_tex, b), "\$") :
-                string("Trace plot for the correlation between measurement errors \$", tex_of(m.endo_names, endo_tex, a), "\$ and \$", tex_of(m.endo_names, endo_tex, b), "\$")
-        else
-            cap = string("Trace plot for parameter \$", tex_of(m.param_names, par_tex, nm), "\$")
-        end
-        write_one(pname, cap)
+    nothing
+end
+
+"The last estimation, its draws (nothing if this session has none) and the chain numbers asked for, checked against the last MH history file."
+function _trace_inputs(I, chains, who)
+    ws = _pfo_ws(I)
+    last_est = get(ws.state, :est_last, nothing)
+    est = (last_est !== nothing || get(ws.state, :est_init, nothing) !== nothing) ? _pp_est(ws) : nothing
+    est isa Estimation || _unsup("$who needs an estimation run in this session", "function")
+    chains = Int[round(Int, x) for x in vec(Float64.(farr(chains)))]
+    (isempty(chains) || minimum(chains) < 1) && merr("$who: the chain numbers must be positive")
+    maximum(chains) > load_last_mh_history(est.model).nblck &&
+        throw(EstimationError("$who:: chain number is bigger than existing number of chains"))
+    _apply_matlab_options!(ws)                                  # options_.TeX = 1 written by the file's MATLAB lines
+    ws, est, last_est === nothing ? nothing : last_est.mc, chains
+end
+
+function _trace_plots!(ws, est, mc, chains, columns, who)
+    if _figs_on(ws)
+        mc isa MCMCResult || _unsup("the figures of $who need the draws of a Metropolis-Hastings-type sampler run in this session", "function")
+        _emit_figures!(ws, trace_figures(est, mc; chains=chains, ma=_opti(ws, "trace_plot_ma", 200), columns=columns))
     end
+    _optb(ws, "TeX", false) && tex_trace_plots(ws, est, chains; columns=columns)
     nothing
 end
 
 bi!("generate_trace_plots") do I, a, nout
     length(a) == 1 || _unsup("generate_trace_plots takes one argument (the chain numbers)", "function")
-    ws = _pfo_ws(I)
-    est = (get(ws.state, :est_last, nothing) !== nothing || get(ws.state, :est_init, nothing) !== nothing) ? _pp_est(ws) : nothing
-    est isa Estimation || _unsup("generate_trace_plots needs an estimation run in this session", "function")
-    chains = Int[round(Int, x) for x in vec(Float64.(a[1]))]
-    _apply_matlab_options!(ws)                                  # options_.TeX = 1 written by the file's MATLAB lines
-    _optb(ws, "TeX", false) && tex_trace_plots(ws, est, chains)
+    ws, est, mc, chains = _trace_inputs(I, a[1], "generate_trace_plots")
+    _trace_plots!(ws, est, mc, chains, 0:est.n, "generate_trace_plots")
     Any[]
+end
+
+"name2index.m: the position of a parameter among the estimated ones; `nothing` after Dynare's message when it is not estimated."
+function _name2index(est::Estimation, type::AbstractString, names::Vector{String})
+    m, t = est.model, lowercase(type)
+    kind = t == "deepparameter" ? :param : t == "structuralshock" ? :exo : t == "measurementerror" ? :endo : t == "initialstate" ? :init :
+           merr("name2index: unknown type of parameter ($type)")
+    if kind === :param || kind === :init
+        length(names) > 1 && println("The last input argument(s) are useless!")
+        want, msg = [kind === :param ? names[1] : "init " * names[1]], names[1] * " is not an estimated deep parameter!"
+    elseif length(names) == 3
+        kind === :exo || merr("Invalid call to name2index")
+        allequal(names) || merr("name2index: We currently do not support estimating co-skewness parameters where the variable names differ. " *
+                                "Only diagonal/skewness parameters are supported.")
+        want, msg = ["skew " * names[1]], "The co-skewness between $(names[1]), $(names[2]), and $(names[3]) is not an estimated parameter!"
+    else
+        on = kind === :endo ? "the measurement error on " : ""
+        want, msg = length(names) == 1 ? (["stderr " * names[1]], "The standard deviation of $on$(names[1]) is not an estimated parameter!") :
+                    (["corr $(names[1]), $(names[2])", "corr $(names[2]), $(names[1])"],
+                     "The correlation between $(kind === :endo ? "the measurement errors on " : "")$(names[1]) and $(names[2]) is not an estimated parameter!")
+        haskey(m.ix, names[1]) == (kind === :exo) || (want = String[])
+    end
+    i = findfirst(in(want), est.names)
+    i === nothing && println(msg)
+    i
+end
+
+for who in ("trace_plot", "mh_autocorrelation_function")
+    bi!(who) do I, a, nout
+        5 <= length(a) <= 8 && a[4] isa AbstractString && all(x -> x isa AbstractString, a[6:end]) || merr("Invalid call to $who")
+        type, names = String(a[4]), String[String(x) for x in a[6:end]]
+        posterior = who == "trace_plot" && lowercase(type) == "posteriordensity"
+        posterior || !isempty(names) || merr("'name1' undefined")
+        ws, est, mc, chains = _trace_inputs(I, a[5], who)
+        k = posterior ? 0 : _name2index(est, type, names)
+        k === nothing && return Any[]
+        if who == "trace_plot"
+            _trace_plots!(ws, est, mc, chains, [k], who)
+        elseif _figs_on(ws)
+            mc isa MCMCResult || _unsup("$who needs the draws of a Metropolis-Hastings-type sampler run in this session", "function")
+            _emit_figures!(ws, [autocorrelation_figure(est, mc, k; chains=chains, lags=_opti(ws, "mh_autocorrelation_function_size", 30), drop=_optf(ws, "mh_drop", 0.5))])
+        end
+        Any[]
+    end
 end

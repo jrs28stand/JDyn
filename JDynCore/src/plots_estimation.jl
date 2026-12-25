@@ -13,6 +13,7 @@ function dynare_parameter_name(est, k::Integer)
     nm = est.names[k]
     m = est.model
     startswith(nm, "init ") && return "INIT_" * nm[6:end]
+    startswith(nm, "skew ") && return "SKEW_" * nm[6:end]
     if (mt = match(r"^stderr (.+)$", nm)) !== nothing
         v = String(mt.captures[1])
         return haskey(m.ix, v) ? "SE_" * v : "SE_EOBS_" * v
@@ -197,26 +198,65 @@ end
 
 # ---------------------------------------------------------------------------------------------- trace plots
 """
-    trace_figures(est, mc; chains=nothing, ma=200) -> Vector{Figure}
+What the draws of parameter `k` are, in the words of `trace_plot.m` and `mh_autocorrelation_function.m`; `show(name, list)` writes a name, `list` being `:exo`,
+`:endo` or `:param` (the TeX captions put the TeX name between dollar signs).
+"""
+function _trace_subject(est, k::Integer, show=(name, list) -> name)
+    nm, m = est.names[k], est.model
+    if (mt = match(r"^stderr (.+)$", nm)) !== nothing
+        v = String(mt.captures[1])
+        haskey(m.ix, v) ? "the standard deviation of structural shock " * show(v, :exo) : "the standard deviation of measurement error " * show(v, :endo)
+    elseif (mt = match(r"^corr (.+), (.+)$", nm)) !== nothing
+        a, b = String(mt.captures[1]), String(mt.captures[2])
+        haskey(m.ix, a) ? string("the correlation between structural shocks ", show(a, :exo), " and ", show(b, :exo)) :
+                          string("the correlation between measurement errors ", show(a, :endo), " and ", show(b, :endo))
+    elseif startswith(nm, "skew ")
+        "the skewness coefficient of structural shock " * show(nm[6:end], :exo)
+    elseif startswith(nm, "init ")
+        "the initial state variable " * show(nm[6:end], :endo)
+    else
+        "parameter " * show(nm, :param)
+    end
+end
+
+"""
+    autocorrelation_figure(est, mc, k; chains, lags=30, drop=0.5) -> Figure
+
+`mh_autocorrelation_function.m`: the autocorrelations of orders 0 to `lags` of the draws of parameter `k` in the chains after the burn-in, as bars
+(`MH_Autocorrelation_<name>`).
+"""
+function autocorrelation_figure(est, mc, k::Integer; chains=[1], lags::Integer=30, drop::Real=0.5)
+    nb, T, _ = size(mc.draws)
+    first_ = floor(Int, drop * T) + 1
+    d = reduce(vcat, [Float64.(mc.draws[c, first_:T, k]) for c in chains])
+    rho = fill(NaN, lags + 1)
+    if length(d) > lags
+        d .-= sum(d) / length(d)
+        rho = _acov_sums(d, Int(lags))
+        rho ./= rho[1]
+    end
+    ttl = string("Autocorrelogram for ", _trace_subject(est, k), nb > 1 ? string(" (block number", join(chains, "  "), ").") : "")
+    name = dynare_parameter_name(est, k)
+    Figure(string("MH_Autocorrelation_", name), ttl, 1, 1, [Panel(name, [Curve(collect(0.0:lags), rho; kind=:bar, color="#000000")])])
+end
+
+"""
+    trace_figures(est, mc; chains=nothing, ma=200, columns=0:n) -> Vector{Figure}
 
 `generate_trace_plots` / `trace_plot.m`: for the posterior density (`TracePlot_Posterior_blck_<k>`) and every estimated parameter (`TracePlot_<name>_blck_<k>`), the
 draws of the chain `k` (all of them, burn-in included) in grey with their centred `2ma+1` moving average in black (one chain), or the draws of several chains
-(`blocks`: `TracePlot_<name>_blck_1_2`). Figure titles as Dynare's `Trace plot for ...`.
+(`blocks`: `TracePlot_<name>_blck_1_2`). Figure titles as Dynare's `Trace plot for ...`. `columns`: the parameters by number, 0 for the posterior density.
 """
-function trace_figures(est, mc; chains=nothing, ma::Integer=200)
+function trace_figures(est, mc; chains=nothing, ma::Integer=200, columns=0:size(mc.draws, 3))
     nb, T, n = size(mc.draws)
     chains = chains === nothing ? collect(1:nb) : collect(Int, chains)
     maximum(chains) <= nb || throw(ArgumentError("chain number is bigger than existing number of chains"))
     m = est.model
-    series = Pair{String,Matrix{Float64}}["Posterior"=>reshape(Float64.(mc.log_posterior[chains, :])', T, length(chains))]
-    for k in 1:n
-        push!(series, dynare_parameter_name(est, k) => Float64.(mc.draws[chains, :, k]'))
-    end
+    series = [k == 0 ? ("Posterior", "the posterior density", reshape(Float64.(mc.log_posterior[chains, :])', T, length(chains))) :
+              (dynare_parameter_name(est, k), _trace_subject(est, k), Matrix{Float64}(mc.draws[chains, :, k]')) for k in columns]
     figs = Figure[]
     suffix = length(chains) == 1 ? string("_blck_", chains[1]) : string("_blck_", join(chains, "_"))
-    for (name, D) in series
-        what = name == "Posterior" ? "the posterior density" : startswith(name, "SE_") ? "the standard deviation of structural shock " * name[4:end] :
-               startswith(name, "CC_") ? "the correlation between " * name[4:end] : "parameter " * name
+    for (name, what, D) in series
         ttl = string("Trace plot for ", what)
         t = collect(1.0:T)
         if length(chains) == 1

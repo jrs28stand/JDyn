@@ -16,6 +16,7 @@ function _dr_from_oo(ws)
     haskey(ws.oo_, "dr") && haskey(ws.oo_.dr, "ghx") && haskey(ws.oo_.dr, "ys") ||
         throw(OptimalPolicyError("evaluate_planner_objective requires decision rules to have previously been computed (e.g. by stoch_simul or discretionary_policy)"))
     D = ws.oo_.dr
+    _check_order_var(D, "evaluate_planner_objective")
     d = Dict{String,Any}("ys" => vec(Float64.(D.ys)), "order_var" => Int.(vec(D.order_var)), "state_var" => haskey(D, "state_var") ? Int.(vec(D.state_var)) : dr_ordering(m.lead_lag_incidence)[2],
                          "params" => copy(m.params))
     for k in ("ghx", "ghu", "ghxx", "ghxu", "ghuu", "ghxxx", "ghxxu", "ghxuu", "ghuuu", "ghxss", "ghuss")
@@ -139,6 +140,8 @@ function osr!(ws::DynareWorkspace, var_list=String[]; rng=nothing, param_names=n
         (v === nothing || (v isa AbstractArray && isempty(v))) && (ws.options_.qz_criterium = 1 + 1e-6)
     end
     haskey(ws.state, :osr_weights) && (m.cache[:osr_weights_stmt] = ws.state[:osr_weights])
+    _optb(ws, "partial_information", false) &&
+        warn_once(m, "osr(partial_information): Dynare 7.2 computes the loss of the model under full information; only the stoch_simul at the end uses partial information. JDyn does the same")
     flat = _flat_options(ws.options_)
     opts = Dict{String,Any}(k => v for (k, v) in flat if k == "order" || k == "optim_opt" || k == "analytic_derivation" || k == "noprint" || startswith(k, "osr."))
     opts["order"] = _opti(ws, "order", 2)

@@ -212,14 +212,13 @@ with_octave(f) = (prev = JDyn.set_octave_exact!(true); try f() finally JDyn.set_
                 for k in ks
                     est = quietm(() -> Jm.Estimation(m; datafile=joinpath(d, "fsdat_simul"), diffuse_filter=dif, mode_compute=0))
                     est.options["lik_init"] = k
-                    r = k == 4 && !Jm._ARED_WARNED[] ?
-                        @test_logs((:warn, r"MatrixEquations.jl's ared"), Jm._dsge_likelihood(est, est.x0; bounds=(fill(-Inf, est.n), fill(Inf, est.n)))) :
-                        Jm._dsge_likelihood(est, est.x0; bounds=(fill(-Inf, est.n), fill(Inf, est.n)))
+                    r = Jm._dsge_likelihood(est, est.x0; bounds=(fill(-Inf, est.n), fill(Inf, est.n)))
                     @test r[2] == 0
                     @test bitsm(r[1]) == bitsm(octv[(tag, k)])
                 end
             end
         end
+        @test !Jm._ARED_WARNED[]                  # Octave mode runs SLICOT's SB02OD, as Dynare's MEX file: no other solver to announce
         # the smoother (DsgeSmoother.m): smoothed capital at periods 1 and 100 of Dynare's run with estimation(..., smoother, lik_init=k)
         with_octave() do
             m = quietm(() -> JDyn.load(joinpath(d, "lik_fs2000.mod")))

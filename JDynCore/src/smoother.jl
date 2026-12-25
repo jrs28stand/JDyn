@@ -33,7 +33,8 @@ const _SM_DEFAULTS = Dict{String,Any}("datafile" => nothing, "xls_sheet" => noth
     "filtered_vars" => false, "filter_step_ahead" => nothing, "filter_covariance" => false,
     "smoothed_state_uncertainty" => false, "filter_decomposition" => false, "parameter_set" => "calibration", "varobs" => nothing,
     "replicate_dynare_bugs" => false, "Harvey_scale_factor" => 10.0, "lyapunov_db" => false, "lyapunov_srs" => false, "lyapunov_doubling_tol" => 1e-16, "lyapunov_fp" => false, "lyapunov_fixed_point_tol" => 1e-10,
-    "use_univariate_smoother_if_singularity_is_detected" => false, "noprint" => false, "heteroskedastic_filter" => false, "smoother_redux" => false)
+    "use_univariate_smoother_if_singularity_is_detected" => false, "noprint" => false, "heteroskedastic_filter" => false, "smoother_redux" => false,
+    "skewed_kalman.prune_tol" => 0.01, "skewed_kalman.mvnlogcdf" => CSN_MENDELL, "skewed_kalman.rank_deficiency_transform" => false)
 "Set by `_smoother_multivariate` when it stops because F is singular in a stationary period (Dynare's error flag 422)."
 const _SINGULAR_F = fill(false, 64)                       # one a thread (posterior draws can be smoothed in several)
 _singular_f!(v::Bool) = (_SINGULAR_F[mod1(Threads.threadid(), 64)] = v)
@@ -59,7 +60,7 @@ const _DECOMP_COSMETIC = Set(["colormap", "fig_name", "graph_format", "nodisplay
     "shock_decomposition", "plot_shock_decomposition"])
 # options the code cannot honour: refused rather than ignored
 const _SM_REFUSED = Dict(
-    "occbin" => "OccBin smoothing", "partial_information" => "partial information", "kalman_algo5" => "the pruned skewed filter")
+    "occbin" => "OccBin smoothing", "partial_information" => "partial information")
 
 _unwrap1(v) = (v isa AbstractArray && length(v) == 1) ? v[1] : v
 _flag(v) = !(v === false || v === 0 || v === 0.0 || v === nothing || v == "")
@@ -1060,7 +1061,7 @@ end
 
 const _FROM_ESTIMATION = ("datafile", "first_date", "first_period", "xls_sheet", "xls_range", "first_obs", "nobs", "prefilter", "loglinear", "logdata", "presample", "lik_init",
     "diffuse_filter", "kalman_algo", "kalman_tol", "diffuse_kalman_tol", "Harvey_scale_factor", "qz_criterium", "heteroskedastic_filter",
-    "lyapunov_fp", "lyapunov_fixed_point_tol")
+    "lyapunov_fp", "lyapunov_fixed_point_tol", "skewed_kalman.prune_tol", "skewed_kalman.mvnlogcdf", "skewed_kalman.rank_deficiency_transform")
 
 "select_qz_criterium_value.m"
 function _select_qz(m::Model, lik_init, user_qz)
@@ -1163,12 +1164,15 @@ function _smooth_linear_body(m::Model, @nospecialize(data), @nospecialize(sol), 
     pset = opts["parameter_set"]
     lik_init = opts["lik_init"]
     algo = opts["kalman_algo"]
+    _check_skewed_smoother(m, opts)                               # src/results_skew.jl
     if opts["diffuse_filter"] || algo in (3, 4)
         lik_init == 2 && throw(SmootherError("options diffuse_filter, lik_init and/or kalman_algo have contradictory settings"))
         lik_init = 3
     end
     lik_init in (1, 2, 3, 4, 5) || throw(SmootherError("lik_init=$lik_init is not a Dynare initialization approach (1 to 5)"))
-    algo in (0, 1, 2, 3, 4) || throw(SmootherError("kalman_algo=$algo is not implemented"))
+    algo in (0, 1, 2, 3, 4, 5) || throw(SmootherError("kalman_algo=$algo is not implemented"))
+    skewed = algo == 5 && lik_init != 3                          # (with lik_init = 3 DsgeSmoother.m runs the Gaussian diffuse smoother)
+    algo == 5 && !skewed && size(skew_table(m), 1) > 0 && _warn_skewness_ignored(m, "calib_smoother with diffuse_filter")
     qz = (est !== nothing && !haskey(kw_qz, "qz_criterium") && lik_init == est.options["lik_init"]) ? est.options["qz_criterium"] :
          _select_qz(m, lik_init, get(kw_qz, "qz_criterium", nothing))
 
@@ -1269,7 +1273,8 @@ function _smooth_linear_body(m::Model, @nospecialize(data), @nospecialize(sol), 
     known_start = false
     ST, R1, Qx, Zx = G, Hs, Q, Z
     expanded = false
-    if lik_init == 1
+    if skewed
+    elseif lik_init == 1
         algo = algo == 2 ? 2 : 1
         if octave_exact() && !opts["lyapunov_fp"] && size(G, 1) == m.n_endo && ndims(Q) == 2
             # DsgeSmoother.m: Pstar = lyapunov_solver(T, R, Q, options_) on the decision-rule-ordered T and R, in Octave's arithmetic
@@ -1321,7 +1326,7 @@ function _smooth_linear_body(m::Model, @nospecialize(data), @nospecialize(sol), 
     end
     a_init = _initial_state(m, sol, params, loglinear)
     a_pred = a_zero = nothing
-    if a_init !== nothing && any(!iszero, a_init)
+    if a_init !== nothing && any(!iszero, a_init) && !skewed
         a_pred = G * a_init
         # diffuse filter: DsgeSmoother.m passes T*a0 and missing_DiffuseKalmanSmootherH1_Z.m (a(:,1) = T*a(:,1) in its diffuse step, a0 = a_initial)
         # applies the transition matrix a second time (a Dynare 7.2 bug: T*T*a0 as the first forecast, T*a0 as the period-0 state);
@@ -1346,7 +1351,7 @@ function _smooth_linear_body(m::Model, @nospecialize(data), @nospecialize(sol), 
     het = _flag(_unwrap1(opts["heteroskedastic_filter"]))
     harr = het ? heteroskedastic_arrays(m, smpl, first; first_date=opts["first_date"]) : nothing
     Qs = het ? heteroskedastic_qvec(Q, harr...) : Q
-    out = nothing
+    out = skewed ? _smooth_skewed(m, opts, est, theta, sol, G, Hs, Matrix{Float64}(Q), Matrix{Float64}(Hme), Yd, mf, params, loglinear, lik_init, qz) : nothing
     if algo in (1, 3)
         _singular_f!(false)
         out = _smoother_multivariate_dr(m, G, Z, Hs, Qs, Hme, Pinf, Pstar, Yd, di, nk, ktol, dtol, want_V, want_PK, compat, a_pred, a_zero; want_decomp, P0=P0_init)

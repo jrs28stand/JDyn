@@ -28,7 +28,7 @@ _toolbox_field(path) = first(split(path, '.')) in ("ms", "heterogeneity")
 
 # Read by JDyn and not in Dynare's list (JDyn's own settings, and fields Dynare creates on the way).
 const _JDYN_FIELDS = Set(["replicate_dynare_bugs", "occbin.forecast.SHOCKS0", "occbin.forecast.frcst_regimes", "lmmcp.TolFun",
-    "lmmcp.tolfun", "lmmcp.maxiter", "sampling_draws", "recursive_estimation_restart", "cmaes.MaxIter", "cmaes.MaxFunEvals"])
+    "lmmcp.tolfun", "lmmcp.maxiter", "partial_information_measurement_error", "sampling_draws", "recursive_estimation_restart", "cmaes.MaxIter", "cmaes.MaxFunEvals"])
 const _JDYN_PREFIXES = ("occbin.obc_", "particle.enkf", "posterior_sampler_options.")
 
 const _UNREAD_OPTIONS = (
@@ -85,7 +85,7 @@ const _UNREAD_OPTIONS = (
      "mcppath.b mcppath.lb mcppath.mu0 mcppath.t mcppath.ub mh_autocorrelation_function_size mh_init_scale nk " *
      "number_of_observed_variables obs_nbr occbin.filter.guess_regime occbin.likelihood.piecewise_only " *
      "occbin.likelihood.status occbin.shock_decomp.i_var occbin.simul.irfshock " *
-     "occbin.smoother.linear_smoother occbin.smoother.store_results partial_information plot_shock_decomp.endo_names " *
+     "occbin.smoother.linear_smoother occbin.smoother.store_results plot_shock_decomp.endo_names " *
      "plot_shock_decomp.endo_names_tex plot_shock_decomp.expand plot_shock_decomp.filepath plot_shock_decomp.init_cond_decomp " *
      "plot_shock_decomp.initval plot_shock_decomp.orig_varlist plot_shock_decomp.q2a.qname plot_shock_decomp.steady_state " *
      "plot_shock_decomp.write_xls plot_shock_decomp.zfull initial_condition_decomp.write_xls prior_restrictions.routine " *
@@ -123,8 +123,6 @@ const _UNREAD_OPTIONS = (
      "particleswarm.FunValCheck particleswarm.FunctionTolerance particleswarm.HybridFcn particleswarm.InertiaRange " *
      "particleswarm.MaxIterations particleswarm.MaxStallIterations particleswarm.MaxStallTime particleswarm.MaxTime " *
      "particleswarm.MinNeighborsFraction particleswarm.ObjectiveLimit"),
-    (:refused, "the pruned skewed Kalman filter is not implemented",
-     "skewed_kalman.mvnlogcdf skewed_kalman.prune_tol skewed_kalman.rank_deficiency_transform"),
 )
 
 "`field => (class, reason)` for the fields JDyn does not act on."

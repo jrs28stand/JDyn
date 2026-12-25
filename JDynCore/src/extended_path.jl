@@ -858,6 +858,7 @@ function extended_path(ws::DynareWorkspace, samplesize::Integer; initialconditio
     T = Int(samplesize)
     shocks = zeros(T, nx)
     if exogenousvariables === nothing || (exogenousvariables isa AbstractArray && isempty(exogenousvariables))
+        size(skew_table(m), 1) > 0 && _warn_skewness_ignored(m, "extended_path")
         if !isempty(pos)
             R = dynare_rng(ws)
             Z = Matrix{Float64}(undef, length(pos), T)

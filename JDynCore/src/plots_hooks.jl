@@ -8,6 +8,7 @@ function _statement_figures!(ws::DynareWorkspace, kind::AbstractString, st)
     figs = Figure[]
     if kind == "stoch_simul"
         _opti(ws, "irf", 40) > 0 || return nothing
+        haskey(ws.state, :pinfo_irf) && return _emit_figures!(ws, _pinfo_figures(ws))         # stoch_simul(partial_information)
         vl = String.(get_or(st, "symbol_list", String[]))
         r = irf_figures(m; var_list=isempty(vl) ? nothing : vl, rng=Random.MersenneTwister(0))
         append!(figs, to_figure(r))

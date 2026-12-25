@@ -90,6 +90,8 @@ include("octave_mode.jl")
 include("reduction.jl")
 include("aim.jl")
 include("kalman.jl")
+include("skew_normal.jl")            # the closed skew normal distribution (port of pydyn/skew_normal.py)
+include("skewed_kalman.jl")          # kalman_algo=5: the pruned skewed Kalman filter and smoother
 include("heteroskedastic.jl")
 include("nonlinear_filters.jl")
 include("nonlinear_filters_corrected.jl")
@@ -139,6 +141,9 @@ include("sobol.jl")
 include("occbin_forecast.jl")
 include("results.jl")
 include("results_policy.jl")
+include("partial_info.jl")           # stoch_simul(partial_information): the numbers (port of pydyn/partial_info.py)
+include("results_pinfo.jl")          # ... and the command
+include("results_skew.jl")           # skewed shocks: M_.csn, set_shock_skew_value, the csn_* functions
 include("pf_functions.jl")
 include("results_parity2.jl")
 include("pac_estimate.jl")

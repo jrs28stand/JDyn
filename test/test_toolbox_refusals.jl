@@ -35,8 +35,6 @@ end
         err = _tb_run(body)
         @test err !== nothing && occursin(pat, sprint(showerror, err))
     end
-    err = _tb_run("steady;"; shocks="shocks; var e; stderr 1; skew e = 1; end;")
-    @test err !== nothing && occursin("skewness in the shocks block", sprint(showerror, err))
     # a file without them runs
     @test _tb_run("steady;") === nothing
 end

@@ -101,6 +101,7 @@ function build_M(m::Model)
     M.Sigma_e = copy(m.Sigma_e)
     M.Correlation_matrix = copy(declared_correlation_matrix(m))
     M.sigma_e_is_diagonal = sigma_e_flag(m)
+    M.Skew_e = copy(skew_table(m))
     M.H, M.Correlation_matrix_ME = _me_export(m)
     aux = Any[]
     for a in get_or(m.raw, "aux_vars", [])
@@ -232,6 +233,13 @@ function _sync_model!(ws)
     end
     S = ws.M_.Sigma_e
     S isa Real && (S = fill(Float64(S), 1, 1); ws.M_.Sigma_e = S)      # one shock: MATLAB lines hand back a scalar
+    K = _skew_matrix(get(ws.M_, "Skew_e", zeros(0, 4)))
+    lastK = get(ws.state, :Skew_e, nothing)
+    if lastK === nothing || !isequal(K, lastK)
+        set_skew_table!(m, K)
+    end
+    ws.M_.Skew_e = copy(skew_table(m))
+    m.options["csn"] = _csn_of(ws.M_)
     f = get(ws.M_, "sigma_e_is_diagonal", nothing)                      # a field that MATLAB lines may set
     f isa Real && (m.cache[:sigma_e_is_diagonal] = f != 0)
     size(S) == size(m.Sigma_e) || throw(ModelError("M_.Sigma_e has size $(size(S)), expected $(size(m.Sigma_e))"))
@@ -249,11 +257,13 @@ function _sync_model!(ws)
     _mark_synced!(ws)
     m
 end
-_mark_synced!(ws) = (ws.state[:params] = copy(ws.model.params); ws.state[:Sigma_e] = copy(ws.model.Sigma_e); ws.state[:H] = me_H(ws.model, ws.model.varobs); ws)
+_mark_synced!(ws) = (ws.state[:params] = copy(ws.model.params); ws.state[:Sigma_e] = copy(ws.model.Sigma_e); ws.state[:H] = me_H(ws.model, ws.model.varobs);
+    ws.state[:Skew_e] = copy(skew_table(ws.model)); ws)
 "While a .mod file runs, the model is the source of truth (MATLAB lines write it): copy it into M_."
 function _model_to_M!(ws)
     ws.M_.params = _col(ws.model.params)
     ws.M_.Sigma_e = copy(ws.model.Sigma_e)
+    ws.M_.Skew_e = copy(skew_table(ws.model))
     ws.M_.H, ws.M_.Correlation_matrix_ME = _me_export(ws.model)
     _mark_synced!(ws)
 end
@@ -493,7 +503,8 @@ function stoch_simul!(ws::DynareWorkspace, var_list=String[]; shocks=nothing, rn
     m, oo = _sync_model!(ws), ws.oo_
     _take_options!(ws, options)
     flag0 = _getpath(ws.options_, "logged_steady_state", 0.0)
-    _undo_logged_ss!(ws)                                   # before `_with_options` takes the starting values
+    # before `_with_options` takes the starting values (stoch_simul.m skips it with partial_information, `pinfo-loglinear`)
+    _optb(ws, "partial_information", false) && _optb(ws, "replicate_dynare_bugs", false) || _undo_logged_ss!(ws)
     _with_options(ws, _SOLVE_KINDS) do
         try
             _stoch_simul(ws, m, oo, var_list, shocks, rng)
@@ -671,6 +682,8 @@ function _check_model(ws)
     H = get(ws.M_, "H", zeros(0, 0)); H = H isa Real ? fill(Float64(H), 1, 1) : Matrix{Float64}(H)
     any(<(0), diag(H)) && throw(ModelError("You have specified negative measurement error variances. That is not allowed.", :dynare))
     consistent(H) || throw(ModelError("The specified covariances for the measurement errors are not consistent with the variances as they imply a correlation larger than +-1", :dynare))
+    any(>(SKEW_BOUND), abs.(skew_table(ws.model)[:, 4])) &&
+        throw(ModelError(@sprintf("Skewness parameters are larger than theoretical bound of skew normal distribution of ±%f.", SKEW_BOUND), :dynare))
     nothing
 end
 
@@ -687,6 +700,11 @@ function _stoch_simul(ws, m, oo, var_list, shocks, rng)
         order = 1
     end
     pruning = _optb(ws, "pruning", false)
+    partial = _optb(ws, "partial_information", false)
+    if partial && order != 1
+        warn_once(m, "stoch_simul:: forcing order=1 since you are using partial_information")
+        order = 1
+    end
     order > 1 && m.max_deriv_order < order && throw(ModelError("stoch_simul(order=$order) needs derivatives of order $order: run dynare(...; output=\"$(order == 2 ? "second" : order == 3 ? "third" : "third")\") (orders above 3 come from the .mod file's own order option)"))
     solved = pop!(ws.state, :solved_dr, nothing)        # discretionary_policy: the rules are not the perturbation solution
     # stoch_simul.m: oo_.exo_simul is filled with the exogenous steady state over max(periods,1) + lags + leads before anything is solved
@@ -695,6 +713,14 @@ function _stoch_simul(ws, m, oo, var_list, shocks, rng)
         oo.exo_simul = repeat(permutedims(Float64.(exo_steady(m))), nper, 1)
     end
     _check_model(ws)
+    if partial
+        solved === nothing || _pinfo_stop("discretionary_policy has no solution under partial information (Dynare 7.2 stops: it gives the solver the model without an equation for the policy instrument)")
+        vl = isempty(var_list) ? orig_endo_names(m) : unique(String.(collect(var_list)))
+        for v in vl; haskey(m.ie, v) || throw(ModelError("stoch_simul: $v isn't an endogenous variable")); end
+        oo.var_list = _cellcol(vl)
+        return _stoch_simul_partial!(ws, vl)                  # src/results_pinfo.jl
+    end
+    delete!(ws.state, :pinfo_irf)
     _undo_logged_ss!(ws)                       # "if options_.logged_steady_state: undo this"
     kos = _optb(ws, "k_order_solver", false)       # Dynare solves with the k-order library (g_0 ... g_k, no gx or Gy)
     if solved === nothing && _optb(ws, "aim_solver", false)
@@ -736,6 +762,11 @@ function _stoch_simul(ws, m, oo, var_list, shocks, rng)
     oo.var_list = _cellcol(var_list)
     ivar = [m.ie[v] for v in var_list]
     periods = _opti(ws, "periods", 0)
+    if order > 1 && size(skew_table(m), 1) > 0
+        order > 2 && _warn_skewness_ignored(m, "stoch_simul: the constant of the decision rules at order 3 and above")
+        periods == 0 && !_optb(ws, "nomoments", false) && _warn_skewness_ignored(m, "stoch_simul: theoretical moments at order $order")
+        _opti(ws, "irf", 40) > 0 && _warn_skewness_ignored(m, "stoch_simul: the draws of the impulse responses at order > 1")
+    end
     if periods > 0 && periods <= _opti(ws, "drop", 100)
         # stoch_simul.m prints this and returns: no simulation, moments or IRFs
         @warn "STOCH_SIMUL error: The horizon of simulation is shorter than the number of observations to be dropped. Either increase options_.periods or decrease options_.drop."
@@ -760,15 +791,20 @@ function _stoch_simul(ws, m, oo, var_list, shocks, rng)
             io = open(joinpath(od, fn * "_simul"), "w")
         end
         yfirst = nothing; ex = nothing
+        csn = _update_csn!(ws)                                        # stoch_simul.m: M_.csn = csn_update_specification(M_.Sigma_e, M_.Skew_e)
         for rep in 1:nrep
             ex = if shocks !== nothing
                 size(shocks) == (periods, m.n_exo) || throw(ArgumentError("shocks must be periods x exo_nbr = ($periods, $(m.n_exo))"))
                 Matrix{Float64}(shocks)
             else
                 e = zeros(periods, m.n_exo)
-                # simult.m: transpose(randn(nxs, periods)) * chol(Sigma_e(iv, iv)): the draws fill period by period
-                draws = permutedims(randn(r, length(iv), periods))
-                e[:, iv] .= octave_exact() && !isempty(iv) ? omtimes(draws, U) : draws * U
+                # simult.m: skewed shocks are drawn from the skew normal distribution, others are transpose(randn(nxs, periods)) * chol(Sigma_e(iv, iv)): the draws fill period by period
+                if size(skew_table(m), 1) > 0 && !isempty(iv)
+                    e[:, iv] = permutedims(rand_multivariate_csn(periods, csn.mu[iv], csn.Sigma[iv, iv], csn.Gamma[iv, iv], csn.nu[iv], csn.Delta[iv, iv], r))
+                else
+                    draws = permutedims(randn(r, length(iv), periods))
+                    e[:, iv] .= octave_exact() && !isempty(iv) ? omtimes(draws, U) : draws * U
+                end
                 e
             end
             y = simulate(dr, ex; order=order, pruning=pruning, y0=y0)
@@ -1409,7 +1445,7 @@ function _dynare(modfile::AbstractString, @nospecialize(output), @nospecialize(s
     h = ws.M_.endo_histval
     h_x = get(ws.M_, "exo_histval", nothing)
     osr_s = get(ws.M_, "osr", nothing)                         # M_.osr (param_names, param_indices) as the osr statement left it: a driver script reads it
-    kept = [k => ws.M_[k] for k in keys(ws.M_) if startswith(k, "matched_")]
+    kept = [k => ws.M_[k] for k in keys(ws.M_) if startswith(k, "matched_") || k == "csn"]
     fresh = build_M(m)
     empty!(ws.M_._keys); empty!(ws.M_._vals)
     for k in keys(fresh)

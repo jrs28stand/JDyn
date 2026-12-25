@@ -287,8 +287,8 @@ Scope entries in `test/acceptance/accept_scope_jdyn.json` (feature, reason `tool
 | ms_sbvar | Markov-switching SBVAR / DSGE toolbox: svar_identification, markov_switching, ms_estimation, ms_simulation, ms_irf, ms_forecast, ms_variance_decomposition, ms_compute_mdd (the preprocessor writes no Julia output for them) | 10 |
 | bvar | Bayesian VAR a la Sims: bvar_density, bvar_forecast, bvar_irf | 1 |
 | method_of_moments | method_of_moments command with matched_moments / matched_irfs blocks (GMM, SMM, IRF matching); JDyn skips the statement and the file then fails on M_.matched_moments / oo_.mom | 8 |
-| skewed | skewed shocks and skewed Kalman filter: set_shock_skew_value, skewed_kalman options | 2 |
-| partial_information | partial information solution (stoch_simul(partial_information), PCL solver) | 4 |
+| skewed | **DONE (docs/SKEWED_SHOCKS.md).** skewed shocks and skewed Kalman filter: set_shock_skew_value, skewed_kalman options | 2 |
+| partial_information | **DONE (docs/PARTIAL_INFORMATION.md).** partial information solution (stoch_simul(partial_information), PCL solver) | 4 |
 
 `estimation/method_of_moments/CET/cet_interface` is T but stays `port-error` in the report: it fails inside the .mod with `Reference to non-existent field 'mom'` (a MATLAB error), which the scope file does not treat as a refusal. The AnScho files fail on `M_.matched_moments_orig = M_.matched_moments`; the other method_of_moments files first run without the statement and show as wrong (see below).
 

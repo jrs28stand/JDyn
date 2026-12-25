@@ -542,6 +542,12 @@ function _mom_setup!(R::MomRun, method, oomom::MStruct)
         end
     end
     g = est.groups
+    if !isempty(g.sx)
+        n0 = est.n - length(g.sx)
+        n0 == 1 || _mom_stop("an estimated skewness of a shock is not supported (Dynare 7.2 stops with 'mx_el_and: nonconformant arguments (op1 is $(est.n)x1, op2 is $(n0)x1)', " *
+                             "and its simulated and theoretical moments are those of normal shocks)")
+    end
+    (size(skew_table(m), 1) > 0 || !isempty(g.sx)) && _warn_skewness_ignored(m, "method_of_moments")
     nstd = length(g.vx) + length(g.vn)
     if R.bayesian && !irfm
         plb, pub = prior_bounds(est.prior, _mom_num(o["prior_trunc"]))
@@ -560,7 +566,7 @@ end
 "The bounds of the estimated_params block (correlations within [-1, 1])."
 function _mom_user_bounds(est::Estimation)
     g = est.groups
-    entries = [e for grp in (g.vx, g.vn, g.cx, g.cn, g.i, g.p) for (e, _, _) in grp]
+    entries = [e for grp in (g.vx, g.vn, g.cx, g.cn, g.sx, g.i, g.p) for (e, _, _) in grp]
     lb, ub = Float64[_num(est, e["lower_bound"]) for e in entries], Float64[_num(est, e["upper_bound"]) for e in entries]
     k = length(g.vx)+length(g.vn)+1:length(g.vx)+length(g.vn)+length(g.cx)+length(g.cn)
     lb[k] = clamp.(lb[k], -1, 1); ub[k] = clamp.(ub[k], -1, 1)
@@ -571,9 +577,11 @@ function _mom_check_bounds(est::Estimation)
     bad = Int[i for i in 1:est.n if est.x0[i] < est.lb[i] || est.x0[i] > est.ub[i]]
     if !isempty(bad)
         nm = est.names[bad]
-        cc = any(startswith("corr "), nm)
+        cc, sk = any(startswith("corr "), nm), any(startswith("skew "), nm)
         _mom_error("Initial value(s) of $(join(nm, ", ")) are outside parameter bounds.\nPotentially, you should set" *
-                   (cc ? "\n- correlations to be within theoretical bound of [-1;1]\n- prior_trunc = 0\n" : " prior_trunc = 0. ") *
+                   (cc ? "\n- correlations to be within theoretical bound of [-1;1]" : "") *
+                   (sk ? "\n- skewness coefficients to be within theoretical bound of [-0.9953;0.9953] of the skew normal distribution" : "") *
+                   (cc || sk ? "\n- prior_trunc = 0\n" : " prior_trunc = 0. ") *
                    "If you used the mode_file-option, check whether your mode-file is consistent with the priors.")
     end
     ig = est.names[(est.prior.shape .== 4) .& (est.x0 .== 0)]

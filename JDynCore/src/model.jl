@@ -1450,6 +1450,44 @@ function me_corr_matrix(m::Model, names::AbstractVector{<:AbstractString})
     C
 end
 
+"""
+    skew_table(m) -> Matrix
+
+Dynare's `M_.Skew_e`: one row `i, j, k, value` for each skewness or co-skewness coefficient that is not zero, with the numbers of the shocks `i <= j <= k`.
+"""
+skew_table(m::Model) = get!(() -> zeros(0, 4), m.options, "Skew_e")::Matrix{Float64}
+set_skew_table!(m::Model, A::AbstractMatrix) = (m.options["Skew_e"] = Matrix{Float64}(A))
+"""
+    set_shock_skew!(m, shock, value)      set_shock_skew!(m, shock1, shock2, shock3, value)
+
+Dynare's `set_shock_skew_value` on a model: the skewness (co-skewness) coefficient of a shock. JDyn's name follows `set_param_value!`.
+"""
+function set_shock_skew!(m::Model, args...)
+    names, value = args[1:end-1], args[end]
+    length(names) in (1, 3) || throw(ModelError("set_shock_skew!: (shock, value) or (shock1, shock2, shock3, value)"))
+    ix = map(n -> haskey(m.ix, n) ? m.ix[n] : throw(ModelError("Shock name $n doesn't exist")), length(names) == 3 ? names : (names[1], names[1], names[1]))
+    set_skew_table!(m, with_skewness(skew_table(m), ix, Float64(value)))
+    m
+end
+"The `skewness` and `coskewness` entries of a shocks block (Shocks.cc, writeSkewShocks): the old row goes, the new one is appended, zeros are dropped at the end."
+function _shocks_skewness!(m::Model, entries)
+    isempty(entries) && return m
+    A = skew_table(m)
+    for d in entries
+        A = with_skewness(A, map(k -> m.ix[d[k]], ("name", "name2", "name3")), Float64(_value(m, d["skewness"])); keep_zero=true)
+    end
+    set_skew_table!(m, A[A[:, 4] .!= 0, :])
+    m
+end
+# shocks(overwrite): the coefficients of earlier blocks go with the variances (Dynare keeps them, `skew-overwrite-keeps-skewness`)
+function _shocks_overwrite_skewness!(m::Model, entries)
+    A = skew_table(m)
+    declared = Set(sort!([m.ix[d[k]] for k in ("name", "name2", "name3")]) for d in entries)
+    any(r -> !(Int.(A[r, 1:3]) in declared), axes(A, 1)) || return m             # the others are replaced
+    dynare_bug("skew-overwrite-keeps-skewness", _model_replicate_bugs(m)) || set_skew_table!(m, zeros(0, 4))
+    m
+end
+
 "`M_.H = H` (observed variables in `varobs` order): the variances and covariances of the measurement errors; the declared correlations stay, as in Dynare."
 function set_me_H!(m::Model, H::AbstractMatrix)
     v = m.varobs
@@ -1496,6 +1534,7 @@ function _shocks!(m::Model, st)
         m.options["Correlation_matrix"] = Matrix{Float64}(LinearAlgebra.I, m.n_exo, m.n_exo)
         empty!(m.measurement_errors)
         empty!(me_offdiag(m)); empty!(me_corr_entries(m))
+        _shocks_overwrite_skewness!(m, get_or(st, "skewness", []))
     end
     for (key, pw) in (("variance", 1), ("stderr", 2))
         for d in get_or(st, key, [])
@@ -1553,10 +1592,7 @@ function _shocks!(m::Model, st)
             end
         end
     end
-    for key in ("skewness", "coskewness")
-        isempty(get_or(st, key, [])) ||
-            throw(ModelError("skewness in the shocks block ($key) is not supported: Dynare's skewed shocks and skewed Kalman filter are not ported (excluded by decision)"))
-    end
+    _shocks_skewness!(m, get_or(st, "skewness", []))
 end
 _numval(x::Real) = x
 function _numval(x::AbstractString)

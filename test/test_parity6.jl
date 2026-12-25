@@ -12,7 +12,7 @@ function p6_load(modfile; defs=String[], extra_files=String[])
     end
 end
 
-@testset "skew in estimated_params is refused, not read as stderr" begin
+@testset "skew in estimated_params is not read as stderr, and needs kalman_algo=5" begin
     d = mktempdir()
     txt = read(joinpath(@__DIR__, "optim", "est_opt_nk.mod"), String)
     write(joinpath(d, "est_opt_nk.mod"), replace(txt, "stderr ea, inv_gamma_pdf, 0.5, 2;" => "stderr ea, inv_gamma_pdf, 0.5, 2;\nskew eu, normal_pdf, 0, 0.5;"))
@@ -20,7 +20,7 @@ end
     cp(joinpath(REF, "est_nk_data.m"), joinpath(d, "est_nk_data.m"))
     m = with_logger(NullLogger()) do; JDyn.load(joinpath(d, "est_opt_nk.mod"); extra_args=["-DMC=4"]); end
     err = try; JDyn.Estimation(m); nothing; catch e; e; end
-    @test err isa JDyn.EstimationError && occursin("skew", err.msg)
+    @test err isa JDyn.EstimationError && occursin("Skewness parameters have been declared", err.msg)
 end
 
 @testset "filter_initial_state enters the likelihood (set_Kalman_starting_values.m): Dynare's log posterior at the initial values" begin

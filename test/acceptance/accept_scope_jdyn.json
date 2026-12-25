@@ -48,26 +48,6 @@
    "expect": "no Julia output from the preprocessor|markov_switching"
   },
   {
-   "feature": "partial information solution (stoch_simul(partial_information) and the partial-information PCL solver)",
-   "reason": "toolbox not ported (yet)",
-   "ids": [
-    "partial_information/*"
-   ],
-   "expect": "partial_information"
-  },
-  {
-   "feature": "skewed shocks and the skewed Kalman filter (skewness in the shocks block, set_shock_skew_value, estimated_params skew_exo, skewed_kalman options)",
-   "reason": "toolbox not ported (yet); excluded by decision (Jacob, 16 Dec 2026, as pydyn)",
-   "ids": [
-    "kalman_skewed/ireland2004_bayes",
-    "kalman_skewed/ireland2004_ml",
-    "kalman_skewed/ireland2004_stoch_simul",
-    "kalman_skewed/skew_in_estimated_params",
-    "kalman_skewed/skew_in_shocks_block"
-   ],
-   "expect": "skewed_kalman|set_shock_skew_value|skewness|skew_exo"
-  },
-  {
    "feature": "Dynare's online particle estimation (posterior_sampling_method='online', the Liu-West sampler)",
    "reason": "excluded by decision (Jacob, 15 Dec 2026, as pydyn)",
    "ids": [

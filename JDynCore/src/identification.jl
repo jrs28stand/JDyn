@@ -1466,9 +1466,19 @@ end
 function _id_context(m::Model, raw::AbstractDict; rng=nothing, no_priors::Bool=false, posterior=nothing, tex::Bool=false)
     isempty(m.varobs) && throw(IdentificationError("identification: the model has no varobs statement (Dynare stops there too)"))
     est = nothing
+    # dynare_estimation_init.m's checks of skewed shocks, which +identification/run.m calls
+    algo = _unwrap1(get(raw, "kalman_algo", solver_option(m, "kalman_algo", 0)))
+    algo = algo isa Real ? Int(algo) : 0
+    try
+        check_skewed_options(k -> k == "kalman_algo" ? algo : nothing, size(skew_table(m), 1) > 0, false)
+    catch e
+        e isa SkewedFilterError ? throw(IdentificationError(e.msg)) : rethrow()
+    end
+    algo == 5 && _id_int(get(raw, "order", 1)) == 1 && _id_int(get(raw, "analytic_derivation", 1)) != 0 && throw(IdentificationError("analytic derivation is incompatible with pruned skewed Kalman filter"))
+    size(skew_table(m), 1) > 0 && _id_int(get(raw, "order", 1)) > 1 && _warn_skewness_ignored(m, "identification at order > 1")
     if !no_priors && has_estimated_params(m)
         est = try
-            Estimation(m; data=ones(1, length(m.varobs)), statement=0, allow_unsupported=true)
+            Estimation(m; data=ones(1, length(m.varobs)), statement=0, allow_unsupported=true, kalman_algo=algo == 5 ? 5 : 0)
         catch e
             e isa EstimationError && throw(IdentificationError("identification: " * e.msg))
             rethrow()
@@ -1478,6 +1488,8 @@ function _id_context(m::Model, raw::AbstractDict; rng=nothing, no_priors::Bool=f
     if prior_exist
         g = est.groups
         (isempty(g.vn) && isempty(g.cn)) || throw(IdentificationError("Identification does not (yet) support measurement errors. Instead, define them explicitly as varexo and provide measurement equations in the model definition."))
+        isempty(g.sx) || throw(IdentificationError("identification: the skewness of a shock is not among the parameters that can be analysed (Dynare 7.2 stops with nonconformant arguments): " *
+                                                   "take the skew lines out of estimated_params"))
         indpmodel = Int[k for (_, k, _) in g.p]
         indpstderr = Int[k for (_, k, _) in g.vx]
         indpcorr = Tuple{Int,Int}[(k[1], k[2]) for (_, k, _) in g.cx]

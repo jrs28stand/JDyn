@@ -668,3 +668,37 @@ function sb03od_discrete(A::AbstractMatrix{Float64}, B::AbstractMatrix{Float64})
           UInt8('D'), UInt8('N'), UInt8('N'), n, m, a, max(1, n), q, max(1, n), b, ldb, scale, wr, wi, dwork, ldwork, info, 1, 1, 1)
     Matrix{Float64}(b[1:n, 1:n]), scale[], Int(info[])
 end
+
+const SB02OD_MESSAGES = Dict(1 => "The computed extended matrix pencil is singular, possibly due to rounding errors.",
+    2 => "The QZ (or QR) algorithm failed!", 3 => "The reordering of the (generalized) eigenvalues failed!",
+    4 => "After reordering, roundoff changed values of some complex eigenvalues so that leading eigenvalues\n in the (generalized) Schur form no longer " *
+         "satisfy the stability condition; this could also be caused due to scaling.",
+    5 => "The computed dimension of the solution does not equal n!", 6 => "A singular matrix was encountered during the computation of the solution matrix P!")
+"""
+    sb02od_discrete(A, B, Q, R) -> (X, info) | nothing
+
+SLICOT's SB02OD exactly as Dynare's kalman_steady_state MEX file calls it (DICO='D', JOBB='B', FACT='N', UPLO='U', JOBL='Z', SORT='S', TOL=1e-16): the
+stabilising solution of `X = A'XA - A'XB (R + B'XB)^-1 B'XA + Q` (the arguments of the MEX file: T', the transposed selection matrix, R*Q*R', H).
+`nothing` when libslicot or the reference LAPACK is not there. Port of pydyn's reflapack.sb02od_discrete.
+"""
+function sb02od_discrete(A::AbstractMatrix{Float64}, B::AbstractMatrix{Float64}, Q::AbstractMatrix{Float64}, R::AbstractMatrix{Float64})
+    ref_available() || return nothing
+    f = _slicot_sym(:sb02od_)
+    f == C_NULL && return nothing
+    a, b, q, r = Matrix{Float64}(A), Matrix{Float64}(B), Matrix{Float64}(Q), Matrix{Float64}(R)
+    n, m = size(b)
+    nn = 2n
+    ldu, lds = max(1, nn), max(1, nn + m)
+    ll, x = zeros(max(1, n), max(1, m)), zeros(max(1, n), n)
+    wr, wi, beta = zeros(max(1, nn)), zeros(max(1, nn)), zeros(max(1, nn))
+    S, T, U = zeros(lds, nn + m), zeros(lds, max(1, nn)), zeros(ldu, max(1, nn))
+    iwork, bwork = zeros(Int32, max(1, m, nn)), zeros(Int32, max(1, nn))
+    ldwork = max(7 * (2n + 1) + 16, 16n, 2n + m, 3m)
+    dwork, rcond_, info = zeros(ldwork), Ref(0.0), Ref{Int32}(0)
+    ccall(f, Cvoid, (Ref{UInt8}, Ref{UInt8}, Ref{UInt8}, Ref{UInt8}, Ref{UInt8}, Ref{UInt8}, _BI, _BI, _BI, Ptr{Float64}, _BI, Ptr{Float64}, _BI, Ptr{Float64}, _BI,
+                     Ptr{Float64}, _BI, Ptr{Float64}, _BI, Ref{Float64}, Ptr{Float64}, _BI, Ptr{Float64}, Ptr{Float64}, Ptr{Float64}, Ptr{Float64}, _BI, Ptr{Float64}, _BI,
+                     Ptr{Float64}, _BI, _BD, Ptr{Int32}, Ptr{Float64}, _BI, Ptr{Int32}, Ref{Int32}, Csize_t, Csize_t, Csize_t, Csize_t, Csize_t, Csize_t),
+          UInt8('D'), UInt8('B'), UInt8('N'), UInt8('U'), UInt8('Z'), UInt8('S'), n, m, m, a, max(1, n), b, max(1, n), q, max(1, n), r, max(1, m), ll, max(1, n), rcond_, x, max(1, n),
+          wr, wi, beta, S, lds, T, lds, U, ldu, 1e-16, iwork, dwork, ldwork, bwork, info, 1, 1, 1, 1, 1, 1)
+    x[1:n, 1:n], Int(info[])
+end
