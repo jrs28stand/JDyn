@@ -76,17 +76,27 @@ end
 
 `S` (lower triangular) with `S S' = P` for a positive semi-definite `P`: the Cholesky factor, with a zero column where the pivot
 vanishes (its continuous extension: the sigma points keep their number and orientation). `nothing` if `P` is not finite or has a
-negative direction beyond rounding.
+negative direction beyond rounding. The tolerances are relative to each state's own variance, so that they do not depend on the units. If
+that fails, a second try floors the standard deviations at a thousandth of the largest one: a variance that is zero up to rounding, and
+may have come out slightly negative, is then judged against the size of the others.
 """
 function semidefinite_root(P::AbstractMatrix{Float64})
     all(isfinite, P) || return nothing
     F = cholesky(Symmetric(P, :L); check=false)
     issuccess(F) && return Matrix(F.L)
     d = diag(P)
-    any(<(0), d) && return nothing
-    s = [x > 0 ? sqrt(x) : 1.0 for x in d]
-    C = P ./ s ./ s'                                # work on the correlations: the tolerances do not depend on the units
-    n = length(d)
+    if !any(<(0), d)
+        L = _semidefinite_root(P, [x > 0 ? sqrt(x) : 1.0 for x in d])
+        L === nothing || return L
+    end
+    dmax = maximum(d; init=0.0)
+    dmax > 0 ? _semidefinite_root(P, [sqrt(max(x, 1e-6 * dmax)) for x in d]) : nothing
+end
+
+"`semidefinite_root` with the standard deviations `s` as units."
+function _semidefinite_root(P::AbstractMatrix{Float64}, s::Vector{Float64})
+    n = length(s)
+    C = P ./ s ./ s'
     eigmin(Symmetric(0.5 .* (C .+ C'))) < -1e-9 * n && return nothing
     L = zeros(n, n)
     for j in 1:n

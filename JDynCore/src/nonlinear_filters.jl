@@ -153,6 +153,15 @@ function _lower_chol(X::AbstractMatrix{Float64}, what::AbstractString)
     Matrix(U')
 end
 
+"The factor of the shocks' covariance: `chol` in Dynare, which stops when a shock has no variance (DYNARE_STOPS, `particle-zero-variance-shock`); accepted here."
+function _shock_root(Q::AbstractMatrix{Float64})
+    U = _chol_upper(Q)
+    U === nothing || return Matrix(U')
+    S = semidefinite_root(Q)
+    S === nothing && throw(NonlinearFilterError("the covariance matrix of the shocks is not positive semi-definite"))
+    S
+end
+
 """
     reduced_rank_cholesky(X) -> T with T'T = X (upper Cholesky factor, or a reduced-rank factor from the eigen
     decomposition when X is only semi-definite)
@@ -666,7 +675,7 @@ function _sis_filter(rf::NLReducedForm, Y::AbstractMatrix{Float64}, start::Int, 
     _rcond(H) < 1e-12 && return NaN, lik, false
     const_lik = log(2 * pi) * p + log(det(H))
     S0 = _initial_root(rf, opts.replicate_dynare_bugs)
-    Qc = _lower_chol(rf.Q, "Q")
+    Qc = _shock_root(rf.Q)
     pruning = opts.pruning
     hs = HSolver(H)
     # observed rows of each period (only when something is missing)

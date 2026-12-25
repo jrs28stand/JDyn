@@ -1183,6 +1183,7 @@ Dynare 7.2 stops with an error on these valid inputs. JDyn runs them, with eithe
 
 | Id | What Dynare does | Where |
 |---|---|---|
+| `particle-zero-variance-shock` | estimation with the `sis` particle filter when a shock has no variance: the filter calls chol on the covariance matrix of all shocks, and Dynare stops with an error. JDyn accepts it. | nonlinear-filters/sequential_importance_particle_filter.m |
 | `ident-one-endogenous` | `identification` of a model with one endogenous variable stops. | +identification/analysis.m, run.m |
 | `ident-prior-mc-one-row-stop` | `identification(prior_mc=...)` of such a model stops at a second place, where one non-zero row of derivatives is stored. | +identification/run.m |
 | `allow-nonfinite-after-failed-step` | `perfect_foresight_solver` with `options_.simul.allow_nonfinite_values` and a Newton step that gives NaN or Inf (without `noprint`): sim1.m hands display_critical_variables the step with periods in rows, and Dynare stops with "endo_names(4): out of bound 3". | perfect-foresight-models/sim1.m:169, display_critical_variables.m |
