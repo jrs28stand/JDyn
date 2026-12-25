@@ -320,22 +320,26 @@ function _kalman_filter_work(Y::Matrix{Float64}, a::Vector{Float64}, P::Matrix{F
     mm = size(T, 1)
     st = Int[j for j in 1:mm if any(!iszero, view(T, :, j))]
     ns = length(st)
-    Ts = _padded(T[:, st])
+    # the states come first: their part of every matrix is then its leading block. Of P the upper triangle counts, with missing observations the lower one
+    perm = vcat(st, setdiff(1:mm, st))
+    z = invperm(perm)[z]
+    Ts = _padded(T[perm, st])
     F, L, iF, U, E = (_padded(pp, pp) for _ in 1:5)
     for j in 1:pp; E[j, j] = 1.0; end
     Pz, W, K, oldK = (_padded(mm, pp) for _ in 1:4)
-    Ws, Ks = (_padded(ns, pp) for _ in 1:2)
     X, Y1 = _padded(ns, ns), _padded(mm, ns)
     Q0 = _padded(QQ)
-    @inbounds for j in 1:mm, i in 1:j; Q0[i, j] = 0.5 * (QQ[i, j] + QQ[j, i]); end
+    @inbounds for j in 1:mm, i in 1:j; Q0[i, j] = 0.5 * (QQ[perm[i], perm[j]] + QQ[perm[j], perm[i]]); end
     v, as, ac = zeros(pp), zeros(_pad8(ns)), zeros(_pad8(mm))
     lik = zeros(smpl)
     all_obs = collect(1:pp)
-    P = _padded(P)
-    if data_index !== nothing                             # the lower triangle counts there; below, only the upper one of P is kept
-        @inbounds for j in 1:mm, i in 1:j-1; P[i, j] = P[j, i]; end
+    P0, P = P, _padded(mm, mm)
+    @inbounds for j in 1:mm, i in 1:j
+        r, c = minmax(perm[i], perm[j])
+        P[i, j] = data_index === nothing ? P0[r, c] : P0[c, r]
     end
-    @inbounds for i in 1:mm; ac[i] = a[i]; end
+    @inbounds for i in 1:mm; ac[i] = a[perm[i]]; end
+    m8, n4 = _pad8(ns), _pad4(ns)
     log_dF = 0.0
     p = pp
     nK = 0                                                # number of columns of the last gain (0: none)
@@ -344,7 +348,7 @@ function _kalman_filter_work(Y::Matrix{Float64}, a::Vector{Float64}, P::Matrix{F
     @inbounds while notsteady && t <= smpl
         d = data_index === nothing ? all_obs : convert(Vector{Int}, data_index[t])::Vector{Int}
         p = length(d)
-        for i in 1:ns; as[i] = ac[st[i]]; end
+        @simd for i in 1:ns; as[i] = ac[i]; end
         if p > 0
             for j in 1:p
                 c = z[d[j]]
@@ -369,15 +373,13 @@ function _kalman_filter_work(Y::Matrix{Float64}, a::Vector{Float64}, P::Matrix{F
             _tmul!(K, W, U, mm, p, p, 1.0, true, false)
             for j in 1:p
                 u = v[j]
-                for i in 1:ns; Ws[i, j] = W[st[i], j]; Ks[i, j] = K[st[i], j]; end
-                @simd for i in 1:ns; as[i] += Ks[i, j] * u; end
+                @simd for i in 1:ns; as[i] += K[i, j] * u; end
             end
         end
-        for j in 1:ns
-            c = st[j]
-            for i in 1:j; X[i, j] = P[st[i], c]; end
+        for j in 1:n4
+            @simd for i in 1:m8; X[i, j] = P[i, j]; end
         end
-        p > 0 && _tmul!(X, Ws, Ws, ns, p, ns, -1.0, true, true)
+        p > 0 && _tmul!(X, W, W, ns, p, ns, -1.0, true, true)
         _mirror!(X, ns)
         fill!(Y1, 0.0)
         _tmul!(Y1, Ts, X, mm, ns, ns, 1.0, false, false)
@@ -409,10 +411,10 @@ function _kalman_filter_work(Y::Matrix{Float64}, a::Vector{Float64}, P::Matrix{F
             q += w * v[j]
         end
         lik[s] = 0.5 * (q + log_dF + pp * LOG2PI)
-        for i in 1:ns; as[i] = ac[st[i]]; end
-        for j in 1:pp
+        @simd for i in 1:ns; as[i] = ac[i]; end
+        for j in 1:pp                                     # oldK: the last gain, after the exchange above
             u = v[j]
-            @simd for i in 1:ns; as[i] += Ks[i, j] * u; end
+            @simd for i in 1:ns; as[i] += oldK[i, j] * u; end
         end
         _tmulv!(ac, Ts, as, ns)
     end
