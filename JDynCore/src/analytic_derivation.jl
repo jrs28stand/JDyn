@@ -1164,9 +1164,8 @@ end
 # ------------------------------------------------------------------------------------------ second derivatives (analytic_Hessian = 'full')
 "Static second derivatives (build_two_dim_hessian of static_g2): dense [eq x n^2], column (var1-1)*n + var2, both triangles."
 function _ad_static_g2(m::Model, ys, x, params)
-    mod = m.fns.mod
-    fTT = Base.invokelatest(getfield, mod, Symbol("SparseStaticG2TT!"))
-    fG = Base.invokelatest(getfield, mod, Symbol("SparseStaticG2!"))
+    fTT = model_function(m.fns, Symbol("SparseStaticG2TT!"))
+    fG = model_function(m.fns, Symbol("SparseStaticG2!"))
     idx = _idx_matrix(get_or(m.raw, "static_g2_sparse_indices", []), 3)
     st = Int.(get_or(m.raw, "static_tmp_nbr", [0, 0, 0, 0]))
     T = zeros(max(sum(st[1:min(3, length(st))]), 1))

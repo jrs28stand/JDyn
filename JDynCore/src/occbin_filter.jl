@@ -522,6 +522,7 @@ mutable struct _PKFContext
     rescale::Bool
     fast::Union{Nothing,_OccFast}                # default mode: the solver of occbin_fast.jl and the update `_algo_fast`
     frules::Vector{Union{Nothing,_FRule}}        # node + 1: the rules on the filter's states
+    generation::Int                              # of `fast`'s tree when `frules` was filled
     sr::Vector{Int}                              # the filter states with a non-zero column in some rule, and
     sj::Vector{Int}                              # their places in `fast.sc`
     obs::Vector{Int}                             # the filter state that each observation reads (Z has one 1 a row)
@@ -535,13 +536,14 @@ function _PKFContext(ob::Occbin, r, Z, H, Q, o::Dict{String,Any}; prefix="likeli
     sj = fast === nothing ? Int[] : [j for (j, v) in enumerate(fast.sc) if haskey(pos, v)]
     sr = fast === nothing ? Int[] : [pos[fast.sc[j]] for j in sj]
     _PKFContext(ob, r, Matrix{Float64}(Z), Matrix{Float64}(H), Matrix{Float64}(Q), o, ob.k, base_regime(ob.k), sim,
-                ob.P[r, r], ob.Q[r, :], length(r), ob.n_exo, ob.n, Float64(kalman_tol), rescale, fast, Union{Nothing,_FRule}[], sr, sj,
+                ob.P[r, r], ob.Q[r, :], length(r), ob.n_exo, ob.n, Float64(kalman_tol), rescale, fast, Union{Nothing,_FRule}[], fast === nothing ? 0 : fast.generation, sr, sj,
                 [something(findfirst(!iszero, view(Z, i, :)), 0) for i in 1:size(Z, 1)],
                 _PKFWork(length(r), length(sr), size(Z, 1), ob.n_exo, ob.n))
 end
 "The rule of a node of `ctx.fast` on the filter's states."
 function _frule(ctx::_PKFContext, node::Int)
     A = ctx.frules
+    ctx.generation == (ctx.fast::_OccFast).generation || (empty!(A); ctx.generation = ctx.fast.generation)
     while length(A) <= node; push!(A, nothing); end
     x = A[node+1]
     x === nothing || return x

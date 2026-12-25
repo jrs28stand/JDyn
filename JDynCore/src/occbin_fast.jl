@@ -57,12 +57,13 @@ mutable struct _OccFast
     len::Vector{Int}
     vb::BitMatrix; vr::BitMatrix
     nodes::Vector{Int}
+    generation::Int                                  # how often the tree has been emptied (`_fast_trim!`)
 end
 
 "Off: the filters of the default mode use `simulate` too (tests)."
 const _OCC_FAST = Ref(true)
 
-struct _FastGiveUp <: Exception end                   # `simulate` has to do it (a condition without a real value, the memory budget)
+struct _FastGiveUp <: Exception end                   # `simulate` has to do it (a condition without a real value, a guess beyond the horizon)
 
 "What the filters read of a solution: the first periods' regimes and rules, and the states before and after the first period."
 struct _OccFastOut
@@ -93,14 +94,13 @@ function _OccFast(ob::Occbin)
     oc = setdiff(1:n, sc)
     reg = [_FastMats(Matrix{Float64}(m[2]), m[3][:, fc], hcat(m[1][:, sc], m[4], m[5]), sc, oc) for m in M]
     f = _OccFast(ob, n, ns, nx, k, nk, sc, cv, at, fc, oc, reg, zeros(ns, ns), zeros(length(fc), ns + nx + 1), zeros(length(oc)), Int32[], Matrix{Float64}[], Float64[], zeros(0, 0), zeros(0, 1), zeros(ns + nk),
-                 zeros(ns + nk), 0, 0, BitMatrix[], Int[], falses(0, 0), falses(0, 0), Int[])
+                 zeros(ns + nk), 0, 0, BitMatrix[], Int[], falses(0, 0), falses(0, 0), Int[], 0)
     _fast_node!(f, hcat(ob.P[:, sc], ob.Q, zeros(n)))
     f
 end
 
 "Store a rule as a new node; returns its number (0: the reference regime)."
 function _fast_node!(f::_OccFast, r::Matrix{Float64})
-    length(f.rule) * 8 * length(r) <= OCCBIN_RULE_MEMO_BYTES[] || throw(_FastGiveUp())
     push!(f.rule, r)
     append!(f.child, zeros(Int32, 1 << f.k))
     ns, c = f.ns, f.ns + f.nx + 1
@@ -110,6 +110,18 @@ function _fast_node!(f::_OccFast, r::Matrix{Float64})
         for i in f.cv; push!(f.W, r[i, j]); end
     end
     length(f.rule) - 1
+end
+
+"""
+Empty the tree when its rules take more than `OCCBIN_RULE_MEMO_BYTES`. Called at the start of a solution only, so the nodes of a solution are valid until the
+next one starts. A rule computed again has the same bits, so results do not depend on the budget.
+"""
+function _fast_trim!(f::_OccFast)
+    n = length(f.rule)
+    n > 1 && n * 8 * length(f.rule[1]) > OCCBIN_RULE_MEMO_BYTES[] || return
+    resize!(f.rule, 1); resize!(f.W, (f.ns + f.nk) * (f.ns + 1)); resize!(f.child, 1 << f.k); fill!(f.child, 0)
+    f.generation += 1
+    nothing
 end
 
 "The node one period before `node` when that period's regime is `code`."
@@ -355,6 +367,7 @@ _fast_sim_ok(sim::Dict{Symbol,Any}) = !sim[:curb_retrench] && !sim[:periodic_sol
 """
 function _fast_solve(f::_OccFast, shock::AbstractVector{Float64}, init::AbstractVector{Float64}, S::Int, periods::Int, check_ahead::Int, maxit::Int, init_regime=nothing)
     _obc_tick()
+    _fast_trim!(f)
     k = f.k
     N = max(check_ahead, max(periods, S) - S) + 1
     _fast_buffers!(f, N + maxit + 1, maxit)
@@ -438,6 +451,7 @@ end
 
 "The node of the first period of regime `reg` (`_regime_rule`)."
 function _fast_regime_node(f::_OccFast, reg)
+    _fast_trim!(f)
     N = maximum(maximum(s) for (_, s) in reg) + 1
     _fast_buffers!(f, N, 1)
     H = f.hist[1]

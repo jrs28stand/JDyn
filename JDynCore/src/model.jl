@@ -356,6 +356,12 @@ mutable struct ModelFunctions
     g2_idx::Matrix{Int}             # nnz x 3: (equation, column 1, column 2), each symmetric entry once
     g3_idx::Matrix{Int}             # nnz x 4
     hi::Dict{Int,Tuple{Function,Function,Matrix{Int}}}      # derivatives of order 4 and above: (G!, GTT!, indices nnz x order)
+    byname::Dict{Symbol,ModelFunction}                      # the functions of src/tape.jl, which `mod` does not hold before they are compiled
+end
+"The generated function `name` (`SparseStaticG2!` ...), or nothing."
+function model_function(f::ModelFunctions, name::Symbol)
+    haskey(f.byname, name) && return f.byname[name]
+    Base.invokelatest(isdefined, f.mod, name) ? Base.invokelatest(getfield, f.mod, name)::Function : nothing
 end
 
 function _csc_cols(colptr::Vector{Int})
@@ -567,7 +573,7 @@ function load_model_functions(json_dir::AbstractString, raw::Dict{String,Any}; h
                    get("steady_state!", ssmod), dtmp, stmp, g1r, g1c, sg1r, sg1c,
                    _idx_matrix(get_or(raw, "dynamic_g2_sparse_indices", []), 3),
                    _idx_matrix(get_or(raw, "dynamic_g3_sparse_indices", []), 4),
-                   _higher_derivs(raw, get))
+                   _higher_derivs(raw, get), fns)
 end
 
 "The preprocessor's derivatives of order 4 and above (written for `stoch_simul(order=k)`, `extended_path(hybrid=k)`: orders up to k)."
