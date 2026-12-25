@@ -185,6 +185,9 @@ function _sim_draws!(s::ObcSimSettings)
     s.draws
 end
 
+_opf_limit(p::ObcPFSettings) = floor(Int, p.max_failures * p.particles + 1e-9)
+_opf_worst(r::ObcPFResult) = isempty(r.failed_periods) ? (0, 0) : r.failed_periods[argmax(last.(r.failed_periods))]
+
 "Run the simulation filter at `theta`: an `EnKFResult` or `ObcPFResult`. Throws `_SimReject` where the likelihood is not defined."
 function _sim_run(est::Estimation, theta::AbstractVector; store::Bool=false)
     st = obc_settings(est)
@@ -204,9 +207,21 @@ function _sim_run(est::Estimation, theta::AbstractVector; store::Bool=false)
                     throw(EstimationError("obc_filter='particle' needs measurement error on every observed series (a positive definite " *
                                           "covariance matrix); obc_filter='enkf' does not"))
                 p = s.pf
-                obc_particle_filter(trans, Y, H, Q; particles=p.particles, seed=p.seed, presample=presample, obs_rows=rows,
-                                    defensive=p.defensive, blind=p.blind, dof=p.dof, scale=p.scale, iterations=p.iterations,
-                                    threads=p.threads)
+                rs = [obc_particle_filter(trans, Y, H, Q; particles=p.particles, seed=seed, presample=presample, obs_rows=rows,
+                                          defensive=p.defensive, blind=p.blind, dof=p.dof, scale=p.scale, iterations=p.iterations,
+                                          threads=p.threads, check=p.filters == 1) for seed in _opf_seeds(p.seed, p.filters)]
+                if p.filters == 1
+                    rs[1]
+                else                             # a filter without a value counts as likelihood zero in the mean
+                    good = [isfinite(r.LIK) && _opf_worst(r)[2] <= _opf_limit(p) for r in rs]
+                    if any(good)
+                        r = obc_average_filters([g ? r : nothing for (g, r) in zip(good, rs)]; presample=presample)
+                        _opf_warn(r)
+                        r
+                    else
+                        rs[end]                  # rejected below
+                    end
+                end
             end
         catch e
             e isa EnKFError && throw(_SimReject("$(s.filter == :enkf ? "ensemble Kalman" : "particle") filter: $(e.msg)"))
@@ -218,9 +233,8 @@ function _sim_run(est::Estimation, theta::AbstractVector; store::Bool=false)
         res.ys = ys
         s.last_result = res
         if s.filter == :particle
-            limit = floor(Int, s.pf.max_failures * s.pf.particles + 1e-9)
-            worst = isempty(res.failed_periods) ? (0, 0) : res.failed_periods[argmax(last.(res.failed_periods))]
-            worst[2] > limit && throw(_SimReject("particle filter: period $(worst[1]): $(worst[2]) of $(s.pf.particles) draws have no solution " *
+            worst = _opf_worst(res)
+            worst[2] > _opf_limit(s.pf) && throw(_SimReject("particle filter: period $(worst[1]): $(worst[2]) of $(s.pf.particles) draws have no solution " *
                                                  "(obc_pf_max_failures = $(s.pf.max_failures))"))
             isfinite(res.LIK) || throw(_SimReject("particle filter: the likelihood is zero"))
         end

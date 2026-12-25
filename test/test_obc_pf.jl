@@ -184,3 +184,38 @@ end
     @test std([-x.LIK for x in r]) < 0.6
     println("  log likelihoods: ", round.([-x.LIK for x in r]; digits=2))
 end
+
+@testset "particle filter: average of independent filters" begin
+    tr, rows = nk_transition(2)
+    r0 = PFREF["o2_full"]
+    Y, H = copy(Matrix{Float64}(r0["Y"])), Matrix{Float64}(r0["R"])
+    Y[:, 10] .= NaN
+    rs = [pf(tr, rows, Y, H; particles=100, seed=s) for s in JDyn.JDynCore._opf_seeds(3, 4)]
+    ll = [-r.LIK for r in rs]
+    lme(v) = maximum(v) + log(sum(exp.(v .- maximum(v))) / length(v))
+    a = JDyn.obc_average_filters(rs)
+    @test -a.LIK ≈ lme(ll) atol = 1e-10
+    @test a.filters ≈ ll
+    @test -a.lik[1] ≈ lme([-r.lik[1] for r in rs]) atol = 1e-10
+    one_ = JDyn.obc_average_filters(rs[1:1])
+    @test one_.lik ≈ rs[1].lik atol = 1e-10
+    @test one_.filtered ≈ rs[1].filtered atol = 1e-10
+    @test one_.ess ≈ rs[1].ess rtol = 1e-10
+    @test -JDyn.obc_average_filters(vcat(rs, [nothing])).LIK ≈ -a.LIK + log(4 / 5) atol = 1e-10
+    @test JDyn.obc_average_filters(rs; presample=5).LIK ≈ sum(a.lik[6:end]) atol = 1e-10
+    @test JDyn.obc_lost_from(rs[1]) === nothing && 0.3 < sum(rs[1].shock_size) / length(rs[1].shock_size) < 2
+    bad = copy(Matrix{Float64}(r0["Y"]))
+    n = size(bad, 2)
+    bad[:, n-14:n] .+= 0.02 .* permutedims((-1.0) .^ (0:14))         # far outside what the model can do
+    r = @test_logs (:warn, r"lost the state") match_mode = :any pf(tr, rows, bad, H; particles=200)
+    @test JDyn.obc_lost_from(r) !== nothing
+end
+
+@testset "particle filter: obc_pf_filters in the estimation" begin
+    base = merge((; PF...), (obc_order=2,))
+    e, th = nkm_est(40; base..., obc_pf_filters=3)
+    a = JDyn.log_likelihood(e, th)
+    each = [(q = nkm_est(40; base..., obc_pf_seed=s)[1]; JDyn.log_likelihood(q, th)) for s in JDyn.JDynCore._opf_seeds(0, 3)]
+    @test a ≈ maximum(each) + log(sum(exp.(each .- maximum(each))) / 3) atol = 1e-9
+    @test occursin("obc_pf_filters", errmsg(() -> nkm_est(40; base..., obc_pf_filters=0)))
+end

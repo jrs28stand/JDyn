@@ -15,6 +15,7 @@
 "`obc_pf_<name>`. `threads` is JDyn's own (results do not depend on it)."
 struct ObcPFSettings
     particles::Int
+    filters::Int
     seed::Int
     defensive::Float64
     blind::Float64
@@ -25,7 +26,7 @@ struct ObcPFSettings
     max_failures::Float64
     threads::Int
 end
-const _OPF_DEFAULTS = (particles=1000, seed=0, defensive=0.05, blind=0.05, dof=8.0, scale=1.1, iterations=10, burnin=0,
+const _OPF_DEFAULTS = (particles=1000, filters=1, seed=0, defensive=0.05, blind=0.05, dof=8.0, scale=1.1, iterations=10, burnin=0,
                        max_failures=0.05, threads=1)
 
 "Validated settings from `(\"obc_pf_\" * name => value)` pairs; unknown names and values are errors."
@@ -37,7 +38,7 @@ function obc_pf_settings(given::AbstractDict=Dict{String,Any}())
         haskey(out, name) || throw(ArgumentError("unknown particle filter option $(repr(k)): use " *
                                                  join(("obc_pf_" * string(n) for n in keys(_OPF_DEFAULTS)), ", ")))
         out[name] = name === :particles ? _sf_int(v, k, 2) :
-                    name === :iterations || name === :threads ? _sf_int(v, k, 1) :
+                    name === :iterations || name === :threads || name === :filters ? _sf_int(v, k, 1) :
                     name === :seed || name === :burnin ? _sf_int(v, k, 0) :
                     name in (:defensive, :blind, :max_failures) ? _sf_float(v, k, 0.0, 1.0; open_hi=true) :
                     _sf_float(v, k, name === :scale ? 1.0 : 2.0)
@@ -49,7 +50,9 @@ end
 Result of the particle filter: `LIK` (minus the log likelihood after the presample), `lik` (minus the log density of each
 period, 0 where nothing is observed), `filtered` (periods x carried rows), `ess` (effective sample size after each period),
 `binding_share` (filtered probability that the bound binds), `failed_members` / `failed_periods` (draws without a solution:
-weight zero), `unguided` (weight of the particles for which the search found nothing on either side of the bound).
+weight zero), `unguided` (weight of the particles for which the search found nothing on either side of the bound),
+`shock_size` (filtered mean of z'z / k for the k standardised shocks: 1 on average if all is well), `filters` (log likelihood of each
+filter averaged by `obc_average_filters`, otherwise empty).
 """
 mutable struct ObcPFResult
     LIK::Float64
@@ -63,6 +66,8 @@ mutable struct ObcPFResult
     ys::Vector{Float64}
     data::Matrix{Float64}
     unguided::Vector{Float64}
+    shock_size::Vector{Float64}
+    filters::Vector{Float64}
 end
 Base.show(io::IO, r::ObcPFResult) = print(io, "ObcPFResult(log likelihood ", -r.LIK, ", ", length(r.lik), " periods, smallest effective sample size ",
                                           isempty(r.ess) ? 0.0 : round(minimum(r.ess); digits=1), ", ", r.failed_members, " failed draws)")
@@ -931,7 +936,7 @@ the observation; `dof`, `scale`: tails and width of the Student components (`dof
 """
 function obc_particle_filter(trans::NewsTransition, Y::AbstractMatrix, H::AbstractMatrix, Sigma_e::AbstractMatrix; particles::Integer=1000,
                              seed::Integer=0, presample::Integer=0, obs_rows, defensive::Real=0.05, blind::Real=0.05, dof::Real=8.0,
-                             scale::Real=1.1, iterations::Integer=10, threads::Integer=1, draws=nothing)
+                             scale::Real=1.1, iterations::Integer=10, threads::Integer=1, draws=nothing, check::Bool=true)
     Y = Matrix{Float64}(Y)
     p, T = size(Y)
     H = Matrix{Float64}(H)
@@ -950,7 +955,7 @@ function obc_particle_filter(trans::NewsTransition, Y::AbstractMatrix, H::Abstra
     works = [_OpfWork(i == 1 ? h : _sf_worker(h), h.n, h.ns, h.nx, k, h isa ObcHO ? h.nT : h.nws) for i in 1:nt]
     models = Dict{Vector{Int},Tuple{_OpfModel{typeof(h)},_OpfParticles}}()       # by the series observed
     lW = fill(-log(N), N)                                            # normalised log weights
-    res = ObcPFResult(0.0, zeros(T), Matrix{Float64}(undef, T, size(X, 1)), zeros(T), zeros(T), 0, Tuple{Int,Int}[], trans, Float64[], Y, zeros(T))
+    res = ObcPFResult(0.0, zeros(T), Matrix{Float64}(undef, T, size(X, 1)), zeros(T), zeros(T), 0, Tuple{Int,Int}[], trans, Float64[], Y, zeros(T), zeros(T), Float64[])
     logZ = zeros(2, N)
     mean_ = zeros(k, 2, N)
     cov_ = zeros(k, k, 2, N)
@@ -958,8 +963,9 @@ function obc_particle_filter(trans::NewsTransition, Y::AbstractMatrix, H::Abstra
     for t in 1:T
         u0, eta, chi = draws_particle(d, t - 1, k, dof)              # the same draws at every parameter vector
         o = findall(isfinite, view(Y, :, t))
-        local lw, failed
+        local lw, failed, z
         if isempty(o)
+            z = eta
             X, flags, failed = sf_step(trans, X, B * eta; threads=nt)
             lw = copy(lW)
         else
@@ -1050,6 +1056,11 @@ function obc_particle_filter(trans::NewsTransition, Y::AbstractMatrix, H::Abstra
         W = exp.(lW)
         res.filtered[t, :] = X * W
         res.ess[t] = 1.0 / dot(W, W)
+        zz = 0.0
+        for n in 1:N, i in 1:k
+            zz += W[n] * z[i, n]^2
+        end
+        res.shock_size[t] = zz / k
         sb = 0.0
         for n in 1:N
             sb += W[n] * flags[n, 1]
@@ -1057,8 +1068,68 @@ function obc_particle_filter(trans::NewsTransition, Y::AbstractMatrix, H::Abstra
         res.binding_share[t] = sb
         replace!(x -> isfinite(x) ? x : 0.0, X)
     end
-    maximum(res.unguided; init=0.0) > 0.5 &&
-        @warn "particle filter: in some periods the search found no solution near the data for more than half of the particles, so the likelihood is unreliable at these parameters (see the result's `unguided` and `ess`)" maxlog = 1
+    check && _opf_warn(res)
     res.LIK = sum(view(res.lik, presample+1:T); init=0.0)
     res
+end
+
+# Rule of `obc_lost_from`: number of periods, limit for the mean of `shock_size` over them (calibrated in pydyn)
+const _OPF_LOST = (10, 3.0)
+
+"""
+First period of a stretch in which the particle filter seems to have lost the state, or `nothing`: over 10 periods the standardised
+shocks it needs are on average more than 3 times their variance (docs/OBC_PARTICLE.md).
+"""
+function obc_lost_from(res::ObcPFResult)
+    n, limit = _OPF_LOST
+    c = cumsum(vcat(0.0, res.shock_size))
+    for t in 1:length(c)-n
+        (c[t+n] - c[t]) / n > limit && return t
+    end
+    nothing
+end
+
+function _opf_warn(res::ObcPFResult)
+    maximum(res.unguided; init=0.0) > 0.5 &&
+        @warn "particle filter: in some periods the search found no solution near the data for more than half of the particles, so the likelihood is unreliable at these parameters (see the result's `unguided` and `ess`)" maxlog = 1
+    obc_lost_from(res) === nothing ||
+        @warn "particle filter: over a stretch of periods the filter needs shocks far larger than the model's. Either the parameters fit the data very badly or the filter has lost the state, and then the likelihood is far too low: try another obc_pf_seed, more obc_pf_particles or obc_pf_filters = 4 (see the result's `shock_size`)" maxlog = 1
+    nothing
+end
+
+"The seeds of the independent filters: the first is `seed` itself."
+_opf_seeds(seed, filters) = [Int(seed) + 1_000_003 * m for m in 0:filters-1]
+
+"""
+    obc_average_filters(results; presample=0) -> ObcPFResult
+
+One result from independent particle filters of the same data: the MEAN of their likelihoods, which is unbiased like each of them.
+The density of period t is the ratio of the mean likelihoods up to t and up to t - 1; filtered values are weighted by the
+likelihoods up to t, so a filter that has lost the state no longer counts. `nothing` = a filter without a value (likelihood zero).
+"""
+function obc_average_filters(results::AbstractVector; presample::Integer=0)
+    ok = ObcPFResult[r for r in results if r !== nothing]
+    isempty(ok) && throw(ArgumentError("obc_average_filters: no filter has a value"))
+    M, T = length(results), length(ok[1].lik)
+    cum = reduce(hcat, [cumsum(-r.lik) for r in ok])                 # (T, filters)
+    W, total = zeros(T, length(ok)), zeros(T)
+    for t in 1:T
+        top = maximum(view(cum, t, :))
+        isfinite(top) || (total[t] = -Inf; continue)
+        W[t, :] .= exp.(view(cum, t, :) .- top)
+        s = sum(view(W, t, :))
+        total[t] = top + log(s) - log(M)
+        W[t, :] ./= s
+    end
+    alive = T == 0 || isfinite(total[T])
+    lik = alive ? -diff(vcat(0.0, total)) : fill(Inf, T)
+    avg(f) = sum(W[:, m] .* map(x -> isfinite(x) ? x : 0.0, f(ok[m])) for m in eachindex(ok))
+    ess = [1.0 / sum(W[t, m]^2 / (ok[m].ess[t] > 0 ? ok[m].ess[t] : Inf) for m in eachindex(ok)) for t in 1:T]
+    worst = Dict{Int,Int}()
+    for r in ok, (t, n) in r.failed_periods
+        worst[t] = max(get(worst, t, 0), n)
+    end
+    ObcPFResult(alive ? sum(view(lik, presample+1:T); init=0.0) : Inf, lik, avg(r -> r.filtered), ess, avg(r -> r.binding_share),
+                sum(r.failed_members for r in ok), sort!(collect(worst)) .|> (p -> (p.first, p.second)), ok[1].transition, ok[1].ys, ok[1].data,
+                avg(r -> r.unguided), avg(r -> r.shock_size), [r === nothing ? -Inf : -r.LIK for r in results])
 end
