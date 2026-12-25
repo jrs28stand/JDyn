@@ -389,6 +389,25 @@ end
     @test ws.M_.Skew_e[end, 1:3] == [4, 4, 4] && haskey(ws.M_, "csn")
 end
 
+@testset "trace plots and autocorrelations of the draws of a skewness coefficient" begin
+    lines = """
+options_.TeX=1; generate_trace_plots(1);
+trace_plot(options_,M_,estim_params_,'StructuralShock',1,'eta_r','eta_r','eta_r');
+mh_autocorrelation_function(options_,M_,estim_params_,'StructuralShock',1,'eta_r','eta_r','eta_r');
+trace_plot(options_,M_,estim_params_,'StructuralShock',1,'eta_a','eta_a','eta_a');
+"""
+    text = replace(read(joinpath(SK, "estbay.mod"), String), "mode_compute=0," => "mode_compute=0,mh_replic=60,mh_nblocks=1,mh_jscale=0.1,nodiagnostic,plot_priors=0,",
+                   r"write_latex_prior_table;.*"s => lines, "skew eta_z,,,,uniform_pdf,,,-1,1;" => "skew eta_r, 0.5,,, beta_pdf, 0, 0.4, -1, 1;",
+                   "skew eta_a, , , , beta_pdf, 0, 0.4, -1, 1;" => "", "cova_compute=0,nograph,consider_all_endogenous,smoother" => "cova_compute=0")
+    ws = sk_run("tr"; text=text, plots=true)
+    files = basename.(ws.state[:figure_files])
+    @test all(in(files), ["TracePlot_Posterior_blck_1.svg", "TracePlot_SKEW_eta_r_blck_1.svg", "TracePlot_SE_eta_r_blck_1.svg", "MH_Autocorrelation_SKEW_eta_r.svg"])
+    @test !any(contains("eta_a"), files)                                                  # not estimated: Dynare's message, no figure
+    tex = read(joinpath(dirname(ws.state[:figure_files][end]), "tr_TracePlot_SKEW_eta_r_blck_1.tex"), String)
+    @test occursin("Trace plot for the skewness coefficient of structural shock", tex)
+    @test occursin("co-skewness parameters", sk_message(replace(text, "'eta_a','eta_a','eta_a'" => "'eta_r','eta_e','eta_r'")))
+end
+
 @testset "a warning where the skewness does not count" begin
     text = """var x z junk; varexo e; parameters rho; rho=0.5;
 model; x=rho*x(-1)+e; z=x+0.7*x^2; junk=0.9*junk(+1); end; steady_state_model; x=0; z=0; junk=0; end;
