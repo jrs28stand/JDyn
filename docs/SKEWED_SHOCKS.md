@@ -71,7 +71,14 @@ In the default mode the filter takes other steps that are equal but for rounding
 the inverse of the prediction's covariance matrix is a generalised inverse from a pivoted Cholesky factorisation instead of an SVD (the rows it multiplies lie in the row space of
 that matrix, so the choice does not matter); the approximation of Mendell and Elston works on unscaled covariances, one column at a time.
 
-SPEED
+One likelihood of Ireland (2004), solution of the model included, with the default pruning (one thread, on a machine that ran other work):
+
+| observations | JDyn | JDyn, Octave mode | pydyn | ordinary filter, no skewness (JDyn) |
+|---|---|---|---|---|
+| 40 | 1.7 ms | 4.9 ms | 3.2 ms | 0.13 ms |
+| 93 | 3.8 ms | 12 ms | 7.4 ms | 0.13 ms |
+
+Octave takes 249 ms for the 40 observations (pydyn's measurement).
 
 ## What is refused
 

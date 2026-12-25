@@ -1468,6 +1468,174 @@ Where Dynare 7.2 has what looks like a bug, JDyn gives the corrected result by d
 - **Evidence**: test/test_bvar.jl (both settings).
 - **Switch**: `replicate_dynare_bugs=true` reproduces Dynare; `false` (the default) corrects it.
 
+<a id="dynare-bug-pinfo-added-measurement-error"></a>
+### `pinfo-added-measurement-error`: Partial information: an added measurement error
+
+- **Dynare 7.2** (partial_information/PCL_Part_info_irf.m, PCL_Part_info_moments.m): stoch_simul(partial_information) adds a measurement error of variance 1e-6 to every variable when the model declares none, whatever the size of the shocks: with shocks of 0.1% the responses of a model solved by hand are 20 to 40% off.
+- **JDyn by default**: adds none, unless `options_.partial_information_measurement_error` (JDyn's and pydyn's own option: a variance, or one for each name of `varobs`) sets one. Observed variables that carry no information of their own are left out of the inversion.
+- **Evidence**: test/test_partial_info.jl: a model solved by hand with the scalar Kalman filter; 1e-6 set explicitly gives Dynare's numbers.
+- **Switch**: `replicate_dynare_bugs=true` reproduces Dynare; `false` (the default) corrects it.
+
+<a id="dynare-bug-pinfo-singular-block"></a>
+### `pinfo-singular-block`: Partial information: division by a singular block
+
+- **Dynare 7.2** (partial_information/PCL_Part_info_irf.m, PCL_Part_info_moments.m): the filter divides by the block A22 of the reduced form (how expectations of the forward-looking variables depend on those variables today). It is singular in some ordinary models, and Dynare then returns rounding errors of any size.
+- **JDyn by default**: stops with a clear error, or gives the ordinary solution where every variable is observed without error.
+- **Evidence**: test/test_partial_info.jl (both settings).
+- **Switch**: `replicate_dynare_bugs=true` reproduces Dynare; `false` (the default) corrects it.
+
+<a id="dynare-bug-pinfo-responses-correlated-shocks"></a>
+### `pinfo-responses-correlated-shocks`: Partial information: the impulse with correlated shocks
+
+- **Dynare 7.2** (partial_information/PCL_Part_info_irf.m): the impulse is the diagonal of `Sigma_e^0.5` with the other shocks at zero: neither one standard deviation nor the Cholesky impulse of stoch_simul.
+- **JDyn by default**: takes the column of the Cholesky factor.
+- **Evidence**: test/test_partial_info.jl: with everything observed the ordinary responses.
+- **Switch**: `replicate_dynare_bugs=true` reproduces Dynare; `false` (the default) corrects it.
+
+<a id="dynare-bug-pinfo-loglinear"></a>
+### `pinfo-loglinear`: Partial information: loglinear leaves the levels
+
+- **Dynare 7.2** (partial_information/dr1_PI.m, stochastic_solver/stoch_simul.m): with `loglinear` the steady state is logged and the responses and moments stay in levels.
+- **JDyn by default**: gives log deviations.
+- **Evidence**: test/test_partial_info.jl: with everything observed the ordinary loglinear solution.
+- **Switch**: `replicate_dynare_bugs=true` reproduces Dynare; `false` (the default) corrects it.
+
+<a id="dynare-bug-pinfo-measurement-error-rows"></a>
+### `pinfo-measurement-error-rows`: Partial information: measurement errors in the wrong places
+
+- **Dynare 7.2** (partial_information/PCL_Part_info_moments.m): `M_.H` has one row for each observed variable and is added to a matrix with one row for each endogenous variable: "nonconformant arguments" unless every variable is observed, and with one observed variable its variance goes to every element.
+- **JDyn by default**: puts it in the rows of the observed variables.
+- **Evidence**: test/test_partial_info.jl: a measurement error of a noisy signal is the same as more noise.
+- **Switch**: `replicate_dynare_bugs=true` reproduces Dynare; `false` (the default) corrects it.
+
+<a id="dynare-bug-pinfo-responses-no-measurement-error"></a>
+### `pinfo-responses-no-measurement-error`: Partial information: the responses ignore the measurement errors
+
+- **Dynare 7.2** (stochastic_solver/stoch_simul.m): the moments use the measurement errors, the responses do not (stoch_simul.m passes a zero matrix).
+- **JDyn by default**: uses them in both.
+- **Evidence**: test/test_partial_info.jl: a measurement error of a noisy signal is the same as more noise.
+- **Switch**: `replicate_dynare_bugs=true` reproduces Dynare; `false` (the default) corrects it.
+
+<a id="dynare-bug-pinfo-unit-root-moments"></a>
+### `pinfo-unit-root-moments`: Partial information: finite moments of unit root variables
+
+- **Dynare 7.2** (partial_information/PCL_Part_info_moments.m): variables with a unit root get finite variances and correlations.
+- **JDyn by default**: gives NaN, as stoch_simul does.
+- **Evidence**: test/test_partial_info.jl: with everything observed the ordinary moments.
+- **Switch**: `replicate_dynare_bugs=true` reproduces Dynare; `false` (the default) corrects it.
+
+<a id="dynare-bug-pinfo-explosive-info"></a>
+### `pinfo-explosive-info`: Partial information: no stable solution reported as indeterminacy
+
+- **Dynare 7.2** (partial_information/dr1_PI.m, PI_gensys.m): every failure of the Blanchard-Kahn conditions is reported as indeterminacy (info 4).
+- **JDyn by default**: reports info 3, no stable equilibrium, with too many unstable roots.
+- **Evidence**: test/test_partial_info.jl (both settings).
+- **Switch**: `replicate_dynare_bugs=true` reproduces Dynare; `false` (the default) corrects it.
+
+<a id="dynare-bug-pinfo-steady-state-parameters"></a>
+### `pinfo-steady-state-parameters`: Partial information: parameters of the steady state file are not stored
+
+- **Dynare 7.2** (partial_information/PCL_resol.m, stochastic_solver/stoch_simul.m): parameters that the steady state file sets are used in the solution but not stored in `M_.params`.
+- **JDyn by default**: stores them.
+- **Evidence**: test/test_partial_info.jl (both settings).
+- **Switch**: `replicate_dynare_bugs=true` reproduces Dynare; `false` (the default) corrects it.
+
+<a id="dynare-bug-pinfo-varobs-row"></a>
+### `pinfo-varobs-row`: Partial information: options_.varobs set as a row
+
+- **Dynare 7.2** (partial_information/PCL_Part_info_irf.m, PCL_Part_info_moments.m): after a MATLAB line `options_.varobs = {'s','w'};` only the first name counts as observed (`for i=1:rows(varobs)`).
+- **JDyn by default**: uses every name.
+- **Evidence**: test/test_partial_info.jl (both settings; replicated oo_ equal Octave's).
+- **Switch**: `replicate_dynare_bugs=true` reproduces Dynare; `false` (the default) corrects it.
+
+<a id="dynare-bug-pinfo-near-singular"></a>
+### `pinfo-near-singular`: Partial information: a badly conditioned but regular matrix
+
+- **Dynare 7.2** (partial_information/PI_gensys.m, PI_gensys_singularC.m): a matrix with `rcond` below 1e-8 that has full rank is reduced 100 times without change, and Dynare stops ("'UAVinv' undefined") on a model that has a solution.
+- **JDyn by default**: inverts it.
+- **Evidence**: test/test_partial_info.jl: the same equations in other units.
+- **Switch**: `replicate_dynare_bugs=true` reproduces Dynare; `false` (the default) corrects it.
+
+<a id="dynare-bug-pinfo-noprint"></a>
+### `pinfo-noprint`: Partial information: noprint stops the command
+
+- **Dynare 7.2** (stochastic_solver/stoch_simul.m): Dynare stops ("'PCL_varobs' undefined").
+- **JDyn by default**: runs.
+- **Evidence**: test/test_partial_info.jl (both settings).
+- **Switch**: `replicate_dynare_bugs=true` reproduces Dynare; `false` (the default) corrects it.
+
+<a id="dynare-bug-pinfo-nocorr"></a>
+### `pinfo-nocorr`: Partial information: nocorr stops the command
+
+- **Dynare 7.2** (partial_information/PCL_Part_info_moments.m): Dynare stops unless `ar=0` ("'DELTA' undefined").
+- **JDyn by default**: runs.
+- **Evidence**: test/test_partial_info.jl (both settings).
+- **Switch**: `replicate_dynare_bugs=true` reproduces Dynare; `false` (the default) corrects it.
+
+<a id="dynare-bug-skew-missing-data"></a>
+### `skew-missing-data`: Skewed shocks and missing observations
+
+- **Dynare 7.2** (estimation/dsge_likelihood.m (`no_missing_data_flag`), kalman/kalman_smoother_pruned_skewed.m): with missing observations and `kalman_algo=5` the likelihood comes from the ordinary filter, which ignores the skewness of the shocks, without a word; the skewed smoother returns NaN.
+- **JDyn by default**: differs from Dynare here on purpose: the filter and the smoother take account of skewness and missing data together. Each period uses the variables observed in it (a closed skew normal vector without some of its elements is still closed skew normal), and a period without observations is a prediction only.
+- **Evidence**: test/test_skewed_shocks.jl: a one-state model by integration over a grid; with normal shocks the ordinary filter and smoother; replicated likelihood equal to the ordinary filter's.
+- **Switch**: `replicate_dynare_bugs=true` reproduces Dynare; `false` (the default) corrects it.
+
+<a id="dynare-bug-skew-filter-initial-state"></a>
+### `skew-filter-initial-state`: filter_initial_state with the skewed filter puts the values at the wrong places
+
+- **Dynare 7.2** (estimation/dsge_likelihood.m, estimation/set_Kalman_starting_values.m): set_Kalman_starting_values.m puts the initial values at the positions of the restricted state vector, but the filter of `kalman_algo=5` uses the full one, so other variables get them.
+- **JDyn by default**: the values go to the variables they are given for.
+- **Evidence**: test/test_skewed_shocks.jl: with normal shocks the corrected likelihood is the ordinary filter's.
+- **Switch**: `replicate_dynare_bugs=true` reproduces Dynare; `false` (the default) corrects it.
+
+<a id="dynare-bug-skew-lik-init-double-prediction"></a>
+### `skew-lik-init-double-prediction`: lik_init 2, 4 and 5 with the skewed filter: the first prediction is made twice
+
+- **Dynare 7.2** (estimation/dsge_likelihood.m, kalman/likelihood/kalman_filter_pruned_skewed.m, kalman/DsgeSmoother.m): for these options the initial covariance matrix belongs to the prediction for period 1; the skewed filter and smoother begin with a prediction and so make it twice: without any skewness the likelihood is not that of `kalman_algo=1`.
+- **JDyn by default**: predicts once. With `lik_init=4`, and with `lik_init=2` and `options_.Harvey_scale_factor=0`, the shocks of period 1 keep their skewness; with a large initial variance (`lik_init=2`, and `lik_init=5` in a model with a unit root) the first state is normal with the covariance matrix of the option. `lik_init=5` without a unit root is not affected.
+- **Evidence**: test/test_skewed_shocks.jl: with normal shocks the corrected likelihood is the ordinary filter's.
+- **Switch**: `replicate_dynare_bugs=true` reproduces Dynare; `false` (the default) corrects it.
+
+<a id="dynare-bug-skew-smoother-rounding"></a>
+### `skew-smoother-rounding`: The skewed smoother inverts rounding errors
+
+- **Dynare 7.2** (kalman/kalman_smoother_pruned_skewed.m (`pinv`)): the pruned skewed Kalman smoother inverts singular matrices with a tolerance at rounding level, so singular values that are rounding errors count and the smoothed shocks depend on the computer (by up to 0.02 in 10 of 93 periods of Ireland's model).
+- **JDyn by default**: takes singular values and variances below 1e-10 of their scale as zero.
+- **Evidence**: test/test_skewed_shocks.jl: the corrected smoother gives the same shocks in both arithmetics.
+- **Switch**: `replicate_dynare_bugs=true` reproduces Dynare; `false` (the default) corrects it.
+
+<a id="dynare-bug-skew-calib-smoother-stale"></a>
+### `skew-calib-smoother-stale`: calib_smoother with skewed shocks uses the distribution of an earlier command
+
+- **Dynare 7.2** (cli/evaluate_smoother.m, kalman/DsgeSmoother.m): `calib_smoother(kalman_algo=5)` does not compute `M_.csn`, the distribution of the shocks: it uses the one of an earlier command, or stops if there was none.
+- **JDyn by default**: uses the current calibration.
+- **Evidence**: test/test_skewed_shocks.jl (both settings).
+- **Switch**: `replicate_dynare_bugs=true` reproduces Dynare; `false` (the default) corrects it.
+
+<a id="dynare-bug-skew-overwrite-keeps-skewness"></a>
+### `skew-overwrite-keeps-skewness`: shocks(overwrite) keeps the skewness of the shocks
+
+- **Dynare 7.2** (preprocessor/src/Shocks.cc (ShocksStatement::writeOutput)): `shocks(overwrite)` resets the variances, correlations and deterministic shocks, but not the skewness coefficients of the earlier blocks (`M_.Skew_e`).
+- **JDyn by default**: resets them too.
+- **Evidence**: test/test_skewed_shocks.jl (both settings).
+- **Switch**: `replicate_dynare_bugs=true` reproduces Dynare; `false` (the default) corrects it.
+
+<a id="dynare-bug-skew-mvncdf-columns"></a>
+### `skew-mvncdf-columns`: skewed_kalman_mvnlogcdf='mvncdf' rejects every draw under Octave
+
+- **Dynare 7.2** (kalman/likelihood/kalman_filter_pruned_skewed.m): the filter passes column vectors, which `mvncdf` of Octave's package takes for a sample of univariate points: it stops with two or more skewness dimensions, and every draw is rejected.
+- **JDyn by default**: the option works.
+- **Evidence**: test/test_skewed_shocks.jl (both settings; the likelihood with exact distribution functions against an integration over a grid).
+- **Switch**: `replicate_dynare_bugs=true` reproduces Dynare; `false` (the default) corrects it.
+
+<a id="dynare-bug-skew-mvncdf-scaling"></a>
+### `skew-mvncdf-scaling`: mvncdf with three and more dimensions scales the covariance matrix by its trace
+
+- **Dynare 7.2** (mvncdf.m of the Octave package statistics 1.6.3): a bug of Octave's package statistics 1.6.3, which Dynare calls: `mvncdf` divides the covariance matrix by the sum of the variances instead of the products of standard deviations. Four independent standard normal variables below 1 have the probability 0.501; the package says 0.912. This concerns the `csn_*` functions and the skewed filter with `'mvncdf'`.
+- **JDyn by default**: divides by the products of the standard deviations.
+- **Evidence**: test/test_skewed_shocks.jl: products of univariate probabilities.
+- **Switch**: `replicate_dynare_bugs=true` reproduces Dynare; `false` (the default) corrects it.
+
 ### Where Dynare 7.2 stops and JDyn runs
 
 Dynare 7.2 stops with an error on these valid inputs. JDyn runs them, with either setting of `replicate_dynare_bugs`.
