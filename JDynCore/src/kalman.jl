@@ -784,6 +784,125 @@ function _missing_kalman_filter_d_octave(Y, a, Pinf, Pstar, T, QQ, H, z, data_in
 end
 
 """
+`univariate_kalman_filter` in default arithmetic, without allocations per period. The covariance matrix is updated once a period: with W the
+columns `P Z_i' / sqrt(F_i)` of the observations used so far, the next one needs `P Z_i' - W (W' Z_i')` only, and the period's update is `P - W W'`.
+States first and zero columns of `T` left out as in `_kalman_filter_work`. Once the gain has converged, `F_i` and `K_i` are constants.
+"""
+function _univariate_filter_work(Y::Matrix{Float64}, a::Vector{Float64}, P0::Matrix{Float64}, T::Matrix{Float64}, QQ, Hdiag::Vector{Float64}, Z::Matrix{Float64},
+                                 kalman_tol::Float64, riccati_tol::Float64, start::Int, data_index, no_more_missing::Int)
+    pp, smpl = size(Y)
+    mm = size(T, 1)
+    st = Int[j for j in 1:mm if any(!iszero, view(T, :, j))]
+    ns = length(st)
+    perm = vcat(st, setdiff(1:mm, st))
+    zc = [Int[c for c in 1:mm if Z[i, perm[c]] != 0] for i in 1:pp]          # the elements of each row of Z
+    zx = [Float64[Z[i, perm[c]] for c in zc[i]] for i in 1:pp]
+    lik = zeros(smpl, pp)
+    done(L) = _seqsum2(@view L[start+1:end, :]), vec(sum(L; dims=2)), L
+    Ts, W, K, oldK = _padded(T[perm, st]), _padded(mm, pp), _padded(mm, pp), _padded(mm, pp)
+    P, Q0, X, Y1 = _padded(mm, mm), _padded(mm, mm), _padded(ns, ns), _padded(mm, ns)
+    pz, ac, as, Fc = zeros(size(P, 1)), zeros(size(P, 1)), zeros(size(X, 1)), zeros(pp)
+    constant = ndims(QQ) == 2
+    symmetric!(C, A) = @inbounds for j in 1:mm, i in 1:j; C[i, j] = 0.5 * (A[perm[i], perm[j]] + A[perm[j], perm[i]]); end
+    symmetric!(P, P0)
+    constant && symmetric!(Q0, QQ)
+    @inbounds for i in 1:mm; ac[i] = a[perm[i]]; end
+    @inbounds for j in 1:pp, i in 1:mm; K[i, j] = NaN; end
+    m8, n4 = _pad8(ns), _pad4(ns)
+    all_obs = collect(1:pp)
+    notsteady, compared, t = true, false, 1
+    @inbounds while notsteady && t <= smpl
+        d = data_index === nothing ? all_obs : convert(Vector{Int}, data_index[t])::Vector{Int}
+        nw = 0
+        # K and lik by the position in the period's list of observed variables, as Dynare
+        for (ii, di) in enumerate(d)
+            c_, x_ = zc[di], zx[di]
+            err, f = Y[di, t], Hdiag[di]
+            @simd for i in 1:mm; pz[i] = 0.0; end
+            for e in eachindex(c_)                        # P Z_i' from the upper triangle
+                c, x = c_[e], x_[e]
+                err -= x * ac[c]
+                @simd for i in 1:c; pz[i] += x * P[i, c]; end
+                for i in c+1:mm; pz[i] += x * P[c, i]; end
+            end
+            for l in 1:nw
+                s = 0.0
+                for e in eachindex(c_); s += x_[e] * W[c_[e], l]; end
+                @simd for i in 1:mm; pz[i] -= s * W[i, l]; end
+            end
+            for e in eachindex(c_); f += x_[e] * pz[c_[e]]; end
+            if f > kalman_tol
+                r, r2 = 1 / sqrt(f), 1 / f
+                nw += 1
+                @simd for i in 1:mm; W[i, nw] = pz[i] * r; end
+                t >= no_more_missing && @simd for i in 1:mm; K[i, ii] = pz[i] * r2; end
+                lik[t, ii] = _mlog(f) + err * err * r2 + LOG2PI
+                u = err * r2
+                @simd for i in 1:mm; ac[i] += pz[i] * u; end
+            elseif f < 0
+                return NaN, vec(sum(lik; dims=2)), lik
+            end
+        end
+        for j in 1:n4
+            @simd for i in 1:m8; X[i, j] = P[i, j]; end
+        end
+        nw > 0 && _tmul!(X, W, W, ns, nw, ns, -1.0, true, true)
+        _mirror!(X, ns)
+        fill!(Y1, 0.0)
+        _tmul!(Y1, Ts, X, mm, ns, ns, 1.0, false, false)
+        constant ? copyto!(P, Q0) : symmetric!(P, view(QQ, :, :, t + 1))
+        _tmul!(P, Y1, Ts, mm, ns, mm, 1.0, true, true)
+        @simd for i in 1:ns; as[i] = ac[i]; end
+        _tmulv!(ac, Ts, as, ns)
+        if constant && t >= no_more_missing
+            notsteady = false
+            for j in 1:pp, i in 1:mm
+                e = compared ? abs(K[i, j] - oldK[i, j]) : isnan(K[i, j]) ? -1.0 : Inf
+                e > riccati_tol && (notsteady = true; break)
+            end
+            compared = true
+            copyto!(oldK, K)
+        end
+        t += 1
+    end
+    if t <= smpl                                          # the covariance matrix has converged: W, K and F of one more update serve all periods
+        nw = 0
+        @inbounds for i in 1:pp
+            fill!(pz, 0.0)
+            for (c, x) in zip(zc[i], zx[i])
+                for k in 1:mm; pz[k] += x * (k <= c ? P[k, c] : P[c, k]); end
+            end
+            for l in 1:nw
+                s = 0.0
+                for (c, x) in zip(zc[i], zx[i]); s += x * W[c, l]; end
+                for k in 1:mm; pz[k] -= s * W[k, l]; end
+            end
+            f = Hdiag[i]
+            for (c, x) in zip(zc[i], zx[i]); f += x * pz[c]; end
+            Fc[i] = f
+            f > kalman_tol || continue                    # univariate_kalman_filter_ss.m skips the observation (even for F < 0)
+            nw += 1
+            for k in 1:mm; W[k, nw] = pz[k] / sqrt(f); K[k, i] = pz[k] / f; end
+        end
+        logs = Float64[f > kalman_tol ? _mlog(f) : 0.0 for f in Fc]
+        @inbounds for s in t:smpl
+            for i in 1:pp
+                Fc[i] > kalman_tol || continue
+                err = Y[i, s]
+                c_, x_ = zc[i], zx[i]
+                for e in eachindex(c_); err -= x_[e] * ac[c_[e]]; end
+                @simd for k in 1:mm; ac[k] += K[k, i] * err; end
+                lik[s, i] = logs[i] + err * err / Fc[i] + LOG2PI
+            end
+            @simd for i in 1:ns; as[i] = ac[i]; end
+            _tmulv!(ac, Ts, as, ns)
+        end
+    end
+    lik .*= 0.5
+    done(lik)
+end
+
+"""
     univariate_kalman_filter(Y, a, P, T, QQ, Hdiag, Z; kalman_tol, riccati_tol, presample, diffuse_periods, data_index, no_more_missing) -> (LIK, lik)
 
 Univariate (sequential) Kalman filter (`univariate_kalman_filter.m`, `univariate_kalman_filter_ss.m`). `Z` is the
@@ -794,6 +913,10 @@ below `kalman_tol` are skipped. Returns minus the log likelihood (NaN if a varia
 function univariate_kalman_filter(Y::AbstractMatrix, a::AbstractVector, P::AbstractMatrix, T::AbstractMatrix,
                                   QQ::AbstractArray, Hdiag::AbstractVector, Z::AbstractMatrix; kalman_tol=1e-10,
                                   riccati_tol=1e-6, presample=0, diffuse_periods=0, data_index=nothing, no_more_missing=1)
+    if !octave_exact()
+        return _univariate_filter_work(Matrix{Float64}(Y), Vector{Float64}(a), Matrix{Float64}(P), Matrix{Float64}(T), QQ, Vector{Float64}(Hdiag), Matrix{Float64}(Z),
+                                       Float64(kalman_tol), Float64(riccati_tol), presample > diffuse_periods ? presample - diffuse_periods : 0, data_index, Int(no_more_missing))
+    end
     pp, smpl = size(Y)
     mm = size(T, 1)
     Tt = T'
