@@ -200,6 +200,46 @@ function check_option_fields(m, name::AbstractString, v, before::MStruct, defaul
     nothing
 end
 
+"Whether the model was read by `load` (the Julia API): `dynare()` hands the live `options_` to every command itself."
+_api_route(m) = m.session === nothing || m.session.on_command === nothing
+
+"(field, value) of every `options_` field that a MATLAB line of the file has set, under `prefix` (left out of the names)."
+function line_fields(m, prefix::AbstractString="")
+    top = isempty(prefix) ? m.matlab_options : get(m.matlab_options, prefix, nothing)
+    top isa MStruct || return Tuple{String,Any}[]
+    out = Tuple{Vector{String},Any}[]
+    for k in keys(top)
+        _option_leaves!(out, String[String(k)], top[k])
+    end
+    Tuple{String,Any}[(join(p, '.'), v) for (p, v) in out]
+end
+
+# lines that other parts of the Julia API read from the model themselves
+const _API_LINE_FIELDS = Set(["DynareRandomStreams", "replicate_dynare_bugs", "solve_algo", "noprint", "use_mh_covariance_matrix", "instruments", "logged_steady_state"])
+
+"""
+`Estimation(m)` of a model read by `load`: the `options_.x = ...` lines of the file that estimation reads, as options that the `estimation`
+statement and the keywords override. The others are named in one warning: `dynare()` hands them to the commands they belong to.
+"""
+function _line_estimation_options(m, allowed)
+    out, rest = Dict{String,Any}(), String[]
+    for (field, v) in line_fields(m)
+        startswith(field, "occbin.") && continue                       # occbin_filter_options, obc_* (src/obc_filter.jl)
+        if field in allowed && field != "order"                        # estimation resets options_.order
+            x = _jval(v)
+            x isa AbstractMatrix && (x = size(x, 1) == 1 || size(x, 2) == 1 ? Any[y for y in vec(x)] : x)
+            (x === nothing || (x isa Real && isnan(x))) || (out[field] = x)
+        elseif !(field in _API_LINE_FIELDS || startswith(field, "posterior_sampler_options.") || startswith(field, "lmmcp.") ||
+                 any(ps -> any(p -> p[1] == field, ps), values(_LINE_OPTIM)) || _toolbox_field(field))
+            class = classify_option_field(field)
+            class !== nothing && class[1] in (:display, :noeffect) || push!(rest, "options_." * field)
+        end
+    end
+    isempty(rest) || warn_once(m, "MATLAB lines of the .mod file that Estimation(m) does not read (dynare() does; or pass what you need as a keyword): " *
+                                  join(sort(rest), ", "))
+    out
+end
+
 # The fields of options_ that set an optimiser, under the optim=(...) key that sets the same thing, by mode_compute
 const _LINE_OPTIM = Dict{Int,Vector{Pair{String,String}}}(
     2 => ["saopt.$k" => k for k in ("neps", "rt", "MaxIter", "TolFun", "initial_temperature", "ns", "nt", "step_length_c", "initial_step_length")],

@@ -125,10 +125,17 @@ function _ho_rules(ob::Occbin, order::Integer, linearisation, pruning, Sigma::Ma
         throw(ArgumentError("obc_linearisation = $lin computes the point of approximation from a higher-order solution: set obc_order = 2 " *
                             "(the simulation itself is first order around that point)"))
     m, n, nx = ob.model, ob.n, ob.n_exo
-    dr = k_order(m; order=order, ys=ob.ys, params=ob.params, pruning=true, Sigma_e=Sigma)
-    ov, sv = Vector{Int}(dr["order_var"]), Vector{Int}(dr["state_var"])
+    if order == 1                                    # the first-order rules that `ob` holds: the k-order library is not needed
+        dr = nothing
+        ov, sv, _ = dr_ordering(m.lead_lag_incidence)
+        ov, sv = Vector{Int}(ov), Vector{Int}(sv)
+        ghx, ghu = Matrix{Float64}(ob.P[:, sv]), Matrix{Float64}(ob.Q)
+    else
+        dr = k_order(m; order=order, ys=ob.ys, params=ob.params, pruning=true, Sigma_e=Sigma)
+        ov, sv = Vector{Int}(dr["order_var"]), Vector{Int}(dr["state_var"])
+        ghx, ghu = _dr_rows(dr["ghx"], ov), _dr_rows(dr["ghu"], ov)
+    end
     ns = length(sv)
-    ghx, ghu = _dr_rows(dr["ghx"], ov), _dr_rows(dr["ghu"], ov)
     ghxx, ghxu, ghuu = zeros(n, ns^2), zeros(n, ns * nx), zeros(n, nx^2)
     cst2, c2 = zeros(n), zeros(n)
     y20 = zeros(n, 2)

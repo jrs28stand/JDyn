@@ -38,6 +38,8 @@ Keywords take precedence over `occbin=Dict(...)` entries, which take precedence 
 | `burnin` | 0 | Constrained periods simulated before the sample. |
 | `max_failures` | 0.05 | Largest share of draws without a solution in one period before the point is rejected. |
 | `threads` | 1 | JDyn only. The numbers do not depend on it. Start Julia with `-t`. |
+| `guided_start` | on | Order 1: the particles for the period before the sample are chosen with the first period's data in view (below). |
+| `initial_scale` | 1 | Standard deviations of the starting distribution, relative to the unconditional one (0 to 1). A smaller value changes the model's assumption about the start, and so the likelihood; use it when many starting points have no solution. |
 
 Missing data are `NaN`: only observed rows are used, and an empty period adds nothing to the likelihood.
 
@@ -62,6 +64,19 @@ Each period, for each particle:
 
 Draws without a solution get weight zero and are counted (`failed_members`). In the search, points that the fast solver
 cannot settle are skipped without the complete regime search.
+
+**Start of the sample (25 December 2026).** The unconditional distribution of persistent states is many times wider than one period's shocks. With
+many observed series, hardly any draw from it is near the first period's data, and that period's likelihood came out far too low: by 25 log points
+with 8,000 particles in a model with 21 states near a unit root and 12 observed series, almost independently of the number of particles, while all later
+periods were right and `r.ess` showed nothing. At order 1 the starting draws now come from the distribution given the first period's data in the model
+without the bound (and a share `defensive` from the unconditional one), with importance weights, so the estimate stays unbiased. The same model, log
+likelihood minus the exact value without a bound: standard deviation 1.45 with 250 particles, 0.75 with 1,000, no run off by more than 3.1 (28 runs). At order 2, or
+with `burnin`, the start is as before: with many observed series and persistent states, do not trust the level of the likelihood there.
+
+**Choice of the proposal (25 December 2026).** The ancestor of a particle and the component of its proposal are drawn separately. Both used to come from
+one evenly spaced sweep. When all particles have about the same weight, that sweep hits each of them at the same place, so all took the same component, and
+in a share `defensive` of such periods every draw was made without looking at the data (two of eight runs of the model above were 17 to 32 log points off in
+the first period).
 
 **Start of the search (23 December 2026).** The search starts from the shocks that fit the data if there were no bound. If the
 model has no solution there, it starts from a half, a quarter or none of those shocks. Before this fix it gave up, and all

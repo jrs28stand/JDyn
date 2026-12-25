@@ -930,6 +930,14 @@ function mod_options(ob::Occbin)
             push!(unused, key)
         end
     end
+    if _api_route(m)                                 # options_.occbin.simul.maxit = ... (dynare() passes its options_ itself)
+        for (key, v) in line_fields(m, "occbin")
+            haskey(_OCCBIN_MOD_OPTIONS, key) || continue
+            kw, T = _OCCBIN_MOD_OPTIONS[key]
+            v isa AbstractArray && length(v) == 1 && (v = first(v))
+            out[kw] = T === Bool ? _asbool(v) : T === Int ? Int(round(_asnum(v))) : _asnum(v)
+        end
+    end
     merge!(out, _obc_mod_options(m))                 # options_.occbin.obc_method / obc_horizon (native lines, src/obc.jl)
     dobc = _obc_dobc_native(m)                       # with obc_moments_periods occbin_solver runs its own simulation for the moments
     if get(dobc, :obc_moments_periods, 0) == 0

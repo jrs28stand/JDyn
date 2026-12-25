@@ -81,8 +81,10 @@ function korder_library(path=nothing)
         path !== nothing && push!(cands, String(path))
         haskey(ENV, "JDYN_KORDER_LIB") && push!(cands, ENV["JDYN_KORDER_LIB"])
         push!(cands, default_korder_library())
-        art = artifact_korder_library()
-        art === nothing || push!(cands, art)
+        if !any(isfile, cands)                          # nothing is downloaded when a library is at hand
+            art = artifact_korder_library()
+            art === nothing || push!(cands, art)
+        end
         for c in cands
             if isfile(c)
                 if _korder_lib[] != C_NULL && _korder_path[] == abspath(c)
