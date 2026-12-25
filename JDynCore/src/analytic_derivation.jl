@@ -1378,7 +1378,7 @@ function _ad_perturbation_params_derivs2(m::Model, ys, params, ghx, ghu, Sigma_e
         g3_tmp = reshape(g3, n * ny * ny, ny)
         part4_left = _sq(g3_tmp, dyy0ex0)                            # (eq, l1, l2) x param
         d2ysI = reshape(d2ys[Ivar, :, :], yy0_nbr, P * P)
-                d2g1_cols = Dict{Tuple{Int,Int},Vector{Tuple{Int,Float64}}}()     # (eq, col) -> [(linear modparam pair, value)]
+        d2g1_cols = Dict{Tuple{Int,Int},Vector{Tuple{Int,Float64}}}()     # (eq, col) -> [(linear modparam pair, value)]
         lin = LinearIndices((modparam_nbr, modparam_nbr))
         for j in 1:n
             part5 = _sq(reshape(g2[j, :], ny, ny)[:, 1:yy0_nbr], d2ysI)          # ny x P^2
