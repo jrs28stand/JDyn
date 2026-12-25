@@ -628,7 +628,7 @@ const _HONOURED_EST = Set(["first_period", "datafile", "xls_sheet", "xls_range",
     "consider_only_observed", "posterior_max_subsample_draws", "heteroskedastic_filter",
     "mode_file", "load_mh_file", "mh_recover", "posterior_sampling_method", "posterior_sampler_options", "mcmc_jumping_covariance",
     "mh_tune_jscale", "mh_tune_guess", "load_results_after_load_mh", "dsge_var", "dsge_varlag", "endogenous_prior",
-    "mh_posterior_mode_estimation", "selected_variables_only", "fast_kalman_filter", "conditional_likelihood",
+    "mh_posterior_mode_estimation", "selected_variables_only", "fast_kalman_filter", "conditional_likelihood", "gradient_epsilon", "gradient_method",
     "convergence.geweke.geweke_interval", "convergence.geweke.taper_steps", "convergence.rafterylewis.indicator", "convergence.rafterylewis.qrs",
     "convergence.brooksgelman.plotrows", "additional_optimizer_steps", "no_init_estimation_check_first_obs",
     "mh_initialize_from_previous_mcmc.status", "mh_initialize_from_previous_mcmc.directory", "mh_initialize_from_previous_mcmc.record",
@@ -2298,8 +2298,8 @@ function _posterior_mode(est::Estimation, @nospecialize(x0), @nospecialize(compu
             # analytic_derivation: csminwel1(..., analytic_grad = 1, ...): the gradient is dsge_likelihood's DLIK (src/analytic_derivation.jl)
             gfcn = analytic ? (th -> (r = objective_score(est, th); (r[1], r[2], r[3], r[4]))) : nothing
             fh, xh, gh, _, iters, nfev, retcode, msg = csminwel(fcn, x; H0=_initial_inverse_hessian(opt, length(x)), crit=Float64(something(tol, get(opt, "TolFun", 1e-7))),
-                nit=Int(something(maxiter, get(opt, "MaxIter", 1000))), method=Int(get(opt, "NumgradAlgorithm", gradient_method)),
-                epsilon=Float64(something(epsilon, get(opt, "NumgradEpsilon", 1e-6))), rng=rng, gradfcn=gfcn,
+                nit=Int(something(maxiter, get(opt, "MaxIter", 1000))), method=Int(get(opt, "NumgradAlgorithm", get(est.options, "gradient_method", gradient_method))),
+                epsilon=Float64(something(epsilon, get(opt, "NumgradEpsilon", get(est.options, "gradient_epsilon", 1e-6)))), rng=rng, gradfcn=gfcn,
                 replicate_dynare_bugs=replicate_dynare_bugs)
             xh === nothing && throw(EstimationError("csminwel: bad initial parameter"))
             x = xh
@@ -2340,7 +2340,7 @@ function _posterior_mode(est::Estimation, @nospecialize(x0), @nospecialize(compu
                 ftol=Float64(something(tol, get(opt, "TolFun", analytic ? 1e-7 : 1e-5))),
                 nit=Int(something(maxiter, get(opt, "MaxIter", 1000))), htol=Float64(get(opt, "TolGstep", NaN)),
                 htol_rel=Float64(get(opt, "TolGstepRel", NaN)), robust=get(opt, "robust", 0) in (1, 1.0, true, "true"),
-                gradient_epsilon=Float64(something(epsilon, 1e-6)))
+                gradient_epsilon=Float64(something(epsilon, get(est.options, "gradient_epsilon", 1e-6))))
             exitflag == -2 && throw(EstimationError("newrat: bad initial parameter"))
             x = xh
             nr_state = (flag=newratflag, hh=hh_nr, fval=fval_nr, hi=hi_nr, fcn=fcn)

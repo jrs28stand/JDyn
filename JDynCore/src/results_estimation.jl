@@ -161,6 +161,15 @@ function _apply_dataset!(ws, kw)
     nothing
 end
 
+# fields of options_ that estimation reads when a MATLAB line set them (the statement gives them under another name, or not at all)
+const _EST_LINE_OPTIONS = ("posterior_sampler_options.posterior_sampling_method", "posterior_sampler_options.sampling_opt",
+    "analytic_derivation", "analytic_Hessian", "MCMC_jumping_covariance", "conditional_likelihood.status", "mh_tune_jscale.status",
+    "mh_tune_jscale.target", "mh_tune_jscale.guess", "endo_vars_for_moment_computations_in_estimation")
+const _PARTICLE_LINE_OPTIONS = ("particle.pruning", "particle.number_of_particles", "particle.filter_algorithm", "particle.initialization",
+    "particle.particle_filter_options", "particle.resampling.threshold", "particle.initial_state_prior_std", "particle.unscented.alpha",
+    "particle.unscented.beta", "particle.unscented.kappa", "particle.mixture_state_variables", "particle.mixture_structural_shocks",
+    "particle.mixture_measurement_shocks")
+
 """
 Keywords of `Estimation` from options_: the options estimation reads (the ones it acts on or ignores on purpose, those of
 the file's `estimation` statements, and `user`), in the form `_flat_options` gives them. The smoother options, which this
@@ -174,10 +183,9 @@ function _estimation_kwargs(ws, user)
         o = get_or(st, "options", nothing)
         o isa AbstractDict && union!(stmt, String.(keys(o)))
     end
-    allowed = union(_HONOURED_EST, _COSMETIC_EST, stmt, Set(String.(collect(user))),
-                    ("posterior_sampler_options.posterior_sampling_method", "posterior_sampler_options.sampling_opt"))     # also set by MATLAB lines
+    allowed = union(_HONOURED_EST, _COSMETIC_EST, stmt, Set(String.(collect(user))), _EST_LINE_OPTIONS)
     # order 2 and 3: options_.pruning and options_.particle.pruning set by MATLAB lines before the statement are read by the filters
-    _opti(ws, "order", 1) in (2, 3) && union!(allowed, ("pruning", "particle.pruning", "particle.number_of_particles", "k_order_solver"))
+    _opti(ws, "order", 1) in (2, 3) && union!(allowed, ("pruning", "k_order_solver"), _PARTICLE_LINE_OPTIONS)
     kw = Dict{Symbol,Any}()
     for (k, v) in flat
         (k in allowed && !(k in _SMOOTHER_OPTS) && k != "frequentist_smoother") || continue
@@ -216,6 +224,10 @@ function _smoother_kwargs(ws; full::Bool)
         end
         for k in ("loglinear", "logdata", "diffuse_filter")
             kw[Symbol(k)] = _optb(ws, k, false)
+        end
+        for k in ("heteroskedastic_filter", "lyapunov_db", "lyapunov_srs", "lyapunov_fp", "lyapunov_doubling_tol", "lyapunov_fixed_point_tol")
+            v = _optf(ws, k, nothing)
+            v === nothing || (kw[Symbol(k)] = v)
         end
         df = _optf(ws, "datafile", nothing)
         df === nothing || (kw[:datafile] = String(df))
