@@ -5,7 +5,8 @@
 "The workspace's seed (`options_.DynareRandomStreams.seed`) after syncing its stream."
 function _ws_seed(ws)
     dynare_rng(ws)
-    _streams(ws.model).seed
+    st = _streams(ws.model)
+    something(st.written, st.seed)
 end
 
 function _estopt(est::Estimation, key, default)

@@ -14,7 +14,9 @@ mutable struct RandomStreams
     algo::String          # as Dynare reports it; JDyn's generator is always Xoshiro256++
     seed::Int
     rng::Random.AbstractRNG
+    written::Union{Nothing,Int}     # options_.DynareRandomStreams.seed as a MATLAB line left it, without reseeding
 end
+RandomStreams(algo, seed, rng) = RandomStreams(algo, seed, rng, nothing)
 
 const _STREAMS = WeakKeyDict{Any,RandomStreams}()
 const _STREAMS_LOCK = ReentrantLock()
@@ -71,6 +73,9 @@ function set_dynare_seed!(m::Model, a, b=nothing)
         if la == "default"
             st.algo = "mt19937ar"; st.seed = DEFAULT_SEED
         elseif la == "reset"
+            o = get(m.matlab_options, "DynareRandomStreams", nothing)     # Dynare reseeds from the field, which a line may have written
+            sd = o isa MStruct && haskey(o, "seed") ? o["seed"] : st.written
+            st.seed = sd isa Real && isfinite(sd) && isinteger(sd) ? Int(sd) : st.seed
         elseif la == "clock"
             st.algo = "mt19937ar"; st.seed = _clock_seed()
         else
@@ -81,6 +86,7 @@ function set_dynare_seed!(m::Model, a, b=nothing)
     else
         throw(ArgumentError("set_dynare_seed: the seed must be an integer, 'default', 'clock' or 'reset'"))
     end
+    st.written = nothing
     Random.seed!(st.rng, st.seed)
     _store_streams!(m, st)
 end
@@ -105,8 +111,8 @@ end
 """
     dynare_rng(ws::DynareWorkspace)
 
-The workspace's stream. If `options_.DynareRandomStreams.seed` was changed (from Julia or by MATLAB lines of the
-.mod file) since the stream was last seeded, the stream is re-seeded from it first.
+The workspace's stream. If `options_.DynareRandomStreams.seed` was changed from Julia since the stream was last seeded, the
+stream is re-seeded from it first.  A value that a MATLAB line of the .mod file wrote does not reseed (`_note_written_seed!`).
 """
 function dynare_rng(ws)
     m = ws.model
@@ -114,12 +120,27 @@ function dynare_rng(ws)
     o = get(ws.options_, "DynareRandomStreams", nothing)
     if o isa MStruct && haskey(o, "seed")
         sd = o["seed"]
-        if sd isa Real && isfinite(sd) && isinteger(sd) && Int(sd) != st.seed
+        if sd isa Real && isfinite(sd) && isinteger(sd) && Int(sd) != st.seed && Int(sd) != st.written
             a = haskey(o, "algo") && o["algo"] isa AbstractString ? String(o["algo"]) : st.algo
             set_dynare_seed!(m, a, Int(sd))
         end
     end
     st.rng
+end
+
+"""
+A MATLAB line wrote `options_.DynareRandomStreams.seed` itself.  Dynare's generator stays where it is: the field is read by
+`set_dynare_seed('reset')`, the Metropolis-Hastings chains (`posterior_sampler_initialization.m`) and the SMC samplers only.
+"""
+function _note_written_seed!(m::Model, v)
+    (v isa MStruct && haskey(v, "seed")) || return nothing
+    sd = v["seed"]
+    (sd isa Real && isfinite(sd) && isinteger(sd)) || return nothing
+    st = _streams(m)
+    st.written = Int(sd) == st.seed ? nothing : Int(sd)
+    st.written === nothing || warn_once(m, "MATLAB code in the .mod file: options_.DynareRandomStreams.seed does not reseed the random " *
+        "number generator, as in Dynare (only MCMC, SMC and set_dynare_seed('reset') read it): use set_dynare_seed($(st.written))")
+    nothing
 end
 
 """

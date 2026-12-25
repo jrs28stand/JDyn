@@ -163,12 +163,11 @@ end
 
 # fields of options_ that estimation reads when a MATLAB line set them (the statement gives them under another name, or not at all)
 const _EST_LINE_OPTIONS = ("posterior_sampler_options.posterior_sampling_method", "posterior_sampler_options.sampling_opt",
-    "analytic_derivation", "analytic_Hessian", "MCMC_jumping_covariance", "conditional_likelihood.status", "mh_tune_jscale.status",
+    "analytic_derivation", "MCMC_jumping_covariance", "conditional_likelihood.status", "mh_tune_jscale.status",
     "mh_tune_jscale.target", "mh_tune_jscale.guess", "endo_vars_for_moment_computations_in_estimation")
 const _PARTICLE_LINE_OPTIONS = ("particle.pruning", "particle.number_of_particles", "particle.filter_algorithm", "particle.initialization",
     "particle.particle_filter_options", "particle.resampling.threshold", "particle.initial_state_prior_std", "particle.unscented.alpha",
-    "particle.unscented.beta", "particle.unscented.kappa", "particle.mixture_state_variables", "particle.mixture_structural_shocks",
-    "particle.mixture_measurement_shocks")
+    "particle.unscented.beta", "particle.unscented.kappa", "particle.mixture_state_variables", "particle.mixture_structural_shocks")
 
 """
 Keywords of `Estimation` from options_: the options estimation reads (the ones it acts on or ignores on purpose, those of

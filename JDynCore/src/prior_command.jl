@@ -520,13 +520,13 @@ function _prior_optimize(ws, est::Estimation)
         isfinite(v) || return (Inf, 40, 0.1, Float64[])
         (v, 0, 0.0, Float64[])
     end
-    opt = _parse_optim_opt(est.options["optim_opt"])
+    opt = merge(line_optim(est.model, mc), _parse_optim_opt(est.options["optim_opt"]))
     try; refuse_useparallel(opt, "the prior optimisation (mode_compute=$mc)"); catch err; err isa FminconError ? throw(EstimationError(err.msg)) : rethrow(); end
     local xp
     if mc == 5
         crit = Float64(get(opt, "TolFun", 1e-5))
         r = newrat(fcn, xinit, p.p3, p.p4; ftol=crit, nit=Int(get(opt, "MaxIter", 1000)), htol=Float64(get(opt, "TolGstep", NaN)),
-                   htol_rel=Float64(get(opt, "TolGstepRel", NaN)), gradient_epsilon=1e-6)
+                   htol_rel=Float64(get(opt, "TolGstepRel", NaN)), gradient_epsilon=Float64(get(line_optim(est.model, 4), "NumgradEpsilon", 1e-6)))
         xp = r[1]
     else
         r = csminwel(x -> (f = fcn(x); (f[1], f[2], f[3])), xinit; crit=Float64(get(opt, "TolFun", 1e-7)), nit=Int(get(opt, "MaxIter", 1000)),

@@ -28,7 +28,7 @@ _toolbox_field(path) = first(split(path, '.')) in ("opt_gsa", "mom", "ms", "bvar
 
 # Read by JDyn and not in Dynare's list (JDyn's own settings, and fields Dynare creates on the way).
 const _JDYN_FIELDS = Set(["replicate_dynare_bugs", "occbin.forecast.SHOCKS0", "occbin.forecast.frcst_regimes", "lmmcp.TolFun",
-    "lmmcp.tolfun", "lmmcp.maxiter", "sampling_draws", "recursive_estimation_restart"])
+    "lmmcp.tolfun", "lmmcp.maxiter", "sampling_draws", "recursive_estimation_restart", "cmaes.MaxIter", "cmaes.MaxFunEvals"])
 const _JDYN_PREFIXES = ("occbin.obc_", "particle.enkf", "posterior_sampler_options.")
 
 const _UNREAD_OPTIONS = (
@@ -70,6 +70,8 @@ const _UNREAD_OPTIONS = (
      "minimal_solving_period noconstant nonlinear_filter number_of_grid_points_for_kde occbin.solver.solve_tolx one_step.gradient " *
      "one_step.hessian one_step.outer_product optimizer_vec risky_steadystate rwgmh.init_scale rwgmh.scale_chain " *
      "rwgmh.scale_shock timeless variance_correction_factor vector_output"),
+    (:noeffect, "Dynare 7.2 chooses it itself wherever it computes a Hessian", "analytic_Hessian"),
+    (:noeffect, "no particle filter of Dynare 7.2 reads it", "particle.mixture_measurement_shocks"),
     (:noeffect, "estimation(order=2 or 3) switches the particle filter on; the field alone selects nothing", "particle.status"),
     (:refused, "Dynare acts on it and JDyn does not read it",
      "DynareRandomStreams.global_stream block bytecode conditional_likelihood.order dataset.file dataset.first_obs.freq " *
@@ -90,17 +92,10 @@ const _UNREAD_OPTIONS = (
      "simul.first_simulation_period.time simul.incomplete_lu.udiag simul.last_simulation_period.freq " *
      "simul.last_simulation_period.time smc_posterior_mode_estimation smpl solve_randomize_initial_guess " *
      "steady.incomplete_lu.udiag steadystate_flag trend_coeffs trunc use_calibration_initialization varobs_id"),
-    (:refused, "JDyn takes an optimiser's settings from optim_opt only",
-     "cmaes.LogModulo cmaes.LogTime cmaes.Resume cmaes.SaveVariables cmaes.TolFun cmaes.TolX cmaes.WarnOnEqualFunctionValues " *
-     "csminwel.maxiter csminwel.tolerance.f gmhmaxlik.iterations gmhmaxlik.nclimb gmhmaxlik.nscale gmhmaxlik.number " *
-     "gmhmaxlik.target newrat.hess newrat.maxiter newrat.robust newrat.tolerance.f newrat.tolerance.f_analytic " *
-     "newrat.tolerance.gstep newrat.tolerance.gstep_rel saopt.MaxIter saopt.TolFun saopt.initial_step_length " *
-     "saopt.initial_temperature saopt.maximizer_indicator saopt.neps saopt.ns saopt.nt saopt.rt saopt.step_length_c " *
-     "simplex.delta_factor simplex.maxfcall simplex.maxfcallfactor simplex.maxiter simplex.tolerance.f simplex.tolerance.x " *
-     "simpsa.COOL_RATE simpsa.INITIAL_ACCEPTANCE_RATIO simpsa.MAX_FUN_EVALS simpsa.MAX_ITER_TEMP simpsa.MAX_ITER_TEMP_FIRST " *
-     "simpsa.MAX_ITER_TEMP_LAST simpsa.MAX_ITER_TOTAL simpsa.MAX_TIME simpsa.MIN_COOLING_FACTOR simpsa.TEMP_END simpsa.TOLFUN " *
-     "simpsa.TOLX solveopt.LBGradientStep solveopt.MaxIter solveopt.SpaceDilation solveopt.TolFun solveopt.TolX " *
-     "solveopt.TolXConstraint solveopt.minimizer_indicator"),
+    (:refused, "no key of optim=(...) sets it and JDyn's optimiser does not read it",
+     "cmaes.LogModulo cmaes.LogTime cmaes.Resume cmaes.SaveVariables cmaes.WarnOnEqualFunctionValues saopt.maximizer_indicator " *
+     "simpsa.COOL_RATE simpsa.INITIAL_ACCEPTANCE_RATIO simpsa.MAX_ITER_TEMP simpsa.MAX_ITER_TEMP_FIRST simpsa.MAX_ITER_TEMP_LAST " *
+     "simpsa.MAX_TIME simpsa.MIN_COOLING_FACTOR solveopt.TolXConstraint solveopt.minimizer_indicator"),
     (:refused, "a particle filter setting that JDyn takes from the estimation statement only",
      "particle.algorithm particle.approximation_method particle.cpf_weights_method.amisanotristani " *
      "particle.cpf_weights_method.murrayjonesparslow particle.distribution_approximation.cubature " *
@@ -198,4 +193,43 @@ function check_option_fields(m, name::AbstractString, v, before::MStruct, defaul
                       class === :noeffect ? " is ignored: $why" : " is ignored by JDyn: it affects $why"))
     end
     nothing
+end
+
+# The fields of options_ that set an optimiser, under the optim=(...) key that sets the same thing, by mode_compute
+const _LINE_OPTIM = Dict{Int,Vector{Pair{String,String}}}(
+    2 => ["saopt.$k" => k for k in ("neps", "rt", "MaxIter", "TolFun", "initial_temperature", "ns", "nt", "step_length_c", "initial_step_length")],
+    4 => ["csminwel.maxiter" => "MaxIter", "csminwel.tolerance.f" => "TolFun", "gradient_method" => "NumgradAlgorithm",
+          "gradient_epsilon" => "NumgradEpsilon"],
+    5 => ["newrat.maxiter" => "MaxIter", "newrat.tolerance.f" => "TolFun", "newrat.robust" => "robust", "newrat.hess" => "Hessian",
+          "newrat.tolerance.gstep" => "TolGstep", "newrat.tolerance.gstep_rel" => "TolGstepRel"],
+    6 => ["gmhmaxlik.iterations" => "NumberOfMh", "gmhmaxlik.number" => "ncov-mh", "gmhmaxlik.nscale" => "nscale-mh",
+          "gmhmaxlik.nclimb" => "nclimb-mh", "gmhmaxlik.target" => "AcceptanceRateTarget"],
+    8 => ["simplex.maxiter" => "MaxIter", "simplex.tolerance.f" => "TolFun", "simplex.tolerance.x" => "TolX",
+          "simplex.maxfcall" => "MaxFunEvals", "simplex.maxfcallfactor" => "MaxFunEvalFactor", "simplex.delta_factor" => "InitialSimplexSize"],
+    9 => ["cmaes.$k" => k for k in ("MaxIter", "TolFun", "TolX", "MaxFunEvals")],
+    10 => ["simpsa.MAX_ITER_TOTAL" => "MaxIter", "simpsa.TOLFUN" => "TolFun", "simpsa.TOLX" => "TolX", "simpsa.TEMP_END" => "EndTemperature",
+           "simpsa.MAX_FUN_EVALS" => "MaxFunEvals"],
+    101 => ["solveopt.$k" => k for k in ("TolX", "TolFun", "MaxIter", "SpaceDilation", "LBGradientStep")])
+
+"""
+The optimiser settings that MATLAB lines gave in `options_`, as `optim=(...)` keys.  `dynare_minimize_objective.m` reads them first
+and `options_.optim_opt` afterwards, so a caller merges `optim` over these.  With analytic_derivation newrat takes its tolerance
+from `newrat.tolerance.f_analytic` and ignores `newrat.hess`.
+"""
+function line_optim(m, mode; analytic::Bool=false)
+    out = Dict{String,Any}()
+    mode = Int(mode)
+    pairs = get(_LINE_OPTIM, mode, Pair{String,String}[])
+    if mode == 5 && analytic
+        pairs = [p for p in pairs if !(p[1] in ("newrat.tolerance.f", "newrat.hess"))]
+        push!(pairs, "newrat.tolerance.f_analytic" => "TolFun")
+    end
+    for (field, key) in pairs
+        v = _field_at(m.matlab_options, split(field, '.'))
+        (v === missing || _empty_field(v)) && continue
+        x = v isa Bool ? Float64(v) : v isa AbstractString ? something(tryparse(Float64, v), v) : Float64(scalar(v, "options_.$field"))
+        x isa Real && isnan(x) && continue                  # NaN: Dynare's "not set" (newrat.tolerance.gstep)
+        out[key] = x
+    end
+    out
 end

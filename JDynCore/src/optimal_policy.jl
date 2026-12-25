@@ -1371,6 +1371,7 @@ function osr(m::Model; param_names=nothing, opt_algo=nothing, order=nothing, bou
     for k in keys(oo)
         k in _OSR_OPTIM_KEYS[Int(opt_algo)] || lowercase(k) == "useparallel" || throw(ModelError("osr optim option $k is not supported with opt_algo=$opt_algo (supported: $(join(_OSR_OPTIM_KEYS[Int(opt_algo)], ", ")))"))
     end
+    oo = merge(line_optim(m, opt_algo), oo)        # options_ fields set by MATLAB lines, below the optim options
     xh = x0; fval = loss0; iters = 0; nfev = 0; exitflag = 0; msg = ""
     if !(opt_algo == 1)
         try

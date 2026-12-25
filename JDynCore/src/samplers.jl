@@ -884,6 +884,7 @@ function tarb_block(est::Estimation, current0, last_posterior, idx, lb, ub, mlb,
     opt = _parse_optim_opt(get(opts, "optim_opt", "") == "" ? est.options["optim_opt"] : opts["optim_opt"])
     try; refuse_useparallel(opt, "the TaRB block mode search (csminwel)"); catch err; err isa FminconError ? throw(EstimationError(err.msg)) : rethrow(); end
     tmode = Int(opts["mode_compute"])
+    opt = merge(line_optim(est.model, tmode), opt)
     fcn = v -> (counter[1] += 1; rr = _dsge_likelihood(est, wrap(v); bounds=(mlb, mub)); (rr[1], rr[2], rr[3]))
     H0 = nothing
     if tmode == 4
