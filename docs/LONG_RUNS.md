@@ -38,5 +38,5 @@ smoother over 1,200 posterior draws. Seconds without loading (JDyn loads in abou
 One and two threads give the same numbers bit for bit. Before the changes of this round (docs/RUNTIME_PERF.md) JDyn needed 290 s, though in a run with other settings for the
 random numbers and beside another job. Memory stayed at 1.0 GB during the chains (1.25 GB at the end).
 
-With JDyn's default random seed csminwel stops too early on this model (-1494.6; it warns, and the Hessian there is of no use); six other seeds reach the mode. Dynare's
-algorithm behaves the same way for an unlucky seed. For a model of this size another optimiser is the safer choice (`mode_compute=5` or `9`).
+With JDyn's default random seed csminwel stops too early on this model (-1494.6; it warns, and the Hessian there is of no use); six other seeds reach the mode. JDyn
+follows Dynare's algorithm here and does not restart the search (decided on 25 December).
