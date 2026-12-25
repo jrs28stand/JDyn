@@ -231,6 +231,12 @@ end
 `Model(...; steady_state_fn=f)` and `functions=Dict("helper" => f)` replace a `_steadystate.m` file or
 MATLAB helper functions with Julia code when wanted.
 
+### Method of moments and identification
+
+`method_of_moments` runs Dynare's GMM, SMM and IRF matching, frequentist and Bayesian, with the `matched_moments`, `matched_irfs` and `matched_irfs_weights` blocks:
+[docs/METHOD_OF_MOMENTS.md](docs/METHOD_OF_MOMENTS.md). From Julia: `method_of_moments!(ws; mom_method=:gmm, ...)`, `mom_report(ws)`, `matched_irfs_table(ws)`; the
+`irf_matching_file` may be a Julia function. `identification` works at orders 1 to 3: [docs/IDENTIFICATION.md](docs/IDENTIFICATION.md).
+
 ### Several chains at once: `julia -t auto`
 
 An estimation with `mh_nblocks` above 1 runs its chains side by side when Julia has several threads: start it with `julia -t auto` (or set

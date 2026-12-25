@@ -10,7 +10,7 @@ using JDyn: DYNARE_OPTION_FIELDS, UNREAD_OPTION_FIELDS, _UNREAD_OPTIONS, classif
         @test Set(c for (c, _) in values(UNREAD_OPTION_FIELDS)) == Set([:display, :noeffect, :refused])
         @test classify_option_field("ep.stochastic.order") === nothing
         @test classify_option_field("occbin.simul.periodic_solution") === nothing      # read, though Dynare lists no default
-        @test classify_option_field("mom.anything") === nothing                        # a toolbox whose command is refused
+        @test classify_option_field("mom.anything") === nothing                        # method_of_moments reads its own
         @test classify_option_field("simpsa.COOL_RATE")[1] === :refused
         @test classify_option_field("newrat.maxiter") === nothing
         @test classify_option_field("nomodelsummary")[1] === :display

@@ -57,16 +57,6 @@
    "expect": "no Julia output from the preprocessor|bvar_density|bvar_forecast"
   },
   {
-   "feature": "method of moments estimation (Dynare's method_of_moments toolbox: method_of_moments command with matched_moments and matched_irfs blocks; GMM, SMM, IRF matching)",
-   "reason": "toolbox not ported (yet)",
-   "ids": [
-    "estimation/method_of_moments/*",
-    "discretionary_policy/dennis_1_estim_MoM",
-    "examples/estimation/rbc_irf_matching"
-   ],
-   "expect": "matched_moments|matched_irfs|method_of_moments|non-existent field 'mom'"
-  },
-  {
    "feature": "partial information solution (stoch_simul(partial_information) and the partial-information PCL solver)",
    "reason": "toolbox not ported (yet)",
    "ids": [
