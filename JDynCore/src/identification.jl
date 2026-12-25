@@ -1377,6 +1377,7 @@ mutable struct _IdCtx
     posterior::Any               # (kind, est) -> estimated parameters from oo_.posterior_<kind> (get_posterior_parameters.m), or nothing
     tex::Bool                    # options_.TeX: bruteforce.m writes <fname>_collin_patterns_<title>_<k>.tex
     tittxt::String               # title text of the analysis (the parameter set, 'Draw with HIGHEST condition number', ...)
+    sample::Union{Nothing,Matrix{Float64}}   # identification.run's pdraws0 (the sensitivity analysis), one draw per row
 end
 
 function _id_context(m::Model, raw::AbstractDict; rng=nothing, no_priors::Bool=false, posterior=nothing, tex::Bool=false)
@@ -1412,7 +1413,7 @@ function _id_context(m::Model, raw::AbstractDict; rng=nothing, no_priors::Bool=f
     opts = _id_options(Dict{String,Any}(raw), tot, prior_exist)
     c = _IdCtx(m, Dict{String,Any}(raw), opts, est, prior_exist, indpmodel, indpstderr, indpcorr, names, nsc, tot, length(indpmodel),
                length(indpstderr), length(indpcorr), order_var, indvobs, cnt.nstatic, cnt.npred + cnt.nboth, rng,
-               Dict{Symbol,Any}(), nothing, false, String[], posterior, tex, "")
+               Dict{Symbol,Any}(), nothing, false, String[], posterior, tex, "", nothing)
     _id_set_derivation_mode!(c, haskey(raw, "analytic_derivation_mode"))
     if (is_discretionary(m) || is_ramsey(m)) && c.opts["analytic_derivation_mode"] != -1       # +identification/run.m
         c.opts["analytic_derivation_mode"] = -1
@@ -2363,10 +2364,12 @@ function _id_monte_carlo!(c::_IdCtx, out, point_res)
         while iteration < S
             n_attempts += 1
             n_attempts > max_attempts && throw(IdentificationError("identification: no admissible parameter draw (the model does not solve) in $max_attempts attempts"))
-            theta = _id_prior_draw(c)
+            theta = c.sample === nothing ? _id_prior_draw(c) : c.sample[iteration+1, :]
             res = try
                 _id_analysis(c, theta; init=false)
             catch e
+                # (with an external sample Dynare 7.2 tries the same row again, for ever)
+                e isa IdentificationStop && c.sample !== nothing && throw(IdentificationError("identification: draw $(iteration + 1) of the external sample does not solve ($(e.msg))"))
                 e isa IdentificationStop && continue
                 rethrow()
             end
@@ -2602,9 +2605,14 @@ function _id_no_priors(m::Model)
 end
 
 "The `identification` statement: runs the analysis and writes `<fname>/identification/*_identif.mat` (nothing is changed in `oo_`)."
-function _identification_run!(m::Model, st; rng=nothing, warn=nothing, posterior=nothing, tex::Bool=false)
+function _identification_run!(m::Model, st; rng=nothing, warn=nothing, posterior=nothing, tex::Bool=false,
+                              sample::Union{Nothing,Matrix{Float64}}=nothing)
     raw = Dict{String,Any}(string(k) => v for (k, v) in get_or(st, "options", Dict{String,Any}()))
     c = _id_context(m, raw; rng=rng, no_priors=_id_no_priors(m), posterior=posterior, tex=tex)
+    if sample !== nothing                                                   # identification.run's pdraws0 (the sensitivity analysis)
+        c.sample = sample
+        (c.prior_exist && !is_bayesian(c.est.prior)) || (c.opts["prior_mc"] = size(sample, 1))      # no priors: "only one single point"
+    end
     out = _id_run(c)
     out === nothing && return nothing
     for msg in out[:messages]

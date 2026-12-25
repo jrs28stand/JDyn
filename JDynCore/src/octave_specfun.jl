@@ -45,11 +45,11 @@ function _o_erfcinv(x::Float64)
 end
 
 # ---------------------------------------------------------------------------------------------- gammainc (gammainc.m, scalar)
-function _o_gammainc_D(x::Float64, a::Float64)
+function _o_gammainc_D(x::Float64, a::Float64, arr::Bool=false)
     athresh = 10
     x == 0 && return 0.0
     if x > 0 && a > athresh
-        lnGa = _glog(2 * pi * a) / 2 + 1 / (12 * a) - 1 / (360 * _opow(a, 3)) + 1 / (1260 * _opow(a, 5)) - 1 / (1680 * _opow(a, 7)) +
+        lnGa = _glog(2 * pi * a) / 2 + 1 / (12 * a) - 1 / (360 * _ocube(a, arr)) + 1 / (1260 * _opow(a, 5)) - 1 / (1680 * _opow(a, 7)) +
                1 / (1188 * _opow(a, 9)) - 691 / (87360 * _opow(a, 11)) + 1 / (156 * _opow(a, 13)) - 3617 / (122400 * _opow(a, 15)) +
                43867 / (244188 * _opow(a, 17)) - 174611 / (125400 * _opow(a, 19))
         lns = a >= x ? _glog1p((a - x) / x) : -_glog1p((x - a) / a)
@@ -58,7 +58,7 @@ function _o_gammainc_D(x::Float64, a::Float64)
     _gexp(a * _glog(x) - x - _glgamma(a + 1))
 end
 
-function _o_gammainc(x::Float64, a::Float64, tail::Symbol=:lower)
+function _o_gammainc(x::Float64, a::Float64, tail::Symbol=:lower, arr::Bool=false)
     (x == Inf && a == Inf) && return NaN
     (x == 0 && a == 0) && return tail === :upper ? 0.0 : 1.0
     x == 0 && return tail === :lower ? 0.0 : 1.0
@@ -82,7 +82,7 @@ function _o_gammainc(x::Float64, a::Float64, tail::Symbol=:lower)
     flag_a_small = abs(a) > 0 && abs(a) < 2 && x < 0
     flag_a_small && (a += 2)
     if (((x + 0.25 < a) || (x < 0)) && (x > -20)) || abs(x) < 1
-        y = _o_gammainc_D(x, a)
+        y = _o_gammainc_D(x, a, arr)
         term = y * x / (a + 1)
         n = 1
         while abs(term) > abs(y) * eps(1.0)
@@ -104,7 +104,7 @@ function _o_gammainc(x::Float64, a::Float64, tail::Symbol=:lower)
             aj = j * (a - j)
             j += 1
         end
-        y = tail === :lower ? 1 - y * _o_gammainc_D(x, a) : y * _o_gammainc_D(x, a)
+        y = tail === :lower ? 1 - y * _o_gammainc_D(x, a, arr) : y * _o_gammainc_D(x, a, arr)
     end
     if flag_a_small
         dd = _o_gammainc_D(x, a - 1) + _o_gammainc_D(x, a - 2)
@@ -114,7 +114,11 @@ function _o_gammainc(x::Float64, a::Float64, tail::Symbol=:lower)
 end
 
 # ---------------------------------------------------------------------------------------------- gammaincinv (gammaincinv.m, scalar)
-function _o_gammaincinv(y::Float64, a::Float64, tail::Symbol=:lower)
+# `x.^2`, `x.^3` of an Octave array are products (xpow.cc), of a scalar the C library's pow (`arr`: inside a vector call)
+_osq(x, arr::Bool) = arr ? x * x : _opow(x, 2)
+_ocube(x, arr::Bool) = arr ? x * x * x : _opow(x, 3)
+
+function _o_gammaincinv(y::Float64, a::Float64, tail::Symbol=:lower, arr::Bool=false)
     maxit = 20; tol = eps(1.0)
     if tail === :lower
         y == 0 && return 0.0
@@ -142,25 +146,25 @@ function _o_gammaincinv(y::Float64, a::Float64, tail::Symbol=:lower)
     if p < _opow(0.2 * (1 + a), a) / _ogamma(1 + a)
         r = _opow(p * _ogamma(1 + a), 1 / a)
         c2 = 1 / (a + 1)
-        c3 = (3 * a + 5) / (2 * _opow(a + 1, 2) * (a + 2))
-        c4 = (8 * _opow(a, 2) + 33 * a + 31) / (3 * _opow(a + 1, 3) * (a + 2) * (a + 3))
-        c5 = (125 * _opow(a, 4) + 1179 * _opow(a, 3) + 3971 * _opow(a, 2) + 5661 * a + 2888) /
-             (24 * _opow(1 + a, 4) * _opow(a + 2, 2) * (a + 3) * (a + 4))
-        x0 = r + c2 * _opow(r, 2) + c3 * _opow(r, 3) + c4 * _opow(r, 4) + c5 * _opow(r, 5)
-        return newton((pp, x) -> pp - _o_gammainc(x, a, :lower), x -> -_gexp(-_glgamma(a) - x + (a - 1) * _glog(x)), p, x0)
+        c3 = (3 * a + 5) / (2 * _osq(a + 1, arr) * (a + 2))
+        c4 = (8 * _osq(a, arr) + 33 * a + 31) / (3 * _ocube(a + 1, arr) * (a + 2) * (a + 3))
+        c5 = (125 * _opow(a, 4) + 1179 * _ocube(a, arr) + 3971 * _osq(a, arr) + 5661 * a + 2888) /
+             (24 * _opow(1 + a, 4) * _osq(a + 2, arr) * (a + 3) * (a + 4))
+        x0 = r + c2 * _osq(r, arr) + c3 * _ocube(r, arr) + c4 * _opow(r, 4) + c5 * _opow(r, 5)
+        return newton((pp, x) -> pp - _o_gammainc(x, a, :lower, arr), x -> -_gexp(-_glgamma(a) - x + (a - 1) * _glog(x)), p, x0)
     end
     if (q < _gexp(-0.5 * a) / _ogamma(1 + a)) && a > 0 && a < 10
         x0 = (-_glog(q) - _glgamma(a))
-        return newton((qq, x) -> qq - _o_gammainc(x, a, :upper), x -> _gexp(-_glgamma(a) - x) * _opow(x, a - 1), q, x0)
+        return newton((qq, x) -> qq - _o_gammainc(x, a, :upper, arr), x -> _gexp(-_glgamma(a) - x) * _opow(x, a - 1), q, x0)
     end
     if a > 0 && a < 1
         x0 = _opow(p * _ogamma(a + 1), 1 / a)
-        return newton((pp, x) -> pp - _o_gammainc(x, a, :lower), x -> -_gexp(-_glgamma(a) - x) * _opow(x, a - 1), p, x0)
+        return newton((pp, x) -> pp - _o_gammainc(x, a, :lower, arr), x -> -_gexp(-_glgamma(a) - x) * _opow(x, a - 1), p, x0)
     end
     d = 1 / (9 * a)
     t = 1 - d + sqrt(2) * _o_erfcinv(2 * q) * sqrt(d)
-    x0 = a * _opow(t, 3)
-    newton((qq, x) -> qq - _o_gammainc(x, a, :upper), x -> _gexp(-_glgamma(a) - x + (a - 1) * _glog(x)), q, x0)
+    x0 = a * _ocube(t, arr)
+    newton((qq, x) -> qq - _o_gammainc(x, a, :upper, arr), x -> _gexp(-_glgamma(a) - x + (a - 1) * _glog(x)), q, x0)
 end
 
 # ---------------------------------------------------------------------------------------------- betainc (betainc.m, scalar)
@@ -262,4 +266,45 @@ function _o_wblinv(p::Float64, scale::Float64, shape::Float64)
     p == 0 && return 0.0
     p == 1 && return Inf
     scale * _opow(-_glog(1 - p), 1 / shape)
+end
+
+"""
+`gaminv (p, k, theta)` of a vector `p` (scalar `k`, `theta`): gammaincinv.m works on one sub-vector per starting-value branch, whose squares
+and cubes are products when it has more than one element.
+"""
+function _o_gaminv(p::AbstractVector{Float64}, k::Float64, theta::Float64)
+    branch = map(p) do v
+        (!(0 < v < 1) || k == 1) && return 0
+        v < _opow(0.2 * (1 + k), k) / _ogamma(1 + k) && return 1
+        (1 - v < _gexp(-0.5 * k) / _ogamma(1 + k)) && 0 < k < 10 && return 2
+        0 < k < 1 ? 3 : 4
+    end
+    Float64[branch[i] > 0 && count(==(branch[i]), branch) > 1 ? _o_gammaincinv(p[i], k, :lower, true) * theta : _o_gaminv(p[i], k, theta)
+            for i in eachindex(p)]
+end
+
+"`betainv (p, a, b)` of a vector `p`: Newton's iterations go on for every element until all of them have converged."
+function _o_betainv(p::AbstractVector{Float64}, a::Float64, b::Float64)
+    out = Float64[0 < v < 1 && a > 0 && b > 0 ? NaN : _o_betainv(v, a, b) for v in p]
+    todo = [i for i in eachindex(p) if 0 < p[i] < 1 && a > 0 && b > 0]
+    isempty(todo) && return out
+    myeps = eps(1.0)
+    y = a / (a + b) * 1.0
+    y < myeps && (y = sqrt(myeps) * 1.0)
+    y > 1 - myeps && (y = 1 - sqrt(myeps) * 1.0)
+    now = fill(y, length(p))
+    for _ in 1:40
+        largest = 0.0
+        for i in todo
+            old = now[i]
+            new = old - (_o_betacdf(old, a, b) - p[i]) / _o_betapdf(old, a, b)
+            new <= myeps && (new = old / 10)
+            new >= 1 - myeps && (new = 1 - (1 - old) / 10)
+            now[i] = new
+            largest = max(largest, abs(old - new))
+        end
+        largest < sqrt(myeps) && break
+    end
+    out[todo] = now[todo]
+    out
 end

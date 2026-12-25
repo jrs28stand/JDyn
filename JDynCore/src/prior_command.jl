@@ -71,7 +71,12 @@ _prior_solve_info(est::Estimation, theta::AbstractVector) = Int(_prior_solve_inf
 "The `info` vector of `dynare_resolve`/`evaluate_steady_state` at `theta`: `[code, info(2)]` (info(2) is resid'*resid for code 20, NaN where JDyn has no value)."
 function _prior_solve_infovec(est::Estimation, theta::AbstractVector)
     try
-        solve(est, theta)
+        ys, G, Hs, params = solve(est, theta)
+        restrictions = _endo_restrictions(est.model)
+        if !isempty(restrictions)
+            v = _restriction_info(restrictions, est, theta, ys, G, Hs, params, covariances(est, theta)[1])
+            v[1] == 0 || return [v[1], v[2]]
+        end
         return [0.0, NaN]
     catch e
         m = est.model
@@ -552,6 +557,7 @@ end
 
 # ------------------------------------------------------------------------------------------------------------ the command
 function _prior_command!(ws, words::Vector{String})
+    _sync_restrictions!(ws)
     if isempty(words) || words == ["help"]
         return nothing
     end

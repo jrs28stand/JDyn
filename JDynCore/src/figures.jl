@@ -26,8 +26,9 @@ struct Panel
     title::String
     curves::Vector{Curve}
     zeroline::Bool
+    xlabels::Vector{String}          # names written under x = 1, 2, ... (rotated) instead of numbers
 end
-Panel(title, curves; zeroline::Bool=false) = Panel(String(title), collect(Curve, curves), zeroline)
+Panel(title, curves; zeroline::Bool=false, xlabels=String[]) = Panel(String(title), collect(Curve, curves), zeroline, collect(String, xlabels))
 
 "One figure: `name` is the file stem (Dynare's), `title` the window name, panels in row-major order on `nrows` x `ncols`; `legend` is `(label, color)`."
 struct Figure
@@ -119,7 +120,11 @@ function svg_figure(fig::Figure; panel_w=320, panel_h=210)
             println(io, """<line x1="$x0" x2="$(x0 + pw)" y1="$(sy(tv))" y2="$(sy(tv))" stroke="$grid" stroke-width="1"/>""")
             println(io, """<text x="$(x0 - 5)" y="$(sy(tv) + 3.5)" text-anchor="end" font-size="9" fill="$muted">$(_fmt_tick(tv))</text>""")
         end
-        for tv in _nice_ticks(xlo, xhi; n=5)
+        for (i, lab) in enumerate(p.xlabels)
+            x, y = sx(i), y0 + ph + 8
+            println(io, """<text x="$x" y="$y" text-anchor="end" font-size="8" fill="$muted" transform="rotate(-60 $x $y)">$(_xml(lab))</text>""")
+        end
+        for tv in (isempty(p.xlabels) ? _nice_ticks(xlo, xhi; n=5) : Float64[])
             println(io, """<text x="$(sx(tv))" y="$(y0 + ph + 14)" text-anchor="middle" font-size="9" fill="$muted">$(_fmt_tick(tv))</text>""")
         end
         println(io, """<line x1="$x0" x2="$x0" y1="$y0" y2="$(y0 + ph)" stroke="$muted" stroke-width="1"/>""")

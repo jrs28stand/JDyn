@@ -23,7 +23,8 @@ using JDyn: OPTION_SPECS, GRAMMAR_OPTIONS, UNIMPLEMENTED_STATEMENTS, classify_op
         @test classify_option("stoch_simul", "an_option_of_a_later_dynare") === :refused
         @test classify_option("plot_shock_decomposition", "plot_shock_decomp.colormap") === :harmless
         @test classify_option("stoch_simul", "irf_opt.EM.tolf") === :harmless                 # no consumer in Dynare 7.2
-        @test classify_option("sensitivity", "rmse") === nothing
+        @test classify_option("sensitivity", "rmse") === :honoured
+        @test classify_option("a_statement_without_a_table", "rmse") === nothing
         msg = option_policy_message("estimation", Dict{String,Any}("skewed_kalman.mvnlogcdf" => 1, "order" => 1))
         @test msg !== nothing && occursin("skewed_kalman.mvnlogcdf", msg) && !occursin("order (", msg)
     end

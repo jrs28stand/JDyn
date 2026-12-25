@@ -461,14 +461,23 @@ function _draw_series(est::Estimation, res::SmootherResult, fsa::Vector{Int})
     init[mf] = res.init_state[mf] .+ res.obs_constant .+ trend[1, mf]
     fa = nothing
     if !isempty(fsa)
-        # Dynare adds the observed variables' constant and trend to every column of the k-step forecasts; the smoother adjusts k+1:hi only
+        # The observed variables as prior_posterior_statistics_core.m adds them up, in every column: (aK + constant) + trend, the trend
+        # continued beyond the sample from its last value (the smoother's own k-step array adds trend(t - k) + k*coefficient, as
+        # store_smoother_results.m: the same value, rounded otherwise; columns without a forecast, aK = 0, get the constant itself)
         fa = copy(res.FilteredVariablesKStepAhead)
         mx = size(fa, 3) - T
         trend_ext = vcat(trend[:, mf], trend[end:end, mf] .+ (1:mx) .* reshape(tcoef[mf], 1, :))
+        prefilter = _est_flag(get(est.options, "prefilter", false))
+        aK = _est_flag(get(res.options, "smoother_redux", false)) ? zeros(0, 0, 0) : res.filtered_dev
         for (j, k) in enumerate(res.filter_step_ahead)
             hi = size(fa, 3) - (mx - k)
-            for c in vcat(1:k, hi+1:size(fa, 3))
-                fa[j, mf, c] = fa[j, mf, c] .- level[mf] .+ res.obs_constant .+ trend_ext[c, :]
+            for c in axes(fa, 3)
+                if !isempty(aK)
+                    fa[j, mf, c] = prefilter ? ((aK[k, mf, c] .+ level[mf]) .+ (res.obs_constant .- level[mf])) .+ trend_ext[c, :] :
+                                   (aK[k, mf, c] .+ res.obs_constant) .+ trend_ext[c, :]
+                elseif c <= k || c > hi
+                    fa[j, mf, c] = fa[j, mf, c] .- level[mf] .+ res.obs_constant .+ trend_ext[c, :]
+                end
             end
         end
     end

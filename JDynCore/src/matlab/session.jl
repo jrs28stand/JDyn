@@ -530,11 +530,11 @@ const DECL_KINDS = Set(["param_init", "initval", "endval", "histval", "shocks", 
     "perfect_foresight_solver", "initval_file", "histval_file", "homotopy", "occbin_setup",
     "load_params_and_steady_state", "save_params_and_steady_state", "options", "model_info", "conditional_forecast_paths"])
 "Dynare statements that compute or display: inside a block whose condition is unknown they are skipped."
-const COMPUTE_KINDS = Set(["steady", "check", "stoch_simul", "estimation", "osr", "forecast", "calib_smoother", "identification",
+const COMPUTE_KINDS = Set(["bvar_density", "bvar_forecast", "bvar_irf", "steady", "check", "stoch_simul", "estimation", "osr", "forecast", "calib_smoother", "identification",
     "model_diagnostics", "model_info", "resid", "rplot", "perfect_foresight_setup",
     "perfect_foresight_solver", "shock_decomposition", "realtime_shock_decomposition",
     "plot_shock_decomposition", "initial_condition_decomposition", "conditional_forecast",
-    "plot_conditional_forecast", "sensitivity", "dynare_sensitivity", "extended_path", "simul",
+    "plot_conditional_forecast", "sensitivity", "dynare_sensitivity", "irf_calibration", "moment_calibration", "extended_path", "simul",
     "write_latex_dynamic_model", "write_latex_static_model", "write_latex_original_model",
     "write_latex_steady_state_model", "collect_latex_files", "write_latex_definitions", "occbin_solver",
     "occbin_graph", "occbin_write_regimes_xls", "method_of_moments", "ramsey_policy", "discretionary_policy",

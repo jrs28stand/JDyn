@@ -44,6 +44,7 @@ function _posterior_stage!(ws, m::Model, est::Estimation, mc::MCMCResult, vl)
     if flag("bayesian_irf")
         ir = posterior_irf(est, mc; var_list=vls, replic=_opti(ws, "replic", 50), girf_drop=_opti(ws, "drop", 100))
         store_posterior_irf!(oo, ir)
+        Base.invokelatest(_gsa_store_param_irf, ws, ir.params)      # read by sensitivity(ppost = 1)
         _fig_est!(ws, :birf, est; ir=ir)            # src/plots_hooks.jl
         dsge_var_active(est) && store_posterior_irf!(oo, posterior_irf_dsgevar(est, ir.params; var_list=vls, rng=dynare_rng(m)); field="bvardsge")
     end
@@ -70,8 +71,9 @@ function _posterior_stage!(ws, m::Model, est::Estimation, mc::MCMCResult, vl)
         for k in (:filtered_vars, :filter_covariance, :smoothed_state_uncertainty, :filter_step_ahead, :occbin)
             delete!(sk, k)
         end
-        P, _ = posterior_draws(est, mc; sub_draws=nothing, drop=mc.drop, rng=dynare_rng(m))
+        P, lpd = posterior_draws(est, mc; sub_draws=nothing, drop=mc.drop, rng=dynare_rng(m))
         if wants_stats
+            Base.invokelatest(_gsa_store_posterior_files, ws, est, Matrix{Float64}(P), lpd)     # read by sensitivity(ppost = 1)
             pss = posterior_smoother_statistics(est; params=P, var_list=isempty(vls) ? nothing : vls, smoother=smo, filtered_vars=fv, filter_step_ahead=fsa, sk...)
             store_smoother_statistics!(oo, pss)
             _fig_est!(ws, :series, est; stats=pss)  # src/plots_hooks.jl
