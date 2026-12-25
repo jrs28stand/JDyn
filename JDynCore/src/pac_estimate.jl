@@ -440,6 +440,8 @@ function simulated_annealing(fcn, x, optim::Dict{String,Float64}, lb, ub, rng)
     end
 end
 
+const _PE_ALGO = Dict("csminwel" => 4, "simplex" => 8, "annealing" => 2)
+
 function _pe_minimise(ssrfun, resfun, x0, optimizer, bounds, opt::Vector{Pair{String,Any}}, cs, rng)
     x0 = Float64.(x0)
     algo = optimizer === nothing ? "csminwel" : optimizer
@@ -461,10 +463,17 @@ function _pe_minimise(ssrfun, resfun, x0, optimizer, bounds, opt::Vector{Pair{St
         fh, xh = csminwel(x -> (ssrfun(Float64.(x)), 0, 0.0), x0; H0=H0, crit=crit, nit=nit, method=method, epsilon=eps_)[1:2]
         return Float64.(xh), Float64(fh)
     elseif algo == "simplex"
+        so = Dict{String,Float64}()
         for (k, v) in opt
-            k in ("verbosity", "SaveFiles") || @warn "simplex: Unknown option ($k)!"
+            if k in ("MaxIter", "TolFun", "TolX", "MaxFunEvals", "MaxFunEvalFactor", "InitialSimplexSize")
+                so[k] = Float64(_asnum(v))
+            elseif !(k in ("verbosity", "SaveFiles"))
+                @warn "simplex: Unknown option ($k)!"
+            end
         end
-        r = simplex_optimization(z -> (ssrfun(Float64.(z)), true), x0)
+        r = simplex_optimization(z -> (ssrfun(Float64.(z)), true), x0; maxiter=Int(get(so, "MaxIter", 10000)), tolx=get(so, "TolX", 1e-4),
+                                 tolf=get(so, "TolFun", 1e-4), maxfcall=haskey(so, "MaxFunEvals") ? Int(so["MaxFunEvals"]) : nothing,
+                                 maxfcallfactor=get(so, "MaxFunEvalFactor", 500), delta_factor=get(so, "InitialSimplexSize", 0.05))
         return Float64.(r[1]), Float64(r[2])
     elseif algo == "particleswarm"
         throw(Unsupported("pac.estimate.nls: the optimiser 'particleswarm' is MATLAB's Global Optimization Toolbox routine (Dynare itself stops under Octave: it is not available there), a random search whose result cannot be reproduced; Dynare 7.2 also sets the lower bound of the error-correction parameter to 1 instead of 0 for it", "function"))
@@ -891,6 +900,9 @@ function _pe_nls(I, a, nout)
         x0 = Float64[v for (_, v) in prep.params]
         ssr0 = ssrfun(x0)
         isfinite(ssr0) || merr("Cannot evaluate the Sum of Squared Residuals on the initial guess.")
+        # options_ fields set by MATLAB lines reach dynare_minimize_objective.m too, below the options nls was given
+        line = line_optim(m, get(_PE_ALGO, something(optimizer, "csminwel"), 0))
+        opt = vcat(Pair{String,Any}[k => v for (k, v) in line if !any(p -> p.first == k, opt)], opt)
         cs = (1e-7, 1000, 2, 1e-6)
         ws = _pf_host_ws(h)
         rng_ = ws === nothing ? nothing : dynare_rng(ws)

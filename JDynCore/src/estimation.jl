@@ -2203,7 +2203,7 @@ function _posterior_mode(est::Estimation, @nospecialize(x0), @nospecialize(compu
         ok_[2] == 0 || throw(EstimationError("the log posterior is not finite at the initial values: $(est.last_info)"))
     end
     compute_hessian = compute_hessian === nothing ? est.options["cova_compute"] != 0 : compute_hessian
-    opt = _parse_optim_opt(est.options["optim_opt"])
+    user_opt = _parse_optim_opt(est.options["optim_opt"])
     # additional_optimizer_steps (dynare_estimation_1.m): further optimisers from the previous optimiser's end point, same options_.optim_opt
     steps = Int[]
     let v = get(est.options, "additional_optimizer_steps", nothing)
@@ -2223,14 +2223,15 @@ function _posterior_mode(est::Estimation, @nospecialize(x0), @nospecialize(compu
         stage_exit = NaN
         allowed = mode_compute == -1 ? String[] : get(_OPTIM_KEYS, mode_compute, nothing)
         allowed === nothing && throw(EstimationError("mode_compute=$mode_compute is not implemented (0, 1 fmincon, 2 annealing, 3 fminunc, 4 csminwel, 5 newrat, 6 gmhmaxlik, 7 fminsearch, 8 simplex, 9 cmaes, 10 simpsa, 101 solvopt are)"))
+        opt = merge(line_optim(est.model, mode_compute; analytic=analytic), user_opt)     # the optim option wins
         if mode_compute != 1
             try
-                refuse_useparallel(opt, mode_compute == -1 ? "a user optimiser (mode_compute=-1)" : "mode_compute=$mode_compute")
+                refuse_useparallel(user_opt, mode_compute == -1 ? "a user optimiser (mode_compute=-1)" : "mode_compute=$mode_compute")
             catch err
                 err isa FminconError ? throw(EstimationError(err.msg)) : rethrow()
             end
         end
-        for k in (mode_compute == -1 ? () : keys(opt))
+        for k in (mode_compute == -1 ? () : keys(user_opt))
             # dynare_minimize_objective.m: an option the optimiser does not read (e.g. NumgradAlgorithm with newrat) only draws a warning
             k in allowed || @warn "optim option $k is not used by mode_compute=$mode_compute (Dynare warns 'Unknown option' and goes on; used: $(join(allowed, ", ")))"
         end
@@ -2470,7 +2471,7 @@ function _posterior_mode(est::Estimation, @nospecialize(x0), @nospecialize(compu
             end
             if do_it
                 try
-                    crit = 1e-5                                   # options_.newrat.tolerance.f
+                    crit = get(line_optim(est.model, 5), "TolFun", 1e-5)        # options_.newrat.tolerance.f, whatever optim says
                     hi = _HessInfo(copy(nr_state.hi.h1), nr_state.hi.htol, nr_state.hi.htol_rel, nr_state.hi.robust)
                     pr_std = est.prior.p2
                     hm, = _mr_hessian(nr_state.fcn, x, nr_state.fval, nr_state.flag > 0 ? 1 : 0, crit, hi, est.lb, est.ub; prior_std=pr_std)

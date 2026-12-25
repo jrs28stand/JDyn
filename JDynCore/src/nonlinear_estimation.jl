@@ -160,6 +160,9 @@ function particle_options(raw::AbstractDict)
                 ((k in ("unscented_alpha", "initial_state_prior_std") && v <= 0) || v < 0) &&
                     throw(EstimationError("check_particle_filter_options:: the $k option takes a positive argument"))
                 setfield!(po, Symbol(k), Float64(v))
+            elseif k in ("mixture_state_variables", "mixture_structural_shocks", "mixture_measurement_shocks")
+                v > 0 || throw(EstimationError("check_particle_filter_options:: the $k option takes a positive integer"))
+                setfield!(po, Symbol(k), Int(v))
             else
                 throw(Unsupported("particle_filter_options: $k is not supported"))
             end
