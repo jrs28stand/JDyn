@@ -61,6 +61,9 @@ skewed filter predicts once more (`skew-lik-init-double-prediction`). JDyn:
 - `lik_init=2` otherwise, and `lik_init=5` with unit roots: the state in period 1 is normal with that matrix, without a prediction, and the shocks of period 1 count as normal.
 - `lik_init=5` without a unit root is `lik_init=1`.
 
+`generate_trace_plots(1)`, `trace_plot(options_,M_,estim_params_,'StructuralShock',1,'e','e','e')` and `mh_autocorrelation_function(...)` with the same arguments draw the draws
+of a skewness coefficient (`dynare(file; plots=true)`; with `options_.TeX` also Dynare's `.tex` loader).
+
 ## Accuracy and speed
 
 In Octave mode the distribution functions, the filter, the smoother and the results of the 18 reference models (`test/ref_skew`: calibration, estimation with every `lik_init`,
