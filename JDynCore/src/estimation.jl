@@ -724,6 +724,12 @@ function _make_estimation(m::Model, options::Dict{String,Any})
     obc_formulation = pop!(options, "obc_formulation", nothing)
     raw = Dict{String,Any}()
     ests = [st for st in executed(m) if get(st, "statementName", "") == "estimation"]
+    if statement != 0 && _api_route(m)
+        ord = max(_est_order(Dict{String,Any}(options)), isempty(ests) ? 1 : _est_order(get_or(ests[statement === nothing ? end : statement], "options", Dict{String,Any}())))
+        allowed = union(_HONOURED_EST, _COSMETIC_EST, _EST_LINE_OPTIONS)
+        ord in (2, 3) && union!(allowed, ("pruning", "k_order_solver"), _PARTICLE_LINE_OPTIONS)
+        merge!(raw, _line_estimation_options(m, allowed))
+    end
     if statement === nothing
         length(ests) > 1 && throw(EstimationError("the .mod file has $(length(ests)) estimation statements; pass statement=k to choose one"))
     end

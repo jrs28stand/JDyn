@@ -168,12 +168,14 @@ function _sim_problem(est::Estimation, theta::AbstractVector)
             throw(_SimReject("news solver: $(e.msg)"))
         end
         _sim_stationary(h.ghxs) || throw(_SimReject(_SIM_NO_UNIT_ROOT))
-        trans = NewsTransition(h; burnin=200, obc_burnin=s.filter == :enkf ? s.enkf.burnin : s.pf.burnin)
+        trans = NewsTransition(h; burnin=200, obc_burnin=s.filter == :enkf ? s.enkf.burnin : s.pf.burnin,
+                               initial_scale=s.filter == :enkf ? s.enkf.initial_scale : s.pf.initial_scale)
         ob_t = h.ob
     else
         _sim_stationary(ob.P) || throw(_SimReject(_SIM_NO_UNIT_ROOT))
         o = est.options
         P0 = lyapunov_symm(ob.P, ob.Q * Q * ob.Q'; qz_criterium=o["qz_criterium"], complex_threshold=o["lyapunov_complex_threshold"])[1]
+        P0 = P0 .* s.enkf.initial_scale^2
         trans = OccbinTransition(ob, _occ_sim(occbin_options(est), "likelihood"), P0, Q, est.state_var; burnin=s.enkf.burnin)
         ob_t = ob
     end
@@ -206,7 +208,7 @@ function _sim_run(est::Estimation, theta::AbstractVector; store::Bool=false)
                 p = s.pf
                 obc_particle_filter(trans, Y, H, Q; particles=p.particles, seed=p.seed, presample=presample, obs_rows=rows,
                                     defensive=p.defensive, blind=p.blind, dof=p.dof, scale=p.scale, iterations=p.iterations,
-                                    threads=p.threads)
+                                    threads=p.threads, guided_start=p.guided_start)
             end
         catch e
             e isa EnKFError && throw(_SimReject("$(s.filter == :enkf ? "ensemble Kalman" : "particle") filter: $(e.msg)"))

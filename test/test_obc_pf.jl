@@ -184,3 +184,50 @@ end
     @test std([-x.LIK for x in r]) < 0.6
     println("  log likelihoods: ", round.([-x.LIK for x in r]; digits=2))
 end
+
+# Many observed series and states near a unit root (from a user's report): the first period's likelihood was 25 log points too low with any number of particles
+@testset "particle filter: the start of the sample with many persistent states" begin
+    K = 10
+    names(p) = join(("$p$i" for i in 1:K), " ")
+    text = """
+var pi y r rn $(names("x")) $(names("w")) $(names("o")); varexo $(names("e")) $(names("v")) er; parameters rho rlb; rho = 0.985; rlb = FLOOR;
+model;
+y = y(+1) - (r - pi(+1)) + 0.1*x1; pi = 0.99*pi(+1) + 0.1*y + 0.02*x2; rn = 0.8*r(-1) + 0.2*(1.5*pi+0.5*y) + 0.1*er;
+[name='rule', relax='zlb'] r = rn;
+[name='rule', bind='zlb'] r = rlb;
+$(join("x$i = rho*x$i(-1) + e$i; w$i = 0.99*w$i(-1) + 0.5*v$i; o$i = x$i + 0.3*x$(i%K+1) + 0.5*w$i + 0.2*pi;\n" for i in 1:K))end;
+occbin_constraints; name 'zlb'; bind rn<rlb; relax rn>rlb; end;
+steady_state_model; $(join("$v=0; " for v in split("pi y r rn " * names("x") * " " * names("w") * " " * names("o"))))end;
+shocks; $(join("var $v; stderr 1; " for v in split(names("e") * " " * names("v") * " er")))end;
+varobs r y $(names("o")); estimated_params; rho, beta_pdf, 0.985, 0.004; end;
+"""
+    d = mktempdir()
+    load_(floor_) = (write(joinpath(d, "many.mod"), replace(text, "FLOOR" => string(floor_))); with_logger(() -> JDyn.load(joinpath(d, "many.mod")), NullLogger()))
+    m = load_(-1e6)
+    fo = JDyn.first_order(m)
+    rng = Xoshiro(4)
+    io, T = [findfirst(==(v), m.endo_names) for v in m.varobs], 40
+    y, Y = zeros(m.n_endo), zeros(T, length(io))
+    for t in -200:T
+        y = fo.G * y + fo.H * randn(rng, size(fo.H, 2))
+        t > 0 && (Y[t, :] = y[io])
+    end
+    sd = vec(std(Y; dims=1))
+    Y .+= 0.1 .* sd' .* randn(rng, size(Y)...)
+    est(model=m; kw...) = (e = with_logger(() -> JDyn.Estimation(model; data=Y, nobs=T, first_obs=1, mode_compute=0, mh_replic=0, kw...), NullLogger());
+                           e.H0 .= Matrix(Diagonal((0.1 .* sd) .^ 2)); e)
+    exact = let e = est(; occbin=Dict{String,Any}()); JDyn.log_likelihood(e, e.x0); end
+    run_(; kw...) = (e = est(; obc_filter="particle", obc_method="news", obc_order=1, kw...); JDyn.log_likelihood(e, e.x0))
+    errors = [run_(; obc_pf_particles=500, obc_pf_seed=s) - exact for s in 0:5]
+    plain = run_(; obc_pf_particles=500, obc_pf_guided_start=false) - exact
+    println("  errors: ", round.(errors; digits=2), ", with the plain start ", round(plain; digits=1))
+    @test maximum(abs, errors) < 5
+    @test plain < -20
+    # a tighter start is another model of the start: for both filters the numbers change; its extreme is a start at the steady state
+    for (f, n) in (("particle", (obc_pf_particles=500, obc_pf_initial_scale=0.0)), ("enkf", (obc_enkf_members=200, obc_enkf_initial_scale=0.0)))
+        e = est(; obc_filter=f, obc_method="news", obc_order=1, n...)
+        P0 = JDyn._sim_problem(e, e.x0)[1].P0s
+        @test iszero(P0) && isfinite(JDyn.log_likelihood(e, e.x0))
+    end
+    @test occursin("initial_scale", errmsg(() -> run_(; obc_pf_initial_scale=2)))
+end

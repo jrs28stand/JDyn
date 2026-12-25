@@ -18,5 +18,9 @@ cp $L/utils/thread_pool.cc "$OBJ/patched/thread_pool.cc"
 patch -s "$OBJ/patched/thread_pool.cc" < "$HERE/thread_pool_order.patch"
 ls $L/kord/*.cc $L/sylv/*.cc $L/tl/*.cc $(ls $L/utils/*.cc | grep -v '/thread_pool\.cc$') "$OBJ/patched/thread_pool.cc" $L/k_ord_dynare.cc $W/approximation_welfare.cc $W/k_ord_objective.cc "$HERE/jdyn_korder_capi.cc" "$HERE/jdyn_objective_precomputed.cc" \
   | xargs -P "$JOBS" -I{} sh -c "g++ $FLAGS -I$L/utils -c {} -o $OBJ/\$(basename {} .cc).o"
-g++ -shared -fopenmp "$OBJ"/*.o -o "$HERE/libjdyn_korder.so" -llapack -lblas -lpthread
+# export.map keeps everything but JDyn's C interface private. Without it, a C++ runtime linked into the library (JDYN_KORDER_STATIC=1, for the published
+# file) shares symbols with the one that Julia has loaded, and Dynare's code can crash when it writes text.
+if [ -n "$JDYN_KORDER_STATIC" ]; then LIBS="-static-libgcc -static-libstdc++ ${JDYN_KORDER_BLAS:?the OpenBLAS library to link against} -Wl,-rpath,\$ORIGIN"
+else LIBS="-llapack -lblas"; fi
+g++ -shared -fopenmp "$OBJ"/*.o -o "$HERE/libjdyn_korder.so" $LIBS -lpthread -Wl,--version-script="$HERE/export.map"
 echo "built $HERE/libjdyn_korder.so"

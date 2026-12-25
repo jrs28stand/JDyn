@@ -1,0 +1,2 @@
+/* Only JDyn's C interface is visible: the C++ runtime linked into the library must not be shared with the one that Julia has loaded. */
+{ global: jdyn_*; local: *; };

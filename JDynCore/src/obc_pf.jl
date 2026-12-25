@@ -24,9 +24,11 @@ struct ObcPFSettings
     burnin::Int
     max_failures::Float64
     threads::Int
+    guided_start::Bool
+    initial_scale::Float64
 end
 const _OPF_DEFAULTS = (particles=1000, seed=0, defensive=0.05, blind=0.05, dof=8.0, scale=1.1, iterations=10, burnin=0,
-                       max_failures=0.05, threads=1)
+                       max_failures=0.05, threads=1, guided_start=true, initial_scale=1.0)
 
 "Validated settings from `(\"obc_pf_\" * name => value)` pairs; unknown names and values are errors."
 function obc_pf_settings(given::AbstractDict=Dict{String,Any}())
@@ -37,6 +39,8 @@ function obc_pf_settings(given::AbstractDict=Dict{String,Any}())
         haskey(out, name) || throw(ArgumentError("unknown particle filter option $(repr(k)): use " *
                                                  join(("obc_pf_" * string(n) for n in keys(_OPF_DEFAULTS)), ", ")))
         out[name] = name === :particles ? _sf_int(v, k, 2) :
+                    name === :guided_start ? _sf_flag(v, k) :
+                    name === :initial_scale ? _sf_float(v, k, 0.0, 1.0) :
                     name === :iterations || name === :threads ? _sf_int(v, k, 1) :
                     name === :seed || name === :burnin ? _sf_int(v, k, 0) :
                     name in (:defensive, :blind, :max_failures) ? _sf_float(v, k, 0.0, 1.0; open_hi=true) :
@@ -911,27 +915,72 @@ function _opf_systematic(p::Vector{Float64}, u::Float64, N::Int)
     [min(searchsortedlast(c, (u + i) / N) + 1, length(p)) for i in 0:N-1]
 end
 
-"The random numbers of period t (from 0): the systematic-resampling uniform, normals (k, N) and chi-square / dof (N,)."
+"The random numbers of period t (from 0): the systematic-resampling uniform, normals (k, N), chi-square / dof (N,) and the components' uniform."
 function draws_particle(d::FilterDraws, t, k, dof)
     rng = _sf_rng(d.seed, 7, t)
     u0 = rand(rng)
     eta = randn(rng, k, d.N)
     chi = isfinite(dof) ? Float64[_sf_chi(rng, dof) for _ in 1:d.N] : ones(d.N)
-    u0, eta, chi
+    u0, eta, chi, rand(rng)
 end
-draws_particle(d::InjectedDraws, t, k, dof) = d.pf[t]
+draws_particle(d::InjectedDraws, t, k, dof) = (d.pf[t]..., nothing)
+
+"""
+    _opf_guided_start(trans, d, y, H, rows, Sigma, defensive) -> (X, log weights, log of their sum) or nothing
+
+Particles for the period before the sample, chosen with the first period's observations in view (order 1). The unconditional distribution of persistent
+states is many times wider than one period's shocks, so that with several observed series hardly any draw from it is near the data, and the
+likelihood of the first period, a mean over these few, comes out far too low whatever the number of particles. The draws come from a mixture: the
+distribution of the start given the first observations in the model without the bound (a normal one), and, for the share `defensive`, the unconditional
+distribution. The weights are the ratio of the unconditional density to the mixture's, so the estimate stays unbiased; without a bound it is exact.
+`nothing` (the plain start): order 2, starting periods with the bound, or nothing observed in the first period.
+"""
+function _opf_guided_start(trans::NewsTransition, d, y::Vector{Float64}, H::Matrix{Float64}, rows::Vector{Int}, Sigma::Matrix{Float64}, defensive::Float64)
+    h = trans.h
+    o = findall(isfinite, y)
+    (h.order == 1 && trans.obc_burnin == 0 && !isempty(o)) || return nothing
+    n, ns, nx, N = h.n, h.ns, h.nx, d.N
+    root = _sf_sym_root(Sigma)
+    # y0 = A xi, xi standard normal; the first observations are C xi + noise in the model without the bound
+    A = hcat(h.ghx * _sf_sym_root(trans.P0s), h.ghu * root)
+    r = rows[o] .- (trans.blocks - 1) * n
+    C = h.ghx[r, :] * A[h.sv, :]
+    G = h.ghu[r, :] * root
+    V = cholesky(Symmetric(G * G' .+ H[o, o]); check=false)
+    issuccess(V) || return nothing
+    S = V.L \ C
+    M = cholesky(Symmetric(S' * S + I))                                # the inverse covariance of xi given the observations
+    m = M \ (S' * (V.L \ y[o]))
+    z = vcat(draws_initial(d, ns), draws_burnin(d, 0, nx))
+    nd = clamp(round(Int, defensive * N), 1, N - 1)                    # the first nd draws: the unconditional distribution
+    xi = m .+ M.U \ z
+    xi[:, 1:nd] = z[:, 1:nd]
+    share = nd / N
+    ld = logdet(M) / 2
+    u = M.U * (xi .- m)
+    lw = Vector{Float64}(undef, N)
+    for i in 1:N
+        a = b = 0.0
+        for j in axes(xi, 1); a += xi[j, i]^2; b += u[j, i]^2; end     # -2 log densities, up to the same constant
+        lw[i] = -a / 2 - _sf_logaddexp(log(share) - a / 2, log1p(-share) + ld - b / 2) - log(N)
+    end
+    top = maximum(lw)
+    tot = top + log(sum(x -> exp(x - top), lw))
+    y0 = A * xi
+    vcat(y0, zeros(n, N), y0), lw .- tot, tot
+end
 
 """
     obc_particle_filter(trans, Y, H, Sigma_e; particles=1000, seed=0, presample=0, obs_rows, defensive=0.05, blind=0.05, dof=8.0,
-                        scale=1.1, iterations=10, threads=1, draws=nothing) -> ObcPFResult
+                        scale=1.1, iterations=10, threads=1, draws=nothing, guided_start=false) -> ObcPFResult
 
 The filter of the file's header on a `NewsTransition`. `Y` (p, T) in deviations, NaN = missing; `H` must be positive definite on
 the observed rows. `defensive`: share of draws from the shock distribution; `blind`: share of ancestors chosen without looking at
-the observation; `dof`, `scale`: tails and width of the Student components (`dof = Inf`: Gaussian).
+the observation; `dof`, `scale`: tails and width of the Student components (`dof = Inf`: Gaussian). `guided_start`: see `_opf_guided_start`.
 """
 function obc_particle_filter(trans::NewsTransition, Y::AbstractMatrix, H::AbstractMatrix, Sigma_e::AbstractMatrix; particles::Integer=1000,
                              seed::Integer=0, presample::Integer=0, obs_rows, defensive::Real=0.05, blind::Real=0.05, dof::Real=8.0,
-                             scale::Real=1.1, iterations::Integer=10, threads::Integer=1, draws=nothing)
+                             scale::Real=1.1, iterations::Integer=10, threads::Integer=1, draws=nothing, guided_start::Bool=false)
     Y = Matrix{Float64}(Y)
     p, T = size(Y)
     H = Matrix{Float64}(H)
@@ -945,18 +994,20 @@ function obc_particle_filter(trans::NewsTransition, Y::AbstractMatrix, H::Abstra
     k = size(B, 2)
     d = draws === nothing ? FilterDraws(N, :random, false, Int(seed)) : draws
     h = trans.h
-    X = sf_initial(trans, d; threads=Int(threads))
+    start = guided_start ? _opf_guided_start(trans, d, Y[:, 1], H, rows, Sig, Float64(defensive)) : nothing
+    X = start === nothing ? sf_initial(trans, d; threads=Int(threads)) : start[1]
     nt = max(1, min(Int(threads), Threads.nthreads()))
     works = [_OpfWork(i == 1 ? h : _sf_worker(h), h.n, h.ns, h.nx, k, h isa ObcHO ? h.nT : h.nws) for i in 1:nt]
     models = Dict{Vector{Int},Tuple{_OpfModel{typeof(h)},_OpfParticles}}()       # by the series observed
-    lW = fill(-log(N), N)                                            # normalised log weights
+    lW = start === nothing ? fill(-log(N), N) : start[2]             # normalised log weights
+    first_period = start === nothing ? 0.0 : start[3]                # and the logarithm of the sum they had
     res = ObcPFResult(0.0, zeros(T), Matrix{Float64}(undef, T, size(X, 1)), zeros(T), zeros(T), 0, Tuple{Int,Int}[], trans, Float64[], Y, zeros(T))
     logZ = zeros(2, N)
     mean_ = zeros(k, 2, N)
     cov_ = zeros(k, k, 2, N)
     flags = zeros(Bool, N, h.nc)
     for t in 1:T
-        u0, eta, chi = draws_particle(d, t - 1, k, dof)              # the same draws at every parameter vector
+        u0, eta, chi, u1 = draws_particle(d, t - 1, k, dof)          # the same draws at every parameter vector
         o = findall(isfinite, view(Y, :, t))
         local lw, failed
         if isempty(o)
@@ -998,13 +1049,25 @@ function obc_particle_filter(trans::NewsTransition, Y::AbstractMatrix, H::Abstra
             else
                 copy(W)
             end
-            flat = Vector{Float64}(undef, 3N)
-            for n in 1:N, c in 1:3
-                flat[3(n-1)+c] = pi_[n] * mix[c, n]
+            local anc, comp
+            if u1 === nothing                                            # given draws (comparisons with pydyn): one sweep over (particle, component)
+                flat = Vector{Float64}(undef, 3N)
+                for n in 1:N, c in 1:3
+                    flat[3(n-1)+c] = pi_[n] * mix[c, n]
+                end
+                pick = _opf_systematic(flat, u0, N)
+                anc = [(q - 1) ÷ 3 + 1 for q in pick]
+                comp = [(q - 1) % 3 + 1 for q in pick]
+            else
+                # The component has a uniform number of its own. In one sweep, particles of equal weight would all be hit at the same place of their
+                # interval and take the same component: the share `defensive` of all periods would have nothing but draws made without looking at the data
+                anc = _opf_systematic(pi_, u0, N)
+                comp = Vector{Int}(undef, N)
+                for n in 1:N
+                    x = mod(u1 + n * 0.6180339887498949, 1.0) * (mix[1, anc[n]] + mix[2, anc[n]] + mix[3, anc[n]])
+                    comp[n] = x < mix[1, anc[n]] ? 1 : x < mix[1, anc[n]] + mix[2, anc[n]] ? 2 : 3
+                end
             end
-            pick = _opf_systematic(flat, u0, N)
-            anc = [(q - 1) ÷ 3 + 1 for q in pick]
-            comp = [(q - 1) % 3 + 1 for q in pick]
             z = copy(eta)
             lq_, lp = zeros(N), zeros(N)
             bad = zeros(Bool, N)
@@ -1045,8 +1108,10 @@ function obc_particle_filter(trans::NewsTransition, Y::AbstractMatrix, H::Abstra
             sw += exp(x - mx)
         end
         tot = mx + log(sw)
+        lnorm = tot
+        t == 1 && (tot += first_period)
         (!isempty(o) || any(==(-Inf), lw)) && (res.lik[t] = -tot)
-        lW = lw .- tot
+        lW = lw .- lnorm
         W = exp.(lW)
         res.filtered[t, :] = X * W
         res.ess[t] = 1.0 / dot(W, W)

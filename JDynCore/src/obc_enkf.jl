@@ -46,9 +46,10 @@ struct EnKFSettings
     density::Symbol           # :gaussian, :importance
     clip::Float64
     threads::Int
+    initial_scale::Float64
 end
 const _ENKF_DEFAULTS = (members=400, update=:sqrt, draws=:lhs, moment_matching=true, orthogonal=true, seed=0, unbiased=false,
-                        rotation=false, burnin=0, max_failures=0.05, density=:gaussian, clip=0.0, threads=1)
+                        rotation=false, burnin=0, max_failures=0.05, density=:gaussian, clip=0.0, threads=1, initial_scale=1.0)
 
 function _sf_symbol(x, name, allowed)
     v = x isa AbstractArray && length(x) == 1 ? x[1] : x
@@ -96,6 +97,7 @@ function enkf_settings(given::AbstractDict=Dict{String,Any}(), prefix::AbstractS
                     name === :seed || name === :burnin ? _sf_int(v, k, 0) :
                     name === :threads ? _sf_int(v, k, 1) :
                     name === :clip ? _sf_float(v, k, 0.0) :
+                    name === :initial_scale ? _sf_float(v, k, 0.0, 1.0) :
                     name === :max_failures ? _sf_float(v, k, 0.0, 1.0; open_hi=true) : _sf_flag(v, k)
     end
     EnKFSettings((out[f] for f in fieldnames(EnKFSettings))...)
@@ -539,6 +541,7 @@ mutable struct NewsTransition{H} <: _SFTransition
     last_error::String
     map::_SFMap                  # the solver's inputs
     guide::Dict{Vector{Int},Any} # `_sf_observer`: the reduced model and its work space, by the series observed
+    initial_scale::Float64       # standard deviations of the starting distribution, relative to the unconditional one (order 1: already in P0s)
 end
 "`c + G v` for every column of `y` (y1 + y2), `x1` (first-order states) and `o` (P o(-1))."
 function _sf_map(mp::_SFMap, y, x1, o)
@@ -554,9 +557,10 @@ function _sf_map(mp::_SFMap, y, x1, o)
     end
     mul!(Q, mp.G, V, 1.0, 1.0)
 end
-function NewsTransition(h; burnin::Int=200, obc_burnin::Int=0)
+function NewsTransition(h; burnin::Int=200, obc_burnin::Int=0, initial_scale::Real=1.0)
     P0 = isempty(h.sv) ? zeros(0, 0) : _obc_lyapunov(h.ghxs, h.SigS)
-    NewsTransition{typeof(h)}(h, h.order == 2 ? 4 : 3, [h], (P0 .+ P0') ./ 2, burnin, obc_burnin, zeros(Int, 5), "", _SFMap(h), Dict{Vector{Int},Any}())
+    h.order == 1 && (P0 = P0 .* initial_scale^2)         # order 2: the simulated start is scaled (sf_initial)
+    NewsTransition{typeof(h)}(h, h.order == 2 ? 4 : 3, [h], (P0 .+ P0') ./ 2, burnin, obc_burnin, zeros(Int, 5), "", _SFMap(h), Dict{Vector{Int},Any}(), Float64(initial_scale))
 end
 _sf_nx(tr::NewsTransition) = tr.h.nx
 sf_dim(tr::NewsTransition) = tr.blocks * tr.h.n
@@ -737,6 +741,11 @@ function sf_initial(tr::NewsTransition, d::SFDraws; threads::Int=1)
     else
         st = SecondOrderTransition(h.ghx, h.ghu, h.ghxx, h.ghxu, h.ghuu, 2 .* h.cst2, h.sv, h.Sigma, Int[], tr.P0s, tr.burnin)
         y1, y2 = _sf_initial_components(st, d)
+        if tr.initial_scale != 1                         # y2 is quadratic in the shocks, around its mean
+            m2 = sum(y2; dims=2) ./ N
+            y1 .*= tr.initial_scale
+            y2 .= m2 .+ tr.initial_scale^2 .* (y2 .- m2)
+        end
         X = vcat(y1, y2, zeros(n, N), y1 .+ y2)
     end
     for t in 0:tr.obc_burnin-1

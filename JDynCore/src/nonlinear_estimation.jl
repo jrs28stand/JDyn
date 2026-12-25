@@ -572,7 +572,10 @@ function _nl_enkf_options!(m::Model, raw::Dict{String,Any})
     end
     delete!(raw, "filter_algorithm"); delete!(raw, "particle.filter_algorithm")
     delete!(native, "enkf")
-    enkf_settings(merge(native, given), "enkf_")
+    s = enkf_settings(merge(native, given), "enkf_")
+    s.burnin == 0 || throw(ArgumentError("enkf_burnin: an option of models with occasionally binding constraints (obc_enkf_burnin); a smooth model starts from its simulated unconditional distribution"))
+    s.initial_scale == 1 || throw(ArgumentError("enkf_initial_scale: an option of models with occasionally binding constraints (obc_enkf_initial_scale)"))
+    s
 end
 
 "The checks of `initial_estimation_checks.m` for a nonlinear filter."

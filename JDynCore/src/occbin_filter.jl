@@ -124,8 +124,8 @@ end
 
 OccBin likelihood, filter and smoother options as Dynare 7.2 has them in `options_.occbin` after the .mod file's
 statements: `set_default_options.m`, then for each `occbin_setup` in order the options `occbin.setup` copies (the
-others have no effect in Dynare 7.2 and are reported once with a warning), and the `simul_*` options of
-`occbin_solver`. `overrides` (keys `"likelihood_maxit"` or `"likelihood.maxit"`) are applied last; options Dynare acts
+others have no effect in Dynare 7.2 and are reported once with a warning), the `simul_*` options of
+`occbin_solver` and the `options_.occbin.x = ...` lines. `overrides` (keys `"likelihood_maxit"` or `"likelihood.maxit"`) are applied last; options Dynare acts
 on but JDyn does not implement (particle filters, `init_regime_history`, ...) raise.
 """
 function occbin_filter_options(m::Model, overrides=nothing; what="OccBin filtering")
@@ -145,6 +145,12 @@ function occbin_filter_options(m::Model, overrides=nothing; what="OccBin filteri
                 push!(dropped, k)
             end
         end
+    end
+    # `options_.occbin.likelihood.x = ...` in the file (a later occbin_setup has taken its own options out, `_exec_statement!`)
+    for (k, v) in line_fields(m, "occbin")
+        haskey(OCCBIN_FILTER_DEFAULTS, k) || continue
+        v isa AbstractArray && length(v) == 1 && (v = first(v))
+        o[k] = v isa AbstractArray && isempty(v) ? nothing : _occ_convert(k, v)
     end
     isempty(dropped) || warn_once(m, "$what: these occbin_setup options have no effect (Dynare 7.2's occbin.setup does not copy them " *
                                      "into options_.occbin, so they are ignored here too; pass them as overrides to use them): " *
