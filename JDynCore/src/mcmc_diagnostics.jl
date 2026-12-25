@@ -46,6 +46,22 @@ function mcmc_ifac(x::AbstractVector, Nc)
     n = length(x)
     Nc = floor(Int, min(Nc, n / 2))
     isodd(Nc) && (Nc -= 1)
+    if octave_exact()
+        # mcmc_ifac.m as Octave evaluates it: mean, std(y, 1) and the sums in order, `sd^2` of the square root, reference
+        # products, `^2`/`^3` by the C library's pow, and Parzen(:).*acf summed before `1 + 2*`
+        y = Vector{Float64}(x)
+        ym = y .- _seqsum(y) / n
+        sd = sqrt(_seqsum(abs2.(ym)) / n)
+        sd2 = _opow2(sd)
+        tot = 0.0
+        for i in 0:Nc
+            a = i == 0 ? 1.0 : omtimes(ym[i+1:n], ym[1:n-i]; ta=true)[1] / (n * sd2)
+            k = i + 1
+            w = k <= Nc / 2 ? 1 - 6 * _opow2(k / Nc) + 6 * _gpow(k / Nc, 3.0) : 2 * _gpow(1 - k / Nc, 3.0)
+            tot += w * a
+        end
+        return 1 + 2 * tot
+    end
     m = sum(x) / n
     xc = Float64.(x) .- m
     sd2 = sum(abs2, xc) / n                         # std(y, 1)^2

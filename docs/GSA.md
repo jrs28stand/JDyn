@@ -39,12 +39,21 @@ In Octave mode (what the acceptance runs use) the files under `gsa/` are compare
 - The other cases of pydyn's `tests/data/gsa`: identical to pydyn's reference values; `g_trd` (observation trends) and `g_two` (two
   commands, the second with the univariate smoother) were also compared with real Dynare, every file identical.
 
-One known difference, in code outside the toolbox: with correlated shocks the variance decomposition of the identification screening
-(`g_ide`) differs from the reference in the last place (relative 5e-16; 5e-14 in the sensitivity indices computed from it).
+Traced to their first differing operation and mended (code outside the toolbox):
 
-Porting the toolbox showed four places where JDyn's Octave mode was not bit for bit, now mended for every command that uses them: the
-univariate smoother (its state order and its matrix products), the smoothed state of period 0, the k-step forecasts of the posterior
-smoother with observation trends, and the gamma and beta quantiles of a vector of draws.
+| What differed | First differing operation |
+|---|---|
+| variance decomposition of the identification screening, correlated shocks (`g_ide`) | `chol(Sigma_e, 'lower')` reads the lower triangle, the upper one differs in the last bit (`moments.jl`, `get_lower_cholesky_covariance`) |
+| `cod_ML_morris` identification: `dDYNAMIC` | derivatives by dual numbers instead of the preprocessor's expressions (`identification.jl`, `_id_params_derivs`) |
+| condition numbers, multiple and pairwise correlations | singular values with vectors instead of `svd(X)` alone; `cosn`'s `X\y` and inner products (`identification.jl`) |
+| simulated moment uncertainty (the identification strength) | sums, `y'*y`, the autocorrelation's scaling and `eig(cc)` in another order or library (`identification.jl`) |
+| derivatives of the model moments (`si_dMOMENTS`), and `AHess` from them | the pruned state space's products and their order (`identification.jl`, `_id_pruned_first_order`) |
+| `Mco`, `Pco`, identification strength, the singular vectors `S`, `V` | `inv`, `\`, `svd(X,0)` and column sums in another library or order (`identification.jl`; `reflapack.jl`, `osvd_full(; econ)`) |
+| `nk_est` inefficiency factors (`InefficiencyFactorsPerBlock`) | `mean`, `std`, the products and cubes of `mcmc_ifac.m` (`mcmc_diagnostics.jl`) |
+
+With these, the `gsa/` and `identification/` files of the four test models equal real Dynare's value for value. The one exception
+among their `.mat` files is the prior simulation of `ls2003a` (`prior/…prior_draws…`), which Dynare draws from an unseeded
+generator.
 
 ## Differences from Dynare
 
