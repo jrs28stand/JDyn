@@ -93,7 +93,27 @@ magnify that. The default mode uses Julia's own linear algebra: it ends at the s
 decide the place. Numerical standard errors are only as good as their step: the AFVRR files set `se_tolx = 1e-10`, with which the standard errors move visibly between any two
 computations. Prefer the default step (1e-5) or `analytic_standard_errors`.
 
-TIMING_PLACE
+## Speed
+
+Seconds for whole files in the default mode, the second run in one session, on a machine that was busy with other work (compare the two ports, not single digits).
+Dynare: Octave 8.4, from the reference runs, on the same kind of machine.
+
+| File | Octave 8.4 | pydyn | JDyn |
+|---|---|---|---|
+| `AnScho_GMM_estimParams2` | 17 | 1.0 | 0.6 |
+| `AnScho_SMM_estimParams0` | 88 | 0.7 | 0.7 |
+| `AFVRR_M0` | 9 to 15 | 0.8 | 1.3 |
+| `RBC_MoM_Andreasen` | 18 | 3.7 | 2.8 |
+| `RBC_MoM_GMM_gradient_optim` | 132 | 5.5 | 1.8 |
+| `RBC_MoM_prefilter` | 180 | 3.3 | 2.5 |
+| `RBC_MoM_SMM_ME` | 181 | 6.1 | 8.4 |
+| `RBC_MoM_SMM_ME_filter` | 201 | 1.8 | 2.4 |
+| `RBC_MoM_optimizer` (32 optimisations) | 255 | 32 | 22 |
+| `cet_mle` | 35 | 8.1 | 18 |
+| `cet_rwmh` | 80 | 9.8 | 13 |
+
+In `cet_mle` two thirds of the time is the first-order solution and most of the rest the user's `irf_matching_file`, which is interpreted: a Julia function in its place saves
+that part. The first command of a session also compiles what it uses; the stages of the command are compiled separately, so that GMM does not wait for the samplers.
 
 ## Where JDyn differs from Dynare 7.2
 

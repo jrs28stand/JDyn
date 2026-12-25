@@ -975,6 +975,118 @@ Where Dynare 7.2 has what looks like a bug, JDyn gives the corrected result by d
 - **Evidence**: test/test_identification_order.jl (both settings).
 - **Switch**: `replicate_dynare_bugs=true` reproduces Dynare; `false` (the default) corrects it.
 
+<a id="dynare-bug-mom-j-test-includes-penalty"></a>
+### `mom-j-test-includes-penalty`: The J test of method_of_moments includes the prior penalty
+
+- **Dynare 7.2** (+mom/Jtest.m): with `penalized_estimator` and a last weighting matrix that is not the optimal one, Jtest.m evaluates the objective again with the optimal matrix and takes the value that was minimised, which includes the distance of the parameters from their priors.
+- **JDyn by default**: takes the distance of the moments only.
+- **Evidence**: test/test_mom_rulings.jl (both settings).
+- **Switch**: `replicate_dynare_bugs=true` reproduces Dynare; `false` (the default) corrects it.
+
+<a id="dynare-bug-mom-smm-variance-factor"></a>
+### `mom-smm-variance-factor`: SMM's correction for simulation noise (1+1/tau) is missing from the standard errors, and the J test multiplies by it where the theory divides
+
+- **Dynare 7.2** (+mom/standard_errors.m, +mom/Jtest.m, +mom/run.m): run.m stores the factor in options_mom_.mom.variance_correction_factor and standard_errors.m looks for it in options_mom_, so the standard errors are too small by sqrt(1+1/tau); Jtest.m multiplies the statistic by the factor, so it is too large by (1+1/tau)^2.
+- **JDyn by default**: the variances carry the factor 1+1/tau and the J statistic is divided by it (Duffie and Singleton, 1993; Ruge-Murcia, 2012).
+- **Evidence**: test/test_mom_rulings.jl (both settings); pydyn's Monte Carlo of 500 data sets (J has the mean 3.05 with 3 degrees of freedom).
+- **Switch**: `replicate_dynare_bugs=true` reproduces Dynare; `false` (the default) corrects it.
+
+<a id="dynare-bug-mom-bounded-support-measurement-errors"></a>
+### `mom-bounded-support-measurement-errors`: bounded_shock_support does not limit the measurement errors of SMM from above
+
+- **Dynare 7.2** (+mom/run.m): run.m writes the lower cut twice for the measurement errors, so values above 2 stay.
+- **JDyn by default**: cuts both sides at 2 standard deviations.
+- **Evidence**: test/test_mom_rulings.jl (both settings).
+- **Switch**: `replicate_dynare_bugs=true` reproduces Dynare; `false` (the default) corrects it.
+
+<a id="dynare-bug-mom-duplicate-irf-periods"></a>
+### `mom-duplicate-irf-periods`: matched_irfs accepts a period that two entries of one variable and shock give, and the later value silently replaces the earlier
+
+- **Dynare 7.2** (+mom/matched_irfs_blocks.m): matched_irfs_blocks.m means to check all the periods of a variable and shock and checks the last entry only.
+- **JDyn by default**: stops with Dynare's message about duplicate periods.
+- **Evidence**: test/test_mom_rulings.jl (both settings).
+- **Switch**: `replicate_dynare_bugs=true` reproduces Dynare; `false` (the default) corrects it.
+
+<a id="dynare-bug-mom-irf-new-shocks-each-evaluation"></a>
+### `mom-irf-new-shocks-each-evaluation`: IRF matching above order 1 draws new shocks at every evaluation, so the objective moves by itself
+
+- **Dynare 7.2** (+mom/objective_function.m, stochastic_solver/irf.m): irf.m draws new shocks at every call: the objective differs between two evaluations at the same parameters, and the optimiser and the sampler work on a noisy function.
+- **JDyn by default**: draws the shocks once, from a generator seeded with options_.mom.seed (as SMM does its own), and uses them in every evaluation, for the final responses too.
+- **Evidence**: test/test_mom_rulings.jl (both settings).
+- **Switch**: `replicate_dynare_bugs=true` reproduces Dynare; `false` (the default) corrects it.
+
+<a id="dynare-bug-mom-irf-table-row-names"></a>
+### `mom-irf-table-row-names`: The table that compares data and model impulse responses has the row names in another order than the numbers
+
+- **Dynare 7.2** (+mom/display_comparison_moments_irfs.m): the rows are named in the order of the matched_irfs entries, the numbers come by shock, observed variable and period.
+- **JDyn by default**: names each number; oo_.mom is right in both.
+- **Evidence**: test/test_mom_rulings.jl (both settings).
+- **Switch**: `replicate_dynare_bugs=true` reproduces Dynare; `false` (the default) corrects it.
+
+<a id="dynare-bug-mom-jacobian-numerical-switch"></a>
+### `mom-jacobian-numerical-switch`: analytic_jacobian alone does not switch to numerical derivatives when the steady state file changes estimated parameters
+
+- **Dynare 7.2** (+mom/run.m): the analytic derivatives are then wrong, and run.m switches to numerical ones (analytic_derivation_mode=-2) only with analytic_standard_errors.
+- **JDyn by default**: switches for analytic_jacobian too.
+- **Evidence**: test/test_mom_rulings.jl (both settings).
+- **Switch**: `replicate_dynare_bugs=true` reproduces Dynare; `false` (the default) corrects it.
+
+<a id="dynare-bug-mom-prior-restriction-warning"></a>
+### `mom-prior-restriction-warning`: The warning that endogenous prior restrictions are ignored needs both kinds of restriction
+
+- **Dynare 7.2** (+mom/run.m): run.m tests `&&` where it means `||`, so the warning never comes for one kind of restriction alone.
+- **JDyn by default**: warns for either kind; no numbers change.
+- **Evidence**: test/test_mom_rulings.jl (both settings).
+- **Switch**: `replicate_dynare_bugs=true` reproduces Dynare; `false` (the default) corrects it.
+
+<a id="dynare-bug-mom-order-3-stops"></a>
+### `mom-order-3-stops`: method_of_moments with order=3 or k_order_solver stops: options_mom_ has no field verbosity
+
+- **Dynare 7.2** (+mom/default_option_mom_values.m, stochastic_solver/k_order_pert.m): default_option_mom_values.m builds options_mom_ without `verbosity`, which k_order_pert.m reads.
+- **JDyn by default**: runs.
+- **Evidence**: test/test_mom_rulings.jl (both settings).
+- **Switch**: `replicate_dynare_bugs=true` reproduces Dynare; `false` (the default) corrects it.
+
+<a id="dynare-bug-mom-analytic-standard-errors-stop"></a>
+### `mom-analytic-standard-errors-stop`: analytic_standard_errors stops when the steady state file changes estimated parameters: options_mom_ has no field dynatol
+
+- **Dynare 7.2** (+mom/default_option_mom_values.m, +identification/fjaco.m): run.m switches to analytic_derivation_mode=-2, whose finite differences read options_.dynatol.x, a field that options_mom_ lacks.
+- **JDyn by default**: runs with numerical derivatives of the steady state and the model's Jacobians.
+- **Evidence**: test/test_mom_rulings.jl (both settings).
+- **Switch**: `replicate_dynare_bugs=true` reproduces Dynare; `false` (the default) corrects it.
+
+<a id="dynare-bug-mom-irf-file-other-folder"></a>
+### `mom-irf-file-other-folder`: IRF matching with an irf_matching_file in another folder stops after the estimation
+
+- **Dynare 7.2** (+mom/run.m, +mom/check_irf_matching_file.m): run.m calls rmpath with a field that check_irf_matching_file.m did not store.
+- **JDyn by default**: runs to the end.
+- **Evidence**: test/test_mom_rulings.jl (both settings).
+- **Switch**: `replicate_dynare_bugs=true` reproduces Dynare; `false` (the default) corrects it.
+
+<a id="dynare-bug-mom-prior-restrictions-file"></a>
+### `mom-prior-restrictions-file`: <fname>_prior_restrictions.m is not used by method_of_moments, and under Octave its presence breaks the saving of the results
+
+- **Dynare 7.2** (+mom/default_option_mom_values.m, +mom/run.m): the file is registered as a function handle in options_mom_ and never called; Octave cannot save the handle.
+- **JDyn by default**: warns that the file is not used, and saves.
+- **Evidence**: test/test_mom_rulings.jl (both settings).
+- **Switch**: `replicate_dynare_bugs=true` reproduces Dynare; `false` (the default) corrects it.
+
+<a id="dynare-bug-mom-linear-higher-order-stops"></a>
+### `mom-linear-higher-order-stops`: method_of_moments at order 2 or 3 on a linear model stops
+
+- **Dynare 7.2** (+mom/objective_function.m, stochastic_solver/stochastic_solvers.m): the Hessian of a linear model is zero and the decision rules are those of order 1, but GMM and SMM go on to read ghxx and ghs2 and stop; IRF matching runs.
+- **JDyn by default**: runs GMM, SMM and IRF matching at order 1 and says so.
+- **Evidence**: test/test_mom_rulings.jl (both settings).
+- **Switch**: `replicate_dynare_bugs=true` reproduces Dynare; `false` (the default) corrects it.
+
+<a id="dynare-bug-mom-simplex-penalized"></a>
+### `mom-simplex-penalized`: mode_compute=13 (lsqnonlin) with penalized_estimator stops at a parameter vector where the model cannot be solved
+
+- **Dynare 7.2** (+mom/objective_function.m): lsqnonlin wants the same number of residuals at every point, and where the model cannot be solved objective_function.m returns those of the moments without those of the penalty ("nonconformant arguments").
+- **JDyn by default**: returns all of them at the penalty value.
+- **Evidence**: test/test_mom_rulings.jl (both settings).
+- **Switch**: `replicate_dynare_bugs=true` reproduces Dynare; `false` (the default) corrects it.
+
 <a id="dynare-bug-ad-calibrated-shock-covariance"></a>
 ### `ad-calibrated-shock-covariance`: analytic_derivation: the derivative for a shock standard deviation ignores that calibrated shock covariances stay constant
 

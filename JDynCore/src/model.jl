@@ -106,7 +106,7 @@ function _run_preprocessor(modfile::AbstractString; preprocessor=nothing, output
         # for MATLAB only), before the last files: once more without them; src/analytic_derivation.jl takes the MATLAB output instead
         proc = run(pipeline(ignorestatus(Cmd(`$exe $args params_derivs_order=0`; dir=dirname(modfile))); stdout=out, stderr=err))
     end
-    process_signaled_(proc) && error("preprocessor failed:\n" * String(take!(out)) * "\n" * String(take!(err)))
+    # still a signal (heterogeneous agents: no Julia output either): the JSON files are there, and the model loader says what is not supported
     if proc.exitcode != 0
         msg = String(take!(out)) * "\n" * String(take!(err))
         if occursin("`use_dll` option is not compatible with Julia", msg)

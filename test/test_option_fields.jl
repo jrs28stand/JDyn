@@ -10,7 +10,8 @@ using JDyn: DYNARE_OPTION_FIELDS, UNREAD_OPTION_FIELDS, _UNREAD_OPTIONS, classif
         @test Set(c for (c, _) in values(UNREAD_OPTION_FIELDS)) == Set([:display, :noeffect, :refused])
         @test classify_option_field("ep.stochastic.order") === nothing
         @test classify_option_field("occbin.simul.periodic_solution") === nothing      # read, though Dynare lists no default
-        @test classify_option_field("mom.anything") === nothing                        # method_of_moments reads its own
+        @test classify_option_field("mom.anything")[1] === :unknown
+        @test classify_option_field("solveopt.TolXConstraint")[1] === :noeffect         # solvopt reads it for constraints, which Dynare never gives it
         @test classify_option_field("simpsa.COOL_RATE")[1] === :refused
         @test classify_option_field("newrat.maxiter") === nothing
         @test classify_option_field("nomodelsummary")[1] === :display
@@ -38,7 +39,7 @@ using JDyn: DYNARE_OPTION_FIELDS, UNREAD_OPTION_FIELDS, _UNREAD_OPTIONS, classif
     @testset "refused" begin
         for (line, field) in ("options_.simpsa.COOL_RATE = 5;" => "simpsa.COOL_RATE", "options_.dataset.nobs = 10;" => "dataset.nobs",
                               "options_.ramsey_policy = 1;" => "ramsey_policy",
-                              "o = options_; o.solveopt.TolXConstraint = 1e-3; options_ = o;" => "solveopt.TolXConstraint")
+                              "o = options_; o.solveopt.minimizer_indicator = -2; options_ = o;" => "solveopt.minimizer_indicator")
             msg = refusal(line)
             @test occursin("options_.$field is set by a MATLAB line", msg)
         end

@@ -1189,7 +1189,9 @@ function _setup_parameters!(est::Estimation)
         est.lb, est.ub = lb, ub
     end
     bad = findall((init .< est.lb) .| (init .> est.ub))
-    isempty(bad) || haskey(est.options, "mom") ||                  # (mom.run sets the bounds of the penalised estimators itself and then checks) throw(EstimationError("initial value(s) of $(join(est.names[bad], ", ")) outside the parameter bounds [$(join(["$(est.lb[i]), $(est.ub[i])" for i in bad], "; "))]"))
+    # (mom.run sets the bounds of the penalised estimators itself and then checks)
+    isempty(bad) || haskey(est.options, "mom") ||
+        throw(EstimationError("initial value(s) of $(join(est.names[bad], ", ")) outside the parameter bounds [$(join(["$(est.lb[i]), $(est.ub[i])" for i in bad], "; "))]"))
     est
 end
 
