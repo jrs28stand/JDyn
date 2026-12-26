@@ -30,6 +30,11 @@ end
         err = _tb_run(body)
         @test err !== nothing && occursin(pat, sprint(showerror, err))
     end
+    # structural BVARs: a file without a model block, whose only command is sbvar, ran with a warning and did nothing
+    d = mktempdir()
+    f = joinpath(d, "sv.mod")
+    write(f, "var R Pie Y;\nvarobs Y Pie R;\nsvar_identification;\nlower_cholesky;\nend;\nsbvar(datafile=msdata,freq=4,initial_year=1959,final_year=2005,nlags=4);\n")
+    @test_throws r"svar_identification is not supported: Dynare's Markov-switching" with_logger(() -> JDyn.dynare(f), NullLogger())
     # a file without them runs
     @test _tb_run("steady;") === nothing
 end

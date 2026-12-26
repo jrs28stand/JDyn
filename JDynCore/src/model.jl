@@ -1275,7 +1275,9 @@ Statements of Dynare toolboxes that JDyn does not port, by the preprocessor's st
 Reaching one is an error (the MATLAB-code counterparts are in `TOOLBOX_CALLS`, src/matlab/session.jl).
 """
 const TOOLBOX_STATEMENTS = Dict{String,Tuple{String,String}}(
-    "markov_switching" => ("markov_switching", "Markov-switching (MS-DSGE / MS-SBVAR) toolbox"))
+    (k => (k, "Markov-switching (MS-DSGE / MS-SBVAR) toolbox") for k in
+     ("markov_switching", "svar", "svar_identification", "svar_global_identification_check", "sbvar", "ms_sbvar_estimation", "ms_sbvar_simulation", "ms_sbvar_compute_mdd", "ms_sbvar_compute_probabilities",
+      "ms_sbvar_irf", "ms_sbvar_forecast", "ms_sbvar_variance_decomposition"))...)
 
 "One Dynare statement of the .mod file."
 function _exec_statement!(m::Model, st)
