@@ -124,7 +124,7 @@ end
 "`(contribution, names, figure)`: the total difference and the contribution of each variable in columns."
 function _plot_contributions(c::SemiRun, name::String, ds1::MDseries, ds0::MDseries)
     eqs = _ss_aslist(_ss_json(c)["model"])
-    any(e -> _ss_tag(e, "name") == name, eqs) || merr("There is no equation named as $name!")
+    any(e -> _ss_tag(e, "name") == name, eqs) || merr("There is no equation named as $(name)!")
     entry = _ss_by_tags(eqs, [name])[1]
     lhs, rhs = String(entry["lhs"]), String(entry["rhs"])
     words = unique!(String[w for w in split(rhs, r"log\(|diff\(|adl\(|exp\(|[-+*/^()]"; keepempty=false) if !_ss_allpunct(w)])

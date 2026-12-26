@@ -75,13 +75,14 @@ end
     ref = JDyn.mat_read(joinpath(SM, "contrib.mat"))["x"]
     text = read(joinpath(SM, "contrib.mod"), String)
     d = mktempdir(); f = joinpath(d, "contrib.mod"); write(f, text)
-    ws = with_logger(() -> dynare(f; plots=true), NullLogger())
+    # the equation has a parameter called b, which Dynare overwrites (contributions-parameter-names): its numbers need the bug
+    ws = with_logger(() -> dynare(f; plots=true, replicate_dynare_bugs=true), NullLogger())
     svg = read(joinpath(d, "contrib", "graphs", "contrib_contributions_ffr.svg"), String)
     @test occursin("Decomposition of ffr", svg) && all(v -> occursin(v, svg), ("cpi", "e1", "unrate"))
     t = 1:12
     ds1 = JDyn.dseries(hcat(cos.(t * 0.7), sin.(t * 1.3), 3 .+ cos.(t * 2.1), 0.1 * sin.(t)), "2000Q1", ["ffr", "unrate", "cpi", "e1"])
     ds0 = JDyn.dseries(hcat(zeros(12), fill(0.1, 12), 2 .+ 0.01 * t, zeros(12)), "2000Q1", ["ffr", "unrate", "cpi", "e1"])
-    r = JDyn.plot_contributions(ws, "ffr", ds1, ds0)
+    r = with_logger(() -> JDyn.plot_contributions(ws, "ffr", ds1, ds0), NullLogger())
     @test r.names == ["cpi", "e1", "ffr", "unrate"]
     C = r.contribution[:, 2:end]
     same(a, b) = all(i -> isequal(a[i], b[i]) || abs(a[i] - b[i]) < 1e-13, eachindex(a))
@@ -89,7 +90,9 @@ end
     bars = filter(c -> c.kind == :bar, r.figure.panels[1].curves)
     @test [c.label for c in bars] == r.names && same(bars[1].y, C[:, 1])
     write(f, replace(text, "verbatim;" => "options_.nograph = true;\nverbatim;"; count=1)); rm(joinpath(d, "contrib"); recursive=true)
-    with_logger(() -> dynare(f; plots=true), NullLogger())
+    ws = with_logger(() -> dynare(f; plots=true), NullLogger())
+    good = with_logger(() -> JDyn.plot_contributions(ws, "ffr", ds1, ds0), NullLogger())
+    @test same(good.contribution[:, 2:4], C[:, 1:3]) && same(good.contribution[4:end, 5], [-0.3 * (sin(1.3 * (i - 2)) - 0.1) for i in 4:12])
     @test !isdir(joinpath(d, "contrib", "graphs"))
 end
 
@@ -274,26 +277,30 @@ end
     @test_throws "no equations selected" setting(() -> sm_gibbs(600; eqtags=["nothere"], model_name="bad"), SYSTEM, false)
     _, ids = setting(() -> sm_gibbs(600; eqtags=["e5", "e1"], model_name="new"), SYSTEM, false)
     @test "surgibbs-tags-ignored" in ids
-    five(extra...) = (ws = sm_workspace(SM_SYSTEM * "options_.noprint = true;\n");
-        _, ids = setting(() -> JDyn.surgibbs(ws, YSXU, ["a", "b", "m"], zeros(3), Matrix(1.0I, 3, 3), 50; extra...), ws, false);
-        @test ("surgibbs-five-arguments" in ids) == isempty(extra); ws.oo_.surgibbs.surgibbs_model_number_1.betadraws)
+    function five(; extra...)
+        ws = sm_workspace(SM_SYSTEM * "options_.noprint = true;\n")
+        _, ids = setting(() -> JDyn.surgibbs(ws, YSXU, ["a", "b", "m"], zeros(3), Matrix(1.0I, 3, 3), 50; extra...), ws, false)
+        @test ("surgibbs-five-arguments" in ids) == isempty(extra)
+        ws.oo_.surgibbs.surgibbs_model_number_1.betadraws
+    end
     @test size(five()) == (50, 3) && five() == five(discarddraws=0, thin=1)
     @test_throws "'thin' undefined" setting(() -> JDyn.surgibbs(SYSTEM, YSXU, ["a", "b", "m"], zeros(3), Matrix(1.0I, 3, 3), 50), SYSTEM, true)
 end
 
 @testset "gibbs-density-unsorted" begin
-    function gap(replicate)                                # to the kernel sum with Silverman's bandwidth, no draw repeated
+    # to the kernel sum with Silverman's bandwidth, no draw repeated; kernel_density_estimate.m puts the draws on a grid of 512 steps, the abscissa has 511
+    function gap(replicate)
         _, ids = setting(() -> JDyn.olsgibbs(SYSTEM, YSXU, "e5", [0.0], 100.0, 1.0, 4, 4000; model_name="d"), SYSTEM, replicate)
         @test "gibbs-density-unsorted" in ids
         o = SYSTEM.oo_.olsgibbs.d
         x, f = eachcol(o.posterior.density.m)
         b = o.draws[:, 1]
         h = (4 / (3 * length(b)))^0.2 * Statistics.std(b)
-        direct = [sum(exp(-((t - v) / h)^2 / 2) for v in b) / (length(b) * h * sqrt(2pi)) for t in x]
+        direct = [sum(exp(-((t - v) / h)^2 / 2) for v in b) / (length(b) * h * sqrt(2pi)) for t in x[1] .+ (0:511) .* ((x[end] - x[1]) / 512)]
         maximum(abs, f .- direct) / maximum(direct)
     end
     @test gap(true) > 0.05
-    @test gap(false) < 0.01
+    @test gap(false) < 0.003
 end
 
 @testset "contributions-parameter-names, contributions-lead-message" begin
@@ -346,8 +353,11 @@ end
     write(joinpath(f, "model.inc"), "[name='eq:x', foo='bar']\nx = a*x(-1) + e_x;\n\n[name='eq_y', foo='bar']\ny = a*y(-1) + e_y;\n\n[foo='bar']\nz = a*z(-1);\n")
     write(joinpath(f, "endogenous.inc"), "var\n\tx\n\ty\n\tz;")
     write(joinpath(f, "exogenous.inc"), "varexo\n\te_x\n\te_y;")
-    tags(rep) = ((_, ids) = setting(() -> JDyn.aggregate(MODEL, "out.mod", ["f1"]), MODEL, rep); @test ids == ["aggregate-loses-tags"];
-                 filter(startswith("["), strip.(readlines(joinpath(MODEL.model.mod_dir, "out.mod")))))
+    function tags(rep)
+        _, ids = setting(() -> JDyn.aggregate(MODEL, "out.mod", ["f1"]), MODEL, rep)
+        @test ids == ["aggregate-loses-tags"]
+        filter(startswith("["), strip.(readlines(joinpath(MODEL.model.mod_dir, "out.mod"))))
+    end
     @test tags(true) == ["[name='x']", "[name='y', foo='bar']", "[name='z']"]                 # what Octave 8.4 writes
     @test tags(false) == ["[name='x', foo='bar']", "[name='y', foo='bar']", "[name='z', foo='bar']"]
 end
@@ -386,8 +396,9 @@ end
     @test vec(r.vars["beta"]) ≈ SX[1:TT, 1:2] \ SY[1:TT] && r.vars["p"][1:2] == vec(r.vars["beta"]) && "yfit" in r.vars["out"].name
     write(joinpath(d, "sys.mod"), SM_SYSTEM * "create_sur_report();\n")
     e = try; with_logger(() -> dynare(joinpath(d, "sys.mod")), NullLogger()); catch e; e; end
-    @test e isa Exception && occursin("reporting toolbox", sprint(showerror, e))
+    @test e isa Exception && occursin("create_sur_report is not supported: Dynare's reporting package", sprint(showerror, e))
     # a file that is only read (JDyn.load) estimates, but writes no files
+    d = mktempdir()
     write(joinpath(d, "sys.mod"), SM_SYSTEM * "verbatim;\nds = dseries([1 2 3 4; 2 1 3 5; 4 1 2 2; 3 3 1 4], dates('2000Q1'), {'y';'s';'x';'u'});\ndyn_ols(ds, {}, {'e5'});\nend;\n")
     m = with_logger(() -> JDyn.load(joinpath(d, "sys.mod")), NullLogger())
     @test m.params[3] ≈ [3.0, 3.0, 2.0] \ [1.0, 1.0, 3.0] && !isdir(joinpath(d, "sys", "model", "ols"))

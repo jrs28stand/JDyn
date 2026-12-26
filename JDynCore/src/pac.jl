@@ -1142,22 +1142,24 @@ function _hvectors(params, H::Matrix{Float64}, auxtype, kind, id)
     A1 = _polyval(A, 1.0); Ab = _polyval(A, beta)
     m = length(alpha); n = size(H, 1)
     tmp = Matrix{Float64}(LinearAlgebra.I, n * m, n * m) - kron(G, transpose(H))
-    em = _iota(m, m)
-    rhs = kron(em, _iota(n, id))
+    em = reshape(_iota(m, m), m, 1)
+    rhs = reshape(kron(vec(em), _iota(n, id)), n * m, 1)
     Imm = Matrix{Float64}(LinearAlgebra.I, m, m)
+    # In Octave mode every solve, inverse and product is Octave's
+    x = _ss_solve(tmp, rhs)
     local h
     if kind == "ll"
-        h = A1 * Ab * (kron(em, H)' * (tmp \ rhs))
+        h = A1 * Ab * _ss_mul(kron(em, H), x; ta=true)
     elseif kind == "dd"
-        h = A1 * Ab * (kron(em' * inv(Imm - G), H') * (tmp \ rhs))
+        h = A1 * Ab * _ss_mul(kron(_ss_mul(em, _ss_inv(Imm - G); ta=true), Matrix{Float64}(H')), x)
     elseif kind == "dl"
-        h = A1 * Ab * (kron(em' * inv(Imm - G), (H' - Matrix{Float64}(LinearAlgebra.I, size(H, 1), size(H, 1)))) * (tmp \ rhs))
+        h = A1 * Ab * _ss_mul(kron(_ss_mul(em, _ss_inv(Imm - G); ta=true), H' - Matrix{Float64}(LinearAlgebra.I, n, n)), x)
     else
         merr("Unknown kind value in PAC model.")
     end
     lrcp = NaN
     if kind != "ll"
-        d = A1 * Ab * (em' * inv((Imm - G) * (Imm - G)) * em)
+        d = A1 * Ab * _ss_mul(_ss_mul(em, _ss_inv(_ss_mul(Imm - G, Imm - G)); ta=true), em)[1]
         lrcp = 1 - sum(params[2:end-1]) - d
     end
     vec(h), lrcp

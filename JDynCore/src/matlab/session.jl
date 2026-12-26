@@ -884,6 +884,7 @@ so that a string or comment that mentions one does not matter. The Dynare statem
 """
 const TOOLBOX_CALLS = Tuple{Regex,String,String}[
     (r"(?<![\w.])report\s*\(", "report", "reporting package (the report class)"),
+    (r"(?<![\w.])create_sur_report\b", "create_sur_report", "reporting package (its table of the SUR estimates; the estimates are in oo_.sur and M_.params)"),
     (r"(?<![\w.])bgp\.write\b", "bgp.write", "balanced growth path package (+bgp)")]
 function toolbox_call(text)
     text isa AbstractString || return nothing
