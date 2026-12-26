@@ -32,9 +32,8 @@ function _posterior_stage!(ws, m::Model, est::Estimation, mc::MCMCResult, vl)
     fsa = Int[Int(x) for x in _fsa(ws)]
     smo, fv = _optb(ws, "smoother", false), _optb(ws, "filtered_vars", false)
     wants_stats = smo || fv || !isempty(fsa)          # (smoother options are not part of the Estimation object)
-    wants_stats && (_optb(ws, "filter_covariance", false) || _optb(ws, "smoothed_state_uncertainty", false)) &&
-        throw(EstimationError("posterior distributions of filter_covariance / smoothed_state_uncertainty are not implemented"))
     nf = Int(get(o, "forecast", 0))
+    nf > 0 && _optb(ws, "filter_covariance", false) && (wants_stats = true)         # the smoother runs for the forecasts and stores the covariances
     isempty(m.occbin_constraints) || ((flag("bayesian_irf") || flag("moments_varendo") || wants_stats || nf > 0) &&
         throw(EstimationError("posterior IRFs, moments, smoothers and forecasts with OccBin are not supported")))
     # PosteriorIRF.m, compute_moments_varendo.m and the posterior smoothers all take the list of dynare_estimation.m (options_.varlist):
@@ -74,7 +73,8 @@ function _posterior_stage!(ws, m::Model, est::Estimation, mc::MCMCResult, vl)
         P, lpd = posterior_draws(est, mc; sub_draws=nothing, drop=mc.drop, rng=dynare_rng(m))
         if wants_stats
             Base.invokelatest(_gsa_store_posterior_files, ws, est, Matrix{Float64}(P), lpd)     # read by sensitivity(ppost = 1)
-            pss = posterior_smoother_statistics(est; params=P, var_list=isempty(vls) ? nothing : vls, smoother=smo, filtered_vars=fv, filter_step_ahead=fsa, sk...)
+            pss = posterior_smoother_statistics(est; params=P, var_list=isempty(vls) ? nothing : vls, smoother=smo, filtered_vars=fv, filter_step_ahead=fsa,
+                                                filter_covariance=_optb(ws, "filter_covariance", false), smoothed_state_uncertainty=_optb(ws, "smoothed_state_uncertainty", false), sk...)
             store_smoother_statistics!(oo, pss)
             _fig_est!(ws, :series, est; stats=pss)  # src/plots_hooks.jl
         end

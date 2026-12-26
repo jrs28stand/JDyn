@@ -48,6 +48,16 @@ function quantile_r5(x::AbstractVector, p::Real)
     (1 - pr) * xs[i] + pr * xs[i+1]
 end
 
+"`quantile_r5` of a sorted vector without NaN."
+function _sorted_quantile_r5(xs::Vector{Float64}, p::Float64)
+    n = length(xs)
+    n == 1 && return xs[1]
+    q = p * n + 0.5
+    i = clamp(floor(Int, q), 1, n - 1)
+    pr = clamp(q - i, 0.0, 1.0)
+    (1 - pr) * xs[i] + pr * xs[i+1]
+end
+
 _norminv(p) = -sqrt(2.0) * SpecialFunctions.erfcinv(2.0 * p)
 _iround(x) = Int(_mround(Float64(x)))                                  # MATLAB round (half away from zero)
 

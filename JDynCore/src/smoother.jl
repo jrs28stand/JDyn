@@ -1516,8 +1516,8 @@ variables from it. The restricted block equals the smoother over all variables (
 static variables that depend on the current state and shocks only (`y = C a + D e`; Dynare's own test checks the equality to 1e-12).
 What the reconstruction leaves different, and what this reproduces: the smoothed period-0 state of every static variable is zero, and the
 variables that depend on the lagged state beyond the restricted one (`|C T - Tstar| > 1e-12`) get no rows or columns in the covariances.
-Cases whose reconstruction is not ported (a diffuse phase, `filter_decomposition`, `heteroskedastic_filter`) with static variables outside the
-restricted state space are refused. With correlated measurement errors and the univariate smoother (which adds the errors to the state) Dynare
+After a diffuse phase two more things differ (`_redux_after_diffuse!`). `filter_decomposition`, `heteroskedastic_filter` and a diffuse phase
+with correlated measurement errors are refused when static variables lie outside the restricted state space. With correlated measurement errors and the univariate smoother (which adds the errors to the state) Dynare
 stops, because alphahat0 and state_uncertainty0 keep the error states (`smoother-uncertainty-corr-me`); the reconstruction is that of the
 multivariate smoother.
 """
@@ -1530,12 +1530,12 @@ function _apply_redux!(m::Model, res::SmootherResult, mf, opts)
     static = setdiff(1:n, iv)
     isempty(static) && return res                # the restricted state space is the whole state vector
     why = nothing
-    if res.diffuse_periods > 0
-        why = "a diffuse phase (the reconstruction of the diffuse periods)"
-    elseif _flag(_unwrap1(opts["filter_decomposition"]))
+    if _flag(_unwrap1(opts["filter_decomposition"]))
         why = "filter_decomposition"
     elseif _flag(_unwrap1(opts["heteroskedastic_filter"]))
-        why = "heteroskedastic_filter"
+        why = "heteroskedastic_filter"             # Dynare 7.2 is wrong there in three places (pydyn, docs/OPTIONS_REFUSED.md)
+    elseif res.diffuse_periods > 0 && any(abs(res.me_cov[i, j]) >= 1e-14 for i in axes(res.me_cov, 1), j in axes(res.me_cov, 2) if i != j)
+        why = "a diffuse phase and correlated measurement errors"
     end
     why === nothing || throw(SmootherError("smoother_redux with $why and static variables outside the restricted state space is not supported (Dynare's reconstruction of that case is not ported)"))
     Gd = res.G[ov, ov]
@@ -1567,6 +1567,50 @@ function _apply_redux!(m::Model, res::SmootherResult, mf, opts)
             kv = copy(res.FilteredVariablesKStepAheadVariances); kv[:, lag, :, :] .= 0.0; kv[:, :, lag, :] .= 0.0
             res.FilteredVariablesKStepAheadVariances = kv
         end
+    end
+    if res.diffuse_periods > 0
+        Hd = res.H[ov, :]
+        now = static[.!ilagged]
+        _redux_after_diffuse!(res, ov[iv], ov[now], lag, C[.!ilagged, :], Hd[iv, :], Hd[now, :])
+    end
+    res
+end
+
+"""
+The fields of DsgeSmoother.m's reconstruction that differ from the smoother over all variables after a diffuse phase (port of pydyn's
+`_redux_after_diffuse`): in the diffuse periods the updated shocks are not computed, so the updated static variables are `C a(t|t)` alone (zero, in
+deviations, for the lagged ones, one period longer); the covariances of the static variables are rebuilt from the restricted block. `rest`, `now`,
+`lag`: declaration indices of the restricted variables and of the static ones that the current (`C`, `Rstar`) or the lagged state determines.
+"""
+function _redux_after_diffuse!(res::SmootherResult, rest, now, lag, C, R, Rstar)
+    names, d, T = res.endo_names, res.diffuse_periods, size(res.updated, 1)
+    new = copy(res.updated)
+    new[1:d, now] = new[1:d, rest] * C'
+    new[1:min(d + 1, T), lag] .= 0.0
+    for i in vcat(now, lag)
+        res.UpdatedVariables[names[i]] = res.UpdatedVariables[names[i]] .+ (new[:, i] .- res.updated[:, i])
+    end
+    res.updated = new
+    D, Q = Rstar - C * R, res.Sigma_e
+    CRQD = C * R * Q * D'
+    DQD, DQR = D * Q * D' + CRQD + CRQD', D * Q * R'
+    function rebuild!(P)                             # P: (n, n) of one period, the restricted block in place
+        Prr = P[rest, rest]
+        P[now, now] = C * Prr * C' + DQD
+        P[now, rest] = C * Prr + DQR
+        P[rest, now] = P[now, rest]'
+    end
+    if res.Variance !== nothing
+        V = copy(res.Variance)
+        foreach(t -> rebuild!(view(V, :, :, t)), axes(V, 3))
+        res.Variance = V
+    end
+    if res.FilteredVariablesKStepAheadVariances !== nothing
+        kv = copy(res.FilteredVariablesKStepAheadVariances)
+        for (j, k) in enumerate(res.filter_step_ahead), t in k+1:T+k
+            rebuild!(view(kv, j, :, :, t))
+        end
+        res.FilteredVariablesKStepAheadVariances = kv
     end
     res
 end
