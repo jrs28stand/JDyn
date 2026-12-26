@@ -10,7 +10,7 @@ References: test/ref_options (pydyn's cases, Octave's numbers in octave.json); t
 | 4 bands of filter_covariance, smoothed_state_uncertainty | code written, not yet run |
 | 5 smoother_redux | correlated measurement errors work (1.4e-12); after a diffuse phase: code written, not yet run |
 | 6 kalman_algo=4 with correlated measurement errors, heteroskedastic | worked already (1.3e-16) |
-| 7 slice sampler | open |
+| 7 slice sampler | maximize, mode_files as a line: code written, not yet run |
 | 8 forecast varexo_det loglinear | JDyn gives NaN / wrong bands (q_xdlog, q_xdl1); open. Throw sites of the posterior stage: open |
 | 9 unknown names | open |
 | 10 dataset, particle, mh lines | open |

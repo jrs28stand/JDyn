@@ -302,6 +302,11 @@ function sample_mcmc(est::Estimation; method=nothing, replic=nothing, nblocks=no
             modes_list = opts["mode"]
         end
         multimodal = modes_list !== nothing
+        if istates !== nothing && multimodal && istates.rotated_draws
+            # slice_sampler.m draws the states with rotated_slice_sampler and keeps sampler_options.mode, so the directions are those between the
+            # modes and not the states' own: Octave stops
+            throw(EstimationError("slice: draw_init_state_with_rotated_slice with modes is refused: Dynare 7.2 moves along the differences between the modes there and stops"))
+        end
         multimodal && (opts["rotated"] = 1.0)
         with_mode = _est_flag(opts["slice_initialize_with_mode"]) && previous === nothing
         if with_mode && mode === nothing && cov === nothing
@@ -457,6 +462,21 @@ function sample_mcmc(est::Estimation; method=nothing, replic=nothing, nblocks=no
     # each hold the states at their end: src/mh_session.jl); a vector for all chains or one vector per chain
     snaps = snapshots === nothing ? nothing : (eltype(snapshots) <: Integer ? [Int.(snapshots) for _ in 1:nblocks] : [Int.(s) for s in snapshots])
     snapshot_states = snaps === nothing ? nothing : [ChainSeeds[] for _ in 1:nblocks]
+    # (single assignments: run_chain captures them)
+    maximize_with = method == SLICE && _est_flag(opts["maximize"]) ? Int(opts["mode_compute"]) : 0
+    maximize_with in (0, 1, 2, 3, 4, 5, 7, 8, 9, 10, 101) ||
+        throw(EstimationError("slice: maximize with mode_compute=$maximize_with is not supported (supported: 1, 2, 3, 4, 5, 7, 8, 9, 10, 101)"))
+    istates !== nothing && maximize_with == 5 &&
+        throw(EstimationError("slice: maximize with mode_compute=5 (its default) and estimated initial states is not supported: give 'mode_compute',4 among the posterior_sampler_options"))
+    maximize_bounds = if maximize_with != 0 && _est_flag(opts["maximize_using_mh_bounds"])
+        # check_posterior_sampler_options.m: the search stays near the range of the stored draws
+        previous === nothing && throw(EstimationError("check_posterior_sampler_options:: the maximize_using_mh_bounds requires the load_mh_file option."))
+        let lo = vec(minimum(previous.draws; dims=(1, 2))), hi = vec(maximum(previous.draws; dims=(1, 2)))
+            (max.(min.(lo .* 0.99, lo .- 1e-6), 0.5 .* (lo .+ slb)), min.(max.(hi .* 1.01, hi .+ 1e-6), 0.5 .* (hi .+ sub)))
+        end
+    else
+        (slb, sub)
+    end
     function run_chain(j, est, logpost, rejpost)
         # nothing of a chain may be shared with the enclosing function: chains can run in several threads
         local r, x, lp, pdraw, a, ne, Vm, nev, nev2, nfe, center, par, lpp, ratio, qo, qn
@@ -466,7 +486,9 @@ function sample_mcmc(est::Estimation; method=nothing, replic=nothing, nblocks=no
         pdraw = () -> (kind == :octave ? prior_draw_dynare : prior_draw)(est.prior, mlb, mub, r)
         for t in 1:replic
             a = 1.0; ne = 1.0
-            if method == SLICE
+            if maximize_with != 0
+                x, lp = slice_maximize(est, x, maximize_bounds[1], maximize_bounds[2], (mlb, mub), maximize_with, r)
+            elseif method == SLICE
                 if _est_flag(opts["rotated"])
                     if modes_list !== nothing
                         Vm = multimodal_directions(x, modes_list, r)
