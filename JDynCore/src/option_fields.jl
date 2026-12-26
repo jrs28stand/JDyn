@@ -142,6 +142,65 @@ function classify_option_field(path::AbstractString)
     (:unknown, "neither Dynare 7.2 nor JDyn knows this field")
 end
 
+# ------------------------------------------------------------------ names given from Julia
+"How alike two names are: 1 less the edit distance over the longer length (without regard to case)."
+function _name_likeness(a::AbstractString, b::AbstractString)
+    x, y = collect(lowercase(a)), collect(lowercase(b))
+    (isempty(x) || isempty(y)) && return 0.0
+    d = collect(0:length(y))
+    for i in eachindex(x)
+        last, d[1] = d[1], i
+        for j in eachindex(y)
+            last, d[j+1] = d[j+1], min(d[j+1] + 1, d[j] + 1, last + (x[i] != y[j]))
+        end
+    end
+    1 - d[end] / max(length(x), length(y))
+end
+
+"The names of `known` that look like `name`, the best first (three at most)."
+function similar_names(name::AbstractString, known)
+    s = [(_name_likeness(name, k), k) for k in known]
+    String[k for (v, k) in sort!(filter!(p -> p[1] >= 0.6, s); by=p -> (-p[1], p[2]))[1:min(3, end)]]
+end
+
+"""
+    check_names(given, known, what; error=ArgumentError, hint="")
+
+Throws `error` for the names in `given` that are not in `known`, with the known names that look like them: for the options a Julia caller
+passes, where a misspelt name must not pass silently (port of pydyn's `options.check_names`).
+"""
+function check_names(given, known, what::AbstractString; error=ArgumentError, hint::AbstractString="")
+    wrong = sort!(String[String(k) for k in given if !(String(k) in known)])
+    isempty(wrong) && return nothing
+    said = map(wrong) do k
+        near = similar_names(k, known)
+        "'$k'" * (isempty(near) ? "" : " (did you mean " * join(("'$x'" for x in near), " or ") * "?)")
+    end
+    throw(error("$what: unknown option$(length(wrong) > 1 ? "s" : "") $(join(said, ", "))" * (isempty(hint) ? "" : ". $hint")))
+end
+
+"Every name that a command of a workspace may write into `options_`: the options of Dynare's statements, its fields, and JDyn's own."
+function _command_option_names()
+    s = union(DYNARE_OPTION_FIELDS, _OPTION_PARENTS, _JDYN_FIELDS, keys(UNREAD_OPTION_FIELDS), _HONOURED_EST, _COSMETIC_EST, keys(_EST_DEFAULTS),
+              keys(_EST_ALIASES), _PARTICLE_KW, ("mh_nblocks", "optim", "gstep"))
+    foreach(v -> union!(s, v), values(GRAMMAR_OPTIONS))
+    s
+end
+"The keywords of a workspace's command: a name that neither Dynare nor JDyn knows is an error."
+function check_command_names(ws, given, what::AbstractString)
+    wrong = String[k for k in String.(collect(given)) if (c = classify_option_field(k)) !== nothing && c[1] === :unknown]
+    isempty(wrong) && return nothing
+    known = union(_command_option_names(), _live_option_names(ws.options_))
+    check_names(wrong, known, what)
+end
+function _live_option_names(s::MStruct, pre="", out=Set{String}())
+    for k in keys(s)
+        push!(out, pre * String(k))
+        s[k] isa MStruct && _live_option_names(s[k], pre * String(k) * ".", out)
+    end
+    out
+end
+
 _empty_field(v) = v isa Union{AbstractArray,AbstractString} ? isempty(v) : v isa Cell && isempty(v.items)
 
 "The value at `path` of a nested struct, or `missing`."

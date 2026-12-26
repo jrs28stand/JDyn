@@ -4,13 +4,13 @@ References: test/ref_options (pydyn's cases, Octave's numbers in octave.json); t
 
 | Item | State |
 |---|---|
-| 1 small settings, model_comparison | prior-mode start, harmonic tolerance, conditional_likelihood.order, no-effect fields equal to Octave; simpsa, hessian penalty, mh_init_scale not yet run |
+| 1 small settings, model_comparison | equal to Octave; simpsa, penalised Hessian, mh_init_scale (references in ref_options) still to run |
 | 2 seed line | worked already: seed_field_mh and seed_field_smc equal to Octave; global_stream now "no effect"; algo to check |
-| 3 dsge_var with prefilter / mode_compute=5 | code written, not yet run |
-| 4 bands of filter_covariance, smoothed_state_uncertainty | code written, not yet run |
-| 5 smoother_redux | correlated measurement errors work (1.4e-12); after a diffuse phase: code written, not yet run |
+| 3 dsge_var with prefilter / mode_compute=5 | done, 5e-14 |
+| 4 bands | FilterCovariance done; State_uncertainty to check with bandsme (b.mod has a true value of zero) |
+| 5 smoother_redux | done: ldif 3e-13, lme 1.4e-12 |
 | 6 kalman_algo=4 with correlated measurement errors, heteroskedastic | worked already (1.3e-16) |
 | 7 slice sampler | maximize, mode_files as a line: code written, not yet run |
-| 8 forecast varexo_det loglinear | JDyn gives NaN / wrong bands (q_xdlog, q_xdl1); open. Throw sites of the posterior stage: open |
-| 9 unknown names | open |
+| 8 | varexo_det with loglinear equal to Octave. Throw sites gone through against pydyn: prior_restrictions with estimated initial states, mode_compute=6 after another optimiser and from a mode file's Hessian, estimate() with smoother/forecast over the draws: code written, not yet run |
+| 9 unknown names | code written (check_names, option_fields.jl), not yet run |
 | 10 dataset, particle, mh lines | open |

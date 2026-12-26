@@ -296,7 +296,7 @@ function method_of_moments!(ws::DynareWorkspace; mom_method, plots=nothing, disp
             continue
         end
         f = get(_MOM_OPTION_FIELDS, k, k in honoured ? k : nothing)
-        f === nothing && throw(ArgumentError("method_of_moments has no option $k"))
+        f === nothing && check_names((k,), union(keys(_MOM_CHOICES), keys(_MOM_OPTION_FIELDS), honoured), "method_of_moments!")
         k == "bandpass_filter" && (opts["bandpass.indicator"] = true)
         k == "mh_tune_jscale" && (opts["mh_tune_jscale.status"] = v !== false; v isa Bool && continue)
         k == "no_posterior_kernel_density" && (v = !v)

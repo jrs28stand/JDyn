@@ -742,7 +742,7 @@ Dynare's `forecast` statement on a workspace: from the decision rule in `oo_.dr`
 """
 function forecast!(ws::DynareWorkspace, var_list=String[]; draws=nothing, me_draws=nothing, rng=nothing, plots=nothing, display=nothing, options...)
     m = _sync_model!(ws)
-    _take_options!(ws, options)
+    _take_options!(ws, options, "forecast!")
     rng === nothing && (rng = dynare_rng(ws))        # the workspace's stream: Octave's numbers under random=:octave
     oo = ws.oo_
     D = get(oo, "dr", nothing)
@@ -804,10 +804,7 @@ function conditional_forecast!(ws::DynareWorkspace; paths=nothing, draws=nothing
     rng === nothing && (rng = dynare_rng(ws))        # the workspace's stream (Octave's numbers under random=:octave)
     o = Dict{String,Any}(String(k) => v for (k, v) in options)
     haskey(o, "conf_sig") && (o["conditional_forecast.conf_sig"] = pop!(o, "conf_sig"))
-    for k in keys(o)
-        k in ("controlled_varexo", "periods", "replic", "conditional_forecast.conf_sig", "parameter_set") ||
-            throw(ModelError("conditional_forecast: unknown option $k"))
-    end
+    check_names(keys(o), ("controlled_varexo", "periods", "replic", "conditional_forecast.conf_sig", "parameter_set"), "conditional_forecast!"; error=ModelError)
     ocf = MStruct()                                            # options_cond_fcst_ (a fresh struct for each statement)
     for (k, v) in o
         _setpath!(ocf, k, k == "controlled_varexo" ? _cellcol(_symbol_names(v)) : _mval(v))

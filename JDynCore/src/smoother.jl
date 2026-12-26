@@ -103,8 +103,7 @@ function _resolve_options(m::Model, user::Dict{String,Any}; extra_kinds=())
                     !(k in ("init_state", "use_shock_groups", "max_nrows", "forecast", "save_realtime", "fast_realtime",
                             "type", "steadystate", "diff", "flip", "detail_plot", "realtime", "vintage", "init2shocks", "expand", "fig_name"))])
     isempty(dropped) || warn_once(m, "the smoother does not act on these options from the .mod file: " * join(dropped, ", "))
-    unknown = sort([k for k in keys(user) if !haskey(opts, k)])
-    isempty(unknown) || throw(SmootherError("unknown smoother option(s): $(join(unknown, ", "))"))
+    check_names(keys(user), keys(opts), "smoother"; error=SmootherError)
     for (k, v) in user
         (v !== nothing || k in ("nobs", "filter_step_ahead", "datafile", "qz_criterium", "varobs")) && (opts[k] = v)
     end

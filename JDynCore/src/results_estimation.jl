@@ -603,7 +603,7 @@ end
 function _estimation!(ws::DynareWorkspace, st, var_list, data, seed, options)
     m = _sync_model!(ws)
     O, oo = ws.options_, ws.oo_
-    _take_options!(ws, options)
+    _take_options!(ws, options, "estimation!")
     m.options["M_.dname"] = get(ws.state, :recursive_dname, _estimation_dirname(ws))
     ws.M_.dname = dname(m)
     if !haskey(ws.state, :recursive_dname)
@@ -761,8 +761,8 @@ function _estimation!(ws::DynareWorkspace, st, var_list, data, seed, options)
             t0 = time()
             from_file = o["mode_compute"] == 0
             x0m = est.x0
-            if !from_file && !isempty(mfile)       # mode_compute > 0: the mode file only supplies the starting values (check_mode_file.m)
-                x0m = match_mode_file(est, read_mode_file(m, mfile); mode_compute=o["mode_compute"])[1]
+            if !from_file && !isempty(mfile)       # mode_compute > 0: the starting values, and the Hessian mode_compute=6 starts from (check_mode_file.m)
+                x0m, o["initial_hessian"] = match_mode_file(est, read_mode_file(m, mfile); mode_compute=o["mode_compute"])
             end
             mode = from_file ? mode_from_file(est, mfile) : posterior_mode(est; x0=x0m, rng=dynare_rng(ws), replicate_dynare_bugs=_optb(ws, "replicate_dynare_bugs", false))
             runtime = time() - t0
@@ -1033,7 +1033,7 @@ function _calib_smoother!(ws::DynareWorkspace, st, var_list, options)
     delete!(m.options, "M_.dname")             # evaluate_smoother.m: dynare_estimation_init(var_list, M_.fname, ...) resets M_.dname
     ws.M_.dname = dname(m)
     O, oo = ws.options_, ws.oo_
-    _take_options!(ws, options)
+    _take_options!(ws, options, "calib_smoother!")
     logged_guess = _estimation_init_logged_ss!(ws)          # estimation-init-logged-steady-state (src/results.jl)
     if logged_guess
         try
