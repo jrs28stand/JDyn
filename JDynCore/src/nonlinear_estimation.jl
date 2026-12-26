@@ -132,8 +132,8 @@ function particle_options(raw::AbstractDict; replicate::Bool=false)
                                ("distribution_approximation", :distribution_approximation, "distribution_approximation"),
                                ("cpf_weights_method", :cpf_weights, "cpf_weights"))
         kw in kws && continue
-        on = sort([split(k, ".")[end] for (k, v) in raw if startswith(k, "particle.$group.") && _est_flag(_nl_unwrap1(v))])
-        isempty(on) || setfield!(po, field, String(on[end]))
+        any(k -> startswith(k, "particle.$group."), keys(raw)) || continue
+        setfield!(po, field, _particle_choice(raw, group, po.filter_algorithm))
     end
     for k in sort(collect(kws))
         v = _nl_unwrap1(raw[k])
@@ -172,6 +172,33 @@ function particle_options(raw::AbstractDict; replicate::Bool=false)
     end
     _check_particle_options(po)
     po
+end
+
+"""
+The method that Dynare's particle filters take from the switches `options_.particle.<group>.<method>` (the statement sets all of a group, a
+MATLAB line one of them; Dynare's defaults for the others): the first that is on, in the order in which the filter asks.
+"""
+function _particle_choice(raw::AbstractDict, group::AbstractString, filter::AbstractString)
+    defaults = ("systematic", "kitagawa", "unscented", "amisanotristani")
+    on(k) = (v = get(raw, "particle.$group.$k", nothing); v === nothing ? k in defaults : _est_flag(_nl_unwrap1(v)))
+    both(a, b) = on(a) && on(b) && throw(EstimationError("options_.particle.$group.$a and .$b are both on: Dynare 7.2 mixes the two there; switch one of them off"))
+    order = if group == "resampling.status"
+        ("systematic", "generic", "none")
+    elseif group == "resampling.method"
+        filter == "apf" && on("smooth") && return "smooth"
+        ("kitagawa", "stratified", "smooth", "residual", "multinomial")
+    elseif group == "cpf_weights_method"
+        filter == "cpf" && both("amisanotristani", "murrayjonesparslow")
+        ("amisanotristani", "murrayjonesparslow")
+    elseif group == "proposal_approximation" && filter != "gmf"
+        ("montecarlo", "cubature", "unscented")
+    else
+        group == "distribution_approximation" && filter == "gf" && (both("montecarlo", "cubature"); both("montecarlo", "unscented"))
+        ("cubature", "unscented", "montecarlo")
+    end
+    k = findfirst(on, order)
+    k === nothing && throw(EstimationError("options_.particle.$group: no method is switched on"))
+    order[k]
 end
 
 function _check_particle_options(po::ParticleOptions)

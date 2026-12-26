@@ -74,9 +74,7 @@ const _UNREAD_OPTIONS = (
     (:noeffect, "no particle filter of Dynare 7.2 reads it", "particle.mixture_measurement_shocks"),
     (:noeffect, "estimation(order=2 or 3) switches the particle filter on; the field alone selects nothing", "particle.status"),
     (:refused, "Dynare acts on it and JDyn does not read it",
-     "block bytecode dataset.file dataset.first_obs.freq " *
-     "dataset.first_obs.time dataset.last_obs.freq dataset.last_obs.time dataset.nobs dataset.series dataset.xls_range " *
-     "dataset.xls_sheet discretionary_policy endogenous_prior_restrictions.irf endogenous_prior_restrictions.moment " *
+     "block bytecode discretionary_policy " *
      "ep.accuracy.stochastic.order ep.replic_nbr ep.stochastic.method global_init_file " *
      "homotopy_from_initval_to_endval homotopy_values initial_period " *
      "initval_file irf_matching_file.path jacobian_flag jacobian_tolerance " *
@@ -91,7 +89,7 @@ const _UNREAD_OPTIONS = (
      "prior_restrictions.status ramsey_policy shock_decomp.forecast_params simul.first_simulation_period.freq " *
      "simul.first_simulation_period.time simul.incomplete_lu.udiag simul.last_simulation_period.freq " *
      "simul.last_simulation_period.time smc_posterior_mode_estimation smpl solve_randomize_initial_guess " *
-     "steady.incomplete_lu.udiag steadystate_flag trend_coeffs use_calibration_initialization varobs_id"),
+     "steady.incomplete_lu.udiag steadystate_flag trend_coeffs varobs_id"),
     (:refused, "no key of optim=(...) sets it and JDyn's optimiser does not read it",
      "cmaes.Resume saopt.maximizer_indicator solveopt.minimizer_indicator"),
     (:display, "log and state files of the optimiser only", "cmaes.LogModulo cmaes.LogTime cmaes.SaveVariables cmaes.WarnOnEqualFunctionValues"),
@@ -99,14 +97,8 @@ const _UNREAD_OPTIONS = (
     (:noeffect, "Dynare 7.2 never uses what a MATLAB line writes there: it reads it nowhere or sets it itself first",
      "number_of_observed_variables obs_nbr trunc"),
     (:display, "figures only", "mh_autocorrelation_function_size"),
-    (:refused, "a particle filter setting that JDyn takes from the estimation statement only",
-     "particle.algorithm particle.approximation_method particle.cpf_weights_method.amisanotristani " *
-     "particle.cpf_weights_method.murrayjonesparslow particle.distribution_approximation.cubature " *
-     "particle.distribution_approximation.montecarlo particle.distribution_approximation.unscented " *
-     "particle.proposal_approximation.cubature particle.proposal_approximation.montecarlo " *
-     "particle.proposal_approximation.unscented particle.resampling.method.kitagawa particle.resampling.method.smooth " *
-     "particle.resampling.method.stratified particle.resampling.number_of_partitions particle.resampling.status.generic " *
-     "particle.resampling.status.none particle.resampling.status.systematic particle.smolyak_accuracy"),
+    (:noeffect, "no particle filter of Dynare 7.2 reads it, or check_particle_filter_options.m sets it itself",
+     "particle.algorithm particle.approximation_method particle.resampling.number_of_partitions particle.smolyak_accuracy"),
     (:refused, "identification takes its settings from the command's options",
      "options_ident options_ident.ar options_ident.load_ident_files options_ident.useautocorr"),
     (:noeffect, "only the OccBin particle filter reads it, and occbin.filter.particle.status (which JDyn refuses) switches that on",
@@ -234,6 +226,7 @@ function check_option_fields(m, name::AbstractString, v, before::MStruct, defaul
         field = join(path, '.')
         found = classify_option_field(field)
         # a number or a name written over a struct of settings (options_.particle.resampling.status = 'systematic') replaces none of them
+        field in ("dataset.first_obs", "dataset.last_obs") && continue              # a dates object, read by _apply_dataset!
         found === nothing && field in _OPTION_PARENTS && !(field in DYNARE_OPTION_FIELDS) && !(x isa MStruct) && !_empty_field(x) &&
             !_toolbox_field(field) && (found = (:noeffect, "JDyn reads the fields under it, which this assignment does not set"))
         found === nothing && continue

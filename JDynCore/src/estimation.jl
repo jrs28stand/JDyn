@@ -644,7 +644,7 @@ const _HONOURED_EST = Set(["first_period", "datafile", "xls_sheet", "xls_range",
     "dr_logarithmic_reduction_maxiter",
     "skewed_kalman.prune_tol", "skewed_kalman.mvnlogcdf", "skewed_kalman.rank_deficiency_transform",      # kalman_algo=5 (src/skewed_kalman.jl)
     "analytic_Hessian", "conditional_likelihood.order", "initialize_estimated_parameters_with_the_prior_mode",
-    "marginal_data_density.harmonic_mean.tolerance", "hessian.use_penalized_objective", "mh_init_scale"])
+    "marginal_data_density.harmonic_mean.tolerance", "hessian.use_penalized_objective", "mh_init_scale", "use_calibration_initialization"])
 # preprocessor option names -> the names used here
 const _EST_ALIASES = Dict("conditional_likelihood.status" => "conditional_likelihood", "posterior_sampler_options.posterior_sampling_method" => "posterior_sampling_method",
     "posterior_sampler_options.sampling_opt" => "posterior_sampler_options", "MCMC_jumping_covariance" => "mcmc_jumping_covariance",
@@ -1077,6 +1077,7 @@ function _setup_parameters!(est::Estimation)
     end
     has_params || throw(EstimationError("the model has no estimated_params block"))
     entries, use_calibration = _estimated_entries(m)
+    use_calibration |= _est_flag(_unwrap1(get(est.options, "use_calibration_initialization", false)))       # the block option or the options_ line
     isempty(entries) && throw(EstimationError("the estimated_params block is empty"))
     vx, vn, cx, cn, sx, p = Any[], Any[], Any[], Any[], Any[], Any[]
     for e in entries

@@ -1827,6 +1827,7 @@ function _apply_matlab_options!(ws)
         # honoured or refused, never ignored (src/option_fields.jl); only what the file's lines wrote under dynare()
         k in asg && get(ws.model.cache, :dynare_driver, false) === true &&
             check_option_fields(ws.model, k, v, ws.options_, ws.model.session.host.options.base)
+        k == "dataset" && k in asg && _dataset_line!(ws, v)
         if v isa MStruct && get(ws.options_, k, nothing) isa MStruct
             _merge_struct!(ws.options_[k], v)
         else
