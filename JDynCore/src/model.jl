@@ -900,6 +900,9 @@ function _read_modfile_json_text(path)
     text = replace(text, r"\\(.)" => m -> (m[2] in "\"\\/bfnrtu") ? m : "\\\\" * m[2:2])
     text = replace(text, r"(\"period2\"\s*:\s*\"[^\"\n]*\")\"" => s"\1")
     text = replace(text, r"(\"period2\"\s*:\s*-?\d+)\"" => s"\1")            # shock_paths with integer periods
+    # model_comparison: one object with a repeated "name" and "prior" for all the models
+    text = replace(text, r"\"filename_list\":\s*\{([^{}]*)\}" => t -> "\"filename_list\": [" * join(("{" * mt[1] * ", " * mt[2] * "}"
+        for mt in eachmatch(r"(\"name\":\s*\"[^\"\n]*\"),?\s*(\"prior\":\s*\"[^\"\n]*\")", t)), ", ") * "]")
     text = replace(text, r"(\"name\":\s*\"[^\"\n]*\")(\"prior\":)" => s"\1, \2")
     text = replace(text, r"(\"exo\d\":\s*)([A-Za-z_]\w*\")" => s"\1\"\2")
     text = replace(text, r"(\"[\w.]*colormap\":\s*)([A-Za-z_]\w*)(?=\s*[,}])" => s"\1\"\2\"")
@@ -1394,7 +1397,7 @@ function _exec_statement!(m::Model, st)
     elseif kind == "prior_posterior_function"
         # prior_function / posterior_function run where they stand under dynare() (src/estimation_internals.jl); the plain Model API cannot
         (m.session !== nothing && m.session.on_command !== nothing) || push!(m.unhandled_statements, kind)
-    elseif kind in ("bvar_density", "bvar_forecast", "bvar_irf")
+    elseif kind in ("bvar_density", "bvar_forecast", "bvar_irf", "model_comparison")
         # run where it stands by dynare() (src/bvar.jl); the plain Model API cannot
         (m.session !== nothing && m.session.on_command !== nothing) || push!(m.unhandled_statements, kind)
     elseif haskey(TOOLBOX_STATEMENTS, kind)

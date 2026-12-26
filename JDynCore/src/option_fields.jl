@@ -70,20 +70,19 @@ const _UNREAD_OPTIONS = (
      "minimal_solving_period noconstant nonlinear_filter number_of_grid_points_for_kde occbin.solver.solve_tolx one_step.gradient " *
      "one_step.hessian one_step.outer_product optimizer_vec risky_steadystate rwgmh.init_scale rwgmh.scale_chain " *
      "rwgmh.scale_shock timeless variance_correction_factor vector_output"),
-    (:noeffect, "Dynare 7.2 chooses it itself wherever it computes a Hessian", "analytic_Hessian"),
     (:noeffect, "solvopt reads it for constraints given as functions only, which Dynare never passes", "solveopt.TolXConstraint"),
     (:noeffect, "no particle filter of Dynare 7.2 reads it", "particle.mixture_measurement_shocks"),
     (:noeffect, "estimation(order=2 or 3) switches the particle filter on; the field alone selects nothing", "particle.status"),
     (:refused, "Dynare acts on it and JDyn does not read it",
-     "DynareRandomStreams.global_stream block bytecode conditional_likelihood.order dataset.file dataset.first_obs.freq " *
+     "block bytecode dataset.file dataset.first_obs.freq " *
      "dataset.first_obs.time dataset.last_obs.freq dataset.last_obs.time dataset.nobs dataset.series dataset.xls_range " *
      "dataset.xls_sheet discretionary_policy endogenous_prior_restrictions.irf endogenous_prior_restrictions.moment " *
-     "ep.accuracy.stochastic.order ep.replic_nbr ep.stochastic.method global_init_file hessian.use_penalized_objective " *
+     "ep.accuracy.stochastic.order ep.replic_nbr ep.stochastic.method global_init_file " *
      "homotopy_from_initval_to_endval homotopy_values initial_period " *
-     "initialize_estimated_parameters_with_the_prior_mode initval_file irf_matching_file.path jacobian_flag jacobian_tolerance " *
-     "likelihood_base_value lmmcp.lb lmmcp.ub marginal_data_density.harmonic_mean.tolerance mc_marginal_density mcppath.A " *
-     "mcppath.b mcppath.lb mcppath.mu0 mcppath.t mcppath.ub mh_autocorrelation_function_size mh_init_scale nk " *
-     "number_of_observed_variables obs_nbr occbin.filter.guess_regime occbin.likelihood.piecewise_only " *
+     "initval_file irf_matching_file.path jacobian_flag jacobian_tolerance " *
+     "likelihood_base_value lmmcp.lb lmmcp.ub mcppath.A " *
+     "mcppath.b mcppath.lb mcppath.mu0 mcppath.t mcppath.ub nk " *
+     "occbin.filter.guess_regime occbin.likelihood.piecewise_only " *
      "occbin.likelihood.status occbin.shock_decomp.i_var occbin.simul.irfshock " *
      "occbin.smoother.linear_smoother occbin.smoother.store_results plot_shock_decomp.endo_names " *
      "plot_shock_decomp.endo_names_tex plot_shock_decomp.expand plot_shock_decomp.filepath plot_shock_decomp.init_cond_decomp " *
@@ -92,11 +91,14 @@ const _UNREAD_OPTIONS = (
      "prior_restrictions.status ramsey_policy shock_decomp.forecast_params simul.first_simulation_period.freq " *
      "simul.first_simulation_period.time simul.incomplete_lu.udiag simul.last_simulation_period.freq " *
      "simul.last_simulation_period.time smc_posterior_mode_estimation smpl solve_randomize_initial_guess " *
-     "steady.incomplete_lu.udiag steadystate_flag trend_coeffs trunc use_calibration_initialization varobs_id"),
+     "steady.incomplete_lu.udiag steadystate_flag trend_coeffs use_calibration_initialization varobs_id"),
     (:refused, "no key of optim=(...) sets it and JDyn's optimiser does not read it",
-     "cmaes.LogModulo cmaes.LogTime cmaes.Resume cmaes.SaveVariables cmaes.WarnOnEqualFunctionValues saopt.maximizer_indicator " *
-     "simpsa.COOL_RATE simpsa.INITIAL_ACCEPTANCE_RATIO simpsa.MAX_ITER_TEMP simpsa.MAX_ITER_TEMP_FIRST simpsa.MAX_ITER_TEMP_LAST " *
-     "simpsa.MAX_TIME simpsa.MIN_COOLING_FACTOR solveopt.minimizer_indicator"),
+     "cmaes.Resume saopt.maximizer_indicator solveopt.minimizer_indicator"),
+    (:display, "log and state files of the optimiser only", "cmaes.LogModulo cmaes.LogTime cmaes.SaveVariables cmaes.WarnOnEqualFunctionValues"),
+    (:noeffect, "under Octave Dynare leaves it empty and nothing reads it", "DynareRandomStreams.global_stream"),
+    (:noeffect, "Dynare 7.2 never uses what a MATLAB line writes there: it reads it nowhere or sets it itself first",
+     "number_of_observed_variables obs_nbr trunc"),
+    (:display, "figures only", "mh_autocorrelation_function_size"),
     (:refused, "a particle filter setting that JDyn takes from the estimation statement only",
      "particle.algorithm particle.approximation_method particle.cpf_weights_method.amisanotristani " *
      "particle.cpf_weights_method.murrayjonesparslow particle.distribution_approximation.cubature " *
@@ -240,6 +242,9 @@ function _line_estimation_options(m, allowed)
     out
 end
 
+"The fields of `options_.simpsa` that no `optim=(...)` key sets: a MATLAB line gives them."
+const _SIMPSA_LINE_FIELDS = ("COOL_RATE", "INITIAL_ACCEPTANCE_RATIO", "MIN_COOLING_FACTOR", "MAX_ITER_TEMP", "MAX_ITER_TEMP_FIRST", "MAX_ITER_TEMP_LAST", "MAX_TIME")
+
 # The fields of options_ that set an optimiser, under the optim=(...) key that sets the same thing, by mode_compute
 const _LINE_OPTIM = Dict{Int,Vector{Pair{String,String}}}(
     2 => ["saopt.$k" => k for k in ("neps", "rt", "MaxIter", "TolFun", "initial_temperature", "ns", "nt", "step_length_c", "initial_step_length")],
@@ -253,7 +258,7 @@ const _LINE_OPTIM = Dict{Int,Vector{Pair{String,String}}}(
           "simplex.maxfcall" => "MaxFunEvals", "simplex.maxfcallfactor" => "MaxFunEvalFactor", "simplex.delta_factor" => "InitialSimplexSize"],
     9 => ["cmaes.$k" => k for k in ("MaxIter", "TolFun", "TolX", "MaxFunEvals")],
     10 => ["simpsa.MAX_ITER_TOTAL" => "MaxIter", "simpsa.TOLFUN" => "TolFun", "simpsa.TOLX" => "TolX", "simpsa.TEMP_END" => "EndTemperature",
-           "simpsa.MAX_FUN_EVALS" => "MaxFunEvals"],
+           "simpsa.MAX_FUN_EVALS" => "MaxFunEvals", ("simpsa.$k" => k for k in _SIMPSA_LINE_FIELDS)...],
     101 => ["solveopt.$k" => k for k in ("TolX", "TolFun", "MaxIter", "SpaceDilation", "LBGradientStep")])
 
 """

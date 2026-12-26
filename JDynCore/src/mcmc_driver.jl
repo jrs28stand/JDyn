@@ -404,6 +404,8 @@ function sample_mcmc(est::Estimation; method=nothing, replic=nothing, nblocks=no
         starts[1, :] = xmode; lp0[1] = logpost(xmode)
     else
         factor = init_scale_factor === nothing ? o["mh_init_scale_factor"] : Float64(init_scale_factor)
+        # options_.mh_init_scale (deprecated): the scale itself, instead of mh_init_scale_factor*mh_jscale
+        fixed = init_scale_factor === nothing ? _init_scale(o) : NaN
         kind == :octave && (NL_ACTIVE_STREAM[] = init_rng)         # the starting points and their likelihood evaluations share Dynare's global stream
         # posterior_sampler_initialization.m: starting points drawn from the prior with OccBin's likelihood switch off
         # options_.occbin.likelihood.brute_force_extra_regime_guess for the evaluations of the starting points (a local copy of options_)
@@ -415,7 +417,7 @@ function sample_mcmc(est::Estimation; method=nothing, replic=nothing, nblocks=no
             valid = false; init_iter = 0; trial = 1
             while !valid && trial <= 10
                 cand = d === nothing ? (kind == :octave ? prior_draw_dynare : prior_draw)(est.prior, mlb, mub, init_rng) :
-                       rand_multivariate_normal(init_rng, xmode, (d .* factor) .* base)     # d*mh_init_scale_factor*mh_jscale, left to right
+                       rand_multivariate_normal(init_rng, xmode, isnan(fixed) ? (d .* factor) .* base : d .* fixed)     # d*mh_init_scale_factor*mh_jscale, left to right
                 if all(cand .>= mlb) && all(cand .<= mub)
                     # estimated initial states: draw_init_state_from_smoother(init=true) on the candidate, from Dynare's global stream
                     # (case 1 of posterior_sampler_initialization.m reseeds the global stream first: init_rng)
@@ -432,7 +434,7 @@ function sample_mcmc(est::Estimation; method=nothing, replic=nothing, nblocks=no
                 end
                 init_iter += 1
                 if !valid && init_iter > 100
-                    factor *= 0.9
+                    isnan(fixed) ? (factor *= 0.9) : (fixed = .9 * fixed)
                     trial += 1
                 end
             end

@@ -1517,6 +1517,7 @@ function _run_in_place_!(ws, st, nss, shocks, rng)
     kind = st["statementName"]
     msg = option_policy_message(kind, get_or(st, "options", nothing))          # src/option_policy.jl: honoured or refused, never ignored
     msg === nothing || throw(ModelError("$kind: $msg"))
+    warn_no_effect(m, kind, get_or(st, "options", nothing))
     kind == "estimation" && Base.invokelatest(_sync_restrictions!, ws)
     msg = persisted_reduction_refusal(kind, k -> (v = _getpath(ws.options_, k, nothing); v isa AbstractMatrix && isempty(v) ? nothing : v))
     msg === nothing || throw(ModelError("$kind: $msg"))
@@ -1637,6 +1638,8 @@ function _run_in_place_!(ws, st, nss, shocks, rng)
         Base.invokelatest(_declare_calibration!, ws, st)                    # src/gsa_restrictions.jl
     elseif kind in ("sensitivity", "dynare_sensitivity")
         Base.invokelatest(_sensitivity_statement!, ws, st, rng)             # src/gsa_run.jl
+    elseif kind == "model_comparison"
+        Base.invokelatest(_model_comparison_statement!, ws, st)             # src/model_comparison.jl
     elseif kind == "method_of_moments"
         Base.invokelatest(_mom_statement!, ws, st, rng)                    # src/mom_run.jl
         _known_estimates!(m)
