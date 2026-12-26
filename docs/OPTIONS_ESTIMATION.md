@@ -1,0 +1,58 @@
+# Estimation settings: what JDyn honours, and what it refuses
+
+A setting works in both forms: as an option of the `estimation` statement (where Dynare has one) and as a line `options_.x = ...;` before it, with
+`dynare("model.mod")` and with `Estimation(JDyn.load("model.mod"))`. A setting that JDyn does not honour stops the run; one that Dynare does not use
+either is accepted with a message. The numbers were compared with Dynare 7.2 under Octave 8.4 (`test/test_options_estimation.jl`).
+
+## Settings without an option of the statement
+
+| `options_` line | Effect |
+|---|---|
+| `initialize_estimated_parameters_with_the_prior_mode = 1` | the search starts at the prior mode (at the mean where a prior has no mode) |
+| `marginal_data_density.harmonic_mean.tolerance` | when the nine estimates of the modified harmonic mean agree (default 0.01) |
+| `conditional_likelihood.order` | any value but 1 leaves the ordinary likelihood, as in Dynare; JDyn says so |
+| `analytic_Hessian` | the value is checked; it changes no result, because Dynare chooses the Hessian itself |
+| `simpsa.COOL_RATE`, `INITIAL_ACCEPTANCE_RATIO`, `MIN_COOLING_FACTOR`, `MAX_ITER_TEMP`, `_FIRST`, `_LAST`, `MAX_TIME` | settings of `mode_compute=10` |
+| `DynareRandomStreams.seed` | the seed of the chains and samplers (the stream of `randn` in the file is not reseeded) |
+| `use_calibration_initialization` | as `estimated_params_init(use_calibration)` |
+| `endogenous_prior_restrictions.irf`, `.moment` | as the blocks `irf_calibration` and `moment_calibration`: a cell array with four columns |
+| `dataset.*` | the fields of the `data` command; a line after the command replaces what the command gave |
+| `particle.*` | the switches of the nonlinear filters. One line sets one switch: `...method.stratified = true` alone changes nothing while `kitagawa` (the default) is on, as in Dynare |
+| `posterior_sampler_options.slice.mode_files` | the modes of the slice sampler's multimodal directions |
+
+## Statement options
+
+- `use_penalized_objective_for_hessian`: where a step of the numerical Hessian leaves the priors' support, the objective is its value at the mode plus
+  a penalty, instead of infinite.
+- `mh_init_scale` (deprecated in Dynare): the scale of the starting points itself, instead of `mh_init_scale_factor*mh_jscale`.
+- `updated_covariance`: no effect in Dynare; accepted with a message.
+- `model_comparison(marginal_density = laplace | modifiedharmonicmean) a(0.5) b(0.5);` the other models' results are read from
+  `<model>/Output/<model>_results.mat`. From Julia: `model_comparison!(ws, ["a", "b"]; priors=[0.5, 0.5])`, or
+  `model_comparison([lmd_a, lmd_b])` with the log marginal densities.
+- `dsge_var` with `prefilter` (the sample and the initial conditions are demeaned together) and with `mode_compute=5`.
+- After MCMC, `filter_covariance` and `options_.smoothed_state_uncertainty` give `oo_.FilterCovariance`, `oo_.Smoother.State_uncertainty` and
+  `oo_.Smoother.Init_State_uncertainty`: mean, median, variance, deciles and equal-tailed bounds over the draws.
+- `smoother_redux` after a diffuse phase, and with correlated measurement errors.
+- Slice sampler: `maximize`, `maximize_using_mh_bounds`, `mode_compute`, and `mode_files` with estimated initial states.
+- `mode_compute=6` starts from the Hessian of the mode file, or of the optimiser before it (`additional_optimizer_steps`).
+- `forecast` with `varexo_det` after `stoch_simul(loglinear)`. As in Dynare, the effect of the deterministic shock stays in levels.
+
+## Refused
+
+| Setting | Why |
+|---|---|
+| `estimation(proposal_distribution=...)` | Dynare stops on the line it generates; use `posterior_sampler_options=('proposal_distribution',...)` |
+| `options_.DynareRandomStreams.algo` | it would switch Octave to other generators |
+| `options_.cmaes.Resume` | needs the state file of an interrupted search |
+| `options_.saopt.maximizer_indicator`, `options_.solveopt.minimizer_indicator` | they turn the search round |
+| `likelihood_base_value`, `prior_restrictions.*`, `steadystate_flag`, `nk`, `trend_coeffs`, `varobs_id` | internal values that Dynare sets itself |
+| `smoother_redux` with `heteroskedastic_filter`, with `filter_decomposition`, or with a diffuse phase and correlated measurement errors | Dynare is wrong in the first case; the others are not ported |
+| slice: `maximize` with `mode_compute=5` and estimated initial states | give `'mode_compute',4` |
+| slice: `draw_init_state_with_rotated_slice` with modes | Dynare stops |
+
+## Names given from Julia
+
+A misspelt name is an error that names the known ones like it:
+
+    julia> Estimation(m; mode_comput=4)
+    ERROR: EstimationError: Estimation: unknown option 'mode_comput' (did you mean 'mode_compute' ...?)
