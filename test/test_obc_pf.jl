@@ -222,6 +222,12 @@ varobs r y $(names("o")); estimated_params; rho, beta_pdf, 0.985, 0.004; end;
     plain = run_(; obc_pf_particles=500, obc_pf_guided_start=false) - exact
     println("  errors: ", round.(errors; digits=2), ", with the plain start ", round(plain; digits=1))
     @test maximum(abs, errors) < 5
+    # the ensemble filter's importance density had the same fault in the first period
+    lik1(e) = (JDyn.log_likelihood(e, e.x0); -JDyn.obc_filter_result(e).lik[1])
+    first_exact = let e = est(; occbin=Dict{String,Any}()); r = JDyn.occbin_filter(e, e.x0); -(sum(r.lik) == r.LIK ? r.lik[1] : r.lik[1] / 2); end
+    first_is = [lik1(est(; obc_filter="enkf", obc_method="news", obc_order=1, obc_enkf_density="importance", obc_enkf_members=400, obc_enkf_seed=k)) for k in 0:3]
+    println("  first period, ensemble filter with the importance density: ", round.(first_is .- first_exact; digits=2))
+    @test maximum(abs, first_is .- first_exact) < 1
     @test plain < -20
     # a tighter start is another model of the start: for both filters the numbers change; its extreme is a start at the steady state
     for (f, n) in (("particle", (obc_pf_particles=500, obc_pf_initial_scale=0.0)), ("enkf", (obc_enkf_members=200, obc_enkf_initial_scale=0.0)))

@@ -967,8 +967,12 @@ function enkf_filter(trans::_SFTransition, Y::AbstractMatrix, H::AbstractMatrix,
             Ho = H[o, o]
             isposdef(Symmetric(Ho)) ||
                 throw(EnKFError("obc_enkf_density = 'importance' needs measurement error on every observed series", :density, t))
-            lp_is = _sf_importance_logpdf(trans, X, Y[o, t], rows[o], Ho, rootQ,
-                                          draws_proposal(draws, t - 1, size(_sf_shock_basis(rootQ), 2)), s.threads)
+            fixed = draws_proposal(draws, t - 1, size(_sf_shock_basis(rootQ), 2))
+            # the first period: few members drawn from the unconditional distribution are near the data of many series (`_opf_guided_start`, obc_pf.jl)
+            start = t == 1 && !haskey(injected, :initial) && trans isa NewsTransition && nc == 1 && draws isa FilterDraws ?
+                    _opf_guided_start(trans, draws, Y[:, 1], H, rows, Matrix{Float64}(Sigma_e), _sf_shock_basis(rootQ), 0.05) : nothing
+            lp_is = start === nothing ? _sf_importance_logpdf(trans, X, Y[o, t], rows[o], Ho, rootQ, fixed, s.threads) :
+                    start[3] + _sf_importance_logpdf(trans, start[1], Y[o, t], rows[o], Ho, rootQ, fixed, s.threads, start[2])
         end
         X, flags, failed = sf_step(trans, X, U, s.threads)
         nf = count(failed)
@@ -1230,15 +1234,15 @@ end
 
 _sf_logaddexp(a, b) = a == -Inf ? b : b == -Inf ? a : max(a, b) + log1p(exp(-abs(a - b)))
 
-# log of the period's predictive density given the members of the previous period, by importance sampling of the shocks
-function _sf_importance_logpdf(trans, X, y, rows, H, rootQ, fixed, threads)
+# log of the period's predictive density given the members of the previous period (log weights `lw0`), by importance sampling of the shocks
+function _sf_importance_logpdf(trans, X, y, rows, H, rootQ, fixed, threads, lw0=fill(-log(size(X, 2)), size(X, 2)))
     U, lq = _sf_guided(trans, X, y, rows, H, rootQ, fixed, 0.1, 1.2, 4, threads)
     Xn, _, failed = sf_step(trans, X, U, threads)
     L = cholesky(Symmetric(H)).L
     e = L \ (y .- Xn[rows, :])
     cst = -0.5 * length(y) * _SF_LOG2PI - sum(log, diag(L))
-    lw = [failed[n] ? -Inf : -0.5 * sum(abs2, view(e, :, n)) + cst + lq[n] for n in axes(e, 2)]
+    lw = [failed[n] ? -Inf : -0.5 * sum(abs2, view(e, :, n)) + cst + lq[n] + lw0[n] for n in axes(e, 2)]
     mx = maximum(lw)
     isfinite(mx) || throw(EnKFError("the importance-sampling density is zero", :density))
-    mx + log(sum(x -> exp(x - mx), lw) / length(lw))
+    mx + log(sum(x -> exp(x - mx), lw))
 end

@@ -70,6 +70,9 @@ likelihood. The defaults of existing runs are unchanged.
 | `density` | `gaussian` | `importance` needs measurement error on every series (four search steps). pydyn, small NK model at order 2 with the bound: rms error of likelihood differences 0.7-0.9 against 5.4-5.6 for `gaussian`. For final results use the particle filter. |
 | `threads` | 1 | JDyn only. The numbers do not depend on it. With 400 members on 2 cores, 2 threads were slower than 1. |
 
+**Start of the sample with `importance` (26 December 2026).** At order 1 with one constraint, the first period's density comes from starting members chosen with that
+period's data in view, with weights (`docs/OBC_PARTICLE.md`, "Start of the sample"). With many observed series and persistent states it was far too low before.
+
 **Why `gaussian` is the default (settled 23 December 2026).** Near a bound `importance` is usually more accurate. Rms error of
 likelihood differences, three data sets each, 1% measurement error (measured in pydyn, `gaussian` against `importance`): nk 1.7-2.2
 against 0.5-0.7, NKM 0.6-3.1 against 0.15-1.15, bf 9.4 against 5.1. But it was twice as bad on one bf data set (8.2 against 3.8:
