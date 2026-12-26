@@ -402,15 +402,18 @@ end
 """
 The initial particles N(StateVectorMean, S0 S0') and, with `pruning`, their pruned first-order part (levels): the Gaussian
 deviation around the steady state (the constant `StateVectorMean - steady state` is the second-order part). Dynare 7.2 sets it to
-the whole state (`particle-pruned-initial-state`).
+the whole state (`particle-pruned-initial-state`). At order 3 the components of the pruned state add up to the state: the first-order part, the
+constant, and zero; Dynare starts all three at the whole state, that is at three times the deviation.
 """
 function initial_particles(rf::NLReducedForm, S0::Matrix{Float64}, N::Int, stream::ParticleStream, pruning::Bool, replicate::Bool)
     dev = S0 * stream_randn(stream, size(S0, 2), N)
     X = dev .+ rf.StateVectorMean
     pruning || return X, nothing
-    rf.StateVectorMean != rf.state_variables_steady_state && dynare_bug("particle-pruned-initial-state", replicate) &&
-        return X, copy(X)
-    X, dev .+ rf.state_variables_steady_state
+    ss = rf.state_variables_steady_state
+    (rf.order == 3 || rf.StateVectorMean != ss) && dynare_bug("particle-pruned-initial-state", replicate) &&
+        return X, rf.order == 3 ? repeat(X, 3) : copy(X)
+    first = dev .+ ss
+    X, rf.order == 3 ? vcat(first, repeat(rf.StateVectorMean, 1, N), repeat(ss, 1, N)) : first
 end
 
 "The factor of the initial covariance: `chol` in Dynare 7.2, which stops if it is singular; it may be singular here."
@@ -736,7 +739,9 @@ function _corrected_auxiliary_particle_filter(rf::NLReducedForm, Y::AbstractMatr
     zero_q = zeros(q, N)
     tr = Transition(rf, N)
     Xn = Matrix{Float64}(undef, n, N)
-    Xpn = pruning ? Matrix{Float64}(undef, n, N) : nothing
+    rows_ = _pruned_rows(rf)
+    np = length(rows_)
+    Xpn = pruning ? Matrix{Float64}(undef, np, N) : nothing
     l1 = Vector{Float64}(undef, N); tau = Vector{Float64}(undef, N); W = Vector{Float64}(undef, N)
     c = Vector{Float64}(undef, N); idx = Vector{Int}(undef, N)
     lwsel = Vector{Float64}(undef, N)
@@ -773,7 +778,7 @@ function _corrected_auxiliary_particle_filter(rf::NLReducedForm, Y::AbstractMatr
                 for a in 1:n
                     Xn[a, j] = X[a, k]
                 end
-                pruning && for a in 1:n
+                pruning && for a in 1:np
                     Xpn[a, j] = Xp[a, k]
                 end
             end
@@ -789,8 +794,8 @@ function _corrected_auxiliary_particle_filter(rf::NLReducedForm, Y::AbstractMatr
             X[a, j] = tmp[rf.mf0[a], j]
         end
         if pruning
-            @inbounds for j in 1:N, a in 1:n
-                Xp[a, j] = tr.pr[rf.mf0[a], j]
+            @inbounds for j in 1:N, a in 1:np
+                Xp[a, j] = tr.pr[rows_[a], j]
             end
         end
         if isempty(i)
@@ -885,6 +890,8 @@ end
 function auxiliary_particle_filter(rf::NLReducedForm, Y::AbstractMatrix{Float64}, start::Int, opts::ParticleOptions, stream::ParticleStream)
     _refuse_missing(Y, opts.replicate_dynare_bugs)
     opts.resampling_method == "smooth" && throw(NonlinearFilterError("auxiliary_particle_filter: resampling_method=smooth is not supported (resample(0, ...) stops in Dynare)"))
+    rf.order == 3 && opts.pruning && opts.replicate_dynare_bugs &&
+        throw(NonlinearFilterError("auxiliary_particle_filter: pruning at order 3: Dynare 7.2 stops here (an undefined variable in auxiliary_particle_filter.m); leave replicate_dynare_bugs out"))
     dynare_bug("particle-apf-student-weights", opts.replicate_dynare_bugs) &&
         return _dynare_auxiliary_particle_filter(rf, Y, start, opts, stream)
     _corrected_auxiliary_particle_filter(rf, Y, start, opts, stream)

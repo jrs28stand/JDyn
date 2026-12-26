@@ -270,7 +270,8 @@ Result of the ensemble smoother. Deviations from the steady state in declaration
 `shocks` (ensemble means) with `smoothed_std`, `shocks_std`; `updated` and `filtered` (filtered and one-step-ahead means);
 `smoothed0`; `measurement_errors` (data - smoothed observables, NaN where missing); `binding_share` (forecast);
 `piecewise` (levels: the model simulated with the mean smoothed shocks from the mean smoothed initial state), `linear` (the
-same without the bounds) and `replay_gap` (root mean square of `piecewise - ys - smoothed`: zero only where the model is linear).
+same without the bounds) and `replay_gap` (root mean square of `piecewise - ys - smoothed`: zero only where the model is linear). `trend` (periods x observables): the
+`observation_trends` taken out of the data; the variables are without it.
 """
 struct EnKFSmootherResult
     smoothed::Matrix{Float64}
@@ -287,6 +288,7 @@ struct EnKFSmootherResult
     linear::Union{Nothing,Matrix{Float64}}
     replay_gap::Vector{Float64}
     filter::EnKFResult
+    trend::Union{Nothing,Matrix{Float64}}
 end
 Base.show(io::IO, r::EnKFSmootherResult) = print(io, "EnKFSmootherResult(", size(r.smoothed, 1), " periods, log likelihood ", -r.filter.LIK, ")")
 
@@ -312,7 +314,7 @@ function _sim_smooth(res::EnKFResult, obs_decl)
     piece, base = fill(NaN, T, n), fill(NaN, T, n)
     x = reshape(_sf_rowmean(X0), :, 1)
     for t in 1:T
-        x, _, failed = sf_step(tr, x, reshape(shocks[t, :], :, 1), 1)
+        x, _, failed = sf_step(res.path === nothing ? tr : res.path[t], x, reshape(shocks[t, :], :, 1), 1)
         any(failed) && break
         piece[t, :] = ys .+ vec(_sf_totals(tr, x))
         if tr isa NewsTransition
@@ -325,7 +327,7 @@ function _sim_smooth(res::EnKFResult, obs_decl)
         isempty(d) ? NaN : sqrt(sum(abs2, d) / length(d))
     end
     EnKFSmootherResult(smoothed, shocks, updated, predicted, s0, ys, sd, ssd, me, res.binding_share, piece,
-                       all(isnan, base) ? nothing : base, gap, res)
+                       all(isnan, base) ? nothing : base, gap, res, res.trend)
 end
 
 """
@@ -367,32 +369,46 @@ function _sim_occbin_smoother(est::Estimation, theta::AbstractVector, m::Model)
 end
 
 # ------------------------------------------------------------------------------- smooth models at second order
-"(transition, data in deviations, H, Sigma_e, steady state) of a model without constraints (filter_algorithm = enkf)."
+"(transition, data in deviations, H, Sigma_e, steady state, path of the transitions, trend) of a model without constraints (filter_algorithm = enkf)."
 function _sim_smooth_problem(est::Estimation, theta::AbstractVector, Q, H)
     m = est.model
     o = est.options
     ys, params = steady_state(m; params=model_params(est, theta))
     params = Vector{Float64}(params)
-    dr = solve_decision_rule(m, 2; kos=get(o, "k_order_solver", false) == true, ys=Vector{Float64}(ys), params=params,
-                             pruning=false, loglinear=false, qz_criterium=o["qz_criterium"], Sigma_e=Q)
+    ys = Vector{Float64}(ys)
+    ext = o["nl_extensions"]::NLExtensions
+    solve(Qt) = solve_decision_rule(m, 2; kos=get(o, "k_order_solver", false) == true, ys=ys, params=params, pruning=false, loglinear=false,
+                                    qz_criterium=o["qz_criterium"], Sigma_e=Qt)
+    dr = solve(Q)
+    active(ext) && (o["nl_solved"] = (Vector{Float64}(theta), dr, Q, params))
     ov = Vector{Int}(dr["order_var"])
     sv = Vector{Int}(dr["state_var"])
-    ghx, ghu = _dr_rows(dr["ghx"], ov), _dr_rows(dr["ghu"], ov)
-    ghxx, ghxu, ghuu = _dr_rows(dr["ghxx"], ov), _dr_rows(dr["ghxu"], ov), _dr_rows(dr["ghuu"], ov)
-    g2 = Vector{Float64}(vec(dr["ghs2"]))
-    ghs2 = similar(g2); ghs2[ov] = g2
+    function rules(d)
+        g2 = Vector{Float64}(vec(d["ghs2"]))
+        g = similar(g2); g[ov] = g2
+        (map(k -> _dr_rows(d[k], ov), ("ghx", "ghu", "ghxx", "ghxu", "ghuu"))..., g)
+    end
+    ghx, ghu, ghxx, ghxu, ghuu, ghs2 = rules(dr)
     all(A -> all(isfinite, A), (ghx, ghu, ghxx, ghxu, ghuu, ghs2)) || throw(_SimReject("the decision rule contains NaN or Inf"))
     _sim_stationary(ghx[sv, :]) || throw(_SimReject(_SIM_NO_UNIT_ROOT))
     P0 = isempty(sv) ? zeros(0, 0) : _obc_lyapunov(ghx[sv, :], ghu[sv, :] * Q * ghu[sv, :]')
     tr = SecondOrderTransition(ghx, ghu, ghxx, ghxu, ghuu, ghs2, sv, Matrix{Float64}(Q), 2 * length(ys) .+ est.obs_decl, (P0 .+ P0') ./ 2, 200)
-    ys = Vector{Float64}(ys)
-    tr, permutedims(est.data) .- ys[est.obs_decl], H, Q, ys
+    path = nothing
+    if ext.shocks !== nothing                              # heteroskedastic_filter: the transition and the root of Q_t of every period
+        path = by_period(Q, ext.shocks) do Qt
+            t = ext.permanent && Qt != Q ? SecondOrderTransition(rules(solve(Qt))..., sv, Qt, tr.obs_rows, tr.P0s, 200) : tr
+            (t, _sf_sym_root(Qt))
+        end
+        path = Vector{Tuple{SecondOrderTransition,Matrix{Float64}}}(path)
+    end
+    trend = ext.trends ? permutedims(_trend(est, params, est.nobs)) : nothing
+    tr, _nl_data(est, ext, params) .- ys[est.obs_decl], H, Q, ys, path, trend
 end
 
 function _sim_run_smooth_model(est::Estimation, theta::AbstractVector; store::Bool=false)
     Q, H = covariances(est, theta)
     s::EnKFSettings = est.options["enkf"]
-    tr, Y, H, Q, ys = try
+    tr, Y, H, Q, ys, path, trend = try
         _sim_smooth_problem(est, theta, Q, H)
     catch e
         e isa SteadyStateError && throw(_SimReject("steady state: $(e.msg)"))
@@ -401,12 +417,13 @@ function _sim_run_smooth_model(est::Estimation, theta::AbstractVector; store::Bo
     end
     draws = get!(() -> FilterDraws(s), est.options, "enkf_draws")
     res = try
-        enkf_filter(tr, Y, H, Q, s; draws=draws, presample=Int(est.options["presample"]), store=store)
+        enkf_filter(tr, Y, H, Q, s; draws=draws, presample=Int(est.options["presample"]), store=store, path=path)
     catch e
         e isa EnKFError && throw(_SimReject("ensemble Kalman filter: $(e.msg)"))
         rethrow()
     end
     res.ys = ys
+    res.trend = trend
     res
 end
 
@@ -429,5 +446,5 @@ function _sim_nonlinear_likelihood(est::Estimation, theta::AbstractVector, with_
         return Inf, info, 0.1, -LIK, lnprior, Float64[]
     end
     contrib = with_lik !== false ? res.lik[Int(est.options["presample"])+1:end] : Float64[]
-    LIK - lnprior, 0, 0.0, -LIK, lnprior, contrib
+    LIK - lnprior - _nl_endogenous_prior(est, theta), 0, 0.0, -LIK, lnprior, contrib
 end

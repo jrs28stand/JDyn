@@ -1172,6 +1172,7 @@ function _estimation_forecast!(ws, m, est, theta, res, vl)
     nf > 0 || return
     mcmc = _opti(ws, "mh_replic", 0) > 0 && _opti(ws, "mode_compute", 5) != 0
     _check_histval_endval(ws)
+    haskey(est.options, "nl") && return     # dynare_estimation_1.m returns before the forecast with a particle filter (_check_nonlinear_options!)
     mcmc && return                          # forecasts over the posterior draws: _posterior_stage!
     sm = res
     if sm === nothing

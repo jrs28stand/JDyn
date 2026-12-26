@@ -1,0 +1,76 @@
+# The online particle sampler (`posterior_sampling_method='online'`)
+
+This is the filter of Liu and West (2001), ported from Dynare 7.2's `matlab/estimation/online/online_auxiliary_filter.m` (`JDynCore/src/online.jl`, through pydyn's port).
+
+**Read the results with care.** The port is complete so that nothing of Dynare is missing. It is not a sampler we recommend.
+
+## What it is
+
+One cloud of particles carries states and parameters together. It goes through the sample once, one observation at a time. At each date it picks the particles that
+predict the observation well, moves their parameters a little, and weighs them again. The cloud left at the end of the sample is reported as the posterior.
+
+## Why the results need care
+
+- **One pass.** The data are never revisited. There is no chain to run longer and no convergence test.
+- **The particles die out.** Each resampling copies good particles and drops the others. With many parameters or many periods few distinct ancestors are left. The
+  reported spread can then be far too small.
+- **The parameter step is an approximation.** It keeps two moments, not the shape of the distribution. The result does not converge to the exact posterior as the sample grows.
+- **The disturbance can freeze.** When the effective sample size falls below a threshold, its covariance stops changing for the rest of the sample (`frozen_at`).
+- **Nothing measures the error.** There is no acceptance rate, no marginal data density and no posterior mode.
+- **It is sensitive to the last digit.** Resampling turns a difference of 1e-16 into a different set of particles.
+
+Before using a result, run it with more particles and see whether the answer moves. Compare with a Metropolis-Hastings or SMC run when the model allows it.
+
+## Use
+
+```
+estimation(..., posterior_sampling_method='online', posterior_sampler_options=('particles', 5000));
+```
+
+| Option | Default | Meaning |
+|---|---|---|
+| `particles` | 5000 | particles |
+| `liu_west_delta` | 0.99 | discount factor; closer to 1 moves the parameters less |
+| `liu_west_max_resampling_tries` | 5000 | draws allowed to find a parameter vector at which the model solves |
+| `second_resampling` | false | resample again after weighing |
+
+Also honoured: `order` (1, 2, 3), `options_.particle.pruning`, `nonlinear_filter_initialization` (1, 2 and 3), `resampling_threshold`, `prior_trunc`, `prefilter` at order 1, and the
+three extensions of `docs/NONLINEAR_FILTERS.md`. `filter_algorithm` is ignored, as in Dynare: the sampler has its own filter. There is no mode search and `mh_replic` is 0; a `mode_file`
+gives the starting values. The classical smoother and forecast run at the posterior mean (order 1). The files are `<dname>/online/parameters_particles-<t>.mat` and
+`parameters_particles_final.mat`; with figures on, the trajectories of the parameters are drawn.
+
+Dynare sets its generators to the 'default' seed here, whatever `options_.DynareRandomStreams.seed` says. From Julia `sample_smc(est; seed=5)` gives another one:
+
+```julia
+est = Estimation(m; posterior_sampling_method="online", posterior_sampler_options="'particles',5000")
+r = sample_smc(est)     # OnlineResult: particles, the trajectories mean, median, std, lower and upper, history, frozen_at
+```
+
+## Stops
+
+| Case | Why |
+|---|---|
+| `bayesian_irf`, `moments_varendo`, `posterior_function`; `smoother` and `forecast` unless `sub_draws` equals the number of particles | Dynare has no branch for this sampler and stops ("'pdraws' undefined"). JDyn says so before the run |
+| Missing observations | Dynare's filter does not handle them |
+| `prefilter` at order 2 and above | Dynare stops too |
+
+## Closeness to Dynare
+
+In Octave mode the sampler uses Octave's random numbers. With uniform priors every draw is Dynare's (`test/test_smc_samplers.jl`; Octave 8.4).
+
+- **Orders 1 and 2 (with or without pruning):** the particles have Dynare's bits.
+- **Order 3, small test model:** see the test for the size of the difference; the third-order terms of the k-order library differ from Dynare's in the last bits.
+
+## Behaviour of Dynare that looks wrong (not yet ruled on)
+
+JDyn does as Dynare in both modes. The keys are pydyn's.
+
+| Key | What Dynare 7.2 does |
+|---|---|
+| `online_student_weights` | The first-stage Student weights square the quadratic form a second time |
+| `online_neff_sample_size` | The proposal covariance is frozen when the effective number of particles is below `threshold × periods`, not `threshold × particles` |
+| `online_pruning_state_not_updated` | At order 2 with pruning the pruned states are never moved forward |
+| `online_percentile_index` | With `second_resampling` the run stops unless `particles` is a multiple of 40 |
+| `online_subplot_grid` | The trajectory figure has too few panels for 3, 7, 8, 13, ... parameters and the run stops when figures are on |
+
+The run also stops when the last allowed resampling try succeeds. JDyn does the same.

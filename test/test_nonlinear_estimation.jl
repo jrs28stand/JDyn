@@ -326,9 +326,10 @@ end
         @test_throws Exception quiet(() -> Estimation(NL_MODEL; kw...))
     end
     est = nl_est("gf_uu")
-    @test_throws J.EstimationError J._check_nonlinear_options!(est; smoother=true)
-    @test_throws J.EstimationError J._check_nonlinear_options!(est; filtered=true)
-    @test_throws J.EstimationError J._check_nonlinear_options!(est; forecast=4)
+    for kw in ((; smoother=true), (; filtered=true), (; forecast=4))
+        @test_throws J.EstimationError J._check_nonlinear_options!(est; mh=true, kw...)
+        @test quiet(() -> J._check_nonlinear_options!(est; kw...)) === nothing            # without a posterior sample: said, and left out as in Dynare
+    end
     # order 1 keeps its own error for particle options
     @test_throws J.EstimationError quiet(() -> Estimation(NL_MODEL; order=1, filter_algorithm="sis"))
 end

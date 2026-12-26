@@ -17,7 +17,7 @@
 # `replicate_dynare_bugs` gives Dynare's (docs/NONLINEAR_FILTERS.md). Missing observations are handled by the default and
 # refused under replication, as Dynare does.
 #
-# Not implemented, refused with an error: order 4 and above, pruning at order 3, `resampling_method` residual/multinomial
+# Not implemented, refused with an error: order 4 and above, `resampling_method` residual/multinomial
 # (Dynare stops with "Unknown sampling method!"), `loglinear`, prefilter, OccBin, and the combinations with which
 # Dynare's code stops with an error. Dynare computes no smoother or forecast with particle filters.
 
@@ -59,17 +59,22 @@ function _est_order(raw::AbstractDict)
 end
 
 """
-Options of an order-2 estimation that Dynare answers with an error or that have no meaning with a particle filter: no
-smoother, filtered variables or forecasts (\"Particle Smoothers are not yet implemented\"), no Metropolis-Hastings run
-without a mode search.
+The smoother, filtered variables and forecasts with a nonlinear filter: Dynare has none. After a posterior sample (`mh`) it stops ("Particle Smoothers are not yet
+implemented"); without one it returns after the mode and leaves them out without a word, JDyn with a warning. With the extensions of
+src/nonlinear_options.jl JDyn stops in any case.
 """
 function _check_nonlinear_options!(est::Estimation; smoother=false, filtered=false, forecast=0, mh=false)
     smoother && haskey(est.options, "enkf") &&
         throw(EstimationError("estimation: the `smoother` option is not available with filter_algorithm = enkf; " *
                               "the ensemble smoother is enkf_smoother_result(est, theta)"))
-    smoother && throw(EstimationError("Estimation:: Particle Smoothers are not yet implemented."))
-    filtered && throw(EstimationError("estimation: filtered_vars / filter_step_ahead with a nonlinear filter: Particle Smoothers are not yet implemented."))
-    forecast > 0 && throw(EstimationError("estimation: forecast with a nonlinear filter needs a smoother, which Dynare does not have for particle filters"))
+    asked = String[name for (on, name) in ((smoother, "smoother"), (filtered, "filtered_vars / filter_step_ahead"), (forecast > 0, "forecast")) if on]
+    isempty(asked) && return nothing
+    what = join(asked, ", ")
+    (mh || sampling_method(est) in SMC_METHODS) &&
+        throw(EstimationError("$what with a nonlinear filter: Estimation::mcmc: Particle Smoothers are not yet implemented. (Dynare 7.2 stops here)"))
+    active(est.options["nl_extensions"]::NLExtensions) &&
+        throw(EstimationError("$what: the nonlinear filters have no smoother and no forecast"))
+    warn_once(est.model, "$what: no effect with a nonlinear filter, which has no smoother and no forecast (Dynare 7.2 leaves them out without a message)")
     nothing
 end
 
@@ -266,7 +271,6 @@ function _setup_nonlinear!(est::Estimation, raw::Dict{String,Any})
     ord = Int(o["order"])
     # options_.k_order_solver persists from an earlier statement (stoch_simul(order=3) sets it): the likelihood then solves with Kord (no rank check of Z22)
     o["k_order_solver"] = _est_flag(get(raw, "k_order_solver", false))
-    ord == 3 && _est_flag(get(raw, "particle.pruning", false)) && throw(Unsupported("particle.pruning at order=3 (pruned third-order particle filters) is not implemented"))
     o["loglinear"] && throw(EstimationError("non_linear_dsge_likelihood: It is not possible to use a non linear filter with the option loglinear!"))
     o["prefilter"] == 1 && throw(EstimationError("initial_estimation_checks:: particle filtering does not support the prefilter option"))
     o["prefilter"] != 0 && throw(EstimationError("prefilter with a nonlinear filter is not supported"))

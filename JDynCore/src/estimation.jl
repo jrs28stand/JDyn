@@ -3025,7 +3025,8 @@ function estimate(m::Model; seed=nothing, rng=nothing, kw...)
     end
     lap = mode === nothing ? NaN : mode.laplace
     sm = nothing
-    if _est_flag(get(o, "smoother", false)) || _est_flag(get(o, "filtered_vars", false)) || !isempty(something(get(o, "filter_step_ahead", nothing), []))
+    smooths = !haskey(o, "nl")                      # (a nonlinear filter has neither smoother nor forecast: _check_nonlinear_options!)
+    if smooths && (_est_flag(get(o, "smoother", false)) || _est_flag(get(o, "filtered_vars", false)) || !isempty(something(get(o, "filter_step_ahead", nothing), [])))
         # over the posterior draws when there are some, else Dynare's frequentist smoother at the mode (xparam1)
         if mc !== nothing
             sm = posterior_smoother_statistics(est, mc; rng=rng)
@@ -3035,7 +3036,7 @@ function estimate(m::Model; seed=nothing, rng=nothing, kw...)
     end
     fc = nothing
     nf = Int(something(get(o, "forecast", 0), 0))
-    if nf > 0
+    if nf > 0 && smooths
         # over the posterior draws when there are some; else dynare_estimation_1.m's classical forecast from the smoother at the mode, with
         # mode_compute=0 only when the smoother option is set
         if mc !== nothing

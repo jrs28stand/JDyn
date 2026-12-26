@@ -907,6 +907,8 @@ mutable struct EnKFResult
     transition::Any
     ys::Vector{Float64}
     data::Matrix{Float64}
+    path::Any                          # heteroskedastic_filter: the transition of every period; nothing: `transition` in all of them
+    trend::Union{Nothing,Matrix{Float64}}      # observation_trends taken out of the data (periods x observables)
 end
 Base.show(io::IO, r::EnKFResult) = print(io, "EnKFResult(log likelihood ", -r.LIK, ", ", length(r.lik), " periods, ", r.failed_members, " failed members)")
 
@@ -933,11 +935,12 @@ end
 
 The ensemble Kalman filter. `Y` (p, T): data in deviations, NaN = missing. `H` (p, p): measurement-error covariance (may be
 zero). `s`: `enkf_settings`. `injected`: `initial` (dim, N), `shocks[t]` (n_exo, N), `perturbations[t]` (p, N), used instead
-of the filter's own draws.
+of the filter's own draws. `path`: `(transition, root of the shock covariance matrix)` of every period (heteroskedastic_filter); the initial
+ensemble is that of `trans` and `Sigma_e`.
 """
 function enkf_filter(trans::_SFTransition, Y::AbstractMatrix, H::AbstractMatrix, Sigma_e::AbstractMatrix, s::EnKFSettings;
                      draws::SFDraws=FilterDraws(s), presample::Integer=0, store::Bool=false, injected=NamedTuple(),
-                     obs_rows=trans.obs_rows, singular_tol::Real=1e-13)
+                     obs_rows=trans.obs_rows, singular_tol::Real=1e-13, path::P=nothing) where {P}
     Y = Matrix{Float64}(Y)
     p, T = size(Y)
     H = Matrix{Float64}(H)
@@ -951,7 +954,7 @@ function enkf_filter(trans::_SFTransition, Y::AbstractMatrix, H::AbstractMatrix,
     lik = zeros(T)
     share = zeros(T, nc)
     res = EnKFResult(0.0, lik, Matrix{Float64}(undef, T, dim), Matrix{Float64}(undef, T, dim), 0, Tuple{Int,Int}[], Inf, Int[], 0.0,
-                     nothing, "", nothing, trans, Float64[], Y)
+                     nothing, "", nothing, trans, Float64[], Y, path === nothing ? nothing : first.(path), nothing)
     st = store ? (initial=copy(X), prior=Vector{Matrix{Float64}}(undef, T), post=Vector{Matrix{Float64}}(undef, T),
                   shocks_prior=Vector{Matrix{Float64}}(undef, T), shocks=Vector{Matrix{Float64}}(undef, T)) : nothing
     Ut = zeros(n_exo, N)                                 # last period's shocks (updated), for the orthogonal draws
@@ -961,6 +964,7 @@ function enkf_filter(trans::_SFTransition, Y::AbstractMatrix, H::AbstractMatrix,
     dstart = s.density === :importance && s.guided_start && !haskey(injected, :initial) && trans isa NewsTransition ?
              _opf_guided_start(trans, down, Y, H, rows, 0.1; threads=s.threads) : nothing
     for t in 1:T
+        path === nothing || ((trans, rootQ) = path[t])
         if haskey(injected, :shocks)
             U = Matrix{Float64}(injected.shocks[t])
         else
