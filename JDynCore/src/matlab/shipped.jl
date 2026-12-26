@@ -35,7 +35,7 @@ end
 "What to do instead, for the functions whose work JDyn does in another way."
 const _JDYN_WAY = Dict{String,String}(
     "dynare_estimation" => "use the estimation command", "dynare_estimation_1" => "use the estimation command",
-    "dsge_likelihood" => "estimation(mode_compute=0, ...) evaluates it at given values", "evaluate_likelihood" => "estimation(mode_compute=0, ...) evaluates it at given values",
+    "dsge_likelihood" => "estimation(mode_compute=0, ...) evaluates it at given values",
     "shock_decomposition" => "use the shock_decomposition command", "realtime_shock_decomposition" => "use the realtime_shock_decomposition command",
     "plot_shock_decomposition" => "use the plot_shock_decomposition command", "initial_condition_decomposition" => "use the initial_condition_decomposition command",
     "dyn_first_order_solver" => "resol(0, ...) returns the decision rules", "stochastic_solvers" => "resol(0, ...) returns the decision rules",

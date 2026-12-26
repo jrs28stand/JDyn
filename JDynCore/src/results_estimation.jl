@@ -858,6 +858,7 @@ function _estimation!(ws::DynareWorkspace, st, var_list, data, seed, options)
     if est_mc !== nothing && isempty(_optf(ws, "sub_draws", zeros(0, 0))) && !_est_flag(get(est.options, "mh_posterior_mode_estimation", false))
         O.sub_draws = Float64(number_of_subdraws(est_mc, est))
     end
+    _fig_occbin_ppf!(ws)                                # the QQ plots of Dynare's OccBin particle filter, if it was asked for them
     _gui!(oo, "ran_estimation")
     ws
 end

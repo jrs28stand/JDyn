@@ -197,6 +197,7 @@ include("matlab_driver.jl")
 include("dynare_functions.jl")
 include("identification_functions.jl")
 include("matlab_commands.jl")
+include("occbin_importance.jl")         # occbin.posterior_importance_sampling, cli.evaluate.posterior_kernel, evaluate_likelihood
 include("mom_run.jl")                 # the method_of_moments command
 include("semi_parse.jl")              # semi-structural tools (port of pydyn/semistructural): what they share
 include("semi_ols.jl")                # dyn_ols, sur, pooled_ols, pooled_fgls

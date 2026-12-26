@@ -205,17 +205,17 @@ function _read_mh_history(path::AbstractString, id::Int)
 end
 
 """
-    load_mh_draws(m, nblck, nfiles; dir) -> (draws (nblck x T x npar), logpo (nblck x T))
+    load_mh_draws(m, nblck, nfiles; dir, name) -> (draws (nblck x T x npar), logpo (nblck x T))
 
 All draws of the files `<fname>_mh<k>_blck<j>.mat`, k = 1..nfiles, in order.
 """
-function load_mh_draws(m::Model, nblck::Int, nfiles::Int; dir=mh_directory(m))
+function load_mh_draws(m::Model, nblck::Int, nfiles::Int; dir=mh_directory(m), name=m.name)
     X = Vector{Matrix{Float64}}[]
     L = Vector{Vector{Float64}}[]
     for j in 1:nblck
         xs = Matrix{Float64}[]; ls = Vector{Float64}[]
         for k in 1:nfiles
-            f = joinpath(dir, "$(m.name)_mh$(k)_blck$(j).mat")
+            f = joinpath(dir, "$(name)_mh$(k)_blck$(j).mat")
             isfile(f) || throw(EstimationError("load_mh_file: the file $f is missing (use mh_recover?)"))
             d = mat_read(f)
             push!(xs, _matmat(d["x2"])); push!(ls, _vecf(d["logpo2"]))

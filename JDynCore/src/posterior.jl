@@ -46,9 +46,10 @@ end
 MH file (`file_draws` draws of a chain per file) and chain (stable; `sortrows(SampleAddress,[3 2])`). The picks are `ceil(rand * nblck)` and `ceil(rand * kept)`, two uniforms per sample, as Dynare; `rng` is the
 generator (Julia's, so the draws are not those of MATLAB or Octave).
 """
-function posterior_subsample(mc::MCMCResult, size::Integer; drop=mc.drop, rng=Random.default_rng(), file_draws=nothing)
-    nb, T, n = Base.size(mc.draws)
-    first = max(0, floor(Int, drop * T))
+posterior_subsample(mc::MCMCResult, size::Integer; drop=mc.drop, rng=Random.default_rng(), file_draws=nothing) =
+    _posterior_subsample(mc.draws, mc.log_posterior, size, max(0, floor(Int, drop * Base.size(mc.draws, 2))); rng=rng, file_draws=file_draws)
+function _posterior_subsample(draws::Array{Float64,3}, logpost::Matrix{Float64}, size::Integer, first::Int; rng=Random.default_rng(), file_draws=nothing)
+    nb, T, n = Base.size(draws)
     kept = T - first
     chain = zeros(Int, size)
     draw = zeros(Int, size)
@@ -61,8 +62,8 @@ function posterior_subsample(mc::MCMCResult, size::Integer; drop=mc.drop, rng=Ra
     out = zeros(size, n)
     lp = zeros(size)
     for (k, i) in enumerate(ord)
-        out[k, :] = mc.draws[chain[i], first+draw[i], :]
-        lp[k] = mc.log_posterior[chain[i], first+draw[i]]
+        out[k, :] = draws[chain[i], first+draw[i], :]
+        lp[k] = logpost[chain[i], first+draw[i]]
     end
     out, lp
 end

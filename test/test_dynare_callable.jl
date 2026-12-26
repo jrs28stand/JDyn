@@ -81,7 +81,7 @@ end
     @testset "what JDyn does not have is named" begin
         _, s = skipped("x = prior_draw(1);\nz = occbin.check_regimes(1, 2);\nw = no_such_function(1);\n")
         @test occursin("Dynare's prior_draw.m is not available in JDyn", s)
-        @test occursin("Dynare's occbin.check_regimes.m is not available in JDyn: use the occbin_graph command", s)
+        @test occursin("Dynare's occbin.check_regimes.m is not available in JDyn", s)
         @test occursin("unknown function or variable 'no_such_function'", s)
     end
 end

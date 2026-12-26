@@ -298,6 +298,7 @@ function _occbin_likelihood(est::Estimation, theta::AbstractVector, with_lik; ba
         end
         rethrow()
     end
+    ivf || _ppf_keep_figures!(est, res)
     if ivf
         res.error_code != 0 && return reject(res.error_code, res.penalty, "inversion filter failed in period $(res.error_period) (info $(res.error_code))" *
                                               (res.failure === nothing ? "" : "; news solver: $(res.failure.primary) ($(res.failure.advice))"))
