@@ -372,7 +372,8 @@ end
     @test rh.shape == (1, length(res.regime_history))
     @test JDyn._regimes_from_cell(rh) == res.regime_history
     @test haskey(rh.items[1], "regime2") && !haskey(rh.items[1], "regime")
-    lines = readlines(joinpath(d, "Output", "rbc_regimes.csv"))
+    sheet() = [join(string.(r), ",") for r in eachrow(JDyn.JDynCore._occ_sheet(joinpath(d, "occ_wr", "Output", "rbc_regimes.xlsx")))]
+    lines = sheet()
     @test lines[1] == "time,regime_sequence_1,starting_period_of_regime_1,regime_sequence_2,starting_period_of_regime_2"
     @test length(lines) == 4 && startswith(lines[4], "50,")
     reg50 = res.regime_history[50]
@@ -381,7 +382,7 @@ end
     # Dynare 7.2 fills the rows with the first regimes (row index instead of period)
     ws.options_.replicate_dynare_bugs = true
     occbin_write_regimes!(ws; type="simul")
-    lines2 = readlines(joinpath(d, "Output", "rbc_regimes.csv"))
+    lines2 = sheet()
     @test startswith(lines2[4], "50,") && lines2[4] != lines[4] || res.regime_history[3] == reg50
     @test_throws ModelError occbin_write_regimes!(ws; type="smoother")       # no smoother run: Dynare errors too
     # loglinear with occbin_solver: refused (Dynare 7.2 mixes levels and logs there)

@@ -72,3 +72,147 @@ function occbin_graph_figures(res::OccbinResult, m; variables=nothing, steady_st
     [Figure(f.name, string("OccBin simulated paths, figure ", k), f.nrows, f.ncols, f.panels, [("Piecewise Linear", "#2a78d6"), ("Linear", "#d62a2a")])
      for (k, f) in enumerate(figs)]
 end
+
+# ---------------------------------------------------------------------------------------- occbin.plot_irfs, occbin.plot_regimes and occbin.make_chart in MATLAB lines
+_occ_names(v) = v isa AbstractString ? (isempty(v) ? String[] : [String(v)]) : v isa Cell ? String[String(x) for x in v.items] : v isa AbstractArray && isempty(v) ? String[] : String[String(x) for x in v]
+_occ_number(v) = Float64(v isa AbstractArray ? first(v) : v)
+
+"Whether Dynare writes its LaTeX loaders of eps figures: options_.TeX with eps among the graph formats (`O`: options_)."
+function _tex_eps(O::MStruct)
+    _asbool(_getpath(O, "TeX", false)) || return false
+    g = get(O, "graph_format", nothing)
+    g isa MStruct && (g = get(g, "symbol_list", nothing))
+    "eps" in (g isa Cell ? String.(g.items) : g isa AbstractString ? [String(g)] : String[])
+end
+
+"""
+    occbin_irf_figures(irfs::MStruct, O::MStruct, m, vars; ys) -> (figures, loader entries)
+
+`+occbin/plot_irfs.m`: the figures of the responses that `occbin.irf` returned (`irfs.linear` and `irfs.piecewise`, fields `<variable>_<shock>_<sign>`), with the settings
+`O.occbin.plot_irf` (nrows, ncols, simulname, shocksigns, endo_scaling_factor, add_steadystate; `ys`: the steady state), `O.irf`, `O.irf_shocks` and
+`O.impulse_responses.plot_threshold`. The second value has `(width, stem, sign, shock)` for each figure (plot_irfs.m's LaTeX file).
+"""
+function occbin_irf_figures(irfs::MStruct, O::MStruct, m, vars::Vector{String}; ys::AbstractVector)
+    po(k, d) = (v = _getpath(O, "occbin.plot_irf." * k, d); v isa AbstractArray && isempty(v) ? d : v)
+    shocks = haskey(O, "irf_shocks") && !isempty(_occ_names(O["irf_shocks"])) ? _occ_names(O["irf_shocks"]) : copy(m.exo_names)
+    for s in shocks; s in m.exo_names || merr("Shock $s is not defined!"); end
+    vars = isempty(vars) ? orig_endo_names(m) : unique(filter(v -> haskey(m.ie, v), vars))
+    isempty(vars) && merr("occbin.plot_irfs: no endogenous variable is given")
+    nrows, ncols = Int(_occ_number(po("nrows", 3.0))), Int(_occ_number(po("ncols", 3.0)))
+    npan = nrows * ncols
+    name = String(po("simulname", ""))
+    save = isempty(name) ? "" : name * "_"
+    sc = po("endo_scaling_factor", nothing)
+    scale = sc === nothing ? ones(length(vars)) : Float64[_occ_number(x) for x in (sc isa Cell ? sc.items : sc)]
+    length(scale) >= length(vars) || merr("options_.occbin.plot_irf.endo_scaling_factor needs one factor for each variable")
+    level, n0 = _asbool(po("add_steadystate", false)), Int(_occ_number(_getpath(O, "irf", 40.0)))
+    threshold = _occ_number(_getpath(O, "impulse_responses.plot_threshold", 1e-10))
+    figs, entries = Figure[], NTuple{4,Any}[]
+    for sign in _occ_names(po("shocksigns", Cell(Any["pos", "neg"], (1, 2)))), shock in shocks
+        word = sign == "pos" ? "positive" : sign == "neg" ? "negative" : merr("Unknown shock sign $sign")
+        panels = Panel[]
+        for (j, v) in enumerate(vars)
+            cv, field, longest = Curve[], string(v, "_", shock, "_", sign), 0
+            for (part, kind, color, lab, word2) in (("linear", :line, "#2a78d6", "Linear", "linear"), ("piecewise", :dashed, "#d62a2a", "Piecewise", "piecewise linear"))
+                paths = get(irfs, part, nothing)
+                if !(paths isa MStruct && haskey(paths, field))
+                    warn_once(m, "occbin.plot_irfs: no $word2 IRF for $v to $shock detected")
+                    continue
+                end
+                y = Float64.(vec(collect(paths[field])))
+                y[abs.(y) .< threshold] .= 0
+                level && (y .+= ys[m.ie[v]])
+                k = min(n0, length(y)); longest = max(longest, k)
+                push!(cv, Curve(1:k, y[1:k] .* scale[j]; kind=kind, color=color, label=lab))
+            end
+            longest > 0 && push!(cv, Curve(1:longest, zeros(longest); color="#000000"))
+            push!(panels, Panel(v, cv))
+        end
+        for (f, i0) in enumerate(1:npan:length(panels))
+            last_ = min(i0 + npan - 1, length(panels))
+            stem = string(save, shock, "_", sign, "_", f)
+            push!(figs, Figure(string(m.name, "_irf_occbin_", stem), "OccBin IRFs to $word $shock shock $name", nrows, ncols, panels[i0:last_];
+                               legend=[("Linear", "#2a78d6"), ("Piecewise", "#d62a2a")]))
+            push!(entries, (min((last_ - 1) / ncols, 1), stem, word, shock))
+        end
+    end
+    figs, entries
+end
+
+"""
+    occbin_regime_figure(regimes, m) -> Figure
+
+`+occbin/plot_regimes.m`: for every period the start of each regime that is expected, one panel for each constraint; red: binding, blue: slack. `regimes`: a regime
+history (`oo_.occbin.smoother.regime_history` as Dynare's struct array, or `OccbinResult.regime_history`).
+"""
+occbin_regime_figure(regimes::Union{Cell,MStruct}, m) = occbin_regime_figure(_regimes_from_cell(regimes isa Cell ? regimes : Cell(Any[regimes], (1, 1))), m)
+function occbin_regime_figure(regimes::AbstractVector, m)
+    k = length(regimes[1])
+    slack, bind = "#2a78d6", "#d62a2a"
+    panels = map(1:k) do j
+        pts = Dict(slack => (Float64[], Float64[]), bind => (Float64[], Float64[]))
+        cv = Curve[]
+        for (t, reg) in enumerate(regimes)
+            r, s = reg[j]
+            for (i, on) in enumerate(r)
+                col = on != 0 ? bind : slack
+                push!(pts[col][1], t); push!(pts[col][2], s[i])
+                push!(cv, Curve([t, t], [s[i], i < length(s) ? s[i+1] : maximum(s)]; color=col))
+            end
+        end
+        append!(cv, [Curve(pts[c]...; kind=:scatter, color=c, label=l) for (c, l) in ((slack, "Slack"), (bind, "Binding"))])
+        Panel("Regime $j", cv)
+    end
+    Figure(string(m.name, "_occbin_regimes"), string(m.name, ": OccBin regimes"), k, 1, panels; legend=[("Slack", slack), ("Binding", bind)])
+end
+
+"The LaTeX loader of plot_irfs.m or plot_regimes.m: `<dname>/latex/<fname>_occbin_<what>.tex`, one `(width factor, stem, caption, label)` for each figure."
+function _tex_occbin_loader(ws, what::AbstractString, O::MStruct, entries; ending::AbstractString="")
+    m = ws.model
+    width = _occ_number(_getpath(O, "figures.textwidth", 0.8))
+    dir = output_folder(m, "latex"); mkpath(dir)
+    open(joinpath(dir, string(m.name, "_occbin_", what, ".tex")), "w") do io
+        print(io, "% TeX eps-loader file generated by occbin.plot_$what.m (Dynare).\n% ", _tex_datestr(), "\n \n")
+        for (f, stem, caption, label) in entries
+            print(io, "\\begin{figure}[H]\n\\centering \n\\includegraphics[width=", Printf.format(Printf.Format("%2.2f"), width * f), "\\textwidth]{", dname(m), "/graphs/", m.name, stem,
+                  "}\n\\caption{", caption, "}\n\\label{", label, "}\n\\end{figure}\n\n")
+        end
+        print(io, ending)
+    end
+    nothing
+end
+
+"`occbin.plot_irfs(M_, irfs, options_, var_list)`"
+function _p2_occbin_plot_irfs(I, a, nout)
+    length(a) == 4 && nout == 0 && a[2] isa MStruct && a[3] isa MStruct || merr("Invalid call to occbin.plot_irfs")
+    ws, O = _cmd_ws(I, "occbin.plot_irfs"), a[3]
+    figs, entries = occbin_irf_figures(a[2], O, ws.model, _occ_names(a[4]); ys=vec(Float64.(collect(ws.oo_.steady_state))))
+    _figs_on(ws) && _emit_figures!(ws, figs; nograph=_asbool(_getpath(O, "nograph", false)))
+    ws.state[:occbin_figures] = figs
+    _tex_eps(O) && _figs_on(ws) && _tex_occbin_loader(ws, "irfs", O, [(w, "_irf_occbin_" * stem, "OccBin IRFs to  $sign shock to $shock", "Fig:occbin_irfs:" * stem)
+                                                                     for (w, stem, sign, shock) in entries]; ending="% End Of TeX file.")
+    Any[]
+end
+
+"`occbin.plot_regimes(regime_history, M_, options_)`"
+function _p2_occbin_plot_regimes(I, a, nout)
+    length(a) == 3 && nout == 0 && a[3] isa MStruct || merr("Invalid call to occbin.plot_regimes")
+    first_ = a[1] isa Cell && !isempty(a[1].items) ? a[1].items[1] : a[1]
+    first_ isa MStruct && any(k -> startswith(k, "regimestart"), keys(first_)) || merr("occbin.plot_regimes: the argument is not a regime history")
+    ws, O = _cmd_ws(I, "occbin.plot_regimes"), a[3]
+    fig = occbin_regime_figure(a[1], ws.model)
+    _figs_on(ws) && _emit_figures!(ws, [fig]; nograph=_asbool(_getpath(O, "nograph", false)))
+    ws.state[:occbin_figures] = [fig]
+    _tex_eps(O) && _figs_on(ws) && _tex_occbin_loader(ws, "regimes", O, [(1.0, "_occbin_regimes", "OccBin: regime evolution over time.", "Fig:occbin_regimes")])
+    Any[]
+end
+
+"`occbin.make_chart(titlelist, legendlist, figlabel, ylabels, data_series)`: Dynare's own file (JDynCore/matlab/make_chart.m), drawn as the file's other MATLAB figures."
+function _p2_occbin_make_chart(I, a, nout)
+    u = unit(I, "make_chart")
+    u isa ParseError && throw(Unsupported("Dynare's make_chart.m cannot be parsed: $(u.msg)", "syntax"))
+    call_user(I, u.main, u.funcs, a, nout)
+end
+PKG_FUNCS["occbin.plot_irfs"] = _p2_occbin_plot_irfs
+PKG_FUNCS["occbin.plot_regimes"] = _p2_occbin_plot_regimes
+PKG_FUNCS["occbin.make_chart"] = _p2_occbin_make_chart

@@ -41,8 +41,7 @@ const _UNREAD_OPTIONS = (
      "initial_condition_decomp.plot_end_date initial_condition_decomp.plot_init_date initial_condition_decomp.steadystate " *
      "initial_condition_decomp.type initial_date.freq initial_date.time irf_opt.irf_shock_graphtitles " *
      "no_graph.plot_shock_decomposition no_graph.posterior occbin.filter.particle.diagnostics.nograph occbin.graph.steady_state " *
-     "occbin.plot_irf.add_steadystate occbin.plot_irf.endo_scaling_factor occbin.plot_irf.grid occbin.plot_irf.ncols " *
-     "occbin.plot_irf.nrows occbin.plot_irf.shocksigns occbin.plot_irf.simulname occbin.smoother.plot plot_shock_decomp.colormap " *
+     "occbin.plot_irf.grid occbin.smoother.plot plot_shock_decomp.colormap " *
      "plot_shock_decomp.detail_plot plot_shock_decomp.diff plot_shock_decomp.fig_name plot_shock_decomp.flip " *
      "plot_shock_decomp.forecast_length plot_shock_decomp.graph_format plot_shock_decomp.init2shocks plot_shock_decomp.interactive " *
      "plot_shock_decomp.max_nrows plot_shock_decomp.nodisplay plot_shock_decomp.plot_end_date plot_shock_decomp.plot_init_date " *

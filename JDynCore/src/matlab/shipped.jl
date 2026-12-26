@@ -14,7 +14,7 @@ dynare_solve dynare_squeeze dynsec2hms evaluate_static_model exactcontains exact
 gamma_specification gampdf get_all_parameters get_cells_id get_file_extension get_irf get_labels_transformed_vars
 get_lower_cholesky_covariance get_mean get_mean_no_globals get_parameter_set_name get_posterior_parameters
 get_shock_stderr_by_name ig1fun inverse_gamma_specification isaletter isanynan isbayes isconst iseven isint isodd ispd isquare
-jacobian lagged lnsrch1 long_run_variance lpdfgam lpdfgbeta lpdfgweibull lpdfig1 lpdfig2 lpdfnorm mh_optimal_bandwidth moments
+jacobian lagged lnsrch1 long_run_variance lpdfgam lpdfgbeta lpdfgweibull lpdfig1 lpdfig2 lpdfnorm make_chart mh_optimal_bandwidth moments
 multivariate_normal_pdf multivariate_sample_autocovariance multivariate_student_pdf name2index nanautocovariance nancovariance
 nandemean nanvariance ndim one_sided_hp_filter prior_dist_names quadratic_matrix_equation_solver quarterly2annual
 rand_matrix_normal rand_multivariate_normal rand_multivariate_student recursive_moments set_param_value_locally set_parameters
@@ -41,8 +41,7 @@ const _JDYN_WAY = Dict{String,String}(
     "dyn_first_order_solver" => "resol(0, ...) returns the decision rules", "stochastic_solvers" => "resol(0, ...) returns the decision rules",
     "disp_dr" => "stoch_simul prints the decision rules", "disp_moments" => "stoch_simul with periods prints the simulated moments",
     "disp_steady_state" => "the steady command prints it", "simult" => "simult_ simulates for the shocks given",
-    "dyn_latex_table" => "LaTeX tables come from the write_latex_* commands and the TeX option", "dynatype" => "use fprintf", "conditional_forecasts.run" => "use the conditional_forecast command",
-    "occbin.plot_irfs" => "use the occbin_graph command", "occbin.plot_regimes" => "use the occbin_graph command")
+    "dyn_latex_table" => "LaTeX tables come from the write_latex_* commands and the TeX option", "dynatype" => "use fprintf", "conditional_forecasts.run" => "use the conditional_forecast command")
 _not_available(name) = "Dynare's $name.m is not available in JDyn" * (haskey(_JDYN_WAY, name) ? ": $(_JDYN_WAY[name])" : "")
 
 function _unknown_function(name, args)

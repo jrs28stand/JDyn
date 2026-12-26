@@ -668,7 +668,7 @@ end
 
 Dynare's `occbin_write_regimes` (write_regimes_to_xls.m): the regime history of `oo_.occbin.simul` (type `simul`, the default)
 or `oo_.occbin.smoother` (type `smoother`) as a table `time, regime_sequence, starting_period_of_regime` (suffixes `_1`, `_2`
-with two constraints), written as CSV to `<dir>/Output/<filename>.csv` (Dynare: `.xls`; default filename
+with two constraints), written to the sheet Regimes of `<dname>/Output/<filename>.xlsx` (Dynare: `.xls`; default filename
 `<model>_occbin_regimes`). Options come from options_.occbin.write_regimes (keywords are written there first).
 Dynare 7.2 labels the rows with `periods` but fills them with the first regimes; JDyn writes the regimes of the labelled
 periods unless `options_.replicate_dynare_bugs` is set.
@@ -686,9 +686,16 @@ function occbin_write_regimes!(ws; options...)
     per = get(wr, "periods", zeros(0, 0))
     periods = (per isa AbstractArray && isempty(per)) ? nothing : Int.(round.(vec(collect(per))))
     fname = String(get(wr, "filename", m.name * "_occbin_regimes"))
-    dir = joinpath(m.mod_dir, "Output")
+    dir = output_folder(m, "Output")
     mkpath(dir)
     bugs = _optb(ws, "replicate_dynare_bugs", false)
     periods === nothing || (bugs = dynare_bug("occbin-write-regimes-rows", bugs))
-    write_regime_table(joinpath(dir, fname * ".csv"), rh; periods=periods, dynare_indexing=bugs)
+    n = periods === nothing ? length(rh) : length(periods)
+    ok = periods === nothing || (bugs ? n <= length(rh) : all(t -> 1 <= t <= length(rh), periods))
+    ok || throw(ModelError("write_regimes_to_xls: options_.occbin.write_regimes.periods must lie in 1 to $(length(rh)), the periods of the regime history"))
+    rows = regime_table(rh; periods=periods, dynare_indexing=bugs)
+    sufs = length(rh[1]) == 1 ? [""] : ["_$j" for j in eachindex(rh[1])]
+    head = ["time"; vcat([["regime_sequence$x", "starting_period_of_regime$x"] for x in sufs]...)]
+    write_xlsx_sheet(joinpath(dir, fname * ".xlsx"), "Regimes", vcat([Any[head...]], [Any[r[c] for c in head] for r in rows]))
+    rows
 end

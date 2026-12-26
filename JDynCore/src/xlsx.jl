@@ -168,6 +168,30 @@ function read_xlsx(path::AbstractString, sheet=nothing, rng=nothing)
     names, nummat, init
 end
 
+"""
+    write_xlsx_sheet(path, sheet, rows)
+
+Write `rows` (vectors of numbers and strings; `nothing` or NaN: an empty cell) to the only sheet of a new .xlsx file, from cell A1 on.
+"""
+function write_xlsx_sheet(path::AbstractString, sheet::AbstractString, rows::AbstractVector)
+    _load_xlsx!()
+    isfile(path) && rm(path)
+    Base.invokelatest(_write_xlsx_sheet, _XLSX[], String(path), String(sheet), rows)
+    path
+end
+function _write_xlsx_sheet(X, path::String, sheet::String, rows)
+    X.openxlsx(path; mode="w") do xf
+        s = xf[1]
+        X.rename!(s, sheet)
+        for (i, row) in enumerate(rows), (j, v) in enumerate(row)
+            (v === nothing || (v isa Real && isnan(v))) || (s[i, j] = v)
+        end
+    end
+end
+
+"The cells of sheet `Regimes` of a file of `occbin_write_regimes!`."
+_occ_sheet(path) = (_load_xlsx!(); X = _XLSX[]; Base.invokelatest(() -> X.readxlsx(path)["Regimes"][:]))
+
 "The variables of an .xlsx file as a name => column table (what `load_data` reads)."
 function read_xlsx_table(path::AbstractString, sheet=nothing, rng=nothing)
     names, data, _ = read_xlsx(path, sheet, rng)
