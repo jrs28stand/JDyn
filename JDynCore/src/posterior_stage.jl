@@ -34,8 +34,12 @@ function _posterior_stage!(ws, m::Model, est::Estimation, mc::MCMCResult, vl)
     wants_stats = smo || fv || !isempty(fsa)          # (smoother options are not part of the Estimation object)
     nf = Int(get(o, "forecast", 0))
     nf > 0 && _optb(ws, "filter_covariance", false) && (wants_stats = true)         # the smoother runs for the forecasts and stores the covariances
-    isempty(m.occbin_constraints) || ((flag("bayesian_irf") || flag("moments_varendo") || wants_stats || nf > 0) &&
-        throw(EstimationError("posterior IRFs, moments, smoothers and forecasts with OccBin are not supported")))
+    if !isempty(m.occbin_constraints)
+        for k in ("bayesian_irf", "moments_varendo")
+            flag(k) && throw(EstimationError("initial_estimation_checks: OccBin is incompatible with the $k option (Dynare stops too)"))
+        end
+        nf > 0 && _occbin_posterior_smoother(est) && throw(EstimationError("posterior forecasts of a model with occasionally binding constraints are not implemented"))
+    end
     # PosteriorIRF.m, compute_moments_varendo.m and the posterior smoothers all take the list of dynare_estimation.m (options_.varlist):
     # check_list_of_variables, i.e. every original endogenous variable (bayesian_irf, moments_varendo, ...) when no list is given
     # (with dsge_var and bayesian_irf always the observed variables)

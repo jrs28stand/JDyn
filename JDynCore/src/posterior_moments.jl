@@ -487,6 +487,7 @@ Base.@kwdef struct PosteriorSmootherStatistics
     filter_covariance::Union{Nothing,CovarianceBands} = nothing
     state_uncertainty::Union{Nothing,CovarianceBands} = nothing
     init_state_uncertainty::Union{Nothing,CovarianceBands} = nothing
+    occbin_regimes::Any = nothing                       # OccbinRegimeBands (src/occbin_posterior.jl) of an OccBin model
 end
 Base.show(io::IO, r::PosteriorSmootherStatistics) = print(io, "PosteriorSmootherStatistics(", r.n_draws, " draws, ", length(r.var_names), " variables)")
 
@@ -591,6 +592,11 @@ function posterior_smoother_statistics(est::Estimation, mc::Union{Nothing,MCMCRe
     !isempty(fsa) && (fv = true)
     want(key) = _est_flag(get(smoother_kw, Symbol(key), get(est.options, key, false)))
     fcov, unc = want("filter_covariance"), smo && want("smoothed_state_uncertainty")
+    occ = _occbin_posterior_smoother(est)                       # the OccBin smoother at every draw (src/occbin_posterior.jl)
+    if occ && Bool(occbin_options(est)["smoother.inversion_filter"])          # the inversion filter gives neither forecasts nor covariances
+        fv = fcov = unc = false; fsa = Int[]
+        smo || throw(EstimationError("smoother_inversion_filter: filtered_vars, filter_step_ahead and filter_covariance have no effect with it; ask for smoother"))
+    end
     (smo || fv || fcov) || throw(ArgumentError("neither smoother nor filtered_vars / filter_step_ahead requested"))
     conf = Float64(_eopt(est, "mh_conf_sig", mh_conf_sig, 0.9))
     dens_on, gp = _density_options(est)
@@ -612,14 +618,20 @@ function posterior_smoother_statistics(est::Estimation, mc::Union{Nothing,MCMCRe
     _mt("smoother start")
     stores = Vector{Any}(undef, nd)
     covs = Vector{Any}(undef, nd)
-    _each_draw(est, nd) do est, k
+    regs = Vector{Any}(nothing, nd)
+    ok = trues(nd)
+    # the draws of the initial states of an OccBin model come from one generator, in order
+    each = occ && unc ? (f -> foreach(k -> f(est, k), 1:nd)) : (f -> _each_draw(f, est, nd))
+    each() do est, k
         local m, res, q, kw2_
         m = est.model
         k % 10 == 0 && _mt("draw $k")
         _presolve_draw(est, theta[k, :])
         res = try
             try
-                smooth(m; estimation=est, theta=theta[k, :], kw...)
+                occ ? _with_draw_options(est) do
+                    _occbin_draw_smoother(est, (; more...) -> smooth(m; estimation=est, theta=theta[k, :], merge(kw, Dict{Symbol,Any}(more))...), dynare_rng(m); uncertainty=unc)
+                end : smooth(m; estimation=est, theta=theta[k, :], kw...)
             catch e0
                 # prior_posterior_statistics_core.m (run_smoother): after info 3 or 4 at a draw the retry loosens qz_criterium to
                 # 1 + (qz_criterium - 1)*10 and calls compute_decision_rules(M_, opts_local, oo_) with three arguments instead of six: the
@@ -629,17 +641,29 @@ function posterior_smoother_statistics(est::Estimation, mc::Union{Nothing,MCMCRe
                 q = get(kw, :qz_criterium, nothing)
                 q = q === nothing ? Float64(est.options["qz_criterium"]) : Float64(q)
                 kw2_ = copy(kw); kw2_[:qz_criterium] = 1 + (q - 1) * 10
-                smooth(m; estimation=est, theta=theta[k, :], kw2_...)
+                occ ? _with_draw_options(est) do
+                    _occbin_draw_smoother(est, (; more...) -> smooth(m; estimation=est, theta=theta[k, :], merge(kw2_, Dict{Symbol,Any}(more))...), dynare_rng(m); uncertainty=unc)
+                end : smooth(m; estimation=est, theta=theta[k, :], kw2_...)
             end
         catch e
             e isa InterruptException && rethrow()
             e isa EstimationError && occursin("'endo_steady_state' undefined", e.msg) && rethrow()
             throw(EstimationError("posterior smoother: unable to smooth at draw $k ($(sprint(showerror, e)))"))
         end
+        if res === nothing                                      # the OccBin smoother failed: the draw is left out
+            ok[k] = false
+            return
+        end
         stores[k] = _draw_series(est, res, srt)
+        occ && (regs[k] = _draw_regimes(res.occbin.smoother, length(m.occbin_constraints)))
         covs[k] = (V=fcov ? res.Variance : nothing, U=unc ? res.State_uncertainty : nothing, U0=unc ? res.Init_State_uncertainty : nothing)
     end
     _mt("draws done")
+    if !all(ok)
+        any(ok) || throw(EstimationError("the OccBin smoother failed at every draw"))
+        stores, covs, regs, theta = stores[ok], covs[ok], regs[ok], theta[ok, :]
+        nd = count(ok)
+    end
     T = size(stores[1].smooth, 1)
     # (draws, T, n) from the (T, n) pieces, filled in place (no cat / permutedims / index copies of the whole stack)
     function stack(f, cols=nothing)
@@ -725,6 +749,7 @@ function posterior_smoother_statistics(est::Estimation, mc::Union{Nothing,MCMCRe
         kw2[:state_uncertainty] = covariance_bands(Array{Float64,3}[c.U for c in covs], conf)
         kw2[:init_state_uncertainty] = covariance_bands(Matrix{Float64}[c.U0 for c in covs], conf)
     end
+    occ && smo && (kw2[:occbin_regimes] = occbin_regime_bands(regs, length(m.occbin_constraints), conf))
     PosteriorSmootherStatistics(; kw2...)
 end
 
@@ -780,5 +805,6 @@ function store_smoother_statistics!(oo::MStruct, r::PosteriorSmootherStatistics)
         Sm["State_uncertainty"] = bands(r.state_uncertainty)
         Sm["Init_State_uncertainty"] = bands(r.init_state_uncertainty)
     end
+    r.occbin_regimes === nothing || _store_occbin_regimes!(oo, r.occbin_regimes)
     oo
 end

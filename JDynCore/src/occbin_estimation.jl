@@ -487,6 +487,7 @@ function _occbin_smooth(m::Model, @nospecialize(data), kw::Dict{String,Any})
             inv = invperm(sm.order_var)
             if !isempty(fsa)                                      # store_smoother_results.m, as for the linear smoother
                 aKd = sm.aK[:, inv, :]
+                res.filtered_dev = aKd
                 kstep = aKd[fsa, :, :] .+ reshape(ys, 1, n, 1)
                 for (j, k) in enumerate(fsa), i in obs
                     hi = size(kstep, 3) - (maximum(fsa) - k)
