@@ -53,8 +53,7 @@ const _REFUSAL_REASONS = (
     ("particle.", "particle filters need order=2 (nonlinear filters); at order 1 they have no meaning"),
     ("skewed_kalman.", "this statement does not run the pruned skewed Kalman filter (kalman_algo=5 in estimation, calib_smoother and shock_decomposition)"),
     ("irf_opt.", "generalised impulse responses (EM / analytical GIRF) are not implemented"),
-    ("shock_decomp.", "this realtime shock decomposition option is not implemented"),
-    ("posterior_importance_sampling.", "importance sampling of the posterior is not implemented"))
+    ("shock_decomp.", "this realtime shock decomposition option is not implemented"))
 _reason(key) = (for (p, why) in _REFUSAL_REASONS; startswith(key, p) && return why; end; "JDyn does not implement it")
 
 # the tables, with the value-aware options and the always-refused ones moved out of `harmless` (see above)

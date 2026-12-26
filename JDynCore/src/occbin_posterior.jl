@@ -3,7 +3,10 @@
 # matlab/estimation/prior_posterior_statistics_core.m, prior_posterior_statistics.m and pm3.m (Copyright (C) 2005-2026 Dynare Team, GPL-3.0-or-later), as in
 # pydyn/results_est.py. Called from posterior_smoother_statistics (src/posterior_moments.jl).
 
-"The distributions of the regimes over the draws (`oo_.Smoother.Occbin_Regime`, `Occbin_Realtime_Regime`): for every period `duration` (periods until the last regime of the "
+"""
+The distributions of the regimes over the draws (`oo_.Smoother.Occbin_Regime`, `Occbin_Realtime_Regime`), for every period: `duration`, the periods until the last expected
+change of regime, and `start`, the periods until the constraint binds (0 when it binds now or never).
+"""
 struct OccbinRegimeBands
     regime::SeriesDistribution
     realtime::SeriesDistribution
