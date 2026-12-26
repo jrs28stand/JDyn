@@ -73,39 +73,33 @@ const _UNREAD_OPTIONS = (
     (:noeffect, "Dynare 7.2 switches it on itself where its particle filter needs it, and uses the result nowhere else", "occbin.filter.state_covariance"),
     (:noeffect, "the filters read the piecewise-linear path only, never the linear one that it switches on", "occbin.likelihood.piecewise_only"),
     (:noeffect, "Dynare 7.2's smoother replaces it before it reads it", "occbin.smoother.init_binding_indicator"),
-    (:noeffect, "Dynare 7.2 chooses it itself wherever it computes a Hessian", "analytic_Hessian"),
     (:noeffect, "solvopt reads it for constraints given as functions only, which Dynare never passes", "solveopt.TolXConstraint"),
     (:noeffect, "no particle filter of Dynare 7.2 reads it", "particle.mixture_measurement_shocks"),
     (:noeffect, "estimation(order=2 or 3) switches the particle filter on; the field alone selects nothing", "particle.status"),
     (:refused, "Dynare acts on it and JDyn does not read it",
-     "DynareRandomStreams.global_stream block bytecode conditional_likelihood.order dataset.file dataset.first_obs.freq " *
-     "dataset.first_obs.time dataset.last_obs.freq dataset.last_obs.time dataset.nobs dataset.series dataset.xls_range " *
-     "dataset.xls_sheet discretionary_policy endogenous_prior_restrictions.irf endogenous_prior_restrictions.moment " *
-     "ep.accuracy.stochastic.order ep.replic_nbr ep.stochastic.method global_init_file hessian.use_penalized_objective " *
+     "block bytecode discretionary_policy " *
+     "ep.accuracy.stochastic.order ep.replic_nbr ep.stochastic.method global_init_file " *
      "homotopy_from_initval_to_endval homotopy_values initial_period " *
-     "initialize_estimated_parameters_with_the_prior_mode initval_file irf_matching_file.path jacobian_flag jacobian_tolerance " *
-     "likelihood_base_value lmmcp.lb lmmcp.ub marginal_data_density.harmonic_mean.tolerance mc_marginal_density mcppath.A " *
-     "mcppath.b mcppath.lb mcppath.mu0 mcppath.t mcppath.ub mh_autocorrelation_function_size mh_init_scale nk " *
-     "number_of_observed_variables obs_nbr plot_shock_decomp.endo_names " *
+     "initval_file irf_matching_file.path jacobian_flag jacobian_tolerance " *
+     "likelihood_base_value lmmcp.lb lmmcp.ub mcppath.A " *
+     "mcppath.b mcppath.lb mcppath.mu0 mcppath.t mcppath.ub nk " *
+     "plot_shock_decomp.endo_names " *
      "plot_shock_decomp.endo_names_tex plot_shock_decomp.expand plot_shock_decomp.filepath plot_shock_decomp.init_cond_decomp " *
      "plot_shock_decomp.initval plot_shock_decomp.orig_varlist plot_shock_decomp.q2a.qname plot_shock_decomp.steady_state " *
      "plot_shock_decomp.write_xls plot_shock_decomp.zfull initial_condition_decomp.write_xls prior_restrictions.routine " *
      "prior_restrictions.status ramsey_policy shock_decomp.forecast_params simul.first_simulation_period.freq " *
      "simul.first_simulation_period.time simul.incomplete_lu.udiag simul.last_simulation_period.freq " *
      "simul.last_simulation_period.time smc_posterior_mode_estimation smpl solve_randomize_initial_guess " *
-     "steady.incomplete_lu.udiag steadystate_flag trend_coeffs trunc use_calibration_initialization varobs_id"),
+     "steady.incomplete_lu.udiag steadystate_flag trend_coeffs varobs_id"),
     (:refused, "no key of optim=(...) sets it and JDyn's optimiser does not read it",
-     "cmaes.LogModulo cmaes.LogTime cmaes.Resume cmaes.SaveVariables cmaes.WarnOnEqualFunctionValues saopt.maximizer_indicator " *
-     "simpsa.COOL_RATE simpsa.INITIAL_ACCEPTANCE_RATIO simpsa.MAX_ITER_TEMP simpsa.MAX_ITER_TEMP_FIRST simpsa.MAX_ITER_TEMP_LAST " *
-     "simpsa.MAX_TIME simpsa.MIN_COOLING_FACTOR solveopt.minimizer_indicator"),
-    (:refused, "a particle filter setting that JDyn takes from the estimation statement only",
-     "particle.algorithm particle.approximation_method particle.cpf_weights_method.amisanotristani " *
-     "particle.cpf_weights_method.murrayjonesparslow particle.distribution_approximation.cubature " *
-     "particle.distribution_approximation.montecarlo particle.distribution_approximation.unscented " *
-     "particle.proposal_approximation.cubature particle.proposal_approximation.montecarlo " *
-     "particle.proposal_approximation.unscented particle.resampling.method.kitagawa particle.resampling.method.smooth " *
-     "particle.resampling.method.stratified particle.resampling.number_of_partitions particle.resampling.status.generic " *
-     "particle.resampling.status.none particle.resampling.status.systematic particle.smolyak_accuracy"),
+     "cmaes.Resume saopt.maximizer_indicator solveopt.minimizer_indicator"),
+    (:display, "log and state files of the optimiser only", "cmaes.LogModulo cmaes.LogTime cmaes.SaveVariables cmaes.WarnOnEqualFunctionValues"),
+    (:noeffect, "under Octave Dynare leaves it empty and nothing reads it", "DynareRandomStreams.global_stream"),
+    (:refused, "it would switch Octave to random number generators that JDyn does not have", "DynareRandomStreams.algo"),
+    (:noeffect, "Dynare 7.2 never uses what a MATLAB line writes there: it reads it nowhere or sets it itself first",
+     "number_of_observed_variables obs_nbr trunc"),
+    (:noeffect, "no particle filter of Dynare 7.2 reads it, or check_particle_filter_options.m sets it itself",
+     "particle.algorithm particle.approximation_method particle.resampling.number_of_partitions particle.smolyak_accuracy"),
     (:refused, "identification takes its settings from the command's options",
      "options_ident options_ident.ar options_ident.load_ident_files options_ident.useautocorr"),
     (:noeffect, "Dynare 7.2 sets a default for it and reads it nowhere",
@@ -130,6 +124,65 @@ function classify_option_field(path::AbstractString)
     # OccBin's options that Dynare reads without listing a default
     startswith(path, "occbin.") && (haskey(OCCBIN_FILTER_DEFAULTS, path[8:end]) || haskey(_OCCBIN_MOD_OPTIONS, path[8:end])) && return nothing
     (:unknown, "neither Dynare 7.2 nor JDyn knows this field")
+end
+
+# ------------------------------------------------------------------ names given from Julia
+"How alike two names are: 1 less the edit distance over the longer length (without regard to case)."
+function _name_likeness(a::AbstractString, b::AbstractString)
+    x, y = collect(lowercase(a)), collect(lowercase(b))
+    (isempty(x) || isempty(y)) && return 0.0
+    d = collect(0:length(y))
+    for i in eachindex(x)
+        last, d[1] = d[1], i
+        for j in eachindex(y)
+            last, d[j+1] = d[j+1], min(d[j+1] + 1, d[j] + 1, last + (x[i] != y[j]))
+        end
+    end
+    1 - d[end] / max(length(x), length(y))
+end
+
+"The names of `known` that look like `name`, the best first (three at most)."
+function similar_names(name::AbstractString, known)
+    s = [(_name_likeness(name, k), k) for k in known]
+    String[k for (v, k) in sort!(filter!(p -> p[1] >= 0.6, s); by=p -> (-p[1], p[2]))[1:min(3, end)]]
+end
+
+"""
+    check_names(given, known, what; error=ArgumentError, hint="")
+
+Throws `error` for the names in `given` that are not in `known`, with the known names that look like them: for the options a Julia caller
+passes, where a misspelt name must not pass silently (port of pydyn's `options.check_names`).
+"""
+function check_names(given, known, what::AbstractString; error=ArgumentError, hint::AbstractString="")
+    wrong = sort!(String[String(k) for k in given if !(String(k) in known)])
+    isempty(wrong) && return nothing
+    said = map(wrong) do k
+        near = similar_names(k, known)
+        "'$k'" * (isempty(near) ? "" : " (did you mean " * join(("'$x'" for x in near), " or ") * "?)")
+    end
+    throw(error("$what: unknown option$(length(wrong) > 1 ? "s" : "") $(join(said, ", "))" * (isempty(hint) ? "" : ". $hint")))
+end
+
+"Every name that a command of a workspace may write into `options_`: the options of Dynare's statements, its fields, and JDyn's own."
+function _command_option_names()
+    s = union(DYNARE_OPTION_FIELDS, _OPTION_PARENTS, _JDYN_FIELDS, keys(UNREAD_OPTION_FIELDS), _HONOURED_EST, _COSMETIC_EST, keys(_EST_DEFAULTS),
+              keys(_EST_ALIASES), _PARTICLE_KW, ("mh_nblocks", "optim", "gstep"))
+    foreach(v -> union!(s, v), values(GRAMMAR_OPTIONS))
+    s
+end
+"The keywords of a workspace's command: a name that neither Dynare nor JDyn knows is an error."
+function check_command_names(ws, given, what::AbstractString)
+    wrong = String[k for k in String.(collect(given)) if (c = classify_option_field(k)) !== nothing && c[1] === :unknown]
+    isempty(wrong) && return nothing
+    known = union(_command_option_names(), _live_option_names(ws.options_))
+    check_names(wrong, known, what)
+end
+function _live_option_names(s::MStruct, pre="", out=Set{String}())
+    for k in keys(s)
+        push!(out, pre * String(k))
+        s[k] isa MStruct && _live_option_names(s[k], pre * String(k) * ".", out)
+    end
+    out
 end
 
 _empty_field(v) = v isa Union{AbstractArray,AbstractString} ? isempty(v) : v isa Cell && isempty(v.items)
@@ -165,6 +218,7 @@ function check_option_fields(m, name::AbstractString, v, before::MStruct, defaul
         field = join(path, '.')
         found = classify_option_field(field)
         # a number or a name written over a struct of settings (options_.particle.resampling.status = 'systematic') replaces none of them
+        field in ("dataset.first_obs", "dataset.last_obs") && continue              # a dates object, read by _apply_dataset!
         found === nothing && field in _OPTION_PARENTS && !(field in DYNARE_OPTION_FIELDS) && !(x isa MStruct) && !_empty_field(x) &&
             !_toolbox_field(field) && (found = (:noeffect, "JDyn reads the fields under it, which this assignment does not set"))
         found === nothing && continue
@@ -232,6 +286,9 @@ function _line_estimation_options(m, allowed)
     out
 end
 
+"The fields of `options_.simpsa` that no `optim=(...)` key sets: a MATLAB line gives them."
+const _SIMPSA_LINE_FIELDS = ("COOL_RATE", "INITIAL_ACCEPTANCE_RATIO", "MIN_COOLING_FACTOR", "MAX_ITER_TEMP", "MAX_ITER_TEMP_FIRST", "MAX_ITER_TEMP_LAST", "MAX_TIME")
+
 # The fields of options_ that set an optimiser, under the optim=(...) key that sets the same thing, by mode_compute
 const _LINE_OPTIM = Dict{Int,Vector{Pair{String,String}}}(
     2 => ["saopt.$k" => k for k in ("neps", "rt", "MaxIter", "TolFun", "initial_temperature", "ns", "nt", "step_length_c", "initial_step_length")],
@@ -245,7 +302,7 @@ const _LINE_OPTIM = Dict{Int,Vector{Pair{String,String}}}(
           "simplex.maxfcall" => "MaxFunEvals", "simplex.maxfcallfactor" => "MaxFunEvalFactor", "simplex.delta_factor" => "InitialSimplexSize"],
     9 => ["cmaes.$k" => k for k in ("MaxIter", "TolFun", "TolX", "MaxFunEvals")],
     10 => ["simpsa.MAX_ITER_TOTAL" => "MaxIter", "simpsa.TOLFUN" => "TolFun", "simpsa.TOLX" => "TolX", "simpsa.TEMP_END" => "EndTemperature",
-           "simpsa.MAX_FUN_EVALS" => "MaxFunEvals"],
+           "simpsa.MAX_FUN_EVALS" => "MaxFunEvals", ("simpsa.$k" => k for k in _SIMPSA_LINE_FIELDS)...],
     101 => ["solveopt.$k" => k for k in ("TolX", "TolFun", "MaxIter", "SpaceDilation", "LBGradientStep")])
 
 """

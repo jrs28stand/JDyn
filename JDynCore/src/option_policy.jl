@@ -48,6 +48,8 @@ const VALUE_OK = Dict{String,Function}(
 const ALWAYS_REFUSED = ("lyapunov_fp", "lyapunov_fixed_point_tol")
 
 const _REFUSAL_REASONS = (
+    ("posterior_sampler_options.posterior_sampling_method.proposal_distribution",
+     "Dynare 7.2 stops on this option too, at the line it generates for it; give posterior_sampler_options=('proposal_distribution', ...)"),
     ("particle.", "particle filters need order=2 (nonlinear filters); at order 1 they have no meaning"),
     ("skewed_kalman.", "this statement does not run the pruned skewed Kalman filter (kalman_algo=5 in estimation, calib_smoother and shock_decomposition)"),
     ("irf_opt.", "generalised impulse responses (EM / analytical GIRF) are not implemented"),
@@ -159,6 +161,28 @@ OPTION_SPECS["method_of_moments"] = (honoured=Set(GRAMMAR_OPTIONS["method_of_mom
 # prior_function / posterior_function (src/estimation_internals.jl)
 OPTION_SPECS["prior_posterior_function"] = (honoured=Set(GRAMMAR_OPTIONS["prior_posterior_function"]), harmless=Set{String}(), refused=Set{String}())
 
+_promote!("estimation", ["hessian.use_penalized_objective", "mh_init_scale", "updated_covariance"])
+for st in ("calib_smoother", "shock_decomposition")
+    _promote!(st, ["updated_covariance"])
+end
+OPTION_SPECS["model_comparison"] = (honoured=Set(["mc_marginal_density"]), harmless=Set{String}(), refused=Set{String}())     # src/model_comparison.jl
+delete!(UNIMPLEMENTED_STATEMENTS, "model_comparison")
+
+"Options that Dynare 7.2 accepts and never uses: accepted with a warning. `(statement, option) => reason`."
+const NO_EFFECT_OPTIONS = Dict{Tuple{String,String},String}(
+    ("estimation", "noconstant") => "dynare_estimation_init.m sets options_.noconstant = 0 on every path",
+    (st => "only the option list of sensitivity names options_.updated_covariance; no filter or smoother reads it" for st in
+     (("estimation", "updated_covariance"), ("calib_smoother", "updated_covariance"), ("shock_decomposition", "updated_covariance"),
+      ("sensitivity", "updated_covariance"), ("dynare_sensitivity", "updated_covariance")))...)
+"Say once per model which options of the statement change nothing in Dynare either."
+function warn_no_effect(m, statement::AbstractString, options)
+    options isa AbstractDict || return
+    for key in keys(options)
+        why = get(NO_EFFECT_OPTIONS, (String(statement), String(key)), nothing)
+        why === nothing || _unset_value(options[key]) || warn_once(m, "$statement($key): the option has no effect: $why")
+    end
+end
+
 "`:honoured`, `:harmless` or `:refused` for option `key` of `statement` (`nothing`: JDyn does not run that statement or it is not in the table)."
 function classify_option(statement::AbstractString, key::AbstractString)
     s = get(OPTION_SPECS, statement, nothing)
@@ -207,8 +231,6 @@ end
 "Message refusing the statement because of its options (`nothing`: all of them are acted on)."
 function option_policy_message(statement::AbstractString, options)
     bad = refused_options(statement, options)
-    # no code of Dynare 7.2 reads options_.updated_covariance: without effect in Octave mode, refused otherwise (an option is never ignored)
-    octave_exact() && (bad = [(k, why) for (k, why) in bad if k != "updated_covariance"])
     isempty(bad) && return nothing
     "JDyn does not act on " * join(["$k ($why)" for (k, why) in bad], ", ") * "; the $statement statement is refused rather than run without it"
 end
@@ -219,6 +241,7 @@ function warn_refused_options(m)
     for st in m.statements
         st isa AbstractDict || continue
         name = String(get(st, "statementName", ""))
+        warn_no_effect(m, name, get(st, "options", nothing))
         for (k, _) in refused_options(name, get(st, "options", nothing))
             push!(get!(bad, name, Set{String}()), k)
         end

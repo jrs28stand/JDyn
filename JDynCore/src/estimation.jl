@@ -521,7 +521,7 @@ mode_std(m::ModeResult) = m.inv_hessian === nothing ? fill(NaN, length(m.x)) : s
 Dynare's `stdh = sqrt(diag(invhess))` where `invhess` has non-positive diagonal elements (dynare_estimation_1.m takes the square root
 of a negative variance in complex arithmetic): a vector of `Any`, real where the imaginary part is zero, `ComplexF64` otherwise.
 """
-dynare_std(invhess::AbstractMatrix) = Any[(v = sqrt(complex(d)); imag(v) == 0 ? real(v) : v) for d in diag(invhess)]
+dynare_std(invhess::AbstractMatrix) = Any[d isa Real && !(d < 0) ? sqrt(d) : (v = sqrt(complex(d)); imag(v) == 0 ? real(v) : v) for d in diag(invhess)]
 """
 `invhess` of dynare_estimation_1.m for a Hessian `hh` that does not give a usable covariance matrix: `hsd = sqrt(diag(hh))` is complex
 for a negative diagonal element, and `inv(hh./(hsd*hsd'))./(hsd*hsd')` then complex too. `nothing` for a Hessian with NaN / Inf.
@@ -617,7 +617,7 @@ round_half_up(x) = Int(floor(x + 0.5))
 const _COSMETIC_EST = Set(["nograph", "nodisplay", "graph_format", "TeX", "tex", "nodiagnostic", "console_mode", "silent_optimizer",
     "plot_priors", "debug", "noprint", "no_graph.posterior", "graph_save_formats", "dirname", "verbosity", "mode_check.nolik",
     "mode_check.neighbourhood_size", "mode_check.symmetric_plots",
-    "noconstant"])                       # no effect in Dynare 7.2: dynare_estimation_init.m sets options_.noconstant = 0 in every case
+    "noconstant", "updated_covariance"])     # no effect in Dynare 7.2 (NO_EFFECT_OPTIONS, src/option_policy.jl)
 # options the code acts on
 const _HONOURED_EST = Set(["first_period", "datafile", "xls_sheet", "xls_range", "first_date", "first_obs", "nobs", "loglinear", "logdata", "prefilter", "presample", "lik_init",
     "diffuse_filter", "kalman_algo", "kalman_tol", "diffuse_kalman_tol", "riccati_tol", "prior_trunc", "mode_compute", "mh_replic",
@@ -642,11 +642,14 @@ const _HONOURED_EST = Set(["first_period", "datafile", "xls_sheet", "xls_range",
     "estimation.moments_posterior_density.kernel_function", "estimation.moments_posterior_density.bandwidth",
     "dr_cycle_reduction", "dr_cycle_reduction_tol", "dr_cycle_reduction_maxiter", "dr_logarithmic_reduction", "dr_logarithmic_reduction_tol",
     "dr_logarithmic_reduction_maxiter",
-    "skewed_kalman.prune_tol", "skewed_kalman.mvnlogcdf", "skewed_kalman.rank_deficiency_transform"])      # kalman_algo=5 (src/skewed_kalman.jl)
+    "skewed_kalman.prune_tol", "skewed_kalman.mvnlogcdf", "skewed_kalman.rank_deficiency_transform",      # kalman_algo=5 (src/skewed_kalman.jl)
+    "analytic_Hessian", "conditional_likelihood.order", "initialize_estimated_parameters_with_the_prior_mode",
+    "marginal_data_density.harmonic_mean.tolerance", "hessian.use_penalized_objective", "mh_init_scale", "use_calibration_initialization"])
 # preprocessor option names -> the names used here
 const _EST_ALIASES = Dict("conditional_likelihood.status" => "conditional_likelihood", "posterior_sampler_options.posterior_sampling_method" => "posterior_sampling_method",
     "posterior_sampler_options.sampling_opt" => "posterior_sampler_options", "MCMC_jumping_covariance" => "mcmc_jumping_covariance",
-    "mh_tune_jscale.target" => "mh_tune_jscale", "mh_tune_jscale.guess" => "mh_tune_guess")
+    "mh_tune_jscale.target" => "mh_tune_jscale", "mh_tune_jscale.guess" => "mh_tune_guess",
+    "use_penalized_objective_for_hessian" => "hessian.use_penalized_objective")
 const _EST_DEFAULTS = Dict{String,Any}("analytic_derivation" => false, "analytic_Hessian" => "", "datafile" => nothing, "first_obs" => 1, "nobs" => nothing, "loglinear" => false,
     "logdata" => false, "prefilter" => 0, "presample" => 0, "lik_init" => 1, "diffuse_filter" => false, "kalman_algo" => 0,
     "kalman_tol" => 1e-10, "diffuse_kalman_tol" => 1e-6, "riccati_tol" => 1e-6, "prior_trunc" => 0.0, "mode_compute" => 5,
@@ -703,6 +706,11 @@ mutable struct Estimation
     prior_restrictions::Any
 end
 
+"The names `Estimation` takes: the options of the statement in Dynare's grammar, JDyn's names for them, and what it reads besides."
+_estimation_names() = union(_HONOURED_EST, _COSMETIC_EST, keys(_EST_DEFAULTS), keys(_EST_ALIASES), GRAMMAR_OPTIONS["estimation"], _EST_LINE_OPTIONS, _PARTICLE_KW,
+    ("mh_nblocks", "optim", "mh_tune_jscale.status", "particle_rng", "particle_seed", "pruning", "k_order_solver", "endo_vars_for_moment_computations_in_estimation",
+     "data", "statement", "occbin", "allow_unsupported", "steady_state_reuse", "partial_information"))
+
 """
     Estimation(m::Model; data=nothing, allow_unsupported=false, options...)
 
@@ -738,6 +746,10 @@ function _make_estimation(m::Model, options::Dict{String,Any})
     if !isempty(ests) && statement != 0          # statement=0: the options come from the keywords alone (dynare()'s options_)
         st = ests[statement === nothing ? end : statement]
         merge!(raw, get_or(st, "options", Dict{String,Any}()))
+    end
+    if mom === nothing
+        given = [k for k in keys(options) if !haskey(raw, k) && !startswith(k, r"obc_|particle\.|enkf_|posterior_sampler_options\.|skewed_kalman\.|irf_opt\.")]
+        check_names(given, _estimation_names(), "Estimation"; error=EstimationError)
     end
     simkw = Dict{String,Any}()                       # obc_filter, obc_order, obc_enkf_*, obc_pf_* (src/obc_sim_estimation.jl)
     for (ks, v) in options
@@ -782,9 +794,7 @@ function _make_estimation(m::Model, options::Dict{String,Any})
             opts[k] = _est_flag(v)
             continue
         elseif k == "analytic_Hessian"
-            v isa AbstractString || (v = string(v))
-            v in ("", "full", "opg", "asymptotic") || throw(EstimationError("options_.analytic_Hessian must be one of: '', 'full', 'opg', 'asymptotic'"))
-            opts[k] = String(v)
+            opts[k] = v isa AbstractArray && isempty(v) ? "" : string(v)
             continue
         end
         if k in _HONOURED_EST
@@ -875,6 +885,16 @@ function _make_estimation(m::Model, options::Dict{String,Any})
     end
     opts["fast_kalman_filter"] = _est_flag(get(opts, "fast_kalman_filter", false))
     opts["conditional_likelihood"] = _est_flag(get(opts, "conditional_likelihood", false))
+    if opts["conditional_likelihood"] && _unwrap1(get(opts, "conditional_likelihood.order", 1)) != 1
+        # dynare_estimation_1.m takes dsge_conditional_likelihood_1 for order 1 only; any other value leaves dsge_likelihood
+        warn_once(m, "options_.conditional_likelihood.order is not 1: as in Dynare 7.2, the estimation uses the ordinary (unconditional) likelihood")
+        opts["conditional_likelihood"] = false
+    end
+    if !(opts["analytic_Hessian"] in ("", "full", "opg", "asymptotic"))
+        # dynare_estimation_init.m checks the value when analytic_derivation is on; the four values give the same estimates
+        opts["analytic_derivation"] && throw(EstimationError("options_.analytic_Hessian must be one of: '', 'full', 'opg', 'asymptotic'"))
+        warn_once(m, "options_.analytic_Hessian = '$(opts["analytic_Hessian"])' is none of '', 'full', 'opg', 'asymptotic'; without analytic_derivation nothing reads it")
+    end
     # dynare_estimation_init.m
     opts["fast_kalman_filter"] && !(opts["kalman_algo"] in (0, 1, 3)) &&
         throw(EstimationError("estimation option conflict: fast_kalman_filter is only available with kalman_algo = 0, 1 or 3"))
@@ -1057,6 +1077,7 @@ function _setup_parameters!(est::Estimation)
     end
     has_params || throw(EstimationError("the model has no estimated_params block"))
     entries, use_calibration = _estimated_entries(m)
+    use_calibration |= _est_flag(_unwrap1(get(est.options, "use_calibration_initialization", false)))       # the block option or the options_ line
     isempty(entries) && throw(EstimationError("the estimated_params block is empty"))
     vx, vn, cx, cn, sx, p = Any[], Any[], Any[], Any[], Any[], Any[]
     for e in entries
@@ -1188,6 +1209,12 @@ function _setup_parameters!(est::Estimation)
     k = isnan.(init)
     any(k) && all(==(0), shape) && throw(EstimationError("ML estimation requires all estimated parameters to be initialized, either in an estimated_params or estimated_params_init-block"))
     init[k] = est.prior.p1[k]
+    if _est_flag(_unwrap1(get(est.options, "initialize_estimated_parameters_with_the_prior_mode", false)))
+        # set_prior.m: every starting value is replaced by the prior mode (bayestopt_.p5; the prior mean for a uniform, which has none)
+        init = is_bayesian(est.prior) ? prior_mode(est.prior) : zeros(n)
+        k = isnan.(init)
+        init[k] = est.prior.p1[k]
+    end
     est.x0 = init
     if is_bayesian(est.prior)
         plb, pub = prior_bounds(est.prior, est.options["prior_trunc"])
@@ -1914,9 +1941,8 @@ function _dsge_likelihood_body(est::Estimation, theta::AbstractVector; bounds=(e
     if a_tm0 !== nothing
         # dsge_likelihood.m: fval = likelihood - lnpriorendoinitstate - (lnprior - lnpriorinitstate): the declared prior of the 'init' parameters is
         # replaced by the endogenous prior of the initial state
-        est.prior_restrictions === nothing || throw(EstimationError("prior_restrictions with estimated initial states is not supported"))
         lnendo, lninit = _init_state_endogenous_prior(est, a_tm0, T, R, Q, theta)
-        return LIK - lnendo - (lnprior - lninit), 0, 0.0, -LIK, lnprior, contrib
+        return _minus_prior_restrictions(est, theta, LIK - lnendo - (lnprior - lninit)), 0, 0.0, -LIK, lnprior, contrib
     end
     if o["endogenous_prior"]
         # dsge_likelihood.m: endogenous_prior.m on the data from the last missing observation (stationary models only)
@@ -2090,6 +2116,13 @@ end
 "Hessian of minus the log posterior at `theta` (Dynare's `hessian.m`)."
 hessian(est::Estimation, theta::AbstractVector; gstep=est.options["gstep"]) =
     hessian(x -> -log_posterior(est, x), theta, gstep)
+
+"""
+`hessian.m` of `penalty_objective_function.m` (use_penalized_objective_for_hessian): where the likelihood cannot be computed the objective is
+`fval`, its value at `theta`, plus the penalty.
+"""
+_penalized_hessian(est::Estimation, theta::AbstractVector, fval::Float64) =
+    hessian(x -> penalty_objective(th -> (r = _dsge_likelihood(est, th); (r[1], r[2], r[3])), x, fval)[1], theta, est.options["gstep"])
 
 "Inverse computed after scaling to unit diagonal, as in `dynare_estimation_1.m`."
 function inverse_hessian(hh::AbstractMatrix)
@@ -2283,6 +2316,7 @@ function _posterior_mode(est::Estimation, @nospecialize(x0), @nospecialize(compu
     stage_info = NamedTuple[]
     nr_state = nothing
     gm_hessian = nothing
+    hh_stage = get(est.options, "initial_hessian", nothing)           # dynare_estimation_1.m's hh
     nfev = 0; iters = 0; msg = "mode_compute=0: no optimisation"; success = true
     for (stage_k, mode_compute) in enumerate(stages)
         t_stage = time()
@@ -2402,7 +2436,8 @@ function _posterior_mode(est::Estimation, @nospecialize(x0), @nospecialize(compu
             newratflag in (0, 1, 2) || throw(EstimationError("newrat: optim 'Hessian' must be 0, 1 or 2"))
             # dsge_likelihood's fourth output: [-log prior; minus the log-likelihood contribution of each period]
             # (mom.objective_function has none: its fourth output is empty)
-            none = haskey(est.options, "mom")
+            # nor have the objectives other than dsge_likelihood (DLIK = [])
+            none = haskey(est.options, "mom") || _other_objective(est)
             fcn = th -> (r = _dsge_likelihood(est, th; with_lik=:opg); (r[1], r[2], r[3], r[2] == 0 && !none ? vcat(-r[5], r[6]) : Float64[]))
             sfcn = analytic ? (th -> objective_score(est, th; hessian="opg")) : nothing
             xh, hh_nr, _, fval_nr, _, iters, nfev, exitflag, msg, hi_nr = newrat(fcn, x, est.lb, est.ub; scorefcn=sfcn,
@@ -2414,18 +2449,17 @@ function _posterior_mode(est::Estimation, @nospecialize(x0), @nospecialize(compu
             x = xh
             nr_state = (flag=newratflag, hh=hh_nr, fval=fval_nr, hi=hi_nr, fcn=fcn)
             success = exitflag in (1, -1)
-            none && (est.options["optimizer_hessian"] = hh_nr)
+            haskey(est.options, "mom") && (est.options["optimizer_hessian"] = hh_nr)
         elseif mode_compute == 6
             # dynare_minimize_objective.m case 6: gmhmaxlik.m (src/gmhmaxlik.jl) on dsge_likelihood's fval with options_.gmhmaxlik, the mh_jscale and
             # the prior standard deviations; it returns the inverse of the posterior covariance it estimated (no Hessian is computed afterwards)
-            stage_k == 1 || throw(EstimationError("mode_compute=6 after another optimiser (additional_optimizer_steps): the Hessian handed on to gmhmaxlik is not carried between stages here; run it first"))
             gopts = Dict{String,Any}(GMHMAXLIK_DEFAULTS)
             _est_flag(get(est.options, "silent_optimizer", false)) && (gopts["silent"] = true)
             optkv = Dict{String,Any}(k => (v isa AbstractString ? strip(String(v), ['\'', '"']) : v) for (k, v) in opt)
             jsc = est.options["mh_jscale"] === nothing ? 2.38 / sqrt(length(x)) : Float64(est.options["mh_jscale"])
             fcn = th -> _dsge_likelihood(est, th)[1]
-            # (mom.run hands the Hessian of the optimiser before, or of the mode file, on)
-            xh, hh6, scale6, fval6, nfev = gmhmaxlik(fcn, Vector{Float64}(x), get(est.options, "initial_hessian", nothing), jsc, hcat(est.lb, est.ub), Vector{Float64}(est.prior.p2), gopts, optkv, rng; replicate_dynare_bugs=replicate_dynare_bugs)
+            # (from the Hessian of the stage before, or of the mode file; mom.run hands its own on)
+            xh, hh6, scale6, fval6, nfev = gmhmaxlik(fcn, Vector{Float64}(x), hh_stage, jsc, hcat(est.lb, est.ub), Vector{Float64}(est.prior.p2), gopts, optkv, rng; replicate_dynare_bugs=replicate_dynare_bugs)
             x = xh
             est.options["mh_jscale"] = scale6
             gm_hessian = hh6
@@ -2477,6 +2511,9 @@ function _posterior_mode(est::Estimation, @nospecialize(x0), @nospecialize(compu
             end
             haskey(opt, "EndTemperature") && (so["TEMP_END"] = opt["EndTemperature"])
             haskey(opt, "MaxFunEvals") && (so["MAX_FUN_EVALS"] = opt["MaxFunEvals"])
+            for k in _SIMPSA_LINE_FIELDS                                   # options_.simpsa.<k> = ... of a MATLAB line (no optim key sets them)
+                haskey(opt, k) && (so[k] = opt[k])
+            end
             fcn = th -> _dsge_likelihood(est, th)[1]
             lbf = [isinf(v) ? -huge : v for v in est.lb]; ubf = [isinf(v) ? huge : v for v in est.ub]
             xh, _, exitflag_, out_ = simpsa(fcn, x, lbf, ubf, so; rng=rng, replicate_dynare_bugs=replicate_dynare_bugs)
@@ -2514,10 +2551,19 @@ function _posterior_mode(est::Estimation, @nospecialize(x0), @nospecialize(compu
         # evaluations are made (under discretion they move discretionary_policy_1.m's persistent Hold, with a particle filter they draw
         # random numbers). Reproduced, result discarded, for the numerical-Hessian branch: not mode 6, not newrat with its own outer-product
         # Hessians, not analytic_derivation (whose Hessian comes from dsge_likelihood).
-        if stage_k < length(stages) && mode_compute != 0 && compute_hessian && !analytic && mode_compute != 6 &&
-           (mode_compute != 5 || (nr_state !== nothing && nr_state.flag == 1))
-            _mode_hessian_init_states_bug(est)
-            hessian(est, x)
+        # mode_compute=6 starts from the Hessian of the stage before it.
+        if stage_k < length(stages) && mode_compute != 0 && compute_hessian && mode_compute != 6 &&
+           (stages[stage_k+1] == 6 || (!analytic && (mode_compute != 5 || (nr_state !== nothing && nr_state.flag == 1))))
+            hh_stage = _given_hessian(est, x, mode_compute, analytic, nr_state)
+            hh_stage === nothing && (hh_stage = _numerical_mode_hessian(est, x))
+        elseif mode_compute == 6
+            hh_stage = gm_hessian
+        elseif stage_k < length(stages) && stages[stage_k+1] == 6 && !compute_hessian
+            # cova_compute=0: Dynare hands on what the optimiser itself returned
+            mode_compute in (-1, 1, 3, 4) && throw(EstimationError("additional_optimizer_steps: mode_compute=6 after mode_compute=$mode_compute with cova_compute=0 (gmhmaxlik would start from that optimiser's own Hessian) is not supported; use cova_compute=1"))
+            hh_stage = mode_compute == 5 && nr_state !== nothing && nr_state.hh !== nothing ? Matrix{Float64}(nr_state.hh) : nothing
+        else
+            hh_stage = nothing
         end
     end
     dev = get(est.model.cache, :disc_evals_est, nothing) === objectid(est) ? get(est.model.cache, :disc_evals, nothing) : nothing
@@ -2525,37 +2571,64 @@ function _posterior_mode(est::Estimation, @nospecialize(x0), @nospecialize(compu
     out = ModeResult(copy(x), est.names, lp_mode, nothing, nothing, NaN, success, msg, nfev, iters)
     out.stages = stage_info
     if mode_compute != 0 && compute_hessian
-        hh_given = nothing
-        if analytic
-            # dynare_estimation_1.m: with analytic_derivation the Hessian at the mode is dsge_likelihood's analytic_Hessian = 'full'
-            hh_given = analytic_hessian_full(est, x)
-        elseif last(stages) == 5 && nr_state !== nothing && nr_state.flag != 1
-            # dynare_estimation_1.m, newrat with optim('Hessian', 0 or 2): the Hessian from mr_hessian.m run with the univariate filter
-            # (kalman_algo 2, or 4 with lik_init=3), unless that filter was already in use and the flag is 0 (then the optimiser's outer product)
-            ka0 = est.options["kalman_algo"]
-            do_it = true
-            if !(ka0 in (2, 4))
-                est.options["kalman_algo"] = est.options["lik_init"] == 3 ? 4 : 2
-            elseif nr_state.flag == 0
-                do_it = false
-                hh_given = Matrix{Float64}(nr_state.hh)
-            end
-            if do_it
-                try
-                    crit = get(line_optim(est.model, 5), "TolFun", 1e-5)        # options_.newrat.tolerance.f, whatever optim says
-                    hi = _HessInfo(copy(nr_state.hi.h1), nr_state.hi.htol, nr_state.hi.htol_rel, nr_state.hi.robust)
-                    pr_std = est.prior.p2
-                    hm, = _mr_hessian(nr_state.fcn, x, nr_state.fval, nr_state.flag > 0 ? 1 : 0, crit, hi, est.lb, est.ub; prior_std=pr_std)
-                    hh_given = reshape(hm, length(x), length(x))
-                finally
-                    est.options["kalman_algo"] = ka0
-                end
-            end
-        end
+        hh_given = _given_hessian(est, x, last(stages), analytic, nr_state)
         last(stages) == 6 && gm_hessian !== nothing && (hh_given = gm_hessian)       # gmhmaxlik always computes the covariance matrix
         add_hessian!(est, out; hh=hh_given)
     end
     out
+end
+
+"""
+Whether Dynare's objective function is another one than `dsge_likelihood` (`dsge_conditional_likelihood_1`, `dsge_var_likelihood`,
+`non_linear_dsge_likelihood`, `occbin.IVF_posterior`): these return no contributions of the periods and take no analytic derivatives.
+"""
+function _other_objective(est::Estimation)
+    o = est.options
+    oc = occbin_options(est)
+    _est_flag(get(o, "conditional_likelihood", false)) || dsge_var_active(est) || haskey(o, "nl") ||
+        (oc !== nothing && _est_flag(oc["likelihood.inversion_filter"]))
+end
+
+"""
+The Hessian at the end of an optimiser stage where dynare_estimation_1.m does not take the numerical one: the analytic Hessian, or that of newrat
+(`nr`: what the stage left); `nothing` where it does.
+"""
+function _given_hessian(est::Estimation, x, stage_mode, analytic::Bool, nr_state)
+    hh_given = nothing
+    if analytic
+        # dynare_estimation_1.m: with analytic_derivation the Hessian at the mode is dsge_likelihood's analytic_Hessian = 'full'
+        hh_given = analytic_hessian_full(est, x)
+    elseif stage_mode == 5 && nr_state !== nothing && nr_state.flag != 1 && !_other_objective(est)
+        # dynare_estimation_1.m, newrat with optim('Hessian', 0 or 2): the Hessian from mr_hessian.m run with the univariate filter
+        # (kalman_algo 2, or 4 with lik_init=3), unless that filter was already in use and the flag is 0 (then the optimiser's outer product)
+        ka0 = est.options["kalman_algo"]
+        do_it = true
+        if !(ka0 in (2, 4))
+            est.options["kalman_algo"] = est.options["lik_init"] == 3 ? 4 : 2
+        elseif nr_state.flag == 0
+            do_it = false
+            hh_given = Matrix{Float64}(nr_state.hh)
+        end
+        if do_it
+            try
+                crit = get(line_optim(est.model, 5), "TolFun", 1e-5)        # options_.newrat.tolerance.f, whatever optim says
+                hi = _HessInfo(copy(nr_state.hi.h1), nr_state.hi.htol, nr_state.hi.htol_rel, nr_state.hi.robust)
+                pr_std = est.prior.p2
+                hm, = _mr_hessian(nr_state.fcn, x, nr_state.fval, nr_state.flag > 0 ? 1 : 0, crit, hi, est.lb, est.ub; prior_std=pr_std)
+                hh_given = reshape(hm, length(x), length(x))
+            finally
+                est.options["kalman_algo"] = ka0
+            end
+        end
+    end
+    hh_given
+end
+
+"hessian.m at the mode, with the penalised objective when `use_penalized_objective_for_hessian` is set (`fval`: the objective at `x`)."
+function _numerical_mode_hessian(est::Estimation, x, fval=nothing)
+    _mode_hessian_init_states_bug(est)
+    _est_flag(_unwrap1(get(est.options, "hessian.use_penalized_objective", false))) || return hessian(est, x)
+    _penalized_hessian(est, x, fval === nothing ? -log_posterior(est, x) : fval)
 end
 
 "The objective Dynare passes to a user-defined optimiser (`mode_compute` = a function name): `f(x) -> (fval, info, penalty)`."
@@ -2592,7 +2665,9 @@ end
 
 "Hessian, its inverse and the Laplace approximation at `mode.x`."
 function add_hessian!(est::Estimation, mode::ModeResult; hh=nothing)
-    hh === nothing && (_mode_hessian_init_states_bug(est); hh = hessian(est, mode.x))
+    if hh === nothing
+        hh = _numerical_mode_hessian(est, mode.x, -mode.log_posterior)
+    end
     mode.hessian = hh
     _set_inv_hessian!(mode, hh)
     mode.inv_hessian !== nothing && is_bayesian(est.prior) && (mode.laplace = laplace(est, mode.x, mode.inv_hessian))   # dynare_estimation_1.m evaluates the likelihood once more here
@@ -2681,6 +2756,7 @@ function sample_posterior(est::Estimation; replic=nothing, nblocks=nothing, mode
     log_post(x) = log_posterior(est, x; bounds=(lb, ub))
     rngs = [Random.Xoshiro(seed * 7919 + j) for j in 1:nblocks]
     scale0 = (init_scale_factor === nothing ? o["mh_init_scale_factor"] : init_scale_factor) * base
+    init_scale_factor === nothing && !isnan(_init_scale(o)) && (scale0 = _init_scale(o))
     starts = zeros(nblocks, est.n)
     lp0 = zeros(nblocks)
     for j in 1:nblocks
@@ -2724,6 +2800,12 @@ function sample_posterior(est::Estimation; replic=nothing, nblocks=nothing, mode
     end
     MCMCResult(draws, logpo, vec(sum(acc; dims=2)) ./ replic, est.names, starts, drop, acc)
 end
+
+"`options_.mh_init_scale` (deprecated in Dynare: the scale of the starting points itself), NaN when it is not set."
+_init_scale(o) = (v = _unwrap1(get(o, "mh_init_scale", NaN)); v isa Real ? Float64(v) : v isa AbstractString ? parse(Float64, v) : NaN)
+
+"`options_.marginal_data_density.harmonic_mean.tolerance`"
+_mhm_tolerance(est::Estimation) = Float64(_unwrap1(get(est.options, "marginal_data_density.harmonic_mean.tolerance", 0.01)))
 
 """
     marginal_density_mhm(mc; tolerance=0.01) -> Float64
@@ -2875,7 +2957,8 @@ csminwel unless `mode_compute=0`, the Hessian, the Laplace approximation, and a 
 options; the model is not modified. Options for outputs not implemented (forecasts, posterior IRFs, ...) raise an
 `EstimationError` unless `allow_unsupported=true`. With no `estimation` statement in the file, pass options as keywords.
 The `smoother` (and `filtered_vars`, `filter_step_ahead`) options run `smooth` at the mode (at the initial values with
-`mode_compute=0`) and return it in the `smoother` field; with `mh_replic > 0` they are refused.
+`mode_compute=0`) and return it in the `smoother` field; with `mh_replic > 0` the fields `smoother` and `forecast` hold the distributions over the
+posterior draws (`posterior_smoother_statistics`, `posterior_forecast`).
 """
 function estimate(m::Model; seed=nothing, rng=nothing, kw...)
     seed === nothing && (seed = _streams(m).seed)          # the model's seed (set_dynare_seed; default 0) seeds the chains
@@ -2913,25 +2996,28 @@ function estimate(m::Model; seed=nothing, rng=nothing, kw...)
             plain = method == RWMH && spec === nothing && _tune_target(o) === nothing && String(get(o, "mcmc_jumping_covariance", "hessian")) == "hessian" &&
                     _mcmc_kind(est, nothing) == :julia && mode !== nothing && mode.inv_hessian !== nothing
             mc = plain ? sample_posterior(est; mode=mode, seed=seed) : sample_mcmc(est; mode=mode, seed=seed, rng=_mcmc_kind(est, nothing))
-            mhm = marginal_density_mhm(mc)
+            mhm = marginal_density_mhm(mc; tolerance=_mhm_tolerance(est))
         end
         post = posterior_statistics(est, mc)
     end
     lap = mode === nothing ? NaN : mode.laplace
     sm = nothing
     if _est_flag(get(o, "smoother", false)) || _est_flag(get(o, "filtered_vars", false)) || !isempty(something(get(o, "filter_step_ahead", nothing), []))
-        # Dynare's frequentist smoother at the mode (xparam1); the draws' smoothed variables are not implemented
-        (mc !== nothing) && throw(EstimationError("smoother with mh_replic > 0 (smoothed variables at the posterior draws) is not implemented; run smooth(m; estimation=est, parameter_set=\"posterior_mean\", mcmc=...) for one parameter vector"))
-        theta = mode === nothing ? est.x0 : mode.x
-        sm = smooth(m; estimation=est, theta=theta)
+        # over the posterior draws when there are some, else Dynare's frequentist smoother at the mode (xparam1)
+        if mc !== nothing
+            sm = posterior_smoother_statistics(est, mc; rng=rng)
+        else
+            sm = smooth(m; estimation=est, theta=mode === nothing ? est.x0 : mode.x)
+        end
     end
     fc = nothing
     nf = Int(something(get(o, "forecast", 0), 0))
     if nf > 0
-        # dynare_estimation_1.m: the classical forecast from the smoother at the mode; with mode_compute=0 only when the
-        # smoother option is set; over the posterior draws (mh_replic > 0) not implemented
-        mc !== nothing && throw(EstimationError("forecast with mh_replic > 0 (forecasts over the posterior draws) is not implemented"))
-        if mode !== nothing || sm !== nothing
+        # over the posterior draws when there are some; else dynare_estimation_1.m's classical forecast from the smoother at the mode, with
+        # mode_compute=0 only when the smoother option is set
+        if mc !== nothing
+            fc = posterior_forecast(est, mc; horizon=nf, rng=rng)
+        elseif mode !== nothing || sm !== nothing
             sm === nothing && (sm = smooth(m; estimation=est, theta=mode.x))
             fc = forecast(sm, m; periods=nf, conf_sig=Float64(get(o, "forecasts.conf_sig", 0.9)), var_list=_estimation_var_list(m, kw))
         end

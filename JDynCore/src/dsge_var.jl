@@ -28,7 +28,6 @@ function dsge_var_check(est::Estimation)
     est.trend_expr === nothing || throw(EstimationError("Estimation::DsgeVarLikelihood: Linear trend is not yet implemented!"))
     o["presample"] != 0 && throw(EstimationError("DSGE-VAR does not support the presample option."))
     est.data_index === nothing || throw(EstimationError("Estimation::DsgeVarLikelihood: I cannot estimate a DSGE-VAR model with missing observations!"))
-    o["prefilter"] != 0 && throw(EstimationError("DSGE-VAR with prefilter is not supported"))
     o["lik_init"] == 1 || throw(EstimationError("DSGE-VAR needs a stationary model (lik_init=1)"))
     haskey(o, "nl") && throw(EstimationError("DSGE-VAR with order=2 is not supported"))
     nothing
@@ -63,7 +62,10 @@ function _dvar_moments(est::Estimation)
     first = Int(o["first_obs"])
     first - nlag < 1 && throw(EstimationError("DSGE-VAR: first_obs ($first) - $nlag cannot be less than the first observation in the dataset; increase first_obs"))
     all_ = o["_alldata"]::Matrix{Float64}
-    o[key] = dvar_sample_moments(all_[first-nlag:first-1+est.nobs, :], nlag)
+    window = all_[first-nlag:first-1+est.nobs, :]
+    # makedataset.m demeans the sample together with the initial conditions of the VAR
+    o["prefilter"] != 0 && (window = reduce(hcat, [c .- _ssum(c) / length(c) for c in eachcol(window)]))
+    o[key] = dvar_sample_moments(window, nlag)
 end
 
 _ispd_dv(A) = (all(isfinite, A) && isposdef(Hermitian((A + A') / 2)))

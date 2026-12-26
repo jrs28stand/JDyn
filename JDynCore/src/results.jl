@@ -186,8 +186,9 @@ function _apply_options!(O::MStruct, st)
     O
 end
 
-"Keyword options of a command call, written into options_ as Dynare's driver would (they persist)."
-function _take_options!(ws, kw)
+"Keyword options of a command call, written into options_ as Dynare's driver would (they persist); an unknown name is an error."
+function _take_options!(ws, kw, what::AbstractString="JDyn")
+    isempty(kw) || check_command_names(ws, keys(kw), what)
     for (k, v) in kw
         _setpath!(ws.options_, String(k), v isa AbstractVector{<:AbstractString} ? _cellrow(String.(v)) : _mval(v))
     end
@@ -501,7 +502,7 @@ change a parameter (`M_.params[i] = x` or `set_param_value!`) and call it again.
 """
 function stoch_simul!(ws::DynareWorkspace, var_list=String[]; shocks=nothing, rng=nothing, plots=nothing, display=nothing, options...)
     m, oo = _sync_model!(ws), ws.oo_
-    _take_options!(ws, options)
+    _take_options!(ws, options, "stoch_simul!")
     flag0 = _getpath(ws.options_, "logged_steady_state", 0.0)
     # before `_with_options` takes the starting values (stoch_simul.m skips it with partial_information, `pinfo-loglinear`)
     _optb(ws, "partial_information", false) && _optb(ws, "replicate_dynare_bugs", false) || _undo_logged_ss!(ws)
@@ -956,7 +957,7 @@ steady!(ws::DynareWorkspace; options...) = _steady!(ws, any(k -> k === :homotopy
 "`homotopy`: walk along the homotopy_setup block first (the statement has the homotopy_mode option)."
 function _steady!(ws::DynareWorkspace, homotopy::Bool; options...)
     m = _sync_model!(ws)
-    _take_options!(ws, options)
+    _take_options!(ws, options, "steady!")
     from_logs = nothing
     if !homotopy && get(ws.state, :logged_ss, false) === true && _optb(ws, "replicate_dynare_bugs", false)
         # after stoch_simul(loglinear) oo_.steady_state holds logs, and Dynare's steady starts its solver from them. Reproduced on request; where
@@ -1008,7 +1009,7 @@ Blanchard-Kahn order condition is reported (a warning) and the file goes on; oth
 """
 function check!(ws::DynareWorkspace; on_failure=nothing, options...)
     m = _sync_model!(ws)
-    _take_options!(ws, options)
+    _take_options!(ws, options, "check!")
     eig = try
         sol = _with_options(() -> first_order(m; reduction=nothing), ws, _SOLVE_KINDS)      # resol(1,...): task 1 keeps the QZ
         sol.eigenvalues
@@ -1084,7 +1085,7 @@ guess) and `oo_.exo_simul` (the shocks of the `shocks` block) for the current `M
 """
 function perfect_foresight_setup!(ws::DynareWorkspace; options...)
     m = _sync_model!(ws)
-    _take_options!(ws, options)
+    _take_options!(ws, options, "perfect_foresight_setup!")
     T = _pf_T(ws)
     T > 0 || throw(ArgumentError("perfect_foresight_setup: options_.periods must be positive"))
     pws = _pf_live(ws, m)
@@ -1111,7 +1112,7 @@ conditions, and the starting guess) and `oo_.exo_simul`, as Dynare does, and sto
 """
 function perfect_foresight_solver!(ws::DynareWorkspace; raise_on_failure::Bool=true, options...)
     m = _sync_model!(ws)
-    _take_options!(ws, _pf_option_paths(options))
+    _take_options!(ws, _pf_option_paths(options), "perfect_foresight_solver!")
     T = _pf_T(ws)
     lag, lead = Int(m.raw["model_info"]["maximum_lag"]), Int(m.raw["model_info"]["maximum_lead"])
     rows = lag + T + lead
@@ -1194,7 +1195,7 @@ options in `options_.occbin` (keywords use the .mod file's names: `occbin_solver
 """
 function occbin_solver!(ws::DynareWorkspace; options...)
     _sync_model!(ws)
-    _take_options!(ws, Dict(Symbol("occbin." * _occbin_path(String(k))) => v for (k, v) in options))
+    _take_options!(ws, Dict(Symbol("occbin." * _occbin_path(String(k))) => v for (k, v) in options), "occbin_solver!")
     ob, r, sim, dobc = _occbin_simulation(ws.model, ws.options_)
     # occbin.solver: [oo_.dr, oo_.occbin.simul] = ...; oo_.dr is resol's first-order rule of the reference regime
     _store_dr!(ws.oo_, as_dr(ob.ref), ws.model.n_endo; sol=ob.ref)
@@ -1517,10 +1518,11 @@ function _run_in_place_!(ws, st, nss, shocks, rng)
     kind = st["statementName"]
     msg = option_policy_message(kind, get_or(st, "options", nothing))          # src/option_policy.jl: honoured or refused, never ignored
     msg === nothing || throw(ModelError("$kind: $msg"))
-    kind == "estimation" && Base.invokelatest(_sync_restrictions!, ws)
+    warn_no_effect(m, kind, get_or(st, "options", nothing))
     msg = persisted_reduction_refusal(kind, k -> (v = _getpath(ws.options_, k, nothing); v isa AbstractMatrix && isempty(v) ? nothing : v))
     msg === nothing || throw(ModelError("$kind: $msg"))
     _apply_matlab_options!(ws)
+    kind == "estimation" && Base.invokelatest(_sync_restrictions!, ws)          # after the lines before the statement
     if kind == "set_time"
         ws.state[:set_time] = string(get(st, "period", ""))
         return
@@ -1637,6 +1639,8 @@ function _run_in_place_!(ws, st, nss, shocks, rng)
         Base.invokelatest(_declare_calibration!, ws, st)                    # src/gsa_restrictions.jl
     elseif kind in ("sensitivity", "dynare_sensitivity")
         Base.invokelatest(_sensitivity_statement!, ws, st, rng)             # src/gsa_run.jl
+    elseif kind == "model_comparison"
+        Base.invokelatest(_model_comparison_statement!, ws, st)             # src/model_comparison.jl
     elseif kind == "method_of_moments"
         Base.invokelatest(_mom_statement!, ws, st, rng)                    # src/mom_run.jl
         _known_estimates!(m)
@@ -1823,6 +1827,7 @@ function _apply_matlab_options!(ws)
         # honoured or refused, never ignored (src/option_fields.jl); only what the file's lines wrote under dynare()
         k in asg && get(ws.model.cache, :dynare_driver, false) === true &&
             check_option_fields(ws.model, k, v, ws.options_, ws.model.session.host.options.base)
+        k == "dataset" && k in asg && _dataset_line!(ws, v)
         if v isa MStruct && get(ws.options_, k, nothing) isa MStruct
             _merge_struct!(ws.options_[k], v)
         else

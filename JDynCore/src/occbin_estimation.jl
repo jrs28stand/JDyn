@@ -687,7 +687,7 @@ Dynare 7.2 labels the rows with `periods` but fills them with the first regimes;
 periods unless `options_.replicate_dynare_bugs` is set.
 """
 function occbin_write_regimes!(ws; options...)
-    _take_options!(ws, Dict(Symbol("occbin.write_regimes." * String(k)) => v for (k, v) in options))
+    _take_options!(ws, Dict(Symbol("occbin.write_regimes." * String(k)) => v for (k, v) in options), "occbin_write_regimes!")
     m = ws.model
     wr = _getpath(ws.options_, "occbin.write_regimes", MStruct())
     typ = lowercase(String(get(wr, "type", "simul")))

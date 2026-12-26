@@ -54,7 +54,7 @@ state; the initial state `M_.endo_histval` when set. After a perfect-foresight s
 """
 function evaluate_planner_objective!(ws::DynareWorkspace; options...)
     m = _sync_model!(ws)
-    _take_options!(ws, options)
+    _take_options!(ws, options, "evaluate_planner_objective!")
     oo = ws.oo_
     if is_ramsey(m) && get(ws.state, :ran_pf, false) == true
         v = evaluate_planner_objective_perfect_foresight(m, Matrix{Float64}(oo.endo_simul); params=m.params)
@@ -104,7 +104,7 @@ the welfare in `oo_.planner_objective_value`.
 function discretionary_policy!(ws::DynareWorkspace, var_list=String[]; rng=nothing, options...)
     m = _sync_model!(ws)
     is_discretionary(m) || throw(OptimalPolicyError("the .mod file has no discretionary_policy statement"))
-    _take_options!(ws, options)
+    _take_options!(ws, options, "discretionary_policy!")
     ws.options_.discretionary_policy = true
     # discretionary_policy_1.m starts every solve from its persistent `Hold` (the previous solution of this run): the command warm-starts too
     res = _with_options(() -> discretionary_policy(m; welfare=false, warm_start=true), ws, _SOLVE_KINDS)
@@ -134,7 +134,7 @@ end
 """
 function osr!(ws::DynareWorkspace, var_list=String[]; rng=nothing, param_names=nothing, options...)
     m = _sync_model!(ws)
-    _take_options!(ws, options)
+    _take_options!(ws, options, "osr!")
     # osr/run.m fills an empty options_.qz_criterium and hands options_ back: a later calib_smoother or estimation has it
     let v = get(ws.options_, "qz_criterium", nothing)
         (v === nothing || (v isa AbstractArray && isempty(v))) && (ws.options_.qz_criterium = 1 + 1e-6)

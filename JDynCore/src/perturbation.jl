@@ -65,8 +65,11 @@ ghx(s::FirstOrderSolution) = s.G[s.order_var, s.state_var]
 ghu(s::FirstOrderSolution) = s.H[s.order_var, :]
 
 "Decision rule as a Dict in the form `simulate` / `irf` take (Dynare's oo_.dr fields)."
-as_dr(s::FirstOrderSolution) = Dict{String,Any}("ys" => s.ys, "order_var" => s.order_var, "state_var" => s.state_var,
-                                                "ghx" => ghx(s), "ghu" => ghu(s), "order" => 1)
+function as_dr(s::FirstOrderSolution)
+    d = Dict{String,Any}("ys" => s.ys, "order_var" => s.order_var, "state_var" => s.state_var, "ghx" => ghx(s), "ghu" => ghu(s), "order" => 1)
+    s.loglinear && (d["in_levels"] = (ys=s.steady_state, gx=get(s.extra, :gx, nothing), Gy=get(s.extra, :hx, nothing), params=s.params))     # read by src/varexo_det.jl
+    d
+end
 
 "Deviations from the steady state after a one-off shock vector at t=1; size (periods, n)."
 function irf(s::FirstOrderSolution, shock::AbstractVector; periods::Int=40)
