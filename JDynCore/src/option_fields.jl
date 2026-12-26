@@ -70,6 +70,7 @@ const _UNREAD_OPTIONS = (
      "one_step.hessian one_step.outer_product optimizer_vec risky_steadystate rwgmh.init_scale rwgmh.scale_chain " *
      "rwgmh.scale_shock timeless variance_correction_factor vector_output"),
     (:noeffect, "Dynare 7.2 writes it itself and reads it nowhere", "occbin.shock_decomp.i_var occbin.simul.irfshock"),
+    (:noeffect, "Dynare 7.2 switches it on itself where its particle filter needs it, and uses the result nowhere else", "occbin.filter.state_covariance"),
     (:noeffect, "the filters read the piecewise-linear path only, never the linear one that it switches on", "occbin.likelihood.piecewise_only"),
     (:noeffect, "Dynare 7.2's smoother replaces it before it reads it", "occbin.smoother.init_binding_indicator"),
     (:noeffect, "Dynare 7.2 chooses it itself wherever it computes a Hessian", "analytic_Hessian"),
@@ -107,18 +108,9 @@ const _UNREAD_OPTIONS = (
      "particle.resampling.status.none particle.resampling.status.systematic particle.smolyak_accuracy"),
     (:refused, "identification takes its settings from the command's options",
      "options_ident options_ident.ar options_ident.load_ident_files options_ident.useautocorr"),
-    (:noeffect, "only the OccBin particle filter reads it, and occbin.filter.particle.status (which JDyn refuses) switches that on",
-     "occbin.filter.particle.diagnostics.graph_periods occbin.filter.particle.diagnostics.status " *
-     "occbin.filter.particle.draw_states_from_empirical_density occbin.filter.particle.empirical_data_density.status " *
-     "occbin.filter.particle.ensemble_kalman_filter occbin.filter.particle.number_of_particles " *
-     "occbin.filter.particle.state_importance_sampling.logpost_crit_threshold " *
-     "occbin.filter.particle.state_importance_sampling.pkf_init occbin.filter.particle.state_importance_sampling.slice_burnin " *
-     "occbin.filter.particle.state_importance_sampling.slice_override_iteration occbin.filter.particle.tobit " *
-     "occbin.filter.particle.use_pkf_updated_state_threshold occbin.filter.state_covariance"),
-    (:noeffect, "only occbin.posterior_importance_sampling reads it, which JDyn does not run",
-     "occbin.posterior_importance_sampling.filter occbin.posterior_importance_sampling.orig_dname " *
-     "occbin.posterior_importance_sampling.orig_filter occbin.posterior_importance_sampling.orig_fname " *
-     "occbin.posterior_importance_sampling.sub_draws"),
+    (:noeffect, "Dynare 7.2 sets a default for it and reads it nowhere",
+     "occbin.filter.particle.empirical_data_density.kernel_density occbin.filter.particle.initial_state_ergodic_simul " *
+     "occbin.filter.particle.number_of_shocks_per_particle occbin.filter.particle.state_draws occbin.posterior_importance_sampling.status"),
     (:refused, "the particle swarm optimiser is not ported",
      "particleswarm.FunValCheck particleswarm.FunctionTolerance particleswarm.HybridFcn particleswarm.InertiaRange " *
      "particleswarm.MaxIterations particleswarm.MaxStallIterations particleswarm.MaxStallTime particleswarm.MaxTime " *

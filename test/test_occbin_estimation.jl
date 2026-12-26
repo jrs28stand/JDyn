@@ -295,8 +295,7 @@ end
     # options Dynare acts on but JDyn does not implement raise
     # likelihood.loss_function_regime_guess is implemented since parity2 (findmin regime guess, test_parity2_occbin.jl)
     @test occbin_filter_options(m, Dict("likelihood_loss_function_regime_guess" => true))["likelihood.loss_function_regime_guess"] == true
-    # (Dynare's particle steps: read by the piecewise Kalman filter's likelihood only, refused there; test_report25.jl has it with a file)
-    @test_throws EstimationError JDyn.JDynCore._occ_refuse_particles(occbin_filter_options(m, Dict("filter.particle.status" => true)))
+
     @test_throws ArgumentError occbin_filter_options(m, Dict("nonsense" => 1))
     # IVF: exactly as many shocks as observables, no measurement errors
     r = oref("occest_nkm_lik")

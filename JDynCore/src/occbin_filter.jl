@@ -49,8 +49,21 @@ const OCCBIN_FILTER_DEFAULTS = Dict{String,Any}(
     "filter.periodic_solution" => true,
     "filter.use_relaxation" => false,
     "filter.use_relaxation_tol_period" => 1,
-    "filter.particle.status" => false,
     "filter.init_periods_using_particles" => false,
+    "filter.particle.status" => false,                # Dynare's particle filter (occbin_ppf.jl)
+    "filter.particle.number_of_particles" => 127,
+    "filter.particle.draw_states_from_empirical_density" => true,
+    "filter.particle.use_pkf_updated_state_threshold" => 1.0,
+    "filter.particle.state_importance_sampling.pkf_init" => true,
+    "filter.particle.state_importance_sampling.logpost_crit_threshold" => 5.0,
+    "filter.particle.state_importance_sampling.slice_override_iteration" => 100.0,
+    "filter.particle.state_importance_sampling.slice_burnin" => 10,
+    "filter.particle.diagnostics.status" => false,
+    "filter.particle.diagnostics.graph_periods" => nothing,
+    "filter.particle.diagnostics.nograph" => true,
+    "filter.particle.empirical_data_density.status" => false,
+    "filter.particle.ensemble_kalman_filter" => false,
+    "filter.particle.tobit" => false,
     "smoother.curb_retrench" => false,
     "smoother.debug" => false,
     "smoother.status" => true,                        # set by the occbin_constraints block
@@ -111,19 +124,6 @@ function _init_regimes(o::Dict{String,Any}, prefix::AbstractString, k::Int)
     length(regs) >= 2 || throw(EstimationError("options_.occbin.$prefix.init_regime_history needs the regimes of two periods at least (Dynare 7.2 stops)"))
     all(r -> length(r) == k, regs) || throw(EstimationError("options_.occbin.$prefix.init_regime_history needs one regime for each constraint"))
     regs
-end
-
-"""
-Dynare's particle steps inside the piecewise Kalman filter: read in the likelihood of that filter only (missing_observations_kalman_filter.m), so neither the inversion filter
-nor a smoother has to refuse them (`_setup_occbin!`).
-"""
-const _OCC_PARTICLE_OPTIONS = ("filter.particle.status", "filter.init_periods_using_particles")
-function _occ_refuse_particles(o)
-    for k in _OCC_PARTICLE_OPTIONS
-        isequal(get(o, k, false), false) || get(o, k, 0) == 0 ||
-            throw(EstimationError("OccBin option $k = $(o[k]) is not implemented in JDyn (only false): Dynare's particle steps inside the piecewise Kalman filter. " *
-                                  "obc_filter='particle' is JDyn's particle filter for models with one constraint"))
-    end
 end
 
 "Option name of the manual (`likelihood_maxit`) or of options_.occbin (`likelihood.maxit`) -> key."
@@ -189,7 +189,7 @@ function occbin_filter_options(m::Model, overrides=nothing; what="OccBin filteri
         o[k] = v isa AbstractArray && isempty(v) ? nothing : _occ_convert(k, v)
     end
     isempty(dropped) || warn_once(m, "$what: these occbin_setup options have no effect (Dynare 7.2's occbin.setup does not copy them " *
-                                     "into options_.occbin, so they are ignored here too; pass them as overrides to use them): " *
+                                     "into options_.occbin, so they are ignored here too; write options_.occbin.<name> = value; in the .mod file, or pass them as overrides, to use them): " *
                                      join(sort(unique(dropped)), ", "))
     if overrides !== nothing
         for (k, v) in overrides
@@ -1048,70 +1048,10 @@ state it was given; the updated state (`alphahat[:, 2]`, from which the next per
 because the regimes agree. When it cycles, Dynare simulates once more, updates once more and stops, and they differ.
 """
 function _algo_fast(ctx::_PKFContext, step::_Step, regimes0, guess_regime::Bool)
-    o, base, f, w, sim = ctx.o, ctx.base, ctx.fast::_OccFast, ctx.work, ctx.sim
-    fail(code) = _PKFUpdate(error_flag=code, lik=Inf, regimes=[base, base, base])
-    if regimes0 !== nothing
-        regimes0 = OccRegime[_copy_regime(r) for r in regimes0]
-        if guess_regime
-            fr = _frule(ctx, _fast_regime_node(f, regimes0[1]))
-            r1 = _shift_regime(regimes0[1])
-            regimes0 = [regimes0[1], r1, _shift_regime(r1)]
-        else
-            fr = _FRule(step.TT2, _padded(step.TT2[:, ctx.sr]), step.RR2, step.CC2, step.RR2 * ctx.Qs[ctx.q2], step.RR2 * ctx.Qs[ctx.q2] * step.RR2')
-        end
-    else
-        fr = _frule(ctx, 0)
-        regimes0 = [base, base, base]
-    end
-    @inbounds for (j, b) in enumerate(ctx.sr), (i, a) in enumerate(ctx.sr); w.Pss[i, j] = step.P_prev[a, b]; end
-    code, lik = _update_fast!(ctx, step, fr)
-    code != 0 && return fail(code)
-    ca, maxit0, periods = sim[:check_ahead_periods]::Int, sim[:maxit]::Int, sim[:periods]::Int
-    sr = ctx.sr
-    eta = similar(w.eta)                                     # the shocks of the last simulation
-    function solve(maxit, init_regime)
-        for i in eachindex(sr); w.init[ctx.r[sr[i]]] = w.alpha1[i]; end
-        copyto!(eta, w.eta)
-        _fast_solve(f, w.eta, w.init, 3, periods, ca, maxit, init_regime)
-    end
-    flag, out = solve(maxit0, guess_regime ? regimes0 : nothing)
-    flag != 0 && ((flag, out) = solve(maxit0, guess_regime ? nothing : regimes0))
-    flag != 0 && return fail(flag)
-    out = out::_OccFastOut
-    regs = out.regime_history
-    regime_hist, lik_hist, niter, is_periodic = OccRegime[regimes0[1]], Float64[lik], 1, false
-    maxiter = Int(o["likelihood.max_number_of_iterations"])
-    while regs[1] != regimes0[1] && !is_periodic && niter <= maxiter
-        niter += 1
-        push!(regime_hist, regs[1])
-        fr = _frule(ctx, out.node[1])
-        code, lik = _update_fast!(ctx, step, fr)
-        code != 0 && return _PKFUpdate(error_flag=code, lik=lik, regimes=regs)
-        push!(lik_hist, lik)
-        periods = max(periods, _max_start(regs))
-        flag, out2 = solve(maxit0, [regs[1]])
-        flag != 0 && ((flag, out2) = solve(maxit0, nothing))
-        flag != 0 && return _PKFUpdate(error_flag=flag, lik=Inf, regimes=regs)
-        out = out2::_OccFastOut
-        regimes0 = regs
-        regs = out.regime_history
-        i0 = findfirst(==(regs[1]), view(regime_hist, 1:niter-1))
-        if i0 !== nothing
-            is_periodic = true
-            Bool(o["filter.periodic_solution"]) || return _PKFUpdate(error_flag=330, lik=Inf, regimes=regs)
-            im = argmin(lik_hist[i0:end]) - 1
-            periods = max(periods, _max_start(regimes0))
-            flag, out2 = solve(1, [regime_hist[i0+im]])
-            flag != 0 && return _PKFUpdate(error_flag=flag, lik=Inf, regimes=regs)
-            out = out2::_OccFastOut
-            regs = out.regime_history
-            fr = _frule(ctx, out.node[1])
-            code, lik = _update_fast!(ctx, step, fr)
-            code != 0 && return _PKFUpdate(error_flag=code, lik=lik, regimes=regs)
-        end
-    end
-    error_flag = (niter > maxiter && regs[1] != regimes0[1]) ? 331 : 0
-    error_flag != 0 && (lik = Inf)
+    hit = _search_fast!(ctx, step, regimes0, guess_regime)
+    hit.done || return _PKFUpdate(error_flag=hit.code, lik=hit.lik, regimes=hit.regs)
+    w, sr = ctx.work, ctx.sr
+    error_flag, lik, regs, out, fr, eta = hit.code, hit.lik, hit.regs, hit.out::_OccFastOut, hit.fr, hit.eta
     mm, sj, q = ctx.mm, ctx.sj, length(sr)
     f1, f2 = _frule(ctx, out.node[1]), _frule(ctx, out.node[2], ctx.q3)
     a, a1 = Matrix{Float64}(undef, mm, 2), Matrix{Float64}(undef, mm, 2)
@@ -1143,6 +1083,79 @@ function _algo_fast(ctx::_PKFContext, step::_Step, regimes0, guess_regime::Bool)
     end
     _PKFUpdate(error_flag=error_flag, lik=lik, regimes=regs, a=a, a1=a1, P=(P_t, P_next), P1_2=P1_2, v2=v2, T=(f1.T, f2.T), R=(f1.R, f2.R),
                C=(f1.C, f2.C), etahat=copy(w.eta), alphahat=alphahat)
+end
+
+"What `_search_fast!` found: `done = false` is a failure (`code`, Dynare's); else the regimes, the last simulation `out` with its shocks `eta`, and the rule `fr` of the last update."
+struct _FastHit
+    done::Bool; code::Int; lik::Float64; regs::Vector{OccRegime}; out::Union{Nothing,_OccFastOut}; fr::_FRule; eta::Vector{Float64}
+end
+
+"The search for the regimes of one period (the first part of `_algo_fast`; the particle filter needs no more than this)."
+function _search_fast!(ctx::_PKFContext, step::_Step, regimes0, guess_regime::Bool)::_FastHit
+    o, base, f, w, sim = ctx.o, ctx.base, ctx.fast::_OccFast, ctx.work, ctx.sim
+    if regimes0 !== nothing
+        regimes0 = OccRegime[_copy_regime(r) for r in regimes0]
+        if guess_regime
+            fr = _frule(ctx, _fast_regime_node(f, regimes0[1]))
+            r1 = _shift_regime(regimes0[1])
+            regimes0 = [regimes0[1], r1, _shift_regime(r1)]
+        else
+            fr = _FRule(step.TT2, _padded(step.TT2[:, ctx.sr]), step.RR2, step.CC2, step.RR2 * ctx.Qs[ctx.q2], step.RR2 * ctx.Qs[ctx.q2] * step.RR2')
+        end
+    else
+        fr = _frule(ctx, 0)
+        regimes0 = [base, base, base]
+    end
+    @inbounds for (j, b) in enumerate(ctx.sr), (i, a) in enumerate(ctx.sr); w.Pss[i, j] = step.P_prev[a, b]; end
+    code, lik = _update_fast!(ctx, step, fr)
+    code != 0 && return _FastHit(false, code, Inf, OccRegime[base, base, base], nothing, fr, w.eta)
+    ca, maxit0, periods = sim[:check_ahead_periods]::Int, sim[:maxit]::Int, sim[:periods]::Int
+    sr = ctx.sr
+    eta = similar(w.eta)                                     # the shocks of the last simulation
+    function solve(maxit, init_regime)
+        for i in eachindex(sr); w.init[ctx.r[sr[i]]] = w.alpha1[i]; end
+        copyto!(eta, w.eta)
+        _fast_solve(f, w.eta, w.init, 3, periods, ca, maxit, init_regime)
+    end
+    flag, out = solve(maxit0, guess_regime ? regimes0 : nothing)
+    flag != 0 && ((flag, out) = solve(maxit0, guess_regime ? nothing : regimes0))
+    flag != 0 && return _FastHit(false, flag, Inf, OccRegime[base, base, base], nothing, fr, w.eta)
+    out = out::_OccFastOut
+    regs = out.regime_history
+    regime_hist, lik_hist, niter, is_periodic = OccRegime[regimes0[1]], Float64[lik], 1, false
+    maxiter = Int(o["likelihood.max_number_of_iterations"])
+    while regs[1] != regimes0[1] && !is_periodic && niter <= maxiter
+        niter += 1
+        push!(regime_hist, regs[1])
+        fr = _frule(ctx, out.node[1])
+        code, lik = _update_fast!(ctx, step, fr)
+        code != 0 && return _FastHit(false, code, lik, regs, nothing, fr, eta)
+        push!(lik_hist, lik)
+        periods = max(periods, _max_start(regs))
+        flag, out2 = solve(maxit0, [regs[1]])
+        flag != 0 && ((flag, out2) = solve(maxit0, nothing))
+        flag != 0 && return _FastHit(false, flag, Inf, regs, nothing, fr, eta)
+        out = out2::_OccFastOut
+        regimes0 = regs
+        regs = out.regime_history
+        i0 = findfirst(==(regs[1]), view(regime_hist, 1:niter-1))
+        if i0 !== nothing
+            is_periodic = true
+            Bool(o["filter.periodic_solution"]) || return _FastHit(false, 330, Inf, regs, nothing, fr, eta)
+            im = argmin(lik_hist[i0:end]) - 1
+            periods = max(periods, _max_start(regimes0))
+            flag, out2 = solve(1, [regime_hist[i0+im]])
+            flag != 0 && return _FastHit(false, flag, Inf, regs, nothing, fr, eta)
+            out = out2::_OccFastOut
+            regs = out.regime_history
+            fr = _frule(ctx, out.node[1])
+            code, lik = _update_fast!(ctx, step, fr)
+            code != 0 && return _FastHit(false, code, lik, regs, nothing, fr, eta)
+        end
+    end
+    error_flag = (niter > maxiter && regs[1] != regimes0[1]) ? 331 : 0
+    error_flag != 0 && (lik = Inf)
+    _FastHit(true, error_flag, lik, regs, out, fr, eta)
 end
 
 "Debugging hook: `f(t, best, alt)` at kalman_update_engine.m's comparison of the two candidate updates; nothing by default."
@@ -1367,6 +1380,7 @@ Base.@kwdef mutable struct PKFResult
     aKk::Array{Float64,3} = zeros(0, 0, 0)          # smoother: Dynare's aK (nk, mm, T + nk), the predictions 1 to nk periods ahead,
     PKk::Union{Nothing,Array{Float64,4}} = nothing  # and their covariances PK (nk, mm, mm, T + nk), with filter_covariance
     Pnext::Matrix{Float64} = zeros(0, 0)            # the covariance of the prediction for period T + 1
+    particles::Any = nothing        # Dynare's particle filter: `OccbinParticles` (src/occbin_ppf.jl)
     rejected_at::Int = 0            # likelihood_base_value: the period after which the upper bound fell below the base value (0: not stopped)
 end
 

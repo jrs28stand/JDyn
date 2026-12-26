@@ -47,7 +47,17 @@ function _setup_occbin!(est::Estimation, overrides; obc=NamedTuple(), sim=Dict{S
         o["occbin"], o["obc"] = oc, st
         return est
     end
-    ivf || st.sim !== nothing || _occ_refuse_particles(oc)
+    if _ppf_requested(oc)                                         # Dynare's particle filter (src/occbin_ppf.jl)
+        st.sim === nothing || throw(EstimationError("options_.occbin.filter.particle.status (Dynare's particle filter) and obc_filter='$(st.sim.filter)' (JDyn's own) exclude each other"))
+        if ivf
+            warn_once(m, "options_.occbin.filter.particle: Dynare's OccBin particle filter has no effect with the inversion filter")
+        else
+            Bool(oc["filter.particle.ensemble_kalman_filter"]) && throw(EstimationError(_PPF_ENKF))
+            (Bool(oc["filter.particle.diagnostics.status"]) || Bool(oc["filter.particle.empirical_data_density.status"])) &&
+                warn_once(m, "options_.occbin.filter.particle: Dynare 7.2 computes the densities and statistics of the diagnostics and throws them away; what remains are the QQ plots " *
+                             "(diagnostics.nograph = false). JDyn keeps what the filter did in each period in occbin_filter(est, theta).particles")
+        end
+    end
     o["loglinear"] && throw(EstimationError("loglinear is not available with OccBin (the piecewise-linear solution is in levels)"))
     o["lik_init"] == 3 && throw(EstimationError("the diffuse filter (lik_init=3, diffuse_filter, kalman_algo 3/4) is not implemented with OccBin"))
     # initial_estimation_checks.m
@@ -257,7 +267,8 @@ function occbin_filter(est::Estimation, theta::AbstractVector; rng=nothing, base
         end
     end
     di = est.data_index === nothing ? nothing : est.data_index
-    piecewise_kalman_filter(ctx, _occbin_observations(est, ob), a, P; data_index=di, presample=o["presample"],
+    filt = _ppf_requested(oc) ? occbin_particle_filter : piecewise_kalman_filter
+    filt(ctx, _occbin_observations(est, ob), a, P; data_index=di, presample=o["presample"],
                             base_value=base_value, lik_init=lik_init, Harvey_scale_factor=Float64(o["Harvey_scale_factor"]),
                             riccati_tol=Float64(o["riccati_tol"]), no_more_missing=est.no_more_missing, regimes_init=_init_regimes(oc, "likelihood", ob.k))
 end
