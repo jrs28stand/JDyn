@@ -74,3 +74,13 @@ end
     @test r["a"] === 1 && r["g"][1] === 1
     @test r["b"] == [0, Inf] && r["c"]["d"] == [-Inf, 2.5] && r["s"] == "Inf, x"
 end
+
+@testset "Dynare's particle steps are refused where Dynare reads them" begin
+    # options_.occbin.filter.init_periods_using_particles = true in the file: read by the piecewise Kalman filter's likelihood only
+    d = mktempdir(); f = cp(joinpath(@__DIR__, "obc", "est", "bf_ppf.mod"), joinpath(d, "bf_ppf.mod"))
+    m = with_logger(() -> JDyn.load(f), NullLogger())
+    mk(o) = with_logger(() -> JDyn.Estimation(m; data=zeros(20, 2), nobs=20, first_obs=1, mode_compute=0, mh_replic=0, occbin=o), NullLogger())
+    @test_throws "init_periods_using_particles" mk(Dict{String,Any}())
+    @test mk(Dict{String,Any}("likelihood_inversion_filter" => true)) isa JDyn.Estimation
+    @test mk(Dict{String,Any}("filter.init_periods_using_particles" => false)) isa JDyn.Estimation
+end

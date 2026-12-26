@@ -321,7 +321,9 @@ end
     dd = matread(joinpath(EDIR, "occest_bf_data.mat"))
     data = hcat(Float64.(vec(dd["q"])), Float64.(vec(dd["r"])))
     m = load_copy(joinpath(EDIR, "bf.mod"))
-    eo, en = mkest(m, data), mkest(m, data; obc_method="news")
+    # the file sets options_.occbin.likelihood.periodic_solution = true: OccBin's solver then accepts a search that cycles, where the regime solver finds no solution
+    noper = Dict("likelihood_inversion_filter" => true, "likelihood.periodic_solution" => false)
+    eo, en = mkest(m, data; occbin=noper), mkest(m, data; obc_method="news", occbin=noper)
     cov = Matrix(Diagonal(eo.prior.p2 .^ 2))
     to = @elapsed mco = with_logger(NullLogger()) do; JDyn.sample_posterior(eo; replic=150, nblocks=2, mode=eo.x0, cov=cov, jscale=0.15, seed=20261124); end
     tn = @elapsed mcn = with_logger(NullLogger()) do; JDyn.sample_posterior(en; replic=150, nblocks=2, mode=eo.x0, cov=cov, jscale=0.15, seed=20261124); end

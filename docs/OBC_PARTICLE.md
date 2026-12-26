@@ -68,8 +68,10 @@ cannot settle are skipped without the complete regime search.
 **Start of the sample (25 December 2026).** The unconditional distribution of persistent states is many times wider than one period's shocks. With
 many observed series, hardly any draw from it is near the first period's data, and that period's likelihood came out far too low: by 25 log points
 with 8,000 particles in a model with 21 states near a unit root and 12 observed series, almost independently of the number of particles, while all later
-periods were right and `r.ess` showed nothing. At order 1 the starting draws now come from the distribution given the first period's data in the model
-without the bound (and a share `defensive` from the unconditional one), with importance weights, so the estimate stays unbiased. The same model, log
+periods were right and `r.ess` showed nothing. At order 1 the starting draws now come from the distribution given the first period's data (and a share
+`defensive` from the unconditional one), with importance weights, so the estimate stays unbiased. This distribution is a mixture over how long the bound
+binds from the first period on: 0, 1, 2, ... periods, each a linear model. (pydyn's idea. With the model without the bound alone, a sample that begins at
+the bound gave a standard deviation of 2.5 with 100 particles on the NKM example; the mixture gives 0.04.) The same model, log
 likelihood minus the exact value without a bound: standard deviation 1.45 with 250 particles, 0.75 with 1,000, no run off by more than 3.1 (28 runs). At order 2, or
 with `burnin`, the start is as before: with many observed series and persistent states, do not trust the level of the likelihood there.
 

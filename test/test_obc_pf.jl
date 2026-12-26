@@ -231,3 +231,34 @@ varobs r y $(names("o")); estimated_params; rho, beta_pdf, 0.985, 0.004; end;
     end
     @test occursin("initial_scale", errmsg(() -> run_(; obc_pf_initial_scale=2)))
 end
+
+# A sample that begins at the bound: the guided start with the model without the bound alone was 9 log points off (and still 3 to 6 with 20,000 particles; found by pydyn)
+@testset "particle filter: a sample that begins at the bound" begin
+    m = with_logger(() -> JDyn.load(joinpath(@__DIR__, "ref_occbin", "occest_nkm.mod")), NullLogger())
+    X = matread(joinpath(@__DIR__, "ref_occbin", "occest_nkm_lik.mat"))["X"]
+    me = [0.001, 0.0003, 0.0005]
+    mk(D; kw...) = (e = with_logger(() -> JDyn.Estimation(m; data=D, nobs=size(D, 1), first_obs=1, mode_compute=0, mh_replic=0, kw...), NullLogger()); e.H0 .= Matrix(Diagonal(me .^ 2)); e)
+    e0 = mk(zeros(30, 3) .+ 1; occbin=Dict{String,Any}())
+    th = size(X, 1) == e0.n ? X[:, 1] : X[1, :]
+    rng = Xoshiro(3)
+    U = randn(rng, 30, 3)
+    U[8:12, 3] .+= 2.2
+    s = JDyn.simulate(JDyn.occbin_at(e0, th), U)
+    first_ = findfirst(t -> s.regime_history[t][1][1][1] == 1, 1:30) + 2
+    D = s.piecewise[first_:first_+3, e0.obs_decl] .+ me' .* randn(rng, 4, 3)
+    ll(N, seed; kw...) = (e = mk(D; obc_filter="particle", obc_method="news", obc_order=1, obc_pf_particles=N, obc_pf_seed=seed, kw...); with_logger(() -> JDyn.log_likelihood(e, th), NullLogger()))
+    ref = ll(10000, 1)
+    few = [ll(200, k) for k in 1:8]
+    println("  reference ", round(ref; digits=2), ", 200 particles: ", round.(few; digits=2))
+    @test std(few) < 0.4 && maximum(abs, few .- ref) < 1
+    @test abs(ll(10000, 2) - ref) < 0.1
+    # the exact value, by integration (one state)
+    tr, rows = nk_transition(1)
+    Y, H, B = simulate_transition(tr, rows, 4, 80, 0.01)
+    t0 = findfirst(t -> B[t] && B[t+1], 1:79) + 1
+    Y = Y[:, t0:t0+3]
+    L = exact_nk(tr, rows, Y, H)
+    r = [-pf(tr, rows, Y, H; particles=50, seed=k, guided_start=true).LIK - L for k in 0:199]
+    println("  50 particles against the exact value: mean ", round(mean(r); digits=3), ", sd ", round(std(r); digits=3))
+    @test std(r) < 0.25 && abs(mean(exp.(r)) - 1) < 4 * std(exp.(r)) / sqrt(200)
+end

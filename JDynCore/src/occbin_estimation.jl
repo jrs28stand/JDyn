@@ -32,6 +32,7 @@ function _setup_occbin!(est::Estimation, overrides; obc=NamedTuple(), sim=Dict{S
         isempty(est.groups.i) || throw(EstimationError("estimated initial states are not available with obc_filter='$filt'"))
     end
     ivf = Bool(oc["likelihood.inversion_filter"])
+    ivf || st.sim !== nothing || _occ_refuse_particles(oc)
     o["loglinear"] && throw(EstimationError("loglinear is not available with OccBin (the piecewise-linear solution is in levels)"))
     o["lik_init"] == 3 && throw(EstimationError("the diffuse filter (lik_init=3, diffuse_filter, kalman_algo 3/4) is not implemented with OccBin"))
     # initial_estimation_checks.m
