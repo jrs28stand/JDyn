@@ -59,7 +59,7 @@ r = sample_smc(est)     # OnlineResult: particles, the trajectories mean, median
 In Octave mode the sampler uses Octave's random numbers. With uniform priors every draw is Dynare's (`test/test_smc_samplers.jl`; Octave 8.4).
 
 - **Orders 1 and 2 (with or without pruning):** the particles have Dynare's bits.
-- **Order 3, small test model:** see the test for the size of the difference; the third-order terms of the k-order library differ from Dynare's in the last bits.
+- **Order 3, small test model:** the particles agree to better than 1e-12 relative; the third-order terms of the k-order library differ from Dynare's in the last bits.
 
 ## Behaviour of Dynare that looks wrong (not yet ruled on)
 
