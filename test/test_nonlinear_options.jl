@@ -132,7 +132,7 @@ end
     th = NOTH["linear"]
     m = nomodel("linear"; edit=["1:4 16:25; scales 3 2" => "16:25; scales 2"])
     k = nosay(() -> JDyn.Estimation(m; data=joinpath(NOREF, "linear.csv"), heteroskedastic_filter=true))
-    exact = nosay(() -> JDyn.smooth(m; estimation=k, theta=th))
+    exact = nosay(() -> JDyn.smooth(m; estimation=k, theta=th, data=joinpath(NOREF, "linear.csv")))
     for ex in ("normal", "permanent")
         s = NOC.enkf_smoother_result(noest(m, "linear"; filter_algorithm="enkf", enkf_members=3000, heteroskedastic_filter=true, heteroskedastic_expectations=ex), th)
         @test maximum(abs, (s.shocks[:, 1] .- exact.SmoothedShocks["e"]) ./ 0.02) < 0.15
