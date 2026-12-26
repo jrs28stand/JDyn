@@ -34,16 +34,18 @@ end
 """
 kernel_density_estimate.m with a Gaussian kernel: `[abscissa density]` at `ng` points. As in Octave the points are counted from both ends, the draws are
 spread on the grid one after the other, and the transforms are FFTW's, the product of the two taken with each product rounded.
+Dynare places a draw by `ng` steps between the first and the last point, which are `ng - 1` steps apart: `replicate` (bug `kernel-density-grid-shift`).
 """
-function _ss_kde(x::Vector{Float64}, h::Float64, ng::Int=512)
+function _ss_kde(x::Vector{Float64}, h::Float64, ng::Int=512; replicate::Bool=false)
     n = length(x)
     a, b = extrema(x)
     lo, hi = a - (b - a) / 3, b + (b - a) / 3
     grid = _olinspace(lo, hi, ng)
     inc = grid[2] - grid[1]
     xi = zeros(2ng)
+    steps = dynare_bug("kernel-density-grid-shift", replicate) ? ng : ng - 1
     for v in x
-        u = (v - lo) / (hi - lo) * ng
+        u = (v - lo) / (hi - lo) * steps
         k = floor(Int, u)
         t = u - k
         xi[k+1] += 1 - t
@@ -99,7 +101,7 @@ end
 function _ss_density(c::SemiRun, x::Vector{Float64})
     h, given = _ss_bandwidth(sort(x)), _ss_bandwidth(x)              # Dynare: on the draws as they come
     given != h && dynare_bug("gibbs-density-unsorted", c.rep) && (h = given)
-    _ss_kde(x, h)
+    _ss_kde(x, h; replicate=c.rep)
 end
 
 _ss_isint(x) = x isa Real && isfinite(x) && x == trunc(x)

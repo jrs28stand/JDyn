@@ -142,7 +142,8 @@ end
         steps = Int.(vec(r["steps"])); steps = all(==(0), steps) ? Int[] : steps
         res = with_logger(NullLogger()) do
             JDyn.posterior_theoretical_moments(est; params=Matrix(r["pdraws"]), var_list=vl, ar=Int(r["ar"]), steps=steps,
-                nodecomposition=r["nodecomposition"] == true, contemporaneous_correlation=r["contemporaneous_correlation"] == true, keep_draws=true)
+                nodecomposition=r["nodecomposition"] == true, contemporaneous_correlation=r["contemporaneous_correlation"] == true, keep_draws=true,
+                replicate_dynare_bugs=true)                       # Dynare's densities: kernel-density-grid-shift
         end
         n, DT, t = length(vl), Int(r["dt"]), tri(length(vl))
         pairs(a) = (c = [a[i, j, ntuple(_ -> :, ndims(a) - 2)...] for (i, j) in t]; ndims(a) == 2 ? reshape(Float64.(c), :, 1) : reduce(vcat, [reshape(x, 1, size(x)...) for x in c]))

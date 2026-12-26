@@ -883,7 +883,7 @@ function _posterior_density(draws::AbstractVector; ngrid::Union{Int,DensityOptio
     corr = _repeated_draws_correction(xx, repeats)
     p(a, b) = octave_exact() ? _gpow(a, b) : a^b
     h = 2 * sqrt(_ss_var(xx)) * p(sqrt(pi) * (1 / (2 * sqrt(pi))) / (12 * n), 1 / 5) * p(Float64(corr), 1 / 5)
-    _ss_kde(xx, h, ngrid)                                      # src/semi_gibbs.jl
+    _ss_kde(xx, h, ngrid; replicate=repeats !== nothing && repeats.replicate)      # src/semi_gibbs.jl
 end
 
 # options_.estimation.moments_posterior_density other than the defaults: roughness of the kernel, its second moment, the kernel and its 4th and
@@ -931,8 +931,9 @@ function _posterior_density(draws::AbstractVector, d::DensityOptions, repeats)
     lo = xx[1] - (xx[end] - xx[1]) / 3; hi = xx[end] + (xx[end] - xx[1]) / 3
     absc = collect(range(lo, hi; length=ng)); inc = absc[2] - absc[1]
     xi = zeros(ng)
+    steps = dynare_bug("kernel-density-grid-shift", repeats !== nothing && repeats.replicate) ? ng : ng - 1
     for x in xx
-        xa = (x - lo) / (hi - lo) * ng; idx = floor(Int, xa); t = xa - idx
+        xa = (x - lo) / (hi - lo) * steps; idx = floor(Int, xa); t = xa - idx
         xi[idx+1] += 1 - t; xi[idx+2] += t
     end
     kv = Float64[K.k(l * inc / h) for l in -ng:ng-1]           # kern(t - s) = kv[t - s + ng + 1]

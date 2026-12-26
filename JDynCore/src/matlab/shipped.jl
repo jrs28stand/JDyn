@@ -99,7 +99,8 @@ bi!("bsxfun") do I, a, nout
     call_handle(I, a[1], Any[full(x), full(y)], 1)[1]
 end
 
-# kernel_density_estimate.m: ported because it convolves with fft/ifft (complex numbers); here the circular convolution is summed directly
+# kernel_density_estimate.m: ported because it convolves with fft/ifft (complex numbers); the Gaussian kernel as the estimation commands (`_ss_kde`), the others by
+# a direct sum of the circular convolution
 bi!("kernel_density_estimate") do I, a, nout
     _nargs(a, 5, 5, "kernel_density_estimate")
     d = farr(a[1])
@@ -112,13 +113,19 @@ bi!("kernel_density_estimate") do I, a, nout
         k == "triangle" ? (u -> (1 - abs(u)) * (abs(u) <= 1)) : k == "epanechnikov" ? (u -> 0.75 * (1 - u^2) * (abs(u) <= 1)) :
         k == "quartic" ? (u -> 0.9375 * (1 - u^2)^2 * (abs(u) <= 1)) : k == "triweight" ? (u -> 1.09375 * (1 - u^2)^3 * (abs(u) <= 1)) :
         k == "cosinus" ? (u -> (pi / 4) * cos((pi / 2) * u) * (abs(u) <= 1)) : merr("Undefined function or variable 'kernel'.")
+    rep = _host_replicates(I)
+    if k == "gaussian" && N == length(x)
+        d = _ss_kde(x, h, n; replicate=rep)
+        return Any[ret(d[:, 1:1]), ret(d[:, 2:2])][1:max(nout, 1)]
+    end
     lo, hi = minimum(x) - (maximum(x) - minimum(x)) / 3, maximum(x) + (maximum(x) - minimum(x)) / 3
+    steps = dynare_bug("kernel-density-grid-shift", rep) ? n : n - 1
     grid = BUILTINS["linspace"](I, Any[lo, hi, Float64(n)], 1)
     grid = vec(Matrix{Float64}(farr(grid isa Vector{Any} ? grid[1] : grid)))
     inc = grid[2] - grid[1]
     xi = zeros(2n)
     for i in 1:N
-        u = (x[i] - lo) / (hi - lo) * n
+        u = (x[i] - lo) / (hi - lo) * steps
         j = floor(Int, u)
         xi[j+1] += 1 - (u - j); xi[j+2] += u - j
     end

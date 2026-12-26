@@ -1742,6 +1742,22 @@ Where Dynare 7.2 has what looks like a bug, JDyn gives the corrected result by d
 - **Evidence**: test/test_semistructural.jl: both settings.
 - **Switch**: `replicate_dynare_bugs=true` reproduces Dynare; `false` (the default) corrects it.
 
+<a id="dynare-bug-ols-parameter-named-i"></a>
+### `ols-parameter-named-i`: A parameter called `i`, `j` or `Inf` in an estimated equation
+
+- **Dynare 7.2** (ols/parse_ols_style_equation.m, lines 114 and 127 (`str2double(pname)`)): parse_ols_style_equation.m (`dyn_ols`, `sur` and the related commands) asks `~isnan(str2double(pname))` to find the numbers in a product, and str2double('i') is the imaginary unit: the term goes to the left-hand side as `i*x`. `y = i*x + b2*z + e1` gives the estimate 0.0189 - 0.0286i where 0.69873 is right, without an error; `y = i*x + e1` stops.
+- **JDyn by default**: takes the name for a parameter. With `replicate_dynare_bugs` JDyn stops at such an equation and says why: it does not reproduce estimates that are complex numbers.
+- **Evidence**: Octave 8.4 on both equations; test/test_semistructural.jl.
+- **Switch**: `replicate_dynare_bugs=true` reproduces Dynare; `false` (the default) corrects it.
+
+<a id="dynare-bug-kernel-density-grid-shift"></a>
+### `kernel-density-grid-shift`: Posterior densities are shifted by up to one grid step
+
+- **Dynare 7.2** (kernel_density_estimate.m (`xa = (data-lower_bound)/(upper_bound-lower_bound)*number_of_grid_points`)): kernel_density_estimate.m places a draw at `(x - lower)/(upper - lower)*n`, n steps for the grid of n points, but the points are n - 1 steps apart (`linspace(lower, upper, n)`): the curve is shifted to the right, by nothing at the lower end and by one step at the upper end. With 4,000 normal draws the largest error is 0.7 to 0.9% of the peak, and 0.19% without the shift.
+- **JDyn by default**: counts n - 1 steps. Only the densities change (`oo_.posterior_density`, the `density` fields of moments, smoothed variables and forecasts, the figures), not the means, intervals or marginal densities.
+- **Evidence**: test/test_semistructural.jl: Dynare's numbers bit for bit with replicate_dynare_bugs, the exact normal density without.
+- **Switch**: `replicate_dynare_bugs=true` reproduces Dynare; `false` (the default) corrects it.
+
 <a id="dynare-bug-surgibbs-five-arguments"></a>
 ### `surgibbs-five-arguments`: `surgibbs` with five arguments
 
