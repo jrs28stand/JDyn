@@ -106,6 +106,27 @@ end
     b = try; JDyn.occbin_filter(est, point(case)).particles; finally; JC._OCC_FAST[] = true; JC._PPF_SIGNS[] = nothing; end
     @test [h.ppf for h in a.history] ≈ [h.ppf for h in b.history] rtol = 1e-10
 end
+# m9: m2 with heteroskedastic_shocks. In this Octave run every singular vector was given the sign that makes the sum of its entries times 1, 2, 3, ... positive, and here too
+@testset "heteroskedastic_filter ($(exact ? "Octave mode" : "default"))" for exact in (true, false)
+    ref = (19.4324414521464, 18.9261511106191, 19.5585590543303, 18.9206505651499, 27.3259631022328)
+    m = quiet(() -> load_copy(joinpath(PREF, "m9.mod")))
+    f = matread(joinpath(PREF, "nkdat.mat")); d = hcat((vec(Float64.(f[v]))[1:24] for v in m.varobs)...)
+    P = Dict{String,Any}(FP * "status" => true, FP * "number_of_particles" => 25)
+    JC._PPF_SIGNS[] = (U, s) -> (W = copy(U); for j in axes(W, 2); sum(i * W[i, j] for i in axes(W, 1)) < 0 && (W[:, j] .*= -1); end; W)
+    try
+        exactly(exact) do
+            for (k, (o, het)) in enumerate(((Dict{String,Any}(), true), (P, true), (merge(P, Dict(FP * "state_importance_sampling.pkf_init" => false)), true),
+                                            (merge(P, Dict(FP * "draw_states_from_empirical_density" => false)), true), (merge(P, Dict(FP * "draw_states_from_empirical_density" => false)), false)))
+                est = quiet(() -> JDyn.Estimation(m; data=d, nobs=24, first_obs=1, mode_compute=0, mh_replic=0, occbin=o, heteroskedastic_filter=het))
+                lp = JDyn.log_posterior(est, point("m2"))
+                abs(lp - ref[k]) < 1e-10 || println("m9 case ", k, ": ", lp, " Octave ", ref[k])
+                @test abs(lp - ref[k]) < 1e-10
+            end
+        end
+    finally
+        JC._PPF_SIGNS[] = nothing
+    end
+end
 @testset "Kalman filter when the bound is not reached, early rejection" begin
     a = JDyn.occbin_filter(pest("m7"), point("m7")).LIK
     r = JDyn.occbin_filter(pest("m7", Dict(FP * "status" => true)), point("m7"))

@@ -226,7 +226,7 @@ function occbin_filter(est::Estimation, theta::AbstractVector; rng=nothing, base
     ob = occbin_at(est, theta)
     if Bool(oc["likelihood.inversion_filter"])
         Bool(oc["likelihood.restrict_state_space"]) ||
-            throw(EstimationError("OccBin likelihood.restrict_state_space = false with the inversion filter is not implemented"))
+            warn_once(est.model, "options_.occbin.likelihood.restrict_state_space = false has no effect with the inversion filter")
         err = oc["likelihood.IVF_shock_observable_mapping"]
         st = obc_settings(est)
         st.last_failure = nothing
@@ -318,10 +318,9 @@ function _occbin_likelihood(est::Estimation, theta::AbstractVector, with_lik; ba
     if endo_init
         # dsge_likelihood.m: fval = likelihood - lnpriorendoinitstate - (lnprior - lnpriorinitstate)
         with_lik === false || throw(EstimationError("the per-observation likelihood with estimated initial states is not supported"))
-        est.prior_restrictions === nothing || throw(EstimationError("prior_restrictions with estimated initial states is not supported"))
         ep = endo_prior[]
         lnendo, lninit = length(ep) == 2 ? ep : _init_state_endogenous_prior(est, ep[1], ep[2], ep[3], ep[4], theta)
-        return LIK - lnendo - (lnprior - lninit), 0, 0.0, -LIK, lnprior, contrib
+        return _minus_prior_restrictions(est, theta, LIK - lnendo - (lnprior - lninit)), 0, 0.0, -LIK, lnprior, contrib
     end
     _minus_prior_restrictions(est, theta, LIK - lnprior), 0, 0.0, -LIK, lnprior, contrib
 end

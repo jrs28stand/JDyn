@@ -37,6 +37,24 @@ named in a warning.
 - **Particle filter.** The starting particles are chosen with the first period's data in view (`obc_pf_guided_start`, on). With 19 series and roots near one,
   versions before 25 December 2026 gave likelihoods 20 to 30 log points too low whatever the number of particles.
 
+## Other settings (26 December 2026)
+
+These work as lines `options_.occbin.x = ...;` in the .mod file and as `occbin=Dict("x" => ...)`; each is checked against Octave.
+
+| Setting | What it does |
+|---|---|
+| `likelihood.status = false` | The likelihood is the linear Kalman filter's; the smoother stays OccBin's |
+| `filter.guess_regime`, `likelihood.init_regime_history`, `smoother.init_regime_history` | Where the search for the regimes starts |
+| `smoother.linear_smoother = false`, `smoother.store_results = false` | The linear smoother's results, or the regimes of every iteration, are not stored |
+| `filter.particle.*`, `posterior_importance_sampling.*` | Dynare's particle filter: [OCCBIN_PPF.md](OCCBIN_PPF.md) |
+| `plot_irf.*` with `occbin.plot_irfs`, `occbin.plot_regimes`, `occbin.make_chart`; `write_regimes.*` | Charts, and the spreadsheet of `occbin_write_regimes` |
+
+- **`heteroskedastic_filter`** works in the likelihood and in the smoother. Before, JDyn ignored it with OccBin without a word: results of such runs change.
+- **The smoother** takes `observation_trends`, `filter_step_ahead`, `filter_covariance`, `smoothed_state_uncertainty`, `smoother_redux` and the diffuse filter.
+- **After MCMC**, `smoother` gives the posterior distributions of all this and of the regimes (`oo_.Smoother.Occbin_Regime`, `Occbin_Realtime_Regime`: `duration` and `start`).
+  With `smoothed_state_uncertainty` the initial state is drawn anew for each draw, as in Dynare. `bayesian_irf` and `moments_varendo` stop, as in Dynare; `forecast` after MCMC is not there yet.
+- **The inversion filter** has no k-step forecasts and no covariances: these options are switched off with a warning.
+
 ## Versions
 
 On `main` between the morning of 25 December 2026 (65fcd7b) and b701bc4, the piecewise Kalman filter gave wrong likelihoods when the regime search of a period cycled. Repeat
