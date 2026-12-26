@@ -1,16 +1,17 @@
-# Estimation settings from pydyn: progress (branch opt-est, 26 December 2026)
+# Estimation settings from pydyn: state on 26 December 2026, paused until Tuesday (branch opt-est)
 
-References: test/ref_options (pydyn's cases, Octave's numbers in octave.json); test/test_options_estimation.jl has the helpers, the tests follow.
+All ten items are written; test/test_options_estimation.jl passes (every reference case equal to Octave or within the tolerance stated there).
+Guide: docs/OPTIONS_ESTIMATION.md.
 
-| Item | State |
-|---|---|
-| 1 small settings, model_comparison | done, equal to Octave |
-| 2 seed line | worked already: seed_field_mh and seed_field_smc equal to Octave; global_stream now "no effect"; algo to check |
-| 3 dsge_var with prefilter / mode_compute=5 | done, 5e-14 |
-| 4 bands | done (1.3e-10 largest) |
-| 5 smoother_redux | done: ldif 3e-13, lme 1.4e-12 |
-| 6 kalman_algo=4 with correlated measurement errors, heteroskedastic | worked already (1.3e-16) |
-| 7 slice sampler | done, equal to Octave |
-| 8 | varexo_det with loglinear equal to Octave. Throw sites gone through against pydyn: prior_restrictions with estimated initial states, mode_compute=6 after another optimiser and from a mode file's Hessian, estimate() with smoother/forecast over the draws: code written, not yet run |
-| 9 unknown names | done |
-| 10 lines | done: dataset, particle, use_calibration_initialization, endogenous_prior_restrictions equal to Octave |
+Existing test files run on this branch and passed: test_option_fields, test_option_policy, test_samplers, test_dsge_var, test_estimation,
+test_smoother, test_posterior, test_results_estimation, test_nonlinear_estimation, test_bugs4_est.
+
+NOT YET RUN: test_optimizers_exact, test_occbin_estimation, test_forecast, test_parity_varexo_det, test_analytic, test_gsa, test_sampler_fields,
+test_r4, test_user_report, test_perf_seeds, test_mom, test_dynare_bugs.
+
+OPEN: test_eis.jl gave no result. The Julia session died in it four times (one of them seen at 3.9 GB, killed for memory). It is not known whether
+this branch causes that: run it on commit 347ce74 too, one test set at a time.
+Suspects here: slice_maximize and the changes to run_chain (mcmc_driver.jl), the products of N and V (smoother.jl).
+
+Not run through dynare(): prior restrictions with estimated initial states (mode_compute=6 stages and the other items have Octave cases).
+Remove this file when the list is done.
