@@ -275,6 +275,9 @@ maximum_lag + periods + maximum_lead) and `exo_simul` (rows x n_exo) have Dynare
 
 ## Semi-structural models (VAR, trend component, var_expectation, PAC; src/pac.jl)
 
+The tools that work on the equations of such a model (`dyn_ols`, `sur`, `pooled_ols`, `pooled_fgls`, `olsgibbs`, `surgibbs`, `cherrypick`, `aggregate`,
+`equation.evaluate`, `plot_contributions`) are in [SEMI_STRUCTURAL.md](SEMI_STRUCTURAL.md).
+
 Statements `var_model`, `trend_component_model`, `var_expectation_model`, `pac_model`, `pac_target_info` and the model-block terms
 `var_expectation(...)`, `pac_expectation(...)`, `pac_target_nonstationary(...)` (also with MCE) load. The preprocessor's Julia output
 already substitutes the auxiliary variables and the h/expectation parameters into the model; what only its MATLAB output holds

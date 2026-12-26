@@ -483,7 +483,7 @@ dm!("dseries", "mpower") do I, a, nout
     end
     if o isa MDseries && p isa Real && !(p isa Bool)
         q = copy_ds(o)
-        q.data = _pow.(o.data, Float64(p))
+        q.data = farr(power(o.data, Float64(p)))               # Octave squares an array as x.*x
         for i in 1:vobs(q)
             q.ops[i] = "power($(isempty(o.ops[i]) ? q.name[i] : o.ops[i]), $(_n2s(I, p)))"
         end

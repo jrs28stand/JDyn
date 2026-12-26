@@ -18,7 +18,9 @@ against Dynare 7.2; the Kalman smoother and shock decompositions are not yet. Se
 Also ported from Dynare's toolboxes: Bayesian VARs a la Sims ([docs/BVAR.md](docs/BVAR.md)) global sensitivity analysis with the
 `irf_calibration` / `moment_calibration` blocks ([docs/GSA.md](docs/GSA.md)), skewed shocks with the pruned skewed Kalman filter and smoother
 (`skew` in `shocks` and `estimated_params`, `kalman_algo=5`; [docs/SKEWED_SHOCKS.md](docs/SKEWED_SHOCKS.md)) and `stoch_simul(partial_information)`
-([docs/PARTIAL_INFORMATION.md](docs/PARTIAL_INFORMATION.md)).
+([docs/PARTIAL_INFORMATION.md](docs/PARTIAL_INFORMATION.md)), and the semi-structural tools: estimation of single equations and systems (`dyn_ols`, `sur`,
+`pooled_ols`, `pooled_fgls`, `olsgibbs`, `surgibbs`), `cherrypick`, `aggregate`, `equation.evaluate` and `plot_contributions`
+([docs/SEMI_STRUCTURAL.md](docs/SEMI_STRUCTURAL.md)).
 
 ## How it works
 
@@ -1634,6 +1636,134 @@ Where Dynare 7.2 has what looks like a bug, JDyn gives the corrected result by d
 - **Dynare 7.2** (mvncdf.m of the Octave package statistics 1.6.3): a bug of Octave's package statistics 1.6.3, which Dynare calls: `mvncdf` divides the covariance matrix by the sum of the variances instead of the products of standard deviations. Four independent standard normal variables below 1 have the probability 0.501; the package says 0.912. This concerns the `csn_*` functions and the skewed filter with `'mvncdf'`.
 - **JDyn by default**: divides by the products of the standard deviations.
 - **Evidence**: test/test_skewed_shocks.jl: products of univariate probabilities.
+- **Switch**: `replicate_dynare_bugs=true` reproduces Dynare; `false` (the default) corrects it.
+
+<a id="dynare-bug-surgibbs-wishart-scale"></a>
+### `surgibbs-wishart-scale`: `surgibbs`: scale of the inverse Wishart draw
+
+- **Dynare 7.2** (surgibbs.m (`rand_inverse_wishart(m, nobs, chol(inv(resid'*resid/nobs)))`)): surgibbs.m divides the residual cross-product by the number of observations before it inverts it for the inverse Wishart draw, whose degrees of freedom are that number already: the draws of the residual covariance are too small by this factor, and the posterior standard deviations of the coefficients up to sqrt(nobs) times (5.6 to 10 times with 100 observations).
+- **JDyn by default**: takes the cross-product.
+- **Evidence**: test/test_semistructural.jl: an independent Gibbs sampler and the GLS standard errors.
+- **Switch**: `replicate_dynare_bugs=true` reproduces Dynare; `false` (the default) corrects it.
+
+<a id="dynare-bug-sur-standard-errors"></a>
+### `sur-standard-errors`: Standard errors of `sur`
+
+- **Dynare 7.2** (ols/sur.m): sur.m takes the standard errors from the unweighted regression (`s2*inv(X'*X)` with one residual variance for all equations), although the estimates are those of generalised least squares; the t-statistics are wrong with them.
+- **JDyn by default**: gives the standard errors of the GLS estimator, `inv(X'*kron(inv(Sigma), I)*X)`.
+- **Evidence**: test/test_semistructural.jl: GLS formulas on simulated data.
+- **Switch**: `replicate_dynare_bugs=true` reproduces Dynare; `false` (the default) corrects it.
+
+<a id="dynare-bug-sur-durbin-watson"></a>
+### `sur-durbin-watson`: Durbin-Watson statistic of `sur`
+
+- **Dynare 7.2** (ols/sur.m (`resid(2:dof) - resid(1:dof-1)`)): sur.m takes the differences of the residuals of the first equation only and divides by the sum of squares of all equations.
+- **JDyn by default**: takes the differences within each equation.
+- **Evidence**: test/test_semistructural.jl: the statistic computed by hand.
+- **Switch**: `replicate_dynare_bugs=true` reproduces Dynare; `false` (the default) corrects it.
+
+<a id="dynare-bug-ols-term-sign-dropped"></a>
+### `ols-term-sign-dropped`: A subtracted term without a parameter in an estimated equation
+
+- **Dynare 7.2** (ols/parse_ols_style_equation.m): parse_ols_style_equation.m moves a term without a parameter to the left-hand side; for a transformed variable or a quotient (`- diff(z)`, `- z/2`) it drops the minus sign, so the equation estimated is another one (true coefficient 2, estimate 2.028).
+- **JDyn by default**: keeps the sign.
+- **Evidence**: test/test_semistructural.jl: data without error, whose coefficient is found exactly.
+- **Switch**: `replicate_dynare_bugs=true` reproduces Dynare; `false` (the default) corrects it.
+
+<a id="dynare-bug-contributions-parameter-names"></a>
+### `contributions-parameter-names`: `plot_contributions`: parameters called `b`, `e`, `i`, `j`
+
+- **Dynare 7.2** (plot_contributions.m): plot_contributions.m gives the parameters of the equation the names of its own workspace and then uses `b`, `e`, `i` and `j` itself: a parameter of one of these names has another value when the equation is evaluated, and the figure is wrong without an error.
+- **JDyn by default**: evaluates the equation with the parameters' values.
+- **Evidence**: test/test_semistructural.jl: contributions computed by hand.
+- **Switch**: `replicate_dynare_bugs=true` reproduces Dynare; `false` (the default) corrects it.
+
+<a id="dynare-bug-surgibbs-tags-ignored"></a>
+### `surgibbs-tags-ignored`: `surgibbs` with a model name ignores the equation tags
+
+- **Dynare 7.2** (surgibbs.m (`if nargin == 8`)): surgibbs.m passes the tags on only when it is called with exactly eight arguments: with a model name, the ninth, it estimates all equations, and a tag that does not exist goes unnoticed.
+- **JDyn by default**: estimates the equations asked for.
+- **Evidence**: test/test_semistructural.jl: both settings.
+- **Switch**: `replicate_dynare_bugs=true` reproduces Dynare; `false` (the default) corrects it.
+
+<a id="dynare-bug-surgibbs-sigma-not-stored"></a>
+### `surgibbs-sigma-not-stored`: `surgibbs` does not store `M_.Sigma_e`
+
+- **Dynare 7.2** (surgibbs.m): surgibbs.m computes the covariance matrix of the residuals and leaves it in a local variable, where `sur` stores it in `M_.Sigma_e`.
+- **JDyn by default**: stores it.
+- **Evidence**: test/test_semistructural.jl: the cross-product of the residuals at the posterior mean.
+- **Switch**: `replicate_dynare_bugs=true` reproduces Dynare; `false` (the default) corrects it.
+
+<a id="dynare-bug-dyn-ols-update-params"></a>
+### `dyn-ols-update-params`: `dyn_ols` with `update_params = false`
+
+- **Dynare 7.2** (ols/dyn_ols.m): dyn_ols.m sets `update_params` to true in every branch, so it changes the model's parameters even when told not to.
+- **JDyn by default**: leaves them; the estimates are in `oo_.ols`.
+- **Evidence**: test/test_semistructural.jl: both settings.
+- **Switch**: `replicate_dynare_bugs=true` reproduces Dynare; `false` (the default) corrects it.
+
+<a id="dynare-bug-gibbs-density-unsorted"></a>
+### `gibbs-density-unsorted`: Bandwidth of the posterior densities of the Gibbs samplers
+
+- **Dynare 7.2** (olsgibbs.m, surgibbs.m, mh_optimal_bandwidth.m): mh_optimal_bandwidth.m counts repeated draws in a loop that needs sorted draws; olsgibbs.m and surgibbs.m pass them as they come, the correction is then too large, and the density too smooth (bandwidth 0.444 instead of 0.305).
+- **JDyn by default**: sorts the draws first.
+- **Evidence**: test/test_semistructural.jl: Silverman's rule and the kernel sum computed directly.
+- **Switch**: `replicate_dynare_bugs=true` reproduces Dynare; `false` (the default) corrects it.
+
+<a id="dynare-bug-evaluate-lags-cut"></a>
+### `evaluate-lags-cut`: `equation.evaluate` cuts lags and leads at the ends of the range
+
+- **Dynare 7.2** (+equation/evaluate.m): evaluate.m takes the range of the data first and the lags and leads inside it: the first and last periods of the range are NaN although the data exist.
+- **JDyn by default**: takes them from the data around the range.
+- **Evidence**: test/test_semistructural.jl: the equation computed by hand.
+- **Switch**: `replicate_dynare_bugs=true` reproduces Dynare; `false` (the default) corrects it.
+
+<a id="dynare-bug-residual-removed-as-text"></a>
+### `residual-removed-as-text`: Removal of a residual by its text
+
+- **Dynare 7.2** (cherrypick.m, +equation/evaluate.m): cherrypick.m and evaluate.m remove a residual that is only there for the estimation (`used='estimationonly'`) with regexprep and no word boundaries: removing `ex` turns `b*ex1+u+ex` into `b*1+u+`.
+- **JDyn by default**: removes the variable, whole names only, with the sign of its term.
+- **Evidence**: test/test_semistructural.jl: both settings.
+- **Switch**: `replicate_dynare_bugs=true` reproduces Dynare; `false` (the default) corrects it.
+
+<a id="dynare-bug-aggregate-loses-tags"></a>
+### `aggregate-loses-tags`: `aggregate` loses equation tags
+
+- **Dynare 7.2** (aggregate.m): aggregate.m gives each equation the name of its variable; when the old name holds a character like `:`, or there is none, it replaces the whole line of tags (`[name='eq:x', foo='bar']` becomes `[name='x']`).
+- **JDyn by default**: changes the name and keeps the other tags.
+- **Evidence**: test/test_semistructural.jl: both settings; the replicated text is Octave's.
+- **Switch**: `replicate_dynare_bugs=true` reproduces Dynare; `false` (the default) corrects it.
+
+<a id="dynare-bug-ols-param-names-unchecked"></a>
+### `ols-param-names-unchecked`: Unknown parameter names in `param_names`
+
+- **Dynare 7.2** (ols/common_parsing.m (`pn_found_cellstr_i = true`)): with one list of names per equation common_parsing.m marks the whole list as found as soon as one name is, so an unknown name next to a known one is accepted.
+- **JDyn by default**: stops with Dynare's error.
+- **Evidence**: test/test_semistructural.jl: both settings.
+- **Switch**: `replicate_dynare_bugs=true` reproduces Dynare; `false` (the default) corrects it.
+
+<a id="dynare-bug-surgibbs-five-arguments"></a>
+### `surgibbs-five-arguments`: `surgibbs` with five arguments
+
+- **Dynare 7.2** (surgibbs.m (`if nargin == 6`)): the documented call with five arguments stops with "'thin' undefined": the default is only set for six.
+- **JDyn by default**: runs, with every draw kept.
+- **Evidence**: test/test_semistructural.jl: both settings.
+- **Switch**: `replicate_dynare_bugs=true` reproduces Dynare; `false` (the default) corrects it.
+
+<a id="dynare-bug-pooled-ols-no-common"></a>
+### `pooled-ols-no-common`: `pooled_ols` without common parameters
+
+- **Dynare 7.2** (ols/pooled_ols.m): without param_common and param_regex pooled_ols.m announces plain OLS and stops in its own call of dyn_ols, to which it passes a name where a cell of names is expected.
+- **JDyn by default**: runs OLS equation by equation.
+- **Evidence**: test/test_semistructural.jl: least squares computed directly.
+- **Switch**: `replicate_dynare_bugs=true` reproduces Dynare; `false` (the default) corrects it.
+
+<a id="dynare-bug-contributions-lead-message"></a>
+### `contributions-lead-message`: `plot_contributions` on an equation with a lead
+
+- **Dynare 7.2** (plot_contributions.m): the error message itself fails: "'lineno' undefined".
+- **JDyn by default**: stops with the message Dynare meant to give.
+- **Evidence**: test/test_semistructural.jl: both settings.
 - **Switch**: `replicate_dynare_bugs=true` reproduces Dynare; `false` (the default) corrects it.
 
 ### Where Dynare 7.2 stops and JDyn runs

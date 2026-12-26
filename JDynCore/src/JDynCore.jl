@@ -197,6 +197,11 @@ include("dynare_functions.jl")
 include("identification_functions.jl")
 include("matlab_commands.jl")
 include("mom_run.jl")                 # the method_of_moments command
+include("semi_parse.jl")              # semi-structural tools (port of pydyn/semistructural): what they share
+include("semi_ols.jl")                # dyn_ols, sur, pooled_ols, pooled_fgls
+include("semi_gibbs.jl")              # olsgibbs, surgibbs
+include("semi_text.jl")               # cherrypick, aggregate
+include("semi_eval.jl")               # equation.evaluate, plot_contributions, and the calls from MATLAB lines
 include("obc_sim_estimation.jl")      # obc_filter = enkf / particle and filter_algorithm = enkf in estimation
 include("memory.jl")
 
@@ -238,6 +243,6 @@ export release!, console_output!, set_model_cache_size!, model_cache_info, clear
 const Statements = JDynStart.Statements           # the install-time compile lists: how they are written and read
 include("precompile.jl")
 
-__init__() = (_init_libm!(); _init_model_cache!(); _LIBM_TGAMMA[] = C_NULL; _SS_LIBS[] = nothing; _init_glibc!(); _UNSEEDED_DRAWS_WARNED[] = false; _ARED_WARNED[] = false; _GH_WARNED[] = false; _PF_ROBUST_WARNED[] = false; _PF_ROBUST_SPARSE_WARNED[] = false; _init_octave_exact!(); _init_compile!(); _init_libm_lgamma(); _init_gc!(); nothing)
+__init__() = (_init_libm!(); _init_model_cache!(); _LIBM_TGAMMA[] = C_NULL; _SS_LIBS[] = nothing; _SS_FFTW[] = nothing; _init_glibc!(); _UNSEEDED_DRAWS_WARNED[] = false; _ARED_WARNED[] = false; _GH_WARNED[] = false; _PF_ROBUST_WARNED[] = false; _PF_ROBUST_SPARSE_WARNED[] = false; _init_octave_exact!(); _init_compile!(); _init_libm_lgamma(); _init_gc!(); nothing)
 
 end
