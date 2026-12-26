@@ -382,7 +382,8 @@ end
 
 """
 dynamic_set_auxiliary_series.m of the preprocessor: the auxiliary variables of leads and lags (types 0 to 3: endogenous and exogenous
-lead/lag chains, AUX = x(+1)) appended to the dseries; the other kinds are not rebuilt.
+lead/lag chains, AUX = x(+1)) and those defined by an equation of the model (differences, expectations, logs, ...) appended to the dseries; Lagrange
+multipliers are not rebuilt.
 """
 function _hv_set_auxiliary(m::Model, ds::MDseries, caller)
     todo = [a for a in get_or(m.raw, "aux_vars", []) if !(m.endo_names[Int(a["endo_index"])] in ds.name)]
@@ -398,7 +399,7 @@ function _hv_set_auxiliary(m::Model, ds::MDseries, caller)
             typ = get(a, "type", -1)
             mt = typ in (0, 1, 2, 3) ? match(_PF_SIMPLE_AUX, string(get(a, "orig_expr", ""))) : nothing
             if mt === nothing                                     # diff(y), an expression with a lead or lag, ...: from its equation
-                expr = typ in (0, 1, 2, 3, 8, 9) ? get(defs, nm, nothing) : nothing
+                expr = typ == 6 ? nothing : get(defs, nm, nothing)     # all but the Lagrange multipliers
                 expr isa AbstractString || throw(ModelError("$(caller)_FILE with the auxiliary variable $nm (type $(typ)) is not implemented (dynamic_set_auxiliary_series)"))
                 series = Dict{String,Vector{Float64}}(v => ds.data[:, k] for (k, v) in enumerate(ds.name))
                 if any(x -> x.match in auxnames && !haskey(series, x.match), eachmatch(r"[A-Za-z_]\w*", expr))

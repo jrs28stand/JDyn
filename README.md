@@ -177,6 +177,11 @@ naming it when it could change results or saved files (e.g. `options_.simpsa.COO
 printing or speed, fields with no effect in Dynare and names nobody knows give a warning (the value is kept). Setting a field to
 the value it already has, or copying `options_` as a whole, is not an error. The table is in `JDynCore/src/option_fields.jl`.
 
+**Shock decomposition figures.** `plot_shock_decomposition` takes `type` (`qoq`, `yoy`, `aoa`), `realtime`, `vintage`, the plot dates, `diff`, `flip`,
+`detail_plot`, `init2shocks`, the shock groups and `write_xls`, and the annual squeeze of a quarterly decomposition that `options_.plot_shock_decomp.q2a`
+describes. As in Dynare, each `plot_shock_decomposition` starts from the defaults: a line `options_.plot_shock_decomp.type = ...` before it has no effect (JDyn
+says so); use the statement's option. The spreadsheet is written with XLSX.jl, which is loaded when the first one is written.
+
 MATLAB graphics in scripts, helper functions and the MATLAB lines of `.mod` files (`figure`, `subplot`, `tiledlayout`/`nexttile`,
 `plot` with LineSpec strings and `LineWidth`/`Color`/`LineStyle`/`Marker`/`DisplayName` pairs, `bar`, `area`, `scatter`, `stairs`,
 `semilogx/y`, `loglog`, `line`, `yline`, `xline`, `text`, `hold`, `title`, `xlabel`, `ylabel`, `legend` (with `'Location'`), `grid`,
@@ -264,7 +269,7 @@ an evaluation of the likelihood can leave something behind for the next one ther
   openpyxl); `test/test_file_readers.jl` repeats the comparison. XLSX.jl is not used first because a package loaded during a run
   makes Julia discard thousands of JDyn's compiled methods: the run then takes up to a minute longer. The old binary `.xls`
   (BIFF) format is refused ("not supported"), as in pydyn and Octave's io package; save the file as `.xlsx`.
-  `dseries('x.xlsx')` reads the first sheet whole.
+  `dseries('x.xlsx')` reads the first sheet whole, or what `options_.xls_sheet` and `options_.xls_range` name.
 - **MAT-files.** JDyn reads levels 5 and 7 (MATLAB's default) itself and version 7.3 through the HDF5 library; files of version 4
   and files that hold MATLAB's own objects (string, datetime, table, classdef) are read by MAT.jl. The first file of that kind makes
   the run slower for the same reason as above. A function handle in a file is read as the struct that describes it and cannot be called.
@@ -321,7 +326,7 @@ algorithm in an approved equivalent implementation and says so once per run, or 
 |---|---|---|
 | `lik_init=4` | MatrixEquations.jl `ared` | SLICOT `SB02OD` (`kalman_steady_state.mex`): same Riccati equation, extended pencil and ordered generalised Schur form; the likelihood agrees to about 1e-12 |
 | `simul.robust_lin_solve` Krylov steps | JDyn's own BiCGStab and GMRES loops, unpreconditioned, tolerance 1e-6, Octave's iteration caps | Octave's `bicgstab.m`, `gmres.m` |
-| `stack_solve_algo=2/3`, `incomplete_lu` (type `ilutp` or `crout`) | UMFPACK LU with the entries of L and U below `droptol` dropped (`ilu0`: JDyn's own ILU(0)) | Octave's `ilu` |
+| `stack_solve_algo=2/3`, `solve_algo=7/8`, `incomplete_lu` of type `ilutp` | UMFPACK LU with the entries of L and U below `droptol` dropped (type `nofill` is Octave's ILU(0), bit for bit; `crout` and `milu` are refused) | Octave's `ilu` |
 | unseeded gamma, beta, inverse gamma and Weibull prior draws | the algorithms of Distributions.jl's samplers, bit for bit | Octave's `gamrnd`, `betarnd`, `wblrnd`, whose generator Dynare does not seed: Dynare's own runs are not reproducible either |
 | `hp_filter` (`sample_hp_filter.m`) | dense LU | banded Cholesky (`dpbtrf`) |
 | Gauss-Hermite nodes (stochastic extended path) | LAPACK MRRR for the tridiagonal Jacobi matrix | `eig` of the full matrix (`dsyev`) |

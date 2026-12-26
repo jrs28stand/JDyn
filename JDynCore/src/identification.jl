@@ -2786,6 +2786,11 @@ function _identification_statement!(ws, st, rng)
         (isnan(ord) ? 1 : ord) > 1 && throw(ModelError("Option \"aim_solver\" is incompatible with order >= 2"))
         _optb(ws, "k_order_solver", false) && throw(ModelError("Option aim_solver is not compatible with k_order_solver"))
     end
+    # run.m: options_.opt_gsa.identification = 1, set by a MATLAB line, switches the minimal system and the spectrum off
+    if line_value(m, "opt_gsa.identification", 0) == 1
+        opts = merge(opts, Dict{String,Any}("no_identification_minimal" => 1, "no_identification_spectrum" => 1))
+        st = merge(st, Dict{String,Any}("options" => opts))
+    end
     sample = nothing
     if (v = get(opts, "gsa_sample_file", 0); !(v == 0 || v == false || v == "0"))
         sample = _id_gsa_sample(m, v)

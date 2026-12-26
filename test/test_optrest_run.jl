@@ -55,6 +55,19 @@ var(ws, n) = ws.model.session.sc.vars[n]
         end
         @test ws.oo_["t"] == ref["t"]
     end
+    @testset "initval_file: auxiliary variables of every type" begin
+        # logs, differences and expectations of variables (dynamic_set_auxiliary_series), not only leads and lags
+        d = mktempdir(); write(joinpath(d, "m.mod"), mod("aux_series.mod"))
+        out = joinpath(d, "out.txt")
+        ws = with_logger(NullLogger()) do
+            open(io -> redirect_stdout(() -> JDyn.dynare(joinpath(d, "m.mod"); display=false), io), out, "w")
+        end
+        got = Float64[x for x in (tryparse(Float64, strip(l)) for l in eachline(out)) if x !== nothing]
+        want = parse.(Float64, readlines(joinpath(RUNREF, "aux_series.txt")))
+        k = findfirst(==(want[1]), got)
+        got = k === nothing ? Float64[] : got[k:end]
+        @test length(got) == length(want) && isnan.(got) == isnan.(want) && maximum(abs, filter(!isnan, got .- want)) < 1e-10
+    end
     @testset "osr(opt_algo=3, analytic_derivation)" begin
         # Octave's fminunc with GradObj on: JDyn used finite differences there
         ws, _ = run_ref(mod("osr3_ad.mod"))
@@ -80,6 +93,13 @@ var(ws, n) = ws.model.session.sc.vars[n]
         @test size(got["pdraws"], 1) == length(rng["istable"])
         s = mod("ig.mod")
         @test occursin("does not exist", try run_ref(replace(s, r"sensitivity.*" => ""); name="ig"); "" catch e; sprint(showerror, e) end)
+        # options_.opt_gsa.identification = 1 switches the minimal system and the spectrum off
+        short = replace(s, r"sensitivity.*" => "", ", gsa_sample_file=1" => "")
+        files = map((short, replace(short, "identification(" => "options_.opt_gsa.identification = 1;\nidentification("))) do t
+            MAT.matread(joinpath(run_ref(t; name="ig")[2], "ig", "identification", "ig_identif.mat"))
+        end
+        @test !isempty(files[1]["ide_spectrum_point"]["dSPECTRUM"]) && !haskey(files[2]["ide_spectrum_point"], "dSPECTRUM")
+        @test files[1]["ide_moments_point"]["dMOMENTS"] == files[2]["ide_moments_point"]["dMOMENTS"]
         # the file by its name
         ws, d2 = run_ref(replace(s, "gsa_sample_file=1" => "gsa_sample_file='ig_prior'"); name="ig")
         @test MAT.matread(joinpath(d2, "ig", "identification", "ig_identif.mat"))["pdraws"] == got["pdraws"]

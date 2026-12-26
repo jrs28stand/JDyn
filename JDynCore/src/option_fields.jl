@@ -138,6 +138,7 @@ const UNREAD_OPTION_FIELDS = Dict{String,Tuple{Symbol,String}}(String(f) => (c, 
 "What becomes of `options_.<path> = value;`: `nothing` when JDyn acts on it, else `(class, reason)` (`:unknown`: nobody knows the field)."
 function classify_option_field(path::AbstractString)
     haskey(UNREAD_OPTION_FIELDS, path) && return UNREAD_OPTION_FIELDS[path]
+    path == "opt_gsa.identification" && return nothing             # identification reads it (run.m l.186)
     startswith(path, "opt_gsa.") && return (:noeffect, "the sensitivity command puts its own options there (as Dynare's run.m)")
     (path in DYNARE_OPTION_FIELDS || path in _OPTION_PARENTS || path in _JDYN_FIELDS || _toolbox_field(path) ||
      any(p -> startswith(path, p), _JDYN_PREFIXES)) && return nothing
