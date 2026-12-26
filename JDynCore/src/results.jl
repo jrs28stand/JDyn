@@ -1519,10 +1519,10 @@ function _run_in_place_!(ws, st, nss, shocks, rng)
     msg = option_policy_message(kind, get_or(st, "options", nothing))          # src/option_policy.jl: honoured or refused, never ignored
     msg === nothing || throw(ModelError("$kind: $msg"))
     warn_no_effect(m, kind, get_or(st, "options", nothing))
-    kind == "estimation" && Base.invokelatest(_sync_restrictions!, ws)
     msg = persisted_reduction_refusal(kind, k -> (v = _getpath(ws.options_, k, nothing); v isa AbstractMatrix && isempty(v) ? nothing : v))
     msg === nothing || throw(ModelError("$kind: $msg"))
     _apply_matlab_options!(ws)
+    kind == "estimation" && Base.invokelatest(_sync_restrictions!, ws)          # after the lines before the statement
     if kind == "set_time"
         ws.state[:set_time] = string(get(st, "period", ""))
         return

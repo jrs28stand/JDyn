@@ -521,7 +521,7 @@ mode_std(m::ModeResult) = m.inv_hessian === nothing ? fill(NaN, length(m.x)) : s
 Dynare's `stdh = sqrt(diag(invhess))` where `invhess` has non-positive diagonal elements (dynare_estimation_1.m takes the square root
 of a negative variance in complex arithmetic): a vector of `Any`, real where the imaginary part is zero, `ComplexF64` otherwise.
 """
-dynare_std(invhess::AbstractMatrix) = Any[(v = sqrt(complex(d)); imag(v) == 0 ? real(v) : v) for d in diag(invhess)]
+dynare_std(invhess::AbstractMatrix) = Any[d isa Real && !(d < 0) ? sqrt(d) : (v = sqrt(complex(d)); imag(v) == 0 ? real(v) : v) for d in diag(invhess)]
 """
 `invhess` of dynare_estimation_1.m for a Hessian `hh` that does not give a usable covariance matrix: `hsd = sqrt(diag(hh))` is complex
 for a negative diagonal element, and `inv(hh./(hsd*hsd'))./(hsd*hsd')` then complex too. `nothing` for a Hessian with NaN / Inf.
@@ -2122,7 +2122,7 @@ hessian(est::Estimation, theta::AbstractVector; gstep=est.options["gstep"]) =
 `fval`, its value at `theta`, plus the penalty.
 """
 _penalized_hessian(est::Estimation, theta::AbstractVector, fval::Float64) =
-    hessian(x -> penalty_objective(th -> _dsge_likelihood(est, th), x, fval)[1], theta, est.options["gstep"])
+    hessian(x -> penalty_objective(th -> (r = _dsge_likelihood(est, th); (r[1], r[2], r[3])), x, fval)[1], theta, est.options["gstep"])
 
 "Inverse computed after scaling to unit diagonal, as in `dynare_estimation_1.m`."
 function inverse_hessian(hh::AbstractMatrix)
