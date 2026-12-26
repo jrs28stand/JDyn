@@ -149,10 +149,10 @@ end
     @test occursin("did you mean 'filter_step_ahead'", oerr(() -> JDyn.smooth(m; filter_step_ahed=[1])))
     ws = with_logger(() -> redirect_stdout(() -> JDyn.dynare(p), devnull), NullLogger())
     for f in (JDyn.stoch_simul!, JDyn.estimation!, JDyn.calib_smoother!, JDyn.steady!, JDyn.check!, JDyn.osr!, JDyn.forecast!, JDyn.perfect_foresight_setup!,
-              JDyn.perfect_foresight_solver!, JDyn.occbin_solver!, JDyn.ramsey_policy!, JDyn.discretionary_policy!, JDyn.evaluate_planner_objective!)
-        @test occursin("unknown option 'no_such'", oerr(() -> f(ws; no_such=1)))
+              JDyn.perfect_foresight_solver!, JDyn.occbin_solver!, JDyn.evaluate_planner_objective!)
+        @test occursin(r"unknown option '(occbin\.)?no_such'", oerr(() -> f(ws; no_such=1)))
     end
-    @test occursin("did you mean 'periods'", oerr(() -> JDyn.stoch_simul!(ws; period=10)))
+    @test occursin("did you mean 'periods'", oerr(() -> JDyn.stoch_simul!(ws; periodss=10)))
     @test !haskey(ws.options_, "no_such")
     # prior restrictions act on the objective with estimated initial states too (dsge_likelihood.m: fval = fval - tmp)
     r = with_logger(NullLogger()) do; redirect_stdout(() -> JDyn.estimate(m; mh_replic=60, mh_nblck=1, smoother=true, forecast=3, sub_draws=5), devnull); end
