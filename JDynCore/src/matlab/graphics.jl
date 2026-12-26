@@ -1190,6 +1190,8 @@ gfx!("legend") do I, a, nout
         x = rest[i]
         if x isa Cell
             append!(strings, _strs(x, "legend")); i += 1
+        elseif x isa CharMat                                   # one label a row
+            append!(strings, String.(rstrip.(_cm_rows(x)))); i += 1
         elseif x isa AbstractString && !(_lc(x) in knownprops && i < length(rest))
             push!(strings, String(x)); i += 1
         else

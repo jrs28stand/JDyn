@@ -87,7 +87,7 @@ end
     est_(data, kw...) = quiet(() -> JDyn.Estimation(m; data=data, nobs=T, first_obs=1, mode_compute=0, mh_replic=0, heteroskedastic_filter=true, occbin=Dict{String,Any}(kw...)))
     mean_ = sum(d; dims=1) ./ T; sd = sqrt.(sum(abs2, d .- mean_; dims=1) ./ T)
     ncyc = n = 0
-    for q in 1:10
+    for q in 1:24
         data = d .* (0.8 + 0.06q) .+ 0.25 .* sd .* [1.4 * sin(12.9898 * i * q + 78.233 * j * i) for i in axes(d, 1), j in axes(d, 2)]
         est, strict = est_(data), est_(data, "filter_periodic_solution" => false)
         X = size(r["X"], 1) == est.n ? r["X"] : Matrix(r["X"]'); x = X[:, 1+q%size(X, 2)]
@@ -95,7 +95,7 @@ end
         JC._OCC_FAST[] = false
         b, c = try; JDyn.occbin_filter(est, x), JDyn.occbin_filter(strict, x); finally; JC._OCC_FAST[] = true; end
         @test a.error_code == b.error_code && a.error_period == b.error_period
-        b.error_code == 0 || continue
+        (b.error_code == 0 && abs(b.LIK) < 1e8) || continue        # (some of these data sets drive the state out of all bounds after a cycle: nothing to compare)
         n += 1; ncyc += c.error_code == 330
         @test isapprox(a.LIK, b.LIK; rtol=1e-7) && maximum(abs, a.a0 - b.a0) < 1e-6 * (1 + maximum(abs, b.a0))
         # the early rejection's bound reads the changing variances too: a value that is not rejected is the full one

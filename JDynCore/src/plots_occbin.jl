@@ -187,10 +187,10 @@ function _p2_occbin_plot_irfs(I, a, nout)
     length(a) == 4 && nout == 0 && a[2] isa MStruct && a[3] isa MStruct || merr("Invalid call to occbin.plot_irfs")
     ws, O = _cmd_ws(I, "occbin.plot_irfs"), a[3]
     figs, entries = occbin_irf_figures(a[2], O, ws.model, _occ_names(a[4]); ys=vec(Float64.(collect(ws.oo_.steady_state))))
-    _figs_on(ws) && _emit_figures!(ws, figs; nograph=_asbool(_getpath(O, "nograph", false)))
     ws.state[:occbin_figures] = figs
     _tex_eps(O) && _figs_on(ws) && _tex_occbin_loader(ws, "irfs", O, [(w, "_irf_occbin_" * stem, "OccBin IRFs to  $sign shock to $shock", "Fig:occbin_irfs:" * stem)
                                                                      for (w, stem, sign, shock) in entries]; ending="% End Of TeX file.")
+    _figs_on(ws) && _emit_figures!(ws, figs)
     Any[]
 end
 
@@ -201,9 +201,9 @@ function _p2_occbin_plot_regimes(I, a, nout)
     first_ isa MStruct && any(k -> startswith(k, "regimestart"), keys(first_)) || merr("occbin.plot_regimes: the argument is not a regime history")
     ws, O = _cmd_ws(I, "occbin.plot_regimes"), a[3]
     fig = occbin_regime_figure(a[1], ws.model)
-    _figs_on(ws) && _emit_figures!(ws, [fig]; nograph=_asbool(_getpath(O, "nograph", false)))
     ws.state[:occbin_figures] = [fig]
     _tex_eps(O) && _figs_on(ws) && _tex_occbin_loader(ws, "regimes", O, [(1.0, "_occbin_regimes", "OccBin: regime evolution over time.", "Fig:occbin_regimes")])
+    _figs_on(ws) && _emit_figures!(ws, [fig])
     Any[]
 end
 
