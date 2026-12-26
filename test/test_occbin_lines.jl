@@ -18,6 +18,7 @@ exactly(f, on) = (JDyn.set_octave_exact!(on); try; f(); finally; JDyn.set_octave
 rows = (Dict{String,Any}(), Dict{String,Any}("likelihood.status" => false), Dict{String,Any}("filter.guess_regime" => true), Dict{String,Any}(),
         Dict{String,Any}("likelihood.first_period_occbin_update" => 25), Dict{String,Any}("likelihood.use_updated_regime" => false),
         Dict{String,Any}("filter.guess_regime" => true, "filter.use_relaxation" => true))
+GC.gc()
 @testset "likelihood: $case ($(exact ? "Octave mode" : "default"))" for case in ("a", "h", "c"), exact in (true, false)
     r = matread(joinpath(OREF, case * "_lk.mat"))
     quiet() do; exactly(exact) do
@@ -32,6 +33,7 @@ rows = (Dict{String,Any}(), Dict{String,Any}("likelihood.status" => false), Dict
         end
     end; end
 end
+GC.gc()
 @testset "initial regimes ($(exact ? "Octave mode" : "default"))" for exact in (true, false)
     r = matread(joinpath(OREF, "inr_lk.mat"))
     b, z = ([1, 0], [1, 9]), ([0], [1])
@@ -48,6 +50,7 @@ end
         @test_throws JDyn.EstimationError JDyn.log_posterior(JDyn.Estimation(m; occbin=o), [0.7])          # Dynare: regimes_(21): out of bound
     end; end
 end
+GC.gc()
 @testset "the lines through load and dynare()" begin
     r = matread(joinpath(OREF, "a_lk.mat"))["Lk"]
     line = "options_.occbin.likelihood.status=false;"
@@ -62,6 +65,7 @@ end
     for f in ("occbin.likelihood.piecewise_only", "occbin.simul.irfshock", "occbin.shock_decomp.i_var"); @test JC.classify_option_field(f)[1] === :noeffect; end
     for f in ("occbin.likelihood.status", "occbin.filter.guess_regime", "occbin.smoother.linear_smoother", "occbin.smoother.store_results"); @test JC.classify_option_field(f) === nothing; end
 end
+GC.gc()
 @testset "smoother: linear_smoother, store_results, init_regime_history" begin
     for case in ("s1", "s2", "s4"), exact in (true, false)
         r = matread(joinpath(OREF, case * "_ref.mat"))
@@ -76,6 +80,7 @@ end
     @test_throws "store_results" quiet(() -> JDyn.dynare(mod_copy("s3")))
 end
 # heteroskedastic_filter: the fast filter against the exact one, on data for which the regime search cycles too
+GC.gc()
 @testset "changing variances: both filters" begin
     P = joinpath(@__DIR__, "ref_occbin")
     r = matread(joinpath(P, "occest_nkm_lik.mat")); d = Matrix{Float64}(r["data"])
@@ -88,6 +93,7 @@ end
     mean_ = sum(d; dims=1) ./ T; sd = sqrt.(sum(abs2, d .- mean_; dims=1) ./ T)
     ncyc = n = 0
     for q in 1:24
+        q % 4 == 0 && GC.gc()                                     # keeps the test's memory down
         data = d .* (0.8 + 0.06q) .+ 0.25 .* sd .* [1.4 * sin(12.9898 * i * q + 78.233 * j * i) for i in axes(d, 1), j in axes(d, 2)]
         est, strict = est_(data), est_(data, "filter_periodic_solution" => false)
         X = size(r["X"], 1) == est.n ? r["X"] : Matrix(r["X"]'); x = X[:, 1+q%size(X, 2)]
@@ -104,6 +110,7 @@ end
     println("changing variances: ", ncyc, " cycling of ", n, " data sets")
     @test ncyc >= 2
 end
+GC.gc()
 @testset "restrict_state_space with the inversion filter, prior restrictions with estimated initial states" begin
     # Octave (q3 of ref_occbin_bands): the kernel is the same with and without the line
     d = mktempdir(); foreach(f -> cp(joinpath(@__DIR__, "ref_occbin_bands", f), joinpath(d, f)), ("q3.mod", "simdata.mat"))
@@ -114,7 +121,9 @@ end
     @test k(Dict{String,Any}("likelihood.restrict_state_space" => false)) == a
     # bf.mod estimates its initial states; the routine's value is added to the kernel (dsge_likelihood.m)
     b = quiet(() -> load_copy(joinpath(@__DIR__, "obc", "est", "bf.mod")))
-    est = quiet(() -> JDyn.Estimation(b))
+    dd = matread(joinpath(@__DIR__, "obc", "est", "occest_bf_data.mat"))
+    est = quiet(() -> JDyn.Estimation(b; data=hcat(Float64.(vec(dd["q"])), Float64.(vec(dd["r"]))), mode_compute=0, mh_replic=0))
+    @test length(est.x0) > 5                                       # the initial states are among the parameters
     v = JDyn.log_posterior(est, est.x0)
     est.prior_restrictions = (e, th) -> 1.5
     @test isfinite(v) && JDyn.log_posterior(est, est.x0) ≈ v + 1.5
