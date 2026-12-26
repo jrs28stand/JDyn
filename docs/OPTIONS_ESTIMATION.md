@@ -37,6 +37,7 @@ either is accepted with a message. The numbers were compared with Dynare 7.2 und
 - `mode_compute=6` starts from the Hessian of the mode file, or of the optimiser before it (`additional_optimizer_steps`).
 - `moments_varendo` and `bayesian_irf` at order 3 with `pruning`, as at order 2.
 - `forecast` with `varexo_det` after `stoch_simul(loglinear)`. As in Dynare, the effect of the deterministic shock stays in levels.
+  After `estimation(loglinear)` Dynare's forecast with `varexo_det` mixes logs with the steady state in levels; JDyn gives the same numbers and warns.
 
 ## Refused
 
