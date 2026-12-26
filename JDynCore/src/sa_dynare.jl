@@ -226,7 +226,7 @@ function simpsa(fun, x0::AbstractVector, lb::AbstractVector, ub::AbstractVector,
             Y[k+1] = _simpsa_cost(fun, st, P[k+1, :], lb, ub)
         end
         algostep = "initial simplex"
-        costs = zeros((nd + 1) * maxitertemp)
+        costs = zeros(max(0, floor(Int, (nd + 1) * maxitertemp)))
         itertemp = 0
         for it in 1:maxitertemp
             itertemp = it

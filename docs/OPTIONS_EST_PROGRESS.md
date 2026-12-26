@@ -4,9 +4,9 @@ References: test/ref_options (pydyn's cases, Octave's numbers in octave.json); t
 
 | Item | State |
 |---|---|
-| 1 small settings, model_comparison | code written, NOT YET RUN |
+| 1 small settings, model_comparison | prior-mode start, harmonic tolerance, conditional_likelihood.order, no-effect fields equal to Octave; simpsa, hessian penalty, mh_init_scale not yet run |
 | 2 seed line | worked already: seed_field_mh and seed_field_smc equal to Octave; global_stream now "no effect"; algo to check |
-| 3 dsge_var with prefilter / mode_compute=5 | refused today; open |
+| 3 dsge_var with prefilter / mode_compute=5 | code written, not yet run |
 | 4 bands of filter_covariance, smoothed_state_uncertainty | refused today; open |
 | 5 smoother_redux | correlated measurement errors work (1.4e-12); diffuse phase refused, open |
 | 6 kalman_algo=4 with correlated measurement errors, heteroskedastic | worked already (1.3e-16) |

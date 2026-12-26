@@ -2426,7 +2426,8 @@ function _posterior_mode(est::Estimation, @nospecialize(x0), @nospecialize(compu
             newratflag in (0, 1, 2) || throw(EstimationError("newrat: optim 'Hessian' must be 0, 1 or 2"))
             # dsge_likelihood's fourth output: [-log prior; minus the log-likelihood contribution of each period]
             # (mom.objective_function has none: its fourth output is empty)
-            none = haskey(est.options, "mom")
+            # nor have the objectives other than dsge_likelihood (DLIK = [])
+            none = haskey(est.options, "mom") || _other_objective(est)
             fcn = th -> (r = _dsge_likelihood(est, th; with_lik=:opg); (r[1], r[2], r[3], r[2] == 0 && !none ? vcat(-r[5], r[6]) : Float64[]))
             sfcn = analytic ? (th -> objective_score(est, th; hessian="opg")) : nothing
             xh, hh_nr, _, fval_nr, _, iters, nfev, exitflag, msg, hi_nr = newrat(fcn, x, est.lb, est.ub; scorefcn=sfcn,
@@ -2438,7 +2439,7 @@ function _posterior_mode(est::Estimation, @nospecialize(x0), @nospecialize(compu
             x = xh
             nr_state = (flag=newratflag, hh=hh_nr, fval=fval_nr, hi=hi_nr, fcn=fcn)
             success = exitflag in (1, -1)
-            none && (est.options["optimizer_hessian"] = hh_nr)
+            haskey(est.options, "mom") && (est.options["optimizer_hessian"] = hh_nr)
         elseif mode_compute == 6
             # dynare_minimize_objective.m case 6: gmhmaxlik.m (src/gmhmaxlik.jl) on dsge_likelihood's fval with options_.gmhmaxlik, the mh_jscale and
             # the prior standard deviations; it returns the inverse of the posterior covariance it estimated (no Hessian is computed afterwards)
@@ -2556,7 +2557,7 @@ function _posterior_mode(est::Estimation, @nospecialize(x0), @nospecialize(compu
         if analytic
             # dynare_estimation_1.m: with analytic_derivation the Hessian at the mode is dsge_likelihood's analytic_Hessian = 'full'
             hh_given = analytic_hessian_full(est, x)
-        elseif last(stages) == 5 && nr_state !== nothing && nr_state.flag != 1
+        elseif last(stages) == 5 && nr_state !== nothing && nr_state.flag != 1 && !_other_objective(est)
             # dynare_estimation_1.m, newrat with optim('Hessian', 0 or 2): the Hessian from mr_hessian.m run with the univariate filter
             # (kalman_algo 2, or 4 with lik_init=3), unless that filter was already in use and the flag is 0 (then the optimiser's outer product)
             ka0 = est.options["kalman_algo"]
@@ -2583,6 +2584,17 @@ function _posterior_mode(est::Estimation, @nospecialize(x0), @nospecialize(compu
         add_hessian!(est, out; hh=hh_given)
     end
     out
+end
+
+"""
+Whether Dynare's objective function is another one than `dsge_likelihood` (`dsge_conditional_likelihood_1`, `dsge_var_likelihood`,
+`non_linear_dsge_likelihood`, `occbin.IVF_posterior`): these return no contributions of the periods and take no analytic derivatives.
+"""
+function _other_objective(est::Estimation)
+    o = est.options
+    oc = occbin_options(est)
+    _est_flag(get(o, "conditional_likelihood", false)) || dsge_var_active(est) || haskey(o, "nl") ||
+        (oc !== nothing && _est_flag(oc["likelihood.inversion_filter"]))
 end
 
 "The objective Dynare passes to a user-defined optimiser (`mode_compute` = a function name): `f(x) -> (fval, info, penalty)`."

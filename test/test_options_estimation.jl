@@ -53,8 +53,8 @@ function oworst(oo, case; skip=())
         j = try ofield(oo, path) catch; return (Inf, path * " (missing)") end
         want isa AbstractDict && haskey(want, "every") && (j = j[1:Int(want["every"]):end])
         length(j) == length(r) || return (Inf, "$path (size)")
-        isnan.(j) == isnan.(r) || return (Inf, "$path (NaN)")
-        k = .!isnan.(r)
+        isfinite.(j) == isfinite.(r) || return (Inf, "$path (NaN or Inf)")           # octave.json writes both as null
+        k = isfinite.(r)
         any(k) || continue
         d = maximum(abs.(j[k] .- r[k])) / max(maximum(abs.(r[k])), 1e-300)
         d > worst && ((worst, at) = (d, path))
