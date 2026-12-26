@@ -1554,6 +1554,7 @@ function _run_in_place_!(ws, st, nss, shocks, rng)
         Base.invokelatest(_prior_posterior_function!, ws, st)
         return
     end
+    kind in ("plot_shock_decomposition", "initial_condition_decomposition") && _reset_decomposition_options!(ws, kind)
     _apply_options!(ws.options_, st)
     if kind == "occbin_constraints"                   # the driver: oo_.dr = set_state_space(oo_.dr, M_)
         _set_state_space!(ws)
@@ -1596,7 +1597,12 @@ function _run_in_place_!(ws, st, nss, shocks, rng)
         kind in _P2_KINDS && Base.invokelatest(_p2_statement!, ws, kind, st)       # what the command leaves in oo_, as without figures
         return
     end
-    kind == "squeeze_shock_decomposition" && return Base.invokelatest(_p2_statement!, ws, kind, st)
+    if kind in ("shock_decomposition", "initial_condition_decomposition", "plot_shock_decomposition", "realtime_shock_decomposition", "squeeze_shock_decomposition")
+        _model_to_M!(ws)
+        Base.invokelatest(_p2_statement!, ws, kind, st)
+        kind in ("realtime_shock_decomposition", "squeeze_shock_decomposition") || Base.invokelatest(_decomposition_output!, ws, kind, st)        # src/shockdec_plot.jl
+        return
+    end
     kind in COMPUTE_KINDS || return
     _model_to_M!(ws)
     if kind == "steady"

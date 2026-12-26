@@ -29,7 +29,7 @@ _toolbox_field(path) = first(split(path, '.')) in ("ms", "heterogeneity")
 # Read by JDyn and not in Dynare's list (JDyn's own settings, and fields Dynare creates on the way).
 const _JDYN_FIELDS = Set(["replicate_dynare_bugs", "occbin.forecast.SHOCKS0", "occbin.forecast.frcst_regimes", "lmmcp.TolFun",
     "lmmcp.tolfun", "lmmcp.maxiter", "partial_information_measurement_error", "sampling_draws", "recursive_estimation_restart", "cmaes.MaxIter", "cmaes.MaxFunEvals"])
-const _JDYN_PREFIXES = ("occbin.obc_", "particle.enkf", "posterior_sampler_options.")
+const _JDYN_PREFIXES = ("occbin.obc_", "particle.enkf", "posterior_sampler_options.", "plot_shock_decomp.q2a.")
 
 const _UNREAD_OPTIONS = (
     (:display, "figures and graph files only",
@@ -39,15 +39,13 @@ const _UNREAD_OPTIONS = (
      "initial_condition_decomp.fig_name initial_condition_decomp.flip initial_condition_decomp.graph_format " *
      "initial_condition_decomp.init2shocks initial_condition_decomp.max_nrows initial_condition_decomp.nodisplay " *
      "initial_condition_decomp.plot_end_date initial_condition_decomp.plot_init_date initial_condition_decomp.steadystate " *
-     "initial_condition_decomp.type initial_date.freq initial_date.time irf_opt.irf_shock_graphtitles " *
+     "initial_condition_decomp.type irf_opt.irf_shock_graphtitles " *
      "no_graph.plot_shock_decomposition no_graph.posterior occbin.filter.particle.diagnostics.nograph occbin.graph.steady_state " *
      "occbin.plot_irf.add_steadystate occbin.plot_irf.endo_scaling_factor occbin.plot_irf.grid occbin.plot_irf.ncols " *
      "occbin.plot_irf.nrows occbin.plot_irf.shocksigns occbin.plot_irf.simulname occbin.smoother.plot plot_shock_decomp.colormap " *
-     "plot_shock_decomp.detail_plot plot_shock_decomp.diff plot_shock_decomp.fig_name plot_shock_decomp.flip " *
-     "plot_shock_decomp.forecast_length plot_shock_decomp.graph_format plot_shock_decomp.init2shocks plot_shock_decomp.interactive " *
-     "plot_shock_decomp.max_nrows plot_shock_decomp.nodisplay plot_shock_decomp.plot_end_date plot_shock_decomp.plot_init_date " *
-     "plot_shock_decomp.realtime plot_shock_decomp.screen_shocks plot_shock_decomp.steadystate plot_shock_decomp.type " *
-     "plot_shock_decomp.use_shock_groups plot_shock_decomp.vintage shock_decomp.colormap trace_plot_ma use_shock_groups"),
+     "plot_shock_decomp.forecast_length plot_shock_decomp.graph_format plot_shock_decomp.interactive " *
+     "plot_shock_decomp.nodisplay " *
+     "shock_decomp.colormap trace_plot_ma use_shock_groups"),
     (:display, "printing only",
      "cmaes.DispFinal cmaes.DispModulo console_mode csminwel.Save_files csminwel.verbosity dr_display_tol ep.debug " *
      "gmhmaxlik.console_mode gmhmaxlik.silent newrat.Save_files newrat.verbosity nofunctions nointeractive nomodelsummary " *
@@ -181,7 +179,7 @@ function check_option_fields(m, name::AbstractString, v, before::MStruct, defaul
         field = join(path, '.')
         found = classify_option_field(field)
         # a number or a name written over a struct of settings (options_.particle.resampling.status = 'systematic') replaces none of them
-        found === nothing && field in _OPTION_PARENTS && !(field in DYNARE_OPTION_FIELDS) && !(x isa MStruct) && !_empty_field(x) &&
+        found === nothing && field in _OPTION_PARENTS && !(field in DYNARE_OPTION_FIELDS) && !(x isa MStruct || x isa SArray || x isa MDates) && !_empty_field(x) &&
             !_toolbox_field(field) && (found = (:noeffect, "JDyn reads the fields under it, which this assignment does not set"))
         found === nothing && continue
         class, why = found

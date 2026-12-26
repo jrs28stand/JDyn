@@ -28,7 +28,7 @@ function decomposition_figures(d::DecompositionPlotData, m; fig_name::AbstractSt
         cols = _decomp_colors(length(p.labels))
         curves = Curve[Curve(x, p.contributions[i, :]; kind=:bar, color=cols[i], label=p.labels[i]) for i in eachindex(p.labels)]
         push!(curves, Curve(x, p.total; kind=:line, color="#000000", label="smoothed"))
-        forecast_length === nothing || push!(curves, Curve([Float64(p.periods[1]) - 1 + T - forecast_length + 1.5]; kind=:vline, color="#d62a2a"))
+        forecast_length === nothing || push!(curves, Curve([x[1] + (T - forecast_length + 0.5) * (T > 1 ? x[2] - x[1] : 1.0)]; kind=:vline, color="#d62a2a"))
         panel = Panel(p.name, curves; zeroline=true)
         name = string(m.name, is_icd ? "_initval_decomposition_" : "_shock_decomposition_", p.name, mode1, stem, "_", d.parameter_set)
         title = string(pre, long, replace(mode1, "_" => " "), ": ", p.name, " (", pset, ").")

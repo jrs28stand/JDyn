@@ -140,78 +140,14 @@ function _fig_est!(ws::DynareWorkspace, stage::Symbol, est; kw...)
 end
 
 # ----------------------------------------------------------------------------------------------------- decompositions and OccBin
-const _PLOT_STATEMENT_KINDS = Set(["shock_decomposition", "initial_condition_decomposition", "realtime_shock_decomposition",
-                                   "squeeze_shock_decomposition", "plot_shock_decomposition", "occbin_graph"])
+const _PLOT_STATEMENT_KINDS = Set(["occbin_graph"])
 
-"A statement's options with Dynare's `shock_decomp.` / `plot_shock_decomp.` / ... prefixes removed and one-element lists unwrapped."
-function _stmt_opts(st)
-    out = Dict{String,Any}()
-    for (k, v) in get_or(st, "options", Dict{String,Any}())
-        out[String(last(split(String(k), "."; limit=2)))] = v isa AbstractVector && length(v) == 1 ? v[1] : v
-        startswith(String(k), "no_graph.") && (out[String(k)] = v)
-    end
-    out
-end
 _num(v) = v isa AbstractString ? parse(Float64, v) : Float64(v)
-_flagv(v) = v === true || (v isa Real && v != 0) || (v isa AbstractString && !isempty(v) && v != "0")
-
-function _decomp_smoother_kw(ws, o)
-    kw = Dict{Symbol,Any}()
-    last_est = get(ws.state, :est_last, nothing)
-    if last_est !== nothing
-        kw[:estimation] = last_est.est
-        last_est.mode === nothing || (kw[:mode] = last_est.mode)
-        last_est.mc === nothing || (kw[:mcmc] = last_est.mc)
-    end
-    haskey(o, "parameter_set") && (kw[:parameter_set] = String(o["parameter_set"]))
-    kw
-end
 
 function _plot_statement!(ws::DynareWorkspace, kind::AbstractString, st)
     m = ws.model
-    o = _stmt_opts(st)
     vars = String.(get_or(st, "symbol_list", String[]))
-    if kind == "shock_decomposition"
-        res = smooth(m; _decomp_smoother_kw(ws, o)...)
-        ws.state[:sd_res] = res
-        ws.state[:sd] = shock_decomposition(m, res; init_state=haskey(o, "init_state") ? Int(_num(o["init_state"])) : nothing)
-        ws.state[:icd] = initial_condition_decomposition(m, res)
-    elseif kind == "realtime_shock_decomposition"
-        kw = _decomp_smoother_kw(ws, o)
-        ws.state[:rt] = realtime_shock_decomposition(m, nothing; kw...)
-    elseif kind == "squeeze_shock_decomposition"
-        haskey(ws.state, :sd) && (ws.state[:sd] = squeeze_shock_decomposition(ws.state[:sd], vars))
-        haskey(ws.state, :rt) && (ws.state[:rt] = squeeze_shock_decomposition(ws.state[:rt], vars))
-    elseif kind in ("plot_shock_decomposition", "initial_condition_decomposition")
-        icd_stmt = kind == "initial_condition_decomposition"
-        if icd_stmt
-            kw = _decomp_smoother_kw(ws, o)
-            ws.state[:icd] = initial_condition_decomposition(m, nothing; kw...)
-        end
-        realtime = Int(_num(get(o, "realtime", 0)))
-        vintage = Int(_num(get(o, "vintage", 0)))
-        dec = icd_stmt ? ws.state[:icd] : realtime != 0 ? (haskey(ws.state, :rt) ? select_vintage(ws.state[:rt], realtime, vintage) :
-                  throw(SmootherError("plot_shock_decomposition(realtime=...) needs a realtime_shock_decomposition before it"))) :
-              get(ws.state, :sd, nothing)
-        dec === nothing && throw(SmootherError("$kind: run shock_decomposition first"))
-        pk = Dict{Symbol,Any}()
-        for k in ("type", "use_shock_groups", "expand", "init2shocks")
-            haskey(o, k) && (pk[Symbol(k)] = String(o[k]))
-        end
-        for k in ("diff", "flip", "steadystate", "screen_shocks")
-            haskey(o, k) && (pk[Symbol(k)] = _flagv(o[k]))
-        end
-        for k in ("plot_init_date", "plot_end_date")
-            haskey(o, k) && (o[k] isa Real || (o[k] isa AbstractString && occursin(r"^\d+$", o[k]))) && (pk[Symbol(k)] = Int(_num(o[k])))
-        end
-        haskey(pk, :init2shocks) && (pk[:icd] = get(ws.state, :icd, nothing))
-        nog = _flagv(get(o, "nograph", false)) || _flagv(get(o, "no_graph.plot_shock_decomposition", false))
-        d = decomposition_plot_data(dec, isempty(vars) ? nothing : vars; model=m, pk...)
-        fl = realtime in (1, 3) && haskey(ws.state, :rt) && vintage != 0 ? ws.state[:rt].forecast : nothing
-        figs = decomposition_figures(d, m; fig_name=String(get(o, "fig_name", "")), forecast_length=fl)
-        nod = _flagv(get(o, "nodisplay", false)) || _flagv(get(o, "no_display.plot_shock_decomposition", false))
-        _emit_figures!(ws, figs; nograph=nog || _optb(ws, "nograph", false), nodisplay=nod || _optb(ws, "nodisplay", false))
-    elseif kind == "occbin_graph"
+    if kind == "occbin_graph"
         r = get(ws.state, :occbin_result, nothing)
         r === nothing && throw(ModelError("occbin_graph: run occbin_solver first"))
         _emit_figures!(ws, occbin_graph_figures(r, m; variables=isempty(vars) ? nothing : vars))

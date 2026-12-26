@@ -14,7 +14,13 @@ function optrest_run(text; files=(), exact=false, warnings=nothing, kw...)
     ws = open(out, "w") do io
         redirect_stdout(io) do
             with_logger(warnings === nothing ? NullLogger() : warnings) do
-                JDyn.dynare(joinpath(d, "m.mod"); display=false, kw...)
+                exact && JDyn.set_octave_exact!(true)
+                try
+                    exact ? JDyn.dynare(joinpath(d, "m.mod"); display=false, random=:octave, replicate_dynare_bugs=true, kw...) :
+                            JDyn.dynare(joinpath(d, "m.mod"); display=false, kw...)
+                finally
+                    exact && JDyn.set_octave_exact!(false)
+                end
             end
         end
     end
@@ -51,7 +57,7 @@ printed_numbers(s) = Float64[x for x in (tryparse(Float64, strip(l)) for l in sp
             # fsolve (0) amplifies the rounding of the QR factorisation; Octave mode has Octave's bits
             @test isapprox(ys, steady[algo]; rtol=algo == 0 ? 1e-8 : 1e-11)
         end
-        ys = vec(optrest_run(text("steady.mod") * "steady(solve_algo=0);\n"; random=:octave, replicate_dynare_bugs=true)[1].oo_.steady_state)
+        ys = vec(optrest_run(text("steady.mod") * "steady(solve_algo=0);\n"; exact=true)[1].oo_.steady_state)
         @test isapprox(ys, steady[0]; rtol=1e-8)
         for algo in (7, 8)
             @test occursin("ilu: A must be a sparse square matrix", optrest_error(text("steady.mod") * "steady(solve_algo=$algo);\n"))
@@ -128,7 +134,7 @@ printed_numbers(s) = Float64[x for x in (tryparse(Float64, strip(l)) for l in sp
         full = "var y; varexo e; parameters r; r=0.5;\nmodel; y=r*y(-1)+0.2*y(+1)^2+e; end;\nsteady_state_model; y=0; end;\nshocks; var e; periods 1; values 0.2; end;\n" *
                "perfect_foresight_setup(periods=20);\n"
         want = read(joinpath(OPTREST, "singular.txt"), String)
-        got = optrest_run(sing; random=:octave, replicate_dynare_bugs=true)[2]
+        got = optrest_run(sing; exact=true)[2]
         @test occursin(want, got)
         line = "sim1:  The Jacobian of the dynamic model has full rank."
         @test occursin(line, optrest_run(full * "perfect_foresight_solver(check_jacobian_singularity);")[2])
@@ -143,7 +149,7 @@ printed_numbers(s) = Float64[x for x in (tryparse(Float64, strip(l)) for l in sp
         for name in ("diag_unit_root", "diag_ok", "diag_nan")
             text = read(joinpath(OPTREST, name * ".mod"), String)
             want = read(joinpath(OPTREST, name * ".txt"), String)
-            @test occursin(want, optrest_run(text; random=:octave, replicate_dynare_bugs=true)[2])
+            @test occursin(want, optrest_run(text; exact=true)[2])
         end
         @test occursin("Singularity in Static Jacobian", optrest_run("options_.jacobian_tolerance=1e3;\n" * read(joinpath(OPTREST, "diag_ok.mod"), String))[2]) ||
               occursin("Singularity in Static Jacobian", optrest_run(replace(read(joinpath(OPTREST, "diag_ok.mod"), String), "model_diagnostics;" => "options_.jacobian_tolerance=1e3;\nmodel_diagnostics;"))[2])
@@ -170,7 +176,7 @@ printed_numbers(s) = Float64[x for x in (tryparse(Float64, strip(l)) for l in sp
         # sum of oo_.endo_simul (first replication), of oo_.exo_simul (last one) and of <name>/Output/<name>_simul (all of them)
         for (name, first1, last1, all3) in (("rep_osr", 78.13826427295345, 0.78615263093434173, 98.88035993213603), ("rep_dis", 83.099231389856442, 0.78615263093434173, 102.14351721664744),
                                             ("rep_ram", -588.94630614406697, 0.091037750263590109, -1766.1778589346613))
-            ws, out = optrest_run(read(joinpath(OPTREST, name * ".mod"), String); files=(joinpath(OPTREST, "find_c.m"),), random=:octave, replicate_dynare_bugs=true)
+            ws, out = optrest_run(read(joinpath(OPTREST, name * ".mod"), String); files=(joinpath(OPTREST, "find_c.m"),), exact=true)
             @test isapprox(printed_numbers(out)[end-1:end], [first1, last1]; rtol=1e-11)
             f = joinpath(ws.model.mod_dir, "m", "Output", "m_simul")
             @test isapprox(sum(reinterpret(Float64, read(f))), all3; rtol=1e-11)

@@ -149,6 +149,7 @@ include("pf_functions.jl")
 include("results_parity2.jl")
 include("pac_estimate.jl")
 include("results_shockdec.jl")
+include("shockdec_plot.jl")            # plot_shock_decomposition, its annual squeeze, with_epilogue
 include("backward.jl")
 include("extended_path.jl")
 include("results_estimation.jl")

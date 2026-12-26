@@ -173,3 +173,42 @@ function read_xlsx_table(path::AbstractString, sheet=nothing, rng=nothing)
     names, data, _ = read_xlsx(path, sheet, rng)
     Dict{String,Vector{Float64}}(String(n) => data[:, j] for (j, n) in enumerate(names))
 end
+
+"""
+    write_xlsx(path, ["sheet" => cells, ...])
+
+`xlswrite (path, cells, sheet)` for each sheet: `cells` is a matrix of numbers, strings and `missing` (an empty cell), written from A1. An existing file keeps
+its other sheets.
+"""
+function write_xlsx(path::AbstractString, sheets)
+    for (nm, _) in sheets
+        length(nm) <= 31 || throw(XlsxError("the sheet name $nm is longer than Excel's 31 characters"))
+    end
+    _load_xlsx!()
+    Base.invokelatest(_write_xlsx, _XLSX[], path, sheets)
+    path
+end
+function _write_xlsx(X::Module, path, sheets)
+    new = !isfile(path)
+    X.openxlsx(path, mode=new ? "w" : "rw") do book
+        for (i, (nm, cells)) in enumerate(sheets)
+            sh = if new && i == 1
+                X.rename!(book[1], nm)
+                book[1]
+            elseif nm in X.sheetnames(book)
+                old = book[nm]
+                for c in X.get_dimension(old)                  # an older table of the same name
+                    old[c] = missing
+                end
+                old
+            else
+                X.addsheet!(book, nm)
+            end
+            for c in axes(cells, 2), r in axes(cells, 1)
+                v = cells[r, c]
+                v === missing || (sh[r, c] = v isa AbstractString ? String(v) : Float64(v))
+            end
+        end
+    end
+    nothing
+end
