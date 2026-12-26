@@ -157,8 +157,21 @@ function _mcmc_block!(ws, m::Model, est::Estimation, mode, vl, seed)
     max_nruns = _max_nruns(o, est.n)
     smc = nothing
     if method in SMC_METHODS
-        smc = sample_smc(est; seed=sd)
+        smc = sample_smc(est; seed=method == ONLINE ? nothing : sd)              # (online_auxiliary_filter.m sets the 'default' seed)
         mc = as_mcmc(smc)
+        try
+            _write_sampler_files(m, smc)
+        catch e
+            @warn "estimation: the files of the sampler could not be written" exception = e
+        end
+        smc isa OnlineResult && _fig_est!(ws, :online, est; result=smc)
+        # what follows the sampler (the sub-sample of draws, the forecast shocks) continues from the state it leaves Dynare's global stream in
+        g = dynare_rng(ws)
+        kind == :octave && g isa OctaveRNG && smc.rng isa OctaveRNG && ((g.u, g.n) = (smc.rng.u, smc.rng.n))
+        if _est_flag(get(o, "smc_posterior_mode_estimation", false))
+            _smc_mode_only!(oo, m, est, smc)
+            return mc, nothing, copy(est.x0)                                    # dynare_estimation_1.m returns here: M_ stays at the initial values
+        end
     else
         previous = nothing; rec = nothing
         replic = Int(o["mh_replic"])
@@ -244,7 +257,10 @@ function _mcmc_block!(ws, m::Model, est::Estimation, mode, vl, seed)
     MD = oo["MarginalDensity"]
     if smc !== nothing
         haskey(MD, "ModifiedHarmonicMean") && delete!(MD, "ModifiedHarmonicMean")
-        setfield_md!(MD, smc.method, smc.log_marginal_density)
+        smc isa SMCResult ? setfield_md!(MD, smc.method, smc.log_marginal_density) : isempty(keys(MD)) && delete!(oo, "MarginalDensity")
+        mu, V = _sampler_mean_variance(smc)                                     # GetPosteriorMeanVariance.m
+        oo.posterior.metropolis.mean = _col(mu); oo.posterior.metropolis.Variance = V
+        smc isa DIMEResult && _store_dime_mode!(ws, m, est, smc)
     end
     # marginal_density.m / compute_posterior_covariance_matrix.m: without a mode (or with the slice sampler) the posterior mode
     # is the draw with the highest kernel
@@ -260,11 +276,84 @@ function _mcmc_block!(ws, m::Model, est::Estimation, mode, vl, seed)
     end
     Base.invokelatest(_gsa_after_sampling!, ws, est, mc, post)
     _memtrace("before posterior stage")
+    if smc !== nothing                                                         # GetPosteriorParametersStatistics.m and its figures come before the analyses
+        _fig_est!(ws, :mcmc, est; mc=mc, mode=mode)
+        _posterior_stage!(ws, m, est, mc, vl)
+        return mc, post, Float64[post[nm].mean for nm in est.names]
+    end
     _posterior_stage!(ws, m, est, mc, vl)
     _memtrace("after posterior stage")
     _fig_est!(ws, :mcmc, est; mc=mc, mode=mode)       # src/plots_hooks.jl
     theta = Float64[post[nm].mean for nm in est.names]
     mc, post, theta
+end
+
+"""
+`smc_posterior_mode_estimation` (dynare_estimation_1.m): the particle with the highest kernel and the standard deviations of the particles
+(compute_posterior_covariance_matrix.m, fill_mh_mode.m), and Dynare's mode file; for `dime_mcmc` over all the iterations of the chains. With `dsmh` and `online`
+Dynare looks for Metropolis-Hastings files and stops.
+"""
+function _smc_mode_only!(oo, m::Model, est::Estimation, smc)
+    file, x, lp, V = if smc isa DIMEResult
+        (m.name * "_mh_mode.mat", posterior_mode_and_covariance(smc)...)
+    elseif smc isa SMCResult && smc.method == HSSMC
+        lp, k = findmax(smc.log_posterior)
+        ("hssmc_mode.mat", smc.particles[k, :], lp, _sampler_mean_variance(smc)[2])
+    else
+        throw(EstimationError("smc_posterior_mode_estimation with $(smc.method): Dynare 7.2 stops here: Estimation::load_mh_file: I cannot find any mh-history file in $(m.name)/metropolis!"))
+    end
+    _fill_by_name!(oo, "posterior_mode", est, x)
+    _fill_by_name!(oo, "posterior_std_at_mode", est, sqrt.(diag(V)))
+    if smc isa SMCResult
+        MD = get(oo, "MarginalDensity", nothing)
+        MD isa MStruct || (MD = MStruct(); oo.MarginalDensity = MD)
+        MD[smc.method] = smc.log_marginal_density
+    end
+    _write_sampler_mode(m, est, file, x, V, lp)
+end
+
+function _write_sampler_mode(m::Model, est::Estimation, file::AbstractString, x, V, lp)
+    out = output_folder(m, "Output"); mkpath(out)
+    mat_write(joinpath(out, file), Dict{String,Any}("xparam1" => reshape(copy(x), :, 1), "hh" => octave_exact() ? oinv(V) : inv(V), "fval" => lp,
+                                                    "parameter_names" => reshape(copy(est.names), :, 1)))
+    nothing
+end
+
+"dynare_estimation_1.m for `dime_mcmc`: `oo_.lprob` (trace_plot_dime.m, unless `nodiagnostic`) and the best point of all iterations as the posterior mode."
+function _store_dime_mode!(ws, m::Model, est::Estimation, r::DIMEResult)
+    oo = ws.oo_
+    if !_optb(ws, "nodiagnostic", false)
+        oo.lprob = r.lprobs[r.first:end, :]
+        _fig_est!(ws, :dime, est; result=r)
+    end
+    x, lp, V = posterior_mode_and_covariance(r)
+    _fill_by_name!(oo, "posterior_mode", est, x)
+    _fill_by_name!(oo, "posterior_std_at_mode", est, fill(NaN, est.n))
+    _write_sampler_mode(m, est, m.name * "_mh_mode.mat", x, V, lp)
+end
+
+"""
+What the posterior analyses need and the samplers without Metropolis-Hastings files do not have, looked for before a long run: posterior_analysis.m and
+get_posterior_subsample.m know `hssmc` and `dime_mcmc` only.
+"""
+function _check_sampler_analyses(ws, est::Estimation)
+    method = sampling_method(est)
+    method in (DSMH, ONLINE) || return
+    method == ONLINE && _figs_on(ws) && _online_grid(est.n)
+    _est_flag(get(est.options, "smc_posterior_mode_estimation", false)) &&
+        throw(EstimationError("smc_posterior_mode_estimation with $method: Dynare 7.2 stops here: Estimation::load_mh_file: I cannot find any mh-history file in $(est.model.name)/metropolis!"))
+    sd = _unwrap1(get(est.options, "sub_draws", nothing))
+    sd isa Real && sd == 0 && return
+    flag(k) = _est_flag(get(est.options, k, false))
+    flag("moments_varendo") && throw(EstimationError("moments_varendo: Dynare 7.2 stops here: posterior_analysis.m has no branch for posterior_sampling_method=$method"))
+    flag("bayesian_irf") && throw(EstimationError("bayesian_irf: Dynare 7.2 stops here: get_posterior_subsample.m has no branch for posterior_sampling_method=$method ('pdraws' undefined)"))
+    (_optb(ws, "smoother", false) || !isempty(_fsa(ws)) || _optb(ws, "filtered_vars", false) || Int(get(est.options, "forecast", 0)) > 0) || return
+    s = sampler_options(method, get(est.options, "posterior_sampler_options", nothing); warn=false, fields=get(est.options, "posterior_sampler_fields", Pair{String,Any}[]))
+    n = method == DSMH ? Int(s["N"] * s["G"]) : Int(s["particles"])
+    used = sd isa Real ? Int(sd) : min(Int(_unwrap1(get(est.options, "posterior_max_subsample_draws", 1200))), n)
+    used == n || throw(EstimationError("smoother / filtered variables / forecast: Dynare 7.2 stops here: get_posterior_subsample.m has no branch for posterior_sampling_method=$method " *
+                                       "('pdraws' undefined), so these work only with sub_draws equal to the number of particles ($n; now $used)"))
+    nothing
 end
 
 setfield_md!(MD::MStruct, name::AbstractString, v) = (MD[name] = v)

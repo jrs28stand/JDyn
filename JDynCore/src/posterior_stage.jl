@@ -60,7 +60,8 @@ function _posterior_stage!(ws, m::Model, est::Estimation, mc::MCMCResult, vl)
         if P === nothing
             P = Matrix{Float64}(posterior_subsample(mc, number_of_subdraws(mc, est; drop=mc.drop); drop=mc.drop, rng=dynare_rng(m), file_draws=_max_nruns(o, est.n))[1])
             ws.state[:draw_rules] = nothing
-            write_posterior_draws!(ws, est, P; store_rules=nl === nothing)
+            haskey(mc.info, :issmc) ? write_posterior_draws!(ws, est, P; store_rules=nl === nothing, dir=output_folder(m, mc.info[:method] == DIME ? "dime" : mc.info[:method])) :
+                                      write_posterior_draws!(ws, est, P; store_rules=nl === nothing)
         end
         nl === nothing || println("Estimation::compute_moments_varendo: (conditional) variance decomposition only available at order=1. Skipping computations")
         store_moments!(oo, posterior_theoretical_moments(est, mc; params=P, var_list=vls, stored_rules=get(ws.state, :draw_rules, nothing)))

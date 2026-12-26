@@ -23,10 +23,11 @@ const TARB = "tailored_random_block_metropolis_hastings"
 const IMH = "independent_metropolis_hastings"
 const HSSMC = "hssmc"
 const DSMH = "dsmh"
-const SMC_METHODS = (HSSMC, DSMH)
+const DIME = "dime_mcmc"
+const ONLINE = "online"
+"The samplers of issmc.m: no mode search, no Metropolis-Hastings files (src/smc.jl, src/dime.jl, src/online.jl)."
+const SMC_METHODS = (HSSMC, DSMH, DIME, ONLINE)
 const MCMC_METHODS = (RWMH, SLICE, TARB, IMH)
-const _NOT_PORTED = Dict("dime_mcmc" => "the DIME ensemble sampler (dime.m) is not implemented",
-                         "online" => "the online auxiliary particle filter (online_auxiliary_filter.m) is not implemented")
 
 # default_option_values.m (posterior_sampler_options.*)
 const _SAMPLER_DEFAULTS = Dict{String,Dict{String,Any}}(
@@ -43,7 +44,11 @@ const _SAMPLER_DEFAULTS = Dict{String,Dict{String,Any}}(
     IMH => Dict{String,Any}("proposal_distribution" => "rand_multivariate_normal", "use_mh_covariance_matrix" => 0.0,
                             "save_tmp_file" => 0.0),
     HSSMC => Dict{String,Any}("steps" => 25.0, "lambda" => 2.0, "particles" => 20000.0, "scale" => 0.5, "acpt" => 1.0, "target" => 0.25),
-    DSMH => Dict{String,Any}("H" => 25.0, "M" => 20.0, "N" => 200.0, "G" => 10.0, "K" => 10.0, "alpha0" => 0.2, "alpha1" => 0.3, "tau" => 10.0))
+    DSMH => Dict{String,Any}("H" => 25.0, "M" => 20.0, "N" => 200.0, "G" => 10.0, "K" => 10.0, "alpha0" => 0.2, "alpha1" => 0.3, "tau" => 10.0),
+    # nchain (5 per parameter), tune (ceil(50000/nchain)) and gamma (2.38/sqrt(2 npar)) are worked out in src/dime.jl
+    DIME => Dict{String,Any}("niter" => 1500.0, "aimh_prob" => 0.1, "sigma" => 1e-5, "df_proposal_dist" => 10.0, "rho" => 0.999,
+                             "nchain" => nothing, "tune" => nothing, "gamma" => nothing),
+    ONLINE => Dict{String,Any}("particles" => 5000.0, "liu_west_delta" => 0.99, "liu_west_max_resampling_tries" => 5000.0, "second_resampling" => false))
 # options each sampler accepts (check_posterior_sampler_options.m); the others give Dynare's "Unknown option" warning
 const _SAMPLER_ACCEPTED = Dict{String,Set{String}}(
     RWMH => Set(["proposal_distribution", "student_degrees_of_freedom", "use_mh_covariance_matrix", "scale_file", "save_tmp_file"]),
@@ -54,13 +59,15 @@ const _SAMPLER_ACCEPTED = Dict{String,Set{String}}(
                   "fast_likelihood_evaluation_for_rejection_penalty", "use_prior_draws", "draw_init_state_from_smoother",
                   "draw_init_state_with_rotated_slice", "maximize", "maximize_using_mh_bounds", "mode_compute"]),
     HSSMC => Set(["target", "steps", "scale", "particles", "lambda"]),
-    DSMH => Set(["H", "M", "N", "G", "K", "tau", "alpha0", "alpha1"]))
-const _SAMPLER_WARN = Dict(RWMH => "rwmh_sampler", TARB => "tarb_sampler", IMH => "imh_sampler", SLICE => "slice_sampler", HSSMC => "hssmc", DSMH => "dsmh")
+    DSMH => Set(["H", "M", "N", "G", "K", "tau", "alpha0", "alpha1"]),
+    DIME => Set(["nchain", "niter", "tune", "aimh_prob", "sigma", "gamma", "df_proposal_dist", "rho"]),
+    ONLINE => Set(["particles", "liu_west_delta", "liu_west_max_resampling_tries", "second_resampling"]))
+const _SAMPLER_WARN = Dict(RWMH => "rwmh_sampler", TARB => "tarb_sampler", IMH => "imh_sampler", SLICE => "slice_sampler", HSSMC => "hssmc", DSMH => "dsmh", DIME => "dime", ONLINE => "online")
 
 # ------------------------------------------------------------------------------------- fields set by MATLAB lines
 # the sampler of each struct options_.posterior_sampler_options.<name> (default_option_values.m)
 const _SAMPLER_STRUCTS = Dict("rwmh" => RWMH, "tarb" => TARB, "slice" => SLICE, "imh" => IMH, "hssmc" => HSSMC, "dsmh" => DSMH,
-                              "dime" => "dime_mcmc", "online" => "online")
+                              "dime" => DIME, "online" => ONLINE)
 
 _flat_fields!(out, pre, v) = v isa MStruct ? (for k in keys(v); _flat_fields!(out, pre == "" ? k : pre * "." * k, v[k]); end; out) :
                              push!(out, pre => v)
@@ -192,7 +199,6 @@ Options of `method` (`check_posterior_sampler_options.m`, first call): Dynare's 
 values raise an `EstimationError` with Dynare's message. `fields`: what MATLAB lines wrote (`sampler_matlab_fields`), which `spec` overrides.
 """
 function sampler_options(method::AbstractString, spec=nothing; warn::Bool=true, fields=Pair{String,Any}[])
-    haskey(_NOT_PORTED, method) && throw(EstimationError("posterior_sampling_method=$method: $(_NOT_PORTED[method])"))
     haskey(_SAMPLER_DEFAULTS, method) || throw(EstimationError("check_posterior_sampler_options:: Unknown posterior_sampling_method option $method"))
     opts = Dict{String,Any}(k => deepcopy(v) for (k, v) in _SAMPLER_DEFAULTS[method])
     # (slice_sampler.m indexes use_prior_draws.mh_blck, which only the estimation option fills)

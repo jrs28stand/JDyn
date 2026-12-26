@@ -207,7 +207,7 @@ function refused_options(statement::AbstractString, options)
         c = classify_option(statement, key)
         if c === :honoured && statement == "estimation" && (startswith(key, "particle.") || key == "pruning")
             o = _num_of(get(options, "order", 1))
-            o in (2, 3) && continue
+            (o in (2, 3) || key != "pruning" && _raw_sampling_method(options) == ONLINE) && continue      # (the online sampler reads options_.particle at order 1 too)
             push!(out, (key, "particle filters belong to order=2 and 3 estimation; at order $(isnan(o) ? 1 : Int(o)) the option has no effect and is refused"))
         elseif c === :refused
             haskey(VALUE_OK, key) && VALUE_OK[key](v) && continue

@@ -1798,6 +1798,10 @@ function _leave_estimation_options!(ws, est; init::Bool=false)
     np = length(est.x0)
     lv("number_of_observed_variables", Float64(length(est.varobs)))
     all(iszero, est.prior.shape) && lv("mh_replic", 0.0)
+    if !init && sampling_method(est) in SMC_METHODS         # dynare_estimation_1.m (issmc), check_posterior_sampler_options.m
+        lv("mode_compute", 0.0); lv("mh_replic", 0.0); lv("mh_recover", false); lv("load_mh_file", false); lv("load_results_after_load_mh", false)
+        sampling_method(est) == DIME ? lv("prior_trunc", 0.0) : (lv("cova_compute", 0.0); lv("mh_posterior_mode_estimation", false))
+    end
     if init                                                 # dynare_estimation_1.m puts NaN back at its end
         fo = _live_option(H, "first_obs"); fo isa Real && isnan(fo) && lv("first_obs", 1.0)
     end

@@ -625,7 +625,7 @@ const _HONOURED_EST = Set(["first_period", "datafile", "xls_sheet", "xls_range",
     "rescale_prediction_error_covariance", "cova_compute", "mh_conf_sig", "optim_opt", "gstep", "Harvey_scale_factor",
     "lyapunov_complex_threshold", "lyapunov_db", "lyapunov_srs", "lyapunov_doubling_tol", "lyapunov_fp", "lyapunov_fixed_point_tol", "mode_check.status", "nodiagnostic",
     "smoother", "filtered_vars", "filter_step_ahead", "filter_covariance", "smoothed_state_uncertainty", "filter_decomposition", "forecast", "forecasts.conf_sig",
-    "sub_draws", "nodecomposition", "ar", "conditional_variance_decomposition", "contemporaneous_correlation", "moments_varendo",
+    "smc_posterior_mode_estimation", "sub_draws", "nodecomposition", "ar", "conditional_variance_decomposition", "contemporaneous_correlation", "moments_varendo",
     "bayesian_irf", "irf", "irf_shocks", "relative_irf", "consider_all_endogenous", "consider_all_endogenous_and_auxiliary",
     "consider_only_observed", "posterior_max_subsample_draws", "heteroskedastic_filter",
     "mode_file", "load_mh_file", "mh_recover", "posterior_sampling_method", "posterior_sampler_options", "mcmc_jumping_covariance",
@@ -661,6 +661,12 @@ const _EST_DEFAULTS = Dict{String,Any}("analytic_derivation" => false, "analytic
     "estimate_initial_states_endogenous_prior" => false)
 
 _est_flag(v) = !(v === false || v === 0 || v === 0.0 || v === nothing || v == "")
+
+"The sampler named in a raw option dictionary."
+function _raw_sampling_method(raw::AbstractDict)
+    v = get(raw, "posterior_sampling_method", get(raw, "posterior_sampler_options.posterior_sampling_method", ""))
+    v isa AbstractString ? String(v) : ""
+end
 
 mutable struct Estimation
     model::Model
@@ -763,6 +769,8 @@ function _make_estimation(m::Model, options::Dict{String,Any})
     tune_status = false
     unsupported = String[]
     nlraw = _est_order(raw) in (2, 3) ? _pop_particle_options!(raw) : nothing      # order 2: the nonlinear filters (src/nonlinear_estimation.jl)
+    # the online sampler reads options_.particle at order 1 too
+    onraw = nlraw === nothing && _raw_sampling_method(raw) == ONLINE ? _pop_particle_options!(raw) : nothing
     for (k, v) in raw
         k == "mh_nblocks" && (k = "mh_nblck")
         k == "optim" && (k = "optim_opt")
@@ -843,10 +851,16 @@ function _make_estimation(m::Model, options::Dict{String,Any})
         throw(EstimationError("the mh_tune_jscale and mh_jscale options are incompatible"))
     end
     get(opts, "posterior_sampling_method", "random_walk_metropolis_hastings") == "slice" && opts["prior_trunc"] == 0 && (opts["prior_trunc"] = 1e-10)
-    # a sampler that is not ported (online/Liu-West, excluded by decision; DIME) is refused here, before the mode search: Dynare always
-    # goes on to it after the mode (dynare_estimation_1.m l.417/493), so stopping later only wastes the mode search (order 3: hours)
-    let psm = get(opts, "posterior_sampling_method", "random_walk_metropolis_hastings")
-        psm isa AbstractString && haskey(_NOT_PORTED, psm) && throw(EstimationError("posterior_sampling_method=$psm: $(_NOT_PORTED[psm])"))
+    if get(opts, "posterior_sampling_method", RWMH) in SMC_METHODS
+        # dynare_estimation_1.m (issmc) and check_posterior_sampler_options.m: no mode search, no Metropolis-Hastings files
+        opts["mode_compute"] = 0; opts["cova_compute"] = 0; opts["mh_replic"] = 0
+        for k in ("load_mh_file", "mh_recover", "load_results_after_load_mh", "mh_posterior_mode_estimation")
+            haskey(opts, k) && (opts[k] = false)
+        end
+        if opts["posterior_sampling_method"] == DIME && opts["prior_trunc"] != 0
+            println("Estimation::mcmc: DIME requires no prior truncation. Resetting options_.prior_trunc=0.")
+            opts["prior_trunc"] = 0.0
+        end
     end
     # MATLAB lines: options_.posterior_sampler_options.<sampler>.<field> (src/samplers.jl)
     let psm = get(opts, "posterior_sampling_method", RWMH), mo = m.matlab_options
@@ -945,6 +959,15 @@ function _make_estimation(m::Model, options::Dict{String,Any})
     end
     _setup_trends!(est)
     _setup_data!(est, data)
+    if sampling_method(est) in SMC_METHODS && !isempty(String(something(get(opts, "mode_file", nothing), "")))
+        est.x0 = match_mode_file(est, read_mode_file(m, String(opts["mode_file"])); mode_compute=0)[1]        # xparam1 (check_mode_file.m); no mode is computed
+    end
+    if onraw !== nothing
+        settings = _pop_nl_settings!(onraw)
+        delete!(onraw, "pruning"); delete!(onraw, "k_order_solver")
+        opts["online_particle"] = particle_options(onraw; replicate=_model_replicate_bugs(m))
+        opts["nl_extensions"] = nl_extensions(est, 1; chosen=settings, online=true)
+    end
     if nlraw !== nothing
         isempty(simkw) || throw(EstimationError("$(join(sort(collect(keys(simkw))), ", ")): options of the OccBin estimation filters; a second-order " *
                                                 "estimation of a model without constraints takes filter_algorithm='enkf' and enkf_* options"))
@@ -2986,9 +3009,9 @@ function estimate(m::Model; seed=nothing, rng=nothing, kw...)
     if o["mh_replic"] > 0 && is_bayesian(est.prior) || (sampling_method(est) in SMC_METHODS && is_bayesian(est.prior))
         method = sampling_method(est)
         if method in SMC_METHODS
-            smc = sample_smc(est; seed=seed)                         # hssmc / dsmh: the particles as one chain, no modified harmonic mean
+            smc = sample_smc(est; seed=method == ONLINE ? nothing : seed)         # the particles as one chain, no modified harmonic mean
             mc = as_mcmc(smc)
-            mhm = smc.log_marginal_density
+            mhm = smc isa SMCResult ? smc.log_marginal_density : NaN
         else
             samples_without_mode(est) || (mode !== nothing && mode.inv_hessian !== nothing) ||
                 throw(EstimationError("mh_replic > 0 needs a posterior mode and its Hessian (mode_compute != 0 and cova_compute != 0, or a mode_file)"))

@@ -29,7 +29,7 @@ _toolbox_field(path) = first(split(path, '.')) in ("ms", "heterogeneity")
 # Read by JDyn and not in Dynare's list (JDyn's own settings, and fields Dynare creates on the way).
 const _JDYN_FIELDS = Set(["replicate_dynare_bugs", "occbin.forecast.SHOCKS0", "occbin.forecast.frcst_regimes", "lmmcp.TolFun",
     "lmmcp.tolfun", "lmmcp.maxiter", "partial_information_measurement_error", "sampling_draws", "recursive_estimation_restart", "cmaes.MaxIter", "cmaes.MaxFunEvals"])
-const _JDYN_PREFIXES = ("occbin.obc_", "particle.enkf", "posterior_sampler_options.")
+const _JDYN_PREFIXES = ("occbin.obc_", "particle.enkf", "particle.heteroskedastic_expectations", "particle.endogenous_prior_variances", "posterior_sampler_options.")
 
 const _UNREAD_OPTIONS = (
     (:display, "figures and graph files only",
@@ -88,7 +88,7 @@ const _UNREAD_OPTIONS = (
      "plot_shock_decomp.write_xls plot_shock_decomp.zfull initial_condition_decomp.write_xls prior_restrictions.routine " *
      "prior_restrictions.status ramsey_policy shock_decomp.forecast_params simul.first_simulation_period.freq " *
      "simul.first_simulation_period.time simul.incomplete_lu.udiag simul.last_simulation_period.freq " *
-     "simul.last_simulation_period.time smc_posterior_mode_estimation smpl solve_randomize_initial_guess " *
+     "simul.last_simulation_period.time smpl solve_randomize_initial_guess " *
      "steady.incomplete_lu.udiag steadystate_flag trend_coeffs varobs_id"),
     (:refused, "no key of optim=(...) sets it and JDyn's optimiser does not read it",
      "cmaes.Resume saopt.maximizer_indicator solveopt.minimizer_indicator"),

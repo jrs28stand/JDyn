@@ -84,14 +84,16 @@ mutable struct NLReducedForm
     ghxuu::Matrix{Float64}
     ghxss::Matrix{Float64}
     ghuss::Matrix{Float64}
+    # heteroskedastic_filter (src/nonlinear_options.jl): the reduced form of every period; nothing: this one in all periods. The initial distribution is always this one's
+    path::Union{Nothing,Vector{NLReducedForm}}
     function NLReducedForm(ghx, ghu, ghxx, ghuu, ghxu, ghs2, steadystate, constant, sss, mf0, mf1, Q, H, mean, var)
         z = zeros(0, 0)
-        new(ghx, ghu, ghxx, ghuu, ghxu, ghs2, steadystate, constant, sss, mf0, mf1, Q, H, mean, var, 2, z, z, z, z, z, z)
+        new(ghx, ghu, ghxx, ghuu, ghxu, ghs2, steadystate, constant, sss, mf0, mf1, Q, H, mean, var, 2, z, z, z, z, z, z, nothing)
     end
     function NLReducedForm(ghx, ghu, ghxx, ghuu, ghxu, ghs2, steadystate, constant, sss, mf0, mf1, Q, H, mean, var,
                            order, ghxxx, ghuuu, ghxxu, ghxuu, ghxss, ghuss)
         new(ghx, ghu, ghxx, ghuu, ghxu, ghs2, steadystate, constant, sss, mf0, mf1, Q, H, mean, var,
-            order, ghxxx, ghuuu, ghxxu, ghxuu, ghxss, ghuss)
+            order, ghxxx, ghuuu, ghxxu, ghxuu, ghxss, ghuss, nothing)
     end
 end
 
@@ -697,7 +699,9 @@ function _sis_filter(rf::NLReducedForm, Y::AbstractMatrix{Float64}, start::Int, 
     comb_src = pruning ? Matrix{Float64}(undef, 2n, N) : Matrix{Float64}(undef, 0, 0)
     comb_dst = pruning ? Matrix{Float64}(undef, 2n, N) : Matrix{Float64}(undef, 0, 0)
     sres = Matrix{Float64}(undef, n, N)
+    pm = _period_models(rf)
     for t in 1:T
+        pm === nothing || ((tr, Qc) = (_period_transition(pm, t, N), pm.L[t]))
         stream_randn!(stream, E0)
         mul!(eps, Qc, E0)
         iterate_law_of_motion!(tr, SV, eps, SVp)

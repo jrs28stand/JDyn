@@ -118,10 +118,17 @@ function _fig_est!(ws::DynareWorkspace, stage::Symbol, est; kw...)
         end
     elseif stage == :mcmc
         mc = kw[:mc]
-        if est.options["mh_replic"] > 0 || _est_flag(get(est.options, "load_mh_file", false))
+        if haskey(mc.info, :issmc)
+            append!(figs, prior_posterior_figures(est, mc))              # (no mode: PlotPosteriorDistributions.m, `~issmc(options_)`)
+        elseif est.options["mh_replic"] > 0 || _est_flag(get(est.options, "load_mh_file", false))
             append!(figs, prior_posterior_figures(est, mc; mode=kw[:mode]))
             _optb(ws, "nodiagnostic", false) || append!(figs, brooks_gelman_figures(est, mc))
         end
+    elseif stage == :dime
+        push!(figs, dime_trace_figure(kw[:result], m.name))
+    elseif stage == :online
+        push!(figs, online_trajectory_figure(est, kw[:result]))
+        sub = "online"
     elseif stage == :birf
         append!(figs, bayesian_irf_figures(m, kw[:ir]))
         sub = "Output"

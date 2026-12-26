@@ -24,13 +24,15 @@ struct SMCResult
     scale::Vector{Float64}
     weights::Union{Nothing,Vector{Float64}}
     stages::Vector{Dict{Symbol,Any}}
+    initial::Dict{Symbol,Any}          # the particles drawn from the priors
+    rng::Any                           # the generator after the last stage
 end
 
 "The particles as one chain without burn-in (`MCMCResult`), for the posterior statistics."
 function as_mcmc(r::SMCResult)
     n = size(r.particles, 1)
     MCMCResult(reshape(copy(r.particles), 1, n, :), reshape(copy(r.log_posterior), 1, n), [NaN], r.names, copy(r.particles[1:1, :]), 0.0,
-               trues(1, n), nothing, Dict{Symbol,Any}(:method => r.method, :smc => true))
+               trues(1, n), nothing, Dict{Symbol,Any}(:method => r.method, :issmc => true, :result => r))
 end
 
 "Systematic resampling (`kitagawa.m`): 1-based indices of `m` (default: as many as weights) particles."
@@ -49,11 +51,12 @@ function kitagawa(weights::AbstractVector, noise::Real, m::Union{Nothing,Integer
     out
 end
 
-function _smc_setup(est::Estimation, kind::Symbol, seed::Integer, n::Int)
+"`bounds`: those of the likelihood (the initial draws come from the priors' support in any case)."
+function _smc_setup(est::Estimation, kind::Symbol, seed::Integer, n::Int; bounds=nothing)
     lb, ub = prior_bounds(est.prior, est.options["prior_trunc"])
     function tempered(x, lam)
         lpk = try
-            Float64(log_posterior(est, x; bounds=(lb, ub)))
+            Float64(log_posterior(est, x; bounds=bounds === nothing ? (lb, ub) : bounds))
         catch
             -Inf
         end
@@ -92,15 +95,21 @@ _sexp(x) = x > 700 ? Inf : exp(x)
 """
     sample_smc(est; method, sampler_options, seed, rng, initial, verbose) -> SMCResult
 
-`hssmc` or `dsmh` (default: the `posterior_sampling_method` option). `initial` (particles x parameters) replaces the prior draws of
-the first stage.
+The samplers that need no mode: `hssmc`, `dsmh` (an `SMCResult`), `dime_mcmc` (a `DIMEResult`) and `online` (an `OnlineResult`); default: the
+`posterior_sampling_method` option. `initial` (particles x parameters) replaces the prior draws of the first stage (not `online`).
 """
-function sample_smc(est::Estimation; method=nothing, sampler_options=nothing, seed=0, rng=nothing, initial=nothing, verbose=false)
+function sample_smc(est::Estimation; method=nothing, sampler_options=nothing, seed=nothing, rng=nothing, initial=nothing, verbose=false)
     method = String(method === nothing ? get(est.options, "posterior_sampling_method", HSSMC) : method)
     method in SMC_METHODS || throw(EstimationError("$method is not a sequential Monte Carlo sampler"))
+    if method == ONLINE
+        initial === nothing || throw(ArgumentError("sample_smc: the online sampler takes no `initial` particles"))
+        return online_filter(est; sampler_options=sampler_options, seed=seed, rng=rng, verbose=verbose)
+    end
+    seed === nothing && (seed = 0)
     spec = sampler_options === nothing ? get(est.options, "posterior_sampler_options", nothing) : sampler_options
     opts = JDynCore.sampler_options(method, spec; fields=sampler_options === nothing ? get(est.options, "posterior_sampler_fields", Pair{String,Any}[]) : Pair{String,Any}[])
     kind = _mcmc_kind(est, rng)
+    method == DIME && return _dime(est, opts, Int(seed), kind, initial, verbose)
     method == HSSMC ? _hssmc(est, opts, Int(seed), kind, initial, verbose) : _dsmh(est, opts, Int(seed), kind, initial, verbose)
 end
 
@@ -187,7 +196,7 @@ function _hssmc(est::Estimation, opts, seed, kind, initial, verbose)
         push!(stages, st)
         resampled = false
     end
-    SMCResult(HSSMC, P, tlp, ll, mdd, est.names, collect(phi), ess, acpt_hist, scl, weights, stages)
+    SMCResult(HSSMC, P, tlp, ll, mdd, est.names, collect(phi), ess, acpt_hist, scl, weights, stages, stages[1], r)
 end
 
 function _dsmh(est::Estimation, opts, seed, kind, initial, verbose)
@@ -200,6 +209,7 @@ function _dsmh(est::Estimation, opts, seed, kind, initial, verbose)
     lam = [exp((H - i) / (H - 1) * log(lambda1)) for i in 1:H]
     c = 1.0
     param, tlp_prev, ll = _smc_init(est, N * G, lb, ub, tempered, kind, seed, initial)
+    first_ = Dict{Symbol,Any}(:particles => copy(param), :log_posterior => copy(tlp_prev), :log_likelihood => copy(ll))
     ess = zeros(H); acc_hist = zeros(H); c_hist = zeros(H)
     zhat = 0.0
     stages = Dict{Symbol,Any}[]
@@ -287,5 +297,30 @@ function _dsmh(est::Estimation, opts, seed, kind, initial, verbose)
         push!(stages, Dict{Symbol,Any}(:particles => copy(param), :log_posterior => copy(tlp_prev), :log_likelihood => copy(ll)))
         verbose && @info @sprintf("%4d  %5.4f  %9.5E  %5.4f  %5.4f  %+5.4f", i, lam[i], ess[i], c, acpt, zhat)
     end
-    SMCResult(DSMH, param, tlp_prev, ll, zhat, est.names, lam, ess, acc_hist, c_hist, nothing, stages)
+    SMCResult(DSMH, param, tlp_prev, ll, zhat, est.names, lam, ess, acc_hist, c_hist, nothing, stages, first_, r)
+end
+
+_sampler_mean_variance(r::SMCResult) = _particle_mean_variance(permutedims(r.particles), size(r.particles, 1))
+
+"""
+The files of hssmc.m (`<dname>/hssmc/particles-<stage>-<steps>.mat`) and dsmh.m (`<dname>/dsmh/particles-1-<H>.mat`, `parameters_particles_final.mat`);
+the particles of an earlier run are removed first.
+"""
+function _write_sampler_files(m::Model, r::SMCResult)
+    dir = output_folder(m, r.method)
+    mkpath(dir)
+    foreach(f -> startswith(f, "particles") && endswith(f, ".mat") && rm(joinpath(dir, f)), readdir(dir))
+    function put(name, s)
+        d = Dict{String,Any}("particles" => permutedims(s[:particles]), "tlogpostkernel" => reshape(s[:log_posterior], :, 1), "loglikelihood" => reshape(s[:log_likelihood], :, 1))
+        haskey(s, :weights) && (d["weights"] = reshape(s[:weights], :, 1))
+        mat_write(joinpath(dir, name * ".mat"), d)
+    end
+    n = length(r.tempering)
+    put("particles-1-$n", r.initial)
+    if r.method == HSSMC
+        foreach(i -> put("particles-$i-$n", r.stages[i]), 2:n)
+    else
+        put("parameters_particles_final", r.stages[end])
+    end
+    nothing
 end

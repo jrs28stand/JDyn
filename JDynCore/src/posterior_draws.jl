@@ -208,9 +208,8 @@ const POSTERIOR_DRAWS_FILE_MB = Ref(100.0)           # select_posterior_draws.m:
 `select_posterior_draws`: writes `<fname>/metropolis/<fname>_posterior_draws<k>.mat` for the `size(P, 1)` draws (rows of `P`); the old files are
 deleted first. Returns the files written.
 """
-function write_posterior_draws!(ws, est::Estimation, P::AbstractMatrix{<:Real}; bugs::Bool=_optb(ws, "replicate_dynare_bugs", false), store_rules::Bool=true)
+function write_posterior_draws!(ws, est::Estimation, P::AbstractMatrix{<:Real}; bugs::Bool=_optb(ws, "replicate_dynare_bugs", false), store_rules::Bool=true, dir::AbstractString=mh_directory(est.model))
     m = est.model
-    dir = mh_directory(m)
     P = Matrix{Float64}(P)
     ns = size(P, 1)
     maxmb = Float64(_optf(ws, "MaximumNumberOfMegaBytes", 111.0))
