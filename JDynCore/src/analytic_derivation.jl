@@ -1004,7 +1004,7 @@ function _ad_check_options(est::Estimation)
     _est_flag(get(o, "conditional_likelihood", false)) && throw(EstimationError("The analytic_derivation and conditional_likelihood are not compatible!"))
     haskey(o, "nl") && throw(AnalyticDerivationError("order 2 (nonlinear filters) is not supported (Dynare's analytic derivatives are those of the first-order Kalman filter)"))
     dsge_var_active(est) && throw(AnalyticDerivationError("dsge_var: Dynare's dsge_var_likelihood has no analytic score"))
-    get(o, "occbin", nothing) === nothing || throw(AnalyticDerivationError("OccBin's likelihood has no analytic score"))
+    _occ_likelihood_options(est) === nothing || throw(AnalyticDerivationError("OccBin's likelihood has no analytic score"))
     Int(o["lik_init"]) == 4 && throw(AnalyticDerivationError("lik_init=4 is refused: the initial covariance (the solution of the " *
         "Riccati equation) depends on the parameters and Dynare 7.2's score leaves that derivative out, so it is not the gradient of the " *
         "likelihood. Remove analytic_derivation (numerical derivatives) or use lik_init=1"))

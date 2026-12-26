@@ -70,6 +70,9 @@ const _UNREAD_OPTIONS = (
      "minimal_solving_period noconstant nonlinear_filter number_of_grid_points_for_kde occbin.solver.solve_tolx one_step.gradient " *
      "one_step.hessian one_step.outer_product optimizer_vec risky_steadystate rwgmh.init_scale rwgmh.scale_chain " *
      "rwgmh.scale_shock timeless variance_correction_factor vector_output"),
+    (:noeffect, "Dynare 7.2 writes it itself and reads it nowhere", "occbin.shock_decomp.i_var occbin.simul.irfshock"),
+    (:noeffect, "the filters read the piecewise-linear path only, never the linear one that it switches on", "occbin.likelihood.piecewise_only"),
+    (:noeffect, "Dynare 7.2's smoother replaces it before it reads it", "occbin.smoother.init_binding_indicator"),
     (:noeffect, "Dynare 7.2 chooses it itself wherever it computes a Hessian", "analytic_Hessian"),
     (:noeffect, "solvopt reads it for constraints given as functions only, which Dynare never passes", "solveopt.TolXConstraint"),
     (:noeffect, "no particle filter of Dynare 7.2 reads it", "particle.mixture_measurement_shocks"),
@@ -83,9 +86,7 @@ const _UNREAD_OPTIONS = (
      "initialize_estimated_parameters_with_the_prior_mode initval_file irf_matching_file.path jacobian_flag jacobian_tolerance " *
      "likelihood_base_value lmmcp.lb lmmcp.ub marginal_data_density.harmonic_mean.tolerance mc_marginal_density mcppath.A " *
      "mcppath.b mcppath.lb mcppath.mu0 mcppath.t mcppath.ub mh_autocorrelation_function_size mh_init_scale nk " *
-     "number_of_observed_variables obs_nbr occbin.filter.guess_regime occbin.likelihood.piecewise_only " *
-     "occbin.likelihood.status occbin.shock_decomp.i_var occbin.simul.irfshock " *
-     "occbin.smoother.linear_smoother occbin.smoother.store_results plot_shock_decomp.endo_names " *
+     "number_of_observed_variables obs_nbr plot_shock_decomp.endo_names " *
      "plot_shock_decomp.endo_names_tex plot_shock_decomp.expand plot_shock_decomp.filepath plot_shock_decomp.init_cond_decomp " *
      "plot_shock_decomp.initval plot_shock_decomp.orig_varlist plot_shock_decomp.q2a.qname plot_shock_decomp.steady_state " *
      "plot_shock_decomp.write_xls plot_shock_decomp.zfull initial_condition_decomp.write_xls prior_restrictions.routine " *

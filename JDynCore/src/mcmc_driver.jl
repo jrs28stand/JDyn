@@ -223,12 +223,12 @@ function sample_mcmc(est::Estimation; method=nothing, replic=nothing, nblocks=no
         if !istates.rotated_draws
             # posterior_sampler_iteration.m: with draw_init_state_from_smoother the objective must be dsge_likelihood (the smoother's arguments are
             # dsge_likelihood's); dsge_conditional_likelihood_1, dsge_var_likelihood, non_linear_dsge_likelihood and occbin.IVF_posterior stop here
-            oc = occbin_options(est)
+            oc = _occ_likelihood_options(est)
             other = _est_flag(get(o, "conditional_likelihood", false)) || dsge_var_active(est) || haskey(o, "nl") ||
                     (oc !== nothing && Bool(oc["likelihood.inversion_filter"]))
             other && throw(EstimationError("draw_init_state_from_smoother:: I cannot determine the input arguments for DsgeSmoother"))
         elseif _est_flag(get(o, "conditional_likelihood", false)) || dsge_var_active(est) || haskey(o, "nl") ||
-               (occbin_options(est) !== nothing && Bool(occbin_options(est)["likelihood.inversion_filter"]))
+               (_occ_likelihood_options(est) !== nothing && Bool(occbin_options(est)["likelihood.inversion_filter"]))
             # draw_init_state_with_rotated_slice with another objective function: Dynare 7.2 draws the initial states along the prior of the Kalman
             # filter's state while the chain's posterior is that other function, and still calls draw_init_state_from_smoother (dsge_likelihood and
             # the Kalman smoother) after projected slice steps

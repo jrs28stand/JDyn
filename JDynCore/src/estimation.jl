@@ -1700,7 +1700,7 @@ function _dsge_likelihood_body(est::Estimation, theta::AbstractVector; bounds=(e
     end
     mom = get(o, "mom", nothing)
     mom === nothing || return _mom_objective(est, mom::MomProblem, theta, Q, Hm, reject, with_lik)   # src/mom.jl
-    get(o, "occbin", nothing) === nothing ||                                                     # src/occbin_estimation.jl
+    _occ_likelihood_options(est) === nothing ||                                                  # src/occbin_estimation.jl
         return _occbin_likelihood(est, theta, with_lik; base_value=base_value, unconditional=unconditional)
     # options_.likelihood_base_value only acts on the piecewise Kalman filter; the unconditional likelihood is only asked for with OccBin
     unconditional && throw(EstimationError("the unconditional likelihood (draw_init_state_from_smoother.m) is only evaluated for OccBin models"))

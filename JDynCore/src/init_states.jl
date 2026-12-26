@@ -124,7 +124,7 @@ function InitStates(est::Estimation, kernel_bounds, sampler_bounds; fast_rejecti
     InitStates(est, Float64.(kernel_bounds[1]), Float64.(kernel_bounds[2]), Float64.(sampler_bounds[1]), Float64.(sampler_bounds[2]),
                est.state_var, est.restrict_columns, collect(off+1:off+length(est.groups.i)), Float64(o["kalman_tol"]),
                Dict(:pstar => 0, :set_init_state => 0, :draw => 0, :smoother => 0), fast_rejection, replicate_bugs,
-               occbin_options(est) !== nothing && !Bool(occbin_options(est)["likelihood.inversion_filter"]), nothing, rotated_draws)
+               _occ_likelihood_options(est) !== nothing && !Bool(occbin_options(est)["likelihood.inversion_filter"]), nothing, rotated_draws)
 end
 
 """

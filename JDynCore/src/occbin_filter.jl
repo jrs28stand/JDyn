@@ -41,6 +41,7 @@ const OCCBIN_FILTER_DEFAULTS = Dict{String,Any}(
     "likelihood.check_ahead_periods" => 200,
     "likelihood.periodic_solution" => false,
     "likelihood.restrict_state_space" => true,
+    "likelihood.status" => true,                      # set by the occbin_constraints block; false: the linear likelihood
     "likelihood.use_updated_regime" => true,
     "likelihood.init_regime_history" => nothing,
     "likelihood.init_binding_indicator" => nothing,
@@ -86,10 +87,31 @@ const _OCC_SETUP_COPIED = Set(["simul.periods", "simul.curb_retrench", "simul.ma
     "filter.use_relaxation", "likelihood.inversion_filter"])
 
 # options the filters accept only at their default value (Dynare acts on them; JDyn does not implement them)
-const _OCC_REFUSED = Dict{String,Any}(
-    "likelihood.init_regime_history" => nothing, "likelihood.init_binding_indicator" => nothing,
-    "smoother.init_regime_history" => nothing, "smoother.init_binding_indicator" => nothing,
-    "solver.solve_algo" => 3)
+const _OCC_REFUSED = Dict{String,Any}("solver.solve_algo" => 3)
+
+"""
+The regimes that Dynare's filter starts its search from (check_regimes.m with `options_.occbin.<prefix>.init_regime_history` and `.init_binding_indicator`), or
+nothing. Each period's search replaces those of the next ones, so only the first period searched feels them. The smoother reads the regime history only.
+"""
+function _init_regimes(o::Dict{String,Any}, prefix::AbstractString, k::Int)
+    given(v) = !(v === nothing || (v isa AbstractArray && isempty(v)) || (v isa Cell && isempty(v.items)))
+    h, bi = get(o, "$prefix.init_regime_history", nothing), get(o, "$prefix.init_binding_indicator", nothing)
+    given(h) || (prefix == "likelihood" && given(bi)) || return nothing
+    regs = !given(h) ? nothing : h isa Cell ? _regimes_from_cell(h) : h isa MStruct ? _regimes_from_cell(Cell(Any[h], (1, 1))) :
+           first(h) isa MStruct ? _regimes_from_cell(Cell(Any[x for x in h], (1, length(h)))) : OccRegime[r for r in h]
+    if given(bi)
+        B = reshape(Float64.(vec(collect(bi))), :, k)
+        regs === nothing && (regs = OccRegime[base_regime(k) for _ in 1:size(B, 1)-1])
+        size(B, 1) - 1 <= length(regs) || throw(EstimationError("options_.occbin.$prefix.init_binding_indicator has more rows than init_regime_history has periods, plus one"))
+        for t in 1:size(B, 1)-1
+            regs[t] = OccRegime([r[1] == B[t+1, j] ? (r, s) : (vcat(Int(B[t+1, j]), r), vcat(1, s .+ 1)) for (j, (r, s)) in enumerate(regs[t])])
+        end
+    end
+    prefix == "smoother" && (regs = vcat(regs[1:1], regs))           # missing_DiffuseKalmanSmootherH3_Z.m
+    length(regs) >= 2 || throw(EstimationError("options_.occbin.$prefix.init_regime_history needs the regimes of two periods at least (Dynare 7.2 stops)"))
+    all(r -> length(r) == k, regs) || throw(EstimationError("options_.occbin.$prefix.init_regime_history needs one regime for each constraint"))
+    regs
+end
 
 """
 Dynare's particle steps inside the piecewise Kalman filter: read in the likelihood of that filter only (missing_observations_kalman_filter.m), so neither the inversion filter
@@ -140,7 +162,7 @@ OccBin likelihood, filter and smoother options as Dynare 7.2 has them in `option
 statements: `set_default_options.m`, then for each `occbin_setup` in order the options `occbin.setup` copies (the
 others have no effect in Dynare 7.2 and are reported once with a warning), the `simul_*` options of
 `occbin_solver` and the `options_.occbin.x = ...` lines. `overrides` (keys `"likelihood_maxit"` or `"likelihood.maxit"`) are applied last; options Dynare acts
-on but JDyn does not implement (particle filters, `init_regime_history`, ...) raise.
+on but JDyn does not implement (`solver.solve_algo`) raise.
 """
 function occbin_filter_options(m::Model, overrides=nothing; what="OccBin filtering")
     o = copy(OCCBIN_FILTER_DEFAULTS)
@@ -1374,8 +1396,10 @@ function _pkf_forward(ctx::_PKFContext, Y::AbstractMatrix, a::AbstractVector, P:
     base = ctx.base
     regimes_ = OccRegime[base for _ in 1:last+3]
     if regimes_init !== nothing
+        length(regimes_init) > fpou || throw(EstimationError("the initial regime history has $(length(regimes_init)) periods; the search starts in period $fpou and " *
+                                                             "reads the regimes of that period and the next (Dynare 7.2 stops)"))
         for (i, r) in enumerate(regimes_init)
-            regimes_[i] = r
+            i <= length(regimes_) && (regimes_[i] = r)
         end
     end
     a0 = zeros(mm, last)
@@ -1956,6 +1980,7 @@ function occbin_smoother(ob::Occbin, Y::AbstractMatrix, Q::AbstractMatrix, H::Ab
     P_out = PK = nothing
     # 2. real-time smoother
     rt = _pkf_forward(ctx, Y, a_init, P_init; data_index=data_index, univariate=true, check_inf=false, first_period_occbin_update=fpou_s, want_PK=want_PK,
+                      regimes_init=_init_regimes(o, "smoother", ctx.k),
                       diffuse=ldf)                                                 # (the diffuse periods ignore the constraints)
     rt_ok = rt.error_code == 0
     if rt_ok

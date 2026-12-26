@@ -32,6 +32,21 @@ function _setup_occbin!(est::Estimation, overrides; obc=NamedTuple(), sim=Dict{S
         isempty(est.groups.i) || throw(EstimationError("estimated initial states are not available with obc_filter='$filt'"))
     end
     ivf = Bool(oc["likelihood.inversion_filter"])
+    if !Bool(oc["likelihood.status"])
+        # options_.occbin.likelihood.status = false: dsge_likelihood.m evaluates the linear likelihood (lik_init = 3 too); the smoother stays OccBin's unless
+        # smoother.status is false as well. initial_estimation_checks.m looks at both
+        st.sim === nothing || throw(EstimationError("options_.occbin.likelihood.status = false (the linear likelihood) and obc_filter='$(st.sim.filter)' exclude each other"))
+        if Bool(oc["smoother.status"])
+            o["loglinear"] && throw(EstimationError("loglinear is not available with OccBin (the piecewise-linear solution is in levels)"))
+            o["prefilter"] != 0 && throw(EstimationError("initial_estimation_checks: OccBin is incompatible with the prefilter option due to the sample " *
+                                                         "mean generally not corresponding to the steady state with an occasionally binding constraint."))
+            (!ivf && o["kalman_algo"] in (2, 4)) &&
+                throw(EstimationError("initial_estimation_checks: OccBin is incompatible with the selected univariate Kalman filter."))
+            Bool(oc["smoother.inversion_filter"]) && (oc["likelihood.IVF_shock_observable_mapping"] = _ivf_mapping(est, oc))
+        end
+        o["occbin"], o["obc"] = oc, st
+        return est
+    end
     ivf || st.sim !== nothing || _occ_refuse_particles(oc)
     o["loglinear"] && throw(EstimationError("loglinear is not available with OccBin (the piecewise-linear solution is in levels)"))
     o["lik_init"] == 3 && throw(EstimationError("the diffuse filter (lik_init=3, diffuse_filter, kalman_algo 3/4) is not implemented with OccBin"))
@@ -107,6 +122,8 @@ end
 
 "OccBin options of an estimation (nothing for a model without occbin_constraints)."
 occbin_options(est::Estimation) = get(est.options, "occbin", nothing)
+"The same where they concern the likelihood: nothing also with options_.occbin.likelihood.status = false."
+_occ_likelihood_options(est::Estimation) = (oc = occbin_options(est); oc === nothing || !Bool(oc["likelihood.status"]) ? nothing : oc)
 
 """
     occbin_at(est, theta) -> Occbin
@@ -242,7 +259,7 @@ function occbin_filter(est::Estimation, theta::AbstractVector; rng=nothing, base
     di = est.data_index === nothing ? nothing : est.data_index
     piecewise_kalman_filter(ctx, _occbin_observations(est, ob), a, P; data_index=di, presample=o["presample"],
                             base_value=base_value, lik_init=lik_init, Harvey_scale_factor=Float64(o["Harvey_scale_factor"]),
-                            riccati_tol=Float64(o["riccati_tol"]), no_more_missing=est.no_more_missing)
+                            riccati_tol=Float64(o["riccati_tol"]), no_more_missing=est.no_more_missing, regimes_init=_init_regimes(oc, "likelihood", ob.k))
 end
 
 """
@@ -592,6 +609,11 @@ function _store_occbin_smoother!(oo::MStruct, m::Model, res::SmootherResult; con
             end
         end
     end
+    store = res.occbin.options["smoother.store_results"] !== false
+    # DSGE_smoother.m draws oo_.occbin.smoother.etahat, which store_results = false leaves out (Octave: structure has no member 'etahat')
+    (store || sm.error_flag != 0 || res.occbin.options["smoother.plot"] === false) ||
+        throw(SmootherError("options_.occbin.smoother.store_results = false needs options_.occbin.smoother.plot = false: Dynare 7.2 stops in the figure of the smoothed shocks, " *
+                            "which reads the results that were not stored"))
     occ.smoother = S
     if lin !== nothing && !sm.inversion_filter
         L = MStruct()
