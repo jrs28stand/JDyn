@@ -328,7 +328,9 @@ end
     est = nl_est("gf_uu")
     for kw in ((; smoother=true), (; filtered=true), (; forecast=4))
         @test_throws J.EstimationError J._check_nonlinear_options!(est; mh=true, kw...)
-        @test quiet(() -> J._check_nonlinear_options!(est; kw...)) === nothing            # without a posterior sample: said, and left out as in Dynare
+        mode = est.options["mode_compute"]; est.options["mode_compute"] = 4
+        @test quiet(() -> J._check_nonlinear_options!(est; kw...)) === nothing            # after a mode search without a sample: said, and left out as in Dynare
+        est.options["mode_compute"] = mode
     end
     # order 1 keeps its own error for particle options
     @test_throws J.EstimationError quiet(() -> Estimation(NL_MODEL; order=1, filter_algorithm="sis"))

@@ -60,7 +60,8 @@ end
 
 """
 The smoother, filtered variables and forecasts with a nonlinear filter: Dynare has none. After a posterior sample (`mh`) it stops ("Particle Smoothers are not yet
-implemented"); without one it returns after the mode and leaves them out without a word, JDyn with a warning. With the extensions of
+implemented"), and with `smoother` also at the initial values (mode_compute=0); otherwise it returns after the mode and leaves them out without a word, JDyn with a
+warning. With the extensions of
 src/nonlinear_options.jl JDyn stops in any case.
 """
 function _check_nonlinear_options!(est::Estimation; smoother=false, filtered=false, forecast=0, mh=false)
@@ -70,7 +71,9 @@ function _check_nonlinear_options!(est::Estimation; smoother=false, filtered=fal
     asked = String[name for (on, name) in ((smoother, "smoother"), (filtered, "filtered_vars / filter_step_ahead"), (forecast > 0, "forecast")) if on]
     isempty(asked) && return nothing
     what = join(asked, ", ")
-    (mh || sampling_method(est) in SMC_METHODS) &&
+    at_start = smoother && est.options["mode_compute"] == 0 && isempty(String(something(get(est.options, "mode_file", nothing), ""))) &&
+               !_est_flag(get(est.options, "mh_posterior_mode_estimation", false))
+    (mh || at_start || sampling_method(est) in SMC_METHODS) &&
         throw(EstimationError("$what with a nonlinear filter: Estimation::mcmc: Particle Smoothers are not yet implemented. (Dynare 7.2 stops here)"))
     active(est.options["nl_extensions"]::NLExtensions) &&
         throw(EstimationError("$what: the nonlinear filters have no smoother and no forecast"))

@@ -51,12 +51,15 @@ function kitagawa(weights::AbstractVector, noise::Real, m::Union{Nothing,Integer
     out
 end
 
-"`bounds`: those of the likelihood (the initial draws come from the priors' support in any case)."
-function _smc_setup(est::Estimation, kind::Symbol, seed::Integer, n::Int; bounds=nothing)
+"""
+`(lb, ub)`: the priors' support, from which the particles are drawn. The likelihood is that of dynare_estimation_1.m, whose `bounds` are this support cut by the
+bounds of the estimated_params block: with narrower bounds there the posterior is truncated (hssmc.m, dsmh.m and dime.m get them as mh_bounds).
+"""
+function _smc_setup(est::Estimation, kind::Symbol, seed::Integer, n::Int)
     lb, ub = prior_bounds(est.prior, est.options["prior_trunc"])
     function tempered(x, lam)
         lpk = try
-            Float64(log_posterior(est, x; bounds=bounds === nothing ? (lb, ub) : bounds))
+            Float64(log_posterior(est, x; bounds=(est.lb, est.ub)))
         catch
             -Inf
         end
@@ -206,8 +209,10 @@ function _dsmh(est::Estimation, opts, seed, kind, initial, verbose)
     lb, ub, tempered, r = _smc_setup(est, kind, seed, N * G)
     T = est.nobs
     lambda1 = 1 / (10 * npar * T)
-    lam = [exp((H - i) / (H - 1) * log(lambda1)) for i in 1:H]
+    lam = [_gexp((H - i) / (H - 1) * _glog(lambda1)) for i in 1:H]
     c = 1.0
+    mlb, mub = est.lb, est.ub                            # mh_bounds: dsmh.m checks its proposals against them
+    ex = octave_exact()
     param, tlp_prev, ll = _smc_init(est, N * G, lb, ub, tempered, kind, seed, initial)
     first_ = Dict{Symbol,Any}(:particles => copy(param), :log_posterior => copy(tlp_prev), :log_likelihood => copy(ll))
     ess = zeros(H); acc_hist = zeros(H); c_hist = zeros(H)
@@ -218,26 +223,29 @@ function _dsmh(est::Estimation, opts, seed, kind, initial, verbose)
         tlp_prev, ll, param = tlp_prev[order], ll[order], param[order, :]
         dl = i == 1 ? lam[i] : lam[i] - lam[i-1]
         tlp_i = tlp_prev .+ ll .* dl
-        weights = exp.(tlp_i .- tlp_prev)
-        zhat += log(sum(weights) / length(weights))
-        weights = weights ./ sum(weights)
-        ess[i] = 1 / sum(abs2, weights)
-        mu = param' * weights
-        Z = param' .- mu
-        Om = (Z .* weights') * Z'
-        Oc = Matrix(cholesky(Symmetric((Om + Om') ./ 2)).L)
+        weights = _gexp.(tlp_i .- tlp_prev)
+        sw = _ssum(weights)
+        zhat += _glog(sw / length(weights))
+        weights = weights ./ sw
+        ess[i] = 1 / _osumsq(weights)
+        Pt = Matrix(param')
+        mu = ex ? _gemv(Pt, weights) : Pt * weights
+        Z = Pt .- mu
+        Om = ex ? omtimes(Z .* weights', Z; tb=true) : (Z .* weights') * Z'
+        Oc = ex ? Matrix(ochol((Om .+ Om') ./ 2)') : Matrix(cholesky(Symmetric((Om + Om') ./ 2)).L)
         # tune_c
-        lower, upper = (0.5 * (a0 + a1))^5, (0.5 * (a0 + a1))^(1 / 5)
+        lower, upper = _gpow(0.5 * (a0 + a1), 5.0), _gpow(0.5 * (a0 + a1), 1 / 5)
+        step(x, c) = x .+ (ex ? _gemv(sqrt(c) .* Oc, _nrand(r, npar)) : sqrt(c) .* (Oc * _nrand(r, npar)))
         acpt = 0.0
         while true
             acpt = 0.0
             k = kitagawa(weights, rand(r), G)
             p0 = param[k, :]; t0 = tlp_i[k]
             for j in 1:G, _ in 1:K
-                cand = p0[j, :] .+ sqrt(c) .* (Oc * _nrand(r, npar))
-                if all(cand .>= lb) && all(cand .<= ub)
+                cand = step(p0[j, :], c)
+                if all(cand .>= mlb) && all(cand .<= mub)
                     tx, lx = tempered(cand, lam[i])
-                    if isfinite(lx) && rand(r) < _sexp(tx - t0[j])
+                    if isfinite(lx) && rand(r) < _gexp(tx - t0[j])
                         acpt += 1 / (G * K)
                         p0[j, :] = cand; t0[j] = tx
                     end
@@ -248,7 +256,7 @@ function _dsmh(est::Estimation, opts, seed, kind, initial, verbose)
             elseif acpt < lower
                 c = c / 5
             elseif lower <= acpt <= upper
-                c = c * log(0.5 * (a0 + a1)) / log(acpt)
+                c = c * _glog(0.5 * (a0 + a1)) / _glog(acpt)
             else
                 c = 5c
             end
@@ -273,14 +281,14 @@ function _dsmh(est::Estimation, opts, seed, kind, initial, verbose)
                     end
                     indx = Int(floor((kk - 1) * N * G / M + 1 + u2 * (N * G / M - 1)))
                     alp = (ll[indx] - l0[j]) * dl
-                    if u2 < _sexp(alp)
+                    if u2 < _gexp(alp)
                         p0[j, :] = param[indx, :]; ti0[j] = tlp_i[indx]; l0[j] = ll[indx]; tm0[j] = tlp_prev[indx]
                     end
                 else
-                    cand = p0[j, :] .+ sqrt(c) .* (Oc * _nrand(r, npar))
-                    if all(cand .>= lb) && all(cand .<= ub)
+                    cand = step(p0[j, :], c)
+                    if all(cand .>= mlb) && all(cand .<= mub)
                         tx, lx = tempered(cand, lam[i])
-                        if isfinite(lx) && u2 < _sexp(tx - ti0[j])
+                        if isfinite(lx) && u2 < _gexp(tx - ti0[j])
                             p0[j, :] = cand; ti0[j] = tx; l0[j] = lx
                             tm0[j] = tx - lx * dl
                         end

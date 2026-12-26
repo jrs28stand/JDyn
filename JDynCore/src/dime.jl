@@ -183,7 +183,7 @@ function _dime(est::Estimation, opts, seed::Int, kind::Symbol, initial, verbose:
     nchain == 6 && throw(EstimationError("dime: nchain=6: Dynare 7.2 stops (randi: require IMIN <= IMAX, dime.m draws an index among cursize-2 = 0); use nchain of 7 or more"))
     nchain < 2 * ndim && @warn "dime: nchain=$nchain is less than 2*ndim=$(2ndim). The ensemble covariance will be rank-deficient, which may slow convergence of the AIMH proposals. Recommended: nchain >= 5*ndim = $(5ndim)."
     mlb, mub = est.lb, est.ub                                  # mh_bounds: the priors' support and the bounds of estimated_params
-    plb, pub, tempered, r = _smc_setup(est, kind, seed, nchain; bounds=(mlb, mub))
+    plb, pub, tempered, r = _smc_setup(est, kind, seed, nchain)
     kernel = x -> Float64(log_posterior(est, x; bounds=(mlb, mub)))
     lb, ub = _dime_bounds(est.prior, mlb, mub)
     P0, lprior, ll = _smc_init(est, nchain, plb, pub, tempered, kind, seed, initial)

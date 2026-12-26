@@ -9,15 +9,16 @@ const SREF = joinpath(@__DIR__, "ref_smc")
 smat(case, f) = SJC.mat_read(joinpath(SREF, case, f))
 
 "Run the .mod file of a case in a fresh folder; returns the workspace and the folder. `exact`: Octave mode with Dynare's bugs."
-function smcrun(case; edit=Pair{String,String}[], exact=true, replay=nothing, kw...)
+function smcrun(case; edit=Pair{String,String}[], files=Pair{String,String}[], exact=true, replay=nothing, kw...)
     d = mktempdir()
+    foreach(f -> write(joinpath(d, first(f)), last(f)), files)
     mod = ""
     for f in readdir(joinpath(SREF, case))
         f == "octave.mat" && continue
         cp(joinpath(SREF, case, f), joinpath(d, f))
         endswith(f, ".mod") && (mod = joinpath(d, f))
     end
-    foreach(f -> (f == "chains.mat" || startswith(f, "parameters_particles")) && rm(joinpath(d, f)), readdir(d))
+    foreach(f -> (f in ("chains.mat", "particles_final.mat") || startswith(f, "parameters_particles")) && rm(joinpath(d, f)), readdir(d))
     src = read(mod, String)
     for (a, b) in edit
         @assert occursin(a, src) a
@@ -134,16 +135,40 @@ end
     @test JDyn.sample_smc(est; seed=5).particles != r.particles
 end
 
+@testset "particle filters with pruning at order 3" begin
+    lik(e...; kw...) = smcrun("pruned_order3"; edit=collect(e), kw...)[1].oo_.likelihood_at_initial_parameters
+    @test lik() ≈ 113.45738590564638 rtol = 1e-10                                      # sis, Octave 8.4
+    gen = "number_of_particles=1000" => "number_of_particles=1000, resampling=generic"
+    @test lik(gen) ≈ 116.39836996643947 rtol = 1e-10
+    @test occursin("undefined variable", serr(() -> lik("filter_algorithm=sis" => "filter_algorithm=apf")))
+    # the default mode starts the components of the pruned state at the right place: both filters agree
+    more = "number_of_particles=1000" => "number_of_particles=40000"
+    a = lik(more; exact=false)
+    @test lik("filter_algorithm=sis" => "filter_algorithm=apf", more; exact=false) ≈ a atol = 0.5
+end
+
 @testset "posterior analyses after hssmc and dsmh against Octave" begin
     for case in ("post_hssmc", "post_dsmh")
         w = sworst(smcrun(case)[1].oo_, case)
         @test w[1] < 1e-9
         w[1] < 1e-9 || println("   ", case, ": ", w)
     end
+    # the particles themselves, and the bounds of the estimated_params block, which cut the posterior of these samplers
+    for (case, name, file) in (("post_hssmc", "h", "hssmc/particles-15-15.mat"), ("post_dsmh", "d", "dsmh/parameters_particles_final.mat"),
+                               ("bounds_hssmc", "hb", "hssmc/particles-8-8.mat"), ("bounds_dsmh", "db", "dsmh/parameters_particles_final.mat"))
+        a, b = smat(case, "particles_final.mat"), SJC.mat_read(joinpath(smcrun(case)[2], split(file, '/')...))
+        @test all(k -> a[k] == b[k], ("particles", "tlogpostkernel", "loglikelihood"))
+    end
     small = "smoother," => "smoother, sub_draws=30,"
     @test occursin("no branch for posterior_sampling_method=dsmh", serr(() -> smcrun("post_dsmh"; edit=[small])))
     @test occursin("no branch for posterior_sampling_method=dsmh", serr(() -> smcrun("post_dsmh"; edit=["smoother," => "moments_varendo,"])))
-    d = mktempdir(); write(joinpath(d, "myfun.m"), "function out = myfun(x, M_, o, oo, e, b, d, di)\nout = {x(1)};\nend\n")
+    # posterior_function: with hssmc, dsmh and online Dynare looks for Metropolis-Hastings files; dime_mcmc has its own branch
+    fun = "myfun.m" => "function out = myfun(x, M_, o, oo, e, b, d, di)\nout = {x(1)};\nend\n"
+    call = ") y pi;" => ") y pi;\nposterior_function(function='myfun', sampling_draws=5);"
+    @test occursin("cannot find any mh-history file", serr(() -> smcrun("post_dsmh"; files=[fun], edit=["smoother," => "", call])))
+    r = smcrun("dime_d1"; files=[fun], edit=[call])[1]
+    x = [only(v) for v in r.oo_["posterior_function_results"].items]
+    @test length(x) == 5 && all(in(vec(smat("dime_d1", "chains.mat")["chains"][30:end, :, 1])), x)
 end
 
 @testset "smc_posterior_mode_estimation and mode_file" begin
