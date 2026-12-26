@@ -763,6 +763,7 @@ function _make_estimation(m::Model, options::Dict{String,Any})
             v === nothing || (simkw[ks] = v)
             continue
         end
+        foreach(p -> p[2] == ks && delete!(raw, p[1]), _EST_ALIASES)          # the statement's option of the same meaning under Dynare's name
         raw[ks == "mh_nblocks" ? "mh_nblck" : ks] = v
     end
     opts = copy(_EST_DEFAULTS)
