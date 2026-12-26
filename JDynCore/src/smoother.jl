@@ -611,20 +611,20 @@ function _smoother_multivariate_(T, Z, R, Q, H, @nospecialize(Pinf1), Pstar1, Y,
         end
         if isempty(d_)
             r[:, t] = _smv(L[t], r[:, t+1]; ta=true)
-            want_V && (N[t] = L[t]' * N[t+1] * L[t])
+            want_V && (N[t] = _sm(_sm(L[t], N[t+1]; ta=true), L[t]))
         else
             ZZ = Z[d_, :]
             iFt = iFv[t]
             r[:, t] = _smv(_sm(ZZ, iFt; ta=true), v[d_, t]) + _smv(L[t], r[:, t+1]; ta=true)
-            want_V && (N[t] = ZZ' * iFt * ZZ + L[t]' * N[t+1] * L[t])
+            want_V && (N[t] = _sm(_sm(ZZ, iFt; ta=true), ZZ) + _sm(_sm(L[t], N[t+1]; ta=true), L[t]))
         end
         alphahat[:, t] = a[:, t] + _smv(P[:, :, t], r[:, t])
         etahat[:, t] = _smv(QRt_at(t), r[:, t])
-        want_V && (V[:, :, t] = P[:, :, t] - P[:, :, t] * N[t] * P[:, :, t])
+        want_V && (Pt = P[:, :, t]; V[:, :, t] = Pt - _sm(_sm(Pt, N[t]), Pt))          # DK (2012), eq. 4.43, products as Octave's
     end
     if d == 0
         alphahat0 = a0 + _smv(P0c, _smv(T, r[:, 1]; ta=true))       # P0*r0, r0 = L0'*r(:,1) (reference dgemv in Octave mode)
-        want_V && (V0 = P0c - P0c * (Tt * N[1] * T) * P0c)
+        want_V && (V0 = P0c - _sm(_sm(P0c, _sm(_sm(T, N[1]; ta=true), T)), P0c))
     else
         r0 = zeros(mm, d + 1)
         r1 = zeros(mm, d + 1)
