@@ -44,6 +44,7 @@ const OCCBIN_FILTER_DEFAULTS = Dict{String,Any}(
     "likelihood.use_updated_regime" => true,
     "likelihood.init_regime_history" => nothing,
     "likelihood.init_binding_indicator" => nothing,
+    "filter.guess_regime" => false,
     "filter.periodic_solution" => true,
     "filter.use_relaxation" => false,
     "filter.use_relaxation_tol_period" => 1,
@@ -63,6 +64,7 @@ const OCCBIN_FILTER_DEFAULTS = Dict{String,Any}(
     "smoother.check_ahead_periods" => 200,
     "smoother.periodic_solution" => false,
     "smoother.piecewise_only" => true,
+    "smoother.store_results" => true,
     "smoother.plot" => true,
     "smoother.init_regime_history" => nothing,
     "smoother.init_binding_indicator" => nothing,
@@ -540,12 +542,16 @@ mutable struct _PKFContext
     kalman_tol::Float64
     rescale::Bool
     fast::Union{Nothing,_OccFast}                # default mode: the solver of occbin_fast.jl and the update `_algo_fast`
-    frules::Vector{Union{Nothing,_FRule}}        # node + 1: the rules on the filter's states
+    frules::Vector{Vector{Union{Nothing,_FRule}}}        # covariance matrix in `Qs`, node + 1: the rules on the filter's states
     generation::Int                              # of `fast`'s tree when `frules` was filled
     sr::Vector{Int}                              # the filter states with a non-zero column in some rule, and
     sj::Vector{Int}                              # their places in `fast.sc`
     obs::Vector{Int}                             # the filter state that each observation reads (Z has one 1 a row)
     work::_PKFWork
+    Qs::Vector{Matrix{Float64}}                  # heteroskedastic_filter: the different covariance matrices of the shocks (the first: `Q`),
+    qi::Vector{Int}                              # which of them holds in each period (empty: `Q` in all of them), and
+    q2::Int; q3::Int                             # those of the period of the update and of the next one (`_set_period!`)
+    nk::Int                                      # smoother: forecast steps of each update (options_.nk)
 end
 function _PKFContext(ob::Occbin, r, Z, H, Q, o::Dict{String,Any}; prefix="likelihood", kalman_tol=1e-10, rescale=false)
     r = Vector{Int}(r)
@@ -555,29 +561,47 @@ function _PKFContext(ob::Occbin, r, Z, H, Q, o::Dict{String,Any}; prefix="likeli
     sj = fast === nothing ? Int[] : [j for (j, v) in enumerate(fast.sc) if haskey(pos, v)]
     sr = fast === nothing ? Int[] : [pos[fast.sc[j]] for j in sj]
     _PKFContext(ob, r, Matrix{Float64}(Z), Matrix{Float64}(H), Matrix{Float64}(Q), o, ob.k, base_regime(ob.k), sim,
-                ob.P[r, r], ob.Q[r, :], length(r), ob.n_exo, ob.n, Float64(kalman_tol), rescale, fast, Union{Nothing,_FRule}[], fast === nothing ? 0 : fast.generation, sr, sj,
+                ob.P[r, r], ob.Q[r, :], length(r), ob.n_exo, ob.n, Float64(kalman_tol), rescale, fast, [Union{Nothing,_FRule}[]], fast === nothing ? 0 : fast.generation, sr, sj,
                 [something(findfirst(!iszero, view(Z, i, :)), 0) for i in 1:size(Z, 1)],
-                _PKFWork(length(r), length(sr), size(Z, 1), ob.n_exo, ob.n))
+                _PKFWork(length(r), length(sr), size(Z, 1), ob.n_exo, ob.n), [Matrix{Float64}(Q)], Int[], 1, 1, 1)
 end
-"The rule of a node of `ctx.fast` on the filter's states."
-function _frule(ctx::_PKFContext, node::Int)
-    A = ctx.frules
-    ctx.generation == (ctx.fast::_OccFast).generation || (empty!(A); ctx.generation = ctx.fast.generation)
+"heteroskedastic_filter: the covariance matrices of the shocks by period (n_exo x n_exo x T + 1, get_Qvec_heteroskedastic_filter.m)."
+function _set_Qvec!(ctx::_PKFContext, Qv::AbstractArray{<:Real,3})
+    empty!(ctx.qi)
+    for t in axes(Qv, 3)
+        Qt = Matrix{Float64}(Qv[:, :, t])
+        k = findfirst(==(Qt), ctx.Qs)
+        k === nothing && (push!(ctx.Qs, Qt); push!(ctx.frules, Union{Nothing,_FRule}[]); k = length(ctx.Qs))
+        push!(ctx.qi, k)
+    end
+    ctx
+end
+_set_Qvec!(ctx::_PKFContext, ::Nothing) = ctx
+"The covariance matrix of the shocks of period `t`."
+_Qt(ctx::_PKFContext, t::Integer) = isempty(ctx.qi) ? ctx.Q : ctx.Qs[ctx.qi[t]]
+"The update of period `t` comes next."
+_set_period!(ctx::_PKFContext, t::Integer) = (isempty(ctx.qi) || (ctx.q2 = ctx.qi[t]; ctx.q3 = ctx.qi[t+1]); nothing)
+"The rule of a node of `ctx.fast` on the filter's states, with the products of the covariance matrix `q` of `ctx.Qs`."
+function _frule(ctx::_PKFContext, node::Int, q::Int=ctx.q2)
+    f = ctx.fast::_OccFast
+    ctx.generation == f.generation || (foreach(empty!, ctx.frules); ctx.generation = f.generation)
+    A = ctx.frules[q]
     while length(A) <= node; push!(A, nothing); end
     x = A[node+1]
     x === nothing || return x
-    f = ctx.fast::_OccFast
     G, r, mm = f.rule[node+1], ctx.r, ctx.mm
     Ts = G[r, ctx.sj]
     T = zeros(mm, mm); T[:, ctx.sr] = Ts
     R = G[r, f.ns+1:f.ns+f.nx]
-    RQ = R * ctx.Q
+    RQ = R * ctx.Qs[q]
     QQ = RQ * R'
     A[node+1] = _FRule(T, _padded(Ts), R, G[r, end], RQ, (QQ .+ QQ') ./ 2)
 end
 _rule(ctx::_PKFContext, trc) = (trc[1][ctx.r, ctx.r], trc[2][ctx.r, :], trc[3][ctx.r])
 
 _rank_deficient(F) = !isempty(F) && rank(F) < size(F, 1)
+"Octave's `inv`: a matrix of Inf (and a warning) where a pivot is zero."
+_inv_or_inf(A) = (L = lu(A; check=false); issuccess(L) ? inv(L) : fill(Inf, size(A)))
 _logdet_(A) = (d = det(A); d > 0 ? log(d) : d == 0 ? -Inf : NaN)
 
 "The two-period problem of one PKF update (t-1 filtered, t new): kalman_update_algo_1 (multivariate) or _3 (univariate)."
@@ -638,7 +662,7 @@ _update(s::_Step, T2, R2, C2) = s.univariate ? _update_uni(s, T2, R2, C2) : _upd
 "occbin_kalman_update0 of kalman_update_algo_1.m."
 function _update_multi(s::_Step, T2, R2, C2)
     ctx = s.ctx
-    Z, H, Q, mm = ctx.Z, ctx.H, ctx.Q, ctx.mm
+    Z, H, Q, mm = ctx.Z, ctx.H, ctx.Qs[ctx.q2], ctx.mm
     IFl = Bool(ctx.o["likelihood.IF_likelihood"])
     di2 = s.di2
     QQ = R2 * Q * R2'
@@ -693,7 +717,7 @@ end
 "occbin_kalman_update of kalman_update_algo_3.m (observations processed one by one)."
 function _update_uni(s::_Step, T2, R2, C2)
     ctx = s.ctx
-    Z, H, Q, mm = ctx.Z, ctx.H, ctx.Q, ctx.mm
+    Z, H, Q, mm = ctx.Z, ctx.H, ctx.Qs[ctx.q2], ctx.mm
     tol = ctx.kalman_tol
     Hd = diag(H)
     di2 = s.di2
@@ -724,7 +748,7 @@ function _update_uni(s::_Step, T2, R2, C2)
     if !isempty(di2)
         ss = sig * sig'
         log_dF = _logdet_(F ./ ss) + 2 * sum(log.(sig))
-        iF = inv(F ./ ss) ./ ss
+        iF = _inv_or_inf(F ./ ss) ./ ss
         lik = log_dF + dot(vv, iF * vv) + length(di2) * LOG2PI
     end
     ri = zeros(mm)
@@ -753,7 +777,7 @@ Base.@kwdef mutable struct _PKFUpdate
     error_flag::Int = 0
     lik::Float64 = Inf
     regimes::Vector{OccRegime} = OccRegime[]       # periods t, t+1, t+2
-    a::Union{Nothing,Matrix{Float64}} = nothing      # (mm, 2): updated state at t, predicted state at t+1 (piecewise)
+    a::Union{Nothing,Matrix{Float64}} = nothing      # (mm, 1 + nk): updated state at t, predicted states at t+1, ... (piecewise)
     a1::Union{Nothing,Matrix{Float64}} = nothing     # (mm, 2): a1[:, 2] = prediction for t under the final regime
     P::Union{Nothing,Tuple{Matrix{Float64},Matrix{Float64}}} = nothing
     P1_2::Union{Nothing,Matrix{Float64}} = nothing
@@ -765,6 +789,7 @@ Base.@kwdef mutable struct _PKFUpdate
     C::Union{Nothing,Tuple{Vector{Float64},Vector{Float64}}} = nothing
     etahat::Union{Nothing,Vector{Float64}} = nothing
     alphahat::Union{Nothing,Matrix{Float64}} = nothing
+    Pk::Union{Nothing,Vector{Matrix{Float64}}} = nothing     # smoother with nk > 1: the covariances of the predictions 1 to nk periods ahead
 end
 
 "kalman_update_algo_1.m / kalman_update_algo_3.m. `regimes0`: nothing (start from the linear model) or regimes (period t first)."
@@ -798,7 +823,8 @@ function _algo(ctx::_PKFContext, step::_Step; regimes0=nothing, guess_regime::Bo
     up.error_flag != 0 && return fail(up.error_flag)
     r = ctx.r
     sim = copy(ctx.sim)
-    shocks = zeros(3, ctx.nexo)
+    nk = uni ? ctx.nk : 1                                    # kalman_update_algo_3.m simulates max(3, 1 + nk) periods; kalman_update_algo_1.m knows no nk
+    shocks = zeros(max(3, 1 + nk), ctx.nexo)
     shocks[1, :] = up.etahat2
     init_of(alpha1) = (y0 = zeros(ctx.n); y0[r] = alpha1; y0)
     init = init_of(up.alphahat[:, 1])
@@ -857,13 +883,19 @@ function _algo(ctx::_PKFContext, step::_Step; regimes0=nothing, guess_regime::Bo
     end
     error_flag = (niter > maxiter && regs[1] != regimes0[1]) ? 331 : 0
     lik = error_flag != 0 ? Inf : up.lik
-    a = Matrix((out.piecewise[1:2, r] .- ctx.ob.ys[r]')')
+    a = Matrix((out.piecewise[1:nk+1, r] .- ctx.ob.ys[r]')')
     T1, R1, C1 = _rule(ctx, out.ss[1])
     T2n, R2n, C2n = _rule(ctx, out.ss[2])
     P_t = up.P_upd
-    P_next = T2n * P_t * T2n' + R2n * ctx.Q * R2n'
+    QQn = R2n * ctx.Qs[ctx.q3] * R2n'
+    P_next = T2n * P_t * T2n' + QQn
+    Pk = nk > 1 ? [P_next] : nothing                         # k steps ahead: the regimes' transitions, the shocks of period t + 1 throughout (as Dynare)
+    for j in 2:nk
+        Tj = _rule(ctx, out.ss[j+1])[1]
+        push!(Pk, Tj * Pk[end] * Tj' + QQn)
+    end
     _PKFUpdate(error_flag=error_flag, lik=lik, regimes=regs[1:3], a=a, a1=up.a1, P=(P_t, P_next), P1_2=up.P1_2, v2=up.v2,
-               Fi2=up.Fi2, Ki2=up.Ki2, T=(T1, T2n), R=(R1, R2n), C=(C1, C2n), etahat=up.etahat2, alphahat=up.alphahat)
+               Fi2=up.Fi2, Ki2=up.Ki2, T=(T1, T2n), R=(R1, R2n), C=(C1, C2n), etahat=up.etahat2, alphahat=up.alphahat, Pk=Pk)
 end
 
 """
@@ -1003,7 +1035,7 @@ function _algo_fast(ctx::_PKFContext, step::_Step, regimes0, guess_regime::Bool)
             r1 = _shift_regime(regimes0[1])
             regimes0 = [regimes0[1], r1, _shift_regime(r1)]
         else
-            fr = _FRule(step.TT2, _padded(step.TT2[:, ctx.sr]), step.RR2, step.CC2, step.RR2 * ctx.Q, step.RR2 * ctx.Q * step.RR2')
+            fr = _FRule(step.TT2, _padded(step.TT2[:, ctx.sr]), step.RR2, step.CC2, step.RR2 * ctx.Qs[ctx.q2], step.RR2 * ctx.Qs[ctx.q2] * step.RR2')
         end
     else
         fr = _frule(ctx, 0)
@@ -1059,7 +1091,7 @@ function _algo_fast(ctx::_PKFContext, step::_Step, regimes0, guess_regime::Bool)
     error_flag = (niter > maxiter && regs[1] != regimes0[1]) ? 331 : 0
     error_flag != 0 && (lik = Inf)
     mm, sj, q = ctx.mm, ctx.sj, length(sr)
-    f1, f2 = _frule(ctx, out.node[1]), _frule(ctx, out.node[2])
+    f1, f2 = _frule(ctx, out.node[1]), _frule(ctx, out.node[2], ctx.q3)
     a, a1 = Matrix{Float64}(undef, mm, 2), Matrix{Float64}(undef, mm, 2)
     _finish_update!(ctx, step, fr)
     P_t, P_next, P1_2 = w.Pt[1:mm, 1:mm], Matrix{Float64}(undef, mm, mm), w.P1[1:mm, 1:mm]
@@ -1100,7 +1132,8 @@ function _engine(ctx::_PKFContext, t::Int, step::_Step, regimes_pair)
     brute = Bool(o["likelihood.brute_force_regime_guess"])
     brute_extra = Bool(o["likelihood.brute_force_extra_regime_guess"])
     loss_fn = Bool(o["likelihood.loss_function_regime_guess"])
-    best = _algo(ctx, step)
+    guess = Bool(o["filter.guess_regime"])                   # options_.occbin.filter.guess_regime: for the first two attempts (Dynare sets it itself for the others)
+    best = _algo(ctx, step; guess_regime=guess)
     likvec, regvec = Float64[], OccRegime[]
     if best.error_flag == 0
         likvec, regvec = [best.lik], [best.regimes[1]]
@@ -1111,7 +1144,7 @@ function _engine(ctx::_PKFContext, t::Int, step::_Step, regimes_pair)
     info1 = 0
     is_base_pair = regimes_pair[1] == base && regimes_pair[2] == base
     if best.error_flag != 0
-        is_base_pair || (best = _algo(ctx, step; regimes0=[regimes_pair[1], regimes_pair[2]]))
+        is_base_pair || (best = _algo(ctx, step; regimes0=[regimes_pair[1], regimes_pair[2]], guess_regime=guess))
         if best.error_flag == 0
             likvec, regvec = [best.lik], [best.regimes[1]]
         else
@@ -1120,7 +1153,7 @@ function _engine(ctx::_PKFContext, t::Int, step::_Step, regimes_pair)
         info1 = best.error_flag
     else
         if !is_base_pair
-            alt = _algo(ctx, step; regimes0=[regimes_pair[1], regimes_pair[2]])
+            alt = _algo(ctx, step; regimes0=[regimes_pair[1], regimes_pair[2]], guess_regime=guess)
             info1 = alt.error_flag
             if alt.error_flag == 0 && alt.regimes != best.regimes
                 push!(likvec, alt.lik); push!(regvec, alt.regimes[1])
@@ -1146,18 +1179,18 @@ function _engine(ctx::_PKFContext, t::Int, step::_Step, regimes_pair)
         diffstart = diffs[which]
     end
     if Bool(o["filter.use_relaxation"]) && diffstart > o["filter.use_relaxation_tol_period"]
-        guess = _copy_regime(best.regimes[1])
+        cand = _copy_regime(best.regimes[1])
         regR = best.regimes
-        while guess == regR[1]
+        while cand == regR[1]
             regR[1][which][2][end] <= 1 && break
-            st = guess[which][2]
+            st = cand[which][2]
             st[end] = regR[1][which][2][end] - 1
             if st[end] == 1
-                guess[which] = ([0], [st[end]])
+                cand[which] = ([0], [st[end]])
             elseif length(st) > 1 && st[end-1] == st[end]
                 st[end-1] -= 1
             end
-            resR = _algo(ctx, step; regimes0=[_copy_regime(guess), base], guess_regime=true)
+            resR = _algo(ctx, step; regimes0=[_copy_regime(cand), base], guess_regime=true)
             regR = resR.regimes
             if !(regR[1] in regvec)
                 push!(likvec, resR.lik); push!(regvec, regR[1])
@@ -1230,7 +1263,7 @@ function _findmin(ctx::_PKFContext, step::_Step)
     FINDMIN_CALLS[] += 1
     di = step.di2
     Z = ctx.Z
-    err_index = findall(!iszero, diag(ctx.Q))
+    err_index = findall(!iszero, diag(ctx.Qs[ctx.q2]))
     obs = [findfirst(!iszero, view(Z, i, :)) for i in di]
     obs_decl = ctx.r[obs]
     current_obs = step.y2[di] .+ ctx.ob.ys[obs_decl]
@@ -1309,6 +1342,9 @@ Base.@kwdef mutable struct PKFResult
     Pinit::Matrix{Float64} = zeros(0, 0)
     aK::Matrix{Float64} = zeros(0, 0)
     occbin::Union{Nothing,Occbin} = nothing
+    aKk::Array{Float64,3} = zeros(0, 0, 0)          # smoother: Dynare's aK (nk, mm, T + nk), the predictions 1 to nk periods ahead,
+    PKk::Union{Nothing,Array{Float64,4}} = nothing  # and their covariances PK (nk, mm, mm, T + nk), with filter_covariance
+    Pnext::Matrix{Float64} = zeros(0, 0)            # the covariance of the prediction for period T + 1
     rejected_at::Int = 0            # likelihood_base_value: the period after which the upper bound fell below the base value (0: not stopped)
 end
 
@@ -1321,9 +1357,10 @@ likelihood) or the forward loop of missing_DiffuseKalmanSmootherH3_Z.m with OccB
 """
 function _pkf_forward(ctx::_PKFContext, Y::AbstractMatrix, a::AbstractVector, P::AbstractMatrix; data_index=nothing, presample::Int=0,
                       univariate::Bool=false, regimes_init=nothing, first_period_occbin_update=nothing, check_inf::Bool=true,
-                      base_value=nothing, lik_init::Integer=1, Harvey_scale_factor::Real=10.0, riccati_tol::Real=1e-6, no_more_missing::Integer=1)
+                      base_value=nothing, lik_init::Integer=1, Harvey_scale_factor::Real=10.0, riccati_tol::Real=1e-6, no_more_missing::Integer=1,
+                      want_PK::Bool=false, diffuse=nothing, after_update=nothing)
     o = ctx.o
-    Z, H, Q = ctx.Z, ctx.H, ctx.Q
+    Z, H = ctx.Z, ctx.H
     pp, last = size(Y)
     mm = ctx.mm
     tol = ctx.kalman_tol
@@ -1355,12 +1392,30 @@ function _pkf_forward(ctx::_PKFContext, Y::AbstractMatrix, a::AbstractVector, P:
     fail(code, t) = PKFResult(LIK=Inf, lik=lik, a0=a0, a1=a1, P0=P0, P1=P1, regimes=regimes_[1:last], error_code=code,
                               error_period=t, TT=TT, RR=RR, CC=CC, v=vv, Fi=Fi, Ki=Ki)
     ainit, Pinit = zeros(mm), zeros(mm, mm)
+    nk = ctx.nk
+    aKk = univariate ? zeros(nk, mm, last + nk) : zeros(0, 0, 0)
+    PKk = univariate && want_PK ? zeros(nk, mm, mm, last + nk) : nothing
+    d = 0
+    if diffuse !== nothing            # smoother, diffuse filter: the first d periods are done, and the Kalman update of OccBin is not used before period d + 2
+        d = diffuse.d
+        fpou = max(d + 2, fpou)
+        a1[:, 1:d] = diffuse.a1[:, 1:d]
+        a0[:, 1:d] = diffuse.a[:, 1:d]
+        aK[:, 2:d+1] = diffuse.a1[:, 2:d+1]
+        ainit, Pinit = diffuse.ainit, diffuse.Pstar0
+        a, P = diffuse.a1[:, d+1], copy(diffuse.Pnext)
+        for t in 1:d
+            aKk[1, :, t+1] = aK[:, t+1]
+            for j in 2:nk; aKk[j, :, t+j] = ctx.T0 * aKk[j-1, :, t+j-1]; end
+        end
+    end
     a_upd = Float64[]                                        # the updated state of the period before (empty: a0)
     # options_.likelihood_base_value (rejection_objective_function.m): an upper bound of the likelihood, updated with each period's term, stops the
     # filter once it falls below the base value
     likUB = base_value === nothing ? nothing :
             _max_data_density(ctx, P, data_index, fpou, lik_init, Harvey_scale_factor, riccati_tol, no_more_missing)
-    for t in 1:last
+    for t in d+1:last
+        _set_period!(ctx, t)
         if likUB !== nothing && t > 1
             likUB[t-1] = lik[t-1]
             if -_seqsum_half(likUB, presample) < base_value
@@ -1371,7 +1426,8 @@ function _pkf_forward(ctx::_PKFContext, Y::AbstractMatrix, a::AbstractVector, P:
         a1[:, t] = a
         P1[t] = P
         C, R, T = CC[t+1], RR[t+1], TT[t+1]
-        QQ = (univariate ? t == 1 : (t < fpou || !use_updated)) ? R * Q * R' : R          # (used in the linear branches only)
+        # (used in the linear branches only) the likelihood's filter predicts the next period with it, the smoother's its first one
+        QQ = (univariate ? t == 1 : (t < fpou || !use_updated)) ? R * _Qt(ctx, univariate ? t : t + 1) * R' : R
         t == 1 && (Pinit = copy(P1[1]); ainit = a1[:, 1])
         di = data_index[t]
         if univariate && t < fpou
@@ -1397,9 +1453,19 @@ function _pkf_forward(ctx::_PKFContext, Y::AbstractMatrix, a::AbstractVector, P:
             a0[:, t] = at; P0[t] = Pt
             Tn, Cn = TT[t+1], CC[t+1]
             a = Tn * at + Cn
-            P = Tn * Pt * Tn' + RR[t+1] * Q * RR[t+1]'
+            QQn = RR[t+1] * _Qt(ctx, t + 1) * RR[t+1]'
+            P = Tn * Pt * Tn' + QQn
             P = (P + P') / 2
             aK[:, t+1] = a
+            aKk[1, :, t+1] = a                                  # before first_period_occbin_update: the linear recursion
+            for j in 2:nk; aKk[j, :, t+j] = Tn * aKk[j-1, :, t+j-1]; end
+            if PKk !== nothing
+                Pf = P
+                for j in 1:nk
+                    j > 1 && (Pf = Tn * Pf * Tn' + QQn)
+                    PKk[j, :, :, t+j] = Pf
+                end
+            end
             continue
         end
         if t < fpou || !use_updated
@@ -1450,6 +1516,13 @@ function _pkf_forward(ctx::_PKFContext, Y::AbstractMatrix, a::AbstractVector, P:
             a1[:, t] = res.a1[:, 2]
             a = res.a[:, 2]
             aK[:, t+1] = a
+            if univariate
+                for j in 1:nk; aKk[j, :, t+j] = res.a[:, 1+j]; end
+                if PKk !== nothing
+                    PKk[1, :, :, t+1] = res.P[2]
+                    for j in 2:nk; PKk[j, :, :, t+j] = res.Pk[j]; end
+                end
+            end
             vv[di, t] = res.v2[di]
             if univariate
                 Fi[di, t] = res.Fi2[di]
@@ -1461,6 +1534,7 @@ function _pkf_forward(ctx::_PKFContext, Y::AbstractMatrix, a::AbstractVector, P:
             P0[t] = res.P[1]
             P1[t] = res.P1_2
             P = res.P[2]
+            after_update === nothing || after_update(t, step, res)          # particle filter (src/occbin_ppf.jl)
         end
     end
     if likUB !== nothing
@@ -1474,7 +1548,7 @@ function _pkf_forward(ctx::_PKFContext, Y::AbstractMatrix, a::AbstractVector, P:
     lik .*= 0.5
     LIK = sum(lik[presample+1:end])
     PKFResult(LIK=LIK, lik=lik, a0=a0, a1=a1, P0=P0, P1=P1, regimes=regimes_[1:last+1], TT=TT, RR=RR, CC=CC, v=vv, Fi=Fi, Ki=Ki,
-              ainit=ainit, Pinit=Pinit, aK=aK)
+              ainit=ainit, Pinit=Pinit, aK=aK, aKk=aKk, PKk=PKk, Pnext=P)
 end
 
 """
@@ -1501,19 +1575,21 @@ rows of each period). With lik_init = 2, Harvey_scale_factor = 0 and first_perio
 """
 function _max_data_density(ctx::_PKFContext, P0::AbstractMatrix, data_index, fpou::Integer, lik_init::Integer, harvey::Real, riccati_tol::Real,
                            no_more_missing::Integer)
-    T, R, Q, Z, H = ctx.T0, ctx.R0, ctx.Q, ctx.Z, ctx.H
+    T, R, Z, H = ctx.T0, ctx.R0, ctx.Z, ctx.H
     oct = octave_exact()          # Octave mode: Octave's products, det and inv (the log determinants of a nearly singular F carry the rounding)
     mt(A, B; tb=false) = oct ? omtimes(Matrix{Float64}(A), Matrix{Float64}(B); tb=tb) : (tb ? A * B' : A * B)
     last = length(data_index)
     lik = zeros(last)
     P = Matrix{Float64}(tril(P0) + tril(P0, -1)')              # missing_observations_kalman_filter.m: P = tril(P) + tril(P,-1)'
-    QQ = mt(mt(R, Q), R; tb=true)
+    QQ = mt(mt(R, _Qt(ctx, 1)), R; tb=true)                    # heteroskedastic_filter: Qvec(:,:,1) here, Qvec(:,:,t+1) in period t
+    het = !isempty(ctx.qi)
     (lik_init == 2 && harvey == 0 && fpou == 1) && (P = mt(mt(T, P), T; tb=true) .+ QQ)
     oldK = fill(Inf, 0)
     notsteady = true
     log_dF = 0.0
     for t in 1:last
         di = data_index[t]
+        het && (QQ = mt(mt(R, _Qt(ctx, t + 1)), R; tb=true))
         if !notsteady
             lik[t] = log_dF + length(di) * LOG2PI
         elseif isempty(di)
@@ -1561,8 +1637,9 @@ end
 
 # ====================================================================== OccBin smoother
 "Backward pass of missing_DiffuseKalmanSmootherH3_Z.m (non-diffuse part) with time-varying TT/RR (TT[t]: rule of period t)."
-function _univariate_backward(ctx::_PKFContext, a1, P1, v, Fi, Ki, TT, RR, data_index, ainit, Pinit; want_V::Bool=false)
-    Z, Q, tol = ctx.Z, ctx.Q, ctx.kalman_tol
+function _univariate_backward(ctx::_PKFContext, a1, P1, v, Fi, Ki, TT, RR, data_index, ainit, Pinit; want_V::Bool=false, diffuse=nothing)
+    Z, tol = ctx.Z, ctx.kalman_tol
+    d = diffuse === nothing ? 0 : diffuse.d
     mm, T = size(a1, 1), length(data_index)
     alphahat = zeros(mm, T)
     etahat = zeros(ctx.nexo, T)
@@ -1572,7 +1649,7 @@ function _univariate_backward(ctx::_PKFContext, a1, P1, v, Fi, Ki, TT, RR, data_
         V = [zeros(mm, mm) for _ in 1:T]
         Id = Matrix{Float64}(I, mm, mm)
     end
-    for t in T:-1:1
+    for t in T:-1:d+1
         for i in reverse(data_index[t])
             if Fi[i, t] > tol
                 Zi = Z[i, :]
@@ -1584,21 +1661,124 @@ function _univariate_backward(ctx::_PKFContext, a1, P1, v, Fi, Ki, TT, RR, data_
             end
         end
         alphahat[:, t] = a1[:, t] + P1[t] * ri
-        etahat[:, t] = Q * RR[t]' * ri
+        etahat[:, t] = _Qt(ctx, t) * RR[t]' * ri
         ri = TT[t]' * ri
         if want_V
             V[t] = P1[t] - P1[t] * Ni * P1[t]
             Ni = TT[t]' * Ni * TT[t]
         end
     end
+    if d > 0
+        alphahat0, V0 = _diffuse_backward!(alphahat, etahat, want_V ? V : nothing, ctx, diffuse, ri, want_V ? Ni : zeros(0, 0), TT, RR, data_index)
+        return want_V ? (alphahat, etahat, alphahat0, V, V0) : (alphahat, etahat, alphahat0)
+    end
     alphahat0 = ainit + Pinit * ri
     want_V && return alphahat, etahat, alphahat0, V, Pinit - Pinit * Ni * Pinit
     alphahat, etahat, alphahat0
 end
 
-"Forward univariate filter of missing_DiffuseKalmanSmootherH3_Z.m with given time-varying matrices (TT[t]: rule of period t)."
-function _tv_forward(ctx::_PKFContext, Y, a_init, P_init, data_index, TT, RR, CC)
-    Z, Q, tol = ctx.Z, ctx.Q, ctx.kalman_tol
+"The rank of `A` with an absolute tolerance on its singular values (Octave's `rank (A, tol)`)."
+_rank_abs(A, tol) = count(>(tol), svdvals(A))
+
+"""
+The exact diffuse periods of missing_DiffuseKalmanSmootherH3_Z.m (univariate) with the matrices `TT`, `RR`, `CC` of the periods; `Pstar`, `Pinf`:
+compute_Pinf_Pstar.m's. Returns the number `d` of these periods, their filter quantities, and the prediction for period d + 1 (`a1[:, d+1]`, `Pnext`);
+nothing if the observed variables carry no diffuse variance.
+"""
+function _diffuse_forward(ctx::_PKFContext, Y, a_init, Pstar, Pinf, data_index, TT, RR, CC, dtol::Real)
+    Z, tol, Hd = ctx.Z, ctx.kalman_tol, diag(ctx.H)
+    pp, T = size(Y)
+    mm = ctx.mm
+    newrank = _rank_abs(Z * Pinf * Z', dtol)
+    newrank == 0 && return nothing
+    a, a1 = zeros(mm, T), zeros(mm, T + 1)
+    Ps1, Pi1, Kstar, Kinf = Matrix{Float64}[], Matrix{Float64}[], Matrix{Float64}[], Matrix{Float64}[]
+    v, Fstar, Finf = zeros(pp, T), zeros(pp, T), zeros(pp, T)
+    a1[:, 1] = TT[1] * a_init + CC[1]
+    Ps = TT[1] * Pstar * TT[1]' + RR[1] * _Qt(ctx, 1) * RR[1]'
+    Pi = Matrix{Float64}(Pinf)
+    t = 0
+    while newrank > 0 && t < T
+        t += 1
+        at = a1[:, t]
+        push!(Ps1, copy(Ps)); push!(Pi1, copy(Pi))
+        Ks, Ki = zeros(mm, pp), zeros(mm, pp)
+        for i in data_index[t]
+            Zi = Z[i, :]
+            v[i, t] = Y[i, t] - dot(Zi, at)
+            Fstar[i, t] = dot(Zi, Ps * Zi) + Hd[i]
+            Finf[i, t] = dot(Zi, Pi * Zi)
+            Ks[:, i] = Ps * Zi
+            if Finf[i, t] > dtol
+                Ki[:, i] = Pi * Zi
+                KF = Ki[:, i] / Finf[i, t]
+                at = at + KF * v[i, t]
+                Ps = Ps + Ki[:, i] * KF' * (Fstar[i, t] / Finf[i, t]) - Ks[:, i] * KF' - KF * Ks[:, i]'
+                Pi = Pi - Ki[:, i] * Ki[:, i]' / Finf[i, t]
+            elseif Fstar[i, t] > tol
+                at = at + Ks[:, i] * v[i, t] / Fstar[i, t]
+                Ps = Ps - Ks[:, i] * Ks[:, i]' / Fstar[i, t]
+            end
+        end
+        a[:, t] = at
+        push!(Kstar, Ks); push!(Kinf, Ki)
+        Tn = TT[t+1]
+        a1[:, t+1] = Tn * at + CC[t+1]
+        Ps = Tn * Ps * Tn' + RR[t+1] * _Qt(ctx, t + 1) * RR[t+1]'
+        Pi = Tn * Pi * Tn'
+        newrank = _rank_abs(Z * Pi * Z', dtol)
+    end
+    (d=t, a=a, a1=a1, Ps1=Ps1, Pi1=Pi1, v=v, Fstar=Fstar, Finf=Finf, Kstar=Kstar, Kinf=Kinf, Pnext=Ps, ainit=Vector{Float64}(a_init),
+     Pstar0=Matrix{Float64}(Pstar), Pinf0=Matrix{Float64}(Pinf), dtol=Float64(dtol))
+end
+
+"The backward recursions of the diffuse periods (Koopman and Durbin, 2000, as in missing_DiffuseKalmanSmootherH3_Z.m): fills the first d periods and returns the state of period 0 and its uncertainty (nothing without `V`)."
+function _diffuse_backward!(alphahat, etahat, V, ctx::_PKFContext, df, r0::Vector{Float64}, N0::Matrix{Float64}, TT, RR, data_index)
+    Z, tol, dtol, mm = ctx.Z, ctx.kalman_tol, df.dtol, ctx.mm
+    want_V = V !== nothing
+    Id = Matrix{Float64}(I, mm, mm)
+    r1 = zeros(mm)
+    N1, N2 = zeros(mm, mm), zeros(mm, mm)
+    smoothed(a, Ps, Pi) = a + Ps * r0 + Pi * r1
+    uncertainty(Ps, Pi) = (X = Pi * N1 * Ps; Ps - Ps * N0 * Ps - X' - X - Pi * N2 * Pi)
+    for t in df.d:-1:1
+        for i in reverse(data_index[t])
+            Zi, Fs, Fi, v = Z[i, :], df.Fstar[i, t], df.Finf[i, t], df.v[i, t]
+            if Fi > dtol
+                Kinf, Kstar = df.Kinf[t][:, i], df.Kstar[t][:, i]
+                Linf = Id - Kinf * Zi' / Fi
+                L0 = (Kinf * (Fs / Fi) - Kstar) * Zi' / Fi
+                r1 = Zi * v / Fi + L0' * r0 + Linf' * r1
+                r0 = Linf' * r0
+                if want_V
+                    N2 = -Zi * Zi' / Fi^2 * Fs + Linf' * N2 * Linf + Linf' * N1 * L0 + L0' * N1' * Linf + L0' * N0 * L0
+                    N1 = Zi * Zi' / Fi + Linf' * N1 * Linf + L0' * N0 * Linf
+                    N0 = Linf' * N0 * Linf
+                end
+            elseif Fs > tol
+                Li = Id - df.Kstar[t][:, i] * Zi' / Fs
+                r0 = Zi * v / Fs + Li' * r0
+                want_V && (N0 = Zi * Zi' / Fs + Li' * N0 * Li)
+            end
+        end
+        alphahat[:, t] = smoothed(df.a1[:, t], df.Ps1[t], df.Pi1[t])
+        etahat[:, t] = _Qt(ctx, t) * RR[t]' * r0
+        Tt = TT[t]
+        if want_V
+            V[t] = uncertainty(df.Ps1[t], df.Pi1[t])
+            N0, N1, N2 = Tt' * N0 * Tt, Tt' * N1 * Tt, Tt' * N2 * Tt
+        end
+        r0, r1 = Tt' * r0, Tt' * r1
+    end
+    smoothed(df.ainit, df.Pstar0, df.Pinf0), want_V ? uncertainty(df.Pstar0, df.Pinf0) : nothing
+end
+
+"""
+Forward univariate filter of missing_DiffuseKalmanSmootherH3_Z.m with given time-varying matrices (TT[t]: rule of period t). `prediction`: `P_init` is the
+covariance of the prediction for period 1, not of the state of period 0 (DsgeSmoother.m without OccBin). `diffuse`: the diffuse periods (`_diffuse_forward`).
+"""
+function _tv_forward(ctx::_PKFContext, Y, a_init, P_init, data_index, TT, RR, CC; prediction::Bool=false, diffuse=nothing)
+    Z, tol = ctx.Z, ctx.kalman_tol
     Hd = diag(ctx.H)
     pp, T = size(Y)
     mm = ctx.mm
@@ -1606,9 +1786,15 @@ function _tv_forward(ctx::_PKFContext, Y, a_init, P_init, data_index, TT, RR, CC
     a1 = zeros(mm, T + 1)
     P1 = [zeros(mm, mm) for _ in 1:T]
     v, Fi, Ki = zeros(pp, T), zeros(pp, T), [zeros(mm, pp) for _ in 1:T]
-    an = TT[1] * a_init + CC[1]
-    Pn = TT[1] * P_init * TT[1]' + RR[1] * Q * RR[1]'
-    for t in 1:T
+    d = diffuse === nothing ? 0 : diffuse.d
+    if d > 0                                      # (P1, v, Fi and Ki of these periods are in `diffuse`)
+        a[:, 1:d], a1[:, 1:d] = diffuse.a[:, 1:d], diffuse.a1[:, 1:d]
+        an, Pn = diffuse.a1[:, d+1], diffuse.Pnext
+    else
+        an = TT[1] * a_init + CC[1]
+        Pn = prediction ? Matrix{Float64}(P_init) : TT[1] * P_init * TT[1]' + RR[1] * _Qt(ctx, 1) * RR[1]'
+    end
+    for t in d+1:T
         a1[:, t] = an
         P1[t] = Pn
         at, Pt = copy(an), copy(Pn)
@@ -1626,11 +1812,11 @@ function _tv_forward(ctx::_PKFContext, Y, a_init, P_init, data_index, TT, RR, CC
         a[:, t] = at
         Tn, Cn = TT[t+1], CC[t+1]
         an = Tn * at + Cn
-        Pn = Tn * Pt * Tn' + RR[t+1] * Q * RR[t+1]'
+        Pn = Tn * Pt * Tn' + RR[t+1] * _Qt(ctx, t + 1) * RR[t+1]'
         Pn = (Pn + Pn') / 2
     end
     a1[:, T+1] = an
-    a, a1, P1, v, Fi, Ki
+    a, a1, P1, v, Fi, Ki, Pn
 end
 
 """
@@ -1674,13 +1860,17 @@ Base.@kwdef mutable struct OccbinSmootherResult
     lin_V0::Union{Nothing,Matrix{Float64}} = nothing
     T0dr::Union{Nothing,Matrix{Float64}} = nothing           # the reference regime's transition (decision-rule order)
     order_var::Vector{Int} = Int[]
+    aK::Union{Nothing,Array{Float64,3}} = nothing            # Dynare's aK (nk, n, T + nk): the real-time predictions 1 to nk periods ahead (decision-rule order),
+    PK::Union{Nothing,Array{Float64,4}} = nothing            # their covariances (nk, n, n, T + nk), and
+    P::Union{Nothing,Array{Float64,3}} = nothing             # the covariances of the last smoother's one-step predictions (n, n, T + 1), with `want_PK`
 end
 Base.show(io::IO, r::OccbinSmootherResult) = print(io, "OccbinSmootherResult(", size(r.smoothed, 1), " periods, ",
     r.inversion_filter ? "inversion filter" : "piecewise Kalman smoother", ", error_flag ", r.error_flag, ", warning_flag ", r.warning_flag, ")")
 
 """
     occbin_smoother(ob, Y, Q, H, obs_idx, options; data_index=nothing, lik_init=1, qz_criterium=1-1e-6,
-                    Harvey_scale_factor=10, kalman_tol=1e-10) -> OccbinSmootherResult
+                    Harvey_scale_factor=10, kalman_tol=1e-10, Qvec=nothing, nk=1, want_PK=false, redux=false,
+                    diffuse_kalman_tol=1e-6) -> OccbinSmootherResult
 
 Dynare's occbin.DSGE_smoother (with `smoother_redux = false`: all endogenous variables are filter states). `Y` (pp x T) is
 the data minus the steady state of the observed variables, `Q` the shock covariance, `H` the measurement-error covariance,
@@ -1692,11 +1882,16 @@ the data minus the steady state of the observed variables, `Q` the shock covaria
 3. simulation with the smoothed shocks from the smoothed initial state and, while its regimes differ from those the
    smoother used, a smoother with the matrices of the new regimes (at most `smoother.max_number_of_iterations` passes),
    with Dynare's "conditional smoother" attempt.
+
+`lik_init = 3`: the exact diffuse periods are linear and the piecewise Kalman filter starts in period d + 2 (DsgeSmoother.m). `Qvec` (n_exo x n_exo x T + 1):
+heteroskedastic_filter. `nk` (the largest filter_step_ahead) and `want_PK` (filter_covariance): `aK` and `PK` are those of the real-time pass, `P` is that of
+the last one. As Dynare, the covariances beyond one step use the shock impact matrix and the shock covariance of the next period at every step
+(kalman_update_algo_3.m). `redux` (smoother_redux): the predictions are simulated again from each updated state, as DsgeSmoother.m reconstructs them.
 """
 function occbin_smoother(ob::Occbin, Y::AbstractMatrix, Q::AbstractMatrix, H::AbstractMatrix, obs_idx::AbstractVector{<:Integer},
                          options::Dict{String,Any}=copy(OCCBIN_FILTER_DEFAULTS); data_index=nothing, lik_init::Integer=1,
                          qz_criterium::Real=1 - 1e-6, Harvey_scale_factor::Real=10.0, kalman_tol::Real=1e-10, want_V::Bool=false,
-                         initial_state=nothing)
+                         initial_state=nothing, Qvec=nothing, nk::Integer=1, want_PK::Bool=false, redux::Bool=false, diffuse_kalman_tol::Real=1e-6)
     o = options
     m = ob.model
     order_var, _, counts = dr_ordering(m.lead_lag_incidence)
@@ -1708,17 +1903,23 @@ function occbin_smoother(ob::Occbin, Y::AbstractMatrix, Q::AbstractMatrix, H::Ab
         Z[i, inv[d]] = 1.0
     end
     ctx = _PKFContext(ob, order_var, Z, H, Q, o; prefix="smoother", kalman_tol=kalman_tol)
+    _set_Qvec!(ctx, Qvec)
+    ctx.nk = nk = max(Int(nk), 1)
     data_index === nothing && (data_index = _all_index(Y))
     state_dr = collect(counts.nstatic+1:counts.nstatic+counts.npred+counts.nboth)
     fpou_s = Int(o["smoother.first_period_occbin_update"])
     fpou_s >= 1 || throw(EstimationError("smoother_first_period_occbin_update must be a positive integer"))
     T0, R0 = ctx.T0, ctx.R0
+    Pinf = zeros(0, 0)
     P_init = if lik_init == 1
         lyapunov_symm(T0, R0 * ctx.Q * R0'; qz_criterium=qz_criterium)[1]
     elseif lik_init == 2
         Harvey_scale_factor * Matrix{Float64}(I, n, n)
+    elseif lik_init == 3
+        Ps_, Pinf = compute_Pinf_Pstar(inv[collect(Int, obs_idx)], T0, R0, ctx.Q, qz_criterium)
+        Ps_
     else
-        throw(EstimationError("the OccBin smoother is available for lik_init = 1, 2"))
+        throw(EstimationError("the OccBin smoother is available for lik_init = 1, 2, 3"))
     end
     # initial_state (estimate_initial_states_endogenous_prior, lik_init = 2 with Harvey_scale_factor = 0): the period-0 state, deviations from the
     # steady state in declaration order (set_Kalman_starting_values.m with M_.endo_initial_state.status)
@@ -1730,27 +1931,63 @@ function occbin_smoother(ob::Occbin, Y::AbstractMatrix, Q::AbstractMatrix, H::Ab
     TTl = [T0 for _ in 1:T+2]
     RRl = [R0 for _ in 1:T+2]
     CCl = [zeros(n) for _ in 1:T+2]
-    la, la1, lP1, lv, lFi, lKi = _tv_forward(ctx, Y, a_init, P_init, data_index, TTl, RRl, CCl)
-    lin_alpha, lin_eta, lin_alpha0, lin_V, lin_V0 = _univariate_backward(ctx, la1, lP1, lv, lFi, lKi, TTl, RRl, data_index, a_init, P_init; want_V=want_V) |>
-        x -> length(x) == 3 ? (x..., nothing, nothing) : x
+    # DsgeSmoother.m without OccBin starts from the prediction for period 1 with the covariance Pstar itself (from the known state with
+    # Harvey_scale_factor = 0), and recovers the state of period 0 from them
+    known0 = lik_init == 2 && Harvey_scale_factor == 0
+    five(x) = length(x) == 3 ? (x..., nothing, nothing) : x
+    diffuse_(TT_, RR_, CC_) = lik_init == 3 ? _diffuse_forward(ctx, Y, a_init, P_init, Pinf, data_index, TT_, RR_, CC_, diffuse_kalman_tol) : nothing
+    ldf = diffuse_(TTl, RRl, CCl)
+    la, la1, lP1, lv, lFi, lKi, lPnext = _tv_forward(ctx, Y, a_init, P_init, data_index, TTl, RRl, CCl; prediction=!known0, diffuse=ldf)
+    lin_alpha, lin_eta, lin_alpha0, lin_V, lin_V0 = five(_univariate_backward(ctx, la1, lP1, lv, lFi, lKi, TTl, RRl, data_index, known0 ? a_init : T0 * a_init, P_init;
+                                                                              want_V=want_V, diffuse=ldf))
     V = V0 = nothing
+    # Dynare's P of a smoother with given matrices: the covariances of its predictions for the periods 1 to T + 1
+    variance(P1_, Pnext_) = cat(P1_..., Pnext_; dims=3)
+    # missing_DiffuseKalmanSmootherH3_Z.m with nk > 1 also simulates from every updated state of a smoother with given matrices: the results are not kept, but
+    # the run stops if the solver does not converge
+    function check_forecasts(a_)
+        nk == 1 && return
+        for t in 1:T
+            flag_, _ = _occ_solve(ob, zeros(nk, ctx.nexo), to_decl(a_[:, t]), sim)
+            flag_ == 0 || throw(EstimationError("missing_DiffuseKalmanSmootherH3_Z:: OccBin solver did not solve the model in period $t."))
+        end
+    end
+    sim = _occ_sim(o, "smoother")
+    P_out = PK = nothing
     # 2. real-time smoother
-    rt = _pkf_forward(ctx, Y, a_init, P_init; data_index=data_index, univariate=true, check_inf=false, first_period_occbin_update=fpou_s)
+    rt = _pkf_forward(ctx, Y, a_init, P_init; data_index=data_index, univariate=true, check_inf=false, first_period_occbin_update=fpou_s, want_PK=want_PK,
+                      diffuse=ldf)                                                 # (the diffuse periods ignore the constraints)
     rt_ok = rt.error_code == 0
     if rt_ok
-        alphahat, etahat, alphahat0, V, V0 = _univariate_backward(ctx, rt.a1, rt.P1, rt.v, rt.Fi, rt.Ki, rt.TT, rt.RR, data_index,
-                                                                  rt.ainit, rt.Pinit; want_V=want_V) |> x -> length(x) == 3 ? (x..., nothing, nothing) : x
+        alphahat, etahat, alphahat0, V, V0 = five(_univariate_backward(ctx, rt.a1, rt.P1, rt.v, rt.Fi, rt.Ki, rt.TT, rt.RR, data_index,
+                                                                       rt.ainit, rt.Pinit; want_V=want_V, diffuse=ldf))
         regime_history = rt.regimes[1:T+1]
-        ahat, aK = rt.a0, rt.aK
+        ahat, aK, PK = rt.a0, rt.aKk, rt.PKk
+        want_PK && (P_out = variance(rt.P1, rt.Pnext))
+        if redux
+            # DsgeSmoother.m, smoother_redux: simulated anew from each updated state, with the regimes of its period moved one period ahead and one iteration
+            aK = zeros(nk, n, T + nk)
+            kw1 = copy(sim); kw1[:maxit] = 1
+            for t in 1:T
+                flag_, r_ = _occ_solve(ob, zeros(nk, ctx.nexo), to_decl(rt.a0[:, t]), kw1; init_regime=[_shift_regime(rt.regimes[t])])
+                flag_ == 0 || throw(EstimationError("DsgeSmoother (smoother_redux): the simulation from the updated state of period $t failed"))
+                for j in 1:nk; aK[j, :, t+j] = r_.piecewise[j, order_var] .- ob.ys[order_var]; end
+            end
+        end
     else
         alphahat, etahat, alphahat0 = lin_alpha, lin_eta, lin_alpha0
         V, V0 = lin_V, lin_V0
         regime_history = OccRegime[base for _ in 1:T+1]
-        ahat, aK = la, la1
+        ahat, aK = la, zeros(nk, n, T + nk)
+        for t in 1:T
+            aK[1, :, t+1] = la1[:, t+1]
+            for j in 2:nk; aK[j, :, t+j] = T0 * aK[j-1, :, t+j-1]; end
+        end
+        want_PK && (P_out = variance(lP1, lPnext))
     end
+    P_rt = P_out
     realtime_regimes = copy(regime_history)
     regime_history0 = [copy(regime_history)]
-    sim = _occ_sim(o, "smoother")
     init_regime = copy(regime_history)
     function simulate_(eta, alpha0; maxit=nothing)
         shocks = vcat(Matrix(eta'), zeros(1, ctx.nexo))
@@ -1810,9 +2047,12 @@ function occbin_smoother(ob::Occbin, Y::AbstractMatrix, Q::AbstractMatrix, H::Ab
                 cond_converged = true
                 TT, RR, CC = matrices(outc)
                 alphahat, etahat, alphahat0 = c_alpha, c_eta, c_alpha0
-                if want_V           # DsgeSmoother again with the conditional smoother's regime matrices and the original initial state
-                    pa = _tv_forward(ctx, Y, a_init, P_init, data_index, TT, RR, CC)
-                    V, V0 = _univariate_backward(ctx, pa[2], pa[3], pa[4], pa[5], pa[6], TT, RR, data_index, a_init, P_init; want_V=true)[4:5]
+                if want_V || want_PK || nk > 1           # DsgeSmoother again with the conditional smoother's regime matrices and the original initial state
+                    pdf = diffuse_(TT, RR, CC)
+                    pa = _tv_forward(ctx, Y, a_init, P_init, data_index, TT, RR, CC; diffuse=pdf)
+                    check_forecasts(pa[1])
+                    want_PK && (P_out = variance(pa[3], pa[7]))
+                    want_V && ((V, V0) = _univariate_backward(ctx, pa[2], pa[3], pa[4], pa[5], pa[6], TT, RR, data_index, a_init, P_init; want_V=true, diffuse=pdf)[4:5])
                 end
                 regime_history = c_regimes
             end
@@ -1830,9 +2070,11 @@ function occbin_smoother(ob::Occbin, Y::AbstractMatrix, Q::AbstractMatrix, H::Ab
             TT, RR, CC = cur_TT
         end
         it += 1
-        _, a1_, P1_, v_, Fi_, Ki_ = _tv_forward(ctx, Y, a_init, P_init, data_index, TT, RR, CC)
-        alphahat, etahat, alphahat0, V, V0 = _univariate_backward(ctx, a1_, P1_, v_, Fi_, Ki_, TT, RR, data_index, a_init, P_init; want_V=want_V) |>
-            x -> length(x) == 3 ? (x..., nothing, nothing) : x
+        idf = diffuse_(TT, RR, CC)
+        af_, a1_, P1_, v_, Fi_, Ki_, Pn_ = _tv_forward(ctx, Y, a_init, P_init, data_index, TT, RR, CC; diffuse=idf)
+        check_forecasts(af_)
+        want_PK && (P_out = variance(P1_, Pn_))
+        alphahat, etahat, alphahat0, V, V0 = five(_univariate_backward(ctx, a1_, P1_, v_, Fi_, Ki_, TT, RR, data_index, a_init, P_init; want_V=want_V, diffuse=idf))
         push!(regime_history0, copy(regime_history))
         sto_TT = (TT, RR, CC)
         flag, out2 = simulate_(etahat, alphahat0)
@@ -1877,6 +2119,7 @@ function occbin_smoother(ob::Occbin, Y::AbstractMatrix, Q::AbstractMatrix, H::Ab
         warning_flag, error_flag = 322, 0
         alphahat, etahat, alphahat0 = sto.alphahat, sto.etahat, sto.alphahat0
         V, V0 = sto.V, sto.V0
+        P_out = P_rt
         final_regimes = realtime_regimes
         _, out = simulate_(etahat, alphahat0; maxit=1)            # the simulation of the realtime regimes (sto_realtime.opts_simul, one iteration)
         is_changed = false
@@ -1886,13 +2129,13 @@ function occbin_smoother(ob::Occbin, Y::AbstractMatrix, Q::AbstractMatrix, H::Ab
         final_regimes = regime_history0[end-1]
     end
     res = OccbinSmootherResult(smoothed=Matrix(to_decl(alphahat)'), shocks=Matrix(etahat'), updated=Matrix(to_decl(ahat)'),
-        filtered=Matrix(to_decl(aK[:, 2:T+1])'), smoothed0=to_decl(alphahat0), regime_history=final_regimes,
+        filtered=Matrix(to_decl(aK[1, :, 2:T+1])'), smoothed0=to_decl(alphahat0), regime_history=final_regimes,
         realtime_regime_history=realtime_regimes, linear_smoothed=Matrix(to_decl(lin_alpha)'), linear_shocks=Matrix(lin_eta'),
         error_flag=error_flag, warning_flag=warning_flag, iterations=it, regime_history_iter=regime_history0, ys=copy(ob.ys),
         piecewise_only=Bool(o["smoother.piecewise_only"]),
-        converged=converged, endo_names=copy(m.endo_names), exo_names=copy(m.exo_names))
+        converged=converged, endo_names=copy(m.endo_names), exo_names=copy(m.exo_names), order_var=order_var, aK=aK, PK=PK, P=P_out)
     if want_V
-        res.V, res.V0, res.lin_V, res.lin_V0, res.T0dr, res.order_var = V, V0, lin_V, lin_V0, T0, order_var
+        res.V, res.V0, res.lin_V, res.lin_V0, res.T0dr = V, V0, lin_V, lin_V0, T0
     end
     if out !== nothing
         res.piecewise = out.piecewise[1:end-1, :]

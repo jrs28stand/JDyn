@@ -133,8 +133,16 @@ function _pkf_context(est::Estimation, ob::Occbin, Q, Hm)
     for (i, k) in enumerate(mf)
         Z[i, k] = 1.0
     end
-    _PKFContext(ob, r, Z, Hm, Q, oc; kalman_tol=est.options["kalman_tol"],
-                rescale=est.options["rescale_prediction_error_covariance"])
+    ctx = _PKFContext(ob, r, Z, Hm, Q, oc; kalman_tol=est.options["kalman_tol"],
+                      rescale=est.options["rescale_prediction_error_covariance"])
+    _set_Qvec!(ctx, _occbin_Qvec(est, Q))
+end
+
+"heteroskedastic_filter: the covariance matrices of the shocks by period for the covariance matrix `Q` (get_Qvec_heteroskedastic_filter.m), else nothing."
+function _occbin_Qvec(est::Estimation, Q)
+    o = est.options
+    _est_flag(get(o, "heteroskedastic_filter", false)) || return nothing
+    heteroskedastic_qvec(Q, heteroskedastic_arrays(est.model, est.nobs, _first_period(o); first_date=get(o, "first_date", nothing))...)
 end
 
 "Initial prediction and covariance of the PKF (dsge_likelihood.m, lik_init 1 and 2)."
@@ -300,9 +308,8 @@ struct OccbinSmoothing
     options::Dict{String,Any}
 end
 
-# smoother options that need the regime-dependent variances, not implemented with OccBin (smoothed_state_uncertainty is: the piecewise
-# Kalman smoother's backward pass carries N_t)
-const _OCC_SMOOTHER_REFUSED = ("filter_covariance",)
+"heteroskedastic_filter: the covariance matrices of the shocks by period, for the sample of the smoother result `lin`."
+_smoother_Qvec(m::Model, lin) = heteroskedastic_qvec(lin.Sigma_e, heteroskedastic_arrays(m, size(lin.data, 1), lin.first_obs; first_date=get(lin.options, "first_date", nothing))...)
 
 """
 `smooth` for a model with occbin_constraints (Dynare's evaluate_smoother / dynare_estimation_1 with
@@ -311,27 +318,37 @@ smoother at the same parameters, or by the inversion filter with `smoother_inver
 """
 function _occbin_smooth(m::Model, @nospecialize(data), kw::Dict{String,Any})
     occbin, estimation = pop!(kw, "occbin", nothing), pop!(kw, "estimation", nothing)
-    for k in _OCC_SMOOTHER_REFUSED
-        _flag(get(kw, String(k), false)) && throw(SmootherError("$k is not implemented for the OccBin smoother"))
-    end
+    a0_given = pop!(kw, "occbin_initial_state", nothing)         # prior_posterior_statistics_core.m: the state of period 0 drawn for a posterior draw
     est = estimation
     occbin, live_obc = _split_obc_overrides(occbin)              # obc_* entries of the overrides (src/obc_filter.jl)
     oc = (est !== nothing && occbin === nothing && occbin_options(est) !== nothing) ? occbin_options(est) :
          occbin_filter_options(m, occbin; what="OccBin smoother")
     # before the linear smoother, which would stop first with too few shocks
     est === nothing && Bool(oc["smoother.inversion_filter"]) && !isempty(m.varobs) && _ivf_mapped_shocks(m, oc, m.Sigma_e, m.varobs)
+    # options_.occbin.smoother.linear_smoother = false: Dynare does not run it. Here it still prepares the data, the parameters and the options, but its
+    # results are not kept and a singular F cannot stop the run
+    no_linear = oc["smoother.status"] !== false && oc["smoother.linear_smoother"] === false
+    no_linear && (kw["use_univariate_smoother_if_singularity_is_detected"] = true)
     lin = _smooth_linear(m, data, merge(kw, Dict{String,Any}("estimation" => est)))
     oc["smoother.status"] === false && return lin                 # options_.occbin.smoother.status = false: DsgeSmoother alone
-    for (k, v) in (("filter_covariance", lin.FilteredVariablesKStepAheadVariances),)
-        v === nothing || throw(SmootherError("$k is not implemented for the OccBin smoother"))
-    end
     lin.loglinear && throw(SmootherError("loglinear is not available with OccBin (the piecewise-linear solution is in levels)"))
     _flag(get(lin.options, "prefilter", 0)) && throw(SmootherError("OccBin is incompatible with the prefilter option (initial_estimation_checks)"))
-    any(!iszero, lin.TrendCoeffs) && throw(SmootherError("observation_trends are not implemented for the OccBin smoother"))
-    lin.kalman_algo in (3, 4) && throw(SmootherError("the diffuse filter is not implemented for the OccBin smoother"))
+    lo = lin.options
+    want_V = lin.State_uncertainty !== nothing
+    diffuse = lin.kalman_algo in (3, 4)
+    lik_init = diffuse ? 3 : Int(get(lo, "lik_init", 1))
     fsa = lin.filter_step_ahead
-    (isempty(fsa) || fsa == [1]) || throw(SmootherError("filter_step_ahead beyond 1 is not implemented for the OccBin smoother"))
-    lik_init = Int(get(lin.options, "lik_init", 1))
+    want_PK = _flag(_unwrap1(get(lo, "filter_covariance", false)))
+    het = _flag(_unwrap1(get(lo, "heteroskedastic_filter", false)))
+    redux = _flag(_unwrap1(get(lo, "smoother_redux", false)))
+    if Bool(oc["smoother.inversion_filter"])
+        for (on, what) in ((any(!iszero, lin.TrendCoeffs), "observation_trends"), (het, "heteroskedastic_filter"), (diffuse, "the diffuse filter"))
+            on && throw(SmootherError("$what with smoother_inversion_filter: the inversion filter has no such version (Dynare 7.2 would ignore it)"))
+        end
+        off = String[k for (k, on) in (("filter_step_ahead", !isempty(fsa) && fsa != [1]), ("filter_covariance", want_PK), ("smoothed_state_uncertainty", want_V)) if on]
+        isempty(off) || warn_once(m, "smoother_inversion_filter: the inversion filter does not support $(join(off, ", ")): switched off, as in Dynare")
+        want_V = want_PK = false
+    end
     qz = (est !== nothing && lik_init == est.options["lik_init"]) ? est.options["qz_criterium"] :
          _select_qz(m, lik_init, get(lin.options, "qz_criterium", nothing))
     ob = Occbin(m; params=lin.params, qz_criterium=qz)
@@ -339,7 +356,6 @@ function _occbin_smooth(m::Model, @nospecialize(data), kw::Dict{String,Any})
         throw(SmootherError("the steady state of the reference regime differs from the linear smoother's (occbin_X_bind parameters set?)"))
     n, T = m.n_endo, size(lin.data, 1)
     obs = lin.obs_index
-    want_V = lin.State_uncertainty !== nothing
     sim = est === nothing ? nothing : obc_settings(est).sim
     if est === nothing
         nat = _sim_native(m)
@@ -383,24 +399,32 @@ function _occbin_smooth(m::Model, @nospecialize(data), kw::Dict{String,Any})
         end
         sm = occbin_smoother(ob, permutedims(lin.data), lin.Sigma_e, lin.me_cov, obs, oc; lik_init=lik_init, qz_criterium=qz,
                              Harvey_scale_factor=Float64(something(get(lin.options, "Harvey_scale_factor", nothing), 10.0)), kalman_tol=ktol, want_V=want_V,
-                             initial_state=a0)
+                             initial_state=something(a0_given, Some(a0)), Qvec=het ? _smoother_Qvec(m, lin) : nothing, nk=isempty(fsa) ? 1 : maximum(fsa),
+                             want_PK=want_PK, redux=redux, diffuse_kalman_tol=Float64(something(get(lo, "diffuse_kalman_tol", nothing), 1e-6)))
     end
     res = deepcopy(lin)
-    res.occbin = OccbinSmoothing(sm, lin, oc)
+    res.occbin = OccbinSmoothing(sm, no_linear ? nothing : lin, oc)
     sm.error_flag == 0 || return res              # Dynare writes nothing to oo_ (store_smoother_results is skipped)
     res.State_uncertainty = res.Init_State_uncertainty = nothing
+    res.Variance = res.FilteredVariablesKStepAhead = res.FilteredVariablesKStepAheadVariances = res.FilteredVariablesShockDecomposition = nothing
+    # smoother_redux: Dynare filters the observed and predetermined variables only; the reconstruction leaves the others at zero in period 0 and in the covariances
+    keep = trues(n)                                               # decision-rule order
+    if redux && !sm.inversion_filter && !isempty(sm.order_var)
+        _, _, cnt = dr_ordering(m.lead_lag_incidence)
+        keep = falses(n)
+        keep[union(invperm(sm.order_var)[collect(Int, obs)], cnt.nstatic+1:cnt.nstatic+cnt.npred+cnt.nboth)] .= true
+        for i in sm.order_var[.!keep]; sm.smoothed0[i] = 0.0; end
+        for A in (sm.P, sm.PK)
+            A === nothing && continue
+            nd = ndims(A) - 2                                     # the variables are in the dimensions nd and nd + 1
+            for j in findall(!, keep); selectdim(A, nd, j) .= 0.0; selectdim(A, nd + 1, j) .= 0.0; end
+        end
+    end
     if want_V && sm.V !== nothing
         # the uncertainty of the OccBin smoother's last backward pass, in decision-rule order; with smoother_redux that of the restricted
         # state space (observed and predetermined variables) embedded in zeros (port of pydyn's _smooth_occbin)
         ov = sm.order_var
-        _, _, cnt = dr_ordering(m.lead_lag_incidence)
-        keepm = trues(n, n)
-        if _flag(_unwrap1(get(lin.options, "smoother_redux", false)))
-            inv = invperm(ov)
-            keep = falses(n)
-            keep[union(inv[collect(Int, obs)], cnt.nstatic+1:cnt.nstatic+cnt.npred+cnt.nboth)] .= true
-            keepm = keep .& keep'
-        end
+        keepm = keep .& keep'
         Vd = zeros(n, n, T)
         for t in 1:T
             Vd[ov, ov, t] = sm.V[t] .* keepm
@@ -412,11 +436,12 @@ function _occbin_smooth(m::Model, @nospecialize(data), kw::Dict{String,Any})
     nm = m.endo_names
     cols(M, names) = Dict{String,Vector{Float64}}(v => M[:, i] for (i, v) in enumerate(names))
     ys = ob.ys
+    level = repeat(ys', T) .+ hcat([lin.Trend[v] for v in nm]...)                        # the filter ran on the data without observation_trends
     res.smoothed, res.shocks, res.init_state = sm.smoothed, sm.shocks, sm.smoothed0
-    res.SmoothedVariables = cols(sm.smoothed .+ ys', nm)
+    res.SmoothedVariables = cols(sm.smoothed .+ level, nm)
     res.SmoothedShocks = cols(sm.shocks, m.exo_names)
     res.updated = sm.updated
-    res.UpdatedVariables = cols(sm.updated .+ ys', nm)
+    res.UpdatedVariables = cols(sm.updated .+ level, nm)
     res.Init_State = Dict{String,Float64}(v => sm.smoothed0[i] + ys[i] for (i, v) in enumerate(nm))
     res.Init_State_Vector = sm.smoothed0 .+ ys
     eps = lin.data .- sm.smoothed[:, obs]
@@ -427,12 +452,23 @@ function _occbin_smooth(m::Model, @nospecialize(data), kw::Dict{String,Any})
         res.FilteredVariablesKStepAhead = nothing
         res.filter_step_ahead = Int[]
     else
-        res.FilteredVariables = cols(sm.filtered .+ ys', nm)
-        if fsa == [1]
-            k = zeros(1, n, T + 1)
-            k[1, :, 2:T+1] = permutedims(sm.filtered .+ ys')
-            k[1, :, 1] = ys
-            res.FilteredVariablesKStepAhead = k
+        step = lin.TrendCoeffs
+        res.FilteredVariables = cols(sm.filtered .+ level .+ step', nm)
+        if sm.aK !== nothing && (!isempty(fsa) || want_PK)
+            inv = invperm(sm.order_var)
+            if !isempty(fsa)                                      # store_smoother_results.m, as for the linear smoother
+                aKd = sm.aK[:, inv, :]
+                kstep = aKd[fsa, :, :] .+ reshape(ys, 1, n, 1)
+                for (j, k) in enumerate(fsa), i in obs
+                    hi = size(kstep, 3) - (maximum(fsa) - k)
+                    kstep[j, i, k+1:hi] .+= view(lin.Trend[nm[i]], :) .+ k * step[i]
+                end
+                res.FilteredVariablesKStepAhead = kstep
+            end
+            if want_PK && sm.P !== nothing
+                res.Variance = sm.P[inv, inv, :]
+                isempty(fsa) || sm.PK === nothing || (res.FilteredVariablesKStepAheadVariances = sm.PK[fsa, inv, inv, :])
+            end
         end
     end
     res
@@ -527,8 +563,12 @@ function _store_occbin_smoother!(oo::MStruct, m::Model, res::SmootherResult; con
     if !sm.inversion_filter
         S.warning_flag = Float64(sm.warning_flag)
         S.realtime_regime_history = _regime_history_cell(sm.realtime_regime_history)
+        if !isempty(sm.regime_history_iter)                       # one row an iteration
+            rows = [_regime_history_cell(h).items for h in sm.regime_history_iter]
+            S.regime_history_iter = Cell(Any[rows[i][t] for t in eachindex(rows[1]) for i in eachindex(rows)], (length(rows), length(rows[1])))
+        end
     end
-    if sm.error_flag == 0
+    if sm.error_flag == 0 && res.occbin.options["smoother.store_results"] !== false
         tmp = MStruct()
         r2 = deepcopy(res); r2.occbin = nothing
         _store_smoother_results!(tmp, m, r2)
@@ -541,8 +581,8 @@ function _store_occbin_smoother!(oo::MStruct, m::Model, res::SmootherResult; con
         S.SteadyState = _col(sm.ys)
         if !sm.inversion_filter
             S.epsilonhat = Matrix(res.measurement_errors')
-            S.trend_coeff = zeros(length(res.varobs), 1)
-            S.aK = _occbin_aK(sm.filtered, ov)
+            S.trend_coeff = _col(res.TrendCoeffs[res.obs_index])
+            S.aK = sm.aK === nothing ? _occbin_aK(sm.filtered, ov) : sm.aK
             sm.TT === nothing || (S.T0 = cat([T[ov, ov] for T in sm.TT]...; dims=3); S.R0 = cat([R[ov, :] for R in sm.RR]...; dims=3);
                                   S.C0 = hcat([C[ov] for C in sm.CC]...))
             if sm.piecewise !== nothing
@@ -567,16 +607,11 @@ function _store_occbin_smoother!(oo::MStruct, m::Model, res::SmootherResult; con
         L.T0 = lin.G[ov, ov]
         L.R0 = lin.H[ov, :]
         # DsgeSmoother's other outputs: the measurement errors (Y - Z*alphahat; rounding noise without measurement errors), the
-        # trend coefficients (none with OccBin), the one-step-ahead filtered states aK (1 x n x T+1, decision-rule order, deviations,
-        # aK(1,:,1) = 0) and the smoothed initial state alphahat0
+        # trend coefficients, the filtered states aK (nk x n x T+nk, decision-rule order, deviations, aK(1,:,1) = 0) and the smoothed initial state alphahat0
         obs = lin.obs_index
         L.epsilonhat = isempty(lin.measurement_errors) ? Matrix((lin.data .- lin.smoothed[:, obs])') : Matrix(lin.measurement_errors')
-        L.trend_coeff = zeros(length(lin.varobs), 1)
-        if !isempty(lin.FilteredVariables)
-            ysl = lin.SteadyState
-            F = hcat([lin.FilteredVariables[v] .- ysl[i] for (i, v) in enumerate(lin.endo_names)]...)
-            L.aK = _occbin_aK(F, ov)
-        end
+        L.trend_coeff = _col(lin.TrendCoeffs[obs])
+        isempty(lin.filtered_dev) || (L.aK = lin.filtered_dev[:, ov, :])
         isempty(lin.init_state) || (L.alphahat0 = _col(lin.init_state[ov]))
         lin.Init_State_uncertainty === nothing || (L.state_uncertainty0 = lin.Init_State_uncertainty[ov, ov])      # smoothed_state_uncertainty (decision-rule order)
         occ.linear_smoother = L
