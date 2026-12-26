@@ -232,8 +232,8 @@ varobs r y $(names("o")); estimated_params; rho, beta_pdf, 0.985, 0.004; end;
     # a tighter start is another model of the start: for both filters the numbers change; its extreme is a start at the steady state
     for (f, n) in (("particle", (obc_pf_particles=500, obc_pf_initial_scale=0.0)), ("enkf", (obc_enkf_members=200, obc_enkf_initial_scale=0.0)))
         e = est(; obc_filter=f, obc_method="news", obc_order=1, n...)
-        P0 = JDyn._sim_problem(e, e.x0)[1].P0s
-        @test iszero(P0) && isfinite(JDyn.log_likelihood(e, e.x0))
+        tr = JDyn._sim_problem(e, e.x0)[1]
+        @test iszero(JDyn.sf_initial(tr, JDyn.FilterDraws(4, :random, false, 0))) && isfinite(JDyn.log_likelihood(e, e.x0))
     end
     @test occursin("initial_scale", errmsg(() -> run_(; obc_pf_initial_scale=2)))
 end
@@ -267,4 +267,27 @@ end
     r = [-pf(tr, rows, Y, H; particles=50, seed=k, guided_start=true).LIK - L for k in 0:199]
     println("  50 particles against the exact value: mean ", round(mean(r); digits=3), ", sd ", round(std(r); digits=3))
     @test std(r) < 0.25 && abs(mean(exp.(r)) - 1) < 4 * std(exp.(r)) / sqrt(200)
+end
+
+# The start of the sample against pydyn, given the same normal draws (make_start_refs.py): orders 1 and 2, both formulations, samples that begin at the bound, two empty
+# periods before the first data, and a narrower start
+@testset "particle filter: the guided start equals pydyn's" begin
+    R = matread(joinpath(FDIR, "pf_start_nkm.mat"))
+    for (tag, r) in R
+        t0, gap = Int(r["t0"]), Int(r["gap"])
+        D = NKMDATA[t0+1:t0+8, :]
+        D[1:gap, :] .= NaN
+        e, th = nkm_est(8; data=D, obc_filter="particle", obc_method="news", obc_order=Int(r["order"]), obc_formulation=r["form"], obc_pf_initial_scale=Float64(r["scale"]))
+        tr, Y, H, _, _ = JDyn._sim_problem(e, th)
+        tr.burnin = Int(r["nburn"])
+        b = r["burnin"]
+        b = ndims(b) == 2 ? reshape(b, size(b)..., 1) : b
+        d = JDyn.InjectedDraws(N=size(r["initial"], 2), initial=Matrix{Float64}(r["initial"]), burnin=Dict(t - 1 => Matrix{Float64}(b[:, :, t]) for t in 1:size(b, 3)))
+        total = size(r["X"], 1)-length(e.model.endo_names)+1:size(r["X"], 1)          # (the other blocks are in decision-rule order in pydyn)
+        @test JDyn.sf_initial(tr, d)[total, :] ≈ r["plain"][total, :] atol = 1e-10
+        X, lw, tot = JDyn._opf_guided_start(tr, d, Matrix{Float64}(Y), H, JDyn.sf_obs_rows(tr, e.obs_decl), 0.05)
+        @test X[total, :] ≈ r["X"][total, :] atol = 1e-8
+        @test lw ≈ vec(r["lw"]) atol = 1e-6
+        @test tot ≈ r["total"] atol = 1e-6
+    end
 end

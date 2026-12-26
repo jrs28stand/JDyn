@@ -38,7 +38,7 @@ Keywords take precedence over `occbin=Dict(...)` entries, which take precedence 
 | `burnin` | 0 | Constrained periods simulated before the sample. |
 | `max_failures` | 0.05 | Largest share of draws without a solution in one period before the point is rejected. |
 | `threads` | 1 | JDyn only. The numbers do not depend on it. Start Julia with `-t`. |
-| `guided_start` | on | Order 1: the particles for the period before the sample are chosen with the first period's data in view (below). |
+| `guided_start` | on | The particles for the period before the sample are chosen with the first period's data in view (below). |
 | `initial_scale` | 1 | Standard deviations of the starting distribution, relative to the unconditional one (0 to 1). A smaller value changes the model's assumption about the start, and so the likelihood; use it when many starting points have no solution. |
 
 Missing data are `NaN`: only observed rows are used, and an empty period adds nothing to the likelihood.
@@ -68,12 +68,17 @@ cannot settle are skipped without the complete regime search.
 **Start of the sample (25 December 2026).** The unconditional distribution of persistent states is many times wider than one period's shocks. With
 many observed series, hardly any draw from it is near the first period's data, and that period's likelihood came out far too low: by 25 log points
 with 8,000 particles in a model with 21 states near a unit root and 12 observed series, almost independently of the number of particles, while all later
-periods were right and `r.ess` showed nothing. At order 1 the starting draws now come from the distribution given the first period's data (and a share
-`defensive` from the unconditional one), with importance weights, so the estimate stays unbiased. This distribution is a mixture over how long the bound
-binds from the first period on: 0, 1, 2, ... periods, each a linear model. (pydyn's idea. With the model without the bound alone, a sample that begins at
-the bound gave a standard deviation of 2.5 with 100 particles on the NKM example; the mixture gives 0.04.) The same model, log
-likelihood minus the exact value without a bound: standard deviation 1.45 with 250 particles, 0.75 with 1,000, no run off by more than 3.1 (28 runs). At order 2, or
-with `burnin`, the start is as before: with many observed series and persistent states, do not trust the level of the likelihood there.
+periods were right and `r.ess` showed nothing. The starting draws now come from the distribution given the first period's data (and a share `defensive` from the
+unconditional one), with importance weights, so the estimate stays unbiased. This distribution is a mixture over how long the bound binds from the first period on:
+0, 1, 2, ... periods, each a linear model, with less weight for lengths that are not the model's own answer. It works at orders 1 and 2, with periods without data
+before the first observation, and is a port of pydyn's `obc_pf._guided_start` (equal to it given the same draws). With the model without the bound alone, a sample that
+begins at the bound gave a standard deviation of 2.5 with 100 particles on the NKM example; the mixture gives 0.04. At order 2 the parameter recovery study measured
+a spread of 4.3 before and 1.1 after on its medium model (1,000 particles, in pydyn).
+
+- **Not with `burnin`:** starting periods with the bound keep the plain start. With many observed series and persistent states, do not trust the level of the
+  likelihood there.
+- **Still open:** a single series that begins later than the others can have too low a likelihood in its first period with data.
+- **`initial_scale`** scales the whole start: 0 means that every particle starts at the steady state (order 2: at the mean).
 
 **Choice of the proposal (25 December 2026).** The ancestor of a particle and the component of its proposal are drawn separately. Both used to come from
 one evenly spaced sweep. When all particles have about the same weight, that sweep hits each of them at the same place, so all took the same component, and

@@ -175,8 +175,7 @@ function _sim_problem(est::Estimation, theta::AbstractVector)
         _sim_stationary(ob.P) || throw(_SimReject(_SIM_NO_UNIT_ROOT))
         o = est.options
         P0 = lyapunov_symm(ob.P, ob.Q * Q * ob.Q'; qz_criterium=o["qz_criterium"], complex_threshold=o["lyapunov_complex_threshold"])[1]
-        P0 = P0 .* s.enkf.initial_scale^2
-        trans = OccbinTransition(ob, _occ_sim(occbin_options(est), "likelihood"), P0, Q, est.state_var; burnin=s.enkf.burnin)
+        trans = OccbinTransition(ob, _occ_sim(occbin_options(est), "likelihood"), P0, Q, est.state_var; burnin=s.enkf.burnin, initial_scale=s.enkf.initial_scale)
         ob_t = ob
     end
     trans, _occbin_observations(est, ob_t), Hm, Q, Vector{Float64}(ob_t.ys)

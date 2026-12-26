@@ -66,12 +66,12 @@ likelihood. The defaults of existing runs are unchanged.
 | `rotation` | off | Random rotation of the square-root update. pydyn: no clear gain. |
 | `unbiased` | off | Ghurye-Olkin density. pydyn: no gain found. |
 | `burnin` | 0 | OBC models: extra constrained periods before the sample. |
+| `guided_start` | on | OBC models with `density='importance'`: the first period's density from members chosen with its data in view (below). |
 | `initial_scale` | 1 | OBC models: standard deviations of the starting distribution, relative to the unconditional one (0 to 1). With states near a unit root many starting members may have no solution under the bound, and the point is rejected; a smaller value avoids that. It changes the model's assumption about the start, and so the likelihood. |
 | `density` | `gaussian` | `importance` needs measurement error on every series (four search steps). pydyn, small NK model at order 2 with the bound: rms error of likelihood differences 0.7-0.9 against 5.4-5.6 for `gaussian`. For final results use the particle filter. |
 | `threads` | 1 | JDyn only. The numbers do not depend on it. With 400 members on 2 cores, 2 threads were slower than 1. |
 
-**Start of the sample with `importance` (26 December 2026).** At order 1 with one constraint, the first period's density comes from starting members chosen with that
-period's data in view, with weights (`docs/OBC_PARTICLE.md`, "Start of the sample"). With many observed series and persistent states it was far too low before.
+**Start of the sample with `importance` (26 December 2026).** The first period's density comes from members of its own, chosen with that period's data in view, with weights (`docs/OBC_PARTICLE.md`, "Start of the sample"). With many observed series and persistent states it was far too low before.
 
 **Why `gaussian` is the default (settled 23 December 2026).** Near a bound `importance` is usually more accurate. Rms error of
 likelihood differences, three data sets each, 1% measurement error (measured in pydyn, `gaussian` against `importance`): nk 1.7-2.2

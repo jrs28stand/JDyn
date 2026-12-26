@@ -925,92 +925,208 @@ function draws_particle(d::FilterDraws, t, k, dof)
 end
 draws_particle(d::InjectedDraws, t, k, dof) = (d.pf[t]..., nothing)
 
-"""
-    _opf_guided_start(trans, d, y, H, rows, B, defensive) -> (X, log weights, log of their sum) or nothing
+# The normals of `sf_initial` moved to their distribution given the first observations (`_opf_guided_start`)
+struct _StartDraws{D<:SFDraws} <: SFDraws
+    N::Int
+    draws::D
+    S0::Matrix{Float64}
+    S::Vector{Matrix{Float64}}
+    W::Matrix{Float64}
+end
+draws_initial(d::_StartDraws, dim) = draws_initial(d.draws, dim) .+ d.S0' * d.W
+draws_burnin(d::_StartDraws, t, nx) = draws_burnin(d.draws, t, nx) .+ d.S[t+1]' * d.W
 
-Particles for the period before the sample, chosen with the first period's observations in view (order 1). The unconditional distribution of persistent
-states is many times wider than one period's shocks, so that with several observed series hardly any draw from it is near the data, and the
-likelihood of the first period, a mean over these few, comes out far too low whatever the number of particles. The draws come from a mixture. With the
-bound binding for 0, 1, 2, ... periods from the first one the model is linear, and the start given the first observations is normal; each length counts
-by how well it explains these observations and by how probable the length is at its own solution (`_opf_spell_check`). The share `defensive` comes from the
-unconditional distribution. The weights are the ratio of the unconditional density to the mixture's, so the estimate stays unbiased; without a bound it is
-exact. (The mixture over the length of the first spell is pydyn's remedy: with the model without the bound alone, the estimate is very noisy when the
-sample begins at the bound.) `nothing` (the plain start): order 2, starting periods with the bound, or nothing observed in the first period.
+# longest spell at the bound and largest number of spells in the proposal of the start; components with a smaller share are left out
+const _START_SPELLS, _START_COUNT, _START_SMALL = 60, 8, 0.002
+const _START_PAIRS = (1, 2, 3, 4, 6, 8, 12, 16, 24, 32)
+
 """
-function _opf_guided_start(trans::NewsTransition, d, y::Vector{Float64}, H::Matrix{Float64}, rows::Vector{Int}, Sigma::Matrix{Float64}, B::Matrix{Float64},
-                           defensive::Float64)
+First-order rules of the observables `r` (declaration indices) in the first period with data, as functions of the variables of the period before (deviations from their
+mean `m`) and of the shocks: `(c, Zy (p, n), Zu (p, n_exo), effect of the bound)`. The first is the model without the bound; the others have the bound binding from this
+period on for k periods, where the model is linear too: the wedges of those periods solve q_S + M_SS w_S = 0 and the others are zero. Several constraints: each of them
+alone, and every pair for the lengths `_START_PAIRS`. `effect`: `(a, Ay, Au)`, the bound's part of the rule. `cov`: covariance of the state variables (for the products
+of the states at order 2).
+"""
+function _start_rules(tr::NewsTransition, r::Vector{Int}, cov::Matrix{Float64}, m::Vector{Float64})
+    h = tr.h
+    n, nk2 = h.n, h.order == 2 ? h.ns^2 : 0
+    Fy = zeros(n, n)
+    Fy[:, h.sv] = h.ghx
+    c, Zy, Zu = m[r], Fy[r, :], h.ghu[r, :]
+    p = length(r)
+    out = [(c=c, Zy=Zy, Zu=Zu, a=zeros(p), Ay=zeros(p, n), Au=zeros(p, h.nx))]
+    # the gaps q0 + Gy y + Gk vec(products of the states) of the wedge equations (as in `_OpfModel`), equation and wedge of constraint block b in period t
+    if h isa ObcHORegime
+        rg = h.rg
+        T, of, M = h.T, rg.jb, rg.R
+        rr = [(b - 1) * h.N + t for b in 1:h.nb for t in 1:T]
+        Gy, Gk, q0 = h.Gall[rr, 1:n], h.Gall[rr, n+1:n+nk2], h.c0all[rr]
+        for b in 1:h.nb, t in 1:T; q0[(b-1)*T+t] += rg.alt_rows[b, end]; end
+        first_ = [(b - 1) * T + 1 for b in 1:h.nb]
+        lag, aJ = rg.alt_rows[:, 1:n], rg.alt_rows[:, 3n+1:3n+h.nx]
+        eqn = (b, t) -> (b - 1) * T + t
+    else
+        T, of, M = h.nT ÷ h.nc, collect(1:h.nc), h.sys.M
+        Gy, Gk, q0 = h.Q1, h.order == 2 ? h.Qw : zeros(h.NR, 0), copy(h.qc)
+        first_ = h.rows[1, :]
+        lag, aJ = h.aC, h.aJ
+        eqn = (b, t) -> h.rows[t, b]
+    end
+    V0 = _engine_V0(h)[r, :]
+    q0 .+= Gy * m
+    nk2 > 0 && (q0 .+= Gk * vec(cov))
+    Qy, Qu = Gy * Fy, Gy * h.ghu
+    q0[first_] .+= lag * m
+    Qy[first_, :] .+= lag
+    Qu[first_, :] .+= aJ
+    top = min(T, _START_SPELLS)
+    spells = [Dict(j => k) for j in 1:h.nc for k in 1:top]
+    append!(spells, [Dict(a => i, b => k) for a in 1:h.nc for b in a+1:h.nc for i in _START_PAIRS for k in _START_PAIRS if max(i, k) <= top])
+    for spell in spells
+        S = [(b - 1) * T + t for (b, j) in enumerate(of) if haskey(spell, j) for t in 1:spell[j]]
+        E = [eqn(b, t) for (b, j) in enumerate(of) if haskey(spell, j) for t in 1:spell[j]]
+        F = lu(M[S, S]; check=false)
+        issuccess(F) || continue
+        K = -(V0[:, S] / F)                                     # effect of the gaps on the observables
+        a, Ay, Au = K * q0[E], K * Qy[E, :], K * Qu[E, :]
+        all(isfinite, a) && all(isfinite, Ay) && all(isfinite, Au) && push!(out, (c=c .+ a, Zy=Zy .+ Ay, Zu=Zu .+ Au, a=a, Ay=Ay, Au=Au))
+    end
+    out
+end
+
+"The mean of the start (all variables, deviations from the deterministic steady state)."
+function _start_mean(tr::NewsTransition)
+    h = tr.h
+    h.order == 2 || return zeros(h.n)
+    c2 = 0.5 .* (h.ghxx * vec(tr.P0s) .+ h.ghuu * vec(h.Sigma)) .+ h.cst2
+    h.ns == 0 ? c2 : c2 .+ h.ghx * ((I - h.ghx[h.sv, :]) \ c2[h.sv])
+end
+
+"""
+    _opf_guided_start(trans, draws, Y, H, rows, defensive; threads=1) -> (X, log weights, log of their sum) or nothing
+
+Particles for the period before the sample, chosen with the first observations in view (pydyn's `obc_pf._guided_start`). The unconditional distribution of persistent
+states is many times wider than one period's shocks, so that with several observed series hardly any draw from it is near the data, and the likelihood of the first period,
+a mean over these few, comes out far too low whatever the number of particles.
+
+`sf_initial` makes a particle from independent standard normals xi: the first-order states one or (order 2) `burnin` periods earlier and the shocks since. In a linear
+model of the first period with data, y = c + C xi + noise, noise ~ N(0, V). So p(xi | y) is normal, and p(xi | y) / p(xi) = N(y; c + C xi, V) / N(y; c, C C' + V) by Bayes'
+rule: only the p predicted observables matter, however long xi is. The model without the bound is one such model. If the sample starts at the bound it points to the wrong
+states, so there is one linear model for each length of the spell in that period (`_start_rules`). Their shares are the evidence of each, times a penalty where the
+solution at the model's best point is not the one with that spell. A share `defensive` comes from p(xi) itself, and the weights are p(xi) over the density of the whole
+mixture: exact whatever the shares and the quality of the linear models. `nothing` (the plain start): a burn-in with the bound, nothing observed, no state variables.
+"""
+function _opf_guided_start(trans::NewsTransition, draws::SFDraws, Y::Matrix{Float64}, H::Matrix{Float64}, rows::Vector{Int}, defensive::Float64; threads::Int=1)
     h = trans.h
-    o = findall(isfinite, y)
-    (h.order == 1 && trans.obc_burnin == 0 && !isempty(o)) || return nothing
-    n, ns, nx, N = h.n, h.ns, h.nx, d.N
-    # y0 = A xi, xi standard normal
-    A = hcat(h.ghx * _sf_sym_root(trans.P0s), h.ghu * _sf_sym_root(Sigma))
-    # observables and gaps of the first period's path without the bound: c + C xi + G z, z the first period's shocks
-    m = _OpfModel(trans, rows[o], B)
-    C, G = m.A * vcat(A, zeros(n, ns + nx), A)[m.ia, :], m.FL0
-    nd = clamp(round(Int, defensive * N), 1, N - 1)                    # the first nd draws: the unconditional distribution
-    parts = _opf_spells(m, C, G, y[o], H[o, o])
-    isempty(parts) && return nothing
-    # draws per length: in proportion, rounded; the mixture's density uses the shares as drawn
-    lq = [q.lq for q in parts]
-    share = exp.(lq .- maximum(lq))
+    t1 = findfirst(t -> any(isfinite, view(Y, :, t)), axes(Y, 2))
+    (t1 === nothing || trans.obc_burnin > 0 || h.ns == 0) && return nothing
+    n, N, sv, gap = h.n, draws.N, h.sv, t1 - 1                                   # gap: periods without data before the first observation
+    o = findall(isfinite, view(Y, :, t1))
+    p, y, Ho = length(o), Y[o, t1], H[o, o]
+    first_, scale = h.order == 2 ? max(trans.burnin, 1) : 1, trans.initial_scale
+    root = _sf_sym_root(h.Sigma)
+    m, r = _start_mean(trans), rows[o] .- (trans.blocks - 1) * n
+    gu = h.ghu * root
+    # covariance of all variables in the period before the first data, and the part of it that later shocks add (periods without data)
+    cov, late = scale^2 .* (h.ghx * trans.P0s * h.ghx' .+ gu * gu'), zeros(n, n)
+    for _ in 1:gap
+        cov, late = h.ghx * cov[sv, sv] * h.ghx' .+ gu * gu', h.ghx * late[sv, sv] * h.ghx' .+ gu * gu'
+    end
+    now = h.ghxs * cov[sv, sv] * h.ghxs' .+ h.SigS
+    rules = _start_rules(trans, r, now, m)
+    K = length(rules)
+    X, U, ev, bounds, noise, Vs, es = zeros(sf_dim(trans), K), zeros(h.nx, K), zeros(K), zeros(p, K), Matrix{Float64}[], Matrix{Float64}[], Vector{Float64}[]
+    for (i, q) in enumerate(rules)
+        Zr = q.Zu * root
+        V = Ho .+ Zr * Zr'
+        e, S = y .- q.c, Symmetric(q.Zy * cov * q.Zy' .+ V)
+        F = cholesky(S; check=false)
+        issuccess(F) || return nothing
+        g = F \ e
+        dy, u = cov * (q.Zy' * g), h.Sigma * (q.Zu' * g)                          # best point: last period's variables, shocks
+        ev[i] = -0.5 * (dot(e, g) + logdet(F))
+        bounds[:, i] = q.a .+ q.Ay * dy .+ q.Au * u
+        push!(noise, V); push!(Vs, V .+ q.Zy * late * q.Zy'); push!(es, e)
+        X[1:n, i] = dy
+        h.order == 2 && (X[n+1:2n, i] = m)
+        X[end-n+1:end, i] = m .+ dy
+        U[:, i] = u
+    end
+    # is the bound's effect at the best point the one of this spell?
+    if K > 1
+        Xn, _, failed = sf_step(trans, X, U; threads=threads)
+        orow = (trans.blocks - 2) * n
+        for i in 1:K
+            d = Xn[orow.+r, i] .- bounds[:, i]
+            ev[i] = failed[i] || !all(isfinite, d) ? -Inf : ev[i] - 0.5 * dot(d, Symmetric(noise[i]) \ d)
+        end
+        any(isfinite, ev) || (ev[1] = 0.0)
+    end
+    share = exp.(ev .- maximum(ev))
     share ./= sum(share)
-    ends = round.(Int, cumsum(share) .* (N - nd))
-    ends[end] = N - nd
-    counts = diff(vcat(0, ends))
-    z = vcat(draws_initial(d, ns), draws_burnin(d, 0, nx))
-    xi = copy(z)
-    lo = nd
-    for (q, c) in zip(parts, counts)
-        c > 0 && (xi[:, lo+1:lo+c] = q.m .+ q.M.U \ z[:, lo+1:lo+c])
-        lo += c
+    keep = sort(sortperm(-share; alg=MergeSort)[1:min(K, _START_COUNT)])
+    keep = [i for i in keep if share[i] > _START_SMALL]
+    share = share[keep] ./ sum(share[keep])
+    K = length(keep)
+    # C xi of every component, whitened (V = 1), period by period: S0 for the states at the beginning, S[t] for the shocks of period t
+    D, S, E = zeros(K * p, n), Vector{Matrix{Float64}}(undef, first_), Vector{Float64}[]
+    for (i, q) in enumerate(keep)
+        Li = inv(cholesky(Symmetric(Vs[q])).L)
+        D[(i-1)*p+1:i*p, :] = scale .* (Li * rules[q].Zy)
+        push!(E, Li * es[q])
     end
-    # log densities relative to (2 pi)^(-dim/2)
-    base = [-sum(abs2, view(xi, :, i)) / 2 for i in 1:N]
-    mix = log(nd / N) .+ base
-    for (q, c) in zip(parts, counts)
-        c > 0 || continue
-        u, ld = q.M.U * (xi .- q.m), logdet(q.M) / 2 + log(c / N)
-        for i in 1:N; mix[i] = _sf_logaddexp(mix[i], ld - sum(abs2, view(u, :, i)) / 2); end
+    for _ in 1:gap
+        D2 = zeros(K * p, n)
+        D2[:, sv] = D * h.ghx
+        D = D2
     end
-    lw = base .- mix .- log(N)
+    S[first_] = D * gu
+    Ds = D * h.ghx
+    Gr = h.ghus * root
+    for t in first_-1:-1:1
+        S[t] = Ds * Gr
+        Ds = Ds * h.ghxs
+    end
+    S0 = Ds * _sf_sym_root(trans.P0s)
+    cross = S0 * S0'
+    fit = S0 * draws_initial(draws, h.ns)
+    for t in 1:first_
+        mul!(cross, S[t], S[t]', 1.0, 1.0)
+        mul!(fit, S[t], draws_burnin(draws, t - 1, h.nx), 1.0, 1.0)
+    end
+    # which particle comes from which component: fixed numbers, the unconditional distribution first
+    own = clamp(round(Int, defensive * N), 1, N - 1)
+    ends = own .+ vcat(0, round.(Int, cumsum(share) .* (N - own)))
+    ends[end] = N
+    W, half = zeros(K * p, N), zeros(K)                                          # half: log normalising constants of the density ratios
+    for i in 1:K
+        a, j = (i-1)*p+1:i*p, ends[i]+1:ends[i+1]
+        lam, Q = eigen(Symmetric(cross[a, a]))
+        lam = max.(lam, 0.0)
+        q = 1 ./ sqrt.(1 .+ lam)
+        # z -> m + (I + S'S)^(-1/2) z = z + S'W, with S of rank p at most
+        W[a, j] = (Q .* (-q ./ (1 .+ 1 ./ q))') * (Q' * fit[a, j]) .+ (Q ./ (1 .+ lam)') * (Q' * E[i])
+        g = Q' * E[i]
+        half[i] = 0.5 * (sum(log1p, lam) + sum(g .* g ./ (1 .+ lam)))
+    end
+    X = sf_initial(trans, _StartDraws(N, draws, S0, S, W); threads=threads)
+    mul!(fit, cross, W, 1.0, 1.0)                                                # C xi of the particles drawn
+    lw = Vector{Float64}(undef, N)
+    for c in 1:N
+        mix = log(own / N)
+        for i in 1:K
+            count_ = ends[i+1] - ends[i]
+            count_ > 0 || continue
+            s2 = 0.0
+            for b in 1:p; s2 += (E[i][b] - fit[(i-1)*p+b, c])^2; end
+            mix = _sf_logaddexp(mix, log(count_ / N) + half[i] - 0.5 * s2)
+        end
+        lw[c] = -mix - log(N)
+    end
     top = maximum(lw)
     tot = top + log(sum(x -> exp(x - top), lw))
-    y0 = A * xi
-    vcat(y0, zeros(n, N), y0), lw .- tot, tot
+    X, lw .- tot, tot
 end
-
-"The start given the first observations `y`, for each length K of a spell at the bound from the first period on: mean `m`, factor `M` of the inverse covariance, log share `lq`."
-function _opf_spells(m::_OpfModel, C::Matrix{Float64}, G::Matrix{Float64}, y::Vector{Float64}, H::Matrix{Float64})
-    p, T = m.p, m.regime ? m.h.T : m.nw
-    nb = m.regime ? m.h.nb : 1
-    out = NamedTuple{(:m, :M, :lq),Tuple{Vector{Float64},Cholesky{Float64,Matrix{Float64}},Float64}}[]
-    for K in 0:T
-        ix = [(b - 1) * T + t for t in 1:K for b in 1:nb]
-        c, D, E = m.c[1:p], C[1:p, :], G[1:p, :]
-        if K > 0
-            F = lu(m.M[ix, ix]; check=false)                           # the wedges that close the gaps of periods 1 to K
-            issuccess(F) || continue
-            g = p .+ ix
-            Wc, WC, WG = -(F \ m.c[g]), -(F \ C[g, :]), -(F \ G[g, :])
-            V0 = m.V0o[:, ix]
-            c, D, E = c .+ V0 * Wc, D .+ V0 * WC, E .+ V0 * WG
-        end
-        V = cholesky(Symmetric(E * E' .+ H); check=false)
-        issuccess(V) || continue
-        S, e = V.L \ D, V.L \ (y .- c)
-        M = cholesky(Symmetric(S' * S + I))                            # the inverse covariance of xi given the observations
-        b = S' * e
-        mu = M \ b
-        lq = -logdet(V) / 2 - logdet(M) / 2 - (dot(e, e) - dot(b, mu)) / 2
-        all(isfinite, mu) && isfinite(lq) && push!(out, (m=mu, M=M, lq=lq))
-    end
-    isempty(out) && return out
-    top = maximum(q -> q.lq, out)
-    filter(q -> q.lq > top - 7, out)                                   # less than a thousandth: left to the unconditional draws
-end
-"Log probability (rough: two one-sided normal ones) that a spell of K periods is the model's own answer: the last wedge is positive and the first gap after it too."
-_opf_spell_check(m, C, G, V, D, E, e, mu, M, K) = 0.0
 
 """
     obc_particle_filter(trans, Y, H, Sigma_e; particles=1000, seed=0, presample=0, obs_rows, defensive=0.05, blind=0.05, dof=8.0,
@@ -1036,7 +1152,7 @@ function obc_particle_filter(trans::NewsTransition, Y::AbstractMatrix, H::Abstra
     k = size(B, 2)
     d = draws === nothing ? FilterDraws(N, :random, false, Int(seed)) : draws
     h = trans.h
-    start = guided_start ? _opf_guided_start(trans, d, Y[:, 1], H, rows, Sig, B, Float64(defensive)) : nothing
+    start = guided_start ? _opf_guided_start(trans, d, Y, H, rows, Float64(defensive); threads=Int(threads)) : nothing
     X = start === nothing ? sf_initial(trans, d; threads=Int(threads)) : start[1]
     nt = max(1, min(Int(threads), Threads.nthreads()))
     works = [_OpfWork(i == 1 ? h : _sf_worker(h), h.n, h.ns, h.nx, k, h isa ObcHO ? h.nT : h.nws) for i in 1:nt]
@@ -1151,7 +1267,10 @@ function obc_particle_filter(trans::NewsTransition, Y::AbstractMatrix, H::Abstra
         end
         tot = mx + log(sw)
         lnorm = tot
-        t == 1 && (tot += first_period)
+        if !isempty(o)                                                   # the sum of the starting weights: the likelihood of the first period with data
+            tot += first_period
+            first_period = 0.0
+        end
         (!isempty(o) || any(==(-Inf), lw)) && (res.lik[t] = -tot)
         lW = lw .- lnorm
         W = exp.(lW)

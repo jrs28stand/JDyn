@@ -47,9 +47,11 @@ struct EnKFSettings
     clip::Float64
     threads::Int
     initial_scale::Float64
+    guided_start::Bool        # density = :importance: `_opf_guided_start` for the first period's density
 end
 const _ENKF_DEFAULTS = (members=400, update=:sqrt, draws=:lhs, moment_matching=true, orthogonal=true, seed=0, unbiased=false,
-                        rotation=false, burnin=0, max_failures=0.05, density=:gaussian, clip=0.0, threads=1, initial_scale=1.0)
+                        rotation=false, burnin=0, max_failures=0.05, density=:gaussian, clip=0.0, threads=1, initial_scale=1.0,
+                        guided_start=true)
 
 function _sf_symbol(x, name, allowed)
     v = x isa AbstractArray && length(x) == 1 ? x[1] : x
@@ -100,6 +102,8 @@ function enkf_settings(given::AbstractDict=Dict{String,Any}(), prefix::AbstractS
                     name === :initial_scale ? _sf_float(v, k, 0.0, 1.0) :
                     name === :max_failures ? _sf_float(v, k, 0.0, 1.0; open_hi=true) : _sf_flag(v, k)
     end
+    out[:density] !== :importance && any(k -> string(k) in ("guided_start", prefix * "guided_start"), keys(given)) &&
+        @warn "$(prefix)guided_start is used with $(prefix)density = 'importance' only"
     EnKFSettings((out[f] for f in fieldnames(EnKFSettings))...)
 end
 
@@ -541,7 +545,7 @@ mutable struct NewsTransition{H} <: _SFTransition
     last_error::String
     map::_SFMap                  # the solver's inputs
     guide::Dict{Vector{Int},Any} # `_sf_observer`: the reduced model and its work space, by the series observed
-    initial_scale::Float64       # standard deviations of the starting distribution, relative to the unconditional one (order 1: already in P0s)
+    initial_scale::Float64       # standard deviations of the starting distribution, relative to the unconditional one (`sf_initial`)
 end
 "`c + G v` for every column of `y` (y1 + y2), `x1` (first-order states) and `o` (P o(-1))."
 function _sf_map(mp::_SFMap, y, x1, o)
@@ -559,7 +563,6 @@ function _sf_map(mp::_SFMap, y, x1, o)
 end
 function NewsTransition(h; burnin::Int=200, obc_burnin::Int=0, initial_scale::Real=1.0)
     P0 = isempty(h.sv) ? zeros(0, 0) : _obc_lyapunov(h.ghxs, h.SigS)
-    h.order == 1 && (P0 = P0 .* initial_scale^2)         # order 2: the simulated start is scaled (sf_initial)
     NewsTransition{typeof(h)}(h, h.order == 2 ? 4 : 3, [h], (P0 .+ P0') ./ 2, burnin, obc_burnin, zeros(Int, 5), "", _SFMap(h), Dict{Vector{Int},Any}(), Float64(initial_scale))
 end
 _sf_nx(tr::NewsTransition) = tr.h.nx
@@ -737,12 +740,13 @@ function sf_initial(tr::NewsTransition, d::SFDraws; threads::Int=1)
         # first-order states from their unconditional distribution, one unconstrained period for the rest
         x1 = _sf_sym_root(tr.P0s) * draws_initial(d, ns)
         y1 = h.ghx * x1 .+ h.ghu * (root * draws_burnin(d, 0, nx))
+        y1 .*= tr.initial_scale
         X = vcat(y1, zeros(n, N), y1)
     else
         st = SecondOrderTransition(h.ghx, h.ghu, h.ghxx, h.ghxu, h.ghuu, 2 .* h.cst2, h.sv, h.Sigma, Int[], tr.P0s, tr.burnin)
         y1, y2 = _sf_initial_components(st, d)
         if tr.initial_scale != 1                         # y2 is quadratic in the shocks, around its mean
-            m2 = sum(y2; dims=2) ./ N
+            m2 = _start_mean(tr)
             y1 .*= tr.initial_scale
             y2 .= m2 .+ tr.initial_scale^2 .* (y2 .- m2)
         end
@@ -779,10 +783,11 @@ struct OccbinTransition <: _SFTransition
     Sigma::Matrix{Float64}
     sv::Vector{Int}
     obc_burnin::Int
+    initial_scale::Float64
     last_error::Base.RefValue{String}
 end
-OccbinTransition(ob::Occbin, sim::Dict{Symbol,Any}, P0::AbstractMatrix, Sigma, state_var; burnin::Int=0) =
-    OccbinTransition(ob, sim, _sf_sym_root(P0[state_var, state_var]), Matrix{Float64}(Sigma), collect(Int, state_var), burnin, Ref(""))
+OccbinTransition(ob::Occbin, sim::Dict{Symbol,Any}, P0::AbstractMatrix, Sigma, state_var; burnin::Int=0, initial_scale::Real=1.0) =
+    OccbinTransition(ob, sim, _sf_sym_root(P0[state_var, state_var]), Matrix{Float64}(Sigma), collect(Int, state_var), burnin, Float64(initial_scale), Ref(""))
 sf_dim(tr::OccbinTransition) = tr.ob.n
 sf_binding_count(tr::OccbinTransition) = tr.ob.k
 sf_obs_rows(tr::OccbinTransition, obs_decl) = collect(Int, obs_decl)
@@ -827,6 +832,7 @@ end
 function sf_initial(tr::OccbinTransition, d::SFDraws; threads::Int=1)
     root = _sf_sym_root(tr.Sigma)          # the same initial ensemble as the news transition at order 1
     X = tr.ob.P[:, tr.sv] * (tr.root0 * draws_initial(d, length(tr.sv))) .+ tr.ob.Q * (root * draws_burnin(d, 0, tr.ob.n_exo))
+    X .*= tr.initial_scale
     for t in 0:tr.obc_burnin-1
         Xn, _, failed = sf_step(tr, X, root * draws_burnin(d, 1 + t, tr.ob.n_exo))
         any(failed) && _sf_replace_failed!(Xn, failed)
@@ -949,6 +955,11 @@ function enkf_filter(trans::_SFTransition, Y::AbstractMatrix, H::AbstractMatrix,
     st = store ? (initial=copy(X), prior=Vector{Matrix{Float64}}(undef, T), post=Vector{Matrix{Float64}}(undef, T),
                   shocks_prior=Vector{Matrix{Float64}}(undef, T), shocks=Vector{Matrix{Float64}}(undef, T)) : nothing
     Ut = zeros(n_exo, N)                                 # last period's shocks (updated), for the orthogonal draws
+    # the first period's density (`importance`): few members from the unconditional distribution are near the data of many series. Members of its own, chosen with these
+    # data in view (`_opf_guided_start`, obc_pf.jl); the ensemble stays a sample of the unconditional distribution, which its update needs
+    down = FilterDraws(N, :random, false, s.seed + 7919)
+    dstart = s.density === :importance && s.guided_start && !haskey(injected, :initial) && trans isa NewsTransition ?
+             _opf_guided_start(trans, down, Y, H, rows, 0.1; threads=s.threads) : nothing
     for t in 1:T
         if haskey(injected, :shocks)
             U = Matrix{Float64}(injected.shocks[t])
@@ -968,11 +979,12 @@ function enkf_filter(trans::_SFTransition, Y::AbstractMatrix, H::AbstractMatrix,
             isposdef(Symmetric(Ho)) ||
                 throw(EnKFError("obc_enkf_density = 'importance' needs measurement error on every observed series", :density, t))
             fixed = draws_proposal(draws, t - 1, size(_sf_shock_basis(rootQ), 2))
-            # the first period: few members drawn from the unconditional distribution are near the data of many series (`_opf_guided_start`, obc_pf.jl)
-            start = t == 1 && !haskey(injected, :initial) && trans isa NewsTransition && nc == 1 && draws isa FilterDraws ?
-                    _opf_guided_start(trans, draws, Y[:, 1], H, rows, Matrix{Float64}(Sigma_e), _sf_shock_basis(rootQ), 0.05) : nothing
-            lp_is = start === nothing ? _sf_importance_logpdf(trans, X, Y[o, t], rows[o], Ho, rootQ, fixed, s.threads) :
-                    start[3] + _sf_importance_logpdf(trans, start[1], Y[o, t], rows[o], Ho, rootQ, fixed, s.threads, start[2])
+            lp_is = dstart === nothing ? _sf_importance_logpdf(trans, X, Y[o, t], rows[o], Ho, rootQ, fixed, s.threads) :
+                    dstart[3] + _sf_importance_logpdf(trans, dstart[1], Y[o, t], rows[o], Ho, rootQ, fixed, s.threads, dstart[2])
+            dstart = nothing
+        elseif dstart !== nothing                         # nothing observed yet: the members of the density go on by themselves
+            Xd, _, lost = sf_step(trans, dstart[1], rootQ * draws_shocks(down, t - 1, n_exo), s.threads)
+            dstart = (Xd, ifelse.(lost, -Inf, dstart[2]), dstart[3])
         end
         X, flags, failed = sf_step(trans, X, U, s.threads)
         nf = count(failed)

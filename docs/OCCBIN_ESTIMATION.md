@@ -34,7 +34,7 @@ named in a warning.
 - **Many persistent states.** Both start from the model's unconditional distribution, which is very wide when roots are near one. Members far below the
   bound may have no solution, and the parameter vector is rejected above `max_failures` (5%). `obc_enkf_initial_scale` / `obc_pf_initial_scale` (0 to 1) start
   from a narrower distribution. This changes the assumption about the first period, so use one value throughout an estimation.
-- **Particle filter.** At order 1 the starting particles are chosen with the first period's data in view (`obc_pf_guided_start`, on). With 19 series and roots near one,
+- **Particle filter.** The starting particles are chosen with the first period's data in view (`obc_pf_guided_start`, on). With 19 series and roots near one,
   versions before 25 December 2026 gave likelihoods 20 to 30 log points too low whatever the number of particles.
 
 ## Versions

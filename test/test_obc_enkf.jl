@@ -116,7 +116,7 @@ end
          ("enkf_o1_regime", (obc_formulation="regime",), false),
          ("enkf_o1_perturbed", (obc_formulation="lcp", obc_enkf_update="perturbed"), true),
          ("enkf_o1_unbiased", (obc_formulation="lcp", obc_enkf_unbiased=true, obc_enkf_clip=3.0, obc_enkf_burnin=5), false),
-         ("enkf_o2_importance", (obc_order=2, obc_formulation="lcp", obc_enkf_density="importance"), false),
+         ("enkf_o2_importance", (obc_order=2, obc_formulation="lcp", obc_enkf_density="importance", obc_enkf_guided_start=false), false),
          ("enkf_occbin", (obc_method="occbin",), false))
     e, th = nkm_est(30; data=gaps ? Matrix{Float64}(NKMREF["gaps"]) : NKMDATA,
                     merge((obc_filter="enkf", obc_method="news", obc_enkf_members=60), kw)...)
