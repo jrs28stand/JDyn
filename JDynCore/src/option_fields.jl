@@ -94,6 +94,7 @@ const _UNREAD_OPTIONS = (
      "cmaes.Resume saopt.maximizer_indicator solveopt.minimizer_indicator"),
     (:display, "log and state files of the optimiser only", "cmaes.LogModulo cmaes.LogTime cmaes.SaveVariables cmaes.WarnOnEqualFunctionValues"),
     (:noeffect, "under Octave Dynare leaves it empty and nothing reads it", "DynareRandomStreams.global_stream"),
+    (:refused, "it would switch Octave to random number generators that JDyn does not have", "DynareRandomStreams.algo"),
     (:noeffect, "Dynare 7.2 never uses what a MATLAB line writes there: it reads it nowhere or sets it itself first",
      "number_of_observed_variables obs_nbr trunc"),
     (:display, "figures only", "mh_autocorrelation_function_size"),

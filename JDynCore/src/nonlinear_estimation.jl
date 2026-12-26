@@ -133,7 +133,7 @@ function particle_options(raw::AbstractDict; replicate::Bool=false)
                                ("cpf_weights_method", :cpf_weights, "cpf_weights"))
         kw in kws && continue
         any(k -> startswith(k, "particle.$group."), keys(raw)) || continue
-        setfield!(po, field, _particle_choice(raw, group, po.filter_algorithm))
+        setfield!(po, field, _particle_choice(raw, group, String(get(raw, "filter_algorithm", po.filter_algorithm))))
     end
     for k in sort(collect(kws))
         v = _nl_unwrap1(raw[k])

@@ -203,7 +203,8 @@ end
     @test JDyn.sampler_options(JDyn.SLICE, "'rotated',1,'mode_files','a'")["rotated"] == 1
     @test_logs (:warn, r"Unknown option") JDyn.sampler_options(JDyn.SLICE, "'no_such_option',1")          # a warning, as Dynare
     @test_throws JDyn.EstimationError JDyn.sampler_options(JDyn.RWMH, "'proposal_distribution','rand_multivariate_laplace'")
-    @test_throws JDyn.EstimationError JDyn.sampler_options(JDyn.SLICE, "'maximize',1")
+    @test JDyn.sampler_options(JDyn.SLICE, "'maximize',1")["maximize"] == 1
+    @test_throws JDyn.EstimationError JDyn.sampler_options(JDyn.SLICE, "'maximize_using_mh_bounds',1")       # needs maximize
     est, _ = sload(8)
     @test_throws JDyn.EstimationError JDyn.sample_mcmc(est; method="no_such_sampler", replic=2, nblocks=1)
     @test_throws JDyn.EstimationError JDyn.sample_mcmc(est; method="hssmc", replic=2, nblocks=1)
