@@ -81,7 +81,7 @@ function _pf_incomplete_lu(A::SparseMatrixCSC, opts)
     droptol > 0 ? _pf_dropped_lu(A, F, copy(F.L), copy(F.U), droptol) : _pf_lu_apply(F)
 end
 function _pf_dropped_lu(A, F, L, U, droptol::Float64)
-    cn = vec(sqrt.(sum(abs2, A; dims=1)))
+    cn = vec(sqrt.(sum(abs2, Diagonal(F.Rs) * A; dims=1)))         # L and U are the factors of the matrix with UMFPACK's row scaling
     for S in (L, U)
         for j in 1:size(S, 2), t in S.colptr[j]:S.colptr[j+1]-1
             S.rowval[t] != j && abs(S.nzval[t]) < droptol * cn[F.q[j]] && (S.nzval[t] = 0.0)

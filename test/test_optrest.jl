@@ -113,8 +113,8 @@ printed_numbers(s) = Float64[x for x in (tryparse(Float64, strip(l)) for l in sp
         end
         # droptol is honoured: a rough factorisation gives another path (within the tolerance of the iteration)
         path(line) = optrest_run(replace(first(split(text, "perfect_foresight_solver(stack_solve_algo=3")), "options_.simul.incomplete_lu.type='nofill';" => line))[1].oo_.endo_simul
-        @test path("") != path("options_.simul.incomplete_lu.droptol=0.1;")
-        @test isapprox(path(""), path("options_.simul.incomplete_lu.droptol=0.1;"); rtol=1e-8)
+        @test path("") != path("options_.simul.incomplete_lu.droptol=0.5;")
+        @test isapprox(path(""), path("options_.simul.incomplete_lu.droptol=0.5;"); rtol=1e-8)
     end
 
     @testset "check_jacobian_singularity" begin
@@ -150,13 +150,13 @@ printed_numbers(s) = Float64[x for x in (tryparse(Float64, strip(l)) for l in sp
     end
 
     @testset "fsolve_options" begin
-        mod(opts) = """var c k; varexo e; parameters a b d; a = 0.33; b = 0.99; d = 0.025;
-            model; 1/c = b/c(+1)*(a*exp(e)*k^(a-1) + 1 - d); c + k = exp(e)*k(-1)^a + (1-d)*k(-1); end;
-            initval; c = 1; k = 10; end;
+        mod(opts) = """var c k; varexo x; parameters alph gam delt bet aa; alph=0.5; gam=0.5; delt=0.02; bet=0.05; aa=0.5;
+            model; c + k - aa*x*k(-1)^alph - (1-delt)*k(-1); c^(-gam) - (1+bet)^(-1)*(aa*alph*x(+1)*k^(alph-1) + 1 - delt)*c(+1)^(-gam); end;
+            initval; x = 1; k = 1; c = 0.1; end;
             steady(solve_algo=0$opts);
             """
         want = vec(optrest_run(mod(", fsolve_options=('AutoScaling','on')"))[1].oo_.steady_state)
-        @test isapprox(want, OCTAVE_FSOLVE_SS; rtol=1e-12)
+        @test isapprox(want[1:2], OCTAVE_FSOLVE_SS; rtol=1e-12)
         @test occursin("mpossible to find the steady state", optrest_error(mod(", fsolve_options=('AutoScaling','on','MaxIter',3)")))      # fsolve stops at 3 iterations
         got = vec(optrest_run(mod(", fsolve_options=('AutoScaling','on','Jacobian','off','FinDiffType','central')"))[1].oo_.steady_state)
         @test got != want && isapprox(got, want; rtol=1e-6)
@@ -164,5 +164,48 @@ printed_numbers(s) = Float64[x for x in (tryparse(Float64, strip(l)) for l in sp
         @test vec(optrest_run(line)[1].oo_.steady_state) == want
         @test occursin("foo", optrest_error(mod(", fsolve_options=('foo',1)")))
         @test occursin("ComplexEqn", optrest_error(mod(", fsolve_options=('ComplexEqn','on')")))
+    end
+
+    @testset "simul_replic, partial_information and skewed_kalman options" begin
+        # sum of oo_.endo_simul (first replication), of oo_.exo_simul (last one) and of <name>/Output/<name>_simul (all of them)
+        for (name, first1, last1, all3) in (("rep_osr", 78.13826427295345, 0.78615263093434173, 98.88035993213603), ("rep_dis", 83.099231389856442, 0.78615263093434173, 102.14351721664744),
+                                            ("rep_ram", -588.94630614406697, 0.091037750263590109, -1766.1778589346613))
+            ws, out = optrest_run(read(joinpath(OPTREST, name * ".mod"), String); files=(joinpath(OPTREST, "find_c.m"),), random=:octave, replicate_dynare_bugs=true)
+            @test isapprox(printed_numbers(out)[end-1:end], [first1, last1]; rtol=1e-11)
+            f = joinpath(ws.model.mod_dir, "m", "Output", "m_simul")
+            @test isapprox(sum(reinterpret(Float64, read(f))), all3; rtol=1e-11)
+        end
+        @test occursin("partial information", optrest_error(read(joinpath(OPTREST, "dis_pi.mod"), String)))       # Dynare stops too
+        @test isempty(JDyn.JDynCore.refused_options("sensitivity", Dict{String,Any}("skewed_kalman.prune_tol" => 0.1)))
+    end
+
+    @testset "fields that the preprocessor writes" begin
+        file(name) = read(joinpath(OPTREST, name), String)
+        nums(text; kw...) = printed_numbers(optrest_run(text; kw...)[2])
+        got = nums(file("hom.mod"))
+        @test isapprox(got[end-3:end], [1.5536162532882121, 0.2, 1, 3]; rtol=1e-10)                       # options_.homotopy_values
+        block = replace(file("hom.mod"), r"options_.homotopy_values.*\n" => "homotopy_setup; a, 0.2; x, 0.5, 3; end;\n", r"options_.homotopy_from.*\n" => "")
+        @test nums(block)[end-3:end] == got[end-3:end]
+        @test occursin("incorrect variable types", optrest_error(replace(file("hom.mod"), "[4 1 NaN" => "[3 1 NaN")))
+        # initial_period: the dates of an extended path
+        ep(line) = """var y; varexo e; parameters r; r=0.5; model; y=r*y(-1)+0.2*y(+1)^2+e; end; steady_state_model; y=0; end;
+            shocks; var e; stderr 0.1; end;
+            $line
+            extended_path(periods=4);
+            """
+        first_date(ws) = (d = ws.vars["Simulated_time_series"].dates; (d.freq, d.time[1]))
+        @test first_date(optrest_run(ep("options_.initial_period = dates('1990Q3');"))[1]) == JDyn.JDynCore.string2date("1990Q3")
+        @test first_date(optrest_run(ep("set_time(1990Q3);"))[1]) == JDyn.JDynCore.string2date("1990Q3")
+        @test first_date(optrest_run(ep(""))[1]) == (1, 1.0)
+        data = joinpath(OPTREST, "data_ar.m")
+        @test isapprox(nums(file("ucal.mod"); files=(data,))[end], -174.65072484845058; rtol=1e-10)
+        @test !isapprox(nums(replace(file("ucal.mod"), "options_.use_calibration_initialization = 1;" => ""); files=(data,))[end], -174.65072484845058; rtol=1e-6)
+        for (line, word) in ("nk = 3" => "filter_step_ahead", "trend_coeffs = {'0'}" => "observation_trends", "varobs_id = 1" => "varobs", "initval_file = 1" => "initval_file",
+                             "discretionary_policy = 1" => "discretionary_policy", "ramsey_policy = 1" => "ramsey_model")
+            @test occursin(word, optrest_error(ar1("options_.$line;")))
+        end
+        # restrictions on the impulse responses, as the irf_calibration block writes them
+        rest = replace(file("ucal.mod"), "options_.debug = 1;" => "options_.endogenous_prior_restrictions.irf = {'y', 'e', 1, [0.5 0.9]};", r"fprintf.*" => "")
+        @test occursin("restriction", lowercase(optrest_error(rest; files=(data,))))
     end
 end

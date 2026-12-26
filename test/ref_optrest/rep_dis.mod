@@ -1,0 +1,10 @@
+var y inflation r; varexo y_ inf_; parameters delta sigma alpha kappa;
+delta=0.44; kappa=0.18; alpha=0.48; sigma=-0.06;
+model(linear);
+y = delta*y(-1)+(1-delta)*y(+1)+sigma*(r-inflation(+1))+y_;
+inflation = alpha*inflation(-1)+(1-alpha)*inflation(+1)+kappa*y+inf_;
+end;
+shocks; var y_; stderr 0.63; var inf_; stderr 0.4; end;
+planner_objective inflation^2+y^2+0.1*r^2;
+discretionary_policy(order=1,instruments=(r),planner_discount=0.99,periods=50,drop=10,irf=0,nograph,noprint,simul_replic=3);
+fprintf('%.17g\n', sum(oo_.endo_simul(:)), sum(oo_.exo_simul(:)));

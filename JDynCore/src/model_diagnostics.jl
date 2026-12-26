@@ -15,7 +15,8 @@ function octave_rank(A::Matrix{Float64}, tol=nothing)
 end
 "Octave's `null (A, tol)`."
 function octave_null(A::Matrix{Float64}, tol=nothing)
-    _, s, Vt = octave_exact() ? osvd_full(A) : (F = svd(A; full=true); (F.U, F.S, Matrix(F.Vt)))
+    # null.m: `svd (A, 0)`, whose singular vectors of a multiple singular value differ from those of the full decomposition
+    _, s, Vt = octave_exact() ? osvd_full(A; econ=size(A, 1) >= size(A, 2)) : (F = svd(A; full=true); (F.U, F.S, Matrix(F.Vt)))
     Z = permutedims(Vt[count(>(_rank_tol(A, s, tol)), s)+1:end, :])
     Z[abs.(Z).<eps(Float64)] .= 0.0
     Z

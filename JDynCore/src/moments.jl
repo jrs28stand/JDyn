@@ -159,8 +159,8 @@ function _penta_solve!(d::Vector{Float64}, e::Vector{Float64}, s::Float64, y::Ma
     y
 end
 
-"Dynare's one_sided_hp_filter.m (Kalman filter of the local linear trend), default initialisation."
-function one_sided_hp_filter(y::AbstractMatrix, lamb=1600.0)
+"Dynare's one_sided_hp_filter.m (Kalman filter of the local linear trend), default initialisation, or the initial states `x0` (2 x n)."
+function one_sided_hp_filter(y::AbstractMatrix, lamb=1600.0, x0=nothing)
     T, n = size(y)
     Y = Matrix{Float64}(y)
     # F = [2 -1; 1 0], H = [1 0], Q = [1/lambda 0; 0 0], R = 1; the gains are the same for every series
@@ -182,7 +182,7 @@ function one_sided_hp_filter(y::AbstractMatrix, lamb=1600.0)
     end
     trend = zeros(T, n)
     @inbounds for k in 1:n
-        x1, x2 = 2 * Y[1, k] - Y[2, k], 3 * Y[1, k] - 2 * Y[2, k]
+        x1, x2 = x0 === nothing ? (2 * Y[1, k] - Y[2, k], 3 * Y[1, k] - 2 * Y[2, k]) : (x0[1, k], x0[2, k])
         for j in 1:T
             e = Y[j, k] - x1
             x1, x2 = (2.0 * x1 + -1.0 * x2) + k1[j] * e, x1 + k2[j] * e

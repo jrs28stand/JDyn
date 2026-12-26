@@ -320,8 +320,12 @@ function _dynare_solve_fsolve(fun, jac, x::Vector{Float64}; tolf, tolx, maxit, j
                          "jacobian" => jacflag ? "on" : "off")
     if fsolve_options !== nothing
         for (k, v) in fsolve_options
-            o[lowercase(String(k))] = v
+            k = lowercase(String(k))
+            k in ("diagnostics", "plotfcns") || (o[k] = v)               # Octave's fsolve reads neither
         end
+        _fsolve_check_options(o, length(x))
+        !jacflag && lowercase(string(o["jacobian"])) == "on" &&
+            throw(DynareSolveError("fsolve_options asks for Jacobian='on', but there is no analytic Jacobian here (Dynare's fsolve would fail)"))
     end
     F = z -> Vector{Float64}(fun(z))
     J = jacflag ? (z -> (Vector{Float64}(fun(z)), (g = jac(z); g isa SparseMatrixCSC ? g : Matrix{Float64}(g)))) : nothing
