@@ -173,9 +173,10 @@ stops with an error naming it.
 
 **Options are honoured or refused, never ignored.** This holds for the options of Dynare statements and for fields of
 `options_` that MATLAB lines of a `.mod` file set in a `dynare()` run. A field JDyn does not act on stops the run with a message
-naming it when it could change results or saved files (e.g. `options_.simpsa.COOL_RATE = 5;`). Fields that only affect figures,
+naming it when it could change results or saved files (e.g. `options_.cmaes.Resume = 1;`). Fields that only affect figures,
 printing or speed, fields with no effect in Dynare and names nobody knows give a warning (the value is kept). Setting a field to
 the value it already has, or copying `options_` as a whole, is not an error. The table is in `JDynCore/src/option_fields.jl`.
+The estimation settings one by one: [docs/OPTIONS_ESTIMATION.md](docs/OPTIONS_ESTIMATION.md).
 
 MATLAB graphics in scripts, helper functions and the MATLAB lines of `.mod` files (`figure`, `subplot`, `tiledlayout`/`nexttile`,
 `plot` with LineSpec strings and `LineWidth`/`Color`/`LineStyle`/`Marker`/`DisplayName` pairs, `bar`, `area`, `scatter`, `stairs`,

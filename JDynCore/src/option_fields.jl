@@ -97,7 +97,6 @@ const _UNREAD_OPTIONS = (
     (:refused, "it would switch Octave to random number generators that JDyn does not have", "DynareRandomStreams.algo"),
     (:noeffect, "Dynare 7.2 never uses what a MATLAB line writes there: it reads it nowhere or sets it itself first",
      "number_of_observed_variables obs_nbr trunc"),
-    (:display, "figures only", "mh_autocorrelation_function_size"),
     (:noeffect, "no particle filter of Dynare 7.2 reads it, or check_particle_filter_options.m sets it itself",
      "particle.algorithm particle.approximation_method particle.resampling.number_of_partitions particle.smolyak_accuracy"),
     (:refused, "identification takes its settings from the command's options",

@@ -1,4 +1,4 @@
-# Estimation settings that JDyn used to refuse (docs/OPTIONS.md): the statement's options and the `options_.x = ...` lines, against Dynare 7.2
+# Estimation settings that JDyn used to refuse (docs/OPTIONS_ESTIMATION.md): the statement's options and the `options_.x = ...` lines, against Dynare 7.2
 # under Octave 8.4. test/ref_options/<case> holds the .mod file and its data (from pydyn's tests/data), octave.json the numbers
 # (long arrays: every `every`-th element in column order).
 using Test, Logging, LinearAlgebra
@@ -95,7 +95,8 @@ const OCASES = [
     ("dsgevar", "dsgevar", ("v",), 1e-11),                       # dsge_var with prefilter and mode_compute=5
     ("slice_mm2", "slice", ("mm2",), 1e-9), ("slice_mm3", "slice", ("mm3",), 1e-9),      # estimated initial states: modes, ...
     ("slice_mx", "slice", ("mx",), 1e-9),                        # ... maximize
-    ("slice_mx0", "slice", ("mx0",), 1e-9), ("slice_mxb", "slice", ("mxb",), 1e-9), ("slice_mx05", "slice", ("mx05",), 1e-9)]    # maximize without them
+    ("slice_mx0", "slice", ("mx0",), 1e-9), ("slice_mxb", "slice", ("mxb",), 1e-9), ("slice_mx05", "slice", ("mx05",), 1e-9),    # maximize without them
+    ("slice_mhb", "slice", ("mhb",), 1e-9)]                      # ... maximize_using_mh_bounds after load_mh_file
 
 @testset "estimation settings against Octave" begin
     @testset "$c" for (c, folder, mods, tol) in OCASES
@@ -129,6 +130,13 @@ end
     @test OJC.classify_option_field("DynareRandomStreams.algo") !== nothing && OJC.classify_option_field("DynareRandomStreams.algo")[1] === :refused
     @test OJC.classify_option_field("likelihood_base_value")[1] === :refused
     @test OJC.refused_options("estimation", Dict("posterior_sampler_options.posterior_sampling_method.proposal_distribution" => "rand_multivariate_student"))[1][2] |> s -> occursin("Dynare 7.2 stops", s)
+end
+
+@testset "seed lines" begin
+    seeded(line) = redirect_stdout(() -> orun("seed_field_mh", "mh2"; edit="options_.DynareRandomStreams.seed=17;" => line), devnull)
+    @test oworst(seeded("options_.DynareRandomStreams.seed=17; options_.DynareRandomStreams.global_stream=3;").oo_, "seed_field_mh")[1] == 0
+    @test oworst(seeded("set_dynare_seed('mt19937ar',17);").oo_, "seed_field_mh")[1] >= 0          # not refused: the function, not the field
+    @test occursin("DynareRandomStreams.algo", oerr(() -> seeded("options_.DynareRandomStreams.algo='mrg32k3a';")))
 end
 
 @testset "model_comparison from Julia" begin
