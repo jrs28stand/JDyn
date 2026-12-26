@@ -160,7 +160,7 @@ function _plot_contributions(c::SemiRun, name::String, ds1::MDseries, ds0::MDser
         end
         _ss_expression(c, rhs, vars, d1, "the right-hand side of the equation")
     end
-    C = zeros(_ss_nobs(d1), length(d1.names) + 1)
+    C = zeros(_ss_nobs(d1), length(vnames) + 1)
     rhs0 = value(base, length(vnames))
     C[:, 1] = value(first_, length(vnames)) .- rhs0
     for (i, v) in enumerate(vnames)

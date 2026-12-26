@@ -50,7 +50,8 @@ JDyn.cherrypick(ws, "model", "part", ["eq1"]); JDyn.aggregate(ws, "new.mod", ["p
 ## Accuracy
 
 In Octave mode with `replicate_dynare_bugs=true` the results are bit-identical with Dynare 7.2 under Octave 8.4 on the cases of
-`test/test_semistructural.jl` (estimators, samplers and their densities, `equation.evaluate`, the text of the files) and on Dynare's own test files.
+`test/test_semistructural.jl` (estimators, samplers and their densities, `equation.evaluate`, the text of the files) and on Dynare's own
+30 test files that run under Octave, final parameters, contributions and generated files included.
 `olsgibbs` draws gamma numbers with Octave's `randg`, which Dynare does not seed: two runs of Dynare differ, and JDyn gives the same draws only when a
 recording of them is replayed (`src/replay.jl`).  `surgibbs` uses `randn` alone.
 
@@ -66,6 +67,8 @@ The default mode uses other factorisations, does not build the large Kronecker p
 - `cherrypick` deletes its output folder first, as Dynare does; JDyn refuses when that is the model's folder or one above it.
 - `equation.evaluate` refuses results that would be complex numbers.
 - The third column of the fitted names takes `'exp'`, `'log'`, `@exp` and `@log`, from Julia also a function; other functions are refused.
+- A parameter called `i`, `j`, `Inf` or `NaN` is a parameter.  Dynare takes such a name in an estimated equation for a number and stops or returns complex
+  estimates, which JDyn does not reproduce in either mode.
 - `JDyn.load` runs `dyn_ols`, `sur` and `pooled_*`, because they change the parameters, and writes no files; the samplers, `cherrypick` and `aggregate` need `dynare`.
 
 ## Places where Dynare 7.2 looks wrong
