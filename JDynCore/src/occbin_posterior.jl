@@ -96,7 +96,8 @@ end
 "The regimes that Dynare stores for a draw: DSGE_smoother is called without the data set there, so that its step back to the regimes of the iteration before (when they alternate) is left out."
 function _draw_regimes(sm::OccbinSmootherResult, k::Int)
     hist = sm.warning_flag == 321 && !isempty(sm.regime_history_iter) ? sm.regime_history_iter[end] : sm.regime_history
-    _regime_columns(hist, k), _regime_columns(isempty(sm.realtime_regime_history) ? hist : sm.realtime_regime_history, k)
+    T = 1:size(sm.smoothed, 1)                                 # the histories end with the regime expected after the sample
+    _regime_columns(hist[T], k), _regime_columns((isempty(sm.realtime_regime_history) ? hist : sm.realtime_regime_history)[T], k)
 end
 
 function occbin_regime_bands(draws::AbstractVector, k::Int, conf::Float64)
@@ -124,7 +125,7 @@ function occbin_regime_band_figures(m, b::OccbinRegimeBands)
         t = collect(1.0:size(sd.mean, 1))
         panels = [Panel(v, [[Curve(t, sd.deciles[q, :, i]; color="#3a9d5d") for q in 1:9]; Curve(t, sd.mean[:, i]; color="#000000", label="mean")]) for (i, v) in enumerate(sd.names)]
         for f in 1:cld(length(panels), 2)
-            push!(figs, Figure(string(m.name, "_", name, "_"), string(f == 1 ? title : name, " ", f), 2, 2, panels[2f-1:min(2f, end)]))
+            push!(figs, Figure(string(m.name, "_", name, "_"), string(f == 1 ? title : name, " ", f), 2, 2, panels[2*f-1:min(2 * f, end)]))
         end
     end
     figs
