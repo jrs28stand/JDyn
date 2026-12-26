@@ -403,3 +403,21 @@ end
     m = with_logger(() -> JDyn.load(joinpath(d, "sys.mod")), NullLogger())
     @test m.params[3] ≈ [3.0, 3.0, 2.0] \ [1.0, 1.0, 3.0] && !isdir(joinpath(d, "sys", "model", "ols"))
 end
+
+# kernel_density_estimate.m and mh_optimal_bandwidth.m run in Octave (200 sorted draws, the bandwidth, abscissa and density): the posterior densities of the
+# estimation commands use the same code
+@testset "posterior density: Dynare's transform, bit for bit in Octave mode" begin
+    z = parse.(Float64, readlines(joinpath(@__DIR__, "ref_semi", "kernel_density.csv")))
+    x, grid, f = z[1:200], z[202:713], z[714:1225]
+    d = JDyn.JDynCore._posterior_density(x)
+    @test d[:, 1] ≈ grid rtol = 1e-14
+    @test maximum(abs, d[:, 2] .- f) < 1e-13 * maximum(f)
+    JDyn.set_octave_exact!(true)
+    try
+        # the system's FFTW is needed for the last bit
+        e = JDyn.JDynCore._posterior_density(x)
+        @test JDyn.JDynCore._ss_fftw() === false ? e[:, 2] ≈ f : e == hcat(grid, f)
+    finally
+        JDyn.set_octave_exact!(false)
+    end
+end

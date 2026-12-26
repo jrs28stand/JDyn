@@ -868,7 +868,7 @@ end
 
 The Gaussian-kernel density estimate of `posterior_moments.m` (kernel_density_estimate.m with the rule-of-thumb bandwidth of
 mh_optimal_bandwidth.m, bandwidth option 0, corrected for repeated draws), on a grid of `ngrid` points; NaN for a variance
-below 1e-12. The FFT convolution of Dynare is done directly. The correction for repeated draws is Dynare's count of sorted values
+below 1e-12. The convolution is Dynare's, by FFT (`_ss_kde`). The correction for repeated draws is Dynare's count of sorted values
 within `2*eps` of one another when `repeats` is `nothing` (what the MATLAB-callable `mh_optimal_bandwidth` receives: values only);
 with `repeats` (a [`RepeatedDraws`](@ref) of the parameter draws behind the values) it is the corrected one unless
 `replicate_dynare_bugs` (bug `kernel-density-repeated-draws-tolerance`).
@@ -881,32 +881,9 @@ function _posterior_density(draws::AbstractVector; ngrid::Union{Int,DensityOptio
     v = sum(abs2, xx .- mu) / (n - 1)
     v > 1e-12 || return fill(NaN, ngrid, 2)
     corr = _repeated_draws_correction(xx, repeats)
-    mu02, mu21 = 1 / (2 * sqrt(pi)), 1.0
-    h = 2 * sqrt(v) * (sqrt(pi) * mu02 / (12 * mu21^2 * n))^(1 / 5) * corr^(1 / 5)
-    lo = xx[1] - (xx[end] - xx[1]) / 3
-    hi = xx[end] + (xx[end] - xx[1]) / 3
-    absc = collect(range(lo, hi; length=ngrid))
-    inc = absc[2] - absc[1]
-    xi = zeros(ngrid)
-    for x in xx
-        xa = (x - lo) / (hi - lo) * ngrid
-        idx = floor(Int, xa)
-        t = xa - idx
-        xi[idx+1] += 1 - t
-        xi[idx+2] += t
-    end
-    kern(l) = exp(-0.5 * (l * inc / h)^2) / sqrt(2 * pi)
-    total = sum(kern(l) for l in -ngrid:ngrid-1)
-    scale = 1 / (total * inc * n)
-    f = zeros(ngrid)
-    kv = Float64[kern(l) for l in 1-ngrid:ngrid-1]               # kern(t - s) = kv[t - s + ngrid]
-    @inbounds for s in 1:ngrid
-        xi[s] == 0 && continue
-        for t in 1:ngrid
-            f[t] += xi[s] * kv[t-s+ngrid]
-        end
-    end
-    hcat(absc, f .* scale)
+    p(a, b) = octave_exact() ? _gpow(a, b) : a^b
+    h = 2 * sqrt(_ss_var(xx)) * p(sqrt(pi) * (1 / (2 * sqrt(pi))) / (12 * n), 1 / 5) * p(Float64(corr), 1 / 5)
+    _ss_kde(xx, h, ngrid)                                      # src/semi_gibbs.jl
 end
 
 # options_.estimation.moments_posterior_density other than the defaults: roughness of the kernel, its second moment, the kernel and its 4th and

@@ -32,11 +32,11 @@ function _ss_bandwidth(x::Vector{Float64})
 end
 
 """
-kernel_density_estimate.m with a Gaussian kernel: `[abscissa density]` at 512 points. As in Octave the points are counted from both ends, the draws are
+kernel_density_estimate.m with a Gaussian kernel: `[abscissa density]` at `ng` points. As in Octave the points are counted from both ends, the draws are
 spread on the grid one after the other, and the transforms are FFTW's, the product of the two taken with each product rounded.
 """
-function _ss_kde(x::Vector{Float64}, h::Float64)
-    ng, n = 512, length(x)
+function _ss_kde(x::Vector{Float64}, h::Float64, ng::Int=512)
+    n = length(x)
     a, b = extrema(x)
     lo, hi = a - (b - a) / 3, b + (b - a) / 3
     grid = _olinspace(lo, hi, ng)

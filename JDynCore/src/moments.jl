@@ -588,7 +588,9 @@ function _th_autocovariances(R::Rules, Sigma, ivar, o)
             # th_autocovariances.m: real(ifft(mathp_col))*(2*pi), the inverse FFT of every column along the frequency grid. FFTW's backward
             # transform (the library Octave's ifft calls; FFTW_ESTIMATE, Octave's default planner) divided by the length, as liboctave scales it
             Fm = reshape(f_hp, ngrid, nvar * nvar)
-            S = FFTW.plan_bfft(Fm, 1; flags=FFTW.ESTIMATE) * Fm
+            # (Octave mode: the system's library, which Octave uses, column by column: `_ss_bfft`, src/semi_gibbs.jl)
+            S = octave_exact() ? reduce(hcat, [_ss_bfft(Fm[:, j]) for j in axes(Fm, 2)]; init=zeros(ComplexF64, ngrid, 0)) :
+                FFTW.plan_bfft(Fm, 1; flags=FFTW.ESTIMATE) * Fm
             reshape(real.(S) ./ ngrid .* (2 * pi), ngrid, nvar, nvar)
         end
         imv = filtered_acov(Sigma, ghu_s, nothing)
