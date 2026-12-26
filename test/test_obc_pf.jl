@@ -234,7 +234,7 @@ end
 
 # A sample that begins at the bound: the guided start with the model without the bound alone was 9 log points off (and still 3 to 6 with 20,000 particles; found by pydyn)
 @testset "particle filter: a sample that begins at the bound" begin
-    m = with_logger(() -> JDyn.load(joinpath(@__DIR__, "ref_occbin", "occest_nkm.mod")), NullLogger())
+    m = load_copy(joinpath(@__DIR__, "ref_occbin", "occest_nkm.mod"))
     X = matread(joinpath(@__DIR__, "ref_occbin", "occest_nkm_lik.mat"))["X"]
     me = [0.001, 0.0003, 0.0005]
     mk(D; kw...) = (e = with_logger(() -> JDyn.Estimation(m; data=D, nobs=size(D, 1), first_obs=1, mode_compute=0, mh_replic=0, kw...), NullLogger()); e.H0 .= Matrix(Diagonal(me .^ 2)); e)
