@@ -878,7 +878,13 @@ bi!("backward_model_irf") do I, a, nout
     if all(x -> x isa AbstractString, shocks.items)
         list = Any[_bwd_cellstrs(shocks, "Third input argument")...]
     elseif all(x -> x isa MDseries, shocks.items)
-        init === nothing && throw(Unsupported("backward_model_irf with deterministic shocks and the initial condition of histval", "feature"))
+        if init === nothing                  # irf.m: one period (1Y) with M_.endo_histval; the shocks start at 2Y or later
+            h = ws.M_.endo_histval
+            n = ws.model.n_endo
+            (h isa AbstractArray && length(h) == n) || merr("Use histval block to set the initial condition.")
+            nms = copy(ws.model.endo_names)
+            init = MDseries(Matrix{Float64}(reshape(Float64.(vec(h)), 1, n)), nms, copy(nms), MDates(1, [1.0]), fill("", n), Pair{String,Vector{Any}}[])
+        end
         list = Any[]
         for (i, d) in enumerate(shocks.items)
             all(in(exo), d.name) || merr("In experiment n°$i, some of the declared shocks are unknown!")

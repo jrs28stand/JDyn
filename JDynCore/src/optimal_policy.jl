@@ -1276,6 +1276,8 @@ function osr_objective(m::Model, values, param_names=nothing; order=nothing, rep
     OSRProblem(m, names, order; replicate_dynare_bugs=replicate_dynare_bugs)(Vector{Float64}(values))[1]
 end
 
+_osr_typicalx(v, n) = v === nothing ? nothing : (t = Float64.(vec(v isa Real ? [v] : v)); length(t) == n ? t : length(t) == 1 ? fill(t[1], n) :
+    throw(OSRError("OSR: the optim option TypicalX must have one value per parameter ($n)")))
 const _OSR_OPTIM_KEYS = Dict(1 => ["MaxIter", "MaxFunEvals", "TolFun", "TolX", "Display", "FiniteDifferenceType", "Algorithm", "FinDiffType", "FinDiffRelStep", "TypicalX", "GradObj", "UseParallel", "verbosity", "SaveFiles"],
                              3 => ["MaxIter", "MaxFunEvals", "TolFun", "TolX", "Display", "FinDiffType", "AutoScaling", "TypicalX", "FunValCheck"],
                              4 => ["MaxIter", "TolFun", "InitialInverseHessian", "NumgradAlgorithm", "NumgradEpsilon", "verbosity", "SaveFiles"],
@@ -1374,7 +1376,9 @@ function osr(m::Model; param_names=nothing, opt_algo=nothing, order=nothing, bou
         xh, fval, exitflag, out = fminunc_octave(fcn, x0; maxiter=get(oo, "MaxIter", 400), maxfev=get(oo, "MaxFunEvals", 100000),
             tolx=Float64(get(oo, "TolX", 1e-6)), tolf=Float64(get(oo, "TolFun", 1e-8)),
             central=lowercase(string(get(oo, "FinDiffType", "forward"))) == "central",
-            autoscale=lowercase(string(get(oo, "AutoScaling", "off"))) == "on")
+            autoscale=lowercase(string(get(oo, "AutoScaling", "off"))) == "on", typicalx=_osr_typicalx(get(oo, "TypicalX", nothing), length(x0)),
+            # analytic_derivation: optimset(optim_options, 'GradObj', 'on') with analytic_gradient_wrapper; osr.objective's fourth output is the gradient
+            gradfcn=analytic ? (th -> (r = _osr_eval(prob, th; want_grad=true); (r[1], r[3]))) : nothing)
         iters, nfev = out[1], out[3]
         msg = "fminunc"
     elseif opt_algo == 1 && analytic

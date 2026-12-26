@@ -1411,7 +1411,8 @@ function _id_options(raw::AbstractDict, totparam_nbr::Int, prior_exist::Bool, de
         o["no_identification_reducedform"] = 0
         o["no_identification_moments"] = 0
     end
-    (o["gsa_sample_file"] != 0 || o["load_ident_files"] != 0) && throw(IdentificationError("identification: gsa_sample_file and load_ident_files are not supported"))
+    o["gsa_sample_file"] != 0 && throw(IdentificationError("identification: gsa_sample_file needs the files of a sensitivity command: run the .mod file with dynare()"))
+    o["load_ident_files"] != 0 && throw(IdentificationError("identification: load_ident_files is not supported: leave it out, the analysis is run again"))
     get!(o, "lik_init", 1)
     get!(o, "analytic_derivation", 1)
     # run.m: the diffuse filter (lik_init = 3) is not compatible with analytic derivation of the likelihood
@@ -2748,6 +2749,23 @@ function _identification_run!(m::Model, st; rng=nothing, warn=nothing, posterior
 end
 
 """
+run.m with `gsa_sample_file`: the stable draws of `<dname>/gsa/<fname>_prior.mat` (1), of `<fname>_mc.mat` (2) or of the file named, one per row; the
+analysis runs at each of them instead of at draws from the prior.
+"""
+function _id_gsa_sample(m::Model, which)
+    dir = output_folder(m, "gsa")
+    name = which isa AbstractString && tryparse(Int, which) === nothing ? strip(String(which), ['\'', '"']) :
+           (k = _id_int(which); k == 1 ? "$(m.name)_prior" : k == 2 ? "$(m.name)_mc" : string(k))
+    path = _gsa_load_path(joinpath(dir, name))
+    path === nothing && throw(IdentificationError("identification: gsa_sample_file: gsa/$name.mat does not exist (run sensitivity first)"))
+    d = mat_read(path)
+    lpmat, lpmat0 = _gsa_saved_sample(d)
+    k = haskey(d, "istable") ? _gidx(d["istable"]) : Int[]
+    x = hcat(lpmat0, lpmat)
+    Matrix{Float64}(isempty(k) ? x : x[k, :])
+end
+
+"""
 The `identification` statement of a .mod file (run.m): changes none of `M_`, `oo_` and `options_` (except `options_.nodisplay` and
 `options_.nograph` when the statement gives them) and writes `<fname>/identification/<fname>_identif.mat` and
 `<fname>_<parameter set>_identif.mat`.
@@ -2768,8 +2786,13 @@ function _identification_statement!(ws, st, rng)
         (isnan(ord) ? 1 : ord) > 1 && throw(ModelError("Option \"aim_solver\" is incompatible with order >= 2"))
         _optb(ws, "k_order_solver", false) && throw(ModelError("Option aim_solver is not compatible with k_order_solver"))
     end
+    sample = nothing
+    if (v = get(opts, "gsa_sample_file", 0); !(v == 0 || v == false || v == "0"))
+        sample = _id_gsa_sample(m, v)
+        st = merge(st, Dict{String,Any}("options" => Dict{String,Any}(k => v for (k, v) in opts if k != "gsa_sample_file")))
+    end
     with_aim_solver(aim) do
-        _identification_run!(m, st; rng=r, warn=msg -> warn_once(m, "identification: " * msg), tex=texon,
+        _identification_run!(m, st; rng=r, sample=sample, warn=msg -> warn_once(m, "identification: " * msg), tex=texon,
                              figures=_figs_on(ws) ? (c, out) -> _id_emit_figures!(ws, c, out) : nothing,
                              posterior=(kind, est) -> _xparam_from_oo(ws, est, "posterior_", kind))
     end

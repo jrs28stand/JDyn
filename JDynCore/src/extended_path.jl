@@ -777,12 +777,12 @@ function _ep_problem1(T::EPTree, y::Vector{Float64}, endo_simul::Matrix{Float64}
 end
 
 "solve_stochastic_perfect_foresight_model_0.m: `(errorflag, endo_simul, y)`; only the second column of `endo_simul` is updated."
-function _ep_solve_tree(T::EPTree, endo_simul::Matrix{Float64}, exo::Matrix{Float64}, y::Union{Nothing,Vector{Float64}}, o, maxit::Int, mcp=nothing)
+function _ep_solve_tree(T::EPTree, endo_simul::Matrix{Float64}, exo::Matrix{Float64}, y::Union{Nothing,Vector{Float64}}, o, maxit::Int, mcp=nothing; algo::Int=9)
     n = T.n
     y === nothing && (y = repeat(T.ss, T.dimension ÷ n))
     tolf, tolx = o["dynatol.f"], o["dynatol.x"]
     fun = T.algo == 0 ? ((z, jac=true) -> _ep_problem0(T, z, endo_simul, exo, jac)) : ((z, jac=true) -> _ep_problem1(T, z, endo_simul, exo, jac))
-    f0 = mcp === nothing ? _ep_safe(z -> fun(z, false)[1], y) : nothing
+    f0 = mcp === nothing && algo == 9 ? _ep_safe(z -> fun(z, false)[1], y) : nothing
     ynew, err = y, true
     if mcp !== nothing                 # ep.solve_algo = 10: dynare_solve.m runs lmmcp with the bounds of every block of unknowns
         K = T.dimension ÷ n
@@ -790,6 +790,10 @@ function _ep_solve_tree(T::EPTree, endo_simul::Matrix{Float64}, exo::Matrix{Floa
         ynew, _, flag, _ = lmmcp(g, y, repeat(mcp[1], K), repeat(mcp[2], K); tolfun=get(o, "lmmcp.tolfun", nothing),
                                  maxiter=get(o, "lmmcp.maxiter", 500))
         err = !(flag == 1 && all(isfinite, ynew))
+    elseif algo != 9                   # dynare_solve.m with the other algorithms, on the sparse system of the tree
+        ynew, ok, = _dynare_solve(z -> fun(z, false)[1], z -> copy(fun(z)[2]), copy(y); tolf=tolf, tolx=tolx, maxit=maxit, algo=algo, rng=dynare_rng(T.m),
+                                  bugs=_model_replicate_bugs(T.m), ilu=_steady_ilu(T.m), warn=msg -> warn_once(T.m, msg), flags=solve_flags(T.m))
+        err = !ok
     elseif f0 !== nothing && all(isfinite, f0) && maximum(abs, f0) < tolf
         err = false
     else
@@ -810,7 +814,7 @@ extended_path.m. `endo` is `n_endo x (maximum_lag + samplesize)` (`ts.data'`), `
 a `samplesize x n_exo` matrix of innovations.
 """
 function extended_path(ws::DynareWorkspace, samplesize::Integer; initialconditions=nothing, exogenousvariables=nothing,
-                       options::MStruct=ws.options_, oo::MStruct=ws.oo_)
+                       options::MStruct=ws.options_, oo::MStruct=ws.oo_, reseed::Bool=true)
     m = ws.model
     _apply_matlab_options!(ws)
     ep0 = _ep_options(ws, options)
@@ -849,7 +853,7 @@ function extended_path(ws::DynareWorkspace, samplesize::Integer; initialconditio
         _store_dr!(oo, guess, n; sol=sol)
         oo.dr.eigval = _eigcol(sol.eigenvalues)
     end
-    ep.set_dynare_seed_to_default && set_dynare_seed!(ws, "default")
+    ep.set_dynare_seed_to_default && reseed && set_dynare_seed!(ws, "default")
     pos = findall(>(0), diag(m.Sigma_e))
     Omega = isempty(pos) ? zeros(0, 0) : Matrix(cholesky(Symmetric(m.Sigma_e[pos, pos])).U)
     if exogenousvariables !== nothing && !(exogenousvariables isa AbstractArray && isempty(exogenousvariables)) &&
@@ -882,7 +886,6 @@ function extended_path(ws::DynareWorkspace, samplesize::Integer; initialconditio
     if ep.order > 0
         o_tree = _pfo_options(m, deepcopy(ws.options_), false)
         o_tree["simul.maxit"] = ep.maxit
-        ep.solve_algo in (9, 10) || throw(Unsupported("ep.solve_algo = $(ep.solve_algo) in the stochastic extended path (implemented: 9, 10)", "feature"))
         # extended_path(..., lmmcp) only sets options_.lmmcp.status, which the tree solver does not read
         o_tree["lmmcp.status"] && ep.solve_algo != 10 && has_complementarity(m) &&
             warn_once(m, "extended_path with order > 0 ignores the lmmcp option, as Dynare 7.2 does, and the complementarity conditions are not imposed: " *
@@ -924,7 +927,7 @@ function extended_path(ws::DynareWorkspace, samplesize::Integer; initialconditio
                 success, endo = _ep_homotopy0(E, endo, Matrix(exo'), ep.periods, 2)
             end
         else
-            err, endo, ytree = _ep_solve_tree(tree, init, exo, ytree, o_tree, ep.maxit, mcp)
+            err, endo, ytree = _ep_solve_tree(tree, init, exo, ytree, o_tree, ep.maxit, mcp; algo=ep.solve_algo)
             success = !err
         end
         if !success
@@ -1026,7 +1029,56 @@ bi!("extended_path") do I, a, nout
     Any[_ep_dseries(m, paths, _initial_period(ws)), oo][1:max(nout, 1)]
 end
 
-# extended_path_mc (Monte Carlo of stochastic extended paths) is not implemented: refused rather than guessed.
+"""
+extended_path_mc.m: `replic` extended paths of `samplesize` periods, one after the other from one stream of random numbers. Returns a struct with the
+innovations (shocks x (1 + samplesize) x replic), `data` (variables x (1 + samplesize) x replic, `NaN` from the period that failed) and `info`
+(1: converged). Every replication starts from the first column of `initialconditions`, also where one column per replication is given, as in Dynare 7.2.
+"""
+function extended_path_mc(ws::DynareWorkspace, samplesize::Integer, replic::Integer; initialconditions=nothing, exogenousvariables=nothing,
+                          options::MStruct=ws.options_, oo::MStruct=clone(ws.oo_))
+    m, T, R = ws.model, Int(samplesize), Int(replic)
+    n, nx = m.n_endo, m.n_exo
+    _apply_matlab_options!(ws)
+    # Dynare's extended_path_core stops with order > 0: extended_path_mc hands it no tree of future innovations
+    _ep_options(ws, options).order > 0 && throw(EPError("extended_path_mc: a stochastic extended path (ep.stochastic.order > 0) is not available (Dynare 7.2's function stops too)"))
+    none(x) = x === nothing || (x isa AbstractArray && isempty(x))
+    if !none(initialconditions)
+        size(initialconditions, 2) in (1, R) ||
+            throw(EPError("extended_path_mc: Wrong size. Number of columns in first argument should match the value of the third argument!"))
+        size(initialconditions, 1) == n || throw(EPError("extended_path_mc: the initial conditions must have $n rows"))
+    end
+    none(exogenousvariables) || size(exogenousvariables, 3) == R ||
+        throw(EPError("extended_path_mc: Wrong dimensions. Fourth argument must be a 3D array with as many pages as the value of the third argument!"))
+    k = count(>(0), diag(m.Sigma_e))
+    k == nx || throw(EPError("extended_path_mc: =: nonconformant arguments (Dynare stores the innovations in a vector with one row per shock with a positive variance)"))
+    data, vexo, info = fill(NaN, n, T + 1, R), fill(NaN, k, T + 1, R), fill(NaN, R, 1)
+    for i in 1:R
+        paths, exo, status = extended_path(ws, T; initialconditions=none(initialconditions) ? nothing : initialconditions[:, 1],
+                                           exogenousvariables=none(exogenousvariables) ? nothing : exogenousvariables[:, :, i], options=options, oo=oo, reseed=i == 1)
+        size(paths, 2) == T + 1 || throw(EPError("extended_path_mc: the maximum lag of the model must be one"))
+        data[:, :, i] = paths
+        filled = status ? T : something(findfirst(t -> any(!isfinite, view(paths, :, t)), 1:T+1), T + 1) - 1
+        vexo[:, 1, i] .= 0.0
+        vexo[:, 2:filled+1, i] = permutedims(exo[end-T+1:end-T+filled, :])
+        info[i] = status
+    end
+    out = MStruct()
+    out.innovations = vexo; out.data = data; out.info = info
+    out
+end
 bi!("extended_path_mc") do I, a, nout
-    throw(Unsupported("extended_path_mc (Monte Carlo of the extended path)", "function"))
+    length(a) == 7 || merr("extended_path_mc: seven input arguments expected")
+    ws = _pfo_ws(I)
+    a[7] isa MStruct || merr("extended_path_mc: the last argument must be oo_")
+    arr(x) = x isa AbstractArray && !isempty(x) ? (ndims(x) == 3 ? Float64.(x) : Float64.(farr(x))) : nothing
+    T, R = Int(round(scalar(a[2], "extended_path_mc"))), Int(round(scalar(a[3], "extended_path_mc")))
+    _on_structs(I, ws, _own(ws, a[6]), _own(ws, a[5]), clone(ws.oo_), "extended_path_mc") do
+        _sync_model!(ws)
+        try
+            Any[extended_path_mc(ws, T, R; initialconditions=arr(a[1]), exogenousvariables=arr(a[4]), options=deepcopy(ws.options_), oo=deepcopy(a[7]))]
+        catch e
+            e isa EPError && merr(e.msg)
+            rethrow()
+        end
+    end
 end
