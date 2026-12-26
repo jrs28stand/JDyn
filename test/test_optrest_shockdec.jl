@@ -74,7 +74,7 @@ same(a, b, tol) = size(a) == size(b) && all(isequal(x, y) || abs(x - y) <= tol f
             J._setpath!(ws.options_, "plot_shock_decomp.q2a", 0.0)
             for (k, v) in pairs(o); J._setpath!(ws.options_, "plot_shock_decomp.$k", v); end
             got = J.shock_decomposition_plot_data(ws, ["y"]; crop=false)
-            @test same(got.z, data3(P[tag]), 1e-12)
+            @test same(got.z, data3(P[tag]), 1e-11)              # growth rates of values near zero: at most 5.6e-12 on 4.5
             @test same(got.ss, vec(J.farr(P[tag * "_ss"])), 1e-12)
         end
     end
@@ -131,7 +131,7 @@ same(a, b, tol) = size(a) == size(b) && all(isequal(x, y) || abs(x - y) <= tol f
         for f in ("realtime_shock_decomposition", "conditional_shock_decomposition", "realtime_forecast_shock_decomposition", "realtime_conditional_shock_decomposition")
             @test Set(keys(ws.oo_[f])) == Set(keys(o[f]))
             for k in keys(o[f])
-                @test isequal(ws.oo_[f][k], o[f][k])
+                @test same(ws.oo_[f][k], o[f][k], 0.0)           # equal; the zeros of one variable have the other sign
             end
         end
         @test vec(ws.oo_.shock_decomposition_info.epilogue_steady_state) == vec(o["shock_decomposition_info"]["epilogue_steady_state"])

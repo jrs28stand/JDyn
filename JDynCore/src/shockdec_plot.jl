@@ -27,10 +27,10 @@ function _reset_decomposition_options!(ws, kind)
             warn_once(m, "options_.$top.$k, set by a MATLAB line, has no effect on $kind: Dynare resets it at the start of the statement (use the statement's option)")
     end
     if kind == "plot_shock_decomposition"
-        for (k, v) in _PLOT_SD_DEFAULTS; _setpath!(O, "plot_shock_decomp.$k", copy(v)); end
+        for (k, v) in _PLOT_SD_DEFAULTS; _setpath!(O, "plot_shock_decomp.$k", v isa Array ? copy(v) : v); end
         _setpath!(O, "shock_decomp.forecast_type", zeros(0, 0))
     else
-        for (k, v) in _ICD_DEFAULTS; _setpath!(O, "initial_condition_decomp.$k", copy(v)); end
+        for (k, v) in _ICD_DEFAULTS; _setpath!(O, "initial_condition_decomp.$k", v isa Array ? copy(v) : v); end
         _setpath!(O, "initial_condition_decomp.with_epilogue", _getpath(O, "shock_decomp.with_epilogue", false))
     end
     nothing
@@ -326,10 +326,10 @@ function _psd_realtime_annual(s::_PsdSource, q, name, realtime, vintage, t0, nob
                     f = fcast[y][:, :, 1:ahead]
                     x = ps[:, :, y:yr]
                     size(x) == size(f) || _psd_stop("the annual realtime and forecast decompositions have different lengths")
-                    c = x .- f
-                    c[:, end-1, :] .+= f[:, end, :]
-                    c[:, end, :] = x[:, end, :]
-                    cond[y] = c
+                    local w = x .- f                              # its own name: a closure shares the variables of the function around it
+                    w[:, end-1, :] .+= f[:, end, :]
+                    w[:, end, :] = x[:, end, :]
+                    cond[y] = w
                 end
                 c = conditional(nf, nf + 1)
                 if i == nobs
