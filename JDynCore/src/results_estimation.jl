@@ -681,6 +681,8 @@ function _estimation!(ws::DynareWorkspace, st, var_list, data, seed, options)
         haskey(o, "nl") && _check_nonlinear_options!(est; smoother=smoother_flag, filtered=wants_filter,
                                                      forecast=_opti(ws, "forecast", 0), mh=o["mh_replic"] > 0)
         bayes = is_bayesian(est.prior)
+        _check_occbin_posterior(est; bayesian_irf=_optb(ws, "bayesian_irf", false), moments_varendo=_optb(ws, "moments_varendo", false),
+                                forecast=bayes && _opti(ws, "forecast", 0) > 0 && (o["mh_replic"] > 0 || _est_flag(get(o, "load_mh_file", false))))        # src/occbin_posterior.jl
         # mode file, samplers without a mode search, load_mh_file (src/mcmc_stage.jl)
         mfile = String(get(o, "mode_file", ""))
         load_mh = _est_flag(get(o, "load_mh_file", false))

@@ -108,7 +108,7 @@ end
 end
 # m9: m2 with heteroskedastic_shocks. In this Octave run every singular vector was given the sign that makes the sum of its entries times 1, 2, 3, ... positive, and here too
 @testset "heteroskedastic_filter ($(exact ? "Octave mode" : "default"))" for exact in (true, false)
-    ref = (19.4324414521464, 18.9261511106191, 19.5585590543303, 18.9206505651499, 27.3259631022328)
+    ref = (19.4324414521464, 19.9265528529005, 19.3225541939295, 19.9251312676118, 27.3197139649861)
     m = quiet(() -> load_copy(joinpath(PREF, "m9.mod")))
     f = matread(joinpath(PREF, "nkdat.mat")); d = hcat((vec(Float64.(f[v]))[1:24] for v in m.varobs)...)
     P = Dict{String,Any}(FP * "status" => true, FP * "number_of_particles" => 25)

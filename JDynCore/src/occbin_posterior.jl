@@ -15,6 +15,18 @@ end
 "An OccBin model whose smoother at the draws is OccBin's (options_.occbin.smoother.status)."
 _occbin_posterior_smoother(est::Estimation) = !isempty(est.model.occbin_constraints) && occbin_options(est) !== nothing && occbin_options(est)["smoother.status"] !== false
 
+"initial_estimation_checks.m for an OccBin model: what cannot follow the chains, before they run."
+function _check_occbin_posterior(est::Estimation; bayesian_irf::Bool, moments_varendo::Bool, forecast::Bool)
+    isempty(est.model.occbin_constraints) && return nothing
+    oc = occbin_options(est)
+    (oc === nothing || (oc["likelihood.status"] === false && oc["smoother.status"] === false)) && return nothing
+    for (on, k) in ((bayesian_irf, "bayesian_irf"), (moments_varendo, "moments_varendo"))
+        on && throw(EstimationError("initial_estimation_checks: OccBin is incompatible with the $k option (Dynare stops too)"))
+    end
+    forecast && _occbin_posterior_smoother(est) && throw(EstimationError("posterior forecasts of a model with occasionally binding constraints are not implemented"))
+    nothing
+end
+
 "`run()` with the OccBin options that prior_posterior_statistics_core.m sets for the draws."
 function _with_draw_options(run, est::Estimation)
     old = est.options["occbin"]

@@ -95,7 +95,14 @@ JDyn uses Octave's random numbers here in both modes.
 
 ## Agreement with Octave
 
-@@AGREEMENT@@
+| Case (`test/test_occbin_ppf.jl`, `test/test_occbin_is.jl`) | Largest difference in the log posterior |
+|---|---|
+| 8 small cases, 54 settings (redraws, slice sampler, missing data, two constraints); where Dynare stops, JDyn stops too | below 1e-10 |
+| The same model with `heteroskedastic_filter`, 4 settings | below 1e-10 |
+| Importance sampling with the piecewise Kalman filter, both modes; with ppf, Octave mode | 1e-9 relative (the draws, weights and statistics) |
+| Importance sampling with ppf, default mode, 25 particles | up to 0.17: signs of singular vectors, see below |
+
+One evaluation with 511 particles and 24 periods takes 0.08 s.
 
 **One condition.** The draws depend on the signs of singular vectors. If a state variable has no variance, rounding decides the sign. The numbers above use the signs of the Octave run. With other signs the
 result moves as with another seed. Expect the same between two computers that both run Dynare.
