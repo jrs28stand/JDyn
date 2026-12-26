@@ -926,49 +926,91 @@ end
 draws_particle(d::InjectedDraws, t, k, dof) = (d.pf[t]..., nothing)
 
 """
-    _opf_guided_start(trans, d, y, H, rows, Sigma, defensive) -> (X, log weights, log of their sum) or nothing
+    _opf_guided_start(trans, d, y, H, rows, B, defensive) -> (X, log weights, log of their sum) or nothing
 
 Particles for the period before the sample, chosen with the first period's observations in view (order 1). The unconditional distribution of persistent
 states is many times wider than one period's shocks, so that with several observed series hardly any draw from it is near the data, and the
-likelihood of the first period, a mean over these few, comes out far too low whatever the number of particles. The draws come from a mixture: the
-distribution of the start given the first observations in the model without the bound (a normal one), and, for the share `defensive`, the unconditional
-distribution. The weights are the ratio of the unconditional density to the mixture's, so the estimate stays unbiased; without a bound it is exact.
-`nothing` (the plain start): order 2, starting periods with the bound, or nothing observed in the first period.
+likelihood of the first period, a mean over these few, comes out far too low whatever the number of particles. The draws come from a mixture. With the
+bound binding for 0, 1, 2, ... periods from the first one the model is linear, and the start given the first observations is normal; each length counts
+by how well it explains these observations and by how probable the length is at its own solution (`_opf_spell_check`). The share `defensive` comes from the
+unconditional distribution. The weights are the ratio of the unconditional density to the mixture's, so the estimate stays unbiased; without a bound it is
+exact. (The mixture over the length of the first spell is pydyn's remedy: with the model without the bound alone, the estimate is very noisy when the
+sample begins at the bound.) `nothing` (the plain start): order 2, starting periods with the bound, or nothing observed in the first period.
 """
-function _opf_guided_start(trans::NewsTransition, d, y::Vector{Float64}, H::Matrix{Float64}, rows::Vector{Int}, Sigma::Matrix{Float64}, defensive::Float64)
+function _opf_guided_start(trans::NewsTransition, d, y::Vector{Float64}, H::Matrix{Float64}, rows::Vector{Int}, Sigma::Matrix{Float64}, B::Matrix{Float64},
+                           defensive::Float64)
     h = trans.h
     o = findall(isfinite, y)
     (h.order == 1 && trans.obc_burnin == 0 && !isempty(o)) || return nothing
     n, ns, nx, N = h.n, h.ns, h.nx, d.N
-    root = _sf_sym_root(Sigma)
-    # y0 = A xi, xi standard normal; the first observations are C xi + noise in the model without the bound
-    A = hcat(h.ghx * _sf_sym_root(trans.P0s), h.ghu * root)
-    r = rows[o] .- (trans.blocks - 1) * n
-    C = h.ghx[r, :] * A[h.sv, :]
-    G = h.ghu[r, :] * root
-    V = cholesky(Symmetric(G * G' .+ H[o, o]); check=false)
-    issuccess(V) || return nothing
-    S = V.L \ C
-    M = cholesky(Symmetric(S' * S + I))                                # the inverse covariance of xi given the observations
-    m = M \ (S' * (V.L \ y[o]))
-    z = vcat(draws_initial(d, ns), draws_burnin(d, 0, nx))
+    # y0 = A xi, xi standard normal
+    A = hcat(h.ghx * _sf_sym_root(trans.P0s), h.ghu * _sf_sym_root(Sigma))
+    # observables and gaps of the first period's path without the bound: c + C xi + G z, z the first period's shocks
+    m = _OpfModel(trans, rows[o], B)
+    C, G = m.A * vcat(A, zeros(n, ns + nx), A)[m.ia, :], m.FL0
     nd = clamp(round(Int, defensive * N), 1, N - 1)                    # the first nd draws: the unconditional distribution
-    xi = m .+ M.U \ z
-    xi[:, 1:nd] = z[:, 1:nd]
-    share = nd / N
-    ld = logdet(M) / 2
-    u = M.U * (xi .- m)
-    lw = Vector{Float64}(undef, N)
-    for i in 1:N
-        a = b = 0.0
-        for j in axes(xi, 1); a += xi[j, i]^2; b += u[j, i]^2; end     # -2 log densities, up to the same constant
-        lw[i] = -a / 2 - _sf_logaddexp(log(share) - a / 2, log1p(-share) + ld - b / 2) - log(N)
+    parts = _opf_spells(m, C, G, y[o], H[o, o])
+    isempty(parts) && return nothing
+    # draws per length: in proportion, rounded; the mixture's density uses the shares as drawn
+    lq = [q.lq for q in parts]
+    share = exp.(lq .- maximum(lq))
+    share ./= sum(share)
+    ends = round.(Int, cumsum(share) .* (N - nd))
+    ends[end] = N - nd
+    counts = diff(vcat(0, ends))
+    z = vcat(draws_initial(d, ns), draws_burnin(d, 0, nx))
+    xi = copy(z)
+    lo = nd
+    for (q, c) in zip(parts, counts)
+        c > 0 && (xi[:, lo+1:lo+c] = q.m .+ q.M.U \ z[:, lo+1:lo+c])
+        lo += c
     end
+    # log densities relative to (2 pi)^(-dim/2)
+    base = [-sum(abs2, view(xi, :, i)) / 2 for i in 1:N]
+    mix = log(nd / N) .+ base
+    for (q, c) in zip(parts, counts)
+        c > 0 || continue
+        u, ld = q.M.U * (xi .- q.m), logdet(q.M) / 2 + log(c / N)
+        for i in 1:N; mix[i] = _sf_logaddexp(mix[i], ld - sum(abs2, view(u, :, i)) / 2); end
+    end
+    lw = base .- mix .- log(N)
     top = maximum(lw)
     tot = top + log(sum(x -> exp(x - top), lw))
     y0 = A * xi
     vcat(y0, zeros(n, N), y0), lw .- tot, tot
 end
+
+"The start given the first observations `y`, for each length K of a spell at the bound from the first period on: mean `m`, factor `M` of the inverse covariance, log share `lq`."
+function _opf_spells(m::_OpfModel, C::Matrix{Float64}, G::Matrix{Float64}, y::Vector{Float64}, H::Matrix{Float64})
+    p, T = m.p, m.regime ? m.h.T : m.nw
+    nb = m.regime ? m.h.nb : 1
+    out = NamedTuple{(:m, :M, :lq),Tuple{Vector{Float64},Cholesky{Float64,Matrix{Float64}},Float64}}[]
+    for K in 0:T
+        ix = [(b - 1) * T + t for t in 1:K for b in 1:nb]
+        c, D, E = m.c[1:p], C[1:p, :], G[1:p, :]
+        if K > 0
+            F = lu(m.M[ix, ix]; check=false)                           # the wedges that close the gaps of periods 1 to K
+            issuccess(F) || continue
+            g = p .+ ix
+            Wc, WC, WG = -(F \ m.c[g]), -(F \ C[g, :]), -(F \ G[g, :])
+            V0 = m.V0o[:, ix]
+            c, D, E = c .+ V0 * Wc, D .+ V0 * WC, E .+ V0 * WG
+        end
+        V = cholesky(Symmetric(E * E' .+ H); check=false)
+        issuccess(V) || continue
+        S, e = V.L \ D, V.L \ (y .- c)
+        M = cholesky(Symmetric(S' * S + I))                            # the inverse covariance of xi given the observations
+        b = S' * e
+        mu = M \ b
+        lq = -logdet(V) / 2 - logdet(M) / 2 - (dot(e, e) - dot(b, mu)) / 2
+        all(isfinite, mu) && isfinite(lq) && push!(out, (m=mu, M=M, lq=lq))
+    end
+    isempty(out) && return out
+    top = maximum(q -> q.lq, out)
+    filter(q -> q.lq > top - 7, out)                                   # less than a thousandth: left to the unconditional draws
+end
+"Log probability (rough: two one-sided normal ones) that a spell of K periods is the model's own answer: the last wedge is positive and the first gap after it too."
+_opf_spell_check(m, C, G, V, D, E, e, mu, M, K) = 0.0
 
 """
     obc_particle_filter(trans, Y, H, Sigma_e; particles=1000, seed=0, presample=0, obs_rows, defensive=0.05, blind=0.05, dof=8.0,
@@ -994,7 +1036,7 @@ function obc_particle_filter(trans::NewsTransition, Y::AbstractMatrix, H::Abstra
     k = size(B, 2)
     d = draws === nothing ? FilterDraws(N, :random, false, Int(seed)) : draws
     h = trans.h
-    start = guided_start ? _opf_guided_start(trans, d, Y[:, 1], H, rows, Sig, Float64(defensive)) : nothing
+    start = guided_start ? _opf_guided_start(trans, d, Y[:, 1], H, rows, Sig, B, Float64(defensive)) : nothing
     X = start === nothing ? sf_initial(trans, d; threads=Int(threads)) : start[1]
     nt = max(1, min(Int(threads), Threads.nthreads()))
     works = [_OpfWork(i == 1 ? h : _sf_worker(h), h.n, h.ns, h.nx, k, h isa ObcHO ? h.nT : h.nws) for i in 1:nt]

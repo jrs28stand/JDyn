@@ -85,10 +85,22 @@ const _OCC_SETUP_COPIED = Set(["simul.periods", "simul.curb_retrench", "simul.ma
 
 # options the filters accept only at their default value (Dynare acts on them; JDyn does not implement them)
 const _OCC_REFUSED = Dict{String,Any}(
-    "filter.particle.status" => false, "filter.init_periods_using_particles" => false,
     "likelihood.init_regime_history" => nothing, "likelihood.init_binding_indicator" => nothing,
     "smoother.init_regime_history" => nothing, "smoother.init_binding_indicator" => nothing,
     "solver.solve_algo" => 3)
+
+"""
+Dynare's particle steps inside the piecewise Kalman filter: read in the likelihood of that filter only (missing_observations_kalman_filter.m), so neither the inversion filter
+nor a smoother has to refuse them (`_setup_occbin!`).
+"""
+const _OCC_PARTICLE_OPTIONS = ("filter.particle.status", "filter.init_periods_using_particles")
+function _occ_refuse_particles(o)
+    for k in _OCC_PARTICLE_OPTIONS
+        isequal(get(o, k, false), false) || get(o, k, 0) == 0 ||
+            throw(EstimationError("OccBin option $k = $(o[k]) is not implemented in JDyn (only false): Dynare's particle steps inside the piecewise Kalman filter. " *
+                                  "obc_filter='particle' is JDyn's particle filter for models with one constraint"))
+    end
+end
 
 "Option name of the manual (`likelihood_maxit`) or of options_.occbin (`likelihood.maxit`) -> key."
 function _occ_key(name::AbstractString)
