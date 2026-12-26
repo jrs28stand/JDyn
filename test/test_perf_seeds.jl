@@ -101,9 +101,10 @@ end
     dr = JDyn.as_dr(JDyn.first_order(ws.model))
     sh = randn(Random.Xoshiro(1), 500, 1) .* 0.01
     ys, ov, sv = dr["ys"], dr["order_var"], dr["state_var"]
+    times(A, v) = foldl((y, j) -> y .+ A[:, j] .* v[j], axes(A, 2); init=zeros(size(A, 1)))      # small products are summed column by column, without BLAS (`_period_mul!`)
     ref = zeros(500, length(ys)); x = zeros(length(sv))
     for t in 1:500
-        yh = dr["ghx"] * x + dr["ghu"] * sh[t, :]
+        yh = times(dr["ghx"], x) + times(dr["ghu"], sh[t, :])
         ref[t, ov] .= ys[ov] .+ yh
         x = ref[t, sv] - ys[sv]
     end
