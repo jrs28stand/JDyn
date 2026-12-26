@@ -2,6 +2,7 @@
 # small runs made for JDyn; the .mod files are in test/ref_optrest).
 using Test, Logging, LinearAlgebra, SparseArrays, Random
 import JDyn, MAT
+const J = JDyn.JDynCore
 const OPTREST = joinpath(@__DIR__, "ref_optrest")
 const OCTAVE_FSOLVE_SS = [1.5306122246872162, 12.755101368290518]             # Octave 8.4's fsolve after 10 iterations
 
@@ -117,10 +118,14 @@ printed_numbers(s) = Float64[x for x in (tryparse(Float64, strip(l)) for l in sp
                             "options_.simul.incomplete_lu.milu='row';" => "milu")
             @test occursin(msg, optrest_error(replace(text, "options_.simul.incomplete_lu.type='nofill';" => line)))
         end
-        # droptol is honoured: a rough factorisation gives another path (within the tolerance of the iteration)
-        path(line) = optrest_run(replace(first(split(text, "perfect_foresight_solver(stack_solve_algo=3")), "options_.simul.incomplete_lu.type='nofill';" => line))[1].oo_.endo_simul
-        @test path("") != path("options_.simul.incomplete_lu.droptol=0.5;")
-        @test isapprox(path(""), path("options_.simul.incomplete_lu.droptol=0.5;"); rtol=1e-8)
+        # droptol is honoured: it changes the preconditioner. The path stays the same here: the iteration ends at full precision on this small system
+        path(line) = optrest_run(replace(first(split(text, "perfect_foresight_solver(stack_solve_algo=3")), "options_.simul.incomplete_lu.type='nofill';" => line))[1]
+        exact, rough = path(""), path("options_.simul.incomplete_lu.droptol=0.5;")
+        ilu(ws) = J._line_ilu(ws.model, "simul.incomplete_lu", J.SIMUL_ILU)
+        @test ilu(exact) == J.SIMUL_ILU && ilu(rough).droptol == 0.5
+        S = sparse(A["stack"]); b = ones(size(S, 1))
+        @test norm(S * J._pf_incomplete_lu(S, ilu(exact))(b) - b) < 1e-10 < norm(S * J._pf_incomplete_lu(S, ilu(rough))(b) - b)
+        @test isapprox(exact.oo_.endo_simul, rough.oo_.endo_simul; rtol=1e-8)
     end
 
     @testset "check_jacobian_singularity" begin
