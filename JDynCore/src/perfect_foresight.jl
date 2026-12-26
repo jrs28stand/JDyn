@@ -116,6 +116,7 @@ const PF_SOLVER_KEYS = Dict("solve_algo" => "solve_algo", "tolf" => "dynatol.f",
     "steady_solve_algo" => "simul.steady_solve_algo", "steady_tolx" => "simul.steady_tolx", "steady_maxit" => "simul.steady_maxit",
     "constant_simulation_length" => "pfwee.constant_simulation_length", "noprint" => "noprint",
     "robust_lin_solve" => "simul.robust_lin_solve", "allow_nonfinite_values" => "simul.allow_nonfinite_values",
+    "check_jacobian_singularity" => "simul.check_jacobian_singularity",
     "markowitz" => "markowitz", "minimal_solving_periods" => "minimal_solving_periods", "steady_markowitz" => "simul.steady_markowitz",
     "preconditioner" => "simul.preconditioner", "iter_tol" => "simul.iter_tol", "iter_maxit" => "simul.iter_maxit",
     "gmres_restart" => "simul.gmres_restart", "block_diagonal_lu_maxlu" => "simul.block_diagonal_lu_maxlu",
@@ -135,7 +136,7 @@ const PF_DEFAULTS = Dict{String,Any}("dynatol.f" => nothing, "dynatol.x" => 1e-5
     "markowitz" => nothing, "minimal_solving_periods" => nothing, "simul.steady_markowitz" => nothing,
     "simul.preconditioner" => "first_iter_lu", "simul.iter_tol" => nothing, "simul.iter_maxit" => 500, "simul.gmres_restart" => 100,
     "simul.block_diagonal_lu_maxlu" => 20000, "simul.block_diagonal_lu_nperiods" => 0, "simul.block_diagonal_lu_nlu" => 0,
-    "simul.block_diagonal_lu_relu" => 0.5, "simul.incomplete_lu.type" => "ilutp", "simul.incomplete_lu.droptol" => 1e-12,
+    "simul.block_diagonal_lu_relu" => 0.5, "simul.incomplete_lu" => SIMUL_ILU, "simul.check_jacobian_singularity" => false,
     "periods" => nothing, "simul.first_simulation_period" => nothing, "simul.last_simulation_period" => nothing, "simul.endval_steady" => false, "simul.endval_steady_nocheck" => false, "datafile" => nothing)
 "Dynare's default tolerance on the residuals of a perfect foresight simulation (options_.dynatol.f)."
 const PF_DEFAULT_TOLF = 1e-5
@@ -215,7 +216,7 @@ function _pf_normalize_options!(m::Model, o, given)
     o["simul.homotopy_marginal_linearization_fallback"] = marg === true ? 0.01 : marg === false || marg === nothing ? 0.0 : _pf_float(marg)
     for k in ("no_homotopy", "linear_approximation", "endogenous_terminal_period", "lmmcp.status", "simul.homotopy_linearization_fallback",
               "pfwee.constant_simulation_length", "simul.endval_steady", "simul.endval_steady_nocheck",
-              "simul.robust_lin_solve", "simul.allow_nonfinite_values")
+              "simul.robust_lin_solve", "simul.allow_nonfinite_values", "simul.check_jacobian_singularity")
         o[k] = _pf_bool(o[k])
     end
     o["simul.homotopy_step_size_increase_success_count"] = Int(_pf_float(o["simul.homotopy_step_size_increase_success_count"]))
@@ -234,6 +235,7 @@ function _pf_normalize_options!(m::Model, o, given)
     end
     o["simul.iter_tol"] === nothing || (o["simul.iter_tol"] = _pf_float(o["simul.iter_tol"]))
     o["simul.preconditioner"] = strip(String(o["simul.preconditioner"]), ['\'', '"'])
+    o["simul.incomplete_lu"] = o["simul.preconditioner"] == "incomplete_lu" ? _line_ilu(m, "simul.incomplete_lu", SIMUL_ILU) : SIMUL_ILU
     algo = Int(_pf_float(o["stack_solve_algo"]))
     o["stack_solve_algo"] = algo
     if "stack_solve_algo" in given
@@ -241,8 +243,8 @@ function _pf_normalize_options!(m::Model, o, given)
         uses_bytecode(m) || !(algo in (2, 3)) || warn_once(m, "stack_solve_algo=$algo: JDyn solves the linear systems of Newton's method with its own preconditioned " *
             (algo == 2 ? "GMRES" : "BiCGStab") * " (preconditioner $(o["simul.preconditioner"])), not Octave's gmres.m/bicgstab.m and ilu; the iterates differ slightly from Dynare's, the solution agrees within dynatol.f" *
             (o["simul.preconditioner"] == "incomplete_lu" ?
-                (o["simul.incomplete_lu.type"] == "ilu0" ? "; incomplete_lu with type ilu0 is JDyn's own ILU(0)" :
-                 "; incomplete_lu with type $(o["simul.incomplete_lu.type"]) is a UMFPACK LU factorisation with the entries of L and U below droptol=$(o["simul.incomplete_lu.droptol"]) dropped, not Octave's ilu (ilutp/crout), which has no Julia counterpart") : ""))
+                (o["simul.incomplete_lu"].type == "nofill" ? "; incomplete_lu with type nofill is Octave's ILU(0)" :
+                 "; incomplete_lu with type ilutp is a UMFPACK LU factorisation with the entries of L and U below droptol=$(o["simul.incomplete_lu"].droptol) dropped, not Octave's ilu, which has no Julia counterpart") : ""))
     end
     o
 end
@@ -1386,6 +1388,8 @@ function _pf_sim1(m::Model, P::PFStacked, endo, exo, periods, o, log, cp=nothing
     slu_restart!(_pf_pattern(P, periods).slu)
     while !converged && it <= maxit
         res, A = evaluate!(P, Y, y0, yT, X[:, 1:T])
+        it == 1 && o["simul.check_jacobian_singularity"] &&
+            check_jacobian_for_singularity(Matrix{Float64}(cp === nothing ? A : _pf_cp_substitute(m, P, A, Y, y0, yT, X, cp)), m.endo_names, _jacobian_tolerance(m))
         if o["endogenous_terminal_period"] && it > 1
             for k in 1:T
                 if _pf_norm_inf(view(res, (k-1)*n+1:k*n)) < tolf / 1e7
@@ -1523,7 +1527,7 @@ function _pf_sim1_linear(m::Model, P::PFStacked, endo, exo, periods, ss, xss, pa
         # solve_stacked_linear_problem.m: dynare_solve with solve_algo, dynatol.f, dynatol.x and simul.maxit on the linear stacked system
         (!nocheck && maximum(abs, d1) > 1e-12) && throw(PerfectForesightError("Jacobian is not evaluated at the steady state!"))
         z, ok = _dynare_solve(PFLinEval(J, y0, yT, Matrix{Float64}(dx[:, lag+1:lag+periods]), n, periods), PFConstJac(A), vec(copy(Y)); tolf=o["dynatol.f"], tolx=o["dynatol.x"], maxit=o["simul.maxit"],
-                              algo=Int(get(o, "solve_algo", 4)), rng=dynare_rng(m), bugs=_model_replicate_bugs(m), warn=msg -> warn_once(m, msg), ilu=_steady_ilu(m))
+                              algo=Int(get(o, "solve_algo", 4)), rng=dynare_rng(m), bugs=_model_replicate_bugs(m), warn=msg -> warn_once(m, msg), ilu=_steady_ilu(m), flags=solve_flags(m))
         Y = reshape(z, n, periods)
         out = copy(endo)
         out[:, lag+1:lag+periods] .= Y .+ ss
@@ -1566,7 +1570,7 @@ function _pf_solve_period(m::Model, guess, fixed_lag, fixed_lead, x, params, ss,
     tolx = Float64(get(o, "dynatol.x", 1e-5))
     z0 = Vector{Float64}(guess)
     r = try
-        _dynare_solve(f, jac, z0; tolf=tolf, tolx=tolx, maxit=maxit, algo=algo, warn=msg -> warn_once(m, msg), ilu=_steady_ilu(m))
+        _dynare_solve(f, jac, z0; tolf=tolf, tolx=tolx, maxit=maxit, algo=algo, warn=msg -> warn_once(m, msg), ilu=_steady_ilu(m), flags=solve_flags(m))
     catch e
         e isa Union{LinearAlgebra.SingularException,LinearAlgebra.LAPACKException,DomainError} || rethrow()
         (z0, false)
@@ -2043,6 +2047,7 @@ end
 "perfect_foresight_solver_core.m: returns (endo, success, maxerror, iterations)."
 function _pf_core(s::PFSim, endo, exo, ss, xss, periods, cp=s.cp)
     m, o, info = s.m, s.o, s.m.info
+    _pf_check_singularity_warnings(m, o, info["maximum_endo_lag"] > 0, info["maximum_endo_lead"] > 0)
     uses_bytecode(m) && return _pf_core_bytecode(s, endo, exo, ss, xss, periods, cp)
     has_lag, has_lead = info["maximum_endo_lag"] > 0, info["maximum_endo_lead"] > 0
     uses_block(m) && return _pf_core_block(s, endo, exo, ss, xss, periods, cp)
@@ -2196,7 +2201,7 @@ function _pf_solve_stacked_problem(s::PFSim, P::PFStacked, endo, exo, periods, c
     jac = z -> funjac(z)[2]
     algo = Int(get(o, "solve_algo", 4))
     tolf, tolx, maxit = o["dynatol.f"], o["dynatol.x"], o["simul.maxit"]
-    z, ok = if algo == 9 && !octave_exact()
+    z, ok = if algo == 9 && !octave_exact() && solve_flags(m).jacobian
         # trust_region.m on the whole sparse system (src/extended_path.jl: the same iterates without the dense detour; in Octave mode the
         # generic dynare_solve path below runs it with Octave's operations)
         f0 = fun(z0)
@@ -2210,7 +2215,7 @@ function _pf_solve_stacked_problem(s::PFSim, P::PFStacked, endo, exo, periods, c
         r = try
             f1, j1 = cp === nothing ? (PFStackEval(P, Vector{Float64}(y0), Vector{Float64}(yT), X, periods, false), PFStackEval(P, Vector{Float64}(y0), Vector{Float64}(yT), X, periods, true)) : (fun, jac)
             _dynare_solve(f1, j1, z0; tolf=tolf, tolx=tolx, maxit=maxit, algo=algo, rng=dynare_rng(m), bugs=_model_replicate_bugs(m),
-                          warn=msg -> warn_once(m, msg), ilu=_steady_ilu(m))
+                          warn=msg -> warn_once(m, msg), ilu=_steady_ilu(m), flags=solve_flags(m))
         catch e
             e isa Union{LinearAlgebra.SingularException,LinearAlgebra.LAPACKException,DomainError} || rethrow()
             (z0, false)

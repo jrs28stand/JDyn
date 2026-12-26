@@ -140,6 +140,7 @@ include("obc_pf.jl")                  # particle filter for one occasionally bin
 include("sobol.jl")
 include("occbin_forecast.jl")
 include("results.jl")
+include("model_diagnostics.jl")        # model_diagnostics, simul.check_jacobian_singularity
 include("results_policy.jl")
 include("partial_info.jl")           # stoch_simul(partial_information): the numbers (port of pydyn/partial_info.py)
 include("results_pinfo.jl")          # ... and the command

@@ -1517,12 +1517,26 @@ function _run_in_place_!(ws, st, nss, shocks, rng)
     kind = st["statementName"]
     msg = option_policy_message(kind, get_or(st, "options", nothing))          # src/option_policy.jl: honoured or refused, never ignored
     msg === nothing || throw(ModelError("$kind: $msg"))
-    kind == "estimation" && Base.invokelatest(_sync_restrictions!, ws)
     msg = persisted_reduction_refusal(kind, k -> (v = _getpath(ws.options_, k, nothing); v isa AbstractMatrix && isempty(v) ? nothing : v))
     msg === nothing || throw(ModelError("$kind: $msg"))
-    _apply_matlab_options!(ws)
+    if kind == "homotopy"                                # the block has just written its values: they win over a line that stands above it
+        kept = (m.homotopy, get(m.options, "homotopy_from_initval_to_endval", false))
+        _apply_matlab_options!(ws)
+        m.homotopy, m.options["homotopy_from_initval_to_endval"] = kept
+    else
+        _apply_matlab_options!(ws)
+    end
+    # the restrictions of irf_calibration and moment_calibration, or those a line wrote into options_.endogenous_prior_restrictions
+    kind == "estimation" && Base.invokelatest(_sync_restrictions!, ws)
     if kind == "set_time"
-        ws.state[:set_time] = string(get(st, "period", ""))
+        d = _date_of(string(get(st, "period", "")))
+        d === nothing || (ws.options_.initial_period = MDates(d[1], Float64[d[2]]))
+        return
+    elseif kind == "dsample"                             # dsample.m writes options_.smpl (read by rplot)
+        T = _optf(ws, "periods", 0)
+        v = [Float64(_num(st[k])) for k in ("value1", "value2") if get(st, k, nothing) !== nothing]
+        any(>(T), v) && throw(ModelError(length(v) == 1 ? "DSAMPLE: argument greater than number of periods" : "DSAMPLE: one of the arguments is greater than number of periods"))
+        ws.options_.smpl = reshape(length(v) == 2 ? v : [1.0, isempty(v) ? T : v[1]], 2, 1)
         return
     elseif kind == "estimation_data"                     # the `data` command: read by the next estimation (results_estimation.jl)
         o = get_or(st, "options", nothing)
@@ -1593,6 +1607,8 @@ function _run_in_place_!(ws, st, nss, shocks, rng)
         get!(() -> IdDict{Any,Any}(), m.cache, :steady_memo)[st] = (p0, x0, Float64.(vec(ws.oo_.steady_state)), copy(m.params), exo_steady(m))
     elseif kind == "check"
         check!(ws)
+    elseif kind == "model_diagnostics"
+        Base.invokelatest(model_diagnostics!, ws)                          # src/model_diagnostics.jl
     elseif kind == "stoch_simul"
         nss[] += 1
         stoch_simul!(ws, String.(get_or(st, "symbol_list", String[])); shocks=get(shocks, nss[], nothing), rng=rng)
@@ -1821,6 +1837,7 @@ function _apply_matlab_options!(ws)
         v isa MStruct && old isa MStruct && !same && (v = _struct_changes(v, old))      # a command may have changed the other fields since they were assigned
         k == "DynareRandomStreams" && k in asg && get(ws.model.cache, :dynare_driver, false) === true && _note_written_seed!(ws.model, v)
         # honoured or refused, never ignored (src/option_fields.jl); only what the file's lines wrote under dynare()
+        k in ("homotopy_values", "homotopy_from_initval_to_endval") && k in asg && _line_homotopy!(ws.model, k, v)
         k in asg && get(ws.model.cache, :dynare_driver, false) === true &&
             check_option_fields(ws.model, k, v, ws.options_, ws.model.session.host.options.base)
         if v isa MStruct && get(ws.options_, k, nothing) isa MStruct

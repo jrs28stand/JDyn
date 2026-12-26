@@ -93,8 +93,10 @@ function _bwd_redraw_indices(x::AbstractVector, bugs::Bool)
 end
 
 function _bwd_repair_guess(ws, fun, jac, x0::Vector{Float64})
+    flags = solve_flags(ws.model)
+    flags.randomize || return x0
     x = copy(x0)
-    ok(x) = (f = fun(x); all(isfinite, f) && all(isfinite, jac(x)))
+    ok(x) = (f = fun(x); all(isfinite, f) && (!flags.jacobian || all(isfinite, jac(x))))      # (jacobian_flag = false: dynare_solve.m looks at the residuals only)
     try ok(x) && return x catch e; e isa Union{LinearAlgebra.SingularException,DomainError} || rethrow() end
     idx = _bwd_redraw_indices(x, _optb(ws, "replicate_dynare_bugs", false))
     in0 = length(idx); R = dynare_rng(ws)
@@ -286,7 +288,7 @@ function _bwd_core(ws, Y0, X0, X, linear::Bool)
         fun = z -> dynamic_resid(m, vcat(ylag, z, z0), x, p, ss)
         jac = z -> dynamic_jac_current(m, vcat(ylag, z, z0), x, p, ss)
         z, ok = try
-            r = _dynare_solve(fun, jac, _bwd_repair_guess(ws, fun, jac, copy(ylag)); tolf=tolf, tolx=tolx, maxit=maxit, rng=dynare_rng(ws), algo=algo, bugs=_optb(ws, "replicate_dynare_bugs", false), warn=msg -> warn_once(ws.model, msg), ilu=_steady_ilu(ws.model))
+            r = _dynare_solve(fun, jac, _bwd_repair_guess(ws, fun, jac, copy(ylag)); tolf=tolf, tolx=tolx, maxit=maxit, rng=dynare_rng(ws), algo=algo, bugs=_optb(ws, "replicate_dynare_bugs", false), warn=msg -> warn_once(ws.model, msg), ilu=_steady_ilu(ws.model), flags=solve_flags(ws.model))
             r[1], r[2]
         catch e
             e isa Union{LinearAlgebra.SingularException,DomainError} || rethrow()
@@ -354,7 +356,7 @@ function simul_static_model(ws::DynareWorkspace, periods::Integer; innovations=n
         x = X[t, :]
         fun = z -> static_resid(m, z, x, m.params)
         jac = z -> static_jac(m, z, x, m.params)
-        r = try _dynare_solve(fun, jac, _bwd_repair_guess(ws, fun, jac, zeros(n)); tolf=o["dynatol.f"], tolx=o["dynatol.x"], maxit=o["simul.maxit"], rng=dynare_rng(ws), algo=algo, bugs=_optb(ws, "replicate_dynare_bugs", false), warn=msg -> warn_once(ws.model, msg), ilu=_steady_ilu(ws.model)) catch e
+        r = try _dynare_solve(fun, jac, _bwd_repair_guess(ws, fun, jac, zeros(n)); tolf=o["dynatol.f"], tolx=o["dynatol.x"], maxit=o["simul.maxit"], rng=dynare_rng(ws), algo=algo, bugs=_optb(ws, "replicate_dynare_bugs", false), warn=msg -> warn_once(ws.model, msg), ilu=_steady_ilu(ws.model), flags=solve_flags(ws.model)) catch e
             e isa Union{LinearAlgebra.SingularException,DomainError} || rethrow(); (nothing, false) end
         r[2] ? (Y[:, t] = r[1]) : (@warn "simul_static_model: nonlinear solver failed in period $t"; Y[:, t] .= NaN)
     end
@@ -739,7 +741,7 @@ function model_inversion(ws::DynareWorkspace, constraints::MDseries, exogenousva
         fun = z -> (let (y, x) = build(z); dynamic_resid(m, y, x, m.params, ss) end)
         jac = z -> (let (y, x) = build(z); dynamic_jac(m, y, x, m.params, ss)[:, Jid] end)
         r = try
-            _dynare_solve(fun, jac, _bwd_repair_guess(ws, fun, jac, z0); tolf=o["dynatol.f"], tolx=o["dynatol.x"], maxit=o["simul.maxit"], rng=dynare_rng(ws), algo=algo, bugs=_optb(ws, "replicate_dynare_bugs", false), warn=msg -> warn_once(ws.model, msg), ilu=_steady_ilu(ws.model))
+            _dynare_solve(fun, jac, _bwd_repair_guess(ws, fun, jac, z0); tolf=o["dynatol.f"], tolx=o["dynatol.x"], maxit=o["simul.maxit"], rng=dynare_rng(ws), algo=algo, bugs=_optb(ws, "replicate_dynare_bugs", false), warn=msg -> warn_once(ws.model, msg), ilu=_steady_ilu(ws.model), flags=solve_flags(ws.model))
         catch e
             e isa Union{LinearAlgebra.SingularException,DomainError} || rethrow()
             (nothing, false)

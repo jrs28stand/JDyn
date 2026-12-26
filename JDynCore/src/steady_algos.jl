@@ -350,7 +350,7 @@ the Jacobian preconditioned by `ilu(fjac, options_.steady.incomplete_lu)`. For 7
 min(n, 20), a non-zero exit flag only a warning in Octave) run with a once-per-run warning (`warn`); the ILU factor is `_pf_incomplete_lu`
 (UMFPACK LU with entries below droptol dropped for `ilutp`). Returns `(x, errorflag)`.
 """
-function _dynare_newton_solve(fun, jac, x0::Vector{Float64}; jacflag::Bool, tolf, maxit, algo::Int, ilu=("ilutp", 1e-10), warn=nothing, gstep1::Float64=GSTEP1)
+function _dynare_newton_solve(fun, jac, x0::Vector{Float64}; jacflag::Bool, tolf, maxit, algo::Int, ilu=STEADY_ILU, warn=nothing, gstep1::Float64=GSTEP1)
     x = copy(x0)
     nn = length(x)
     fvec = Float64[]; fjac = zeros(0, 0)
@@ -381,8 +381,8 @@ function _dynare_newton_solve(fun, jac, x0::Vector{Float64}; jacflag::Bool, tolf
     maximum(abs, fvec; init=0.0) < tolf && return x, false          # errorcode -1: the initial guess is a solution
     if algo != 6 && warn !== nothing
         warn("solve_algo=$algo (newton_solve.m): JDyn's own preconditioned " * (algo == 7 ? "GMRES" : "BiCGStab") * " on the Jacobian with " *
-             (ilu[1] == "ilu0" ? "an ILU(0)" : "UMFPACK LU factors with entries below droptol dropped") * " preconditioner replaces Octave's " *
-             (algo == 7 ? "gmres" : "bicgstab") * " and ilu(" * string(ilu[1]) * "): the same Krylov method, numerically equivalent but not bit-identical")
+             (ilu.type == "nofill" ? "Octave's ILU(0)" : "UMFPACK LU factors with entries below droptol dropped") * " preconditioner replaces Octave's " *
+             (algo == 7 ? "gmres" : "bicgstab") * (ilu.type == "nofill" ? "" : " and ilu($(ilu.type))") * ": the same Krylov method, numerically equivalent but not bit-identical")
     end
     # without an analytic Jacobian newton_solve.m builds a full matrix and ilu errors on it (Octave 8.4: "ilu: A must be a sparse square matrix")
     (algo != 6 && !jacflag) && throw(DynareSolveError("ilu: A must be a sparse square matrix (newton_solve.m, solve_algo = $algo, numerical Jacobian)"))
@@ -391,7 +391,7 @@ function _dynare_newton_solve(fun, jac, x0::Vector{Float64}; jacflag::Bool, tolf
             _ns_backslash(fjac, fvec)
         else
             A = sparse(fjac)
-            M = _pf_incomplete_lu(A, Dict{String,Any}("simul.incomplete_lu.type" => ilu[1], "simul.incomplete_lu.droptol" => Float64(ilu[2])))
+            M = _pf_incomplete_lu(A, ilu)
             if algo == 7
                 _pf_gmres_prec(A, fvec, M, nn, 1e-6, 1)[1]            # gmres(A, b, [], [], [], L1, U1): no restart, tol 1e-6, maxit = min(n, 10)
             else

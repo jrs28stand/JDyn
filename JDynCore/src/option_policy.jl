@@ -18,26 +18,12 @@ _num_of(v) = v isa Real ? Float64(v) : v isa AbstractString ? something(tryparse
 _at_most(limit) = v -> (x = _num_of(v); !isnan(x) && x <= limit)
 _at_least(limit) = v -> (x = _num_of(v); !isnan(x) && x >= limit)
 
-"fsolve_options = ('Display','iter','AutoScaling','on'): only options of fsolve that do not move its solution."
-function _fsolve_options_harmless(v)
-    toks = String[strip(t) for t in split(string(v), ",")]
-    isodd(length(toks)) && return false
-    names = String[]
-    for t in toks[1:2:end]
-        mt = match(r"^''(\w+)''$", t)
-        mt === nothing && return false
-        push!(names, mt.captures[1])
-    end
-    !isempty(names) && all(n -> n in ("Display", "AutoScaling", "Diagnostics", "FunValCheck", "OutputFcn", "PlotFcns"), names)
-end
-
 """
 Options refused unless their value cannot change the result. Dynare's defaults (default_option_values.m): a looser tolerance (or
 fewer iterations) changes the stored solution (decision_rules/first_order/walsh.mod: cycle reduction at tol 1e-1 differs from QZ); at
 the default or tighter, cycle and logarithmic reduction agree with QZ to 4e-15 (pydyn checked under Octave).
 """
 const VALUE_OK = Dict{String,Function}(
-    "fsolve_options" => _fsolve_options_harmless,
     "dr_cycle_reduction_tol" => _at_most(1e-7), "dr_cycle_reduction_maxiter" => _at_least(100),
     "dr_logarithmic_reduction_tol" => _at_most(1e-12), "dr_logarithmic_reduction_maxiter" => _at_least(100),
     # markowitz is read by the bytecode solvers only (mex/sources/bytecode: the pivot threshold of solve_algo=5); steady(solve_algo=5,
@@ -71,10 +57,10 @@ for st in ("bvar_density", "bvar_forecast")
 end
 
 # sensitivity (src/gsa_run.jl) and the calibration blocks
-let grammar = GRAMMAR_OPTIONS["dynare_sensitivity"], no = Set(k for k in grammar if startswith(k, "skewed_kalman."))
+let grammar = GRAMMAR_OPTIONS["dynare_sensitivity"]
     GRAMMAR_OPTIONS["sensitivity"] = grammar
     for st in ("sensitivity", "dynare_sensitivity")
-        OPTION_SPECS[st] = (honoured=setdiff(Set(grammar), no), harmless=Set{String}(), refused=no)
+        OPTION_SPECS[st] = (honoured=Set(grammar), harmless=Set{String}(), refused=Set{String}())
     end
 end
 OPTION_SPECS["irf_calibration"] = (honoured=Set(["relative_irf"]), harmless=Set{String}(), refused=Set{String}())
@@ -100,6 +86,12 @@ _promote!("estimation", ["fast_kalman_filter", "conditional_likelihood.status", 
 for st in ("stoch_simul", "osr", "ramsey_policy", "estimation")
     _promote!(st, ["partial_information"])
 end
+# discretionary_policy(partial_information): Dynare stops, and so does JDyn, in the solver (src/results_pinfo.jl)
+_promote!("discretionary_policy", ["partial_information"])
+# simult.m reads options_.simul_replic for the simulation that each of these commands ends in
+for st in ("osr", "ramsey_policy", "discretionary_policy")
+    _promote!(st, ["simul_replic"])
+end
 # kalman_algo=5 (src/skewed_kalman.jl)
 for st in ("estimation", "calib_smoother", "shock_decomposition")
     _promote!(st, ["skewed_kalman.prune_tol", "skewed_kalman.mvnlogcdf", "skewed_kalman.rank_deficiency_transform"])
@@ -111,13 +103,13 @@ haskey(OPTION_SPECS, "estimation_data") && _promote!("estimation_data", ["xls_sh
 _promote!("evaluate_planner_objective", ["ramsey.periods", "ramsey.drop"])
 
 # markowitz changes the static solve of a bytecode model (the MEX file's solve_algo=5 Markowitz pivoting): src/bytecode.jl reads it
-_promote!("steady", ["markowitz"])
+_promote!("steady", ["markowitz", "fsolve_options"])
 # check(markowitz=...) too: options_.markowitz persists in options_ and resol.m's steady state of check reads it through the same MEX file
-_promote!("check", ["markowitz"])
+_promote!("check", ["markowitz", "fsolve_options"])
 # stack_solve_algo = 2 / 3 on the stacked system (src/iter_solvers.jl) read these
 for st in ("perfect_foresight_solver", "perfect_foresight_with_expectation_errors_solver")
     haskey(OPTION_SPECS, st) && _promote!(st, ["simul.iter_maxit", "simul.iter_tol", "simul.gmres_restart", "simul.preconditioner", "simul.block_diagonal_lu_maxlu",
-                                               "simul.block_diagonal_lu_nlu", "simul.block_diagonal_lu_nperiods", "simul.block_diagonal_lu_relu"])
+                                               "simul.block_diagonal_lu_nlu", "simul.block_diagonal_lu_nperiods", "simul.block_diagonal_lu_relu", "simul.check_jacobian_singularity"])
 end
 
 # dr=cycle_reduction / dr=logarithmic_reduction: every statement that solves the model reads them (dyn_first_order_solver.m takes them
@@ -189,8 +181,7 @@ function refused_options(statement::AbstractString, options)
             haskey(VALUE_OK, key) && VALUE_OK[key](v) && continue
             known = key in OPTION_SPECS[statement].refused
             if haskey(VALUE_OK, key)
-                why = key == "fsolve_options" ? "fsolve options other than Display, AutoScaling, ... can move the solution" :
-                      key == "markowitz" ? "markowitz is the pivot threshold of Dynare's bytecode sparse solver (solve_algo=5), which JDyn runs for steady only (steady(markowitz=...) with the bytecode option); in this statement the default value 0.5 is accepted" :
+                why = key == "markowitz" ? "markowitz is the pivot threshold of Dynare's bytecode sparse solver (solve_algo=5), which JDyn runs for steady only (steady(markowitz=...) with the bytecode option); in this statement the default value 0.5 is accepted" :
                       "JDyn solves with QZ; a value looser than Dynare's default would make Dynare's stored solution differ from it"
             elseif known
                 why = _reason(key)

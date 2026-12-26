@@ -39,7 +39,6 @@ DiscretionaryPolicyError(msg::AbstractString, info::Integer) = DiscretionaryPoli
 Base.showerror(io::IO, e::DiscretionaryPolicyError) = print(io, "DiscretionaryPolicyError: ", e.msg)
 
 const RAMSEY_MAXIT = 500         # options_.ramsey.maxit
-const GSTEP1 = 1e-2              # options_.gstep(1): floor of the step of the forward-difference Jacobians
 
 # ---------------------------------------------------------------------- statements
 _statement(m::Model, kinds...) = (i = findfirst(st -> get(st, "statementName", "") in kinds, executed(m)); i === nothing ? nothing : executed(m)[i])
@@ -231,19 +230,6 @@ function _ramsey_static_1(m::Model, ri::RamseyInfo, z::AbstractVector, x, ys_ini
     resids, ss, params
 end
 
-"The forward-difference Jacobian of dynare_solve.m / trust_region.m without analytic Jacobian."
-function _numjac(fun, z::Vector{Float64}, f0)
-    n = length(z)
-    dh = max.(abs.(z), GSTEP1) .* eps(Float64)^(1 / 3)
-    J = zeros(length(f0), n)
-    for j in 1:n
-        zz = copy(z)
-        zz[j] += dh[j]
-        J[:, j] = (fun(zz) .- f0) ./ dh[j]
-    end
-    J
-end
-
 """
     ramsey_steady_state(m; params=m.params, guess=nothing, exo=nothing, tolf, tolx, solve_algo, maxit) -> (ys, params)
 
@@ -345,9 +331,10 @@ Octave's "structure has no member 'lb'" (dynare_solve.m reads options_.lmmcp.lb,
 sparse square matrix" (the numerical Jacobian is dense).
 """
 function _ramsey_dynare_solve(m::Model, fun, z0, tolf, tolx, maxit, solve_algo)
-    jac = z -> _numjac(fun, Vector{Float64}(z), fun(z))
-    z, ok, = _dynare_solve(fun, jac, Vector{Float64}(z0); tolf=tolf, tolx=tolx, maxit=maxit, rng=dynare_rng(m), jacflag=false, algo=solve_algo,
-                           bugs=_model_replicate_bugs(m), warn=msg -> warn_once(m, msg), ilu=_steady_ilu(m))
+    flags = solve_flags(m)
+    z, ok, = _dynare_solve(fun, ForwardDifference(fun, flags.gstep), Vector{Float64}(z0); tolf=tolf, tolx=tolx, maxit=maxit, rng=dynare_rng(m), jacflag=false, algo=solve_algo,
+                           bugs=_model_replicate_bugs(m), warn=msg -> warn_once(m, msg), ilu=_steady_ilu(m), flags=flags,
+                           fsolve_options=solve_algo == 0 ? _steady_fsolve_options(m) : nothing)
     z, !ok
 end
 

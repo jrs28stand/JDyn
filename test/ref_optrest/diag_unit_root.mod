@@ -1,0 +1,10 @@
+var a b c;
+varexo e u;
+model;
+[name='walk'] a = a(-1) + e;
+[name='sum'] b + c = 0.5*b(-1) + a + u;
+b = 2*c + a;
+end;
+initval; a = 1; b = 1; c = 1; end;
+shocks; var e; stderr 1; var u; stderr 1; end;
+model_diagnostics;

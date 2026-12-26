@@ -2,13 +2,13 @@
 # (first_iter_lu, block_diagonal_lu, incomplete_lu). These are not Octave's gmres.m / bicgstab.m / ilu: the Krylov
 # iterations below are standard restarted GMRES (Arnoldi with modified Gram-Schmidt, left preconditioned, stopping on the
 # preconditioned relative residual like Octave) and right-preconditioned BiCGStab (true relative residual), and the
-# incomplete LU is ILU(0) for type "ilu0" and a UMFPACK LU with the factor entries below droptol dropped otherwise
-# ("ilutp" and "crout", whose default droptol 1e-12 makes them nearly complete factorisations). JDyn warns once.
+# incomplete LU is Octave's ILU(0) for type "nofill" and a UMFPACK LU with the factor entries below droptol dropped for "ilutp"
+# (whose default droptol 1e-12 makes it a nearly complete factorisation); "crout" is refused. JDyn warns once.
 
 const PF_ITER_DEFAULTS = Dict{String,Any}("simul.preconditioner" => "first_iter_lu", "simul.iter_tol" => nothing,
     "simul.iter_maxit" => 500, "simul.gmres_restart" => 100, "simul.block_diagonal_lu_maxlu" => 20000,
     "simul.block_diagonal_lu_nperiods" => 0, "simul.block_diagonal_lu_nlu" => 0, "simul.block_diagonal_lu_relu" => 0.5,
-    "simul.incomplete_lu.type" => "ilutp", "simul.incomplete_lu.droptol" => 1e-12)
+    "simul.incomplete_lu" => SIMUL_ILU)
 
 "A preconditioner is a function x -> M x with M approximating the inverse of A."
 function _pf_lu_apply(F)
@@ -20,77 +20,76 @@ function _pf_lu_apply(F)
     end
 end
 
-function _pf_ilu0(A::SparseMatrixCSC)
-    n = size(A, 1)
-    B = sparse(transpose(A))                     # CSC of A' = rows of A
-    rp, ci, nz = B.colptr, B.rowval, copy(B.nzval)
-    diagpos = zeros(Int, n)
-    pos = zeros(Int, n)
-    for i in 1:n
-        for t in rp[i]:rp[i+1]-1
-            pos[ci[t]] = t
+"""
+`[L, U] = ilu (A, struct ("type", "nofill"))`: Octave 8.4's ILU(0) (`ilu_0` of `__ilu__.cc`, `milu` off, the JKI variant), statement for
+statement (port of pydyn's `iter_solve.ilu0`): the sparsity pattern of `A` is kept, there is no pivoting, and `udiag` does not apply.
+`L` is unit lower triangular.
+"""
+function octave_ilu0(A0::SparseMatrixCSC{Float64})
+    A = copy(A0)
+    n = size(A, 2)
+    cidx, ridx, data = A.colptr, A.rowval, A.nzval
+    iw, uptr = zeros(Int, n), zeros(Int, n)
+    for k in 1:n
+        j1, j2 = cidx[k], cidx[k+1]
+        j1 == j2 && throw(DynareSolveError("ilu: A has a zero on the diagonal"))
+        for j in j1:j2-1
+            iw[ridx[j]] = j
         end
-        for t in rp[i]:rp[i+1]-1
-            k = ci[t]
-            k >= i && continue
-            nz[t] /= nz[diagpos[k]]
-            lik = nz[t]
-            for s in diagpos[k]+1:rp[k+1]-1
-                j = ci[s]
-                pj = pos[j]
-                pj != 0 && (nz[pj] -= lik * nz[s])
+        j = j1; jrow = ridx[j1]
+        while jrow < k && j < j2
+            for jj in uptr[jrow]+1:cidx[jrow+1]-1
+                jw = iw[ridx[jj]]
+                jw == 0 || (data[jw] -= data[j] * data[jj])
             end
+            j += 1
+            jrow = j < j2 ? ridx[j] : 0
         end
-        for t in rp[i]:rp[i+1]-1
-            ci[t] == i && (diagpos[i] = t)
-            pos[ci[t]] = 0
+        uptr[k] = j
+        jrow == k || throw(DynareSolveError("ilu: A has a zero on the diagonal"))
+        for jj in j+1:j2-1
+            data[jj] /= data[j]
         end
-        diagpos[i] == 0 && return nothing
-        nz[diagpos[i]] == 0 && return nothing
+        data[j] == 0 && throw(DynareSolveError("ilu: encountered a pivot equal to 0"))
+        for i in j1:j2-1
+            iw[ridx[i]] = 0
+        end
     end
-    # rows i of L (strict, unit diagonal) and U (upper incl. diagonal), by rows
-    function (x)
-        y = copy(x)
-        for i in 1:n
-            s = y[i]
-            for t in rp[i]:rp[i+1]-1
-                ci[t] < i && (s -= nz[t] * y[ci[t]])
-            end
-            y[i] = s
-        end
-        for i in n:-1:1
-            s = y[i]
-            for t in rp[i]:rp[i+1]-1
-                ci[t] > i && (s -= nz[t] * y[ci[t]])
-            end
-            y[i] = s / nz[diagpos[i]]
-        end
-        y
-    end
+    tril(A, -1) + sparse(1.0I, n, n), triu(A)
 end
 
-function _pf_incomplete_lu(A::SparseMatrixCSC, o)
-    type, droptol = o["simul.incomplete_lu.type"], Float64(o["simul.incomplete_lu.droptol"])
-    if type == "ilu0"
-        M = _pf_ilu0(A)
-        M === nothing && throw(PerfectForesightError("The preconditioner matrix is ill conditioned in GMRES/BiCGStab. You should try another preconditioner."))
-        return M
+"""
+The preconditioner of `ilu (A, opts)` as a function `x -> U \\ (L \\ x)`. `nofill` is Octave's ILU(0). `ilutp` is JDyn's own: UMFPACK's LU factors
+without the entries below `droptol` (Octave's threshold rule: relative to the norm of the column of `A`); with `udiag` a zero pivot is
+replaced by `droptol`, as in Octave, instead of stopping.
+"""
+function _pf_incomplete_lu(A::SparseMatrixCSC, opts)
+    if opts.type == "nofill"
+        L, U = octave_ilu0(A)
+        Lt, Ut = LinearAlgebra.UnitLowerTriangular(L), UpperTriangular(U)
+        return x -> Ut \ (Lt \ x)
     end
+    opts.type == "ilutp" || throw(Unsupported("ilu: JDyn has the types nofill and ilutp, not '$(opts.type)'", "option"))
     F = lu(A; check=false)
-    issuccess(F) || throw(PerfectForesightError("The preconditioner matrix is ill conditioned in GMRES/BiCGStab. You should try another preconditioner."))
-    if droptol > 0
-        cn = vec(sqrt.(sum(abs2, A; dims=1)))
-        L, U = copy(F.L), copy(F.U)
-        for (S, scale) in ((L, :col), (U, :col))
-            for j in 1:size(S, 2), t in S.colptr[j]:S.colptr[j+1]-1
-                S.rowval[t] != j && abs(S.nzval[t]) < droptol * cn[F.q[j]] && (S.nzval[t] = 0.0)
-            end
-            dropzeros!(S)
-        end
-        p, q, Rs = F.p, F.q, F.Rs
-        return x -> (y = U \ (L \ ((Rs .* x)[p])); out = similar(y); out[q] = y; out)
+    droptol = opts.droptol
+    if !issuccess(F)
+        (opts.udiag && droptol > 0) || throw(PerfectForesightError("The preconditioner matrix is ill conditioned in GMRES/BiCGStab. You should try another preconditioner."))
+        U = copy(F.U)
+        U = U + spdiagm(0 => [d == 0 ? droptol : 0.0 for d in diag(U)])
+        return _pf_dropped_lu(A, F, copy(F.L), U, droptol)
     end
-    _pf_lu_apply(F)
+    droptol > 0 ? _pf_dropped_lu(A, F, copy(F.L), copy(F.U), droptol) : _pf_lu_apply(F)
+end
+function _pf_dropped_lu(A, F, L, U, droptol::Float64)
+    cn = vec(sqrt.(sum(abs2, A; dims=1)))
+    for S in (L, U)
+        for j in 1:size(S, 2), t in S.colptr[j]:S.colptr[j+1]-1
+            S.rowval[t] != j && abs(S.nzval[t]) < droptol * cn[F.q[j]] && (S.nzval[t] = 0.0)
+        end
+        dropzeros!(S)
+    end
+    p, q, Rs = F.p, F.q, F.Rs
+    x -> (y = U \ (L \ ((Rs .* x)[p])); out = similar(y); out[q] = y; out)
 end
 
 function _pf_block_diagonal_lu(A::SparseMatrixCSC, o, periods::Int)
@@ -243,7 +242,7 @@ function _pf_lin_solve_iter(A::SparseMatrixCSC, b::AbstractVector, o, state::Bas
     elseif pre == "block_diagonal_lu"
         M = _pf_block_diagonal_lu(A, o, periods)
     else
-        M = _pf_incomplete_lu(A, o)
+        M = _pf_incomplete_lu(A, o["simul.incomplete_lu"])
     end
     if first_iter
         x = M(b)

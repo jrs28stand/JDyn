@@ -501,7 +501,7 @@ function _bytecode_steady(m::Model, y0, x, params; tolf, tolx, maxit, algo::Int,
         throw(BytecodeError("solve_algo=$algo with the bytecode option: dynare_solve's algorithm $algo is not ported to JDyn, and JDyn does not substitute another solver for the bytecode option"))
     rng = dynare_rng(m)
     bugs = _model_replicate_bugs(m)
-    solve(fun, jac, z0) = _dynare_solve(fun, jac, z0; tolf=tolf, tolx=tolx, maxit=maxit, rng=rng, algo=algo, factor=factor, bugs=bugs)
+    solve(fun, jac, z0) = _dynare_solve(fun, jac, z0; tolf=tolf, tolx=tolx, maxit=maxit, rng=rng, algo=algo, factor=factor, bugs=bugs, flags=solve_flags(m))
     if !block
         last = Ref{Any}(nothing)
         ev(y) = (last[] !== nothing && last[][1] == y) ? last[][2] : (r = bytecode_static_evaluate(m, y, x, params); last[] = (copy(y), r); r)

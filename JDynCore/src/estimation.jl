@@ -1057,6 +1057,7 @@ function _setup_parameters!(est::Estimation)
     end
     has_params || throw(EstimationError("the model has no estimated_params block"))
     entries, use_calibration = _estimated_entries(m)
+    use_calibration = line_flag(m, "use_calibration_initialization", use_calibration)      # options_.use_calibration_initialization = 1; in the file
     isempty(entries) && throw(EstimationError("the estimated_params block is empty"))
     vx, vn, cx, cn, sx, p = Any[], Any[], Any[], Any[], Any[], Any[]
     for e in entries

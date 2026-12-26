@@ -17,7 +17,7 @@ function _statement_figures!(ws::DynareWorkspace, kind::AbstractString, st)
         (es isa AbstractMatrix && xs isa AbstractMatrix) || return nothing
         vars = String.(get_or(st, "symbol_list", String[]))
         isempty(vars) && (vars = copy(m.endo_names))
-        append!(figs, rplot_figures(m, es, xs, vars; rplottype=_opti(ws, "rplottype", 0)))
+        append!(figs, rplot_figures(m, es, xs, vars; rplottype=_opti(ws, "rplottype", 0), smpl=(s = _optf(ws, "smpl", 0); s isa AbstractArray ? Int.(vec(s)) : 0)))
     elseif kind == "forecast" && haskey(ws.state, :forecast)
         append!(figs, forecast_figures(m, ws.state[:forecast]))
     elseif kind == "plot_conditional_forecast" && haskey(ws.state, :conditional_forecast)

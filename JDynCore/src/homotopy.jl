@@ -45,6 +45,29 @@ function _homotopy_rows(m::Model, initial_exo=nothing)
     rows
 end
 
+"""
+`options_.homotopy_values = [type index initial final; ...]` (type 1: exogenous, 2: deterministic exogenous, 4: parameter; index: the place among
+M_.exo_names, M_.exo_det_names or M_.param_names; initial NaN: the present value) and `options_.homotopy_from_initval_to_endval` written by a MATLAB
+line: what a homotopy_setup block writes.
+"""
+function _line_homotopy!(m::Model, k::AbstractString, v)
+    if k == "homotopy_from_initval_to_endval"
+        m.options[k] = v == true
+        return
+    end
+    hv = _isemptyarr(v) ? zeros(0, 4) : Matrix{Float64}(farr(v))
+    size(hv, 2) == 4 || throw(ModelError("options_.homotopy_values must have four columns: type, index, initial value, final value"))
+    all(t -> t in (1, 2, 4), hv[:, 1]) || throw(ModelError("HOMOTOPY_SETUP: incorrect variable types specified"))
+    names = Dict(1 => m.exo_names, 2 => exo_det_names(m), 4 => m.param_names)
+    m.homotopy = Any[]
+    for r in eachrow(hv)
+        nm, i = names[Int(r[1])], Int(r[2])
+        1 <= i <= length(nm) || throw(ModelError("options_.homotopy_values: there is no variable $i of type $(Int(r[1]))"))
+        push!(m.homotopy, Dict{String,Any}("name" => nm[i], "initial_value" => r[3], "final_value" => r[4]))
+    end
+    nothing
+end
+
 "Whether walking the homotopy_setup block again would move a parameter or an exogenous value from where it is now."
 function _homotopy_would_move(m::Model, initial_exo=nothing)
     exo = vcat(_hom_exo(m), exo_det_steady(m))

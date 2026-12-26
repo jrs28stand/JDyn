@@ -54,7 +54,7 @@ const _UNREAD_OPTIONS = (
      "occbin.forecast.waitbar occbin.likelihood.full_output occbin.likelihood.waitbar occbin.simul.full_output occbin.simul.waitbar " *
      "occbin.smoother.debug occbin.smoother.full_output occbin.smoother.waitbar particleswarm.Display " *
      "particleswarm.DisplayInterval saopt.verbosity silent_optimizer simplex.verbosity simpsa.DISPLAY " *
-     "simul.check_jacobian_singularity solveopt.verbosity steady.non_zero timing verbosity warning_for_steadystate"),
+     "solveopt.verbosity steady.non_zero timing verbosity warning_for_steadystate"),
     (:display, "speed and memory only",
      "ep.parallel kalman_filter_mex parallel parallel_info.RemoteTmpFolder parallel_info.isHybridMatlabOctave " *
      "parallel_info.leaveSlaveOpen parallel_info.parallel_recover parallel_info.use_pct.estimation.dime " *
@@ -70,29 +70,39 @@ const _UNREAD_OPTIONS = (
      "minimal_solving_period noconstant nonlinear_filter number_of_grid_points_for_kde occbin.solver.solve_tolx one_step.gradient " *
      "one_step.hessian one_step.outer_product optimizer_vec risky_steadystate rwgmh.init_scale rwgmh.scale_chain " *
      "rwgmh.scale_shock timeless variance_correction_factor vector_output"),
+    (:noeffect, "under Octave Dynare leaves it empty and nothing reads it", "DynareRandomStreams.global_stream"),
+    (:noeffect, "Dynare 7.2 never uses what a MATLAB line writes there: it reads it nowhere or sets it itself first",
+     "ep.replic_nbr ep.stochastic.method global_init_file irf_matching_file.path lmmcp.lb lmmcp.ub " *
+     "number_of_observed_variables obs_nbr plot_shock_decomp.endo_names plot_shock_decomp.endo_names_tex " *
+     "plot_shock_decomp.filepath plot_shock_decomp.initval " *
+     "plot_shock_decomp.orig_varlist plot_shock_decomp.steady_state plot_shock_decomp.zfull trunc options_ident " *
+     "options_ident.ar options_ident.load_ident_files options_ident.useautocorr"),
     (:noeffect, "Dynare 7.2 chooses it itself wherever it computes a Hessian", "analytic_Hessian"),
     (:noeffect, "solvopt reads it for constraints given as functions only, which Dynare never passes", "solveopt.TolXConstraint"),
     (:noeffect, "no particle filter of Dynare 7.2 reads it", "particle.mixture_measurement_shocks"),
     (:noeffect, "estimation(order=2 or 3) switches the particle filter on; the field alone selects nothing", "particle.status"),
+    (:refused, "Dynare's estimation and smoother commands work it out from their options: use filtered_vars and filter_step_ahead", "nk"),
+    (:refused, "use the observation_trends block", "trend_coeffs"),
+    (:refused, "it is the place of the observed variables, which the varobs statement sets: use varobs", "varobs_id"),
+    (:refused, "use the statement initval_file, or perfect_foresight_setup(datafile=...)", "initval_file"),
+    (:refused, "use the statement discretionary_policy", "discretionary_policy"),
+    (:refused, "use the statement ramsey_model or ramsey_policy", "ramsey_policy"),
+    (:refused, "a private flag between Dynare's decomposition functions (the menus of a figure window set it), not a setting",
+     "plot_shock_decomp.expand plot_shock_decomp.init_cond_decomp"),
     (:refused, "Dynare acts on it and JDyn does not read it",
-     "DynareRandomStreams.global_stream block bytecode conditional_likelihood.order dataset.file dataset.first_obs.freq " *
+     "block bytecode conditional_likelihood.order dataset.file dataset.first_obs.freq " *
      "dataset.first_obs.time dataset.last_obs.freq dataset.last_obs.time dataset.nobs dataset.series dataset.xls_range " *
-     "dataset.xls_sheet discretionary_policy endogenous_prior_restrictions.irf endogenous_prior_restrictions.moment " *
-     "ep.accuracy.stochastic.order ep.replic_nbr ep.stochastic.method global_init_file hessian.use_penalized_objective " *
-     "homotopy_from_initval_to_endval homotopy_values initial_period " *
-     "initialize_estimated_parameters_with_the_prior_mode initval_file irf_matching_file.path jacobian_flag jacobian_tolerance " *
-     "likelihood_base_value lmmcp.lb lmmcp.ub marginal_data_density.harmonic_mean.tolerance mc_marginal_density mcppath.A " *
-     "mcppath.b mcppath.lb mcppath.mu0 mcppath.t mcppath.ub mh_autocorrelation_function_size mh_init_scale nk " *
-     "number_of_observed_variables obs_nbr occbin.filter.guess_regime occbin.likelihood.piecewise_only " *
+     "dataset.xls_sheet ep.accuracy.stochastic.order hessian.use_penalized_objective " *
+     "initialize_estimated_parameters_with_the_prior_mode " *
+     "likelihood_base_value marginal_data_density.harmonic_mean.tolerance mc_marginal_density mcppath.A " *
+     "mcppath.b mcppath.lb mcppath.mu0 mcppath.t mcppath.ub mh_autocorrelation_function_size mh_init_scale " *
+     "occbin.filter.guess_regime occbin.likelihood.piecewise_only " *
      "occbin.likelihood.status occbin.shock_decomp.i_var occbin.simul.irfshock " *
-     "occbin.smoother.linear_smoother occbin.smoother.store_results plot_shock_decomp.endo_names " *
-     "plot_shock_decomp.endo_names_tex plot_shock_decomp.expand plot_shock_decomp.filepath plot_shock_decomp.init_cond_decomp " *
-     "plot_shock_decomp.initval plot_shock_decomp.orig_varlist plot_shock_decomp.q2a.qname plot_shock_decomp.steady_state " *
-     "plot_shock_decomp.write_xls plot_shock_decomp.zfull initial_condition_decomp.write_xls prior_restrictions.routine " *
-     "prior_restrictions.status ramsey_policy shock_decomp.forecast_params simul.first_simulation_period.freq " *
-     "simul.first_simulation_period.time simul.incomplete_lu.udiag simul.last_simulation_period.freq " *
-     "simul.last_simulation_period.time smc_posterior_mode_estimation smpl solve_randomize_initial_guess " *
-     "steady.incomplete_lu.udiag steadystate_flag trend_coeffs trunc use_calibration_initialization varobs_id"),
+     "occbin.smoother.linear_smoother occbin.smoother.store_results " *
+     "prior_restrictions.routine prior_restrictions.status shock_decomp.forecast_params simul.first_simulation_period.freq " *
+     "simul.first_simulation_period.time simul.last_simulation_period.freq " *
+     "simul.last_simulation_period.time smc_posterior_mode_estimation " *
+     "steadystate_flag"),
     (:refused, "no key of optim=(...) sets it and JDyn's optimiser does not read it",
      "cmaes.LogModulo cmaes.LogTime cmaes.Resume cmaes.SaveVariables cmaes.WarnOnEqualFunctionValues saopt.maximizer_indicator " *
      "simpsa.COOL_RATE simpsa.INITIAL_ACCEPTANCE_RATIO simpsa.MAX_ITER_TEMP simpsa.MAX_ITER_TEMP_FIRST simpsa.MAX_ITER_TEMP_LAST " *
@@ -105,8 +115,6 @@ const _UNREAD_OPTIONS = (
      "particle.proposal_approximation.unscented particle.resampling.method.kitagawa particle.resampling.method.smooth " *
      "particle.resampling.method.stratified particle.resampling.number_of_partitions particle.resampling.status.generic " *
      "particle.resampling.status.none particle.resampling.status.systematic particle.smolyak_accuracy"),
-    (:refused, "identification takes its settings from the command's options",
-     "options_ident options_ident.ar options_ident.load_ident_files options_ident.useautocorr"),
     (:noeffect, "only the OccBin particle filter reads it, and occbin.filter.particle.status (which JDyn refuses) switches that on",
      "occbin.filter.particle.diagnostics.graph_periods occbin.filter.particle.diagnostics.status " *
      "occbin.filter.particle.draw_states_from_empirical_density occbin.filter.particle.empirical_data_density.status " *

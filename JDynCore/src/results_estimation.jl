@@ -40,6 +40,13 @@ end
 # ---- the `data` command (Dynare's options_.dataset): file, first_obs, last_obs, nobs, dates
 const _DATE_EXPR = r"^\s*(?:dates\(\s*'([^']+)'\s*\)|'?([0-9]+[A-Za-z][0-9]*|-?[0-9]+-[0-9]+-[0-9]+)'?)\s*$"
 
+"options_.initial_period (set_time, or a MATLAB line) as (freq, time); `nothing` for Dynare's default NaN."
+function _initial_period(ws)
+    v = get(ws.options_, "initial_period", nothing)
+    v isa MDates && return isempty(v.time) ? nothing : (v.freq, v.time[1])
+    v === nothing || v isa Real && isnan(v) || throw(ModelError("options_.initial_period must be a date, for example dates('1990Q1')"))
+    nothing
+end
 function _date_of(v)
     v isa AbstractVector && length(v) == 1 && (v = v[1])
     v isa AbstractString || return nothing
@@ -130,8 +137,9 @@ function _apply_dataset!(ws, kw)
         nobs_ds = nothing
     end
     # makedataset.m: a dataset that starts at the default dates(1,1) takes the initial period of set_time
-    if (start === nothing || start == string2date("1Y")) && haskey(ws.state, :set_time)
-        start = _date_of(String(ws.state[:set_time]))        # set_time: the first date of the sample
+    ip = _initial_period(ws)
+    if (start === nothing || start == string2date("1Y")) && ip !== nothing
+        start = ip                                            # set_time, or options_.initial_period = dates(...): the first date of the sample
     end
     function index(v, what)
         dt = _date_of(v)

@@ -268,6 +268,7 @@ function _ep_core0(E::EPState, endo::Matrix{Float64}, exo::Matrix{Float64}, peri
         if f0 !== nothing && all(isfinite, f0) && maximum(abs, f0) < tolf
             err = false
         else
+            refuse_numerical_jacobian(m, "extended_path (ep.solve_algo=9)")
             z, err = _ep_trust_region(fun, copy(z), tolf, tolx, E.ep.maxit, get(o, "trust_region_initial_step_bound_factor", 1.0))
         end
         out = copy(endo)
@@ -792,6 +793,7 @@ function _ep_solve_tree(T::EPTree, endo_simul::Matrix{Float64}, exo::Matrix{Floa
     elseif f0 !== nothing && all(isfinite, f0) && maximum(abs, f0) < tolf
         err = false
     else
+        refuse_numerical_jacobian(T.m, "the stochastic extended path (ep.solve_algo=9)")
         ynew, err = _ep_trust_region(fun, copy(y), tolf, tolx, maxit, get(o, "trust_region_initial_step_bound_factor", 1.0); fac=T.work.fac)
     end
     out = copy(endo_simul)
@@ -963,10 +965,10 @@ function _ep_hybrid_correction(m::Model, hybrid_order::Int, ss, kos::Bool)
     h
 end
 
-"The dseries of an extended path: all the endogenous variables, from `initial_period` (default 1Y)."
-function _ep_dseries(m::Model, paths::Matrix{Float64})
+"The dseries of an extended path: all the endogenous variables, from options_.initial_period (default 1Y)."
+function _ep_dseries(m::Model, paths::Matrix{Float64}, start=nothing)
     names = copy(m.endo_names)
-    MDseries(Matrix(paths'), names, copy(names), MDates(1, collect(1.0:size(paths, 2))), fill("", length(names)), Pair{String,Vector{Any}}[])
+    MDseries(Matrix(paths'), names, copy(names), (start === nothing ? MDates(1, collect(1.0:size(paths, 2))) : MDates(start[1], start[2] .+ collect(0.0:size(paths, 2)-1))), fill("", length(names)), Pair{String,Vector{Any}}[])
 end
 
 function _ep_store!(ws, paths, exo_sim, status)
@@ -992,7 +994,7 @@ function _extended_path_statement!(ws, st)
         rethrow()
     end
     _ep_store!(ws, paths, exo_sim, status)
-    ts = _ep_dseries(ws.model, paths)
+    ts = _ep_dseries(ws.model, paths, _initial_period(ws))
     ws.model.session.sc.vars["Simulated_time_series"] = ts
     nothing
 end
@@ -1021,7 +1023,7 @@ bi!("extended_path") do I, a, nout
     oo.endo_simul = paths
     oo.exo_simul = exo_sim
     st = MStruct(); st.status = status; oo.extended_path = st
-    Any[_ep_dseries(m, paths), oo][1:max(nout, 1)]
+    Any[_ep_dseries(m, paths, _initial_period(ws)), oo][1:max(nout, 1)]
 end
 
 # extended_path_mc (Monte Carlo of stochastic extended paths) is not implemented: refused rather than guessed.
