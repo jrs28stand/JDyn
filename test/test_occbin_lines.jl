@@ -104,4 +104,19 @@ end
     println("changing variances: ", ncyc, " cycling of ", n, " data sets")
     @test ncyc >= 2
 end
+@testset "restrict_state_space with the inversion filter, prior restrictions with estimated initial states" begin
+    # Octave (q3 of ref_occbin_bands): the kernel is the same with and without the line
+    d = mktempdir(); foreach(f -> cp(joinpath(@__DIR__, "ref_occbin_bands", f), joinpath(d, f)), ("q3.mod", "simdata.mat"))
+    m = quiet(() -> JDyn.load(joinpath(d, "q3.mod")))
+    k(o) = quiet(() -> JDyn.log_posterior(JDyn.Estimation(m; occbin=o), [0.6]))
+    a = k(Dict{String,Any}())
+    @test a ≈ -218960.784510803 rtol = 1e-9
+    @test k(Dict{String,Any}("likelihood.restrict_state_space" => false)) == a
+    # bf.mod estimates its initial states; the routine's value is added to the kernel (dsge_likelihood.m)
+    b = quiet(() -> load_copy(joinpath(@__DIR__, "obc", "est", "bf.mod")))
+    est = quiet(() -> JDyn.Estimation(b))
+    v = JDyn.log_posterior(est, est.x0)
+    est.prior_restrictions = (e, th) -> 1.5
+    @test isfinite(v) && JDyn.log_posterior(est, est.x0) ≈ v + 1.5
+end
 end
