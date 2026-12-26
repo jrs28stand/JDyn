@@ -228,7 +228,7 @@ function simpsa(fun, x0::AbstractVector, lb::AbstractVector, ub::AbstractVector,
         algostep = "initial simplex"
         costs = zeros(max(0, floor(Int, (nd + 1) * maxitertemp)))
         itertemp = 0
-        for it in 1:maxitertemp
+        for it in 1:floor(Int, maxitertemp)
             itertemp = it
             niter += 1
             yfluct = Y .+ st.temp .* abs.(_glog.(rand(rng, nd + 1)))
