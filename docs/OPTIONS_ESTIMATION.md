@@ -35,6 +35,7 @@ either is accepted with a message. The numbers were compared with Dynare 7.2 und
 - `smoother_redux` after a diffuse phase, and with correlated measurement errors.
 - Slice sampler: `maximize`, `maximize_using_mh_bounds`, `mode_compute`, and `mode_files` with estimated initial states.
 - `mode_compute=6` starts from the Hessian of the mode file, or of the optimiser before it (`additional_optimizer_steps`).
+- `moments_varendo` and `bayesian_irf` at order 3 with `pruning`, as at order 2.
 - `forecast` with `varexo_det` after `stoch_simul(loglinear)`. As in Dynare, the effect of the deterministic shock stays in levels.
 
 ## Refused

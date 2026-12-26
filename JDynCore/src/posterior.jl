@@ -228,7 +228,7 @@ function irf_at_order2(est::Estimation, theta::AbstractVector, rng; periods::Int
     for i in shocks
         SS[i, i] > 5e-7 || continue
         impulse = relative_irf ? SS[:, i] ./ SS[i, i] ./ 100 : SS[:, i]
-        y = irf(dr, impulse; Sigma_e=Q, periods=periods, order=2, pruning=pruning, drop=drop, replic=replic, rng=rng)
+        y = irf(dr, impulse; Sigma_e=Q, periods=periods, order=est.options["nl"].order, pruning=pruning, drop=drop, replic=replic, rng=rng)
         for (jj, j) in enumerate(idx)
             c = view(y, :, j)
             maximum(c) - minimum(c) > 1e-12 && (out[:, jj, i] = c)
@@ -281,9 +281,7 @@ function posterior_irf(est::Estimation, mc::Union{Nothing,MCMCResult}=nothing; p
     # order 2 (a nonlinear-filter Estimation): PosteriorIRF_core1.m solves the model at order 2 at each draw and calls irf.m, i.e. the
     # simulation-based generalised IRF with options_.replic draws of the global stream per shock and draw
     nl = get(o, "nl", nothing)
-    if nl !== nothing
-        nl.order == 2 || throw(EstimationError("bayesian_irf: posterior generalised IRFs are implemented at order 2; order $(nl.order) is not implemented"))
-    elseif Int(get(o, "order", 1)) != 1
+    if nl === nothing && Int(get(o, "order", 1)) != 1                # (with a nonlinear filter: orders 2 and 3)
         throw(EstimationError("bayesian_irf with order > 1 is not implemented"))
     end
     p = periods === nothing ? get(o, "irf", 0) : periods
