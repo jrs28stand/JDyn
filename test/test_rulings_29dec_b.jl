@@ -62,8 +62,10 @@ end
     @test err(a) < 0.1 && err(b) > 0.99
     @test abs(a.LIK - kalman.LIK) < 0.15 && abs(b.LIK - kalman.LIK) > 0.3
     # nothing changes where the Kalman filter's distribution is taken
-    (a, ia), (b, ib) = pf_run("m7"), pf_run("m7"; replicate=true)
-    @test a.lik == b.lik && isempty(ia) && isempty(ib)
+    for o in (Dict(), Dict(FPB * "state_importance_sampling.pkf_init" => false))
+        (a, ia), (b, ib) = pf_run("m7", o), pf_run("m7", o; replicate=true)
+        @test a.lik == b.lik && all(a.particles.use_pkf) && isempty(ia) && isempty(ib)
+    end
 end
 @testset "ppf-harmonic-mean-jacobian" begin
     o = Dict(FPB * "state_importance_sampling.logpost_crit_threshold" => 1e9)
