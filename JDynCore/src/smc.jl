@@ -95,7 +95,12 @@ _sexp(x) = x > 700 ? Inf : exp(x)
 `hssmc` or `dsmh` (default: the `posterior_sampling_method` option). `initial` (particles x parameters) replaces the prior draws of
 the first stage.
 """
-function sample_smc(est::Estimation; method=nothing, sampler_options=nothing, seed=0, rng=nothing, initial=nothing, verbose=false)
+function sample_smc(est::Estimation; kw...)
+    _periodic_reporting(est, "chains", false, _ -> nothing) do
+        _sample_smc(est; kw...)
+    end
+end
+function _sample_smc(est::Estimation; method=nothing, sampler_options=nothing, seed=0, rng=nothing, initial=nothing, verbose=false)
     method = String(method === nothing ? get(est.options, "posterior_sampling_method", HSSMC) : method)
     method in SMC_METHODS || throw(EstimationError("$method is not a sequential Monte Carlo sampler"))
     spec = sampler_options === nothing ? get(est.options, "posterior_sampler_options", nothing) : sampler_options

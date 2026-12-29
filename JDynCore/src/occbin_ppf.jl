@@ -205,6 +205,7 @@ mutable struct _PPFRun
     history::Vector{NamedTuple}
     figures::Dict{Tuple{Symbol,Int},NamedTuple}
     kalman_tol::Float64
+    cycled::Vector{Bool}                             # periods in which a particle's update cycled
 end
 _ppf_number!(run::_PPFRun, r::OccRegime) = get!(() -> (push!(run.regimes, r); length(run.regimes)), run.ids, r)
 
@@ -244,17 +245,25 @@ function _ppf_particle!(p::_PPFPeriod, y::AbstractVector{Float64})::Bool
         if hit !== nothing && hit.done && hit.code == 0
             out = hit.out::_OccFastOut
             fr = _frule(ctx, out.node[1])
+            # a search that cycled: `out.s0` and `hit.eta` are those of the run before the last update (filter.periodic_solution_state)
+            last = hit.cycled && ctx.last_update
+            eta = last ? ctx.work.eta : hit.eta
             x = p.y1
             bad = false
             @inbounds for i in 1:ctx.mm
                 z = fr.C[i]
-                for (j, c) in enumerate(ctx.sj); z += fr.Ts[i, j] * out.s0[c]; end
-                for e in 1:ctx.nexo; z += fr.R[i, e] * hit.eta[e]; end
+                if last
+                    for j in 1:length(ctx.sr); z += fr.Ts[i, j] * ctx.work.alpha1[j]; end
+                else
+                    for (j, c) in enumerate(ctx.sj); z += fr.Ts[i, j] * out.s0[c]; end
+                end
+                for e in 1:ctx.nexo; z += fr.R[i, e] * eta[e]; end
                 x[i] = z; bad |= isnan(z)
             end
             if !bad && !isnan(hit.lik)
                 p.lik, p.code, p.gid = hit.lik, 0, _ppf_number!(p.run, hit.regs[1])
                 copyto!(p.eta, ctx.work.eta)
+                hit.cycled && (p.run.cycled[p.t] = true)
                 return true
             end
         end
@@ -266,6 +275,7 @@ function _ppf_particle!(p::_PPFPeriod, y::AbstractVector{Float64})::Bool
     end
     p.code = res.error_flag
     res.error_flag == 0 || (p.lik = NaN; return false)
+    res.cycled && (p.run.cycled[p.t] = true)
     p.lik, p.gid = res.lik, _ppf_number!(p.run, res.regimes[1])
     copyto!(p.y1, view(res.a::Matrix{Float64}, :, 1)); copyto!(p.eta, res.etahat::Vector{Float64})
     true
@@ -753,7 +763,7 @@ function occbin_particle_filter(ctx::_PKFContext, Y::AbstractMatrix, a::Abstract
     isempty(res.ainit) && (res.ainit = Vector{Float64}(a); res.Pinit = Matrix{Float64}(tril(P) + tril(P, -1)'))        # the filter failed in a later period
     failed = res.error_code == 0 ? last + 1 : res.error_period
     raw = res.error_code == 0 ? 2.0 .* res.lik : copy(res.lik)
-    run = _PPFRun(ctx, opt, OctaveRNG(0), Dict{OccRegime,Int}(), OccRegime[], NamedTuple[], Dict{Tuple{Symbol,Int},NamedTuple}(), ctx.kalman_tol)
+    run = _PPFRun(ctx, opt, OctaveRNG(0), Dict{OccRegime,Int}(), OccRegime[], NamedTuple[], Dict{Tuple{Symbol,Int},NamedTuple}(), ctx.kalman_tol, fill(false, last))
     lik = copy(raw)
     likUB = base_value === nothing ? nothing : _max_data_density(ctx, P, di, fpou, lik_init, Harvey_scale_factor, riccati_tol, no_more_missing)
     status, init = Bool(o["filter.particle.status"]), Bool(o["filter.init_periods_using_particles"])
@@ -762,7 +772,8 @@ function occbin_particle_filter(ctx::_PKFContext, Y::AbstractMatrix, a::Abstract
     S = nothing
     base, mm = ctx.base, ctx.mm
     result(L, l, code, t, rejected) = PKFResult(LIK=L, lik=l, a0=res.a0, a1=res.a1, P0=res.P0, P1=res.P1, regimes=res.regimes[1:min(last, end)], error_code=code, error_period=t, TT=res.TT,
-        RR=res.RR, CC=res.CC, v=res.v, ainit=res.ainit, Pinit=res.Pinit, aK=res.aK, occbin=ctx.ob, rejected_at=rejected, particles=OccbinParticles(run.history, use_pkf, S, run.figures))
+        RR=res.RR, CC=res.CC, v=res.v, ainit=res.ainit, Pinit=res.Pinit, aK=res.aK, occbin=ctx.ob, rejected_at=rejected, particles=OccbinParticles(run.history, use_pkf, S, run.figures),
+        periodic_periods=any(run.cycled) ? sort!(union(res.periodic_periods, findall(run.cycled))) : res.periodic_periods)
     for t in 1:last
         t == failed && return result(Inf, 0.5 .* lik, res.error_code, t, 0)
         if t >= fpou

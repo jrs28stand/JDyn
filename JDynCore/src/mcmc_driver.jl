@@ -186,7 +186,12 @@ covariance then), `previous` an MCMCResult whose chains are continued (`load_mh_
 Dynare's bounds come from Octave's inverse CDFs, which differ from JDyn's by up to about 1e-8 (relative), so replays of Dynare's chains
 may pass Dynare's. `tune_jscale` is the target acceptance rate of `mh_tune_jscale`.
 """
-function sample_mcmc(est::Estimation; method=nothing, replic=nothing, nblocks=nothing, mode=nothing, cov=nothing, jscale=nothing,
+function sample_mcmc(est::Estimation; mode=nothing, replicate_dynare_bugs::Bool=false, kw...)
+    _periodic_reporting(est, "chains", replicate_dynare_bugs, _ -> _chain_mode(est, mode)) do
+        _sample_mcmc(est; mode=mode, replicate_dynare_bugs=replicate_dynare_bugs, kw...)
+    end
+end
+function _sample_mcmc(est::Estimation; method=nothing, replic=nothing, nblocks=nothing, mode=nothing, cov=nothing, jscale=nothing,
                      seed=0, x0=nothing, drop=nothing, init_scale_factor=nothing, jumping_covariance=nothing, previous=nothing,
                      rng=nothing, sampler_options=nothing, tune_jscale=nothing, tune_guess=nothing, tune_rng=nothing,
                      sampler_bounds=nothing, kernel_bounds=nothing, rotation=nothing, modes=nothing, mode_compute_ran=false, snapshots=nothing,

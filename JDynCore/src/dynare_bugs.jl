@@ -966,6 +966,9 @@ const DYNARE_NOTES = Tuple{String,String,String,String}[
         "refused, with a message that says why.", "estimation/dsge_likelihood.m"),
     ("extended-path-lmmcp-option", "`extended_path(order>0, lmmcp)` ignores `lmmcp`: the complementarity conditions are not imposed.",
         "the same, with a warning that names `options_.ep.solve_algo = 10`, which does impose them.", "ep/solve_stochastic_perfect_foresight_model_0.m, ep/extended_path_initialization.m"),
+    ("pkf-cycle-two-states", "OccBin's piecewise Kalman filter and smoother after a regime search that cycles (a periodic solution): the filtered state is that of the solver run made before the last update, the covariance and the likelihood are those of the last update.",
+        "noted, not corrected: the same, with a warning; `filter.periodic_solution_state = 'last_update'` (JDyn's option, off by default) takes state and prediction from the last update, and `filter.periodic_solution = false` rejects such parameter vectors (docs/OBC_ESTIMATION.md).",
+        "+occbin/kalman_update_algo_1.m, kalman_update_algo_3.m"),
     ("occbin-irf-negative-only", "`occbin.irf` stores no response when `options_.occbin.irf.shocksigns` lacks `'pos'` (`{'neg'}` returns nothing).",
         "the same, with a warning.", "+occbin/irf.m"),
 ]
