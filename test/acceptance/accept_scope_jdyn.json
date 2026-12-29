@@ -17,14 +17,6 @@
     "particle/dsge_base_Liu_West"
    ],
    "expect": "particle.filter_algorithm|online|Liu"
-  },
-  {
-   "feature": "reporting package (Dynare's report class: r = report(...); addPage, addGraph, addTable, addSeries, write, compile; LaTeX output)",
-   "reason": "toolbox not ported (yet); excluded by decision (Jacob, 16 Dec 2026, as pydyn)",
-   "ids": [
-    "examples/reporting/collard_2001_reporting"
-   ],
-   "expect": "report"
   }
  ]
 }

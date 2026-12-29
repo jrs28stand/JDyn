@@ -372,9 +372,6 @@ function _register_semi_tools!()
         name = length(a) < 9 ? nothing : _ss_string("The 9th argument must be a valid string")(a[9])
         _ss_out(_ss_with(c -> _surgibbs(c, ds, names, beta0, A, ndraws, discard, thin, tags, name; pnames=a[2]), I), nout)
     end
-    bi!("create_sur_report") do I, a, nout
-        throw(Unsupported("create_sur_report: it writes its LaTeX table with Dynare's reporting toolbox, which JDyn does not have; the estimates are in oo_.sur and M_.params", "function"))
-    end
     bi!("cherrypick") do I, a, nout
         length(a) < 3 && merr("Invalid call to cherrypick")
         length(a) > 7 && merr("Invalid call to cherrypick: called with too many inputs")
