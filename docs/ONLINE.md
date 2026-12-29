@@ -85,6 +85,7 @@ JDyn computes the variance of the parameter step from the particles in every per
 `replicate_dynare_bugs=true`. The price is that nothing keeps the cloud open. With very informative data (small measurement errors, many periods, sharply
 identified parameters) a few particles can take all the weight in one period; the variance of the cloud then goes to zero and does not come back. The
 run stops ("the particles have collapsed to (almost) one point") when the spread of a parameter is down to a millionth of what it was at the start. (pydyn stops
-only when `chol` fails, and otherwise reports standard deviations of 1e-10 or less.) Before that point the standard deviations can already be far too small. Signs: a standard deviation that drops suddenly in the figure of the trajectories, and results that change from one seed to another by more than
+only when `chol` fails, and otherwise reports standard deviations of 1e-10 or less.) Before that point the standard deviations can already be far too small.
+Dynare's own test `dsge_base_Liu_West.mod` (order 3, 100 particles) collapses and stops; it runs with `replicate_dynare_bugs=true`, where the variance is frozen. Signs: a standard deviation that drops suddenly in the figure of the trajectories, and results that change from one seed to another by more than
 their standard deviations. `second_resampling` and few particles make it much more likely. More particles help. On such data use another sampler: random-walk
 Metropolis-Hastings (the default), the slice sampler, TaRB or `hssmc` for a linear model; `mh` with a particle filter for a model at order 2 or above.

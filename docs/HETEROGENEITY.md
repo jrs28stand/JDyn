@@ -113,7 +113,8 @@ variable: `rl = r(-1);` in the aggregate model and `rl` in the agents' equations
 
 ## Dynare bugs corrected
 
-Each run that reaches one warns once; `replicate_dynare_bugs=true` gives Dynare's behaviour.
+Each run that reaches one warns once; `replicate_dynare_bugs=true` gives Dynare's behaviour. Dynare's own test `ks_commands.mod` never sets its parameters, so
+it stops here (`het-nan-residuals-pass`); in Dynare all its responses are NaN.
 
 | Bug | Dynare 7.2 | JDyn |
 |---|---|---|
