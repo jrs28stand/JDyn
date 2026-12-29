@@ -25,14 +25,14 @@ first_block(s) = String(first(split(s, "options_.occbin.posterior_importance_sam
 function compare(ref, tag, dir, ws; mode_file=true)
     f = matread(joinpath(dir, "m6", "metropolis", "m6_occbin_importance_sampling.mat"))
     for k in ("params0", "lpost", "lpk", "weights", "resampled_params", "ESS")
-        @test val(f[k]) ≈ val(ref[tag * k]) rtol = 1e-9
+        @test val(f[k]) ≈ val(ref[tag * k]) rtol = 1e-11
     end
     f = matread(joinpath(dir, "m6", "Output", "m6_mhocc_mode.mat"))
     for k in ("fval", "xparam1", "hh")
-        @test val(f[k]) ≈ val(ref[tag * k]) rtol = 1e-7
+        @test val(f[k]) ≈ val(ref[tag * k]) rtol = 1e-12
     end
     for k in ("posterior_mean", "posterior_std", "posterior_median")
-        @test ws.oo_.occbin[k].parameters.phipi ≈ only(val(ref["$(tag)$(k)_phipi"])) rtol = 1e-9
+        @test ws.oo_.occbin[k].parameters.phipi ≈ only(val(ref["$(tag)$(k)_phipi"])) rtol = 1e-11
     end
 end
 IREF = matread(joinpath(@__DIR__, "ref_occbin_ppf", "importance.mat"))
