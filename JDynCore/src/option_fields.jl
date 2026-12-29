@@ -110,8 +110,6 @@ const _UNREAD_OPTIONS = (
      "occbin.filter.state_covariance"),
     (:noeffect, "the filters read the piecewise-linear path only, never the linear one that it switches on",
      "occbin.likelihood.piecewise_only"),
-    (:noeffect, "Dynare 7.2's smoother replaces it before it reads it",
-     "occbin.smoother.init_binding_indicator"),
     (:display, "log and state files of the optimiser only",
      "cmaes.LogModulo cmaes.LogTime cmaes.SaveVariables cmaes.WarnOnEqualFunctionValues"),
     (:refused, "it would switch Octave to random number generators that JDyn does not have",

@@ -359,14 +359,11 @@ function forecast(sm::SmootherResult, m::Model; periods::Integer, conf_sig::Real
         # varexo_det (forecasts.run): along the paths of the `shocks` blocks; oo_.exo_det_simul has options_.periods (simul_periods) rows
         params0 = copy(m.params)
         m.params .= sol.params
-        xdr = try exo_det_decision_rules(m, dr) finally m.params .= params0 end
-        if sol.loglinear
-            # simult_varexo_det.m does not take the log of oo_.dr.ys, as simult_.m does; after estimation it is in levels (after
-            # stoch_simul(loglinear) it is logged). A suspected Dynare bug without a ruling: Dynare's numbers in both modes, and said
-            xdr["ys"] = copy(sol.steady_state)
-            warn_once(m, "forecast after estimation(loglinear) with varexo_det variables: as in Dynare 7.2, the forecast mixes the logs of the variables with " *
-                         "their steady state in levels (simult_varexo_det.m), so its numbers have no meaning; estimate without loglinear, or forecast after stoch_simul(loglinear)")
-        end
+        rep = replicate_dynare_bugs || _model_replicate_bugs(m)
+        xdr = try exo_det_decision_rules(m, dr; replicate=rep) finally m.params .= params0 end
+        # simult_varexo_det.m does not take the log of oo_.dr.ys, as simult_.m does; after estimation it is in levels (after stoch_simul(loglinear) it is logged)
+        sol.loglinear && sol.steady_state != sol.ys && dynare_bug("loglinear-varexo-det-levels", rep) &&
+            (xdr["ys"] = copy(sol.steady_state))
         X, _ = exo_det_paths(m, Int(simul_periods), horizon)
         xd = (X=X, rules=xdr, sim=ex -> permutedims(simult_varexo_det(m, xdr, ex, X; y0=y0, order=1)), iter=size(X, 1) - 1)
     end

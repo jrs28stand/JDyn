@@ -52,14 +52,21 @@ function kitagawa(weights::AbstractVector, noise::Real, m::Union{Nothing,Integer
 end
 
 """
-`(lb, ub)`: the priors' support, from which the particles are drawn. The likelihood is that of dynare_estimation_1.m, whose `bounds` are this support cut by the
-bounds of the estimated_params block: with narrower bounds there the posterior is truncated (hssmc.m, dsmh.m and dime.m get them as mh_bounds).
+The bounds of the posterior for hssmc and dsmh: the priors' support, since the bounds of the estimated_params block hold for the mode search only. Dynare hands
+hssmc.m and dsmh.m the `bounds` of the mode search (its bug `smc-estimated-params-bounds`), which truncates the posterior.
 """
-function _smc_setup(est::Estimation, kind::Symbol, seed::Integer, n::Int)
+function _smc_bounds(est::Estimation)
+    lb, ub = prior_bounds(est.prior, est.options["prior_trunc"])
+    differs = any(est.lb .!= lb) || any(est.ub .!= ub)
+    differs && dynare_bug("smc-estimated-params-bounds", _model_replicate_bugs(est.model)) ? (est.lb, est.ub) : (lb, ub)
+end
+
+"`(lb, ub)`: the priors' support, from which the particles are drawn; `bounds`: outside them the tempered posterior is zero."
+function _smc_setup(est::Estimation, kind::Symbol, seed::Integer, n::Int, bounds)
     lb, ub = prior_bounds(est.prior, est.options["prior_trunc"])
     function tempered(x, lam)
         lpk = try
-            Float64(log_posterior(est, x; bounds=(est.lb, est.ub)))
+            Float64(log_posterior(est, x; bounds=bounds))
         catch
             -Inf
         end
@@ -145,7 +152,7 @@ end
 
 function _hssmc(est::Estimation, opts, seed, kind, initial, verbose)
     N, steps = Int(opts["particles"]), Int(opts["steps"])
-    lb, ub, tempered, r = _smc_setup(est, kind, seed, N)
+    lb, ub, tempered, r = _smc_setup(est, kind, seed, N, _smc_bounds(est))
     npar = est.n
     ex = octave_exact()
     lam = Float64(opts["lambda"])
@@ -211,12 +218,12 @@ function _dsmh(est::Estimation, opts, seed, kind, initial, verbose)
     H, M, N, G, K, tau = (Int(opts[k]) for k in ("H", "M", "N", "G", "K", "tau"))
     a0, a1 = Float64(opts["alpha0"]), Float64(opts["alpha1"])
     npar = est.n
-    lb, ub, tempered, r = _smc_setup(est, kind, seed, N * G)
+    mlb, mub = _smc_bounds(est)                          # mh_bounds: dsmh.m checks its proposals against them
+    lb, ub, tempered, r = _smc_setup(est, kind, seed, N * G, (mlb, mub))
     T = est.nobs
     lambda1 = 1 / (10 * npar * T)
     lam = [_gexp((H - i) / (H - 1) * _glog(lambda1)) for i in 1:H]
     c = 1.0
-    mlb, mub = est.lb, est.ub                            # mh_bounds: dsmh.m checks its proposals against them
     ex = octave_exact()
     param, tlp_prev, ll = _smc_init(est, N * G, lb, ub, tempered, kind, seed, initial)
     first_ = Dict{Symbol,Any}(:particles => copy(param), :log_posterior => copy(tlp_prev), :log_likelihood => copy(ll))

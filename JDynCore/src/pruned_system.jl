@@ -491,8 +491,25 @@ function pruned_system(dr, Sigma::AbstractMatrix, indx, indy, order::Int, nlags:
     if nlags > 0
         tmp = cross === nothing ? _dmt(A * Var_z, Cs) + _dmt(B * Vi, Ds) : _dmt(A * _dt(cross), Ds) + _dmt(B * Vi, Ds)
         Ai, hi, Vzi, ei = _DM(Matrix{Float64}(I, z, z)), nothing, Var_z, cross
+        # order 3: kron(xf,u,u) of the periods t + i is correlated with the shocks of period t, since xf contains them.  `W`: E[inov(t+i)*inov(t)'] * D',
+        # `Mi`: what it adds to E[z(t+i-1)*inov(t)'] * D'.  The m-file leaves both out (`pruned-order3-autocovariances`).
+        W, Mi, complete = nothing, nothing, false
+        if cross !== nothing
+            J = _dmt(hx * _dt(_dcols(cross, z1)) + hu * _drows(Vi, i1), Ds)               # E[xf(t)*inov(t)'] * D'
+            later(J) = (w = _dblocks(ni, length(st), np); _dput!(w, i6, 1:length(st), _dkron(J, vS)); w)
+            W = later(J)
+            reached = any(!iszero, D.v[st, i6] * W.v[i6, :]) || nlags > 1 && any(!iszero, B.v[:, i6] * W.v[i6, :])
+            complete = reached && !dynare_bug("pruned-order3-autocovariances", replicate)
+        end
         for lag in 1:nlags
             part = (Cs * Ai) * tmp
+            if complete
+                part = part + Ds * W
+                Mi === nothing || (part = part + Cs * Mi)
+                Mi = Mi === nothing ? B * W : A * Mi + B * W
+                J = hx * J
+                W = later(J)
+            end
             if cross !== nothing
                 new = A * Vzi + B * ei
                 if !_dmc(new) && !_dmc(A) && dynare_bug("ident-autocovariance-derivative-lag", replicate)

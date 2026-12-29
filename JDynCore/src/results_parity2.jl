@@ -240,7 +240,7 @@ function _p2_pruned_state_space_system(II, a, nout)
         E_y[setdiff(1:ny, stat)] .= NaN
         merge!(sysout, Dict{Symbol,Any}(:A => hx, :B => hu, :c => zeros(x), :C => gx, :D => gu, :d => zeros(ny), :Varinov => Matrix{Float64}(Sigma), :Var_yi => Var_yi))
     else
-        E_y, Var_y, Corr_y, Corr_yi = order == 3 ? Base.invokelatest(_pruned_order3, R, dr, Sigma, ivar, o; sysout=sysout) : _pruned_order2(R, Sigma, ivar, o; sysout=sysout)
+        E_y, Var_y, Corr_y, Corr_yi = order == 3 ? Base.invokelatest(_pruned_order3, R, dr, Sigma, ivar, o; sysout=sysout, replicate=_model_replicate_bugs(m)) : _pruned_order2(R, Sigma, ivar, o; sysout=sysout)
     end
     out = MStruct()
     ny = length(ivar)

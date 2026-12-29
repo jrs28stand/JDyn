@@ -71,7 +71,8 @@ function _occbin_draw_smoother(est::Estimation, run, rng; uncertainty::Bool)
             failed = res.occbin.smoother.error_flag != 0
             if failed
                 if !isempty(keep) && rounds == 1
-                    res = from(mean .- ys[state])              # Dynare gives the mean without the steady state here
+                    # Dynare gives the mean without the steady state here
+                    res = from(any(!iszero, ys[state]) && dynare_bug("occbin-mean-retry-without-steady-state", _model_replicate_bugs(m)) ? mean .- ys[state] : mean)
                     failed = res.occbin.smoother.error_flag != 0
                 end
                 if failed && rounds in (1, 10)

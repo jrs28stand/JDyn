@@ -1790,6 +1790,54 @@ Where Dynare 7.2 has what looks like a bug, JDyn gives the corrected result by d
 - **Evidence**: test/test_semistructural.jl: both settings.
 - **Switch**: `replicate_dynare_bugs=true` reproduces Dynare; `false` (the default) corrects it.
 
+<a id="dynare-bug-pruned-order3-autocovariances"></a>
+### `pruned-order3-autocovariances`: Theoretical autocovariances of the pruned model at order 3 leave out one term
+
+- **Dynare 7.2** (+pruned_SS/pruned_state_space_system.m, lines 1094 to 1105 (`tmp`, `Ai*tmp`)): pruned_state_space_system.m takes the innovations of the periods after t as uncorrelated with those of period t. One of them, the product of a first-order state and two shocks, is correlated with them, because the state contains the shocks of period t. The autocovariances and autocorrelations miss this part; the variances are right.
+- **JDyn by default**: the complete formula. It concerns `stoch_simul(order=3, pruning)`, the method of moments, identification at order 3, posterior moments at order 3 and calls of pruned_SS.pruned_state_space_system.
+- **Evidence**: test/test_rulings_29dec.jl: the exact covariances of a model with finite memory (Gauss-Hermite quadrature over all its shocks); Dynare's numbers with replicate_dynare_bugs. Jacob's ruling, 29 December 2026.
+- **Switch**: `replicate_dynare_bugs=true` reproduces Dynare; `false` (the default) corrects it.
+
+<a id="dynare-bug-smc-estimated-params-bounds"></a>
+### `smc-estimated-params-bounds`: hssmc and dsmh: the bounds of estimated_params truncate the posterior
+
+- **Dynare 7.2** (estimation/dynare_estimation_1.m, lines 420 and 424; estimation/smc/hssmc.m, dsmh.m (mh_bounds)): by the manual the lower and upper bounds in estimated_params only act in the mode search. dynare_estimation_1.m replaces them by the priors' bounds for the Metropolis-Hastings samplers only: hssmc and dsmh still get those of the mode search, and the posterior is zero outside them.
+- **JDyn by default**: the priors' bounds (`prior_trunc` applied).
+- **Evidence**: test/test_rulings_29dec.jl: the particles of the same model without bounds; test/test_smc_samplers.jl: Dynare's particles with replicate_dynare_bugs. Jacob's ruling, 29 December 2026.
+- **Switch**: `replicate_dynare_bugs=true` reproduces Dynare; `false` (the default) corrects it.
+
+<a id="dynare-bug-occbin-mean-retry-without-steady-state"></a>
+### `occbin-mean-retry-without-steady-state`: Posterior smoother with OccBin: the second try from the smoothed mean lacks the steady state
+
+- **Dynare 7.2** (estimation/prior_posterior_statistics_core.m, line 310): with smoothed_state_uncertainty each draw starts from a random initial state. When the smoother fails there, Dynare tries the mean of the smoothed initial state, but gives its deviation from the steady state where the level is expected.
+- **JDyn by default**: adds the steady state, as for the random initial states.
+- **Evidence**: test/test_rulings_29dec.jl: from the smoothed mean the smoother of a model without binding periods returns the same path. Jacob's ruling, 29 December 2026.
+- **Switch**: `replicate_dynare_bugs=true` reproduces Dynare; `false` (the default) corrects it.
+
+<a id="dynare-bug-occbin-smoother-binding-indicator"></a>
+### `occbin-smoother-binding-indicator`: OccBin smoother: init_binding_indicator is replaced by zeros
+
+- **Dynare 7.2** (kalman/missing_DiffuseKalmanSmootherH3_Z.m, line 207): `options_.occbin.smoother.init_binding_indicator` is overwritten with zeros unless `init_regime_history` is given too.
+- **JDyn by default**: starts the search for the regimes from the indicator given, as the likelihood does with `options_.occbin.likelihood.init_binding_indicator`.
+- **Evidence**: test/test_rulings_29dec.jl: Octave with the assignment made only when the indicator is empty; Dynare's numbers with replicate_dynare_bugs. Jacob's ruling, 29 December 2026.
+- **Switch**: `replicate_dynare_bugs=true` reproduces Dynare; `false` (the default) corrects it.
+
+<a id="dynare-bug-extended-path-mc-initial-column"></a>
+### `extended-path-mc-initial-column`: extended_path_mc: every replication starts from the first column of the initial conditions
+
+- **Dynare 7.2** (ep/extended_path_mc.m (`initialconditions(:,1)`)): the function accepts one column of initial conditions per replication, checks their number, and then uses the first column for all of them.
+- **JDyn by default**: column i for replication i.
+- **Evidence**: test/test_rulings_29dec.jl: one call per replication; test/test_optrest_run.jl: Dynare's paths with replicate_dynare_bugs. Jacob's ruling, 29 December 2026.
+- **Switch**: `replicate_dynare_bugs=true` reproduces Dynare; `false` (the default) corrects it.
+
+<a id="dynare-bug-loglinear-varexo-det-levels"></a>
+### `loglinear-varexo-det-levels`: loglinear with varexo_det: the responses to the deterministic variables stay in levels
+
+- **Dynare 7.2** (stochastic_solver/stochastic_solvers.m (`if options_.loglinear`), simult_varexo_det.m): stochastic_solvers.m puts ghx and ghu into logs and leaves dr.ghud in levels. In the forecast after estimation simult_varexo_det.m also takes the steady state in levels, so that logs and levels are mixed.
+- **JDyn by default**: both in logs, like the rest.
+- **Evidence**: test/test_rulings_29dec.jl: the same model written in logs; test/test_options_estimation.jl: Dynare's numbers with replicate_dynare_bugs. Jacob's ruling, 29 December 2026.
+- **Switch**: `replicate_dynare_bugs=true` reproduces Dynare; `false` (the default) corrects it.
+
 ### Where Dynare 7.2 stops and JDyn runs
 
 Dynare 7.2 stops with an error on these valid inputs. JDyn runs them, with either setting of `replicate_dynare_bugs`.

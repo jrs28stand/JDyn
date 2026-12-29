@@ -80,6 +80,7 @@ include("mex.jl")
 include("bytecode.jl")
 include("moments.jl")
 include("moments_order3.jl")
+include("pruned_moments.jl")         # the same moments from tensor equations (default mode), expected variances of finite samples
 include("octave_arith.jl")
 include("priors.jl")
 include("octave_la.jl")

@@ -42,12 +42,14 @@ const _THIRD_ORDER_KEYS = ("ghxx", "ghxu", "ghuu", "ghs2", "ghxxx", "ghxxu", "gh
 
 """
 Order-3 pruned-state-space moments for the variables `ivar`: `(E_y, Var_y, Corr_y, Corr_yi)`. `dr` holds the third-order
-decision rules (`ghxxx`, `ghxxu`, `ghxuu`, `ghuuu`, `ghxss`, `ghuss` besides the second-order ones).
+decision rules (`ghxxx`, `ghxxu`, `ghxuu`, `ghuuu`, `ghxss`, `ghuss` besides the second-order ones). `sysout` and the default mode: as `_pruned_order2`.
+`replicate`: leave the term out of the autocovariances that Dynare leaves out.
 """
-function _pruned_order3(R::Rules, dr, Sigma, ivar, o; sysout::Union{Nothing,AbstractDict}=nothing)
+function _pruned_order3(R::Rules, dr, Sigma, ivar, o; sysout::Union{Nothing,AbstractDict}=nothing, replicate::Bool=false)
     nar = o["ar"]
     dr = _as_dr(dr)
     all(k -> haskey(dr, k), _THIRD_ORDER_KEYS) || throw(ArgumentError("third-order decision rules (ghxxx, ghxxu, ghxuu, ghuuu, ghxss, ghuss) are needed"))
+    sysout === nothing && !octave_exact() && !_PM_BIG[] && return _pm_pruned_order3(R, dr, Sigma, ivar, o, replicate)
     x, u = R.nspred, R.nexo
     indx = R.index_states
     indy = R.inv_order_var[ivar]
@@ -266,11 +268,24 @@ function _pruned_order3(R::Rules, dr, Sigma, ivar, o; sysout::Union{Nothing,Abst
     hxi = Matrix{Float64}(I, x, x)
     E_inovzlagi = E_inovzlag1
     Var_zi = Var_z
+    # xf(t+i-1) in kron(xf,u,u) contains the shocks of period t: E[inov(t+i)*inov(t)'] is not zero.  The m-file leaves it out (`pruned-order3-autocovariances`).
+    W = zeros(ni, ny)                                              # E[inov(t+i)*inov(t)'] * D'
+    J = (hx * E_inovzlag1[:, i1]' + hu * Varinov[j1, :]) * D'      # E[xf(t)*inov(t)'] * D'
+    W[j6, :] = kron(J, col(vE_uu))
+    reached = nar > 0 && (any(!iszero, D * W) || nar > 1 && any(!iszero, B * W))
+    complete = reached && !dynare_bug("pruned-order3-autocovariances", replicate)
+    Mi = zeros(nz, ny)                                             # what it adds to E[z(t+i-1)*inov(t)'] * D'
     for _ in 1:nar
         Var_zi = A * Var_zi + B * E_inovzlagi
         hxi = hx * hxi
         E_inovzlagi = inovzlag(hxi)
         Var_yi = C * Var_zi * C' + C * Ai * tmp + D * E_inovzlagi * C'
+        if complete
+            Var_yi = Var_yi + C * Mi + D * W
+            Mi = A * Mi + B * W
+            J = hx * J
+            W[j6, :] = kron(J, col(vE_uu))
+        end
         push!(Var_yi_l, Var_yi)
         push!(Corr_yi, Var_yi ./ sy)
         Ai = Ai * A

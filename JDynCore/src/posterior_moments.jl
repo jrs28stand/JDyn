@@ -129,7 +129,7 @@ function _moments_one(est::Estimation, theta::Vector{Float64}, ivar::Vector{Int}
         # pruned_SS.pruned_state_space_system(M_, options_, dr, obs_var, options_.ar, 1, 0) at the draw's rules of order 2 or 3
         dr, Q = posterior_decision_rule(est, theta)
         R = Rules(m, dr)
-        _, Var_y, _, Corr_yi = est.options["nl"].order == 3 ? Base.invokelatest(_pruned_order3, R, dr, Q, ivar, o) : _pruned_order2(R, Q, ivar, o)
+        _, Var_y, _, Corr_yi = est.options["nl"].order == 3 ? Base.invokelatest(_pruned_order3, R, dr, Q, ivar, o; replicate=replicate) : _pruned_order2(R, Q, ivar, o)
         ac = fill(NaN, n, n, ar)
         for i in 1:ar
             ac[:, :, i] = Corr_yi[i]
