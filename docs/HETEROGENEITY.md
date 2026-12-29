@@ -73,7 +73,24 @@ calibrated steady state).
 
 ## Speed
 
-SPEED
+Seconds for `dynare(file)` on a whole file in the default mode, in a warm session (the best of the later of two or three runs), with
+pydyn's default mode beside them, on a shared machine:
+
+| File | JDyn | pydyn |
+|---|---|---|
+| `ks_commands` (3500 points, horizon 400) | 1.4 | 0.6 |
+| `hank_1a` (3500 points, horizon 300) | 2.3 | 1.0 |
+| `ks_steady_state` | 0.22 | 0.38 |
+| `ks_two_shocks` | 0.26 | 0.41 |
+| `hank_1a_steady_state` | 0.42 | 0.62 |
+| `krusell_smith_1998` | 1.1 | 0.71 |
+| `krusell_smith_1998_steady_state` | 0.24 | 0.40 |
+| `hank_one_asset_steady_state` | 0.40 | 0.89 |
+| `hank_one_asset` | 2.0 | 0.86 |
+
+In `hank_1a`, `hank_one_asset` and `krusell_smith_1998`, `heterogeneity_solve` itself takes about 0.5 s. What makes up the rest of
+their time (the preprocessor runs, the lines of the file, writing `results.mat`) has not been measured. Octave mode repeats Dynare's
+dense solution of the stacked system and needs more time and memory.
 
 ## What stops, and what differs
 
