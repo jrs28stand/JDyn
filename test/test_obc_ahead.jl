@@ -291,3 +291,28 @@ end
     @test !JDyn.obc_settings(n).sim.pf.look_ahead && JDyn.obc_settings(n).sim.pf.filters == 2
     @test occursin("obc_pf_look_ahead", errmsg(() -> nkm_est(40; data=D, obc_pf_look_ahead=true, obc_filter="inversion")))
 end
+
+@testset "obc_pf_look_ahead through dynare()" begin
+    d = mktempdir()
+    D = copy(NKMDATA[1:40, :])
+    D[1:12, 1] .= NaN
+    open(joinpath(d, "late.csv"), "w") do io
+        println(io, "yg,inom,pi")
+        foreach(r -> println(io, join(r, ",")), eachrow(D))
+    end
+    src = read(NKM_FILE, String)
+    src = src[1:first(findfirst("occbin_setup(likelihood", src))-1]
+    src = replace(src, "        varphip,," => join("        stderr $v, $x,,,inv_gamma_pdf,$x,$x;\n" for (v, x) in (("yg", 0.001), ("inom", 0.0003), ("pi", 0.0005))) * "        varphip,,")
+    function run_(line)
+        write(joinpath(d, "l.mod"), src * "options_.occbin.obc_filter = 'particle';\noptions_.occbin.obc_method = 'news';\noptions_.occbin.obc_pf_particles = 100;\n" * line *
+                                    "estimation(datafile='late.csv', mode_compute=0, nobs=40, first_obs=1, mh_replic=0, plot_priors=0, nograph);\n")
+        ws = with_logger(() -> cd(() -> JDyn.dynare("l.mod"), d), NullLogger())
+        e = ws.state[:est_last].est
+        e, JDyn.log_likelihood(e, e.x0)
+    end
+    (a, la), (b, lb), (c, lc) = run_(""), run_("options_.occbin.obc_pf_look_ahead = false;\n"), run_("options_.occbin.obc_pf_filters = 2;\n")
+    @test JDyn.obc_settings(a).sim.pf.look_ahead && !JDyn.obc_settings(b).sim.pf.look_ahead && JDyn.obc_settings(c).sim.pf.filters == 2
+    @test all(isfinite, (la, lb, lc)) && allunique((la, lb, lc))
+    @test JDyn.obc_filter_result(a).lumped == [(1, 13)] && isempty(JDyn.obc_filter_result(b).lumped) && length(JDyn.obc_filter_result(c).filters) == 2
+    @test occursin("obc_pf_look_ahead", errmsg(() -> run_("options_.occbin.obc_pf_look_ahead = 'perhaps';\n")))
+end

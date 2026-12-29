@@ -91,6 +91,8 @@ before the first observation, and is a port of pydyn's `obc_pf._guided_start` (e
 begins at the bound gave a standard deviation of 2.5 with 100 particles on the NKM example; the mixture gives 0.04. At order 2 the parameter recovery study measured
 a spread of 4.3 before and 1.1 after on its medium model (1,000 particles, in pydyn).
 
+- **Speed (29 December 2026):** lengths of a spell whose share is zero whatever the solution are no longer solved. With the bound far out of reach each of them needed the integer
+  programme: about 40 s for one start of the four-series test model, now a few milliseconds. The numbers are the same.
 - **Not with `burnin`:** starting periods with the bound keep the plain start. With many observed series and persistent states, do not trust the level of the
   likelihood there.
 - **Series that begin later** than the others: see "Series that begin late or have gaps".
@@ -132,7 +134,20 @@ psi is. This is a *twisted particle filter* (Guarniero, Johansen and Lee 2017, *
 - After a period without any data, psi covers only the series that were already missing before it or are still missing in the next period with data.
 - 5% of psi does not depend on the state, so that no particle is ruled out by the linear forecast.
 
-@@TABLE@@
+**Results** (measured with JDyn). pydyn's test model: 21 states with roots 0.985 and 0.99, 12 series, 60 periods, no bound in reach, exact value from the Kalman filter. Error of
+the log likelihood, mean / standard deviation, 12 seeds with 500 particles and 6 with 2,000:
+
+| | 500 particles: without | 500: with | 2,000: without | 2,000: with |
+|---|---|---|---|---|
+| 4 series begin in period 21 | -3.3 / 2.3 | -0.4 / 0.6 | -0.9 / 1.6 | -0.2 / 0.4 |
+| 8 series begin in period 21 | -31.9 / 14.5 | -0.1 / 0.6 | -13.9 / 5.4 | -0.3 / 0.3 |
+| 8 series missing in periods 21-40 | -7.6 / 4.7 | -0.4 / 0.7 | -4.7 / 4.2 | -0.3 / 0.6 |
+| All series from the start (nothing changes) | -0.2 / 0.8 | -0.2 / 0.8 | | |
+
+No single period's term is off by more than 0.3 (root mean square, 500 particles); without the look-ahead up to 30. pydyn has the same picture with its own data. Small models gain little.
+
+**Time.** NKM, 120 periods, 1,000 particles, one thread, seconds without / with in an estimation: output begins in period 21, 0.67 / 0.68 (order 2: 1.04 / 1.05); output seen every
+third period, 0.70 / 0.75 (1.18 / 1.25). `occbin_filter` adds the second run: 0.81 and 1.14 (1.37 and 1.85). With complete data nothing is added.
 
 **Terms by period.** Inside such a stretch the particles know later data. The density of a single period and the filtered means must not, and they cannot be had by
 reweighting. They come from a second run without psi through the stretch, from the same particles; the period in which the last missing value arrives gets the rest, so the
@@ -143,7 +158,9 @@ a stretch (`r.lumped` lists the stretches). Use `occbin_filter(e, theta)` for th
 **When nothing changes.** Without a late series or a gap the results are the same bit for bit. This also holds if all series miss the same periods, or if a series
 ends early. `obc_pf_look_ahead = false` gives the earlier numbers in every case.
 
-@@CHECKS@@
+**Checks.** Given the same random numbers JDyn and pydyn agree on 39 cases (linear model, `nk` at the bound, NKM; orders 1 and 2, `lcp` and `regime`; late, gaps, empty periods, a burn-in,
+a narrower start): psi's matrices to 2e-13 relative, log likelihoods and terms by period to 4e-12, filtered means to 5e-13. psi equals the conditional density computed from the joint normal law of all later data. The
+mean likelihood ratio to the exact value is 1 within the test's 4 standard errors in 25 cases with 30 to 60 particles and 200 seeds, 12 of them at the bound (`test/test_obc_ahead.jl`).
 
 **What it does not cover.** The ensemble filter does not look ahead. With `burnin` the start still ignores the data; psi only weights it. pydyn also tried looking ahead at all later
 data in every period: better in a linear model, much worse where the bound starts to bind.
