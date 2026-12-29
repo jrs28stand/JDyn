@@ -334,7 +334,7 @@ end
 
 """
 What the posterior analyses need and the samplers without Metropolis-Hastings files do not have, looked for before a long run: posterior_analysis.m and
-get_posterior_subsample.m know `hssmc` and `dime_mcmc` only.
+get_posterior_subsample.m know `hssmc` and `dime_mcmc` only (`dsmh` runs here: DYNARE_STOPS, `dsmh-no-subsample`).
 """
 function _check_sampler_analyses(ws, est::Estimation)
     method = sampling_method(est)
@@ -342,6 +342,7 @@ function _check_sampler_analyses(ws, est::Estimation)
     method == ONLINE && _figs_on(ws) && _online_grid(est.n)
     _est_flag(get(est.options, "smc_posterior_mode_estimation", false)) &&
         throw(EstimationError("smc_posterior_mode_estimation with $method: Dynare 7.2 stops here: Estimation::load_mh_file: I cannot find any mh-history file in $(est.model.name)/metropolis!"))
+    method == DSMH && !_optb(ws, "replicate_dynare_bugs", false) && return
     sd = _unwrap1(get(est.options, "sub_draws", nothing))
     sd isa Real && sd == 0 && return
     flag(k) = _est_flag(get(est.options, k, false))

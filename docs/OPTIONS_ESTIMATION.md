@@ -32,14 +32,26 @@ either is accepted with a message. The numbers were compared with Dynare 7.2 und
 - `dsge_var` with `prefilter` (the sample and the initial conditions are demeaned together) and with `mode_compute=5`.
 - After MCMC, `filter_covariance` and `options_.smoothed_state_uncertainty` give `oo_.FilterCovariance`, `oo_.Smoother.State_uncertainty` and
   `oo_.Smoother.Init_State_uncertainty`: mean, median, variance, deciles and equal-tailed bounds over the draws.
-- `smoother_redux` after a diffuse phase, and with correlated measurement errors.
-- Slice sampler: `maximize`, `maximize_using_mh_bounds`, `mode_compute`, and `mode_files` with estimated initial states.
+- `smoother_redux` after a diffuse phase, with correlated measurement errors, and with `heteroskedastic_filter`. The results are those without the option, except that the
+  smoothed state of period 0 is left at the steady state for the variables that are neither states nor observed, as in Dynare. Dynare gives some of these variables no variances
+  (bug `smoother-redux-zero-variances`), wrong updated values after a period without observations (`redux-updated-after-missing-period`), and takes the first period's shock
+  variances throughout (`redux-heteroskedastic`).
+- Slice sampler: `maximize`, `maximize_using_mh_bounds`, `mode_compute`, and `mode_files` with estimated initial states, also with `draw_init_state_with_rotated_slice`
+  (Dynare stops there).
+- Estimated initial states (`estimate_initial_states_endogenous_prior`): each iteration proposes a fixed number of draws from the smoother and accepts them so that they follow the
+  posterior distribution; Dynare's draws are too narrow (bug `init-state-draw-no-proposal-density`). When a parameter moves the steady state, the initial states keep their
+  deviations from it (bug `slice-initial-states-fixed-values`); with `loglinear` the rotated slice moves them in logs (bug `slice-loglinear-initial-states-in-levels`). Chains from earlier versions of JDyn have Dynare's draws: run them again.
 - `mode_compute=6` starts from the Hessian of the mode file, or of the optimiser before it (`additional_optimizer_steps`).
 - `moments_varendo` and `bayesian_irf` at order 3 with `pruning`, as at order 2.
 - `forecast` with `varexo_det` and `loglinear`, after `stoch_simul` and after `estimation`: everything is in logs. Dynare leaves the effect of the
   deterministic shock in levels, and after `estimation` the steady state too (bug `loglinear-varexo-det-levels`; `replicate_dynare_bugs` gives its numbers).
-- `posterior_sampling_method = 'hssmc'` and `'dsmh'`: the bounds of `estimated_params` do not cut the posterior, as the manual says (bug
-  `smc-estimated-params-bounds`). `dime_mcmc` still takes Dynare's bounds.
+- `forecast` with `heteroskedastic_filter` uses the standard deviations of the `shocks` block (or their estimates), not those that `heteroskedastic_shocks` sets for the last
+  period, as in Dynare: a shock switched off there comes back. JDyn says so once.
+- `posterior_sampling_method = 'hssmc'`, `'dsmh'` and `'dime_mcmc'`: the bounds of `estimated_params` do not cut the posterior, as the manual says (bug
+  `smc-estimated-params-bounds`).
+- After `hssmc` and `dsmh`, `smoother` gives distributions over the draws (`oo_.SmoothedVariables.Mean`, ...), as after Metropolis-Hastings. Dynare replaces them by
+  one smoother at the posterior mean (bug `smc-smoother-overwritten`). `dsmh` can be sub-sampled (`sub_draws`, `bayesian_irf`, `moments_varendo`), and `posterior_function` works
+  after both; Dynare stops. In the last stage of `hssmc` the log posteriors follow their particles (bug `hssmc-final-resampling-log-posterior`).
 - `endogenous_prior`: settings for missing data, short samples and lags in [NONLINEAR_FILTERS.md](NONLINEAR_FILTERS.md#endogenous-prior). They hold for the Kalman filter too.
 
 ## Refused
@@ -51,9 +63,9 @@ either is accepted with a message. The numbers were compared with Dynare 7.2 und
 | `options_.cmaes.Resume` | needs the state file of an interrupted search |
 | `options_.saopt.maximizer_indicator`, `options_.solveopt.minimizer_indicator` | they turn the search round |
 | `likelihood_base_value`, `prior_restrictions.*`, `steadystate_flag`, `nk`, `trend_coeffs`, `varobs_id` | internal values that Dynare sets itself |
-| `smoother_redux` with `heteroskedastic_filter`, with `filter_decomposition`, or with a diffuse phase and correlated measurement errors | Dynare is wrong in the first case; the others are not ported |
+| `smoother_redux` with `filter_decomposition`, or with a diffuse phase and correlated measurement errors | not ported |
+| `smoother_redux` with `heteroskedastic_filter`, a diffuse phase and `replicate_dynare_bugs` | Dynare's wrong numbers are not ported there |
 | slice: `maximize` with `mode_compute=5` and estimated initial states | give `'mode_compute',4` |
-| slice: `draw_init_state_with_rotated_slice` with modes | Dynare stops |
 
 ## Names given from Julia
 

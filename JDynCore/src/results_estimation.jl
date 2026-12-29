@@ -702,6 +702,10 @@ function _estimation!(ws::DynareWorkspace, st, var_list, data, seed, options)
         _check_occbin_posterior(est; bayesian_irf=_optb(ws, "bayesian_irf", false), moments_varendo=_optb(ws, "moments_varendo", false),
                                 forecast=bayes && _opti(ws, "forecast", 0) > 0 && (o["mh_replic"] > 0 || _est_flag(get(o, "load_mh_file", false))))        # src/occbin_posterior.jl
         psm in SMC_METHODS && _check_sampler_analyses(ws, est)
+        if _opti(ws, "forecast", 0) > 0 && !haskey(ws.state, :het_forecast_note)
+            ws.state[:het_forecast_note] = true
+            heteroskedastic_forecast_note(est)
+        end
         # mode file, samplers without a mode search, load_mh_file (src/mcmc_stage.jl)
         mfile = String(get(o, "mode_file", ""))
         load_mh = _est_flag(get(o, "load_mh_file", false))
@@ -782,11 +786,13 @@ function _estimation!(ws::DynareWorkspace, st, var_list, data, seed, options)
             if mcmc_wanted && !nl_mc0       # a sampler that needs no mode (slice from the prior mode, SMC)
                 mc, post, theta = _mcmc_block!(ws, m, est, nothing, vl, seed)
                 # dynare_estimation_1.m: the frequentist smoother runs at the posterior mean (get_posterior_parameters('mean'), also
-                # after an SMC sampler) unless the Bayesian smoother ran over the draws (smoother with mh_replic > 0 or load_mh_file:
-                # an SMC sampler sets mh_replic to 0, so it runs in any case and overwrites oo_.SmoothedVariables of the posterior smoother, as in
-                # Dynare; not ruled on, pydyn's key smc_smoother_overwritten); none with a particle filter
-                post !== nothing && _optb(ws, "frequentist_smoother", true) && !_optb(ws, "partial_information", false) && !haskey(o, "nl") && !(smoother_flag && (o["mh_replic"] > 0 || load_mh)) &&
-                    (smooth_at = theta)
+                # after an SMC sampler) unless the Bayesian smoother ran over the draws (smoother with mh_replic > 0 or load_mh_file; none with a particle
+                # filter). An SMC sampler sets mh_replic to 0: in Dynare the smoother then runs after hssmc and dsmh too and overwrites the results of
+                # the smoother over the draws (`smc-smoother-overwritten`)
+                if post !== nothing && _optb(ws, "frequentist_smoother", true) && !_optb(ws, "partial_information", false) && !haskey(o, "nl") && !(smoother_flag && (o["mh_replic"] > 0 || load_mh)) &&
+                   !(smoother_flag && sampling_method(est) in (HSSMC, DSMH) && !dynare_bug("smc-smoother-overwritten", _optb(ws, "replicate_dynare_bugs", false)))
+                    smooth_at = theta
+                end
             elseif nl_mc0
                 # dynare_estimation_1.m: oo_.posterior.optimization.mode = xparam1 (no fval, no Hessian: log_density and Variance stay empty),
                 # display_estimation_results_table.m: oo_.posterior_mode / posterior_std_at_mode (NaN: no Hessian) or the mle_ fields

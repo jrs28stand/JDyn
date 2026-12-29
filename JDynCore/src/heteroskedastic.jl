@@ -54,6 +54,26 @@ function heteroskedastic_arrays(m::Model, nobs::Integer, first_obs::Integer=1; f
     Qvalue, Qscale
 end
 
+"""
+Says once per run that `forecast=` after an estimation uses the standard deviations of the `shocks` block, as Dynare (`forecasts.run` reads `M_.Sigma_e`), where
+`heteroskedastic_shocks` sets others for the last period of the sample. No number changes.
+"""
+function heteroskedastic_forecast_note(est)
+    m, o = est.model, est.options
+    _est_flag(get(o, "heteroskedastic_filter", false)) && has_heteroskedastic_blocks(m) || return nothing
+    value, scale = heteroskedastic_arrays(m, est.nobs, _first_period(o); first_date=get(o, "first_date", nothing))
+    sd0 = sqrt.(diag(covariances(est, est.x0)[1]))
+    v, s = value[:, end-1], scale[:, end-1]                             # (the last column belongs to the period after the sample)
+    sd = [(isnan(v[i]) ? sd0[i] : sqrt(v[i])) * (isnan(s[i]) ? 1.0 : sqrt(s[i])) for i in eachindex(sd0)]
+    k = findall(abs.(sd .- sd0) .> 1e-12 .* max.(sd, sd0))
+    isempty(k) && return nothing
+    f(x) = string(round(x; sigdigits=4))
+    @warn "forecast: the forecasts beyond the sample use the standard deviations of the shocks block (or their estimates), not those that heteroskedastic_shocks sets for the last " *
+          "period of the sample (as Dynare). At the initial values: " * join(("$(m.exo_names[i]) $(f(sd0[i])) in the forecast, $(f(sd[i])) in the last period" for i in k), ", ") *
+          ". To keep the last value in the forecast, make it the one of the shocks block and give the earlier periods in heteroskedastic_shocks." _group = :heteroskedastic_forecast
+    nothing
+end
+
 "`get_Qvec_heteroskedastic_filter.m`: the (n_exo, n_exo, nobs + 1) path of the shock covariance matrix."
 function heteroskedastic_qvec(Q::AbstractMatrix, Qvalue::AbstractMatrix, Qscale::AbstractMatrix)
     Q = Matrix{Float64}(Q)

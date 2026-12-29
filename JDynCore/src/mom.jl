@@ -209,15 +209,19 @@ function _mom_corr(h::Matrix{Float64}, v::Int)
     end
     g
 end
-"The inverse of the Newey-West (Bartlett kernel, `q_lag` lags) covariance of the moment conditions."
-function optimal_weighting_matrix(m_data::Matrix{Float64}, moments::Vector{Float64}, q_lag::Int)
+"The Newey-West covariance (Bartlett kernel, `q_lag` lags) of the moment conditions."
+function moments_covariance(m_data::Matrix{Float64}, moments::Vector{Float64}, q_lag::Int)
     h = m_data .- moments'
     S = _mom_corr(h, 0)
     for i in 1:q_lag
         g = _mom_corr(h, i)
         S = S .+ (1 - i / (q_lag + 1)) .* (g .+ g')
     end
-    W = _mom_inverse(S)
+    S
+end
+"The inverse of `moments_covariance`."
+function optimal_weighting_matrix(m_data::Matrix{Float64}, moments::Vector{Float64}, q_lag::Int)
+    W = _mom_inverse(moments_covariance(m_data, moments, q_lag))
     (W .+ W') ./ 2
 end
 
@@ -293,6 +297,7 @@ Base.@kwdef mutable struct MomProblem
     analytic_standard_errors::Bool = false
     analytic_jacobian::Bool = false
     analytic_derivation_mode::Int = 0
+    standard_errors_method::String = "check"     # options_.mom_standard_errors_method: "check", "adaptive" or "off"
     filter::Dict{String,Any} = Dict{String,Any}("hp_filter" => 0.0, "one_sided_hp_filter" => 0.0, "bandpass" => false, "bandpass_K" => 12, "passband" => (6, 32))
     penalized::Bool = false
     long::Int = 0
@@ -757,6 +762,8 @@ end
 function mom_standard_errors(est::Estimation, P::MomProblem, theta::Vector{Float64}, model_moments::Vector{Float64}, derivs; log=println, warn=x -> @warn(x))
     n = est.n
     none = (fill(NaN, n), fill(NaN, n, n))
+    how = octave_exact() ? "off" : P.standard_errors_method
+    how == "adaptive" && return _mom_adaptive_standard_errors(est, P, theta, model_moments, log, warn)
     if P.analytic_standard_errors
         log("\nComputing standard errors using analytical derivatives of moments")
         D = derivs::Matrix{Float64}
@@ -785,6 +792,7 @@ function mom_standard_errors(est::Estimation, P::MomProblem, theta::Vector{Float
             end
             D[:, i] = (vals[1] .- vals[2]) ./ (2 * P.se_tolx)
         end
+        how == "check" && _mom_check_step(est, P, theta, D, model_moments, warn)
     end
     P.moments_jacobian = D
     T = Float64(est.nobs)
@@ -801,6 +809,107 @@ function mom_standard_errors(est::Estimation, P::MomProblem, theta::Vector{Float
         for x in (Dt, WW, S, WW, D, A); cov = _mom_mul(cov, x); end
     end
     _mom_sqrt_diag(cov), cov
+end
+
+# ---- standard errors with steps chosen from the numbers, and a check of Dynare's step (options_.mom_standard_errors_method; as pydyn's mom.py)
+"A standard error that moves by more than this (relative) with the error of the derivatives is reported as unreliable."
+const _MOM_UNRELIABLE = 0.05
+"The model moments at `x`, or `nothing`."
+function _mom_moments_at(est::Estimation, P::MomProblem, x::Vector{Float64})
+    P.last = nothing
+    _dsge_likelihood(est, x)[2] == 0 && P.last !== nothing ? copy(P.last.model_moments) : nothing
+end
+
+"""
+The covariance matrix of standard_errors.m from a QR factorisation of the weighted Jacobian with columns of length one: `D'WD` is not formed (its condition number is
+the square), and the covariance of the moments is used as it is, not as the inverse of its inverse.
+"""
+function _mom_sandwich(est::Estimation, P::MomProblem, D::Matrix{Float64}, S::Union{Nothing,Matrix{Float64}})
+    n, T = est.n, Float64(est.nobs)
+    P.method == :SMM && !dynare_bug("mom-smm-variance-factor", P.replicate) && (T = T / P.variance_correction_factor)
+    M = P.Sw * D
+    size_ = [(s = norm(view(M, :, i)); s == 0 ? 1.0 : s) for i in 1:n]
+    F = qr(M ./ size_')
+    any(iszero, diag(F.R)) && return fill(Inf, n, n)
+    G = (F.R \ Matrix(F.Q)') ./ size_
+    S === nothing && return G * G' ./ T
+    G = G * P.Sw
+    G * S * G' ./ T
+end
+_mom_sandwich_middle(P::MomProblem, model_moments) = P.Woptflag ? nothing : moments_covariance(P.m_data, model_moments, P.kernel_lag)
+
+"""
+`(D, E)`: the Jacobian of the model moments by central differences with four relative steps, a Richardson step between neighbours and, for each parameter, the pair that
+agrees best; `E` is the difference between the two. A column is NaN where fewer than three of the steps have a solution on both sides.
+"""
+function _mom_adaptive_jacobian(est::Estimation, P::MomProblem, theta::Vector{Float64}, k::Int)
+    D, E = fill(NaN, k, est.n), fill(NaN, k, est.n)
+    for i in 1:est.n
+        d = map((1e-3, 1e-4, 1e-5, 1e-6)) do r
+            h = r * max(abs(theta[i]), 1e-3)
+            up, down = copy(theta), copy(theta)
+            up[i] += h; down[i] -= h
+            a = _mom_moments_at(est, P, up)
+            b = a === nothing ? nothing : _mom_moments_at(est, P, down)
+            b === nothing ? nothing : (a .- b) ./ (up[i] - down[i])                     # the step as it is in floating point
+        end
+        rich = [(100 .* d[j+1] .- d[j]) ./ 99 for j in 1:3 if d[j] !== nothing && d[j+1] !== nothing]
+        length(rich) < 2 && continue
+        j = argmin([norm(P.Sw * (rich[q] - rich[q+1])) for q in 1:length(rich)-1])
+        D[:, i], E[:, i] = rich[j], rich[j+1] .- rich[j]
+    end
+    D, E
+end
+
+"Standard errors with `_mom_adaptive_jacobian` and `_mom_sandwich`, whatever se_tolx and analytic_standard_errors say; warns where they still move with the error of the derivatives."
+function _mom_adaptive_standard_errors(est::Estimation, P::MomProblem, theta::Vector{Float64}, model_moments::Vector{Float64}, log, warn)
+    log("\nComputing standard errors using numerical derivatives of moments with adaptive steps")
+    D, E = _mom_adaptive_jacobian(est, P, theta, length(model_moments))
+    P.moments_jacobian = D
+    bad = findall(vec(any(isnan, D; dims=1)))
+    if !isempty(bad)
+        warn("$(_MOM_E)no standard errors: the model cannot be solved on both sides of the estimate (or a bound is too close) for " * join(est.names[bad], ", "))
+        return fill(NaN, est.n), fill(NaN, est.n, est.n)
+    end
+    S = _mom_sandwich_middle(P, model_moments)
+    cov = _mom_sandwich(est, P, D, S)
+    se = _mom_sqrt_diag(cov)
+    move = [maximum(s -> abs(_mom_sqrt_diag(_mom_sandwich(est, P, D .+ s .* E, S))[i] / se[i] - 1), (1, -1)) for i in 1:est.n]
+    _mom_warn_unreliable(est.names, move, warn, "the parameters may not be identified by these moments")
+    se, cov
+end
+function _mom_warn_unreliable(names, move, warn, why)
+    bad = [i for i in sortperm([isnan(x) ? Inf : x for x in move]; rev=true) if !(move[i] <= _MOM_UNRELIABLE)]
+    isempty(bad) && return
+    txt(i) = isfinite(move[i]) && move[i] < 10 ? "$(round(Int, 100 * move[i]))% ($(names[i]))" : "more than 1000% ($(names[i]))"
+    warn("$(_MOM_E)the standard errors are not reliable: they move with the numerical error of the derivatives, by " * join(txt.(first(bad, 5)), ", ") *
+         (length(bad) > 5 ? " and $(length(bad) - 5) more" : "") * "; $why.")
+end
+
+"""
+Warns when `se_tolx` is too small for the rounding error of the moments. That error is seen at 8 parameter vectors a few units in the last place away; the standard
+errors are then recomputed (linear algebra only) with random combinations of those errors in the columns of the Jacobian. A step that is too large is not seen.
+"""
+function _mom_check_step(est::Estimation, P::MomProblem, theta::Vector{Float64}, D::Matrix{Float64}, model_moments::Vector{Float64}, warn)
+    all(isfinite, D) || return
+    rng, h, last = Random.Xoshiro(1), P.se_tolx, P.last
+    V = Vector{Float64}[]
+    for _ in 1:8
+        x = theta .* (1 .+ eps() .* rand(rng, -3:3, est.n))
+        v = _mom_moments_at(est, P, x)
+        v === nothing || push!(V, v .- D * (x .- theta))                                # without what the parameters' change explains
+    end
+    P.last = last
+    length(V) < 2 && return
+    A = reduce(hcat, V)
+    noise = (A .- sum(A; dims=2) ./ size(A, 2)) ./ (sqrt(size(A, 2) - 1) * sqrt(2) * h)          # noise * N(0, I) has their covariance
+    wrong = [((x + h) - (x - h)) / (2h) - 1 for x in theta]                                # the step that was not taken exactly
+    S = _mom_sandwich_middle(P, model_moments)
+    se = _mom_sqrt_diag(_mom_sandwich(est, P, D, S))
+    off = [abs.(_mom_sqrt_diag(_mom_sandwich(est, P, D .* (1 .+ wrong') .+ noise * randn(rng, size(A, 2), est.n), S)) ./ se .- 1) for _ in 1:40]
+    mid(v) = (w = sort(v; by=x -> isnan(x) ? Inf : x); (w[20] + w[21]) / 2)
+    _mom_warn_unreliable(est.names, [mid([o[i] for o in off]) / 0.6745 for i in 1:est.n], warn,
+                         "se_tolx=$h is too small for this model (Dynare's default is 1e-5; options_.mom_standard_errors_method = 'adaptive' chooses the steps)")
 end
 
 "`J_test = mom.Jtest(...)`: Hansen's test of the overidentifying restrictions (`nothing` when there are none)."

@@ -328,10 +328,10 @@ function occbin_filter(est::Estimation, theta::AbstractVector; rng=nothing, base
     end
     di = est.data_index === nothing ? nothing : est.data_index
     ppf = _ppf_requested(oc)
-    filt = ppf ? occbin_particle_filter : piecewise_kalman_filter
-    res = filt(ctx, _occbin_observations(est, ob), a, P; data_index=di, presample=o["presample"],
-                            base_value=base_value, lik_init=lik_init, Harvey_scale_factor=Float64(o["Harvey_scale_factor"]),
-                            riccati_tol=Float64(o["riccati_tol"]), no_more_missing=est.no_more_missing, regimes_init=_init_regimes(oc, "likelihood", ob.k))
+    kw = (data_index=di, presample=o["presample"], base_value=base_value, lik_init=lik_init, Harvey_scale_factor=Float64(o["Harvey_scale_factor"]),
+          riccati_tol=Float64(o["riccati_tol"]), no_more_missing=est.no_more_missing, regimes_init=_init_regimes(oc, "likelihood", ob.k))
+    Y = _occbin_observations(est, ob)
+    res = ppf ? occbin_particle_filter(ctx, Y, a, P; kw..., replicate=_pkf_replicate(est)) : piecewise_kalman_filter(ctx, Y, a, P; kw...)
     _count_periodic!(est, res, theta, ppf)
 end
 
@@ -515,13 +515,16 @@ function _occbin_smooth(m::Model, @nospecialize(data), kw::Dict{String,Any})
     sm.error_flag == 0 || return res              # Dynare writes nothing to oo_ (store_smoother_results is skipped)
     res.State_uncertainty = res.Init_State_uncertainty = nothing
     res.Variance = res.FilteredVariablesKStepAhead = res.FilteredVariablesKStepAheadVariances = res.FilteredVariablesShockDecomposition = nothing
-    # smoother_redux: Dynare filters the observed and predetermined variables only; the reconstruction leaves the others at zero in period 0 and in the covariances
+    # smoother_redux: Dynare filters the observed and predetermined variables only; the reconstruction leaves the others at zero in period 0, and
+    # in the covariances (`smoother-redux-zero-variances`)
     keep = trues(n)                                               # decision-rule order
     if redux && !sm.inversion_filter && !isempty(sm.order_var)
         _, _, cnt = dr_ordering(m.lead_lag_incidence)
         keep = falses(n)
         keep[union(invperm(sm.order_var)[collect(Int, obs)], cnt.nstatic+1:cnt.nstatic+cnt.npred+cnt.nboth)] .= true
         for i in sm.order_var[.!keep]; sm.smoothed0[i] = 0.0; end
+        # in Dynare the covariances of these variables are zero, though they follow from those of the states: here the smoother runs over all variables
+        all(keep) || !(want_V || want_PK) || dynare_bug("smoother-redux-zero-variances", _flag(get(lo, "replicate_dynare_bugs", false))) || fill!(keep, true)
         for A in (sm.P, sm.PK)
             A === nothing && continue
             nd = ndims(A) - 2                                     # the variables are in the dimensions nd and nd + 1

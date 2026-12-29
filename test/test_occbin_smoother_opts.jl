@@ -4,7 +4,7 @@
 using Test; include("common.jl")
 const OREF = joinpath(@__DIR__, "ref_occbin_opts")
 
-"dynare() on a copy of OREF/<case>.mod with the data files; the workspace."
+"dynare() on a copy of OREF/<case>.mod with the data files, with Dynare's faults (corrected: test_rulings_29dec_b.jl); the workspace."
 function occ_run(case; exact=true, edit=identity, extra=["simdata.mat", "simlp.mat", "simlp3.mat", "simnan.mat"], kw...)
     d = mktempdir()
     for f in extra; cp(joinpath(OREF, f), joinpath(d, f)); end
@@ -12,7 +12,7 @@ function occ_run(case; exact=true, edit=identity, extra=["simdata.mat", "simlp.m
     JDyn.set_octave_exact!(exact)
     try
         with_logger(NullLogger()) do
-            JDyn.dynare(joinpath(d, case * ".mod"); (exact ? (random=:octave, replicate_dynare_bugs=true) : (;))..., kw...)
+            JDyn.dynare(joinpath(d, case * ".mod"); replicate_dynare_bugs=true, (exact ? (random=:octave,) : (;))..., kw...)
         end
     finally
         JDyn.set_octave_exact!(false)

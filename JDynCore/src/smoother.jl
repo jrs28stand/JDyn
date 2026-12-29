@@ -1295,7 +1295,7 @@ function _smooth_linear_body(m::Model, @nospecialize(data), @nospecialize(sol), 
         # Harvey_scale_factor = 0 (DsgeSmoother.m): the period-0 state is known, Pstar = cat(3, 0, R*Q*R')
         known_start = opts["Harvey_scale_factor"] == 0
         Pstar = known_start ? Matrix{Float64}(Hs * Q * Hs') : opts["Harvey_scale_factor"] * Matrix{Float64}(I, n, n)
-        opts["smoother_redux"] && !known_start && (Pstar = _redux_pstar(m, mf, G, Hs, Q, (T, R) -> opts["Harvey_scale_factor"] * Matrix{Float64}(I, size(T)...)))
+        opts["smoother_redux"] && !known_start && (Pstar = _redux_pstar(m, mf, G, Hs, Q, (T, R) -> opts["Harvey_scale_factor"] * Matrix{Float64}(I, size(T)...); replicate=compat))
     elseif lik_init == 4
         # DsgeSmoother.m: Pstar = kalman_steady_state(T', R*Q*R', build_selection_matrix(mf,np,vobs)', H) (no fall-back to lik_init=1 here)
         algo = algo == 2 ? 2 : 1
@@ -1312,7 +1312,7 @@ function _smooth_linear_body(m::Model, @nospecialize(data), @nospecialize(sol), 
                                 qz_criterium=qz, fp=opts["lyapunov_fp"], fp_tol=opts["lyapunov_fixed_point_tol"],
                                 fp_state=opts["lyapunov_fp"] ? lyapunov_fp_state(m) : nothing,
                                 lyapunov_complex_threshold=Float64(solver_option(m, "lyapunov_complex_threshold", 1e-15)), oct=false); smoother=true)
-        Pstar = opts["smoother_redux"] ? _redux_pstar(m, mf, G, Hs, Q, pstar5) : pstar5(G, Hs)
+        Pstar = opts["smoother_redux"] ? _redux_pstar(m, mf, G, Hs, Q, pstar5; replicate=compat) : pstar5(G, Hs)
     else
         my_mf = mf
         if algo != 4
@@ -1463,7 +1463,7 @@ function _smooth_linear_body(m::Model, @nospecialize(data), @nospecialize(sol), 
         Trend=cols(full_trend, nm), TrendCoeffs=step,
         parameter_set=pset, theta=theta === nothing ? nothing : Vector{Float64}(theta), params=params,
         Sigma_e=Q, me_cov=Hme, solution=sol, sample=obs, first_obs=first)
-    opts["smoother_redux"] && _apply_redux!(m, res, mf, opts)
+    opts["smoother_redux"] && _apply_redux!(m, res, mf, opts, compat, (P=Pout, aK=aK, a1=a_pred, P0=P0_init === nothing ? Pstar : P0_init, Y=Yd, di=di, Qs=Qs, algo=algo))
     res
 end
 
@@ -1479,9 +1479,9 @@ end
 Initial covariance of the full state vector that makes the smoother over all variables equal to Dynare's with `smoother_redux` when the
 initial covariance is not the stationary one (`lik_init` 2 and 5): `pstar(T, R)` on the restricted state space (observed and predetermined
 variables), and for the other variables the moments that DsgeSmoother.m's reconstruction implies: `C a_1 + D e_1`, and `Tstar a_0 + Rstar e_1`
-(with P0 = P1, as in Dynare) for those that depend on the lagged state beyond the restricted one.
+(with P0 = P1, as in Dynare) for those that depend on the lagged state beyond the restricted one. `replicate`: no covariances for these (`smoother-redux-zero-variances`).
 """
-function _redux_pstar(m::Model, mf, G, H, Q, pstar)
+function _redux_pstar(m::Model, mf, G, H, Q, pstar; replicate::Bool)
     ov, _, cnt = dr_ordering(m.lead_lag_incidence)
     iv = ov[sort(union(invperm(ov)[collect(Int, mf)], cnt.nstatic+1:cnt.nstatic+cnt.npred+cnt.nboth))]
     st = setdiff(ov, iv)
@@ -1500,7 +1500,9 @@ function _redux_pstar(m::Model, mf, G, H, Q, pstar)
     V = C * P * C' + D * Q * D' + C * RQ * D' + D * RQ' * C'
     if any(lagged)
         X[lagged, :] = Ts[lagged, :] * P * T' + Rs[lagged, :] * RQ'
-        V[lagged, :] .= 0.0; V[:, lagged] .= 0.0                 # Dynare leaves these rows and columns at zero
+        now = .!lagged
+        V[lagged, now] = replicate ? zeros(count(lagged), count(now)) : X[lagged, :] * C[now, :]' + Rs[lagged, :] * Q * D[now, :]'
+        V[now, lagged] = V[lagged, now]'
         V[lagged, lagged] = Ts[lagged, :] * P * Ts[lagged, :]' + Rs[lagged, :] * Q * Rs[lagged, :]'
     end
     out[st, iv] = X
@@ -1510,18 +1512,24 @@ function _redux_pstar(m::Model, mf, G, H, Q, pstar)
 end
 
 """
-`options_.smoother_redux` (`DsgeSmoother.m`, `missing_DiffuseKalmanSmootherH{1,3}_Z.m`; port of pydyn's `_apply_redux`): Dynare smooths the
-restricted state space (the observed variables and the predetermined ones, `dr.restrict_var_list`) and rebuilds the other (static)
-variables from it. The restricted block equals the smoother over all variables (the static variables do not feed back), and so do the
-static variables that depend on the current state and shocks only (`y = C a + D e`; Dynare's own test checks the equality to 1e-12).
-What the reconstruction leaves different, and what this reproduces: the smoothed period-0 state of every static variable is zero, and the
-variables that depend on the lagged state beyond the restricted one (`|C T - Tstar| > 1e-12`) get no rows or columns in the covariances.
-After a diffuse phase two more things differ (`_redux_after_diffuse!`). `filter_decomposition`, `heteroskedastic_filter` and a diffuse phase
-with correlated measurement errors are refused when static variables lie outside the restricted state space. With correlated measurement errors and the univariate smoother (which adds the errors to the state) Dynare
-stops, because alphahat0 and state_uncertainty0 keep the error states (`smoother-uncertainty-corr-me`); the reconstruction is that of the
-multivariate smoother.
+`options_.smoother_redux` (`DsgeSmoother.m`, `missing_DiffuseKalmanSmootherH{1,3}_Z.m`): Dynare smooths the restricted state space (the observed variables and the
+predetermined ones, `dr.restrict_var_list`) and rebuilds the other (static) variables from it. The restricted block equals the smoother over all variables, which JDyn
+runs (the static variables do not feed back), and so do the static variables that depend on the current state and shocks only (`y = C a + D e`; Dynare's own test checks the
+equality to 1e-12). What is different after the reconstruction:
+
+- the smoothed period-0 state of every static variable is zero, in both settings of `replicate_dynare_bugs`;
+- after a diffuse phase, also in both settings, what `_redux_after_diffuse!` does;
+- faults of Dynare, with `replicate` (corrected: the smoother over all variables): the static variables that depend on the lagged state beyond the restricted one
+  (`|C T - Tstar| > 1e-12`) have no variances (`smoother-redux-zero-variances`), and wrong updated values after a period without observations
+  (`redux-updated-after-missing-period`); with heteroskedastic_filter the shocks of the first period's variances are used (`redux-heteroskedastic`).
+
+`filter_decomposition` and a diffuse phase with correlated measurement errors are refused when static variables lie outside the restricted state space. With correlated
+measurement errors and the univariate smoother (which adds the errors to the state) Dynare stops, because alphahat0 and state_uncertainty0 keep the error states
+(`smoother-uncertainty-corr-me`); the reconstruction is that of the multivariate smoother. `run`: of the smoother over all variables, the one-step covariances `P` and
+predictions `aK` (`a1`: the first), the covariance matrix of the period-0 state `P0`, the data `Y` with the observed series `di` of each period, the shocks' covariance
+matrix (by period) `Qs` and Dynare's `algo`.
 """
-function _apply_redux!(m::Model, res::SmootherResult, mf, opts)
+function _apply_redux!(m::Model, res::SmootherResult, mf, opts, replicate::Bool, run)
     n = length(res.endo_names)
     ov, _sv, cnt = dr_ordering(m.lead_lag_incidence)
     nst, npred, nboth = cnt.nstatic, cnt.npred, cnt.nboth
@@ -1529,16 +1537,15 @@ function _apply_redux!(m::Model, res::SmootherResult, mf, opts)
     iv = sort(union(inv[collect(Int, mf)], nst+1:nst+npred+nboth))
     static = setdiff(1:n, iv)
     isempty(static) && return res                # the restricted state space is the whole state vector
+    het = ndims(run.Qs) == 3
     why = nothing
     if _flag(_unwrap1(opts["filter_decomposition"]))
         why = "filter_decomposition"
-    elseif _flag(_unwrap1(opts["heteroskedastic_filter"]))
-        why = "heteroskedastic_filter"             # Dynare 7.2 is wrong there in three places (pydyn, docs/OPTIONS_REFUSED.md)
     elseif res.diffuse_periods > 0 && any(abs(res.me_cov[i, j]) >= 1e-14 for i in axes(res.me_cov, 1), j in axes(res.me_cov, 2) if i != j)
         why = "a diffuse phase and correlated measurement errors"
     end
     why === nothing || throw(SmootherError("smoother_redux with $why and static variables outside the restricted state space is not supported (Dynare's reconstruction of that case is not ported)"))
-    Gd = res.G[ov, ov]
+    Gd, Hd = res.G[ov, ov], res.H[ov, :]
     T, Tstar = Gd[iv, iv], Gd[static, iv]
     C = Tstar * _octave_pinv(T)
     ilagged = vec(any(abs.(C * T .- Tstar) .> 1e-12; dims=2))
@@ -1551,28 +1558,106 @@ function _apply_redux!(m::Model, res::SmootherResult, mf, opts)
     res.Init_State_Vector[gone] .-= res.init_state[gone]
     res.init_state = copy(res.init_state)
     res.init_state[gone] .= 0.0
-    lag = ov[static[ilagged]]
-    if !isempty(lag)
-        for fld in (:Variance, :State_uncertainty)
-            a = getfield(res, fld)
-            a === nothing && continue
-            a = copy(a); a[lag, :, :] .= 0.0; a[:, lag, :] .= 0.0
-            setfield!(res, fld, a)
-        end
-        if res.Init_State_uncertainty !== nothing
-            v0 = copy(res.Init_State_uncertainty); v0[lag, :] .= 0.0; v0[:, lag] .= 0.0
-            res.Init_State_uncertainty = v0
-        end
-        if res.FilteredVariablesKStepAheadVariances !== nothing
-            kv = copy(res.FilteredVariablesKStepAheadVariances); kv[:, lag, :, :] .= 0.0; kv[:, :, lag, :] .= 0.0
-            res.FilteredVariablesKStepAheadVariances = kv
-        end
-    end
+    lag, now = ov[static[ilagged]], ov[static[.!ilagged]]
     if res.diffuse_periods > 0
-        Hd = res.H[ov, :]
-        now = static[.!ilagged]
-        _redux_after_diffuse!(res, ov[iv], ov[now], lag, C[.!ilagged, :], Hd[iv, :], Hd[now, :])
+        het && replicate && throw(SmootherError("smoother_redux with heteroskedastic_filter and a diffuse phase: Dynare's numbers (replicate_dynare_bugs) are not ported; JDyn's own are, without the option"))
+        _redux_after_diffuse!(res, ov[iv], now, lag, C[.!ilagged, :], Hd[iv, :], Hd[static[.!ilagged], :], run.Qs)
     end
+    variances = any(!isnothing, (res.Variance, res.State_uncertainty, res.Init_State_uncertainty, res.FilteredVariablesKStepAheadVariances))
+    if !isempty(lag) && variances && dynare_bug("smoother-redux-zero-variances", replicate)
+        for fld in (:Variance, :State_uncertainty, :Init_State_uncertainty, :FilteredVariablesKStepAheadVariances)
+            a = getfield(res, fld)
+            a === nothing || setfield!(res, fld, _without!(copy(a), lag))
+        end
+    end
+    het_bug = het && dynare_bug("redux-heteroskedastic", replicate)
+    # Dynare's multivariate smoother takes the state of the period before given the data of this one with this period's L where the period before has no observation
+    di, d = run.di, res.diffuse_periods
+    gap_bug = !isempty(lag) && run.algo in (1, 3) && any(t -> isempty(di[t-1]) && !isempty(di[t]), d+2:length(di)) && dynare_bug("redux-updated-after-missing-period", replicate)
+    het_bug || gap_bug || return res
+    _redux_dynare!(res, run, (rest=ov[iv], z=[findfirst(==(i), ov[iv]) for i in mf], now=now, lag=lag, T=T, R=Hd[iv, :], C=C[.!ilagged, :], Rnow=Hd[static[.!ilagged], :],
+                              Tlag=Tstar[ilagged, :], Rlag=Hd[static[ilagged], :]), het_bug, gap_bug)
+end
+"Zero rows and columns for the variables `who` in covariance matrices."
+function _without!(a::AbstractArray, who)
+    k = ndims(a) == 4 ? 2 : 1                                    # (steps, n, n, periods), else (n, n) or (n, n, periods)
+    for i in who; selectdim(a, k, i) .= 0.0; selectdim(a, k + 1, i) .= 0.0; end
+    a
+end
+
+"""
+Dynare's faults of the reconstruction, `replicate_dynare_bugs` only: the updated static variables from the restricted filter (`e(t|t)` with the first period's variances
+under heteroskedastic_filter, `het_bug`; `a(t-1|t)` with a wrong transition after a period without observations, `gap_bug`), and with `het_bug` the smoothed uncertainty with
+the first period's variances and no variances of forecasts. `k`: the rows of the variables and of the rules.
+"""
+function _redux_dynare!(res::SmootherResult, run, k, het_bug::Bool, gap_bug::Bool)
+    smpl, d, mm = length(run.di), res.diffuse_periods, length(k.rest)
+    T, R, H = k.T, k.R, res.me_cov
+    Q(t) = ndims(run.Qs) == 3 ? run.Qs[:, :, t] : run.Qs
+    D = k.Rnow - k.C * R
+    P(t) = run.P[k.rest, k.rest, t]
+    a(t) = t > 1 ? run.aK[1, k.rest, t] : run.a1 === nothing ? zeros(mm) : run.a1[k.rest]
+    own = [zeros(mm) for _ in 1:smpl]                              # Z' iF v
+    ZiFZ = [zeros(mm, mm) for _ in 1:smpl]
+    L = [copy(T) for _ in 1:smpl]
+    for t in d+1:smpl
+        di = run.di[t]
+        isempty(di) && continue
+        z, Pt = k.z[di], P(t)
+        iF = inv(Pt[z, z] + H[di, di])
+        own[t][z] = iF * (run.Y[di, t] - a(t)[z])
+        ZiFZ[t][z, z] = iF
+        L[t][:, z] -= T * Pt[:, z] * iF
+    end
+    e(t) = Q(het_bug && run.algo in (1, 3) ? 1 : t) * R' * own[t]   # e(t|t)
+    # a(t-1|t)
+    before(t) = t == 1 ? run.P0[k.rest, k.rest] * T' * own[1] : a(t - 1) + P(t - 1) * (own[t-1] + (gap_bug && isempty(run.di[t-1]) ? L[t] : L[t-1])' * own[t])
+    new = copy(res.updated)
+    for t in d+1:smpl
+        new[t, k.now] = k.C * new[t, k.rest] + D * e(t)
+        (t == 1 || t > d + 1) && (new[t, k.lag] = k.Tlag * before(t) + k.Rlag * e(t))
+    end
+    smooth = copy(res.smoothed)
+    if het_bug                                                      # (the first period: its prediction has the unconditional variances)
+        smooth[1, k.now] = k.C * smooth[1, k.rest] + D * res.shocks[1, :]
+        smooth[1, k.lag] = k.Tlag * res.init_state[k.rest] + k.Rlag * res.shocks[1, :]
+    end
+    for i in vcat(k.now, k.lag)
+        nm = res.endo_names[i]
+        res.UpdatedVariables[nm] = res.UpdatedVariables[nm] .+ (new[:, i] .- res.updated[:, i])
+        res.SmoothedVariables[nm] = res.SmoothedVariables[nm] .+ (smooth[:, i] .- res.smoothed[:, i])
+    end
+    res.updated, res.smoothed = new, smooth
+    het_bug || return res
+    W, Q1 = [k.C D], Q(1)
+    "The uncertainty of the static variables from that of the restricted state `Pt` with `N`."
+    function put!(V, Pt, N)
+        J = [Pt R * Q1; (R * Q1)' Q1]
+        A = W * (J - J[:, 1:mm] * N * J[1:mm, :])
+        V[k.now, k.now] = A * W'
+        V[k.now, k.rest] = A[:, 1:mm]; V[k.rest, k.now] = A[:, 1:mm]'
+    end
+    if res.State_uncertainty !== nothing
+        U, N = copy(res.State_uncertainty), zeros(mm, mm)
+        for t in smpl:-1:1
+            N = ZiFZ[t] + L[t]' * N * L[t]
+            put!(view(U, :, :, t), P(t), N)
+        end
+        U0 = copy(res.Init_State_uncertainty)
+        put!(U0, run.P0[k.rest, k.rest], T' * N * T)
+        res.State_uncertainty, res.Init_State_uncertainty = U, U0
+    end
+    if res.Variance !== nothing
+        V = copy(res.Variance)
+        for t in axes(V, 3)
+            Pt, CRQD = P(t), k.C * R * Q(t) * D'
+            V[k.now, k.now, t] = k.C * Pt * k.C' + D * Q(t) * D' + CRQD + CRQD'
+            V[k.now, k.rest, t] = k.C * Pt + D * Q(t) * R'
+            V[k.rest, k.now, t] = V[k.now, k.rest, t]'
+        end
+        res.Variance = V
+    end
+    res.FilteredVariablesKStepAheadVariances === nothing || (res.FilteredVariablesKStepAheadVariances = _without!(copy(res.FilteredVariablesKStepAheadVariances), vcat(k.now, k.lag)))
     res
 end
 
@@ -1580,9 +1665,10 @@ end
 The fields of DsgeSmoother.m's reconstruction that differ from the smoother over all variables after a diffuse phase (port of pydyn's
 `_redux_after_diffuse`): in the diffuse periods the updated shocks are not computed, so the updated static variables are `C a(t|t)` alone (zero, in
 deviations, for the lagged ones, one period longer); the covariances of the static variables are rebuilt from the restricted block. `rest`, `now`,
-`lag`: declaration indices of the restricted variables and of the static ones that the current (`C`, `Rstar`) or the lagged state determines.
+`lag`: declaration indices of the restricted variables and of the static ones that the current (`C`, `Rstar`) or the lagged state determines; `Qs`: the shocks' covariance
+matrix (by period under heteroskedastic_filter).
 """
-function _redux_after_diffuse!(res::SmootherResult, rest, now, lag, C, R, Rstar)
+function _redux_after_diffuse!(res::SmootherResult, rest, now, lag, C, R, Rstar, Qs)
     names, d, T = res.endo_names, res.diffuse_periods, size(res.updated, 1)
     new = copy(res.updated)
     new[1:d, now] = new[1:d, rest] * C'
@@ -1591,10 +1677,14 @@ function _redux_after_diffuse!(res::SmootherResult, rest, now, lag, C, R, Rstar)
         res.UpdatedVariables[names[i]] = res.UpdatedVariables[names[i]] .+ (new[:, i] .- res.updated[:, i])
     end
     res.updated = new
-    D, Q = Rstar - C * R, res.Sigma_e
-    CRQD = C * R * Q * D'
-    DQD, DQR = D * Q * D' + CRQD + CRQD', D * Q * R'
-    function rebuild!(P)                             # P: (n, n) of one period, the restricted block in place
+    D = Rstar - C * R
+    function terms(Q)
+        CRQD = C * R * Q * D'
+        D * Q * D' + CRQD + CRQD', D * Q * R'
+    end
+    one = ndims(Qs) == 3 ? nothing : terms(res.Sigma_e)
+    function rebuild!(P, t)                          # P: (n, n) of one period, the restricted block in place; t: the period of the shocks
+        DQD, DQR = one === nothing ? terms(Qs[:, :, t]) : one
         Prr = P[rest, rest]
         P[now, now] = C * Prr * C' + DQD
         P[now, rest] = C * Prr + DQR
@@ -1602,13 +1692,13 @@ function _redux_after_diffuse!(res::SmootherResult, rest, now, lag, C, R, Rstar)
     end
     if res.Variance !== nothing
         V = copy(res.Variance)
-        foreach(t -> rebuild!(view(V, :, :, t)), axes(V, 3))
+        foreach(t -> rebuild!(view(V, :, :, t), t), axes(V, 3))
         res.Variance = V
     end
     if res.FilteredVariablesKStepAheadVariances !== nothing
         kv = copy(res.FilteredVariablesKStepAheadVariances)
         for (j, k) in enumerate(res.filter_step_ahead), t in k+1:T+k
-            rebuild!(view(kv, j, :, :, t))
+            rebuild!(view(kv, j, :, :, t), t - k + 1)
         end
         res.FilteredVariablesKStepAheadVariances = kv
     end

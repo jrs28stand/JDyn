@@ -94,8 +94,8 @@ function _occbin_draw_smoother(est::Estimation, run, rng; uncertainty::Bool)
 end
 _posterior_draw_message(m, code) = dynare_error_message([Float64(code), 0.0, 0.0, 0.0]; param_names=m.param_names)
 
-"What pm3.m computes for `_occbin_regime`: (periods, names) of one draw. With two constraints its third column, `duration2`, is computed as a start: as Dynare."
-function _regime_columns(hist::AbstractVector, k::Int)
+"What pm3.m computes for `_occbin_regime`: (periods, names) of one draw. Dynare computes the third column with two constraints, `duration2`, as a start (`occbin-posterior-duration2`)."
+function _regime_columns(hist::AbstractVector, k::Int, replicate::Bool)
     n = k == 1 ? 2 : 4
     X = zeros(length(hist), n)
     for (t, h) in enumerate(hist)
@@ -104,16 +104,25 @@ function _regime_columns(hist::AbstractVector, k::Int)
             reg, start = h[(j+1)÷2]
             i = findfirst(==(1), reg)
             X[t, j] = i === nothing ? 0.0 : start[i] - 1
+            j == 3 && X[t, j] != start[end] - 1 && !dynare_bug("occbin-posterior-duration2", replicate) && (X[t, j] = start[end] - 1)
         end
     end
     X
 end
 
-"The regimes that Dynare stores for a draw: DSGE_smoother is called without the data set there, so that its step back to the regimes of the iteration before (when they alternate) is left out."
-function _draw_regimes(sm::OccbinSmootherResult, k::Int)
-    hist = sm.warning_flag == 321 && !isempty(sm.regime_history_iter) ? sm.regime_history_iter[end] : sm.regime_history
+"""
+The regimes of a draw (periods, names). When the regimes of the last iterations alternate, the smoothed series belong to those that the last pass of the smoother took,
+`sm.regime_history`. Dynare stores the ones after them for the draws: DSGE_smoother is called without the data set there, which leaves out its step back
+(`occbin-posterior-periodic-regimes`).
+"""
+function _draw_regimes(sm::OccbinSmootherResult, k::Int, replicate::Bool)
     T = 1:size(sm.smoothed, 1)                                 # the histories end with the regime expected after the sample
-    _regime_columns(hist[T], k), _regime_columns((isempty(sm.realtime_regime_history) ? hist : sm.realtime_regime_history)[T], k)
+    hist = sm.regime_history[T]
+    if sm.warning_flag == 321 && !isempty(sm.regime_history_iter)
+        last = sm.regime_history_iter[end][T]
+        last != hist && dynare_bug("occbin-posterior-periodic-regimes", replicate) && (hist = last)
+    end
+    _regime_columns(hist, k, replicate), _regime_columns(isempty(sm.realtime_regime_history) ? hist : sm.realtime_regime_history[T], k, replicate)
 end
 
 function occbin_regime_bands(draws::AbstractVector, k::Int, conf::Float64)

@@ -665,12 +665,14 @@ function slice_iteration(logpost, theta0::AbstractVector, lb, ub, W1, r, prior_d
                 @info "The sampling for parameter number $it is taking too long as the sampling set is too tight. Check the prior."
                 islow[it] = true
                 theta[it] = xold
+                endo && !replicate_bugs && (theta[init_states.index] = th0[init_states.index])
                 fxsim = fxold
                 break
             end
         end
         if isinf(fxsim) || isnan(fxsim)
             theta[it] = xold
+            endo && !replicate_bugs && (theta[init_states.index] = th0[init_states.index])
             fxsim = fxold
             @info "SLICE: posterior density is infinite. Reset values at initial ones."
         end
@@ -725,10 +727,10 @@ end
 
 """
 `rotated_slice_sampler.m` (no initial-state estimation): a slice step along every column of `V1` in turn, within the part of the
-line that stays in the box [lb, ub]; `W1` the initial widths (`nothing`: the whole feasible segment).
+line that stays in the box [lb, ub]; `W1` the initial widths (`nothing`: the whole feasible segment). The parameters `logs` move in logarithms.
 """
 function rotated_slice_iteration(logpost, theta0::AbstractVector, lb, ub, V1::AbstractMatrix, W1, r; rejection=nothing, rejection_penalty::Real=10.0,
-                                 init_states=nothing, rthetaprior=nothing)
+                                 init_states=nothing, rthetaprior=nothing, logs=Int[])
     rlogpost(x, Zt) = rejection === nothing ? logpost(x) : rejection(x, Zt - rejection_penalty)
     theta = Float64.(theta0)
     npar = size(V1, 2)
@@ -742,6 +744,7 @@ function rotated_slice_iteration(logpost, theta0::AbstractVector, lb, ub, V1::Ab
     ys0 = Float64[]
     function trial(base, xs, v)
         th = base .+ xs .* v
+        for k in logs; th[k] = base[k] * _mexp(xs * v[k]); end
         endo || return th
         th1 = copy(base); th1[IP] = th[IP]
         th2, icheck = set_init_state(init_states, th1, ys0)

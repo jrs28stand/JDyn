@@ -21,8 +21,10 @@ function pmodel(case)
         m, hcat((vec(Float64.(f[v]))[1:nobs] for v in m.varobs)...)
     end
 end
+"An estimation with Dynare's faults (the corrected filter: test_rulings_29dec_b.jl)."
 function pest(case; o...)
     m, d = pmodel(case)
+    m.matlab_options["replicate_dynare_bugs"] = true
     opts = merge(get(LINES, case, Dict{String,Any}()), Dict{String,Any}(FP * "number_of_particles" => PJSON[case]["particles"]), Dict{String,Any}(String(k) => v for (k, v) in o))
     quiet(() -> JDyn.Estimation(m; data=d, nobs=size(d, 1), first_obs=1, mode_compute=0, mh_replic=0, occbin=opts))
 end
@@ -110,6 +112,7 @@ end
 @testset "heteroskedastic_filter ($(exact ? "Octave mode" : "default"))" for exact in (true, false)
     ref = (19.4324414521464, 19.9265528529005, 19.3225541939295, 19.9251312676118, 27.3197139649861)
     m = quiet(() -> load_copy(joinpath(PREF, "m9.mod")))
+    m.matlab_options["replicate_dynare_bugs"] = true
     f = matread(joinpath(PREF, "nkdat.mat")); d = hcat((vec(Float64.(f[v]))[1:24] for v in m.varobs)...)
     P = Dict{String,Any}(FP * "status" => true, FP * "number_of_particles" => 25)
     JC._PPF_SIGNS[] = (U, s) -> (W = copy(U); for j in axes(W, 2); sum(i * W[i, j] for i in axes(W, 1)) < 0 && (W[:, j] .*= -1); end; W)
@@ -127,6 +130,22 @@ end
         JC._PPF_SIGNS[] = nothing
     end
 end
+@testset "a late start (ppf-first-period-update), $(exact ? "Octave mode" : "default")" for exact in (true, false)
+    # minus the log posterior of m3 with 127 particles: Octave 8.4, Dynare 7.2 with the one line `StateVector=[];` before the loop of missing_observations_kalman_filter.m
+    # (pydyn's test_occbin_ppf.py); without it Dynare stops for a start after period 1
+    push!(JC.CORRECTED_BUGS, "ppf-first-period-update")
+    JC._PPF_SIGNS[] = octave_signs("m3")
+    try
+        exactly(exact) do
+            for (first, v) in ((1, -27.3949553953), (2, -27.2801695624), (5, -27.3660969703), (12, -27.3305917073))
+                est = pest("m3", Dict(FP * "status" => true, FP * "number_of_particles" => 127, "likelihood.first_period_occbin_update" => first))
+                @test JDyn.log_posterior(est, point("m3")) ≈ -v atol = 1e-9
+            end
+        end
+    finally
+        empty!(JC.CORRECTED_BUGS); JC._PPF_SIGNS[] = nothing
+    end
+end
 @testset "Kalman filter when the bound is not reached, early rejection" begin
     a = JDyn.occbin_filter(pest("m7"), point("m7")).LIK
     r = JDyn.occbin_filter(pest("m7", Dict(FP * "status" => true)), point("m7"))
@@ -142,17 +161,31 @@ end
     @test_throws "exclude each other" quiet(() -> JDyn.Estimation(m; data=d, nobs=size(d, 1), occbin=Dict{String,Any}(FP * "status" => true), obc_filter="particle", obc_method="news"))
     @test_throws "obc_filter = 'enkf'" pest("m2", Dict(FP * "status" => true, FP * "ensemble_kalman_filter" => true))
 end
-@testset "occbin_setup does nothing, the lines do" begin
+@testset "occbin_setup does nothing in Dynare, the lines do" begin
     head, tail = rsplit(read(joinpath(PREF, "m2.mod"), String), "estimation("; limit=2)
-    function run(text)
-        dir = mktempdir(); foreach(f -> cp(joinpath(PREF, f), joinpath(dir, f)), ("nkdat.mat",)); write(joinpath(dir, "t.mod"), text)
+    function run(text; dyn=true)
+        dir = mktempdir(); foreach(f -> cp(joinpath(PREF, f), joinpath(dir, f)), ("nkdat.mat",)); write(joinpath(dir, "t.mod"), text * (dyn ? "options_.replicate_dynare_bugs = true;\n" : ""))
         m = quiet(() -> JDyn.load(joinpath(dir, "t.mod")))
         JC._PPF_SIGNS[] = octave_signs("m2")
         try; JDyn.log_posterior(quiet(() -> JDyn.Estimation(m)), point("m2")); finally; JC._PPF_SIGNS[] = nothing; end
     end
     pkf, ppf = (x["fval"] for x in PJSON["m2"]["runs"][1:2])
-    @test abs(run(head * "occbin_setup(particle_filtering, filter_particle_number_of_particles=25);\nestimation(" * tail) - pkf) < 1e-9
+    setup = head * "occbin_setup(particle_filtering, filter_particle_number_of_particles=25);\nestimation(" * tail
+    @test abs(run(setup) - pkf) < 1e-9
+    lines(v) = head * "options_.occbin.filter.particle.number_of_particles=$v;\noptions_.occbin.filter.particle.status=true;\nestimation(" * tail
+    @test run(setup; dyn=false) == run(lines(25); dyn=false) != run(lines(26); dyn=false)          # corrected: the statement's options count
     @test abs(run(head * "options_.occbin.filter.particle.number_of_particles=25;\noptions_.occbin.filter.particle.status=true;\nestimation(" * tail) - ppf) < 1e-9
+end
+@testset "occbin_setup and lines: the last one counts" begin
+    head, tail = rsplit(read(joinpath(PREF, "m2.mod"), String), "estimation("; limit=2)
+    line = "options_.occbin.likelihood.maxit=7; options_.occbin.filter.particle.number_of_particles=9;\n"
+    setup = "occbin_setup(likelihood_maxit=40, particle_filtering, filter_particle_number_of_particles=25);\n"
+    for (text, want) in ((line * setup, (40, 25)), (setup * line, (7, 9))), load in (JDyn.load, f -> JDyn.dynare(f).model)
+        d = mktempdir(); write(joinpath(d, "t.mod"), head * text)
+        m = quiet(() -> redirect_stdout(() -> load(joinpath(d, "t.mod")), devnull))
+        o = quiet(() -> JC.occbin_filter_options(m))
+        @test (o["likelihood.maxit"], o["filter.particle.number_of_particles"]) == want && o["filter.particle.status"]
+    end
 end
 @testset "figures: the numbers of the QQ plots" begin
     r = PJSON["m8"]["runs"][1]
