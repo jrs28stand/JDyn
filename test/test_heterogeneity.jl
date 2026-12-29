@@ -93,7 +93,7 @@ end
     catch e
         sprint(showerror, e)
     end
-    @test occursin("Shock \"nope\" not found", stops(replace(base, "heterogeneity_simulate(irf=20);" => "heterogeneity_simulate(irf=20,irf_shocks=(nope));")))
+    @test occursin("Shock \"Y\" not found", stops(replace(base, "heterogeneity_simulate(irf=20);" => "options_.irf_shocks={'Y'};\nheterogeneity_simulate(irf=20);")))
     @test occursin("exceeds Jacobian truncation horizon",
                    stops(replace(base, "heterogeneity_simulate(irf=20);" => "heterogeneity_simulate(irf=50);")))
 end
