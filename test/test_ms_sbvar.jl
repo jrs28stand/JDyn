@@ -156,6 +156,21 @@ end
 "The headings of the last figure shown."
 ms_titles() = [p.title for p in last(MS_SHOWN).panels]
 
+@testset "ms-sbvar: the prebuilt programs" begin
+    core = JDyn.JDynCore
+    if Sys.islinux() && Sys.ARCH === :x86_64
+        meta = core.Artifacts.artifact_meta("msbvar", core._ARTIFACTS_TOML)
+        @test meta !== nothing && meta["lazy"] === true && endswith(only(meta["download"])["url"], "/raw/binaries/msbvar-7.2-1-x86_64-linux-gnu.tar.gz")
+        h = Base.SHA1(meta["git-tree-sha1"])
+        if core.Artifacts.artifact_exists(h)                                          # downloaded before: it is there and starts
+            p = joinpath(core._artifact_folder("msbvar", ""), core._MS_COMMAND)
+            @test Sys.isexecutable(p)
+            @test occursin("Unable to open", read(ignorestatus(pipeline(`$p -estimate -ft nothing`; stderr=devnull)), String))
+        end
+    end
+    @test core._artifact_folder("no-such-artifact", "") === nothing
+end
+
 if msb_programs()
 @testset "ms-sbvar: the commands corrected" begin
     core = JDyn.JDynCore

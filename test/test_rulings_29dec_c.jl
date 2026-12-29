@@ -126,21 +126,24 @@ end
         X = JDyn.kept_draws(silentc(() -> JDyn.sample_smc(e; method="dime_mcmc", sampler_options="'niter',1500,'tune',1200,'nchain',10")))
         @test abs(mean(X) - target) < 0.1sd
     end
-    # three parameters (uniform and normal priors) against random-walk Metropolis-Hastings
-    est = est_c("dime_d1", PLAIN)
-    X = JDyn.kept_draws(silentc(() -> JDyn.sample_smc(est; method="dime_mcmc", sampler_options="'niter',3000,'tune',2500,'nchain',15")))
-    x, lpx, S = mean(X; dims=1)[:], 0.0, cholesky(Symmetric(cov(X))).L
-    r, D = Xoshiro(5), zeros(60000, 3)
+    # beta, gamma, inverse gamma and normal priors against random-walk Metropolis-Hastings. With 720000 draws of that and 140000 of DIME the corrected means were
+    # within 0.009 posterior standard deviations and the spreads within 1.5%; Dynare's formula was off by up to 0.51 (rho) and its spread 16% too small
+    dime(rep) = JDyn.kept_draws(silentc(() -> JDyn.sample_smc(est_c("dime_d2", PLAIN; replicate=rep); method="dime_mcmc", sampler_options="'niter',3000,'tune',2500,'nchain',20")))
+    est, X, B = est_c("dime_d2", PLAIN), dime(false), dime(true)
+    x, S = mean(X; dims=1)[:], cholesky(Symmetric(cov(X))).L
     lpx = JDyn.log_posterior(est, x)
+    r, D = Xoshiro(5), zeros(60000, 4)
     for k in 1:60000
-        c = x .+ 1.37 .* (S * randn(r, 3))
+        c = x .+ 1.19 .* (S * randn(r, 4))
         l = JDyn.log_posterior(est, c)
         log(rand(r)) < l - lpx && ((x, lpx) = (c, l))
         D[k, :] = x
     end
     s = vec(std(D; dims=1))
-    @test maximum(abs.(vec(mean(X; dims=1)) .- vec(mean(D; dims=1))) ./ s) < 0.06
+    off(Z) = abs.(vec(mean(Z; dims=1)) .- vec(mean(D; dims=1))) ./ s
+    @test maximum(off(X)) < 0.08
     @test vec(std(X; dims=1)) ≈ s rtol = 0.06
+    @test off(B)[2] > 0.3
 end
 
 # ====================================================================== the online sampler

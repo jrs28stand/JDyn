@@ -73,7 +73,9 @@ Each run that reaches one warns once; `replicate_dynare_bugs=true` gives Dynare'
 | [`online-percentile-index`](../README.md#dynare-bug-online-percentile-index) | With `second_resampling` the run stops unless `particles` is a multiple of 40 |
 | [`online-subplot-grid`](../README.md#dynare-bug-online-subplot-grid) | The figure of the trajectories stops the run for 3, 7, 8, 13, ... parameters, also with `nograph` |
 
-@ONLDOC@
+In an AR(1) observed with noise (40 periods, the exact posterior by numerical integration) the root mean square error of the two posterior means over 4 runs of 3000
+particles was 0.12 and 0.14 posterior standard deviations, and 0.80 and 0.64 with Dynare's weights. In a nonlinear model of the same size with pruning it was 0.60
+and 0.23 with 2000 particles, and 1.50 and 0.94 with Dynare's pruned states that never move. The Monte Carlo error of this sampler remains large with few particles.
 
 The run also stops when the last allowed resampling try succeeds. JDyn does the same.
 

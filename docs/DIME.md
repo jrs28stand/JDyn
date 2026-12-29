@@ -67,7 +67,14 @@ posterior of `theta` times `|d theta/d x|`. Dynare leaves out the second factor,
 `theta-lb`) for every such parameter: they are pulled to the bounds, and longer chains do not help. JDyn includes the factor in the acceptance ratio and in the
 weight of the ensemble in the adaptive proposal. What is stored (`oo_.lprob`, `lprobs`, the mode) is the log posterior of `theta`, as before.
 
-@JACDOC@
+Checks of 29 December 2026 (`test/test_rulings_29dec_c.jl` repeats them with fewer draws):
+
+- Targets with known moments: with Beta(2,3) and Gamma(3) as target the draws have their means and variances; without the factor they have those of Beta(1,2) and
+  Gamma(2), as the formula says.
+- Dynare's small test model with four parameters (beta, gamma, inverse gamma and normal priors) against 720000 draws of random-walk Metropolis-Hastings: JDyn
+  (140000 draws, two seeds) is within 0.009 posterior standard deviations in every mean and within 1.5% in every standard deviation. Dynare's formula is off by
+  0.51 standard deviations in the mean of `rho` (0.30 for `kappa`, 0.19 for the shock's standard deviation) and gives `rho` a 16% smaller standard deviation.
+- With uniform priors and a posterior far from the bounds the two hardly differ.
 
 The bounds of the transformation are the prior's support, widened by 0.01 where the density does not vanish at the bound (as `dime.m` does); a draw outside the
 support has density zero.
