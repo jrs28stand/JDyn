@@ -9,14 +9,6 @@
     "ms-dsge/test_ms_dsge"
    ],
    "expect": "no Julia output from the preprocessor|markov_switching"
-  },
-  {
-   "feature": "Dynare's online particle estimation (posterior_sampling_method='online', the Liu-West sampler)",
-   "reason": "excluded by decision (Jacob, 15 Dec 2026, as pydyn)",
-   "ids": [
-    "particle/dsge_base_Liu_West"
-   ],
-   "expect": "particle.filter_algorithm|online|Liu"
   }
  ]
 }
