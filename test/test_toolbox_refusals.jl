@@ -24,12 +24,6 @@ function _tb_run(body; shocks = "shocks; var e; stderr 1; end;")
 end
 
 @testset "toolbox refusals" begin
-    for (body, pat) in [
-        ("r = report();", r"report is not supported: Dynare's reporting package"),
-        ("bgp.write(M_);", r"bgp\.write is not supported: Dynare's balanced growth path package")]
-        err = _tb_run(body)
-        @test err !== nothing && occursin(pat, sprint(showerror, err))
-    end
     # structural BVARs: a file without a model block, whose only command is sbvar, ran with a warning and did nothing
     d = mktempdir()
     f = joinpath(d, "sv.mod")

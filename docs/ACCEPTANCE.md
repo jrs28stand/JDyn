@@ -29,6 +29,8 @@ the comparator counts them as `excluded`, not as refusals. Toolboxes excluded by
   docs/SKEWED_SHOCKS.md, docs/PARTIAL_INFORMATION.md.)
 - (The semi-structural tools and the contribution plots, excluded on 16 Dec 2026, are ported since 25 Dec 2026: docs/SEMI_STRUCTURAL.md. 32 files, among
   them ten of `pac/`.)
+- (The reporting and balanced growth path packages, excluded on 16 Dec 2026, are ported since 29 Dec 2026: docs/REPORTING.md, docs/BGP.md.
+  `examples/reporting/collard_2001_reporting`, `bgp/nk-1/nk`, `bgp/ramsey-1/ramsey` are in scope now.)
 - **15 Dec 2026, matching pydyn's exclusions:** Dynare's online (Liu–West) particle sampler (`particle/dsge_base_Liu_West`). Every other
   refusal is on the porting list. The method-of-moments toolbox was on this list until 25 Dec 2026: `estimation/method_of_moments/*`,
   `discretionary_policy/dennis_1_estim_MoM` and `examples/estimation/rbc_irf_matching` are in scope now. Identification at orders 2–3 was on this list until 25 Dec 2026: `identification/as2007/as2007_order3_no_stoch_simul`, `as2007_order_1_2_3`

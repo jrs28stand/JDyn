@@ -211,6 +211,9 @@ include("semi_ols.jl")                # dyn_ols, sur, pooled_ols, pooled_fgls
 include("semi_gibbs.jl")              # olsgibbs, surgibbs
 include("semi_text.jl")               # cherrypick, aggregate
 include("semi_eval.jl")               # equation.evaluate, plot_contributions, and the calls from MATLAB lines
+include("bgp.jl")                  # +bgp: bgp.write and the balanced growth path problem
+include("reporting.jl")            # Dynare's report builder (port of pydyn/reporting)
+include("reporting_matlab.jl")     # ... and report(...) in the MATLAB lines of a .mod file
 include("obc_sim_estimation.jl")      # obc_filter = enkf / particle and filter_algorithm = enkf in estimation
 include("memory.jl")
 

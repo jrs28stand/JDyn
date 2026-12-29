@@ -132,16 +132,14 @@ and 317 within their tolerance class; 0 partial, 0 refused, 0 wrong; 60 dynare-f
 
 ## Excluded or refused
 
-**Excluded from the acceptance set (41 files), by decision or because not ported.** Source: the report's "Excluded" section and
-`test/acceptance/accept_scope_jdyn.json`. Except for heterogeneous-agent files (excluded whatever the port reports), a scope entry excludes a file only when JDyn refuses it. Refusal
-messages for several of the toolboxes are tested in `test/test_toolbox_refusals.jl` (reporting and bgp among them); not every row below has a test.
+**Excluded from the acceptance set (38 files), by decision or because not ported.** Source: the report's "Excluded" section and
+`test/acceptance/accept_scope_jdyn.json`. Except for heterogeneous-agent files (excluded whatever the port reports), a scope entry excludes a file only when JDyn refuses it. The
+Markov-switching refusal is tested in `test/test_toolbox_refusals.jl`; not every row below has a test.
 
 | area | files | why |
 |---|---|---|
 | heterogeneous-agent models | 26 | no port supports them yet |
 | Markov-switching SBVAR and DSGE | 11 | toolbox not ported |
-| balanced growth path package (`bgp.write`) | 2 | not ported; excluded by decision (Jacob, 16 Dec) |
-| reporting package | 1 | not ported; excluded by decision (Jacob, 16 Dec) |
 | online (Liu-West) particle estimation | 1 | excluded by decision (Jacob, 15 Dec) |
 
 **Refused methods and options** (an error naming the option): rows marked REFUSED in `docs/METHODS_AUDIT.md`. **Equivalent methods**

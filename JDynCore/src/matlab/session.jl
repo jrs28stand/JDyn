@@ -96,7 +96,7 @@ _m_mom(name) = startswith(name, "matched_")                       # and copies o
 the arguments the generated `<fname>.dynamic_g1` / `<fname>.static_g1` take (src/model_functions.jl)."
 const _M_SPARSE = ("dynamic_g1_sparse_rowval", "dynamic_g1_sparse_colval", "dynamic_g1_sparse_colptr",
                    "static_g1_sparse_rowval", "static_g1_sparse_colval", "static_g1_sparse_colptr")
-field_names(M::HostM) = vcat(["params", "Sigma_e", "Skew_e", "fname", "dname"], _M_SCALARS, collect(_M_COUNTS), _M_NAMES)
+field_names(M::HostM) = vcat(["params", "Sigma_e", "Skew_e", "fname", "dname", "eq_nbr"], _M_SCALARS, collect(_M_COUNTS), _M_NAMES)
 function snapshot(M::HostM)
     s = MStruct()
     s._kind = "M_"
@@ -178,6 +178,7 @@ function peek_field(M::HostM, name; raw=false)
     end
     name == "hessian_eq_zero" && return _hessian_eq_zero_dynare(m)         # a logical in Dynare's M_ (disp_th_moments reads it)
     name == "param_nbr" && return Float64(length(m.param_names))
+    name == "eq_nbr" && return Float64(isempty(get_or(m.raw, "model", Any[])) ? m.n_endo : length(m.raw["model"]))
     name == "endo_nbr" && return Float64(m.n_endo)
     name == "exo_nbr" && return Float64(m.n_exo)
     name == "orig_endo_nbr" && return Float64(orig_endo_nbr(m))
@@ -877,22 +878,9 @@ function after_compute!(s::ModSession, kind, why)
     shadow_results!(s, kind)
 end
 
-"""
-Calls in the .mod file's MATLAB code to Dynare toolboxes JDyn does not port (excluded by decision, Jacob 16 Dec 2026, as pydyn):
-(name, toolbox) of the first one in the statement `text`, or `nothing`. Only looked for in a statement the interpreter could not run,
-so that a string or comment that mentions one does not matter. The Dynare statements of other toolboxes are in `TOOLBOX_STATEMENTS`.
-"""
-const TOOLBOX_CALLS = Tuple{Regex,String,String}[
-    (r"(?<![\w.])report\s*\(", "report", "reporting package (the report class)"),
-    (r"(?<![\w.])create_sur_report\b", "create_sur_report", "reporting package (its table of the SUR estimates; the estimates are in oo_.sur and M_.params)"),
-    (r"(?<![\w.])bgp\.write\b", "bgp.write", "balanced growth path package (+bgp)")]
-function toolbox_call(text)
-    text isa AbstractString || return nothing
-    for (re, name, toolbox) in TOOLBOX_CALLS
-        occursin(re, text) && return (name, toolbox)
-    end
-    nothing
-end
+# the preprocessor removes the `$` of an escaped date (`dates('$2000Q1')`) from the lines it writes into the driver, strings included;
+# its JSON keeps it
+_strip_date_dollars(s) = occursin('$', s) ? replace(s, r"\$(-?\d+(?:[AaYy]|[HhSs][12]|[Qq][1-4]|[Mm](?:1[0-2]|[1-9])|[Ww]\d{1,2}))(?!\w)" => s"\1") : s
 
 # ---- execution
 function run!(s::ModSession, statements)
@@ -900,7 +888,8 @@ function run!(s::ModSession, statements)
     m = s.model
     local body, funcs
     if any(st -> st["statementName"] in ("native", "verbatim"), statements)
-        lines = Any[st["statementName"] in ("native", "verbatim") ? st["string"] : (:dyn, k) for (k, st) in enumerate(statements)]
+        lines = Any[st["statementName"] == "native" ? _strip_date_dollars(st["string"]) :
+                   st["statementName"] == "verbatim" ? st["string"] : (:dyn, k) for (k, st) in enumerate(statements)]
         try
             body, funcs = mparse(lines)
         catch e
@@ -995,8 +984,6 @@ function run_stmt!(s::ModSession, st)
         catch e0
             e = matlab_error(e0)                    # a Julia exception of an operator: a MATLAB error or something the interpreter cannot do
             e isa Unsupported || (e === e0 ? rethrow() : throw(e))
-            tb = toolbox_call(st.text)
-            tb === nothing || throw(session_error(s, "$(tb[1]) is not supported: Dynare's $(tb[2]) is not ported (excluded by decision) ($(_where(s)))"))
             s.host.nwrites != n0 && throw(session_error(s, "MATLAB statement changed the model before failing: $(_where(s)): $(e.msg)"))
             info = analyze(s, Any[st])
             info.calib !== nothing && throw(session_error(s, "MATLAB statement changes the model and cannot be interpreted: $(_where(s)): $(info.calib). Reason: $(e.msg)"))

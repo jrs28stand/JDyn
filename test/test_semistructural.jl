@@ -394,9 +394,9 @@ end
     write(joinpath(d, "driver.m"), "dynare sys noclearall\nout = dyn_ols(ds, {'e1', 'yfit'}, {'e1'});\nbeta = oo_.ols.e1.beta; p = M_.params;\n")
     r = with_logger(() -> run_matlab(joinpath(d, "driver.m"); variables=Dict{String,Any}("ds" => YSXU)), NullLogger())
     @test vec(r.vars["beta"]) ≈ SX[1:TT, 1:2] \ SY[1:TT] && r.vars["p"][1:2] == vec(r.vars["beta"]) && "yfit" in r.vars["out"].name
-    write(joinpath(d, "sys.mod"), SM_SYSTEM * "create_sur_report();\n")
-    e = try; with_logger(() -> dynare(joinpath(d, "sys.mod")), NullLogger()); catch e; e; end
-    @test e isa Exception && occursin("create_sur_report is not supported: Dynare's reporting package", sprint(showerror, e))
+    write(joinpath(d, "sys.mod"), SM_SYSTEM * "create_sur_report();\n")        # no SUR estimated: a message, and no report (Dynare's)
+    ws = with_logger(() -> dynare(joinpath(d, "sys.mod")), NullLogger())
+    @test isempty(ws.model.matlab_skipped) && !isfile(joinpath(d, "report.tex"))
     # a file that is only read (JDyn.load) estimates, but writes no files
     d = mktempdir()
     write(joinpath(d, "sys.mod"), SM_SYSTEM * "verbatim;\nds = dseries([1 2 3 4; 2 1 3 5; 4 1 2 2; 3 3 1 4], dates('2000Q1'), {'y';'s';'x';'u'});\ndyn_ols(ds, {}, {'e5'});\nend;\n")
