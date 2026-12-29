@@ -4,6 +4,7 @@ using Test, Logging, LinearAlgebra, Statistics
 include("common.jl")
 const RB = JDyn.JDynCore
 const PB = joinpath(@__DIR__, "ref_occbin_ppf")
+const PO = joinpath(@__DIR__, "ref_occbin_opts")
 const FPB = "filter.particle."
 silent(f) = with_logger(() -> redirect_stdout(f, devnull), NullLogger())
 "`f()` and the ids of the bugs it warns about."
@@ -131,7 +132,6 @@ end
 end
 
 # ====================================================================== OccBin's smoother
-const PO = joinpath(@__DIR__, "ref_occbin_opts")
 "T and R of each period of an expected path (`binds`: the constraint by period, slack afterwards) of v4d.mod, solved from its equations; order y pi r u inot."
 function path_rules(binds)
     bet, kap, sig, phi, rho = 0.99, 0.1, 1.0, 1.5, 0.7
@@ -318,6 +318,9 @@ end
     # the log posterior is the density of the smoothed distribution and a constant
     @test maximum(abs, diff(L .+ (X[1, :] .- m[1]) .^ 2 ./ (2 * v1))) < 1e-7
     @test abs(mean(X[1, :]) - m[1]) < 4 * sqrt(v1 / 4000) && abs(var(X[1, :]) / v1 - 1) < 4 * sqrt(2 / 4000)
+    # the early rejection changes no decision
+    b = RB.prior_bounds(est.prior, 1e-10)
+    @test draws(RB.InitStates(est, b, b; fast_rejection=true), 50)[1] == X[:, 1:50]
     _, isd, _ = init_model(; replicate=true)
     Y, _ = draws(isd, 4000)
     println("initial state: variance of the exact distribution ", v1, ", of the draws ", var(X[1, :]), ", Dynare's ", var(Y[1, :]))

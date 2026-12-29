@@ -1348,10 +1348,10 @@ function _exec_statement!(m::Model, st)
         m.options["occbin_options"] = merge(get(m.options, "occbin_options", Dict{String,Any}()), o)
         if _api_route(m)                             # the statement comes after the lines so far: its options replace theirs
             for k in keys(o)
-                kind == "occbin_setup" && !startswith(k, "simul.") && !_occ_setup_copies(m, k) && continue
                 p = split(k, '.')
                 s = _field_at(m.matlab_options, ["occbin"; p[1:end-1]])
-                s isa MStruct && haskey(s, p[end]) && delete!(s, String(p[end]))
+                s isa MStruct && haskey(s, p[end]) || continue
+                kind == "occbin_setup" && !startswith(k, "simul.") && !_occ_setup_copies(m, k) || delete!(s, String(p[end]))
             end
         end
     elseif kind in ("steady", "check", "occbin_graph", "rplot")
