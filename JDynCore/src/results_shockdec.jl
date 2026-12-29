@@ -110,7 +110,8 @@ function _rsd_statement!(ws, st)
         haskey(info0, "epilogue_steady_state") || (info0.epilogue_steady_state = _col(zss))
     end
     rt = realtime_shock_decomposition(m; full=full, epilogue=augment, forecast=_opti(ws, "shock_decomp.forecast", 0), presample=(p = ints("presample"); p === nothing ? nothing : p[1]),
-                                      save_realtime=something(ints("save_realtime"), Int[]), fast_realtime=something(ints("fast_realtime"), Int[]))
+                                      save_realtime=something(ints("save_realtime"), Int[]), fast_realtime=something(ints("fast_realtime"), Int[]),
+                                      forecast_params=_optf(ws, "shock_decomp.forecast_params", nothing), qz_unset=_optf(ws, "qz_criterium", nothing) === nothing)
     info = _substruct!(oo, "shock_decomposition_info")
     ordered(d) = vcat([k for k in ("pool",) if haskey(d, k)], ["time_$j" for j in sort([parse(Int, k[6:end]) for k in keys(d) if k != "pool"])])
     for (name, d) in (("realtime_shock_decomposition", rt.realtime), ("conditional_shock_decomposition", rt.conditional),
@@ -138,8 +139,9 @@ function _squeeze_statement!(ws, st)
     psi isa MStruct && haskey(psi, "i_var") && append!(iv, Int.(vec(Float64.(psi.i_var isa Real ? [psi.i_var] : psi.i_var))))
     for e in something(_q2a_entries(ws.options_), MStruct[])          # the auxiliary variable of a kept variable's annual squeeze is kept too
         string(get(e, "qname", "")) in known[iv] || continue
-        haskey(e, "aux") || merr("squeeze_shock_decomposition: options_.plot_shock_decomp.q2a has no field aux (Dynare stops: give aux=0 where there is none)")
-        e["aux"] isa MStruct && push!(iv, place(string(e["aux"]["y"])))
+        haskey(e, "aux") || !dynare_bug("q2a-entry-without-aux-stops", _model_replicate_bugs(m)) ||
+            merr("squeeze_shock_decomposition: options_.plot_shock_decomp.q2a has no field aux (Dynare stops: give aux=0 where there is none)")
+        get(e, "aux", nothing) isa MStruct && push!(iv, place(string(e["aux"]["y"])))
     end
     iv = unique(iv)
     isempty(iv) && (println("Nothing has been squeezed: there is no list of variables for it!"); return nothing)

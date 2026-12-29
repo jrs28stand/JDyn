@@ -187,6 +187,10 @@ The estimation settings one by one: [docs/OPTIONS_ESTIMATION.md](docs/OPTIONS_ES
 describes. As in Dynare, each `plot_shock_decomposition` starts from the defaults: a line `options_.plot_shock_decomp.type = ...` before it has no effect (JDyn
 says so); use the statement's option. The spreadsheet is written with XLSX.jl, which is loaded when the first one is written.
 
+**Colours.** `options_.palette = 'okabe_ito';` (or `dynare(file; palette="okabe_ito")`) chooses the colours of the figures that tell shocks, groups or variables apart,
+the statement's `colormap` those of one figure; `options_.palettes.<name>` holds lists of your own and `options_.palette_pins.<shock>` a fixed colour. A shock
+has the same colour in every figure, and too few colours never stop a run: [docs/PALETTES.md](docs/PALETTES.md).
+
 MATLAB graphics in scripts, helper functions and the MATLAB lines of `.mod` files (`figure`, `subplot`, `tiledlayout`/`nexttile`,
 `plot` with LineSpec strings and `LineWidth`/`Color`/`LineStyle`/`Marker`/`DisplayName` pairs, `bar`, `area`, `scatter`, `stairs`,
 `semilogx/y`, `loglog`, `line`, `yline`, `xline`, `text`, `hold`, `title`, `xlabel`, `ylabel`, `legend` (with `'Location'`), `grid`,
@@ -1872,6 +1876,190 @@ Where Dynare 7.2 has what looks like a bug, JDyn gives the corrected result by d
 - **Evidence**: test/test_occbin_ppf.jl: the likelihood with the options of the statement equals that with `options_.occbin...` lines; Dynare's with replicate_dynare_bugs. Jacob's ruling, 29 December 2026.
 - **Switch**: `replicate_dynare_bugs=true` reproduces Dynare; `false` (the default) corrects it.
 
+<a id="dynare-bug-bgp-params-12-decimals"></a>
+### `bgp-params-12-decimals`: `bgp.write`: parameters rounded to 12 decimals
+
+- **Dynare 7.2** (+bgp/write.m): bgp.write prints the parameters into bgpfun.m with `%16.12f`: a parameter loses its digits after the twelfth decimal, and one below 5e-13 becomes 0, so that the balanced growth path is computed at other parameters than the model's.
+- **JDyn by default**: prints them with all their digits. (With no digit lost the file is Dynare's, and there is no warning.)
+- **Evidence**: test/test_rulings_29dec_night_b.jl: the residual of the exact growth path is zero, 1.02 with Dynare's rounding; test/test_bgp.jl: Octave's numbers with replicate_dynare_bugs. Jacob's ruling, 29 December 2026.
+- **Switch**: `replicate_dynare_bugs=true` reproduces Dynare; `false` (the default) corrects it.
+
+<a id="dynare-bug-realtime-decomp-forecast-params"></a>
+### `realtime-decomp-forecast-params`: realtime_shock_decomposition with `forecast_params` stops
+
+- **Dynare 7.2** (shock_decomposition/realtime_shock_decomposition.m): with `options_.shock_decomp.forecast_params` (a value for every parameter) and a forecast, realtime_shock_decomposition.m takes the sixth output of dynare_resolve, the parameters, for the decision rules and stops (`matrix cannot be indexed with .`).
+- **JDyn by default**: uses the decision rules at these parameters in the forecast periods; the data periods are unchanged. replicate_dynare_bugs stops as Dynare does.
+- **Evidence**: test/test_rulings_29dec_night_b.jl: the forecast of an autoregressive variable decays at the rate of forecast_params. Jacob's ruling, 29 December 2026.
+- **Switch**: `replicate_dynare_bugs=true` reproduces Dynare; `false` (the default) corrects it.
+
+<a id="dynare-bug-realtime-decomp-backward-model"></a>
+### `realtime-decomp-backward-model`: realtime_shock_decomposition with `forecast_params` stops in a model without leads
+
+- **Dynare 7.2** (shock_decomposition/realtime_shock_decomposition.m, stochastic_solver/stochastic_solvers.m): the same call stops earlier in a model without forward-looking variables when options_.qz_criterium is empty (`check` and `stoch_simul` do not leave it set): stochastic_solvers.m compares the eigenvalues with an empty number (`nonconformant arguments`).
+- **JDyn by default**: runs. replicate_dynare_bugs stops as Dynare does.
+- **Evidence**: test/test_rulings_29dec_night_b.jl: as for realtime-decomp-forecast-params, in a backward-looking model. Jacob's ruling, 29 December 2026.
+- **Switch**: `replicate_dynare_bugs=true` reproduces Dynare; `false` (the default) corrects it.
+
+<a id="dynare-bug-q2a-without-name-stops"></a>
+### `q2a-without-name-stops`: Annual shock decomposition figures (`q2a`) without `name` stop
+
+- **Dynare 7.2** (shock_decomposition/annualized_shock_decomposition.m): annualized_shock_decomposition.m defines the label of the growth rate only when `q2a.name` is given (with `type = 0`, `gname` and `tex_gname`), and stops (`'gtxt' undefined`).
+- **JDyn by default**: labels the rows as Dynare's naming would: `<variable>_A`, and `G` (`PHI` for type 2) before it. replicate_dynare_bugs stops as Dynare does.
+- **Evidence**: test/test_rulings_29dec_night_b.jl: the numbers are those of the same call with a name. Jacob's ruling, 29 December 2026.
+- **Switch**: `replicate_dynare_bugs=true` reproduces Dynare; `false` (the default) corrects it.
+
+<a id="dynare-bug-q2a-aux-without-realtime-stops"></a>
+### `q2a-aux-without-realtime-stops`: `q2a.aux` without a realtime decomposition stops
+
+- **Dynare 7.2** (shock_decomposition/plot_shock_decomposition.m): plot_shock_decomposition.m asks for the decomposition of the auxiliary variable without `get_decomp_only` and receives the whole of oo_.
+- **JDyn by default**: takes the quarterly decomposition of the variable, as the realtime branch does. replicate_dynare_bugs stops as Dynare does.
+- **Evidence**: test/test_rulings_29dec_night_b.jl: the annual total is that of `quarterly2annual` on the two smoothed series, and the contributions add up to it. Jacob's ruling, 29 December 2026.
+- **Switch**: `replicate_dynare_bugs=true` reproduces Dynare; `false` (the default) corrects it.
+
+<a id="dynare-bug-q2a-entry-without-aux-stops"></a>
+### `q2a-entry-without-aux-stops`: squeeze_shock_decomposition stops on a `q2a` entry without `aux`
+
+- **Dynare 7.2** (shock_decomposition/squeeze_shock_decomposition.m): squeeze_shock_decomposition.m reads the field `aux` of every entry of options_.plot_shock_decomp.q2a.
+- **JDyn by default**: takes a missing field as no auxiliary variable. replicate_dynare_bugs stops as Dynare does.
+- **Evidence**: test/test_rulings_29dec_night_b.jl. Jacob's ruling, 29 December 2026.
+- **Switch**: `replicate_dynare_bugs=true` reproduces Dynare; `false` (the default) corrects it.
+
+<a id="dynare-bug-plot-dates-outside-sample-stop"></a>
+### `plot-dates-outside-sample-stop`: A plot date outside the sample stops the figures
+
+- **Dynare 7.2** (shock_decomposition/plot_shock_decomposition.m): a `plot_init_date` or `plot_end_date` outside the sample stops inside the warning meant to report it (sprintf of a dates object).
+- **JDyn by default**: warns: the figures start at the first period, or end at the last one; a date that leaves nothing to plot draws no figure. replicate_dynare_bugs stops as Dynare does.
+- **Evidence**: test/test_rulings_29dec_night_b.jl. Jacob's ruling, 29 December 2026.
+- **Switch**: `replicate_dynare_bugs=true` reproduces Dynare; `false` (the default) corrects it.
+
+<a id="dynare-bug-q2a-type-4-complex"></a>
+### `q2a-type-4-complex`: `q2a` type 4 of a series that changes sign gives complex numbers
+
+- **Dynare 7.2** (shock_decomposition/quarterly2annual.m): the annual value is the fourth root of the product of four quarters. When the series changes sign within a year the product can be negative, and Dynare goes on with a complex number.
+- **JDyn by default**: stops with a message that says why. With replicate_dynare_bugs the numbers are Dynare's, and the figures show the real parts.
+- **Evidence**: test/test_rulings_29dec_night_b.jl; test/test_optrest_shockdec.jl: the real parts of Octave's numbers with replicate_dynare_bugs. Jacob's ruling, 29 December 2026.
+- **Switch**: `replicate_dynare_bugs=true` reproduces Dynare; `false` (the default) corrects it.
+
+<a id="dynare-bug-initval-decomposition-label"></a>
+### `initval-decomposition-label`: initial_condition_decomposition: the contribution of all shocks is called "Initial values"
+
+- **Dynare 7.2** (shock_decomposition/initial_condition_decomposition.m, graph_decomp.m, WriteShockDecomp2Excel.m): the last band of the figure, and the last contribution in the Excel file, is the smoothed value minus the contributions of the initial values: what all shocks contribute. Dynare calls it `Initial values`.
+- **JDyn by default**: calls it `All shocks`, also in the detail figure and in the Excel file. With `init2shocks` it holds the initial values of the variables listed there too, and the label names them.
+- **Evidence**: test/test_rulings_29dec_night_b.jl. Jacob's ruling, 29 December 2026.
+- **Switch**: `replicate_dynare_bugs=true` reproduces Dynare; `false` (the default) corrects it.
+
+<a id="dynare-bug-initval-decomposition-file-names"></a>
+### `initval-decomposition-file-names`: initial_condition_decomposition overwrites the Excel file of the shock decomposition
+
+- **Dynare 7.2** (shock_decomposition/WriteShockDecomp2Excel.m): the figures are called `..._initval_decomposition_...`, but the Excel file has the name of the shock decomposition's, `..._shock_decomposition....xlsx`, and replaces it.
+- **JDyn by default**: `..._initval_decomposition....xlsx`, like the figures.
+- **Evidence**: test/test_rulings_29dec_night_b.jl. Jacob's ruling, 29 December 2026.
+- **Switch**: `replicate_dynare_bugs=true` reproduces Dynare; `false` (the default) corrects it.
+
+<a id="dynare-bug-dseries-backcast-first-variable"></a>
+### `dseries-backcast-first-variable`: dseries: `backcast` starts every variable from the first variable's first value
+
+- **Dynare 7.2** (dseries/src/@dseries/backcast_.m): backcast_.m writes `o.data(1)`: every variable is continued backwards from the first value of the first variable.
+- **JDyn by default**: starts each variable from its own first value.
+- **Evidence**: test/test_rulings_29dec_night_b.jl: numbers worked out by hand; test/test_optrest_dseries.jl: Octave's with replicate_dynare_bugs. Jacob's ruling, 29 December 2026.
+- **Switch**: `replicate_dynare_bugs=true` reproduces Dynare; `false` (the default) corrects it.
+
+<a id="dynare-bug-dseries-horzcat-tags"></a>
+### `dseries-horzcat-tags`: dseries: `[a, b]` gives the variables of b the tags of a
+
+- **Dynare 7.2** (dseries/src/@dseries/horzcat.m): for a tag that both series have, horzcat.m puts the values of `a` together with those of `a` again.
+- **JDyn by default**: gives the variables of `b` their own values.
+- **Evidence**: test/test_rulings_29dec_night_b.jl. Jacob's ruling, 29 December 2026.
+- **Switch**: `replicate_dynare_bugs=true` reproduces Dynare; `false` (the default) corrects it.
+
+<a id="dynare-bug-dseries-merge-tags"></a>
+### `dseries-merge-tags`: dseries: `merge` gives a tag the values of another tag
+
+- **Dynare 7.2** (dseries/src/@dseries/merge.m): merge.m (also `ds.x = series`) takes the tag of each series at the place of the name in the sorted union of the names. A tag gets another tag's values unless both series created their tags in the same, alphabetical order; Dynare stops when that place does not exist.
+- **JDyn by default**: takes each tag by its name. replicate_dynare_bugs gives the wrong values, or stops, as Dynare does.
+- **Evidence**: test/test_rulings_29dec_night_b.jl. Jacob's ruling, 29 December 2026.
+- **Switch**: `replicate_dynare_bugs=true` reproduces Dynare; `false` (the default) corrects it.
+
+<a id="dynare-bug-dseries-onesided-hp-parameter-stops"></a>
+### `dseries-onesided-hp-parameter-stops`: dseries: `onesidedhptrend` with the option 'hpfilter' stops
+
+- **Dynare 7.2** (dseries/src/@dseries/onesidedhptrend.m): onesidedhptrend.m passes the option to a function that does not take it. Only the option stops: a smoothing parameter alone works.
+- **JDyn by default**: starts the filter from the two-sided HP trend, so that trend and cycle add up to the series. replicate_dynare_bugs stops as Dynare does.
+- **Evidence**: test/test_rulings_29dec_night_b.jl. Jacob's ruling, 29 December 2026.
+- **Switch**: `replicate_dynare_bugs=true` reproduces Dynare; `false` (the default) corrects it.
+
+<a id="dynare-bug-dseries-onesided-hp-start"></a>
+### `dseries-onesided-hp-start`: dseries: the start of the one-sided HP filter with 'hpfilter'
+
+- **Dynare 7.2** (dseries/src/@dseries/onesidedhpcycle_.m): the state of the filter is (trend(t|t-1), trend(t-1)). onesidedhpcycle.m starts it at the first two values h1, h2 of the two-sided trend, in reverse order of time.
+- **JDyn by default**: starts it at (h1, 2 h1 - h2). The effect is small (about 1e-5), because the initial variance is large.
+- **Evidence**: test/test_rulings_29dec_night_b.jl: the filter written out as a Kalman filter; test/test_optrest_dseries.jl: Octave's numbers with replicate_dynare_bugs. Jacob's ruling, 29 December 2026.
+- **Switch**: `replicate_dynare_bugs=true` reproduces Dynare; `false` (the default) corrects it.
+
+<a id="dynare-bug-report-vspace-ends-section"></a>
+### `report-vspace-ends-section`: Report: `addVspace` ends a section of several columns
+
+- **Dynare 7.2** (reporting/@section/write.m): a vertical space that does not fall in the last column closes the table, and every element added after it is left out, without a message.
+- **JDyn by default**: goes on with a new row.
+- **Evidence**: test/test_rulings_29dec_night_b.jl. Jacob's ruling, 29 December 2026.
+- **Switch**: `replicate_dynare_bugs=true` reproduces Dynare; `false` (the default) corrects it.
+
+<a id="dynare-bug-report-compile-errors-ignored"></a>
+### `report-compile-errors-ignored`: Report: a failed LaTeX run is reported as a success
+
+- **Dynare 7.2** (reporting/@report/compile.m): under Octave with `showOutput` (the default) compile.m does not see the status of the compiler, and says where the compiled report is when no PDF was made.
+- **JDyn by default**: stops with Dynare's compile error.
+- **Evidence**: test/test_rulings_29dec_night_b.jl. Jacob's ruling, 29 December 2026.
+- **Switch**: `replicate_dynare_bugs=true` reproduces Dynare; `false` (the default) corrects it.
+
+<a id="dynare-bug-report-fan-chart-renames-series"></a>
+### `report-fan-chart-renames-series`: Report: a fan chart renames the series it draws
+
+- **Dynare 7.2** (reporting/@report_graph/writeGraphFile.m): writeGraphFile.m calls set_names on the series of a fan chart, which changes the object itself: the caller's dseries is afterwards called `1`, `2`, ..., and so are the columns of the graph's csv file.
+- **JDyn by default**: renames a copy.
+- **Evidence**: test/test_rulings_29dec_night_b.jl. Jacob's ruling, 29 December 2026.
+- **Switch**: `replicate_dynare_bugs=true` reproduces Dynare; `false` (the default) corrects it.
+
+<a id="dynare-bug-report-data-table-title-dropped"></a>
+### `report-data-table-title-dropped`: Report: a table filled with `addData` has no title
+
+- **Dynare 7.2** (reporting/@report_table/writeTableFile.m): writeTableFile.m prints the `title` of a table of series, but not that of a table of data.
+- **JDyn by default**: prints it.
+- **Evidence**: test/test_rulings_29dec_night_b.jl. Jacob's ruling, 29 December 2026.
+- **Switch**: `replicate_dynare_bugs=true` reproduces Dynare; `false` (the default) corrects it.
+
+<a id="dynare-bug-report-writecsv-file-name"></a>
+### `report-writecsv-file-name`: Report: `writeCSV` writes into the current folder
+
+- **Dynare 7.2** (reporting/@report_graph/writeGraphFile.m, @report_table/writeTableFile.m): the manual says `<graphDirName or tableDirName>/<name>.csv`. Dynare saves the name option without `.tex` in the current folder, `dynare_series.csv` when it is empty, so that graphs and tables overwrite each other's files.
+- **JDyn by default**: writes what the manual says, under the report's `directory`.
+- **Evidence**: test/test_rulings_29dec_night_b.jl; test/test_reporting.jl: Octave's files with replicate_dynare_bugs. Jacob's ruling, 29 December 2026.
+- **Switch**: `replicate_dynare_bugs=true` reproduces Dynare; `false` (the default) corrects it.
+
+<a id="dynare-bug-report-sur-column-names"></a>
+### `report-sur-column-names`: create_sur_report always stops
+
+- **Dynare 7.2** (ols/create_sur_report.m): it passes `column_names` to addTable, which has no such option.
+- **JDyn by default**: passes them to addData and makes the report. replicate_dynare_bugs stops as Dynare does.
+- **Evidence**: test/test_rulings_29dec_night_b.jl. Jacob's ruling, 29 December 2026.
+- **Switch**: `replicate_dynare_bugs=true` reproduces Dynare; `false` (the default) corrects it.
+
+<a id="dynare-bug-report-graph-without-options"></a>
+### `report-graph-without-options`: Report: a graph added without any option cannot be written
+
+- **Dynare 7.2** (reporting/@report_graph/report_graph.m, writeGraphFile.m): `addGraph()` with no option leaves the title a character array, which writeGraphFile.m indexes with `{}`.
+- **JDyn by default**: writes the graph. replicate_dynare_bugs stops as Dynare does.
+- **Evidence**: test/test_rulings_29dec_night_b.jl. Jacob's ruling, 29 December 2026.
+- **Switch**: `replicate_dynare_bugs=true` reproduces Dynare; `false` (the default) corrects it.
+
+<a id="dynare-bug-report-latex-page-path"></a>
+### `report-latex-page-path`: Report: a `latex` page does not compile unless `directory` is `.`
+
+- **Dynare 7.2** (reporting/@page/write.m): @page/write.m puts the report's directory in front of the name of the file to include, but LaTeX runs inside that directory.
+- **JDyn by default**: gives the name relative to it.
+- **Evidence**: test/test_rulings_29dec_night_b.jl. Jacob's ruling, 29 December 2026.
+- **Switch**: `replicate_dynare_bugs=true` reproduces Dynare; `false` (the default) corrects it.
+
 <a id="dynare-bug-smc-smoother-overwritten"></a>
 ### `smc-smoother-overwritten`: hssmc and dsmh: the smoother at the posterior mean replaces the smoother over the draws
 
@@ -1985,6 +2173,7 @@ Dynare 7.2 stops with an error on these valid inputs. JDyn runs them, with eithe
 | `smoother-uncertainty-corr-me` | smoother with correlated measurement errors and the univariate filter (kalman_algo=2, or after a singularity) together with smoothed_state_uncertainty or smoother_redux: the period-0 state and its covariance keep the added error states, and Dynare stops with "=: nonconformant arguments (op1 is 6x6, op2 is 8x8)". | kalman/DsgeSmoother.m:701, estimation/store_smoother_results.m:265 |
 | `osr-analytic-no-hessian` | `osr(order=1, analytic_derivation)` in a nonlinear model: the preprocessor writes no second derivatives, and Dynare stops with "feval: function '<fname>.dynamic_g2' not found". | preprocessor/src/ModFile.cc:1051-1069, +identification/get_perturbation_params_derivs.m:547 |
 | `discretionary-varexo-det` | `discretionary_policy` in a model with varexo_det: oo_.dr.ghu has a column for each deterministic variable too, and the moments stop with "=: nonconformant arguments (op1 is 1x2, op2 is 1x3)". | discretionary_policy/discretionary_policy_1.m, moments/th_autocovariances.m:93 |
+| `dseries-insert-at-end-stops` | `insert` of a dseries after the last variable stops when the new variable has no operation history or an unset tag, and runs otherwise. JDyn inserts it. | dseries/src/utilities/insert/insert_object_in_a_one_dimensional_cell_array.m, @dseries/insert.m |
 | `check-after-order3` | `check` after `stoch_simul` with `k_order_solver` or order 3 stops with "structure has no member 'eigval'": the k-order solver stores no eigenvalues | check.m, k_order_pert.m |
 | `steady-after-loglinear` | `steady` after `stoch_simul(loglinear)` starts from the logged steady state and may stop with "Impossible to find the steady state" | steady.m, stoch_simul.m |
 | `initval-file-nobs-caller` | `initval_file(nobs=...)` always stops: histvalf_initvalf.m tests the caller 'INITVAL', the driver passes 'INITVALF' | histvalf_initvalf.m, NumericalInitialization.cc |

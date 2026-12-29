@@ -22,14 +22,14 @@ function obj_unop(I, op, v)
 end
 _one_value(r) = r isa Vector{Any} ? (isempty(r) ? merr("value on the right hand side of the assignment not defined") : r[1]) : r
 
-function obj_cat(vals, dim)
+function obj_cat(vals, dim, I=nothing)
     objs = [v for v in vals if !(_is00(v))]
     isempty(objs) && return zeros(0, 0)
     cls = objclass(objs)
     all(v -> v isa MObject && mclass(v) == cls, objs) ||
         throw(MatlabError("concatenation operator not implemented for '$(mclass(objs[1]))' by '$(mclass(objs[end]))' operations"))
     try
-        cls == "dates" ? dates_horzcat(objs) : (dim == 2 ? ds_horzcat(objs) : ds_vertcat(objs))
+        cls == "dates" ? dates_horzcat(objs) : (dim == 2 ? ds_horzcat(objs, _ds_replicates(I)) : ds_vertcat(objs))
     catch e
         e isa MatlabError || rethrow()
         throw(MatlabError("$cls/$(dim == 2 ? "horzcat" : "vertcat") method failed"))
@@ -157,7 +157,7 @@ function obj_assign(I, cur::MObject, chain, i, value, sc)
             value isa MDseries || merr("scalar cannot be indexed with .")
             B = _rename_for(A, value, [name])
             ds_isempty(A) && return B
-            return ds_merge(A, B, true)
+            return ds_merge(A, B, true, _ds_replicates(I))
         elseif acc.brace
             args = index_args(I, A, acc.args, sc)
             all(x -> x isa AbstractString, args) || merr("dseries::subsasgn: Wrong syntax!")
@@ -173,7 +173,7 @@ function obj_assign(I, cur::MObject, chain, i, value, sc)
             length(args) == vobs(value) || merr("dseries::subsasgn: Wrong syntax!")
             B = _rename_for(A, value, String[args...])
             ds_isempty(A) && return B
-            return ds_merge(A, B, true)
+            return ds_merge(A, B, true, _ds_replicates(I))
         else
             args = index_args(I, A, acc.args, sc)
             x = args[1]

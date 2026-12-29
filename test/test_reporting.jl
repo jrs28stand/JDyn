@@ -51,7 +51,7 @@ end
     end
     @testset "from Julia" begin
         mktempdir() do dir
-            r = JDyn.report(directory=dir, showOutput=false)
+            r = JDyn.report(directory=dir, showOutput=false, replicate_dynare_bugs=true)
             r.addPage(title="Data").addSection()
             r.addTable(title="Title of a data table")
             r.addData(data=Any["x_y" 1.25 NaN; "b" -0.00000001 2.675], column_names=["Name", "", "Var_2"])

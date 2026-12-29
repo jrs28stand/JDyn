@@ -20,6 +20,9 @@ function JDyn._render_plots(fig::JDyn.IRFFigure, path::String, format::String)
     savefig(out, path)
 end
 
+const _HATCH = Dict("////" => :/, "...." => :|, "xxxx" => :x, "\\\\\\\\" => :\, "++" => :+, "oo" => :-)          # what GR has
+# GR's legend shows the colour alone: the name says which hatch goes with it
+const _HATCH_MARK = Dict("////" => "//", "...." => "||", "xxxx" => "xx", "\\\\\\\\" => "\\\\", "++" => "++", "oo" => "--")
 function _figure_plot(fig::JDyn.Figure)
     panels = map(fig.panels) do p
         haslabel = any(c -> !isempty(c.label), p.curves)
@@ -30,7 +33,7 @@ function _figure_plot(fig::JDyn.Figure)
         half = isempty(p.xnames) ? 0.5 : 0.4 / max(1, count(c -> c.kind == :bar, p.curves))
         pos = Dict{Float64,Float64}(); neg = Dict{Float64,Float64}()
         for (j, c) in enumerate(p.curves)
-            col = isempty(c.color) ? JDyn._palette[mod1(j, length(JDyn._palette))] : c.color
+            col = isempty(c.color) ? JDyn.Palettes.series_colour(j) : c.color
             lab = isempty(c.label) ? "" : c.label
             if c.kind in (:line, :dashed, :dotted)
                 plot!(pl, c.x, c.y; color=col, linewidth=2, label=lab, linestyle=c.kind == :line ? :solid : c.kind == :dashed ? :dash : :dot)
@@ -42,8 +45,9 @@ function _figure_plot(fig::JDyn.Figure)
                     (isfinite(y) && y != 0) || continue
                     base = y >= 0 ? get(pos, x, 0.0) : get(neg, x, 0.0)
                     (y >= 0 ? (pos[x] = base + y) : (neg[x] = base + y))
-                    plot!(pl, Shape([x - half, x + half, x + half, x - half], [base, base, base + y, base + y]); color=col, linealpha=0,
-                          label=first_bar ? lab : "")
+                    box = Shape([x - half, x + half, x + half, x - half], [base, base, base + y, base + y])
+                    plot!(pl, box; color=col, linealpha=0, label=!first_bar ? "" : isempty(c.hatch) || isempty(lab) ? lab : lab * "  " * _HATCH_MARK[c.hatch])
+                    isempty(c.hatch) || plot!(pl, box; color="#ffffff", fillstyle=_HATCH[c.hatch], linealpha=0, label="")
                     first_bar = false
                 end
             elseif c.kind == :vline
@@ -61,7 +65,9 @@ function _figure_plot(fig::JDyn.Figure)
     end
     append!(panels, [plot(framestyle=:none) for _ in length(panels)+1:fig.nrows*fig.ncols])
     anylegend = any(p -> any(c -> !isempty(c.label), p.curves), fig.panels)
-    out = plot(panels...; layout=(fig.nrows, fig.ncols), size=(max((320 + (anylegend ? 90 : 0)) * fig.ncols, 8 * length(fig.title) + 40), 210 * fig.nrows + 30),
+    entries = maximum(p -> count(c -> !isempty(c.label), p.curves), fig.panels; init=0)
+    w, h = entries > 9 ? (640, max(320, 13 * entries + 60)) : (320, 210)                   # room for a long legend
+    out = plot(panels...; layout=(fig.nrows, fig.ncols), size=(max((w + (anylegend ? 90 : 0)) * fig.ncols, 8 * length(fig.title) + 40), h * fig.nrows + 30),
                plot_title=fig.title, plot_titlefontsize=11)
     out
 end

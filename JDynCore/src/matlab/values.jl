@@ -552,6 +552,14 @@ function mhcat(vals)
     Cell(Any[vals...], (1, length(vals)))
 end
 
+"`mhcat` for the interpreter `I`: a concatenation of objects follows the run's replicate_dynare_bugs."
+function _mrow(I, vals)
+    for v in vals
+        v isa MObject && return obj_cat(vals, 2, I)
+    end
+    mhcat(vals)
+end
+
 function mvcat(vals)
     any(v -> v isa MObject, vals) && return obj_cat(vals, 1)
     any(v -> v isa CharMat, vals) && return _cm_cat(vals, 1)

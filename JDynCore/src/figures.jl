@@ -4,11 +4,11 @@
 # dependency; PNG / PDF / EPS go through the optional Plots.jl extension (ext/JDynPlotsExt.jl). Only the content matches Dynare's figures, not the look.
 
 """
-    Curve(x, y; label="", kind=:line, color="", y2=Float64[])
+    Curve(x, y; label="", kind=:line, color="", y2=Float64[], hatch="")
 
 One drawn object. `kind`: `:line`, `:dashed`, `:dotted`, `:band` (filled between `y` and `y2`), `:bar` (bars at `x`, stacked with the other `:bar`
 curves of the panel, positive and negative parts separately, as Dynare's shock decompositions), `:vline` (a vertical line at each `x`), `:scatter`,
-`:cells` (a shaded unit square at each `(x, y)`, the darker the closer `y2` is to 1).
+`:cells` (a shaded unit square at each `(x, y)`, the darker the closer `y2` is to 1). `hatch`: white lines over a `:bar`, one of `Palettes.HATCHES`.
 """
 struct Curve
     x::Vector{Float64}
@@ -17,9 +17,10 @@ struct Curve
     label::String
     kind::Symbol
     color::String
+    hatch::String
 end
-Curve(x, y; label::AbstractString="", kind::Symbol=:line, color::AbstractString="", y2=Float64[]) =
-    Curve(Float64.(collect(x)), Float64.(collect(y)), Float64.(collect(y2)), String(label), kind, String(color))
+Curve(x, y; label::AbstractString="", kind::Symbol=:line, color::AbstractString="", y2=Float64[], hatch::AbstractString="") =
+    Curve(Float64.(collect(x)), Float64.(collect(y)), Float64.(collect(y2)), String(label), kind, String(color), String(hatch))
 
 Curve(x; label::AbstractString="", kind::Symbol=:vline, color::AbstractString="") = Curve(x, Float64[]; label=label, kind=kind, color=color)
 
@@ -63,8 +64,47 @@ function arrange_figures(stem::AbstractString, title::AbstractString, panels::Ve
 end
 
 # ---------------------------------------------------------------------------------------------- data
-_palette = ["#2a78d6", "#eb6834", "#3a9d5d", "#8a5cc2", "#c9a227", "#2b2b29", "#d6477c", "#5fb3b3"]
-_curve_color(c::Curve, k) = isempty(c.color) ? _palette[mod1(k, length(_palette))] : c.color
+const _palette = Palettes.DEFAULT                 # then on, with colours of their own (src/palettes.jl)
+_curve_color(c::Curve, k) = isempty(c.color) ? Palettes.series_colour(k) : c.color
+
+"""
+    palette_scheme(ws; colormap=nothing) -> Palettes.Scheme
+    palette_scheme(m; palette=nothing, pins=()) -> Palettes.Scheme
+
+The colour choice of a figure (docs/PALETTES.md): `options_.palette`, `options_.palette_pins` and the lists `options_.palettes.<name>` of the run. `colormap`: the option of
+the figure's statement (the name of a list or of a variable of the workspace, or an n x 3 matrix). From Julia `palette` and `pins` come before the run's.
+"""
+palette_scheme(ws; colormap=nothing) = _palette_scheme(ws.options_, ws.model, colormap, ())
+palette_scheme(m::Model; palette=nothing, pins=()) = _palette_scheme(m.matlab_options, m, palette, pins)
+function _palette_scheme(O, m, colormap, pins)
+    table(k) = (t = get(O, k, nothing); t isa MStruct ? Pair{String,Any}[String(x) => t[x] for x in keys(t)] : Pair{String,Any}[])
+    palette = get(O, "palette", nothing)
+    if !(colormap === nothing || _empty_field(colormap))
+        palette = colormap
+        if colormap isa AbstractString && m.session !== nothing
+            v = get(m.session.sc.vars, String(colormap), nothing)
+            v isa Union{Cell,AbstractMatrix{<:Real}} && !_empty_field(v) && (palette = v)
+        end
+    end
+    palette === nothing || _empty_field(palette) && (palette = nothing)
+    Palettes.Scheme(palette; pins=vcat(table("palette_pins"), Pair{String,Any}[String(k) => v for (k, v) in pairs(pins)]), own=table("palettes"), run=m)
+end
+_rgb_matrix(l) = Float64[c[j] for c in l, j in 1:3]
+"""
+    palette_looks(ws, names; base=Palettes.DEFAULT, colormap=nothing) -> Vector of ("#rrggbb", hatch)
+
+The colour and the hatch of each of the categories `names` of a figure (all of them, also those that it leaves out). Without a chosen list: the colours `base`, and
+further ones once they are used up.
+"""
+palette_looks(ws_or_model, names; base=Palettes.DEFAULT, kw...) = Palettes.looks(palette_scheme(ws_or_model; kw...), names; base=base, hatch_from=0)
+
+"The hatches of Palettes.HATCHES as the white lines (or dots) of a 6 x 6 tile."
+const _SVG_HATCH = Dict("////" => "<path d=\"M-1,1 l2,-2 M0,6 l6,-6 M5,7 l2,-2\"/>", "\\\\\\\\" => "<path d=\"M-1,5 l2,2 M0,0 l6,6 M5,-1 l2,2\"/>",
+    "...." => "<circle cx=\"3\" cy=\"3\" r=\"0.9\"/>", "xxxx" => "<path d=\"M0,6 l6,-6 M0,0 l6,6\"/>", "++" => "<path d=\"M3,0 v6 M0,3 h6\"/>",
+    "oo" => "<circle cx=\"3\" cy=\"3\" r=\"1.8\" fill=\"none\"/>")
+_svg_hatch_id(h) = string("hatch", findfirst(==(h), Palettes.HATCHES))
+"The hatch of a legend entry: that of the bars of the same name."
+_legend_hatch(fig, lab) = (for p in fig.panels, c in p.curves; c.kind == :bar && c.label == lab && !isempty(c.hatch) && return c.hatch; end; "")
 
 "The data behind a figure as long-format rows `figure, panel, series, kind, x, y, y2` (named tuples), for `write_csv` (ggplot2 etc.)."
 function figure_table(figs::AbstractVector{Figure})
@@ -112,11 +152,23 @@ function svg_figure(fig::Figure; panel_w=320, panel_h=210)
     any(p -> !isempty(p.xnames), fig.panels) && (panel_w = max(panel_w, 24 * maximum(p -> length(p.xnames), fig.panels) + 90))
     any(p -> !isempty(p.ynames), fig.panels) && (panel_h = max(panel_h, 14 * maximum(p -> length(p.ynames), fig.panels) + 70))
     panel_h += below
-    W, H = fig.ncols * panel_w, fig.nrows * panel_h + 34 + (isempty(fig.legend) ? 0 : 22)
+    # the legend: in columns under the panels, as many as the figure has room for
+    long = length(fig.legend) > 8
+    long && (panel_w = max(panel_w, cld(720, fig.ncols)); panel_h = max(panel_h, 300 ÷ fig.nrows))
+    W = fig.ncols * panel_w
+    colw = max(140, 6 * maximum(length ∘ first, fig.legend; init=0) + 30)
+    percol = 20 + 140 * length(fig.legend) <= W ? length(fig.legend) : max(1, (W - 20) ÷ colw)
+    rows = isempty(fig.legend) ? 0 : cld(length(fig.legend), percol)
+    legend_h = rows > 1 ? 14 * rows + 8 : 22 * rows
+    H = fig.nrows * panel_h + 34 + legend_h
     ink, muted, grid = "#2b2b29", "#6b6b67", "#e6e5e1"
     io = IOBuffer()
     println(io, """<svg xmlns="http://www.w3.org/2000/svg" width="$W" height="$H" viewBox="0 0 $W $H" font-family="Helvetica, Arial, sans-serif">""")
     println(io, """<rect width="$W" height="$H" fill="#ffffff"/>""")
+    hatches = unique(String[c.hatch for p in fig.panels for c in p.curves if !isempty(c.hatch)])
+    for h in hatches
+        println(io, """<defs><pattern id="$(_svg_hatch_id(h))" patternUnits="userSpaceOnUse" width="6" height="6"><g stroke="#ffffff" stroke-width="1" fill="#ffffff">$(_SVG_HATCH[h])</g></pattern></defs>""")
+    end
     println(io, """<text x="$(W / 2)" y="22" text-anchor="middle" font-size="14" fill="$ink">$(_xml(fig.title))</text>""")
     for (k, p) in enumerate(fig.panels)
         r, c = fld(k - 1, fig.ncols), mod(k - 1, fig.ncols)
@@ -165,6 +217,7 @@ function svg_figure(fig::Figure; panel_w=320, panel_h=210)
                     (y >= 0 ? (pos[x] = top) : (neg[x] = top))
                     ya, yb = sy(max(base, top)), sy(min(base, top))
                     println(io, """<rect x="$(@sprintf("%.2f", sx(x) - bw / 2))" y="$(@sprintf("%.2f", ya))" width="$(@sprintf("%.2f", bw))" height="$(@sprintf("%.2f", max(yb - ya, 0.0)))" fill="$col"/>""")
+                    isempty(cv.hatch) || println(io, """<rect x="$(@sprintf("%.2f", sx(x) - bw / 2))" y="$(@sprintf("%.2f", ya))" width="$(@sprintf("%.2f", bw))" height="$(@sprintf("%.2f", max(yb - ya, 0.0)))" fill="url(#$(_svg_hatch_id(cv.hatch)))"/>""")
                 end
             elseif cv.kind == :vline
                 for x in cv.x
@@ -183,8 +236,11 @@ function svg_figure(fig::Figure; panel_w=320, panel_h=210)
         end
     end
     for (i, (lab, col)) in enumerate(fig.legend)
-        x = 20 + (i - 1) * 140
-        println(io, """<rect x="$x" y="$(H - 16)" width="12" height="8" fill="$col"/><text x="$(x + 16)" y="$(H - 8)" font-size="10" fill="$ink">$(_xml(lab))</text>""")
+        x, y = 20 + mod(i - 1, percol) * (rows > 1 ? (W - 20) ÷ percol : 140), H - 16
+        rows > 1 && (y = H - legend_h + 14 * fld(i - 1, percol) + 4)
+        println(io, """<rect x="$x" y="$y" width="12" height="8" fill="$col"/><text x="$(x + 16)" y="$(y + 8)" font-size="10" fill="$ink">$(_xml(lab))</text>""")
+        h = isempty(hatches) ? "" : _legend_hatch(fig, lab)
+        isempty(h) || println(io, """<rect x="$x" y="$y" width="12" height="8" fill="url(#$(_svg_hatch_id(h)))"/>""")
     end
     println(io, "</svg>")
     String(take!(io))

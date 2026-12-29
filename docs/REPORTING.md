@@ -38,7 +38,7 @@ options and wrong values stop with Dynare's messages. `compile('showReport', ...
 
 ## Closeness to Dynare
 
-The `.tex` files are those Dynare writes under Octave on the same system, byte for byte apart from dates and times
+With `replicate_dynare_bugs` the `.tex` files are those Dynare writes under Octave on the same system, byte for byte apart from dates and times
 (`test/test_reporting.jl`: every element and option, and Dynare's example `collard_2001_reporting.mod`). As in Dynare they
 depend on the operating system (on Windows and macOS pgfplots' `fillbetween` draws the fan charts; that text has not been
 compared with Dynare).
@@ -49,17 +49,21 @@ compared with Dynare).
 - From a .mod file the only program that may be named as `compiler` is pdflatex, lualatex or xelatex, and it runs with
   `-no-shell-escape -interaction=nonstopmode`, which Dynare does not pass. From Julia there are no such limits.
 
-## Dynare 7.2 behaviour awaiting a ruling
+- `report(...; replicate_dynare_bugs, palette, palette_pins)` are JDyn's own keywords. `palette` colours the series that set no colour
+  themselves ([PALETTES.md](PALETTES.md)); in a .mod file `options_.palette` and `options_.palette_pins` do.
 
-JDyn does as Dynare does in both modes (keys as in pydyn's `docs/REPORTING.md`):
+## Dynare's bugs
 
-| key | Dynare 7.2 | proposal |
+JDyn corrects these and warns when a run reaches one; `replicate_dynare_bugs=true` (of `dynare` or `report`) gives Dynare's result. Details:
+the README's section on Dynare's bugs.
+
+| bug | Dynare 7.2 | JDyn |
 |---|---|---|
-| `create_sur_report_column_names` | `create_sur_report` always stops: `column_names is not a recognized option` | make the report |
-| `report_writecsv_file_name` | `writeCSV` writes to the current folder, `dynare_series.csv` when no name is given | `<dirName>/<name>.csv` |
-| `report_compile_errors_ignored` | under Octave with `showOutput`, a failed LaTeX run is reported as a success | an error |
-| `report_vspace_ends_section` | `addVspace` in a section of several columns drops every later element | the section goes on |
-| `report_data_table_title_dropped` | a table filled with `addData` has no title | print it |
-| `report_latex_page_path` | a `latex` page is `\input` with `directory` in front, so compiling fails unless it is `.` | path relative to it |
-| `report_graph_without_options` | `addGraph()` with no option cannot be written | write it |
-| `report_fan_chart_renames_series` | a fan chart renames the caller's series to `1`, `2`, ... | keep the names |
+| `report-writecsv-file-name` | `writeCSV` writes to the current folder, as `dynare_series.csv` when no name is given | `<directory>/<graphDirName or tableDirName>/<name>.csv` |
+| `report-compile-errors-ignored` | with `showOutput`, a failed LaTeX run is reported as a success | an error |
+| `report-vspace-ends-section` | `addVspace` in a section of several columns drops every later element | the section goes on |
+| `report-data-table-title-dropped` | a table filled with `addData` has no title | the title is printed |
+| `report-latex-page-path` | a `latex` page does not compile unless `directory` is `.` | it compiles |
+| `report-graph-without-options` | a graph added without any option stops the run | written |
+| `report-fan-chart-renames-series` | a fan chart renames the caller's series to `1`, `2`, ... | names kept |
+| `report-sur-column-names` | `create_sur_report` always stops | the report is made |

@@ -30,6 +30,7 @@ import FFTW
 include("gc_policy.jl")
 include("glibc_math.jl")
 include("dynare_bugs.jl")
+include("palettes.jl")                # the colours of figures (port of pydyn/palettes.py)
 include("dynare_errors.jl")
 include("repeated_draws.jl")
 include("matv5.jl")

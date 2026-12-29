@@ -84,7 +84,7 @@ end
     check("partial", dd(use_shock_groups="partial"), ["policy", "Others + Initial Values"])
     check("ss", dd(steadystate=true, flip=true), ["ea", "eu", "er", "Initial values"])
     check("full", decomposition_plot_data(dec, ["pi", "robs"]; model=m), ["ea", "eu", "er", "Initial values"])
-    check("icd", decomposition_plot_data(icd, ["robs"]; model=m, crop...), vcat(m.endo_names, ["Shocks"]))
+    check("icd", decomposition_plot_data(icd, ["robs"]; model=m, crop...), vcat(m.endo_names, ["All shocks"]))
     @info "shock decomposition figures: worst difference to Dynare's drawn bars $(worst[])"
     # files: one SVG per variable in <fname>/graphs; nograph writes nothing
     d = joinpath(_PD, "out")
@@ -190,6 +190,8 @@ end
     @test c[1].y == draws[1, :, 1] && c[2].y[11] ≈ sum(draws[1, 1:21, 1]) / 21 && isnan(c[2].y[10])
     tf2 = trace_figures(est, mc)
     @test tf2[2].name == "TracePlot_$(dynare_parameter_name(est, 1))_blck_1_2" && length(tf2[2].panels[1].curves) == 2
+    red = quiet(() -> trace_figures(est, mc; palette=["red"]))[2].panels[1].curves               # too short a list: the second chain is dashed
+    @test [(c.color, c.kind) for c in red] == [("#ff0000", :line), ("#ff0000", :dashed)]
     bg = brooks_gelman_figures(est, mc; plotrows=3)
     @test !isempty(bg) && bg[end].name == "est_small_mdiag" && length(bg[end].panels) == 3 && (bg[end].nrows, bg[end].ncols) == (3, 1)
     @test bg[1].name == "est_small_udiag1" && bg[1].panels[1].title == dynare_parameter_name(est, 1) * " (Interval)"

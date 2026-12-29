@@ -11,6 +11,12 @@ shape_of(::MReport) = (1, 1)
 _isprop(::MReport, name) = false
 
 _mreport_files(I) = RFiles(I.dir === nothing ? pwd() : String(I.dir), true)
+"A report of the .mod file's lines, with the run's replicate_dynare_bugs and colours."
+function _mreport(I, a)
+    m = I.host === nothing ? nothing : I.host.model
+    m isa Model || return _rnew(a, (), _mreport_files(I))
+    _rnew(a, (), _mreport_files(I); replicate=_model_replicate_bugs(m), scheme=palette_scheme(m))
+end
 
 function _register_reporting!()
     OBJM["report"] = Dict{String,Function}()
@@ -26,7 +32,7 @@ function _register_reporting!()
     end
     bi!("report") do I, a, nout
         length(a) == 1 && a[1] isa MReport && return a[1]
-        MReport(_rnew(a, (), _mreport_files(I)))
+        MReport(_mreport(I, a))
     end
     bi!("create_sur_report") do I, a, nout
         length(a) <= 2 || merr("Invalid call to create_sur_report")
@@ -36,7 +42,7 @@ function _register_reporting!()
             _console("create_sur_report: to use this function you must have already estimated a SUR model\n")
             return Any[]
         end
-        rep = isempty(a) ? _rnew(Any[], (), _mreport_files(I)) : a[1] isa MReport ? a[1].r : merr("the first argument must be a report")
+        rep = isempty(a) ? _mreport(I, Any[]) : a[1] isa MReport ? a[1].r : merr("the first argument must be a report")
         _rsur_report(res, rep)
         Any[]
     end

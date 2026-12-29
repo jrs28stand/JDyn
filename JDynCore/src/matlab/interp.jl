@@ -235,7 +235,7 @@ function ev(I::Interp, n::MatrixLit, sc)
         for e in row
             (e isa Str && e.dq) && _unsup("string objects (double quotes) in a concatenation")
         end
-        push!(rows, mhcat(ev_arglist(I, row, sc)))
+        push!(rows, _mrow(I, ev_arglist(I, row, sc)))
     end
     length(rows) != 1 ? mvcat(rows) : rows[1]
 end
@@ -1107,9 +1107,10 @@ function _assign_chain(I::Interp, cur, chain, i, value, sc)
     merr("invalid use of an indexed field assignment on a $(mclass(cur)) value")
 end
 
-"Run MATLAB source in a fresh interpreter (no model); returns the workspace."
-function mrun(text; variables=Dict{String,Any}(), directory=nothing, rng=nothing)
+"Run MATLAB source in a fresh interpreter (no model); returns the workspace. `replicate_dynare_bugs`: as in `dynare()`, for the dseries functions."
+function mrun(text; variables=Dict{String,Any}(), directory=nothing, rng=nothing, replicate_dynare_bugs::Bool=false)
     I = Interp(directory)
+    replicate_dynare_bugs && (I.globals["replicate_dynare_bugs"] = true)
     rng === nothing || (I.rng = rng === :octave ? OctaveRNG(0) : rng isa OctaveRNG ? rng : throw(ArgumentError("rng must be :octave or an OctaveRNG")))
     merge!(I.base.vars, variables)
     body, funcs = mparse(text)

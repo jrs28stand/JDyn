@@ -143,24 +143,27 @@ end
     occbin_regime_figure(regimes, m) -> Figure
 
 `+occbin/plot_regimes.m`: for every period the start of each regime that is expected, one panel for each constraint; red: binding, blue: slack. `regimes`: a regime
-history (`oo_.occbin.smoother.regime_history` as Dynare's struct array, or `OccbinResult.regime_history`).
+history (`oo_.occbin.smoother.regime_history` as Dynare's struct array, or `OccbinResult.regime_history`). With a chosen list or pinned colours (docs/PALETTES.md) the
+categories are `slack` and `binding`.
 """
 occbin_regime_figure(regimes::Union{Cell,MStruct}, m) = occbin_regime_figure(_regimes_from_cell(regimes isa Cell ? regimes : Cell(Any[regimes], (1, 1))), m)
 function occbin_regime_figure(regimes::AbstractVector, m)
     k = length(regimes[1])
     slack, bind = "#2a78d6", "#d62a2a"
+    scheme = palette_scheme(m)
+    Palettes.changed(scheme) && ((slack, bind) = first.(Palettes.looks(scheme, ["slack", "binding"]; hatch_from=0)))
     panels = map(1:k) do j
-        pts = Dict(slack => (Float64[], Float64[]), bind => (Float64[], Float64[]))
+        pts = Dict(false => (Float64[], Float64[]), true => (Float64[], Float64[]))
         cv = Curve[]
         for (t, reg) in enumerate(regimes)
             r, s = reg[j]
             for (i, on) in enumerate(r)
                 col = on != 0 ? bind : slack
-                push!(pts[col][1], t); push!(pts[col][2], s[i])
+                push!(pts[on != 0][1], t); push!(pts[on != 0][2], s[i])
                 push!(cv, Curve([t, t], [s[i], i < length(s) ? s[i+1] : maximum(s)]; color=col))
             end
         end
-        append!(cv, [Curve(pts[c]...; kind=:scatter, color=c, label=l) for (c, l) in ((slack, "Slack"), (bind, "Binding"))])
+        append!(cv, [Curve(pts[b]...; kind=:scatter, color=c, label=l) for (b, c, l) in ((false, slack, "Slack"), (true, bind, "Binding"))])
         Panel("Regime $j", cv)
     end
     Figure(string(m.name, "_occbin_regimes"), string(m.name, ": OccBin regimes"), k, 1, panels; legend=[("Slack", slack), ("Binding", bind)])

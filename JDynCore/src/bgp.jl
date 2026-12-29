@@ -11,11 +11,12 @@
 # model in two consecutive periods, at (y, y.*g, y.*g.^2) and (y.*g, y.*g.^2, y.*g.^3), shocks at zero). The interpreter runs
 # that file as it runs any package function, so its arithmetic is Dynare's. `bgpfun(m, z)` gives the same problem to Julia code.
 
-# %16.12f: write.m's printing of the parameters (digits after the 12th decimal are lost, as in Dynare in both modes)
-_bgp_param(v::Float64) = @sprintf("%16.12f", v)
+# %16.12f: write.m's printing of the parameters, which loses the digits after the 12th decimal (bug `bgp-params-12-decimals`); else in full
+_bgp_param(v::Float64, full::Bool=false) = full && isfinite(v) ? @sprintf("%.17g", v) : @sprintf("%16.12f", v)
+_bgp_loses_digits(params) = any(v -> isfinite(v) && parse(Float64, _bgp_param(v)) != v, params)
 
-"The text of `+<fname>/bgpfun.m`; `field(name)` returns the field `name` of M_."
-function _bgpfun_text(field)
+"The text of `+<fname>/bgpfun.m`; `field(name)` returns the field `name` of M_; `full`: the parameters with all their digits."
+function _bgpfun_text(field; full::Bool=false)
     num(name) = farr(field(name))
     int(name) = Int(num(name)[1])
     max_lag, max_lead, n, neq = int("maximum_lag"), int("maximum_lead"), int("endo_nbr"), int("eq_nbr")
@@ -51,7 +52,7 @@ function _bgpfun_text(field)
     npar = int("param_nbr")
     w("p = zeros(", npar, ", 1);\n")
     for i in 1:npar
-        w("p(", i, ") = ", _bgp_param(params[i]), ";\n")
+        w("p(", i, ") = ", _bgp_param(params[i], full), ";\n")
     end
     w("\n")
     w("F = NaN(", 2n, ", 1);\n")
@@ -128,7 +129,8 @@ function _bgp_write_matlab(I, a, nout)
     # the copy of M_ that a call gets does not hold the sparsity patterns
     field(name) = M isa MStruct && !haskey(M, name) && name in _M_SPARSE ? reshape(Float64.(m.raw[name]), 1, :) : getfield_(I, M, name)
     String(field("fname")) == m.name || throw(Unsupported("bgp.write for another model than this one", "function"))
-    text = _bgpfun_text(field)
+    lost = _bgp_loses_digits(Float64.(vec(farr(field("params")))))                                  # nothing lost: Dynare's text
+    text = _bgpfun_text(field; full=lost && !dynare_bug("bgp-params-12-decimals", _model_replicate_bugs(m)))
     dir = joinpath(I.dir === nothing ? pwd() : I.dir, "+" * m.name)
     mkpath(dir)
     write(joinpath(dir, "bgpfun.m"), text)
@@ -140,8 +142,7 @@ end
     bgpfun(model, z; params=model.params) -> (F, JAC)
 
 The balanced growth path problem of Dynare's `+bgp` at `z = [y; g]` (levels and growth factors of the endogenous variables),
-with its analytic Jacobian; the parameters in full (the generated bgpfun.m prints them with 12 decimals). Use any solver; the
-levels of growing variables are not identified, only their ratios.
+with its analytic Jacobian. Use any solver; the levels of growing variables are not identified, only their ratios.
 """
 function bgpfun(m::Model, z::AbstractVector{<:Real}; params::AbstractVector{<:Real}=m.params)
     n = m.n_endo

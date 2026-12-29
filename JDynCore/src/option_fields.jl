@@ -40,9 +40,9 @@ const _MS_FIELDS = Set{String}([[String(k[4:end]) for (st, ks) in GRAMMAR_OPTION
 const _JDYN_FIELDS = Set(["replicate_dynare_bugs", "occbin.forecast.SHOCKS0", "occbin.forecast.frcst_regimes", "lmmcp.TolFun",
     "lmmcp.tolfun", "lmmcp.maxiter", "partial_information_measurement_error", "sampling_draws", "recursive_estimation_restart",
     "endogenous_prior_observations", "endogenous_prior_finite_sample", "endogenous_prior_lags", "cmaes.MaxIter", "cmaes.MaxFunEvals",
-    "mom_standard_errors_method"])
+    "mom_standard_errors_method", "palette"])
 const _JDYN_PREFIXES = ("occbin.obc_", "particle.enkf", "particle.heteroskedastic_expectations", "particle.endogenous_prior_variances", "posterior_sampler_options.",
-                         "plot_shock_decomp.q2a.")
+                         "plot_shock_decomp.q2a.", "palettes.", "palette_pins.")
 
 const _UNREAD_OPTIONS = (
     (:display, "figures and graph files only",
@@ -86,7 +86,7 @@ const _UNREAD_OPTIONS = (
      "particle.status"),
     (:refused, "Dynare acts on it and JDyn does not read it",
      "block bytecode ep.accuracy.stochastic.order likelihood_base_value mcppath.A mcppath.b mcppath.lb mcppath.mu0 mcppath.t " *
-     "mcppath.ub prior_restrictions.routine prior_restrictions.status shock_decomp.forecast_params " *
+     "mcppath.ub prior_restrictions.routine prior_restrictions.status " *
      "simul.first_simulation_period.freq simul.first_simulation_period.time simul.last_simulation_period.freq " *
      "simul.last_simulation_period.time steadystate_flag"),
     (:refused, "no key of optim=(...) sets it and JDyn's optimiser does not read it",

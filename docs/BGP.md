@@ -18,7 +18,7 @@ end;
 
 ## From Julia
 
-`F, JAC = JDyn.bgpfun(ws.model, z)` with `z = [y; g]`, for any solver. It uses the parameters in full.
+`F, JAC = JDyn.bgpfun(ws.model, z)` with `z = [y; g]`, for any solver.
 
 ## Closeness to Dynare
 
@@ -33,7 +33,5 @@ and in default mode (LAPACK's linear algebra) the solver can stop at other level
 - A trial point of `fsolve` where the residuals are complex (a negative level under a power) stops the statement: the interpreter
   has no complex numbers.
 
-## Dynare 7.2 behaviour awaiting a ruling
-
-- `bgp_params_12_decimals` (pydyn's key): `write.m` prints the parameters into `bgpfun.m` with `%16.12f`, so digits after the
-  twelfth decimal are lost and a parameter below 5e-13 becomes 0. JDyn does as Dynare in both modes; `JDyn.bgpfun` does not round.
+- Dynare prints the parameters into `bgpfun.m` with 12 decimals, so further digits are lost and a parameter below 5e-13 becomes 0. JDyn
+  prints them in full; `replicate_dynare_bugs=true` rounds as Dynare does (README, `bgp-params-12-decimals`).

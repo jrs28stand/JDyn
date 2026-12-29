@@ -321,7 +321,8 @@ end
 Dynare's `realtime_shock_decomposition`: the smoother is re-run on the samples `1..j` for `j = presample + 1, ..., nobs` and each period is
 decomposed with the data available then. `forecast` (periods ahead, shocks set to zero), `presample`, `save_realtime` (vintages to keep) and
 `fast_realtime` (vintages at which the smoother is really re-run; other vintages reuse the next such run truncated to `j` periods) default to
-the statement in the `.mod` file. Other keywords are those of `smooth` (parameter sets included; the parameters are the same for all vintages).
+the statement in the `.mod` file. `forecast_params` (Dynare's `options_.shock_decomp.forecast_params`, a value for every parameter): the decision rules of the
+forecast periods are those at these parameters. Other keywords are those of `smooth` (parameter sets included; the parameters are the same for all vintages).
 
 Conventions of Dynare 7.2 kept here (both modes, as in pydyn): `presample` is `max(1, P - 1)` with `P` the `presample` option of the estimation, and the option given here can only
 lower it (`min` of the two), so with the default `presample=0` the recursion always starts at `j = 2` whatever is asked; the shocks of period 1
@@ -329,9 +330,9 @@ are attributed to the initial conditions (in `shock_decomposition` they are not)
 decomposition even in the last vintage.
 """
 function realtime_shock_decomposition(m::Model, data=nothing; forecast=nothing, presample=nothing, save_realtime=nothing,
-                                      fast_realtime=nothing, full::Union{Nothing,SmootherResult}=nothing, epilogue=nothing, kw...)
+                                      fast_realtime=nothing, forecast_params=nothing, qz_unset::Union{Nothing,Bool}=nothing, full::Union{Nothing,SmootherResult}=nothing, epilogue=nothing, kw...)
     file_opts, merged = _file_smoother_options(m, "realtime_shock_decomposition", kw)
-    _report_unused(m, "realtime_shock_decomposition", union(keys(_SM_DEFAULTS), ["forecast", "presample", "save_realtime", "fast_realtime"]),
+    _report_unused(m, "realtime_shock_decomposition", union(keys(_SM_DEFAULTS), ["forecast", "presample", "save_realtime", "fast_realtime", "forecast_params"]),
                    "realtime_shock_decomposition", file_opts)
     ints(v) = v === nothing ? Int[] : Int[Int(_tonum(x)) for x in (v isa AbstractVector ? v : [v])]
     forecast = Int(_tonum(_unwrap1(forecast === nothing ? get(file_opts, "forecast", 0) : forecast)))
@@ -347,6 +348,8 @@ function realtime_shock_decomposition(m::Model, data=nothing; forecast=nothing, 
     pres = max(1, Int(full.options["presample"]) - 1)
     my_presample === nothing || (pres = min(pres, max(1, Int(_tonum(_unwrap1(my_presample))))))
     step, H = _decomp_step(full), full.H
+    forecast_params === nothing && (forecast_params = get(file_opts, "forecast_params", nothing))
+    ahead = _forecast_step(m, full, step, forecast, forecast_params, something(qz_unset, get(merged, :qz_criterium, nothing) === nothing))
     again = Dict{Symbol,Any}(k => v for (k, v) in merged if !(k in (:estimation, :theta, :mode, :mcmc, :sol, :nobs, :datafile, :parameter_set)))
     given && (again = Dict{Symbol,Any}(Symbol(k) => full.options[k] for k in (_FROM_ESTIMATION..., "smoother_redux", "lyapunov_db", "lyapunov_srs", "lyapunov_doubling_tol")
                                        if !(k in ("datafile", "nobs", "first_obs", "first_period", "xls_sheet", "xls_range")) && get(full.options, k, nothing) !== nothing))
@@ -395,8 +398,9 @@ function realtime_shock_decomposition(m::Model, data=nothing; forecast=nothing, 
         z[:, end, 1:gend] = sm
         for i in 1:gend+forecast
             if i > 1
-                i > gend && (z[:, end, i] = step(z[:, end, i-1]))
-                z[:, 1:nx, i] = step(z[:, 1:nx, i-1]) .+ H .* eps[:, i]'
+                next = i > gend ? ahead : step
+                i > gend && (z[:, end, i] = next(z[:, end, i-1]))
+                z[:, 1:nx, i] = next(z[:, 1:nx, i-1]) .+ H .* eps[:, i]'
             end
             z[:, nx+1, i] = z[:, end, i] - vec(sum(z[:, 1:nx, i]; dims=2))
         end
@@ -451,6 +455,28 @@ function realtime_shock_decomposition(m::Model, data=nothing; forecast=nothing, 
                           steady_state=copy(full.SteadyState), parameter_set=full.parameter_set)
 end
 
+"""
+The step of the forecast periods of a realtime decomposition: `step`, or with `forecast_params` that of the decision rules at these parameters.
+realtime_shock_decomposition.m means to do this and stops (bugs `realtime-decomp-forecast-params` and, when options_.qz_criterium is empty (`qz_unset`) and the model has
+no leads, `realtime-decomp-backward-model`).
+"""
+function _forecast_step(m::Model, full::SmootherResult, step, forecast::Int, forecast_params, qz_unset::Bool)
+    (forecast == 0 || forecast_params === nothing) && return step
+    fp = Float64[_tonum(x) for x in (forecast_params isa Union{AbstractArray,Tuple} ? vec(collect(forecast_params)) : [forecast_params])]
+    any(!iszero, fp) || return step                              # any(forecast_params)
+    replicate = _model_replicate_bugs(m) || _est_flag(get(full.options, "replicate_dynare_bugs", false))
+    if qz_unset && all(iszero, view(m.lead_lag_incidence, :, 3)) && dynare_bug("realtime-decomp-backward-model", replicate)
+        throw(SmootherError("mx_el_gt: nonconformant arguments (stochastic_solvers.m: options_.qz_criterium is empty)"))
+    end
+    dynare_bug("realtime-decomp-forecast-params", replicate) && throw(SmootherError("matrix cannot be indexed with ."))
+    length(fp) == length(m.params) || throw(SmootherError("forecast_params: one value for each of the $(length(m.params)) parameters is needed, not $(length(fp))"))
+    qz = something(get(full.options, "qz_criterium", nothing), _select_qz(m, Int(full.options["lik_init"]), nothing))
+    sol = _first_order_checked(m, fp, qz, full.loglinear, Int(full.options["lik_init"]))
+    octave_exact() || return x -> sol.G * x
+    ix, A = sol.state_var, sol.G[:, sol.state_var]
+    x -> x isa AbstractVector ? vec(omtimes(A, x[ix])) : omtimes(A, x[ix, :])
+end
+
 # ====================================================================== the numbers behind the figures
 """
     DecompositionPlotData
@@ -475,6 +501,10 @@ Base.@kwdef mutable struct DecompositionPlotData
     steadystate::Bool = false
     title::String = ""
     parameter_set::String = "calibration"
+    # what the colours belong to (src/palettes.jl): all shocks of the model (all groups of the block, all variables), and the one behind a label that is not its own
+    # name (init2shocks: "shock + variable"). Empty: the labels
+    universe::Vector{String} = String[]
+    entities::Dict{String,String} = Dict{String,String}()
 end
 
 """
@@ -516,6 +546,7 @@ function decomposition_plot_data(decomp::ShockDecomposition, var_list=nothing; m
     type in ("", "qoq", "yoy", "aoa") || throw(SmootherError("plot_shock_decomposition: wrong type (use \"\", \"qoq\", \"yoy\" or \"aoa\")"))
     is_icd = decomp.kind == "initial_conditions"
     title = is_icd ? "Initial condition decomposition" : "Historical shock decomposition"
+    original = decomp.kind == "groups" ? String[] : decomp.columns[1:end-2]
     pairs = nothing
     will_group = (use_shock_groups !== nothing || groups !== nothing || expand !== nothing) && decomp.kind == "shocks"
     if init2shocks !== nothing && !(init2shocks isa AbstractVector && isempty(init2shocks))
@@ -533,12 +564,14 @@ function decomposition_plot_data(decomp::ShockDecomposition, var_list=nothing; m
     end
     if is_icd
         screen_shocks = true                          # forced by Dynare's initial_condition_decomposition
-        labels = vcat(decomp.columns[1:end-2], ["Shocks"])
+        # the remainder is what the initial values leave: the shocks, and the initial values that init2shocks moved there
+        labels = vcat(decomp.columns[1:end-2], [_all_shocks_label(pairs)])
     elseif grouped
         labels = decomp.columns[1:end-1]
     else
         labels = vcat(decomp.columns[1:end-2], ["Initial values"])
     end
+    universe = grouped && expand === nothing ? decomp.columns[1:end-2] : original
     names = decomp.endo_names
     if var_list === nothing
         orig = model === nothing ? String[] : orig_endo_names(model)
@@ -613,8 +646,11 @@ function decomposition_plot_data(decomp::ShockDecomposition, var_list=nothing; m
     end
     screen && (title *= " SCREEN")
     DecompositionPlotData(var_list=var_list, z=z, labels=labels, periods=periods, steady_state=ss, panels=panels, kind=decomp.kind, type=type,
-                          steadystate=steadystate, title=title, parameter_set=decomp.parameter_set)
+                          steadystate=steadystate, title=title, parameter_set=decomp.parameter_set, universe=copy(universe),
+                          entities=Dict{String,String}(l => first(split(l, " + ")) for l in labels if !(l in universe)))
 end
+"The name of the last component of an initial-condition decomposition; `pairs`: init2shocks."
+_all_shocks_label(pairs) = pairs === nothing || isempty(pairs) ? "All shocks" : "All shocks + initial values of " * join(unique(String(first(p)) for p in pairs), ", ")
 
 """
     decomposition_table(d::DecompositionPlotData; panels=true) -> Vector{NamedTuple}

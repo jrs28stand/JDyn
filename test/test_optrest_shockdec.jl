@@ -47,13 +47,16 @@ same(a, b, tol) = size(a) == size(b) && all(isequal(x, y) || abs(x - y) <= tol f
                 J.shock_decomposition_plot_data(ws, ["y"]; crop=false)
             catch e
                 e isa JDyn.ModelError || rethrow()
-                # q2a type 4: Dynare returns complex numbers for a series that changes sign; JDyn stops
-                @test !haskey(ref, "$(case)__$tag") || occursin("complex", e.msg)
+                @test !haskey(ref, "$(case)__$tag")
                 continue
             finally
                 JDyn.set_octave_exact!(false)
             end
-            @test haskey(ref, "$(case)__$tag")
+            if !haskey(ref, "$(case)__$tag")                       # q2a type 4 of a series that changes sign: complex numbers in Dynare, of which the figures show the real parts
+                @test k == 4
+                case == "r0" && @test same(got.z, data3(MAT.matread(joinpath(SDREF, "type4.mat"))["c4"]), 1e-12)
+                continue
+            end
             z = data3(ref["$(case)__$tag"])
             @test same(got.z, z, 0.0)
             @test same(got.ss, vec(J.farr(ref["$(case)__$(tag)_ss"])), 1e-12)

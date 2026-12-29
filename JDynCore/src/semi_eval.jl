@@ -166,18 +166,18 @@ function _plot_contributions(c::SemiRun, name::String, ds1::MDseries, ds0::MDser
     for (i, v) in enumerate(vnames)
         C[:, i+1] = value(merge(base, Dict{String,Any}(v => first_[v])), i) .- rhs0
     end
-    fig = _ss_contribution_figure(c.m, name, lhs, vnames, C)
+    fig = _ss_contribution_figure(c.m, name, lhs, vnames, C, palette_looks(c.ws === nothing ? c.m : c.ws, vnames))
     c.ws === nothing || _emit_figures!(c.ws, [fig])
     (contribution=C, names=vnames, figure=fig)
 end
 
 "The figure of plot_contributions.m: the contributions as stacked bars, positive and negative ones apart, the total difference as a line."
-function _ss_contribution_figure(m::Model, name, lhs, vnames, C)
-    x, cols = 1.0:size(C, 1), _decomp_colors(length(vnames))
-    curves = Curve[Curve(x, C[:, i+1]; kind=:bar, color=cols[i], label=v) for (i, v) in enumerate(vnames)]
+function _ss_contribution_figure(m::Model, name, lhs, vnames, C, cols)
+    x = 1.0:size(C, 1)
+    curves = Curve[Curve(x, C[:, i+1]; kind=:bar, color=cols[i][1], hatch=cols[i][2], label=v) for (i, v) in enumerate(vnames)]
     push!(curves, Curve(x, C[:, 1]; kind=:line, color="#ff0000", label=lhs))
     Figure("$(m.name)_contributions_$(replace(name, r"\W" => "_"))", String(lhs), 1, 1, [Panel("Decomposition of $lhs", curves; zeroline=true)];
-           legend=vcat([(v, cols[i]) for (i, v) in enumerate(vnames)], (String(lhs), "#ff0000")))
+           legend=vcat([(v, cols[i][1]) for (i, v) in enumerate(vnames)], (String(lhs), "#ff0000")))
 end
 
 # ---------------------------------------------------------------------------------------------- from Julia
