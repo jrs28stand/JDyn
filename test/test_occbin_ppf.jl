@@ -176,6 +176,17 @@ end
     @test run(setup; dyn=false) == run(lines(25); dyn=false) != run(lines(26); dyn=false)          # corrected: the statement's options count
     @test abs(run(head * "options_.occbin.filter.particle.number_of_particles=25;\noptions_.occbin.filter.particle.status=true;\nestimation(" * tail) - ppf) < 1e-9
 end
+@testset "occbin_setup and lines: the last one counts" begin
+    head, tail = rsplit(read(joinpath(PREF, "m2.mod"), String), "estimation("; limit=2)
+    line = "options_.occbin.likelihood.maxit=7; options_.occbin.filter.particle.number_of_particles=9;\n"
+    setup = "occbin_setup(likelihood_maxit=40, particle_filtering, filter_particle_number_of_particles=25);\n"
+    for (text, want) in ((line * setup, (40, 25)), (setup * line, (7, 9))), load in (JDyn.load, f -> JDyn.dynare(f).model)
+        d = mktempdir(); write(joinpath(d, "t.mod"), head * text)
+        m = quiet(() -> redirect_stdout(() -> load(joinpath(d, "t.mod")), devnull))
+        o = quiet(() -> JC.occbin_filter_options(m))
+        @test (o["likelihood.maxit"], o["filter.particle.number_of_particles"]) == want && o["filter.particle.status"]
+    end
+end
 @testset "figures: the numbers of the QQ plots" begin
     r = PJSON["m8"]["runs"][1]
     JC._PPF_SIGNS[] = octave_signs("m8")

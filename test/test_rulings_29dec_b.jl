@@ -252,7 +252,7 @@ end
     cut = "kappa, normal_pdf, 0.2, 0.1;" => "kappa, 0.2, 0.15, 0.25, normal_pdf, 0.2, 0.1;"
     (a, ia), (b, ib), (c, ic) = chains(cut), chains(), chains(cut; replicate=true)
     @test a == b && "smc-estimated-params-bounds" in ia && "smc-estimated-params-bounds" in ic && !("smc-estimated-params-bounds" in ib)
-    @test maximum(a[:, :, 2]) > 0.27 && all(x -> 0.14 <= x <= 0.26, c[:, :, 2])                 # (dime.m widens the bounds by 0.01)
+    @test maximum(a[:, :, 3]) > 0.27 && all(x -> 0.14 <= x <= 0.26, c[:, :, 3])                 # (stderr e, rho, kappa; dime.m widens the bounds by 0.01)
 end
 @testset "dsmh-no-subsample, hssmc-posterior-function-stops" begin
     small = "smoother," => "smoother, moments_varendo, sub_draws=30,"

@@ -1287,12 +1287,17 @@ shocks of the `shocks(surprise)` blocks executed so far. Without such a block SH
 function _occbin_setup_statement!(ws, st)
     m = ws.model
     for (k, v) in get_or(st, "options", Dict{String,Any}())
-        startswith(String(k), "simul.") || _occ_setup_forgotten(String(k)) || continue
-        if _occ_setup_copies(m, String(k))
-            _setpath!(ws.options_, "occbin." * String(k), _option_value("occbin." * String(k), v))
-        else
-            warn_once(m, "occbin_setup: Dynare 7.2's occbin.setup does not copy the option $(replace(String(k), "." => "_"; count=1)): without effect (" *
-                         (startswith(String(k), "simul.") ? "give it to occbin_solver)" : "write options_.occbin.$k = value;)"))
+        k = String(k)
+        p = split(k, '.')
+        lines = _field_at(m.matlab_options, ["occbin"; p[1:end-1]])
+        line = lines isa MStruct && haskey(lines, p[end])         # a line `options_.occbin.<k> = ...;` before the statement, which replaces it
+        line || startswith(k, "simul.") || _occ_setup_forgotten(k) || continue
+        if _occ_setup_copies(m, k)
+            line && delete!(lines, String(p[end]))
+            _setpath!(ws.options_, "occbin." * k, _option_value("occbin." * k, v))
+        elseif startswith(k, "simul.") || _occ_setup_forgotten(k)
+            warn_once(m, "occbin_setup: Dynare 7.2's occbin.setup does not copy the option $(replace(k, "." => "_"; count=1)): without effect (" *
+                         (startswith(k, "simul.") ? "give it to occbin_solver)" : "write options_.occbin.$k = value;)"))
         end
     end
     if any(b -> get(b, "surprise", false) == true, get(m.options, "shock_paths", Any[]))
