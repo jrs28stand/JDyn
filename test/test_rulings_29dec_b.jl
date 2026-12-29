@@ -114,6 +114,7 @@ end
     a = pf_run("m3", fp)[1]
     ctx, Y, r = pf_parts("m3", fp)
     ctx.o["likelihood.first_period_occbin_update"] = 1
+    ctx.o[FPB*"status"] = true
     b = silent(() -> RB.occbin_particle_filter(ctx, Y[:, 2:end], r.a0[:, 1], r.P0[1]; replicate=false))
     RB._PPF_SIGNS[] = nothing
     @test a.lik[2:end] ≈ b.lik rtol = 1e-10
@@ -339,6 +340,40 @@ end
         rep || @test w[is.index] .- RB.ys_of(is, w)[is.state_var] ≈ x[is.index] .- RB.ys_of(is, x)[is.state_var]
     end
 end
+@testset "slice-loglinear-initial-states-in-levels" begin
+    # one state in logs with a wide distribution: the rotated slice against the smoothed distribution, which is exact
+    src = """
+    var x y; varexo e u; parameters rho; rho = 0.8;
+    model; log(x) = rho*log(x(-1)) + e; log(y) = log(x) + u; end;
+    steady_state_model; x = 1; y = 1; end;
+    shocks; var e; stderr 0.4; var u; stderr 0.5; end;
+    varobs y;
+    estimated_params; rho, beta_pdf, 0.8, 0.05; end;
+    estimation(datafile='d.mat', loglinear, mode_compute=0, mh_replic=4, mh_nblocks=1, posterior_sampling_method='slice', estimate_initial_states_endogenous_prior, nograph, plot_priors=0);
+    """
+    d = mktempdir(); write(joinpath(d, "l.mod"), src)
+    MAT.matwrite(joinpath(d, "d.mat"), Dict("y" => reshape([exp(0.5 * sin(0.9t) + 0.3 * cos(2.3t)) for t in 1:12], :, 1)))
+    m = silent(() -> JDyn.load(joinpath(d, "l.mod"))); est = silent(() -> JDyn.Estimation(m))
+    b = RB.prior_bounds(est.prior, 1e-10); x0 = Float64.(est.x0)
+    n = 6000
+    function moments(rep, step)
+        is = RB.InitStates(est, b, b; replicate_bugs=rep, rotated_draws=true)
+        c, v = RB._smoothed_initial_state(is, x0)
+        r, y, lp, z = RB.Random.Xoshiro(5), copy(x0), JDyn.log_posterior(est, x0), zeros(n)
+        silent(() -> for k in 1:n; (y, lp) = step(is, y, lp, r); z[k] = log(y[is.index[1]]); end)
+        (mean(z) - c[1]) / sqrt(v[1, 1]), var(z) / v[1, 1]
+    end
+    # (the levels can become negative on Dynare's line: -Inf, as the sampler takes it)
+    kernel(t) = try JDyn.log_posterior(est, t) catch e; e isa DomainError || rethrow(); -Inf end
+    slice(is, y, lp, r) = RB.rotated_init_state_draw(is, kernel, y, b..., r)
+    smooth(is, y, lp, r) = RB.draw_init_state(is, (false, 5), y, lp, r)
+    a, s, w = moments(false, slice), moments(false, smooth), moments(true, slice)
+    println("loglinear, (mean, variance) of the initial state against (0, 1): rotated slice ", a, ", smoother ", s, ", Dynare's slice ", w)
+    @test abs(a[1]) < 0.06 && abs(a[2] - 1) < 0.09 && abs(s[1]) < 0.06 && abs(s[2] - 1) < 0.09
+    @test abs(w[1]) > 0.15
+    is = RB.InitStates(est, b, b; rotated_draws=true)
+    @test "slice-loglinear-initial-states-in-levels" in ids_of(() -> slice(is, x0, 0.0, RB.Random.Xoshiro(1)))[2]
+end
 @testset "slice-modes-rotated-initial-states" begin
     est, _, _ = init_model()
     x = Float64.(est.x0)
@@ -417,4 +452,20 @@ end
     @test isempty(ia) && isempty(ib) && all(v -> a.SmoothedVariables[v] == b.SmoothedVariables[v] && a.UpdatedVariables[v] == b.UpdatedVariables[v], ("w", "z", "x"))
     @test a.Smoother.Variance == b.Smoother.Variance && a.Smoother.State_uncertainty == b.Smoother.State_uncertainty
 end
+end
+
+@testset "forecast after heteroskedastic_shocks: a note, once" begin
+    d = mktempdir(); cp(joinpath(PR, "d24.mat"), joinpath(d, "d24.mat"))
+    src = replace(first(split(read(joinpath(PR, "het_r.mod"), String), "options_.smoothed_state")), "10:20; scales 2, 3" => "10:24; scales 2, 3")
+    est = "estimation(datafile='d24', heteroskedastic_filter, mode_compute=0, mh_replic=0, forecast=3, smoother, nograph) y;\n"
+    function notes(text)
+        write(joinpath(d, "f.mod"), text)
+        l = Test.TestLogger(min_level=Logging.Warn)
+        with_logger(() -> redirect_stdout(() -> JDyn.dynare(joinpath(d, "f.mod")), devnull), l)
+        [string(r.message) for r in l.logs if r.group == :heteroskedastic_forecast]
+    end
+    head = src * "estimated_params; kap, normal_pdf, 0.1, 0.01; end;\n"
+    n = notes(head * est * est)
+    @test length(n) == 1 && occursin("e_u 0.01 in the forecast, 0.03 in the last period", n[1])
+    @test isempty(notes(replace(head, "10:24;" => "10:20;") * est))
 end

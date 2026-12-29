@@ -702,6 +702,10 @@ function _estimation!(ws::DynareWorkspace, st, var_list, data, seed, options)
         _check_occbin_posterior(est; bayesian_irf=_optb(ws, "bayesian_irf", false), moments_varendo=_optb(ws, "moments_varendo", false),
                                 forecast=bayes && _opti(ws, "forecast", 0) > 0 && (o["mh_replic"] > 0 || _est_flag(get(o, "load_mh_file", false))))        # src/occbin_posterior.jl
         psm in SMC_METHODS && _check_sampler_analyses(ws, est)
+        if _opti(ws, "forecast", 0) > 0 && !haskey(ws.state, :het_forecast_note)
+            ws.state[:het_forecast_note] = true
+            heteroskedastic_forecast_note(est)
+        end
         # mode file, samplers without a mode search, load_mh_file (src/mcmc_stage.jl)
         mfile = String(get(o, "mode_file", ""))
         load_mh = _est_flag(get(o, "load_mh_file", false))

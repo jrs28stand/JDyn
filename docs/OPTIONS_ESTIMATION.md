@@ -40,11 +40,13 @@ either is accepted with a message. The numbers were compared with Dynare 7.2 und
   (Dynare stops there).
 - Estimated initial states (`estimate_initial_states_endogenous_prior`): each iteration proposes a fixed number of draws from the smoother and accepts them so that they follow the
   posterior distribution; Dynare's draws are too narrow (bug `init-state-draw-no-proposal-density`). When a parameter moves the steady state, the initial states keep their
-  deviations from it (bug `slice-initial-states-fixed-values`). Chains from earlier versions of JDyn have Dynare's draws: run them again.
+  deviations from it (bug `slice-initial-states-fixed-values`); with `loglinear` the rotated slice moves them in logs (bug `slice-loglinear-initial-states-in-levels`). Chains from earlier versions of JDyn have Dynare's draws: run them again.
 - `mode_compute=6` starts from the Hessian of the mode file, or of the optimiser before it (`additional_optimizer_steps`).
 - `moments_varendo` and `bayesian_irf` at order 3 with `pruning`, as at order 2.
 - `forecast` with `varexo_det` and `loglinear`, after `stoch_simul` and after `estimation`: everything is in logs. Dynare leaves the effect of the
   deterministic shock in levels, and after `estimation` the steady state too (bug `loglinear-varexo-det-levels`; `replicate_dynare_bugs` gives its numbers).
+- `forecast` with `heteroskedastic_filter` uses the standard deviations of the `shocks` block (or their estimates), not those that `heteroskedastic_shocks` sets for the last
+  period, as in Dynare: a shock switched off there comes back. JDyn says so once.
 - `posterior_sampling_method = 'hssmc'`, `'dsmh'` and `'dime_mcmc'`: the bounds of `estimated_params` do not cut the posterior, as the manual says (bug
   `smc-estimated-params-bounds`).
 - After `hssmc` and `dsmh`, `smoother` gives distributions over the draws (`oo_.SmoothedVariables.Mean`, ...), as after Metropolis-Hastings. Dynare replaces them by

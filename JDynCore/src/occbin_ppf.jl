@@ -332,11 +332,12 @@ function _ppf_draw_states(p::_PPFPeriod, u::_PPFSample, indx::Vector{Int}, X::Ma
         V = R * Q * R'
         scale = maximum(abs, V; init=0.0)
         if !isempty(di) && scale > 0
-            VZ = V * Z'
-            V = V .- VZ * (Symmetric(Z * VZ .+ H) \ VZ')
+            VZ = V * Z'                                          # (without measurement error an observed variable at its bound has no variance: the pseudo-inverse)
+            V = V .- VZ * pinv(Symmetric(Z * VZ .+ H); rtol=1.0e-12) * VZ'
         end
         U, s = _psvdsym(V)
-        g => U .* sqrt.(ifelse.(s .> 1.0e-12 * scale, s, 0.0))'
+        # the symmetric square root: rounding decides the signs of the singular vectors, and with them the draws would change
+        g => (U .* sqrt.(ifelse.(s .> 1.0e-12 * scale, s, 0.0))') * U'
     end
     all(f -> all(iszero, f[2]), factors) && return X             # the data and the state of the period before determine the state
     dynare_bug("ppf-updated-state-is-a-mean", run.replicate) && return X
@@ -796,7 +797,7 @@ function occbin_particle_filter(ctx::_PKFContext, Y::AbstractMatrix, a::Abstract
     pp, last = size(Y)
     di = data_index === nothing ? _all_index(Y) : data_index
     fpou = Int(o["likelihood.first_period_occbin_update"])
-    replicate && 1 < fpou <= last && _ppf_stop(                                     # DYNARE_STOPS, `ppf-first-period-update`
+    replicate && 1 < fpou <= last && !("ppf-first-period-update" in CORRECTED_BUGS) && _ppf_stop(                                     # DYNARE_STOPS, `ppf-first-period-update`
         "Dynare's particle filter needs options_.occbin.likelihood.first_period_occbin_update = 1 (with a later period Dynare stops: 'StateVector' undefined)")
     trace = Vector{Any}(nothing, last)
     keep(t, step, res) = (trace[t] = (res.regimes, res.T[2], res.R[2], res.C[2]); nothing)

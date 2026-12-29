@@ -1015,6 +1015,11 @@ const DYNARE_BUGS = DynareBug[
         "looks at all parameters, and takes the derivatives of the model numerically, with the parameter moving, when the steady state sets one from the estimated ones.",
         "+mom/run.m, utilities/estimation/check_steady_state_changes_parameters.m",
         "test/test_mom_standard_errors.jl: standard errors computed with 50 digits from the model's equations; the numbers without the correction under replicate_dynare_bugs. Jacob's ruling, 29 December 2026."),
+    DynareBug("slice-loglinear-initial-states-in-levels", "Slice sampler, loglinear: the rotated slice moves the initial states in levels",
+        "with `draw_init_state_with_rotated_slice` and loglinear the directions, the steps and the density of the initial states are those of their logarithms, but the slice moves the levels: the states are drawn from another distribution.",
+        "moves the logarithms.",
+        "estimation/slice_sampler.m, rotated_slice_sampler.m, get_init_state_prior.m",
+        "test/test_rulings_29dec_b.jl: the draws have the mean and variance of the smoothed logarithms, which are exact in this model. Jacob's ruling, 29 December 2026."),
 ]
 
 const _BUG_INDEX = Dict{String,Int}(b.id => i for (i, b) in enumerate(DYNARE_BUGS))

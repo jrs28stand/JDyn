@@ -130,6 +130,22 @@ end
         JC._PPF_SIGNS[] = nothing
     end
 end
+@testset "a late start (ppf-first-period-update), $(exact ? "Octave mode" : "default")" for exact in (true, false)
+    # minus the log posterior of m3 with 127 particles: Octave 8.4, Dynare 7.2 with the one line `StateVector=[];` before the loop of missing_observations_kalman_filter.m
+    # (pydyn's test_occbin_ppf.py); without it Dynare stops for a start after period 1
+    push!(JC.CORRECTED_BUGS, "ppf-first-period-update")
+    JC._PPF_SIGNS[] = octave_signs("m3")
+    try
+        exactly(exact) do
+            for (first, v) in ((1, -27.3949553953), (2, -27.2801695624), (5, -27.3660969703), (12, -27.3305917073))
+                est = pest("m3", Dict(FP * "status" => true, FP * "number_of_particles" => 127, "likelihood.first_period_occbin_update" => first))
+                @test JDyn.log_posterior(est, point("m3")) ≈ -v atol = 1e-9
+            end
+        end
+    finally
+        empty!(JC.CORRECTED_BUGS); JC._PPF_SIGNS[] = nothing
+    end
+end
 @testset "Kalman filter when the bound is not reached, early rejection" begin
     a = JDyn.occbin_filter(pest("m7"), point("m7")).LIK
     r = JDyn.occbin_filter(pest("m7", Dict(FP * "status" => true)), point("m7"))

@@ -145,7 +145,8 @@ end
 
 """
 slice_sampler.m with draw_init_state_with_rotated_slice: the initial states are drawn by the rotated slice sampler along the eigenvectors of their
-unconditional covariance (3 standard deviations as the step, the 1e-10 quantiles of the normal as the bounds), the other parameters fixed.
+unconditional covariance (3 standard deviations as the step, the 1e-10 quantiles of the normal as the bounds), the other parameters fixed. Under loglinear the
+directions, and the density of the states, are those of their logarithms: Dynare moves the levels along them (`slice-loglinear-initial-states-in-levels`).
 `logpost`/`rejection` as for `rotated_slice_iteration`. Returns `(theta, fxsim, neval)` (neval over the parameters).
 """
 function rotated_init_state_draw(is::InitStates, logpost, theta::AbstractVector, lb, ub, r; rejection=nothing, rejection_penalty::Real=10.0)
@@ -156,7 +157,8 @@ function rotated_init_state_draw(is::InitStates, logpost, theta::AbstractVector,
     sd = sqrt.(D)
     WR = sd .* 3
     rth = hcat([_o_norminv(1e-10, 0.0, s_) for s_ in sd], [_o_norminv(1 - 1e-10, 0.0, s_) for s_ in sd])
-    th, fx, nev = rotated_slice_iteration(logpost, theta, lb, ub, V1, WR, r; rejection=rejection, rejection_penalty=rejection_penalty, rthetaprior=rth)
+    logs = _est_flag(is.est.options["loglinear"]) && !dynare_bug("slice-loglinear-initial-states-in-levels", is.replicate_bugs) ? is.index : Int[]
+    th, fx, nev = rotated_slice_iteration(logpost, theta, lb, ub, V1, WR, r; rejection=rejection, rejection_penalty=rejection_penalty, rthetaprior=rth, logs=logs)
     neval = zeros(length(theta))
     neval[is.index[1:nslice]] = nev[1:nslice]
     th, fx, neval
