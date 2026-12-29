@@ -27,6 +27,35 @@ named in a warning.
   it can leave isolated points whose likelihood is far above their neighbours', where a random-walk chain gets stuck. Without it such points are rejected.
 - **`likelihood_check_ahead_periods`** (200). The longest spell at the bound that can be found. A smaller value is faster and changes the likelihood when the expected spells are longer.
 - **`likelihood_max_kalman_iterations`** (10): regime updates per period.
+- **`filter.periodic_solution`** (on) and **`filter.periodic_solution_state`** (`'dynare'`): see below.
+
+## Periodic solutions in the filter (`pkf-cycle-two-states`)
+
+In each period the piecewise Kalman filter searches for a regime that fits the data and the state. Sometimes the search returns to a regime it has left: it cycles
+(a periodic solution). With `filter.periodic_solution = true`, the default, Dynare and JDyn go on. Dynare then keeps as filtered state that of the solver run made
+*before* the last update, with the covariance and likelihood of the last update. The next period predicts from the one and smooths from the other. Without data the
+two change places every period, the expected spell at the bound jumps (for example 6, 7, 3, 5, 1, 3, 0, 1 instead of falling by one), and later periods can lose
+many log points.
+
+**Best avoid it.** Look at the parameters, the data in the named periods and the sample. `filter.periodic_solution = false` rejects such parameter vectors, as in the
+paper behind the filter (Giovannini, Pfeiffer and Ratto 2021). Compare with `obc_filter = "particle"`.
+
+**What JDyn does.** Dynare's numbers in both modes (noted, not corrected). Without `replicate_dynare_bugs` it says:
+
+- once per model, at the first accepted period whose search cycled, which periods (by date where the data have dates);
+- after a mode search and after chains (`posterior_mode`, `sample_posterior`, `sample_mcmc`, `sample_smc`, `dynare()`), at how many of the evaluated parameter vectors the
+  search cycled, and whether the mode has such a period and where. A program reads `est.periodic_report`: `nothing`, or `(what, evaluated, cycled, mode_periods)`;
+- with Dynare's OccBin particle filter, a warning of its own (no counts);
+- where the parameter vector is the given one (`calib_smoother`, `smooth` without an estimation, `dynare()` with `mode_compute=0` and no chains), that this result has such periods.
+
+`PKFResult.periodic_periods` and `OccbinSmootherResult.periodic_periods` hold the periods (from 1). `oo_` is as Dynare's.
+
+**The option** `filter.periodic_solution_state`: `'dynare'` (default) or `'last_update'`, which takes the filtered state and the prediction for the next period from the last
+update. In a .mod file `options_.occbin.filter.periodic_solution_state = 'last_update';` (`occbin_setup` has no such option); from Julia
+`Estimation(m; occbin=Dict("filter.periodic_solution_state" => "last_update"))`. Refused with `replicate_dynare_bugs`. It acts on the piecewise Kalman filter, its
+smoother and the updates inside Dynare's particle filter, not on the inversion filter or `obc_filter = "enkf"`/`"particle"`. Without a cycle it changes no bit.
+It is not a proven correction: no theory covers a search that cycles, and no regime there agrees with the data. In pydyn's tests against a particle filter (one model,
+simulated data) it is clearly nearer only when just the policy rate is observed for many periods; errors of up to 44 log points remain.
 
 ## Simulation filters (`obc_filter = "enkf"` or `"particle"`)
 

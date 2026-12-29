@@ -1,5 +1,5 @@
 # The piecewise Kalman filter after a regime search that cycles (`pkf-cycle-two-states`, noted, not corrected; `filter.periodic_solution_state`;
-# docs/OBC_ESTIMATION.md), and what JDyn says about periodic solutions. Port of pydyn's tests/test_pkf_gaps.py.
+# docs/OCCBIN_ESTIMATION.md), and what JDyn says about periodic solutions. Port of pydyn's tests/test_pkf_gaps.py.
 #
 # ref_pkf_gap/octave.mat: Dynare 7.2 under Octave 8.4 on the model of its test occbin/filter/NKM.mod (ref_occbin/occest_nkm.mod), simulated data; only
 # the policy rate is observed in period 76, nothing in periods 77-82. a0, a1, lik: a copy of missing_observations_kalman_filter.m that saves them;

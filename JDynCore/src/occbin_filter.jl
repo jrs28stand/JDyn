@@ -103,7 +103,7 @@ const _OCC_SETUP_COPIED = Set(["simul.periods", "simul.curb_retrench", "simul.ma
 """
 `filter.periodic_solution_state` (JDyn's and pydyn's own option), the filtered state and the next prediction of a period whose regime search cycled: "dynare"
 as Dynare 7.2 (kalman_update_algo_1.m / _3.m leave those of the solver run made before the last update), "last_update" those of the last update
-(`pkf-cycle-two-states`, docs/OBC_ESTIMATION.md).
+(`pkf-cycle-two-states`, docs/OCCBIN_ESTIMATION.md).
 """
 const _PERIODIC_STATES = ("dynare", "last_update")
 const _LAST_UPDATE_REPLICATE = "filter.periodic_solution_state = 'last_update' is not Dynare's: it cannot be combined with replicate_dynare_bugs = true"
@@ -139,7 +139,7 @@ function periodic_solution_warning(m::Model, periods::Vector{Int}, first_date, o
     msg = "$who in period(s) $(period_names(periods, date))$numbered. No regime there agrees with the data. $state $(which)" *
           "Best avoid it: look at the parameters, the data in those periods and the sample. filter.periodic_solution = false (options_.occbin.filter.periodic_solution = false; " *
           "in the .mod file) rejects such parameter vectors, as in the paper behind the filter (Giovannini, Pfeiffer and Ratto 2021); compare with obc_filter='particle'" *
-          (last ? "" : "; or try filter.periodic_solution_state = 'last_update'") * ". See docs/OBC_ESTIMATION.md (pkf-cycle-two-states)."
+          (last ? "" : "; or try filter.periodic_solution_state = 'last_update'") * ". See docs/OCCBIN_ESTIMATION.md (pkf-cycle-two-states)."
     @warn msg _id = :pkf_periodic_solution _group = :periodic_solution
     nothing
 end

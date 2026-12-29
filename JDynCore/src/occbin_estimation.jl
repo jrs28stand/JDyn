@@ -185,7 +185,7 @@ function _report_periodic(est::Estimation, what::String, evaluated::Int, cycled:
     est.periodic_report = (what=what, evaluated=evaluated, cycled=cycled, mode_periods=periods)
     cycled == 0 && (periods === nothing || isempty(periods)) && return nothing
     at_mode = periods === nothing ? "" : isempty(periods) ? " The mode itself has none." :
-        " The mode itself has one, in period(s) $(period_names(periods, _data_date(_periodic_first_date(est)))): see docs/OBC_ESTIMATION.md (pkf-cycle-two-states)."
+        " The mode itself has one, in period(s) $(period_names(periods, _data_date(_periodic_first_date(est)))): see docs/OCCBIN_ESTIMATION.md (pkf-cycle-two-states)."
     @warn "piecewise Kalman filter, $what: the regime search cycled (a periodic solution) at $cycled of $evaluated evaluated parameter vectors.$at_mode" _id = :pkf_periodic_report _group = :periodic_solution
     nothing
 end
