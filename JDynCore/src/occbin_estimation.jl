@@ -661,16 +661,16 @@ function _occbin_aK(F::AbstractMatrix, ov)
     a
 end
 
-_ivec(x) = x isa Number ? [Int(x)] : Int[Int(v) for v in vec(collect(x))]
+_occ_ivec(x) = x isa Number ? [Int(x)] : Int[Int(v) for v in vec(collect(x))]
 "Regimes back from a regime_history Cell of structs (oo_.occbin.simul / smoother)."
 function _regimes_from_cell(c::Cell)
     out = OccRegime[]
     for s in c.items
         if haskey(s, "regime")
-            push!(out, OccRegime([(_ivec(s.regime), _ivec(s.regimestart))]))
+            push!(out, OccRegime([(_occ_ivec(s.regime), _occ_ivec(s.regimestart))]))
         else
             k = count(f -> startswith(f, "regimestart"), keys(s))
-            push!(out, OccRegime([(_ivec(s["regime$j"]), _ivec(s["regimestart$j"])) for j in 1:k]))
+            push!(out, OccRegime([(_occ_ivec(s["regime$j"]), _occ_ivec(s["regimestart$j"])) for j in 1:k]))
         end
     end
     out
