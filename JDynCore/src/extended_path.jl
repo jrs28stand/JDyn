@@ -1032,7 +1032,8 @@ end
 """
 extended_path_mc.m: `replic` extended paths of `samplesize` periods, one after the other from one stream of random numbers. Returns a struct with the
 innovations (shocks x (1 + samplesize) x replic), `data` (variables x (1 + samplesize) x replic, `NaN` from the period that failed) and `info`
-(1: converged). Every replication starts from the first column of `initialconditions`, also where one column per replication is given, as in Dynare 7.2.
+(1: converged). `initialconditions`: one column for all replications, or one per replication (Dynare starts all of them from the first: its bug
+`extended-path-mc-initial-column`).
 """
 function extended_path_mc(ws::DynareWorkspace, samplesize::Integer, replic::Integer; initialconditions=nothing, exogenousvariables=nothing,
                           options::MStruct=ws.options_, oo::MStruct=clone(ws.oo_))
@@ -1051,9 +1052,13 @@ function extended_path_mc(ws::DynareWorkspace, samplesize::Integer, replic::Inte
         throw(EPError("extended_path_mc: Wrong dimensions. Fourth argument must be a 3D array with as many pages as the value of the third argument!"))
     k = count(>(0), diag(m.Sigma_e))
     k == nx || throw(EPError("extended_path_mc: =: nonconformant arguments (Dynare stores the innovations in a vector with one row per shock with a positive variance)"))
+    given = !none(initialconditions)
+    first_only = given && size(initialconditions, 2) > 1 && any(i -> view(initialconditions, :, i) != view(initialconditions, :, 1), 2:R) &&
+                 dynare_bug("extended-path-mc-initial-column", _model_replicate_bugs(m))
+    column(i) = first_only || size(initialconditions, 2) == 1 ? 1 : i
     data, vexo, info = fill(NaN, n, T + 1, R), fill(NaN, k, T + 1, R), fill(NaN, R, 1)
     for i in 1:R
-        paths, exo, status = extended_path(ws, T; initialconditions=none(initialconditions) ? nothing : initialconditions[:, 1],
+        paths, exo, status = extended_path(ws, T; initialconditions=given ? initialconditions[:, column(i)] : nothing,
                                            exogenousvariables=none(exogenousvariables) ? nothing : exogenousvariables[:, :, i], options=options, oo=oo, reseed=i == 1)
         size(paths, 2) == T + 1 || throw(EPError("extended_path_mc: the maximum lag of the model must be one"))
         data[:, :, i] = paths

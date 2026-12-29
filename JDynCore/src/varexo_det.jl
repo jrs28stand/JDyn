@@ -36,9 +36,9 @@ end
 
 `dr` (a decision-rule Dict from `as_dr(first_order(m))` or `k_order`) plus Dynare's `ghud` (a vector indexed from 1: `ghud[j]` is
 Dynare's `ghud{j}`) and, at order 2, `ghxud`, `ghuud` and `ghudud` (a Dict keyed `(j, k)`, `j <= k`, as Dynare's `ghudud{j,k}`),
-for `j = 1 .. exo_det_length`. Order 3 is refused.
+for `j = 1 .. exo_det_length`. Order 3 is refused. With `loglinear` the responses are those of the logs (Dynare's stay in levels: `replicate`).
 """
-function exo_det_decision_rules(m::Model, dr; length=nothing)
+function exo_det_decision_rules(m::Model, dr; length=nothing, replicate::Bool=_model_replicate_bugs(m))
     n_exo_det(m) == 0 && throw(ModelError("the model has no varexo_det variables"))
     dr = Dict{String,Any}(_dr_dict(dr, m))
     order = Int(get(dr, "order", 1))
@@ -57,8 +57,7 @@ function exo_det_decision_rules(m::Model, dr; length=nothing)
     Gy = ghx[nstatic+1:nstatic+nspred, :]
     lev = get(dr, "in_levels", nothing)
     if lev !== nothing
-        # loglinear: stochastic_solvers.m computes ghud from the derivatives and the rules in levels, before it transforms ghx and ghu, and
-        # transforms ghud nowhere (Dynare's numbers; not ruled)
+        # loglinear: the derivatives and the rules in levels; ghud is put into logs at the end, as ghu
         ys = Vector{Float64}(lev.ys)
         if lev.gx === nothing || lev.Gy === nothing || isempty(lev.gx)      # the AIM solver and the reductions leave no gx and Gy
             G = JDynCore.ghx(first_order(m; params=lev.params, loglinear=false, store_hold=false))
@@ -81,6 +80,13 @@ function exo_det_decision_rules(m::Model, dr; length=nothing)
         push!(ghud, -M2 * ghud[i][n-nsfwrd+1:n, :])
     end
     dr["exo_det_length"] = L
+    if lev !== nothing
+        # stochastic_solvers.m transforms ghx and ghu for loglinear and forgets ghud
+        logged = findall(log_mask(m)[ov])
+        if any(i -> ys[ov[i]] != 1 && any(g -> any(!iszero, view(g, i, :)), ghud), logged) && !dynare_bug("loglinear-varexo-det-levels", replicate)
+            for g in ghud, i in logged; g[i, :] ./= ys[ov[i]]; end
+        end
+    end
     dr["ghud"] = ghud
     if order == 2
         H = _dense_derivs(m, 2, ys)

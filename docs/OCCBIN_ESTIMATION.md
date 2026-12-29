@@ -74,6 +74,7 @@ These work as lines `options_.occbin.x = ...;` in the .mod file and as `occbin=D
 |---|---|
 | `likelihood.status = false` | The likelihood is the linear Kalman filter's; the smoother stays OccBin's |
 | `filter.guess_regime`, `likelihood.init_regime_history`, `smoother.init_regime_history` | Where the search for the regimes starts |
+| `likelihood.init_binding_indicator`, `smoother.init_binding_indicator` | The same as zeros and ones: one row more than periods, one column for each constraint; row t + 1 belongs to place t of the search. Dynare's smoother replaces its indicator by zeros unless `init_regime_history` is given too (bug `occbin-smoother-binding-indicator`) |
 | `smoother.linear_smoother = false`, `smoother.store_results = false` | The linear smoother's results, or the regimes of every iteration, are not stored |
 | `filter.particle.*`, `posterior_importance_sampling.*` | Dynare's particle filter: [OCCBIN_PPF.md](OCCBIN_PPF.md) |
 | `plot_irf.*` with `occbin.plot_irfs`, `occbin.plot_regimes`, `occbin.make_chart`; `write_regimes.*` | Charts, and the spreadsheet of `occbin_write_regimes` |
@@ -81,7 +82,8 @@ These work as lines `options_.occbin.x = ...;` in the .mod file and as `occbin=D
 - **`heteroskedastic_filter`** works in the likelihood and in the smoother. Before, JDyn ignored it with OccBin without a word: results of such runs change.
 - **The smoother** takes `observation_trends`, `filter_step_ahead`, `filter_covariance`, `smoothed_state_uncertainty`, `smoother_redux` and the diffuse filter.
 - **After MCMC**, `smoother` gives the posterior distributions of all this and of the regimes (`oo_.Smoother.Occbin_Regime`, `Occbin_Realtime_Regime`: `duration` and `start`).
-  With `smoothed_state_uncertainty` the initial state is drawn anew for each draw, as in Dynare. `bayesian_irf` and `moments_varendo` stop, as in Dynare; `forecast` after MCMC is not there yet.
+  With `smoothed_state_uncertainty` the initial state is drawn anew for each draw, as in Dynare. When the smoother fails from it, the mean is tried
+  (Dynare forgets the steady state there: bug `occbin-mean-retry-without-steady-state`). `bayesian_irf` and `moments_varendo` stop, as in Dynare; `forecast` after MCMC is not there yet.
 - **The inversion filter** has no k-step forecasts and no covariances: these options are switched off with a warning.
 
 ## Versions

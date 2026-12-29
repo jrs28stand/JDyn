@@ -36,8 +36,11 @@ either is accepted with a message. The numbers were compared with Dynare 7.2 und
 - Slice sampler: `maximize`, `maximize_using_mh_bounds`, `mode_compute`, and `mode_files` with estimated initial states.
 - `mode_compute=6` starts from the Hessian of the mode file, or of the optimiser before it (`additional_optimizer_steps`).
 - `moments_varendo` and `bayesian_irf` at order 3 with `pruning`, as at order 2.
-- `forecast` with `varexo_det` after `stoch_simul(loglinear)`. As in Dynare, the effect of the deterministic shock stays in levels.
-  After `estimation(loglinear)` Dynare's forecast with `varexo_det` mixes logs with the steady state in levels; JDyn gives the same numbers and warns.
+- `forecast` with `varexo_det` and `loglinear`, after `stoch_simul` and after `estimation`: everything is in logs. Dynare leaves the effect of the
+  deterministic shock in levels, and after `estimation` the steady state too (bug `loglinear-varexo-det-levels`; `replicate_dynare_bugs` gives its numbers).
+- `posterior_sampling_method = 'hssmc'` and `'dsmh'`: the bounds of `estimated_params` do not cut the posterior, as the manual says (bug
+  `smc-estimated-params-bounds`). `dime_mcmc` still takes Dynare's bounds.
+- `endogenous_prior`: settings for missing data, short samples and lags in [NONLINEAR_FILTERS.md](NONLINEAR_FILTERS.md#endogenous-prior). They hold for the Kalman filter too.
 
 ## Refused
 

@@ -133,6 +133,17 @@ function nl_model_variances(est::Estimation, dr, Q::Matrix{Float64}, order::Int)
     Matrix{Float64}(V)
 end
 
+"The solution at `order` (1, 2 or 3) as `expected_variances` takes it (src/pruned_moments.jl)."
+function nl_finite_sample_model(est::Estimation, dr, Q::Matrix{Float64}, order::Int)
+    R = Rules(est.model, dr)
+    obs, names = est.obs_decl, est.varobs
+    if order == 1
+        s, r = R.index_states, R.inv_order_var[obs]
+        return _pm_linear_rules(R.ghx[s, :], R.ghu[s, :], R.ghx[r, :], R.ghu[r, :], Q, names)
+    end
+    order == 3 ? Base.invokelatest(_PMPruned3, R, _as_dr(dr), Q, obs, names) : _PMPruned2(R, Q, obs, names)
+end
+
 "The data (observables x periods) without the `observation_trends` at the model parameters `params`."
 _nl_data(est::Estimation, e::NLExtensions, params) = e.trends ? permutedims(est.data) .- _trend(est, params, est.nobs) : permutedims(est.data)
 
@@ -158,7 +169,7 @@ function _nl_endogenous_prior(est::Estimation, theta::AbstractVector)
     dr, Q, params = _nl_solution(est, Vector{Float64}(theta))
     delete!(est.options, "nl_solved")                 # (the calibration may change before the next call at the same theta)
     _, H = covariances(est, theta)
-    V = nl_model_variances(est, dr, Q, e.first_order_variances ? 1 : Int(est.options["order"]))
-    Y = _nl_data(est, e, params)
-    Float64(endogenous_log_prior(Y[:, est.no_more_missing:end], V, 1:size(V, 1), H))
+    order = e.first_order_variances ? 1 : Int(est.options["order"])
+    ep = _endo_prior(est)::EndogenousPrior
+    endogenous_log_density(ep, _nl_data(est, e, params), () -> nl_model_variances(est, dr, Q, order), () -> nl_finite_sample_model(est, dr, Q, order), H)
 end

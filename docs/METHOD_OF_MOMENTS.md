@@ -129,6 +129,7 @@ Corrected by default, reproduced with `replicate_dynare_bugs=true`; each warns o
 | `mom-irf-table-row-names` | the comparison table has its row names in another order than the numbers |
 | `mom-jacobian-numerical-switch` | `analytic_jacobian` alone does not switch to numerical derivatives when the steady state file changes estimated parameters |
 | `mom-prior-restriction-warning` | the warning that endogenous prior restrictions are ignored needs both kinds of restriction |
+| `pruned-order3-autocovariances` | the theoretical autocovariances at order 3 leave out one term (the variances are right) |
 | `mom-order-3-stops` | `order=3` or `k_order_solver` stops |
 | `mom-analytic-standard-errors-stop` | `analytic_standard_errors` stops when the steady state file changes estimated parameters |
 | `mom-irf-file-other-folder` | an `irf_matching_file` in another folder stops the run after the estimation |

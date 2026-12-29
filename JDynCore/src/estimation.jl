@@ -630,6 +630,7 @@ const _HONOURED_EST = Set(["first_period", "datafile", "xls_sheet", "xls_range",
     "consider_only_observed", "posterior_max_subsample_draws", "heteroskedastic_filter",
     "mode_file", "load_mh_file", "mh_recover", "posterior_sampling_method", "posterior_sampler_options", "mcmc_jumping_covariance",
     "mh_tune_jscale", "mh_tune_guess", "load_results_after_load_mh", "dsge_var", "dsge_varlag", "endogenous_prior",
+    "endogenous_prior_observations", "endogenous_prior_finite_sample", "endogenous_prior_lags",      # JDyn's own (src/endogenous_prior.jl)
     "mh_posterior_mode_estimation", "selected_variables_only", "fast_kalman_filter", "conditional_likelihood", "gradient_epsilon", "gradient_method",
     "convergence.geweke.geweke_interval", "convergence.geweke.taper_steps", "convergence.rafterylewis.indicator", "convergence.rafterylewis.qrs",
     "convergence.brooksgelman.plotrows", "additional_optimizer_steps", "no_init_estimation_check_first_obs",
@@ -861,6 +862,7 @@ function _make_estimation(m::Model, options::Dict{String,Any})
     end
     opts["dsge_varlag"] = Int(get(opts, "dsge_varlag", 4))          # DSGE-VAR (src/dsge_var.jl): the model is a DSGE-VAR when it has dsge_prior_weight
     opts["endogenous_prior"] = _est_flag(get(opts, "endogenous_prior", false))
+    _read_endogenous_prior!(opts, m, k -> statement != 0 && get(options, k, nothing) !== nothing)      # (dynare() hands the lines over as keywords)
     # posterior samplers (src/samplers.jl): mh_tune_jscale defaults to the target .33; slice needs bounded support
     (tune_status && get(opts, "mh_tune_jscale", nothing) === nothing) && (opts["mh_tune_jscale"] = 0.33)
     if _est_flag(get(opts, "mh_tune_jscale", nothing)) && opts["mh_jscale"] !== nothing
@@ -990,6 +992,10 @@ function _make_estimation(m::Model, options::Dict{String,Any})
         return _setup_nonlinear!(est, nlraw)
     end
     _setup_occbin!(est, occbin; obc=(method=obc_method, horizon=obc_horizon, selection=obc_selection, milp_time_limit=obc_milp_time_limit, horizon_max=obc_horizon_max, formulation=obc_formulation), sim=simkw)      # OccBin models: piecewise Kalman or inversion filter (src/occbin_estimation.jl)
+    if _endo_prior(est) !== nothing
+        oc = occbin_options(est)
+        oc !== nothing && Bool(oc["likelihood.inversion_filter"]) && _dynare_ignores_endogenous_prior(est, "IVF_posterior.m") && (opts["endogenous_prior_data"] = nothing)
+    end
     if opts["prefilter"] != 0
         centred = try
             check_prefilter(est)
@@ -1549,10 +1555,7 @@ function _setup_data!(est::Estimation, data)
     else
         est.data_index, est.no_more_missing = nothing, 1
     end
-    # dynare_estimation_init.m: the moments of the endogenous prior need at least 10 full observations at the end of the sample
-    if _est_flag(get(o, "endogenous_prior", false)) && any(nan) && !(est.no_more_missing < nobs - 10)
-        throw(EstimationError("The endogenous_prior-option does not support your missing data (it needs a consistent sample of at least 10 full observations at the end)."))
-    end
+    _setup_endogenous_prior!(est)
     est
 end
 
@@ -1984,12 +1987,8 @@ function _dsge_likelihood_body(est::Estimation, theta::AbstractVector; bounds=(e
         lnendo, lninit = _init_state_endogenous_prior(est, a_tm0, T, R, Q, theta)
         return _minus_prior_restrictions(est, theta, LIK - lnendo - (lnprior - lninit)), 0, 0.0, -LIK, lnprior, contrib
     end
-    if o["endogenous_prior"]
-        # dsge_likelihood.m: endogenous_prior.m on the data from the last missing observation (stationary models only)
-        o["lik_init"] == 1 || throw(EstimationError("Endogenous prior not supported with non-stationary models"))
-        o["lyapunov_fp"] && throw(EstimationError("lyapunov=fixed_point with endogenous_prior is not supported: Dynare reuses the Pstar of the likelihood evaluation, and a second fixed-point solve would change its warm start"))
-        Pst = lyapunov_symm(T, QQ; qz_criterium=o["qz_criterium"], complex_threshold=o["lyapunov_complex_threshold"])[1]
-        lnpriormom = endogenous_log_prior(Y[:, est.no_more_missing:end], Pst, z, Hm)
+    if _endo_prior(est) !== nothing
+        lnpriormom = _linear_endogenous_prior(est, T, R, Q, z, Hm, Y)
         return _minus_prior_restrictions(est, theta, LIK - lnprior - lnpriormom), 0, 0.0, -LIK, lnprior, contrib
     end
     _minus_prior_restrictions(est, theta, LIK - lnprior), 0, 0.0, -LIK, lnprior, contrib
@@ -2050,9 +2049,8 @@ function _conditional_likelihood(est::Estimation, theta, T, R, Q, Hm, z, Y, with
         est.last_info_code = info
         return Inf, info, 0.1, -LIK, lnprior, Float64[]
     end
-    if o["endogenous_prior"]
-        Pst = lyapunov_symm(T, R * Q * R'; qz_criterium=o["qz_criterium"], complex_threshold=o["lyapunov_complex_threshold"])[1]
-        lnpriormom = endogenous_log_prior(Y[:, est.no_more_missing:end], Pst, z, Hm)
+    if _endo_prior(est) !== nothing
+        lnpriormom = _linear_endogenous_prior(est, T, R, Q, z, Hm, Y)
         return _minus_prior_restrictions(est, theta, LIK - lnprior - lnpriormom), 0, 0.0, -LIK, lnprior, with_lik !== false ? -llik[pre+1:end] : Float64[]
     end
     _minus_prior_restrictions(est, theta, LIK - lnprior), 0, 0.0, -LIK, lnprior, with_lik !== false ? -llik[pre+1:end] : Float64[]

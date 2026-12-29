@@ -257,10 +257,7 @@ function _skewed_dsge_likelihood(est::Estimation, theta::Vector{Float64}, G, Hs,
     end
     contrib = with_lik === false ? Float64[] : lik[pre+1:end]
     mom = 0.0
-    if o["endogenous_prior"]
-        o["lik_init"] == 1 || throw(EstimationError("Endogenous prior not supported with non-stationary models"))
-        mom = endogenous_log_prior(Y[:, est.no_more_missing:end], P, z, Hm)
-    end
+    _endo_prior(est) === nothing || (mom = _linear_endogenous_prior(est, T, R, Q, z, Hm, Y; P=P))
     _minus_prior_restrictions(est, theta, LIK - lnprior - mom), 0, 0.0, -LIK, lnprior, contrib
 end
 "The run's random stream for mvncdf in the likelihood (a run of a .mod file with Octave's streams), or nothing: then every likelihood starts a new one."

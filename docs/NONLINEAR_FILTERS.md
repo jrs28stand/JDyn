@@ -163,6 +163,74 @@ refuses missing observations at order > 1 ("particle filtering does not support 
 In models without that mechanism the loss was small (0.89 to 1.13 of the true variance at curvature 0.3). `gf` with Monte Carlo draws is protected in
 empty periods, not in periods where only an uninformative series is observed.
 
+## Trends, changing shock variances and the endogenous prior (not in Dynare)
+
+Dynare has these three options for the Kalman filter only. At order 2 and above it stops with `observation_trends` and `heteroskedastic_filter`, and ignores `endogenous_prior` without a
+message. JDyn honours all three with every nonlinear filter and with the online sampler, and says so once. With `replicate_dynare_bugs` it does as Dynare.
+
+- `observation_trends`: the trend is taken out of the data before the filter runs.
+- `heteroskedastic_filter`: each period has its own covariance matrix of the shocks. With `options_.particle.heteroskedastic_expectations = 'normal'` (default) the agents do not know it; with
+  `'permanent'` they know the variances of the period and expect them to last for good.
+
+<a id="endogenous-prior"></a>
+### `endogenous_prior`
+
+This section holds for the Kalman filter (order 1) and for the nonlinear filters. Code: `JDynCore/src/endogenous_prior.jl`, `pruned_moments.jl`. Tests: `test/test_endogenous_prior.jl`,
+`test/test_pruned_moments.jl`. Names, defaults and messages are pydyn's.
+
+The prior of Christiano, Trabandt and Walentin (2011) compares the variances of the observed series with those of the model. The difference is weighed with the sampling uncertainty of the
+variances, which is estimated from the data (Newey-West, two lags). Parameters whose variances are far from the data get a penalty.
+
+| Setting | Values | Meaning |
+|---|---|---|
+| `endogenous_prior_observations` | `all` (default), `after_last_gap` | Which observations count when some are missing. |
+| `endogenous_prior_finite_sample` | `false` (default), `true` | Compare with the variance to expect in a sample of this length, not with the variance of the model. |
+| `endogenous_prior_lags` | `2` (default), a number, `andrews` | Lags of the Newey-West estimate. `andrews` chooses the number by the rule of Andrews (1991) for Bartlett weights. |
+| `endogenous_prior_variances` | `solution` (default), `first_order` | Nonlinear filters only: the variances at the order of the solution (orders 2 and 3), or those of the linear solution. |
+
+```
+options_.endogenous_prior_finite_sample = true;     // before estimation
+options_.endogenous_prior_lags = 'andrews';
+options_.particle.endogenous_prior_variances = 'first_order';
+estimation(..., endogenous_prior);
+```
+
+```julia
+Estimation(m; endogenous_prior=true, endogenous_prior_finite_sample=true, endogenous_prior_lags=12)
+```
+
+Dynare has none of these settings. With `replicate_dynare_bugs` any other value than Dynare's is refused.
+
+**Missing observations.** Dynare uses only the periods after the last missing observation, and stops if fewer than about ten are left. JDyn uses every observation:
+
+- The variance of a series is taken over the periods in which it is observed. Each series needs at least 10 observations.
+- The sampling uncertainty takes only pairs of periods that are both observed.
+- A note says once per run how many observations are used and how many Dynare would use.
+- With complete data the numbers are Dynare's.
+- `after_last_gap` goes back to Dynare's way. It is the default in Octave mode and with `replicate_dynare_bugs`. JDyn then says so if more than a quarter of the sample is lost, and names the series.
+- Lags are periods of the model. A quarterly series in a monthly model has no neighbours within two periods, so its autocorrelation is not seen. Choose more lags; the note names such series.
+
+**Finite samples.** The variance of a sample is taken around the mean of the sample. For a persistent series it is far below the variance of the model: an AR(1) with coefficient 0.99 and 120
+periods has 31 percent of it on average. The prior then pulls towards less persistence although nothing is wrong. With `endogenous_prior_finite_sample` the target is the expected variance of a
+sample with exactly the observed periods. It is computed from the autocovariances of the model, not simulated. JDyn recommends the setting once per run when the ratio is below 0.7 for a series.
+
+- Random walks are allowed with this setting. Use `diffuse_filter`, or `nonlinear_filter_initialization=3`, for the filter.
+- Refused is what has no value: a second unit root, a seasonal unit root, and (orders 2 and 3) a random walk that has a drift from the higher-order terms or that enters these terms.
+- The setting corrects the target, not the uncertainty of the prior, which stays too small for very persistent series. More lags help. pydyn's guide has a table of the penalties at the true
+  parameters.
+
+**The rest.**
+
+- Several series: the covariance matrix of the sample variances can fail to be positive definite, because Dynare divides the lag terms by the number of periods minus the lag. JDyn then divides all
+  terms by the number of periods and says so. If that matrix is singular (a constant series, two identical series), JDyn stops. With `replicate_dynare_bugs` Dynare's matrix is used, and a negative
+  determinant stops the run with Dynare's message.
+- Above order 3 there is no formula for the variances: `solution` is refused.
+- The variances are those of the pruned model, also when the filter itself does not prune. With OccBin constraints they are those of the linear model without the constraint.
+- Without the finite-sample setting, models with a unit root are refused, as in Dynare.
+- `analytic_derivation` is refused, as in Dynare. With `dsge_var` and with OccBin's inversion filter Dynare ignores the prior; JDyn adds it and says so. JDyn ignored the option with every OccBin
+  filter until 29 December 2026, without a word: results of such runs change.
+- Trends (`observation_trends`) are removed first. Measurement errors count as part of the model's variance. With `heteroskedastic_filter` the normal variances of the shocks are used.
+
 ## Temporal aggregates (mixed frequencies)
 
 **Dropping rows is not enough for a quarterly average of a monthly variable.** NaN says "this variable was not observed this month". A published

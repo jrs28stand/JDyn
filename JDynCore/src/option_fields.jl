@@ -28,7 +28,8 @@ _toolbox_field(path) = first(split(path, '.')) in ("ms", "heterogeneity")
 
 # Read by JDyn and not in Dynare's list (JDyn's own settings, and fields Dynare creates on the way).
 const _JDYN_FIELDS = Set(["replicate_dynare_bugs", "occbin.forecast.SHOCKS0", "occbin.forecast.frcst_regimes", "lmmcp.TolFun",
-    "lmmcp.tolfun", "lmmcp.maxiter", "partial_information_measurement_error", "sampling_draws", "recursive_estimation_restart", "cmaes.MaxIter", "cmaes.MaxFunEvals"])
+    "lmmcp.tolfun", "lmmcp.maxiter", "partial_information_measurement_error", "sampling_draws", "recursive_estimation_restart",
+    "endogenous_prior_observations", "endogenous_prior_finite_sample", "endogenous_prior_lags", "cmaes.MaxIter", "cmaes.MaxFunEvals"])
 const _JDYN_PREFIXES = ("occbin.obc_", "particle.enkf", "particle.heteroskedastic_expectations", "particle.endogenous_prior_variances", "posterior_sampler_options.",
                          "plot_shock_decomp.q2a.")
 
@@ -110,8 +111,6 @@ const _UNREAD_OPTIONS = (
      "occbin.filter.state_covariance"),
     (:noeffect, "the filters read the piecewise-linear path only, never the linear one that it switches on",
      "occbin.likelihood.piecewise_only"),
-    (:noeffect, "Dynare 7.2's smoother replaces it before it reads it",
-     "occbin.smoother.init_binding_indicator"),
     (:display, "log and state files of the optimiser only",
      "cmaes.LogModulo cmaes.LogTime cmaes.SaveVariables cmaes.WarnOnEqualFunctionValues"),
     (:refused, "it would switch Octave to random number generators that JDyn does not have",

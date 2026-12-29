@@ -149,24 +149,26 @@ const _OCC_REFUSED = Dict{String,Any}("solver.solve_algo" => 3)
 
 """
 The regimes that Dynare's filter starts its search from (check_regimes.m with `options_.occbin.<prefix>.init_regime_history` and `.init_binding_indicator`), or
-nothing. Each period's search replaces those of the next ones, so only the first period searched feels them. The smoother reads the regime history only.
+nothing. Each period's search replaces those of the next ones, so only the first period searched feels them. Dynare's smoother replaces an indicator that comes without a
+regime history by zeros (`occbin-smoother-binding-indicator`).
 """
-function _init_regimes(o::Dict{String,Any}, prefix::AbstractString, k::Int)
+function _init_regimes(o::Dict{String,Any}, prefix::AbstractString, k::Int, replicate::Bool=false)
     given(v) = !(v === nothing || (v isa AbstractArray && isempty(v)) || (v isa Cell && isempty(v.items)))
     h, bi = get(o, "$prefix.init_regime_history", nothing), get(o, "$prefix.init_binding_indicator", nothing)
-    given(h) || (prefix == "likelihood" && given(bi)) || return nothing
+    given(h) || given(bi) || return nothing
+    prefix == "smoother" && !given(h) && any(!iszero, bi) && dynare_bug("occbin-smoother-binding-indicator", replicate) && return nothing
     regs = !given(h) ? nothing : h isa Cell ? _regimes_from_cell(h) : h isa MStruct ? _regimes_from_cell(Cell(Any[h], (1, 1))) :
            first(h) isa MStruct ? _regimes_from_cell(Cell(Any[x for x in h], (1, length(h)))) : OccRegime[r for r in h]
+    prefix == "smoother" && regs !== nothing && (regs = vcat(regs[1:1], regs))           # missing_DiffuseKalmanSmootherH3_Z.m, before check_regimes
     if given(bi)
         B = reshape(Float64.(vec(collect(bi))), :, k)
         regs === nothing && (regs = OccRegime[base_regime(k) for _ in 1:size(B, 1)-1])
-        size(B, 1) - 1 <= length(regs) || throw(EstimationError("options_.occbin.$prefix.init_binding_indicator has more rows than init_regime_history has periods, plus one"))
+        size(B, 1) - 1 <= length(regs) || throw(EstimationError("options_.occbin.$prefix.init_binding_indicator has more rows than init_regime_history has periods, plus $(prefix == "smoother" ? "two" : "one")"))
         for t in 1:size(B, 1)-1
             regs[t] = OccRegime([r[1] == B[t+1, j] ? (r, s) : (vcat(Int(B[t+1, j]), r), vcat(1, s .+ 1)) for (j, (r, s)) in enumerate(regs[t])])
         end
     end
-    prefix == "smoother" && (regs = vcat(regs[1:1], regs))           # missing_DiffuseKalmanSmootherH3_Z.m
-    length(regs) >= 2 || throw(EstimationError("options_.occbin.$prefix.init_regime_history needs the regimes of two periods at least (Dynare 7.2 stops)"))
+    length(regs) >= 2 || throw(EstimationError("options_.occbin.$prefix.init_regime_history (or init_binding_indicator) needs the regimes of two periods at least (Dynare 7.2 stops)"))
     all(r -> length(r) == k, regs) || throw(EstimationError("options_.occbin.$prefix.init_regime_history needs one regime for each constraint"))
     regs
 end
@@ -2071,7 +2073,7 @@ function occbin_smoother(ob::Occbin, Y::AbstractMatrix, Q::AbstractMatrix, H::Ab
     P_out = PK = nothing
     # 2. real-time smoother
     rt = _pkf_forward(ctx, Y, a_init, P_init; data_index=data_index, univariate=true, check_inf=false, first_period_occbin_update=fpou_s, want_PK=want_PK,
-                      regimes_init=_init_regimes(o, "smoother", ctx.k),
+                      regimes_init=_init_regimes(o, "smoother", ctx.k, replicate),
                       diffuse=ldf)                                                 # (the diffuse periods ignore the constraints)
     rt_ok = rt.error_code == 0
     periodic = rt_ok ? rt.periodic_periods : _NO_PERIODS

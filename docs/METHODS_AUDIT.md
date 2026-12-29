@@ -256,7 +256,7 @@ Dynare: `perfect_foresight_solver_core.m`, `sim1.m`, `lin_solve.m`, `sim1_lbj.m`
 | 89 | simulated `hp_filter`: `sample_hp_filter.m`, `D\y` with sparse pentadiagonal D (Octave: banded Hermitian -> `dpbtrf`/`dpbtrs`) | `moments.hp_filter`: dense `D \ y` (LU) | EQUIV-W (m3: warned once; dense LU kept, approved B25) | 1: `LAPACK.pbtrf!`/`pbtrs!` (S) | code |
 | 90 | `SpectralDensity` (`UnivariateSpectralDensity.m`) | honoured (option table) | NOT-EXAMINED | 1 | |
 | 91 | `one_sided_hp_filter`; `bandpass` simulated (Baxter-King) | `moments.one_sided_hp_filter`, Baxter-King | EXACT | 1 | code (headers) |
-| 92 | pruned moments order 2 (`pruned_state_space_system.m`: `disclyap_fast`, fallback `lyapunov_symm`) and order 3 | `moments._pruned...`, `moments_order3.jl` | EXACT | 1 | code |
+| 92 | pruned moments order 2 (`pruned_state_space_system.m`: `disclyap_fast`, fallback `lyapunov_symm`) and order 3 | Octave mode: `moments._pruned...`, `moments_order3.jl` (EXACT); default mode: tensor equations, `pruned_moments.jl`, the same moments to 1e-12 (`test/test_pruned_moments.jl`) | EXACT / EQUIVALENT | 1 | code |
 | 93 | `conditional_variance_decomposition`, `compute_variance_decomposition.m` | moments.jl | NOT-EXAMINED | 1 | |
 | 94 | `disclyap_fast` (doubling MEX) | `moments.disclyap_fast` (Octave mode `disclyap_fast_octave`) | EXACT | 1 | code |
 

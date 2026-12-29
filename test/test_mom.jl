@@ -66,11 +66,15 @@ end
 
 @testset "analytic derivatives" begin
     # order 3: Dynare's analytic standard errors are a little wrong (bugs ident-*, whose derivatives they use); the corrected ones agree with the numerical ones
-    a = mom_flat(mom_run(mom_text("g3"), "g3"; exact=true).oo_["mom"])
+    # (Octave's numbers have the autocovariances of pruned-order3-autocovariances: that bug alone is left in for the comparison)
+    std_errors(case; kw...) = mom_flat(mom_run(mom_text(case), case; exact=true, kw...).oo_["mom"])
+    a = std_errors("g3"; replicate=true, corrected=setdiff(JC.dynare_bug_ids(), ["pruned-order3-autocovariances"]))
     n = Dict(zip(vec(MOM_REF["g3n"]["names"]), vec(MOM_REF["g3n"]["values"])))
     d = Dict(zip(vec(MOM_REF["g3"]["names"]), vec(MOM_REF["g3"]["values"])))
     ks = filter(startswith("gmm_std_at_mode"), collect(keys(n)))
     @test length(ks) == 5 && all(k -> isapprox(a[k], n[k]; rtol=6e-6), ks)
+    c, cn = std_errors("g3"), std_errors("g3n")                             # everything corrected: analytic against numerical derivatives
+    @test all(k -> isapprox(c[k], cn[k]; rtol=6e-6), ks) && any(k -> !isapprox(c[k], a[k]; rtol=1e-4), ks)
     @test abs(d["gmm_std_at_mode.shocks_std.eb"] / n["gmm_std_at_mode.shocks_std.eb"] - 1) > 2e-5
     # the gradient of the objective (order 2, penalised, STEADY_STATE()) against central differences, in both modes
     for exact in (false, true)

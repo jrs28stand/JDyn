@@ -674,14 +674,19 @@ function _commutation(n)
     K
 end
 
+"Tests set it to compare the tensor equations with the state space of the m-file in the default mode."
+const _PM_BIG = Ref(false)
+
 """
 Order-2 pruned-state-space moments (Dynare's pruned_state_space_system.m with order 2; port of pydyn's
 `_pruned_order2`). Returns `(E_y, Var_y, Corr_y, Corr_yi)` for the variables `ivar`; with a `Dict` as `sysout` it also receives the
-state space (`:A, :B, :c, :C, :D, :d, :Varinov`) and `:Var_yi` (a vector over the lags).
+state space (`:A, :B, :c, :C, :D, :d, :Varinov`) and `:Var_yi` (a vector over the lags). Without it the default mode takes the tensor equations
+of pruned_moments.jl, which give the same numbers up to rounding; Octave mode keeps Dynare's steps.
 """
 function _pruned_order2(R::Rules, Sigma, ivar, o; sysout::Union{Nothing,AbstractDict}=nothing)
     nar = o["ar"]
     R.has2 || throw(ArgumentError("second-order decision rules (ghxx, ghxu, ghuu, ghs2) are needed"))
+    sysout === nothing && !octave_exact() && !_PM_BIG[] && return _pm_pruned(R, nothing, Sigma, ivar, o, false)
     x, u = R.nspred, R.nexo
     indx = R.index_states
     indy = R.inv_order_var[ivar]
@@ -814,7 +819,7 @@ function theoretical_moments(m::Model, dr=nothing; var_list=nothing, Sigma_e=not
                   var_names=[m.endo_names[i] for i in ivar], var_index=ivar, exo_names=copy(m.exo_names),
                   stationary=trues(nvar), ar=nar)
     if pruned
-        E_y, Var_y, Corr_y, Corr_yi = order == 3 ? Base.invokelatest(_pruned_order3, R, dr, Sigma, ivar, o) : _pruned_order2(R, Sigma, ivar, o)   # order 3 is compiled when used (a static call infers it on every first order-2 call)
+        E_y, Var_y, Corr_y, Corr_yi = order == 3 ? Base.invokelatest(_pruned_order3, R, dr, Sigma, ivar, o; replicate=_model_replicate_bugs(m)) : _pruned_order2(R, Sigma, ivar, o)   # order 3 is compiled when used (a static call infers it on every first order-2 call)
         s2 = diag(Var_y)
         sd = _sqrt_nan(s2)
         res.mean, res.var, res.variance, res.std = E_y, Var_y, s2, sd

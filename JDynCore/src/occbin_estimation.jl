@@ -384,7 +384,7 @@ function _occbin_likelihood(est::Estimation, theta::AbstractVector, with_lik; ba
         lnendo, lninit = length(ep) == 2 ? ep : _init_state_endogenous_prior(est, ep[1], ep[2], ep[3], ep[4], theta)
         return _minus_prior_restrictions(est, theta, LIK - lnendo - (lnprior - lninit)), 0, 0.0, -LIK, lnprior, contrib
     end
-    _minus_prior_restrictions(est, theta, LIK - lnprior), 0, 0.0, -LIK, lnprior, contrib
+    _minus_prior_restrictions(est, theta, LIK - lnprior - _linear_endogenous_prior(est, theta)), 0, 0.0, -LIK, lnprior, contrib
 end
 
 # ====================================================================== smoother
