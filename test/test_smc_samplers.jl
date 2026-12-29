@@ -129,9 +129,9 @@ end
     o = @test_logs (:warn, r"online: Unknown option \(colour\)") SJC.sampler_options("online", "'particles',80,'colour',1")
     @test o["particles"] == 80 && o["liu_west_delta"] == 0.99 && o["second_resampling"] == false
     m = with_logger(() -> JDyn.load(joinpath(SREF, "online_l1", "l1.mod")), NullLogger())
-    est = with_logger(() -> JDyn.Estimation(m; posterior_sampler_options="'particles',80", smoother=false, forecast=0), NullLogger())
+    est = with_logger(() -> JDyn.Estimation(m; posterior_sampler_options="'particles',1000", smoother=false, forecast=0), NullLogger())       # (80 collapse)
     r = JDyn.sample_smc(est)
-    @test size(r.particles) == (80, 4) && size(r.mean) == (4, 30) && all(r.lower .<= r.upper)
+    @test size(r.particles) == (1000, 4) && size(r.mean) == (4, 30) && all(r.lower .<= r.upper)
     @test JDyn.sample_smc(est; seed=5).particles != r.particles
 end
 

@@ -165,7 +165,7 @@ ms_titles() = [p.title for p in last(MS_SHOWN).panels]
         if core.Artifacts.artifact_exists(h)                                          # downloaded before: it is there and starts
             p = joinpath(core._artifact_folder("msbvar", ""), core._MS_COMMAND)
             @test Sys.isexecutable(p)
-            @test occursin("Unable to open", read(ignorestatus(pipeline(`$p -estimate -ft nothing`; stderr=devnull)), String))
+            @test occursin("Unable to open", read(pipeline(ignorestatus(`$p -estimate -ft nothing`); stderr=devnull), String))
         end
     end
     @test core._artifact_folder("no-such-artifact", "") === nothing
