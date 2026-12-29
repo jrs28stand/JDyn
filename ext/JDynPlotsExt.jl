@@ -21,6 +21,8 @@ function JDyn._render_plots(fig::JDyn.IRFFigure, path::String, format::String)
 end
 
 const _HATCH = Dict("////" => :/, "...." => :|, "xxxx" => :x, "\\\\\\\\" => :\, "++" => :+, "oo" => :-)          # what GR has
+# GR's legend shows the colour alone: the name says which hatch goes with it
+const _HATCH_MARK = Dict("////" => "//", "...." => "||", "xxxx" => "xx", "\\\\\\\\" => "\\\\", "++" => "++", "oo" => "--")
 function _figure_plot(fig::JDyn.Figure)
     panels = map(fig.panels) do p
         haslabel = any(c -> !isempty(c.label), p.curves)
@@ -44,7 +46,7 @@ function _figure_plot(fig::JDyn.Figure)
                     base = y >= 0 ? get(pos, x, 0.0) : get(neg, x, 0.0)
                     (y >= 0 ? (pos[x] = base + y) : (neg[x] = base + y))
                     box = Shape([x - half, x + half, x + half, x - half], [base, base, base + y, base + y])
-                    plot!(pl, box; color=col, linealpha=0, label=first_bar ? lab : "")
+                    plot!(pl, box; color=col, linealpha=0, label=!first_bar ? "" : isempty(c.hatch) || isempty(lab) ? lab : lab * "  " * _HATCH_MARK[c.hatch])
                     isempty(c.hatch) || plot!(pl, box; color="#ffffff", fillstyle=_HATCH[c.hatch], linealpha=0, label="")
                     first_bar = false
                 end
@@ -63,7 +65,9 @@ function _figure_plot(fig::JDyn.Figure)
     end
     append!(panels, [plot(framestyle=:none) for _ in length(panels)+1:fig.nrows*fig.ncols])
     anylegend = any(p -> any(c -> !isempty(c.label), p.curves), fig.panels)
-    out = plot(panels...; layout=(fig.nrows, fig.ncols), size=(max((320 + (anylegend ? 90 : 0)) * fig.ncols, 8 * length(fig.title) + 40), 210 * fig.nrows + 30),
+    entries = maximum(p -> count(c -> !isempty(c.label), p.curves), fig.panels; init=0)
+    w, h = entries > 9 ? (640, max(320, 13 * entries + 60)) : (320, 210)                   # room for a long legend
+    out = plot(panels...; layout=(fig.nrows, fig.ncols), size=(max((w + (anylegend ? 90 : 0)) * fig.ncols, 8 * length(fig.title) + 40), h * fig.nrows + 30),
                plot_title=fig.title, plot_titlefontsize=11)
     out
 end

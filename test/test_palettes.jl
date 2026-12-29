@@ -173,6 +173,13 @@ end
     l, w = said(() -> JDyn.palette_looks(ws, v; base=base))
     @test l[9] == (l[1][1], "////") && length(w) == 1
 end
+@testset "OccBin's regimes" begin
+    regimes = [(([0, 1], [1, 3]),), (([1, 0], [1, 2]),)]                                  # per period and constraint: binding or not, first period of each regime
+    dots(m) = [c.label => c.color for c in PJ.occbin_regime_figure(regimes, m).panels[1].curves if c.kind == :scatter]
+    @test dots(decomposed(3)[1].model) == ["Slack" => "#2a78d6", "Binding" => "#d62a2a"]
+    ws, _, _ = decomposed(3; pre="options_.palette = 'Dark2';\noptions_.palette_pins.binding = 'red';")
+    @test dots(ws.model) == ["Slack" => PP.hex(PP.colours("Dark2", 2)[1]), "Binding" => "#ff0000"]
+end
 @testset "report series" begin
     function lines(; kw...)
         d = mktempdir()
