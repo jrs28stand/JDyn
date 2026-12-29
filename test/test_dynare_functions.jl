@@ -131,3 +131,21 @@ if isdir(joinpath(DF_DYN, "var-expectations"))
         end
     end
 end
+
+@testset "HP filter in Octave mode: the band alone gives the bits of Octave's sparse solve" begin
+    C = JDyn.JDynCore; old = C._OCTAVE_EXACT[]
+    JDyn.set_octave_exact!(true)
+    try
+        sp(T, s) = (d = fill(1 + 6s, T); d[1] = d[T] = 1 + s; d[2] = d[T-1] = 1 + 5s; e = fill(-4s, T - 1); e[1] = e[T-1] = -2s;
+                    f = fill(s, T - 2); C.spdiagm(-2 => f, -1 => e, 0 => d, 1 => e, 2 => f))
+        for T in (99, 100, 101, 5000), s in (6.25, 1600.0, 129600.0), n in (1, 3)
+            y = cumsum(sin.((1:T) .* (1:n)' .* 1.7) .+ 0.01 .* (1:T); dims=1); y0 = copy(y)
+            trend, cycle = C.hp_filter(y, s)
+            @test trend == C.osparse_mldivide(sp(T, s), y) && cycle == y - trend && y == y0
+        end
+        y = zeros(20_000, 1) .+ (1:20_000); C.hp_filter(y, 1600.0)
+        @test @allocated(C.hp_filter(y, 1600.0)) < 100 * 20_000
+    finally
+        JDyn.set_octave_exact!(old)
+    end
+end

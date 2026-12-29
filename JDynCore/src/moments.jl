@@ -127,7 +127,8 @@ function hp_filter(y::AbstractMatrix, lamb=1600.0)
     d0 = fill(1 + 6s, T); d0[1] = d0[T] = 1 + s; d0[2] = d0[T-1] = 1 + 5s
     d1 = fill(-4s, T - 1); d1[1] = d1[T-1] = -2s
     if octave_exact() && eltype(y) == Float64
-        trend = osparse_mldivide(spdiagm(-2 => fill(s, T - 2), -1 => d1, 0 => d0, 1 => d1, 2 => fill(s, T - 2)), y)
+        trend = T >= 100 && 0 < s < Inf ? _penta_band_solve(d0, d1, s, Matrix{Float64}(y)) : nothing
+        trend === nothing && (trend = osparse_mldivide(spdiagm(-2 => fill(s, T - 2), -1 => d1, 0 => d0, 1 => d1, 2 => fill(s, T - 2)), y))
     else
         trend = _penta_solve!(d0, d1, s, Matrix{Float64}(y))
     end

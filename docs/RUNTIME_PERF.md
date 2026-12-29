@@ -196,7 +196,8 @@ from Octave mode in the last digits where a formula was regrouped; Octave mode k
 | Kalman smoother (posterior statistics) | Forward pass with the same products | one run 7.2 to 6.2 ms |
 | `sample_autocovariance`, `max`, `min`, `conv`, `filter` in MATLAB lines | Loops in functions of their own, so that Julia knows the types | 10 to 200 times faster |
 
-`moments/example1_hp_test` (simulations of 2.5 million periods) needed more than 5.7 GB and was stopped by an 8 GB machine; it now needs 2.9 GB and 7 s on a repeat call.
+`moments/example1_hp_test` (simulations of 2.5 million periods) needed more than 5.7 GB and was stopped by an 8 GB machine; it now needs 2.9 GB and 7 s on a repeat call. In Octave mode the HP filter built the whole sparse matrix
+(about 570 bytes for every observation) until 29 Dec 2026 and the file needed 5 GB; it now builds only the band (56 bytes), with the same bits.
 
 **Identification rank.** Dynare counts rounding error as identified parameters in the spectrum criterion; the default mode corrects it (bug `ident-spectrum-rank-rounding` in the README).
 

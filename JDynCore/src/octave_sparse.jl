@@ -420,6 +420,22 @@ function _os_bsolve(A, B, typ, nlower, nupper)
     X, true
 end
 
+"""
+What `osparse_mldivide` does with the matrix of `hp_filter` (moments.jl) (`_os_bsolve`, banded and hermitian), from its three diagonals: the band is all it needs, and the
+sparse matrix takes about 400 bytes more for every observation. `nothing` when the factorisation fails.
+"""
+function _penta_band_solve(d::Vector{Float64}, e::Vector{Float64}, s::Float64, y::Matrix{Float64})
+    T = length(d); mb = zeros(3, T); info = Ref{Int32}(0)
+    @inbounds for j in 1:T
+        mb[1, j] = d[j]; j < T && (mb[2, j] = e[j]); j < T - 1 && (mb[3, j] = s)
+    end
+    ccall(_rsym(:dpbtrf_), Cvoid, (Ref{UInt8}, _BI, _BI, Ptr{Float64}, _BI, Ptr{Int32}, Csize_t), UInt8('L'), T, 2, mb, 3, info, 1)
+    info[] == 0 || return nothing
+    ccall(_rsym(:dpbtrs_), Cvoid, (Ref{UInt8}, _BI, _BI, _BI, Ptr{Float64}, _BI, Ptr{Float64}, _BI, Ptr{Int32}, Csize_t),
+          UInt8('L'), T, 2, size(y, 2), mb, 3, y, T, info, 1)
+    y
+end
+
 const _UMF_CONTROL = 20
 const _UMF_INFO = 90
 const _UMF_RCOND = 67
