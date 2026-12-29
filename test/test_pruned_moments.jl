@@ -102,7 +102,7 @@ end
                     [r.kwargs[:dynare_bug] for r in l.logs if r.group == :dynare_bug])
     for big in (false, true)
         full, dynare = (pmoments(R, g, Q, 1:5, 3; o=o, big=big, replicate=x) for x in (false, true))
-        @test full[1] ≈ E rtol = 1e-12
+        @test full[1] .- R.ys ≈ E rtol = 1e-12
         @test full[2] ≈ V[1] rtol = 1e-12
         sd = sqrt.(diag(V[1])); sy = sd * sd'
         for k in 1:2
