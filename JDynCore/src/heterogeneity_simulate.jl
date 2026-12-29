@@ -3,6 +3,9 @@
 # plot_simulation}.m of Dynare 7.2 (Copyright (C) 2025-2026 Dynare Team, author Normann Rion, GPL-3.0-or-later), ported from
 # pydyn/heterogeneity/simulate.py, modified in 2026. Impulse responses, random paths and responses to news from oo_.heterogeneity.dr.G.
 
+"error('heterogeneity:<id>', ...)"
+_het_err(id, msg) = throw(MatlabError(msg, "heterogeneity:" * id, false))
+
 _het_d(v) = isinteger(v) ? string(Int(v)) : _hsp("%g", v)
 _het_empty(v) = v === nothing || (v isa AbstractArray && isempty(v)) || (v isa Cell && isempty(v.items)) || (v isa AbstractString && isempty(v))
 
@@ -35,7 +38,7 @@ function _het_simulate!(ws, var_list::Vector{String})
     g = get(ws.options_, "irf_shocks", nothing)
     given = _het_empty(g) ? String[] : String[strip(s) for s in _het_names(g)]
     for s in given
-        s in exo || merr("Shock \"$s\" not found in M_.exo_names")
+        s in exo || _het_err("simulate:UnknownShock", "Shock \"$s\" not found in M_.exo_names")
     end
     shocks = isempty(given) ? exo : given
     isempty(get(m.options, "shock_paths", Any[])) || merr("heterogeneity_simulate does not read the shock_paths block (in Dynare 7.2 neither)")
@@ -49,13 +52,13 @@ function _het_simulate!(ws, var_list::Vector{String})
         _optb(ws, "relative_irf", false) && push!(bad, "relative_irf=true (default: false)")
         level = Float64(_optf(ws, "impulse_responses.plot_threshold", 1e-10))
         level != 1e-10 && push!(bad, "irf_plot_threshold=$(_hsp("%g", level)) (default: 1e-10)")
-        isempty(bad) || merr("News shock simulation (shocks block with periods/values) is incompatible with stochastic IRF options.\n" *
+        isempty(bad) || _het_err("simulate:IncompatibleOptions", "News shock simulation (shocks block with periods/values) is incompatible with stochastic IRF options.\n" *
             "The following non-default options were detected:\n  - $(join(bad, "\n  - "))\nRemove these options or use a shocks block " *
             "without periods/values for stochastic simulation.")
         _het_news_shocks!(ws, vars, shocks)
         return nothing
     end
-    periods < 0 && merr("Option periods cannot be negative.")
+    periods < 0 && _het_err("simulate:NegativePeriods", "Option periods cannot be negative.")
     ws.oo_["irfs"] = _het_irfs(ws, vars, shocks)
     periods > 0 && _het_stochastic!(ws, vars, shocks)        # Dynare removes the other shocks from the random path (as Dynare in both modes)
     nothing
@@ -66,7 +69,7 @@ function _het_irfs(ws, var_list::Vector{String}, shocks::Vector{String})
     m, G = ws.model, _het_G(ws)
     exo, endo = m.exo_names, m.endo_names
     irf, T = Int(_optf(ws, "irf", 40)), _het_horizon(ws)
-    irf > T && merr("Requested irf=$irf exceeds Jacobian truncation horizon $T. Increase truncation_horizon in heterogeneity_solve or " *
+    irf > T && _het_err("simulate_irfs:HorizonTooLong", "Requested irf=$irf exceeds Jacobian truncation horizon $T. Increase truncation_horizon in heterogeneity_solve or " *
                     "reduce irf.")
     S = _het_matrix(get(ws.M_, "Sigma_e", m.Sigma_e))
     cs = isempty(S) ? S : get_lower_cholesky_covariance(S; add_tiny=Float64(_optf(ws, "add_tiny_number_to_cholesky", 1e-14)))
@@ -111,7 +114,7 @@ function _het_stochastic!(ws, var_list::Vector{String}, shocks::Vector{String})
     m, G = ws.model, _het_G(ws)
     exo, endo = m.exo_names, m.endo_names
     S = _het_matrix(get(ws.M_, "Sigma_e", m.Sigma_e))
-    isempty(S) && merr("M_.Sigma_e is empty. Declare shock variances in shocks block.")
+    isempty(S) && _het_err("simulate_stochastic_shocks:NoShockVariance", "M_.Sigma_e is empty. Declare shock variances in shocks block.")
     periods, T = Int(_optf(ws, "periods", 0)), _het_horizon(ws)
     on = Int[i for i in axes(S, 1) if S[i, i] != 0]
     n = periods + T - 1
@@ -129,7 +132,7 @@ function _het_stochastic!(ws, var_list::Vector{String}, shocks::Vector{String})
         fill!(path, 0.0)
         for s in shocks
             g = _het_response(G, v, s)
-            g === nothing && merr("No Jacobian found for variable \"$v\" and shock \"$s\". Run heterogeneity_solve first.")
+            g === nothing && _het_err("simulate_stochastic_shocks:NoJacobian", "No Jacobian found for variable \"$v\" and shock \"$s\". Run heterogeneity_solve first.")
             size(g, 1) < T && merr("index ($T,_): out of bound $(size(g, 1))")
             _het_convolve!(path, g[1:T, 1], e, findfirst(==(s), exo))
         end
@@ -188,14 +191,14 @@ function _het_news_shocks!(ws, var_list::Vector{String}, shocks::Vector{String})
     m, G = ws.model, _het_G(ws)
     X, lag, lead = _het_exo_path(ws)
     has(name) = any(st -> st isa AbstractDict && get(st, "statementName", "") == name, m.statements)
-    has("histval") && merr("histval not supported for news shock simulation. Simulation starts from steady state.")
-    has("endval") && merr("endval not supported for news shock simulation. Simulation starts from steady state.")
+    has("histval") && _het_err("simulate_news_shocks:HistvalNotSupported", "histval not supported for news shock simulation. Simulation starts from steady state.")
+    has("endval") && _het_err("simulate_news_shocks:EndvalNotSupported", "endval not supported for news shock simulation. Simulation starts from steady state.")
     has("initval_file") &&
-        merr("initval_series not supported for news shock simulation. Simulation starts from steady state.")
+        _het_err("simulate_news_shocks:InitvalSeriesNotSupported", "initval_series not supported for news shock simulation. Simulation starts from steady state.")
     ws.oo_["exo_simul"] = ret(X)                             # Dynare loses the last shock of a model with leads (as Dynare in both modes)
     periods, T = size(X, 1) - lag - lead, _het_horizon(ws)
-    periods <= 0 && merr("Invalid simulation horizon: periods must be positive.")
-    periods > T && merr("Simulation horizon periods=$periods exceeds Jacobian truncation horizon $T. Reduce periods or increase " *
+    periods <= 0 && _het_err("simulate_news_shocks:InvalidPeriods", "Invalid simulation horizon: periods must be positive.")
+    periods > T && _het_err("simulate_news_shocks:SequenceTooLong", "Simulation horizon periods=$periods exceeds Jacobian truncation horizon $T. Reduce periods or increase " *
                         "truncation_horizon in heterogeneity_solve.")
     exo, endo = m.exo_names, m.endo_names
     e = X[lag+1:lag+periods, :]
@@ -205,7 +208,7 @@ function _het_news_shocks!(ws, var_list::Vector{String}, shocks::Vector{String})
         dev = zeros(periods)
         for s in shocks
             g = _het_response(G, v, s)
-            g === nothing && merr("No Jacobian found for variable \"$v\" and shock \"$s\". Run heterogeneity_solve first.")
+            g === nothing && _het_err("simulate_news_shocks:NoJacobian", "No Jacobian found for variable \"$v\" and shock \"$s\". Run heterogeneity_solve first.")
             size(g, 1) >= periods && size(g, 2) >= periods || merr("index out of bound: the Jacobian is $(size(g, 1))x$(size(g, 2))")
             x = e[:, findfirst(==(s), exo)]
             gp = g[1:periods, 1:periods]
@@ -297,7 +300,7 @@ function _het_plot_simulation(ws, Y::Matrix{Float64}, var_list, title, suffix, c
     m = ws.model
     at = map(var_list) do v
         k = findfirst(==(v), m.endo_names)
-        k === nothing && merr("Variable \"$v\" not found in M_.endo_names.")
+        k === nothing && _het_err("plot_time_series:UnknownVariable", "Variable \"$v\" not found in M_.endo_names.")
         k
     end
     io = _het_loader(ws, suffix, "plot_time_series")

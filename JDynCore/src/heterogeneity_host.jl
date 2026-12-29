@@ -82,6 +82,16 @@ function _het_into_M!(M::MStruct, m::Model)
     nothing
 end
 
+"The fields of M_ that a model with heterogeneous agents has beside the usual ones, as MATLAB lines see them."
+const _HET_M_FIELDS = ("heterogeneity", "heterogeneity_aggregates", "equations_tags", "set_auxiliary_variables", "aux_vars", "lead_lag_incidence",
+                       "dynamic_g1_sparse_rowval", "dynamic_g1_sparse_colval")
+function _het_M(m::Model)
+    M = get!(() -> build_M(m), m.cache, :het_M)::MStruct
+    _het_elements(M["heterogeneity"])[1]["Sigma_e"] = ret(copy(m.cache[:het_Sigma_e]))
+    M
+end
+_het_M_fields(m::Model) = String[f for f in _HET_M_FIELDS if haskey(_het_M(m), f)]
+
 "`shocks(heterogeneity=...)`: the variances of the individual shocks, which no command of Dynare 7.2 reads."
 function _het_shocks!(m::Model, st)
     M = MStruct()

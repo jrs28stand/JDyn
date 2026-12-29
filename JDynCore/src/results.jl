@@ -91,7 +91,7 @@ function build_M(m::Model)
         haskey(info, k) && (M[k] = Float64(info[k]))
     end
     # lead_lag_incidence: (lags + 1 + leads) x endo_nbr, as in the MATLAB driver
-    lli = reduce(vcat, [reshape(Int.(r), 1, :) for r in info["lead_lag_incidence"]])
+    lli = isempty(info["lead_lag_incidence"]) ? zeros(Int, 0, 1) : reduce(vcat, [reshape(Int.(r), 1, :) for r in info["lead_lag_incidence"]])
     M.lead_lag_incidence = Matrix{Float64}(permutedims(lli))
     _, _, cnt = dr_ordering(m.lead_lag_incidence)
     M.nstatic = Float64(cnt.nstatic); M.npred = Float64(cnt.npred); M.nboth = Float64(cnt.nboth); M.nfwrd = Float64(cnt.nfwrd)
@@ -184,6 +184,11 @@ function _apply_options!(O::MStruct, st)
     pre = get(_OPTION_PREFIX, kind, "")
     for (k, v) in opts
         kind == "extended_path" && k == "periods" && continue          # the sample size of the call, not options_.periods
+        if kind == "heterogeneity_simulate" && k == "irf_shocks"        # a column cell of names, also for one shock
+            names = v isa AbstractDict ? v["symbol_list"] : v
+            _setpath!(O, "irf_shocks", _cellcol(names isa AbstractString ? [names] : String.(names)))
+            continue
+        end
         _setpath!(O, pre * String(k), _option_value(pre * String(k), v))
     end
     O

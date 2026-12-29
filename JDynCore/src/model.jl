@@ -702,7 +702,7 @@ function Model(json_dir::AbstractString; functions=Dict{String,Any}(), steady_st
     info = raw["model_info"]
     n = length(endo)
     lli_raw = info["lead_lag_incidence"]
-    lli = reduce(vcat, [reshape(Int.(r), 1, :) for r in lli_raw])
+    lli = isempty(lli_raw) ? zeros(Int, 0, 1) : reduce(vcat, [reshape(Int.(r), 1, :) for r in lli_raw])
     cols = Vector{Vector{Int}}()
     push!(cols, info["maximum_endo_lag"] > 0 ? lli[:, 1] : zeros(Int, n))
     push!(cols, lli[:, info["maximum_endo_lag"] > 0 ? 2 : 1])

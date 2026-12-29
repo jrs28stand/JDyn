@@ -558,8 +558,11 @@ function program(p::Parser)
     body = Any[]; funcs = Dict{String,Any}()
     while tk(p).k != :eof
         if is_kw(p, "function")
-            f = funcdef(p)
-            haskey(funcs, f.name) || (funcs[f.name] = f)
+            nested = FuncDef[]
+            f = funcdef(p, nested)
+            for g in [f; nested]
+                haskey(funcs, g.name) || (funcs[g.name] = g)
+            end
             continue
         end
         if is_kw(p, "end", "else", "elseif", "case", "otherwise", "catch")
@@ -924,7 +927,7 @@ function _check_lvalue(e)
         throw(ParseError("invalid target of an assignment"))
     end
 end
-function funcdef(p::Parser)
+function funcdef(p::Parser, nested=nothing)
     line0 = tk(p).line
     p.i += 1
     outs = String[]; ins = String[]
@@ -962,9 +965,19 @@ function funcdef(p::Parser)
         p.i += 1
     end
     body = Any[]
+    inner = Tuple{FuncDef,UnitRange{Int}}[]             # nested functions and the tokens they cover
+    start = p.i
+    stop = p.i
     while true
         t = tk(p)
-        (t.k == :eof || (t.k == :kw && t.v == "function")) && break
+        stop = p.i - 1
+        t.k == :eof && break
+        if t.k == :kw && t.v == "function"
+            (p.end_functions && nested !== nothing) || break
+            at = p.i
+            push!(inner, (funcdef(p, nested), at:p.i-1))
+            continue
+        end
         if t.k == :kw && t.v == "end"
             p.end_functions || throw(ParseError("unexpected 'end'"))
             p.i += 1
@@ -974,9 +987,47 @@ function funcdef(p::Parser)
         s = statement(p)
         s === nothing || push!(body, s)
     end
+    if !isempty(inner)
+        _check_nested(p, ins, outs, start:stop, inner)
+        append!(nested, first.(inner))
+    end
     fd = FuncDef(name, ins, outs, body, src(p, line0))
     fd.line = line0
     fd
+end
+
+"""
+A nested function (before the `end` of its parent) is run as a further function of the file, which is the same as long as it uses no
+variable of its parent; one that does is refused.
+"""
+function _check_nested(p::Parser, ins, outs, range, inner)
+    mine = union(Set{String}(ins), Set{String}(outs))
+    skip = reduce(union, (Set(r) for (_, r) in inner))
+    bracket = String[]
+    open_ = false
+    for i in range
+        i in skip && continue
+        t = p.toks[i]
+        nxt = p.toks[min(i + 1, length(p.toks))]
+        if t.k == :op && t.v == "["
+            empty!(bracket); open_ = true
+        elseif t.k == :op && t.v == "]"
+            open_ && nxt.k == :op && nxt.v == "=" && union!(mine, bracket)
+            open_ = false
+        elseif t.k == :id
+            open_ && push!(bracket, t.v)
+            nxt.k == :op && nxt.v == "=" && push!(mine, t.v)
+        end
+    end
+    for (g, r) in inner
+        own = union(Set{String}(g.ins), Set{String}(g.outs))
+        for i in r
+            t = p.toks[i]
+            t.k == :id && t.v in mine && !(t.v in own) && !(i > 1 && p.toks[i-1].k == :op && p.toks[i-1].v == ".") &&
+                throw(ParseError("the nested function $(g.name) uses the variable $(t.v) of the function around it: JDyn does not support " *
+                                 "nested functions that share variables; pass $(t.v) as an argument and end each function before the next one starts"))
+        end
+    end
 end
 
 "Parse MATLAB source; returns (statements, functions)."
