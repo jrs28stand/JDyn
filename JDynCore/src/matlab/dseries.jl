@@ -922,19 +922,31 @@ function _onesided_lambda(name, lambda)
     Float64(scalar(lambda))
 end
 _lambda_text(I, l) = l === nothing ? "[]" : _n2s(I, l)
-_inplace!("onesidedhptrend", function (I, o, lambda=nothing, init...)
-    isempty(init) || merr("Invalid call to onesidedhptrend_.  Correct usage is:\n\n -- onesidedhptrend_ (O, LAMBDA)")      # its third argument reaches a function without one
+# option 'hpfilter': the first state of the one-sided filter, (trend(t|t-1), trend(t-1)), from the two-sided trend h: (h1, 2 h1 - h2). Also h1 and h2
+function _onesided_start(o, lam)
+    nobs(o) >= 4 || _unsup("hp filter of fewer than four observations")
+    h = hp_trend(o.data, lam)[1:2, :]
+    vcat(h[1:1, :], 2 .* h[1:1, :] .- h[2:2, :]), h
+end
+_inplace!("onesidedhptrend", function (I, o, lambda=nothing, init=nothing)
     l = _onesided_lambda("onesidedhptrend", lambda)
+    lam = l === nothing ? 1600.0 : l
+    init === nothing || init == "hpfilter" || dserr("dseries::onesidedhpcycle: Unknown option!")                  # (onesidedhptrend.m's own message)
+    init !== nothing && dynare_bug("dseries-onesided-hp-parameter-stops", _ds_replicates(I) === true) &&           # its third argument reaches a function without one
+        merr("Invalid call to onesidedhptrend_.  Correct usage is:\n\n -- onesidedhptrend_ (O, LAMBDA)")
     nobs(o) >= 2 || merr("index (2,_): out of bound; value 2 out of bound 1")
-    o.data = one_sided_hp_filter(o.data, l === nothing ? 1600.0 : l)[1]
-    _setops!(o, s -> "onesidedhptrend($s, $(_lambda_text(I, l)))")
+    o.data = one_sided_hp_filter(o.data, lam, init === nothing ? nothing : _onesided_start(o, lam)[1])[1]
+    _setops!(o, s -> "onesidedhptrend($s, $(_lambda_text(I, l))$(init === nothing ? "" : ", 'hpfilter'"))")
 end)
 _inplace!("onesidedhpcycle", function (I, o, lambda=nothing, init=nothing)
     l = _onesided_lambda("onesidedhpcycle", lambda)
     lam = l === nothing ? 1600.0 : l
     init === nothing || init == "hpfilter" || dserr("dseries::onesidedhpcycle: Unknown option!")
-    init === nothing || nobs(o) >= 4 || _unsup("hp filter of fewer than four observations")
-    x0 = init === nothing ? nothing : hp_trend(o.data, lam)[1:2, :]
+    x0 = nothing
+    if init !== nothing
+        x0, h = _onesided_start(o, lam)
+        isequal(x0, h) || !dynare_bug("dseries-onesided-hp-start", _ds_replicates(I) === true) || (x0 = h)          # onesidedhpcycle.m: (h1, h2)
+    end
     x0 === nothing && nobs(o) < 2 && merr("index (2,_): out of bound; value 2 out of bound 1")
     o.data = one_sided_hp_filter(o.data, lam, x0)[2]
     _setops!(o, s -> "onesidedhpcycle($s, $(_lambda_text(I, l))$(init === nothing ? "" : ", 'hpfilter'"))")
@@ -976,8 +988,7 @@ dm!("dseries", "chain_") do I, a, nout; _chain!(a[1], a[2], "."); end
 dm!("dseries", "chain") do I, a, nout; _chain!(copy_ds(a[1]), a[2], ""); end
 "Reverse cumulation (rcumsum.m, rcumprod.m)."
 _rcum(f, x) = reverse(f(reverse(x; dims=1); dims=1); dims=1)
-# backcast_.m starts every variable from o.data(1), the first value of the first variable; kept as Dynare's in both modes (pydyn's key `backcast_first_value`: no ruling)
-function _backcast!(o::MDseries, p, diff=false)
+function _backcast!(I, o::MDseries, p, diff=false)
     _other_series(o, p, "backcast")
     o.dates.time[1] > p.dates.time[end] &&
         merr("The first period ($(_first_text(o))) in the first dseries object cannot be posterior to the last period ($(_last_text(o))) in the second object.\n ==> dseries objects have to overlap.")
@@ -986,7 +997,10 @@ function _backcast!(o::MDseries, p, diff=false)
     k = Int(o.dates.time[1] - p.dates.time[1]) + 1
     a, b = p.data[2:k, :], p.data[1:k-1, :]
     byd = truth(diff)
-    back = byd ? o.data[1] .- _rcum(cumsum, a .- b) : o.data[1] ./ _rcum(cumprod, a ./ b)
+    start = o.data[1:1, :]
+    # backcast_.m takes o.data(1), the first value of the first variable, for every variable
+    all(isequal(start[1]), start) || !dynare_bug("dseries-backcast-first-variable", _ds_replicates(I) === true) || fill!(start, start[1])
+    back = byd ? start .- _rcum(cumsum, a .- b) : start ./ _rcum(cumprod, a ./ b)
     o.data = vcat(back, o.data)
     o.dates = mkdates(dsfreq(o), p.dates.time[1] .+ (0:nobs(o)-1))
     names = p.name
@@ -995,8 +1009,8 @@ function _backcast!(o::MDseries, p, diff=false)
     end
     o
 end
-dm!("dseries", "backcast_") do I, a, nout; _backcast!(a[1], a[2:end]...); end
-dm!("dseries", "backcast") do I, a, nout; _backcast!(copy_ds(a[1]), a[2:end]...); end
+dm!("dseries", "backcast_") do I, a, nout; _backcast!(I, a[1], a[2:end]...); end
+dm!("dseries", "backcast") do I, a, nout; _backcast!(I, copy_ds(a[1]), a[2:end]...); end
 
 # ---------------------------------------------------------------------- extraction
 function _extract_names(o::MDseries, specs::Vector{String})
@@ -1190,7 +1204,37 @@ dm!("dseries", "subsample") do I, a, nout
 end
 dot!("dseries", "subsample", "extract")
 
-function ds_merge(o::MDseries, p::MDseries, legacy::Bool=false)
+"""
+Whether the bugs of Dynare's dseries functions are reproduced: `replicate_dynare_bugs` of the run or of `mrun`. `nothing` without an interpreter: JDyn's own calls,
+which are corrected without a word.
+"""
+_ds_replicates(I) = I === nothing ? nothing : I.host === nothing ? get(I.globals, "replicate_dynare_bugs", false) === true : _host_replicates(I)
+_same_tags(a, b) = length(a) == length(b) && all(((x, y),) -> isequal(x, y), zip(a, b))
+"""
+The tags of `merge(o, p)` over the variables of `o`, then of `p`, each tag by its name. merge.m takes the tag that each series holds at the place of the name in the
+sorted union of the names (bug `dseries-merge-tags`), or stops when there is none.
+"""
+function _merged_tags(o::MDseries, p::MDseries, replicate)
+    ot, pt = Dict(o.tags), Dict(p.tags)
+    out, theirs, stop = Pair{String,Vector{Any}}[], Pair{String,Vector{Any}}[], nothing
+    for (i, k) in enumerate(sort!(unique(vcat(first.(o.tags), first.(p.tags)))))
+        right = Any[vcat(get(() -> fill(nothing, vobs(o)), ot, k), get(() -> fill(nothing, vobs(p)), pt, k))...]
+        push!(out, k => right)
+        wrong = right
+        if haskey(ot, k) && haskey(pt, k)
+            if i <= length(o.tags) && i <= length(p.tags)
+                wrong = Any[vcat(last(o.tags[i]), last(p.tags[i]))...]
+            elseif stop === nothing
+                stop = "index ($i): out of bound; value $i out of bound $(i > length(o.tags) ? length(o.tags) : length(p.tags))"
+            end
+        end
+        push!(theirs, k => wrong)
+    end
+    (replicate === nothing || (stop === nothing && all(((a, b),) -> _same_tags(last(a), last(b)), zip(out, theirs)))) && return out
+    dynare_bug("dseries-merge-tags", replicate) || return out
+    stop === nothing ? theirs : merr(stop)
+end
+function ds_merge(o::MDseries, p::MDseries, legacy::Bool=false, replicate::Union{Nothing,Bool}=nothing)
     ds_isempty(o) && return p
     ds_isempty(p) && return o
     dsfreq(o) == dsfreq(p) || merr("dseries::merge: Cannot merge dseries objects (frequencies are different)!")
@@ -1206,17 +1250,8 @@ function ds_merge(o::MDseries, p::MDseries, legacy::Bool=false)
     q.name = qnames
     q.tex = vcat(o.tex, p.tex)[IBC]
     q.ops = vcat(o.ops, p.ops)[IBC]
-    otn, ptn = first.(o.tags), first.(p.tags)
-    alltn = sort!(unique(vcat(otn, ptn)))
-    for (i, tn) in enumerate(alltn)
-        # merge.m looks a tag up at its place in the sorted union of the names: another tag's values, or an error, unless both series have it there
-        tn in otn && tn in ptn && !(findfirst(==(tn), otn) == i && findfirst(==(tn), ptn) == i) &&
-            _unsup("merging two series whose tags of the same name were not created in the same, alphabetical order (Dynare's merge mixes the values of different tags, or stops)")
-    end
-    for tn in sort!(unique(vcat(otn, ptn)))
-        ov = get(Dict(o.tags), tn, fill(nothing, vobs(o)))
-        pv = get(Dict(p.tags), tn, fill(nothing, vobs(p)))
-        push!(q.tags, tn => Any[vcat(ov, pv)[IBC]...])
+    for (tn, v) in _merged_tags(o, p, replicate)
+        push!(q.tags, tn => v[IBC])
     end
     common = legacy ? String[] : sort!(intersect(o.name, p.name))
     first_o, first_p = o.dates.time[1], p.dates.time[1]
@@ -1258,11 +1293,11 @@ function ds_merge(o::MDseries, p::MDseries, legacy::Bool=false)
 end
 dm!("dseries", "merge") do I, a, nout
     (length(a) >= 2 && a[1] isa MDseries && a[2] isa MDseries) || merr("dseries::merge: Both inputs must be dseries objects!")
-    ds_merge(a[1], a[2], length(a) >= 3 && truth(a[3]))
+    ds_merge(a[1], a[2], length(a) >= 3 && truth(a[3]), _ds_replicates(I))
 end
 dot!("dseries", "merge")
 
-function _concat2(b::MDseries, c::MDseries)
+function _concat2(b::MDseries, c::MDseries, replicate)
     ds_isempty(b) && return c
     ds_isempty(c) && return b
     common = intersect(b.name, c.name)
@@ -1275,8 +1310,9 @@ function _concat2(b::MDseries, c::MDseries)
     btn, ctn = first.(b.tags), first.(c.tags)
     for tn in sort!(unique(vcat(btn, ctn)))
         if tn in btn && tn in ctn
-            bv = Dict(b.tags)[tn]
-            push!(a.tags, tn => Any[vcat(bv, bv)...])           # (sic: Dynare concatenates b's tags twice)
+            bv, cv = Dict(b.tags)[tn], Dict(c.tags)[tn]
+            _same_tags(bv, cv) || replicate === nothing || !dynare_bug("dseries-horzcat-tags", replicate) || (cv = bv)          # horzcat.m: the values of b twice
+            push!(a.tags, tn => Any[vcat(bv, cv)...])
         elseif tn in btn
             push!(a.tags, tn => Any[vcat(Dict(b.tags)[tn], fill(nothing, vobs(c)))...])
         else
@@ -1309,17 +1345,17 @@ function _concat2(b::MDseries, c::MDseries)
     end
     a
 end
-function ds_horzcat(args)
+function ds_horzcat(args, replicate::Union{Nothing,Bool}=nothing)
     all(x -> x isa MDseries, args) || merr("dseries::horzcat: all elements must be dseries objects")
     isempty(args) && return MDseries()
     length(args) == 1 && return args[1]
-    o = _concat2(copy_ds(args[1]), copy_ds(args[2]))
+    o = _concat2(copy_ds(args[1]), copy_ds(args[2]), replicate)
     for x in args[3:end]
-        o = _concat2(o, copy_ds(x))
+        o = _concat2(o, copy_ds(x), replicate)
     end
     o
 end
-dm!("dseries", "horzcat") do I, a, nout; ds_horzcat(a); end
+dm!("dseries", "horzcat") do I, a, nout; ds_horzcat(a, _ds_replicates(I)); end
 function ds_vertcat(args)
     all(x -> x isa MDseries, args) || merr("dseries::vertcat: all elements must be dseries objects")
     isempty(args) && return MDseries()
@@ -1498,10 +1534,7 @@ dm!("dseries", "insert") do I, a, nout
     for i in 1:n
         id = Int(ids[i]) + (i - 1)
         id <= vobs(o) + 1 || merr("dseries::insert: index out of bound")
-        # insert_object_in_a_one_dimensional_cell_array.m cannot append an empty entry: the history of a variable that no operation made, or a tag not set
-        id == vobs(o) + 1 && (isempty(p.ops[i]) || any(t -> !haskey(ptag, t.first) || ptag[t.first][i] === nothing, o.tags)) &&
-            merr("=: nonconformant arguments (op1 is $(id)x1, op2 is $(id - 1)x1): Dynare 7.2 cannot insert a variable after the last one unless it has an operation history " *
-                 "(and a value for every tag); use [a, b]")
+        # (after the last variable Dynare stops when the new one has no operation history or an unset tag: DYNARE_STOPS, `dseries-insert-at-end-stops`)
         for t in o.tags
             insert!(t.second, id, haskey(ptag, t.first) ? ptag[t.first][i] : nothing)
         end

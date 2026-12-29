@@ -520,8 +520,8 @@ function _cat_parts(parts, dim, what)
     keep, cur === nothing ? (0, 0) : cur
 end
 
-function mhcat(vals)
-    any(v -> v isa MObject, vals) && return obj_cat(vals, 2)
+function mhcat(vals, I=nothing)
+    any(v -> v isa MObject, vals) && return obj_cat(vals, 2, I)
     any(v -> v isa CharMat, vals) && return _cm_cat(vals, 2)
     any(is_nd, vals) && return _nd_hvcat(vals, 2)
     any(v -> v isa MStruct || v isa SArray, vals) && !any(v -> v isa Cell, vals) && return _sa_cat(vals, 2)
