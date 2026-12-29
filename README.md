@@ -16,7 +16,7 @@ estimation (priors, Kalman likelihood, posterior mode with mode_compute 0, 3 (Oc
 against Dynare 7.2; the Kalman smoother and shock decompositions are not yet. See [docs/STATUS.md](docs/STATUS.md).
 
 Also ported from Dynare's toolboxes: Markov-switching SBVARs (`ms_estimation`, `ms_irf` ..., `sbvar`; [docs/MS_SBVAR.md](docs/MS_SBVAR.md);
-the `ms_*` commands need Dynare's C programs, built once with `JDynCore/deps/msbvar/build.sh`), Bayesian VARs a la Sims ([docs/BVAR.md](docs/BVAR.md)), heterogeneous-agent models (`heterogeneity_dimension`, `heterogeneity_compute_steady_state`,
+the `ms_*` commands run Dynare's C programs, downloaded when first needed on x86_64 Linux, elsewhere built once with `JDynCore/deps/msbvar/build.sh`), Bayesian VARs a la Sims ([docs/BVAR.md](docs/BVAR.md)), heterogeneous-agent models (`heterogeneity_dimension`, `heterogeneity_compute_steady_state`,
 `heterogeneity_solve`, `heterogeneity_simulate`; [docs/HETEROGENEITY.md](docs/HETEROGENEITY.md)), global sensitivity analysis with the
 `irf_calibration` / `moment_calibration` blocks ([docs/GSA.md](docs/GSA.md)), skewed shocks with the pruned skewed Kalman filter and smoother
 (`skew` in `shocks` and `estimated_params`, `kalman_algo=5`; [docs/SKEWED_SHOCKS.md](docs/SKEWED_SHOCKS.md)) and `stoch_simul(partial_information)`
@@ -2074,6 +2074,294 @@ Where Dynare 7.2 has what looks like a bug, JDyn gives the corrected result by d
 - **Dynare 7.2** (estimation/smc/hssmc.m, line 110 (`particles = particles(:,iresample)`)): in the last stage hssmc.m draws the particles again according to their weights, but leaves their log posteriors and log likelihoods in the old order. They reach the file of the particles, the draws' log posteriors and, with smc_posterior_mode_estimation, the choice of the mode.
 - **JDyn by default**: moves them with the particles.
 - **Evidence**: test/test_rulings_29dec_b.jl: the stored values are the log posterior and log likelihood at each particle; test/test_smc_samplers.jl: Dynare's file with replicate_dynare_bugs. Jacob's ruling, 29 December 2026.
+- **Switch**: `replicate_dynare_bugs=true` reproduces Dynare; `false` (the default) corrects it.
+
+<a id="dynare-bug-dime-missing-jacobian"></a>
+### `dime-missing-jacobian`: DIME: the Jacobian of the parameter transformation is missing, so the draws do not follow the posterior
+
+- **Dynare 7.2** (estimation/smc/dime.m (ptransform, the acceptance step, the ensemble weight)): dime.m moves the chains in a transformed parameter x (theta = lb + (ub-lb)/(1+exp(-x)) between two bounds, theta = lb + exp(x) above one) and accepts with the posterior density of theta alone. The density of x is that density times |d theta/d x|. Without the factor the draws of theta follow the posterior divided by (theta-lb)(ub-theta) (or by theta-lb) for each such parameter: they are pulled to the bounds, however long the chains.
+- **JDyn by default**: adds the log Jacobian to the acceptance ratio of both kinds of proposals and to the weight of the ensemble in the adaptive proposal. `oo_.lprob`, the stored log posteriors and the mode stay those of the posterior of the parameters.
+- **Evidence**: test/test_rulings_29dec_c.jl: a target with exact mean and variance, a posterior on a grid, and Metropolis-Hastings (720000 draws, beta, gamma, inverse gamma and normal priors): the corrected means are within 0.009 posterior standard deviations, Dynare's are off by up to 0.51. Jacob's ruling, 29 December 2026.
+- **Switch**: `replicate_dynare_bugs=true` reproduces Dynare; `false` (the default) corrects it.
+
+<a id="dynare-bug-dime-posterior-mean-divisor"></a>
+### `dime-posterior-mean-divisor`: DIME: posterior mean and variance divided by the number of parameters
+
+- **Dynare 7.2** (estimation/GetPosteriorMeanVariance.m (the isdime branch)): GetPosteriorMeanVariance.m turns the draws into parameters x draws and then divides by size(chains,1), the number of parameters: `oo_.posterior.metropolis.mean` and `.Variance` are too large by the factor draws/parameters. (`oo_.posterior_mean`, which the smoother and the forecast use, is right.)
+- **JDyn by default**: divides by the number of draws.
+- **Evidence**: test/test_rulings_29dec_c.jl: the mean and variance of the draws in the file; Dynare's numbers with replicate_dynare_bugs. Jacob's ruling, 29 December 2026.
+- **Switch**: `replicate_dynare_bugs=true` reproduces Dynare; `false` (the default) corrects it.
+
+<a id="dynare-bug-dime-initial-log-posterior"></a>
+### `dime-initial-log-posterior`: DIME: the chains start with the log likelihood as their log posterior
+
+- **Dynare 7.2** (estimation/smc/dime.m, smc_samplers_initialization.m): dime.m takes the third output of smc_samplers_initialization.m, the log likelihood, for the log posterior of the first ensemble. The log prior is missing until a chain moves for the first time, which changes what is accepted, the weight of the first ensembles and possibly the mode.
+- **JDyn by default**: starts with log likelihood plus log prior.
+- **Evidence**: test/test_rulings_29dec_c.jl: a chain that has not moved holds the log posterior at its starting point; Dynare's chains bit for bit with replicate_dynare_bugs. Jacob's ruling, 29 December 2026.
+- **Switch**: `replicate_dynare_bugs=true` reproduces Dynare; `false` (the default) corrects it.
+
+<a id="dynare-bug-dime-logpost-index"></a>
+### `dime-logpost-index`: DIME: a draw used by the posterior analyses gets the log posterior of another draw
+
+- **Dynare 7.2** (estimation/get_posterior_subsample.m): get_posterior_subsample.m numbers the draws among the kept iterations and reads `posterior.lprobs(DrawNumbers)`, an index into all the iterations: each draw is stored with the log posterior of another one, mostly from the discarded iterations. The parameter draws are right.
+- **JDyn by default**: takes the draw's own log posterior.
+- **Evidence**: test/test_rulings_29dec_c.jl: the log posterior computed again at each draw; Dynare's index with replicate_dynare_bugs. Jacob's ruling, 29 December 2026.
+- **Switch**: `replicate_dynare_bugs=true` reproduces Dynare; `false` (the default) corrects it.
+
+<a id="dynare-bug-dime-tune-one-more"></a>
+### `dime-tune-one-more`: DIME keeps one iteration more than `tune`
+
+- **Dynare 7.2** (estimation/GetAllPosteriorDraws.m, GetPosteriorMeanVariance.m, get_posterior_subsample.m, smc/trace_plot_dime.m): GetAllPosteriorDraws.m and the other readers take chains(end-tune:end,:,:), tune+1 iterations, and stop with an index error with tune = niter.
+- **JDyn by default**: keeps exactly the last `tune` iterations (all of them with tune = niter; a tune below 1 is refused).
+- **Evidence**: test/test_rulings_29dec_c.jl: sizes of the stored results in both settings. Jacob's ruling, 29 December 2026.
+- **Switch**: `replicate_dynare_bugs=true` reproduces Dynare; `false` (the default) corrects it.
+
+<a id="dynare-bug-online-pruning-states-stuck"></a>
+### `online-pruning-states-stuck`: Online sampler with pruning at order 2: the pruned states never move
+
+- **Dynare 7.2** (estimation/online/online_auxiliary_filter.m): online_auxiliary_filter.m computes the pruned states of the next period (`tmp_`) and never stores them: every period starts its second-order terms from the pruned states drawn before the first observation.
+- **JDyn by default**: moves them with their particle.
+- **Evidence**: test/test_rulings_29dec_c.jl: in a model whose rules at order 2 are exact with and without pruning, both give the same posterior means, and Dynare's differ; pydyn's particles in Octave mode. Jacob's ruling, 29 December 2026.
+- **Switch**: `replicate_dynare_bugs=true` reproduces Dynare; `false` (the default) corrects it.
+
+<a id="dynare-bug-online-resampling-threshold"></a>
+### `online-resampling-threshold`: Online sampler: the variance of the parameter step is frozen
+
+- **Dynare 7.2** (estimation/online/online_auxiliary_filter.m (`variance_update`)): online_auxiliary_filter.m stops computing the variance of the Liu and West kernel once the effective number of particles is below options_.particle.resampling.threshold times the number of periods. Liu and West (2001) compute it in every period: with a frozen variance the cloud of parameters settles at that variance and not at the posterior's.
+- **JDyn by default**: never freezes it. Nothing then keeps a cloud open that has collapsed: a run whose particles are down to a millionth of their first spread stops with advice (docs/ONLINE.md).
+- **Evidence**: test/test_rulings_29dec_c.jl: pydyn's particles in Octave mode; the variance is computed in every period, or no longer. Jacob's ruling, 29 December 2026.
+- **Switch**: `replicate_dynare_bugs=true` reproduces Dynare; `false` (the default) corrects it.
+
+<a id="dynare-bug-online-student-weights"></a>
+### `online-student-weights`: Online sampler: wrong Student weights in the first stage
+
+- **Dynare 7.2** (estimation/online/online_auxiliary_filter.m): `z = sum(PredictionError.*(H\PredictionError),1)` is already a squared distance, and the Student density with 3 degrees of freedom squares it again; it is also the density of one variable whatever the number of observed ones, with the measurement errors alone as scale.
+- **JDyn by default**: the weights of the corrected auxiliary particle filter (`particle-apf-student-weights`): the Student density in as many dimensions as there are observed variables, with scale ghu*Q*ghu' + H, in logarithms.
+- **Evidence**: test/test_rulings_29dec_c.jl: an AR(1) observed with noise, 40 periods, the posterior by numerical integration: with 3000 particles the root mean square errors of the two posterior means over 4 seeds are 0.12 and 0.14 posterior standard deviations, 0.80 and 0.64 with Dynare's weights. Jacob's ruling, 29 December 2026.
+- **Switch**: `replicate_dynare_bugs=true` reproduces Dynare; `false` (the default) corrects it.
+
+<a id="dynare-bug-online-percentile-index"></a>
+### `online-percentile-index`: Online sampler with second_resampling stops unless `particles` is a multiple of 40
+
+- **Dynare 7.2** (estimation/online/online_auxiliary_filter.m): the bounds are temp(0.025*N), temp(0.5*N) and temp(0.975*N) of the sorted particles: an index that is not an integer stops the run.
+- **JDyn by default**: takes the first order statistic at or above p*N; replicate_dynare_bugs stops as Dynare does.
+- **Evidence**: test/test_rulings_29dec_c.jl: the bounds against the share of the particles at or below them. Jacob's ruling, 29 December 2026.
+- **Switch**: `replicate_dynare_bugs=true` reproduces Dynare; `false` (the default) corrects it.
+
+<a id="dynare-bug-online-subplot-grid"></a>
+### `online-subplot-grid`: Online sampler: the figure of the trajectories stops the run with 3, 7, 8, 13, ... parameters
+
+- **Dynare 7.2** (estimation/online/online_auxiliary_filter.m): the grid is ceil(sqrt(n)) x floor(sqrt(n)) panels, too few for some n: `subplot` stops after the whole filter has run, also with `nograph`, which this figure ignores.
+- **JDyn by default**: adds columns; replicate_dynare_bugs stops as Dynare does, before the run.
+- **Evidence**: test/test_rulings_29dec_c.jl: the figure with 3 parameters. Jacob's ruling, 29 December 2026.
+- **Switch**: `replicate_dynare_bugs=true` reproduces Dynare; `false` (the default) corrects it.
+
+<a id="dynare-bug-ms-restrictions-variable-order"></a>
+### `ms-restrictions-variable-order`: svar_identification: the restrictions count the variables in another order than the data
+
+- **Dynare 7.2** (preprocessor/src/ComputingTasks.cc (SvarIdentificationStatement), ms-sbvar/identification/exclusions.m): the exclusions and restrictions number the variables in the order of the `var` statement, the data are in the order of `varobs`. With different orders the wrong coefficients are restricted (Dynare's own test_exclusions.mod, `var R Pie Y; varobs Y Pie R;`: "equation 1, Pie, Y" leaves out Pie and R and keeps Y).
+- **JDyn by default**: puts the columns of Qi and Ri into the order of the data.
+- **Evidence**: test/test_ms_sbvar.jl: the coefficients that are zero, and the estimate of the same model with both statements in one order. Jacob's ruling, 29 December 2026.
+- **Switch**: `replicate_dynare_bugs=true` reproduces Dynare; `false` (the default) corrects it.
+
+<a id="dynare-bug-ms-labels-variable-order"></a>
+### `ms-labels-variable-order`: Markov-switching VARs: the figures name the series in another order
+
+- **Dynare 7.2** (ms-sbvar/plot_ms_irf.m, plot_ms_forecast.m, plot_ms_variance_decomposition.m, plot_ms_variance_decomposition_error_bands.m): the series of ms_irf, ms_forecast and ms_variance_decomposition are in the order of `varobs`, their names are taken in the order of the `var` statement.
+- **JDyn by default**: names them in the order of the data.
+- **Evidence**: test/test_ms_sbvar.jl: the titles of the figures in both settings. Jacob's ruling, 29 December 2026.
+- **Switch**: `replicate_dynare_bugs=true` reproduces Dynare; `false` (the default) corrects it.
+
+<a id="dynare-bug-ms-mdd-negative"></a>
+### `ms-mdd-negative`: ms_compute_mdd reads a negative log density as -1
+
+- **Dynare 7.2** (ms-sbvar/ms_compute_mdd.m): the regular expression that reads the result file knows no minus sign: `oo_.ms.mueller_log_mdd` is -1 where the file says -7.16e+02.
+- **JDyn by default**: reads the number.
+- **Evidence**: test/test_ms_sbvar.jl: `oo_` against the program's file with data times 100. Jacob's ruling, 29 December 2026.
+- **Switch**: `replicate_dynare_bugs=true` reproduces Dynare; `false` (the default) corrects it.
+
+<a id="dynare-bug-ms-oo-replaced"></a>
+### `ms-oo-replaced`: Markov-switching VARs: every command replaces oo_.ms
+
+- **Dynare 7.2** (ms-sbvar/set_ms_estimation_file.m): set_ms_estimation_file.m loads A0, Aplus, Zeta and Q over the whole of `oo_.ms`: the log densities of ms_compute_mdd are gone after the next command, and `maxparams`, built two lines before, never arrives.
+- **JDyn by default**: keeps both. The warning comes only when a stored log density would be lost.
+- **Evidence**: test/test_ms_sbvar.jl: the fields after the next command in both settings. Jacob's ruling, 29 December 2026.
+- **Switch**: `replicate_dynare_bugs=true` reproduces Dynare; `false` (the default) corrects it.
+
+<a id="dynare-bug-ms-mean-center-ignored"></a>
+### `ms-mean-center-ignored`: ms_compute_mdd(use_mean_center) has no effect
+
+- **Dynare 7.2** (ms-sbvar/ms_compute_mdd.m, contrib/ms-sbvar/switch_dw/switching/dw_mdd_switch.c): the option is passed as `-use_mean`; the C program knows `-mean`.
+- **JDyn by default**: passes `-mean`.
+- **Evidence**: test/test_ms_sbvar.jl: the density changes with the option; it does not with replicate_dynare_bugs. Jacob's ruling, 29 December 2026.
+- **Switch**: `replicate_dynare_bugs=true` reproduces Dynare; `false` (the default) corrects it.
+
+<a id="dynare-bug-ms-simulation-tag-ignored"></a>
+### `ms-simulation-tag-ignored`: simulation_file_tag is ignored
+
+- **Dynare 7.2** (ms-sbvar/ms_irf.m, ms_forecast.m, ms_variance_decomposition.m): ms_irf, ms_forecast and ms_variance_decomposition with parameter_uncertainty check that the file of `simulation_file_tag` is there, and the program then reads the draws of `file_tag`.
+- **JDyn by default**: uses the draws asked for.
+- **Evidence**: test/test_ms_sbvar.jl: responses from two files of draws. Jacob's ruling, 29 December 2026.
+- **Switch**: `replicate_dynare_bugs=true` reproduces Dynare; `false` (the default) corrects it.
+
+<a id="dynare-bug-ms-mdd-output-tag"></a>
+### `ms-mdd-output-tag`: ms_compute_mdd(output_file_tag) writes under another tag
+
+- **Dynare 7.2** (ms-sbvar/ms_compute_mdd.m): the program writes under the simulation tag, over that run's file, and `oo_` gets nothing.
+- **JDyn by default**: writes under the output tag and stores the densities.
+- **Evidence**: test/test_ms_sbvar.jl: the files and `oo_` in both settings. Jacob's ruling, 29 December 2026.
+- **Switch**: `replicate_dynare_bugs=true` reproduces Dynare; `false` (the default) corrects it.
+
+<a id="dynare-bug-ms-forecast-data-rows"></a>
+### `ms-forecast-data-rows`: ms_forecast(data_obs_nbr): percentiles cut at the wrong rows
+
+- **Dynare 7.2** (ms-sbvar/ms_forecast.m, reshape_ascii_forecast_data.m): the program writes the rows of the data as well as those of the forecast; the m-file cuts the percentiles without counting them, so forecast.mat and the figure mix percentiles (horizon 3, 2 data rows: row 1 of the second percentile is row 4 of the first).
+- **JDyn by default**: cuts after data and horizon.
+- **Evidence**: test/test_ms_sbvar.jl: the blocks of the program's file: the percentiles of the data rows are the data. Jacob's ruling, 29 December 2026.
+- **Switch**: `replicate_dynare_bugs=true` reproduces Dynare; `false` (the default) corrects it.
+
+<a id="dynare-bug-ms-seed-zero"></a>
+### `ms-seed-zero`: Markov-switching VARs without set_dynare_seed: a random seed
+
+- **Dynare 7.2** (ms-sbvar/ms_estimation.m and the other commands (`-seed`), contrib/ms-sbvar/utilities_dw/stat/dw_rand.cc): Dynare's default seed 0 means "seed at random" in the C programs: two runs of one file give other results.
+- **JDyn by default**: passes 5489, the default of std::mt19937.
+- **Evidence**: test/test_ms_sbvar.jl: two runs agree. Jacob's ruling, 29 December 2026.
+- **Switch**: `replicate_dynare_bugs=true` reproduces Dynare; `false` (the default) corrects it.
+
+<a id="dynare-bug-ms-regime-figures-overwritten"></a>
+### `ms-regime-figures-overwritten`: Markov-switching VARs: the figures of all regimes have one file name
+
+- **Dynare 7.2** (ms-sbvar/plot_ms_forecast.m, plot_ms_variance_decomposition.m): with `regimes` the forecast and variance decomposition figures of the regimes overwrite each other: only the last stays.
+- **JDyn by default**: adds -regime-<k> to the file name.
+- **Evidence**: test/test_ms_sbvar.jl: the files written in both settings. Jacob's ruling, 29 December 2026.
+- **Switch**: `replicate_dynare_bugs=true` reproduces Dynare; `false` (the default) corrects it.
+
+<a id="dynare-bug-ms-forecast-figure-switch"></a>
+### `ms-forecast-figure-switch`: sbvar(indxgforehat) is not read
+
+- **Dynare 7.2** (ms-sbvar/msstart2.m, preprocessor/src/DynareBison.yy): the option (the manual's `indxgforhat` is a syntax error) is stored as `options_.ms.indxgforehat`, the m-files read `options_.ms.indxgforhat`: the figure is drawn whatever the option says.
+- **JDyn by default**: follows the option.
+- **Evidence**: test/test_ms_sbvar.jl: the figures drawn in both settings. Jacob's ruling, 29 December 2026.
+- **Switch**: `replicate_dynare_bugs=true` reproduces Dynare; `false` (the default) corrects it.
+
+<a id="dynare-bug-ms-tex-begin-figure"></a>
+### `ms-tex-begin-figure`: Markov-switching VARs: .tex files without \begin{figure}
+
+- **Dynare 7.2** (ms-sbvar/dyn_save_graph.m): the files have `\end{figure}` only, and LaTeX stops on them.
+- **JDyn by default**: writes both.
+- **Evidence**: test/test_ms_sbvar.jl: the files in both settings. Jacob's ruling, 29 December 2026.
+- **Switch**: `replicate_dynare_bugs=true` reproduces Dynare; `false` (the default) corrects it.
+
+<a id="dynare-bug-ms-irf-variable-list"></a>
+### `ms-irf-variable-list`: ms_irf with a list of variables stops
+
+- **Dynare 7.2** (ms-sbvar/plot_ms_irf.m, ms_irf.m): plot_ms_irf.m uses `var_list`, which does not exist there.
+- **JDyn by default**: shows the variables named; replicate_dynare_bugs stops as Dynare does.
+- **Evidence**: test/test_ms_sbvar.jl: both settings. Jacob's ruling, 29 December 2026.
+- **Switch**: `replicate_dynare_bugs=true` reproduces Dynare; `false` (the default) corrects it.
+
+<a id="dynare-bug-ms-check-with-cholesky"></a>
+### `ms-check-with-cholesky`: svar_global_identification_check stops after a Cholesky identification
+
+- **Dynare 7.2** (ms-sbvar/svar_global_identification_check.m): with upper_cholesky or lower_cholesky it reads the exclusions, which are not there, and stops with "matrix cannot be indexed with {".
+- **JDyn by default**: says that the model is identified; replicate_dynare_bugs stops as Dynare does.
+- **Evidence**: test/test_ms_sbvar.jl: both settings. Jacob's ruling, 29 December 2026.
+- **Switch**: `replicate_dynare_bugs=true` reproduces Dynare; `false` (the default) corrects it.
+
+<a id="dynare-bug-ms-transition-restrictions"></a>
+### `ms-transition-restrictions`: markov_switching(restrictions=) never reaches the programs
+
+- **Dynare 7.2** (ms-sbvar/ms_write_markov_file.m): the restrictions on the transition probabilities are ignored. (Without restrictions a regime can only be followed by itself or by a neighbouring one, up and down with equal probabilities. This is deliberate, Sims, Waggoner and Zha, FRB Atlanta WP 2006-22, equation 2, and stays in both settings, with a note for three regimes or more.)
+- **JDyn by default**: uses the restrictions. The transitions not named are free, and the prior of staying is set for the number of moves left, so that the declared duration stays its prior mean. The programs can fix a probability at 0 or 1 only: others are refused. `options_.ms.ms_chain(1).restrictions = {};` after markov_switching gives a free matrix without restrictions.
+- **Evidence**: test/test_ms_sbvar.jl: the transition matrices of the programs against the restrictions and the prior means. Jacob's ruling, 29 December 2026.
+- **Switch**: `replicate_dynare_bugs=true` reproduces Dynare; `false` (the default) corrects it.
+
+<a id="dynare-bug-ms-variance-colours"></a>
+### `ms-variance-colours`: ms_variance_decomposition(no_error_bands) stops with more than eight variables
+
+- **Dynare 7.2** (ms-sbvar/plot_ms_variance_decomposition.m): plot_ms_variance_decomposition.m has eight colours and stops at the ninth variable.
+- **JDyn by default**: has more colours; replicate_dynare_bugs stops as Dynare does.
+- **Evidence**: test/test_ms_sbvar.jl: figures of 8, 9 and 30 variables. Jacob's ruling, 29 December 2026.
+- **Switch**: `replicate_dynare_bugs=true` reproduces Dynare; `false` (the default) corrects it.
+
+<a id="dynare-bug-het-irf-correlated-shocks"></a>
+### `het-irf-correlated-shocks`: Heterogeneous agents: responses to correlated shocks leave out the correlation
+
+- **Dynare 7.2** (+heterogeneity/simulate_irfs.m): simulate_irfs.m gives the shock the size cs(i,i) of the diagonal of the Cholesky factor cs of the covariance matrix and leaves all other shocks at zero: the first shock does not carry over to the others, and later ones are too small (13 % with a correlation of 0.5).
+- **JDyn by default**: as stoch_simul: the whole column cs(:,i); with relative_irf that column over cs(i,i), times 100. `options_.irf_shock_alone = true;` (JDyn's and pydyn's own, off by default) gives each shock alone at its full standard deviation, whatever the order of declaration.
+- **Evidence**: test/test_heterogeneity.jl: the responses computed by hand from `dr.G` and the covariance matrix; the order of declaration does not matter with irf_shock_alone. Jacob's ruling, 29 December 2026.
+- **Switch**: `replicate_dynare_bugs=true` reproduces Dynare; `false` (the default) corrects it.
+
+<a id="dynare-bug-het-news-last-shock-lost"></a>
+### `het-news-last-shock-lost`: Heterogeneous agents: a known sequence of shocks loses its last period
+
+- **Dynare 7.2** (+heterogeneity/simulate_news_shocks.m): in a model with a lead simulate_news_shocks.m has no rows for the leads after the last shock: the path is one period short, and a single shock in period 1 stops with "Invalid simulation horizon".
+- **JDyn by default**: adds the rows.
+- **Evidence**: test/test_heterogeneity.jl: the path against `dr.G` times the shocks. Jacob's ruling, 29 December 2026.
+- **Switch**: `replicate_dynare_bugs=true` reproduces Dynare; `false` (the default) corrects it.
+
+<a id="dynare-bug-het-irf-shocks-in-simulation"></a>
+### `het-irf-shocks-in-simulation`: Heterogeneous agents: irf_shocks also removes shocks from the random simulation
+
+- **Dynare 7.2** (+heterogeneity/simulate.m): irf_shocks chooses the responses to compute; simulate.m hands the same list to the stochastic simulation, which then leaves out the other shocks.
+- **JDyn by default**: simulates with all shocks.
+- **Evidence**: test/test_heterogeneity.jl: the path with irf_shocks equals the path without it. Jacob's ruling, 29 December 2026.
+- **Switch**: `replicate_dynare_bugs=true` reproduces Dynare; `false` (the default) corrects it.
+
+<a id="dynare-bug-het-top-of-grid-derivative"></a>
+### `het-top-of-grid-derivative`: Heterogeneous agents: no derivative where a choice is at the last grid point
+
+- **Dynare 7.2** (mex/sources/heterogeneity (compute_expected_dx, compute_curlyDs)): with two states or more, compute_expected_dx and compute_curlyDs give zero for the slope with respect to a state whose choice is exactly at the last point of its grid; with one state, and in the time iteration, the slope is there.
+- **JDyn by default**: computes it.
+- **Evidence**: test/test_heterogeneity.jl: differences of the interpolated function just below the last point; Dynare's zero with replicate_dynare_bugs. Jacob's ruling, 29 December 2026.
+- **Switch**: `replicate_dynare_bugs=true` reproduces Dynare; `false` (the default) corrects it.
+
+<a id="dynare-bug-het-dr-j-overwritten"></a>
+### `het-dr-j-overwritten`: Heterogeneous agents: oo_.heterogeneity.dr.J is incomplete
+
+- **Dynare 7.2** (+heterogeneity/solve.m): solve.m overwrites the entry of a variable that appears in an equation with several dates, and files the auxiliary equations under the last equation of the model.
+- **JDyn by default**: stores every date, and the auxiliary equations under their own names. No code of Dynare or JDyn reads the field: the warning comes when MATLAB lines of the .mod file read it.
+- **Evidence**: test/test_heterogeneity.jl: the entries of an equation with three dates. Jacob's ruling, 29 December 2026.
+- **Switch**: `replicate_dynare_bugs=true` reproduces Dynare; `false` (the default) corrects it.
+
+<a id="dynare-bug-het-time-iteration-unconverged"></a>
+### `het-time-iteration-unconverged`: Heterogeneous agents: policies that have not converged are accepted
+
+- **Dynare 7.2** (+heterogeneity/compute_steady_state.m): compute_steady_state.m goes on with the policies when the time iteration reaches its iteration limit, and its report shows memory that was never set.
+- **JDyn by default**: stops and says so.
+- **Evidence**: test/test_heterogeneity.jl: both settings. Jacob's ruling, 29 December 2026.
+- **Switch**: `replicate_dynare_bugs=true` reproduces Dynare; `false` (the default) corrects it.
+
+<a id="dynare-bug-het-nan-residuals-pass"></a>
+### `het-nan-residuals-pass`: Heterogeneous agents: NaN residuals pass the check of the steady state
+
+- **Dynare 7.2** (+heterogeneity/load_steady_state.m, compute_steady_state.m): the comparison of the residuals with tolf is false for NaN. Dynare's own test ks_commands never sets its parameters, and all its responses are NaN.
+- **JDyn by default**: stops and names the equations.
+- **Evidence**: test/test_heterogeneity.jl: both settings. Jacob's ruling, 29 December 2026.
+- **Switch**: `replicate_dynare_bugs=true` reproduces Dynare; `false` (the default) corrects it.
+
+<a id="dynare-bug-het-lagged-input-stops"></a>
+### `het-lagged-input-stops`: Heterogeneous agents: a lag in the agents' equations only
+
+- **Dynare 7.2** (+heterogeneity/solve.m): solve.m stops with an index error when an aggregate variable has a lag in the agents' equations and in no aggregate equation.
+- **JDyn by default**: solves the model; replicate_dynare_bugs stops as Dynare does.
+- **Evidence**: test/test_heterogeneity.jl: the responses equal those of the model with an auxiliary variable, which Dynare solves. Jacob's ruling, 29 December 2026.
+- **Switch**: `replicate_dynare_bugs=true` reproduces Dynare; `false` (the default) corrects it.
+
+<a id="dynare-bug-het-steady-state-operator"></a>
+### `het-steady-state-operator`: Heterogeneous agents: STEADY_STATE() stops
+
+- **Dynare 7.2** (+heterogeneity/load_steady_state.m): load_steady_state.m evaluates the equations with an empty steady state.
+- **JDyn by default**: runs; replicate_dynare_bugs stops as Dynare does.
+- **Evidence**: test/test_heterogeneity.jl: the responses equal those of the model with a parameter in place of the steady state. Jacob's ruling, 29 December 2026.
+- **Switch**: `replicate_dynare_bugs=true` reproduces Dynare; `false` (the default) corrects it.
+
+<a id="dynare-bug-het-d-grid-row"></a>
+### `het-d-grid-row`: Heterogeneous agents: grids given as rows
+
+- **Dynare 7.2** (+heterogeneity/check_steady_state_input.m): a grid taken from pol.grids for the distribution stays a row, and a later product stops with "nonconformant arguments".
+- **JDyn by default**: takes it as a column; replicate_dynare_bugs stops as Dynare does.
+- **Evidence**: test/test_heterogeneity.jl: the results equal those with columns. Jacob's ruling, 29 December 2026.
 - **Switch**: `replicate_dynare_bugs=true` reproduces Dynare; `false` (the default) corrects it.
 
 <a id="dynare-bug-occbin-k-step-variance-regimes"></a>

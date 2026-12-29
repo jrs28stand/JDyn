@@ -5,10 +5,8 @@
 # An ensemble of `nchain` chains moves by differential-evolution steps (the difference of two chains of the other half of the ensemble) and, with
 # probability `aimh_prob`, by independent Metropolis-Hastings draws from a Student distribution fitted to the ensemble's history. docs/DIME.md.
 #
-# Kept as in Dynare 7.2 in both modes, because no ruling has been given (pydyn's keys in brackets): the chains start with their log likelihood as
-# the log posterior [dime_initial_lprob]; tune+1 iterations are kept, and tune = niter stops [dime_tune_off_by_one]; GetPosteriorMeanVariance.m
-# divides by the number of parameters [dime_posterior_mean_divisor]; get_posterior_subsample.m reads lprobs at an index that counts the
-# kept iterations only [dime_logpost_index].
+# Dynare's faults corrected here (src/dynare_bugs.jl): dime-missing-jacobian, dime-initial-log-posterior, dime-tune-one-more, dime-posterior-mean-divisor,
+# dime-logpost-index (src/posterior.jl).
 
 """
 Result of the DIME sampler: `chains` (iterations x chains x parameters) and `lprobs` (iterations x chains) as in Dynare's `<dname>/dime/chains.mat`,
@@ -26,9 +24,10 @@ struct DIMEResult
     log_prior0::Vector{Float64}
     log_likelihood0::Vector{Float64}
     rng::Any                           # the generator after the last iteration
+    replicate::Bool                    # Dynare's faults reproduced
 end
 
-"`reshape(chains(end-tune:end,:,:), [], npar)`: draws x parameters, the iterations running fastest."
+"The kept iterations of all chains: draws x parameters, the iterations running fastest."
 kept_draws(r::DIMEResult) = reshape(r.chains[r.first:end, :, :], :, size(r.chains, 3))
 kept_log_posterior(r::DIMEResult) = vec(r.lprobs[r.first:end, :])
 
@@ -115,6 +114,27 @@ function _to_constrained(x::Matrix{Float64}, lb, ub)
     out
 end
 
+"""
+`log |d theta / d x|` of `_to_constrained` at each row of `x`. The chains move in `x`, so their target is the posterior density of `theta` times this factor;
+dime.m leaves it out (`dime-missing-jacobian`).
+"""
+function _log_jacobian(x::Matrix{Float64}, lb, ub)
+    out = zeros(size(x, 1))
+    for j in axes(x, 2)
+        lo, hi = lb[j], ub[j]
+        isinf(lo) && continue                                 # not transformed
+        for i in axes(x, 1)
+            if isinf(hi)
+                out[i] += x[i, j]
+            else                                              # the logistic density, without overflow at either end
+                a = abs(x[i, j])
+                out[i] += log(hi - lo) - a - 2 * log1p(exp(-a))
+            end
+        end
+    end
+    out
+end
+
 "Octave's `mean(x)` and `cov(x)` of the columns of `x`."
 function _column_mean_cov(x::Matrix{Float64})
     n = size(x, 1)
@@ -179,7 +199,10 @@ function _dime(est::Estimation, opts, seed::Int, kind::Symbol, initial, verbose:
     dft = Int(opts["df_proposal_dist"])
     nchain < 6 && throw(EstimationError("check_posterior_sampler_options:: DIME requires nchain to be at least 6 (got $nchain). The algorithm needs at least 2 chains per half-ensemble for differential evolution proposals."))
     tune > niter && throw(EstimationError("dime: number of ensemble iterations to keep (tune=$tune) exceeds number of iterations (niter=$niter)!"))
-    tune == niter && throw(EstimationError("dime: tune=$tune with niter=$niter: Dynare 7.2 keeps the iterations niter-tune to niter and stops with an index out of bound (GetAllPosteriorDraws.m); use tune < niter"))
+    rep = _est_flag(get(est.options, "replicate_dynare_bugs", false)) || _model_replicate_bugs(est.model)
+    one_more = dynare_bug("dime-tune-one-more", rep)
+    one_more && tune == niter && throw(EstimationError("dime: tune=$tune with niter=$niter: Dynare 7.2 keeps the iterations niter-tune to niter and stops with an index out of bound (GetAllPosteriorDraws.m); use tune < niter"))
+    one_more || tune >= 1 || throw(EstimationError("dime: tune=$tune: tune is the number of iterations to keep and has to be at least 1"))
     nchain == 6 && throw(EstimationError("dime: nchain=6: Dynare 7.2 stops (randi: require IMIN <= IMAX, dime.m draws an index among cursize-2 = 0); use nchain of 7 or more"))
     nchain < 2 * ndim && @warn "dime: nchain=$nchain is less than 2*ndim=$(2ndim). The ensemble covariance will be rank-deficient, which may slow convergence of the AIMH proposals. Recommended: nchain >= 5*ndim = $(5ndim)."
     mlb, mub = _smc_bounds(est)                                # mh_bounds: the priors' support (Dynare: and the bounds of estimated_params)
@@ -187,13 +210,16 @@ function _dime(est::Estimation, opts, seed::Int, kind::Symbol, initial, verbose:
     kernel = x -> Float64(log_posterior(est, x; bounds=(mlb, mub)))
     lb, ub = _dime_bounds(est.prior, mlb, mub)
     P0, lprior, ll = _smc_init(est, nchain, plb, pub, tempered, kind, seed, initial)
-    chains, lprobs = _dime_run!(kernel, r, _to_unconstrained(P0, lb, ub), copy(ll), lb, ub, g0, niter, dft, sigma, aimh, rho, verbose)
-    DIMEResult(DIME, chains, lprobs, tune, niter - tune, copy(est.names), P0, lprior, ll, r)
+    start = ll .+ lprior                                       # the log posterior, as at every later point
+    any(start .!= ll) && dynare_bug("dime-initial-log-posterior", rep) && (start = copy(ll))
+    jacobian = any(isfinite, lb) && !dynare_bug("dime-missing-jacobian", rep)
+    chains, lprobs = _dime_run!(kernel, r, _to_unconstrained(P0, lb, ub), start, lb, ub, g0, niter, dft, sigma, aimh, rho, jacobian, verbose)
+    DIMEResult(DIME, chains, lprobs, tune, niter - tune + !one_more, copy(est.names), P0, lprior, ll, r, rep)
 end
 
-function _dime_run!(kernel::F, r, x::Matrix{Float64}, lprob::Vector{Float64}, lb, ub, g0, niter, dft, sigma, aimh, rho, verbose) where {F}
+function _dime_run!(kernel::F, r, x::Matrix{Float64}, lprob::Vector{Float64}, lb, ub, g0, niter, dft, sigma, aimh, rho, jacobian::Bool, verbose) where {F}
     nchain, ndim = size(x)
-    ex = octave_exact()
+    ljx = jacobian ? _log_jacobian(x, lb, ub) : zeros(nchain)          # the log Jacobian at the current points
     chains = zeros(niter, nchain, ndim)
     lprobs = zeros(niter, nchain)
     prop_cov = Matrix{Float64}(I, ndim, ndim)
@@ -232,20 +258,24 @@ function _dime_run!(kernel::F, r, x::Matrix{Float64}, lprob::Vector{Float64}, lb
                 factors[xch] = _glog.(old) .- _glog.(new)
             end
             newlp = _dime_log_posteriors(kernel, _to_constrained(q, lb, ub))
+            ljq = jacobian ? _log_jacobian(q, lb, ub) : zeros(cur)
             u = _urand(r, cur)
             for a in 1:cur
                 k = idcur[a]
-                if factors[a] + newlp[a] - lprob[k] > _glog(u[a])
+                diff = factors[a] + newlp[a] - lprob[k]
+                jacobian && (diff += ljq[a] - ljx[k])
+                if diff > _glog(u[a])
                     naccepted += 1
                     x[k, :] = @view q[a, :]
                     lprob[k] = newlp[a]
+                    ljx[k] = ljq[a]
                 end
             end
         end
         chains[it, :, :] = _to_constrained(x, lb, ub)
         lprobs[it, :] = lprob
-        # the weight of the current ensemble, and the proposal distribution
-        lw = logsumexp(lprob) + _glog(Float64(naccepted)) - _glog(Float64(nchain))
+        # the weight of the current ensemble (the density of what is sampled, that of x), and the proposal distribution
+        lw = logsumexp(jacobian ? lprob .+ ljx : lprob) + _glog(Float64(naccepted)) - _glog(Float64(nchain))
         nmean, ncov = _column_mean_cov(x)
         new = logsumexp([cumlw, lw])
         a, b = _gexp(cumlw - new), _gexp(lw - new)
@@ -278,10 +308,11 @@ function posterior_mode_and_covariance(r::DIMEResult)
     r.chains[at[1], at[2], :], lp, _column_mean_cov(reshape(r.chains, :, size(r.chains, 3)))[2]
 end
 
-"`oo_.posterior.metropolis.{mean, Variance}` (GetPosteriorMeanVariance.m, which divides by the number of parameters here)."
+"`oo_.posterior.metropolis.{mean, Variance}` (GetPosteriorMeanVariance.m, which divides by the number of parameters: `dime-posterior-mean-divisor`)."
 function _sampler_mean_variance(r::DIMEResult)
     X = permutedims(kept_draws(r))
-    _particle_mean_variance(X, size(X, 1))
+    wrong = size(X, 1) != size(X, 2) && dynare_bug("dime-posterior-mean-divisor", r.replicate)
+    _particle_mean_variance(X, size(X, wrong ? 1 : 2))
 end
 "`sum(X,2)/n` and `(X-mean)*(X-mean)'/n` for `X` parameters x draws."
 function _particle_mean_variance(X::Matrix{Float64}, n::Int)

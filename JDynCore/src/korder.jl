@@ -24,35 +24,36 @@ default_korder_library() = joinpath(dirname(@__DIR__), "deps", "korder", "libjdy
 
 const _ARTIFACTS_TOML = joinpath(dirname(@__DIR__), "Artifacts.toml")
 
-# The library is a lazy artifact: installing JDyn does not need it (order 1 works without it), the first use of order 2 or 3 downloads it.
-const _KORDER_DOWNLOAD = Ref{Union{Nothing,Bool}}(nothing)              # tried once per session
-const _KORDER_DOWNLOAD_ERROR = Ref("")
-function _download_korder_library()
-    _KORDER_DOWNLOAD[] === nothing || return _KORDER_DOWNLOAD[]
-    _KORDER_DOWNLOAD[] = try
-        @info "JDyn: downloading Dynare's k-order library (needed once, for approximation orders above 1)"
+# The library is a lazy artifact: installing JDyn does not need it (order 1 works without it), the first use of order 2 or 3 downloads it. The programs of the
+# Markov-switching VARs (artifact `msbvar`, src/ms_sbvar_files.jl) come the same way.
+const _ARTIFACT_DOWNLOADS = Dict{String,String}()                        # name => "" or what went wrong: each is tried once per session
+"Download the artifact `name` (`what` it is, for the message); true if it is there afterwards."
+function _download_artifact(name::String, what::String)
+    haskey(_ARTIFACT_DOWNLOADS, name) && return isempty(_ARTIFACT_DOWNLOADS[name])
+    _ARTIFACT_DOWNLOADS[name] = try
+        @info "JDyn: downloading $what"
         pkg = Base.require(Base.PkgId(Base.UUID("44cfe95a-1eb2-52ea-b672-e2afdf69b78f"), "Pkg"))
         try
-            Base.invokelatest(getproperty(getproperty(pkg, :Artifacts), :ensure_artifact_installed), "korder", _ARTIFACTS_TOML)
+            Base.invokelatest(getproperty(getproperty(pkg, :Artifacts), :ensure_artifact_installed), name, _ARTIFACTS_TOML)
         catch e
-            (e isa InterruptException || !Base.invokelatest(_git_korder_library, pkg)) && rethrow()
+            (e isa InterruptException || !Base.invokelatest(_git_artifact, pkg, name)) && rethrow()
         end
-        true
+        ""
     catch e
         e isa InterruptException && rethrow()
-        _KORDER_DOWNLOAD_ERROR[] = first(sprint(showerror, e), 300)
-        false
+        first(sprint(showerror, e), 300)
     end
+    isempty(_ARTIFACT_DOWNLOADS[name])
 end
 
 """
 The same file through git, for a clone of a private repository: its web address answers without a password only when the repository is public, but
 whoever has cloned it can fetch its `binaries` branch. The contents are checked against `Artifacts.toml` in the same way.
 """
-function _git_korder_library(pkg)
+function _git_artifact(pkg, name::String)
     root = dirname(dirname(_ARTIFACTS_TOML))
     ispath(joinpath(root, ".git")) && Sys.which("git") !== nothing || return false
-    meta = Artifacts.artifact_meta("korder", _ARTIFACTS_TOML)
+    meta = Artifacts.artifact_meta(name, _ARTIFACTS_TOML)
     dl = first(meta["download"])
     file = basename(dl["url"])
     env = merge(Dict{String,String}(ENV), Dict("GIT_TERMINAL_PROMPT" => "0"))
@@ -68,17 +69,22 @@ function _git_korder_library(pkg)
     end
 end
 
-"""
-Path of the prebuilt k-order library (artifact `korder` in `Artifacts.toml`; x86_64 Linux and Windows), downloaded when it is first asked
-for, or `nothing` if there is no build for this platform or the download failed.
-"""
-function artifact_korder_library()
+"The folder of the artifact `name`, downloaded when it is first asked for, or `nothing` if there is no build for this platform or the download failed."
+function _artifact_folder(name::String, what::String)
     isfile(_ARTIFACTS_TOML) || return nothing
-    meta = Artifacts.artifact_meta("korder", _ARTIFACTS_TOML)
+    meta = Artifacts.artifact_meta(name, _ARTIFACTS_TOML)
     meta === nothing && return nothing
     h = Base.SHA1(meta["git-tree-sha1"])
-    Artifacts.artifact_exists(h) || _download_korder_library() || return nothing
-    joinpath(Artifacts.artifact_path(h), "libjdyn_korder." * Libdl.dlext)
+    Artifacts.artifact_exists(h) || _download_artifact(name, what) || return nothing
+    Artifacts.artifact_path(h)
+end
+
+_download_failure(name) = isempty(get(_ARTIFACT_DOWNLOADS, name, "")) ? "" : " (the download failed: $(_ARTIFACT_DOWNLOADS[name]))"
+
+"Path of the prebuilt k-order library (artifact `korder` in `Artifacts.toml`; x86_64 Linux and Windows), or `nothing`."
+function artifact_korder_library()
+    d = _artifact_folder("korder", "Dynare's k-order library (needed once, for approximation orders above 1)")
+    d === nothing ? nothing : joinpath(d, "libjdyn_korder." * Libdl.dlext)
 end
 
 # On Windows, load the BLAS/runtime DLLs that sit beside the library first, so the loader finds them by name.
@@ -129,7 +135,7 @@ function korder_library(path=nothing)
         art === nothing || (push!(cands, art); open_(art) && return _korder_path[])
         throw(KOrderError("Dynare's k-order library was not found (looked for $(join(cands, ", "))).$failed JDyn ships a " *
                           "prebuilt one for x86_64 Linux (glibc >= 2.38) and Windows, downloaded when it is first needed" *
-                          (isempty(_KORDER_DOWNLOAD_ERROR[]) ? "" : " (the download failed: $(_KORDER_DOWNLOAD_ERROR[]))") * "; otherwise build " *
+                          _download_failure("korder") * "; otherwise build " *
                           "it with `deps/korder/build.sh /path/to/dynare-7.2` (needs g++ >= 13, BLAS and LAPACK; " *
                           "`build_windows.sh` on Windows) or set the environment variable JDYN_KORDER_LIB to the built library."))
     end

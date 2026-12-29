@@ -4,18 +4,21 @@
 # Needs gcc and g++ (C++20), BLAS and LAPACK and the Boost headers (boost/math; Debian, Ubuntu: libboost-dev).
 # The sources are Dynare 7.2's own (contrib/ms-sbvar, GPL-3.0-or-later; Waggoner, Zha, Sims, Karibzhanov), with Dynare's flags, unchanged
 # but for one memory error (see "edit" below). host.cc and stub/modify_for_mex.h stand in for the MEX gateway. Both programs are written
-# next to this script, where JDyn looks for them (or in the folder named by JDYN_MSBVAR_DIR).
+# next to this script, where JDyn looks for them (or in the folder named by JDYN_MSBVAR_DIR); JDYN_MSBVAR_OUT names another folder for them.
+# JDYN_MSBVAR_STATIC=1 makes the programs of the published file: linked statically, C library included, so that they run on every x86_64 Linux. It needs the
+# static libraries (Debian, Ubuntu: those in libc6-dev, libblas-dev, liblapack-dev and gfortran).
 set -e
 DYNARE=${1:-${JDYN_DYNARE_SRC:-/root/ref/dynare-7.2}}
 HERE=$(cd "$(dirname "$0")" && pwd)
 C="$DYNARE/contrib/ms-sbvar"; U="$C/utilities_dw"; W="$C/switch_dw/switching"; V="$C/switch_dw/state_space/sbvar"
 [ -f "$V/dw_sbvar_command_line.c" ] || { echo "$DYNARE holds no contrib/ms-sbvar: is it the Dynare 7.2 source tree?" >&2; exit 1; }
-CC=${CC:-gcc}; CXX=${CXX:-g++}; LIBS=${JDYN_BLAS_LIBS:--llapack -lblas}
+CC=${CC:-gcc}; CXX=${CXX:-g++}; LIBS=${JDYN_BLAS_LIBS:--llapack -lblas}; OUT=${JDYN_MSBVAR_OUT:-$HERE}; LINK=
+if [ -n "$JDYN_MSBVAR_STATIC" ]; then LINK="-static -s -Wl,--build-id=none"; LIBS="$LIBS -lgfortran -lquadmath"; fi
 if ! echo '#include <boost/math/distributions/chi_squared.hpp>' | $CXX -std=gnu++20 $CPPFLAGS -E -x c++ - > /dev/null 2>&1; then
   echo "the Boost headers (boost/math/distributions/chi_squared.hpp) were not found: install libboost-dev or boost-devel, or set CPPFLAGS=-I..." >&2
   exit 1
 fi
-OBJ="$HERE/build_msbvar"; rm -rf "$OBJ"; mkdir -p "$OBJ"
+OBJ="$OUT/build_msbvar"; rm -rf "$OBJ"; mkdir -p "$OBJ"
 INC="-I$HERE/stub -I$DYNARE/mex/sources -I$U/include -I$W -I$V"
 FLAGS="$CPPFLAGS -O3 -DOCTAVE_MEX_FILE -DSTRUCTURED_COLUMN_MAJOR -w $INC"
 COMMON="$U/arrays/dw_array.c $U/arrays/dw_matrix_array.c $U/ascii/dw_ascii.c $U/ascii/dw_parse_cmd.c $U/elliptical/dw_elliptical.c
@@ -37,7 +40,7 @@ LINE="$(printf '%s ' $LINE | sed "s#$V/sbvar_probabilities.c#$OBJ/sbvar_probabil
 for f in $COMMON $INIT $LINE; do $CC -std=gnu17 $FLAGS -c "$f" -o "$OBJ/$(basename "$f").o"; done
 $CXX -std=gnu++20 $FLAGS -c "$U/stat/dw_rand.cc" -o "$OBJ/dw_rand.cc.o"
 $CXX -std=gnu++20 $FLAGS -c "$HERE/host.cc" -o "$OBJ/host.cc.o"
-$CXX $(objects $COMMON $INIT) "$OBJ/dw_rand.cc.o" "$OBJ/host.cc.o" $LIBS -lm -o "$HERE/ms_sbvar_create_init_file"
-$CXX $(objects $COMMON $LINE) "$OBJ/dw_rand.cc.o" "$OBJ/host.cc.o" $LIBS -lm -o "$HERE/ms_sbvar_command_line"
-echo "built $HERE/ms_sbvar_create_init_file and $HERE/ms_sbvar_command_line"
+$CXX $LINK $(objects $COMMON $INIT) "$OBJ/dw_rand.cc.o" "$OBJ/host.cc.o" $LIBS -lm -o "$OUT/ms_sbvar_create_init_file"
+$CXX $LINK $(objects $COMMON $LINE) "$OBJ/dw_rand.cc.o" "$OBJ/host.cc.o" $LIBS -lm -o "$OUT/ms_sbvar_command_line"
+echo "built $OUT/ms_sbvar_create_init_file and $OUT/ms_sbvar_command_line"
 rm -rf "$OBJ"

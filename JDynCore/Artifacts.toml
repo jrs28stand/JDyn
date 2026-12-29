@@ -17,3 +17,14 @@ os = "linux"
     [[korder.download]]
     sha256 = "655506e99eb7527e63fe5dbaf0fada51fed64db36b07e4581aeed569beea10ba"
     url = "https://github.com/jrs28stand/JDyn/raw/binaries/korder-7.2-2-x86_64-linux-gnu.tar.gz"
+
+[[msbvar]]
+arch = "x86_64"
+git-tree-sha1 = "a0523b4ad3b9753f942786b0ca5f5d6f5e7e7e64"
+lazy = true
+libc = "glibc"
+os = "linux"
+
+    [[msbvar.download]]
+    sha256 = "6c120144a17e7bf0b7b4a9dddb35c603720ba812da00e9017d9bfbcf7473719d"
+    url = "https://github.com/jrs28stand/JDyn/raw/binaries/msbvar-7.2-1-x86_64-linux-gnu.tar.gz"

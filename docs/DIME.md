@@ -17,7 +17,7 @@ estimation(..., posterior_sampling_method='dime_mcmc', posterior_sampler_options
 |---|---|---|
 | `nchain` | 5 per estimated parameter | chains; at least 7 (see below) |
 | `niter` | 1500 | iterations |
-| `tune` | `ceil(50000/nchain)` | iterations kept from the end as the posterior sample |
+| `tune` | `ceil(50000/nchain)` | iterations kept from the end as the posterior sample (1 to `niter`) |
 | `aimh_prob` | 0.1 | probability of the independent proposal |
 | `sigma` | 1e-5 | size of the noise added to the difference step |
 | `gamma` | `2.38/sqrt(2 npar)` | length of the difference step |
@@ -48,15 +48,35 @@ X = JDyn.kept_draws(r)              # draws x parameters
 In Octave mode the chains, the log posteriors and the starting ensemble have Dynare's bits under Octave 8.4 (`test/test_smc_samplers.jl`). The starting ensemble draws
 from the priors. Octave does not seed its gamma generator, so with beta, gamma or inverse gamma priors two Dynare runs differ from each other; the test replays a recording.
 
-## Behaviour of Dynare that looks wrong (not yet ruled on)
+## Dynare bugs corrected
 
-JDyn does as Dynare in both modes. The keys are pydyn's.
+Each run that reaches one warns once; `replicate_dynare_bugs=true` gives Dynare's results.
 
-| Key | What Dynare 7.2 does |
+| Bug | What Dynare 7.2 does |
 |---|---|
-| `dime_initial_lprob` | The chains start with their log **likelihood** as the log posterior: the log prior is missing until the chain first moves |
-| `dime_tune_off_by_one` | `tune+1` iterations are kept; with `tune = niter` the run stops with an index error |
-| `dime_posterior_mean_divisor` | `oo_.posterior.metropolis.mean` and `.Variance` are divided by the number of parameters, not of draws |
-| `dime_logpost_index` | The log posterior attached to a subsampled draw is read at an index that counts only the kept iterations, in the array of all iterations |
+| [`dime-missing-jacobian`](../README.md#dynare-bug-dime-missing-jacobian) | The Jacobian of the parameter transformation is left out: the draws do not follow the posterior |
+| [`dime-initial-log-posterior`](../README.md#dynare-bug-dime-initial-log-posterior) | The chains start with their log **likelihood** as the log posterior: the log prior is missing until a chain first moves |
+| [`dime-tune-one-more`](../README.md#dynare-bug-dime-tune-one-more) | `tune+1` iterations are kept; with `tune = niter` the run stops with an index error. JDyn keeps exactly the last `tune` (at least 1) |
+| [`dime-posterior-mean-divisor`](../README.md#dynare-bug-dime-posterior-mean-divisor) | `oo_.posterior.metropolis.mean` and `.Variance` are divided by the number of parameters, not of draws |
+| [`dime-logpost-index`](../README.md#dynare-bug-dime-logpost-index) | A draw used by the posterior analyses gets the log posterior of another draw |
+
+### The Jacobian
+
+The chains move in transformed parameters `x`: `theta = lb + (ub-lb)/(1+exp(-x))` between two bounds, `theta = lb + exp(x)` above one. The density of `x` is the
+posterior of `theta` times `|d theta/d x|`. Dynare leaves out the second factor, so that its draws follow the posterior divided by `(theta-lb)(ub-theta)` (or
+`theta-lb`) for every such parameter: they are pulled to the bounds, and longer chains do not help. JDyn includes the factor in the acceptance ratio and in the
+weight of the ensemble in the adaptive proposal. What is stored (`oo_.lprob`, `lprobs`, the mode) is the log posterior of `theta`, as before.
+
+Checks of 29 December 2026 (`test/test_rulings_29dec_c.jl` repeats them with fewer draws):
+
+- Targets with known moments: with Beta(2,3) and Gamma(3) as target the draws have their means and variances; without the factor they have those of Beta(1,2) and
+  Gamma(2), as the formula says.
+- Dynare's small test model with four parameters (beta, gamma, inverse gamma and normal priors) against 720000 draws of random-walk Metropolis-Hastings: JDyn
+  (140000 draws, two seeds) is within 0.009 posterior standard deviations in every mean and within 1.5% in every standard deviation. Dynare's formula is off by
+  0.51 standard deviations in the mean of `rho` (0.30 for `kappa`, 0.19 for the shock's standard deviation) and gives `rho` a 16% smaller standard deviation.
+- With uniform priors and a posterior far from the bounds the two hardly differ.
+
+The bounds of the transformation are the prior's support, widened by 0.01 where the density does not vanish at the bound (as `dime.m` does); a draw outside the
+support has density zero.
 
 With `nchain = 6`, which Dynare's own check allows, the run stops in `randi` ("require IMIN <= IMAX"). JDyn stops too, before the first evaluation.

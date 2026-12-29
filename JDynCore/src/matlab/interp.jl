@@ -438,12 +438,23 @@ function getfield_(I::Interp, v, name)
             v._kind !== nothing && _has_field(v, name)
             merr("reference to non-existent field '$name'")
         end
-        return v[name]
+        x = v[name]
+        return x isa MStruct && x._kind !== nothing ? _read_marked(x) : x
     end
     v isa Tainted && arr(v)
     v isa SArray && merr(name in v.names ? "a comma-separated list (field '$name' of a struct array) cannot be used here" :
                          "invalid use of an undefined value: the struct array has no member '$name'")
     throw(Unsupported("field access '.$name' on a $(mclass(v)) value (objects and packages are not supported)", "function"))
+end
+"""
+A struct whose kind is `read:<id of a Dynare bug>` (with `:dynare` when it holds Dynare's values): the bug is reached when MATLAB lines read it. They get it
+without the mark.
+"""
+function _read_marked(x::MStruct)
+    startswith(x._kind, "read:") || return x
+    parts = split(x._kind, ':')
+    dynare_bug(parts[2], length(parts) > 2)
+    MStruct(x._keys, x._vals, nothing)
 end
 function field_base(I::Interp, b, sc)
     if b isa Id

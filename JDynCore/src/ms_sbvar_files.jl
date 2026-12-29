@@ -25,7 +25,8 @@ function _ms_restrict!(c::MsChain, rows)
     n = length(c.durations)
     out = [Set(1:n) for _ in 1:n]
     for (today, tomorrow, p) in rows
-        (1 <= today <= n && 1 <= tomorrow <= n) || _ms_err("markov_switching: restrictions name a regime that is not there")
+        (today in 1:n && tomorrow in 1:n) ||
+            _ms_err("markov_switching: restriction [$(_ms_fmt("%g", today)), $(_ms_fmt("%g", tomorrow)), $(_ms_fmt("%g", p))]: the regimes are numbered 1 to $n")
         if p == 1
             intersect!(out[Int(today)], (Int(tomorrow),))
         elseif p == 0
@@ -131,7 +132,10 @@ function _ms_markov_file(chains::Vector{MsChain}, nvar, nlags)
         alpha = ones(n, n)
         for (i, duration) in enumerate(chain.durations)
             p = 1 - 1 / duration
-            alpha[i, i] = p * (n - 1) / (1 - p)
+            # with fewer moves than n the prior mean of staying keeps the declared duration
+            t = chain.targets
+            moves = t !== nothing && i in t[i] && length(t[i]) > 1 ? length(t[i]) : n
+            alpha[i, i] = p * (moves - 1) / (1 - p)
             for v in view(alpha, i, :)
                 @printf(io, "%22.16f", v)
             end
@@ -171,20 +175,23 @@ end
 const _MS_INIT, _MS_COMMAND = "ms_sbvar_create_init_file", "ms_sbvar_command_line"
 
 """
-The path of one of Dynare's MS-SBVAR programs: the folder named by `JDYN_MSBVAR_DIR`, else `deps/msbvar` (built by
-`deps/msbvar/build.sh`).
+The path of one of Dynare's MS-SBVAR programs: in the folder named by `JDYN_MSBVAR_DIR`, else in `deps/msbvar` (built by `deps/msbvar/build.sh`), else in the
+lazy artifact `msbvar` (x86_64 Linux), which is downloaded when it is first needed.
 """
 function _ms_program(name)
     exe = Sys.iswindows() ? name * ".exe" : name
     places = String[]
     haskey(ENV, "JDYN_MSBVAR_DIR") && push!(places, ENV["JDYN_MSBVAR_DIR"])
     push!(places, joinpath(dirname(@__DIR__), "deps", "msbvar"))
+    usable(f) = isfile(f) && Sys.isexecutable(f)
     for p in places
-        f = joinpath(p, exe)
-        isfile(f) && Sys.isexecutable(f) && return f
+        usable(joinpath(p, exe)) && return joinpath(p, exe)
     end
-    _ms_err("the program $name was not found (looked in $(join(places, ", "))): the ms_* commands run Dynare's own C programs, which are " *
-            "built with JDynCore/deps/msbvar/build.sh <Dynare 7.2 source tree> (docs/MS_SBVAR.md; JDYN_MSBVAR_DIR names another folder)")
+    p = _artifact_folder("msbvar", "Dynare's programs for Markov-switching VARs (3 MB, needed once)")
+    p !== nothing && usable(joinpath(p, exe)) && return joinpath(p, exe)
+    _ms_err("the program $name was not found (looked in $(join(places, ", ")))$(_download_failure("msbvar")): the ms_* commands run Dynare's own C programs. " *
+            "There are ready ones for x86_64 Linux only; elsewhere they are built with JDynCore/deps/msbvar/build.sh <Dynare 7.2 source tree> " *
+            "(docs/MS_SBVAR.md; JDYN_MSBVAR_DIR names another folder)")
 end
 
 "Run `f(dir)` in a temporary folder with copies of `sources` (name in the folder => path)."

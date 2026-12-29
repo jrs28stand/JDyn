@@ -15,7 +15,7 @@ predict the observation well, moves their parameters a little, and weighs them a
 - **The particles die out.** Each resampling copies good particles and drops the others. With many parameters or many periods few distinct ancestors are left. The
   reported spread can then be far too small.
 - **The parameter step is an approximation.** It keeps two moments, not the shape of the distribution. The result does not converge to the exact posterior as the sample grows.
-- **The disturbance can freeze.** When the effective sample size falls below a threshold, its covariance stops changing for the rest of the sample (`frozen_at`).
+- **The cloud can collapse.** Nothing opens a cloud again that has shrunk to a few points ("When the particles collapse" below).
 - **Nothing measures the error.** There is no acceptance rate, no marginal data density and no posterior mode.
 - **It is sensitive to the last digit.** Resampling turns a difference of 1e-16 into a different set of particles.
 
@@ -34,7 +34,7 @@ estimation(..., posterior_sampling_method='online', posterior_sampler_options=('
 | `liu_west_max_resampling_tries` | 5000 | draws allowed to find a parameter vector at which the model solves |
 | `second_resampling` | false | resample again after weighing |
 
-Also honoured: `order` (1, 2, 3), `options_.particle.pruning`, `nonlinear_filter_initialization` (1, 2 and 3), `resampling_threshold`, `prior_trunc`, `prefilter` at order 1, and the
+Also honoured: `order` (1, 2, 3), `options_.particle.pruning`, `nonlinear_filter_initialization` (1, 2 and 3), `resampling_threshold` (only with `replicate_dynare_bugs`), `prior_trunc`, `prefilter` at order 1, and the
 three extensions of `docs/NONLINEAR_FILTERS.md`. `filter_algorithm` is ignored, as in Dynare: the sampler has its own filter. There is no mode search and `mh_replic` is 0; a `mode_file`
 gives the starting values. The classical smoother and forecast run at the posterior mean (order 1). The files are `<dname>/online/parameters_particles-<t>.mat` and
 `parameters_particles_final.mat`; with figures on, the trajectories of the parameters are drawn.
@@ -61,16 +61,31 @@ In Octave mode the sampler uses Octave's random numbers. With uniform priors eve
 - **Orders 1 and 2 (with or without pruning):** the particles have Dynare's bits.
 - **Order 3, small test model:** the particles agree to better than 1e-12 relative; the third-order terms of the k-order library differ from Dynare's in the last bits.
 
-## Behaviour of Dynare that looks wrong (not yet ruled on)
+## Dynare bugs corrected
 
-JDyn does as Dynare in both modes. The keys are pydyn's.
+Each run that reaches one warns once; `replicate_dynare_bugs=true` gives Dynare's results.
 
-| Key | What Dynare 7.2 does |
+| Bug | What Dynare 7.2 does |
 |---|---|
-| `online_student_weights` | The first-stage Student weights square the quadratic form a second time |
-| `online_neff_sample_size` | The proposal covariance is frozen when the effective number of particles is below `threshold × periods`, not `threshold × particles` |
-| `online_pruning_state_not_updated` | At order 2 with pruning the pruned states are never moved forward |
-| `online_percentile_index` | With `second_resampling` the run stops unless `particles` is a multiple of 40 |
-| `online_subplot_grid` | The trajectory figure has too few panels for 3, 7, 8, 13, ... parameters and the run stops when figures are on |
+| [`online-student-weights`](../README.md#dynare-bug-online-student-weights) | The first-stage Student weights square the quadratic form a second time, with the density of one variable and the measurement errors alone as scale |
+| [`online-resampling-threshold`](../README.md#dynare-bug-online-resampling-threshold) | The variance of the parameter step is frozen once the effective number of particles is below `threshold x periods` |
+| [`online-pruning-states-stuck`](../README.md#dynare-bug-online-pruning-states-stuck) | At order 2 with pruning the pruned states are never moved forward |
+| [`online-percentile-index`](../README.md#dynare-bug-online-percentile-index) | With `second_resampling` the run stops unless `particles` is a multiple of 40 |
+| [`online-subplot-grid`](../README.md#dynare-bug-online-subplot-grid) | The figure of the trajectories stops the run for 3, 7, 8, 13, ... parameters, also with `nograph` |
+
+In an AR(1) observed with noise (40 periods, the exact posterior by numerical integration) the root mean square error of the two posterior means over 4 runs of 3000
+particles was 0.12 and 0.14 posterior standard deviations, and 0.80 and 0.64 with Dynare's weights. In a nonlinear model of the same size with pruning it was 0.60
+and 0.23 with 2000 particles, and 1.50 and 0.94 with Dynare's pruned states that never move. The Monte Carlo error of this sampler remains large with few particles.
 
 The run also stops when the last allowed resampling try succeeds. JDyn does the same.
+
+## When the particles collapse
+
+JDyn computes the variance of the parameter step from the particles in every period, as Liu and West do; `resampling_threshold` therefore only matters with
+`replicate_dynare_bugs=true`. The price is that nothing keeps the cloud open. With very informative data (small measurement errors, many periods, sharply
+identified parameters) a few particles can take all the weight in one period; the variance of the cloud then goes to zero and does not come back. The
+run stops ("the particles have collapsed to (almost) one point") when the spread of a parameter is down to a millionth of what it was at the start. (pydyn stops
+only when `chol` fails, and otherwise reports standard deviations of 1e-10 or less.) Before that point the standard deviations can already be far too small.
+Dynare's own test `dsge_base_Liu_West.mod` (order 3, 100 particles) collapses and stops; it runs with `replicate_dynare_bugs=true`, where the variance is frozen. Signs: a standard deviation that drops suddenly in the figure of the trajectories, and results that change from one seed to another by more than
+their standard deviations. `second_resampling` and few particles make it much more likely. More particles help. On such data use another sampler: random-walk
+Metropolis-Hastings (the default), the slice sampler, TaRB or `hssmc` for a linear model; `mh` with a particle filter for a model at order 2 or above.

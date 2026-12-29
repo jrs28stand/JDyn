@@ -281,7 +281,7 @@ expectations.f08, compute_expected_dx: the expected derivatives of the policies 
 nx x n x N_sp. As Dynare: with two states or more, the derivative with respect to a state whose choice is at the last grid point
 (weight 0) is lost.
 """
-function _het_expected_dx(x::Matrix{Float64}, ind::Matrix{Int32}, w::Matrix{Float64}, inv_h::Matrix{Float64}, Mu::Matrix{Float64}, dims::Vector{Int})
+function _het_expected_dx(x::Matrix{Float64}, ind::Matrix{Int32}, w::Matrix{Float64}, inv_h::Matrix{Float64}, Mu::Matrix{Float64}, dims::Vector{Int}, top::Bool=false)
     nx, Nsp = size(x)
     n, Ne = size(w, 2), size(Mu, 1)
     Na = Nsp ÷ Ne
@@ -324,7 +324,7 @@ function _het_expected_dx(x::Matrix{Float64}, ind::Matrix{Int32}, w::Matrix{Floa
             wk = w[j, k]
             b = wk != 0.0 ? b0 / wk : b0
             fill!(up, false)
-            z, a = z0, low
+            z, a = z0 - (top && wk == 0.0), low
             b = -inv_h[j, k] * b
             for i in 1:nx
                 E[i, k, j] = z == 0 ? b * Y[a*nx+i, e] : 0.0
@@ -402,7 +402,7 @@ curlyDs.f08, one column: the change of the distribution when the policies of the
 `out[off + inc*i]`; `acc` work space of length Nom.
 """
 function _het_curly_d!(out::Array{Float64}, off::Int, inc::Int, Ne::Int, ind::Matrix{Int32}, w::Matrix{Float64}, inv_h::Matrix{Float64},
-                       a::Matrix{Float64}, om::Vector{Float64}, mu::Matrix{Float64}, dims::Vector{Int}, acc::Vector{Float64})
+                       a::Matrix{Float64}, om::Vector{Float64}, mu::Matrix{Float64}, dims::Vector{Int}, acc::Vector{Float64}, top::Bool=false)
     Nom, n = size(w)
     Na = Nom ÷ Ne
     fill!(acc, 0.0)
@@ -419,7 +419,7 @@ function _het_curly_d!(out::Array{Float64}, off::Int, inc::Int, Ne::Int, ind::Ma
         up = fill(false, n)
         @inbounds for k in 1:n, q in 1:Nom
             fill!(up, false)
-            z, m, b0 = 0, (q - 1) % Ne, 1.0
+            z, m, b0 = -Int(top && w[q, k] == 0.0), (q - 1) % Ne, 1.0
             for d in 1:n
                 v = w[q, d]
                 m += stride[d] * ind[q, d]
@@ -470,7 +470,7 @@ function _het_backward!(exact::Bool, curlyD::Array{Float64,3}, curlyY::Array{Flo
                         x::Array{Float64,3}, idx::Vector{Int32}, beta::Vector{Float64}, mu::Matrix{Float64},
                         Phi_e::SparseMatrixCSC{Float64,Int}, Phi_d::Union{Nothing,SparseMatrixCSC{Float64,Int}}, st::Vector{Int},
                         ix::Vector{Int}, hist::Vector{Float64}, ind::Matrix{Int32}, w::Matrix{Float64}, inv_h::Matrix{Float64},
-                        dims::Vector{Int})
+                        dims::Vector{Int}, top::Bool=false)
     T = size(curlyD, 1)
     no, ny, Nsp = size(x)
     nl, Ne, Nom = length(lead), size(mu, 1), length(hist)
@@ -499,7 +499,7 @@ function _het_backward!(exact::Bool, curlyD::Array{Float64,3}, curlyY::Array{Flo
                     curlyY[s, y, k-ns] = c
                 end
             end
-            _het_curly_d!(curlyD, s + T * Nom * (y - 1), T, Ne, ind, w, inv_h, h, hist, mu, dims, acc)
+            _het_curly_d!(curlyD, s + T * Nom * (y - 1), T, Ne, ind, w, inv_h, h, hist, mu, dims, acc, top)
         end
     end
     nothing

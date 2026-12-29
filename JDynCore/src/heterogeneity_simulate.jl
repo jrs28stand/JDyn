@@ -60,7 +60,12 @@ function _het_simulate!(ws, var_list::Vector{String})
     end
     periods < 0 && _het_err("simulate:NegativePeriods", "Option periods cannot be negative.")
     ws.oo_["irfs"] = _het_irfs(ws, vars, shocks)
-    periods > 0 && _het_stochastic!(ws, vars, shocks)        # Dynare removes the other shocks from the random path (as Dynare in both modes)
+    if periods > 0
+        # irf_shocks chooses the responses; Dynare leaves the other shocks out of the random path too
+        S = _het_matrix(get(ws.M_, "Sigma_e", m.Sigma_e))
+        left_out = any(k <= size(S, 1) && S[k, k] != 0 && !(e in shocks) for (k, e) in enumerate(exo))
+        _het_stochastic!(ws, vars, left_out && !dynare_bug("het-irf-shocks-in-simulation", _model_replicate_bugs(m)) ? exo : shocks)
+    end
     nothing
 end
 
@@ -73,12 +78,19 @@ function _het_irfs(ws, var_list::Vector{String}, shocks::Vector{String})
                     "reduce irf.")
     S = _het_matrix(get(ws.M_, "Sigma_e", m.Sigma_e))
     cs = isempty(S) ? S : get_lower_cholesky_covariance(S; add_tiny=Float64(_optf(ws, "add_tiny_number_to_cholesky", 1e-14)))
-    relative = _optb(ws, "relative_irf", false)
+    relative, alone = _optb(ws, "relative_irf", false), _optb(ws, "irf_shock_alone", false)
     out = MStruct()
     for s in shocks
         k = findfirst(==(s), exo)
         std_ = k <= size(cs, 1) ? cs[k, k] : 0.0
-        size_ = relative ? 100.0 : std_                     # correlated shocks do not move (as Dynare in both modes)
+        size_ = relative ? 100.0 : std_
+        others = Pair{String,Float64}[]
+        if alone                                            # JDyn's own setting: this shock only, at its full standard deviation
+            !relative && std_ > 0 && (size_ = sqrt(S[k, k]))
+        elseif std_ > 0                                     # as stoch_simul: the shocks correlated with this one move too, the column of the Cholesky factor
+            others = [e => cs[i, k] * (relative ? 100.0 / std_ : 1.0) for (i, e) in enumerate(exo) if e != s && i <= size(cs, 1) && cs[i, k] != 0]
+            isempty(others) || !dynare_bug("het-irf-correlated-shocks", _model_replicate_bugs(m)) || empty!(others)
+        end
         for v in var_list
             if !(v in endo)
                 @warn "Variable \"$v\" not found, skipping"
@@ -90,7 +102,12 @@ function _het_irfs(ws, var_list::Vector{String}, shocks::Vector{String})
                 continue
             end
             irf > size(g, 1) && merr("index ($irf,_): out of bound $(size(g, 1))")
-            out["$(v)_$s"] = _het_col(Float64[g[t, 1] * size_ + 0.0 for t in 1:max(irf, 0)])
+            path = Float64[g[t, 1] * size_ + 0.0 for t in 1:max(irf, 0)]
+            for (e, x) in others
+                h = _het_response(G, v, e)
+                h === nothing || (path .+= view(h, 1:length(path), 1) .* x)
+            end
+            out["$(v)_$s"] = _het_col(path)
         end
     end
     _optb(ws, "nograph", false) || _het_plot_irfs(ws, out, shocks, var_list)
@@ -195,7 +212,10 @@ function _het_news_shocks!(ws, var_list::Vector{String}, shocks::Vector{String})
     has("endval") && _het_err("simulate_news_shocks:EndvalNotSupported", "endval not supported for news shock simulation. Simulation starts from steady state.")
     has("initval_file") &&
         _het_err("simulate_news_shocks:InitvalSeriesNotSupported", "initval_series not supported for news shock simulation. Simulation starts from steady state.")
-    ws.oo_["exo_simul"] = ret(X)                             # Dynare loses the last shock of a model with leads (as Dynare in both modes)
+    # Dynare has no rows for the leads after the last shock, and so loses the shock's period
+    need = lag + maximum(d[3] for d in m.det_shocks; init=0) + lead
+    size(X, 1) < need && !dynare_bug("het-news-last-shock-lost", _model_replicate_bugs(m)) && (X = vcat(X, zeros(need - size(X, 1), size(X, 2))))
+    ws.oo_["exo_simul"] = ret(X)
     periods, T = size(X, 1) - lag - lead, _het_horizon(ws)
     periods <= 0 && _het_err("simulate_news_shocks:InvalidPeriods", "Invalid simulation horizon: periods must be positive.")
     periods > T && _het_err("simulate_news_shocks:SequenceTooLong", "Simulation horizon periods=$periods exceeds Jacobian truncation horizon $T. Reduce periods or increase " *

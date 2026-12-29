@@ -1,8 +1,7 @@
 # This file is part of JDyn. GPL-3.0-or-later; see LICENSE. No warranty.
 # Heterogeneous agents (docs/HETEROGENEITY.md): what the functions of Dynare 7.2's matlab/+heterogeneity take from M_, and
 # check_steady_state_input.m and load_steady_state.m (Copyright (C) 2025-2026 Dynare Team, author Normann Rion, GPL-3.0-or-later),
-# ported from pydyn/heterogeneity/{context,check,load}.py, modified in 2026. The places where Dynare looks wrong and no ruling has
-# been given (docs/HETEROGENEITY.md) do as Dynare in both modes.
+# ported from pydyn/heterogeneity/{context,check,load}.py, modified in 2026. Dynare's faults corrected here are the ids `het-...` of dynare_bugs.jl.
 
 # ------------------------------------------------------------------------------------------------ values
 const _HETBAD = "Misspecified steady-state input `steady_state`"
@@ -168,14 +167,14 @@ function HetContext(m::Model, M::MStruct)
 end
 
 # ------------------------------------------------------------------------------------------------ evaluation
-"load_steady_state.m hands [] as `steady_state` to the generated functions: STEADY_STATE() stops."
-function _het_check_steady(b::HetBuilder, ins::Vector{HetIns})
+"load_steady_state.m hands [] as `steady_state` to the generated functions: STEADY_STATE() stops there."
+function _het_check_steady(b::HetBuilder, ins::Vector{HetIns}, replicate::Bool)
     used = typemax(Int)
     rng = _het_range(b, "steady_state")
     for q in ins, c in (q.a, q.b), i in b.deps[c]
         i in rng && (used = min(used, i - first(rng) + 1))
     end
-    used == typemax(Int) || merr("steady_state($used): out of bound 0 (dimensions are 0x0) (Dynare evaluates the equations of a model with " *
+    used != typemax(Int) && dynare_bug("het-steady-state-operator", replicate) && merr("steady_state($used): out of bound 0 (dimensions are 0x0) (Dynare evaluates the equations of a model with " *
                                  "heterogeneous agents without the steady state, so STEADY_STATE() stops)")
 end
 
@@ -198,7 +197,7 @@ function _het_agg(H::HetContext, out::Dict{Int,Int32}, yy, x, yagg)
     b = H.eqs.agg::HetBuilder
     regs = Int32[out[i] for i in sort!(collect(keys(out)))]
     ins = _het_tape(b, regs)
-    _het_check_steady(b, ins)
+    _het_check_steady(b, ins, _model_replicate_bugs(H.model))
     r = _het_registers(b, "y" => yy, "x" => x, "params" => H.params, "steady_state" => yy, "yagg" => yagg)
     _het_run!(r, ins)
     Float64[r[q] for q in regs]
@@ -222,7 +221,7 @@ function _het_points(H::HetContext, outputs::Vector{Int32}, yy, x, yh::Matrix{Fl
     ph = _het_range(b, "paramsh")
     steady === nothing && any(o -> any(in(ph), b.deps[o]), outputs) &&
         merr("index (1): out of bound; value 1 out of bound 0 (Dynare 7.2 has no values for parameters declared with parameters(heterogeneity=...))")
-    steady === nothing && _het_check_steady(b, ins)
+    steady === nothing && _het_check_steady(b, ins, _model_replicate_bugs(H.model))
     p = params === nothing ? H.params : params
     r = _het_registers(b, "y" => yy, "x" => x, "params" => p, "steady_state" => steady === nothing ? yy : steady)
     rin = vcat(collect(_het_range(b, "yh")), collect(_het_range(b, "xh")))
@@ -329,7 +328,7 @@ end
 _het_column(a) = ret(reshape(Vector{Float64}(vec(a)), :, 1))
 
 "validate_d_grids"
-function _het_dgrids!(ss, sizes, states, pol, opt, required, warn)
+function _het_dgrids!(ss, sizes, states, pol, opt, required, warn, replicate::Bool)
     d = get(ss, "d", nothing)
     grids = d isa MStruct ? get(d, "grids", nothing) : nothing
     shared = "no distribution-specific grid is set for states $(join(states, ' ')). The policy grids in `steady_state.pol.grids` shall be used."
@@ -385,7 +384,8 @@ function _het_dgrids!(ss, sizes, states, pol, opt, required, warn)
             "set for states $(join(left, ' ')). The policy grids specified in pol.grids shall be used.")
         for s in left
             sd["states"][s] = sizes["pol"]["states"][s]
-            new[s] = pol["grids"][s]                       # as Dynare: a row stays a row
+            given, column = pol["grids"][s], ss["pol"]["grids"][s]
+            new[s] = size(given) != size(column) && dynare_bug("het-d-grid-row", replicate) ? given : column       # Dynare: a row stays a row
         end
     end
     nothing
@@ -521,7 +521,7 @@ function _het_check(H::HetContext, opt, given, guess::Bool, warn)
         h = _het_number(d["hist"])
         h === nothing && _hetbad("`steady_state.d.hist` is not a dense real array.")
         any(isnan, h) && _hetbad("`steady_state.d.hist` contains NaN elements.")
-        _het_dgrids!(ss, sizes, states, pol, opt, true, warn)
+        _het_dgrids!(ss, sizes, states, pol, opt, true, warn, _model_replicate_bugs(H.model))
         ss["d"] = _het_clone(ss["d"])
         d_order = _het_permutation(d, "steady_state.d", order)
         d_order === nothing && (d_order = given_order)
@@ -533,7 +533,7 @@ function _het_check(H::HetContext, opt, given, guess::Bool, warn)
         end
         ss["d"]["hist"] = _het_permute(d["hist"], _het_positions(d_order, order))
     else
-        _het_dgrids!(ss, sizes, states, pol, opt, false, warn)
+        _het_dgrids!(ss, sizes, states, pol, opt, false, warn, _model_replicate_bugs(H.model))
     end
     sd = _het_clone(sizes["d"])
     sizes["d"] = sd
@@ -772,11 +772,19 @@ function _het_load(H::HetContext, opt, given, guess::Bool=false, warn=_ -> nothi
     mat["F"], mat["dF"] = _het_value(F), ndret(dF)
     A.F, A.dF = F, dF
     out === nothing || _het_show(H, fields, A, out)
-    # norm(G, Inf) > tolf: NaN residuals pass, as in Dynare
+    H.n_agg_orig > 0 && _het_refuse_nan(H, A.G, "heterogeneity_load_steady_state")
     H.n_agg_orig > 0 && !any(isnan, A.G) && maximum(abs, A.G) > opt.check.tolf &&
         merr("heterogeneity_load_steady_state: residuals too large on aggregate equations. Consider increasing the value of \"tolf\" option " *
              "if you nevertheless want to use the provided values.")
     fields, A
+end
+
+"Stops when residuals of the aggregate equations are NaN; Dynare's comparison with `tolf` lets them pass."
+function _het_refuse_nan(H::HetContext, G, command)
+    bad = findall(isnan, vec(G))
+    (isempty(bad) || dynare_bug("het-nan-residuals-pass", _model_replicate_bugs(H.model))) && return nothing
+    merr("$command: the residuals of the aggregate equations $(join(bad, ", ")) are NaN at this steady state. A parameter has no value, or a value of " *
+         "the steady-state structure is missing or outside the domain of the equations. (Dynare 7.2 accepts such a steady state, and the responses are then NaN.)")
 end
 
 _het_g(v) = BUILTINS["sprintf"](nothing, Any["%g", Float64(v)], 1)::String

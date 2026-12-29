@@ -95,7 +95,7 @@ end
     ws, out = smcrun("dime_d1"; exact=false, plots=true, edit=["('niter',60,'tune',30,'nchain',8)" => "('tune',10,'nchain',8)", "nograph, " => "",
                                                      "estimation(order=1," => "options_.posterior_sampler_options.dime.niter=20;\nestimation(order=1,"])
     @test size(SJC.mat_read(joinpath(out, "dime", "chains.mat"))["chains"]) == (20, 8, 3)
-    @test size(ws.oo_["lprob"]) == (11, 8)
+    @test size(ws.oo_["lprob"]) == (10, 8)
     @test any(startswith("d1_trace_lprob"), readdir(joinpath(out, "graphs")))
 end
 
@@ -129,9 +129,9 @@ end
     o = @test_logs (:warn, r"online: Unknown option \(colour\)") SJC.sampler_options("online", "'particles',80,'colour',1")
     @test o["particles"] == 80 && o["liu_west_delta"] == 0.99 && o["second_resampling"] == false
     m = with_logger(() -> JDyn.load(joinpath(SREF, "online_l1", "l1.mod")), NullLogger())
-    est = with_logger(() -> JDyn.Estimation(m; posterior_sampler_options="'particles',80", smoother=false, forecast=0), NullLogger())
+    est = with_logger(() -> JDyn.Estimation(m; posterior_sampler_options="'particles',1000", smoother=false, forecast=0), NullLogger())       # (80 collapse)
     r = JDyn.sample_smc(est)
-    @test size(r.particles) == (80, 4) && size(r.mean) == (4, 30) && all(r.lower .<= r.upper)
+    @test size(r.particles) == (1000, 4) && size(r.mean) == (4, 30) && all(r.lower .<= r.upper)
     @test JDyn.sample_smc(est; seed=5).particles != r.particles
 end
 
