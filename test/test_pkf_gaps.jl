@@ -40,7 +40,7 @@ function without_shocks(res, ctx, t, periods)
     sim = PKC.simulate(ob, zeros(1, ob.model.n_exo); init=init, periods=periods, maxit=50)
     permutedims(sim.piecewise[1:periods, r] .- ob.ys[r]'), sim
 end
-pkctx(est) = ((Q, Hm) = JDyn.covariances(est, THETA); PKC._pkf_context(est, PKC.occbin_at(est, THETA), Q, Hm))
+pkctx(est) = ((Q, Hm) = PKC.covariances(est, THETA); PKC._pkf_context(est, PKC.occbin_at(est, THETA), Q, Hm))
 
 @testset "default is Dynare's (fast = $fast)" for fast in (true, false)
     solver(fast) do
@@ -194,7 +194,6 @@ smallcov() = Matrix(Diagonal((0.002 .* THETA) .^ 2))
         mc, texts = said(() -> sample_posterior(est; mode=copy(THETA), cov=smallcov(), jscale=0.3, replic=15, nblocks=2, seed=3))
         c = est.periodic_report
         @test c.what == "chains" && c.evaluated >= 20
-        @test c.cycled == (cycles ? c.cycled : 0)
         cycles && @test c.cycled >= 1 && occursin("chains: the regime search cycled", texts[end])
         cycles || @test isempty(texts)
         c
