@@ -7,7 +7,7 @@ A particle filter for models with **one** occasionally binding constraint, solve
 solution itself, the only error is simulation noise, which more particles reduce. The ensemble filter
 (`docs/OBC_ENKF.md`) is many times faster but biased near a bound, however many members it has.
 
-Code: `JDynCore/src/obc_pf.jl`, `obc_sim_estimation.jl`. Tests: `test/test_obc_pf.jl`.
+Code: `JDynCore/src/obc_pf.jl`, `obc_ahead.jl` (series that begin late), `obc_sim_estimation.jl`. Tests: `test/test_obc_pf.jl`, `test/test_obc_ahead.jl`.
 
 ## How to use it
 
@@ -30,6 +30,7 @@ Keywords take precedence over `occbin=Dict(...)` entries, which take precedence 
 | Option (`obc_pf_`) | Default | Meaning |
 |---|---|---|
 | `particles` | 1000 | See the accuracy below. |
+| `filters` | 1 | Number of independent filters whose likelihoods are averaged; each has `particles` particles. See "A filter that loses the state". |
 | `seed` | 0 | The same random draws are used at every parameter vector. |
 | `defensive` | 0.05 | Share of shocks drawn from their own distribution. |
 | `blind` | 0.05 | Share of particles kept without looking at the period's data. |
@@ -39,6 +40,7 @@ Keywords take precedence over `occbin=Dict(...)` entries, which take precedence 
 | `max_failures` | 0.05 | Largest share of draws without a solution in one period before the point is rejected. |
 | `threads` | 1 | JDyn only. The numbers do not depend on it. Start Julia with `-t`. |
 | `guided_start` | on | The particles for the period before the sample are chosen with the first period's data in view (below). |
+| `look_ahead` | on | The next value of a series that begins late or has a gap guides the particles. See "Series that begin late or have gaps". Needs `guided_start`. |
 | `initial_scale` | 1 | Standard deviations of the starting distribution, relative to the unconditional one (0 to 1). A smaller value changes the model's assumption about the start, and so the likelihood; use it when many starting points have no solution. |
 
 Missing data are `NaN`: only observed rows are used, and an empty period adds nothing to the likelihood.
@@ -49,6 +51,20 @@ OccBin's own solver, `obc_linearisation`, estimated initial states, `lik_init` o
 
 **Check your own model:** run two or three seeds and look at `r.ess`. If the smallest value is a few per cent of the
 particles, use more.
+
+## A filter that loses the state
+
+In a model with as many shocks as observables and little measurement error, the data almost fix a particle's shocks once its state is given. If the few particles
+with a good state are lost by chance, every later shock is inferred from a wrong state, and the likelihood can end hundreds of log points too low. The effective sample
+size stays healthy.
+
+**The warning.** `r.shock_size` is the filtered mean of z'z / k for the k standardised shocks of each period: 1 on average if all is well. JDyn warns if its mean over
+any 10 periods passes 3 (`JDyn.obc_pf_lost_from(r)` gives the first period of such a stretch). It cannot tell a lost state from parameters that fit very badly, and it misses mild cases.
+
+**The remedy.** `obc_pf_filters = 4` runs four filters with different seeds and averages their likelihoods (not their logs). The mean is unbiased like each filter, and a
+collapsed filter counts as nothing. A filter that ends without a likelihood counts as zero; the point is rejected only if all of them do. `r.filters` holds the log
+likelihood of each. pydyn measured on a medium-scale model (34 variables, 5 shocks, 150 periods): 6 of 120 single filters collapsed, none of 30 averages of four, with less
+noise than one filter of four times the size. The default stays one filter, because averaging multiplies the cost.
 
 ## How it works
 
@@ -77,7 +93,7 @@ a spread of 4.3 before and 1.1 after on its medium model (1,000 particles, in py
 
 - **Not with `burnin`:** starting periods with the bound keep the plain start. With many observed series and persistent states, do not trust the level of the
   likelihood there.
-- **Still open:** a single series that begins later than the others can have too low a likelihood in its first period with data.
+- **Series that begin later** than the others: see "Series that begin late or have gaps".
 - **`initial_scale`** scales the whole start: 0 means that every particle starts at the steady state (order 2: at the mean).
 
 **Choice of the proposal (25 December 2026).** The ancestor of a particle and the component of its proposal are drawn separately. Both used to come from
@@ -98,6 +114,39 @@ with 500 particles took 25 to 68 s of processor time at one of the parameter vec
 value. Only the proposal depends on this; the weights still use the complete solver.
 
 At order 1 away from the bound, with a normal proposal, all weights are equal: this is the conditionally optimal filter.
+
+## Series that begin late or have gaps (29 December 2026)
+
+**What was wrong.** The start used the first period with data only. A series that begins later and says much about a persistent state found particles that nothing had
+guided, and the likelihood was far too low in the period in which it begins. A series that is missing for many periods and returns has the same problem.
+
+**What the filter does now.** While a series is missing, its next value already guides the particles (the port of pydyn's `obc_ahead.py`). For each period the filter computes the
+density of that next value given the state variables, called psi, from the linear solution without the bound. It is used in three places: the starting particles are drawn
+with the first values of the late series in view; the search for each period's shocks treats the later value as one more observation with a large error; the weights
+are multiplied by psi of the new state and divided by psi of the old one. The factors cancel over the sample, so the likelihood estimate stays unbiased, however poor
+psi is. This is a *twisted particle filter* (Guarniero, Johansen and Lee 2017, *JASA* 112, arXiv 1511.06286).
+
+**Three protections**, because the linear solution is wrong at the bound:
+
+- psi takes account of what the other series show until the value arrives. Without this it blames the wrong state.
+- After a period without any data, psi covers only the series that were already missing before it or are still missing in the next period with data.
+- 5% of psi does not depend on the state, so that no particle is ruled out by the linear forecast.
+
+@@TABLE@@
+
+**Terms by period.** Inside such a stretch the particles know later data. The density of a single period and the filtered means must not, and they cannot be had by
+reweighting. They come from a second run without psi through the stretch, from the same particles; the period in which the last missing value arrives gets the rest, so the
+sum is the better estimate. `presample` and `r.lik` keep their meaning. `r.ess`, `r.shock_size`, `r.unguided` and `r.failed_periods` describe the run that gives the likelihood. A mode
+search or a sampler needs the sum only, and the second run is left out unless `presample` ends inside a stretch: `obc_filter_result(e)` then holds `NaN` for the periods of
+a stretch (`r.lumped` lists the stretches). Use `occbin_filter(e, theta)` for them.
+
+**When nothing changes.** Without a late series or a gap the results are the same bit for bit. This also holds if all series miss the same periods, or if a series
+ends early. `obc_pf_look_ahead = false` gives the earlier numbers in every case.
+
+@@CHECKS@@
+
+**What it does not cover.** The ensemble filter does not look ahead. With `burnin` the start still ignores the data; psi only weights it. pydyn also tried looking ahead at all later
+data in every period: better in a linear model, much worse where the bound starts to bind.
 
 ## Accuracy (measured with JDyn, December 2026)
 

@@ -65,6 +65,8 @@ simulated data) it is clearly nearer only when just the policy rate is observed 
   from a narrower distribution. This changes the assumption about the first period, so use one value throughout an estimation.
 - **Particle filter.** The starting particles are chosen with the first period's data in view (`obc_pf_guided_start`, on). With 19 series and roots near one,
   versions before 25 December 2026 gave likelihoods 20 to 30 log points too low whatever the number of particles.
+  A series that begins late or has a gap guides the particles while it is missing (`obc_pf_look_ahead`, on since 29 December 2026). `obc_pf_filters = 4` averages the
+  likelihoods of four independent filters. See `docs/OBC_PARTICLE.md`.
 
 ## Other settings (26 December 2026)
 

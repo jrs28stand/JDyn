@@ -161,6 +161,46 @@ end
     end
 end
 
+# In a model with little measurement error a filter can lose the state by chance: independent filters whose likelihoods are averaged, and a warning
+@testset "particle filter: the average of independent filters (obc_pf_filters)" begin
+    tr, rows = nk_transition(2)
+    Y, R, _ = simulate_transition(tr, rows, 4, 30, 0.05)
+    Y[:, 11] .= NaN
+    rs = [pf(tr, rows, Y, R; particles=100, seed=s) for s in JDyn.obc_pf_seeds(3, 4)]
+    logmean(x) = (m = maximum(x); m + log(mean(exp.(x .- m))))
+    ll = [-r.LIK for r in rs]
+    a = JDyn.obc_pf_average(rs)
+    @test -a.LIK ≈ logmean(ll) atol = 1e-10
+    @test a.filters == ll
+    @test -a.lik[1] ≈ logmean([-r.lik[1] for r in rs]) atol = 1e-10            # the density of period 1: the plain mean
+    one_ = JDyn.obc_pf_average(rs[1:1])
+    @test one_.lik ≈ rs[1].lik atol = 1e-10
+    @test one_.filtered ≈ rs[1].filtered atol = 1e-10
+    @test one_.ess ≈ rs[1].ess rtol = 1e-10
+    # a filter without a value counts as zero
+    @test -JDyn.obc_pf_average(vcat(rs, nothing)).LIK ≈ -a.LIK + log(4 / 5) atol = 1e-10
+    # the presample is left out of the sum but not of the weights
+    @test JDyn.obc_pf_average(rs, 5).LIK ≈ sum(a.lik[6:end]) atol = 1e-10
+    e, th = nkm_est(40; PF..., obc_order=2, obc_pf_filters=3)
+    v = JDyn.log_likelihood(e, th)
+    each = [JDyn.log_likelihood(nkm_est(40; PF..., obc_order=2, obc_pf_seed=s)[1], th) for s in JDyn.obc_pf_seeds(0, 3)]
+    @test JDyn.obc_filter_result(e).filters ≈ each
+    @test v ≈ logmean(each) atol = 1e-9
+    @test sum(JDyn.log_likelihood_contributions(e, th)) ≈ v
+    @test occursin("obc_pf_filters", errmsg(() -> nkm_est(40; PF..., obc_pf_filters=0)))
+end
+
+@testset "particle filter: warning when the filter has lost the state" begin
+    tr, rows = nk_transition(2)
+    Y, R, _ = simulate_transition(tr, rows, 4, 40, 0.05)
+    r = pf(tr, rows, Y, R; particles=200)
+    @test JDyn.obc_pf_lost_from(r) === nothing && 0.3 < mean(r.shock_size) < 2
+    bad = copy(Y)
+    bad[:, 16:30] .+= 0.02 .* (-1.0) .^ (0:14)'                                # far outside what the model can do
+    r = @test_logs (:warn, r"lost the state") match_mode = :any pf(tr, rows, bad, R; particles=200)
+    @test 6 <= JDyn.obc_pf_lost_from(r) <= 31
+end
+
 @testset "estimation lines the other filters do not use are refused" begin
     for line in ("options_.occbin.obc_order = 2;\n", "options_.occbin.obc_cubature = true;\n",
                  "options_.occbin.obc_qmc_level = 3;\n", "options_.occbin.obc_periods_of_uncertainty = 4;\n",
