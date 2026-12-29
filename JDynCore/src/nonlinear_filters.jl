@@ -84,14 +84,16 @@ mutable struct NLReducedForm
     ghxuu::Matrix{Float64}
     ghxss::Matrix{Float64}
     ghuss::Matrix{Float64}
+    # heteroskedastic_filter (src/nonlinear_options.jl): the reduced form of every period; nothing: this one in all periods. The initial distribution is always this one's
+    path::Union{Nothing,Vector{NLReducedForm}}
     function NLReducedForm(ghx, ghu, ghxx, ghuu, ghxu, ghs2, steadystate, constant, sss, mf0, mf1, Q, H, mean, var)
         z = zeros(0, 0)
-        new(ghx, ghu, ghxx, ghuu, ghxu, ghs2, steadystate, constant, sss, mf0, mf1, Q, H, mean, var, 2, z, z, z, z, z, z)
+        new(ghx, ghu, ghxx, ghuu, ghxu, ghs2, steadystate, constant, sss, mf0, mf1, Q, H, mean, var, 2, z, z, z, z, z, z, nothing)
     end
     function NLReducedForm(ghx, ghu, ghxx, ghuu, ghxu, ghs2, steadystate, constant, sss, mf0, mf1, Q, H, mean, var,
                            order, ghxxx, ghuuu, ghxxu, ghxuu, ghxss, ghuss)
         new(ghx, ghu, ghxx, ghuu, ghxu, ghs2, steadystate, constant, sss, mf0, mf1, Q, H, mean, var,
-            order, ghxxx, ghuuu, ghxxu, ghxuu, ghxss, ghuss)
+            order, ghxxx, ghuuu, ghxxu, ghxuu, ghxss, ghuss, nothing)
     end
 end
 
@@ -336,8 +338,7 @@ function iterate_law_of_motion!(tr::Transition, SV::AbstractMatrix{Float64}, eps
     n, q, N, Z, ssv = tr.n, tr.q, tr.N, tr.Z, tr.ssv
     size(eps, 2) == N || throw(DimensionMismatch("iterate_law_of_motion: $(size(eps, 2)) shock columns for a workspace of $N"))
     if tr.rf.order == 3
-        SVp === nothing || throw(NonlinearFilterError("iterate_law_of_motion: pruning is not ported at order 3 (particle.pruning with order=3)"))
-        return _iterate_order3!(tr, SV, eps)
+        return _iterate_order3!(tr, SV, eps, SVp)
     end
     if octave_exact()
         return _iterate_mex_loops!(tr, SV, eps, SVp)
@@ -471,27 +472,33 @@ function _iterate_mex_loops!(tr::Transition, SV::AbstractMatrix{Float64}, eps::A
 end
 
 """
-Order 3, not pruned: `iterate_law_of_motion.m` calls Dynare's `local_state_space_iteration_3` MEX file (compiled unchanged into
-libjdyn_mex.so, src/mex.jl) on the deviations of the states from their steady state.
+Order 3: `iterate_law_of_motion.m` calls Dynare's `local_state_space_iteration_3` MEX file (compiled unchanged into libjdyn_mex.so, src/mex.jl) on the
+deviations of the states from their steady state; with `SVp`, the three components of the pruned state one below the other (levels), on these, and
+`tr.pr` receives the new components of all restricted variables.
 """
-function _iterate_order3!(tr::Transition, SV::AbstractMatrix{Float64}, eps::AbstractMatrix{Float64})
+function _iterate_order3!(tr::Transition, SV::AbstractMatrix{Float64}, eps::AbstractMatrix{Float64}, SVp::Union{Nothing,AbstractMatrix{Float64}}=nothing)
     rf, N = tr.rf, tr.N
-    yhat = Matrix{Float64}(undef, size(SV, 1), N)
-    bc = size(SV, 2) == 1 && N > 1
-    @inbounds for j in 1:N, a in 1:size(SV, 1)
-        yhat[a, j] = SV[a, bc ? 1 : j] - tr.ssv[a]
+    S = SVp === nothing ? SV : SVp
+    yhat = Matrix{Float64}(undef, size(S, 1), N)
+    bc = size(S, 2) == 1 && N > 1
+    @inbounds for j in 1:N, a in 1:size(S, 1)
+        yhat[a, j] = S[a, bc ? 1 : j] - tr.ssv[mod1(a, tr.n)]
     end
-    y = try
-        mex_call("local_state_space_iteration_3", 1, yhat, Matrix{Float64}(eps), rf.ghx, rf.ghu, rf.ghxx, rf.ghuu, rf.ghxu,
+    out = try
+        mex_call("local_state_space_iteration_3", SVp === nothing ? 1 : 2, yhat, Matrix{Float64}(eps), rf.ghx, rf.ghu, rf.ghxx, rf.ghuu, rf.ghxu,
                  reshape(rf.ghs2, :, 1), rf.ghxxx, rf.ghuuu, rf.ghxxu, rf.ghxuu, rf.ghxss, rf.ghuss, reshape(rf.steadystate, :, 1),
-                 1.0, false)[1]
+                 1.0, SVp !== nothing)
     catch e
         e isa MexError && throw(NonlinearFilterError("local_state_space_iteration_3: $(e.msg)"))
         rethrow()
     end
-    copyto!(tr.out, y)
+    copyto!(tr.out, out[1]::Matrix{Float64})
+    SVp === nothing || (tr.pr = out[2]::Matrix{Float64})
     tr.out
 end
+
+"`mf0_` of the particle filters: the rows of the pruned output that hold the state variables (order 3: in each of its three components)."
+_pruned_rows(rf::NLReducedForm) = rf.order == 3 ? vcat(rf.mf0, rf.mf0 .+ size(rf.ghx, 1), rf.mf0 .+ 2 * size(rf.ghx, 1)) : rf.mf0
 
 "Observables at the given states with zero shocks (Dynare's measurement_equations)."
 function measurement_equations(SV::AbstractMatrix{Float64}, rf::NLReducedForm)
@@ -694,10 +701,14 @@ function _sis_filter(rf::NLReducedForm, Y::AbstractMatrix{Float64}, start::Int, 
     PE = Matrix{Float64}(undef, p, N)
     SV, SVp = initial_particles(rf, S0, N, stream, pruning, opts.replicate_dynare_bugs)
     SVn = Matrix{Float64}(undef, n, N)
-    comb_src = pruning ? Matrix{Float64}(undef, 2n, N) : Matrix{Float64}(undef, 0, 0)
-    comb_dst = pruning ? Matrix{Float64}(undef, 2n, N) : Matrix{Float64}(undef, 0, 0)
+    rows_ = _pruned_rows(rf)
+    np = length(rows_)
+    comb_src = pruning ? Matrix{Float64}(undef, n + np, N) : Matrix{Float64}(undef, 0, 0)
+    comb_dst = pruning ? Matrix{Float64}(undef, n + np, N) : Matrix{Float64}(undef, 0, 0)
     sres = Matrix{Float64}(undef, n, N)
+    pm = _period_models(rf)
     for t in 1:T
+        pm === nothing || ((tr, Qc) = (_period_transition(pm, t, N), pm.L[t]))
         stream_randn!(stream, E0)
         mul!(eps, Qc, E0)
         iterate_law_of_motion!(tr, SV, eps, SVp)
@@ -717,8 +728,8 @@ function _sis_filter(rf::NLReducedForm, Y::AbstractMatrix{Float64}, start::Int, 
                     SV[a, j] = tmp[mf0[a], j]
                 end
                 if pruning
-                    @inbounds for j in 1:N, a in 1:n
-                        SVp[a, j] = tr.pr[mf0[a], j]
+                    @inbounds for j in 1:N, a in 1:np
+                        SVp[a, j] = tr.pr[rows_[a], j]
                     end
                 end
                 continue
@@ -750,13 +761,19 @@ function _sis_filter(rf::NLReducedForm, Y::AbstractMatrix{Float64}, start::Int, 
                 @inbounds for j in 1:N
                     for a in 1:n
                         comb_src[a, j] = tmp[mf0[a], j]
-                        comb_src[n+a, j] = tr.pr[mf0[a], j]
+                    end
+                    for a in 1:np
+                        comb_src[n+a, j] = tr.pr[rows_[a], j]
                     end
                 end
                 resample_particles!(comb_dst, comb_src, weights, opts, stream, c, idx)
-                @inbounds for j in 1:N, a in 1:n
-                    SV[a, j] = comb_dst[a, j]
-                    SVp[a, j] = comb_dst[n+a, j]
+                @inbounds for j in 1:N
+                    for a in 1:n
+                        SV[a, j] = comb_dst[a, j]
+                    end
+                    for a in 1:np
+                        SVp[a, j] = comb_dst[n+a, j]
+                    end
                 end
             else
                 @inbounds for j in 1:N, a in 1:n
@@ -773,8 +790,8 @@ function _sis_filter(rf::NLReducedForm, Y::AbstractMatrix{Float64}, start::Int, 
                 SV[a, j] = tmp[mf0[a], j]
             end
             if pruning
-                @inbounds for j in 1:N, a in 1:n
-                    SVp[a, j] = tr.pr[mf0[a], j]
+                @inbounds for j in 1:N, a in 1:np
+                    SVp[a, j] = tr.pr[rows_[a], j]
                 end
             end
         end

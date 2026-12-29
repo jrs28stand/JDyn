@@ -197,7 +197,8 @@ const _PARTICLE_LINE_OPTIONS = ("particle.pruning", "particle.number_of_particle
     "particle.unscented.beta", "particle.unscented.kappa", "particle.mixture_state_variables", "particle.mixture_structural_shocks",
     ("particle.resampling.status.$k" for k in ("systematic", "none", "generic"))..., ("particle.resampling.method.$k" for k in ("kitagawa", "stratified", "smooth"))...,
     ("particle.$(g)_approximation.$k" for g in ("proposal", "distribution") for k in ("cubature", "unscented", "montecarlo"))...,
-    "particle.cpf_weights_method.amisanotristani", "particle.cpf_weights_method.murrayjonesparslow")
+    "particle.cpf_weights_method.amisanotristani", "particle.cpf_weights_method.murrayjonesparslow",
+    "particle.heteroskedastic_expectations", "particle.endogenous_prior_variances")          # JDyn's own (src/nonlinear_options.jl)
 
 """
 Keywords of `Estimation` from options_: the options estimation reads (the ones it acts on or ignores on purpose, those of
@@ -214,6 +215,7 @@ function _estimation_kwargs(ws, user)
     end
     allowed = union(_HONOURED_EST, _COSMETIC_EST, stmt, Set(String.(collect(user))), _EST_LINE_OPTIONS)
     # order 2 and 3: options_.pruning and options_.particle.pruning set by MATLAB lines before the statement are read by the filters
+    _raw_sampling_method(flat) == ONLINE && union!(allowed, _PARTICLE_LINE_OPTIONS)
     _opti(ws, "order", 1) in (2, 3) && union!(allowed, ("pruning", "k_order_solver"), _PARTICLE_LINE_OPTIONS)
     kw = Dict{Symbol,Any}()
     for (k, v) in flat
@@ -675,6 +677,14 @@ function _estimation!(ws::DynareWorkspace, st, var_list, data, seed, options)
     # dynare_estimation_1.m returns before it resets first_obs to NaN when only the smoother runs (mode_compute=0, order 1)
     early_return = (_optf(ws, "mode_compute", 4.0) == 0 && isempty(string(_optf(ws, "mode_file", ""))) && _opti(ws, "order", 1) == 1) ||
                    _opti(ws, "order", 1) > 1        # with a particle filter dynare_estimation_1.m returns before the reset too
+    psm = _raw_sampling_method(_flat_options(O))
+    if psm in SMC_METHODS && has_estimated_params(m)
+        # dynare_estimation_1.m (issmc) and check_posterior_sampler_options.m: options_ keeps these values after the command
+        O.mode_compute = 0.0; O.mh_replic = 0.0
+        O.mh_recover = false; O.load_mh_file = false; O.load_results_after_load_mh = false
+        psm == DIME ? (O.prior_trunc = 0.0) : (O.cova_compute = 0.0; O.mh_posterior_mode_estimation = false)
+        early_return = _opti(ws, "order", 1) > 1 || _optb(ws, "smc_posterior_mode_estimation", false)
+    end
     result = _with_options(ws, _SOLVE_KINDS) do
         if _optb(ws, "partial_information", false)
             warn_once(m, "estimation(partial_information): Dynare 7.2 computes the likelihood of the model under full information; the option only turns the classical smoother off. JDyn does the same")
@@ -691,6 +701,7 @@ function _estimation!(ws::DynareWorkspace, st, var_list, data, seed, options)
         bayes = is_bayesian(est.prior)
         _check_occbin_posterior(est; bayesian_irf=_optb(ws, "bayesian_irf", false), moments_varendo=_optb(ws, "moments_varendo", false),
                                 forecast=bayes && _opti(ws, "forecast", 0) > 0 && (o["mh_replic"] > 0 || _est_flag(get(o, "load_mh_file", false))))        # src/occbin_posterior.jl
+        psm in SMC_METHODS && _check_sampler_analyses(ws, est)
         # mode file, samplers without a mode search, load_mh_file (src/mcmc_stage.jl)
         mfile = String(get(o, "mode_file", ""))
         load_mh = _est_flag(get(o, "load_mh_file", false))
@@ -770,7 +781,8 @@ function _estimation!(ws::DynareWorkspace, st, var_list, data, seed, options)
                 mc, post, theta = _mcmc_block!(ws, m, est, nothing, vl, seed)
                 # dynare_estimation_1.m: the frequentist smoother runs at the posterior mean (get_posterior_parameters('mean'), also
                 # after an SMC sampler) unless the Bayesian smoother ran over the draws (smoother with mh_replic > 0 or load_mh_file:
-                # the test is the same for SMC, whose mh_replic keeps its default 20000); none with a particle filter
+                # an SMC sampler sets mh_replic to 0, so it runs in any case and overwrites oo_.SmoothedVariables of the posterior smoother, as in
+                # Dynare; not ruled on, pydyn's key smc_smoother_overwritten); none with a particle filter
                 post !== nothing && _optb(ws, "frequentist_smoother", true) && !_optb(ws, "partial_information", false) && !haskey(o, "nl") && !(smoother_flag && (o["mh_replic"] > 0 || load_mh)) &&
                     (smooth_at = theta)
             elseif nl_mc0
@@ -887,7 +899,8 @@ function _estimation!(ws::DynareWorkspace, st, var_list, data, seed, options)
     O.varlist = _cellcol(_check_list_of_variables(ws, est, vl))
     # set_number_of_subdraws.m: the number found becomes options_.sub_draws, which a later estimation reads
     est_mc = ws.state[:est_last].mc
-    if est_mc !== nothing && isempty(_optf(ws, "sub_draws", zeros(0, 0))) && !_est_flag(get(est.options, "mh_posterior_mode_estimation", false))
+    if est_mc !== nothing && isempty(_optf(ws, "sub_draws", zeros(0, 0))) && !_est_flag(get(est.options, "mh_posterior_mode_estimation", false)) &&
+       !(psm in SMC_METHODS && _est_flag(get(est.options, "smc_posterior_mode_estimation", false)))
         O.sub_draws = Float64(number_of_subdraws(est_mc, est))
     end
     _fig_occbin_ppf!(ws)                                # the QQ plots of Dynare's OccBin particle filter, if it was asked for them
@@ -1171,6 +1184,7 @@ function _estimation_forecast!(ws, m, est, theta, res, vl)
     nf > 0 || return
     mcmc = _opti(ws, "mh_replic", 0) > 0 && _opti(ws, "mode_compute", 5) != 0
     _check_histval_endval(ws)
+    haskey(est.options, "nl") && return     # dynare_estimation_1.m returns before the forecast with a particle filter (_check_nonlinear_options!)
     mcmc && return                          # forecasts over the posterior draws: _posterior_stage!
     sm = res
     if sm === nothing

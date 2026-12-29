@@ -157,6 +157,23 @@ function _law!(lc::LawCache, states::AbstractMatrix{Float64}, shocks::AbstractMa
     iterate_law_of_motion!(tr, states, shocks)
 end
 
+"The models of the periods with `heteroskedastic_filter`: the root of the shock covariance matrix and the transitions (shared by periods with the same rules)."
+struct PeriodModels
+    rf::Vector{NLReducedForm}
+    L::Vector{Matrix{Float64}}
+    law::Vector{LawCache}
+end
+"`PeriodModels` of `rf.path`, or `nothing` when the model is the same in all periods."
+function _period_models(rf::NLReducedForm)::Union{Nothing,PeriodModels}
+    path = rf.path
+    path === nothing && return nothing
+    laws = IdDict{Matrix{Float64},LawCache}()              # by ghx: forms that differ by Q only share it
+    roots = IdDict{Matrix{Float64},Matrix{Float64}}()
+    PeriodModels(path, [get!(() -> _shock_root(r.Q), roots, r.Q) for r in path], [get!(() -> LawCache(r), laws, r.ghx) for r in path])
+end
+_new_model(pm::PeriodModels, t::Int) = t == 1 || pm.rf[t] !== pm.rf[t-1]
+_period_transition(pm::PeriodModels, t::Int, N::Int) = get!(() -> Transition(pm.law[t].rf, N), pm.law[t].tr, N)
+
 # ---------------------------------------------------------------------------------------- Gaussian filter and Gaussian sum filter
 """
 The Gaussian update of a vector z from its nodes: deviations `dO` (p x K) of the observables and `dZ` (r x K) of z. Returns the
@@ -280,7 +297,9 @@ function _corrected_gaussian_filter(rf::NLReducedForm, Y::AbstractMatrix{Float64
     lc = LawCache(rf)
     cloud = nothing
     collapse = Ref(false)
+    pm = _period_models(rf)
     for t in 1:T
+        pm === nothing || ((lc, Lq) = (pm.law[t], pm.L[t]))
         out = _gaussian_step(lc, view(Y, :, t), obs[t], mean, S, Lq, opts, stream, cloud, collapse)
         if out === nothing
             _report_collapse("gaussian_filter", collapse)
@@ -312,8 +331,10 @@ function _corrected_gaussian_mixture_filter(rf::NLReducedForm, Y::AbstractMatrix
     clouds = Vector{Union{Nothing,Matrix{Float64}}}(nothing, G)
     lc = LawCache(rf)
     collapse = Ref(false)
+    pm = _period_models(rf)
     for t in 1:T
         o = obs[t]
+        pm === nothing || ((lc, Lq) = (pm.law[t], pm.L[t]))
         for g in 1:G
             lw[g] == -Inf && continue
             out = _gaussian_step(lc, view(Y, :, t), o, means[g], roots[g], Lq, opts, stream, clouds[g], collapse)
@@ -348,8 +369,10 @@ function _corrected_nonlinear_kalman_filter(rf::NLReducedForm, Y::AbstractMatrix
     x, w, wc = _nodes(opts.proposal_approximation, r, opts, stream, opts.number_of_particles, "proposal")
     xs, E = x[1:n, :], Lq * x[n+1:r, :]
     lc = LawCache(rf)
+    pm = _period_models(rf)
     for t in 1:T
         i = obs[t].rows
+        pm === nothing || ((lc, E) = (pm.law[t], pm.L[t] * x[n+1:r, :]))
         tmp = _law!(lc, mean .+ S * xs, E)
         X = tmp[rf.mf0, :]
         if isempty(i)
@@ -379,15 +402,18 @@ end
 """
 The initial particles N(StateVectorMean, S0 S0') and, with `pruning`, their pruned first-order part (levels): the Gaussian
 deviation around the steady state (the constant `StateVectorMean - steady state` is the second-order part). Dynare 7.2 sets it to
-the whole state (`particle-pruned-initial-state`).
+the whole state (`particle-pruned-initial-state`). At order 3 the components of the pruned state add up to the state: the first-order part, the
+constant, and zero; Dynare starts all three at the whole state, that is at three times the deviation.
 """
 function initial_particles(rf::NLReducedForm, S0::Matrix{Float64}, N::Int, stream::ParticleStream, pruning::Bool, replicate::Bool)
     dev = S0 * stream_randn(stream, size(S0, 2), N)
     X = dev .+ rf.StateVectorMean
     pruning || return X, nothing
-    rf.StateVectorMean != rf.state_variables_steady_state && dynare_bug("particle-pruned-initial-state", replicate) &&
-        return X, copy(X)
-    X, dev .+ rf.state_variables_steady_state
+    ss = rf.state_variables_steady_state
+    (rf.order == 3 || rf.StateVectorMean != ss) && dynare_bug("particle-pruned-initial-state", replicate) &&
+        return X, rf.order == 3 ? repeat(X, 3) : copy(X)
+    first = dev .+ ss
+    X, rf.order == 3 ? vcat(first, repeat(rf.StateVectorMean, 1, N), repeat(ss, 1, N)) : first
 end
 
 "The factor of the initial covariance: `chol` in Dynare 7.2, which stops if it is singular; it may be singular here."
@@ -572,8 +598,13 @@ function _corrected_conditional_particle_filter(rf::NLReducedForm, Y::AbstractMa
     xi = Matrix{Float64}(undef, q, N)
     eps = Matrix{Float64}(undef, q, N)
     buffers = Dict{Int,NTuple{3,Matrix{Float64}}}()         # per block size: draws, shocks and states of the sigma points
+    pm = _period_models(rf)
     for t in 1:T
         o = obs[t]
+        if pm !== nothing && _new_model(pm, t)
+            lc, Lq = pm.law[t], pm.L[t]
+            empty!(buffers)                                 # (they hold Lq times the nodes)
+        end
         i = o.rows
         if isempty(i)
             tmp = _law!(lc, X, Lq * stream_randn(stream, q, N))
@@ -682,6 +713,13 @@ function student_log_density!(out::Vector{Float64}, E::Matrix{Float64}, L::Matri
     out
 end
 
+"The covariance of the observables given the state: first order in the innovations, plus H."
+function _first_stage_scale(rf::NLReducedForm, H::Matrix{Float64})
+    G = rf.ghu[rf.mf1, :]
+    scale = G * rf.Q * G' .+ H
+    0.5 .* (scale .+ scale')
+end
+
 # Auxiliary particle filter: the first stage selects the particles with a Student density (3 degrees of freedom) of the
 # prediction errors at zero innovations, whose scale is the covariance of the observables given the state (first order in the
 # innovations, plus H); any positive first-stage weight leaves the likelihood estimator unbiased, this one keeps its variance
@@ -695,22 +733,28 @@ function _corrected_auxiliary_particle_filter(rf::NLReducedForm, Y::AbstractMatr
     q = size(Lq, 1)
     pruning = opts.pruning
     X, Xp = initial_particles(rf, S0, N, stream, pruning, opts.replicate_dynare_bugs)
-    G = rf.ghu[rf.mf1, :]
-    scale = G * rf.Q * G' .+ _hmat(rf)
-    scale = 0.5 .* (scale .+ scale')
+    scale = _first_stage_scale(rf, _hmat(rf))
     scales = Dict{Vector{Int},Matrix{Float64}}()
     lw = fill(-log(N), N)
     zero_q = zeros(q, N)
     tr = Transition(rf, N)
     Xn = Matrix{Float64}(undef, n, N)
-    Xpn = pruning ? Matrix{Float64}(undef, n, N) : nothing
+    rows_ = _pruned_rows(rf)
+    np = length(rows_)
+    Xpn = pruning ? Matrix{Float64}(undef, np, N) : nothing
     l1 = Vector{Float64}(undef, N); tau = Vector{Float64}(undef, N); W = Vector{Float64}(undef, N)
     c = Vector{Float64}(undef, N); idx = Vector{Int}(undef, N)
     lwsel = Vector{Float64}(undef, N)
     E0 = Matrix{Float64}(undef, q, N); eps = Matrix{Float64}(undef, q, N)
     errs = Dict{Int,Matrix{Float64}}()                      # prediction errors, one buffer per number of observed series
+    pm = _period_models(rf)
     for t in 1:T
         o = obs[t]
+        if pm !== nothing && _new_model(pm, t)
+            tr, Lq = _period_transition(pm, t, N), pm.L[t]
+            scale = _first_stage_scale(pm.rf[t], _hmat(rf))
+            empty!(scales)
+        end
         i = o.rows
         rows = rf.mf1[i]
         if !isempty(i)
@@ -719,7 +763,8 @@ function _corrected_auxiliary_particle_filter(rf::NLReducedForm, Y::AbstractMatr
             @inbounds for j in 1:N, (a, r) in enumerate(rows)
                 E[a, j] = Y[i[a], t] - tr.out[r, j]
             end
-            Ls = get!(() -> Matrix(cholesky(Symmetric(scale[i, i])).L), scales, i)
+            haskey(scales, i) || (scales[i] = Matrix(cholesky(Symmetric(scale[i, i])).L))
+            Ls = scales[i]
             student_log_density!(l1, E, Ls, 3.0)
             l1 .+= lw
             top = maximum(l1)
@@ -733,7 +778,7 @@ function _corrected_auxiliary_particle_filter(rf::NLReducedForm, Y::AbstractMatr
                 for a in 1:n
                     Xn[a, j] = X[a, k]
                 end
-                pruning && for a in 1:n
+                pruning && for a in 1:np
                     Xpn[a, j] = Xp[a, k]
                 end
             end
@@ -749,8 +794,8 @@ function _corrected_auxiliary_particle_filter(rf::NLReducedForm, Y::AbstractMatr
             X[a, j] = tmp[rf.mf0[a], j]
         end
         if pruning
-            @inbounds for j in 1:N, a in 1:n
-                Xp[a, j] = tr.pr[rf.mf0[a], j]
+            @inbounds for j in 1:N, a in 1:np
+                Xp[a, j] = tr.pr[rows_[a], j]
             end
         end
         if isempty(i)
@@ -845,6 +890,8 @@ end
 function auxiliary_particle_filter(rf::NLReducedForm, Y::AbstractMatrix{Float64}, start::Int, opts::ParticleOptions, stream::ParticleStream)
     _refuse_missing(Y, opts.replicate_dynare_bugs)
     opts.resampling_method == "smooth" && throw(NonlinearFilterError("auxiliary_particle_filter: resampling_method=smooth is not supported (resample(0, ...) stops in Dynare)"))
+    rf.order == 3 && opts.pruning && opts.replicate_dynare_bugs &&
+        throw(NonlinearFilterError("auxiliary_particle_filter: pruning at order 3: Dynare 7.2 stops here (an undefined variable in auxiliary_particle_filter.m); leave replicate_dynare_bugs out"))
     dynare_bug("particle-apf-student-weights", opts.replicate_dynare_bugs) &&
         return _dynare_auxiliary_particle_filter(rf, Y, start, opts, stream)
     _corrected_auxiliary_particle_filter(rf, Y, start, opts, stream)

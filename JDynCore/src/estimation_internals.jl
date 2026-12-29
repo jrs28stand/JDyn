@@ -140,7 +140,11 @@ function _prior_posterior_function!(ws, st)
         e = get(ws.state, :est_last, nothing)
         drop = Float64(_optf(ws, "mh_drop", est.options["mh_drop"]))
         mc = if sampling_method(est) in SMC_METHODS
+            # execute_prior_posterior_function.m runs CutSample.m for every sampler but dime_mcmc, and there are no Metropolis-Hastings files
+            sampling_method(est) == DIME || throw(ModelError("posterior_function: Dynare 7.2 stops here: Estimation::load_mh_file: I cannot find any mh-history file in " *
+                "$(ws.model.name)/metropolis! (CutSample.m reads the Metropolis-Hastings files, which posterior_sampling_method=$(sampling_method(est)) does not write)"))
             (e === nothing || e.mc === nothing) && throw(ModelError("posterior_function needs the draws of an estimation in the same file"))
+            drop = 0.0
             e.mc
         else
             r = mh_cut_sample!(est, drop)

@@ -100,6 +100,7 @@ include("xlsx.jl")
 include("xlsx_cells.jl")
 include("estimation.jl")
 include("gmhmaxlik.jl")
+include("nonlinear_options.jl")        # trends, heteroskedastic shocks and the endogenous prior with the nonlinear filters
 include("nonlinear_estimation.jl")
 include("optimizers.jl")
 include("smoother.jl")
@@ -178,6 +179,8 @@ include("mh_session.jl")
 include("samplers.jl")
 include("mcmc_driver.jl")
 include("smc.jl")
+include("dime.jl")                    # posterior_sampling_method = dime_mcmc
+include("online.jl")                  # posterior_sampling_method = online
 include("mcmc_stage.jl")
 include("dsge_var.jl")
 include("identification.jl")
