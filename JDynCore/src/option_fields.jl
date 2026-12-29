@@ -24,7 +24,7 @@ const _OPTION_PARENTS = let s = Set{String}()
 end
 
 "Toolboxes whose commands JDyn refuses: their settings need no message."
-_toolbox_field(path) = first(split(path, '.')) == "heterogeneity" || path == "ms"
+_toolbox_field(path) = path == "ms"
 
 """
 The fields of options_.ms that the MS-SBVAR commands read or that Dynare's statements write (src/ms_sbvar.jl): the options of the grammar
@@ -144,6 +144,11 @@ function classify_option_field(path::AbstractString)
         f = String(split(path, '.')[2])
         f == "free_parameters" && return (:refused, "no code of Dynare 7.2 reads it")
         return f in _MS_FIELDS ? nothing : (:unknown, "neither Dynare 7.2 nor JDyn knows this field")
+    end
+    if path == "heterogeneity" || startswith(path, "heterogeneity.")     # src/heterogeneity_host.jl
+        startswith(path, "heterogeneity.rouwenhorst.") && return (:noeffect, "no code of Dynare 7.2 reads options_.heterogeneity.rouwenhorst")
+        (path == "heterogeneity" || _getpath(_het_default_options(), path[15:end], missing) !== missing) && return nothing
+        return (:unknown, "neither Dynare 7.2 nor JDyn knows this field")
     end
     path == "opt_gsa.identification" && return nothing             # identification reads it (run.m l.186)
     startswith(path, "opt_gsa.") && return (:noeffect, "the sensitivity command puts its own options there (as Dynare's run.m)")

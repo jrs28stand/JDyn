@@ -563,7 +563,8 @@ const COMPUTE_KINDS = Set(["model_comparison", "bvar_density", "bvar_forecast", 
     "ms_sbvar_compute_mdd", "ms_sbvar_compute_probabilities", "ms_sbvar_irf", "ms_sbvar_forecast",
     "ms_sbvar_variance_decomposition", "sbvar", "svar_global_identification", "prior_posterior_function", "generate_irfs",
     "perfect_foresight_with_expectation_errors_setup", "perfect_foresight_with_expectation_errors_solver",
-    "heterogeneity_solve", "heterogeneity_simulate", "heterogeneity_compute_steady_state"])
+    "heterogeneity_solve", "heterogeneity_simulate", "heterogeneity_compute_steady_state",
+    "heterogeneity_load_steady_state"])
 const _OPTION_FREE_KINDS = Set(["param_init", "initval", "endval", "histval", "shocks", "mshocks", "native", "verbatim",
     "estimated_params", "estimated_params_init", "estimated_params_bounds", "varobs"])
 const _EVALUATED_KINDS = Set(["param_init", "initval", "endval", "shocks", "load_params_and_steady_state"])

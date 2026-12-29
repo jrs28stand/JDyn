@@ -67,6 +67,12 @@ for st in ("markov_switching", "svar", "svar_identification", "svar_global_ident
     delete!(UNIMPLEMENTED_STATEMENTS, st)
 end
 
+# heterogeneous agents (src/heterogeneity_host.jl): every option of the grammar is acted on, or without effect as in Dynare
+for st in ("heterogeneity_load_steady_state", "heterogeneity_compute_steady_state", "heterogeneity_solve", "heterogeneity_simulate")
+    OPTION_SPECS[st] = (honoured=Set(get(GRAMMAR_OPTIONS, st, String[])), harmless=Set{String}(), refused=Set{String}())
+    delete!(UNIMPLEMENTED_STATEMENTS, st)
+end
+
 # sensitivity (src/gsa_run.jl) and the calibration blocks
 let grammar = GRAMMAR_OPTIONS["dynare_sensitivity"]
     GRAMMAR_OPTIONS["sensitivity"] = grammar
@@ -172,6 +178,7 @@ delete!(UNIMPLEMENTED_STATEMENTS, "model_comparison")
 "Options that Dynare 7.2 accepts and never uses: accepted with a warning. `(statement, option) => reason`."
 const NO_EFFECT_OPTIONS = Dict{Tuple{String,String},String}(
     ("estimation", "noconstant") => "dynare_estimation_init.m sets options_.noconstant = 0 on every path",
+    ("heterogeneity_simulate", "drop") => "no code of matlab/+heterogeneity reads options_.drop",
     (st => "only the option list of sensitivity names options_.updated_covariance; no filter or smoother reads it" for st in
      (("estimation", "updated_covariance"), ("calib_smoother", "updated_covariance"), ("shock_decomposition", "updated_covariance"),
       ("sensitivity", "updated_covariance"), ("dynare_sensitivity", "updated_covariance")))...,

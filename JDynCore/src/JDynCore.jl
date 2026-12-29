@@ -194,6 +194,13 @@ include("ms_sbvar_sbvar.jl")      # ... the sbvar command
 include("ms_sbvar.jl")            # ... the ms_* commands
 include("ms_sbvar_figures.jl")
 include("ms_sbvar_statements.jl") # ... the statements, MATLAB functions and Julia functions
+include("heterogeneity_tape.jl")      # heterogeneous agents (port of pydyn/heterogeneity): the equations as instruction tapes
+include("heterogeneity.jl")           # ... the steady-state input and load_steady_state
+include("heterogeneity_kernels.jl")   # ... the numerical kernels
+include("heterogeneity_steady.jl")    # ... compute_steady_state
+include("heterogeneity_solve.jl")     # ... the sequence-space solution
+include("heterogeneity_simulate.jl")  # ... simulations and figures
+include("heterogeneity_host.jl")      # ... the statements and MATLAB functions
 include("gsa.jl")                   # sensitivity analysis: the numerical routines (port of pydyn/gsa.py)
 include("gsa_restrictions.jl")      # irf_calibration / moment_calibration
 include("gsa_run.jl")               # the sensitivity command: stability mapping, filtering, calibration

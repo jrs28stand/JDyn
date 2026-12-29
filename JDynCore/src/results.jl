@@ -114,6 +114,7 @@ function build_M(m::Model)
     M.aux_vars = Cell(aux, (1, length(aux)))
     M.endo_histval = zeros(0, 0)
     M.dynare_version = "7.2"
+    _het_is_model(m) && _het_into_M!(M, m)  # M_.heterogeneity, ... (src/heterogeneity_host.jl)
     _semi_into_M!(M, m)                     # M_.var, M_.pac, ... (src/pac.jl)
     M
 end
@@ -137,9 +138,10 @@ _corr(S) = (d = sqrt.(diag(S)); [d[i] > 0 && d[j] > 0 ? S[i, j] / (d[i] * d[j]) 
 # statement writes into options_ itself. Statements writing to a separate struct (options_ident, options_mom_,
 # options_occbin_ for occbin_setup, ...) do not change options_ and are skipped here.
 const _OPTION_PREFIX = Dict("occbin_solver" => "occbin.", "occbin_write_regimes" => "occbin.", "occbin_write_regimes_xls" => "occbin.",
-                           "data" => "dataset.")
+                           "data" => "dataset.", "heterogeneity_load_steady_state" => "heterogeneity.",
+                           "heterogeneity_compute_steady_state" => "heterogeneity.", "heterogeneity_solve" => "heterogeneity.solve.")
 const _OPTION_ELSEWHERE = Set(["occbin_setup", "occbin_graph", "identification", "method_of_moments", "model_info", "sensitivity", "moment_calibration",
-                               "conditional_forecast", "dynare_sensitivity", "model_diagnostics", "heterogeneity_solve"])
+                               "conditional_forecast", "dynare_sensitivity", "model_diagnostics"])
 
 """options_ before the first statement: Dynare's defaults known to JDyn and the MATLAB assignments of the
 .mod file. Each statement then writes its options when it runs (`_apply_options!`), as in Dynare's driver."""
@@ -156,6 +158,7 @@ function build_options(m::Model)
         O.varobs_id = ret(reshape(Float64[m.ie[v] for v in m.varobs], 1, :))
     end
     _pf_model_is_linear(m) && (O.linear = 1.0)        # model(linear): the model block sets options_.linear = true
+    _het_is_model(m) && (O.heterogeneity = _het_default_options())
     for k in keys(m.matlab_options)
         O[k] = m.matlab_options[k]
     end
@@ -1660,6 +1663,8 @@ function _run_in_place_!(ws, st, nss, shocks, rng)
         Base.invokelatest(_forecast_statement!, ws, kind, st, rng)          # src/forecast.jl
     elseif kind in ("bvar_density", "bvar_forecast", "bvar_irf")
         Base.invokelatest(_bvar_statement!, ws, kind, st, rng)          # src/bvar.jl
+    elseif kind in ("heterogeneity_load_steady_state", "heterogeneity_compute_steady_state", "heterogeneity_solve", "heterogeneity_simulate")
+        Base.invokelatest(_het_statement!, ws, kind, String.(get_or(st, "symbol_list", String[])))      # src/heterogeneity_host.jl
     elseif kind == "identification"
         Base.invokelatest(_identification_statement!, ws, st, rng)          # src/identification.jl
     elseif kind in ("irf_calibration", "moment_calibration")

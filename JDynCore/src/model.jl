@@ -124,6 +124,7 @@ function _run_preprocessor(modfile::AbstractString; preprocessor=nothing, output
     _surprise_overwrite_sidecar(exe, modfile, extra_args, jd)
     _bvar_sidecar(exe, modfile, extra_args, jd)
     _svar_sidecar(exe, modfile, extra_args, jd)
+    _heterogeneity_sidecar(exe, modfile, extra_args, jd)      # src/heterogeneity_host.jl: the agents' equations as MATLAB files
     _semi_prepare(exe, modfile, extra_args, jd)       # src/pac.jl: MATLAB-mode output for var_model / pac_model / ... (a no-op otherwise)
     octave_exact() ? _octave_m_prepare(exe, modfile, extra_args, jd) : rm(joinpath(dirname(jd), "octave_m"); recursive=true, force=true)
     # the MATLAB-output model files are made later when a Dynare checkpoint needs Octave's complex evaluation (src/octave_mode.jl)
@@ -698,7 +699,6 @@ function Model(json_dir::AbstractString; functions=Dict{String,Any}(), steady_st
     endo = String[d["name"] for d in raw["endogenous"]]
     exo = String[d["name"] for d in raw["exogenous"]]
     par = String[d["name"] for d in raw["parameters"]]
-    isempty(get_or(raw, "heterogeneity_dimension", [])) || throw(ModelError("heterogeneous-agent models (heterogeneity_dimension) are not supported"))
     info = raw["model_info"]
     n = length(endo)
     lli_raw = info["lead_lag_incidence"]
@@ -723,7 +723,9 @@ function Model(json_dir::AbstractString; functions=Dict{String,Any}(), steady_st
         mfuns = helper_functions(mod_dir, used, union(Set(keys(fnames)), Set(keys(BUILTINS))))
     end
     fns = try
-        load_model_functions(json_dir, raw; helpers=fnames, mod_dir=mod_dir)
+        # heterogeneous agents: the preprocessor writes no Julia code; the equations are evaluated by src/heterogeneity.jl
+        isempty(get_or(raw, "heterogeneity_dimension", [])) ? load_model_functions(json_dir, raw; helpers=fnames, mod_dir=mod_dir) :
+            _no_model_functions()
     catch e
         e isa LoadError || rethrow()
         throw(ModelError("the preprocessor's Julia code for the model could not be loaded (a construct the Julia output does not support, such as external functions): " *
@@ -1379,6 +1381,8 @@ function _exec_statement!(m::Model, st)
         paths = get!(m.options, "shock_paths", Any[])
         get(st, "overwrite", false) == true && filter!(p -> get(p, "surprise", false) != true, paths)       # M_.surprise_shocks = [ ...
         push!(paths, st)
+    elseif kind == "shocks" && haskey(st, "heterogeneity")
+        _het_shocks!(m, st)                                   # src/heterogeneity_host.jl: M_.heterogeneity.Sigma_e
     elseif kind == "shocks"
         _shocks!(m, st)
     elseif kind == "occbin_constraints"
@@ -1444,8 +1448,10 @@ function _exec_statement!(m::Model, st)
     elseif kind == "prior_posterior_function"
         # prior_function / posterior_function run where they stand under dynare() (src/estimation_internals.jl); the plain Model API cannot
         (m.session !== nothing && m.session.on_command !== nothing) || push!(m.unhandled_statements, kind)
-    elseif kind in ("bvar_density", "bvar_forecast", "bvar_irf", "model_comparison") || kind in _MS_STATEMENTS
-        # run where it stands by dynare() (src/bvar.jl, src/ms_sbvar_statements.jl); the plain Model API cannot
+    elseif kind == "mshocks" && _het_is_model(m)
+        _het_mshocks!(m, st)                                  # heterogeneity_simulate reads the news from M_.det_shocks
+    elseif kind in ("bvar_density", "bvar_forecast", "bvar_irf", "model_comparison") || kind in _MS_STATEMENTS || startswith(kind, "heterogeneity_")
+        # run where it stands by dynare() (src/bvar.jl, src/ms_sbvar_statements.jl, src/heterogeneity_host.jl); the plain Model API cannot
         (m.session !== nothing && m.session.on_command !== nothing) || push!(m.unhandled_statements, kind)
     elseif kind in _DSGE_PRIOR_KINDS
         warn_once(m, "the statements name.prior(...), name.options(...) and subsamples have no effect in Dynare 7.2 (it stores them in " *
