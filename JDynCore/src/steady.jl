@@ -498,6 +498,95 @@ function _linear_steady(m::Model, y0::Vector{Float64}, x, params)
     ys
 end
 
+"The value that a MATLAB line gave to `options_.<path>` (`steady.incomplete_lu.type`), or `default` when none did or it is empty."
+function line_value(m::Model, path::AbstractString, default)
+    v = _field_at(m.matlab_options, split(path, '.'))
+    v === missing || v === nothing || _empty_field(v) ? default : v
+end
+"The same for a flag."
+function line_flag(m::Model, path::AbstractString, default::Bool)
+    v = line_value(m, path, default)
+    v isa Bool ? v : v isa Real ? v != 0 : v isa AbstractArray ? all(x -> x isa Real && x != 0, v) : default
+end
+
+const GSTEP1 = 1e-2              # options_.gstep(1): floor of the step of the forward-difference Jacobians
+"The fields of options_ that dynare_solve.m reads and none of its callers sets: a MATLAB line does."
+struct SolveFlags
+    randomize::Bool                       # solve_randomize_initial_guess: new guesses where the model cannot be evaluated
+    jacobian::Bool                        # jacobian_flag: the model's own Jacobian, else forward differences
+    gstep::Float64                        # gstep(1): the smallest |x| of the forward differences' steps
+end
+const DEFAULT_SOLVE_FLAGS = SolveFlags(true, true, GSTEP1)
+function solve_flags(m::Model)
+    isempty(keys(m.matlab_options)) && return DEFAULT_SOLVE_FLAGS
+    g = line_value(m, "gstep", GSTEP1)
+    # default_option_mom_values.m sets options_mom_.jacobian_flag = true
+    SolveFlags(line_flag(m, "solve_randomize_initial_guess", true), get(m.cache, :jacobian_flag_forced, false) === true || line_flag(m, "jacobian_flag", true),
+               Float64(g isa AbstractArray ? first(g) : g))
+end
+"A solver that has the model's Jacobian only must not run where Dynare would take forward differences."
+function refuse_numerical_jacobian(m::Model, where::AbstractString)
+    solve_flags(m).jacobian || throw(Unsupported("options_.jacobian_flag = false with $where: Dynare computes this Jacobian by finite differences, which JDyn has not " *
+                                                 "ported there (remove the line, or set it to true)", "option"))
+    nothing
+end
+
+"""
+The Jacobian that solve1.m, trust_region.m, newton_solve.m and dynare_solve.m compute when `jacobian_flag` is false: forward differences
+with the steps `max(|x|, gstep(1))*eps^(1/3)`.
+"""
+struct ForwardDifference{F}
+    fun::F
+    gstep::Float64
+end
+function (d::ForwardDifference)(x)
+    z = Vector{Float64}(x)
+    f0 = Vector{Float64}(d.fun(z))
+    J = zeros(length(f0), length(z))
+    for j in eachindex(z)
+        _fd_column!(view(J, :, j), d, z, j, f0, eachindex(f0))
+    end
+    J
+end
+function _fd_column!(out, d::ForwardDifference, x::Vector{Float64}, j::Int, f0, rows)
+    h = max(abs(x[j]), d.gstep) * eps(Float64)^(1 / 3)
+    keep = x[j]
+    x[j] = keep + h
+    f = try d.fun(x) finally; x[j] = keep; end
+    for (i, r) in enumerate(rows)
+        out[i] = (f[r] - f0[i]) / h
+    end
+    out
+end
+function _eval_block(d::ForwardDifference, x, rows, cols)
+    z = Vector{Float64}(x)
+    f0 = Vector{Float64}(d.fun(z))[rows]
+    J = zeros(length(rows), length(cols))
+    for (k, j) in enumerate(cols)
+        _fd_column!(view(J, :, k), d, z, j, f0, rows)
+    end
+    J
+end
+
+"options_.steady.incomplete_lu: the settings of newton_solve.m's ilu (default_option_values.m)."
+const STEADY_ILU = (type="ilutp", droptol=1e-10, udiag=true)
+"options_.simul.incomplete_lu: those of lin_solve.m's."
+const SIMUL_ILU = (type="ilutp", droptol=1e-12, udiag=true)
+_steady_ilu(m::Model) = _line_ilu(m, "steady.incomplete_lu", STEADY_ILU)
+"The settings of Octave's `ilu` as the MATLAB lines left them. Octave's types are nofill, crout and ilutp; JDyn has nofill (Octave's) and ilutp (its own)."
+function _line_ilu(m::Model, path::AbstractString, d)
+    isempty(keys(m.matlab_options)) && return d
+    type = String(string(line_value(m, "$path.type", d.type)))
+    type == "crout" && throw(Unsupported("options_.$path.type = 'crout': JDyn has not ported Octave's ilu of this type; use 'ilutp' or 'nofill'", "option"))
+    type in ("nofill", "ilutp") || throw(DynareSolveError("ilu: invalid TYPE specified (options_.$path.type = '$type'; Octave's are 'nofill', 'crout' and 'ilutp')"))
+    milu = line_value(m, "$path.milu", "off")
+    milu isa AbstractString && milu != "off" &&
+        throw(Unsupported("options_.$path.milu = '$milu': JDyn has not ported Octave's modified incomplete LU; use 'off'", "option"))
+    thresh = line_value(m, "$path.thresh", 1.0)
+    thresh isa Real && thresh == 1 || throw(Unsupported("options_.$path.thresh: the pivoting threshold of Octave's ilu has no counterpart in JDyn's ilutp; leave it out", "option"))
+    (type=type, droptol=Float64(scalar(line_value(m, "$path.droptol", d.droptol), "options_.$path.droptol")), udiag=line_flag(m, "$path.udiag", d.udiag))
+end
+
 """
 Dynare's `dogleg.m`: the Gauss-Newton step `r \\ b` (minimum-norm least squares when `r` is singular, as Octave's
 backslash falls back) cut to the trust region of radius `delta`.
@@ -699,10 +788,14 @@ equations stay at their initial values); Dynare indexes the columns `j2(j)` with
 the block's own columns by default, Dynare's with `bugs`).
 """
 function _dynare_solve(fun, jac, x0::Vector{Float64}; tolf, tolx, maxit, rng=Random.default_rng(), jacflag::Bool=true, algo::Int=4, factor::Float64=1.0, bugs::Bool=false,
-                       warn=nothing, ilu=("ilutp", 1e-10), fsolve_options=nothing)
+                       warn=nothing, ilu=STEADY_ILU, fsolve_options=nothing, flags::SolveFlags=DEFAULT_SOLVE_FLAGS)
     fun isa Function && !(fun isa _Fn) &&
         return _dynare_solve(_ResFn(fun), _JacFn(jac), x0; tolf=Float64(tolf), tolx=Float64(tolx), maxit=maxit, rng=rng, jacflag=jacflag, algo=algo, factor=factor, bugs=bugs,
-                             warn=warn === nothing ? nothing : _Fn{Any}(warn), ilu=ilu, fsolve_options=fsolve_options)
+                             warn=warn === nothing ? nothing : _Fn{Any}(warn), ilu=ilu, fsolve_options=fsolve_options, flags=flags)
+    if jacflag && !flags.jacobian                  # options_.jacobian_flag = false of the .mod file: forward differences in every solver
+        return _dynare_solve(fun, ForwardDifference(fun, flags.gstep), x0; tolf=tolf, tolx=tolx, maxit=maxit, rng=rng, jacflag=false, algo=algo, factor=factor, bugs=bugs,
+                             warn=warn, ilu=ilu, fsolve_options=fsolve_options, flags=flags)
+    end
     x = copy(x0)
     nn = length(x)
     _pftrace(() -> "DS in algo=$algo maxit=$maxit tolf=$(_pfhex(tolf)) tolx=$(_pfhex(tolx)) x=$(_pfhex(x))")
@@ -712,7 +805,7 @@ function _dynare_solve(fun, jac, x0::Vector{Float64}; tolf, tolx, maxit, rng=Ran
         return x, true, Int[], Int[], :none
     end
     fjac = jacflag ? jac(x) : zeros(0, 0)          # Dynare without analytic Jacobian: only fvec decides whether to randomise
-    if !(all(isfinite, fvec) && all(isfinite, fjac))
+    if flags.randomize && !(all(isfinite, fvec) && all(isfinite, fjac))
         # options_.solve_randomize_initial_guess (true by default): replace the default (zero) initial values by random
         # numbers, first positive (rand*10), then normal (randn*10), then negative, until the model can be evaluated
         idx = _bwd_redraw_indices(x, bugs)               # the one rule (src/backward.jl): corrected by default, Dynare's find(x) under replicate_dynare_bugs
@@ -731,6 +824,8 @@ function _dynare_solve(fun, jac, x0::Vector{Float64}; tolf, tolx, maxit, rng=Ran
     end
     jacflag || (fjac = jac(x))
     _pftrace(() -> "DS start x=$(_pfhex(x))")
+    # its text for 14 too
+    jacflag || !(algo in (13, 14)) || throw(DynareSolveError("DYNARE_SOLVE: option solve_algo=13 needs computed Jacobian"))
     if algo == 0
         # dynare_solve.m, solve_algo = 0: Octave's fsolve with options4fsolve (src/matlab/fsolve_octave.jl)
         x, errorflag = _dynare_solve_fsolve(fun, jac, x; tolf=tolf, tolx=tolx, maxit=maxit, jacflag=jacflag, fsolve_options=fsolve_options)
@@ -740,7 +835,7 @@ function _dynare_solve(fun, jac, x0::Vector{Float64}; tolf, tolx, maxit, rng=Ran
         x, rc = csolve(fun, x, jacflag ? (z -> (fun(z), jac(z))) : nothing, tolf, maxit; rng=rng)
         return x, rc == 0, collect(1:nn), collect(1:nn), rc == 0 ? :none : :failed
     elseif algo == 6 || algo == 7 || algo == 8
-        x, errorflag = _dynare_newton_solve(fun, jac, x; jacflag=jacflag, tolf=tolf, maxit=maxit, algo=algo, ilu=ilu, warn=warn)
+        x, errorflag = _dynare_newton_solve(fun, jac, x; jacflag=jacflag, tolf=tolf, maxit=maxit, algo=algo, ilu=ilu, warn=warn, gstep1=flags.gstep)
         return x, !errorflag, collect(1:nn), collect(1:nn), errorflag ? :failed : :none
     elseif algo == 11
         throw(DynareSolveError("PATH can't be provided with Dynare. You need to install it yourself and add its location to MATLAB/Octave path before running Dynare"))
@@ -798,24 +893,58 @@ end
 # options_.replicate_dynare_bugs as the .mod file's options_ lines or dynare(...; replicate_dynare_bugs=true) leave it on the model
 _model_replicate_bugs(m::Model) = (v = get(m.matlab_options, "replicate_dynare_bugs", false); v === true || (v isa Real && v != 0))
 
-# options_.steady.incomplete_lu (type, droptol) for newton_solve.m's ilu: default_option_values.m ('ilutp', 1e-10)
-_steady_ilu(m::Model) = (string(solver_option(m, "steady.incomplete_lu.type", "ilutp")), Float64(solver_option(m, "steady.incomplete_lu.droptol", 1e-10)))
-
-# options_.fsolve_options (`fsolve_options = ('AutoScaling','on')`: the preprocessor's text ''AutoScaling'',''on''), read by dynare_solve.m for solve_algo=0 only.
-# The option policy lets through the names that do not change Octave's fsolve (Display, Diagnostics, ...) and AutoScaling, which fsolve_octave applies.
+# options_.fsolve_options (`fsolve_options = ('AutoScaling','on')`: the preprocessor's text ''AutoScaling'',''on''), read by dynare_solve.m for
+# solve_algo=0 only and applied last, "so that the user can override Dynare". fsolve_octave refuses what it cannot honour.
 function _steady_fsolve_options(m::Model)
-    so = get(m.options, "steady", Dict{String,Any}())
-    v = haskey(so, "fsolve_options") ? so["fsolve_options"] : solver_option(m, "fsolve_options", nothing)
+    v = nothing
+    for name in ("steady", "check")
+        v = get(get(m.options, name, Dict{String,Any}()), "fsolve_options", v)
+    end
+    v === nothing && (v = line_value(m, "fsolve_options", nothing))
     v === nothing && return nothing
     v isa AbstractDict && return v
-    toks = String[strip(t) for t in split(string(v), ",")]
+    parse_fsolve_options(string(v))
+end
+"The pairs of `fsolve_options` as a Dict with lower-case names; the values are strings, numbers or matrices."
+function parse_fsolve_options(text::AbstractString)
+    items = _split_top_level(replace(strip(text), "''" => "'"))
+    iseven(length(items)) || throw(DynareSolveError("fsolve_options: names and values must come in pairs: $text"))
     out = Dict{String,Any}()
-    for i in 1:2:length(toks)-1
-        k = replace(toks[i], "'" => "")
-        lowercase(k) == "autoscaling" || continue
-        out[lowercase(k)] = replace(toks[i+1], "'" => "")
+    for i in 1:2:length(items)-1
+        k = lowercase(strip(items[i], ['\'', '"', ' ']))
+        v = strip(items[i+1])
+        if startswith(v, "'") || startswith(v, "\"")
+            out[k] = String(strip(v, ['\'', '"']))
+        else
+            x = tryparse(Float64, v)
+            if x === nothing && startswith(v, "[")
+                x = [something(tryparse(Float64, t), NaN) for t in split(strip(v, ['[', ']']), r"[;,\s]+"; keepempty=false)]
+                any(isnan, x) && throw(DynareSolveError("fsolve_options: '$k' must be a number or a vector of numbers"))
+            end
+            x === nothing && throw(DynareSolveError("fsolve_options: the value $v of '$k' is not a string, a number or a vector of numbers"))
+            out[k] = x
+        end
     end
     isempty(out) ? nothing : out
+end
+"`text` cut at its commas outside quotes and brackets."
+function _split_top_level(text::AbstractString)
+    out, buf, depth, quoted = String[], IOBuffer(), 0, false
+    for c in text
+        c == '\'' && (quoted = !quoted)
+        if !quoted
+            c in "([{" && (depth += 1)
+            c in ")]}" && (depth -= 1)
+            if c == ',' && depth == 0
+                push!(out, String(take!(buf)))
+                continue
+            end
+        end
+        print(buf, c)
+    end
+    rest = String(take!(buf))
+    isempty(strip(rest)) || push!(out, rest)
+    out
 end
 
 function _solve_static(m::Model, y0, x, params; tolf=DYNARE_TOLF, tolx=eps(Float64)^(2 / 3), maxit=50, algo::Int=4, factor::Float64=1.0,
@@ -846,12 +975,13 @@ function _solve_static(m::Model, y0, x, params; tolf=DYNARE_TOLF, tolx=eps(Float
         maximum(abs, f(ys)) > 1e-6 && throw(_steady_search_failed(m, ys, x, params, "the linear model has no steady state"))
         return ys
     end
-    if algo != 4 || asis
+    flags = solve_flags(m)
+    if algo != 4 || asis || !flags.jacobian || !flags.randomize          # (JDyn's own search would use the model's Jacobian, or move from a point where Dynare stops)
         # Dynare's solvers as they are (dynare_solve.m's dispatch on solve_algo): no polishing, no fallback (an explicit solve_algo is the user's request)
         fs(y) = try; f(y); catch e; e isa DomainError ? fill(NaN, length(y)) : rethrow(); end
         js(y) = try; jac(y); catch e; e isa DomainError ? fill(NaN, length(y), length(y)) : rethrow(); end
         ys, ok, = _dynare_solve(fs, js, y0; tolf=tolf, tolx=tolx, maxit=maxit, rng=dynare_rng(m), algo=algo, factor=factor, bugs=_model_replicate_bugs(m),
-                                warn=msg -> warn_once(m, msg), ilu=_steady_ilu(m),
+                                warn=msg -> warn_once(m, msg), ilu=_steady_ilu(m), flags=flags,
                                 fsolve_options=algo == 0 ? _steady_fsolve_options(m) : nothing)
         _pftrace(() -> "DS out err=$(Int(!ok)) x=$(_pfhex(ys))")
         ok || throw(_steady_search_failed(m, ys, x, params, "dynare_solve with solve_algo=$algo"))
@@ -937,8 +1067,8 @@ MATLAB code (Dynare's commands read that field too, e.g. select_qz_criterium_val
 function solver_option(m::Model, name::AbstractString, default)
     so = stoch_options(m)
     haskey(so, name) && return so[name]
-    if haskey(m.matlab_options, name)
-        v = m.matlab_options[name]
+    v = _field_at(m.matlab_options, split(name, '.'))
+    if v !== missing
         try
             return scalar(v, "options_.$name")
         catch

@@ -39,7 +39,6 @@ DiscretionaryPolicyError(msg::AbstractString, info::Integer) = DiscretionaryPoli
 Base.showerror(io::IO, e::DiscretionaryPolicyError) = print(io, "DiscretionaryPolicyError: ", e.msg)
 
 const RAMSEY_MAXIT = 500         # options_.ramsey.maxit
-const GSTEP1 = 1e-2              # options_.gstep(1): floor of the step of the forward-difference Jacobians
 
 # ---------------------------------------------------------------------- statements
 _statement(m::Model, kinds...) = (i = findfirst(st -> get(st, "statementName", "") in kinds, executed(m)); i === nothing ? nothing : executed(m)[i])
@@ -231,19 +230,6 @@ function _ramsey_static_1(m::Model, ri::RamseyInfo, z::AbstractVector, x, ys_ini
     resids, ss, params
 end
 
-"The forward-difference Jacobian of dynare_solve.m / trust_region.m without analytic Jacobian."
-function _numjac(fun, z::Vector{Float64}, f0)
-    n = length(z)
-    dh = max.(abs.(z), GSTEP1) .* eps(Float64)^(1 / 3)
-    J = zeros(length(f0), n)
-    for j in 1:n
-        zz = copy(z)
-        zz[j] += dh[j]
-        J[:, j] = (fun(zz) .- f0) ./ dh[j]
-    end
-    J
-end
-
 """
     ramsey_steady_state(m; params=m.params, guess=nothing, exo=nothing, tolf, tolx, solve_algo, maxit) -> (ys, params)
 
@@ -345,9 +331,10 @@ Octave's "structure has no member 'lb'" (dynare_solve.m reads options_.lmmcp.lb,
 sparse square matrix" (the numerical Jacobian is dense).
 """
 function _ramsey_dynare_solve(m::Model, fun, z0, tolf, tolx, maxit, solve_algo)
-    jac = z -> _numjac(fun, Vector{Float64}(z), fun(z))
-    z, ok, = _dynare_solve(fun, jac, Vector{Float64}(z0); tolf=tolf, tolx=tolx, maxit=maxit, rng=dynare_rng(m), jacflag=false, algo=solve_algo,
-                           bugs=_model_replicate_bugs(m), warn=msg -> warn_once(m, msg), ilu=_steady_ilu(m))
+    flags = solve_flags(m)
+    z, ok, = _dynare_solve(fun, ForwardDifference(fun, flags.gstep), Vector{Float64}(z0); tolf=tolf, tolx=tolx, maxit=maxit, rng=dynare_rng(m), jacflag=false, algo=solve_algo,
+                           bugs=_model_replicate_bugs(m), warn=msg -> warn_once(m, msg), ilu=_steady_ilu(m), flags=flags,
+                           fsolve_options=solve_algo == 0 ? _steady_fsolve_options(m) : nothing)
     z, !ok
 end
 
@@ -1289,6 +1276,8 @@ function osr_objective(m::Model, values, param_names=nothing; order=nothing, rep
     OSRProblem(m, names, order; replicate_dynare_bugs=replicate_dynare_bugs)(Vector{Float64}(values))[1]
 end
 
+_osr_typicalx(v, n) = v === nothing ? nothing : (t = Float64.(vec(v isa Real ? [v] : v)); length(t) == n ? t : length(t) == 1 ? fill(t[1], n) :
+    throw(OSRError("OSR: the optim option TypicalX must have one value per parameter ($n)")))
 const _OSR_OPTIM_KEYS = Dict(1 => ["MaxIter", "MaxFunEvals", "TolFun", "TolX", "Display", "FiniteDifferenceType", "Algorithm", "FinDiffType", "FinDiffRelStep", "TypicalX", "GradObj", "UseParallel", "verbosity", "SaveFiles"],
                              3 => ["MaxIter", "MaxFunEvals", "TolFun", "TolX", "Display", "FinDiffType", "AutoScaling", "TypicalX", "FunValCheck"],
                              4 => ["MaxIter", "TolFun", "InitialInverseHessian", "NumgradAlgorithm", "NumgradEpsilon", "verbosity", "SaveFiles"],
@@ -1387,7 +1376,9 @@ function osr(m::Model; param_names=nothing, opt_algo=nothing, order=nothing, bou
         xh, fval, exitflag, out = fminunc_octave(fcn, x0; maxiter=get(oo, "MaxIter", 400), maxfev=get(oo, "MaxFunEvals", 100000),
             tolx=Float64(get(oo, "TolX", 1e-6)), tolf=Float64(get(oo, "TolFun", 1e-8)),
             central=lowercase(string(get(oo, "FinDiffType", "forward"))) == "central",
-            autoscale=lowercase(string(get(oo, "AutoScaling", "off"))) == "on")
+            autoscale=lowercase(string(get(oo, "AutoScaling", "off"))) == "on", typicalx=_osr_typicalx(get(oo, "TypicalX", nothing), length(x0)),
+            # analytic_derivation: optimset(optim_options, 'GradObj', 'on') with analytic_gradient_wrapper; osr.objective's fourth output is the gradient
+            gradfcn=analytic ? (th -> (r = _osr_eval(prob, th; want_grad=true); (r[1], r[3]))) : nothing)
         iters, nfev = out[1], out[3]
         msg = "fminunc"
     elseif opt_algo == 1 && analytic

@@ -100,6 +100,7 @@ include("xlsx.jl")
 include("xlsx_cells.jl")
 include("estimation.jl")
 include("gmhmaxlik.jl")
+include("nonlinear_options.jl")        # trends, heteroskedastic shocks and the endogenous prior with the nonlinear filters
 include("nonlinear_estimation.jl")
 include("optimizers.jl")
 include("smoother.jl")
@@ -141,6 +142,7 @@ include("obc_pf.jl")                  # particle filter for one occasionally bin
 include("sobol.jl")
 include("occbin_forecast.jl")
 include("results.jl")
+include("model_diagnostics.jl")        # model_diagnostics, simul.check_jacobian_singularity
 include("results_policy.jl")
 include("partial_info.jl")           # stoch_simul(partial_information): the numbers (port of pydyn/partial_info.py)
 include("results_pinfo.jl")          # ... and the command
@@ -149,6 +151,7 @@ include("pf_functions.jl")
 include("results_parity2.jl")
 include("pac_estimate.jl")
 include("results_shockdec.jl")
+include("shockdec_plot.jl")            # plot_shock_decomposition, its annual squeeze, with_epilogue
 include("backward.jl")
 include("extended_path.jl")
 include("results_estimation.jl")
@@ -176,6 +179,8 @@ include("mh_session.jl")
 include("samplers.jl")
 include("mcmc_driver.jl")
 include("smc.jl")
+include("dime.jl")                    # posterior_sampling_method = dime_mcmc
+include("online.jl")                  # posterior_sampling_method = online
 include("mcmc_stage.jl")
 include("dsge_var.jl")
 include("identification.jl")

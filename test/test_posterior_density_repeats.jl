@@ -33,8 +33,9 @@ end
     d_def = JDyn._posterior_density(vals; repeats=JDyn.RepeatedDraws(theta))
     d_rep = JDyn._posterior_density(vals; repeats=JDyn.RepeatedDraws(theta; replicate=true))
     d_val = JDyn._posterior_density(vals)                             # no groups given: Dynare's rule on the values
-    @test d_rep == d_val
-    @test d_def != d_val
+    # (the other bug that `replicate` stands for, kernel-density-grid-shift: the same with both rules agreeing)
+    @test d_rep == JDyn._posterior_density(vals; repeats=JDyn.RepeatedDraws(n; replicate=true))
+    @test d_def != d_val && d_val == JDyn._posterior_density(vals; repeats=JDyn.RepeatedDraws(n))
     xx = sort(vals)
     # the bandwidth enters the density only through the kernel, so compare the effective value: recompute the density at a grid point
     @test JDyn._repeated_draws_correction(xx, nothing) == 1.0       # nothing within 2 eps
@@ -45,9 +46,9 @@ end
     @test d_a == JDyn._posterior_density(vec(theta))
     # the value rule is scale dependent: the same series times 1e-3 can differ in its tolerance
     JDyn.reset_dynare_bug_warnings!()
-    @test _bug_ids(() -> JDyn._posterior_density(vals; repeats=JDyn.RepeatedDraws(theta))) == ["kernel-density-repeated-draws-tolerance"]
+    @test _bug_ids(() -> JDyn._posterior_density(vals; repeats=JDyn.RepeatedDraws(theta))) == ["kernel-density-repeated-draws-tolerance", "kernel-density-grid-shift"]
     JDyn.reset_dynare_bug_warnings!()
-    @test isempty(_bug_ids(() -> JDyn._posterior_density(vec(theta); repeats=JDyn.RepeatedDraws(theta))))   # the rules agree: no warning
+    @test _bug_ids(() -> JDyn._posterior_density(vec(theta); repeats=JDyn.RepeatedDraws(theta))) == ["kernel-density-grid-shift"]   # the rules agree: no warning of them
     JDyn.reset_dynare_bug_warnings!()
     @test_throws ArgumentError JDyn._repeated_draws_correction(xx, JDyn.RepeatedDraws(5))
 end

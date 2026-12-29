@@ -17,13 +17,14 @@
 # `replicate_dynare_bugs` gives Dynare's (docs/NONLINEAR_FILTERS.md). Missing observations are handled by the default and
 # refused under replication, as Dynare does.
 #
-# Not implemented, refused with an error: order 4 and above, pruning at order 3, `resampling_method` residual/multinomial
-# (Dynare stops with "Unknown sampling method!"), `loglinear`, prefilter, trends, OccBin, and the combinations with which
+# Not implemented, refused with an error: order 4 and above, `resampling_method` residual/multinomial
+# (Dynare stops with "Unknown sampling method!"), `loglinear`, prefilter, OccBin, and the combinations with which
 # Dynare's code stops with an error. Dynare computes no smoother or forecast with particle filters.
 
 const _PARTICLE_KW = Set(["filter_algorithm", "number_of_particles", "resampling", "resampling_threshold", "resampling_method",
     "proposal_approximation", "distribution_approximation", "cpf_weights", "nonlinear_filter_initialization",
-    "particle_filter_options", "initial_state_prior_std", "unscented_alpha", "unscented_beta", "unscented_kappa", "particle_pruning"])
+    "particle_filter_options", "initial_state_prior_std", "unscented_alpha", "unscented_beta", "unscented_kappa", "particle_pruning",
+    "heteroskedastic_expectations", "endogenous_prior_variances"])
 
 "The bookkeeping of the reduced form of an order-2 `Estimation` (`est.options[\"nl\"]`)."
 struct NLSetup
@@ -58,17 +59,25 @@ function _est_order(raw::AbstractDict)
 end
 
 """
-Options of an order-2 estimation that Dynare answers with an error or that have no meaning with a particle filter: no
-smoother, filtered variables or forecasts (\"Particle Smoothers are not yet implemented\"), no Metropolis-Hastings run
-without a mode search.
+The smoother, filtered variables and forecasts with a nonlinear filter: Dynare has none. After a posterior sample (`mh`) it stops ("Particle Smoothers are not yet
+implemented"), and with `smoother` also at the initial values (mode_compute=0); otherwise it returns after the mode and leaves them out without a word, JDyn with a
+warning. With the extensions of
+src/nonlinear_options.jl JDyn stops in any case.
 """
 function _check_nonlinear_options!(est::Estimation; smoother=false, filtered=false, forecast=0, mh=false)
     smoother && haskey(est.options, "enkf") &&
         throw(EstimationError("estimation: the `smoother` option is not available with filter_algorithm = enkf; " *
                               "the ensemble smoother is enkf_smoother_result(est, theta)"))
-    smoother && throw(EstimationError("Estimation:: Particle Smoothers are not yet implemented."))
-    filtered && throw(EstimationError("estimation: filtered_vars / filter_step_ahead with a nonlinear filter: Particle Smoothers are not yet implemented."))
-    forecast > 0 && throw(EstimationError("estimation: forecast with a nonlinear filter needs a smoother, which Dynare does not have for particle filters"))
+    asked = String[name for (on, name) in ((smoother, "smoother"), (filtered, "filtered_vars / filter_step_ahead"), (forecast > 0, "forecast")) if on]
+    isempty(asked) && return nothing
+    what = join(asked, ", ")
+    at_start = smoother && est.options["mode_compute"] == 0 && isempty(String(something(get(est.options, "mode_file", nothing), ""))) &&
+               !_est_flag(get(est.options, "mh_posterior_mode_estimation", false))
+    (mh || at_start || sampling_method(est) in SMC_METHODS) &&
+        throw(EstimationError("$what with a nonlinear filter: Estimation::mcmc: Particle Smoothers are not yet implemented. (Dynare 7.2 stops here)"))
+    active(est.options["nl_extensions"]::NLExtensions) &&
+        throw(EstimationError("$what: the nonlinear filters have no smoother and no forecast"))
+    warn_once(est.model, "$what: no effect with a nonlinear filter, which has no smoother and no forecast (Dynare 7.2 leaves them out without a message)")
     nothing
 end
 
@@ -265,11 +274,10 @@ function _setup_nonlinear!(est::Estimation, raw::Dict{String,Any})
     ord = Int(o["order"])
     # options_.k_order_solver persists from an earlier statement (stoch_simul(order=3) sets it): the likelihood then solves with Kord (no rank check of Z22)
     o["k_order_solver"] = _est_flag(get(raw, "k_order_solver", false))
-    ord == 3 && _est_flag(get(raw, "particle.pruning", false)) && throw(Unsupported("particle.pruning at order=3 (pruned third-order particle filters) is not implemented"))
     o["loglinear"] && throw(EstimationError("non_linear_dsge_likelihood: It is not possible to use a non linear filter with the option loglinear!"))
     o["prefilter"] == 1 && throw(EstimationError("initial_estimation_checks:: particle filtering does not support the prefilter option"))
     o["prefilter"] != 0 && throw(EstimationError("prefilter with a nonlinear filter is not supported"))
-    est.trend_expr === nothing || throw(EstimationError("initial_estimation_checks:: particle filtering does not support trends"))
+    o["nl_extensions"] = nl_extensions(est, ord; chosen=_pop_nl_settings!(raw), online=sampling_method(est) == ONLINE)      # src/nonlinear_options.jl
     isempty(m.occbin_constraints) || throw(Unsupported("OccBin constraints with a second-order approximation (nonlinear filters) are not a Dynare feature"))
     enkf = _nl_enkf_options!(m, raw)              # filter_algorithm = enkf (not in Dynare): its options, else nothing
     po = particle_options(raw; replicate=_model_replicate_bugs(m))
@@ -288,12 +296,7 @@ function _setup_nonlinear!(est::Estimation, raw::Dict{String,Any})
     else
         o["qz_criterium"] = user_qz === nothing ? 1 - 1e-6 : user_qz
     end
-    order_var, _, cnt = dr_ordering(m.lead_lag_incidence)
-    obs_dr = invperm(order_var)[est.obs_decl]
-    state_dr = collect(cnt.nstatic+1:cnt.nstatic+cnt.npred+cnt.nboth)
-    k2 = sort(union(obs_dr, state_dr))
-    mf0 = Int[findfirst(==(s), k2) for s in state_dr]
-    mf1 = Int[findfirst(==(s), k2) for s in obs_dr]
+    k2, mf0, mf1, order_var = _restricted_positions(est)
     o["particle"] = po
     enkf === nothing && _check_unscented(po, length(mf0), length(m.exo_names))
     if enkf !== nothing
@@ -305,6 +308,15 @@ function _setup_nonlinear!(est::Estimation, raw::Dict{String,Any})
     o["nl"] = NLSetup(po, kind, seed, model_pruning, k2, mf0, mf1, order_var, ord)
     est.last_filter = "nonlinear ($(po.filter_algorithm))"
     est
+end
+
+"`dr.restrict_var_list`, `bayestopt_.mf0`, `bayestopt_.mf1` and `dr.order_var` (dynare_estimation_init.m)."
+function _restricted_positions(est::Estimation)
+    order_var, _, cnt = dr_ordering(est.model.lead_lag_incidence)
+    obs_dr = invperm(order_var)[est.obs_decl]
+    state_dr = collect(cnt.nstatic+1:cnt.nstatic+cnt.npred+cnt.nboth)
+    k2 = sort(union(obs_dr, state_dr))
+    k2, Int[findfirst(==(s), k2) for s in state_dr], Int[findfirst(==(s), k2) for s in obs_dr], order_var
 end
 
 struct _NLReject <: Exception
@@ -336,37 +348,17 @@ function _nl_reduced_form(est::Estimation, theta::AbstractVector, Q::Matrix{Floa
     params = Vector{Float64}(params)
     steady_state_introduced_nan(m, model_params(est, theta), params) &&
         throw(_NLReject(24, 0.1, "the steady-state computation made a parameter NaN (info 24)"))
-    local dr
-    try
-        dr = solve_decision_rule(m, nl.order; kos=(nl.order >= 3 || get(o, "k_order_solver", false) == true), ys=Vector{Float64}(ys), params=params,
-                                 pruning=false, loglinear=false, qz_criterium=o["qz_criterium"], Sigma_e=Q)
-    catch e
-        e isa Union{KOrderError,BlanchardKahnError} || rethrow()
-        pen = 0.1
-        try                                                        # Dynare's penalty of the failed first-order solution
-            first_order(m; params=model_params(est, theta), qz_criterium=o["qz_criterium"])
-        catch e2
-            e2 isa BlanchardKahnError && isfinite(e2.penalty) && (pen = e2.penalty)
-            e2 isa Union{BlanchardKahnError,SteadyStateError} || rethrow()
-        end
-        throw(_NLReject(3, pen, "solution: $(e.msg)"))
+    ys = Vector{Float64}(ys)
+    dr = _nl_solve(est, theta, ys, params, Q)
+    rf = _nl_restricted_rules(nl, dr, ys, Q, H)
+    ext = o["nl_extensions"]::NLExtensions
+    active(ext) && (o["nl_solved"] = (Vector{Float64}(theta), dr, Q, params))            # for the trends and the endogenous prior
+    if ext.shocks !== nothing
+        # permanent: the agents expect the variances of the period for ever (the steady state is the same)
+        rf.path = reduced_form_path(rf, ext.shocks, ext.permanent ? (Qt -> _nl_restricted_rules(nl, _nl_solve(est, theta, ys, params, Qt), ys, Qt, H)) : nothing)
     end
-    k2, mf0 = nl.k2, nl.mf0
-    G(nm) = Matrix{Float64}(dr[nm][k2, :])
-    ghx, ghu, ghxx, ghuu, ghxu = G("ghx"), G("ghu"), G("ghxx"), G("ghuu"), G("ghxu")
-    (all(isfinite, ghx) && all(isfinite, ghu) && all(isfinite, ghxx) && all(isfinite, ghuu) && all(isfinite, ghxu)) ||
-        throw(_NLReject(6, 0.1, "the decision rule contains NaN or Inf"))
-    ghs2 = Vector{Float64}(vec(dr["ghs2"])[k2])
-    yss = Vector{Float64}(ys)[nl.order_var[k2]]
-    rf = if nl.order == 3
-        G3 = [G(nm) for nm in ("ghxxx", "ghuuu", "ghxxu", "ghxuu", "ghxss", "ghuss")]
-        all(A -> all(isfinite, A), G3) || throw(_NLReject(6, 0.1, "the decision rule contains NaN or Inf"))
-        NLReducedForm(ghx, ghu, ghxx, ghuu, ghxu, ghs2, yss, yss .+ 0.5 .* ghs2, yss[mf0], nl.mf0, nl.mf1, Q, H,
-                      Float64[], zeros(0, 0), 3, G3...)
-    else
-        NLReducedForm(ghx, ghu, ghxx, ghuu, ghxu, ghs2, yss, yss .+ 0.5 .* ghs2, yss[mf0], nl.mf0, nl.mf1, Q, H,
-                      Float64[], zeros(0, 0))
-    end
+    mf0, k2 = nl.mf0, nl.k2
+    ghx, ghu = rf.ghx, rf.ghu
     rf.StateVectorMean = rf.constant[mf0]
     if po.initialization == 1
         # kalman_transition_matrix(dr, restrict_var_list, restrict_columns); lyapunov_symm
@@ -389,6 +381,46 @@ function _nl_reduced_form(est::Estimation, theta::AbstractVector, Q::Matrix{Floa
                                        !dynare_bug("nonlinear-singular-initial-covariance", po.replicate_dynare_bugs)))) ||
         throw(_NLReject(201, 0.1, "the initial state covariance matrix is not positive definite (info 201)"))
     rf
+end
+
+"The decision rules at `theta` for agents who expect the shock covariance matrix `Q`; `_NLReject` with Dynare's info codes."
+function _nl_solve(est::Estimation, theta::AbstractVector, ys::Vector{Float64}, params::Vector{Float64}, Q::Matrix{Float64})
+    m, o = est.model, est.options
+    order = Int(o["order"])
+    try
+        return solve_decision_rule(m, order; kos=(order >= 3 || get(o, "k_order_solver", false) == true), ys=ys, params=params,
+                                   pruning=false, loglinear=false, qz_criterium=o["qz_criterium"], Sigma_e=Q)
+    catch e
+        e isa Union{KOrderError,BlanchardKahnError} || rethrow()
+        pen = 0.1
+        try                                                        # Dynare's penalty of the failed first-order solution
+            first_order(m; params=model_params(est, theta), qz_criterium=o["qz_criterium"])
+        catch e2
+            e2 isa BlanchardKahnError && isfinite(e2.penalty) && (pen = e2.penalty)
+            e2 isa Union{BlanchardKahnError,SteadyStateError} || rethrow()
+        end
+        throw(_NLReject(3, pen, "solution: $(e.msg)"))
+    end
+end
+
+"The rows of the restricted variables: the reduced form without its initial distribution."
+function _nl_restricted_rules(nl::NLSetup, dr, ys::Vector{Float64}, Q::Matrix{Float64}, H::Matrix{Float64})
+    k2, mf0 = nl.k2, nl.mf0
+    G(nm) = Matrix{Float64}(dr[nm][k2, :])
+    ghx, ghu, ghxx, ghuu, ghxu = G("ghx"), G("ghu"), G("ghxx"), G("ghuu"), G("ghxu")
+    (all(isfinite, ghx) && all(isfinite, ghu) && all(isfinite, ghxx) && all(isfinite, ghuu) && all(isfinite, ghxu)) ||
+        throw(_NLReject(6, 0.1, "the decision rule contains NaN or Inf"))
+    ghs2 = Vector{Float64}(vec(dr["ghs2"])[k2])
+    yss = ys[nl.order_var[k2]]
+    if nl.order == 3
+        G3 = [G(nm) for nm in ("ghxxx", "ghuuu", "ghxxu", "ghxuu", "ghxss", "ghuss")]
+        all(A -> all(isfinite, A), G3) || throw(_NLReject(6, 0.1, "the decision rule contains NaN or Inf"))
+        NLReducedForm(ghx, ghu, ghxx, ghuu, ghxu, ghs2, yss, yss .+ 0.5 .* ghs2, yss[mf0], nl.mf0, nl.mf1, Q, H,
+                      Float64[], zeros(0, 0), 3, G3...)
+    else
+        NLReducedForm(ghx, ghu, ghxx, ghuu, ghxu, ghs2, yss, yss .+ 0.5 .* ghs2, yss[mf0], nl.mf0, nl.mf1, Q, H,
+                      Float64[], zeros(0, 0))
+    end
 end
 
 "The steady state (declaration order) at the initial values of the estimated parameters: the `endo_steady_state` the likelihood is called with."
@@ -433,26 +465,29 @@ over the periods 2001 to 5000. Throws `_NLReject` 202 when the simulation is not
 """
 function _nl_simulated_state_variance(est::Estimation, rf::NLReducedForm, dr)
     nl::NLSetup = est.options["nl"]
-    m = est.model
-    Q = rf.Q
+    r = NL_ACTIVE_STREAM[] === nothing ? dynare_rng(est.model) : NL_ACTIVE_STREAM[]
+    V = _simulated_state_variance(dr, rf.Q, nl.order, nl.po.pruning, _nl_start_steady(est), nl.order_var[nl.k2[nl.mf0]], r,
+                                  Int(est.model.info["maximum_lag"]); replicate=nl.po.replicate_dynare_bugs)
+    V === nothing && throw(_NLReject(202, 0.1, "the simulated initial state contains NaN or Inf (info 202)"))
+    V
+end
+
+"The covariance of the variables `cols` (declaration order) over periods 2001 to 5000 of a simulation from `y0`; `nothing` when it is not finite."
+function _simulated_state_variance(dr, Q::Matrix{Float64}, order::Int, pruning::Bool, y0::Vector{Float64}, cols::Vector{Int}, r, maximum_lag::Int; replicate::Bool=false)
     periods = 5000
-    pruning = nl.po.pruning
     iv = findall(!=(0), diag(Q))
     ex = zeros(periods, size(Q, 1))
     if !isempty(iv)
         U = octave_exact() ? ochol(Q[iv, iv]) : Matrix(cholesky(Symmetric(Q[iv, iv])).U)
-        draws = permutedims(randn(NL_ACTIVE_STREAM[] === nothing ? dynare_rng(m) : NL_ACTIVE_STREAM[], length(iv), periods))
+        draws = permutedims(randn(r, length(iv), periods))
         ex[:, iv] .= octave_exact() ? omtimes(draws, U) : draws * U
     end
-    Int(m.info["maximum_lag"]) == 0 && throw(EstimationError("nonlinear_filter_initialization=2: a model without lagged variables gives a simulation with fewer than 5000 periods (Dynare stops with an index error)"))
-    y = simulate(dr, ex; order=nl.order, pruning=pruning, y0=_nl_start_steady(est))
-    cols = nl.order_var[nl.k2[nl.mf0]]                       # state variables, declaration order
+    maximum_lag == 0 && throw(EstimationError("nonlinear_filter_initialization=2: a model without lagged variables gives a simulation with fewer than 5000 periods (Dynare stops with an index error)"))
+    y = simulate(dr, ex; order=order, pruning=pruning, y0=y0)
     ysim = permutedims(y[2001:5000, cols])                   # states x periods
     # Dynare: isnan || (isinf && ~pruning) (`particle-initialization-2-finite-check`)
-    bad = any(isnan, ysim) || (any(isinf, ysim) && (!pruning || !dynare_bug("particle-initialization-2-finite-check", nl.po.replicate_dynare_bugs)))
-    bad && throw(_NLReject(202, 0.1, "the simulated initial state contains NaN or Inf (info 202)"))
-    V = _octave_cov(ysim)
-    Matrix{Float64}(V)
+    (any(isnan, ysim) || (any(isinf, ysim) && (!pruning || !dynare_bug("particle-initialization-2-finite-check", replicate)))) && return nothing
+    Matrix{Float64}(_octave_cov(ysim))
 end
 
 "The random-number stream of one likelihood evaluation (reset at every evaluation, as Dynare's filters reseed with 'default')."
@@ -510,7 +545,8 @@ function _nonlinear_dsge_likelihood(est::Estimation, theta::AbstractVector; boun
         return reject(e.info, e.penalty, e.msg)
     end
     rf_out === nothing || (rf_out[] = rf)
-    Y = permutedims(est.data)
+    ext = o["nl_extensions"]::NLExtensions
+    Y = ext.trends ? _nl_data(est, ext, o["nl_solved"][4]) : permutedims(est.data)
     start = Int(o["presample"]) + 1
     filter = NONLINEAR_FILTERS[nl.po.filter_algorithm]
     stream = _nl_stream(est)
@@ -539,7 +575,7 @@ function _nonlinear_dsge_likelihood(est::Estimation, theta::AbstractVector; boun
         return Inf, info, 0.1, -LIK, lnprior, Float64[]
     end
     contrib = with_lik !== false ? lik[Int(o["presample"])+1:end] : Float64[]
-    LIK - lnprior, 0, 0.0, -LIK, lnprior, contrib
+    LIK - lnprior - _nl_endogenous_prior(est, theta), 0, 0.0, -LIK, lnprior, contrib
 end
 
 """
@@ -570,7 +606,9 @@ function nonlinear_filter_likelihood(est::Estimation, theta::AbstractVector)
     end
     filter = NONLINEAR_FILTERS[nl.po.filter_algorithm]
     kw = nl.po.filter_algorithm == "cpf" ? (; model_pruning=nl.model_pruning) : (;)
-    LIK, lik, _ = filter(rf, permutedims(est.data), Int(est.options["presample"]) + 1, nl.po, _nl_stream(est); kw...)
+    ext = est.options["nl_extensions"]::NLExtensions
+    Y = ext.trends ? _nl_data(est, ext, est.options["nl_solved"][4]) : permutedims(est.data)
+    LIK, lik, _ = filter(rf, Y, Int(est.options["presample"]) + 1, nl.po, _nl_stream(est); kw...)
     LIK, lik, rf
 end
 

@@ -179,6 +179,11 @@ printing or speed, fields with no effect in Dynare and names nobody knows give a
 the value it already has, or copying `options_` as a whole, is not an error. The table is in `JDynCore/src/option_fields.jl`.
 The estimation settings one by one: [docs/OPTIONS_ESTIMATION.md](docs/OPTIONS_ESTIMATION.md).
 
+**Shock decomposition figures.** `plot_shock_decomposition` takes `type` (`qoq`, `yoy`, `aoa`), `realtime`, `vintage`, the plot dates, `diff`, `flip`,
+`detail_plot`, `init2shocks`, the shock groups and `write_xls`, and the annual squeeze of a quarterly decomposition that `options_.plot_shock_decomp.q2a`
+describes. As in Dynare, each `plot_shock_decomposition` starts from the defaults: a line `options_.plot_shock_decomp.type = ...` before it has no effect (JDyn
+says so); use the statement's option. The spreadsheet is written with XLSX.jl, which is loaded when the first one is written.
+
 MATLAB graphics in scripts, helper functions and the MATLAB lines of `.mod` files (`figure`, `subplot`, `tiledlayout`/`nexttile`,
 `plot` with LineSpec strings and `LineWidth`/`Color`/`LineStyle`/`Marker`/`DisplayName` pairs, `bar`, `area`, `scatter`, `stairs`,
 `semilogx/y`, `loglog`, `line`, `yline`, `xline`, `text`, `hold`, `title`, `xlabel`, `ylabel`, `legend` (with `'Location'`), `grid`,
@@ -266,7 +271,7 @@ an evaluation of the likelihood can leave something behind for the next one ther
   openpyxl); `test/test_file_readers.jl` repeats the comparison. XLSX.jl is not used first because a package loaded during a run
   makes Julia discard thousands of JDyn's compiled methods: the run then takes up to a minute longer. The old binary `.xls`
   (BIFF) format is refused ("not supported"), as in pydyn and Octave's io package; save the file as `.xlsx`.
-  `dseries('x.xlsx')` reads the first sheet whole.
+  `dseries('x.xlsx')` reads the first sheet whole, or what `options_.xls_sheet` and `options_.xls_range` name.
 - **MAT-files.** JDyn reads levels 5 and 7 (MATLAB's default) itself and version 7.3 through the HDF5 library; files of version 4
   and files that hold MATLAB's own objects (string, datetime, table, classdef) are read by MAT.jl. The first file of that kind makes
   the run slower for the same reason as above. A function handle in a file is read as the struct that describes it and cannot be called.
@@ -323,7 +328,7 @@ algorithm in an approved equivalent implementation and says so once per run, or 
 |---|---|---|
 | `lik_init=4` | MatrixEquations.jl `ared` | SLICOT `SB02OD` (`kalman_steady_state.mex`): same Riccati equation, extended pencil and ordered generalised Schur form; the likelihood agrees to about 1e-12 |
 | `simul.robust_lin_solve` Krylov steps | JDyn's own BiCGStab and GMRES loops, unpreconditioned, tolerance 1e-6, Octave's iteration caps | Octave's `bicgstab.m`, `gmres.m` |
-| `stack_solve_algo=2/3`, `incomplete_lu` (type `ilutp` or `crout`) | UMFPACK LU with the entries of L and U below `droptol` dropped (`ilu0`: JDyn's own ILU(0)) | Octave's `ilu` |
+| `stack_solve_algo=2/3`, `solve_algo=7/8`, `incomplete_lu` of type `ilutp` | UMFPACK LU with the entries of L and U below `droptol` dropped (type `nofill` is Octave's ILU(0), bit for bit; `crout` and `milu` are refused) | Octave's `ilu` |
 | unseeded gamma, beta, inverse gamma and Weibull prior draws | the algorithms of Distributions.jl's samplers, bit for bit | Octave's `gamrnd`, `betarnd`, `wblrnd`, whose generator Dynare does not seed: Dynare's own runs are not reproducible either |
 | `hp_filter` (`sample_hp_filter.m`) | dense LU | banded Cholesky (`dpbtrf`) |
 | Gauss-Hermite nodes (stochastic extended path) | LAPACK MRRR for the tridiagonal Jacobi matrix | `eig` of the full matrix (`dsyev`) |
@@ -1742,6 +1747,22 @@ Where Dynare 7.2 has what looks like a bug, JDyn gives the corrected result by d
 - **Dynare 7.2** (ols/common_parsing.m (`pn_found_cellstr_i = true`)): with one list of names per equation common_parsing.m marks the whole list as found as soon as one name is, so an unknown name next to a known one is accepted.
 - **JDyn by default**: stops with Dynare's error.
 - **Evidence**: test/test_semistructural.jl: both settings.
+- **Switch**: `replicate_dynare_bugs=true` reproduces Dynare; `false` (the default) corrects it.
+
+<a id="dynare-bug-ols-parameter-named-i"></a>
+### `ols-parameter-named-i`: A parameter called `i`, `j` or `Inf` in an estimated equation
+
+- **Dynare 7.2** (ols/parse_ols_style_equation.m, lines 114 and 127 (`str2double(pname)`)): parse_ols_style_equation.m (`dyn_ols`, `sur` and the related commands) asks `~isnan(str2double(pname))` to find the numbers in a product, and str2double('i') is the imaginary unit: the term goes to the left-hand side as `i*x`. `y = i*x + b2*z + e1` gives the estimate 0.0189 - 0.0286i where 0.69873 is right, without an error; `y = i*x + e1` stops.
+- **JDyn by default**: takes the name for a parameter. With `replicate_dynare_bugs` JDyn stops at such an equation and says why: it does not reproduce estimates that are complex numbers.
+- **Evidence**: Octave 8.4 on both equations; test/test_semistructural.jl.
+- **Switch**: `replicate_dynare_bugs=true` reproduces Dynare; `false` (the default) corrects it.
+
+<a id="dynare-bug-kernel-density-grid-shift"></a>
+### `kernel-density-grid-shift`: Posterior densities are shifted by up to one grid step
+
+- **Dynare 7.2** (kernel_density_estimate.m (`xa = (data-lower_bound)/(upper_bound-lower_bound)*number_of_grid_points`)): kernel_density_estimate.m places a draw at `(x - lower)/(upper - lower)*n`, n steps for the grid of n points, but the points are n - 1 steps apart (`linspace(lower, upper, n)`): the curve is shifted to the right, by nothing at the lower end and by one step at the upper end. With 4,000 normal draws the largest error is 0.7 to 0.9% of the peak, and 0.19% without the shift.
+- **JDyn by default**: counts n - 1 steps. Only the densities change (`oo_.posterior_density`, the `density` fields of moments, smoothed variables and forecasts, the figures), not the means, intervals or marginal densities.
+- **Evidence**: test/test_semistructural.jl: Dynare's numbers bit for bit with replicate_dynare_bugs, the exact normal density without.
 - **Switch**: `replicate_dynare_bugs=true` reproduces Dynare; `false` (the default) corrects it.
 
 <a id="dynare-bug-surgibbs-five-arguments"></a>

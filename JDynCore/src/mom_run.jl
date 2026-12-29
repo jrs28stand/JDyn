@@ -312,7 +312,12 @@ end
 
 "The statement: `options_mom_ = struct(); options_mom_.x = ...; [oo_, options_mom_, M_] = mom.run(...)`."
 function _mom_statement!(ws, st, rng)
-    out = Base.invokelatest(_mom_run!, ws, _mom_statement_options(get_or(st, "options", Dict{String,Any}())); rng=rng)
+    ws.model.cache[:jacobian_flag_forced] = true               # default_option_mom_values.m: options_mom_.jacobian_flag = true
+    out = try
+        Base.invokelatest(_mom_run!, ws, _mom_statement_options(get_or(st, "options", Dict{String,Any}())); rng=rng)
+    finally
+        delete!(ws.model.cache, :jacobian_flag_forced)
+    end
     ws.vars["options_mom_"] = out
     ws.model.session === nothing || (ws.model.session.sc.vars["options_mom_"] = out)
     nothing

@@ -96,7 +96,7 @@ function _from_struct(s::MStruct)
         t = d["TAGS__"]
         t isa MStruct && for k in t._keys
             c = t[k]
-            push!(tags, k => (c isa Cell ? Any[c.items...] : Any[]))
+            push!(tags, k => (c isa Cell ? Any[_isemptyarr(x) ? nothing : x for x in c.items] : Any[]))
         end
         delete!(d, "TAGS__")
     end
@@ -175,9 +175,10 @@ function ds_load_data(I, filename)
     elseif ext == ".xls"
         merr("load_xls_file_data: XLS files not supported with Octave! Please use XLSX instead.")
     elseif ext == ".xlsx"
-        # load_data.m reads options_.xls_sheet and options_.xls_range inside a Dynare session: the first sheet, whole, here
+        # load_data.m reads options_.xls_sheet and options_.xls_range inside a Dynare session
+        opt(k) = (H = I.host.options; v = H === nothing ? missing : _live_option(H, k); v === missing || v === nothing || _isemptyarr(v) ? nothing : v)
         names, data, first = try
-            Base.invokelatest(read_xlsx, path, nothing, nothing)
+            Base.invokelatest(read_xlsx, path, opt("xls_sheet"), opt("xls_range"))
         catch e
             e isa XlsxError ? merr("load_xls_file_data: " * e.msg) : rethrow()
         end
@@ -727,10 +728,35 @@ for (nm, steps, unit, growth) in (("hdiff", Dict(2 => 1, 4 => 2, 12 => 6), "bi-a
         (I, o) -> _shiftop!(o, nm, steps, unit; growth=growth)
     end)
 end
+"""
+sameperiodpreviousyear.m for weekly and daily dates: the rows that have the same period of the year before in the sample, and those rows. The 53rd
+week and the 29th of February have none.
+"""
+function _same_period_previous_year(d::MDates)
+    now, before = Int[], Int[]
+    for (i, t) in enumerate(d.time)
+        k = if d.freq == 52
+            y, w = isoyearweek(t)
+            p = 52 + Int(islongyear(y - 1))
+            w > p ? 0 : i - p
+        else
+            y, m, day = datevec_(t)
+            m == 2 && day == 29 ? 0 : i - Int(t - datenum(y - 1, m, day))
+        end
+        k >= 1 && (push!(now, i); push!(before, k))
+    end
+    now, before
+end
 for (nm, growth) in (("ydiff", false), ("ygrowth", true))
     _inplace!(nm, let nm = nm, growth = growth
         function (I, o)
-            dsfreq(o) in (52, 365) && _unsup("$nm for weekly or daily data")
+            if dsfreq(o) in (52, 365)
+                now, before = _same_period_previous_year(o.dates)
+                d = fill(NaN, size(o.data))
+                d[now, :] = growth ? o.data[now, :] ./ o.data[before, :] .- 1 : o.data[now, :] .- o.data[before, :]
+                o.data = d
+                return _setops!(o, s -> "$nm($s)")
+            end
             _shiftop!(o, nm, Dict(1 => 1, 2 => 2, 4 => 4, 12 => 12), "yearly"; growth=growth)
         end
     end)
@@ -785,10 +811,20 @@ dm!("dseries", "mean") do I, a, nout
 end
 dm!("dseries", "std") do I, a, nout
     o = a[1]
-    length(a) > 1 && truth(a[2]) && _unsup("geometric std")
-    ret(_std1(o.data))
+    ret(length(a) > 1 && truth(a[2]) ? _std_geometric(o.data) : _std1(o.data))
 end
-dot!("dseries", "mean", "std")
+_std_geometric(x) = exp.(sqrt.(sum(log.(x ./ prod(x; dims=1) .^ (1 / size(x, 1))) .^ 2; dims=1) ./ size(x, 1)))
+"nanmean.m and nanstd.m: each variable without its missing observations."
+_skip_nan(f, x) = reduce(hcat, [f(reshape(filter(!isnan, x[:, j]), :, 1)) for j in axes(x, 2)])
+dm!("dseries", "nanmean") do I, a, nout
+    geo = length(a) > 1 && truth(a[2])
+    ret(_skip_nan(x -> geo ? prod(x; dims=1) .^ (1 / size(x, 1)) : _mean1(x), a[1].data))
+end
+dm!("dseries", "nanstd") do I, a, nout
+    length(a) > 1 && truth(a[2]) && merr("'nobs' undefined")                 # nanstd.m's geometric branch stops in Dynare 7.2
+    ret(_skip_nan(_std1, a[1].data))
+end
+dot!("dseries", "mean", "std", "nanmean", "nanstd")
 
 function _center!(I, o, geometric=false)
     g = geometric isa Bool ? geometric : truth(geometric)
@@ -880,6 +916,88 @@ _inplace!("baxter_king_filter", function (I, o, hf=nothing, lf=nothing, K=nothin
     _setops!(o, s -> "baxter_king_filter($s, $s1, $s2, $s3)")
 end)
 
+function _onesided_lambda(name, lambda)
+    (lambda === nothing || (lambda isa AbstractMatrix && isempty(lambda))) && return nothing
+    scalar(lambda) <= 0 && dserr("dseries::$name: Lambda must be a positive integer!")
+    Float64(scalar(lambda))
+end
+_lambda_text(I, l) = l === nothing ? "[]" : _n2s(I, l)
+_inplace!("onesidedhptrend", function (I, o, lambda=nothing, init...)
+    isempty(init) || merr("Invalid call to onesidedhptrend_.  Correct usage is:\n\n -- onesidedhptrend_ (O, LAMBDA)")      # its third argument reaches a function without one
+    l = _onesided_lambda("onesidedhptrend", lambda)
+    nobs(o) >= 2 || merr("index (2,_): out of bound; value 2 out of bound 1")
+    o.data = one_sided_hp_filter(o.data, l === nothing ? 1600.0 : l)[1]
+    _setops!(o, s -> "onesidedhptrend($s, $(_lambda_text(I, l)))")
+end)
+_inplace!("onesidedhpcycle", function (I, o, lambda=nothing, init=nothing)
+    l = _onesided_lambda("onesidedhpcycle", lambda)
+    lam = l === nothing ? 1600.0 : l
+    init === nothing || init == "hpfilter" || dserr("dseries::onesidedhpcycle: Unknown option!")
+    init === nothing || nobs(o) >= 4 || _unsup("hp filter of fewer than four observations")
+    x0 = init === nothing ? nothing : hp_trend(o.data, lam)[1:2, :]
+    x0 === nothing && nobs(o) < 2 && merr("index (2,_): out of bound; value 2 out of bound 1")
+    o.data = one_sided_hp_filter(o.data, lam, x0)[2]
+    _setops!(o, s -> "onesidedhpcycle($s, $(_lambda_text(I, l))$(init === nothing ? "" : ", 'hpfilter'"))")
+end)
+
+# ---------------------------------------------------------------------- chain, backcast
+"The other series of chain and backcast."
+function _other_series(o::MDseries, p, who)
+    p isa MDseries || merr("dseries::$who: the argument must be a dseries object")
+    vobs(o) == vobs(p) || merr("dseries::$who: dseries objects must have the same number of variables!")
+    dsfreq(o) == dsfreq(p) || merr("dseries::$who: dseries objects must have common frequencies!")
+    p
+end
+_first_text(o) = date2string(o.dates.time[1], o.dates.freq)
+_last_text(o) = date2string(o.dates.time[end], o.dates.freq)
+# chain_.m: the growth rates of `p` after the last period of `o`. (sep: Octave's `inputname`, empty in the functional form)
+function _chain!(o::MDseries, p, sep::AbstractString)
+    _other_series(o, p, "chain")
+    o.dates.time[end] < p.dates.time[1] &&
+        merr("dseries::chain: The last date in first dseries object ($(_last_text(o))) must not preceed the first date in the second dseries object ($(_first_text(p)))!")
+    (any(isnan, o.data) || any(isnan, p.data)) && merr("invalid conversion from NaN to logical")         # all(~p.data) & all(~o.data)
+    zero = vec(all(iszero, p.data; dims=1) .& all(iszero, o.data; dims=1))
+    k = Int(o.dates.time[end] - p.dates.time[1]) + 1
+    d = o.data
+    if k < nobs(p)
+        g = cumprod(p.data[k+1:end, :] ./ p.data[k:end-1, :]; dims=1)
+        d = vcat(d, g .* d[end:end, :])
+    end
+    o.data = copy(d)
+    o.data[:, zero] .= 0.0
+    o.dates = mkdates(dsfreq(o), o.dates.time[1] .+ (0:nobs(o)-1))
+    names = p.name
+    for i in 1:vobs(o)
+        o.ops[i] = "chain($(_prev(o, i)), $sep$(names[i]))"
+    end
+    o
+end
+dm!("dseries", "chain_") do I, a, nout; _chain!(a[1], a[2], "."); end
+dm!("dseries", "chain") do I, a, nout; _chain!(copy_ds(a[1]), a[2], ""); end
+"Reverse cumulation (rcumsum.m, rcumprod.m)."
+_rcum(f, x) = reverse(f(reverse(x; dims=1); dims=1); dims=1)
+# backcast_.m starts every variable from o.data(1), the first value of the first variable; kept as Dynare's in both modes (pydyn's key `backcast_first_value`: no ruling)
+function _backcast!(o::MDseries, p, diff=false)
+    _other_series(o, p, "backcast")
+    o.dates.time[1] > p.dates.time[end] &&
+        merr("The first period ($(_first_text(o))) in the first dseries object cannot be posterior to the last period ($(_last_text(o))) in the second object.\n ==> dseries objects have to overlap.")
+    o.dates.time[1] <= p.dates.time[1] &&
+        merr("The first period ($(_first_text(p))) in the second dseries object does not preceed the first period ($(_first_text(o))) in the first object.\n ==> Cannot backcast first dseries object.")
+    k = Int(o.dates.time[1] - p.dates.time[1]) + 1
+    a, b = p.data[2:k, :], p.data[1:k-1, :]
+    byd = truth(diff)
+    back = byd ? o.data[1] .- _rcum(cumsum, a .- b) : o.data[1] ./ _rcum(cumprod, a ./ b)
+    o.data = vcat(back, o.data)
+    o.dates = mkdates(dsfreq(o), p.dates.time[1] .+ (0:nobs(o)-1))
+    names = p.name
+    for i in 1:vobs(o)
+        o.ops[i] = "backcast($(_prev(o, i)), .$(names[i])$(byd ? ", diff" : ""))"
+    end
+    o
+end
+dm!("dseries", "backcast_") do I, a, nout; _backcast!(a[1], a[2:end]...); end
+dm!("dseries", "backcast") do I, a, nout; _backcast!(copy_ds(a[1]), a[2:end]...); end
+
 # ---------------------------------------------------------------------- extraction
 function _extract_names(o::MDseries, specs::Vector{String})
     names = String[]
@@ -960,7 +1078,9 @@ function ds_extract(o::MDseries, specs::Vector{String})
         i === nothing && merr("dseries::extract: Variable $nm is not a member of !")
         push!(idx, i)
     end
-    _select_vars(o, idx)
+    q = _select_vars(o, idx)
+    q.tags = Pair{String,Vector{Any}}[]                     # extract.m does not copy the tags
+    q
 end
 dm!("dseries", "extract") do I, a, nout
     all(x -> x isa AbstractString, a[2:end]) || merr("dseries::extract: arguments must be char arrays")
@@ -1087,6 +1207,12 @@ function ds_merge(o::MDseries, p::MDseries, legacy::Bool=false)
     q.tex = vcat(o.tex, p.tex)[IBC]
     q.ops = vcat(o.ops, p.ops)[IBC]
     otn, ptn = first.(o.tags), first.(p.tags)
+    alltn = sort!(unique(vcat(otn, ptn)))
+    for (i, tn) in enumerate(alltn)
+        # merge.m looks a tag up at its place in the sorted union of the names: another tag's values, or an error, unless both series have it there
+        tn in otn && tn in ptn && !(findfirst(==(tn), otn) == i && findfirst(==(tn), ptn) == i) &&
+            _unsup("merging two series whose tags of the same name were not created in the same, alphabetical order (Dynare's merge mixes the values of different tags, or stops)")
+    end
     for tn in sort!(unique(vcat(otn, ptn)))
         ov = get(Dict(o.tags), tn, fill(nothing, vobs(o)))
         pv = get(Dict(p.tags), tn, fill(nothing, vobs(p)))
@@ -1330,6 +1456,7 @@ dm!("dseries", "tex_rename_") do I, a, nout; _tex_rename!(a[1], a[2:end]); end
 dm!("dseries", "tex_rename") do I, a, nout; _tex_rename!(copy_ds(a[1]), a[2:end]); end
 dm!("dseries", "tag") do I, a, nout
     o = a[1]
+    length(a) == 3 && merr("'c' undefined")
     if length(a) < 3
         tn = String(a[2])
         any(p -> p.first == tn, o.tags) || push!(o.tags, tn => Any[nothing for _ in 1:vobs(o)])
@@ -1339,7 +1466,7 @@ dm!("dseries", "tag") do I, a, nout
         k === nothing && merr("dseries::tag: Tag name $tn is unknown!")
         id = findfirst(==(vn), o.name)
         id === nothing && merr("dseries::tag: Variable $vn is unknown!")
-        o.tags[k].second[id] = a[4]
+        o.tags[k].second[id] = _isemptyarr(a[4]) ? nothing : a[4]
     end
     o
 end
@@ -1362,10 +1489,22 @@ dm!("dseries", "insert") do I, a, nout
         ids = ids[perm]
         p.data = p.data[:, perm]; p.name = p.name[perm]; p.tex = p.tex[perm]; p.ops = p.ops[perm]
     end
-    isempty(o.tags) && isempty(p.tags) || _unsup("insert with tags")
+    (n <= vobs(p) && all(x -> x >= 1 && x == floor(x), ids)) || merr("dseries::insert: index out of bound")
+    n > 1 && (p.tags = [k => v[perm] for (k, v) in p.tags])
+    for t in sort!(setdiff(first.(p.tags), first.(o.tags)))
+        push!(o.tags, t => Any[nothing for _ in 1:vobs(o)])
+    end
+    ptag = Dict(p.tags)
     for i in 1:n
         id = Int(ids[i]) + (i - 1)
-        id = clamp(id, 1, vobs(o) + 1)
+        id <= vobs(o) + 1 || merr("dseries::insert: index out of bound")
+        # insert_object_in_a_one_dimensional_cell_array.m cannot append an empty entry: the history of a variable that no operation made, or a tag not set
+        id == vobs(o) + 1 && (isempty(p.ops[i]) || any(t -> !haskey(ptag, t.first) || ptag[t.first][i] === nothing, o.tags)) &&
+            merr("=: nonconformant arguments (op1 is $(id)x1, op2 is $(id - 1)x1): Dynare 7.2 cannot insert a variable after the last one unless it has an operation history " *
+                 "(and a value for every tag); use [a, b]")
+        for t in o.tags
+            insert!(t.second, id, haskey(ptag, t.first) ? ptag[t.first][i] : nothing)
+        end
         o.data = hcat(o.data[:, 1:id-1], p.data[:, i], o.data[:, id:end])
         insert!(o.name, id, p.name[i]); insert!(o.tex, id, p.tex[i]); insert!(o.ops, id, p.ops[i])
     end
@@ -1400,6 +1539,11 @@ dm!("dseries", "save") do I, a, nout
         d = Dict{String,Any}("INIT__" => date2string(o.dates.time[1], o.dates.freq), "FREQ__" => Float64(dsfreq(o)),
                              "NAMES__" => Any[o.name...], "TEX__" => Any[o.tex...],
                              "OPS__" => Any[isempty(x) ? zeros(0, 0) : x for x in o.ops], "DATA__" => o.data)
+        if !isempty(o.tags)
+            T = Dict{String,Any}(k => reshape(Any[x === nothing ? zeros(0, 0) : x for x in v], :, 1) for (k, v) in o.tags)
+            length(o.tags) > 1 && (T[_FIELD_ORDER_KEY] = Any[k for (k, _) in o.tags])
+            d["TAGS__"] = T
+        end
         mat_write(p, d)
     else
         _unsup("dseries save in format $fmt")

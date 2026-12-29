@@ -1521,10 +1521,24 @@ function _run_in_place_!(ws, st, nss, shocks, rng)
     warn_no_effect(m, kind, get_or(st, "options", nothing))
     msg = persisted_reduction_refusal(kind, k -> (v = _getpath(ws.options_, k, nothing); v isa AbstractMatrix && isempty(v) ? nothing : v))
     msg === nothing || throw(ModelError("$kind: $msg"))
-    _apply_matlab_options!(ws)
-    kind == "estimation" && Base.invokelatest(_sync_restrictions!, ws)          # after the lines before the statement
+    if kind == "homotopy"                                # the block has just written its values: they win over a line that stands above it
+        kept = (m.homotopy, get(m.options, "homotopy_from_initval_to_endval", false))
+        _apply_matlab_options!(ws)
+        m.homotopy, m.options["homotopy_from_initval_to_endval"] = kept
+    else
+        _apply_matlab_options!(ws)
+    end
+    # the restrictions of irf_calibration and moment_calibration, or those a line wrote into options_.endogenous_prior_restrictions
+    kind == "estimation" && Base.invokelatest(_sync_restrictions!, ws)
     if kind == "set_time"
-        ws.state[:set_time] = string(get(st, "period", ""))
+        d = _date_of(string(get(st, "period", "")))
+        d === nothing || (ws.options_.initial_period = MDates(d[1], Float64[d[2]]))
+        return
+    elseif kind == "dsample"                             # dsample.m writes options_.smpl (read by rplot)
+        T = _optf(ws, "periods", 0)
+        v = [Float64(_num(st[k])) for k in ("value1", "value2") if get(st, k, nothing) !== nothing]
+        any(>(T), v) && throw(ModelError(length(v) == 1 ? "DSAMPLE: argument greater than number of periods" : "DSAMPLE: one of the arguments is greater than number of periods"))
+        ws.options_.smpl = reshape(length(v) == 2 ? v : [1.0, isempty(v) ? T : v[1]], 2, 1)
         return
     elseif kind == "estimation_data"                     # the `data` command: read by the next estimation (results_estimation.jl)
         o = get_or(st, "options", nothing)
@@ -1542,6 +1556,7 @@ function _run_in_place_!(ws, st, nss, shocks, rng)
         Base.invokelatest(_prior_posterior_function!, ws, st)
         return
     end
+    kind in ("plot_shock_decomposition", "initial_condition_decomposition") && _reset_decomposition_options!(ws, kind)
     _apply_options!(ws.options_, st)
     if kind == "occbin_constraints"                   # the driver: oo_.dr = set_state_space(oo_.dr, M_)
         _set_state_space!(ws)
@@ -1584,7 +1599,12 @@ function _run_in_place_!(ws, st, nss, shocks, rng)
         kind in _P2_KINDS && Base.invokelatest(_p2_statement!, ws, kind, st)       # what the command leaves in oo_, as without figures
         return
     end
-    kind == "squeeze_shock_decomposition" && return Base.invokelatest(_p2_statement!, ws, kind, st)
+    if kind in ("shock_decomposition", "initial_condition_decomposition", "plot_shock_decomposition", "realtime_shock_decomposition", "squeeze_shock_decomposition")
+        _model_to_M!(ws)
+        Base.invokelatest(_p2_statement!, ws, kind, st)
+        kind in ("realtime_shock_decomposition", "squeeze_shock_decomposition") || Base.invokelatest(_decomposition_output!, ws, kind, st)        # src/shockdec_plot.jl
+        return
+    end
     kind in COMPUTE_KINDS || return
     _model_to_M!(ws)
     if kind == "steady"
@@ -1595,6 +1615,8 @@ function _run_in_place_!(ws, st, nss, shocks, rng)
         get!(() -> IdDict{Any,Any}(), m.cache, :steady_memo)[st] = (p0, x0, Float64.(vec(ws.oo_.steady_state)), copy(m.params), exo_steady(m))
     elseif kind == "check"
         check!(ws)
+    elseif kind == "model_diagnostics"
+        Base.invokelatest(model_diagnostics!, ws)                          # src/model_diagnostics.jl
     elseif kind == "stoch_simul"
         nss[] += 1
         stoch_simul!(ws, String.(get_or(st, "symbol_list", String[])); shocks=get(shocks, nss[], nothing), rng=rng)
@@ -1798,6 +1820,10 @@ function _leave_estimation_options!(ws, est; init::Bool=false)
     np = length(est.x0)
     lv("number_of_observed_variables", Float64(length(est.varobs)))
     all(iszero, est.prior.shape) && lv("mh_replic", 0.0)
+    if !init && sampling_method(est) in SMC_METHODS         # dynare_estimation_1.m (issmc), check_posterior_sampler_options.m
+        lv("mode_compute", 0.0); lv("mh_replic", 0.0); lv("mh_recover", false); lv("load_mh_file", false); lv("load_results_after_load_mh", false)
+        sampling_method(est) == DIME ? lv("prior_trunc", 0.0) : (lv("cova_compute", 0.0); lv("mh_posterior_mode_estimation", false))
+    end
     if init                                                 # dynare_estimation_1.m puts NaN back at its end
         fo = _live_option(H, "first_obs"); fo isa Real && isnan(fo) && lv("first_obs", 1.0)
     end
@@ -1825,6 +1851,7 @@ function _apply_matlab_options!(ws)
         v isa MStruct && old isa MStruct && !same && (v = _struct_changes(v, old))      # a command may have changed the other fields since they were assigned
         k == "DynareRandomStreams" && k in asg && get(ws.model.cache, :dynare_driver, false) === true && _note_written_seed!(ws.model, v)
         # honoured or refused, never ignored (src/option_fields.jl); only what the file's lines wrote under dynare()
+        k in ("homotopy_values", "homotopy_from_initval_to_endval") && k in asg && _line_homotopy!(ws.model, k, v)
         k in asg && get(ws.model.cache, :dynare_driver, false) === true &&
             check_option_fields(ws.model, k, v, ws.options_, ws.model.session.host.options.base)
         k == "dataset" && k in asg && _dataset_line!(ws, v)

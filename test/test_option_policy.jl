@@ -20,15 +20,15 @@ using JDyn: OPTION_SPECS, GRAMMAR_OPTIONS, UNIMPLEMENTED_STATEMENTS, classify_op
         @test classify_option("stoch_simul", "SpectralDensity.trigger") === :honoured
         @test classify_option("stoch_simul", "nograph") === :harmless
         @test classify_option("stoch_simul", "partial_information") === :honoured
-        @test classify_option("discretionary_policy", "partial_information") !== :honoured
+        @test classify_option("discretionary_policy", "partial_information") === :honoured          # Dynare stops, with its message (test_optrest.jl)
         @test classify_option("estimation", "skewed_kalman.prune_tol") === :honoured
         @test classify_option("stoch_simul", "an_option_of_a_later_dynare") === :refused
         @test classify_option("plot_shock_decomposition", "plot_shock_decomp.colormap") === :harmless
         @test classify_option("stoch_simul", "irf_opt.EM.tolf") === :harmless                 # no consumer in Dynare 7.2
         @test classify_option("sensitivity", "rmse") === :honoured
         @test classify_option("a_statement_without_a_table", "rmse") === nothing
-        msg = option_policy_message("sensitivity", Dict{String,Any}("skewed_kalman.mvnlogcdf" => 1, "rmse" => 1))
-        @test msg !== nothing && occursin("skewed_kalman.mvnlogcdf", msg) && !occursin("rmse (", msg)
+        msg = option_policy_message("sensitivity", Dict{String,Any}("an_option_of_a_later_dynare" => 1, "rmse" => 1))
+        @test msg !== nothing && occursin("an_option_of_a_later_dynare", msg) && !occursin("rmse (", msg)
     end
     @testset "value-aware options" begin
         ok = Dict{String,Any}("dr_cycle_reduction" => "true", "dr_cycle_reduction_tol" => "1e-7", "dr_cycle_reduction_maxiter" => 300,
@@ -41,8 +41,8 @@ using JDyn: OPTION_SPECS, GRAMMAR_OPTIONS, UNIMPLEMENTED_STATEMENTS, classify_op
         @test isempty(refused_options("estimation", Dict{String,Any}("lyapunov_srs" => "true")))
         @test isempty(refused_options("estimation", Dict{String,Any}("lyapunov_fp" => "true")))       # ported exactly (r4): persistent warm start, Octave iteration counts
         @test isempty(refused_options("steady", Dict{String,Any}("fsolve_options" => "''Display'',''iter'',''AutoScaling'',''on''")))
-        @test !isempty(refused_options("steady", Dict{String,Any}("fsolve_options" => "''TolFun'',1e-3")))
-        @test !isempty(refused_options("check", Dict{String,Any}("fsolve_options" => "''Display'',''iter'',''MaxIter'',3")))
+        @test isempty(refused_options("steady", Dict{String,Any}("fsolve_options" => "''TolFun'',1e-3")))        # any option of Octave's fsolve
+        @test isempty(refused_options("check", Dict{String,Any}("fsolve_options" => "''Display'',''iter'',''MaxIter'',3")))
         @test !isempty(refused_options("estimation", Dict{String,Any}("particle.number_of_particles" => 100, "order" => 1)))     # order 2 only
         @test isempty(refused_options("estimation", Dict{String,Any}("particle.number_of_particles" => 100, "order" => 2)))
     end
@@ -62,9 +62,9 @@ using JDyn: OPTION_SPECS, GRAMMAR_OPTIONS, UNIMPLEMENTED_STATEMENTS, classify_op
         shocks; var e; stderr 0.01; end;
         $stmt
         """
-        write(joinpath(d, "m.mod"), mod("steady(fsolve_options=('TolFun',1e-3));"))
+        write(joinpath(d, "m.mod"), mod("varobs y; estimated_params; rho, 0.9, beta_pdf, 0.9, 0.05; end;\nestimation(datafile=nodata, order=1, number_of_particles=100);"))
         err = try JDyn.dynare(joinpath(d, "m.mod")); nothing catch e; e end
-        @test err isa JDyn.ModelError && occursin("fsolve_options", err.msg) && occursin("steady", err.msg)
+        @test err isa JDyn.ModelError && occursin("number_of_particles", err.msg) && occursin("estimation", err.msg)
         write(joinpath(d, "m.mod"), mod("stoch_simul(order=1,irf=0,nograph,nomodelsummary,dr=cycle_reduction,dr_cycle_reduction_tol=1e-9);"))
         ws = JDyn.dynare(joinpath(d, "m.mod"))
         @test size(ws.oo_.dr.ghx, 1) == 4

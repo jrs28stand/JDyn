@@ -263,6 +263,8 @@ function _sensitivity_statement!(ws, st, rng)
     og = Dict{String,Any}()
     for (k, v) in opts
         k = String(k)
+        startswith(k, "skewed_kalman.") && !_unset_value(v) &&
+            warn_once(ws.model, "sensitivity($(replace(k, '.' => '_'))): the option has no effect: only the pruned skewed Kalman filter (kalman_algo=5) reads it, and Dynare's sensitivity analysis stops with that filter")
         occursin('.', k) && continue
         og[k] = _gsa_value(_mval(v))
     end

@@ -29,86 +29,99 @@ _toolbox_field(path) = first(split(path, '.')) in ("ms", "heterogeneity")
 # Read by JDyn and not in Dynare's list (JDyn's own settings, and fields Dynare creates on the way).
 const _JDYN_FIELDS = Set(["replicate_dynare_bugs", "occbin.forecast.SHOCKS0", "occbin.forecast.frcst_regimes", "lmmcp.TolFun",
     "lmmcp.tolfun", "lmmcp.maxiter", "partial_information_measurement_error", "sampling_draws", "recursive_estimation_restart", "cmaes.MaxIter", "cmaes.MaxFunEvals"])
-const _JDYN_PREFIXES = ("occbin.obc_", "particle.enkf", "posterior_sampler_options.")
+const _JDYN_PREFIXES = ("occbin.obc_", "particle.enkf", "particle.heteroskedastic_expectations", "particle.endogenous_prior_variances", "posterior_sampler_options.",
+                         "plot_shock_decomp.q2a.")
 
 const _UNREAD_OPTIONS = (
     (:display, "figures and graph files only",
-     "ME_plot_tol SpectralDensity.plot XTick XTickLabel figures.textwidth graph_save_formats.eps graph_save_formats.fig " *
-     "graph_save_formats.pdf graphics.line_types graphics.line_width graphics.ncols graphics.nrows impulse_responses.plot_threshold " *
-     "initial_condition_decomp.colormap initial_condition_decomp.detail_plot initial_condition_decomp.diff " *
-     "initial_condition_decomp.fig_name initial_condition_decomp.flip initial_condition_decomp.graph_format " *
-     "initial_condition_decomp.init2shocks initial_condition_decomp.max_nrows initial_condition_decomp.nodisplay " *
-     "initial_condition_decomp.plot_end_date initial_condition_decomp.plot_init_date initial_condition_decomp.steadystate " *
-     "initial_condition_decomp.type initial_date.freq initial_date.time irf_opt.irf_shock_graphtitles " *
-     "no_graph.plot_shock_decomposition no_graph.posterior occbin.filter.particle.diagnostics.nograph occbin.graph.steady_state " *
-     "occbin.plot_irf.grid occbin.smoother.plot plot_shock_decomp.colormap " *
-     "plot_shock_decomp.detail_plot plot_shock_decomp.diff plot_shock_decomp.fig_name plot_shock_decomp.flip " *
-     "plot_shock_decomp.forecast_length plot_shock_decomp.graph_format plot_shock_decomp.init2shocks plot_shock_decomp.interactive " *
-     "plot_shock_decomp.max_nrows plot_shock_decomp.nodisplay plot_shock_decomp.plot_end_date plot_shock_decomp.plot_init_date " *
-     "plot_shock_decomp.realtime plot_shock_decomp.screen_shocks plot_shock_decomp.steadystate plot_shock_decomp.type " *
-     "plot_shock_decomp.use_shock_groups plot_shock_decomp.vintage shock_decomp.colormap trace_plot_ma use_shock_groups"),
+     "figures.textwidth graph_save_formats.eps graph_save_formats.fig graph_save_formats.pdf graphics.line_types " *
+     "graphics.line_width graphics.ncols graphics.nrows impulse_responses.plot_threshold initial_condition_decomp.colormap " *
+     "initial_condition_decomp.detail_plot initial_condition_decomp.diff initial_condition_decomp.fig_name " *
+     "initial_condition_decomp.flip initial_condition_decomp.graph_format initial_condition_decomp.init2shocks " *
+     "initial_condition_decomp.max_nrows initial_condition_decomp.nodisplay initial_condition_decomp.plot_end_date " *
+     "initial_condition_decomp.plot_init_date initial_condition_decomp.steadystate initial_condition_decomp.type " *
+     "irf_opt.irf_shock_graphtitles ME_plot_tol no_graph.plot_shock_decomposition no_graph.posterior " *
+     "occbin.filter.particle.diagnostics.nograph occbin.graph.steady_state occbin.plot_irf.grid occbin.smoother.plot " *
+     "plot_shock_decomp.colormap plot_shock_decomp.forecast_length plot_shock_decomp.graph_format plot_shock_decomp.interactive " *
+     "plot_shock_decomp.nodisplay shock_decomp.colormap SpectralDensity.plot trace_plot_ma use_shock_groups XTick XTickLabel"),
     (:display, "printing only",
      "cmaes.DispFinal cmaes.DispModulo console_mode csminwel.Save_files csminwel.verbosity dr_display_tol ep.debug " *
      "gmhmaxlik.console_mode gmhmaxlik.silent newrat.Save_files newrat.verbosity nofunctions nointeractive nomodelsummary " *
      "occbin.forecast.waitbar occbin.likelihood.full_output occbin.likelihood.waitbar occbin.simul.full_output occbin.simul.waitbar " *
-     "occbin.smoother.debug occbin.smoother.full_output occbin.smoother.waitbar particleswarm.Display " *
-     "particleswarm.DisplayInterval saopt.verbosity silent_optimizer simplex.verbosity simpsa.DISPLAY " *
-     "simul.check_jacobian_singularity solveopt.verbosity steady.non_zero timing verbosity warning_for_steadystate"),
+     "occbin.smoother.debug occbin.smoother.full_output occbin.smoother.waitbar particleswarm.Display particleswarm.DisplayInterval " *
+     "saopt.verbosity silent_optimizer simplex.verbosity simpsa.DISPLAY solveopt.verbosity steady.non_zero timing verbosity " *
+     "warning_for_steadystate"),
     (:display, "speed and memory only",
-     "ep.parallel kalman_filter_mex parallel parallel_info.RemoteTmpFolder parallel_info.isHybridMatlabOctave " *
-     "parallel_info.leaveSlaveOpen parallel_info.parallel_recover parallel_info.use_pct.estimation.dime " *
+     "ep.parallel kalman_filter_mex parallel parallel_info.isHybridMatlabOctave parallel_info.leaveSlaveOpen " *
+     "parallel_info.parallel_recover parallel_info.RemoteTmpFolder parallel_info.use_pct.estimation.dime " *
      "parallel_info.use_pct.estimation.sampler parallel_info.use_pct.estimation.smc_initialization parallel_info.use_psexec " *
      "particleswarm.UseParallel particleswarm.UseVectorized threads.k_order_perturbation " *
      "threads.kronecker.sparse_hessian_times_B_kronecker_C threads.local_state_space_iteration_2 " *
      "threads.local_state_space_iteration_3 threads.local_state_space_iteration_k threads.pardiso " *
      "threads.perfect_foresight_block_problem threads.perfect_foresight_problem use_dll"),
     (:noeffect, "Dynare 7.2 sets it itself or reads it nowhere",
-     "B ParamSubSet SpectralDensity.cutoff SpectralDensity.sdl bayesian_th_moments conditional_forecast.conf_sig " *
-     "conditional_variance_decomposition_dates current_optimizer data identification_check_endogenous_params_with_no_prior " *
-     "irf_opt.diagonal_only irf_opt.irf_shocks irf_opt.stderr_multiples lcppath.A lcppath.b lcppath.mu0 lcppath.t " *
-     "minimal_solving_period noconstant nonlinear_filter number_of_grid_points_for_kde occbin.solver.solve_tolx one_step.gradient " *
-     "one_step.hessian one_step.outer_product optimizer_vec risky_steadystate rwgmh.init_scale rwgmh.scale_chain " *
-     "rwgmh.scale_shock timeless variance_correction_factor vector_output"),
-    (:noeffect, "Dynare 7.2 writes it itself and reads it nowhere", "occbin.shock_decomp.i_var occbin.simul.irfshock"),
-    (:noeffect, "Dynare 7.2 switches it on itself where its particle filter needs it, and uses the result nowhere else", "occbin.filter.state_covariance"),
-    (:noeffect, "the filters read the piecewise-linear path only, never the linear one that it switches on", "occbin.likelihood.piecewise_only"),
-    (:noeffect, "Dynare 7.2's smoother replaces it before it reads it", "occbin.smoother.init_binding_indicator"),
-    (:noeffect, "solvopt reads it for constraints given as functions only, which Dynare never passes", "solveopt.TolXConstraint"),
-    (:noeffect, "no particle filter of Dynare 7.2 reads it", "particle.mixture_measurement_shocks"),
-    (:noeffect, "estimation(order=2 or 3) switches the particle filter on; the field alone selects nothing", "particle.status"),
+     "B bayesian_th_moments conditional_forecast.conf_sig conditional_variance_decomposition_dates current_optimizer data " *
+     "identification_check_endogenous_params_with_no_prior irf_opt.diagonal_only irf_opt.irf_shocks irf_opt.stderr_multiples " *
+     "lcppath.A lcppath.b lcppath.mu0 lcppath.t minimal_solving_period noconstant nonlinear_filter number_of_grid_points_for_kde " *
+     "occbin.solver.solve_tolx one_step.gradient one_step.hessian one_step.outer_product optimizer_vec ParamSubSet " *
+     "risky_steadystate rwgmh.init_scale rwgmh.scale_chain rwgmh.scale_shock SpectralDensity.cutoff SpectralDensity.sdl timeless " *
+     "variance_correction_factor vector_output"),
+    (:noeffect, "solvopt reads it for constraints given as functions only, which Dynare never passes",
+     "solveopt.TolXConstraint"),
+    (:noeffect, "no particle filter of Dynare 7.2 reads it",
+     "particle.mixture_measurement_shocks"),
+    (:noeffect, "estimation(order=2 or 3) switches the particle filter on; the field alone selects nothing",
+     "particle.status"),
     (:refused, "Dynare acts on it and JDyn does not read it",
-     "block bytecode discretionary_policy " *
-     "ep.accuracy.stochastic.order ep.replic_nbr ep.stochastic.method global_init_file " *
-     "homotopy_from_initval_to_endval homotopy_values initial_period " *
-     "initval_file irf_matching_file.path jacobian_flag jacobian_tolerance " *
-     "likelihood_base_value lmmcp.lb lmmcp.ub mcppath.A " *
-     "mcppath.b mcppath.lb mcppath.mu0 mcppath.t mcppath.ub nk " *
-     "plot_shock_decomp.endo_names " *
-     "plot_shock_decomp.endo_names_tex plot_shock_decomp.expand plot_shock_decomp.filepath plot_shock_decomp.init_cond_decomp " *
-     "plot_shock_decomp.initval plot_shock_decomp.orig_varlist plot_shock_decomp.q2a.qname plot_shock_decomp.steady_state " *
-     "plot_shock_decomp.write_xls plot_shock_decomp.zfull initial_condition_decomp.write_xls prior_restrictions.routine " *
-     "prior_restrictions.status ramsey_policy shock_decomp.forecast_params simul.first_simulation_period.freq " *
-     "simul.first_simulation_period.time simul.incomplete_lu.udiag simul.last_simulation_period.freq " *
-     "simul.last_simulation_period.time smc_posterior_mode_estimation smpl solve_randomize_initial_guess " *
-     "steady.incomplete_lu.udiag steadystate_flag trend_coeffs varobs_id"),
+     "block bytecode ep.accuracy.stochastic.order likelihood_base_value mcppath.A mcppath.b mcppath.lb mcppath.mu0 mcppath.t " *
+     "mcppath.ub prior_restrictions.routine prior_restrictions.status shock_decomp.forecast_params " *
+     "simul.first_simulation_period.freq simul.first_simulation_period.time simul.last_simulation_period.freq " *
+     "simul.last_simulation_period.time steadystate_flag"),
     (:refused, "no key of optim=(...) sets it and JDyn's optimiser does not read it",
      "cmaes.Resume saopt.maximizer_indicator solveopt.minimizer_indicator"),
-    (:display, "log and state files of the optimiser only", "cmaes.LogModulo cmaes.LogTime cmaes.SaveVariables cmaes.WarnOnEqualFunctionValues"),
-    (:noeffect, "under Octave Dynare leaves it empty and nothing reads it", "DynareRandomStreams.global_stream"),
-    (:refused, "it would switch Octave to random number generators that JDyn does not have", "DynareRandomStreams.algo"),
-    (:noeffect, "Dynare 7.2 never uses what a MATLAB line writes there: it reads it nowhere or sets it itself first",
-     "number_of_observed_variables obs_nbr trunc"),
-    (:noeffect, "no particle filter of Dynare 7.2 reads it, or check_particle_filter_options.m sets it itself",
-     "particle.algorithm particle.approximation_method particle.resampling.number_of_partitions particle.smolyak_accuracy"),
-    (:refused, "identification takes its settings from the command's options",
-     "options_ident options_ident.ar options_ident.load_ident_files options_ident.useautocorr"),
-    (:noeffect, "Dynare 7.2 sets a default for it and reads it nowhere",
-     "occbin.filter.particle.empirical_data_density.kernel_density occbin.filter.particle.initial_state_ergodic_simul " *
-     "occbin.filter.particle.number_of_shocks_per_particle occbin.filter.particle.state_draws occbin.posterior_importance_sampling.status"),
     (:refused, "the particle swarm optimiser is not ported",
-     "particleswarm.FunValCheck particleswarm.FunctionTolerance particleswarm.HybridFcn particleswarm.InertiaRange " *
+     "particleswarm.FunctionTolerance particleswarm.FunValCheck particleswarm.HybridFcn particleswarm.InertiaRange " *
      "particleswarm.MaxIterations particleswarm.MaxStallIterations particleswarm.MaxStallTime particleswarm.MaxTime " *
      "particleswarm.MinNeighborsFraction particleswarm.ObjectiveLimit"),
+    (:noeffect, "under Octave Dynare leaves it empty and nothing reads it",
+     "DynareRandomStreams.global_stream"),
+    (:noeffect, "Dynare 7.2 never uses what a MATLAB line writes there: it reads it nowhere or sets it itself first",
+     "ep.replic_nbr ep.stochastic.method global_init_file irf_matching_file.path lmmcp.lb lmmcp.ub number_of_observed_variables " *
+     "obs_nbr options_ident options_ident.ar options_ident.load_ident_files options_ident.useautocorr plot_shock_decomp.endo_names " *
+     "plot_shock_decomp.endo_names_tex plot_shock_decomp.filepath plot_shock_decomp.initval plot_shock_decomp.orig_varlist " *
+     "plot_shock_decomp.steady_state plot_shock_decomp.zfull trunc"),
+    (:refused, "Dynare's estimation and smoother commands work it out from their options: use filtered_vars and filter_step_ahead",
+     "nk"),
+    (:refused, "use the observation_trends block",
+     "trend_coeffs"),
+    (:refused, "it is the place of the observed variables, which the varobs statement sets: use varobs",
+     "varobs_id"),
+    (:refused, "use the statement initval_file, or perfect_foresight_setup(datafile=...)",
+     "initval_file"),
+    (:refused, "use the statement discretionary_policy",
+     "discretionary_policy"),
+    (:refused, "use the statement ramsey_model or ramsey_policy",
+     "ramsey_policy"),
+    (:refused, "a private flag between Dynare's decomposition functions (the menus of a figure window set it), not a setting",
+     "plot_shock_decomp.expand plot_shock_decomp.init_cond_decomp"),
+    (:noeffect, "Dynare 7.2 writes it itself and reads it nowhere",
+     "occbin.shock_decomp.i_var occbin.simul.irfshock"),
+    (:noeffect, "Dynare 7.2 switches it on itself where its particle filter needs it, and uses the result nowhere else",
+     "occbin.filter.state_covariance"),
+    (:noeffect, "the filters read the piecewise-linear path only, never the linear one that it switches on",
+     "occbin.likelihood.piecewise_only"),
+    (:noeffect, "Dynare 7.2's smoother replaces it before it reads it",
+     "occbin.smoother.init_binding_indicator"),
+    (:display, "log and state files of the optimiser only",
+     "cmaes.LogModulo cmaes.LogTime cmaes.SaveVariables cmaes.WarnOnEqualFunctionValues"),
+    (:refused, "it would switch Octave to random number generators that JDyn does not have",
+     "DynareRandomStreams.algo"),
+    (:noeffect, "no particle filter of Dynare 7.2 reads it, or check_particle_filter_options.m sets it itself",
+     "particle.algorithm particle.approximation_method particle.resampling.number_of_partitions particle.smolyak_accuracy"),
+    (:noeffect, "Dynare 7.2 sets a default for it and reads it nowhere",
+     "occbin.filter.particle.empirical_data_density.kernel_density occbin.filter.particle.initial_state_ergodic_simul " *
+     "occbin.filter.particle.number_of_shocks_per_particle occbin.filter.particle.state_draws " *
+     "occbin.posterior_importance_sampling.status"),
 )
 
 "`field => (class, reason)` for the fields JDyn does not act on."
@@ -118,6 +131,7 @@ const UNREAD_OPTION_FIELDS = Dict{String,Tuple{Symbol,String}}(String(f) => (c, 
 "What becomes of `options_.<path> = value;`: `nothing` when JDyn acts on it, else `(class, reason)` (`:unknown`: nobody knows the field)."
 function classify_option_field(path::AbstractString)
     haskey(UNREAD_OPTION_FIELDS, path) && return UNREAD_OPTION_FIELDS[path]
+    path == "opt_gsa.identification" && return nothing             # identification reads it (run.m l.186)
     startswith(path, "opt_gsa.") && return (:noeffect, "the sensitivity command puts its own options there (as Dynare's run.m)")
     (path in DYNARE_OPTION_FIELDS || path in _OPTION_PARENTS || path in _JDYN_FIELDS || _toolbox_field(path) ||
      any(p -> startswith(path, p), _JDYN_PREFIXES)) && return nothing
@@ -219,7 +233,7 @@ function check_option_fields(m, name::AbstractString, v, before::MStruct, defaul
         found = classify_option_field(field)
         # a number or a name written over a struct of settings (options_.particle.resampling.status = 'systematic') replaces none of them
         field in ("dataset.first_obs", "dataset.last_obs") && continue              # a dates object, read by _apply_dataset!
-        found === nothing && field in _OPTION_PARENTS && !(field in DYNARE_OPTION_FIELDS) && !(x isa MStruct) && !_empty_field(x) &&
+        found === nothing && field in _OPTION_PARENTS && !(field in DYNARE_OPTION_FIELDS) && !(x isa MStruct || x isa SArray || x isa MDates) && !_empty_field(x) &&
             !_toolbox_field(field) && (found = (:noeffect, "JDyn reads the fields under it, which this assignment does not set"))
         found === nothing && continue
         class, why = found

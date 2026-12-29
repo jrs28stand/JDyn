@@ -77,7 +77,7 @@ function _trb_period(m::Model, B::TRBlocks, y, x, params, ss, eval_type::Int, o,
             jac = z -> (J = ev(z)[3]; size(J) == (nf, nf) ? J : reshape(J, nf, nf))
             z0 = y[fb]
             r = try
-                _dynare_solve(fun, jac, z0; tolf=tolf, tolx=tolx, maxit=maxit, algo=algo, warn=msg -> warn_once(m, msg), ilu=_steady_ilu(m))
+                _dynare_solve(fun, jac, z0; tolf=tolf, tolx=tolx, maxit=maxit, algo=algo, warn=msg -> warn_once(m, msg), ilu=_steady_ilu(m), flags=solve_flags(m))
             catch e
                 e isa Union{LinearAlgebra.SingularException,LinearAlgebra.LAPACKException,DomainError} || rethrow()
                 (z0, false)
@@ -135,7 +135,7 @@ function _block_steady(m::Model, y0, x, params; tolf, tolx, maxit, algo::Int, fa
             z, ok = try
                 r = _dynare_solve(z -> evb(z)[1], z -> (J = evb(z)[2]; size(J) == (mfs, mfs) ? J : reshape(J, mfs, mfs)), ys[idx];
                                   tolf=tolf, tolx=tolx, maxit=maxit, rng=rng, algo=algo, factor=factor, bugs=bugs,
-                                  warn=msg -> warn_once(m, msg), ilu=_steady_ilu(m))
+                                  warn=msg -> warn_once(m, msg), ilu=_steady_ilu(m), flags=solve_flags(m))
                 r[1], r[2]
             catch e
                 e isa Union{LinearAlgebra.SingularException,LinearAlgebra.LAPACKException,DomainError} || rethrow()

@@ -6,7 +6,7 @@
 # statement leaves oo_ as it is apart from `oo_.shock_decomposition` (or `oo_.forecast_shock_decomposition.<type>`),
 # `oo_.shock_decomposition_info` and `oo_.gui.ran_shock_decomposition`.
 #
-# Refused: `with_epilogue` (epilogue_shock_decomposition), models with more than one lag of the state in the decomposition recursion
+# `with_epilogue`: src/shockdec_plot.jl. Refused: models with more than one lag of the state in the decomposition recursion
 # (as the Model API's shock_decomposition).
 
 """
@@ -96,13 +96,20 @@ function _rsd_statement!(ws, st)
     info = get(oo, "shock_decomposition_info", nothing)
     info isa MStruct && haskey(info, "i_var") && any(k -> haskey(oo, k), stored) &&
         merr("realtime_shock_decomposition::squeezed shock decompositions are already stored in oo_")
-    _optb(ws, "shock_decomp.with_epilogue", false) && throw(Unsupported("realtime_shock_decomposition with_epilogue", "option"))
     pset = _sd_parameter_set(ws, "realtime_shock_decomposition")
     no = _optf(ws, "nobs", NaN)
     (no isa Real && isnan(no)) && merr("realtime_shock_decomposition: the nobs-option must be set.")
     full = _sd_smoother(ws, pset)
     ints(k) = (v = _optf(ws, "shock_decomp." * k, nothing); v === nothing ? nothing : v isa Real ? [Int(v)] : Int.(vec(Float64.(v))))
-    rt = realtime_shock_decomposition(m; full=full, forecast=_opti(ws, "shock_decomp.forecast", 0), presample=(p = ints("presample"); p === nothing ? nothing : p[1]),
+    ws.state[:decomp_initial_date] = _decomp_initial_date(ws)
+    augment = nothing
+    if _optb(ws, "shock_decomp.with_epilogue", false)
+        pv = full.theta === nothing || isempty(full.params) ? Float64.(vec(ws.M_.params)) : full.params
+        augment, zss, _ = _epilogue_augment(ws, _sd_steady(oo), pv)
+        info0 = _substruct!(oo, "shock_decomposition_info")
+        haskey(info0, "epilogue_steady_state") || (info0.epilogue_steady_state = _col(zss))
+    end
+    rt = realtime_shock_decomposition(m; full=full, epilogue=augment, forecast=_opti(ws, "shock_decomp.forecast", 0), presample=(p = ints("presample"); p === nothing ? nothing : p[1]),
                                       save_realtime=something(ints("save_realtime"), Int[]), fast_realtime=something(ints("fast_realtime"), Int[]))
     info = _substruct!(oo, "shock_decomposition_info")
     ordered(d) = vcat([k for k in ("pool",) if haskey(d, k)], ["time_$j" for j in sort([parse(Int, k[6:end]) for k in keys(d) if k != "pool"])])
@@ -123,15 +130,17 @@ end
 function _squeeze_statement!(ws, st)
     m = _sync_model!(ws)
     oo = ws.oo_
-    _optb(ws, "shock_decomp.with_epilogue", false) && throw(Unsupported("squeeze_shock_decomposition with_epilogue", "option"))
-    _getpath(ws.options_, "plot_shock_decomp.q2a", nothing) isa MStruct && throw(Unsupported("squeeze_shock_decomposition with options_.plot_shock_decomp.q2a", "option"))
-    iv = Int[]
-    for v in String.(get_or(st, "symbol_list", String[]))
-        haskey(m.ie, v) || merr("The following symbols are not endogenous variables: $v")
-        push!(iv, m.ie[v])
-    end
+    known = copy(m.endo_names)
+    _optb(ws, "shock_decomp.with_epilogue", false) && append!(known, epilogue_names(epilogue(m)))
+    place(v) = (i = findfirst(==(v), known); i === nothing ? merr("The following symbols are not endogenous variables: $v") : i)
+    iv = Int[place(v) for v in String.(get_or(st, "symbol_list", String[]))]
     psi = get(oo, "plot_shock_decomposition_info", nothing)
     psi isa MStruct && haskey(psi, "i_var") && append!(iv, Int.(vec(Float64.(psi.i_var isa Real ? [psi.i_var] : psi.i_var))))
+    for e in something(_q2a_entries(ws.options_), MStruct[])          # the auxiliary variable of a kept variable's annual squeeze is kept too
+        string(get(e, "qname", "")) in known[iv] || continue
+        haskey(e, "aux") || merr("squeeze_shock_decomposition: options_.plot_shock_decomp.q2a has no field aux (Dynare stops: give aux=0 where there is none)")
+        e["aux"] isa MStruct && push!(iv, place(string(e["aux"]["y"])))
+    end
     iv = unique(iv)
     isempty(iv) && (println("Nothing has been squeezed: there is no list of variables for it!"); return nothing)
     col() = reshape(Float64.(iv), :, 1)
@@ -154,13 +163,18 @@ function _sd_statement!(ws, st)
     m = _sync_model!(ws)
     O, oo = ws.options_, ws.oo_
     vars = String.(get_or(st, "symbol_list", String[]))
-    isempty(vars) && (vars = m.endo_names[1:orig_endo_nbr(m)])
-    for v in vars
-        haskey(m.ie, v) || merr("$v is not an endogenous variable")
+    let info = get(oo, "shock_decomposition_info", nothing)
+        info isa MStruct && haskey(info, "i_var") && any(k -> haskey(oo, k), ("realtime_conditional_shock_decomposition", "realtime_forecast_shock_decomposition",
+            "realtime_shock_decomposition", "conditional_shock_decomposition", "initval_decomposition")) &&
+            merr("shock_decomposition::squeezed shock decompositions are already stored in oo_")
     end
-    i_var = [m.ie[v] for v in unique(vars)]
-    _optb(ws, "shock_decomp.with_epilogue", false) &&
-        throw(Unsupported("shock_decomposition with_epilogue (epilogue_shock_decomposition)", "option"))
+    isempty(vars) && (vars = m.endo_names[1:orig_endo_nbr(m)])
+    with_epilogue = _optb(ws, "shock_decomp.with_epilogue", false)
+    known = with_epilogue ? vcat(m.endo_names, epilogue_names(epilogue(m))) : m.endo_names
+    for v in vars
+        v in known || merr("$v is not an endogenous variable")
+    end
+    i_var = Int[findfirst(==(v), known) for v in unique(vars)]
     ftype = String(_optf(ws, "shock_decomp.forecast_type", ""))
     pset = String(_optf(ws, "parameter_set", ""))
     if isempty(pset)
@@ -184,7 +198,9 @@ function _sd_statement!(ws, st)
     elseif !isempty(ftype)
         merr("shock_decomposition: unknown forecast_type $ftype")
     end
+    with_epilogue && !isempty(ftype) && throw(Unsupported("shock_decomposition with_epilogue of a forecast (forecast_type)", "option"))
     res = _sd_smoother(ws, pset)
+    ws.state[:decomp_initial_date] = _decomp_initial_date(ws)
     init_state = Int(_optf(ws, "shock_decomp.init_state", 0))
     n = length(m.endo_names)
     ys = res.SteadyState
@@ -219,9 +235,14 @@ function _sd_statement!(ws, st)
         z = forecast_decomposition(smoothed, shocks, res.G, res.H, ftype, i_var, means, ys; init_state=init_state, controlled_exo=ctrl)
     end
     if isempty(ftype)
-        oo.shock_decomposition = z
         info = get(oo, "shock_decomposition_info", nothing)
         info isa MStruct || (info = MStruct(); oo.shock_decomposition_info = info)
+        if with_epilogue
+            augment, zss, _ = _epilogue_augment(ws, Float64.(vec(ys)), Float64.(vec(ws.M_.params)))
+            z = augment(z)
+            info.epilogue_steady_state = _col(zss)
+        end
+        oo.shock_decomposition = z
         info.parameter_set = pset
     else
         fsd = get(oo, "forecast_shock_decomposition", nothing)
@@ -246,15 +267,60 @@ function _sd_statement!(ws, st)
     nothing
 end
 
+"The steady state that the decompositions take from oo_: oo_.dr.ys, else oo_.steady_state."
+_sd_steady(oo) = (dr = get(oo, "dr", nothing); Float64.(vec(farr(dr isa MStruct && haskey(dr, "ys") ? dr.ys : oo.steady_state))))
+"options_.initial_date as evaluate_smoother.m returns it: the first date of the sample, (frequency, time); 1Y when the data carry no dates."
+function _decomp_initial_date(ws)
+    f = _optf(ws, "datafile", "")
+    d = nothing
+    if f isa AbstractString && !isempty(f)
+        p = isabspath(f) ? String(f) : joinpath(ws.model.mod_dir, f)
+        isfile(p) || (c = [p * e for e in (".m", ".mat", ".csv", ".xlsx") if isfile(p * e)]; p = isempty(c) ? p : c[1])
+        d = _data_start_date(p)
+    end
+    ip = _initial_period(ws)
+    (d === nothing || (d[1], d[2]) == (1, 1.0)) && ip !== nothing && (d = ip)
+    d === nothing && (d = (1, 1.0))
+    fo = _optf(ws, "first_obs", 1.0)
+    (Int(d[1]), Int(d[2]) + (fo isa Real && isfinite(fo) ? Int(fo) : fo isa AbstractArray && !isempty(fo) ? Int(first(fo)) : 1) - 1)
+end
+
 "What plot_shock_decomposition.m leaves in oo_: plot_shock_decomposition_info.i_var, the variables listed (added to those of earlier calls)."
 function _plot_sd_statement!(ws, st)
     oo, m = ws.oo_, ws.model
     info, psi = _substruct!(oo, "shock_decomposition_info"), _substruct!(oo, "plot_shock_decomposition_info")
     vl = unique(String.(get_or(st, "symbol_list", String[])))
-    (isempty(vl) || haskey(info, "i_var") || !all(v -> haskey(m.ie, v), vl)) && return nothing
-    iv = Float64[m.ie[v] for v in vl]
+    if haskey(info, "i_var")
+        rows = vcat(m.endo_names, haskey(info, "epilogue_steady_state") ? epilogue_names(epilogue(m)) : String[])[Int.(vec(farr(info.i_var)))]
+        want = isempty(vl) ? orig_endo_names(m) : vl
+        all(in(rows), want) || _psd_recompute!(ws)
+    end
+    known = haskey(info, "epilogue_steady_state") ? vcat(m.endo_names, epilogue_names(epilogue(m))) : m.endo_names
+    (isempty(vl) || haskey(info, "i_var") || !all(in(known), vl)) && return nothing
+    iv = Float64[findfirst(==(v), known) for v in vl]
     haskey(psi, "i_var") && (iv = sort(unique(vcat(iv, Float64.(vec(farr(psi.i_var)))))))
     psi.i_var = reshape(iv, :, 1)
+    nothing
+end
+
+"plot_shock_decomposition.m, for a variable that squeeze_shock_decomposition has removed: the stored decompositions are computed again for all variables."
+function _psd_recompute!(ws)
+    oo = ws.oo_
+    warn_once(ws.model, "shock decomp results for some input variable was not stored: I recompute all decompositions")
+    delete!(oo.shock_decomposition_info, "i_var")
+    stored = [k for k in ("realtime_conditional_shock_decomposition", "realtime_forecast_shock_decomposition", "realtime_shock_decomposition", "conditional_shock_decomposition",
+                          "initval_decomposition") if haskey(oo, k)]
+    old = get(ws.options_, "no_graph", nothing)
+    old === nothing || (old = deepcopy(old))
+    _setpath!(ws.options_, "no_graph.shock_decomposition", true)
+    try
+        none = Dict{String,Any}()
+        _sd_statement!(ws, none)
+        "realtime_shock_decomposition" in stored && _rsd_statement!(ws, none)
+        "initval_decomposition" in stored && (delete!(oo, "initval_decomposition"); _icd_statement!(ws, none))
+    finally
+        old === nothing ? delete!(ws.options_, "no_graph") : (ws.options_["no_graph"] = old)
+    end
     nothing
 end
 
@@ -263,8 +329,6 @@ end
 function _icd_statement!(ws, st)
     m = _sync_model!(ws)
     O, oo = ws.options_, ws.oo_
-    _optb(ws, "initial_condition_decomp.with_epilogue", false) &&
-        throw(Unsupported("initial_condition_decomposition with_epilogue", "option"))
     pset = String(_optf(ws, "parameter_set", ""))
     if isempty(pset)
         pset = haskey(oo, "posterior_mean") ? "posterior_mean" : haskey(oo, "mle_mode") ? "mle_mode" :
@@ -287,6 +351,7 @@ function _icd_statement!(ws, st)
         ps_saved === nothing || (O.parameter_set = ps_saved)
         ng_saved === nothing ? delete!(O, "nograph") : (O.nograph = ng_saved)
     end
+    ws.state[:decomp_initial_date] = _decomp_initial_date(ws)
     n = length(m.endo_names)
     T = size(res.smoothed, 1)
     z = zeros(n, n + 2, T)
@@ -298,9 +363,14 @@ function _icd_statement!(ws, st)
         t > 1 && (z[:, 1:n, t] = res.G * z[:, 1:n, t-1])
         z[:, n+1, t] = z[:, n+2, t] - vec(sum(z[:, 1:n, t]; dims=2))
     end
-    oo.initval_decomposition = z
     info = get(oo, "shock_decomposition_info", nothing)
     info isa MStruct || (info = MStruct(); oo.shock_decomposition_info = info)
+    if _optb(ws, "initial_condition_decomp.with_epilogue", false)
+        augment, zss, _ = _epilogue_augment(ws, _sd_steady(oo), Float64.(vec(ws.M_.params)))
+        z = augment(z)
+        haskey(info, "epilogue_steady_state") || (info.epilogue_steady_state = _col(zss))
+    end
+    oo.initval_decomposition = z
     t = MStruct(); t.parameter_set = pset
     info.initval_decomposition = t
     nothing

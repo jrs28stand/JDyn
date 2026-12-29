@@ -82,5 +82,5 @@ end
     ws = quiet(() -> dynare(f; plots=true, extra_args=["-DCASE=1"]))
     fl = get(ws.state, :figure_files, String[])
     # the smoother at the mode (three figures), then the one decomposition without `nograph`
-    @test length(fl) == 4 && occursin("sd_nk_shock_decomposition_pi_group_grp", fl[4])
+    @test length(fl) == 4 && occursin("sd_nk_shock_decomposition_pi_4step_ahead_forecast_30Y_group_grp_posterior_mode", fl[4])       # Dynare's name
 end

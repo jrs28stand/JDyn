@@ -1,0 +1,23 @@
+{
+"model":[
+{"lhs": "y", "rhs": "y(1)-(r-pi(1))+x", "line": 3}
+, {"lhs": "pi", "rhs": "pi(1)*beta+y*kappa", "line": 3}
+, {"lhs": "r", "rhs": "pi*phi+u", "line": 3}
+, {"lhs": "x", "rhs": "rho*x(-1)+e", "line": 3}
+
+]
+, "abstract_syntax_tree":[
+{ "number":0, "line":3, "tags": {}, "AST": {"node_type" : "BinaryOpNode", "op" : "=", "arg1" : {"node_type" : "VariableNode", "name" : "y", "type" : "endogenous", "lag" : 0}, "arg2" : {"node_type" : "BinaryOpNode", "op" : "+", "arg1" : {"node_type" : "BinaryOpNode", "op" : "-", "arg1" : {"node_type" : "VariableNode", "name" : "y", "type" : "endogenous", "lag" : 1}, "arg2" : {"node_type" : "BinaryOpNode", "op" : "-", "arg1" : {"node_type" : "VariableNode", "name" : "r", "type" : "endogenous", "lag" : 0}, "arg2" : {"node_type" : "VariableNode", "name" : "pi", "type" : "endogenous", "lag" : 1}}}, "arg2" : {"node_type" : "VariableNode", "name" : "x", "type" : "endogenous", "lag" : 0}}}}, { "number":1, "line":3, "tags": {}, "AST": {"node_type" : "BinaryOpNode", "op" : "=", "arg1" : {"node_type" : "VariableNode", "name" : "pi", "type" : "endogenous", "lag" : 0}, "arg2" : {"node_type" : "BinaryOpNode", "op" : "+", "arg1" : {"node_type" : "BinaryOpNode", "op" : "*", "arg1" : {"node_type" : "VariableNode", "name" : "pi", "type" : "endogenous", "lag" : 1}, "arg2" : {"node_type" : "VariableNode", "name" : "beta", "type" : "parameter", "lag" : 0}}, "arg2" : {"node_type" : "BinaryOpNode", "op" : "*", "arg1" : {"node_type" : "VariableNode", "name" : "y", "type" : "endogenous", "lag" : 0}, "arg2" : {"node_type" : "VariableNode", "name" : "kappa", "type" : "parameter", "lag" : 0}}}}}, { "number":2, "line":3, "tags": {}, "AST": {"node_type" : "BinaryOpNode", "op" : "=", "arg1" : {"node_type" : "VariableNode", "name" : "r", "type" : "endogenous", "lag" : 0}, "arg2" : {"node_type" : "BinaryOpNode", "op" : "+", "arg1" : {"node_type" : "BinaryOpNode", "op" : "*", "arg1" : {"node_type" : "VariableNode", "name" : "pi", "type" : "endogenous", "lag" : 0}, "arg2" : {"node_type" : "VariableNode", "name" : "phi", "type" : "parameter", "lag" : 0}}, "arg2" : {"node_type" : "VariableNode", "name" : "u", "type" : "exogenous", "lag" : 0}}}}, { "number":3, "line":3, "tags": {}, "AST": {"node_type" : "BinaryOpNode", "op" : "=", "arg1" : {"node_type" : "VariableNode", "name" : "x", "type" : "endogenous", "lag" : 0}, "arg2" : {"node_type" : "BinaryOpNode", "op" : "+", "arg1" : {"node_type" : "BinaryOpNode", "op" : "*", "arg1" : {"node_type" : "VariableNode", "name" : "rho", "type" : "parameter", "lag" : 0}, "arg2" : {"node_type" : "VariableNode", "name" : "x", "type" : "endogenous", "lag" : -1}}, "arg2" : {"node_type" : "VariableNode", "name" : "e", "type" : "exogenous", "lag" : 0}}}}]
+, "statements": [
+{"statementName": "param_init", "name": "rho", "value": "0.8"},
+{"statementName": "param_init", "name": "beta", "value": "0.99"},
+{"statementName": "param_init", "name": "kappa", "value": "0.1"},
+{"statementName": "param_init", "name": "phi", "value": "1.5"},
+{"statementName": "shocks", "overwrite": false, "variance": [], "stderr": [{"name": "y", "stderr": "0.1"}, {"name": "pi", "stderr": "0.1"}, {"name": "e", "stderr": "0.5"}, {"name": "u", "stderr": "0.2"}], "covariance": [], "correlation": [], "skewness": []},
+{"statementName": "estimated_params", "params": [{"param": "rho", "init_val": "0.5", "lower_bound": "(-Inf)", "upper_bound": "Inf", "prior_distribution": 5, "mean": "NaN", "std": "NaN", "p3": "0", "p4": "0.99", "jscale": "NaN"}
+, {"param": "kappa", "init_val": "0.1", "lower_bound": "(-Inf)", "upper_bound": "Inf", "prior_distribution": 5, "mean": "NaN", "std": "NaN", "p3": "0.01", "p4": "0.5", "jscale": "NaN"}
+, {"var": "e", "init_val": "0.5", "lower_bound": "(-Inf)", "upper_bound": "Inf", "prior_distribution": 5, "mean": "NaN", "std": "NaN", "p3": "0.1", "p4": "1", "jscale": "NaN"}
+, {"var": "u", "init_val": "0.3", "lower_bound": "(-Inf)", "upper_bound": "Inf", "prior_distribution": 5, "mean": "NaN", "std": "NaN", "p3": "0.05", "p4": "1", "jscale": "NaN"}
+]},
+{"statementName": "estimation", "options": {"datafile": "dat.csv", "forecast": 4, "nograph": true, "order": 1, "posterior_sampler_options.posterior_sampling_method": "online", "posterior_sampler_options.sampling_opt": "''particles'',120", "smoother": true, "sub_draws": 120}, "symbol_list": ["y","pi"]}]
+}

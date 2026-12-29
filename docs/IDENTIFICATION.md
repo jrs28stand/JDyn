@@ -47,10 +47,15 @@ Order 1 agrees with Dynare under Octave to 1e-8 or better; orders 2 and 3 to 2e-
 Jacobians, not bit for bit, also in Octave mode: the derivatives are the same formulas summed in another order. The ranks are equal. The derivatives of the decision rules
 agree with the true ones of Dynare's Brock-Mirman test to 1e-14 relative.
 
+## Draws of a sensitivity command
+
+`identification(gsa_sample_file=1)` runs the Monte Carlo analysis at the stable draws that an earlier `sensitivity` of the same file saved
+(`gsa/<name>_prior.mat`; 2: `<name>_mc.mat`; or the name of a file in that folder).
+
 ## Where JDyn differs from Dynare 7.2
 
 Corrected by default, reproduced with `replicate_dynare_bugs=true` (README, "Dynare 7.2 bugs"): `ident-autocovariance-derivative-lag`, `ident-ghuss-derivative-permutation`,
 `ident-fourth-moments-last-shock`, `ident-spectrum-shock-parameters` and `ident-dynamic-rank-third-derivatives`, all at order 3 only.
 
 Refused: order above 3; `discretionary_policy` above order 1; `analytic_derivation_mode` 0 or 1 where the steady state file changes the parameters (use -2) or where the
-model has `max`, `min`, `sign`, `round` or an external function (use -1); `load_ident_files` and `gsa_sample_file`; estimated measurement errors (Dynare's own error).
+model has `max`, `min`, `sign`, `round` or an external function (use -1); `load_ident_files`; estimated measurement errors (Dynare's own error).

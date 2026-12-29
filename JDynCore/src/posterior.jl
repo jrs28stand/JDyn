@@ -46,8 +46,10 @@ end
 MH file (`file_draws` draws of a chain per file) and chain (stable; `sortrows(SampleAddress,[3 2])`). The picks are `ceil(rand * nblck)` and `ceil(rand * kept)`, two uniforms per sample, as Dynare; `rng` is the
 generator (Julia's, so the draws are not those of MATLAB or Octave).
 """
-posterior_subsample(mc::MCMCResult, size::Integer; drop=mc.drop, rng=Random.default_rng(), file_draws=nothing) =
+function posterior_subsample(mc::MCMCResult, size::Integer; drop=mc.drop, rng=Random.default_rng(), file_draws=nothing)
+    haskey(mc.info, :issmc) && return _particle_subsample(mc, size, rng)
     _posterior_subsample(mc.draws, mc.log_posterior, size, max(0, floor(Int, drop * Base.size(mc.draws, 2))); rng=rng, file_draws=file_draws)
+end
 function _posterior_subsample(draws::Array{Float64,3}, logpost::Matrix{Float64}, size::Integer, first::Int; rng=Random.default_rng(), file_draws=nothing)
     nb, T, n = Base.size(draws)
     kept = T - first
@@ -66,6 +68,21 @@ function _posterior_subsample(draws::Array{Float64,3}, logpost::Matrix{Float64},
         lp[k] = logpost[chain[i], first+draw[i]]
     end
     out, lp
+end
+
+"""
+`get_posterior_subsample.m` for the samplers without Metropolis-Hastings files: `ceil(rand(size,1)*draws)`, with replacement and in the order drawn. It has no
+branch for `dsmh` and `online`: Dynare 7.2 stops there ('pdraws' undefined), and so does JDyn (not ruled on; pydyn's key dsmh_no_subsample).
+"""
+function _particle_subsample(mc::MCMCResult, size::Integer, rng)
+    method = mc.info[:method]
+    method in (HSSMC, DIME) || throw(EstimationError("Dynare 7.2 stops here: get_posterior_subsample.m has no branch for posterior_sampling_method=$method ('pdraws' undefined). " *
+        "bayesian_irf and moments_varendo do not work with it, and smoother / filtered variables / forecast only with sub_draws equal to the number of particles ($(Base.size(mc.draws, 2)))"))
+    n = Base.size(mc.draws, 2)
+    at = [clamp(ceil(Int, u * n), 1, n) for u in _urand(rng, Int(size))]
+    # get_posterior_subsample.m reads lprobs(DrawNumbers): the array of all the iterations at a number that counts the kept ones (dime_logpost_index)
+    lp = method == DIME ? mc.info[:result].lprobs[at] : mc.log_posterior[1, at]
+    mc.draws[1, at, :], lp
 end
 
 "Pooled kept draws and their log posterior, chain after chain (`GetAllPosteriorDraws.m`): (nblck * kept, n), (nblck * kept)."
@@ -229,7 +246,7 @@ function irf_at_order2(est::Estimation, theta::AbstractVector, rng; periods::Int
     for i in shocks
         SS[i, i] > 5e-7 || continue
         impulse = relative_irf ? SS[:, i] ./ SS[i, i] ./ 100 : SS[:, i]
-        y = irf(dr, impulse; Sigma_e=Q, periods=periods, order=2, pruning=pruning, drop=drop, replic=replic, rng=rng)
+        y = irf(dr, impulse; Sigma_e=Q, periods=periods, order=est.options["nl"].order, pruning=pruning, drop=drop, replic=replic, rng=rng)
         for (jj, j) in enumerate(idx)
             c = view(y, :, j)
             maximum(c) - minimum(c) > 1e-12 && (out[:, jj, i] = c)
@@ -282,9 +299,7 @@ function posterior_irf(est::Estimation, mc::Union{Nothing,MCMCResult}=nothing; p
     # order 2 (a nonlinear-filter Estimation): PosteriorIRF_core1.m solves the model at order 2 at each draw and calls irf.m, i.e. the
     # simulation-based generalised IRF with options_.replic draws of the global stream per shock and draw
     nl = get(o, "nl", nothing)
-    if nl !== nothing
-        nl.order == 2 || throw(EstimationError("bayesian_irf: posterior generalised IRFs are implemented at order 2; order $(nl.order) is not implemented"))
-    elseif Int(get(o, "order", 1)) != 1
+    if nl === nothing && Int(get(o, "order", 1)) != 1                # (with a nonlinear filter: orders 2 and 3)
         throw(EstimationError("bayesian_irf with order > 1 is not implemented"))
     end
     p = periods === nothing ? get(o, "irf", 0) : periods

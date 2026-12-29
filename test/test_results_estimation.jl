@@ -122,7 +122,7 @@ end
 
 @testset "posterior density: Dynare's kernel estimate on 512 points" begin
     r = matread(joinpath(RE, "dens_ref.mat"))
-    d = JDyn._posterior_density(vec(r["x"]))
+    d = JDyn._posterior_density(vec(r["x"]); repeats=JDyn.RepeatedDraws(length(r["x"]); replicate=true))      # Dynare's grid: kernel-density-grid-shift
     @test size(d) == size(r["density"])
     @test maximum(abs.(d .- r["density"])) < 1e-12
 end

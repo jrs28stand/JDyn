@@ -1,0 +1,78 @@
+sim1:  The Jacobian of the dynamic model is singular
+sim1:  there is 5 collinear relationships between the variables and the equations
+Relation 1
+Collinear variables:
+y
+z
+y
+z
+y
+z
+y
+z
+y
+z
+Relation 2
+Collinear variables:
+y
+z
+y
+z
+y
+z
+y
+z
+y
+z
+Relation 3
+Collinear variables:
+y
+z
+y
+z
+y
+z
+y
+z
+y
+z
+Relation 4
+Collinear variables:
+y
+z
+y
+z
+y
+z
+y
+z
+y
+z
+Relation 5
+Collinear variables:
+y
+z
+Relation 1
+Collinear equations
+Equation     1, period     1
+Equation     2, period     1
+Relation 2
+Collinear equations
+Equation     1, period     2
+Equation     2, period     2
+Equation     1, period     3
+Equation     2, period     3
+Relation 3
+Collinear equations
+Equation     1, period     2
+Equation     2, period     2
+Equation     1, period     3
+Equation     2, period     3
+Relation 4
+Collinear equations
+Equation     1, period     4
+Equation     2, period     4
+Relation 5
+Collinear equations
+Equation     1, period     5
+Equation     2, period     5

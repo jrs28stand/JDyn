@@ -40,6 +40,13 @@ end
 # ---- the `data` command (Dynare's options_.dataset): file, first_obs, last_obs, nobs, dates
 const _DATE_EXPR = r"^\s*(?:dates\(\s*'([^']+)'\s*\)|'?([0-9]+[A-Za-z][0-9]*|-?[0-9]+-[0-9]+-[0-9]+)'?)\s*$"
 
+"options_.initial_period (set_time, or a MATLAB line) as (freq, time); `nothing` for Dynare's default NaN."
+function _initial_period(ws)
+    v = get(ws.options_, "initial_period", nothing)
+    v isa MDates && return isempty(v.time) ? nothing : (v.freq, v.time[1])
+    v === nothing || v isa Real && isnan(v) || throw(ModelError("options_.initial_period must be a date, for example dates('1990Q1')"))
+    nothing
+end
 _date_of(v::MDates) = isempty(v.time) ? nothing : (v.freq, v.time[1])
 function _date_of(v)
     v isa AbstractVector && length(v) == 1 && (v = v[1])
@@ -149,8 +156,9 @@ function _apply_dataset!(ws, kw)
         nobs_ds = nothing
     end
     # makedataset.m: a dataset that starts at the default dates(1,1) takes the initial period of set_time
-    if (start === nothing || start == string2date("1Y")) && haskey(ws.state, :set_time)
-        start = _date_of(String(ws.state[:set_time]))        # set_time: the first date of the sample
+    ip = _initial_period(ws)
+    if (start === nothing || start == string2date("1Y")) && ip !== nothing
+        start = ip                                            # set_time, or options_.initial_period = dates(...): the first date of the sample
     end
     function index(v, what)
         dt = _date_of(v)
@@ -189,7 +197,8 @@ const _PARTICLE_LINE_OPTIONS = ("particle.pruning", "particle.number_of_particle
     "particle.unscented.beta", "particle.unscented.kappa", "particle.mixture_state_variables", "particle.mixture_structural_shocks",
     ("particle.resampling.status.$k" for k in ("systematic", "none", "generic"))..., ("particle.resampling.method.$k" for k in ("kitagawa", "stratified", "smooth"))...,
     ("particle.$(g)_approximation.$k" for g in ("proposal", "distribution") for k in ("cubature", "unscented", "montecarlo"))...,
-    "particle.cpf_weights_method.amisanotristani", "particle.cpf_weights_method.murrayjonesparslow")
+    "particle.cpf_weights_method.amisanotristani", "particle.cpf_weights_method.murrayjonesparslow",
+    "particle.heteroskedastic_expectations", "particle.endogenous_prior_variances")          # JDyn's own (src/nonlinear_options.jl)
 
 """
 Keywords of `Estimation` from options_: the options estimation reads (the ones it acts on or ignores on purpose, those of
@@ -206,6 +215,7 @@ function _estimation_kwargs(ws, user)
     end
     allowed = union(_HONOURED_EST, _COSMETIC_EST, stmt, Set(String.(collect(user))), _EST_LINE_OPTIONS)
     # order 2 and 3: options_.pruning and options_.particle.pruning set by MATLAB lines before the statement are read by the filters
+    _raw_sampling_method(flat) == ONLINE && union!(allowed, _PARTICLE_LINE_OPTIONS)
     _opti(ws, "order", 1) in (2, 3) && union!(allowed, ("pruning", "k_order_solver"), _PARTICLE_LINE_OPTIONS)
     kw = Dict{Symbol,Any}()
     for (k, v) in flat
@@ -667,6 +677,14 @@ function _estimation!(ws::DynareWorkspace, st, var_list, data, seed, options)
     # dynare_estimation_1.m returns before it resets first_obs to NaN when only the smoother runs (mode_compute=0, order 1)
     early_return = (_optf(ws, "mode_compute", 4.0) == 0 && isempty(string(_optf(ws, "mode_file", ""))) && _opti(ws, "order", 1) == 1) ||
                    _opti(ws, "order", 1) > 1        # with a particle filter dynare_estimation_1.m returns before the reset too
+    psm = _raw_sampling_method(_flat_options(O))
+    if psm in SMC_METHODS && has_estimated_params(m)
+        # dynare_estimation_1.m (issmc) and check_posterior_sampler_options.m: options_ keeps these values after the command
+        O.mode_compute = 0.0; O.mh_replic = 0.0
+        O.mh_recover = false; O.load_mh_file = false; O.load_results_after_load_mh = false
+        psm == DIME ? (O.prior_trunc = 0.0) : (O.cova_compute = 0.0; O.mh_posterior_mode_estimation = false)
+        early_return = _opti(ws, "order", 1) > 1 || _optb(ws, "smc_posterior_mode_estimation", false)
+    end
     result = _with_options(ws, _SOLVE_KINDS) do
         if _optb(ws, "partial_information", false)
             warn_once(m, "estimation(partial_information): Dynare 7.2 computes the likelihood of the model under full information; the option only turns the classical smoother off. JDyn does the same")
@@ -683,6 +701,7 @@ function _estimation!(ws::DynareWorkspace, st, var_list, data, seed, options)
         bayes = is_bayesian(est.prior)
         _check_occbin_posterior(est; bayesian_irf=_optb(ws, "bayesian_irf", false), moments_varendo=_optb(ws, "moments_varendo", false),
                                 forecast=bayes && _opti(ws, "forecast", 0) > 0 && (o["mh_replic"] > 0 || _est_flag(get(o, "load_mh_file", false))))        # src/occbin_posterior.jl
+        psm in SMC_METHODS && _check_sampler_analyses(ws, est)
         # mode file, samplers without a mode search, load_mh_file (src/mcmc_stage.jl)
         mfile = String(get(o, "mode_file", ""))
         load_mh = _est_flag(get(o, "load_mh_file", false))
@@ -764,7 +783,8 @@ function _estimation!(ws::DynareWorkspace, st, var_list, data, seed, options)
                 mc, post, theta = _mcmc_block!(ws, m, est, nothing, vl, seed)
                 # dynare_estimation_1.m: the frequentist smoother runs at the posterior mean (get_posterior_parameters('mean'), also
                 # after an SMC sampler) unless the Bayesian smoother ran over the draws (smoother with mh_replic > 0 or load_mh_file:
-                # the test is the same for SMC, whose mh_replic keeps its default 20000); none with a particle filter
+                # an SMC sampler sets mh_replic to 0, so it runs in any case and overwrites oo_.SmoothedVariables of the posterior smoother, as in
+                # Dynare; not ruled on, pydyn's key smc_smoother_overwritten); none with a particle filter
                 post !== nothing && _optb(ws, "frequentist_smoother", true) && !_optb(ws, "partial_information", false) && !haskey(o, "nl") && !(smoother_flag && (o["mh_replic"] > 0 || load_mh)) &&
                     (smooth_at = theta)
             elseif nl_mc0
@@ -881,7 +901,8 @@ function _estimation!(ws::DynareWorkspace, st, var_list, data, seed, options)
     O.varlist = _cellcol(_check_list_of_variables(ws, est, vl))
     # set_number_of_subdraws.m: the number found becomes options_.sub_draws, which a later estimation reads
     est_mc = ws.state[:est_last].mc
-    if est_mc !== nothing && isempty(_optf(ws, "sub_draws", zeros(0, 0))) && !_est_flag(get(est.options, "mh_posterior_mode_estimation", false))
+    if est_mc !== nothing && isempty(_optf(ws, "sub_draws", zeros(0, 0))) && !_est_flag(get(est.options, "mh_posterior_mode_estimation", false)) &&
+       !(psm in SMC_METHODS && _est_flag(get(est.options, "smc_posterior_mode_estimation", false)))
         O.sub_draws = Float64(number_of_subdraws(est_mc, est))
     end
     _fig_occbin_ppf!(ws)                                # the QQ plots of Dynare's OccBin particle filter, if it was asked for them
@@ -910,7 +931,7 @@ function _posterior_density(draws::AbstractVector; ngrid::Union{Int,DensityOptio
     corr = _repeated_draws_correction(xx, repeats)
     p(a, b) = octave_exact() ? _gpow(a, b) : a^b
     h = 2 * sqrt(_ss_var(xx)) * p(sqrt(pi) * (1 / (2 * sqrt(pi))) / (12 * n), 1 / 5) * p(Float64(corr), 1 / 5)
-    _ss_kde(xx, h, ngrid)                                      # src/semi_gibbs.jl
+    _ss_kde(xx, h, ngrid; replicate=repeats !== nothing && repeats.replicate)      # src/semi_gibbs.jl
 end
 
 # options_.estimation.moments_posterior_density other than the defaults: roughness of the kernel, its second moment, the kernel and its 4th and
@@ -958,8 +979,9 @@ function _posterior_density(draws::AbstractVector, d::DensityOptions, repeats)
     lo = xx[1] - (xx[end] - xx[1]) / 3; hi = xx[end] + (xx[end] - xx[1]) / 3
     absc = collect(range(lo, hi; length=ng)); inc = absc[2] - absc[1]
     xi = zeros(ng)
+    steps = dynare_bug("kernel-density-grid-shift", repeats !== nothing && repeats.replicate) ? ng : ng - 1
     for x in xx
-        xa = (x - lo) / (hi - lo) * ng; idx = floor(Int, xa); t = xa - idx
+        xa = (x - lo) / (hi - lo) * steps; idx = floor(Int, xa); t = xa - idx
         xi[idx+1] += 1 - t; xi[idx+2] += t
     end
     kv = Float64[K.k(l * inc / h) for l in -ng:ng-1]           # kern(t - s) = kv[t - s + ng + 1]
@@ -1164,6 +1186,7 @@ function _estimation_forecast!(ws, m, est, theta, res, vl)
     nf > 0 || return
     mcmc = _opti(ws, "mh_replic", 0) > 0 && _opti(ws, "mode_compute", 5) != 0
     _check_histval_endval(ws)
+    haskey(est.options, "nl") && return     # dynare_estimation_1.m returns before the forecast with a particle filter (_check_nonlinear_options!)
     mcmc && return                          # forecasts over the posterior draws: _posterior_stage!
     sm = res
     if sm === nothing

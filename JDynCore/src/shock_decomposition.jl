@@ -319,7 +319,7 @@ are attributed to the initial conditions (in `shock_decomposition` they are not)
 decomposition even in the last vintage.
 """
 function realtime_shock_decomposition(m::Model, data=nothing; forecast=nothing, presample=nothing, save_realtime=nothing,
-                                      fast_realtime=nothing, full::Union{Nothing,SmootherResult}=nothing, kw...)
+                                      fast_realtime=nothing, full::Union{Nothing,SmootherResult}=nothing, epilogue=nothing, kw...)
     file_opts, merged = _file_smoother_options(m, "realtime_shock_decomposition", kw)
     _report_unused(m, "realtime_shock_decomposition", union(keys(_SM_DEFAULTS), ["forecast", "presample", "save_realtime", "fast_realtime"]),
                    "realtime_shock_decomposition", file_opts)
@@ -343,9 +343,18 @@ function realtime_shock_decomposition(m::Model, data=nothing; forecast=nothing, 
     est = get(merged, :estimation, nothing)
     run(j) = j == nobs_ ? full : smooth(m; reuse=full, estimation=est, nobs=j, again...)
 
-    zreal = zeros(n, nx + 2, nobs_ + forecast)
-    zcond = zeros(n, nx + 2, nobs_)
-    zfrcst = zeros(n, nx + 2, nobs_ + 1)
+    # with_epilogue: `epilogue(z)` appends the rows of the epilogue variables to a decomposition
+    na = epilogue === nothing ? n : size(epilogue(zeros(n, nx + 2, 1)), 1)
+    # the epilogue of a conditional decomposition follows the smoothed series before it (in the last two columns), whose lags the definitions use
+    function after(history, block)
+        h = zeros(n, nx + 2, size(history, 2))
+        h[:, nx+1, :] = history
+        h[:, nx+2, :] = history
+        epilogue(cat(h, block; dims=3))[:, :, size(history, 2)+1:end]
+    end
+    zreal = zeros(na, nx + 2, nobs_ + forecast)
+    zcond = zeros(na, nx + 2, nobs_)
+    zfrcst = zeros(na, nx + 2, nobs_ + 1)
     rt = Dict{String,Array{Float64,3}}(); cond = Dict{String,Array{Float64,3}}(); fc = Dict{String,Array{Float64,3}}()
     rtc = Dict{String,Array{Float64,3}}(); fc_all = Dict{Int,Array{Float64,3}}()
     init = true
@@ -381,11 +390,13 @@ function realtime_shock_decomposition(m::Model, data=nothing; forecast=nothing, 
             end
             z[:, nx+1, i] = z[:, end, i] - vec(sum(z[:, 1:nx, i]; dims=2))
         end
+        epilogue === nothing || (z = epilogue(z))
         # conditional decomposition one step ahead
         z1 = zeros(n, nx + 2)
         z1[:, end] = sm[:, gend]
         z1[:, 1:nx] = H .* eps[:, gend]'
         z1[:, nx+1] = z1[:, end] - vec(sum(z1[:, 1:nx]; dims=2))
+        epilogue === nothing || (z1 = after(sm[:, 1:gend-1], reshape(z1, n, nx + 2, 1))[:, :, end])
         # conditional decomposition k steps ahead
         if forecast > 0 && forecast < j
             zn = zeros(n, nx + 2, forecast + 1)
@@ -394,6 +405,7 @@ function realtime_shock_decomposition(m::Model, data=nothing; forecast=nothing, 
                 i > 1 && (zn[:, 1:nx, i] = G * zn[:, 1:nx, i-1] .+ H .* eps[:, i+gend-forecast-1]')
                 zn[:, nx+1, i] = zn[:, end, i] - vec(sum(zn[:, 1:nx, i]; dims=2))
             end
+            epilogue === nothing || (zn = after(sm[:, 1:gend-forecast-1], zn))
             (j - forecast) in save && (cond["time_$(j - forecast)"] = zn)
         end
         if init

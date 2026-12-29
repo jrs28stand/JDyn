@@ -1,0 +1,22 @@
+
+MODEL_DIAGNOSTICS: The Jacobian of the static model contains Inf or NaN. The problem arises from: 
+
+
+Derivative of Equation 2 with respect to Variable y  (initial value of y: 0) 
+
+MODEL_DIAGNOSTICS:   The problem most often occurs, because a variable with
+MODEL_DIAGNOSTICS:   exponent smaller than 1 has been initialized to 0. Taking the derivative
+MODEL_DIAGNOSTICS:   and evaluating it at the steady state then results in a division by 0.
+MODEL_DIAGNOSTICS:   If you are using model-local variables (# operator), check their values as well.
+
+MODEL_DIAGNOSTICS: The Jacobian of the dynamic model contains Inf or NaN. The problem arises from: 
+
+
+Derivative of Equation 2 with respect to lag of Variable y  (initial value of y: 0) 
+
+MODEL_DIAGNOSTICS:   The problem most often occurs, because a variable with
+MODEL_DIAGNOSTICS:   exponent smaller than 0 has been initialized to 0. Taking the derivative
+MODEL_DIAGNOSTICS:   and evaluating it at the steady state then results in a division by 0.
+MODEL_DIAGNOSTICS:   If you are using model-local variables (# operator), check their values as well.
+
+MODEL_DIAGNOSTICS: The Hessian of the dynamic model contains Inf or NaN.

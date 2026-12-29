@@ -69,7 +69,7 @@ generator.
 | Option | What happens | Why |
 |---|---|---|
 | `redform=1` without `threshold_redform` | stops | the mapping needs the SS-ANOVA-R toolbox, which Dynare does not ship; Dynare stops too |
-| `skewed_kalman.*`, `kalman_algo=5`, skewed shocks | refused | Dynare stops too: the skewed filter is not compatible with `filtered_vars`, which the command sets |
+| `kalman_algo=5`, skewed shocks | refused (the options `skewed_kalman.*` alone have no effect, with a warning) | Dynare stops too: the skewed filter is not compatible with `filtered_vars`, which the command sets |
 | estimated initial states (`estimated_params` with `init`) | refused | |
 | `options_gsa.namendo_tex`, `namexo_tex`, `namlagendo_tex` | refused | the TeX names come from the model |
 

@@ -1,0 +1,23 @@
+{"dynamic_model": {"model_local_variables": [], "external_functions_temporary_terms_": [], "temporary_terms_": [], 
+"residuals":[
+{"residual": {"lhs": "y", "rhs": "y(1)-(r-pi(1))+x"}}
+, {"residual": {"lhs": "pi", "rhs": "pi(1)*beta+y*kappa"}}
+, {"residual": {"lhs": "r", "rhs": "pi*phi+u"}}
+, {"residual": {"lhs": "x", "rhs": "rho*x(-1)+e"}}
+
+]
+, "external_functions_temporary_terms_jacobian": [], "temporary_terms_jacobian": [], "jacobian": {"dims": [4, 14], "entries": [{"indices": [1, 5], "eq": 1, "var": "y", "shift": 0, "val": "1"}
+, {"indices": [1, 9], "eq": 1, "var": "y", "shift": 1, "val": "(-1)"}
+, {"indices": [1, 10], "eq": 1, "var": "pi", "shift": 1, "val": "(-1)"}
+, {"indices": [1, 7], "eq": 1, "var": "r", "shift": 0, "val": "1"}
+, {"indices": [1, 8], "eq": 1, "var": "x", "shift": 0, "val": "(-1)"}
+, {"indices": [2, 5], "eq": 2, "var": "y", "shift": 0, "val": "(-kappa)"}
+, {"indices": [2, 6], "eq": 2, "var": "pi", "shift": 0, "val": "1"}
+, {"indices": [2, 10], "eq": 2, "var": "pi", "shift": 1, "val": "(-beta)"}
+, {"indices": [3, 6], "eq": 3, "var": "pi", "shift": 0, "val": "(-phi)"}
+, {"indices": [3, 7], "eq": 3, "var": "r", "shift": 0, "val": "1"}
+, {"indices": [3, 14], "eq": 3, "var": "u", "shift": 0, "val": "(-1)"}
+, {"indices": [4, 4], "eq": 4, "var": "x", "shift": -1, "val": "(-rho)"}
+, {"indices": [4, 8], "eq": 4, "var": "x", "shift": 0, "val": "1"}
+, {"indices": [4, 13], "eq": 4, "var": "e", "shift": 0, "val": "(-1)"}
+]}, "external_functions_temporary_terms_hessian": [], "temporary_terms_hessian": [], "hessian": {"dims": [4, 14, 14], "entries": []}, "external_functions_temporary_terms_third_derivative": [], "temporary_terms_third_derivative": [], "third_derivative": {"dims": [4, 14, 14, 14], "entries": []}}}

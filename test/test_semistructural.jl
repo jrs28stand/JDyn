@@ -288,7 +288,7 @@ end
 end
 
 @testset "gibbs-density-unsorted" begin
-    # to the kernel sum with Silverman's bandwidth, no draw repeated; kernel_density_estimate.m puts the draws on a grid of 512 steps, the abscissa has 511
+    # to the kernel sum with Silverman's bandwidth, no draw repeated; Dynare's kernel_density_estimate.m puts the draws on a grid of 512 steps, the abscissa has 511 (kernel-density-grid-shift)
     function gap(replicate)
         _, ids = setting(() -> JDyn.olsgibbs(SYSTEM, YSXU, "e5", [0.0], 100.0, 1.0, 4, 4000; model_name="d"), SYSTEM, replicate)
         @test "gibbs-density-unsorted" in ids
@@ -296,7 +296,7 @@ end
         x, f = eachcol(o.posterior.density.m)
         b = o.draws[:, 1]
         h = (4 / (3 * length(b)))^0.2 * Statistics.std(b)
-        direct = [sum(exp(-((t - v) / h)^2 / 2) for v in b) / (length(b) * h * sqrt(2pi)) for t in x[1] .+ (0:511) .* ((x[end] - x[1]) / 512)]
+        direct = [sum(exp(-((t - v) / h)^2 / 2) for v in b) / (length(b) * h * sqrt(2pi)) for t in x[1] .+ (0:511) .* ((x[end] - x[1]) / (replicate ? 512 : 511))]
         maximum(abs, f .- direct) / maximum(direct)
     end
     @test gap(true) > 0.05
@@ -409,15 +409,44 @@ end
 @testset "posterior density: Dynare's transform, bit for bit in Octave mode" begin
     z = parse.(Float64, readlines(joinpath(@__DIR__, "ref_semi", "kernel_density.csv")))
     x, grid, f = z[1:200], z[202:713], z[714:1225]
-    d = JDyn.JDynCore._posterior_density(x)
+    rep = JDyn.RepeatedDraws(200; replicate=true)                    # kernel-density-grid-shift: Dynare's grid
+    d = JDyn.JDynCore._posterior_density(x; repeats=rep)
     @test d[:, 1] ≈ grid rtol = 1e-14
     @test maximum(abs, d[:, 2] .- f) < 1e-13 * maximum(f)
     JDyn.set_octave_exact!(true)
     try
         # the system's FFTW is needed for the last bit
-        e = JDyn.JDynCore._posterior_density(x)
+        e = JDyn.JDynCore._posterior_density(x; repeats=rep)
         @test JDyn.JDynCore._ss_fftw() === false ? e[:, 2] ≈ f : e == hcat(grid, f)
     finally
         JDyn.set_octave_exact!(false)
     end
+end
+
+@testset "kernel-density-grid-shift: the density is where the draws are" begin
+    # equally spaced quantiles of the normal distribution; the exact estimate is the average of the kernels
+    x = sort(JDyn.JDynCore.SpecialFunctions.erfinv.(2 .* ((1:4000) .- 0.5) ./ 4000 .- 1) .* sqrt(2))
+    h = JDyn.JDynCore._ss_bandwidth(x)
+    err(rep) = (d = JDyn.JDynCore._ss_kde(x, h; replicate=rep); maximum(abs, d[:, 2] .- [sum(v -> exp(-0.5 * ((g - v) / h)^2), x) / (4000h * sqrt(2pi)) for g in d[:, 1]]))
+    println("  largest error, Dynare's grid ", err(true), ", corrected ", err(false))
+    @test err(false) < 1e-4 && err(true) > 2e-3
+end
+
+@testset "ols-parameter-named-i" begin
+    text = """
+var y x z; varexo e1 e2 e3; parameters i b2 a g; i = 0.5; b2 = 0.25; a = 0.5; g = 0.1;
+model; [name='e1'] y = i*x + b2*z + e1; [name='e2'] x = a*x(-1) + e2; [name='e3'] z = g*z(-1) + e3; end;
+verbatim;
+t = (1:50)'; x0 = sin(t*1.3)+0.1*cos(t); y0 = 0.7*x0 + 0.05*cos(t*2.7); z0 = cos(t*0.9);
+ds = dseries([y0 x0 z0], dates('2000Q1'), {'y'; 'x'; 'z'});
+dyn_ols(ds, {}, {'e1'});
+end;
+"""
+    run_(rep) = (d = mktempdir(); write(joinpath(d, "named.mod"), "// --+ options: json=compute, stochastic +--\n" * text);
+                 with_logger(() -> JDyn.dynare(joinpath(d, "named.mod"); replicate_dynare_bugs=rep), NullLogger()))
+    t = 1:50
+    x0, z0 = sin.(t .* 1.3) .+ 0.1 .* cos.(t), cos.(t .* 0.9)
+    beta = vec(run_(false).oo_["ols"]["e1"]["beta"])
+    @test beta ≈ [x0 z0] \ (0.7 .* x0 .+ 0.05 .* cos.(t .* 2.7)) rtol = 1e-10
+    @test_throws "imaginary unit" run_(true)
 end

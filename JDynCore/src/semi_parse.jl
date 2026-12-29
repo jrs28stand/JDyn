@@ -503,6 +503,12 @@ function _ss_parse(c::SemiRun, ds::SemiSeries, e)
         elseif t == "BinaryOpNode" && n["op"] == "*"
             new, terms = _ss_times(p, n)
             new = _ss_scale(sign, new)
+            for name in new.names                                             # str2double reads these names as numbers
+                occursin(r"^(i|j|[Ii][Nn][Ff])$", name) && dynare_bug("ols-parameter-named-i", c.rep) &&
+                    merr("the parameter '$name' of this equation: Dynare 7.2 reads the name as " * (length(name) == 1 ? "the imaginary unit" : "infinity") *
+                         " and takes the term to the left-hand side, so its estimates are " * (length(name) == 1 ? "complex numbers" : "NaN") *
+                         " or it stops. JDyn does not reproduce that; without replicate_dynare_bugs the name is a parameter like any other")
+            end
             if length(new.names) > 1 || _ss_isnumber(new.names[1])            # (1 - a - b)*x: a constraint
                 for (q, s) in terms
                     name = _ss_termname(p, q, n)
