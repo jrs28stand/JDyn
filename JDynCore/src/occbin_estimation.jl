@@ -328,10 +328,10 @@ function occbin_filter(est::Estimation, theta::AbstractVector; rng=nothing, base
     end
     di = est.data_index === nothing ? nothing : est.data_index
     ppf = _ppf_requested(oc)
-    filt = ppf ? occbin_particle_filter : piecewise_kalman_filter
-    res = filt(ctx, _occbin_observations(est, ob), a, P; data_index=di, presample=o["presample"],
-                            base_value=base_value, lik_init=lik_init, Harvey_scale_factor=Float64(o["Harvey_scale_factor"]),
-                            riccati_tol=Float64(o["riccati_tol"]), no_more_missing=est.no_more_missing, regimes_init=_init_regimes(oc, "likelihood", ob.k))
+    kw = (data_index=di, presample=o["presample"], base_value=base_value, lik_init=lik_init, Harvey_scale_factor=Float64(o["Harvey_scale_factor"]),
+          riccati_tol=Float64(o["riccati_tol"]), no_more_missing=est.no_more_missing, regimes_init=_init_regimes(oc, "likelihood", ob.k))
+    Y = _occbin_observations(est, ob)
+    res = ppf ? occbin_particle_filter(ctx, Y, a, P; kw..., replicate=_pkf_replicate(est)) : piecewise_kalman_filter(ctx, Y, a, P; kw...)
     _count_periodic!(est, res, theta, ppf)
 end
 

@@ -10,7 +10,7 @@
 #
 # Random numbers are Octave's in both modes: Dynare sets both seeds to 0 at the start of every likelihood evaluation, so the likelihood is a fixed function of the
 # parameters. The draws depend on the signs of singular vectors, so both modes take Octave's singular value decomposition. docs/OCCBIN_PPF.md describes the method, the
-# options, what looks wrong in Dynare (kept in both modes) and when to use JDyn's own `obc_filter = 'particle'` instead.
+# options, Dynare's faults (corrected unless `replicate_dynare_bugs`) and when to use JDyn's own `obc_filter = 'particle'` instead.
 
 "Dynare's particle filter stops here with an error: a stop of the run, not a rejected parameter vector."
 struct OccbinParticleError <: Exception
@@ -206,6 +206,8 @@ mutable struct _PPFRun
     figures::Dict{Tuple{Symbol,Int},NamedTuple}
     kalman_tol::Float64
     cycled::Vector{Bool}                             # periods in which a particle's update cycled
+    replicate::Bool                                  # replicate_dynare_bugs
+    shock_rules::Dict{Int,Matrix{Float64}}           # regime's number: the responses of the filter states to the shocks (`_ppf_draw_states`)
 end
 _ppf_number!(run::_PPFRun, r::OccRegime) = get!(() -> (push!(run.regimes, r); length(run.regimes)), run.ids, r)
 
@@ -317,6 +319,36 @@ _ppf_regimes(p::_PPFPeriod, u, indx) = (d = Dict{OccRegime,Int}(); for i in indx
 _ppf_qqplot!(p::_PPFPeriod, chi2, ns) = p.graphs && (N = p.run.opt.N; p.run.figures[(:state, p.t)] = (x=Float64[_pchi2inv(0.5 * 1 / N + j / N, ns) for j in 0:N-1], y=sort(chi2),
                                                                                                              data=Tuple{Float64,Float64}[]); nothing)
 
+"""
+The updated states `X = u.y11[:, indx]` of the particles that are kept. Dynare takes the mean of each given its state of the period before and the data (`ppf-updated-state-is-a-mean`):
+the uncertainty about the period's shocks that the data leave is lost. Here a draw from that normal distribution, whose covariance matrix is that of the particle's regime.
+"""
+function _ppf_draw_states(p::_PPFPeriod, u::_PPFSample, indx::Vector{Int}, X::Matrix{Float64})
+    run, ctx, di = p.run, p.run.ctx, p.step.di2
+    Z, H, Q = ctx.Z[di, :], ctx.H[di, di], ctx.Qs[ctx.q2]
+    gids = u.gid[indx]
+    factors = map(sort!(unique(gids))) do g
+        R = get!(() -> _rule(ctx, _regime_rule(ctx.ob, run.regimes[g], ctx.sim))[2], run.shock_rules, g)
+        V = R * Q * R'
+        scale = maximum(abs, V; init=0.0)
+        if !isempty(di) && scale > 0
+            VZ = V * Z'
+            V = V .- VZ * (Symmetric(Z * VZ .+ H) \ VZ')
+        end
+        U, s = _psvdsym(V)
+        g => U .* sqrt.(ifelse.(s .> 1.0e-12 * scale, s, 0.0))'
+    end
+    all(f -> all(iszero, f[2]), factors) && return X             # the data and the state of the period before determine the state
+    dynare_bug("ppf-updated-state-is-a-mean", run.replicate) && return X
+    z = randn(run.rng, size(X, 1), size(X, 2))
+    Y = copy(X)
+    for (g, B) in factors
+        on = findall(==(g), gids)
+        Y[:, on] .+= B * z[:, on]
+    end
+    Y
+end
+
 # -------------------------------------------------------------- pkf_conditional_density.m
 function _ppf_conditional(p::_PPFPeriod, S0::_PPFStates)
     run, N = p.run, p.run.opt.N
@@ -325,7 +357,7 @@ function _ppf_conditional(p::_PPFPeriod, S0::_PPFStates)
     lik = u.lik[u.ok]
     w, ess = _ppf_weights(-lik ./ 2, 1.0, u.ok)
     indx = _ppf_resample(w, run.rng)
-    X = u.y11[:, indx]                                           # the mean of each particle's state given the data (`ppf_updated_state_is_a_mean`)
+    X = u.y11[:, indx]                                           # the mean of each particle's state given the data
     PKF, U, s = _pkf_draws(p, true)
     mn = minimum(lik)
     liky = -_plog(_psum(Float64[_pexp(-l / 2 + mn / 2) for l in lik]) / length(lik)) * 2 + mn
@@ -340,6 +372,7 @@ function _ppf_conditional(p::_PPFPeriod, S0::_PPFStates)
     S = if same && _pkf_share(p, u, indx)
         _PPFStates(PKF, p.alphahat[:, 2:2], [p.Py], [1.0], ns, true, false)
     else
+        X = _ppf_draw_states(p, u, indx, X)
         V, m = _pcov(X), _pmean(X)
         D = X
         if !run.opt.empirical
@@ -356,13 +389,15 @@ end
 "The drawn particles (positions in `indx`) by regime of the period when a mixture can be fitted, else nothing."
 function _ppf_cases(p::_PPFPeriod, u::_PPFSample, indx, ns::Int)
     run, N = p.run, p.run.opt.N
-    run.ctx.k == 1 || _ppf_stop("the particle filter stops with two constraints, as Dynare 7.2 does (state_importance_sampling.m sorts the particles by regime with misplaced " *
-        "arguments). options_.occbin.filter.particle.state_importance_sampling.pkf_init = false; takes the other algorithm, which works")
-    bind = Bool[run.regimes[u.gid[i]][1][1][1] != 0 for i in indx]
-    cases = (findall(!, bind), findall(bind))
+    # two constraints: Dynare stops here (DYNARE_STOPS, `ppf-two-constraints-stop`)
+    run.ctx.k > 1 && run.replicate && _ppf_stop("the particle filter stops with two constraints, as Dynare 7.2 does (state_importance_sampling.m sorts the particles by " *
+        "regime with misplaced arguments). replicate_dynare_bugs = false runs it; so does options_.occbin.filter.particle.state_importance_sampling.pkf_init = false;")
+    # none binds, only the first, only the second, both
+    case = Int[sum(run.regimes[u.gid[i]][j][1][1] != 0 ? 2^(j - 1) : 0 for j in 1:run.ctx.k) + 1 for i in indx]
+    cases = [findall(==(c), case) for c in 1:2^run.ctx.k]
     half = ns * (ns + 1) / 2
     use = [length(c) < min(N - half, 0.9 * N) && length(c) > max(half, 0.1 * N) for c in cases]
-    all(use) ? [cases[1], cases[2]] : nothing
+    count(use) > 1 && all(c -> use[c] == !isempty(cases[c]), eachindex(cases)) ? cases[use] : nothing
 end
 function _ppf_importance(p::_PPFPeriod, S0::_PPFStates; slice_override=nothing)
     run = p.run
@@ -371,13 +406,13 @@ function _ppf_importance(p::_PPFPeriod, S0::_PPFStates; slice_override=nothing)
     prior = _PPFMixture(S0.mean, S0.variance, S0.proba, tol)
     several_prior = length(prior.parts) > 1
     ns = maximum(length(q.s) for q in prior.parts)
-    ns == 0 && _qmc_normals(0, N, false, rng)                    # the state is known exactly: Dynare stops here (`ppf_no_state_uncertainty_stops`)
-    qmc = _qmc_normals(ns, N, false, rng)
+    known = ns == 0                                              # the state is known exactly: Dynare stops here (DYNARE_STOPS, `ppf-no-state-uncertainty-stops`)
+    qmc = known && !run.replicate ? zeros(N, 0) : _qmc_normals(ns, N, false, rng)
     niter = 0
-    from_pkf = S0.use_pkf
+    from_pkf = S0.use_pkf || known
     from_pkf || (niter = 1)
     info = from_pkf ? _PPFMixture(p.alphahat[:, 1:1], [p.V1], [1.0], tol) : _PPFMixture(S0.mean, S0.variance, S0.proba, tol)
-    yhat, lpost, lprior = _draw_particles(qmc, info, prior, N, rng)
+    yhat, lpost, lprior = known ? (repeat(p.alphahat[:, 1:1], 1, N), zeros(N), zeros(N)) : _draw_particles(qmc, info, prior, N, rng)
     ESS, scale = 0.0, 1.0
     best, ymode = -Inf, zeros(mm)
     harmonic = false; log_ml = 0.0
@@ -390,7 +425,7 @@ function _ppf_importance(p::_PPFPeriod, S0::_PPFStates; slice_override=nothing)
         niter > _PPF_MAX_ROUNDS && _ppf_stop("the particle filter did not reach an effective sample of half the particles in period $(p.t) after $_PPF_MAX_ROUNDS rounds " *
                                              "(Dynare would go on without end)")
         u = _ppf_update(p, yhat)
-        all(u.ok) || (redrawn += _ppf_redraw!(p, u, yhat, info, ns))
+        all(u.ok) || (redrawn += _ppf_redraw!(p, u, yhat, lpost, lprior, info, prior, ns))
         lik = u.lik
         if qmc_sample
             again = false
@@ -465,7 +500,9 @@ function _ppf_importance(p::_PPFPeriod, S0::_PPFStates; slice_override=nothing)
     X = u.y11[:, indx]
     lik = u.lik
     liky = if harmonic
-        -log_ml * 2                                              # without the determinant of the change of variables (`ppf_harmonic_mean_jacobian`)
+        # the harmonic mean is taken over standard normal draws z of the state B z + m: without log(det(B)) Dynare's value is not the density of the data
+        ld = prior.parts[1].ld
+        -log_ml * 2 - (ld == 0 || dynare_bug("ppf-harmonic-mean-jacobian", run.replicate) ? 0.0 : ld)
     else
         mn = Inf
         for k in 1:N; v = lik[k] + lprior[k] - lpost[k]; isnan(v) || (mn = min(mn, v)); end
@@ -477,6 +514,7 @@ function _ppf_importance(p::_PPFPeriod, S0::_PPFStates; slice_override=nothing)
     S = if (p.pkf_id == p.base_id || (abs(ESS - N) < (1 / N)^2 && niter == 1 && from_pkf) || same) && _pkf_share(p, u, indx)
         _PPFStates(PKF, p.alphahat[:, 2:2], [p.Py], [1.0], nu, true, harmonic)
     else
+        X = _ppf_draw_states(p, u, indx, X)
         m, V, pr = if cases !== nothing
             q = Float64[length(c) for c in cases] ./ N
             hcat((_pmean(X[:, c]) for c in cases)...), [_pcov(X[:, c]) for c in cases], q ./ _psum(q)
@@ -491,14 +529,16 @@ function _ppf_importance(p::_PPFPeriod, S0::_PPFStates; slice_override=nothing)
               harmonic_mean=harmonic)
 end
 
-"The `while infox(1)` loop: a particle without a solution is drawn again from the current proposal. It keeps the weight terms of the first draw, as in Dynare (`ppf_redraw_keeps_weights`)."
-function _ppf_redraw!(p::_PPFPeriod, u::_PPFSample, yhat::Matrix{Float64}, info::_PPFMixture, ns::Int)
+"The `while infox(1)` loop: a particle without a solution is drawn again from the current proposal. In Dynare it keeps the weight terms of the first draw (`ppf-redraw-keeps-weights`)."
+function _ppf_redraw!(p::_PPFPeriod, u::_PPFSample, yhat::Matrix{Float64}, lpost::Vector{Float64}, lprior::Vector{Float64}, info::_PPFMixture, prior::_PPFMixture, ns::Int)
     n = 0
+    keep = dynare_bug("ppf-redraw-keeps-weights", p.run.replicate)
     for k in findall(!, u.ok)
         done = false
         for _ in 1:_PPF_MAX_ROUNDS
-            y = _draw_particles(randn(p.run.rng, 1, ns), info, nothing, 1, p.run.rng)[1]
+            y, lp, lq = _draw_particles(randn(p.run.rng, 1, ns), info, keep ? nothing : prior, 1, p.run.rng)
             yhat[:, k] = y
+            keep || ((lpost[k], lprior[k]) = (lp[1], lq[1]))
             _ppf_particle!(p, view(y, :, 1)) && (done = true; break)
         end
         done || _ppf_stop("the particle filter found no state that can be updated in period $(p.t) after $_PPF_MAX_ROUNDS draws (Dynare would go on without end)")
@@ -750,20 +790,22 @@ missing_observations_kalman_filter.m with `options_.occbin.filter.particle.statu
 filter's likelihood terms, and `particles` (`OccbinParticles`).
 """
 function occbin_particle_filter(ctx::_PKFContext, Y::AbstractMatrix, a::AbstractVector, P::AbstractMatrix; data_index=nothing, presample::Integer=0, base_value=nothing,
-                                lik_init::Integer=1, Harvey_scale_factor::Real=10.0, riccati_tol::Real=1e-6, no_more_missing::Integer=1, regimes_init=nothing)
+                                lik_init::Integer=1, Harvey_scale_factor::Real=10.0, riccati_tol::Real=1e-6, no_more_missing::Integer=1, regimes_init=nothing, replicate::Bool=_model_replicate_bugs(ctx.ob.model))
     o = ctx.o
     opt = _PPFOptions(o)
     pp, last = size(Y)
     di = data_index === nothing ? _all_index(Y) : data_index
     fpou = Int(o["likelihood.first_period_occbin_update"])
-    1 < fpou <= last && _ppf_stop("Dynare's particle filter needs options_.occbin.likelihood.first_period_occbin_update = 1 (with a later period Dynare stops: 'StateVector' undefined)")
+    replicate && 1 < fpou <= last && _ppf_stop(                                     # DYNARE_STOPS, `ppf-first-period-update`
+        "Dynare's particle filter needs options_.occbin.likelihood.first_period_occbin_update = 1 (with a later period Dynare stops: 'StateVector' undefined)")
     trace = Vector{Any}(nothing, last)
     keep(t, step, res) = (trace[t] = (res.regimes, res.T[2], res.R[2], res.C[2]); nothing)
     res = _pkf_forward(ctx, Y, a, P; data_index=di, presample=Int(presample), check_inf=false, regimes_init=regimes_init, after_update=keep)
     isempty(res.ainit) && (res.ainit = Vector{Float64}(a); res.Pinit = Matrix{Float64}(tril(P) + tril(P, -1)'))        # the filter failed in a later period
     failed = res.error_code == 0 ? last + 1 : res.error_period
     raw = res.error_code == 0 ? 2.0 .* res.lik : copy(res.lik)
-    run = _PPFRun(ctx, opt, OctaveRNG(0), Dict{OccRegime,Int}(), OccRegime[], NamedTuple[], Dict{Tuple{Symbol,Int},NamedTuple}(), ctx.kalman_tol, fill(false, last))
+    run = _PPFRun(ctx, opt, OctaveRNG(0), Dict{OccRegime,Int}(), OccRegime[], NamedTuple[], Dict{Tuple{Symbol,Int},NamedTuple}(), ctx.kalman_tol, fill(false, last),
+                  replicate, Dict{Int,Matrix{Float64}}())
     lik = copy(raw)
     likUB = base_value === nothing ? nothing : _max_data_density(ctx, P, di, fpou, lik_init, Harvey_scale_factor, riccati_tol, no_more_missing)
     status, init = Bool(o["filter.particle.status"]), Bool(o["filter.init_periods_using_particles"])
@@ -781,7 +823,8 @@ function occbin_particle_filter(ctx::_PKFContext, Y::AbstractMatrix, a::Abstract
             likx = t < first_binding && regy[1] != base ? Inf : raw[t]
             if status || init
                 _set_period!(ctx, t)
-                reg0, rule = t == 1 ? ((base, base), (ctx.T0, ctx.R0, zeros(mm))) : ((trace[t-1][1][2], trace[t-1][1][3]), (trace[t-1][2], trace[t-1][3], trace[t-1][4]))
+                # the first period, and the one after the periods without OccBin's update (first_period_occbin_update): the regime where nothing binds
+                reg0, rule = t == 1 || trace[t-1] === nothing ? ((base, base), (ctx.T0, ctx.R0, zeros(mm))) : ((trace[t-1][1][2], trace[t-1][1][3]), (trace[t-1][2], trace[t-1][3], trace[t-1][4]))
                 a_, P_, alphahat, V1, a1y, P1y = _ppf_smoothed(ctx, res, t, Y, di)
                 step = _Step(ctx, zeros(mm), zeros(mm), zeros(mm, mm), zeros(mm, mm), Int[], di[t], Y[:, t], rule..., zeros(pp), zeros(pp), zeros(mm, pp), false)
                 step.P1_t = zeros(mm, mm)
@@ -790,7 +833,8 @@ function occbin_particle_filter(ctx::_PKFContext, Y::AbstractMatrix, a::Abstract
                 S, likx, info = _ppf_engine(p, S)
                 use_pkf[t] = S.use_pkf
                 push!(run.history, merge((period=t, pkf=0.5 * raw[t], ppf=0.5 * likx, use_pkf=S.use_pkf), info))
-                !opt.extra_draws && S.rank == 0 && (status = false)              # with the diagnostics Dynare does not switch the particles off (`ppf_diagnostics_never_stop`)
+                # with the diagnostics Dynare does not switch the particles off, and stops in the next period (DYNARE_STOPS, `ppf-diagnostics-never-stop`)
+                S.rank == 0 && !(opt.extra_draws && replicate) && (status = false)
                 S.use_pkf && (init = false)
             end
             isinf(likx) && return result(Inf, 0.5 .* lik, 320, t, 0)

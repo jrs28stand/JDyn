@@ -663,7 +663,7 @@ function posterior_smoother_statistics(est::Estimation, mc::Union{Nothing,MCMCRe
         end
         stores[k] = _draw_series(est, res, srt)
         occ && res.occbin.smoother.inversion_filter && fill!(stores[k].init_state, NaN)         # it has no smoothed initial state
-        occ && (regs[k] = _draw_regimes(res.occbin.smoother, length(m.occbin_constraints)))
+        occ && (regs[k] = _draw_regimes(res.occbin.smoother, length(m.occbin_constraints), rep))
         covs[k] = (V=fcov ? res.Variance : nothing, U=unc ? res.State_uncertainty : nothing, U0=unc ? res.Init_State_uncertainty : nothing)
     end
     _mt("draws done")

@@ -21,8 +21,10 @@ function pmodel(case)
         m, hcat((vec(Float64.(f[v]))[1:nobs] for v in m.varobs)...)
     end
 end
+"An estimation with Dynare's faults (the corrected filter: test_rulings_29dec_b.jl)."
 function pest(case; o...)
     m, d = pmodel(case)
+    m.matlab_options["replicate_dynare_bugs"] = true
     opts = merge(get(LINES, case, Dict{String,Any}()), Dict{String,Any}(FP * "number_of_particles" => PJSON[case]["particles"]), Dict{String,Any}(String(k) => v for (k, v) in o))
     quiet(() -> JDyn.Estimation(m; data=d, nobs=size(d, 1), first_obs=1, mode_compute=0, mh_replic=0, occbin=opts))
 end
@@ -110,6 +112,7 @@ end
 @testset "heteroskedastic_filter ($(exact ? "Octave mode" : "default"))" for exact in (true, false)
     ref = (19.4324414521464, 19.9265528529005, 19.3225541939295, 19.9251312676118, 27.3197139649861)
     m = quiet(() -> load_copy(joinpath(PREF, "m9.mod")))
+    m.matlab_options["replicate_dynare_bugs"] = true
     f = matread(joinpath(PREF, "nkdat.mat")); d = hcat((vec(Float64.(f[v]))[1:24] for v in m.varobs)...)
     P = Dict{String,Any}(FP * "status" => true, FP * "number_of_particles" => 25)
     JC._PPF_SIGNS[] = (U, s) -> (W = copy(U); for j in axes(W, 2); sum(i * W[i, j] for i in axes(W, 1)) < 0 && (W[:, j] .*= -1); end; W)
@@ -142,16 +145,19 @@ end
     @test_throws "exclude each other" quiet(() -> JDyn.Estimation(m; data=d, nobs=size(d, 1), occbin=Dict{String,Any}(FP * "status" => true), obc_filter="particle", obc_method="news"))
     @test_throws "obc_filter = 'enkf'" pest("m2", Dict(FP * "status" => true, FP * "ensemble_kalman_filter" => true))
 end
-@testset "occbin_setup does nothing, the lines do" begin
+@testset "occbin_setup does nothing in Dynare, the lines do" begin
     head, tail = rsplit(read(joinpath(PREF, "m2.mod"), String), "estimation("; limit=2)
-    function run(text)
-        dir = mktempdir(); foreach(f -> cp(joinpath(PREF, f), joinpath(dir, f)), ("nkdat.mat",)); write(joinpath(dir, "t.mod"), text)
+    function run(text; dyn=true)
+        dir = mktempdir(); foreach(f -> cp(joinpath(PREF, f), joinpath(dir, f)), ("nkdat.mat",)); write(joinpath(dir, "t.mod"), text * (dyn ? "options_.replicate_dynare_bugs = true;\n" : ""))
         m = quiet(() -> JDyn.load(joinpath(dir, "t.mod")))
         JC._PPF_SIGNS[] = octave_signs("m2")
         try; JDyn.log_posterior(quiet(() -> JDyn.Estimation(m)), point("m2")); finally; JC._PPF_SIGNS[] = nothing; end
     end
     pkf, ppf = (x["fval"] for x in PJSON["m2"]["runs"][1:2])
-    @test abs(run(head * "occbin_setup(particle_filtering, filter_particle_number_of_particles=25);\nestimation(" * tail) - pkf) < 1e-9
+    setup = head * "occbin_setup(particle_filtering, filter_particle_number_of_particles=25);\nestimation(" * tail
+    @test abs(run(setup) - pkf) < 1e-9
+    lines(v) = head * "options_.occbin.filter.particle.number_of_particles=$v;\noptions_.occbin.filter.particle.status=true;\nestimation(" * tail
+    @test run(setup; dyn=false) == run(lines(25); dyn=false) != run(lines(26); dyn=false)          # corrected: the statement's options count
     @test abs(run(head * "options_.occbin.filter.particle.number_of_particles=25;\noptions_.occbin.filter.particle.status=true;\nestimation(" * tail) - ppf) < 1e-9
 end
 @testset "figures: the numbers of the QQ plots" begin

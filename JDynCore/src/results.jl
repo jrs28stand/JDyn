@@ -1280,17 +1280,19 @@ function _occbin_simulation(m::Model, O::MStruct)
 end
 
 """
-occbin.setup.m: the options it copies into `options_.occbin` (the simulation's; the filters read theirs from the statements, src/occbin_filter.jl), and the
+occbin.setup.m: the options it copies into `options_.occbin` (the simulation's, and those of the particle filter and the importance sampling, which Dynare forgets,
+`ppf-setup-not-copied`; the filters read theirs from the statements, src/occbin_filter.jl), and the
 shocks of the `shocks(surprise)` blocks executed so far. Without such a block SHOCKS stays as it was; a block after the last occbin_setup has no effect.
 """
 function _occbin_setup_statement!(ws, st)
     m = ws.model
     for (k, v) in get_or(st, "options", Dict{String,Any}())
-        startswith(String(k), "simul.") || continue
-        if String(k) in _OCC_SETUP_COPIED
+        startswith(String(k), "simul.") || _occ_setup_forgotten(String(k)) || continue
+        if _occ_setup_copies(m, String(k))
             _setpath!(ws.options_, "occbin." * String(k), _option_value("occbin." * String(k), v))
         else
-            warn_once(m, "occbin_setup: Dynare 7.2's occbin.setup does not copy the option $(replace(String(k), "." => "_"; count=1)): without effect (give it to occbin_solver)")
+            warn_once(m, "occbin_setup: Dynare 7.2's occbin.setup does not copy the option $(replace(String(k), "." => "_"; count=1)): without effect (" *
+                         (startswith(String(k), "simul.") ? "give it to occbin_solver)" : "write options_.occbin.$k = value;)"))
         end
     end
     if any(b -> get(b, "surprise", false) == true, get(m.options, "shock_paths", Any[]))
