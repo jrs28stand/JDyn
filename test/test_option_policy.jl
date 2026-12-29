@@ -7,8 +7,10 @@ using JDyn: OPTION_SPECS, GRAMMAR_OPTIONS, UNIMPLEMENTED_STATEMENTS, classify_op
     @testset "the tables are disjoint and cover the grammar of Dynare 7.2" begin
         for (st, s) in OPTION_SPECS
             @test isempty(s.honoured ∩ s.harmless) && isempty(s.honoured ∩ s.refused) && isempty(s.harmless ∩ s.refused)
-            @test s.honoured ∪ s.harmless ∪ s.refused == Set(GRAMMAR_OPTIONS[st])
+            @test s.honoured ∪ s.harmless ∪ s.refused == Set(get(GRAMMAR_OPTIONS, st, String[]))
         end
+        # the grammar gives these statements no options, so its table does not list them
+        @test setdiff(Set(keys(OPTION_SPECS)), keys(GRAMMAR_OPTIONS)) == Set(["svar_identification", "svar_global_identification"])
         # every statement of the grammar is either classified option by option or declared unimplemented
         @test Set(keys(GRAMMAR_OPTIONS)) ⊆ Set(keys(OPTION_SPECS)) ∪ UNIMPLEMENTED_STATEMENTS
         @test isempty(Set(keys(OPTION_SPECS)) ∩ UNIMPLEMENTED_STATEMENTS)
