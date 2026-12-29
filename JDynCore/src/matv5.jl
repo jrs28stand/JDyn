@@ -54,6 +54,39 @@ const _M5_CLASS = (cell=1, structure=2, object=3, char=4, sparse=5, double=6, ui
 const _M5_MI = (int8=1, uint8=2, uint16=4, int32=5, uint32=6, double=9, matrix=14, utf16=17)
 
 # ------------------------------------------------------------------------------------------------------------- writing
+# The file is written as it is made: what has gathered in `buf` goes to disk at every megabyte. The length of a matrix stands before its body, so the
+# lengths of the few that are still open then are noted and filled in at the end.
+mutable struct _M5Out <: IO
+    buf::IOBuffer; file::IOStream; off::Int; patches::Vector{Pair{Int,UInt32}}
+end
+_M5Out(f::IOStream) = _M5Out(IOBuffer(; sizehint=2^16), f, 0, Pair{Int,UInt32}[])
+Base.position(o::_M5Out) = o.off + position(o.buf)
+function _m5_spill!(o::_M5Out)
+    n = position(o.buf)
+    GC.@preserve o unsafe_write(o.file, pointer(o.buf.data), n)
+    o.off += n; seekstart(o.buf); truncate(o.buf, 0)
+    nothing
+end
+Base.write(o::_M5Out, x::UInt8) = write(o.buf, x)
+function Base.unsafe_write(o::_M5Out, p::Ptr{UInt8}, n::UInt)
+    position(o.buf) + n > 2^20 && _m5_spill!(o)
+    n <= 2^20 && return unsafe_write(o.buf, p, n)
+    unsafe_write(o.file, p, n); o.off += n
+    n
+end
+function _m5_patch!(o::_M5Out, at::Int, v::UInt32)
+    at < o.off && (push!(o.patches, at => v); return)
+    last = position(o.buf)
+    seek(o.buf, at - o.off); write(o.buf, v); seek(o.buf, last)
+    nothing
+end
+_m5_patch!(io::IO, at, v::UInt32) = (last = position(io); seek(io, at); write(io, v); seek(io, last); nothing)
+function _m5_finish!(o::_M5Out)
+    _m5_spill!(o)
+    for (at, v) in o.patches; seek(o.file, at); write(o.file, v); end
+    nothing
+end
+
 _m5_pad(io::IO, n::Integer) = for _ in 1:mod(-n, 8); write(io, 0x00); end
 function _m5_elem(io::IO, mi::Integer, a)
     n = a isa Base.CodeUnits ? length(a) : sizeof(a)
@@ -68,8 +101,7 @@ function _m5_matrix(@nospecialize(body::Function), io::IO, name::AbstractString,
     _m5_elem(io, _M5_MI.int32, Int32[dims...])
     _m5_elem(io, _M5_MI.int8, codeunits(String(name)))
     body(io)
-    last = position(io)
-    seek(io, at); write(io, UInt32(last - at - 4)); seek(io, last)
+    _m5_patch!(io, at, UInt32(position(io) - at - 4))
     nothing
 end
 
@@ -160,13 +192,21 @@ Writes the variables in the order given (`mat5_write(path, "x2" => X, "logpo2" =
 mat5_write(path::AbstractString, vars::Pair...) = _mat5_write(path, Pair{String,Any}[String(first(v)) => last(v) for v in vars])
 function _mat5_write(path::AbstractString, vars::Vector{Pair{String,Any}})
     mkpath(dirname(abspath(path)))
-    io = IOBuffer(; sizehint=2^16)
-    hdr = rpad("MATLAB 5.0 MAT-file, written by JDyn", 116)
-    write(io, codeunits(hdr)[1:116], zeros(UInt8, 8), UInt16(0x0100), UInt8('I'), UInt8('M'))
-    for (n, v) in vars
-        _m5_write(io, n, v)
+    tmp = path * ".part"                                   # a value that cannot be written leaves the file as it was
+    try
+        open(tmp, "w") do f
+            io = _M5Out(f)
+            hdr = rpad("MATLAB 5.0 MAT-file, written by JDyn", 116)
+            write(io, codeunits(hdr)[1:116], zeros(UInt8, 8), UInt16(0x0100), UInt8('I'), UInt8('M'))
+            for (n, v) in vars
+                _m5_write(io, n, v)
+            end
+            _m5_finish!(io)
+        end
+    catch
+        rm(tmp; force=true); rethrow()
     end
-    open(f -> write(f, take!(io)), path, "w")
+    mv(tmp, path; force=true)
     path
 end
 
