@@ -371,7 +371,7 @@ struct SeriesDistribution
     hpd_inf::Matrix{Float64}
     hpd_sup::Matrix{Float64}
     deciles::Array{Float64,3}
-    density::Union{Nothing,Array{Float64,4},Vector{<:AbstractArray{Float64,3}}}   # a vector of per-variable arrays (LazyDensity) for long series
+    density::Union{Nothing,AbstractArray{Float64,4}}          # LazyDensities for long series
 end
 
 """
@@ -406,6 +406,13 @@ end
 Base.getindex(a::LazyDensity, i::Int, j::Int, k::Int) = materialize(a)[i, j, k]
 Base.Array{Float64,3}(a::LazyDensity) = copy(materialize(a))
 Base.copy(a::LazyDensity) = copy(materialize(a))
+"The densities of several series as the (gridpoints x 2 x periods x series) array that short series have: `v[i]` is the array of series `i`."
+struct LazyDensities <: AbstractArray{Float64,4}
+    v::Vector{LazyDensity}
+end
+Base.size(a::LazyDensities) = (size(a.v[1])..., length(a.v))
+Base.IndexStyle(::Type{LazyDensities}) = IndexCartesian()
+Base.getindex(a::LazyDensities, i::Int, j::Int, k::Int, l::Int) = a.v[l][i, j, k]
 _to_mat(v::LazyDensity) = v                                 # `save`: computed when it is written, one after the other
 clear_lazy_density_cache!() = (_LD_CACHE[] = nothing; nothing)
 
@@ -415,7 +422,7 @@ function series_distribution(names, x::AbstractArray{Float64,3}, mh_conf_sig::Re
     lazy = density && 2 * _ngrid(gridpoints) * size(x, 2) >= LAZY_DENSITY_MIN
     f = moment_family(x, mh_conf_sig; density=density && !lazy, gridpoints=gridpoints, repeats=repeats)
     dens = f.density === nothing ? nothing : permutedims(f.density, (3, 4, 1, 2))
-    lazy && (dens = [LazyDensity(Matrix{Float64}(x[:, :, i]), gridpoints, repeats) for i in 1:size(x, 3)])
+    lazy && size(x, 3) > 0 && (dens = LazyDensities([LazyDensity(Matrix{Float64}(x[:, :, i]), gridpoints, repeats) for i in 1:size(x, 3)]))
     SeriesDistribution(String.(names), f.mean, f.median, f.variance, f.hpd_inf, f.hpd_sup, permutedims(f.deciles, (3, 1, 2)), dens)
 end
 
@@ -763,8 +770,8 @@ function _store_series!(S::MStruct, sd::SeriesDistribution; vector_density::Bool
         S["Mean"][nm] = _col(sd.mean[:, i]); S["Median"][nm] = _col(sd.median[:, i]); S["Var"][nm] = _col(sd.var[:, i])
         S["deciles"][nm] = Matrix{Float64}(sd.deciles[:, :, i])
         S["HPDinf"][nm] = _col(sd.hpd_inf[:, i]); S["HPDsup"][nm] = _col(sd.hpd_sup[:, i])
-        if sd.density isa AbstractVector
-            S["density"][nm] = sd.density[i]
+        if sd.density isa LazyDensities
+            S["density"][nm] = sd.density.v[i]
         elseif sd.density !== nothing
             S["density"][nm] = Array{Float64,3}(sd.density[:, :, :, i])
         end

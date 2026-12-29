@@ -50,7 +50,8 @@ sf_line(line) = s -> replace(s, r"options_\.posterior_sampler_options\.[^\n]*" =
     @test count("has no effect: the sampler is random_walk_metropolis_hastings", w) == 1
     @test count("rwmh.typo has no effect: Dynare 7.2 does not read it", w) == 1
     @test occursin("use_prior_draws.mh_blck", sf_error("s_step", sf_line(SF_P * "slice.use_prior_draws.status=true;")))
-    @test occursin("not supported", sf_error("s_step", sf_line(SF_P * "slice.WR=[1;1];")))
+    _, w = sf_run("s_step"; edit=sf_line(SF_P * "slice.WR=[1;1];"))
+    @test count("slice.WR has no effect: Dynare sets it itself for the rotated slice", w) == 1
 end
 
 @testset "posterior_sampling_method set by a MATLAB line" begin

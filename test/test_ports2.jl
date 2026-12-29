@@ -130,7 +130,7 @@ end
             Logging.with_logger(Logging.NullLogger()) do
                 redirect_stdout(devnull) do
                     JDyn.replay_using(joinpath(pd, "replay_" * case * ".txt")) do rec
-                        ws = JDyn.dynare(joinpath(d, case * ".mod"); random=:octave)
+                        ws = JDyn.dynare(joinpath(d, case * ".mod"); random=:octave, replicate_dynare_bugs=true)      # Dynare's densities (kernel-density-grid-shift)
                         finished = JDyn.replay_finished(rec)
                     end
                 end
