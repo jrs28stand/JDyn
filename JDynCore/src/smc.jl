@@ -38,7 +38,7 @@ end
 "Systematic resampling (`kitagawa.m`): 1-based indices of `m` (default: as many as weights) particles."
 function kitagawa(weights::AbstractVector, noise::Real, m::Union{Nothing,Integer}=nothing)
     n = m === nothing ? length(weights) : Int(m)
-    cw = cumsum(weights)
+    cw = accumulate(+, weights)                                # one after the other, as Octave
     out = Vector{Int}(undef, n)
     j = 1
     for i in 1:n

@@ -71,8 +71,8 @@ serr(f) = try f(); "" catch e; sprint(showerror, e) end
     @test only(b["tune"]) == 30
     @test ws.oo_["posterior"]["metropolis"]["mean"][:] == SJC.farr(smat("dime_d1", "octave.mat")["v$(findfirst(==("posterior.metropolis.mean"), String.(vec(smat("dime_d1", "octave.mat")["names"]))))"])[:]
     w = sworst(ws.oo_, "dime_d1"; skip=("time", "gui", "Smoother.occbin", "Smoother.loglinear"))
-    @test w[1] < 1e-10
-    w[1] < 1e-10 || println("   dime_d1: ", w)
+    @test w[1] < 1e-15
+    w[1] < 1e-15 || println("   dime_d1: ", w)
     @test isfile(joinpath(out, "Output", "d1_mh_mode.mat")) && isfile(joinpath(out, "dime", "particles-1-60.mat"))
     @test !haskey(ws.oo_, "MarginalDensity") || !haskey(ws.oo_["MarginalDensity"], "ModifiedHarmonicMean")
     @test ws.options_["mh_replic"] == 0 && ws.options_["prior_trunc"] == 0
@@ -114,8 +114,8 @@ end
     end
     for case in ("online_order1_prefilter", "online_order1_threshold", "online_order1_init3", "online_init2_order1", "online_init2_pruned", "online_init2_order3", "mode_file_online")
         w = sworst(smcrun(case)[1].oo_, case)
-        @test w[1] < 1e-9
-        w[1] < 1e-9 || println("   ", case, ": ", w)
+        @test w[1] < 1e-15
+        w[1] < 1e-15 || println("   ", case, ": ", w)
     end
 end
 
@@ -150,8 +150,8 @@ end
 @testset "posterior analyses after hssmc and dsmh against Octave" begin
     for case in ("post_hssmc", "post_dsmh")
         w = sworst(smcrun(case)[1].oo_, case)
-        @test w[1] < 1e-9
-        w[1] < 1e-9 || println("   ", case, ": ", w)
+        @test w[1] < 1e-15
+        w[1] < 1e-15 || println("   ", case, ": ", w)
     end
     # the particles themselves, and the bounds of the estimated_params block, which cut the posterior of these samplers
     for (case, name, file) in (("post_hssmc", "h", "hssmc/particles-15-15.mat"), ("post_dsmh", "d", "dsmh/parameters_particles_final.mat"),
@@ -174,8 +174,8 @@ end
 @testset "smc_posterior_mode_estimation and mode_file" begin
     for case in ("smc_mode_only_hssmc", "smc_mode_only_dime", "mode_file_hssmc", "mode_file_dsmh", "mode_file_dime")
         w = sworst(smcrun(case)[1].oo_, case)
-        @test w[1] < 1e-9
-        w[1] < 1e-9 || println("   ", case, ": ", w)
+        @test w[1] < 1e-15
+        w[1] < 1e-15 || println("   ", case, ": ", w)
     end
     for method in ("dsmh", "online")
         @test occursin("cannot find any mh-history file", serr(() -> smcrun("smc_mode_only_hssmc"; edit=["'hssmc', posterior_sampler_options=('steps',5,'particles',60)" => "'$method'"])))
