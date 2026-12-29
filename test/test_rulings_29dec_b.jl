@@ -290,13 +290,12 @@ end
     est, is, _ = init_model()
     x = Float64.(est.x0); ys = RB.ys_of(is, x)[is.state_var]
     m, V = RB._smoothed_initial_state(is, x)
-    m, V = m .+ ys, V
-    i1 = is.index[1]
-    v1 = V[1, 1]
+    m, v1 = m .+ ys, V[1, 1]
     function draws(is, n)
         r = RB.Random.Xoshiro(3)
         y, lp = copy(x), JDyn.log_posterior(est, x)
-        X = zeros(length(is.index), n); L = zeros(n)
+        local X = zeros(length(is.index), n)
+        local L = zeros(n)
         silent() do
             for k in 1:n; y, lp, _ = RB.draw_init_state(is, (false, 5), y, lp, r); X[:, k] = y[is.index]; L[k] = lp; end
         end
@@ -308,7 +307,7 @@ end
     @test abs(mean(X[1, :]) - m[1]) < 4 * sqrt(v1 / 4000) && abs(var(X[1, :]) / v1 - 1) < 4 * sqrt(2 / 4000)
     _, isd, _ = init_model(; replicate=true)
     Y, _ = draws(isd, 4000)
-    println("initial state: variance ", v1, ", draws ", var(X[1, :]), ", Dynare's ", var(Y[1, :]))
+    println("initial state: variance of the exact distribution ", v1, ", of the draws ", var(X[1, :]), ", Dynare's ", var(Y[1, :]))
     @test abs(var(Y[1, :]) / v1 - 1) > 0.15
 end
 @testset "slice-initial-states-fixed-values" begin
