@@ -284,7 +284,7 @@ end
     @test JDyn.log_likelihood(b, th) == -rb.LIK != -ra.LIK && abs(ra.LIK - rb.LIK) < 3
     @test sum(JDyn.log_likelihood_contributions(a, th)) ≈ -ra.LIK atol = 1e-9
     c, _ = nkm_est(40; base..., obc_pf_filters=2)
-    @test isfinite(JDyn.log_likelihood(c, th)) && JDyn.log_likelihood(c, th) ≈ -JDyn.occbin_filter(c, th).LIK atol = 1e-9
+    @test JDyn.log_likelihood(c, th) ≈ -JDyn.occbin_filter(c, th).LIK atol = 1e-9
     @test occursin("look_ahead", errmsg(() -> nkm_est(40; base..., obc_pf_look_ahead="perhaps")))
     lines = "options_.occbin.obc_filter = 'particle';\noptions_.occbin.obc_method = 'news';\noptions_.occbin.obc_pf_look_ahead = false;\noptions_.occbin.obc_pf_filters = 2;\n"
     n, _ = nkm_est(40; data=D, model=with_native(lines))
