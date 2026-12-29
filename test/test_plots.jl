@@ -84,7 +84,7 @@ end
     check("partial", dd(use_shock_groups="partial"), ["policy", "Others + Initial Values"])
     check("ss", dd(steadystate=true, flip=true), ["ea", "eu", "er", "Initial values"])
     check("full", decomposition_plot_data(dec, ["pi", "robs"]; model=m), ["ea", "eu", "er", "Initial values"])
-    check("icd", decomposition_plot_data(icd, ["robs"]; model=m, crop...), vcat(m.endo_names, ["Shocks"]))
+    check("icd", decomposition_plot_data(icd, ["robs"]; model=m, crop...), vcat(m.endo_names, ["All shocks"]))
     @info "shock decomposition figures: worst difference to Dynare's drawn bars $(worst[])"
     # files: one SVG per variable in <fname>/graphs; nograph writes nothing
     d = joinpath(_PD, "out")

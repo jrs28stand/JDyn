@@ -241,17 +241,21 @@ function autocorrelation_figure(est, mc, k::Integer; chains=[1], lags::Integer=3
 end
 
 """
-    trace_figures(est, mc; chains=nothing, ma=200, columns=0:n) -> Vector{Figure}
+    trace_figures(est, mc; chains=nothing, ma=200, columns=0:n, palette=nothing) -> Vector{Figure}
 
 `generate_trace_plots` / `trace_plot.m`: for the posterior density (`TracePlot_Posterior_blck_<k>`) and every estimated parameter (`TracePlot_<name>_blck_<k>`), the
 draws of the chain `k` (all of them, burn-in included) in grey with their centred `2ma+1` moving average in black (one chain), or the draws of several chains
-(`blocks`: `TracePlot_<name>_blck_1_2`). Figure titles as Dynare's `Trace plot for ...`. `columns`: the parameters by number, 0 for the posterior density.
+(`blocks`: `TracePlot_<name>_blck_1_2`). Figure titles as Dynare's `Trace plot for ...`. `columns`: the parameters by number, 0 for the posterior density. A chain
+has the same colour in every figure; `palette`: docs/PALETTES.md.
 """
-function trace_figures(est, mc; chains=nothing, ma::Integer=200, columns=0:size(mc.draws, 3))
+function trace_figures(est, mc; chains=nothing, ma::Integer=200, columns=0:size(mc.draws, 3), palette=nothing)
     nb, T, n = size(mc.draws)
     chains = chains === nothing ? collect(1:nb) : collect(Int, chains)
     maximum(chains) <= nb || throw(ArgumentError("chain number is bigger than existing number of chains"))
     m = est.model
+    looks = palette_looks(m, 1:nb; palette=palette)
+    # too short a list: the repeats as dashed lines
+    line(h) = isempty(h) ? :line : h == Palettes.HATCHES[1] ? :dashed : :dotted
     series = [k == 0 ? ("Posterior", "the posterior density", reshape(Float64.(mc.log_posterior[chains, :])', T, length(chains))) :
               (dynare_parameter_name(est, k), _trace_subject(est, k), Matrix{Float64}(mc.draws[chains, :, k]')) for k in columns]
     figs = Figure[]
@@ -268,7 +272,7 @@ function trace_figures(est, mc; chains=nothing, ma::Integer=200, columns=0:size(
             end
             cv = [Curve(t, y; color="#b3b3b3", label="MCMC draw"), Curve(t, mav; color="#000000", label="$ma period moving average")]
         else
-            cv = [Curve(t, D[:, j]; label="Chain $(chains[j])") for j in eachindex(chains)]
+            cv = [Curve(t, D[:, j]; label="Chain $k", color=looks[k][1], kind=line(looks[k][2])) for (j, k) in enumerate(chains)]
         end
         push!(figs, Figure(string("TracePlot_", name, suffix), ttl, 1, 1, [Panel(name, cv)]))
     end

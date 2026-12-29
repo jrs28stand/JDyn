@@ -6,8 +6,8 @@
 #
 # Dynare 7.2's reporting toolbox (`report` with its pages, sections, graphs, tables, series, paragraphs and vertical space):
 # port of pydyn/reporting, itself a port of matlab/reporting/@*/*.m (Copyright (C) 2013-2025 Dynare Team, GPL-3.0-or-later).
-# docs/REPORTING.md. The .tex files are Dynare's under Octave, byte for byte apart from dates and times; where Dynare looks wrong
-# JDyn does the same until ruled on. The option values are the interpreter's: Float64, Bool, String, Cell, arrays, MDates,
+# docs/REPORTING.md. The .tex files are Dynare's under Octave, byte for byte apart from dates and times; its bugs are corrected, and
+# reproduced with replicate_dynare_bugs. The option values are the interpreter's: Float64, Bool, String, Cell, arrays, MDates,
 # MDseries. The calls from a .mod file are in reporting_matlab.jl.
 
 # ---------------------------------------------------------------- values
@@ -113,6 +113,7 @@ end
 struct RContext
     directory::String
     files::RFiles
+    replicate::Bool              # replicate_dynare_bugs
 end
 
 # ---------------------------------------------------------------- series
@@ -138,6 +139,9 @@ function RSeries(pairs, kw)
         d.tex = String[o[:graphLegendName]]
         o[:data] = d
     end
+    # JDyn's own: the options given (lower case) and the colour of a chosen list, (r, g, b) and how often the list has been through (_rcolour_series!)
+    o[:given] = Set{String}(lowercase(String(k)) for k in Any[pairs[1:2:end]; collect(keys(kw))])
+    o[:chosen] = nothing
     RSeries(o)
 end
 _rhasdata(s::RSeries) = s.o[:data] isa MDseries && !_rempty(s.o[:data])
@@ -156,15 +160,25 @@ end
 
 function _rline_options(out, s::RSeries, num)
     o = s.o
+    line, bar, fill_, style = o[:graphLineColor], o[:graphBarColor], o[:graphBarFillColor], o[:graphLineStyle]
+    if o[:chosen] !== nothing                    # colours that the series did not set itself
+        (r, g, b), repeated = o[:chosen]
+        c(x) = round(Int, 255 * x)
+        colour = "{rgb,255:red,$(c(r));green,$(c(g));blue,$(c(b))}"
+        if !("graphlinecolor" in o[:given])
+            line = colour
+            repeated > 0 && !("graphlinestyle" in o[:given]) && (style = repeated == 1 ? "dashed" : "dotted")          # too short a list
+        end
+        "graphbarcolor" in o[:given] || (bar = colour)
+        "graphbarfillcolor" in o[:given] || (fill_ = colour * (repeated > 0 ? ",fill opacity=0.5" : ""))
+    end
     if _rtruth(o[:graphBar])
-        print(out, "[ybar,ybar legend,color=", o[:graphBarColor], ",fill=", o[:graphBarFillColor], ",line width=",
-              _rfmt("%f", o[:graphBarWidth]), "pt")
+        print(out, "[ybar,ybar legend,color=", bar, ",fill=", fill_, ",line width=", _rfmt("%f", o[:graphBarWidth]), "pt")
     else
-        print(out, "[color=", o[:graphLineColor], ",", o[:graphLineStyle], ",line width=", _rfmt("%f", o[:graphLineWidth]),
-              "pt,line join=round")
+        print(out, "[color=", line, ",", style, ",line width=", _rfmt("%f", o[:graphLineWidth]), "pt,line join=round")
         if !_rempty(o[:graphMarker])
-            edge = _rempty(o[:graphMarkerEdgeColor]) ? o[:graphLineColor] : o[:graphMarkerEdgeColor]
-            face = _rempty(o[:graphMarkerFaceColor]) ? o[:graphLineColor] : o[:graphMarkerFaceColor]
+            edge = _rempty(o[:graphMarkerEdgeColor]) ? line : o[:graphMarkerEdgeColor]
+            face = _rempty(o[:graphMarkerFaceColor]) ? line : o[:graphMarkerFaceColor]
             print(out, ",mark=", o[:graphMarker], ",mark size=", _rfmt("%f", o[:graphMarkerSize]),
                   ",every mark/.append style={draw=", edge, ",fill=", face, "}")
         end
@@ -357,8 +371,13 @@ function _rwrite_csv(parts::Vector{MDseries}, base, ctx::RContext)
     end
     _rwrite(ctx.files, name, take!(out))
 end
-# Dynare saves strrep(<name option>, '.tex', '') in the current folder, dynare_series when no name was given (the manual says otherwise)
-_rcsv_base(chosen) = (s = replace(chosen, ".tex" => ""); isempty(s) ? "dynare_series" : s)
+# The file of writeCSV: <directory>/<folder>/<name>.csv, as the manual says; Dynare saves strrep(<name option>, '.tex', '') in the current folder,
+# dynare_series when no name was given
+function _rcsv_base(ctx::RContext, folder, chosen, default)
+    theirs = isempty(chosen) ? "dynare_series" : replace(chosen, ".tex" => "")
+    fixed = "$(ctx.directory)/$folder/$(replace(isempty(chosen) ? default : chosen, ".tex" => ""))"
+    normpath(theirs) == normpath(fixed) || !dynare_bug("report-writecsv-file-name", ctx.replicate) ? fixed : theirs
+end
 
 # ---------------------------------------------------------------- graphs
 const _RFONTS = ["tiny", "scriptsize", "footnotesize", "small", "normalsize", "large", "Large", "LARGE", "huge", "Huge"]
@@ -450,14 +469,14 @@ function _rwrite_file(g::RGraph, pg, sec, row, col, ctx::RContext)
     name = "$dir/$(isempty(g.o[:graphName]) ? default : g.o[:graphName])"
     out = IOBuffer()
     try
-        _rgraph_body(out, g, ctx)
+        _rgraph_body(out, g, ctx, default)
     finally
         _rwrite(ctx.files, "$(ctx.directory)/$name", take!(out))
     end
     name
 end
 
-function _rgraph_body(out, g::RGraph, ctx::RContext)
+function _rgraph_body(out, g::RGraph, ctx::RContext, default)
     o = g.o
     mac_or_win = Sys.isapple() || Sys.iswindows()
     w(s...) = print(out, s...)
@@ -501,7 +520,7 @@ function _rgraph_body(out, g::RGraph, ctx::RContext)
     w("x tick label style={rotate=", _rfmt("%f", rot))
     rot != 0 && w(",anchor=", o[:xTickLabelAnchor])
     w("},\nwidth=", _rfmt("%f", o[:width]), "in,\nheight=", _rfmt("%f", o[:height]), "in,\nscale only axis,\nunbounded coords=jump,\n")
-    g.no_options && merr("'{' undefined for arguments of type 'char' (Dynare 7.2 cannot write a graph that was added without any " *
+    g.no_options && dynare_bug("report-graph-without-options", ctx.replicate) && merr("'{' undefined for arguments of type 'char' (Dynare 7.2 cannot write a graph that was added without any " *
                          "option; give one, e.g. addGraph('showGrid', true))")
     w(lowercase(o[:axisShape]) == "box" ? "axis lines=box,\n" : "axis x line=bottom,\naxis y line=left,\n")
     title = isempty(g.title) ? "" : g.title[1]
@@ -554,7 +573,7 @@ function _rgraph_body(out, g::RGraph, ctx::RContext)
     end
     _rtruth(o[:showZeroline]) && w("%zeroline\n\\addplot[", o[:zeroLineColor], ",line width=.5,forget plot] coordinates {(1,0)(", ndat,
                                    ",0)};\n")
-    mac_or_win || _rfan(out, g, dd)
+    mac_or_win || _rfan(out, g, dd, ctx.replicate)
     csv = MDseries[]
     for (i, s) in enumerate(g.series)
         _rwrite_graph(out, s, dd, i)
@@ -572,20 +591,21 @@ function _rgraph_body(out, g::RGraph, ctx::RContext)
             isempty(le) || w("\\addlegendentry{", le, "}\n")
         end
     end
-    _rtruth(o[:writeCSV]) && _rwrite_csv(csv, _rcsv_base(o[:graphName]), ctx)
+    _rtruth(o[:writeCSV]) && _rwrite_csv(csv, _rcsv_base(ctx, o[:graphDirName], o[:graphName], default), ctx)
     w("\\end{axis}\n\\end{tikzpicture}%")
 end
 
 "The fan chart areas (the branch of writeGraphFile.m for Linux, where pgfplots' fillbetween is not used)."
-function _rfan(out, g::RGraph, dd::MDates)
+function _rfan(out, g::RGraph, dd::MDates, replicate::Bool)
     all(s -> _rempty(s.o[:graphFanShadeColor]), g.series) && return
     ne = length(g.series)
     parts = MDseries[]
     for (i, s) in enumerate(g.series)
         _rcheck(_rhasdata(s) && vobs(s.o[:data]) == 1, "@report_graph.writeGraphFile: a fan chart needs data in every series")
         # tmp = o.series{i}.data; tmp = tmp.set_names(int2str(i)): dseries are handles and set_names renames in place, so the
-        # series keeps that name, in the graph file's comment and in the caller's variable (unruled, kept as Dynare)
+        # series keeps that name, in the graph file's comment and in the caller's variable; here a copy is renamed
         d = s.o[:data]
+        d.name == [string(i)] || dynare_bug("report-fan-chart-renames-series", replicate) || (d = copy_ds(d))
         d.name = [string(i)]
         push!(parts, d)
     end
@@ -745,7 +765,7 @@ function _rwrite_file(t::RTable, pg, sec, row, col, ctx::RContext)
     print(out, "% Report_Table Object written ", _tex_datestr(), "\n", "\\begin{tabular}[t]{l}\n",
           "\\setlength{\\parindent}{6pt}\n", "\\setlength{\\tabcolsep}{4pt}\n")
     try
-        t.data === nothing ? _rseries_table(out, t, ctx) : _rdata_table(out, t, t.data)
+        t.data === nothing ? _rseries_table(out, t, ctx, default) : _rdata_table(out, t, t.data, ctx)
         print(out, "\\bottomrule\n", "\\end{tabular}\n", "\\end{tabular}\n", "\\setlength{\\parindent}{0pt}\n \\par \\medskip\n\n",
               "% End Report_Table Object\n")
     finally
@@ -760,8 +780,7 @@ function _rtitles(out, t::RTable, ncols)
     end
 end
 
-# (a table filled with addData does not print its title: unruled, kept as Dynare)
-function _rdata_table(out, t::RTable, d::RData)
+function _rdata_table(out, t::RTable, d::RData, ctx::RContext)
     ne = size(_rrows(d.o[:data]), 2)
     vlines = _rtruth(t.o[:showVlines])
     print(out, "\\begin{tabular}{")
@@ -779,6 +798,11 @@ function _rdata_table(out, t::RTable, d::RData)
         vlines && print(out, "|")
     end
     print(out, "}")
+    if any(!isempty, t.title) && !dynare_bug("report-data-table-title-dropped", ctx.replicate)            # writeTableFile.m prints that of a table of series only
+        print(out, "%\n")
+        _rtitles(out, t, ne)
+        print(out, "\\toprule%\n")
+    end
     isempty(names) || print(out, "%\n", "\\hline%\n", "%\n")
     for i in 1:ne
         isempty(names) || print(out, names[i])
@@ -788,7 +812,7 @@ function _rdata_table(out, t::RTable, d::RData)
     _rwrite_data(out, d, _rtoint(t.o[:precision]))
 end
 
-function _rseries_table(out, t::RTable, ctx::RContext)
+function _rseries_table(out, t::RTable, ctx::RContext, default)
     o = t.o
     vlines, endper = _rtruth(o[:showVlines]), _rtruth(o[:vlineAfterEndOfPeriod])
     print(out, "\\begin{tabular}{@{}l")
@@ -881,7 +905,7 @@ function _rseries_table(out, t::RTable, ctx::RContext)
     end
     if _rtruth(o[:writeCSV])
         _rcheck(!isempty(csv), "@report_table.writeTableFile: writeCSV needs at least one series with data")
-        _rwrite_csv(csv, _rcsv_base(o[:tableName]), ctx)
+        _rwrite_csv(csv, _rcsv_base(ctx, o[:tableDirName], o[:tableName], default), ctx)
     end
 end
 
@@ -980,13 +1004,17 @@ function _rwrite_section(out, s::RSection, pg, sec, ctx::RContext)
     cols = _rtoint(s.o[:cols])
     print(out, "\\begin{tabular}[t]{", (s.elements[1] isa RParagraph ? "c" : "l")^max(cols, 0), "}\n")
     row = col = 1
-    for e in s.elements
+    for (k, e) in enumerate(s.elements)
         if e isa RVspace
             _rwrite_vspace(out, e)
             print(out, "\\\\\n")
-            if col != cols            # a vspace in a section of several columns ends the section (unruled, kept as Dynare)
-                print(out, "\\end{tabular}}\\\\\n", "% End Section Object\n\n")
-                return
+            if col != cols
+                # @section/write.m closes the table and leaves the elements after this one out (the last element ends the section in any case)
+                if k < length(s.elements) && dynare_bug("report-vspace-ends-section", ctx.replicate)
+                    print(out, "\\end{tabular}}\\\\\n", "% End Section Object\n\n")
+                    return
+                end
+                col > 1 && (row += 1; col = 1)
             end
             continue
         end
@@ -1060,7 +1088,9 @@ function _rwrite_page(out, p::RPage, pg, ctx::RContext)
         sub = "$(o[:pageDirName])/page_$(pg).tex"
         full = "$(ctx.directory)/$sub"
         _rwrite(ctx.files, full, o[:latex])
-        print(out, "\\input{", full, "}")       # with the directory in front, so it compiles only when that is "." (unruled, as Dynare)
+        # LaTeX runs inside the directory: Dynare's path with the directory in front does no harm only when that is "."
+        normpath(ctx.directory) == "." || dynare_bug("report-latex-page-path", ctx.replicate) || (full = sub)
+        print(out, "\\input{", full, "}")
     else
         isempty(p.title) || print(out, "\\addcontentsline{toc}{subsection}{", p.title[1], "}\n")
         print(out, "\\begin{tabular}[t]{c}\n")
@@ -1094,6 +1124,8 @@ struct DynareReport
     o::Dict{Symbol,Any}
     pages::Vector{RPage}
     files::RFiles
+    replicate::Bool
+    scheme::Palettes.Scheme
 end
 Base.show(io::IO, r::DynareReport) = print(io, "report(", length(getfield(r, :pages)), " pages, ", repr(getfield(r, :o)[:fileName]), ")")
 Base.propertynames(::DynareReport) = _RMETHODS
@@ -1102,7 +1134,7 @@ function Base.getproperty(r::DynareReport, s::Symbol)
     (args...; kw...) -> _rcall(r, s, Any[_rv(a) for a in args], kw)
 end
 
-function _rnew(pairs, kw, files::RFiles)
+function _rnew(pairs, kw, files::RFiles; replicate::Bool=false, scheme::Palettes.Scheme=Palettes.Scheme())
     o = _ropts(_RREPORT, pairs, kw, n -> "@report.report: $n is not a recognized option.",
                "@report.report: options must be supplied in name/value pairs")
     p = "@report.report"
@@ -1117,7 +1149,7 @@ function _rnew(pairs, kw, files::RFiles)
     _rcheck(o[:paper] in ("a4", "letter"), "$p: paper must be one of a4, letter")
     _rcheck(o[:orientation] in ("portrait", "landscape"), "$p: orientation must be one of portrait, landscape")
     _rcheck(_rlogical(o[:maketoc]), "$p: maketock must be logical")
-    DynareReport(o, RPage[], files)
+    DynareReport(o, RPage[], files, replicate, scheme)
 end
 """
     report(; directory=".", title="", fileName="report", ...) -> DynareReport
@@ -1128,8 +1160,12 @@ Dynare's report builder, with its options as keywords:
     r.addPage(title="Output").addSection(cols=2)
     r.addGraph(data=y, title="y").addTable(data=y, precision=2)
     r.compile()                     # writes the LaTeX source and runs pdflatex, where installed
+
+JDyn's own: `replicate_dynare_bugs=true` gives Dynare's text where it is wrong; `palette` (the name of a list, colours or an n x 3 matrix) and `palette_pins`
+(`Dict("series name" => colour)`) colour the series that set no colour of their own (docs/PALETTES.md).
 """
-report(; kw...) = _rnew(Any[], kw, RFiles("", false))
+report(; replicate_dynare_bugs::Bool=false, palette=nothing, palette_pins=(), kw...) =
+    _rnew(Any[], kw, RFiles("", false); replicate=replicate_dynare_bugs, scheme=Palettes.Scheme(palette; pins=palette_pins))
 
 const _RNEEDS = Dict(:addSection => "a section, you must add a page", :addGraph => "a graph, you must add a page and a section",
     :addTable => "a table, you must add a page and a section", :addVspace => "a vspace, you must add a page and a section",
@@ -1156,6 +1192,22 @@ function _rcall(r::DynareReport, name::Symbol, args::Vector{Any}, kw)
     r
 end
 
+"With a chosen list or pinned colours, the series that set no colour of their own get one by name, the same in every graph."
+function _rcolour_series!(r::DynareReport)
+    series = RSeries[s for page in getfield(r, :pages) for sec in page.sections for e in sec.elements if e isa RGraph for s in e.series if _rhasdata(s)]
+    foreach(s -> s.o[:chosen] = nothing, series)
+    scheme = getfield(r, :scheme)
+    Palettes.changed(scheme) || return nothing
+    names = String[join(s.o[:data].name) for s in series]
+    got = Palettes.assign(scheme, unique(names); hatch_from=0)
+    for (s, n) in zip(series, names)
+        scheme.palette === nothing && !haskey(scheme.pins, n) && continue
+        c, h = got[n]
+        s.o[:chosen] = (c, isempty(h) ? 0 : h == Palettes.HATCHES[1] ? 1 : 2)
+    end
+    nothing
+end
+
 function _rwrite_report(r::DynareReport)
     o, files = getfield(r, :o), getfield(r, :files)
     d, sub = o[:directory], o[:reportDirName]
@@ -1166,7 +1218,8 @@ function _rwrite_report(r::DynareReport)
     stem = k === nothing ? fname : fname[1:prevind(fname, first(k))]
     endswith(fname, ".tex") || (o[:fileName] = fname * ".tex")
     preamble, document = "$sub/$(stem)_preamble.tex", "$sub/$(stem)_document.tex"
-    ctx = RContext(d, files)
+    ctx = RContext(d, files, getfield(r, :replicate))
+    _rcolour_series!(r)
     mac, win = Sys.isapple(), Sys.iswindows()
     showdate, maketoc = _rtruth(o[:showDate]), _rtruth(o[:maketoc])
     P, D = IOBuffer(), IOBuffer()
@@ -1273,7 +1326,8 @@ function _rcompile(r::DynareReport, args, kw)
         status, out = _rrun(compiler, a, _rpath(files, d))
         if output
             _console(out)
-            status = 0          # under Octave with showOutput a failed LaTeX run is reported as a success (unruled, as Dynare)
+            # under Octave with showOutput Dynare does not see the status and reports a failed LaTeX run as a success
+            status != 0 && dynare_bug("report-compile-errors-ignored", getfield(r, :replicate)) && (status = 0)
         end
         status == 0 || merr("@report.compile: There was an error in compiling $stem.pdf.  $compiler returned the error code: $status")
     end
@@ -1284,11 +1338,12 @@ end
 
 # ---------------------------------------------------------------- create_sur_report
 """
-`create_sur_report` (matlab/ols/create_sur_report.m): the report of the SUR estimations in `oo_.sur`. Dynare 7.2's function
-stops at its `addTable` call (`column_names` is not an option of a table), before anything is written; so does JDyn until that is
-ruled on.
+`create_sur_report` (matlab/ols/create_sur_report.m): the report of the SUR estimations in `oo_.sur`, written and compiled. Dynare 7.2's function
+stops at its `addTable` call (`column_names` is not an option of a table); here the names go to `addData`.
 """
 function _rsur_report(results, rep::DynareReport)
+    replicate = getfield(rep, :replicate)
+    columns = ["", "Estimates", "t-statistic", "Std. Error"]
     for name in keys(results)
         res = results[name]
         field(n) = _rfirst(res[n])
@@ -1296,7 +1351,21 @@ function _rsur_report(results, rep::DynareReport)
         rep.addSection(cols=1)
         rep.addParagraph(indent=false, text="No. Equations: $(Int(field("neqs")))\\newline Observations: $(Int(field("dof")))\\newline")
         rep.addSection(cols=1)
-        rep.addTable(precision=5, column_names=["", "Estimates", "t-statistic", "Std. Error"])
+        dynare_bug("report-sur-column-names", replicate) && rep.addTable(precision=5, column_names=columns)
+        rep.addTable(precision=5)
+        names = _rcellstr(res["pname"])
+        names === nothing && merr("create_sur_report: the names of the parameters are missing")
+        num(k) = _rvector(res[k])
+        rows = Matrix{Any}(undef, length(names), 4)
+        for (i, n) in enumerate(names)
+            rows[i, :] = Any[String(strip(n)), num("beta")[i], num("tstat")[i], num("stderr")[i]]
+        end
+        rep.addData(data=rows, column_names=columns)
+        rep.addSection(cols=1)
+        rep.addParagraph(indent=false, text=string("\$R^2\$: ", _rfmt("%f", field("R2")), "\\newline \$R^2\$ Adjusted: ", _rfmt("%f", field("adjR2")),
+                                                   "\\newline \$s^2\$: ", _rfmt("%f", field("s2")), "\\newline Durbin-Watson: ", _rfmt("%f", field("dw")), "\\newline "))
     end
+    rep.write()
+    rep.compile()
     rep
 end

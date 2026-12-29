@@ -4,8 +4,8 @@
 # {plot_shock_decomposition, annualized_shock_decomposition, quarterly2annual, graph_decomp_detail, WriteShockDecomp2Excel, epilogue_shock_decomposition}.m,
 # with pydyn's q2a.py as the guide. The annualised decompositions are local to the figure, as in Dynare: nothing here changes oo_.
 #
-# Dynare 7.2 stops on some of these settings (q2a without `name`, q2a.aux without `realtime`, a plot date outside the sample); so does JDyn, with the
-# reason. With `flip`, q2a and a realtime decomposition the sign is changed twice, as in Dynare (no ruling yet).
+# Dynare 7.2 stops on some of these settings (q2a without `name`, q2a.aux without `realtime`, a plot date outside the sample); JDyn runs, and stops with
+# replicate_dynare_bugs. With `flip`, q2a and a realtime decomposition the sign is changed twice, as in Dynare (no ruling yet).
 
 _psd_stop(msg) = throw(ModelError("plot_shock_decomposition: $msg", :dynare))
 
@@ -57,12 +57,13 @@ _qexp(x) = octave_exact() ? _mexp(x) : exp(x)
 _qlog(x) = octave_exact() ? _mlog(x) : log(x)
 _q_lag(y, k) = vcat(fill(NaN, min(k, length(y))), y[1:max(length(y) - k, 0)])
 """
-    quarterly2annual(y, yss, G=0.0; type=1, islog=0, aux=nothing) -> (ya, yass, gya, gyass)
+    quarterly2annual(y, yss, G=0.0; type=1, islog=0, aux=nothing, replicate=false) -> (ya, yass, gya, gyass)
 
 Annual level (deviation from the annual steady state) and growth rate of a quarterly series `y` (deviation from its steady state `yss`, which grows at the rate
 `G`). `type`: 1 sum, 2 average, 3 last quarter, 4 geometric average, 5 to 8 with a second series `aux = (y, yss, type, islog, GYTREND0)`.
+`replicate`: as `replicate_dynare_bugs` (type 4 of a series that changes sign: complex numbers).
 """
-function quarterly2annual(y::AbstractVector, yss::Real, G::Real=0.0; type::Int=1, islog::Int=0, aux=nothing)
+function quarterly2annual(y::AbstractVector, yss::Real, G::Real=0.0; type::Int=1, islog::Int=0, aux=nothing, replicate::Bool=false)
     y, yss, G = Float64.(y), Float64(yss), Float64(G)
     local yaux, yauxss, Ga, ta
     if aux !== nothing
@@ -98,24 +99,29 @@ function quarterly2annual(y::AbstractVector, yss::Real, G::Real=0.0; type::Int=1
         yass = yss * _qexp(-G * 3 / 2)
         s = y .+ yss
         tmp = _q_lag(s, 3) .* e3 .* _q_lag(s, 2) .* e2 .* _q_lag(s, 1) .* e1 .* s
-        any(<(0), tmp) && _psd_stop("q2a type 4 (geometric average) of a series that changes sign gives complex numbers")
-        ya = ((octave_exact() ? _gpow.(tmp, 0.25) : tmp .^ (1 / 4)) .- yass)[4:4:end]
+        if any(<(0), tmp)
+            dynare_bug("q2a-type-4-complex", replicate) ||
+                _psd_stop("q2a type 4 (the geometric average over a year) needs a series that keeps its sign: with its steady state added, this one changes sign within a year, " *
+                          "and the fourth root is not a real number (Dynare 7.2 goes on with complex numbers)")
+            tmp = complex.(tmp)
+        end
+        ya = ((octave_exact() && eltype(tmp) == Float64 ? _gpow.(tmp, 0.25) : tmp .^ (1 / 4)) .- yass)[4:4:end]
     elseif type in (5, 6, 7)
         t = ta[1]
         yn = (y .+ yss) .* (yaux .+ yauxss) .- yss * yauxss
-        yna, ynass = quarterly2annual(yn, yss * yauxss, G + Ga; type=t)
+        yna, ynass = quarterly2annual(yn, yss * yauxss, G + Ga; type=t, replicate=replicate)
         if type == 7
             ya, yass = yna, ynass
             G += Ga
         else
-            yra, yrass = quarterly2annual(yaux, yauxss, Ga; type=type == 5 ? t : 2)
+            yra, yrass = quarterly2annual(yaux, yauxss, Ga; type=type == 5 ? t : 2, replicate=replicate)
             yass = ynass / yrass
             ya = (yna .+ ynass) ./ (yra .+ yrass) .- yass
         end
     elseif type == 8
         length(ta) >= 2 || _psd_stop("q2a type 8 (ratio) needs two types in aux.type (numerator and denominator)")
-        yna, ynass = quarterly2annual(y, yss, G; type=ta[1])
-        yda, ydass = quarterly2annual(yaux, yauxss, Ga; type=ta[2])
+        yna, ynass = quarterly2annual(y, yss, G; type=ta[1], replicate=replicate)
+        yda, ydass = quarterly2annual(yaux, yauxss, Ga; type=ta[2], replicate=replicate)
         yass = ynass / ydass
         ya = (yna .+ ynass) ./ (yda .+ ydass) .- yass
         G -= Ga
@@ -133,10 +139,10 @@ function quarterly2annual(y::AbstractVector, yss::Real, G::Real=0.0; type::Int=1
 end
 
 "The difference between the annual total (the last row) and the sum of the annual contributions, shared among the contributions (`cumfix`: equally, else by size)."
-function _q2a_spread!(x::Matrix{Float64}, cumfix)
+function _q2a_spread!(x::Matrix{<:Number}, cumfix)
     n = size(x, 1) - 1
     for t in axes(x, 2)
-        total, sz = 0.0, 0.0
+        total, sz = zero(eltype(x)), 0.0
         for i in 1:n; total += x[i, t]; sz += abs(x[i, t]); end
         res = x[end, t] - total
         for i in 1:n
@@ -146,17 +152,19 @@ function _q2a_spread!(x::Matrix{Float64}, cumfix)
     x
 end
 "`annualiz` of annualized_shock_decomposition.m for one variable: `z` (components, quarters). Returns the matrices q2a.plot asks for (growth rate 1, level 2, else both) and their steady states."
-function _q2a_annualize(z::Matrix{Float64}, t0::Int, q, aux, ss)
+function _q2a_annualize(z::Matrix{Float64}, t0::Int, q, aux, ss, replicate::Bool)
     from = mod(t0 - 4, 4) + 1                                    # min((t0-3):-4:1)
-    za, gza = Vector{Float64}[], Vector{Float64}[]
+    za, gza = Vector{<:Number}[], Vector{<:Number}[]
     yass = gyass = NaN
     for k in axes(z, 1)
         a = aux === nothing ? nothing : merge(aux, (y=aux.y[k, from:end],))
-        ya, yass, gya, gyass = quarterly2annual(z[k, from:end], ss, q.GYTREND0; type=q.type, islog=q.islog, aux=a)
+        ya, yass, gya, gyass = quarterly2annual(z[k, from:end], ss, q.GYTREND0; type=q.type, islog=q.islog, aux=a, replicate=replicate)
         push!(za, ya); push!(gza, gya)
     end
-    stack_(v) = permutedims(reduce(hcat, v))
-    A, B = _q2a_spread!(Matrix{Float64}(stack_(za)), q.cumfix), _q2a_spread!(Matrix{Float64}(stack_(gza)), q.cumfix)
+    # type 4 of a series that changes sign, as Dynare: complex numbers, of which a figure shows the real parts
+    stack_(v) = (T = any(x -> eltype(x) <: Complex, v) ? ComplexF64 : Float64; permutedims(reduce(hcat, Vector{T}[Vector{T}(x) for x in v])))
+    A, B = real.(_q2a_spread!(stack_(za), q.cumfix)), real.(_q2a_spread!(stack_(gza), q.cumfix))
+    yass, gyass = real(yass), real(gyass)
     q.plot == 1 ? ([B], [gyass]) : q.plot == 2 ? ([A], [yass]) : ([A, B], [yass, gyass])
 end
 
@@ -186,8 +194,8 @@ function _q2a_entry(entries, name)
     end
     (type=Int(num("type", 1)), islog=Int(num("islog", 0)), GYTREND0=num("GYTREND0", 0), cumfix=num("cumfix", 1), plot=Int(num("plot", 1)), aux=aux, entry=e)
 end
-"The labels of the annual level and growth rate (annualized_shock_decomposition.m)."
-function _q2a_names(q, name)
+"The labels of the annual level and growth rate (annualized_shock_decomposition.m, which stops where it has defined none: bug `q2a-without-name-stops`)."
+function _q2a_names(q, name, replicate::Bool)
     e, mytype = q.entry, q.type
     level = growth = nothing
     if haskey(e, "name")
@@ -198,12 +206,13 @@ function _q2a_names(q, name)
         growth === nothing || tex || (growth = nothing)
         mytype = 0
     end
-    if mytype == 0
-        level === nothing && _psd_stop("'mytxt' undefined: Dynare needs q2a.name when q2a.type is 0")
-    else
-        level = name * "_A"
+    mytype == 0 || (level = name * "_A")
+    if level === nothing || growth === nothing
+        dynare_bug("q2a-without-name-stops", replicate) &&
+            _psd_stop("'$(level === nothing ? "mytxt" : "gtxt")' undefined: Dynare 7.2 needs options_.plot_shock_decomp.q2a.name (with type 0 also gname and tex_gname) and stops without it")
+        level === nothing && (level = name * "_A")
+        growth = haskey(e, "gname") ? string(e["gname"]) : (q.type == 2 ? "PHI" : "G") * level
     end
-    growth === nothing && _psd_stop("'gtxt' undefined: Dynare 7.2 needs options_.plot_shock_decomp.q2a.name (with type 0 also gname and tex_gname) and stops without it")
     q.plot == 1 ? [growth] : q.plot == 2 ? [level] : [level, growth]
 end
 
@@ -249,7 +258,7 @@ function _psd_stored(s::_PsdSource, realtime::Int, vintage::Int)
 end
 "make_the_groups: the decomposition by the groups of the shock_groups block, with the labels of its components."
 function _psd_grouped(s::_PsdSource, z)
-    isempty(s.groups) && return z, vcat(s.columns, [s.icd ? "Shocks" : "Initial values"])
+    isempty(s.groups) && return z, vcat(s.columns, [s.icd ? "All shocks" : "Initial values"])
     d = group_shocks(ShockDecomposition(z=z, endo_names=s.rows, columns=vcat(s.columns, ["initial_conditions", "smoothed"])); model=s.ws.model, name=s.groups)
     d.z, d.columns[1:end-1]
 end
@@ -303,7 +312,7 @@ function _psd_realtime_annual(s::_PsdSource, q, name, realtime, vintage, t0, nob
             z = cat(z, pad; dims=3)
             a === nothing || (a = merge(a, (y=hcat(a.y, pad[1, :, :]),)))
         end
-        out, asslast = _q2a_annualize(z[1, :, :], t0, q, a, ssq)
+        out, asslast = _q2a_annualize(z[1, :, :], t0, q, a, ssq, _model_replicate_bugs(s.ws.model))
         permutedims(cat(out...; dims=3), (3, 1, 2)), size(z, 3)
     end
     shock, fcast, cond = Dict{Int,Array{Float64,3}}(), Dict{Int,Array{Float64,3}}(), Dict{Int,Array{Float64,3}}()
@@ -356,10 +365,11 @@ end
 # ------------------------------------------------------------------------------------------------ what is drawn
 """
 What plot_shock_decomposition.m hands to graph_decomp.m: a named tuple with `z` (variables, components + 1, periods), `ss`, `names`, `labels`, the first date
-`(freq, time)`, `title` (the text it adds to the figure's name) and `parameter_set`. `crop=false`: before the plot dates (`get_decomp_only`).
+`(freq, time)`, `title` (the text it adds to the figure's name) and `parameter_set`; `nothing` when the plot dates leave nothing. `crop=false`: before the plot dates (`get_decomp_only`).
 """
 function shock_decomposition_plot_data(ws, vars::Vector{String}; icd::Bool=false, crop::Bool=true, initial=nothing)
     O, oo, m = ws.options_, ws.oo_, ws.model
+    replicate = _model_replicate_bugs(m)
     pre = "plot_shock_decomp."
     p = icd ? "initial_condition_decomp." : pre
     text(k) = (v = _getpath(O, p * k, ""); v isa AbstractString ? String(v) : "")
@@ -444,6 +454,8 @@ function shock_decomposition_plot_data(ws, vars::Vector{String}; icd::Bool=false
     end
     isempty(i2s) || isempty(groups) || (src = _PsdSource(ws, rows, ss, icd, ftype, groups, copy(m.exo_names)))
     z, labels = _psd_grouped(src, z)
+    icd && !isempty(i2s) && (labels[end] = _all_shocks_label(init2shocks(m, i2s)))
+    universe = isempty(groups) ? (icd ? copy(m.endo_names) : copy(m.exo_names)) : labels[1:end-1]
     z, s = z[iv, :, :], ss[iv]
 
     entries = type == "aoa" ? _q2a_entries(O) : nothing
@@ -458,7 +470,7 @@ function shock_decomposition_plot_data(ws, vars::Vector{String}; icd::Bool=false
         for v in names
             q = _q2a_entry(entries, v)
             x, xs = _psd_realtime_annual(src, q, v, realtime, vintage, minimum(q4), nobs, forecast, diff, flip)
-            push!(out, x); append!(lab, _q2a_names(q, v)); append!(sss, xs)
+            push!(out, x); append!(lab, _q2a_names(q, v, replicate)); append!(sss, xs)
         end
         annual = (cat(out...; dims=1), lab, sss)
     end
@@ -485,9 +497,16 @@ function shock_decomposition_plot_data(ws, vars::Vector{String}; icd::Bool=false
                 out, lab, sss = Array{Float64,3}[], String[], Float64[]
                 for (k, v) in enumerate(names)
                     q = _q2a_entry(entries, v)
-                    q.aux === nothing || _psd_stop("Dynare 7.2 cannot use q2a.aux without realtime: it reads the auxiliary variable's decomposition wrongly and stops (plot_shock_decomposition.m)")
-                    a, b = _q2a_annualize(z[k, :, :], t0, q, nothing, s[k])
-                    push!(out, permutedims(cat(a...; dims=3), (3, 1, 2))); append!(lab, _q2a_names(q, v)); append!(sss, b)
+                    y = nothing
+                    if q.aux !== nothing
+                        dynare_bug("q2a-aux-without-realtime-stops", replicate) &&
+                            _psd_stop("Dynare 7.2 cannot use q2a.aux without realtime: it reads the auxiliary variable's decomposition wrongly and stops (plot_shock_decomposition.m)")
+                        # its quarterly decomposition, as the realtime branch takes it (the sign of flip comes at the end)
+                        ya, yss = _psd_quarterly(src, 0, 0, [q.aux.name], diff, false)
+                        y = merge(q.aux, (y=ya[1, :, :], yss=yss[1]))
+                    end
+                    a, b = _q2a_annualize(z[k, :, :], t0, q, y, s[k], replicate)
+                    push!(out, permutedims(cat(a...; dims=3), (3, 1, 2))); append!(lab, _q2a_names(q, v, replicate)); append!(sss, b)
                 end
                 annual = (cat(out...; dims=1), lab, sss)
             end
@@ -513,19 +532,40 @@ function shock_decomposition_plot_data(ws, vars::Vector{String}; icd::Bool=false
             d === nothing || d[1] == start[1] || _psd_stop("plot_init_date / plot_end_date do not have the frequency of the decomposition's dates")
         end
         first_ = start[2]
+        shown(t, f) = date2string(t, f)
+        # a plot date outside the sample: Dynare stops inside the warning meant to report it
+        function outside(key, d, note, stop)
+            dynare_bug("plot-dates-outside-sample-stop", replicate) && _psd_stop(stop)
+            @warn "plot_shock_decomposition: $key $(shown(d[2], d[1])) is outside the plotted sample ($(shown(first_, start[1])) to $(shown(first_ + size(z, 3) - 1, start[1]))): $note"
+        end
+        its_own = "(Dynare 7.2 stops in its own warning: sprintf of a dates object)"
+        nothing_left = false
         if d0 !== nothing
-            a = d0[2] - first_ + 1
-            1 <= a <= b || _psd_stop("plot_init_date $(date2string(d0[2], d0[1])) is not in the sample (Dynare 7.2 stops in its own warning: sprintf of a dates object)")
+            hit = d0[2] - first_ + 1
+            if 1 <= hit <= b
+                a = hit
+            else
+                nothing_left = hit > b
+                outside("plot_init_date", d0, nothing_left ? "there is nothing to plot" : "the figures start at the first period", "plot_init_date $(shown(d0[2], d0[1])) is not in the sample $its_own")
+            end
         end
-        if d1 !== nothing
-            d1[2] <= first_ + b - 1 || _psd_stop("plot_end_date $(date2string(d1[2], d1[1])) is after the last observation (Dynare 7.2 stops in its own warning: sprintf of a dates object)")
-            b = d1[2] - first_ + 1
-            b >= a || _psd_stop("plot_end_date lies before the first plotted period")
+        if d1 !== nothing && !nothing_left
+            hit = d1[2] - first_ + 1
+            if hit > b
+                outside("plot_end_date", d1, "the figures end at the last period", "plot_end_date $(shown(d1[2], d1[1])) is after the last observation $its_own")
+            elseif hit < a
+                nothing_left = true
+                outside("plot_end_date", d1, "there is nothing to plot", "plot_end_date lies before the first plotted period")
+            else
+                b = hit
+            end
         end
+        nothing_left && return nothing
         z = z[:, :, a:b]
         start = (start[1], first_ + a - 1)
     end
-    (z=z, ss=s, names=collect(String, names), labels=labels, start=start, title=title, parameter_set=pset, type=type, icd=icd, grouped=!isempty(groups), realtime=realtime, vintage=vintage)
+    (z=z, ss=s, names=collect(String, names), labels=labels, start=start, title=title, parameter_set=pset, type=type, icd=icd, grouped=!isempty(groups), realtime=realtime, vintage=vintage,
+     universe=universe, entities=Dict{String,String}(l => first(split(l, " + ")) for l in labels if !(l in universe)))
 end
 _truthy_opt(v) = v === true || (v isa Real && v != 0) || (v isa AbstractString && !(v in ("", "0", "false")))
 function _psd_parameter_set(info, icd, realtime, vintage, ftype)
@@ -545,23 +585,25 @@ function _psd_screen(z1, labels)
     vcat(z1[order[1:16], :], sum(z1[order[17:end], :]; dims=1), z1[end-1:end, :]), vcat(labels[order[1:16]], ["Others", labels[end]])
 end
 "graph_decomp_detail.m: one panel per component, the component and the rest as stacked bars around the smoothed series, three columns and at most `max_nrows` rows."
-function _detail_figures(d::DecompositionPlotData, m; fig_name="", max_nrows::Int=6)
-    base = decomposition_figures(d, m; fig_name=fig_name)
+function _detail_figures(d::DecompositionPlotData, m; fig_name="", max_nrows::Int=6, scheme::Palettes.Scheme=palette_scheme(m))
+    base = decomposition_figures(d, m; fig_name=fig_name, scheme=scheme)
+    own = Palettes.changed(scheme)                             # each component in its own colour
     out = Figure[]
     for (p, f) in zip(d.panels, base)
         n = length(p.labels)
         rows = min(cld(n, 3), max_nrows)
         nf = cld(cld(n, 3), rows)
+        look = own ? decomposition_looks(d, p.labels, scheme) : fill(("#262626", ""), n)
         for jf in 1:nf
             panels = Panel[]
             for i in 1+3rows*(jf-1):min(3rows * jf, n)
                 x = Float64.(p.periods)
-                push!(panels, Panel(p.labels[i], [Curve(x, p.contributions[i, :]; kind=:bar, color="#262626", label="Individual contrib."),
+                push!(panels, Panel(p.labels[i], [Curve(x, p.contributions[i, :]; kind=:bar, color=look[i][1], hatch=look[i][2], label="Individual contrib."),
                                                   Curve(x, p.total .- p.contributions[i, :]; kind=:bar, color="#d9d9d9", label="Residual contrib."),
                                                   Curve(x, p.total; kind=:line, color="#000000", label="smoothed")]; zeroline=true))
             end
             push!(out, Figure(f.name * "_detail" * (nf > 1 ? "_$jf" : ""), replace(f.title, r"\.$" => " (detail)."), rows, 3, panels;
-                              legend=[("Individual contrib.", "#262626"), ("Residual contrib.", "#d9d9d9")]))
+                              legend=own ? [("Residual contrib.", "#d9d9d9")] : [("Individual contrib.", "#262626"), ("Residual contrib.", "#d9d9d9")]))
         end
     end
     out
@@ -581,7 +623,7 @@ function _write_decomposition_xlsx(ws, D, fig_name, steadystate::Bool, screen::B
         screen && ((z1, lab) = _psd_screen(z1, lab))
         T = size(z1, 2)
         cells = Matrix{Any}(missing, members === nothing ? T + 1 : T + 3 + length(lab), size(z1, 1) + 2)
-        cells[1, :] = vcat("Decomposition", D.icd ? vcat(lab[1:end-1], ["Initial values"]) : lab, "Smoot Var", "Steady State")      # (Dynare's name for the last component)
+        cells[1, :] = vcat("Decomposition", lab, "Smoot Var", "Steady State")
         for i in 1:T
             cells[i+1, 1] = _q_double(t, f) + (i - 1) / f
             for j in axes(z1, 1)
@@ -605,7 +647,9 @@ function _write_decomposition_xlsx(ws, D, fig_name, steadystate::Bool, screen::B
     end
     dir = joinpath(m.mod_dir, dname(m), "Output")
     mkpath(dir)
-    path = joinpath(dir, "$(m.name)_shock_decomposition$stem.xlsx")
+    # WriteShockDecomp2Excel.m gives the file of an initial-condition decomposition the name of the shock decomposition's
+    kind = D.icd && !dynare_bug("initval-decomposition-file-names", _model_replicate_bugs(m)) ? "_initval_decomposition" : "_shock_decomposition"
+    path = joinpath(dir, "$(m.name)$kind$stem.xlsx")
     write_xlsx(path, sheets)
     push!(get!(ws.state, :spreadsheets, String[]), path)
     path
@@ -628,6 +672,8 @@ function _decomposition_output!(ws, kind, st)
     flag("interactive") && warn_once(ws.model, "plot_shock_decomposition(interactive): the menus of Dynare's figure windows (MATLAB only) have no counterpart in JDyn's figures")
     vars = String.(get_or(st, "symbol_list", String[]))
     D = shock_decomposition_plot_data(ws, vars; icd=icd, initial=kind == "plot_shock_decomposition" ? nothing : get(ws.state, :decomp_initial_date, nothing))
+    D === nothing && return nothing                               # the plot dates leave nothing
+    icd && dynare_bug("initval-decomposition-label", _model_replicate_bugs(ws.model)) && (D.labels[end] = "Initial values")          # Dynare's name for what all shocks contribute
     fname = _getpath(O, p * "fig_name", "")
     fig_name = fname isa AbstractString && !isempty(fname) ? " " * fname : ""
     steadystate, screen = flag("steadystate"), icd || flag("screen_shocks")
@@ -648,11 +694,12 @@ function _decomposition_output!(ws, kind, st)
     end
     head = icd ? "Initial condition decomposition" : D.vintage != 0 && D.realtime > 1 ? "Shock decomposition" : "Historical shock decomposition"
     d = DecompositionPlotData(var_list=D.names, z=D.z, labels=D.labels, periods=collect(axes(D.z, 3)), steady_state=D.ss, panels=panels, kind=icd ? "initial_conditions" : "shocks",
-                              type=D.type, steadystate=steadystate, title=head * D.title * (cut ? " SCREEN" : ""), parameter_set=D.parameter_set)
+                              type=D.type, steadystate=steadystate, title=head * D.title * (cut ? " SCREEN" : ""), parameter_set=D.parameter_set, universe=D.universe, entities=D.entities)
+    scheme = palette_scheme(ws; colormap=_getpath(O, p * "colormap", nothing))
     nm = strip(fig_name)
     fl = D.realtime in (1, 3) && D.vintage != 0 ? Int(_getpath(O, "shock_decomp.forecast", 0.0)) : 0
-    figs = flag("detail_plot") ? _detail_figures(d, ws.model; fig_name=nm, max_nrows=Int(_getpath(O, p * "max_nrows", 6.0))) :
-           decomposition_figures(d, ws.model; fig_name=nm, forecast_length=fl > 0 && isempty(D.type) ? fl : nothing)
+    figs = flag("detail_plot") ? _detail_figures(d, ws.model; fig_name=nm, max_nrows=Int(_getpath(O, p * "max_nrows", 6.0)), scheme=scheme) :
+           decomposition_figures(d, ws.model; fig_name=nm, forecast_length=fl > 0 && isempty(D.type) ? fl : nothing, scheme=scheme)
     _emit_figures!(ws, figs; nograph=false, nodisplay=flag("nodisplay") || _optb(ws, "nodisplay", false))
     nothing
 end

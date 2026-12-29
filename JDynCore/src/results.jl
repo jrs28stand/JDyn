@@ -1381,6 +1381,9 @@ to a (periods x n_exo) shock matrix, to reproduce a given simulation (e.g. Dynar
 otherwise shocks are drawn from the workspace's random stream (`seed=n` seeds it as `set_dynare_seed(n)`, default
 seed 0 like Dynare's 'default'; `set_dynare_seed(...)` lines of the file act as in Dynare; an explicit `rng` replaces
 the stream). The draws are Julia's, reproducible run to run but not MATLAB's: see docs/RESULTS.md, "Random draws".
+
+`palette` (the name of a list, colours or an n x 3 matrix) and `palette_pins` (`Dict("shock" => colour)`): the colours of the figures that tell shocks,
+groups or variables apart, as `options_.palette` and `options_.palette_pins` in the file (docs/PALETTES.md).
 """
 function dynare(modfile::AbstractString; output=nothing, shocks=Dict{Int,Any}(), rng=nothing, seed=nothing, particle_rng=nothing, mcmc_rng=nothing, _json_dir=nothing, plots::Bool=false, display::Union{Symbol,Bool}=:auto, plots_backend::Symbol=:auto, random::Symbol=:julia, graphics::Union{Nothing,Symbol}=nothing, kw...)
     ws = _dynare(modfile, output, shocks, rng, seed, particle_rng, mcmc_rng, _json_dir, plots, display, plots_backend, random, graphics, kw)
@@ -1397,7 +1400,11 @@ function _dynare(modfile::AbstractString, @nospecialize(output), @nospecialize(s
     reset_dynare_bug_warnings!()                           # one warning per believed Dynare bug and run (src/dynare_bugs.jl)
     # dynare(file; replicate_dynare_bugs=true) = options_.replicate_dynare_bugs = true before the file runs (Dynare's defects reproduced)
     rdb = get(kw, :replicate_dynare_bugs, nothing)
-    rdb === nothing || (kw = [p for p in pairs(kw) if first(p) !== :replicate_dynare_bugs])
+    # the colours of the run's figures (docs/PALETTES.md): palette = options_.palette, palette_pins = options_.palette_pins
+    palette, pins = get(kw, :palette, nothing), get(kw, :palette_pins, nothing)
+    palette === nothing || palette isa AbstractString || (palette = _rgb_matrix(Palettes._as_list(palette)))
+    own = (:replicate_dynare_bugs, :palette, :palette_pins)
+    any(k -> haskey(kw, k), own) && (kw = [p for p in pairs(kw) if !(first(p) in own)])
     dispres = _resolve_display(display)                    # :auto -> shown only in an interactive session
     if output === nothing
         # derivatives up to order 2, or up to the highest order a statement of the file asks for: the preprocessor sees to that itself. A MATLAB line that
@@ -1419,6 +1426,10 @@ function _dynare(modfile::AbstractString, @nospecialize(output), @nospecialize(s
         ws.oo_.exo_steady_state = zeros(m.n_exo, 1)
         rdb === true && _setpath!(ws.options_, "replicate_dynare_bugs", true)
         rdb === true && (m.matlab_options["replicate_dynare_bugs"] = true)      # the steady-state and Ramsey solvers read it from the model
+        for o in (ws.options_, m.matlab_options)
+            palette === nothing || _setpath!(o, "palette", palette isa AbstractString ? String(palette) : copy(palette))
+            pins === nothing || foreach(((k, v),) -> _setpath!(o, "palette_pins.$k", _rgb_matrix([Palettes.to_rgb(v)])), pairs(pins))
+        end
         ws.state[:matlab_options] = Dict{String,Any}()
         ws.state[:modfile] = abspath(modfile)
         _install_estimation_globals!(ws)

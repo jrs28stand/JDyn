@@ -330,7 +330,7 @@ end
     m = quiet(() -> JDyn.Model(JDyn.run_preprocessor(joinpath(SDD_DIR, "sd_nk.mod"); extra_args=["-DCASE=3"])))
     extra = Any[
         Dict("statementName" => "shock_decomposition", "options" => Dict{String,Any}("shock_decomp.with_epilogue" => true, "parameter_set" => "calibration")),
-        Dict("statementName" => "realtime_shock_decomposition", "options" => Dict{String,Any}("shock_decomp.forecast_params" => [1], "shock_decomp.forecast" => 2)),
+        Dict("statementName" => "realtime_shock_decomposition", "options" => Dict{String,Any}("shock_decomp.forecast_params" => copy(m.params), "shock_decomp.with_epilogue" => true, "shock_decomp.forecast" => 2)),
         Dict("statementName" => "initial_condition_decomposition", "options" => Dict{String,Any}("initial_condition_decomp.write_xls" => true)),
         Dict("statementName" => "calib_smoother", "options" => Dict{String,Any}("endo_vars_for_moment_computations_in_estimation" => true, "datafile" => "est_nk_data", "first_obs" => 5, "nobs" => 60)),
     ]
@@ -353,7 +353,7 @@ end
         realtime_shock_decomposition(m)
     end
     s = String(take!(buf))
-    @test occursin("forecast_params", s) && rt.forecast == 2 && !occursin("save_realtime", s)
+    @test occursin("with_epilogue", s) && rt.forecast == 2 && !occursin("save_realtime", s)
 end
 
 end # shock decompositions testset
