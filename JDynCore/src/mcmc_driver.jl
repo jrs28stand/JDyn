@@ -307,9 +307,9 @@ function _sample_mcmc(est::Estimation; method=nothing, replic=nothing, nblocks=n
             modes_list = opts["mode"]
         end
         multimodal = modes_list !== nothing
-        if istates !== nothing && multimodal && istates.rotated_draws
+        if istates !== nothing && multimodal && istates.rotated_draws && replicate_dynare_bugs
             # slice_sampler.m draws the states with rotated_slice_sampler and keeps sampler_options.mode, so the directions are those between the
-            # modes and not the states' own: Octave stops
+            # modes and not the states' own: Octave stops (DYNARE_STOPS, `slice-modes-rotated-initial-states`). Here the call for the states gets no modes
             throw(EstimationError("slice: draw_init_state_with_rotated_slice with modes is refused: Dynare 7.2 moves along the differences between the modes there and stops"))
         end
         multimodal && (opts["rotated"] = 1.0)

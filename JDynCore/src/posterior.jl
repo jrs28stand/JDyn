@@ -72,11 +72,11 @@ end
 
 """
 `get_posterior_subsample.m` for the samplers without Metropolis-Hastings files: `ceil(rand(size,1)*draws)`, with replacement and in the order drawn. It has no
-branch for `dsmh` and `online`: Dynare 7.2 stops there ('pdraws' undefined), and so does JDyn (not ruled on; pydyn's key dsmh_no_subsample).
+branch for `dsmh` (DYNARE_STOPS, `dsmh-no-subsample`: the same draws as for `hssmc`) and `online` (refused): Dynare 7.2 stops there ('pdraws' undefined).
 """
 function _particle_subsample(mc::MCMCResult, size::Integer, rng)
     method = mc.info[:method]
-    method in (HSSMC, DIME) || throw(EstimationError("Dynare 7.2 stops here: get_posterior_subsample.m has no branch for posterior_sampling_method=$method ('pdraws' undefined). " *
+    method in (HSSMC, DSMH, DIME) || throw(EstimationError("Dynare 7.2 stops here: get_posterior_subsample.m has no branch for posterior_sampling_method=$method ('pdraws' undefined). " *
         "bayesian_irf and moments_varendo do not work with it, and smoother / filtered variables / forecast only with sub_draws equal to the number of particles ($(Base.size(mc.draws, 2)))"))
     n = Base.size(mc.draws, 2)
     at = [clamp(ceil(Int, u * n), 1, n) for u in _urand(rng, Int(size))]

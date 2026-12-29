@@ -665,12 +665,14 @@ function slice_iteration(logpost, theta0::AbstractVector, lb, ub, W1, r, prior_d
                 @info "The sampling for parameter number $it is taking too long as the sampling set is too tight. Check the prior."
                 islow[it] = true
                 theta[it] = xold
+                endo && !replicate_bugs && (theta[init_states.index] = th0[init_states.index])
                 fxsim = fxold
                 break
             end
         end
         if isinf(fxsim) || isnan(fxsim)
             theta[it] = xold
+            endo && !replicate_bugs && (theta[init_states.index] = th0[init_states.index])
             fxsim = fxold
             @info "SLICE: posterior density is infinite. Reset values at initial ones."
         end

@@ -212,8 +212,9 @@ function get_pstar(is::InitStates, theta::AbstractVector)
 end
 
 """
-`[xparam1, icheck] = set_init_state(xparam1, ys0, ...)`: projects the initial states on the null space of the unconditional state covariance;
-`icheck` is true only if `xparam1` was modified.
+`[xparam1, icheck] = set_init_state(xparam1, ys0, ...)`: the initial states keep their deviations from the steady state `ys0` they had before the other parameters
+moved, projected on the null space of the unconditional state covariance; `icheck` is true only if they were projected. In Dynare they keep their values instead unless
+they are projected (`slice-initial-states-fixed-values`): the check on the null space then holds for other deviations than those the likelihood gets.
 """
 function set_init_state(is::InitStates, xparam1::AbstractVector, ys0::AbstractVector)
     is.n_calls[:set_init_state] += 1
@@ -238,7 +239,9 @@ function set_init_state(is::InitStates, xparam1::AbstractVector, ys0::AbstractVe
     loglin = _est_flag(est.options["loglinear"])
     # get_init_state.m, then + dr.ys - ys0 (loglinear: logs of both; `ys` and `ys0` are solve's log steady states there)
     a = loglin ? ((_mlog.(values) .- ys[sv_]) .+ ys[sv_]) .- ys0[sv_] : ((values .- ys[sv_]) .+ ys[sv_]) .- ys0[sv_]
-    nn == 0 && return x, false
+    levels(d) = loglin ? _mexp.(d) .* ys_levels_of(is, x)[sv_] : d .+ ys[sv_]
+    moved(x) = ys[sv_] == ys0[sv_] || dynare_bug("slice-initial-states-fixed-values", is.replicate_bugs) ? x : (y = copy(x); y[is.index] = levels(a); y)
+    nn == 0 && return moved(x), false
     im = Int[argmax(abs.(view(UPN, :, k))) for k in 1:nn]                # [~, im] = max(abs(UPN)): the first maximum of each column
     if length(unique(im)) < length(im)
         # make sure we identify as many states as the null singular values
@@ -265,7 +268,7 @@ function set_init_state(is::InitStates, xparam1::AbstractVector, ys0::AbstractVe
     end
     check = vec(_imt(UPN, a; ta=true))
     mycheck = maximum(abs.(check))
-    mycheck > is.kalman_tol || return x, false
+    mycheck > is.kalman_tol || return moved(x), false
     ns = length(sv_)
     rest = setdiff(1:ns, im)
     a1 = copy(a)
@@ -274,7 +277,7 @@ function set_init_state(is::InitStates, xparam1::AbstractVector, ys0::AbstractVe
     sol = octave_exact() ? omldivide(-A, rhs) : (-A) \ rhs
     a1[im] = vec(sol)
     # xparam1(IB) = exp(alphahat01(dr.state_var)).*dr.ys(dr.state_var) under loglinear (dr.ys in levels)
-    x[is.index] = loglin ? _mexp.(a1) .* ys_levels_of(is, x)[sv_] : a1 .+ ys[sv_]
+    x[is.index] = levels(a1)
     x, true
 end
 
@@ -482,7 +485,8 @@ end
 # ------------------------------------------------------------------------------------------------ draw_init_state_from_smoother.m
 """
 `[xparam1, logpost0, neval] = draw_init_state_from_smoother(init, ...)`: a Metropolis-Hastings draw of the initial states around the smoothed (or
-the previous) ones. `init`: `true` (initialisation: one draw, no acceptance step) or `(false, n)` / `false` (`n` accepted draws, default 5).
+the previous) ones. `init`: `true` (initialisation: one draw, no acceptance step) or `(false, n)` / `false` (`n` draws, default 5: `n` proposals, or as Dynare as many
+proposals as it takes to accept `n` of them, `init-state-draw-no-proposal-density`).
 `r` is the random source (Dynare's global stream); `logpost0` the log posterior at `xparam1`. Returns `(xparam1, logpost0, neval)`.
 """
 # Debugging hook (call-by-call comparison with Octave): a function (event::Symbol, data::NamedTuple) called at the end of draw_init_state
@@ -521,6 +525,7 @@ function _draw_init_state(is::InitStates, init, xparam1::AbstractVector, logpost
         _, info = get_pstar(is, x)
         info == 0 || return x, logpost0, neval
     end
+    init || dynare_bug("init-state-draw-no-proposal-density", is.replicate_bugs) || return _draw_init_state_mh(is, x, Float64(logpost0), target, ys0, r)
     lp_(xp) = log_posterior(est, xp; bounds=(is.mlb, is.mub))
     alphahat0, V0 = if is.occbin && !init
         # OccBin: first check that the PKF with latent states (lik_init = 1, rejection threshold logpost0 - 10) gives a sensible likelihood,
@@ -641,6 +646,59 @@ function _draw_init_state(is::InitStates, init, xparam1::AbstractVector, logpost
         end
         init && break
         naccepted == 0 && (S = S .* 0.66)
+    end
+    x, logpost0, neval
+end
+
+"""
+`draw_init_state_from_smoother.m` as a Metropolis-Hastings step that leaves the posterior distribution of the initial states given the other parameters unchanged
+(`init-state-draw-no-proposal-density`): `n` proposals, by turns from the smoothed distribution of the period-0 state (accepted with the ratio of the posterior kernels
+times the inverse ratio of the proposal densities) and around the current state with the same covariance matrix (a symmetric proposal). In a linear model the smoothed
+distribution is the posterior distribution, and every proposal of the first kind is accepted. Dynare leaves out the proposal densities, goes on until `n` proposals are
+accepted, and changes the proposal with what was accepted. Returns `(xparam1, logpost0, neval)`.
+"""
+function _draw_init_state_mh(is::InitStates, x::Vector{Float64}, logpost0::Float64, n::Int, ys0::Vector{Float64}, r)
+    est, IB = is.est, is.index
+    ys_s, loglin = ys0[is.state_var], _est_flag(est.options["loglinear"])
+    # the proposal must not depend on the current states: OccBin's smoother, or the linear one where that fails (Dynare compares the likelihood with that of the current states)
+    q = nothing
+    if is.occbin
+        q = try
+            _occbin_smoothed_initial_state(is, x)
+        catch e
+            e isa Union{EstimationError,OccbinError,LinearAlgebra.SingularException,LinearAlgebra.LAPACKException,LinearAlgebra.PosDefException,DomainError} || rethrow()
+            nothing
+        end
+        q === nothing || (all(isfinite, q[1]) && all(isfinite, q[2])) || (q = nothing)
+    end
+    m, V = q === nothing ? _smoothed_initial_state(is, x) : q
+    _DIS_TRACE[] === nothing || _DIS_TRACE[](:smoother, (x=copy(x), alphahat0=copy(m), V0=copy(V)))
+    Pstar, _ = get_pstar(is, x)
+    U, s = _isvd(0.5 .* (V .+ V'))
+    on = findall(>(1e-12 * maximum(diag(Pstar)[is.mf0])), s)                 # (above rounding error)
+    W, sd = U[:, on], sqrt.(s[on])
+    dev(y) = loglin ? _mlog.(y[IB]) .- ys_s : y[IB] .- ys_s
+    lnq(d) = -sum(abs2, (W' * (d .- m)) ./ sd) / 2
+    neval = 0
+    for k in 1:n
+        d0 = dev(x)
+        d = (isodd(k) ? m : d0) .+ W * (sd .* Random.randn(r, length(on)))
+        lnu = log(rand(r))
+        y = copy(x)
+        y[IB] = loglin ? _mexp.(ys_s .+ d) : ys_s .+ d
+        (all(y .>= is.slb) && all(y .<= is.sub)) || continue
+        y, projected = set_init_state(is, y, ys0)
+        projected && (d = dev(y))
+        lnratio = isodd(k) ? lnq(d0) - lnq(d) : 0.0
+        logpost1 = if is.fast_rejection                                       # stops the filter once the proposal cannot be accepted any more
+            v = rejection_log_posterior(est, y, lnu + logpost0 - lnratio - 10; bounds=(is.mlb, is.mub))
+            neval += 1
+            v >= lnu + logpost0 - lnratio - 10 ? (neval += 1; log_posterior(est, y; bounds=(is.mlb, is.mub))) : v
+        else
+            neval += 1
+            log_posterior(est, y; bounds=(is.mlb, is.mub))
+        end
+        logpost1 > -Inf && lnu < logpost1 - logpost0 + lnratio && ((x, logpost0) = (y, logpost1))
     end
     x, logpost0, neval
 end

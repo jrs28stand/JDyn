@@ -940,6 +940,61 @@ const DYNARE_BUGS = DynareBug[
         "both in logs, like the rest.",
         "stochastic_solver/stochastic_solvers.m (`if options_.loglinear`), simult_varexo_det.m",
         "test/test_rulings_29dec.jl: the same model written in logs; test/test_options_estimation.jl: Dynare's numbers with replicate_dynare_bugs. Jacob's ruling, 29 December 2026."),
+    DynareBug("ppf-updated-state-is-a-mean", "OccBin particle filter: the updated particles are means, not draws",
+        "after the update a particle holds the mean of the state given the data and its state of the period before. What the data leave open about the period's shocks is lost, and the particles stand for a distribution that is too narrow. Without effect where all particles are in the Kalman filter's regime, because its distribution is then taken instead.",
+        "draws the state from its distribution given the data (normal, with the covariance matrix of the particle's regime).",
+        "+occbin/+ppf/state_importance_sampling.m, +occbin/pkf_conditional_density.m (`updated_sample.y11`)",
+        "test/test_rulings_29dec_b.jl: a bound that is never reached, with particles that are always kept: likelihood and covariance matrix of the state are the Kalman filter's; test/test_occbin_ppf.jl: Dynare's numbers with replicate_dynare_bugs. Jacob's ruling, 29 December 2026."),
+    DynareBug("ppf-harmonic-mean-jacobian", "OccBin particle filter: the likelihood from the slice sampler lacks a determinant",
+        "where the slice sampler draws the state, the density of the data comes from a harmonic mean over draws in units of standard normal variables, without the determinant of that change of variables: the period's log likelihood is wrong by half the log determinant of the covariance matrix of the state (9 log points in the test model).",
+        "takes the determinant into account.",
+        "+occbin/+ppf/state_importance_sampling.m, mcmc_draws.m, marginal_density.m",
+        "test/test_rulings_29dec_b.jl: importance sampling with 4001 particles in the same period; test/test_occbin_ppf.jl: Dynare's numbers with replicate_dynare_bugs. Jacob's ruling, 29 December 2026."),
+    DynareBug("ppf-redraw-keeps-weights", "OccBin particle filter: a particle that is drawn again keeps its first weight",
+        "a particle whose update fails is drawn again, but the two densities in its importance weight stay those of the first draw.",
+        "computes them at the new draw.",
+        "+occbin/+ppf/state_importance_sampling.m (the `while infox(1)` loop)",
+        "test/test_rulings_29dec_b.jl: the weight terms are the densities at the particles' states; test/test_occbin_ppf.jl: Dynare's numbers with replicate_dynare_bugs. Jacob's ruling, 29 December 2026."),
+    DynareBug("ppf-setup-not-copied", "occbin_setup(particle_filtering, ...) has no effect",
+        "occbin.setup.m does not copy the options of the particle filter (`particle_filtering`, `filter_particle_*`, `filter_init_periods_using_particles`) and of `posterior_importance_sampling_*` into options_.occbin: the piecewise Kalman filter runs instead, without a message.",
+        "passes them on.",
+        "+occbin/setup.m",
+        "test/test_occbin_ppf.jl: the likelihood with the options of the statement equals that with `options_.occbin...` lines; Dynare's with replicate_dynare_bugs. Jacob's ruling, 29 December 2026."),
+    DynareBug("smc-smoother-overwritten", "hssmc and dsmh: the smoother at the posterior mean replaces the smoother over the draws",
+        "with `smoother` the smoothed series are first averaged over the posterior draws, and then overwritten by those of one smoother at the posterior mean: these samplers set mh_replic to 0, which dynare_estimation_1.m takes for a run without draws.",
+        "keeps the distributions over the draws (`oo_.SmoothedVariables.Mean`, `.HPDinf`, ...), as after Metropolis-Hastings.",
+        "estimation/dynare_estimation_1.m",
+        "test/test_rulings_29dec_b.jl: the means over the draws are the average of the smoother run at each of them; test/test_smc_samplers.jl: Dynare's results with replicate_dynare_bugs. Jacob's ruling, 29 December 2026."),
+    DynareBug("hssmc-final-resampling-log-posterior", "hssmc: log posterior and log likelihood belong to other particles after the last resampling",
+        "in the last stage hssmc.m draws the particles again according to their weights, but leaves their log posteriors and log likelihoods in the old order. They reach the file of the particles, the draws' log posteriors and, with smc_posterior_mode_estimation, the choice of the mode.",
+        "moves them with the particles.",
+        "estimation/smc/hssmc.m, line 110 (`particles = particles(:,iresample)`)",
+        "test/test_rulings_29dec_b.jl: the stored values are the log posterior and log likelihood at each particle; test/test_smc_samplers.jl: Dynare's file with replicate_dynare_bugs. Jacob's ruling, 29 December 2026."),
+    DynareBug("occbin-k-step-variance-regimes", "OccBin smoother: variances of the k-step-ahead forecasts use one regime for the shocks",
+        "with filter_covariance and forecasts two or more steps ahead, the transition matrix changes with the expected regime of each period, but the responses to the shocks stay those of the first forecast period.",
+        "both are those of each period's own regime. (The variances of the shocks are those of period t+1 for the whole horizon, as in Dynare.)",
+        "+occbin/kalman_update_algo_3.m, lines 301 to 305",
+        "test/test_rulings_29dec_b.jl: the rules of each period's regime solved from the model's equations; test/test_occbin_smoother_opts.jl: Dynare's numbers with replicate_dynare_bugs. Jacob's ruling, 29 December 2026."),
+    DynareBug("occbin-posterior-duration2", "OccBin posterior bands: the duration of the second constraint is a start",
+        "with two constraints pm3.m computes `duration2` as the start of the second constraint's regime.",
+        "computes the duration, as for the first constraint.",
+        "estimation/pm3.m",
+        "test/test_rulings_29dec_b.jl; test/test_occbin_posterior_bands.jl: Dynare's numbers with replicate_dynare_bugs. Jacob's ruling, 29 December 2026."),
+    DynareBug("occbin-posterior-periodic-regimes", "OccBin posterior bands: regimes that do not belong to the smoothed series",
+        "when the smoother's regimes alternate from pass to pass, the smoothed series are those of the last pass. For the posterior draws Dynare stores the regimes that came out of that pass instead of those that went into it: DSGE_smoother.m steps back only when it is called with the data set.",
+        "stores the regimes of the last pass, as for a single smoother.",
+        "+occbin/DSGE_smoother.m (`nargin==12`), estimation/prior_posterior_statistics_core.m",
+        "test/test_rulings_29dec_b.jl. Jacob's ruling, 29 December 2026."),
+    DynareBug("init-state-draw-no-proposal-density", "Estimated initial states: the draws from the smoother do not follow the posterior distribution",
+        "draw_init_state_from_smoother.m proposes initial states from the smoothed distribution and accepts them with the ratio of the posterior densities alone, without the densities of the proposal. It also goes on until five are accepted, and changes the proposal on the way. The initial states are then drawn from a distribution that is too narrow.",
+        "a fixed number of proposals, each accepted with the densities of the proposal taken into account. In a linear model every proposal from the smoothed distribution is then accepted, because it is the exact one.",
+        "estimation/draw_init_state_from_smoother.m",
+        "test/test_rulings_29dec_b.jl: in a linear model the draws have the smoothed mean and covariance matrix; test/test_eis.jl: Dynare's chains with replicate_dynare_bugs. Jacob's ruling, 29 December 2026."),
+    DynareBug("slice-initial-states-fixed-values", "Slice sampler with estimated initial states: the check of the states uses other deviations than the likelihood",
+        "when a parameter that changes the steady state moves, set_init_state.m checks the initial states' deviations from the old steady state and then leaves their values as they are, unless the check fails. Their deviations from the new steady state, which the likelihood uses, can then be impossible in the model.",
+        "the initial states keep their deviations from the steady state; their values move with it.",
+        "estimation/set_init_state.m",
+        "test/test_rulings_29dec_b.jl: in a model whose states are tied to each other the relation holds along the slice; test/test_eis.jl: Dynare's chains with replicate_dynare_bugs. Jacob's ruling, 29 December 2026."),
 ]
 
 const _BUG_INDEX = Dict{String,Int}(b.id => i for (i, b) in enumerate(DYNARE_BUGS))
@@ -962,8 +1017,8 @@ end
 dynare_bugs_warned() = lock(() -> sort!(collect(_BUGS_WARNED)), _BUGS_LOCK)
 
 """
-Places where Dynare 7.2 stops with an error on valid input and JDyn runs, in both settings of `replicate_dynare_bugs`: nothing to choose, so no
-warning; listed in the README. Each `(id, what Dynare does, files)` was rerun in Octave on a small model. The ids are shared with pydyn.
+Places where Dynare 7.2 stops with an error on valid input and JDyn runs, in both settings of `replicate_dynare_bugs` unless the text says that JDyn then stops too
+(the ids of 29 December 2026): nothing to choose, so no warning; listed in the README. Each `(id, what Dynare does, files)` was rerun in Octave on a small model. The ids are shared with pydyn.
 """
 const DYNARE_STOPS = Tuple{String,String,String}[
     ("particle-zero-variance-shock", "estimation with the `sis` particle filter when a shock has no variance: the filter calls chol on the covariance matrix of all shocks, and Dynare stops with an error. JDyn accepts it.", "nonlinear-filters/sequential_importance_particle_filter.m"),
@@ -989,6 +1044,20 @@ const DYNARE_STOPS = Tuple{String,String,String}[
     ("steady-after-loglinear", "`steady` after `stoch_simul(loglinear)` starts from the logged steady state and may stop with \"Impossible to find the steady state\"", "steady.m, stoch_simul.m"),
     ("initval-file-nobs-caller", "`initval_file(nobs=...)` always stops: histvalf_initvalf.m tests the caller 'INITVAL', the driver passes 'INITVALF'", "histvalf_initvalf.m, NumericalInitialization.cc"),
     ("occbin-inversion-smoother-ml", "`estimation(smoother)` with OccBin's inversion filter and parameters without priors stops with \"prior_bounds: unknown distribution shape (index 1, type 0)\"", "dynare_estimation_1.m, prior_bounds.m"),
+    ("ppf-two-constraints-stop", "OccBin's particle filter with two constraints stops: state_importance_sampling.m sorts the particles by regime with misplaced arguments (`ismember(.., .., 2)`). With replicate_dynare_bugs JDyn stops too.",
+        "+occbin/+ppf/state_importance_sampling.m"),
+    ("ppf-diagnostics-never-stop", "OccBin's particle filter with `options_.occbin.filter.particle.diagnostics.status`: the particles are not switched off once the data determine the state, and the next period stops. With replicate_dynare_bugs JDyn stops too.",
+        "+occbin/+ppf/engine.m"),
+    ("ppf-no-state-uncertainty-stops", "OccBin's particle filter stops when the state of the period before is known exactly (qmc_sequence: \"First input (dimension) has to be a positive integer\"). With replicate_dynare_bugs JDyn stops too.",
+        "+occbin/+ppf/state_importance_sampling.m, qmc_scrambled.m"),
+    ("ppf-first-period-update", "OccBin's particle filter with `options_.occbin.likelihood.first_period_occbin_update` above 1 stops with \"'StateVector' undefined\"; the filter can start from the mean and variance of that period. With replicate_dynare_bugs JDyn stops too.",
+        "kalman/likelihood/missing_observations_kalman_filter.m"),
+    ("dsmh-no-subsample", "`posterior_sampling_method = 'dsmh'` with bayesian_irf, moments_varendo, or a smoother or forecast over fewer draws than particles stops with \"'pdraws' undefined\". With replicate_dynare_bugs JDyn stops too.",
+        "estimation/get_posterior_subsample.m, posterior_analysis.m"),
+    ("hssmc-posterior-function-stops", "`posterior_function` after `hssmc` or `dsmh` stops: it looks for Metropolis-Hastings files. With replicate_dynare_bugs JDyn stops too.",
+        "estimation/execute_prior_posterior_function.m"),
+    ("slice-modes-rotated-initial-states", "The slice sampler with several modes and `draw_init_state_with_rotated_slice` stops: the call that draws the initial states moves along the differences between the modes. With replicate_dynare_bugs JDyn stops too.",
+        "estimation/slice_sampler.m, rotated_slice_sampler.m"),
 ]
 
 """
@@ -1060,7 +1129,7 @@ function dynare_bugs_markdown()
                     "- **Switch**: `replicate_dynare_bugs=true` reproduces Dynare; `false` (the default) corrects it.\n")
     end
     println(io, "### Where Dynare 7.2 stops and JDyn runs\n")
-    println(io, "Dynare 7.2 stops with an error on these valid inputs. JDyn runs them, with either setting of `replicate_dynare_bugs`.\n")
+    println(io, "Dynare 7.2 stops with an error on these valid inputs. JDyn runs them, with either setting of `replicate_dynare_bugs` where the table says nothing else.\n")
     println(io, "| Id | What Dynare does | Where |\n|---|---|---|")
     for (id, what, files) in DYNARE_STOPS
         println(io, "| `$id` | $what | $files |")

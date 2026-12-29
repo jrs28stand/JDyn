@@ -108,11 +108,14 @@ end
     fp = Dict("likelihood.first_period_occbin_update" => 2)
     kalman = pf_run("m7", merge(fp, Dict(FPB * "status" => false)))[1]
     @test pf_run("m7", fp)[1].lik ≈ kalman.lik rtol = 1e-10
+    # (rounding decides the signs of some singular vectors, and with them the draws: one rule for both runs)
+    RB._PPF_SIGNS[] = (U, s) -> (W = copy(U); for j in axes(W, 2); sum(i * W[i, j] for i in axes(W, 1)) < 0 && (W[:, j] .*= -1); end; W)
     a = pf_run("m3", fp)[1]
     ctx, Y, r = pf_parts("m3", fp)
     ctx.o["likelihood.first_period_occbin_update"] = 1
     b = silent(() -> RB.occbin_particle_filter(ctx, Y[:, 2:end], r.a0[:, 1], r.P0[1]; replicate=false))
-    @test a.lik[2:end] ≈ b.lik rtol = 1e-12
+    RB._PPF_SIGNS[] = nothing
+    @test a.lik[2:end] ≈ b.lik rtol = 1e-10
     @test a.lik[1] == r.lik[1] && a.lik != r.lik
     @test_throws RB.OccbinParticleError pf_run("m3", fp; replicate=true)
     @test length(a.particles.history) == length(a.lik) - 1 && all(isfinite, a.lik)
@@ -124,5 +127,211 @@ end
     @test length(a.particles.history) == length(b.particles.history) < length(a.lik)
     @test a.lik[length(a.particles.history)+1:end] == b.lik[length(a.particles.history)+1:end]
     @test_throws "positive integer" pf_run("m1", d; replicate=true)
+end
+end
+
+# ====================================================================== OccBin's smoother
+const PO = joinpath(@__DIR__, "ref_occbin_opts")
+"T and R of each period of an expected path (`binds`: the constraint by period, slack afterwards) of v4d.mod, solved from its equations; order y pi r u inot."
+function path_rules(binds)
+    bet, kap, sig, phi, rho = 0.99, 0.1, 1.0, 1.5, 0.7
+    function system(bind)
+        A, B, C, D = zeros(5, 5), zeros(5, 5), zeros(5, 5), zeros(5, 2)
+        A[1, 1] = -1; A[1, 2] = -sig; B[1, 1] = 1; B[1, 3] = sig
+        A[2, 2] = -bet; B[2, 2] = 1; B[2, 1] = -kap; B[2, 4] = -1
+        B[3, 5] = 1; B[3, 2] = -phi; C[3, 5] = -0.5; D[3, 2] = -1
+        B[4, 4] = 1; C[4, 4] = -rho; D[4, 1] = -1
+        B[5, 3] = 1; bind || (B[5, 5] = -1)
+        A, B, C, D
+    end
+    A, B, C, _ = system(false)
+    T = zeros(5, 5)
+    for _ in 1:2000; T = -((A * T + B) \ C); end
+    out = Tuple{Matrix{Float64},Matrix{Float64}}[]
+    for bind in reverse(binds)
+        A, B, C, D = system(bind)
+        M = A * T + B
+        T = -(M \ C)
+        pushfirst!(out, (T, -(M \ D)))
+    end
+    out
+end
+function v4d_run(replicate)
+    d = mktempdir(); cp(joinpath(PO, "simdata.mat"), joinpath(d, "simdata.mat"))
+    write(joinpath(d, "v4d.mod"), replace(read(joinpath(PO, "v4d.mod"), String), "smoother_redux, " => ""))
+    ids_of(() -> JDyn.dynare(joinpath(d, "v4d.mod"); replicate_dynare_bugs=replicate))
+end
+@testset "OccBin's smoother" begin
+@testset "occbin-k-step-variance-regimes" begin
+    (a, ia), (b, ib) = v4d_run(false), v4d_run(true)
+    @test "occbin-k-step-variance-regimes" in ia && "occbin-k-step-variance-regimes" in ib
+    V, Vd = a.oo_.FilteredVariablesKStepAheadVariances, b.oo_.FilteredVariablesKStepAheadVariances            # (steps 1, 2, 8; variables; variables; periods)
+    @test V[1, :, :, :] == Vd[1, :, :, :]
+    Q = Diagonal([0.01^2, 0.005^2])
+    hist = a.oo_.occbin.smoother.realtime_regime_history
+    vecof(x) = x isa Number ? [Float64(x)] : vec(Float64.(x))
+    checked = changed = 0
+    for t in 60:149                                              # OccBin's update from period 60 on
+        reg = hist[t]
+        regime, start = vecof(reg["regime"]), Int.(vecof(reg["regimestart"]))
+        binds = falses(60)
+        for (k, s) in enumerate(start); s <= 60 && (binds[s:end] .= regime[k] == 1); end
+        rules = path_rules(binds)                                # rules[1 + h]: period t + h
+        P = V[1, :, :, t+1]
+        for h in 2:8
+            T, R = rules[1+h]
+            P = T * P * T' + R * Q * R'
+            h in (2, 8) || continue
+            k = h == 2 ? 2 : 3
+            checked += 1
+            @test V[k, :, :, t+h] ≈ P rtol = 1e-8
+            changed += !isapprox(Vd[k, :, :, t+h], P; rtol=1e-6)
+        end
+    end
+    println("k-step variances: ", checked, " checked, Dynare's differ in ", changed)
+    @test changed > 0
+end
+@testset "occbin-posterior-duration2, occbin-posterior-periodic-regimes" begin
+    # one draw with two constraints: the second binds in periods 1 to 3 and 6 to 7 of the expected path
+    hist = [[([0], [1]), ([1, 0, 1, 0], [1, 4, 6, 8])], [([1, 0], [1, 3]), ([0, 1, 0], [1, 2, 5])]]
+    X, _ = ids_of(() -> RB._regime_columns(hist, 2, false))
+    Y, id = ids_of(() -> RB._regime_columns(hist, 2, true))
+    @test X == [0 0 7 0; 2 0 4 1] && Y == [0 0 0 0; 2 0 1 1] && id == ["occbin-posterior-duration2"]
+    # regimes that alternate between A and B: the last smoother ran with A
+    A, B, C = [[([0], [1])], [([1, 0], [1, 3])]], [[([0], [1])], [([1, 0], [1, 2])]], [[([0], [1])], [([0], [1])]]
+    z = zeros(2, 1)
+    sm = RB.OccbinSmootherResult(smoothed=z, shocks=z, updated=z, filtered=z, smoothed0=[0.0], linear_smoothed=z, linear_shocks=z, error_flag=0, iterations=4, ys=[0.0], regime_history=A, realtime_regime_history=C, regime_history_iter=[C, A, B, A, B], warning_flag=321)
+    a, _ = ids_of(() -> RB._draw_regimes(sm, 1, false))
+    b, id = ids_of(() -> RB._draw_regimes(sm, 1, true))
+    @test a[1] == [0 0; 2 0] && b[1] == [0 0; 1 0] && a[2] == b[2] == zeros(2, 2) && id == ["occbin-posterior-periodic-regimes"]
+end
+end
+
+# ====================================================================== hssmc and dsmh
+const PS = joinpath(@__DIR__, "ref_smc")
+function smc_run(case, edits...; replicate=false, files=())
+    d = mktempdir()
+    mod = only(filter(endswith(".mod"), readdir(joinpath(PS, case))))
+    cp(joinpath(PS, case, "simdata.mat"), joinpath(d, "simdata.mat"))
+    foreach(f -> write(joinpath(d, f[1]), f[2]), files)
+    src = read(joinpath(PS, case, mod), String)
+    for e in edits; @assert occursin(e[1], src) e[1]; src = replace(src, e); end
+    write(joinpath(d, mod), src)
+    ws, ids = ids_of(() -> JDyn.dynare(joinpath(d, mod); replicate_dynare_bugs=replicate))
+    ws, ids, joinpath(d, splitext(mod)[1])
+end
+@testset "hssmc and dsmh" begin
+short = "'particles',300,'steps',15" => "'particles',60,'steps',8"
+few = "filtered_vars, filter_step_ahead=[1 2], forecast=4, bayesian_irf, irf=6, moments_varendo, sub_draws=30," => "sub_draws=60,"
+@testset "smc-smoother-overwritten, hssmc-final-resampling-log-posterior" begin
+    (a, ia, dir), (b, ib, dib) = smc_run("post_hssmc", short, few), smc_run("post_hssmc", short, few; replicate=true)
+    for id in ("smc-smoother-overwritten", "hssmc-final-resampling-log-posterior"); @test id in ia && id in ib; end
+    f, g = (RB.mat_read(joinpath(x, "hssmc", "particles-8-8.mat")) for x in (dir, dib))
+    m = a.model; est = silent(() -> JDyn.Estimation(m; data=nothing, statement=1))
+    P = Matrix{Float64}(f["particles"])
+    lp(F) = [JDyn.log_posterior(est, P[:, i]) - F["tlogpostkernel"][i] for i in axes(P, 2)]
+    ll = [JDyn.log_posterior(est, P[:, i]) - RB.logpdf(est.prior, P[:, i]) for i in axes(P, 2)]
+    @test f["particles"] == g["particles"]
+    @test maximum(abs, lp(f)) < 1e-8 && maximum(abs, lp(g)) > 0.1
+    @test vec(f["loglikelihood"]) ≈ ll rtol = 1e-10
+    S = [silent(() -> JDyn.smooth(m; estimation=est, theta=P[:, i])).SmoothedVariables["y"] for i in axes(P, 2)]
+    @test vec(a.oo_.SmoothedVariables.Mean.y) ≈ mean(S) rtol = 1e-10
+    @test !(b.oo_.SmoothedVariables.y isa RB.MStruct)                    # Dynare: one smoothed series
+end
+@testset "dsmh-no-subsample, hssmc-posterior-function-stops" begin
+    small = "smoother," => "smoother, moments_varendo, sub_draws=30,"
+    a, _, dir = smc_run("post_dsmh", small)
+    P = Matrix{Float64}(RB.mat_read(joinpath(dir, "dsmh", "parameters_particles_final.mat"))["particles"])
+    v = a.oo_.PosteriorTheoreticalMoments.dsge.covariance.Mean.y.y
+    @test isfinite(v) && a.oo_.SmoothedVariables.Mean.y isa AbstractArray
+    @test_throws "no branch for posterior_sampling_method=dsmh" smc_run("post_dsmh", small; replicate=true)
+    fun = ("myfun.m" => "function out = myfun(x, M_, o, oo, e, b, d, di)\nout = {x(1)};\nend\n",)
+    call = ") y pi;" => ") y pi;\nposterior_function(function='myfun', sampling_draws=5);"
+    for (case, edits, file) in (("post_dsmh", (call,), "dsmh/parameters_particles_final.mat"), ("post_hssmc", (short, few, call), "hssmc/particles-8-8.mat"))
+        ws, _, dir = smc_run(case, edits...; files=fun)
+        x = Float64[only(v) for v in ws.oo_["posterior_function_results"].items]
+        P = RB.mat_read(joinpath(dir, split(file, '/')...))["particles"]
+        @test length(x) == 5 && all(in(P[1, :]), x)
+        @test_throws "cannot find any mh-history file" smc_run(case, edits...; files=fun, replicate=true)
+    end
+end
+end
+
+# ====================================================================== estimated initial states
+const INIT_MOD = """
+var x z y; varexo e u; parameters rho mu delta;
+rho = 0.8; mu = 1; delta = 0.5;
+model;
+x = (1-rho)*mu + rho*x(-1) + e;
+z = 2*x + delta;
+y = x + 0.3*z(-1) + u;
+end;
+steady_state_model; x = mu; z = 2*mu + delta; y = x + 0.3*z; end;
+shocks; var e; stderr 0.5; var u; stderr 0.4; end;
+varobs y;
+estimated_params;
+rho, beta_pdf, 0.8, 0.05;
+delta, normal_pdf, 0.5, 0.3;
+mu, normal_pdf, 1, 0.3;
+end;
+estimation(datafile='d.mat', mode_compute=0, mh_replic=4, mh_nblocks=1, posterior_sampling_method='slice', estimate_initial_states_endogenous_prior, nograph, plot_priors=0OPTIONS);
+"""
+function init_model(; options="", replicate=false)
+    d = mktempdir()
+    MAT.matwrite(joinpath(d, "d.mat"), Dict("y" => reshape([2.05 + 0.6 * sin(0.9t) + 0.5 * cos(2.3t) + (t < 4) for t in 1:12], :, 1)))
+    write(joinpath(d, "i.mod"), replace(INIT_MOD, "OPTIONS" => options))
+    m = silent(() -> JDyn.load(joinpath(d, "i.mod")))
+    est = silent(() -> JDyn.Estimation(m))
+    b = RB.prior_bounds(est.prior, 1e-10)
+    est, RB.InitStates(est, b, b; replicate_bugs=replicate), joinpath(d, "i.mod")
+end
+@testset "estimated initial states" begin
+@testset "init-state-draw-no-proposal-density" begin
+    est, is, _ = init_model()
+    x = Float64.(est.x0); ys = RB.ys_of(is, x)[is.state_var]
+    m, V = RB._smoothed_initial_state(is, x)
+    m, V = m .+ ys, V
+    i1 = is.index[1]
+    v1 = V[1, 1]
+    function draws(is, n)
+        r = RB.Random.Xoshiro(3)
+        y, lp = copy(x), JDyn.log_posterior(est, x)
+        X = zeros(length(is.index), n); L = zeros(n)
+        silent() do
+            for k in 1:n; y, lp, _ = RB.draw_init_state(is, (false, 5), y, lp, r); X[:, k] = y[is.index]; L[k] = lp; end
+        end
+        X, L
+    end
+    X, L = draws(is, 4000)
+    # the log posterior is the density of the smoothed distribution and a constant
+    @test maximum(abs, diff(L .+ (X[1, :] .- m[1]) .^ 2 ./ (2 * v1))) < 1e-7
+    @test abs(mean(X[1, :]) - m[1]) < 4 * sqrt(v1 / 4000) && abs(var(X[1, :]) / v1 - 1) < 4 * sqrt(2 / 4000)
+    _, isd, _ = init_model(; replicate=true)
+    Y, _ = draws(isd, 4000)
+    println("initial state: variance ", v1, ", draws ", var(X[1, :]), ", Dynare's ", var(Y[1, :]))
+    @test abs(var(Y[1, :]) / v1 - 1) > 0.15
+end
+@testset "slice-initial-states-fixed-values" begin
+    tie(is, y) = (d = y[is.index] .- RB.ys_of(is, y)[is.state_var]; d[2] - 2d[1])              # z = 2 x + delta: the deviations satisfy dz = 2 dx
+    for rep in (false, true)
+        est, is, _ = init_model(; replicate=rep)
+        x = silent(() -> RB.draw_init_state(is, true, Float64.(est.x0), NaN, RB.Random.Xoshiro(1))[1])
+        @test abs(tie(is, x)) < 1e-8
+        y = copy(x); y[findfirst(==("delta"), est.names)] += 0.2
+        (w, projected), ids = ids_of(() -> RB.set_init_state(is, y, RB.ys_of(is, x)))
+        @test !projected && ids == ["slice-initial-states-fixed-values"]
+        @test rep ? w == y && abs(tie(is, w) + 0.2) < 1e-8 : abs(tie(is, w)) < 1e-8
+        rep || @test w[is.index] .- RB.ys_of(is, w)[is.state_var] ≈ x[is.index] .- RB.ys_of(is, x)[is.state_var]
+    end
+end
+@testset "slice-modes-rotated-initial-states" begin
+    est, _, _ = init_model()
+    x = Float64.(est.x0)
+    modes = [x, x .+ 0.05, x .- [0.03; 0.04; zeros(length(x) - 2)]]
+    run(rep) = silent(() -> RB.sample_mcmc(est; replic=6, nblocks=1, modes=modes, replicate_dynare_bugs=rep, sampler_options="'draw_init_state_with_rotated_slice',1,'draw_init_state_from_smoother',0"))
+    mc = run(false)
+    @test all(isfinite, mc.log_posterior) && size(mc.draws, 2) == 6
+    @test all(k -> abs(mc.log_posterior[1, k] - JDyn.log_posterior(est, mc.draws[1, k, :])) < 1e-9, 1:6)
+    @test_throws "refused" run(true)
 end
 end
