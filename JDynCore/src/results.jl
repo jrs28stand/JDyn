@@ -1288,17 +1288,24 @@ function _occbin_simulation(m::Model, O::MStruct)
 end
 
 """
-occbin.setup.m: the options it copies into `options_.occbin` (the simulation's; the filters read theirs from the statements, src/occbin_filter.jl), and the
+occbin.setup.m: the options it copies into `options_.occbin` (the simulation's, and those of the particle filter and the importance sampling, which Dynare forgets,
+`ppf-setup-not-copied`; the filters read theirs from the statements, src/occbin_filter.jl), and the
 shocks of the `shocks(surprise)` blocks executed so far. Without such a block SHOCKS stays as it was; a block after the last occbin_setup has no effect.
 """
 function _occbin_setup_statement!(ws, st)
     m = ws.model
     for (k, v) in get_or(st, "options", Dict{String,Any}())
-        startswith(String(k), "simul.") || continue
-        if String(k) in _OCC_SETUP_COPIED
-            _setpath!(ws.options_, "occbin." * String(k), _option_value("occbin." * String(k), v))
-        else
-            warn_once(m, "occbin_setup: Dynare 7.2's occbin.setup does not copy the option $(replace(String(k), "." => "_"; count=1)): without effect (give it to occbin_solver)")
+        k = String(k)
+        p = split(k, '.')
+        lines = _field_at(m.matlab_options, ["occbin"; p[1:end-1]])
+        line = lines isa MStruct && haskey(lines, p[end])         # a line `options_.occbin.<k> = ...;` before the statement, which replaces it
+        line || startswith(k, "simul.") || _occ_setup_forgotten(k) || continue
+        if _occ_setup_copies(m, k)
+            line && delete!(lines, String(p[end]))
+            _setpath!(ws.options_, "occbin." * k, _option_value("occbin." * k, v))
+        elseif startswith(k, "simul.") || _occ_setup_forgotten(k)
+            warn_once(m, "occbin_setup: Dynare 7.2's occbin.setup does not copy the option $(replace(k, "." => "_"; count=1)): without effect (" *
+                         (startswith(k, "simul.") ? "give it to occbin_solver)" : "write options_.occbin.$k = value;)"))
         end
     end
     if any(b -> get(b, "surprise", false) == true, get(m.options, "shock_paths", Any[]))

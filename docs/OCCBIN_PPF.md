@@ -8,14 +8,14 @@ Dynare 7.2 has a piecewise-linear particle filter for models with occasionally b
 
 - **To estimate a model with one constraint and measurement error on every observed series:** JDyn's own (`obc_filter = 'particle'`). It estimates the model's likelihood without bias.
 - **To reproduce a Dynare run, or without measurement error:** ppf.
-- **For speed, or two constraints:** the piecewise Kalman filter (the default), or the ensemble filter ([OBC_ENKF.md](OBC_ENKF.md)).
+- **For speed:** the piecewise Kalman filter (the default), or the ensemble filter ([OBC_ENKF.md](OBC_ENKF.md)).
 
 | | Dynare's ppf | JDyn's own |
 |---|---|---|
 | What it estimates | An approximation, also with infinitely many particles | The model's likelihood, without bias |
 | Density of the data given a particle | The whole normal density of one regime | Both sides of the bound, each cut off at the bound |
 | Bound far away | The Kalman filter exactly, without noise | The Kalman filter plus simulation noise |
-| Constraints | One; two only with `pkf_init = false` | One |
+| Constraints | One or two | One |
 | Measurement error | Not needed | Needed on every observed series |
 | Order | 1 | 1 or 2 |
 | Smoother | The piecewise Kalman filter's | None |
@@ -47,7 +47,8 @@ From Julia: `Estimation(m; data=data, occbin=Dict("filter.particle.status" => tr
 `occbin_filter(est, theta).particles` then lists for every period both likelihood terms (`pkf`, `ppf`, as minus the log density), the effective sample, the number of rounds and the
 regimes of the particles; `use_pkf` says where the piecewise Kalman filter's distribution was kept.
 
-**`occbin_setup(particle_filtering, ...)` does nothing**, in Dynare and here: `occbin.setup` does not copy these options. JDyn warns and names the options.
+`occbin_setup(particle_filtering, filter_particle_number_of_particles=127);` does the same. In Dynare it does nothing, because `occbin.setup` does not copy these options
+(bug `ppf-setup-not-copied`). Files with this statement ran the piecewise Kalman filter before 29 December 2026.
 
 `cli.evaluate.posterior_kernel(x)`, `evaluate_posterior_kernel(...)` and `evaluate_likelihood(...)` in MATLAB lines give the kernel or the likelihood with the options as they stand.
 
@@ -104,19 +105,28 @@ JDyn uses Octave's random numbers here in both modes.
 
 One evaluation with 511 particles and 24 periods takes 0.08 s.
 
-**One condition.** The draws depend on the signs of singular vectors. If a state variable has no variance, rounding decides the sign. The numbers above use the signs of the Octave run. With other signs the
+**One condition.** The draws depend on the signs of singular vectors. If a state variable has no variance, rounding decides the sign. The numbers above, with `replicate_dynare_bugs`, use the signs of the Octave run. With other signs the
 result moves as with another seed. Expect the same between two computers that both run Dynare.
 
-## Behaviour of Dynare that looks wrong
+## Where JDyn differs from Dynare 7.2
 
-JDyn does as Dynare in both modes: there is no ruling yet. The names are pydyn's.
+Corrected by default, Dynare's numbers with `replicate_dynare_bugs` (one warning a run):
 
-| Name | Dynare |
+| Id | Dynare |
 |---|---|
-| `ppf_updated_state_is_a_mean` | After the update a particle holds the mean of the state given the data; what the data leave open about the period's shocks is dropped. Effect on the log likelihood in pydyn's study: 0.14 to 0.27 (root mean square), none while the bound is not in play |
-| `ppf_harmonic_mean_jacobian` | When the slice sampler is used, the period's -2 log likelihood is too low by the log determinant of the state's covariance matrix |
-| `ppf_setup_not_copied` | `occbin_setup(particle_filtering, ...)` has no effect |
-| `ppf_two_constraints_stop` | Stops with two constraints unless `pkf_init = false` |
-| `ppf_redraw_keeps_weights` | A particle drawn again after a failed update keeps the weight terms of the first draw |
-| `ppf_diagnostics_never_stop`, `ppf_no_state_uncertainty_stops` | With `diagnostics.status` the run stops once the data determine the state |
-| `ppf_first_period_update` | Stops with `likelihood.first_period_occbin_update` above 1 |
+| `ppf-updated-state-is-a-mean` | After the update a particle holds the mean of the state given the data; what the data leave open about the period's shocks is dropped. JDyn draws the state. Effect on the log likelihood in pydyn's study: 0.14 to 0.27 (root mean square), none while the bound is not in play |
+| `ppf-harmonic-mean-jacobian` | When the slice sampler is used, the period's log likelihood is wrong by half the log determinant of the state's covariance matrix (9 log points in the test) |
+| `ppf-redraw-keeps-weights` | A particle drawn again after a failed update keeps the weight terms of the first draw |
+| `ppf-setup-not-copied` | `occbin_setup(particle_filtering, ...)` has no effect |
+
+Dynare stops, JDyn runs (and stops too with `replicate_dynare_bugs`):
+
+| Id | Situation |
+|---|---|
+| `ppf-two-constraints-stop` | Two constraints, unless `pkf_init = false` |
+| `ppf-diagnostics-never-stop` | `diagnostics.status` once the data determine the state: JDyn then switches the particles off, as without the diagnostics |
+| `ppf-no-state-uncertainty-stops` | The state of the period before is known exactly |
+| `ppf-first-period-update` | `likelihood.first_period_occbin_update` above 1: the filter starts from that period's mean and variance |
+
+The test whether the particles agree with the Kalman filter's distribution still uses the means, as in Dynare: with draws it would fail by chance in four periods out of ten even
+where the two are the same.

@@ -124,8 +124,7 @@ end
     @test occursin("mode_compute", slice("'maximize',1"))
     @test occursin("with modes", slice("'mode_files','modes2.mat','draw_init_state_with_rotated_slice',1,'draw_init_state_from_smoother',0"))
     @test occursin("Unable to find file", oerr(() -> redirect_stdout(() -> orun("mc", "mc"), devnull)))
-    het = ["smoother_redux," => "smoother_redux, heteroskedastic_filter,", "varobs y pi;" => "heteroskedastic_shocks;\nvar e_u; periods 10:20; scales 3;\nend;\nvarobs y pi;"]
-    @test occursin("heteroskedastic_filter", oerr(() -> orun("redux", "lme"; edit=het)))
+    @test occursin("filter_decomposition", oerr(() -> orun("redux", "lme"; edit="smoother_redux," => "smoother_redux, filter_decomposition,")))
     bad = ["options_.initialize_estimated_parameters_with_the_prior_mode=1;" => "options_.analytic_Hessian='sandwich';", "mode_compute=4" => "analytic_derivation,mode_compute=4"]
     @test occursin("analytic_Hessian must be one of", oerr(() -> orun("n_priormode", "n_priormode"; edit=bad)))
     @test OJC.classify_option_field("cmaes.Resume")[1] === :refused

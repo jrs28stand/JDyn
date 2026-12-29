@@ -93,6 +93,14 @@ magnify that. The default mode uses Julia's own linear algebra: it ends at the s
 decide the place. Numerical standard errors are only as good as their step: the AFVRR files set `se_tolx = 1e-10`, with which the standard errors move visibly between any two
 computations. Prefer the default step (1e-5) or `analytic_standard_errors`.
 
+`options_.mom_standard_errors_method` (JDyn's and pydyn's own, a line before the statement; GMM and SMM, not in Octave mode):
+
+- `'check'`, the default: Dynare's numbers, with a warning when `se_tolx` is so small that rounding error moves a standard error by more than 5 per cent. It costs 8
+  evaluations of the moments, and does not see a step that is too large.
+- `'adaptive'`: steps relative to each parameter, chosen from the numbers (8 evaluations a parameter), and linear algebra that loses fewer digits. `se_tolx` and
+  `analytic_standard_errors` are then not used. It warns when the result still moves with the error of the derivatives. Against numbers with 50 digits the error is below 1e-5.
+- `'off'`: Dynare's numbers, no check.
+
 ## Speed
 
 Seconds for whole files in the default mode, the second run in one session, on a machine that was busy with other work (compare the two ports, not single digits).
@@ -132,6 +140,7 @@ Corrected by default, reproduced with `replicate_dynare_bugs=true`; each warns o
 | `pruned-order3-autocovariances` | the theoretical autocovariances at order 3 leave out one term (the variances are right) |
 | `mom-order-3-stops` | `order=3` or `k_order_solver` stops |
 | `mom-analytic-standard-errors-stop` | `analytic_standard_errors` stops when the steady state file changes estimated parameters |
+| `mom-analytic-se-steady-state-parameters` | `analytic_standard_errors` and `analytic_jacobian` take a parameter as fixed that the steady state sets from estimated ones: wrong standard errors without a message. JDyn takes the derivatives of the model numerically there |
 | `mom-irf-file-other-folder` | an `irf_matching_file` in another folder stops the run after the estimation |
 | `mom-prior-restrictions-file` | `<fname>_prior_restrictions.m` is not used, and under Octave its presence breaks the saving of the results |
 | `mom-linear-higher-order-stops` | GMM and SMM at order 2 or 3 stop on a linear model; JDyn uses order 1 and says so |

@@ -83,7 +83,12 @@ These work as lines `options_.occbin.x = ...;` in the .mod file and as `occbin=D
 
 - **`heteroskedastic_filter`** works in the likelihood and in the smoother. Before, JDyn ignored it with OccBin without a word: results of such runs change.
 - **The smoother** takes `observation_trends`, `filter_step_ahead`, `filter_covariance`, `smoothed_state_uncertainty`, `smoother_redux` and the diffuse filter.
+  The variances of forecasts two and more periods ahead use each period's expected regime; Dynare takes the shocks' effects from the first of them (bug
+  `occbin-k-step-variance-regimes`). With `heteroskedastic_filter` the shock variances of period t+1 hold for the whole horizon of a forecast made in t, as in Dynare: later changes of
+  the variances are not used. With `smoother_redux` Dynare leaves the variances of variables that are neither states nor observed at zero (bug `smoother-redux-zero-variances`).
 - **After MCMC**, `smoother` gives the posterior distributions of all this and of the regimes (`oo_.Smoother.Occbin_Regime`, `Occbin_Realtime_Regime`: `duration` and `start`).
+  With two constraints Dynare's `duration2` is a start (bug `occbin-posterior-duration2`), and where the smoother's regimes alternate it stores others than those of the smoothed series
+  (bug `occbin-posterior-periodic-regimes`).
   With `smoothed_state_uncertainty` the initial state is drawn anew for each draw, as in Dynare. When the smoother fails from it, the mean is tried
   (Dynare forgets the steady state there: bug `occbin-mean-retry-without-steady-state`). `bayesian_irf` and `moments_varendo` stop, as in Dynare; `forecast` after MCMC is not there yet.
 - **The inversion filter** has no k-step forecasts and no covariances: these options are switched off with a warning.

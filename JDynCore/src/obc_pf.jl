@@ -973,6 +973,7 @@ draws_burnin(d::_StartDraws, t, nx) = draws_burnin(d.draws, t, nx) .+ d.S[t+1]' 
 
 # longest spell at the bound and largest number of spells in the proposal of the start; components with a smaller share are left out
 const _START_SPELLS, _START_COUNT, _START_SMALL = 60, 8, 0.002
+const _START_ZERO = 750.0                    # exp(-750) is zero
 const _START_PAIRS = (1, 2, 3, 4, 6, 8, 12, 16, 24, 32)
 
 """
@@ -1123,11 +1124,20 @@ function _opf_guided_start(trans::NewsTransition, draws::SFDraws, Y::Matrix{Floa
     end
     # is the bound's effect at the best point the one of this spell?
     if K > 1
-        Xn, _, failed = sf_step(trans, X, U; threads=threads)
-        orow = (trans.blocks - 2) * n
-        for (i, q) in enumerate(models)
-            d = (q.M === nothing ? Xn[orow.+r, i] : q.M * Xn[orow.+vcat(r, sv), i]) .- bounds[i]
-            ev[i] = failed[i] || !all(isfinite, d) ? -Inf : ev[i] - 0.5 * dot(d, Symmetric(Vs[i]) \ d)
+        fit_, ev = ev, fill(-Inf, K)
+        asked, least = falses(K), maximum(fit_) - _START_ZERO
+        while true                                                # a penalty only lowers `ev`: rules this far below the best have a share of exactly zero. Not solved:
+            ask = [i for i in 1:K if !asked[i] && fit_[i] >= least]      # with the bound far out of reach their points are extreme and need the integer programme
+            isempty(ask) && break
+            Xn, _, failed = sf_step(trans, X[:, ask], U[:, ask]; threads=threads)
+            orow = (trans.blocks - 2) * n
+            for (c, i) in enumerate(ask)
+                M = models[i].M
+                d = (M === nothing ? Xn[orow.+r, c] : M * Xn[orow.+vcat(r, sv), c]) .- bounds[i]
+                ev[i] = failed[c] || !all(isfinite, d) ? -Inf : fit_[i] - 0.5 * dot(d, Symmetric(Vs[i]) \ d)
+                asked[i] = true
+            end
+            least = maximum(ev) - _START_ZERO
         end
         any(isfinite, ev) || (ev[1] = 0.0)
     end

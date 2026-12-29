@@ -52,8 +52,8 @@ function kitagawa(weights::AbstractVector, noise::Real, m::Union{Nothing,Integer
 end
 
 """
-The bounds of the posterior for hssmc and dsmh: the priors' support, since the bounds of the estimated_params block hold for the mode search only. Dynare hands
-hssmc.m and dsmh.m the `bounds` of the mode search (its bug `smc-estimated-params-bounds`), which truncates the posterior.
+The bounds of the posterior for hssmc, dsmh and dime_mcmc: the priors' support, since the bounds of the estimated_params block hold for the mode search only. Dynare hands
+hssmc.m, dsmh.m and dime.m the `bounds` of the mode search (its bug `smc-estimated-params-bounds`), which truncates the posterior.
 """
 function _smc_bounds(est::Estimation)
     lb, ub = prior_bounds(est.prior, est.options["prior_trunc"])
@@ -150,7 +150,7 @@ function _hssmc_cov_chol(P::Matrix{Float64}, weights::Vector{Float64}, ex::Bool)
     Matrix(cholesky(Symmetric(R)).L)
 end
 
-function _hssmc(est::Estimation, opts, seed, kind, initial, verbose)
+function _hssmc(est::Estimation, opts, seed, kind, initial, verbose; replicate::Bool=_est_flag(get(est.options, "replicate_dynare_bugs", false)) || _model_replicate_bugs(est.model))
     N, steps = Int(opts["particles"]), Int(opts["steps"])
     lb, ub, tempered, r = _smc_setup(est, kind, seed, N, _smc_bounds(est))
     npar = est.n
@@ -205,6 +205,8 @@ function _hssmc(est::Estimation, opts, seed, kind, initial, verbose)
         if i == steps && !resampled
             k = kitagawa(weights, rand(r))
             P = P[k, :]
+            # Dynare leaves the log posterior and the log likelihood in the old order: they belong to other particles
+            isequal(ll[k], ll) || dynare_bug("hssmc-final-resampling-log-posterior", replicate) || ((ll, tlp) = (ll[k], tlp[k]))
         end
         st = Dict{Symbol,Any}(:particles => copy(P), :log_posterior => copy(tlp), :log_likelihood => copy(ll))
         resampled || (st[:weights] = copy(weights))

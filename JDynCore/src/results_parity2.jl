@@ -62,6 +62,9 @@ function _p2_occbin_setup(I, a, nout)
             v = _getpath(given, key, nothing)
             v === nothing || _setpath!(O, "occbin." * key, deepcopy(v))
         end
+        for (key, v) in _flat_options(given)
+            _occ_setup_forgotten(key) && _occ_setup_copies(ws.model, key) && _setpath!(O, "occbin." * key, deepcopy(v))
+        end
     end
     if any(b -> get(b, "surprise", false) == true, get(ws.model.options, "shock_paths", Any[]))
         sh, pos = surprise_shocks(ws.model)

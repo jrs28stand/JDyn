@@ -99,6 +99,10 @@ const _OCC_SETUP_COPIED = Set(["simul.periods", "simul.curb_retrench", "simul.ma
     "smoother.debug", "smoother.periodic_solution", "smoother.inversion_filter", "likelihood.periods", "likelihood.curb_retrench",
     "likelihood.maxit", "likelihood.check_ahead_periods", "likelihood.periodic_solution", "likelihood.max_number_of_iterations",
     "filter.use_relaxation", "likelihood.inversion_filter"])
+"The options of Dynare's OccBin particle filter and of the importance sampling, which occbin.setup.m should copy too (`ppf-setup-not-copied`)."
+_occ_setup_forgotten(k::AbstractString) = startswith(k, "filter.particle.") || k == "filter.init_periods_using_particles" || startswith(k, "posterior_importance_sampling.")
+"Whether `occbin_setup` puts the option `k` into `options_.occbin`: those that Dynare copies and, corrected, those it forgets."
+_occ_setup_copies(m::Model, k::AbstractString) = k in _OCC_SETUP_COPIED || (_occ_setup_forgotten(k) && !dynare_bug("ppf-setup-not-copied", _model_replicate_bugs(m)))
 
 """
 `filter.periodic_solution_state` (JDyn's and pydyn's own option), the filtered state and the next prediction of a period whose regime search cycled: "dynare"
@@ -206,8 +210,8 @@ end
     occbin_filter_options(m::Model, overrides=nothing; what="OccBin filtering") -> Dict{String,Any}
 
 OccBin likelihood, filter and smoother options as Dynare 7.2 has them in `options_.occbin` after the .mod file's
-statements: `set_default_options.m`, then for each `occbin_setup` in order the options `occbin.setup` copies (the
-others have no effect in Dynare 7.2 and are reported once with a warning), the `simul_*` options of
+statements: `set_default_options.m`, then for each `occbin_setup` in order the options `occbin.setup` copies (and those of the
+particle filter, `ppf-setup-not-copied`; the others have no effect in Dynare 7.2 and are reported once with a warning), the `simul_*` options of
 `occbin_solver` and the `options_.occbin.x = ...` lines. `overrides` (keys `"likelihood_maxit"` or `"likelihood.maxit"`) are applied last; options Dynare acts
 on but JDyn does not implement (`solver.solve_algo`) raise.
 """
@@ -220,8 +224,8 @@ function occbin_filter_options(m::Model, overrides=nothing; what="OccBin filteri
         for (k, v) in get_or(st, "options", Dict{String,Any}())
             if kind == "occbin_solver"
                 startswith(k, "simul.") && (o[k] = _occ_convert(k, v))
-            elseif k in _OCC_SETUP_COPIED
-                o[k] = _occ_convert(k, v)
+            elseif _occ_setup_copies(m, k)
+                haskey(OCCBIN_FILTER_DEFAULTS, k) && (o[k] = _occ_convert(k, v))
             elseif k in ("likelihood.piecewise_kalman_filter", "smoother.piecewise_kalman_filter")
                 push!(dropped, k)                 # not copied by occbin.setup either
             elseif !startswith(k, "simul.")
@@ -865,7 +869,8 @@ Base.@kwdef mutable struct _PKFUpdate
     C::Union{Nothing,Tuple{Vector{Float64},Vector{Float64}}} = nothing
     etahat::Union{Nothing,Vector{Float64}} = nothing
     alphahat::Union{Nothing,Matrix{Float64}} = nothing
-    Pk::Union{Nothing,Vector{Matrix{Float64}}} = nothing     # smoother with nk > 1: the covariances of the predictions 1 to nk periods ahead
+    Pk::Union{Nothing,Vector{Matrix{Float64}}} = nothing     # smoother with nk > 1: the covariances of the predictions 1 to nk periods ahead, and
+    Pk_dynare::Union{Nothing,Vector{Matrix{Float64}}} = nothing      # Dynare's where they differ (`occbin-k-step-variance-regimes`)
     cycled::Bool = false                           # the regime search cycled (and filter.periodic_solution went on)
 end
 
@@ -973,13 +978,20 @@ function _algo(ctx::_PKFContext, step::_Step; regimes0=nothing, guess_regime::Bo
     P_t = up.P_upd
     QQn = R2n * ctx.Qs[ctx.q3] * R2n'
     P_next = T2n * P_t * T2n' + QQn
-    Pk = nk > 1 ? [P_next] : nothing                         # k steps ahead: the regimes' transitions, the shocks of period t + 1 throughout (as Dynare)
+    # k steps ahead: each period's own regime, with the variances of period t + 1's shocks (as Dynare). Dynare takes R of period t + 1 for all of them
+    Pk = nk > 1 ? [P_next] : nothing
+    Pd = nk > 1 ? [P_next] : nothing
+    differ = false
     for j in 2:nk
-        Tj = _rule(ctx, out.ss[j+1])[1]
-        push!(Pk, Tj * Pk[end] * Tj' + QQn)
+        Tj, Rj, _ = _rule(ctx, out.ss[j+1])
+        QQj = Rj * ctx.Qs[ctx.q3] * Rj'
+        push!(Pd, Tj * Pd[end] * Tj' + QQn)
+        push!(Pk, Tj * Pk[end] * Tj' + QQj)
+        differ = differ || maximum(abs, QQj - QQn; init=0.0) > 1e-12 * maximum(abs, QQn; init=0.0)
     end
     _PKFUpdate(error_flag=error_flag, lik=lik, regimes=regs[1:3], a=a, a1=up.a1, P=(P_t, P_next), P1_2=up.P1_2, v2=up.v2,
-               Fi2=up.Fi2, Ki2=up.Ki2, T=(T1, T2n), R=(R1, R2n), C=(C1, C2n), etahat=up.etahat2, alphahat=up.alphahat, Pk=Pk, cycled=is_periodic)
+               Fi2=up.Fi2, Ki2=up.Ki2, T=(T1, T2n), R=(R1, R2n), C=(C1, C2n), etahat=up.etahat2, alphahat=up.alphahat, Pk=differ ? Pk : Pd, Pk_dynare=differ ? Pd : nothing,
+               cycled=is_periodic)
 end
 
 """
@@ -1467,7 +1479,7 @@ likelihood) or the forward loop of missing_DiffuseKalmanSmootherH3_Z.m with OccB
 function _pkf_forward(ctx::_PKFContext, Y::AbstractMatrix, a::AbstractVector, P::AbstractMatrix; data_index=nothing, presample::Int=0,
                       univariate::Bool=false, regimes_init=nothing, first_period_occbin_update=nothing, check_inf::Bool=true,
                       base_value=nothing, lik_init::Integer=1, Harvey_scale_factor::Real=10.0, riccati_tol::Real=1e-6, no_more_missing::Integer=1,
-                      want_PK::Bool=false, diffuse=nothing, after_update=nothing)
+                      want_PK::Bool=false, diffuse=nothing, after_update=nothing, replicate::Bool=_model_replicate_bugs(ctx.ob.model))
     o = ctx.o
     Z, H = ctx.Z, ctx.H
     pp, last = size(Y)
@@ -1633,7 +1645,8 @@ function _pkf_forward(ctx::_PKFContext, Y::AbstractMatrix, a::AbstractVector, P:
                 for j in 1:nk; aKk[j, :, t+j] = res.a[:, 1+j]; end
                 if PKk !== nothing
                     PKk[1, :, :, t+1] = res.P[2]
-                    for j in 2:nk; PKk[j, :, :, t+j] = res.Pk[j]; end
+                    Pk = nk > 1 && res.Pk_dynare !== nothing && dynare_bug("occbin-k-step-variance-regimes", replicate) ? res.Pk_dynare : res.Pk
+                    for j in 2:nk; PKk[j, :, :, t+j] = Pk[j]; end
                 end
             end
             vv[di, t] = res.v2[di]
@@ -2072,7 +2085,7 @@ function occbin_smoother(ob::Occbin, Y::AbstractMatrix, Q::AbstractMatrix, H::Ab
     sim = _occ_sim(o, "smoother")
     P_out = PK = nothing
     # 2. real-time smoother
-    rt = _pkf_forward(ctx, Y, a_init, P_init; data_index=data_index, univariate=true, check_inf=false, first_period_occbin_update=fpou_s, want_PK=want_PK,
+    rt = _pkf_forward(ctx, Y, a_init, P_init; data_index=data_index, univariate=true, check_inf=false, first_period_occbin_update=fpou_s, want_PK=want_PK, replicate=replicate,
                       regimes_init=_init_regimes(o, "smoother", ctx.k, replicate),
                       diffuse=ldf)                                                 # (the diffuse periods ignore the constraints)
     rt_ok = rt.error_code == 0

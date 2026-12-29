@@ -289,6 +289,10 @@ function method_of_moments!(ws::DynareWorkspace; mom_method, plots=nothing, disp
     honoured = GRAMMAR_OPTIONS["method_of_moments"]
     for (k0, v) in options
         k = String(k0)
+        if k == "mom_standard_errors_method"
+            ws.options_[k] = String(v)
+            continue
+        end
         if haskey(_MOM_CHOICES, k)
             haskey(_MOM_CHOICES[k], String(v)) || throw(ArgumentError("method_of_moments: $k=$v (one of $(join(keys(_MOM_CHOICES[k]), ", ")))"))
             f = _MOM_CHOICES[k][String(v)]
@@ -407,6 +411,8 @@ function _mom_run!(ws::DynareWorkspace, o::MStruct; rng=nothing)
         post = _mom_struct!(mom, "posterior")
         post["optimization"] = MStruct(["mode" => e, "Variance" => e, "log_density" => e])
     end
+    k = "mom_standard_errors_method"                                     # JDyn's own field, from options_
+    haskey(ws.options_, k) && (o[k] = ws.options_[k])
     R.ws = DynareWorkspace(m, ws.M_, o, mom, ws.vars, ws.state)          # options_mom_ and oo_.mom stand in for options_ and oo_
     given = R.graph_format !== nothing                                   # otherwise JDyn's own default for the figures; Dynare's eps goes back into options_mom_
     given ? (o["graph_format"] = R.graph_format) : delete!(o, "graph_format")
@@ -512,6 +518,7 @@ function _mom_setup!(R::MomRun, method, oomom::MStruct)
         P.lyapunov = _pruned_options(; qz_criterium=_mom_num(o["qz_criterium"]), lyapunov_complex_threshold=_mom_num(o["lyapunov_complex_threshold"]),
                                      lyapunov_doubling_tol=_mom_num(o["lyapunov_doubling_tol"]), schur_vec_tol=_mom_num(o["schur_vec_tol"]))
         gmm = method == "GMM"
+        P.standard_errors_method = _mom_se_method(ws.options_)
         P.analytic_standard_errors, P.analytic_jacobian = gmm && _mom_true(mm["analytic_standard_errors"]), gmm && _mom_true(mm["analytic_jacobian"])
         P.filter = Dict{String,Any}("hp_filter" => _mom_num(o["hp_filter"]), "one_sided_hp_filter" => _mom_num(o["one_sided_hp_filter"]), "bandpass" => _mom_true(bp["indicator"]),
                                     "bandpass_K" => haskey(bp, "K") ? Int(_mom_num(bp["K"])) : 12, "passband" => haskey(bp, "passband") ? Tuple(_mom_vec(bp["passband"])) : (6.0, 32.0))
@@ -644,6 +651,17 @@ function _mom_transform!(R::MomRun)
 end
 
 # ---------------------------------------------------------------------------------------------------- after the options
+"""
+`options_.mom_standard_errors_method` (JDyn's own, for GMM and SMM outside Octave mode): "check" (the default: Dynare's standard errors, and a warning where rounding
+makes the numerical derivatives unreliable), "adaptive" (`_mom_adaptive_standard_errors`) or "off" (Dynare's, no check).
+"""
+function _mom_se_method(O::MStruct)
+    v = _getpath(O, "mom_standard_errors_method", nothing)
+    v === nothing || (v isa AbstractArray && isempty(v)) ? (return "check") : nothing
+    v isa AbstractString && lowercase(v) in ("check", "adaptive", "off", "") || _mom_stop("options_.mom_standard_errors_method must be 'check', 'adaptive' or 'off'")
+    isempty(v) ? "off" : lowercase(v)
+end
+
 "`check_steady_state_changes_parameters` and the steady state at the initial parameters (oo_.steady_state)"
 function _mom_steady!(R::MomRun, host_oo::MStruct)
     est, P, m = R.est, R.P, R.ws.model
@@ -662,11 +680,23 @@ function _mom_steady!(R::MomRun, host_oo::MStruct)
     host_oo["steady_state"] = _col(ys)
     host_oo["exo_steady_state"] = _col(xs)
     k = Int[i for (_, i, _) in est.groups.p]
-    changed = Int[]
+    changed, derived = Int[], Int[]
     if !isempty(k)
         p2 = copy(p0); p2[k] = p2[k] .* 1.01
         q2 = try steady_state(m; params=copy(p2))[2] catch e; e isa SteadyStateError || rethrow(); nothing end
         changed = Int[i for i in k if p1[i] != p0[i] || (q2 !== nothing && q2[i] != p2[i])]
+        # the parameters that the steady state sets from the estimated ones: Dynare looks at the estimated ones only
+        if P.method == :GMM && (P.analytic_standard_errors || P.analytic_jacobian)
+            for q in Any[q2, isempty(changed) && any(iszero, p0[k]) ? (p3 = copy(p0); p3[k] .+= 1e-3; try steady_state(m; params=p3)[2] catch e; e isa SteadyStateError || rethrow(); nothing end) : nothing]
+                q === nothing || union!(derived, Int[i for i in setdiff(eachindex(p0), k) if !isequal(q[i], p1[i])])
+            end
+        end
+    end
+    if isempty(changed) && !isempty(derived) && !dynare_bug("mom-analytic-se-steady-state-parameters", R.replicate)
+        _mom_log(R, "\nThe steady state sets $(join(m.param_names[derived], ", ")) from the estimated parameters: for the analytical derivatives of the moments, the derivatives of\n" *
+                    "the dynamic model and of the steady state will be computed numerically. Option 'analytic_derivation_mode' reset to -2.")
+        R.o["analytic_derivation_mode"] = -2.0
+        P.analytic_derivation_mode = -2
     end
     if !isempty(changed)
         _mom_log(R, "\nThe steady state file internally changed the values of the following estimated parameters:\n$(join(m.param_names[changed], ", "))\n" *
