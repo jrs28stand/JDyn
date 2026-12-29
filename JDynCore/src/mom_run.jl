@@ -411,6 +411,8 @@ function _mom_run!(ws::DynareWorkspace, o::MStruct; rng=nothing)
         post = _mom_struct!(mom, "posterior")
         post["optimization"] = MStruct(["mode" => e, "Variance" => e, "log_density" => e])
     end
+    k = "mom_standard_errors_method"                                     # JDyn's own field, from options_
+    haskey(ws.options_, k) && (o[k] = ws.options_[k])
     R.ws = DynareWorkspace(m, ws.M_, o, mom, ws.vars, ws.state)          # options_mom_ and oo_.mom stand in for options_ and oo_
     given = R.graph_format !== nothing                                   # otherwise JDyn's own default for the figures; Dynare's eps goes back into options_mom_
     given ? (o["graph_format"] = R.graph_format) : delete!(o, "graph_format")
