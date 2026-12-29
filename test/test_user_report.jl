@@ -15,7 +15,7 @@ quiet(f) = with_logger(f, NullLogger())
     end
     @test !any(endswith(".jdynlock"), readdir(d))
     e = try; steady_state(quiet(() -> JDyn.load(joinpath(d, "nested.mod")))); ""; catch err; sprint(showerror, err); end
-    @test occursin("nested inside another", e) && occursin("_steadystate.jl", e)
+    @test occursin("nested function f uses the variable del", e) && occursin("_steadystate.jl", e)
 end
 
 @testset "lock of a model folder" begin
