@@ -232,6 +232,11 @@ function _online(est::Estimation, opts, r, verbose::Bool)
     _online_run!(s, Y, X, Xp, xparam, weights, r, delta, tries, second, po.resampling_threshold, q, copy(est.names), verbose)
 end
 
+const _COLLAPSED = "the particles have collapsed to (almost) one point. Use more particles, or another sampler; docs/ONLINE.md, \"When the particles collapse\""
+"Stops when the cloud of a parameter has shrunk to a millionth of its spread at the start: no sample tells that much, a few particles have taken all the weight."
+_online_collapsed(sigma, first_sd::Vector{Float64}, t::Int) =
+    all(k -> sqrt(sigma[k, k]) > 1e-6 * first_sd[k], eachindex(first_sd)) || throw(EstimationError("online: in period $t " * _COLLAPSED))
+
 function _online_run!(s::OnlineSolver, Y::Matrix{Float64}, X::Matrix{Float64}, Xp::Union{Nothing,Matrix{Float64}}, xparam::Matrix{Float64},
                       weights::Vector{Float64}, r, delta::Float64, tries::Int, second::Bool, threshold::Float64, q::Int, names, verbose::Bool)
     npar, N = size(xparam)
@@ -246,7 +251,7 @@ function _online_run!(s::OnlineSolver, Y::Matrix{Float64}, X::Matrix{Float64}, X
     cst = _gexp(_glgamma(2.0) - _glgamma(1.5))
     mean_t, med_t, std_t, lo_t, up_t = (zeros(npar, T) for _ in 1:5)
     history = Matrix{Float64}[]
-    chol_sigma = zeros(npar, npar)
+    chol_sigma, first_sd = zeros(npar, npar), zeros(npar)
     update, frozen = true, 0
     noshock = zeros(q)
     tau, wt = zeros(N), zeros(N)
@@ -260,8 +265,10 @@ function _online_run!(s::OnlineSolver, Y::Matrix{Float64}, X::Matrix{Float64}, X
         temp = xparam .- m_bar
         if update
             sigma = _omul(weights' .* temp, temp; tb=true)
-            chol_sigma = _online_chol(b2 .* sigma, "the covariance of the parameter particles: in period $t the particles have collapsed to (almost) one point. Use more particles, " *
-                                      "or another sampler; docs/ONLINE.md, \"When the particles collapse\"")
+            chol_sigma = _online_chol(b2 .* sigma, "the covariance of the parameter particles: in period $t " * _COLLAPSED)
+            # rounding often lets a cloud of one point through chol: its standard deviations would be reported as 1e-14
+            t == 1 && (first_sd = sqrt.(diag(sigma)))
+            rep || _online_collapsed(sigma, first_sd, t)
         end
         fore = (1 - a) .* m_bar .+ a .* xparam
         for i in 1:N                                                       # prediction without shocks
@@ -331,6 +338,7 @@ function _online_run!(s::OnlineSolver, Y::Matrix{Float64}, X::Matrix{Float64}, X
             t == T && (param = xparam[:, _online_kitagawa(weights, rand(r))])
         end
         push!(history, copy(xparam))
+        rep || t < T || _online_collapsed(Diagonal(std_t[:, t] .^ 2), first_sd, t)
         if verbose
             @info "Subsample with the first $t observations"
             for k in 1:npar

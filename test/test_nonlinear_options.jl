@@ -148,13 +148,14 @@ end
     th = NOTH["linear"]
     data = JDyn.load_data(joinpath(NOREF, "linear.csv"), ["c", "y"])
     g = 0.004 .* (1:NOT)
-    est(m, Y; kw...) = nosay(() -> JDyn.Estimation(m; data=Y, posterior_sampling_method="online", posterior_sampler_options="'particles',60", kw...))
+    # (12 periods: the measurement errors are small, and over the whole sample even 1500 particles collapse)
+    est(m, Y; N=400, kw...) = nosay(() -> JDyn.Estimation(m; data=Y, nobs=12, posterior_sampling_method="online", posterior_sampler_options="'particles',$N", kw...))
     # the trend is removed
     a = est(nomodel("linear"; edit=[NOHET => "", "g*rho" => "g"]), data .+ g)
     b = est(nomodel("linear"; edit=[NOHET => "", NOTREND => ""]), data)
     @test JDyn.sample_smc(a).particles ≈ JDyn.sample_smc(b).particles atol = 1e-9
     # variances changed in all periods and expected: the model with these variances
-    kw = (order=2, nonlinear_filter_initialization=3, initial_state_prior_std=1e-4, nobs=12)
+    kw = (order=2, nonlinear_filter_initialization=3, initial_state_prior_std=1e-4)
     G = JDyn.load_data(joinpath(NOREF, "growth.csv"), ["c", "y"])
     het = nomodel("growth"; edit=[NOTREND => "", NOHET => "heteroskedastic_shocks; var e; periods 1:$NOT; scales 8; end;\n"])
     p(ex) = JDyn.sample_smc(est(het, G; heteroskedastic_filter=true, heteroskedastic_expectations=ex, kw...)).particles
@@ -162,8 +163,8 @@ end
     @test p("permanent") ≈ JDyn.sample_smc(c).particles atol = 1e-9
     @test !isapprox(p("permanent"), p("normal"); atol=1e-9)
     # the first cloud is weighted by the endogenous prior
-    e = est(nomodel("linear"; edit=[NOHET => "", NOTREND => ""]), data; endogenous_prior=true)
-    @test JDyn.sample_smc(e).particles != JDyn.sample_smc(b).particles
+    d, e = (est(nomodel("linear"; edit=[NOHET => "", NOTREND => ""]), data; N=1500, endogenous_prior=x) for x in (false, true))
+    @test JDyn.sample_smc(e).particles != JDyn.sample_smc(d).particles
 end
 
 @testset "messages, refusals, replicate_dynare_bugs" begin

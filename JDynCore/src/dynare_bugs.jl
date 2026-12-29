@@ -1002,7 +1002,7 @@ const DYNARE_BUGS = DynareBug[
         "test/test_rulings_29dec_c.jl: in a model whose rules at order 2 are exact with and without pruning, both give the same posterior means, and Dynare's differ; pydyn's particles in Octave mode. Jacob's ruling, 29 December 2026."),
     DynareBug("online-resampling-threshold", "Online sampler: the variance of the parameter step is frozen",
         "online_auxiliary_filter.m stops computing the variance of the Liu and West kernel once the effective number of particles is below options_.particle.resampling.threshold times the number of periods. Liu and West (2001) compute it in every period: with a frozen variance the cloud of parameters settles at that variance and not at the posterior's.",
-        "never freezes it. Nothing then keeps a cloud open that has collapsed: such a run stops with advice (docs/ONLINE.md).",
+        "never freezes it. Nothing then keeps a cloud open that has collapsed: a run whose particles are down to a millionth of their first spread stops with advice (docs/ONLINE.md).",
         "estimation/online/online_auxiliary_filter.m (`variance_update`)",
         "test/test_rulings_29dec_c.jl: pydyn's particles in Octave mode; the variance is computed in every period, or no longer. Jacob's ruling, 29 December 2026."),
     DynareBug("online-student-weights", "Online sampler: wrong Student weights in the first stage",

@@ -1940,7 +1940,7 @@ Where Dynare 7.2 has what looks like a bug, JDyn gives the corrected result by d
 ### `online-resampling-threshold`: Online sampler: the variance of the parameter step is frozen
 
 - **Dynare 7.2** (estimation/online/online_auxiliary_filter.m (`variance_update`)): online_auxiliary_filter.m stops computing the variance of the Liu and West kernel once the effective number of particles is below options_.particle.resampling.threshold times the number of periods. Liu and West (2001) compute it in every period: with a frozen variance the cloud of parameters settles at that variance and not at the posterior's.
-- **JDyn by default**: never freezes it. Nothing then keeps a cloud open that has collapsed: such a run stops with advice (docs/ONLINE.md).
+- **JDyn by default**: never freezes it. Nothing then keeps a cloud open that has collapsed: a run whose particles are down to a millionth of their first spread stops with advice (docs/ONLINE.md).
 - **Evidence**: test/test_rulings_29dec_c.jl: pydyn's particles in Octave mode; the variance is computed in every period, or no longer. Jacob's ruling, 29 December 2026.
 - **Switch**: `replicate_dynare_bugs=true` reproduces Dynare; `false` (the default) corrects it.
 

@@ -226,18 +226,21 @@ end
     # pydyn's corrected particles in Octave mode (4b9a7012), whose own evidence is an independent Liu and West filter
     ref = joinpath(@__DIR__, "ref_smc", "online_corrected.txt")
     lines = split.(readlines(ref)); P(name) = reduce(hcat, [parse.(Float64, l[2:end]) for l in lines if l[1] == name])'
-    once = ",'second_resampling',1" => ""
-    for (case, edits, name, also) in (("online_l1", (), "l1", String[]), ("online_l3", (once,), "l3", ["online-pruning-states-stuck"]))
+    eight(order) = ("order=$order," => "order=$order, nobs=8,", "'particles',120" => "'particles',200")     # (with all 30 periods 120 particles collapse)
+    for (case, edits, name, also) in (("online_l1", (eight(1)..., "sub_draws=120" => "sub_draws=200"), "l1", String[]),
+                                      ("online_l3", (eight(2)..., ",'second_resampling',1" => ""), "l3", ["online-pruning-states-stuck"]))
         _, ids, dir = run_c(case, edits...; octave=true)
-        @test sort(ids) == sort(vcat(["online-resampling-threshold", "online-student-weights"], also))
+        @test sort(setdiff(ids, ["online-resampling-threshold"])) == sort(vcat(["online-student-weights"], also))
         a = RC.mat_read(joinpath(dir, "online", "parameters_particles_final.mat"))["param"]
         @test a ≈ P(name) rtol = 1e-9
         @test sort(run_c(case; octave=true, replicate=true)[2]) == sort(vcat(["online-resampling-threshold", "online-student-weights"], also))
     end
     for rep in (false, true)                                                         # the variance of the parameter step is frozen, or never
-        r = silentc(() -> JDyn.sample_smc(est_c("online_l1"; replicate=rep); sampler_options="'particles',120"))
-        @test (r.frozen_at > 0) == rep
+        r, ids = ids_c(() -> JDyn.sample_smc(est_c("online_l1"; replicate=rep, nobs=15); sampler_options="'particles',1000"))
+        @test (r.frozen_at > 0) == rep && "online-resampling-threshold" in ids
     end
+    # 120 particles: a few take all the weight, and rounding hides it from chol
+    @test_throws "particles have collapsed" run_c("online_l1"; octave=true)
 end
 
 @testset "online: percentiles, figure, collapsed particles" begin
@@ -258,7 +261,7 @@ end
         @test nr * nc >= n && (nr * floor(Int, sqrt(n)) < n || nc == floor(Int, sqrt(n)))
     end
     three = "stderr u, 0.3, uniform_pdf, , , 0.05, 1;\n" => ""
-    ws, ids, dir = run_c("online_l1", three, "nograph, " => ""; plots=true)
+    ws, ids, dir = run_c("online_l1", three, "nograph, " => "", "order=1," => "order=1, nobs=8,", "'particles',120" => "'particles',300", "sub_draws=120" => "sub_draws=300"; plots=true)
     @test "online-subplot-grid" in ids && any(startswith("l1_param_traj1"), readdir(joinpath(dir, "online")))
     @test_throws "grid" run_c("online_l1", three; replicate=true)                      # Dynare draws this figure with nograph too
     # particles that are all the same: advice, not a bare error of chol
