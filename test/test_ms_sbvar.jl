@@ -46,7 +46,7 @@ end
         core._ms_restrict!(c, [(1, 2, 0), (3, 2, 0)])
         @test c.targets == [[1, 3], [1, 2, 3], [1, 3]]
         text = core._ms_markov_file([core.MsChain([2.5, 2.5], Int[], :all, nothing)], 2, 4)
-        @test occursin("1.5000000000000002", text) || occursin("1.5000000000000000", text)
+        @test occursin("1.4999999999999998", text)                    # 0.6 / (1 - 0.6)
         @test occursin("//== Controlling states variables for variance ==//\n1 \n1 \n", text)
         @test_throws Exception core._ms_restrict!(core.MsChain([2.0, 2.0], :all, :all, nothing), [(1, 2, 0.5)])
     end

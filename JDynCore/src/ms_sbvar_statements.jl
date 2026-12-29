@@ -68,6 +68,7 @@ end
 "One statement of the toolbox where it stands."
 function _ms_statement!(ws, kind, st, rng)
     opts = get_or(st, "options", Dict{String,Any}())
+    _ms_globals!(ws)
     kind == "markov_switching" && return _ms_run_lines(ws, _ms_markov_lines(opts))
     kind == "svar" && return _ms_run_lines(ws, _ms_svar_lines(opts))
     kind == "svar_identification" && return _ms_run_lines(ws, _ms_identification_lines(st, String.(ws.model.endo_names)))
@@ -110,6 +111,7 @@ end
 "The workspace of a call from MATLAB lines, with the `options_` the call is given."
 function _ms_ws(I, optarg)
     ws = _bv_ws(I)
+    _ms_globals!(ws)
     if optarg isa MStruct
         for k in keys(optarg)
             (k == "ms" || k == "datafile") || continue

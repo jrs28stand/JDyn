@@ -55,6 +55,23 @@ end
 _ms_put!(ws, name, v) = _setpath!(ws.options_, "ms." * name, v)
 _ms_say(ws, x...) = _optb(ws, "noprint", false) || println(x...)
 
+# the fields of options_.ms that default_option_values.m sets before it calls initialize_ms_sbvar_options
+const _MS_GLOBALS = Pair{String,Any}["vlistlog" => nothing, "restriction_fname" => 0.0, "cross_restrictions" => 0.0, "contemp_reduced_form" => 0.0,
+    "real_pseudo_forecast" => 0.0, "dummy_obs" => 0.0, "ncsk" => 0.0, "indxgforhat" => 1.0, "indxgimfhat" => 1.0, "indxestima" => 1.0,
+    "indxgdls" => 1.0, "cms" => 0.0, "ncms" => 0.0, "eq_cms" => 1.0, "banact" => 1.0, "log_var" => nothing, "Qi" => nothing, "Ri" => nothing,
+    "lower_cholesky" => 0.0, "upper_cholesky" => 0.0, "constants_exclusion" => 0.0]
+
+"Put Dynare's global defaults (default_option_values.m, with `initialize_ms_sbvar_options`) into options_.ms where nothing has been set."
+function _ms_globals!(ws)
+    _ms_opt(ws, "file_tag") === nothing && _ms_put!(ws, "file_tag", ws.model.name)
+    for (k, v) in _MS_GLOBALS
+        _ms_opt(ws, k) === nothing && _ms_put!(ws, k, v === nothing ? zeros(0, 0) : v)
+    end
+    for (k, v) in _MS_DEFAULTS
+        _ms_opt(ws, k) === nothing && _ms_put!(ws, k, v isa Vector{Float64} ? _row(v) : v)
+    end
+end
+
 "`options_ = initialize_ms_sbvar_options(M_, options_)`."
 function _ms_initialize!(ws)
     _ms_put!(ws, "file_tag", ws.model.name)
@@ -663,7 +680,7 @@ function _ms_logs(ws, names)
     v = v isa AbstractString ? (isempty(v) ? String[] : [v]) : v isa Cell ? String.(vec(v.items)) : String[]
     bad = [x for x in v if !(x in names)]
     isempty(bad) || _ms_err("The following symbols are not endogenous variables: " * join(bad, " "))
-    sort!([findfirst(==(x), names) for x in v])
+    sort!(Int[findfirst(==(x), names) for x in v])
 end
 
 _ms_show(ws, name, M) = _ms_say(ws, "$name =\n\n" * join((join(_ms_fmt("%13.5g", v) for v in view(M, i, :)) for i in axes(M, 1)), "\n") * "\n")
