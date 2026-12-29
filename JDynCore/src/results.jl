@@ -1556,6 +1556,11 @@ function _run_in_place_!(ws, st, nss, shocks, rng)
         Base.invokelatest(_prior_posterior_function!, ws, st)
         return
     end
+    if kind in _MS_STATEMENTS                            # Markov-switching SBVARs (src/ms_sbvar_statements.jl)
+        _model_to_M!(ws)
+        Base.invokelatest(_ms_statement!, ws, kind, st, rng)
+        return
+    end
     kind in ("plot_shock_decomposition", "initial_condition_decomposition") && _reset_decomposition_options!(ws, kind)
     _apply_options!(ws.options_, st)
     if kind == "occbin_constraints"                   # the driver: oo_.dr = set_state_space(oo_.dr, M_)

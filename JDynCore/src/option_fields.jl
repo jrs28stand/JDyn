@@ -24,7 +24,17 @@ const _OPTION_PARENTS = let s = Set{String}()
 end
 
 "Toolboxes whose commands JDyn refuses: their settings need no message."
-_toolbox_field(path) = first(split(path, '.')) in ("ms", "heterogeneity")
+_toolbox_field(path) = first(split(path, '.')) == "heterogeneity" || path == "ms"
+
+"""
+The fields of options_.ms that the MS-SBVAR commands read or that Dynare's statements write (src/ms_sbvar.jl): the options of the grammar
+and the fields set on the way.
+"""
+const _MS_FIELDS = Set{String}([[String(k[4:end]) for (st, ks) in GRAMMAR_OPTIONS if st in ("sbvar", "ms_sbvar_estimation",
+    "ms_sbvar_simulation", "ms_sbvar_compute_mdd", "ms_sbvar_compute_probabilities", "ms_sbvar_irf", "ms_sbvar_forecast",
+    "ms_sbvar_variance_decomposition", "markov_switching") for k in ks if startswith(k, "ms.")];
+    "mh_file"; "free_param_file"; "drop"; "file_tag"; "ms_chain"; "Qi"; "Ri"; "upper_cholesky"; "lower_cholesky"; "constants_exclusion";
+    "restriction_fname"; "VAR_parameters_file"; "vlistlog"; "indxgforhat"])
 
 # Read by JDyn and not in Dynare's list (JDyn's own settings, and fields Dynare creates on the way).
 const _JDYN_FIELDS = Set(["replicate_dynare_bugs", "occbin.forecast.SHOCKS0", "occbin.forecast.frcst_regimes", "lmmcp.TolFun",
@@ -130,6 +140,11 @@ const UNREAD_OPTION_FIELDS = Dict{String,Tuple{Symbol,String}}(String(f) => (c, 
 "What becomes of `options_.<path> = value;`: `nothing` when JDyn acts on it, else `(class, reason)` (`:unknown`: nobody knows the field)."
 function classify_option_field(path::AbstractString)
     haskey(UNREAD_OPTION_FIELDS, path) && return UNREAD_OPTION_FIELDS[path]
+    if startswith(path, "ms.")
+        f = String(split(path, '.')[2])
+        f == "free_parameters" && return (:refused, "no code of Dynare 7.2 reads it")
+        return f in _MS_FIELDS ? nothing : (:unknown, "neither Dynare 7.2 nor JDyn knows this field")
+    end
     path == "opt_gsa.identification" && return nothing             # identification reads it (run.m l.186)
     startswith(path, "opt_gsa.") && return (:noeffect, "the sensitivity command puts its own options there (as Dynare's run.m)")
     (path in DYNARE_OPTION_FIELDS || path in _OPTION_PARENTS || path in _JDYN_FIELDS || _toolbox_field(path) ||

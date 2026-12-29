@@ -1,14 +1,4 @@
 {
  "_comment": "JDyn's scope: Dynare features JDyn has decided not to implement (for now). Format and rules: pydyn-rl docs/ACCEPTANCE.md rule 6. A listed test that JDyn refuses is `excluded`; one it runs is compared normally and flagged.",
- "entries": [
-  {
-   "feature": "Markov-switching SBVAR and DSGE (ms-sbvar toolbox: svar_identification, markov_switching, ms_estimation, ms_simulation, ms_compute_mdd, ms_irf, ms_forecast, ms_variance_decomposition; the ms-sbvar files: the preprocessor writes no Julia output; ms-dsge: JDyn refuses the markov_switching statement)",
-   "reason": "toolbox not ported (yet)",
-   "ids": [
-    "ms-sbvar/*",
-    "ms-dsge/test_ms_dsge"
-   ],
-   "expect": "no Julia output from the preprocessor|markov_switching"
-  }
- ]
+ "entries": []
 }

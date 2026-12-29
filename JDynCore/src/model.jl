@@ -113,6 +113,9 @@ function _run_preprocessor(modfile::AbstractString; preprocessor=nothing, output
             # use_dll only says how Dynare compiles the model under MATLAB: drop it and preprocess again
             _preprocess_without_use_dll(exe, modfile, name, args, extra_args)
         else
+            occursin("bad_variant_access", msg) && occursin(r"\bmarkov_switching\b[^;]*\bduration\s*=\s*\[", _blank_comments_strings(read(modfile, String))) &&
+                error("the preprocessor of Dynare 7.2 crashes on markov_switching(duration = [vector]) (std::bad_variant_access). Give one " *
+                      "number and set the others in MATLAB lines after the statement: options_.ms.ms_chain(1).regime(2).duration = 4;")
             error("preprocessor failed:\n$msg")
         end
     end
@@ -120,6 +123,7 @@ function _run_preprocessor(modfile::AbstractString; preprocessor=nothing, output
     isfile(joinpath(jd, "modfile.json")) || error("no JSON output in $jd")
     _surprise_overwrite_sidecar(exe, modfile, extra_args, jd)
     _bvar_sidecar(exe, modfile, extra_args, jd)
+    _svar_sidecar(exe, modfile, extra_args, jd)
     _semi_prepare(exe, modfile, extra_args, jd)       # src/pac.jl: MATLAB-mode output for var_model / pac_model / ... (a no-op otherwise)
     octave_exact() ? _octave_m_prepare(exe, modfile, extra_args, jd) : rm(joinpath(dirname(jd), "octave_m"); recursive=true, force=true)
     # the MATLAB-output model files are made later when a Dynare checkpoint needs Octave's complex evaluation (src/octave_mode.jl)
@@ -850,6 +854,39 @@ function _bvar_sidecar(exe, modfile, extra_args, jd)
     nothing
 end
 
+"""
+The JSON of `svar_identification` leaves out the lags of the restrictions: the lines that Dynare's driver has for the block are taken from
+the preprocessor's MATLAB output (of the macro-expanded file, in a scratch folder) into `svar_identification.txt` next to modfile.json.
+"""
+function _svar_sidecar(exe, modfile, extra_args, jd)
+    sidecar = joinpath(jd, "svar_identification.txt")
+    rm(sidecar; force=true)
+    text = read(modfile, String)
+    (occursin("svar_identification", text) || occursin("@#include", text)) || return
+    tmp = mktempdir()
+    try
+        expanded = joinpath(tmp, "expanded.mod")
+        quiet(cmd) = run(pipeline(ignorestatus(cmd); stdout=IOBuffer(), stderr=IOBuffer()))
+        proc = quiet(Cmd(`$exe $(basename(modfile)) savemacro=$expanded onlymacro $extra_args`; dir=dirname(modfile)))
+        (proc.exitcode == 0 && isfile(expanded) && occursin("svar_identification", read(expanded, String))) || return
+        quiet(Cmd(`$exe expanded.mod $(_args_after_macros(extra_args, modfile, tmp))`; dir=tmp))
+        driver = joinpath(tmp, "+expanded", "driver.m")
+        isfile(driver) || return
+        lines = split(read(driver, String), '\n')
+        at = findfirst(l -> startswith(l, "% SVAR IDENTIFICATION"), lines)
+        at === nothing && return
+        block = String[]
+        for l in lines[at+2:end]
+            occursin(r"^options_\.ms\.(?:upper_cholesky|lower_cholesky|constants_exclusion|Qi|Ri|nlags)\b", l) || break
+            push!(block, rstrip(l))
+        end
+        isempty(block) || write(sidecar, join(block, "\n"))
+    finally
+        rm(tmp; recursive=true, force=true)
+    end
+    nothing
+end
+
 "Read modfile.json, repairing the invalid JSON the 7.2 preprocessor writes for a few statements."
 function _read_modfile_json(path)
     raw = _read_modfile_json_text(path)
@@ -862,6 +899,13 @@ function _read_modfile_json(path)
         for (a, st) in zip(args, blocks)
             st["nlags"] = parse(Int, a[2])
             a[1] == "bvar_irf" && (st["identification"] = String(a[3]))
+        end
+    end
+    side = joinpath(dirname(path), "svar_identification.txt")
+    if isfile(side)
+        lines = String.(split(read(side, String), '\n'))
+        for st in get_or(raw, "statements", [])
+            get(st, "statementName", "") == "svar_identification" && (st["driver_lines"] = lines)
         end
     end
     side = joinpath(dirname(path), "surprise_overwrite.txt")
@@ -910,6 +954,8 @@ function _read_modfile_json_text(path)
     text = replace(text, r"([:\[,]\s*)0+(\d+)(?=\s*[,\]}])" => s"\1\2")
     # a bare Inf inside a numeric option (sensitivity(threshold_redform = [0 Inf])). Not with `allownan`: it reads every whole number of the file as a Float64
     text = replace(text, r"([:\[,]\s*)(-?)Inf(?=\s*[,\]}])" => s"\1\"\2__Inf__\"")
+    # the restrictions of markov_switching, repeated as an object without a name after the options: }, {{...}, {...}}}
+    text = replace(text, r"(\"statementName\": \"markov_switching\", \"options\": \{[^{}]*\}), \{\{.*\}\}\}" => s"\1}")
     _json_inf(JSON.parse(text; dicttype=Dict{String,Any}))
 end
 _json_inf(x) = x == "__Inf__" ? Inf : x == "-__Inf__" ? -Inf : x
@@ -1275,12 +1321,13 @@ _accumulate_options!(m::Model, o) = (m.options["options_"] = merge(get(m.options
 
 """
 Statements of Dynare toolboxes that JDyn does not port, by the preprocessor's statement kind: (name in the .mod file, toolbox).
-Reaching one is an error (the MATLAB-code counterparts are in `TOOLBOX_CALLS`, src/matlab/session.jl).
+Reaching one is an error None at present.
 """
-const TOOLBOX_STATEMENTS = Dict{String,Tuple{String,String}}(
-    (k => (k, "Markov-switching (MS-DSGE / MS-SBVAR) toolbox") for k in
-     ("markov_switching", "svar", "svar_identification", "svar_global_identification_check", "sbvar", "ms_sbvar_estimation", "ms_sbvar_simulation", "ms_sbvar_compute_mdd", "ms_sbvar_compute_probabilities",
-      "ms_sbvar_irf", "ms_sbvar_forecast", "ms_sbvar_variance_decomposition"))...)
+const TOOLBOX_STATEMENTS = Dict{String,Tuple{String,String}}()
+
+# `name.prior(...)`, `name.options(...)`, `subsamples`: made for an estimation of Markov-switching DSGE models that Dynare 7.2 does not have
+const _DSGE_PRIOR_KINDS = Set(["prior", "std_prior", "corr_prior", "joint_prior", "options", "std_options", "corr_options", "subsamples",
+                               "prior_equal", "options_equal", "subsamples_equal"])
 
 "One Dynare statement of the .mod file."
 function _exec_statement!(m::Model, st)
@@ -1397,9 +1444,13 @@ function _exec_statement!(m::Model, st)
     elseif kind == "prior_posterior_function"
         # prior_function / posterior_function run where they stand under dynare() (src/estimation_internals.jl); the plain Model API cannot
         (m.session !== nothing && m.session.on_command !== nothing) || push!(m.unhandled_statements, kind)
-    elseif kind in ("bvar_density", "bvar_forecast", "bvar_irf", "model_comparison")
-        # run where it stands by dynare() (src/bvar.jl); the plain Model API cannot
+    elseif kind in ("bvar_density", "bvar_forecast", "bvar_irf", "model_comparison") || kind in _MS_STATEMENTS
+        # run where it stands by dynare() (src/bvar.jl, src/ms_sbvar_statements.jl); the plain Model API cannot
         (m.session !== nothing && m.session.on_command !== nothing) || push!(m.unhandled_statements, kind)
+    elseif kind in _DSGE_PRIOR_KINDS
+        warn_once(m, "the statements name.prior(...), name.options(...) and subsamples have no effect in Dynare 7.2 (it stores them in " *
+                     "estimation_info, which no command reads), nor in JDyn, which does not fill estimation_info; priors for estimation go " *
+                     "into the estimated_params block")
     elseif haskey(TOOLBOX_STATEMENTS, kind)
         # Dynare toolboxes JDyn does not port (excluded by decision, Jacob 16 Dec 2026, as pydyn): the file is refused where it reaches
         # the statement rather than run without their results (docs/ACCEPTANCE.md, "Excluded by decision")
