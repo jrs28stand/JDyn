@@ -17,3 +17,6 @@ JDynCore/deps/bytecode/build/
 JDynCore/deps/bytecode/*.so
 JDynCore/deps/korder/build_mex/
 __pycache__/
+JDynCore/deps/msbvar/build_msbvar/
+JDynCore/deps/msbvar/ms_sbvar_create_init_file
+JDynCore/deps/msbvar/ms_sbvar_command_line

@@ -91,7 +91,7 @@ function build_M(m::Model)
         haskey(info, k) && (M[k] = Float64(info[k]))
     end
     # lead_lag_incidence: (lags + 1 + leads) x endo_nbr, as in the MATLAB driver
-    lli = reduce(vcat, [reshape(Int.(r), 1, :) for r in info["lead_lag_incidence"]])
+    lli = isempty(info["lead_lag_incidence"]) ? zeros(Int, 0, 1) : reduce(vcat, [reshape(Int.(r), 1, :) for r in info["lead_lag_incidence"]])
     M.lead_lag_incidence = Matrix{Float64}(permutedims(lli))
     _, _, cnt = dr_ordering(m.lead_lag_incidence)
     M.nstatic = Float64(cnt.nstatic); M.npred = Float64(cnt.npred); M.nboth = Float64(cnt.nboth); M.nfwrd = Float64(cnt.nfwrd)
@@ -114,6 +114,7 @@ function build_M(m::Model)
     M.aux_vars = Cell(aux, (1, length(aux)))
     M.endo_histval = zeros(0, 0)
     M.dynare_version = "7.2"
+    _het_is_model(m) && _het_into_M!(M, m)  # M_.heterogeneity, ... (src/heterogeneity_host.jl)
     _semi_into_M!(M, m)                     # M_.var, M_.pac, ... (src/pac.jl)
     M
 end
@@ -137,9 +138,10 @@ _corr(S) = (d = sqrt.(diag(S)); [d[i] > 0 && d[j] > 0 ? S[i, j] / (d[i] * d[j]) 
 # statement writes into options_ itself. Statements writing to a separate struct (options_ident, options_mom_,
 # options_occbin_ for occbin_setup, ...) do not change options_ and are skipped here.
 const _OPTION_PREFIX = Dict("occbin_solver" => "occbin.", "occbin_write_regimes" => "occbin.", "occbin_write_regimes_xls" => "occbin.",
-                           "data" => "dataset.")
+                           "data" => "dataset.", "heterogeneity_load_steady_state" => "heterogeneity.",
+                           "heterogeneity_compute_steady_state" => "heterogeneity.", "heterogeneity_solve" => "heterogeneity.solve.")
 const _OPTION_ELSEWHERE = Set(["occbin_setup", "occbin_graph", "identification", "method_of_moments", "model_info", "sensitivity", "moment_calibration",
-                               "conditional_forecast", "dynare_sensitivity", "model_diagnostics", "heterogeneity_solve"])
+                               "conditional_forecast", "dynare_sensitivity", "model_diagnostics"])
 
 """options_ before the first statement: Dynare's defaults known to JDyn and the MATLAB assignments of the
 .mod file. Each statement then writes its options when it runs (`_apply_options!`), as in Dynare's driver."""
@@ -156,6 +158,7 @@ function build_options(m::Model)
         O.varobs_id = ret(reshape(Float64[m.ie[v] for v in m.varobs], 1, :))
     end
     _pf_model_is_linear(m) && (O.linear = 1.0)        # model(linear): the model block sets options_.linear = true
+    _het_is_model(m) && (O.heterogeneity = _het_default_options())
     for k in keys(m.matlab_options)
         O[k] = m.matlab_options[k]
     end
@@ -181,6 +184,11 @@ function _apply_options!(O::MStruct, st)
     pre = get(_OPTION_PREFIX, kind, "")
     for (k, v) in opts
         kind == "extended_path" && k == "periods" && continue          # the sample size of the call, not options_.periods
+        if kind == "heterogeneity_simulate" && k == "irf_shocks"        # a column cell of names, also for one shock
+            names = v isa AbstractDict ? v["symbol_list"] : v
+            _setpath!(O, "irf_shocks", _cellcol(names isa AbstractString ? [names] : String.(names)))
+            continue
+        end
         _setpath!(O, pre * String(k), _option_value(pre * String(k), v))
     end
     O
@@ -1556,6 +1564,11 @@ function _run_in_place_!(ws, st, nss, shocks, rng)
         Base.invokelatest(_prior_posterior_function!, ws, st)
         return
     end
+    if kind in _MS_STATEMENTS                            # Markov-switching SBVARs (src/ms_sbvar_statements.jl)
+        _model_to_M!(ws)
+        Base.invokelatest(_ms_statement!, ws, kind, st, rng)
+        return
+    end
     kind in ("plot_shock_decomposition", "initial_condition_decomposition") && _reset_decomposition_options!(ws, kind)
     _apply_options!(ws.options_, st)
     if kind == "occbin_constraints"                   # the driver: oo_.dr = set_state_space(oo_.dr, M_)
@@ -1655,6 +1668,8 @@ function _run_in_place_!(ws, st, nss, shocks, rng)
         Base.invokelatest(_forecast_statement!, ws, kind, st, rng)          # src/forecast.jl
     elseif kind in ("bvar_density", "bvar_forecast", "bvar_irf")
         Base.invokelatest(_bvar_statement!, ws, kind, st, rng)          # src/bvar.jl
+    elseif kind in ("heterogeneity_load_steady_state", "heterogeneity_compute_steady_state", "heterogeneity_solve", "heterogeneity_simulate")
+        Base.invokelatest(_het_statement!, ws, kind, String.(get_or(st, "symbol_list", String[])))      # src/heterogeneity_host.jl
     elseif kind == "identification"
         Base.invokelatest(_identification_statement!, ws, st, rng)          # src/identification.jl
     elseif kind in ("irf_calibration", "moment_calibration")

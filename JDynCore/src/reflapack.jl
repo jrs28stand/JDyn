@@ -455,7 +455,7 @@ function oqr_r(A::AbstractMatrix{Float64})
         lw = max(1, Int(wq[1]))
         ccall(_rsym(:dgeqrf_), Cvoid, (_BI, _BI, Ptr{Float64}, _BI, Ptr{Float64}, Ptr{Float64}, _BI, Ptr{Int32}), m, n, af, m, tau, zeros(lw), lw, info)
     end
-    Matrix(UpperTriangular(af[1:minmn, 1:n]))
+    triu(af[1:minmn, 1:n])                          # (a wide A: minmn x n, upper trapezoidal)
 end
 
 "`[U, S] = schur (A)` of a real square matrix: dgeesx with jobvs 'V', no ordering, sense 'N', lwork = 8n (Octave's schur)."

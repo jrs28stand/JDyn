@@ -13,6 +13,6 @@ export ACCEPT_TAG=${ACCEPT_TAG:-accj_$(basename "$OUT")_$(printf %s "$OUT" | cks
 git log -1 --format='sweep of %h' >> "$OUT/sweep.log"
 nice python3 test/acceptance/accept_jdyn.py --out "$OUT" --ref "$PYDYN_ACCEPT_REF" --jobs 1 "$@" >> "$OUT/sweep.log" 2>&1
 python3 "$PYDYN_ACCEPT_TOOLS/accept_compare.py" "$OUT" --ref "$PYDYN_ACCEPT_REF" --known "$PYDYN_ACCEPT_TOOLS/accept_known.json" \
-  --name jdyn --scope test/acceptance/accept_scope_jdyn.json --report "$OUT/report.md" > "$OUT/compare.log" 2>&1
+  --include-heterogeneity --name jdyn --scope test/acceptance/accept_scope_jdyn.json --report "$OUT/report.md" > "$OUT/compare.log" 2>&1
 git checkout -q -- test/ref_parity
 tail -2 "$OUT/compare.log" >> "$OUT/sweep.log"; echo SWEEP-DONE >> "$OUT/sweep.log"

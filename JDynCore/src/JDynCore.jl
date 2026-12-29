@@ -188,6 +188,19 @@ include("dsge_var.jl")
 include("identification.jl")
 include("model_comparison.jl")       # model_comparison: posterior probabilities of estimated models
 include("bvar.jl")                  # Bayesian VARs a la Sims (port of pydyn/bvar.py)
+include("ms_sbvar_numerics.jl")   # Markov-switching SBVARs (port of pydyn/ms_sbvar): the constant-parameter estimate
+include("ms_sbvar_files.jl")      # ... the input files of Dynare's C programs and running them
+include("ms_sbvar_sbvar.jl")      # ... the sbvar command
+include("ms_sbvar.jl")            # ... the ms_* commands
+include("ms_sbvar_figures.jl")
+include("ms_sbvar_statements.jl") # ... the statements, MATLAB functions and Julia functions
+include("heterogeneity_tape.jl")      # heterogeneous agents (port of pydyn/heterogeneity): the equations as instruction tapes
+include("heterogeneity.jl")           # ... the steady-state input and load_steady_state
+include("heterogeneity_kernels.jl")   # ... the numerical kernels
+include("heterogeneity_steady.jl")    # ... compute_steady_state
+include("heterogeneity_solve.jl")     # ... the sequence-space solution
+include("heterogeneity_simulate.jl")  # ... simulations and figures
+include("heterogeneity_host.jl")      # ... the statements and MATLAB functions
 include("gsa.jl")                   # sensitivity analysis: the numerical routines (port of pydyn/gsa.py)
 include("gsa_restrictions.jl")      # irf_calibration / moment_calibration
 include("gsa_run.jl")               # the sensitivity command: stability mapping, filtering, calibration
@@ -219,7 +232,7 @@ include("reporting_matlab.jl")     # ... and report(...) in the MATLAB lines of 
 include("obc_sim_estimation.jl")      # obc_filter = enkf / particle and filter_algorithm = enkf in estimation
 include("memory.jl")
 
-export release!, console_output!, set_model_cache_size!, model_cache_info, clear_model_cache!, posterior_irf_dsgevar, dsge_var_posterior, endogenous_log_prior, sample_mcmc, sample_smc, set_mcmc_rng!, mode_from_file, mcmc_diagnostics, posterior_irf, posterior_forecast, posterior_subsample, posterior_theoretical_moments,
+export ms_command!, sbvar!, load_flat_file, release!, console_output!, set_model_cache_size!, model_cache_info, clear_model_cache!, posterior_irf_dsgevar, dsge_var_posterior, endogenous_log_prior, sample_mcmc, sample_smc, set_mcmc_rng!, mode_from_file, mcmc_diagnostics, posterior_irf, posterior_forecast, posterior_subsample, posterior_theoretical_moments,
        posterior_smoother_statistics,
        run_preprocessor, load, Model, ModelError, steady_state, SteadyStateError, DynareSolveError, first_order, FirstOrderSolution,
        BlanchardKahnError, ghx, ghu, irf, simulate, set_param!, set_params!, get_param, set_shock_stderr!,

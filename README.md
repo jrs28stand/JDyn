@@ -15,7 +15,9 @@ moments, plain and pruned), OccBin (simulation and IRFs, one and two constraints
 estimation (priors, Kalman likelihood, posterior mode with mode_compute 0, 3 (Octave's fminunc), 4, 5 (also with optim Hessian 0/2), 7 (Octave's fminsearch), 8, 9 (Dynare's cmaes.m, draw for draw with Octave's RNG), 2 (simulated annealing), 10 (simpsa; Dynare's multiple-contraction bug only under replicate_dynare_bugs), 101 (solvopt, numerical gradients) -- 2, 10 and 101 replay Dynare's .m calls one for one under Octave's RNG; additional_optimizer_steps, estimated_params_remove, the geweke / Raftery-Lewis options, MCMC_jumping_covariance, the ME variance decompositions and the prior_function / posterior_function statements are supported; 1 is refused, Metropolis-Hastings) are implemented and checked
 against Dynare 7.2; the Kalman smoother and shock decompositions are not yet. See [docs/STATUS.md](docs/STATUS.md).
 
-Also ported from Dynare's toolboxes: Bayesian VARs a la Sims ([docs/BVAR.md](docs/BVAR.md)) global sensitivity analysis with the
+Also ported from Dynare's toolboxes: Markov-switching SBVARs (`ms_estimation`, `ms_irf` ..., `sbvar`; [docs/MS_SBVAR.md](docs/MS_SBVAR.md);
+the `ms_*` commands need Dynare's C programs, built once with `JDynCore/deps/msbvar/build.sh`), Bayesian VARs a la Sims ([docs/BVAR.md](docs/BVAR.md)), heterogeneous-agent models (`heterogeneity_dimension`, `heterogeneity_compute_steady_state`,
+`heterogeneity_solve`, `heterogeneity_simulate`; [docs/HETEROGENEITY.md](docs/HETEROGENEITY.md)), global sensitivity analysis with the
 `irf_calibration` / `moment_calibration` blocks ([docs/GSA.md](docs/GSA.md)), skewed shocks with the pruned skewed Kalman filter and smoother
 (`skew` in `shocks` and `estimated_params`, `kalman_algo=5`; [docs/SKEWED_SHOCKS.md](docs/SKEWED_SHOCKS.md)) and `stoch_simul(partial_information)`
 ([docs/PARTIAL_INFORMATION.md](docs/PARTIAL_INFORMATION.md)), and the semi-structural tools: estimation of single equations and systems (`dyn_ols`, `sur`,

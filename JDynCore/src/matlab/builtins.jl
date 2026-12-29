@@ -477,7 +477,8 @@ end
 BUILTINS["linspace"] = (I, a, nout) -> _linspace(a)
 bi!("logspace") do I, a, nout
     n = length(a) == 3 ? as_index_int(a[3]) : 50
-    ret(10.0 .^ farr(_linspace(Any[a[1], a[2], Float64(n)])))
+    x = farr(_linspace(Any[a[1], a[2], Float64(n)]))
+    ret(octave_exact() ? _mpow.(10.0, x) : 10.0 .^ x)        # Octave mode: glibc's pow, as Octave's
 end
 bi!("repmat") do I, a, nout
     _nargs(a, 2, 3, "repmat")

@@ -46,9 +46,8 @@ function check_example(mod::AbstractString; ref_file=nothing, label=nothing)
     catch e
         msg = sprint(showerror, e)
         pac = occursin("dseries", msg) || occursin("pac", name)
-        het = occursin("heterogeneous-agent", msg)
-        out["status"] = pac || het ? "not supported" : "load failed"
-        out["detail"] = pac ? "PAC / semi-structural models (dseries)" : het ? "heterogeneous agents" : _short(e)
+        out["status"] = pac ? "not supported" : "load failed"
+        out["detail"] = pac ? "PAC / semi-structural models (dseries)" : _short(e)
         return out
     end
     kinds = Set(String(s["statementName"]) for s in m.statements)
@@ -57,7 +56,7 @@ function check_example(mod::AbstractString; ref_file=nothing, label=nothing)
         return out
     end
     if any(k -> startswith(k, "heterogeneity"), kinds) || occursin("heterogeneity", mod)
-        out["status"], out["detail"] = "not supported", "heterogeneous agents"
+        out["status"], out["detail"] = "not supported", "heterogeneous agents (no first-order rule to compare: test_heterogeneity.jl)"
         return out
     end
     local ys, p

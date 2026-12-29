@@ -96,7 +96,8 @@ _m_mom(name) = startswith(name, "matched_")                       # and copies o
 the arguments the generated `<fname>.dynamic_g1` / `<fname>.static_g1` take (src/model_functions.jl)."
 const _M_SPARSE = ("dynamic_g1_sparse_rowval", "dynamic_g1_sparse_colval", "dynamic_g1_sparse_colptr",
                    "static_g1_sparse_rowval", "static_g1_sparse_colval", "static_g1_sparse_colptr")
-field_names(M::HostM) = vcat(["params", "Sigma_e", "Skew_e", "fname", "dname", "eq_nbr"], _M_SCALARS, collect(_M_COUNTS), _M_NAMES)
+field_names(M::HostM) = vcat(["params", "Sigma_e", "Skew_e", "fname", "dname", "eq_nbr"], _M_SCALARS, collect(_M_COUNTS), _M_NAMES,
+                             _het_is_model(M.h.model) ? _het_M_fields(M.h.model) : String[])
 function snapshot(M::HostM)
     s = MStruct()
     s._kind = "M_"
@@ -120,7 +121,7 @@ function restore!(M::HostM, value)
     (value isa MStruct && value._kind == "M_") || _unsup("replacing M_ by something that is not a copy of M_")
     cur = Dict(f => peek_field(M, f; raw=true) for f in field_names(M) if !(f in ("params", "Sigma_e")))
     for f in keys(value)
-        f in ("params", "Sigma_e") && continue
+        (f in ("params", "Sigma_e") || f in _HET_M_FIELDS) && continue
         f == "Skew_e" && (_same_value(value[f], peek_field(M, f)) || set_field!(M, f, value[f]); continue)
         v = value[f]
         f == "hessian_eq_zero" && v == peek_field(M, f) && continue
@@ -162,6 +163,7 @@ get_field(M::HostM, name) = peek_field(M, name)
 function peek_field(M::HostM, name; raw=false)
     h = M.h; m = h.model
     name in _M_SHOCK_LISTS && return _shock_list(_shock_entries(m, name))
+    name in _HET_M_FIELDS && _het_is_model(m) && name in _het_M_fields(m) && return deepcopy(_het_M(m)[name])
     if name == "params"
         if !isempty(h.tainted) && !raw
             bad = [m.param_names[i] for i in sort(collect(h.tainted))][1:min(end, 5)]
@@ -561,9 +563,10 @@ const COMPUTE_KINDS = Set(["model_comparison", "bvar_density", "bvar_forecast", 
     "evaluate_planner_objective", "save_params_and_steady_state", "smoother2histval", "smoother_2_histval", "dynasave",
     "dynatype", "bvar_density", "bvar_forecast", "bvar_irf", "ms_sbvar_estimation", "ms_sbvar_simulation",
     "ms_sbvar_compute_mdd", "ms_sbvar_compute_probabilities", "ms_sbvar_irf", "ms_sbvar_forecast",
-    "ms_sbvar_variance_decomposition", "sbvar", "prior_posterior_function", "generate_irfs",
+    "ms_sbvar_variance_decomposition", "sbvar", "svar_global_identification", "prior_posterior_function", "generate_irfs",
     "perfect_foresight_with_expectation_errors_setup", "perfect_foresight_with_expectation_errors_solver",
-    "heterogeneity_solve", "heterogeneity_simulate", "heterogeneity_compute_steady_state"])
+    "heterogeneity_solve", "heterogeneity_simulate", "heterogeneity_compute_steady_state",
+    "heterogeneity_load_steady_state"])
 const _OPTION_FREE_KINDS = Set(["param_init", "initval", "endval", "histval", "shocks", "mshocks", "native", "verbatim",
     "estimated_params", "estimated_params_init", "estimated_params_bounds", "varobs"])
 const _EVALUATED_KINDS = Set(["param_init", "initval", "endval", "shocks", "load_params_and_steady_state"])

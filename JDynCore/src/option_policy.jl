@@ -36,6 +36,7 @@ const ALWAYS_REFUSED = ("lyapunov_fp", "lyapunov_fixed_point_tol")
 const _REFUSAL_REASONS = (
     ("posterior_sampler_options.posterior_sampling_method.proposal_distribution",
      "Dynare 7.2 stops on this option too, at the line it generates for it; give posterior_sampler_options=('proposal_distribution', ...)"),
+    ("ms.free_parameters", "no code of Dynare 7.2 reads it"),
     ("particle.", "particle filters need order=2 (nonlinear filters); at order 1 they have no meaning"),
     ("skewed_kalman.", "this statement does not run the pruned skewed Kalman filter (kalman_algo=5 in estimation, calib_smoother and shock_decomposition)"),
     ("irf_opt.", "generalised impulse responses (EM / analytical GIRF) are not implemented"),
@@ -53,6 +54,21 @@ end
 
 # statements ported after the table was generated: every option of their grammar rules is acted on
 for st in ("bvar_density", "bvar_forecast")
+    OPTION_SPECS[st] = (honoured=Set(get(GRAMMAR_OPTIONS, st, String[])), harmless=Set{String}(), refused=Set{String}())
+    delete!(UNIMPLEMENTED_STATEMENTS, st)
+end
+
+# the Markov-switching SBVARs (src/ms_sbvar_statements.jl): every option of the grammar is acted on, or without effect as in Dynare
+# (NO_EFFECT_OPTIONS below), except free_parameters
+for st in ("markov_switching", "svar", "svar_identification", "svar_global_identification", "sbvar", "ms_sbvar_estimation", "ms_sbvar_simulation",
+           "ms_sbvar_compute_mdd", "ms_sbvar_compute_probabilities", "ms_sbvar_irf", "ms_sbvar_forecast", "ms_sbvar_variance_decomposition")
+    r = Set(filter(==("ms.free_parameters"), get(GRAMMAR_OPTIONS, st, String[])))
+    OPTION_SPECS[st] = (honoured=setdiff(Set(get(GRAMMAR_OPTIONS, st, String[])), r), harmless=Set{String}(), refused=r)
+    delete!(UNIMPLEMENTED_STATEMENTS, st)
+end
+
+# heterogeneous agents (src/heterogeneity_host.jl): every option of the grammar is acted on, or without effect as in Dynare
+for st in ("heterogeneity_load_steady_state", "heterogeneity_compute_steady_state", "heterogeneity_solve", "heterogeneity_simulate")
     OPTION_SPECS[st] = (honoured=Set(get(GRAMMAR_OPTIONS, st, String[])), harmless=Set{String}(), refused=Set{String}())
     delete!(UNIMPLEMENTED_STATEMENTS, st)
 end
@@ -162,9 +178,20 @@ delete!(UNIMPLEMENTED_STATEMENTS, "model_comparison")
 "Options that Dynare 7.2 accepts and never uses: accepted with a warning. `(statement, option) => reason`."
 const NO_EFFECT_OPTIONS = Dict{Tuple{String,String},String}(
     ("estimation", "noconstant") => "dynare_estimation_init.m sets options_.noconstant = 0 on every path",
+    ("heterogeneity_simulate", "drop") => "no code of matlab/+heterogeneity reads options_.drop",
     (st => "only the option list of sensitivity names options_.updated_covariance; no filter or smoother reads it" for st in
      (("estimation", "updated_covariance"), ("calib_smoother", "updated_covariance"), ("shock_decomposition", "updated_covariance"),
-      ("sensitivity", "updated_covariance"), ("dynare_sensitivity", "updated_covariance")))...)
+      ("sensitivity", "updated_covariance"), ("dynare_sensitivity", "updated_covariance")))...,
+    (("markov_switching", k) => "Dynare has no estimation of Markov-switching DSGE models; the preprocessor reads the option and writes nothing"
+     for k in ("ms.parameters", "ms.number_of_lags"))...,
+    (("sbvar", "ms." * k) => "no code of matlab/ms-sbvar reads it for this command" for k in
+     ("aband", "alpha", "apband", "beta", "cnum", "data", "flat_prior", "foreband", "gsig2_lmdm", "indxap", "indxfore", "indximf", "indxovr",
+      "indxparr", "indxscalesstates", "ninv", "nstates", "nstd", "q_diag", "vlistper"))...,
+    ("sbvar", "ms.vlist") => "msstart_setup.m sets it to all observed variables",
+    (("sbvar", "ms." * k) => "msstart2.m sets the number of conditions on the forecasts to 0" for k in
+     ("eq_cms", "eq_ms", "indxgdls", "ncms", "tlindx", "tlnumber"))...,
+    (((st, "median") => "median=number goes to options_.median, which no code of matlab/ms-sbvar reads; write median without a value") for st in
+     ("ms_sbvar_irf", "ms_sbvar_forecast"))...)
 "Say once per model which options of the statement change nothing in Dynare either."
 function warn_no_effect(m, statement::AbstractString, options)
     options isa AbstractDict || return
