@@ -12,6 +12,8 @@ see Dynare's `license.txt`):
 
 | File here | Derived from (Dynare 7.2) | Upstream terms |
 |---|---|---|
+| `src/ms_sbvar*.jl` | `matlab/ms-sbvar/*.m` and `contrib/ms-sbvar/TZcode/MatlabFiles/*.m` (Tao Zha, Daniel Waggoner, Christopher A. Sims); the MATLAB lines of `MarkovSwitchingStatement`, `SvarStatement`, `SvarIdentificationStatement` of the preprocessor (via pydyn's `ms_sbvar/`) | GPL-3.0-or-later |
+| `deps/msbvar/` | `build.sh` compiles Dynare 7.2's `contrib/ms-sbvar` C sources (Waggoner, Zha, Sims, Karibzhanov) from the user's Dynare tree, one vector made one element longer; no copy of them is in the repository. `host.cc` follows `write-mat.cc` | GPL-3.0-or-later |
 | `src/perturbation.jl` | `matlab/stochastic_solver/dyn_first_order_solver.m`, `stochastic_solvers.m` (loglinear) | GPL-3.0-or-later, Dynare Team |
 | `deps/korder/jdyn_korder_capi.cc` | `mex/sources/k_order_perturbation/k_order_perturbation.cc` (a C API replacing the MEX gateway; derived through pydyn's `korder_capi.cc`) | GPL-3.0-or-later, Dynare Team |
 | `src/korder.jl` | `matlab/stochastic_solver/k_order_perturbation.m` (the call of the library; derivatives are passed in as computed by the preprocessor's Julia output) | GPL-3.0-or-later, Dynare Team |

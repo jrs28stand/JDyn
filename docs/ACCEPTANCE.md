@@ -22,6 +22,7 @@ pydyn's current `tools/accept_compare.py` and `PYDYN_ACCEPT_REF_REPLAY` pointing
 
 **Excluded by decision.** `test/acceptance/accept_scope_jdyn.json` lists the files outside JDyn's scope, each with its reason;
 the comparator counts them as `excluded`, not as refusals. Toolboxes excluded by Jacob's decision rather than "not ported yet":
+- (The Markov-switching SBVAR toolbox, `ms-sbvar/*` and `ms-dsge/test_ms_dsge`, is ported since 29 Dec 2026: docs/MS_SBVAR.md.)
 - (BVAR à la Sims, excluded on 9 Dec 2026, is ported since 25 Dec 2026: docs/BVAR.md.)
 - (Global sensitivity analysis and the `irf_calibration` / `moment_calibration` blocks, excluded on 16 Dec 2026, are ported since
   25 Dec 2026: docs/GSA.md.)
