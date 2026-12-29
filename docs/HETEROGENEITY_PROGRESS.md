@@ -1,5 +1,5 @@
 # Heterogeneous agents: port in progress (remove when done)
 
-- [x] src/heterogeneity*.jl written and wired
-- [ ] run, compare with pydyn tests/data/heterogeneity and the Dynare test files
-- [ ] test/test_heterogeneity.jl, docs, README, acceptance check, speed
+- [x] ported, wired; Dynare tests and 28 cases bit-identical
+- [x] docs/HETEROGENEITY.md, test/test_heterogeneity.jl
+- [ ] run the test file, acceptance check --ids, speed table, hank_one_asset/hank_2a, dupdefs, remove this note
