@@ -186,8 +186,11 @@ function _sim_draws!(s::ObcSimSettings)
     s.draws
 end
 
-"Run the simulation filter at `theta`: an `EnKFResult` or `ObcPFResult`. Throws `_SimReject` where the likelihood is not defined."
-function _sim_run(est::Estimation, theta::AbstractVector; store::Bool=false)
+"""
+Run the simulation filter at `theta`: an `EnKFResult` or `ObcPFResult`. Throws `_SimReject` where the likelihood is not defined. `periods = false`: only the total
+likelihood is needed (`obc_filter = particle` with series that begin late or return: less time, `NaN` for the periods in between).
+"""
+function _sim_run(est::Estimation, theta::AbstractVector; store::Bool=false, periods::Bool=true)
     st = obc_settings(est)
     s = st.sim
     _with_milp_limit(s.milp_time_limit) do
@@ -204,10 +207,7 @@ function _sim_run(est::Estimation, theta::AbstractVector; store::Bool=false)
                 isposdef(Symmetric(H[seen, seen])) ||
                     throw(EstimationError("obc_filter='particle' needs measurement error on every observed series (a positive definite " *
                                           "covariance matrix); obc_filter='enkf' does not"))
-                p = s.pf
-                obc_particle_filter(trans, Y, H, Q; particles=p.particles, seed=p.seed, presample=presample, obs_rows=rows,
-                                    defensive=p.defensive, blind=p.blind, dof=p.dof, scale=p.scale, iterations=p.iterations,
-                                    threads=p.threads, guided_start=p.guided_start)
+                _sim_particle(s.pf, trans, Y, H, Q, rows, presample, periods)
             end
         catch e
             e isa EnKFError && throw(_SimReject("$(s.filter == :enkf ? "ensemble Kalman" : "particle") filter: $(e.msg)"))
@@ -219,14 +219,36 @@ function _sim_run(est::Estimation, theta::AbstractVector; store::Bool=false)
         res.ys = ys
         s.last_result = res
         if s.filter == :particle
-            limit = floor(Int, s.pf.max_failures * s.pf.particles + 1e-9)
-            worst = isempty(res.failed_periods) ? (0, 0) : res.failed_periods[argmax(last.(res.failed_periods))]
-            worst[2] > limit && throw(_SimReject("particle filter: period $(worst[1]): $(worst[2]) of $(s.pf.particles) draws have no solution " *
-                                                 "(obc_pf_max_failures = $(s.pf.max_failures))"))
-            isfinite(res.LIK) || throw(_SimReject("particle filter: the likelihood is zero"))
+            message = _sim_particle_failure(s.pf, res)
+            isempty(message) || throw(_SimReject(message))
+            _opf_warn(res)
+            _opf_hide!(res)
         end
         res
     end
+end
+
+"The `obc_pf_filters` particle filters and the mean of their likelihoods; the last failure where none of them has a value."
+function _sim_particle(p::ObcPFSettings, trans, Y, H, Q, rows, presample::Int, periods::Bool)
+    results, failure = Union{Nothing,ObcPFResult}[], nothing
+    for seed in obc_pf_seeds(p.seed, p.filters)
+        r = obc_particle_filter(trans, Y, H, Q; particles=p.particles, seed=seed, presample=presample, obs_rows=rows, defensive=p.defensive, blind=p.blind,
+                                dof=p.dof, scale=p.scale, iterations=p.iterations, threads=p.threads, guided_start=p.guided_start, look_ahead=p.look_ahead,
+                                periods=periods, check=false)
+        p.filters == 1 && return r
+        failed = !isempty(_sim_particle_failure(p, r))
+        failed && (failure = r)
+        push!(results, failed ? nothing : r)                         # a filter without a value counts as likelihood zero in the mean
+    end
+    all(isnothing, results) ? failure::ObcPFResult : obc_pf_average(results, presample)
+end
+
+"Why a particle filter has no value (\"\" if it has one)."
+function _sim_particle_failure(p::ObcPFSettings, r::ObcPFResult)
+    limit = floor(Int, p.max_failures * p.particles + 1e-9)
+    worst = isempty(r.failed_periods) ? (0, 0) : r.failed_periods[argmax(last.(r.failed_periods))]
+    worst[2] > limit && return "particle filter: period $(worst[1]): $(worst[2]) of $(p.particles) draws have no solution (obc_pf_max_failures = $(p.max_failures))"
+    isfinite(r.LIK) ? "" : "particle filter: the likelihood is zero"
 end
 
 "`_occbin_likelihood` for the simulation filters."
@@ -236,7 +258,7 @@ function _sim_likelihood(est::Estimation, theta::AbstractVector, with_lik)
     est.last_filter = st.sim.filter == :enkf ? "ensemble Kalman filter" : "particle filter"
     st.sim.last_result = nothing
     res = try
-        _sim_run(est, theta)
+        _sim_run(est, theta; periods=with_lik !== false)
     catch e
         e isa _SimReject && return reject(320, 0.1, e.msg)
         e isa SteadyStateError && return reject(22, 0.1, "steady state: $(e.msg)")
@@ -260,7 +282,8 @@ end
     obc_filter_result(est) -> EnKFResult, ObcPFResult or nothing
 
 The result of the simulation filter (`obc_filter = enkf` or `particle`) at the last likelihood evaluation: `ess`,
-`binding_share`, `failed_members`, `filtered`, ... `occbin_filter(est, theta)` runs the filter and returns it.
+`binding_share`, `failed_members`, `filtered`, ... `occbin_filter(est, theta)` runs the filter and returns it. After `log_likelihood` the values by
+period of the particle filter are `NaN` within a stretch in which a series is missing that returns later: use `occbin_filter` for them.
 """
 obc_filter_result(est::Estimation) = (s = obc_settings(est); s === nothing || s.sim === nothing ? nothing : s.sim.last_result)
 

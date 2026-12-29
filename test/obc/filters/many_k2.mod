@@ -1,0 +1,12 @@
+var pi y r rn x1 x2 w1 w2 o1 o2; varexo e1 e2 v1 v2 er; parameters rho; rho = 0.8;
+model;
+y = y(+1) - (r - pi(+1)) + 0.1*x1; pi = 0.99*pi(+1) + 0.1*y + 0.02*x2; rn = rho*r(-1) + 0.2*(1.5*pi+0.5*y) + 0.1*er;
+[name='rule', relax='zlb'] r = rn;
+[name='rule', bind='zlb'] r = -1000000.0;
+x1 = 0.985*x1(-1) + e1; w1 = 0.99*w1(-1) + 0.5*v1; o1 = x1 + 0.3*x2 + 0.5*w1 + 0.2*pi;
+x2 = 0.985*x2(-1) + e2; w2 = 0.99*w2(-1) + 0.5*v2; o2 = x2 + 0.3*x1 + 0.5*w2 + 0.2*pi;
+end;
+occbin_constraints; name 'zlb'; bind rn<-1000000.0; relax rn>-1000000.0; end;
+steady_state_model; pi=0; y=0; r=0; rn=0; x1=0; x2=0; w1=0; w2=0; o1=0; o2=0; end;
+shocks; var e1; stderr 1; var e2; stderr 1; var v1; stderr 1; var v2; stderr 1; var er; stderr 1; end;
+varobs r y o1 o2; estimated_params; rho, beta_pdf, 0.8, 0.04; end;
