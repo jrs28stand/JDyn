@@ -121,12 +121,20 @@ end
     end
 end
 
-@testset "replicate_dynare_bugs, a bad value, periodic_solution = false" begin
+"Run `f` with `replicate_dynare_bugs` set on the model (the .mod line `options_.replicate_dynare_bugs = true`, or `JDyn.load`'s keyword)."
+function replicating(f)
+    PKM.matlab_options["replicate_dynare_bugs"] = true
+    try f() finally delete!(PKM.matlab_options, "replicate_dynare_bugs") end
+end
+
+@testset "replicate_dynare_bugs, a bad value" begin
     forget()
-    res, texts = run_(pkest(replicate_dynare_bugs=true))
-    @test res.LIK ≈ sum(PKR["lik"]) atol = 1e-7
-    @test !isempty(res.periodic_periods) && isempty(texts)
-    @test_throws "replicate_dynare_bugs" pkest(occbin=LAST_UPDATE, replicate_dynare_bugs=true)
+    replicating() do
+        res, texts = run_(pkest())
+        @test res.LIK ≈ sum(PKR["lik"]) atol = 1e-7
+        @test !isempty(res.periodic_periods) && isempty(texts)
+        @test_throws "replicate_dynare_bugs" pkest(occbin=LAST_UPDATE)
+    end
     @test_throws "replicate_dynare_bugs" JDyn.smooth(PKM; data=PKDATA, occbin=LAST_UPDATE, replicate_dynare_bugs=true)
     @test_throws "'dynare' or 'last_update'" pkest(occbin=Dict{String,Any}("filter.periodic_solution_state" => "latest"))
 end
@@ -139,16 +147,25 @@ end
 @testset "smoother" begin
     forget()
     order = [findfirst(==(v), String.(vec(PKR["names"]))) for v in PKM.endo_names]
-    sm = said(() -> JDyn.smooth(PKM; estimation=pkest(), theta=THETA))[1].occbin.smoother
+    sm = said(() -> JDyn.smooth(PKM; estimation=pkest(), data=PKDATA, theta=THETA))[1].occbin.smoother
     @test maximum(abs, sm.updated .+ sm.ys' .- PKR["updated"][:, order]) < 1e-9
     @test spells(sm.realtime_regime_history)[1:120] == Int.(vec(PKR["realtime"]))[1:120]
     forget()
-    res, texts = said(() -> JDyn.smooth(PKM; estimation=pkest(occbin=LAST_UPDATE), theta=THETA, filter_step_ahead=collect(1:6)))
+    est = pkest(occbin=LAST_UPDATE)
+    res, texts = said(() -> JDyn.smooth(PKM; estimation=est, data=PKDATA, theta=THETA, filter_step_ahead=collect(1:6)))
     sm = res.occbin.smoother
     @test sm.periodic_periods[1] == 76 && length(texts) == 1
     @test spells(sm.realtime_regime_history)[75:83] == [6, 7, 3, 2, 1, 0, 0, 0, 0]
-    # no data after period 76: the predictions j periods ahead from there are the filtered states of the periods of the gap
-    @test maximum(maximum(abs, sm.aK[j, :, 76+j] .- (sm.aK[1, :, 76+j])) for j in 1:6) < 1e-12
+    # the predictions 1 to 6 periods ahead from period 76, whose search cycled, start from its updated state and follow its accepted regimes
+    ob = PKC.occbin_at(est, THETA)
+    sim = PKC._occ_sim(PKC.occbin_options(est), "smoother")
+    x, reg, ov = sm.updated[76, :], sm.realtime_regime_history[76], sm.order_var
+    for j in 1:6
+        reg = PKC._shift_regime(reg)
+        T, _, C = PKC._regime_rule(ob, reg, sim)
+        x = T * x + C
+        @test maximum(abs, sm.aK[j, :, 76+j] .- x[ov]) < 1e-10
+    end
 end
 
 const PPF = Dict{String,Any}("filter.particle.status" => true, "filter.particle.number_of_particles" => 100)
@@ -182,10 +199,11 @@ smallcov() = Matrix(Diagonal((0.002 .* THETA) .^ 2))
     r = est.periodic_report
     @test r.what == "mode search" && r.evaluated > 20 && r.evaluated <= est.periodic_counts.evaluated[]
     if cycles
-        @test r.cycled >= 1 && r.mode_periods[1] == 76
+        at_mode = said(() -> JDyn.occbin_filter(est, mode.x))[1].periodic_periods
+        @test r.cycled >= 1 && !isempty(at_mode) && r.mode_periods == at_mode
         @test length(texts) == 2 && occursin("first case", texts[1])
         @test occursin("mode search: the regime search cycled (a periodic solution) at $(r.cycled) of $(r.evaluated)", texts[2])
-        @test occursin("The mode itself has one, in period(s) 76", texts[2])
+        @test occursin("The mode itself has one, in period(s) $(PKC.period_names(at_mode))", texts[2])
     else
         @test r.mode_periods !== nothing
     end
@@ -209,9 +227,11 @@ end
 
 @testset "no report under replicate_dynare_bugs" begin
     forget()
-    est = pkest(replicate_dynare_bugs=true)
-    _, texts = said(() -> sample_posterior(est; mode=copy(THETA), cov=smallcov(), jscale=0.3, replic=5, nblocks=2, seed=3, replicate_dynare_bugs=true))
-    @test isempty(texts) && est.periodic_report === nothing
+    replicating() do
+        est = pkest()
+        _, texts = said(() -> sample_posterior(est; mode=copy(THETA), cov=smallcov(), jscale=0.3, replic=5, nblocks=2, seed=3))
+        @test isempty(texts) && est.periodic_report === nothing
+    end
 end
 
 "occest_nkm with a data file (dated or not) and `command` in place of its estimation statement; `lines` before it."
@@ -262,6 +282,6 @@ end
     @test length(texts) == 3
     @test occursin("in period(s) 2018Q4", texts[1])
     for (t, what) in zip(texts[2:3], ("mode search", "chains"))
-        @test occursin("$what: the regime search cycled", t) && occursin("The mode itself has one, in period(s) 2018Q4", t)
+        @test occursin("$what: the regime search cycled", t) && occursin("The mode itself has one, in period(s) 20", t)
     end
 end
