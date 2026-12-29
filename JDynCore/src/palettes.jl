@@ -432,4 +432,18 @@ function swatches(file=nothing; names=vcat(["default", "pydyn", "okabe_ito", "pe
     s
 end
 
+# compiled at install: otherwise the first figure with a chosen list waits two to three seconds for the compiler
+if ccall(:jl_generating_output, Cint, ()) == 1
+    let names = ["e1", "e2", "e3"], run = (warned=Set(["palette hint"]),)
+        for s in (Scheme(; run=run), Scheme("viridis"; run=run), Scheme("Dark2"; pins=Pair{String,Any}["e1" => "red"], own=Pair{String,Any}["mine" => [1.0 0 0]], run=run))
+            looks(s, names; neutral=true)
+            looks(s, names; shown=names[1:2], neutral=true)
+            looks(s, names; base=DEFAULT, hatch_from=0)
+        end
+        series_colour(9)
+    end
+    _TABLES[] = nothing
+    _CALM[] = nothing
+end
+
 end # module Palettes

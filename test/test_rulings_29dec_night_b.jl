@@ -134,6 +134,15 @@ end
     @test ids == ["q2a-type-4-complex"]
     @test ya ≈ [(1.5 * 1.3 * 1.2)^0.25 * cispi(1 / 4) - 1, 1.0] rtol = 1e-12
     @test isempty(warned(() -> NB.quarterly2annual(abs.(y), ss; type=4))[2])
+    # Octave's complex numbers (r_type4.m): alone, and in the numerator of a ratio
+    r = NB.mat_read(joinpath(NREF, "type4.mat"))
+    cols(k) = (vec(r[k * "_re"]) .+ im .* vec(r[k * "_im"]))
+    close(a, b) = all(isnan(x) && isnan(y) || abs(x - y) < 1e-13 for (x, y) in zip(a, b))
+    (ya, yass, gya, gyass), _, _ = warned(() -> NB.quarterly2annual(vec(r["y"]), 1.0, 0.01; type=4, replicate=true))
+    @test close(ya, cols("ya")) && close(gya, cols("gya")) && yass ≈ r["yass"] && gyass ≈ r["gyass"]
+    aux = (y=vec(r["p"]), yss=2.0, type=[4, 1], islog=0, GYTREND0=0.002)
+    (ya, yass, gya, gyass), _, _ = warned(() -> NB.quarterly2annual(vec(r["y"]), 1.0, 0.01; type=8, aux=aux, replicate=true))
+    @test close(ya, cols("ya8")) && close(gya, cols("gya8")) && yass ≈ r["yass8"] && gyass ≈ r["gyass8"]
 end
 @testset "plot-dates-outside-sample-stop: $dates" for (dates, stop, note, some) in (("plot_init_date=1990Q1", "not in the sample", "start at the first period", true),
         ("plot_init_date=2050Q1", "not in the sample", "nothing to plot", false), ("plot_end_date=2050Q1", "after the last observation", "end at the last period", true),

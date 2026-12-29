@@ -235,7 +235,7 @@ function ev(I::Interp, n::MatrixLit, sc)
         for e in row
             (e isa Str && e.dq) && _unsup("string objects (double quotes) in a concatenation")
         end
-        push!(rows, mhcat(ev_arglist(I, row, sc), I))
+        push!(rows, _mrow(I, ev_arglist(I, row, sc)))
     end
     length(rows) != 1 ? mvcat(rows) : rows[1]
 end

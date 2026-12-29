@@ -52,11 +52,14 @@ same(a, b, tol) = size(a) == size(b) && all(isequal(x, y) || abs(x - y) <= tol f
             finally
                 JDyn.set_octave_exact!(false)
             end
-            @test haskey(ref, "$(case)__$tag")
-            raw = ref["$(case)__$tag"]                             # q2a type 4 of a series that changes sign: complex numbers, of which the figures show the real parts
-            z = data3(real.(raw))
-            @test same(got.z, z, eltype(raw) <: Complex ? 1e-12 : 0.0)
-            @test same(got.ss, vec(J.farr(real.(ref["$(case)__$(tag)_ss"]))), 1e-12)
+            if !haskey(ref, "$(case)__$tag")                       # q2a type 4 of a series that changes sign: complex numbers in Dynare, of which the figures show the real parts
+                @test k == 4
+                case == "r0" && @test same(got.z, data3(MAT.matread(joinpath(SDREF, "type4.mat"))["c4"]), 1e-12)
+                continue
+            end
+            z = data3(ref["$(case)__$tag"])
+            @test same(got.z, z, 0.0)
+            @test same(got.ss, vec(J.farr(ref["$(case)__$(tag)_ss"])), 1e-12)
             n += 1
         end
         @test n >= 8

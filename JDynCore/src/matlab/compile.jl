@@ -152,7 +152,7 @@ function cx(n, c::CCtx)::Function
             rows = Any[]
             for i in 1:nrows
                 hasdq[i] && _unsup("string objects (double quotes) in a concatenation")
-                push!(rows, mhcat(cls[i](I, sc), I))
+                push!(rows, _mrow(I, cls[i](I, sc)))
             end
             length(rows) != 1 ? mvcat(rows) : rows[1]
         end
