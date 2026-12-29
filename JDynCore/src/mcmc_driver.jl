@@ -452,8 +452,8 @@ function _sample_mcmc(est::Estimation; method=nothing, replic=nothing, nblocks=n
         end
         finally
             brute0 === nothing || (occ_o["likelihood.brute_force_extra_regime_guess"] = brute0)
+            NL_ACTIVE_STREAM[] = nothing                       # also when a starting point stops the run: the next model's filter would draw from it
         end
-        NL_ACTIVE_STREAM[] = nothing
     end
     student = get(opts, "proposal_distribution", "") == "rand_multivariate_student"
     if method == IMH && student && !haskey(opts, "student_degrees_of_freedom")
