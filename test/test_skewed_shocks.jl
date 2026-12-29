@@ -348,8 +348,10 @@ end
             @test startswith(e5.names[1], "skew")
             @test JDyn.log_likelihood(e5, [0.0, 0.15356]) ≈ JDyn.log_likelihood(e1, [0.15356]) atol = (big ? 1e-4 : 1e-9)
             a, b = (JDyn.smooth(run1, data; nobs=30, kalman_algo=k, init...) for k in (1, 5))
+            # lik_init=2: the skew smoother inverts the prediction's covariance matrix, which is badly conditioned with this large initial variance. Its largest error against the
+            # exact shocks (next test set) is 4e-5 to 1.8e-4 on shocks of up to 9.6, depending on the processor's BLAS kernels; hence 1e-3 (agreed with Jacob, 29 Dec 2026)
             for f in (:SmoothedVariables, :SmoothedShocks), (k, v) in getfield(a, f)
-                @test maximum(abs, getfield(b, f)[k] - v) < (big ? 1e-4 : 1e-9)
+                @test maximum(abs, getfield(b, f)[k] - v) < (big ? 1e-3 : 1e-9)
             end
         end
     end
@@ -360,6 +362,25 @@ end
         @test only(ws.oo_.posterior.optimization.log_density) ≈ value atol = 0.006
         @test "skew-lik-init-double-prediction" in ids
     end
+end
+
+# Dynare 7.2 under Octave 8.4 with lik_init=2 (30 periods, the ordinary and the skewed smoother, without and with skewness), and the exact smoothed shocks of periods 2 to 30
+# without skewness: the conditional expectation E[shocks | data] of the linear model, solved with 60 digits (`truth`: eta_a, eta_e, eta_z, eta_r)
+@testset "large initial variance (lik_init=2): Dynare's bits, and the exact shocks" begin
+    R = matread(joinpath(SK, "large_initial_variance.mat"))
+    call(k) = "estimated_params; OMEGA, 0.15356, 0, 1; end;\n" * sk_call(",kalman_algo=$k,lik_init=2,consider_all_endogenous,smoother"; n=30)
+    for (name, head, algo) in (("k1i2g", SK_GAUSS, 1), ("k5i2g", SK_GAUSS, 5), ("k5i2s", SK_HEAD, 5))
+        ws = sk_run(name; text=head * "\n" * call(algo), exact=true, rep=true)
+        for (tag, field) in (("sh", "SmoothedShocks"), ("va", "SmoothedVariables"))
+            keys_ = [k for k in keys(R) if startswith(k, "$(name)_$(tag)_")]
+            @test length(keys_) == (tag == "sh" ? 4 : 8)
+            @test all(k -> vec(Float64.(ws.oo_[field][split(k, "_$(tag)_")[2]])) == vec(R[k]), keys_)
+        end
+    end
+    ws = sk_run("exact"; text=SK_GAUSS * call(1))
+    @test maximum(abs, sk_shocks(ws)[2:30, :] - R["truth"]) < 1e-6              # the ordinary smoother: 1e-8 to 5e-8 with five sets of BLAS kernels
+    ws = sk_run("exact5"; text=SK_GAUSS * call(5))
+    @test maximum(abs, sk_shocks(ws)[2:30, :] - R["truth"]) < 1e-3              # the skewed smoother, corrected (default mode)
 end
 
 @testset "filter_initial_state (skew-filter-initial-state)" begin
