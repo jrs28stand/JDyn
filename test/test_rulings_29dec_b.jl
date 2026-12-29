@@ -238,6 +238,19 @@ few = "filtered_vars, filter_step_ahead=[1 2], forecast=4, bayesian_irf, irf=6, 
     @test vec(a.oo_.SmoothedVariables.Mean.y) ≈ mean(S) rtol = 1e-10
     @test !(b.oo_.SmoothedVariables.y isa RB.MStruct)                    # Dynare: one smoothed series
 end
+@testset "smc-estimated-params-bounds: dime_mcmc" begin
+    function chains(edits...; replicate=false)
+        d = mktempdir(); cp(joinpath(PS, "dime_d1", "dat.csv"), joinpath(d, "dat.csv"))
+        src = replace(read(joinpath(PS, "dime_d1", "d1.mod"), String), ", bayesian_irf, irf=8, smoother, moments_varendo, forecast=4" => "", edits...)
+        write(joinpath(d, "d1.mod"), src)
+        _, ids = ids_of(() -> JDyn.dynare(joinpath(d, "d1.mod"); replicate_dynare_bugs=replicate))
+        RB.mat_read(joinpath(d, "d1", "dime", "chains.mat"))["chains"], ids
+    end
+    cut = "kappa, normal_pdf, 0.2, 0.1;" => "kappa, 0.2, 0.15, 0.25, normal_pdf, 0.2, 0.1;"
+    (a, ia), (b, ib), (c, ic) = chains(cut), chains(), chains(cut; replicate=true)
+    @test a == b && "smc-estimated-params-bounds" in ia && "smc-estimated-params-bounds" in ic && !("smc-estimated-params-bounds" in ib)
+    @test maximum(a[:, :, 2]) > 0.27 && all(x -> 0.14 <= x <= 0.26, c[:, :, 2])                 # (dime.m widens the bounds by 0.01)
+end
 @testset "dsmh-no-subsample, hssmc-posterior-function-stops" begin
     small = "smoother," => "smoother, moments_varendo, sub_draws=30,"
     a, _, dir = smc_run("post_dsmh", small)

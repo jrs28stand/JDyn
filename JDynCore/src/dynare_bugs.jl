@@ -915,10 +915,10 @@ const DYNARE_BUGS = DynareBug[
         "the complete formula. It concerns `stoch_simul(order=3, pruning)`, the method of moments, identification at order 3, posterior moments at order 3 and calls of pruned_SS.pruned_state_space_system.",
         "+pruned_SS/pruned_state_space_system.m, lines 1094 to 1105 (`tmp`, `Ai*tmp`)",
         "test/test_rulings_29dec.jl: the exact covariances of a model with finite memory (Gauss-Hermite quadrature over all its shocks); Dynare's numbers with replicate_dynare_bugs. Jacob's ruling, 29 December 2026."),
-    DynareBug("smc-estimated-params-bounds", "hssmc and dsmh: the bounds of estimated_params truncate the posterior",
-        "by the manual the lower and upper bounds in estimated_params only act in the mode search. dynare_estimation_1.m replaces them by the priors' bounds for the Metropolis-Hastings samplers only: hssmc and dsmh still get those of the mode search, and the posterior is zero outside them.",
+    DynareBug("smc-estimated-params-bounds", "hssmc, dsmh and dime_mcmc: the bounds of estimated_params truncate the posterior",
+        "by the manual the lower and upper bounds in estimated_params only act in the mode search. dynare_estimation_1.m replaces them by the priors' bounds for the Metropolis-Hastings samplers only: hssmc, dsmh and dime_mcmc still get those of the mode search, and the posterior is zero outside them.",
         "the priors' bounds (`prior_trunc` applied).",
-        "estimation/dynare_estimation_1.m, lines 420 and 424; estimation/smc/hssmc.m, dsmh.m (mh_bounds)",
+        "estimation/dynare_estimation_1.m, lines 420, 422 and 424; estimation/smc/hssmc.m, dsmh.m, estimation/dime.m (mh_bounds)",
         "test/test_rulings_29dec.jl: the particles of the same model without bounds; test/test_smc_samplers.jl: Dynare's particles with replicate_dynare_bugs. Jacob's ruling, 29 December 2026."),
     DynareBug("occbin-mean-retry-without-steady-state", "Posterior smoother with OccBin: the second try from the smoothed mean lacks the steady state",
         "with smoothed_state_uncertainty each draw starts from a random initial state. When the smoother fails there, Dynare tries the mean of the smoothed initial state, but gives its deviation from the steady state where the level is expected.",
@@ -1013,7 +1013,7 @@ const DYNARE_BUGS = DynareBug[
     DynareBug("mom-analytic-se-steady-state-parameters", "Analytic derivatives in GMM ignore parameters that the steady state sets",
         "when the steady state file sets a parameter from estimated ones (a weight of leisure from a target for hours, say), analytic_standard_errors and analytic_jacobian take it as fixed, without a message: the derivatives are wrong. run.m switches to numerical derivatives of the model only when the steady state changes an estimated parameter.",
         "looks at all parameters, and takes the derivatives of the model numerically, with the parameter moving, when the steady state sets one from the estimated ones.",
-        "+mom/run.m, check_steady_state_changes_parameters.m",
+        "+mom/run.m, utilities/estimation/check_steady_state_changes_parameters.m",
         "test/test_mom_standard_errors.jl: standard errors computed with 50 digits from the model's equations; the numbers without the correction under replicate_dynare_bugs. Jacob's ruling, 29 December 2026."),
 ]
 

@@ -29,7 +29,8 @@ _toolbox_field(path) = first(split(path, '.')) in ("ms", "heterogeneity")
 # Read by JDyn and not in Dynare's list (JDyn's own settings, and fields Dynare creates on the way).
 const _JDYN_FIELDS = Set(["replicate_dynare_bugs", "occbin.forecast.SHOCKS0", "occbin.forecast.frcst_regimes", "lmmcp.TolFun",
     "lmmcp.tolfun", "lmmcp.maxiter", "partial_information_measurement_error", "sampling_draws", "recursive_estimation_restart",
-    "endogenous_prior_observations", "endogenous_prior_finite_sample", "endogenous_prior_lags", "cmaes.MaxIter", "cmaes.MaxFunEvals"])
+    "endogenous_prior_observations", "endogenous_prior_finite_sample", "endogenous_prior_lags", "cmaes.MaxIter", "cmaes.MaxFunEvals",
+    "mom_standard_errors_method"])
 const _JDYN_PREFIXES = ("occbin.obc_", "particle.enkf", "particle.heteroskedastic_expectations", "particle.endogenous_prior_variances", "posterior_sampler_options.",
                          "plot_shock_decomp.q2a.")
 

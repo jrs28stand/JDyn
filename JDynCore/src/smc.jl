@@ -52,8 +52,8 @@ function kitagawa(weights::AbstractVector, noise::Real, m::Union{Nothing,Integer
 end
 
 """
-The bounds of the posterior for hssmc and dsmh: the priors' support, since the bounds of the estimated_params block hold for the mode search only. Dynare hands
-hssmc.m and dsmh.m the `bounds` of the mode search (its bug `smc-estimated-params-bounds`), which truncates the posterior.
+The bounds of the posterior for hssmc, dsmh and dime_mcmc: the priors' support, since the bounds of the estimated_params block hold for the mode search only. Dynare hands
+hssmc.m, dsmh.m and dime.m the `bounds` of the mode search (its bug `smc-estimated-params-bounds`), which truncates the posterior.
 """
 function _smc_bounds(est::Estimation)
     lb, ub = prior_bounds(est.prior, est.options["prior_trunc"])
