@@ -1040,6 +1040,10 @@ function _het_compute(H::HetContext, opt, given, warn, out)
     r = _het_calibrate!(S, names, x0, bounds)
     H.last_solver = (result=r, solver=S)
     yes(b) = b ? "true" : "false"
+    r.converged && !S.ended && !dynare_bug("het-time-iteration-unconverged", _model_replicate_bugs(H.model)) &&
+        merr(_hsp("Steady-state computation failed: the policy functions of the time iteration have not converged (residual %.3e after %d iterations, " *
+                  "tolerance %.3e). Increase time_iteration_max_iter or change the other time_iteration options. (Dynare 7.2 accepts such policies " *
+                  "without a word.)", S.ti.residual_norm, Float64(S.ti.iterations), ti.tol))
     r.converged || merr(_hsp("Steady-state computation failed to converge after %d iterations.\nFinal residual norm: %.6e\nTime iteration: " *
         "%s (iter=%d, resid=%.3e)\nDistribution: %s (iter=%d, resid=%.3e)", Float64(r.iterations), r.residual_norm, yes(S.ti.converged),
         Float64(S.ti.iterations), S.ti.residual_norm, yes(S.dist.converged), Float64(S.dist.iterations), S.dist.residual_norm))
@@ -1081,6 +1085,7 @@ function _het_compute(H::HetContext, opt, given, warn, out)
     end
     opt2 = merge(opt, (check=merge(opt.check, (tolf=Inf,)),))
     fields, A = _het_load(H, opt2, ss, false, warn, out)
+    H.n_agg_orig > 0 && _het_refuse_nan(H, A.G, "heterogeneity_compute_steady_state")
     H.n_agg_orig > 0 && !any(isnan, A.G) && maximum(abs, A.G) > cal.tolf &&
         merr("heterogeneity_compute_steady_state: residuals too large on aggregate equations. This likely means that you did not give the " *
              "right value for aggregate endogenous variables (they are not recomputed by this command). Alternatively, if you want to go " *

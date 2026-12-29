@@ -46,7 +46,9 @@ function _het_agents(H::HetContext, A::HetArrays, T::Int)
     ny, st = length(inputs), H.state_var
     ix = Int[a[1] == "sum" ? a[3] : 0 for a in H.aggregates]
     any(==(0), ix) && merr("heterogeneity_solve: only SUM() is implemented as an aggregation operator")
-    Ex = _het_expected_dx(A.x_bar, A.pol_ind, A.pol_w, A.pol_inv_h, Mu, A.pol_dims)
+    # two states or more, and a choice at the last grid point (its weight on the point below is zero): Dynare loses the slope there
+    top = size(A.pol_w, 2) > 1 && any(iszero, A.pol_w) && !dynare_bug("het-top-of-grid-derivative", _model_replicate_bugs(H.model))
+    Ex = _het_expected_dx(A.x_bar, A.pol_ind, A.pol_w, A.pol_inv_h, Mu, A.pol_dims, top)
     lead = dF[:, 2nh+1:3nh, :]
     f = dF[:, nh+1:2nh, :]
     Npt = size(dF, 3)
@@ -68,7 +70,7 @@ function _het_agents(H::HetContext, A::HetArrays, T::Int)
         cF = Z[keep, 1:length(leads), :]
         x = Z[keep, length(leads)+1:end, :]
         _het_backward!(exact, cD, cY, Int[at[v] for v in leads], cF, x, idx, beta, Mu, A.Phi_e, A.same_grid ? nothing : A.Phi,
-                       Int[at[v] for v in st], Int[at[v] for v in ix], A.hist, A.d_ind, A.d_w, A.d_inv_h, A.d_dims)
+                       Int[at[v] for v in st], Int[at[v] for v in ix], A.hist, A.d_ind, A.d_w, A.d_inv_h, A.d_dims, top)
     end
     F = Array{Float64,4}(undef, T, T, ny, length(ix))
     idx, beta = _het_corners(A.d_ind, A.d_w, A.d_dims)
@@ -148,7 +150,7 @@ function HetAggregate(H::HetContext, A::HetArrays, indices, J::Array{Float64,4},
     for (i, r) in enumerate(row)
         k = 1
         for v in at["lag"]
-            v in have || merr("index (0,_): subscripts must be either integers 1 to (2^63)-1 or logicals (Dynare stops here because " *
+            !(v in have) && dynare_bug("het-lagged-input-stops", _model_replicate_bugs(H.model)) && merr("index (0,_): subscripts must be either integers 1 to (2^63)-1 or logicals (Dynare stops here because " *
                 "$(H.agg_names[v]) has a lag in the agents' equations and in no aggregate equation; add the equation $(H.agg_names[v])_lag = " *
                 "$(H.agg_names[v])(-1) to the model block and use $(H.agg_names[v])_lag)")
             push!(dense, HetDense(r, v, -J[:, 2:end, k, i], 0))
@@ -352,9 +354,10 @@ _het_field(text) = replace(text, r"\W" => "_")
 
 """
 `dr.J`: for each aggregate equation and variable the date and the value of the derivative. Dynare walks through the blocks current (which
-it files under date 0), lag (-1), lead (1) and shocks (0), and keeps one entry where a variable has several dates.
+it files under date 0), lag (-1), lead (1) and shocks (0); `theirs`: as Dynare, which keeps one entry where a variable has several dates and files the
+auxiliary equations under the last equation of the model.
 """
-function _het_entries(H::HetContext, A::HetArrays)
+function _het_entries(H::HetContext, A::HetArrays, theirs::Bool)
     dr = MStruct()
     S, n = A.dG, H.n_agg
     rv, nz = rowvals(S), nonzeros(S)
@@ -363,15 +366,39 @@ function _het_entries(H::HetContext, A::HetArrays)
         for c in 1:size(S, 2), p in nzrange(S, c)
             first_ < c <= first_ + (first_ < 3n ? n : H.n_exo) || continue
             r, v = rv[p], nz[p]
-            r <= H.n_agg_orig && (eq = _het_field("res_" * get(H.tags, r, string(r))))
+            if r <= H.n_agg_orig
+                eq = _het_field("res_" * get(H.tags, r, string(r)))
+            elseif !theirs
+                eq = _het_field("res_" * H.agg_names[r])
+            end
             isempty(eq) && merr("'eq' undefined")
             haskey(dr, eq) || (dr[eq] = MStruct())
             f, x = dr[eq], [Float64(date) v]
             name = names[c-first_]
-            f[name] = haskey(f, name) && date == -1 ? vcat(f[name], x) : x
+            f[name] = haskey(f, name) && (date == -1 || !theirs) ? vcat(f[name], x) : x
         end
     end
     dr
+end
+
+"""
+`dr.J`, Dynare's with `replicate_dynare_bugs`. No code of Dynare or JDyn reads the field, so the warning comes when MATLAB lines of the .mod file do
+(`_read_marked`, src/matlab/interp.jl); a struct without the mark is the same as Dynare's.
+"""
+function _het_dr_J(H::HetContext, A::HetArrays)
+    replicate = _model_replicate_bugs(H.model)
+    right = _het_entries(H, A, false)
+    theirs = try
+        _het_entries(H, A, true)
+    catch e
+        e isa MatlabError || rethrow()
+        replicate && dynare_bug("het-dr-j-overwritten", replicate) && rethrow()                       # Dynare stops here, read or not
+        nothing
+    end
+    theirs !== nothing && _beq(right, theirs) && return right
+    J = replicate ? theirs : right
+    J._kind = replicate ? "read:het-dr-j-overwritten:dynare" : "read:het-dr-j-overwritten"
+    J
 end
 
 "`dr = heterogeneity.solve(M_, options_het_solve, oo_het)`"
@@ -396,7 +423,7 @@ function _het_solve(H::HetContext, T::Int, fields, A::HetArrays)
             sub(sub(dr, f), out)[u] = _het_value(X[:, :, k, j])
         end
     end
-    dr["J"] = _het_entries(H, A)
+    dr["J"] = _het_dr_J(H, A)
     shape = Int[T; [Int(sizes["shocks"][s]) for s in H.shocks]; [Int(sizes["d"]["states"][s]) for s in H.states]]
     for (j, (_, _, v)) in enumerate(H.aggregates), (k, u) in enumerate(inputs)
         sub(sub(dr, "curlyYs"), u)[H.names[v]] = _het_col(cY[:, k, j])

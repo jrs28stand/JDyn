@@ -105,25 +105,25 @@ dense solution of the stacked system and needs more time and memory.
 | `shocks(heterogeneity=...)` | stored in `M_.heterogeneity.Sigma_e`; no command reads it, as in Dynare |
 | a nested function in a `.m` file that uses a variable of the function around it | stops (nested functions that share nothing run, as Dynare's `test_check_steady_state.m` needs) |
 
-A model with a lag of an aggregate variable in the agents' equations only stops in Dynare (No. 1). Define an auxiliary variable:
-`rl = r(-1);` in the aggregate model and `rl` in the agents' equations.
+A model with a lag of an aggregate variable in the agents' equations only stops in Dynare; JDyn solves it. To run the file in Dynare too, define an auxiliary
+variable: `rl = r(-1);` in the aggregate model and `rl` in the agents' equations.
 
-## Places where Dynare 7.2 looks wrong
+**Correlated shocks.** The response to a shock is that of `stoch_simul`: the column of the Cholesky factor, so it depends on the order of declaration.
+`options_.irf_shock_alone = true;` (JDyn's and pydyn's own, off by default) gives each shock alone at its full standard deviation instead, whatever the order.
 
-No ruling has been given on these (they are pydyn's list, with its keys). **Both modes do as Dynare**; nothing is registered in
-`dynare_bugs`.
+## Dynare bugs corrected
 
-| No. | Key in pydyn | Dynare 7.2 |
+Each run that reaches one warns once; `replicate_dynare_bugs=true` gives Dynare's behaviour.
+
+| Bug | Dynare 7.2 | JDyn |
 |---|---|---|
-| 1 | `het_lagged_input_stops` | an aggregate variable with a lag in the agents' equations only stops `heterogeneity_solve` |
-| 2 | `het_time_iteration_unconverged` | policies that have not converged are accepted; the report prints memory that was never set |
-| 3 | `het_nan_residuals_pass` | residuals that are NaN pass the check against `tolf` |
-| 4 | `het_irf_correlated_shocks` | responses use only the diagonal of the Cholesky factor of the covariance matrix, unlike `stoch_simul` |
-| 5 | `het_news_last_shock_lost` | in a model with a lead, a known sequence of shocks loses its last period |
-| 6 | `het_irf_shocks_in_simulation` | `irf_shocks` also removes the other shocks from the random path |
-| 7 | `het_dr_j_overwritten` | `oo_.heterogeneity.dr.J` keeps one date where a variable appears with several |
-| 8 | `het_steady_state_operator` | `STEADY_STATE()` in the aggregate equations stops the load |
-| 9 | `het_d_grid_row` | grids given as rows stop the run when `d.grids` exists without that state |
-| 10 | `het_top_of_grid_derivative` | with two states or more, the derivative with respect to a state chosen at the end of its grid is lost |
-
-The evidence for each is in pydyn's `docs/HETEROGENEITY.md`.
+| [`het-lagged-input-stops`](../README.md#dynare-bug-het-lagged-input-stops) | an aggregate variable with a lag in the agents' equations only stops `heterogeneity_solve` | solved |
+| [`het-time-iteration-unconverged`](../README.md#dynare-bug-het-time-iteration-unconverged) | policies that have not converged are accepted; the report prints memory that was never set | stops |
+| [`het-nan-residuals-pass`](../README.md#dynare-bug-het-nan-residuals-pass) | residuals that are NaN pass the check against `tolf` | stops |
+| [`het-irf-correlated-shocks`](../README.md#dynare-bug-het-irf-correlated-shocks) | shocks correlated with the impulse stay at zero in the responses | as `stoch_simul` |
+| [`het-news-last-shock-lost`](../README.md#dynare-bug-het-news-last-shock-lost) | in a model with a lead, a known sequence of shocks loses its last period | all periods |
+| [`het-irf-shocks-in-simulation`](../README.md#dynare-bug-het-irf-shocks-in-simulation) | `irf_shocks` also removes the other shocks from the random path | all shocks |
+| [`het-dr-j-overwritten`](../README.md#dynare-bug-het-dr-j-overwritten) | `oo_.heterogeneity.dr.J` keeps one date where a variable appears with several | every date (the warning comes when MATLAB lines read the field) |
+| [`het-steady-state-operator`](../README.md#dynare-bug-het-steady-state-operator) | `STEADY_STATE()` in the aggregate equations stops the load | runs |
+| [`het-d-grid-row`](../README.md#dynare-bug-het-d-grid-row) | grids given as rows stop the run when `d.grids` exists without that state | runs |
+| [`het-top-of-grid-derivative`](../README.md#dynare-bug-het-top-of-grid-derivative) | with two states or more, the derivative with respect to a state chosen at the end of its grid is lost | computed |

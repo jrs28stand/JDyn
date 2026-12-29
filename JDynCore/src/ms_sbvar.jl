@@ -9,8 +9,7 @@
 # MarkovSwitchingStatement, SvarStatement and SvarIdentificationStatement in the preprocessor's ComputingTasks.cc (Copyright (C)
 # 2003-2026 Dynare Team, GPL-3.0-or-later); modified in 2026.
 #
-# The ms_* commands run Dynare's own C programs (ms_sbvar_files.jl). Where Dynare 7.2 looks wrong here no ruling has been given:
-# JDyn does as Dynare in both modes (docs/MS_SBVAR.md), and warns where the numbers or names would mislead.
+# The ms_* commands run Dynare's own C programs (ms_sbvar_files.jl). Dynare's faults corrected here are the ids `ms-...` of dynare_bugs.jl.
 
 # `initialize_ms_sbvar_options.m`: the fields every ms_* command starts from (`drop` follows from `mh_replic`)
 const _MS_DEFAULTS = Pair{String,Any}[
@@ -28,6 +27,8 @@ const _MS_DEFAULTS = Pair{String,Any}[
     "filtered_probabilities" => false, "real_time_smoothed_probabilities" => false, "horizon" => 12.0, "percentiles" => [0.16, 0.5, 0.84],
     "parameter_uncertainty" => false, "shock_draws" => 10000.0, "shocks_per_parameter" => 10.0, "median" => 0.0, "regime" => 0.0,
     "regimes" => false, "forecast_data_obs" => 0.0, "error_bands" => true]
+
+_ms_rep(ws) = _model_replicate_bugs(ws.model)
 
 # ------------------------------------------------------------------------------------------------- options_.ms
 _ms_opt(ws, name) = _getpath(ws.options_, "ms." * name, nothing)
@@ -137,8 +138,18 @@ function _ms_estimation_file!(ws, tag)
     _ms_put!(ws, "VAR_parameters_file", mat)
     isfile(_ms_path(ws, mat)) || _ms_err("ERROR: Could not find VAR parameters file: $mat")
     d = mat_read(_ms_path(ws, mat))
-    # Dynare replaces oo_.ms (maxparams and the log densities of an earlier command are lost)
-    ws.oo_.ms = MStruct(Pair{String,Any}[k => d[k] for k in ("A0", "Aplus", "Zeta", "Q")])
+    ms = get(ws.oo_, "ms", nothing)
+    replicate = _ms_rep(ws)
+    if ms isa MStruct && (haskey(ms, "mueller_log_mdd") || haskey(ms, "bridged_log_mdd"))       # Dynare would lose a stored log density
+        replicate = dynare_bug("ms-oo-replaced", replicate)
+    end
+    if replicate || !(ms isa MStruct)
+        ws.oo_.ms = ms = MStruct()
+    end
+    replicate || (ms["maxparams"] = _col(vec(permutedims(_ms_numbers(_ms_path(ws, free))))[3:end]))
+    for k in ("A0", "Aplus", "Zeta", "Q")
+        ms[k] = d[k]
+    end
     nothing
 end
 
@@ -166,15 +177,14 @@ function _ms_inputs(ws, tags...; draws=())
     out
 end
 
+"The seed of the C programs. They take 0, Dynare's default, for \"seed at random\"; 5489 is the default of `std::mt19937`."
 function _ms_seed(ws)
     v = _getpath(ws.options_, "DynareRandomStreams.seed", 0)
     v isa AbstractArray && (v = isempty(v) ? 0 : first(v))
     v isa AbstractString && (v = tryparse(Float64, v))
     (v isa Real && isfinite(v)) || _ms_err("options_.DynareRandomStreams.seed must be a number")
     v = trunc(Int, v)
-    v == 0 && warn_once(ws.model, "MS-SBVAR: without set_dynare_seed the seed is 0, and Dynare's C programs then take a random one: each run " *
-                                  "gives other results.  set_dynare_seed(5); makes them reproducible")
-    v
+    v == 0 && !dynare_bug("ms-seed-zero", _ms_rep(ws)) ? 5489 : v
 end
 
 """
@@ -228,23 +238,18 @@ end
 "The observed variables, in the order of the data."
 _ms_names(ws) = isempty(ws.model.varobs) ? _ms_err("MS-SBVAR: the observed variables are missing (varobs)") : String.(ws.model.varobs)
 
-"The names Dynare writes on the figures for the variables 1, 2, ..."
+"The names on the figures for the variables 1, 2, ...: those of the data; Dynare's are in the order of the var statement."
 function _ms_labels(ws)
     names, obs = String.(ws.model.endo_names), _ms_names(ws)
-    length(names) != length(obs) && return obs
-    names != obs && warn_once(ws.model, "MS-SBVAR: the figures (and the lines printed for them) give the series, which are in the order of " *
-        "varobs ($(join(obs, ' '))), the names in the order of the var statement ($(join(names, ' '))), as Dynare 7.2 does: the names are " *
-        "wrong. Declare both in the same order")
-    names
+    length(names) == length(obs) && names != obs && dynare_bug("ms-labels-variable-order", _ms_rep(ws)) ? names : obs
 end
 
 "The elements of a struct array."
 _ms_elements(v) = v isa MStruct ? [v] : v isa SArray ? v.items : MStruct[]
 
-"`options_.ms.ms_chain`."
+"`options_.ms.ms_chain`, with the transitions each chain allows."
 function _ms_chains(ws)
-    out = MsChain[]
-    limits = false
+    out, limits, free = MsChain[], Vector{Vector{Float64}}[], Bool[]
     for (i, c) in enumerate(_ms_elements(_ms_opt(ws, "ms_chain")))
         regimes = _ms_elements(get(c, "regime", nothing))
         isempty(regimes) && _ms_err("Chain $i does not feature any regime states. Did you forget to specify them?")
@@ -259,14 +264,46 @@ function _ms_chains(ws)
             eq isa AbstractString ? (eq == "ALL" ? :all : Int[]) : eq === nothing ? Int[] : eq isa Real ? [Int(eq)] : Int.(vec(eq))
         end
         r = get(c, "restrictions", nothing)
-        limits |= r !== nothing && !(r isa AbstractArray && isempty(r))
+        rows = r === nothing ? [] : r isa Cell ? vec(r.items) : [r]
+        push!(limits, [Float64.(vec(x)) for x in rows if x isa AbstractArray && length(x) == 3])
+        push!(free, r isa Cell && isempty(r.items))
         push!(out, MsChain(durations, which("svar_coefficients"), which("svar_variances"), nothing))
     end
     isempty(out) && _ms_err("options_.ms.ms_chain is missing: declare a Markov chain with markov_switching")
-    (limits || any(c -> length(c.durations) > 2, out)) &&
-        warn_once(ws.model, "markov_switching: Dynare 7.2 ignores the option restrictions, and with three regimes or more it allows only moves " *
-                            "to a neighbouring regime (from 1 to 2, not from 1 to 3), with equal probabilities up and down; so does JDyn")
+    _ms_transitions!(ws, out, limits, free)
     out
+end
+
+"""
+The transitions each chain allows. Without restrictions: Dynare's matrix (only to a neighbouring regime, up and down equally likely; Sims, Waggoner and
+Zha, 2006, equation 2), in both modes. `limits`: the rows of `markov_switching(restrictions=)` of each chain; `free`: the chains whose restrictions are an
+empty cell.
+"""
+function _ms_transitions!(ws, chains::Vector{MsChain}, limits, free)
+    if any(!isempty, limits) || any(free)
+        corrected = [MsChain(c.durations, c.coefficients, c.variances, nothing) for c in chains]
+        refused = nothing
+        try
+            for (c, rows, open) in zip(corrected, limits, free)
+                (!isempty(rows) || open) && _ms_restrict!(c, rows)
+            end
+        catch e                                                          # what the C programs cannot do
+            e isa ModelError || rethrow()
+            refused = e
+        end
+        if (refused !== nothing || _ms_markov_file(corrected, 1, 1) != _ms_markov_file(chains, 1, 1)) && !dynare_bug("ms-transition-restrictions", _ms_rep(ws))
+            refused === nothing || throw(refused)
+            for (c, new) in zip(chains, corrected)
+                c.targets = new.targets
+            end
+        end
+    end
+    any(length(c.durations) > 2 && isempty(rows) && !open for (c, rows, open) in zip(chains, limits, free)) &&
+        warn_once(ws.model, "markov_switching without restrictions, three regimes or more: a regime can only be followed by itself or a neighbouring " *
+                            "regime (1 by 2, not by 3), up and down with equal probabilities. This is deliberate (Sims, Waggoner and Zha, FRB Atlanta " *
+                            "WP 2006-22, equation 2), though Dynare's manual does not say it. For a free transition matrix put the line  " *
+                            "options_.ms.ms_chain(1).restrictions = {};  after markov_switching (ignored with replicate_dynare_bugs)")
+    nothing
 end
 
 "The number of combinations of the regimes of all chains."
@@ -279,12 +316,21 @@ function _ms_cells(ws, name)
                     for x in vec(v.items)]
 end
 
-"`Qi` and `Ri`, with their columns in the order of the var statement as Dynare leaves them (the data are in the order of varobs)."
-function _ms_check_order(ws)
+"`Qi` and `Ri` with their columns in the order of the data (Dynare leaves them in the order of the var statement)."
+function _ms_ordered(ws, Q, R, nvar)
     var, obs = String.(ws.model.endo_names), _ms_names(ws)
-    var != obs && warn_once(ws.model, "svar_identification: the restrictions number the variables in the order of the var statement " *
-        "($(join(var, ' '))) and the data are in the order of varobs ($(join(obs, ' '))). Dynare 7.2 does not match them, nor does JDyn: " *
-        "declare both in the same order")
+    var == obs && return Q, R
+    if sort(var) != sort(obs)
+        warn_once(ws.model, "svar_identification: the restrictions number the variables in the order of the var statement ($(join(var, ' '))) and the data " *
+                            "are those of varobs ($(join(obs, ' '))), another set: they are not matched")
+        return Q, R
+    end
+    at = Int[findfirst(==(v), var) for v in obs]
+    padded(M) = isempty(M) ? M : hcat(M, zeros(size(M, 1), mod(-size(M, 2), nvar)))
+    columns(M) = isempty(M) ? M : padded(M)[:, [b * nvar + j for b in 0:cld(size(M, 2), nvar)-1 for j in at]]
+    Q2, R2 = columns.(Q), columns.(R)
+    changed = padded.(Q) != Q2 || padded.(R) != R2
+    changed && dynare_bug("ms-restrictions-variable-order", _ms_rep(ws)) ? (Q, R) : (Q2, R2)
 end
 
 "`feval(options_.ms.restriction_fname, ...)` as a function giving `(U, V)`."
@@ -296,7 +342,7 @@ function _ms_restrictions(ws, nvar, nlags)
     name = upper ? "upper_cholesky" : lower ? "lower_cholesky" : Q !== nothing && R !== nothing ? "exclusions" : _ms_opt(ws, "restriction_fname")
     name in ("upper_cholesky", "lower_cholesky") && return () -> _ms_cholesky_restrictions(nvar, nlags, constants, name == "upper_cholesky")
     if name == "exclusions" && Q !== nothing && R !== nothing
-        return () -> (_ms_check_order(ws); _ms_exclusions(nvar, nlags, Q, R, constants)[1:2])
+        return () -> _ms_exclusions(nvar, nlags, _ms_ordered(ws, Q, R, nvar)..., constants)[1:2]
     end
     () -> name isa AbstractString && !isempty(name) ?
         _ms_err("restriction_fname = $name: a restriction function of your own is not supported (JDyn has upper_cholesky, lower_cholesky and " *
@@ -405,12 +451,13 @@ end
 
 # ------------------------------------------------------------------------------------------------- ms_compute_mdd.m
 """
-The Muller and Bridge log marginal data densities in `mdd_t<k>_<tag>.out` (-1 where none is found), read with the regular expression of
+The Muller and Bridge log marginal data densities in `mdd_t<k>_<tag>.out` (-1 where none is found). `positive_only`: read with the regular expression of
 `ms_compute_mdd.m`, which knows neither a minus sign nor a negative exponent.
 """
-function _ms_log_densities(text)
+function _ms_log_densities(text, positive_only::Bool=false)
+    number = positive_only ? "(\\d+.\\d+e\\+\\d+)" : "([-+]?(?:\\d+\\.\\d+(?:e[-+]?\\d+)?|inf|nan))"
     map(("Muller", "Bridge")) do who
-        found = collect(eachmatch(Regex(who * " \\w+\\(\\w+\\) = (\\d+.\\d+e\\+\\d+)"), text))
+        found = collect(eachmatch(Regex(who * " \\w+\\(\\w+\\) = " * number), text))
         isempty(found) ? -1.0 : something(tryparse(Float64, found[end].captures[1]), NaN)
     end
 end
@@ -427,12 +474,22 @@ function _ms_compute_mdd!(ws)
     st = _ms_simulation_file!(ws, ft)
     o = Any[("pf", "simulation_$st.out"), ("d", _ms_number(ws, "proposal_draws")), ("pt", kind), ("l", _ms_number(ws, "proposal_lower_bound")),
             ("h", _ms_number(ws, "proposal_upper_bound"))]
-    _ms_flag(ws, "use_mean_center") && push!(o, ("use_mean", nothing))     # the program knows -mean: Dynare's flag does nothing
-    # the program writes under the simulation tag (output_file_tag does not reach it, as in Dynare)
-    st != fto && _ms_delete(ws, "mdd_t$(kind)_$st.out", "proposal_t$(kind)_$st.out")
-    _ms_command_line(ws, "mdd", st, fto, o, _ms_inputs(ws, st; draws=(st => st,)); keep=["mdd_t$(kind)_$st.out"])
+    if _ms_flag(ws, "use_mean_center")
+        push!(o, ("use_mean", nothing))                                     # the program knows -mean: Dynare's flag does nothing
+        dynare_bug("ms-mean-center-ignored", _ms_rep(ws)) || push!(o, ("mean", nothing))
+    end
+    written = st                                                            # the program writes under the simulation tag, unless it is told another
+    if fto != st && !dynare_bug("ms-mdd-output-tag", _ms_rep(ws))
+        push!(o, ("outtag", fto))
+        written = fto
+    end
+    written != fto && _ms_delete(ws, "mdd_t$(kind)_$written.out", "proposal_t$(kind)_$written.out")
+    _ms_command_line(ws, "mdd", st, fto, o, _ms_inputs(ws, st; draws=(st => st,)); keep=["mdd_t$(kind)_$written.out"])
     if isfile(_ms_path(ws, mdd))
-        muller, bridge = _ms_log_densities(read(_ms_path(ws, mdd), String))
+        text = read(_ms_path(ws, mdd), String)
+        muller, bridge = _ms_log_densities(text)
+        theirs = _ms_log_densities(text, true)
+        !isequal((muller, bridge), theirs) && dynare_bug("ms-mdd-negative", _ms_rep(ws)) && ((muller, bridge) = theirs)
         _setpath!(ws.oo_, "ms.mueller_log_mdd", muller)
         _setpath!(ws.oo_, "ms.bridged_log_mdd", bridge)
     end
@@ -485,12 +542,13 @@ function _ms_after(ws, title, folder, kind, extra, percentiles::Bool)
     end
     draws = ()
     if _ms_flag(ws, "parameter_uncertainty")
-        _ms_simulation_file!(ws, ft)
-        # the program reads the draws of file_tag, whatever simulation_file_tag says (as in Dynare)
-        isfile(_ms_path(ws, "simulation_$ft.out")) ||
-            _ms_err("Unable to open posterior draws file: simulation_$ft.out (Dynare 7.2 checks that the file of simulation_file_tag is " *
+        st = _ms_simulation_file!(ws, ft)
+        # the program reads the draws of file_tag: it gets those of simulation_file_tag under that name
+        source = st != ft && dynare_bug("ms-simulation-tag-ignored", _ms_rep(ws)) ? ft : st
+        isfile(_ms_path(ws, "simulation_$source.out")) ||
+            _ms_err("Unable to open posterior draws file: simulation_$source.out (Dynare 7.2 checks that the file of simulation_file_tag is " *
                     "there and then reads the one of file_tag)")
-        draws = (ft => ft,)
+        draws = (ft => source,)
         push!(o, ("parameter_uncertainty", nothing), ("shocks_per_parameter", _ms_number(ws, "shocks_per_parameter")))
     else
         push!(o, ("shocks_per_parameter", _ms_number(ws, "shock_draws")))
@@ -540,9 +598,9 @@ function _ms_irf!(ws, varlist=String[])
         _ms_save(ws, where_, i === nothing ? "irf.mat" : "irf_regime_$i.mat", "irf_data", data)
         title = i === nothing ? "Impulse Response $(uppercasefirst(r))" :
                 "Impulse Response$(_ms_flag(ws, "regimes") ? "s" : ""), Regime $(parse(Int, i) + 1)"
-        isempty(varlist) || _ms_err("'var_list' undefined (plot_ms_irf.m: Dynare 7.2 stops when ms_irf has a list of variables; the results " *
+        !isempty(varlist) && dynare_bug("ms-irf-variable-list", _ms_rep(ws)) && _ms_err("'var_list' undefined (plot_ms_irf.m: Dynare 7.2 stops when ms_irf has a list of variables; the results " *
                                     "are in $where_)")
-        _ms_panel_figures(ws, data, title, fto, "IRF", "shock from")
+        _ms_panel_figures(ws, data, title, fto, "IRF", "shock from", varlist)
     end
 end
 
@@ -551,11 +609,12 @@ function _ms_forecast!(ws)
     fto, where_, sz, runs = _ms_after(ws, "MS-SBVAR Forecasts", "Forecast", "forecast", (("nodate", nothing), ("data", d)), true)
     n = length(_ms_names(ws))
     for (file, r) in runs
-        data = _ms_table(ws, file, sz, n)                        # Dynare cuts the percentiles at the horizon, without the data rows
+        # the program writes the data rows as well; Dynare cuts the percentiles without them
+        data = _ms_table(ws, file, sz, n, d > 0 && sz > 1 && dynare_bug("ms-forecast-data-rows", _ms_rep(ws)) ? nothing : _ms_integer(ws, "horizon") + d)
         i = _ms_regime_of(r)
         _ms_save(ws, where_, i === nothing ? "forecast.mat" : "forecast_regime_$i.mat", "forecast_data", data)
         title = i === nothing ? "Forecast" : "Forecast, Regime$(_ms_flag(ws, "regimes") ? "s" : "") $(parse(Int, i) + 1)"
-        _ms_forecast_figures(ws, data, title, fto)
+        _ms_forecast_figures(ws, data, title, fto, i)
     end
 end
 
@@ -569,13 +628,17 @@ function _ms_variance_decomposition!(ws)
         _ms_save(ws, where_, i === nothing ? "variance_decomposition.mat" : "variance_decomposition_regime_$i.mat", "vd_data", data)
         title = i === nothing ? "Variance Decomposition $(uppercasefirst(r))" : "Variance Decomposition, Regime $(parse(Int, i) + 1)"
         ndims(data) == 3 ? _ms_panel_figures(ws, data, title, fto, "Variance_Decomposition", "contribution to") :
-                           _ms_area_figures(ws, data, title, fto)
+                           _ms_area_figures(ws, data, title, fto, i)
     end
 end
 
 # ------------------------------------------------------------------------------------------------- svar_global_identification_check.m
 function _ms_global_identification!(ws, rng)
     name = _ms_opt(ws, "restriction_fname")
+    if (_ms_flag(ws, "upper_cholesky") || _ms_flag(ws, "lower_cholesky")) && !(name in ("upper_cholesky", "lower_cholesky")) &&
+       !dynare_bug("ms-check-with-cholesky", _ms_rep(ws))
+        name = "upper_cholesky"
+    end
     if name isa AbstractString && name in ("upper_cholesky", "lower_cholesky")
         _ms_say(ws, "\nSBVAR: Cholesky identification is always identified\n")
         return true
@@ -584,7 +647,7 @@ function _ms_global_identification!(ws, rng)
     (Q === nothing || R === nothing) &&
         _ms_err("matrix cannot be indexed with { (svar_global_identification_check reads the exclusions of the svar_identification block; " *
                 "Dynare 7.2 does not look for upper_cholesky or lower_cholesky there)")
-    _ms_check_order(ws)
+    Q, R = _ms_ordered(ws, Q, R, n)
     ok = _ms_globally_identified(n, _ms_integer(ws, "nlags", 1, 0), Q, R, rng)
     _ms_say(ws, ok ? "\nThe sufficient condition for SBVAR identification is met\n" :
                      "\nWARNGING: The sufficient condition for SBVAR identification is not met\n")
@@ -647,11 +710,12 @@ function _ms_sbvar!(ws, rng)
     out["yafyrghate"] = _ms_growth_tables(vcat(past, ahead), freq, logs)[1]
     actual = _ms_growth_tables(past, freq, logs)[1]
     _ms_show(ws, "yafyrghate", out["yafyrghate"])
-    if _ms_opt(ws, "indxgforehat") !== nothing && !_ms_flag(ws, "indxgforehat")
-        warn_once(ws.model, "sbvar(indxgforehat = 0): Dynare 7.2 stores the option under a name its m-files do not read and draws the figure " *
-                            "all the same; so does JDyn")
+    want = _ms_flag(ws, "indxgforhat")                                  # the name the m-files read; the statement's option is stored as indxgforehat
+    if _ms_opt(ws, "indxgforehat") !== nothing && _ms_flag(ws, "indxgforehat") != want &&
+       !(_figs_on(ws) && dynare_bug("ms-forecast-figure-switch", _ms_rep(ws)))
+        want = !want
     end
-    _ms_flag(ws, "indxgforhat") &&
+    want &&
         _ms_sbvar_forecast_figure(ws, out["yafyrghate"], actual, names, freq, "$(last_[1]):$(last_[2]) Forecast")
     roots = _ms_inverse_roots(B, n, nlags)
     out["rootsinv"] = reshape(all(x -> imag(x) == 0, roots) ? real.(roots) : roots, :, 1)

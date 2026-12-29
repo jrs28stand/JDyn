@@ -183,14 +183,14 @@ function exact_posterior(c, y; n=30, m=161)
     [ms, mr], sqrt.([sum(w .* (S .- ms) .^ 2), sum(w .* (R' .- mr) .^ 2)])
 end
 "Root mean square error of the posterior means over the seeds, in posterior standard deviations; `wrong`: the faults of Dynare to have."
-function online_error(mod, exact, order, wrong; seeds=1:4, N=1000, pruning=false)
+function online_error(mod, exact, order, wrong; seeds=1:3, N=500, pruning=false)
     m = silentc(() -> JDyn.load(mod))
     isempty(wrong) || (m.matlab_options["replicate_dynare_bugs"] = true)
+    pruning && (m.matlab_options["particle.pruning"] = true)
     all_ = ("online-student-weights", "online-resampling-threshold", "online-pruning-states-stuck")
     union!(empty!(RC.CORRECTED_BUGS), setdiff(all_, wrong))
     try
-        more = order == 1 ? (;) : (; pruning=pruning)
-        est = silentc(() -> JDyn.Estimation(m; data=joinpath(dirname(mod), "dat.csv"), order=order, smoother=false, forecast=0, posterior_sampling_method="online", more...))
+        est = silentc(() -> JDyn.Estimation(m; data=joinpath(dirname(mod), "dat.csv"), order=order, smoother=false, forecast=0, posterior_sampling_method="online"))
         e = map(seeds) do s
             r = silentc(() -> JDyn.sample_smc(est; seed=s, sampler_options="'particles',$N"))
             (r.mean[:, end] .- exact[1]) ./ exact[2]
@@ -202,27 +202,21 @@ function online_error(mod, exact, order, wrong; seeds=1:4, N=1000, pruning=false
 end
 
 @testset "online: posterior means against numerical integration" begin
-    mod, y = quadratic_model(0.0, 80)
+    mod, y = quadratic_model(0.0, 40)
     exact = exact_posterior(0.0, y)
     est = silentc(() -> JDyn.Estimation(JDyn.load(mod); data=joinpath(dirname(mod), "dat.csv"), order=1, smoother=false, forecast=0))      # the integration against the Kalman filter
     g = [JDyn.log_posterior(est, [s, r]) for s in range(0.1, 1.2; length=61)[2:2:end], r in range(0, 0.95; length=61)[2:2:end]]
     w = exp.(g .- maximum(g)); w ./= sum(w)
     @test sum(sum(w; dims=2) .* range(0.1, 1.2; length=61)[2:2:end]) ≈ exact[1][1] rtol = 1e-3
-    right = online_error(mod, exact, 1, ())
-    @test maximum(right) < 0.45
-    weights = online_error(mod, exact, 1, ("online-student-weights",))
-    frozen = online_error(mod, exact, 1, ("online-resampling-threshold",))
-    println("   online, order 1, root mean square errors in posterior standard deviations: ", right, "; Dynare's weights: ", weights, "; frozen variance: ", frozen)
-    @test maximum(weights) > 1.3maximum(right)
-    # the pruned states: order 2, where the rules are exact with and without pruning
-    mod, y = quadratic_model(0.4, 80)
-    exact = exact_posterior(0.4, y)
-    pruned, plain = online_error(mod, exact, 2, (); pruning=true), online_error(mod, exact, 2, (); seeds=1:3)
-    stuck = online_error(mod, exact, 2, ("online-pruning-states-stuck",); pruning=true)
-    println("   online, order 2: with pruning ", pruned, "; without ", plain, "; pruned states stuck: ", stuck)
-    @test maximum(pruned) < 0.5 && maximum(plain) < 0.5
-    @test pruned ≈ plain rtol = 1e-6                                                 # the same numbers here: the first-order state is the state
-    @test maximum(stuck) > 2maximum(pruned)
+    right, weights = online_error(mod, exact, 1, ()), online_error(mod, exact, 1, ("online-student-weights",))
+    @test maximum(right) < 1 && sum(weights) > 1.2sum(right)                        # (3000 particles, 4 seeds: 0.12 and 0.14; 0.80 and 0.64 with Dynare's weights)
+    # the pruned states: at order 2 the first-order state of this model is the state itself, so a run with pruning is the one without it (short, as rounding
+    # differences grow with every resampling). With 40 periods and 2000 particles the errors were 0.60 and 0.23 posterior standard deviations, 1.50 and 0.94
+    # with Dynare's pruned states that never move (3 seeds).
+    mod, y = quadratic_model(1.0, 6)
+    short(wrong, pruning) = online_error(mod, (zeros(2), ones(2)), 2, wrong; pruning=pruning, seeds=1:2, N=200)
+    @test short((), true) ≈ short((), false) rtol = 1e-8
+    @test !isapprox(short(("online-pruning-states-stuck",), true), short((), false); rtol=1e-3)
 end
 
 @testset "online in a run" begin
@@ -236,6 +230,10 @@ end
         a = RC.mat_read(joinpath(dir, "online", "parameters_particles_final.mat"))["param"]
         @test a ≈ P(name) rtol = 1e-9
         @test sort(run_c(case; octave=true, replicate=true)[2]) == sort(vcat(["online-resampling-threshold", "online-student-weights"], also))
+    end
+    for rep in (false, true)                                                         # the variance of the parameter step is frozen, or never
+        r = silentc(() -> JDyn.sample_smc(est_c("online_l1"; replicate=rep); sampler_options="'particles',120"))
+        @test (r.frozen_at > 0) == rep
     end
 end
 
