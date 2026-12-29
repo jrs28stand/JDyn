@@ -210,13 +210,13 @@ function simpsa(fun, x0::AbstractVector, lb::AbstractVector, ub::AbstractVector,
     while true
         exitflag != -2 && break
         if temp_loop == 1
-            maxitertemp = Int(o["MAX_ITER_TEMP_FIRST"]) * nd
+            maxitertemp = o["MAX_ITER_TEMP_FIRST"] * nd
             temp_start === nothing && (succ = 0; unsucc = 0; unsucc_costs = 0.0)
         elseif st.temp < o["TEMP_END"]
             st.temp = 0.0
-            maxitertemp = Int(o["MAX_ITER_TEMP_LAST"]) * nd
+            maxitertemp = o["MAX_ITER_TEMP_LAST"] * nd
         else
-            maxitertemp = Int(o["MAX_ITER_TEMP"]) * nd
+            maxitertemp = o["MAX_ITER_TEMP"] * nd
         end
         P[1, :] .= st.pbest
         Y[1] = _simpsa_cost(fun, st, P[1, :], lb, ub)
@@ -226,9 +226,9 @@ function simpsa(fun, x0::AbstractVector, lb::AbstractVector, ub::AbstractVector,
             Y[k+1] = _simpsa_cost(fun, st, P[k+1, :], lb, ub)
         end
         algostep = "initial simplex"
-        costs = zeros((nd + 1) * maxitertemp)
+        costs = zeros(max(0, floor(Int, (nd + 1) * maxitertemp)))
         itertemp = 0
-        for it in 1:maxitertemp
+        for it in 1:floor(Int, maxitertemp)
             itertemp = it
             niter += 1
             yfluct = Y .+ st.temp .* abs.(_glog.(rand(rng, nd + 1)))

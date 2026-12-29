@@ -91,6 +91,7 @@ and 317 within their tolerance class; 0 partial, 0 refused, 0 wrong; 60 dynare-f
 | Posterior analysis: moments, IRFs, smoother, forecasts over draws; diagnostics | acceptance `prior_posterior_function/fs2000_prior_posterior_function`; `test/test_posterior.jl`, `test/test_posterior_density_repeats.jl` |  |
 | Several MCMC chains, parallel options of the test files | acceptance `parallel/` (6 match) | matching results says nothing about speed-up |
 | OccBin estimation and smoother | acceptance `occbin/` (7 match; 2 dynare-failed, 1 xfail); `test/test_occbin_estimation.jl` | `occbin/`: 2 dynare-failed, 1 xfail |
+| OccBin: Dynare's particle filter and `occbin.posterior_importance_sampling` (`docs/OCCBIN_PPF.md`), `heteroskedastic_filter`, linear likelihood, smoother with trends, k-step forecasts, covariances and the diffuse filter, posterior distributions of the smoother and the regimes | `test/test_occbin_ppf.jl`, `test/test_occbin_is.jl`, `test/test_occbin_lines.jl`, `test/test_occbin_smoother_opts.jl`, `test/test_occbin_posterior_bands.jl` | no acceptance case |
 
 ## 7 Forecasts, decompositions, identification, policy
 
@@ -116,6 +117,7 @@ and 317 within their tolerance class; 0 partial, 0 refused, 0 wrong; 60 dynare-f
 | capability | evidence | caveats |
 |---|---|---|
 | OccBin simulation, IRFs, forecasts, regime output | acceptance `occbin/` (7 match; 2 dynare-failed, 1 xfail), `examples/occbin/rbc_occbin`; `test/test_occbin.jl`, `test/test_occbin_options.jl`, `test/test_parity2_occbin.jl` |  |
+| `occbin.plot_irfs`, `occbin.plot_regimes`, `occbin.make_chart`, spreadsheet of `occbin_write_regimes` | `test/test_occbin_plots.jl` | no acceptance case |
 | `obc_method=news` (JDyn extension after DynareOBC): simulation, order 2, cubature, estimation | `test/test_obc_news.jl`, `test/test_obc_ho.jl`, `test/test_obc_estimation.jl` | not a Dynare 7.2 feature; no acceptance ids. Order 2 and cubature compared with DynareOBC under Octave; the regime formulation at order 2 has no external reference (`test/test_obc_regime_ho.jl`) |
 
 ## 10 Dynare bugs, modes and option handling

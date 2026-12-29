@@ -255,7 +255,7 @@ function _mom_options(m, overrides)
             continue
         end
         k == "steps" && (k = "conditional_variance_decomposition")
-        haskey(o, k) || throw(ArgumentError("unknown option $k"))
+        haskey(o, k) || check_names((k,), keys(o), "moments")
         v === nothing || (o[k] = v)
     end
     cv = o["conditional_variance_decomposition"]

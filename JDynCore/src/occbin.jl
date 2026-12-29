@@ -602,7 +602,7 @@ variable `simul`); JDyn does what the message announces and lowers `check_ahead_
 function simulate(ob::Occbin, shocks_in::AbstractMatrix; kw...)
     o = _SimulateOptions()
     for (k, v) in kw
-        hasfield(_SimulateOptions, k) || throw(ArgumentError("simulate: unknown keyword $k"))
+        hasfield(_SimulateOptions, k) || check_names((k,), String.(fieldnames(_SimulateOptions)), "simulate")
         setfield!(o, k, convert(fieldtype(_SimulateOptions, k), v))
     end
     _simulate(ob, shocks_in, o)

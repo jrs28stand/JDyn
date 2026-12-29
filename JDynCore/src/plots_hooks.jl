@@ -131,6 +131,7 @@ function _fig_est!(ws::DynareWorkspace, stage::Symbol, est; kw...)
                             ("SmoothedObservationErrors", r.smoothed_measurement_errors), ("FilteredVariables", r.filtered_variables))
             sd === nothing || append!(figs, posterior_series_figures(m, sd, name3))
         end
+        r.occbin_regimes === nothing || append!(figs, occbin_regime_band_figures(m, r.occbin_regimes))
     elseif stage == :smoother
         # save_display_classical_smoother_results.m, evaluate_smoother.m: whether or not the `smoother` option is given
         kw[:res] !== nothing && append!(figs, smoother_figures(m, kw[:res], est.rawdata, est.varobs))

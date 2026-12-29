@@ -236,7 +236,7 @@ function _mcmc_block!(ws, m::Model, est::Estimation, mode, vl, seed)
     post = posterior_statistics(est, mc)
     _memtrace("after posterior_statistics")
     if smc === nothing
-        mhm = marginal_density_mhm(mc)
+        mhm = marginal_density_mhm(mc; tolerance=_mhm_tolerance(est))
         _optb(ws, "nodiagnostic", false) || _posterior_diagnostics!(ws, est, mc)
     end
     _memtrace("after diagnostics")

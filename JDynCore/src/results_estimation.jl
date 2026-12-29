@@ -47,6 +47,7 @@ function _initial_period(ws)
     v === nothing || v isa Real && isnan(v) || throw(ModelError("options_.initial_period must be a date, for example dates('1990Q1')"))
     nothing
 end
+_date_of(v::MDates) = isempty(v.time) ? nothing : (v.freq, v.time[1])
 function _date_of(v)
     v isa AbstractVector && length(v) == 1 && (v = v[1])
     v isa AbstractString || return nothing
@@ -84,6 +85,24 @@ function _data_start_date(path::AbstractString; xls_sheet=nothing, xls_range=not
         end
         return init === nothing ? year_one() : init
     end
+    nothing
+end
+
+"A MATLAB line wrote fields of `options_.dataset`, which the `data` command writes too: the later of the two holds; an empty value unsets the field."
+function _dataset_line!(ws, v)
+    v isa MStruct || return nothing
+    d = get(ws.state, :dataset, nothing)
+    d = d === nothing ? Dict{String,Any}() : copy(d)
+    for k in keys(v)
+        x = v[k]
+        x isa MDates || (x = _unwrap1(_jval(x)))
+        if x === nothing || (x isa MDates && isempty(x.time)) || (x isa Real && isnan(x)) || (x isa Union{AbstractArray,AbstractString} && isempty(x))
+            delete!(d, k)
+        else
+            d[k] = x
+        end
+    end
+    isempty(d) ? delete!(ws.state, :dataset) : (ws.state[:dataset] = d)
     nothing
 end
 
@@ -175,7 +194,10 @@ const _EST_LINE_OPTIONS = ("posterior_sampler_options.posterior_sampling_method"
     "mh_tune_jscale.target", "mh_tune_jscale.guess", "endo_vars_for_moment_computations_in_estimation")
 const _PARTICLE_LINE_OPTIONS = ("particle.pruning", "particle.number_of_particles", "particle.filter_algorithm", "particle.initialization",
     "particle.particle_filter_options", "particle.resampling.threshold", "particle.initial_state_prior_std", "particle.unscented.alpha",
-    "particle.unscented.beta", "particle.unscented.kappa", "particle.mixture_state_variables", "particle.mixture_structural_shocks")
+    "particle.unscented.beta", "particle.unscented.kappa", "particle.mixture_state_variables", "particle.mixture_structural_shocks",
+    ("particle.resampling.status.$k" for k in ("systematic", "none", "generic"))..., ("particle.resampling.method.$k" for k in ("kitagawa", "stratified", "smooth"))...,
+    ("particle.$(g)_approximation.$k" for g in ("proposal", "distribution") for k in ("cubature", "unscented", "montecarlo"))...,
+    "particle.cpf_weights_method.amisanotristani", "particle.cpf_weights_method.murrayjonesparslow")
 
 """
 Keywords of `Estimation` from options_: the options estimation reads (the ones it acts on or ignores on purpose, those of
@@ -611,7 +633,7 @@ end
 function _estimation!(ws::DynareWorkspace, st, var_list, data, seed, options)
     m = _sync_model!(ws)
     O, oo = ws.options_, ws.oo_
-    _take_options!(ws, options)
+    _take_options!(ws, options, "estimation!")
     m.options["M_.dname"] = get(ws.state, :recursive_dname, _estimation_dirname(ws))
     ws.M_.dname = dname(m)
     if !haskey(ws.state, :recursive_dname)
@@ -667,6 +689,8 @@ function _estimation!(ws::DynareWorkspace, st, var_list, data, seed, options)
         haskey(o, "nl") && _check_nonlinear_options!(est; smoother=smoother_flag, filtered=wants_filter,
                                                      forecast=_opti(ws, "forecast", 0), mh=o["mh_replic"] > 0)
         bayes = is_bayesian(est.prior)
+        _check_occbin_posterior(est; bayesian_irf=_optb(ws, "bayesian_irf", false), moments_varendo=_optb(ws, "moments_varendo", false),
+                                forecast=bayes && _opti(ws, "forecast", 0) > 0 && (o["mh_replic"] > 0 || _est_flag(get(o, "load_mh_file", false))))        # src/occbin_posterior.jl
         # mode file, samplers without a mode search, load_mh_file (src/mcmc_stage.jl)
         mfile = String(get(o, "mode_file", ""))
         load_mh = _est_flag(get(o, "load_mh_file", false))
@@ -769,8 +793,8 @@ function _estimation!(ws::DynareWorkspace, st, var_list, data, seed, options)
             t0 = time()
             from_file = o["mode_compute"] == 0
             x0m = est.x0
-            if !from_file && !isempty(mfile)       # mode_compute > 0: the mode file only supplies the starting values (check_mode_file.m)
-                x0m = match_mode_file(est, read_mode_file(m, mfile); mode_compute=o["mode_compute"])[1]
+            if !from_file && !isempty(mfile)       # mode_compute > 0: the starting values, and the Hessian mode_compute=6 starts from (check_mode_file.m)
+                x0m, o["initial_hessian"] = match_mode_file(est, read_mode_file(m, mfile); mode_compute=o["mode_compute"])
             end
             mode = from_file ? mode_from_file(est, mfile) : posterior_mode(est; x0=x0m, rng=dynare_rng(ws), replicate_dynare_bugs=_optb(ws, "replicate_dynare_bugs", false))
             runtime = time() - t0
@@ -866,6 +890,7 @@ function _estimation!(ws::DynareWorkspace, st, var_list, data, seed, options)
     if est_mc !== nothing && isempty(_optf(ws, "sub_draws", zeros(0, 0))) && !_est_flag(get(est.options, "mh_posterior_mode_estimation", false))
         O.sub_draws = Float64(number_of_subdraws(est_mc, est))
     end
+    _fig_occbin_ppf!(ws)                                # the QQ plots of Dynare's OccBin particle filter, if it was asked for them
     _gui!(oo, "ran_estimation")
     ws
 end
@@ -1042,7 +1067,7 @@ function _calib_smoother!(ws::DynareWorkspace, st, var_list, options)
     delete!(m.options, "M_.dname")             # evaluate_smoother.m: dynare_estimation_init(var_list, M_.fname, ...) resets M_.dname
     ws.M_.dname = dname(m)
     O, oo = ws.options_, ws.oo_
-    _take_options!(ws, options)
+    _take_options!(ws, options, "calib_smoother!")
     logged_guess = _estimation_init_logged_ss!(ws)          # estimation-init-logged-steady-state (src/results.jl)
     if logged_guess
         try

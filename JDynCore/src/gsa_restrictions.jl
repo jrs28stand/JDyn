@@ -74,6 +74,8 @@ end
 function _restriction_rows(c)
     (c isa Cell && !isempty(c.items)) || return EndoRestriction[]
     n = c.shape[1]
+    length(c.shape) == 2 && c.shape[2] == 4 ||
+        throw(ModelError("options_.endogenous_prior_restrictions: a cell array with four columns is expected (two names, the periods or lags, the interval)"))
     [EndoRestriction(String(c.items[i]), String(c.items[n+i]), Float64.(vec([c.items[2n+i];])), Float64(c.items[3n+i][1]), Float64(c.items[3n+i][2]))
      for i in 1:n]
 end
@@ -83,7 +85,7 @@ function _sync_restrictions!(ws)
     O = ws.options_
     irf = _restriction_rows(_getpath(O, "endogenous_prior_restrictions.irf", nothing))
     mom = _restriction_rows(_getpath(O, "endogenous_prior_restrictions.moment", nothing))
-    isempty(irf) && isempty(mom) && return nothing
+    isempty(irf) && isempty(mom) && !haskey(ws.model.cache, :endo_restrictions) && return nothing
     ws.model.cache[:endo_restrictions] = EndoRestrictions(irf, mom, _optb(ws, "relative_irf", false))
     nothing
 end
@@ -102,7 +104,9 @@ function _endo_restrictions(m::Model)
         k == "moment_calibration" && (mom = _calibration_rows(m, st))
     end
     conv(rows) = EndoRestriction[EndoRestriction(r[1], r[2], vec(r[3]), r[4][1], r[4][2]) for r in rows]
-    m.cache[:endo_restrictions] = EndoRestrictions(conv(irf), conv(mom), rel)
+    # options_.endogenous_prior_restrictions.x = {...} of a MATLAB line, for the kind that no block of the file gives
+    line(k) = (c = _field_at(m.matlab_options, ("endogenous_prior_restrictions", k)); c === missing ? EndoRestriction[] : _restriction_rows(c))
+    m.cache[:endo_restrictions] = EndoRestrictions(isempty(irf) ? line("irf") : conv(irf), isempty(mom) ? line("moment") : conv(mom), rel)
 end
 
 # Octave's A^n for integers n >= 0 (xpow.cc: repeated squaring, the next square times the product so far)

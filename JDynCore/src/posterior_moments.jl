@@ -419,6 +419,51 @@ function series_distribution(names, x::AbstractArray{Float64,3}, mh_conf_sig::Re
     SeriesDistribution(String.(names), f.mean, f.median, f.variance, f.hpd_inf, f.hpd_sup, permutedims(f.deciles, (3, 1, 2)), dens)
 end
 
+"""
+What `pm3.m` stores for a covariance array over the draws (`oo_.FilterCovariance`, `oo_.Smoother.State_uncertainty`,
+`oo_.Smoother.Init_State_uncertainty`): all variables, equal-tailed intervals (NaN from fewer than 3 draws), deciles (NaN from fewer than 10).
+"""
+struct CovarianceBands
+    mean::Array{Float64}
+    median::Array{Float64}
+    variance::Array{Float64}
+    deciles::Array{Float64}
+    hpd_inf::Array{Float64}
+    hpd_sup::Array{Float64}
+end
+function covariance_bands(draws::Vector{Array{Float64,N}}, conf::Float64) where {N}
+    S = size(draws[1])
+    B = CovarianceBands(zeros(S), zeros(S), zeros(S), fill(NaN, S..., 9), fill(NaN, S), fill(NaN, S))
+    _covariance_bands!(B.mean, B.median, B.variance, reshape(B.deciles, :, 9), B.hpd_inf, B.hpd_sup, draws, conf)
+    B
+end
+function _covariance_bands!(mean, median, variance, deciles, lo, hi, draws, conf::Float64)
+    n = length(draws)
+    v = zeros(n)
+    probs = (1:9) .* 0.1
+    p1 = (1 - conf) / 2
+    for i in eachindex(draws[1])
+        s = 0.0
+        for k in 1:n
+            v[k] = draws[k][i]; s += v[k]
+        end
+        mean[i] = m = s / n
+        ss = 0.0
+        for k in 1:n
+            ss += abs2(v[k] - m)
+        end
+        variance[i] = n > 1 ? ss / (n - 1) : 0.0
+        sort!(v)
+        median[i] = isodd(n) ? v[(n+1)÷2] : (v[n÷2] + v[n÷2+1]) / 2
+        n > 2 && (lo[i] = _sorted_quantile_r5(v, p1); hi[i] = _sorted_quantile_r5(v, p1 + conf))
+        if n > 9
+            for (j, p) in enumerate(probs)
+                deciles[i, j] = _sorted_quantile_r5(v, p)
+            end
+        end
+    end
+end
+
 Base.@kwdef struct PosteriorSmootherStatistics
     var_names::Vector{String}
     mh_conf_sig::Float64
@@ -439,6 +484,10 @@ Base.@kwdef struct PosteriorSmootherStatistics
     params::Matrix{Float64} = zeros(0, 0)
     draws::Union{Nothing,Dict{String,Any}} = nothing
     loglinear::Bool = false
+    filter_covariance::Union{Nothing,CovarianceBands} = nothing
+    state_uncertainty::Union{Nothing,CovarianceBands} = nothing
+    init_state_uncertainty::Union{Nothing,CovarianceBands} = nothing
+    occbin_regimes::Any = nothing                       # OccbinRegimeBands (src/occbin_posterior.jl) of an OccBin model
 end
 Base.show(io::IO, r::PosteriorSmootherStatistics) = print(io, "PosteriorSmootherStatistics(", r.n_draws, " draws, ", length(r.var_names), " variables)")
 
@@ -527,7 +576,8 @@ end
 Posterior distributions of smoothed, updated and filtered variables, shocks and measurement errors (the smoother branch of
 `prior_posterior_statistics`, summarised by `pm3`): the Kalman smoother runs at every draw. `smoother`, `filtered_vars` and
 `filter_step_ahead` default to the statement's options (`filtered_vars` alone means `filter_step_ahead = 1`, and
-`filter_step_ahead` alone switches `filtered_vars` on). `filter_covariance` and `smoothed_state_uncertainty` are refused.
+`filter_step_ahead` alone switches `filtered_vars` on). `filter_covariance` and, with `smoother`, `smoothed_state_uncertainty` (passed to the
+smoother) add the distributions of these covariances (`filter_covariance`, `state_uncertainty`, `init_state_uncertainty`: `CovarianceBands`).
 """
 function posterior_smoother_statistics(est::Estimation, mc::Union{Nothing,MCMCResult}=nothing; params=nothing, var_list=nothing,
                                        sub_draws=nothing, smoother=nothing, filtered_vars=nothing, filter_step_ahead=nothing,
@@ -540,11 +590,14 @@ function posterior_smoother_statistics(est::Estimation, mc::Union{Nothing,MCMCRe
     fv = _est_flag(_eopt(est, "filtered_vars", filtered_vars, false))
     fv && isempty(fsa) && (fsa = [1])
     !isempty(fsa) && (fv = true)
-    (smo || fv) || throw(ArgumentError("neither smoother nor filtered_vars / filter_step_ahead requested"))
-    for key in ("filter_covariance", "smoothed_state_uncertainty")
-        (_est_flag(get(est.options, key, false)) || _est_flag(get(smoother_kw, Symbol(key), false))) &&
-            throw(EstimationError("posterior distributions of $key are not implemented"))
+    want(key) = _est_flag(get(smoother_kw, Symbol(key), get(est.options, key, false)))
+    fcov, unc = want("filter_covariance"), smo && want("smoothed_state_uncertainty")
+    occ = _occbin_posterior_smoother(est)                       # the OccBin smoother at every draw (src/occbin_posterior.jl)
+    if occ && Bool(occbin_options(est)["smoother.inversion_filter"])          # the inversion filter gives neither forecasts nor covariances
+        fv = fcov = unc = false; fsa = Int[]
+        smo || throw(EstimationError("smoother_inversion_filter: filtered_vars, filter_step_ahead and filter_covariance have no effect with it; ask for smoother"))
     end
+    (smo || fv || fcov) || throw(ArgumentError("neither smoother nor filtered_vars / filter_step_ahead requested"))
     conf = Float64(_eopt(est, "mh_conf_sig", mh_conf_sig, 0.9))
     dens_on, gp = _density_options(est)
     density === nothing || (dens_on = density)
@@ -553,6 +606,7 @@ function posterior_smoother_statistics(est::Estimation, mc::Union{Nothing,MCMCRe
     names = moment_variable_list(est; var_list=var_list)       # check_list_of_variables.m: also consider_all_endogenous(_and_auxiliary)
     sel = Int[m.ie[v] for v in names]
     kw = Dict{Symbol,Any}(smoother_kw)
+    kw[:filter_covariance] = fcov; kw[:smoothed_state_uncertainty] = unc
     rep = Bool(get(kw, :replicate_dynare_bugs, _model_replicate_bugs(m)))         # the smoother keeps it too (its statistics replicate Dynare's -Inf auxiliaries)
     # pm3.m (line 108) takes stock(1,:,2:n2+1,:) as the one-step-ahead forecast: the FIRST listed filter_step_ahead element, which is the
     # one-step-ahead forecast only when that element is 1
@@ -563,14 +617,21 @@ function posterior_smoother_statistics(est::Estimation, mc::Union{Nothing,MCMCRe
     _mt = _memtrace
     _mt("smoother start")
     stores = Vector{Any}(undef, nd)
-    _each_draw(est, nd) do est, k
+    covs = Vector{Any}(undef, nd)
+    regs = Vector{Any}(nothing, nd)
+    ok = trues(nd)
+    # the draws of the initial states of an OccBin model come from one generator, in order
+    each = occ && unc ? (f -> foreach(k -> f(est, k), 1:nd)) : (f -> _each_draw(f, est, nd))
+    each() do est, k
         local m, res, q, kw2_
         m = est.model
         k % 10 == 0 && _mt("draw $k")
         _presolve_draw(est, theta[k, :])
         res = try
             try
-                smooth(m; estimation=est, theta=theta[k, :], kw...)
+                occ ? _with_draw_options(est) do
+                    _occbin_draw_smoother(est, (; more...) -> smooth(m; estimation=est, theta=theta[k, :], merge(kw, Dict{Symbol,Any}(more))...), dynare_rng(m); uncertainty=unc)
+                end : smooth(m; estimation=est, theta=theta[k, :], kw...)
             catch e0
                 # prior_posterior_statistics_core.m (run_smoother): after info 3 or 4 at a draw the retry loosens qz_criterium to
                 # 1 + (qz_criterium - 1)*10 and calls compute_decision_rules(M_, opts_local, oo_) with three arguments instead of six: the
@@ -580,16 +641,30 @@ function posterior_smoother_statistics(est::Estimation, mc::Union{Nothing,MCMCRe
                 q = get(kw, :qz_criterium, nothing)
                 q = q === nothing ? Float64(est.options["qz_criterium"]) : Float64(q)
                 kw2_ = copy(kw); kw2_[:qz_criterium] = 1 + (q - 1) * 10
-                smooth(m; estimation=est, theta=theta[k, :], kw2_...)
+                occ ? _with_draw_options(est) do
+                    _occbin_draw_smoother(est, (; more...) -> smooth(m; estimation=est, theta=theta[k, :], merge(kw2_, Dict{Symbol,Any}(more))...), dynare_rng(m); uncertainty=unc)
+                end : smooth(m; estimation=est, theta=theta[k, :], kw2_...)
             end
         catch e
             e isa InterruptException && rethrow()
             e isa EstimationError && occursin("'endo_steady_state' undefined", e.msg) && rethrow()
             throw(EstimationError("posterior smoother: unable to smooth at draw $k ($(sprint(showerror, e)))"))
         end
+        if res === nothing                                      # the OccBin smoother failed: the draw is left out
+            ok[k] = false
+            return
+        end
         stores[k] = _draw_series(est, res, srt)
+        occ && res.occbin.smoother.inversion_filter && fill!(stores[k].init_state, NaN)         # it has no smoothed initial state
+        occ && (regs[k] = _draw_regimes(res.occbin.smoother, length(m.occbin_constraints)))
+        covs[k] = (V=fcov ? res.Variance : nothing, U=unc ? res.State_uncertainty : nothing, U0=unc ? res.Init_State_uncertainty : nothing)
     end
     _mt("draws done")
+    if !all(ok)
+        any(ok) || throw(EstimationError("the OccBin smoother failed at every draw"))
+        stores, covs, regs, theta = stores[ok], covs[ok], regs[ok], theta[ok, :]
+        nd = count(ok)
+    end
     T = size(stores[1].smooth, 1)
     # (draws, T, n) from the (T, n) pieces, filled in place (no cat / permutedims / index copies of the whole stack)
     function stack(f, cols=nothing)
@@ -670,6 +745,12 @@ function posterior_smoother_statistics(est::Estimation, mc::Union{Nothing,MCMCRe
         kw2[:draws] = d
     end
     kw2[:loglinear] = _est_flag(get(est.options, "loglinear", false))
+    fcov && (kw2[:filter_covariance] = covariance_bands(Array{Float64,3}[c.V for c in covs], conf))
+    if unc
+        kw2[:state_uncertainty] = covariance_bands(Array{Float64,3}[c.U for c in covs], conf)
+        kw2[:init_state_uncertainty] = covariance_bands(Matrix{Float64}[c.U0 for c in covs], conf)
+    end
+    occ && smo && (kw2[:occbin_regimes] = occbin_regime_bands(regs, length(m.occbin_constraints), conf))
     PosteriorSmootherStatistics(; kw2...)
 end
 
@@ -717,5 +798,14 @@ function store_smoother_statistics!(oo::MStruct, r::PosteriorSmootherStatistics)
         oo["FilteredVariablesKStepAhead"] = r.filtered_k_step_ahead_mean
         oo["FilteredVariablesKStepAheadVariances"] = r.filtered_k_step_ahead_variances
     end
+    bands(b) = MStruct(["Mean" => b.mean, "Median" => b.median, "var" => b.variance, "post_deciles" => b.deciles, "HPDinf" => b.hpd_inf, "HPDsup" => b.hpd_sup])
+    r.filter_covariance === nothing || (oo["FilterCovariance"] = bands(r.filter_covariance))
+    if r.state_uncertainty !== nothing
+        Sm = _struct_or_new(oo, "Smoother")
+        oo["Smoother"] = Sm
+        Sm["State_uncertainty"] = bands(r.state_uncertainty)
+        Sm["Init_State_uncertainty"] = bands(r.init_state_uncertainty)
+    end
+    r.occbin_regimes === nothing || _store_occbin_regimes!(oo, r.occbin_regimes)
     oo
 end

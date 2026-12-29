@@ -228,8 +228,9 @@ end
     # p has no measurement error: its ordinary decomposition and 0 (pydyn's values; x's are Dynare's with x as the only observed variable)
     ws, _ = b4_run("pydyn_est", "b_me")
     @test ws.oo_.variance_decomposition_ME ≈ [9.51756753349469 71.13942835770067 14.896462226244655; 0.2591486707770103 100.30778816288874 0.0] rtol = 1e-7
-    # no code of Dynare reads updated_covariance: refused, but accepted in Octave mode (refs.mat)
-    @test_throws JC4.ModelError b4_run("pydyn_est", "updcov")
+    # no code of Dynare reads updated_covariance: accepted with a message
+    ws, _ = b4_run("pydyn_est", "updcov")
+    @test any(w -> occursin("updated_covariance): the option has no effect", w), ws.model.warned)
     # a trend with an estimated parameter has no analytic score
     work = b4_copy("pydyn_est", "ad_trend")
     f = joinpath(work, "ad_trend.mod")

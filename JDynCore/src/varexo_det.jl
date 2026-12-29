@@ -55,6 +55,18 @@ function exo_det_decision_rules(m::Model, dr; length=nothing)
     ghx = Matrix{Float64}(dr["ghx"]); ghu = Matrix{Float64}(dr["ghu"])
     gx = ghx[nstatic+npred+1:end, :]
     Gy = ghx[nstatic+1:nstatic+nspred, :]
+    lev = get(dr, "in_levels", nothing)
+    if lev !== nothing
+        # loglinear: stochastic_solvers.m computes ghud from the derivatives and the rules in levels, before it transforms ghx and ghu, and
+        # transforms ghud nowhere (Dynare's numbers; not ruled)
+        ys = Vector{Float64}(lev.ys)
+        if lev.gx === nothing || lev.Gy === nothing || isempty(lev.gx)      # the AIM solver and the reductions leave no gx and Gy
+            G = JDynCore.ghx(first_order(m; params=lev.params, loglinear=false, store_hold=false))
+            gx, Gy = G[nstatic+npred+1:end, :], G[nstatic+1:nstatic+nspred, :]
+        else
+            gx, Gy = Matrix{Float64}(lev.gx), Matrix{Float64}(lev.Gy)
+        end
+    end
     g1 = _dense_derivs(m, 1, ys)
     icurr = findall(>(0), lli[ov, 2])
     f1 = g1[:, 2n .+ ov[nstatic+npred+1:nstatic+npred+nsfwrd]]

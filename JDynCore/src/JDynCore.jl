@@ -133,6 +133,7 @@ include("obc_regime_ho.jl")
 include("obc_irf.jl")
 include("fminsearch_octave.jl")
 include("occbin_filter.jl")
+include("occbin_ppf.jl")
 include("occbin_estimation.jl")
 include("obc_filter.jl")
 include("obc_enkf.jl")                # ensemble Kalman filter and smoother (port of pydyn/enkf.py)
@@ -180,6 +181,7 @@ include("smc.jl")
 include("mcmc_stage.jl")
 include("dsge_var.jl")
 include("identification.jl")
+include("model_comparison.jl")       # model_comparison: posterior probabilities of estimated models
 include("bvar.jl")                  # Bayesian VARs a la Sims (port of pydyn/bvar.py)
 include("gsa.jl")                   # sensitivity analysis: the numerical routines (port of pydyn/gsa.py)
 include("gsa_restrictions.jl")      # irf_calibration / moment_calibration
@@ -198,6 +200,8 @@ include("matlab_driver.jl")
 include("dynare_functions.jl")
 include("identification_functions.jl")
 include("matlab_commands.jl")
+include("occbin_posterior.jl")          # the OccBin smoother at the draws, distributions of the regimes
+include("occbin_importance.jl")         # occbin.posterior_importance_sampling, cli.evaluate.posterior_kernel, evaluate_likelihood
 include("mom_run.jl")                 # the method_of_moments command
 include("semi_parse.jl")              # semi-structural tools (port of pydyn/semistructural): what they share
 include("semi_ols.jl")                # dyn_ols, sur, pooled_ols, pooled_fgls
@@ -227,7 +231,7 @@ export release!, console_output!, set_model_cache_size!, model_cache_info, clear
        perfect_foresight, PerfectForesightResult, PerfectForesightError, unanticipated_shocks,
        dynare, @dynare, to_workspace, run_matlab, @run_matlab, DynareWorkspace, build_M, build_options, MStruct, Cell,
        stoch_simul!, ramsey_policy!, discretionary_policy!, evaluate_planner_objective!, osr!, steady!, check!, perfect_foresight_setup!, perfect_foresight_solver!, occbin_solver!, set_param_value!,
-       estimation!, calib_smoother!, set_dynare_seed!, method_of_moments!, mom_report, matched_irfs_table,
+       estimation!, calib_smoother!, set_dynare_seed!, method_of_moments!, model_comparison, model_comparison!, mom_report, matched_irfs_table,
        simul_backward_model, simul_static_model, backward_model_irf, backward_model_forecast, set_historical_values, model_inversion, BackwardError,
        extended_path, EPError,
        ramsey_info, is_ramsey, is_discretionary, planner_discount, ramsey_steady_state, planner_objective, evaluate_planner_objective,

@@ -98,8 +98,12 @@ function sampler_matlab_fields(written, method::AbstractString, use_mh::Bool)
             elseif startswith(field, "use_prior_draws")
                 field == "use_prior_draws.status" || throw(EstimationError("$name: only options_.posterior_sampler_options.slice.use_prior_draws.status is supported"))
                 push!(fields, "use_prior_draws" => _est_flag(v))
-            elseif field in ("mode", "mode_files", "WR")
-                throw(EstimationError("$name set by a MATLAB line is not supported: give the modes with posterior_sampler_options=('mode_files',...)"))
+            elseif field == "WR"
+                push!(notes, "$name has no effect: Dynare sets it itself for the rotated slice")
+            elseif field == "mode_files"
+                push!(fields, field => v isa AbstractString ? String(v) : throw(EstimationError("$name: the name of a file is expected")))
+            elseif startswith(field, "mode") && field != "mode_compute"
+                throw(EstimationError("$name set by a MATLAB line is not supported: give the modes in a file, options_.posterior_sampler_options.slice.mode_files = '...'"))
             elseif field == "use_mh_covariance_matrix" && method in (RWMH, IMH)
                 push!(fields, field => v)
                 _est_flag(v) && !use_mh && push!(notes, "$name alone does not change the proposal, as in Dynare 7.2: set " *
@@ -220,8 +224,8 @@ function sampler_options(method::AbstractString, spec=nothing; warn::Bool=true, 
     end
     if method == SLICE
         opts["mode"] !== nothing && !isempty(opts["mode"]) && (opts["rotated"] = 1.0; opts["WR"] = nothing)
-        (_est_flag(opts["maximize"]) || _est_flag(opts["maximize_using_mh_bounds"])) &&
-            throw(EstimationError("slice: the maximize options (an optimiser in place of the slice draws) are not implemented"))
+        _est_flag(opts["maximize_using_mh_bounds"]) && !_est_flag(opts["maximize"]) &&
+            throw(EstimationError("check_posterior_sampler_options:: the maximize_using_mh_bounds requires the maximize option."))
     end
     if method == DSMH
         mod(opts["N"] * opts["G"], opts["M"]) == 0 ||
@@ -939,6 +943,37 @@ function tarb_block(est::Estimation, current0, last_posterior, idx, lb, ub, mlb,
         end
     end
     current, last_posterior, accepted
+end
+
+"""
+    slice_maximize(est, theta, lb, ub, kernel_bounds, mode, r) -> (x, logpost)
+
+The slice sampler's `maximize` option (`posterior_sampler_iteration.m`): the next "draw" is the end of a full mode search from the last one by
+`mode_compute = mode` (`dynare_minimize_objective.m`: the estimation's `optim` options, the sampler's bounds, the chain's random numbers).
+"""
+function slice_maximize(est::Estimation, theta::Vector{Float64}, lb::Vector{Float64}, ub::Vector{Float64}, kernel_bounds, mode::Int, r)
+    user = _parse_optim_opt(est.options["optim_opt"])
+    try; refuse_useparallel(user, "the slice sampler's maximize option"); catch err; err isa FminconError ? throw(EstimationError(err.msg)) : rethrow(); end
+    opt = merge(line_optim(est.model, mode), user)
+    fcn = v -> (q = _dsge_likelihood(est, v; bounds=kernel_bounds); (q[1], q[2], q[3]))
+    x = if mode == 4
+        csminwel(fcn, theta; crit=Float64(get(opt, "TolFun", 1e-7)), nit=Int(get(opt, "MaxIter", 1000)),
+                 method=Int(get(opt, "NumgradAlgorithm", 2)), epsilon=Float64(get(opt, "NumgradEpsilon", 1e-6)), rng=r)[2]
+    elseif mode == 5
+        flag = Int(get(opt, "Hessian", 1))
+        flag in (0, 1, 2) || throw(EstimationError("newrat: optim 'Hessian' must be 0, 1 or 2"))
+        none = _other_objective(est)
+        full = v -> (q = _dsge_likelihood(est, v; bounds=kernel_bounds, with_lik=:opg); (q[1], q[2], q[3], q[2] == 0 && !none ? vcat(-q[5], q[6]) : Float64[]))
+        newrat(full, theta, lb, ub; ftol=Float64(get(opt, "TolFun", 1e-5)), nit=Int(get(opt, "MaxIter", 1000)), htol=Float64(get(opt, "TolGstep", NaN)),
+               htol_rel=Float64(get(opt, "TolGstepRel", NaN)), robust=get(opt, "robust", 0) in (1, 1.0, true, "true"),
+               gradient_epsilon=Float64(get(est.options, "gradient_epsilon", 1e-6)))[1]
+    else
+        _tarb_block_optimiser(mode, v -> fcn(v)[1], theta, lb, ub, opt, r; huge=Float64(get(est.options, "huge_number", 1e7)),
+                              replicate_dynare_bugs=_model_replicate_bugs(est.model))
+    end
+    x === nothing && throw(EstimationError("slice (maximize): csminwel: bad initial parameter"))
+    x = Vector{Float64}(x)
+    x, -fcn(x)[1]
 end
 
 function tarb_iteration(est::Estimation, theta, last_posterior, lb, ub, mlb, mub, jscale, opts, r)

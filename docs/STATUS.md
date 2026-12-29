@@ -48,10 +48,9 @@ faster than pydyn on the same machine. An interpreted `_steadystate.m` costs abo
 - Theoretical moments at order 3 and filtered (HP, band-pass) theoretical moments at order 2 (refused, as in Dynare);
   loglinear models above order 1 (refused, as in Dynare); unit roots with pruning at order 2 (refused, as Dynare).
 - Estimation beyond second order (order 3, `gmf`, `nonlinear_filter_initialization=2`, residual/multinomial resampling, prefilter/trends/missing data with particle filters: refused).
-- OccBin: forecasts (`occbin.forecast`), particle filters, the loss-function regime guess, `init_regime_history` /
-  `init_binding_indicator` of the filters, `smoother_first_period_occbin_update` other than 1 (refused); the Bayesian
-  smoother, IRFs, moments and forecasts over posterior draws (refused). OccBin figures are not drawn: the plotted content is available as tables (see below).
-- Plotting beyond first-order IRFs (OccBin, smoother, decompositions, ...). First-order IRF figures are
+- OccBin: forecasts over posterior draws (refused); posterior IRFs and moments (Dynare stops too); `ensemble_kalman_filter` of Dynare's particle filter (Dynare stops);
+  the six figures of that filter that Dynare draws under MATLAB only.
+- Plotting beyond first-order IRFs (smoother, decompositions, ...). First-order IRF figures are
   done: Dynare's content rules, tidy CSV export, SVG built in, PNG/PDF through an optional Plots.jl
   extension (see docs/plotting.md). Figures pop up as in MATLAB: `display=:auto|true|false` on `dynare()` and the re-run commands,
   `nodisplay`/`nograph` honoured, Plots.jl `display` or the system viewer for SVG (README, "Figures"; docs/POPUP_PROGRESS.md).
@@ -153,7 +152,7 @@ and `decomposition_plot_data` / `decomposition_table` (CSV through `write_csv`) 
 - Smets-Wouters scale (sw_* references): see the timing lines of test/test_smoother.jl output (about 0.02 s for the stationary
   cases including the first-order solve; diffuse cases use the univariate filter and match both Dynare algorithms).
 - Refused with an error: `partial_information`,
-  `kalman_algo=5`, `smoother_redux` with a diffuse phase and variables outside the restricted state space. Variable lists of
+  `kalman_algo=5`, `smoother_redux` with a diffuse phase and correlated measurement errors (docs/OPTIONS_ESTIMATION.md). Variable lists of
   decomposition statements are ignored with a warning; the drawn-figure references (drawn_*) are not compared.
 - `Init_State_uncertainty` is trimmed to the state (Dynare leaves it untrimmed under the expanded state).
 
