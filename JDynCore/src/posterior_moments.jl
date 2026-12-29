@@ -126,10 +126,10 @@ function _moments_one(est::Estimation, theta::Vector{Float64}, ivar::Vector{Int}
     m = est.model
     n, nexo = length(ivar), length(m.exo_names)
     if haskey(est.options, "nl")
-        # order 2: pruned_SS.pruned_state_space_system(M_, options_, dr, obs_var, options_.ar, 1, 0) at the draw's order-2 rule
+        # pruned_SS.pruned_state_space_system(M_, options_, dr, obs_var, options_.ar, 1, 0) at the draw's rules of order 2 or 3
         dr, Q = posterior_decision_rule(est, theta)
         R = Rules(m, dr)
-        _, Var_y, _, Corr_yi = _pruned_order2(R, Q, ivar, o)
+        _, Var_y, _, Corr_yi = est.options["nl"].order == 3 ? Base.invokelatest(_pruned_order3, R, dr, Q, ivar, o) : _pruned_order2(R, Q, ivar, o)
         ac = fill(NaN, n, n, ar)
         for i in 1:ar
             ac[:, :, i] = Corr_yi[i]
@@ -222,11 +222,10 @@ function posterior_theoretical_moments(est::Estimation, mc::Union{Nothing,MCMCRe
                                        rng=nothing, keep_draws::Bool=false, consider=nothing, kind::String="Posterior",
                                        replicate_dynare_bugs::Bool=_model_replicate_bugs(est.model), stored_rules=nothing)
     m = est.model
-    # order 2 (nonlinear filter): dsge_simulated_theoretical_covariance.m's pruned_state_space_system branch: variances and correlations of the
+    # orders 2 and 3 (nonlinear filter): dsge_simulated_theoretical_covariance.m's pruned_state_space_system branch: variances and correlations of the
     # pruned second-order system at each draw; compute_moments_varendo.m skips the decompositions above order 1
     nl = get(est.options, "nl", nothing)
     if nl !== nothing
-        nl.order == 2 || throw(EstimationError("posterior theoretical moments at order $(nl.order) (third-order pruned moments over the draws) are not implemented"))
         nl.model_pruning || throw(EstimationError("posterior theoretical moments at order > 1 need pruning; the posterior stage skips the computation as Dynare does"))
     elseif est.options["order"] != 1
         throw(EstimationError("posterior theoretical moments: only first-order models are supported"))

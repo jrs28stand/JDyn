@@ -96,6 +96,8 @@ const OCASES = [
     ("slice_mm2", "slice", ("mm2",), 1e-9), ("slice_mm3", "slice", ("mm3",), 1e-9),      # estimated initial states: modes, ...
     ("slice_mx", "slice", ("mx",), 1e-9),                        # ... maximize
     ("slice_mx0", "slice", ("mx0",), 1e-9), ("slice_mxb", "slice", ("mxb",), 1e-9), ("slice_mx05", "slice", ("mx05",), 1e-9),    # maximize without them
+    ("ord2", "ord2", ("ord2",), 1e-9), ("ord3", "ord3", ("ord3",), 1e-9),      # posterior IRFs and moments at orders 2 and 3 with pruning
+    ("xdest", "xdest", ("xdest",), 1e-9),                        # forecast after estimation with varexo_det and loglinear
     ("slice_mhb", "slice", ("mhb",), 1e-9)]                      # ... maximize_using_mh_bounds after load_mh_file
 
 @testset "estimation settings against Octave" begin
