@@ -334,3 +334,71 @@ end
     @test_throws "refused" run(true)
 end
 end
+
+# ====================================================================== smoother_redux
+# ref_rulings29b/redux.mat: Octave 8.4 with Dynare 7.2, <case>_r with and <case>_f without smoother_redux: het heteroskedastic_filter, het2 with kalman_algo=2, gap periods
+# without observations, hg both, occ OccBin's smoother (two of its five variables are neither states nor observed). z and x depend on lagged states only, w on current ones.
+const PR = joinpath(@__DIR__, "ref_rulings29b")
+const RX = matread(joinpath(PR, "redux.mat"))
+function redux_run(case, edits...; replicate=false)
+    d = mktempdir()
+    for (f, g) in (("d24.mat", "d24.mat"), ("d24gap.mat", "d24gap.mat")); cp(joinpath(PR, f), joinpath(d, g)); end
+    cp(joinpath(PO, "simdata.mat"), joinpath(d, "simdata.mat"))
+    write(joinpath(d, "r.mod"), replace(read(joinpath(PR, case * "_r.mod"), String), edits...))
+    ws, ids = ids_of(() -> JDyn.dynare(joinpath(d, "r.mod"); replicate_dynare_bugs=replicate))
+    ws.oo_, ids
+end
+"The largest difference between `oo` and Octave's fields of `case` that start with one of `fields`, relative to the size of the field."
+function redux_off(oo, case, fields)
+    worst, at, n = 0.0, "", 0
+    for (k, v) in RX
+        startswith(k, case * "__") || continue
+        path = split(k[length(case)+3:end], "__")
+        any(f -> startswith(join(path, "."), f), fields) || continue
+        n += 1
+        a, b = Float64.(vec(collect(foldl((s, p) -> s[p], path; init=oo)))), Float64.(vec(v))
+        x = maximum(abs, a - b) / maximum(abs, b)
+        x > worst && ((worst, at) = (x, k))
+    end
+    @assert n > 0
+    worst < 1e-9 || println(case, " ", at, " ", worst)
+    worst
+end
+const VARIANCES = ("Smoother.Variance", "Smoother.State_uncertainty", "Smoother.Init_State_uncertainty", "FilteredVariablesKStepAheadVariances")
+const SERIES = ("SmoothedVariables", "UpdatedVariables")
+@testset "smoother_redux" begin
+@testset "$case" for (case, src, edits, bugs) in (
+        ("het", "het", (), ["smoother-redux-zero-variances", "redux-heteroskedastic"]),
+        ("het2", "het", ("filter_covariance," => "filter_covariance, kalman_algo=2,",), ["smoother-redux-zero-variances", "redux-heteroskedastic"]),
+        ("gap", "gap", (), ["smoother-redux-zero-variances", "redux-updated-after-missing-period"]),
+        ("hg", "het", ("'d24'" => "'d24gap'",), ["smoother-redux-zero-variances", "redux-heteroskedastic", "redux-updated-after-missing-period"]))
+    a, ia = redux_run(src, edits...; replicate=true)
+    @test sort(ia) == sort(bugs)
+    @test redux_off(a, case * "_r", (SERIES..., VARIANCES...)) < 1e-9                # Dynare's numbers
+    b, ib = redux_run(src, edits...)
+    @test sort(ib) == sort(bugs)
+    # corrected: Dynare's smoother over all variables
+    if case == "hg"
+        c, _ = redux_run(src, edits..., "smoother_redux, " => "")
+        for f in ("SmoothedVariables", "UpdatedVariables"), v in ("w", "z", "x"); @test b[f][v] ≈ c[f][v] rtol = 1e-10; end
+    else
+        @test redux_off(b, (case == "het2" ? "het" : case) * "_f", (SERIES..., VARIANCES...)) < 1e-9
+        @test redux_off(a, (case == "het2" ? "het" : case) * "_f", (SERIES..., VARIANCES...)) > 1e-3
+    end
+end
+@testset "OccBin" begin
+    a, ia = redux_run("occ"; replicate=true)
+    b, ib = redux_run("occ")
+    @test "smoother-redux-zero-variances" in ia && "smoother-redux-zero-variances" in ib
+    @test redux_off(a, "occ_r", (SERIES..., VARIANCES...)) < 1e-7
+    @test redux_off(b, "occ_f", (SERIES..., VARIANCES[1:3]...)) < 1e-7
+    @test redux_off(a, "occ_f", VARIANCES[1:3]) > 1e-3
+end
+@testset "without the situation nothing changes" begin
+    # no variable that depends on lagged states only, no missing period, constant variances
+    e = ("z = 0.3*u(-1) + 0.1*g(-1) + e_r;" => "z = u + e_r;", "x = h(-1) + 0.2*z;" => "x = 0.2*z;", "'d24gap'" => "'d24'")
+    (a, ia), (b, ib) = redux_run("gap", e...; replicate=true), redux_run("gap", e...)
+    @test isempty(ia) && isempty(ib) && all(v -> a.SmoothedVariables[v] == b.SmoothedVariables[v] && a.UpdatedVariables[v] == b.UpdatedVariables[v], ("w", "z", "x"))
+    @test a.Smoother.Variance == b.Smoother.Variance && a.Smoother.State_uncertainty == b.Smoother.State_uncertainty
+end
+end
