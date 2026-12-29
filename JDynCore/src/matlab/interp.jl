@@ -256,7 +256,8 @@ function ev(I::Interp, n::AnonFunc, sc)
     Handle(I, n.params, n.body, env, nothing, sc.funcs)
 end
 function ev(I::Interp, n::FuncHandle, sc)
-    occursin(r"^[A-Za-z_]\w*$", n.name) || throw(Unsupported("handle to $(n.name)", "function"))
+    occursin(r"^[A-Za-z_]\w*$", n.name) || pkg_unit(I, sc, String.(split(n.name, '.'))) !== nothing ||    # @pkg.fn: a file +pkg/fn.m
+        throw(Unsupported("handle to $(n.name)", "function"))
     Handle(I, nothing, nothing, nothing, n.name, sc.funcs)
 end
 ev(I::Interp, n::BadExpr, sc) = throw(Unsupported("cannot parse $(repr(first(n.text, 80))): $(n.why)", "syntax"))
@@ -655,7 +656,12 @@ end
 
 function call_handle(I::Interp, h::Handle, args, nargout)
     tick(I)
-    h.name !== nothing && return mcall(I, h.name, args, nargout, Scope(; funcs=something(h.files, Dict{String,Any}())))
+    if h.name !== nothing
+        sc0 = Scope(; funcs=something(h.files, Dict{String,Any}()))
+        u = occursin('.', h.name) ? pkg_unit(I, sc0, String.(split(h.name, '.'))) : nothing
+        u === nothing || return call_user(I, u.main, u.funcs, args, nargout)
+        return mcall(I, h.name, args, nargout, sc0)
+    end
     length(args) > length(h.params) && merr("anonymous function called with too many inputs")
     sc = Scope(copy(h.env); funcs=something(h.files, Dict{String,Any}()))
     for (nm, v) in zip(h.params, args)

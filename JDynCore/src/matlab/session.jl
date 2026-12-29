@@ -96,7 +96,7 @@ _m_mom(name) = startswith(name, "matched_")                       # and copies o
 the arguments the generated `<fname>.dynamic_g1` / `<fname>.static_g1` take (src/model_functions.jl)."
 const _M_SPARSE = ("dynamic_g1_sparse_rowval", "dynamic_g1_sparse_colval", "dynamic_g1_sparse_colptr",
                    "static_g1_sparse_rowval", "static_g1_sparse_colval", "static_g1_sparse_colptr")
-field_names(M::HostM) = vcat(["params", "Sigma_e", "Skew_e", "fname", "dname"], _M_SCALARS, collect(_M_COUNTS), _M_NAMES)
+field_names(M::HostM) = vcat(["params", "Sigma_e", "Skew_e", "fname", "dname", "eq_nbr"], _M_SCALARS, collect(_M_COUNTS), _M_NAMES)
 function snapshot(M::HostM)
     s = MStruct()
     s._kind = "M_"
@@ -178,6 +178,7 @@ function peek_field(M::HostM, name; raw=false)
     end
     name == "hessian_eq_zero" && return _hessian_eq_zero_dynare(m)         # a logical in Dynare's M_ (disp_th_moments reads it)
     name == "param_nbr" && return Float64(length(m.param_names))
+    name == "eq_nbr" && return Float64(isempty(get_or(m.raw, "model", Any[])) ? m.n_endo : length(m.raw["model"]))
     name == "endo_nbr" && return Float64(m.n_endo)
     name == "exo_nbr" && return Float64(m.n_exo)
     name == "orig_endo_nbr" && return Float64(orig_endo_nbr(m))
@@ -884,8 +885,7 @@ so that a string or comment that mentions one does not matter. The Dynare statem
 """
 const TOOLBOX_CALLS = Tuple{Regex,String,String}[
     (r"(?<![\w.])report\s*\(", "report", "reporting package (the report class)"),
-    (r"(?<![\w.])create_sur_report\b", "create_sur_report", "reporting package (its table of the SUR estimates; the estimates are in oo_.sur and M_.params)"),
-    (r"(?<![\w.])bgp\.write\b", "bgp.write", "balanced growth path package (+bgp)")]
+    (r"(?<![\w.])create_sur_report\b", "create_sur_report", "reporting package (its table of the SUR estimates; the estimates are in oo_.sur and M_.params)")]
 function toolbox_call(text)
     text isa AbstractString || return nothing
     for (re, name, toolbox) in TOOLBOX_CALLS
