@@ -80,8 +80,11 @@ function _particle_subsample(mc::MCMCResult, size::Integer, rng)
         "bayesian_irf and moments_varendo do not work with it, and smoother / filtered variables / forecast only with sub_draws equal to the number of particles ($(Base.size(mc.draws, 2)))"))
     n = Base.size(mc.draws, 2)
     at = [clamp(ceil(Int, u * n), 1, n) for u in _urand(rng, Int(size))]
-    # get_posterior_subsample.m reads lprobs(DrawNumbers): the array of all the iterations at a number that counts the kept ones (dime_logpost_index)
-    lp = method == DIME ? mc.info[:result].lprobs[at] : mc.log_posterior[1, at]
+    lp = mc.log_posterior[1, at]
+    if method == DIME                       # get_posterior_subsample.m reads lprobs(DrawNumbers): the array of all the iterations at a number that counts the kept ones
+        theirs = mc.info[:result].lprobs[at]
+        theirs != lp && dynare_bug("dime-logpost-index", mc.info[:result].replicate) && (lp = theirs)
+    end
     mc.draws[1, at, :], lp
 end
 

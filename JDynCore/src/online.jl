@@ -5,16 +5,13 @@
 # parameters stands for the posterior. It is an approximation whose error does not vanish as the sample grows and is not measured by anything
 # the run reports: docs/ONLINE.md says why its results need care.
 #
-# Kept as in Dynare 7.2 in both modes, because no ruling has been given (pydyn's keys in brackets): the first-stage Student weights square the
-# quadratic form a second time [online_student_weights]; the covariance of the parameter step is frozen when the effective number of particles is below
-# threshold x periods, not threshold x particles [online_neff_sample_size]; at order 2 with pruning the pruned states are never moved forward
-# [online_pruning_state_not_updated]; with second_resampling the run stops unless `particles` is a multiple of 40 [online_percentile_index];
-# the figure of the trajectories has too few panels for 3, 7, 8, 13, ... parameters [online_subplot_grid].
+# Dynare's faults corrected here (src/dynare_bugs.jl): online-student-weights, online-resampling-threshold, online-pruning-states-stuck,
+# online-percentile-index, online-subplot-grid.
 
 """
 Result of the online sampler. `particles` (particles x parameters) is `param'` of Dynare's `<dname>/online/parameters_particles_final.mat`; `mean`, `median`,
 `std`, `lower` and `upper` (parameters x periods) are the trajectories Dynare prints and plots (95% limits); `history[t]` the parameters x particles cloud after
-period t; `frozen_at` the period after which the covariance of the parameter step stopped moving (0: never).
+period t; `frozen_at` the period after which the covariance of the parameter step stopped moving (0: never; only with `replicate_dynare_bugs`).
 """
 struct OnlineResult
     method::String
@@ -129,7 +126,7 @@ end
 
 _omul(A, B; ta::Bool=false, tb::Bool=false) = octave_exact() ? omtimes(A, B; ta=ta, tb=tb) : (ta ? A' : A) * (tb ? B' : B)
 
-"One particle one period forward: the restricted variables (levels). `xp`: the pruned state (order 2 with pruning)."
+"One particle one period forward: the restricted variables (levels). `xp`: the pruned state (order 2 with pruning), whose next value is then in `om.tr.pr`."
 function _online_move(om::OnlineModel, x::Vector{Float64}, xp::Union{Nothing,Vector{Float64}}, eps::Vector{Float64})::Vector{Float64}
     rf = om.rf
     if om.korder !== nothing
@@ -239,6 +236,9 @@ function _online_run!(s::OnlineSolver, Y::Matrix{Float64}, X::Matrix{Float64}, X
                       weights::Vector{Float64}, r, delta::Float64, tries::Int, second::Bool, threshold::Float64, q::Int, names, verbose::Bool)
     npar, N = size(xparam)
     T = size(Y, 2)
+    rep = _est_flag(get(s.est.options, "replicate_dynare_bugs", false)) || _model_replicate_bugs(s.est.model)
+    squared = dynare_bug("online-student-weights", rep)
+    stuck = Xp !== nothing && dynare_bug("online-pruning-states-stuck", rep)
     mf0, mf1 = s.mf0, s.mf1
     a = (3 * delta - 1) / (2 * delta)
     b2 = 1 - a * a
@@ -253,7 +253,6 @@ function _online_run!(s::OnlineSolver, Y::Matrix{Float64}, X::Matrix{Float64}, X
     param = xparam
     column(::Nothing, i) = nothing
     column(A, i) = A[:, i]
-    trend = nothing
     for t in 1:T
         y = Y[:, t]
         observed(om) = s.ext.trends ? y .- _trend(s.est, om.params, s.est.nobs)[:, t] : y
@@ -261,16 +260,27 @@ function _online_run!(s::OnlineSolver, Y::Matrix{Float64}, X::Matrix{Float64}, X
         temp = xparam .- m_bar
         if update
             sigma = _omul(weights' .* temp, temp; tb=true)
-            chol_sigma = _online_chol(b2 .* sigma, "the covariance of the parameter particles")
+            chol_sigma = _online_chol(b2 .* sigma, "the covariance of the parameter particles: in period $t the particles have collapsed to (almost) one point. Use more particles, " *
+                                      "or another sampler; docs/ONLINE.md, \"When the particles collapse\"")
         end
         fore = (1 - a) .* m_bar .+ a .* xparam
         for i in 1:N                                                       # prediction without shocks
-            tau[i] = 0.0
+            tau[i] = squared ? 0.0 : -Inf                                  # corrected: in logarithms
             om = online_model(s, fore[:, i], t)
             om === nothing && continue
             e = observed(om) .- _online_move(om, X[:, i], column(Xp, i), noshock)[mf1]
-            z = _online_quad(om.rf.H, e)
-            tau[i] = weights[i] * (cst / (sqrt(3 * pi) * _gpow(1 + _gpow(z, 2.0) / 3, 2.0)) + 1e-99)
+            if squared
+                z = _online_quad(om.rf.H, e)
+                tau[i] = weights[i] * (cst / (sqrt(3 * pi) * _gpow(1 + _gpow(z, 2.0) / 3, 2.0)) + 1e-99)
+            elseif weights[i] > 0                                          # as the corrected auxiliary particle filter
+                L = _online_chol(_first_stage_scale(om.rf, om.rf.H), "the scale of the first stage")
+                tau[i] = log(weights[i]) + student_log_density!(zeros(1), reshape(e, :, 1), L, 3.0)[1]
+            end
+        end
+        if !squared
+            top = maximum(tau)
+            isfinite(top) || throw(EstimationError("online: period $t: the model cannot be solved at any particle of the first stage"))
+            tau .= exp.(tau .- top)
         end
         tau ./= _ssum(tau)
         idx = _online_kitagawa(tau, rand(r))
@@ -293,6 +303,7 @@ function _online_run!(s::OnlineSolver, Y::Matrix{Float64}, X::Matrix{Float64}, X
                 eps = vec(_omul(L, _nrand(r, q)))
                 tmp = _online_move(om, X[:, i], column(Xp, i), eps)
                 X[:, i] = tmp[mf0]
+                (Xp === nothing || stuck) || (Xp[:, i] = om.tr.pr[mf0, 1])
                 e = observed(om) .- tmp[mf1]
                 wt[i] = stage1[i] * _gexp(-0.5 * (const_lik + _glog(_online_det(om.rf.H)) + _online_quad(om.rf.H, e)))
             end
@@ -303,7 +314,8 @@ function _online_run!(s::OnlineSolver, Y::Matrix{Float64}, X::Matrix{Float64}, X
         (total > 0 && isfinite(total)) ||
             throw(EstimationError("online: the weights of period $t are all zero (or not finite): no particle is compatible with the observation. Use more particles or larger measurement errors."))
         weights = wt ./ total
-        if update && neff(weights) < threshold * T
+        # Liu and West compute the variance of the kernel anew in every period; Dynare stops once neff is below threshold * periods
+        if update && t < T && neff(weights) < threshold * T && dynare_bug("online-resampling-threshold", rep)
             update, frozen = false, t
         end
         if second
@@ -312,7 +324,7 @@ function _online_run!(s::OnlineSolver, Y::Matrix{Float64}, X::Matrix{Float64}, X
             Xp === nothing || (Xp = Xp[:, idx])
             xparam = xparam[:, idx]
             fill!(weights, 1.0 / N)
-            _online_equal_moments!(view(mean_t, :, t), view(std_t, :, t), view(lo_t, :, t), view(med_t, :, t), view(up_t, :, t), xparam)
+            _online_equal_moments!(view(mean_t, :, t), view(std_t, :, t), view(lo_t, :, t), view(med_t, :, t), view(up_t, :, t), xparam, rep)
             t == T && (param = xparam)
         else
             _online_weighted_moments!(view(mean_t, :, t), view(std_t, :, t), view(lo_t, :, t), view(med_t, :, t), view(up_t, :, t), xparam, weights)
@@ -329,16 +341,16 @@ function _online_run!(s::OnlineSolver, Y::Matrix{Float64}, X::Matrix{Float64}, X
     OnlineResult(ONLINE, permutedims(param), names, mean_t, med_t, std_t, lo_t, up_t, history, weights, frozen, r)
 end
 
-"The moments after a second resampling: equal weights; the limits are order statistics, so 0.025 times the number of particles has to be an integer."
-function _online_equal_moments!(mu, sd, lo, med, up, x::Matrix{Float64})
+"The moments after a second resampling: equal weights; the limits are the first order statistics at or above p times the number of particles, which Dynare needs to be an integer."
+function _online_equal_moments!(mu, sd, lo, med, up, x::Matrix{Float64}, rep::Bool)
     npar, N = size(x)
     for k in 1:npar; mu[k] = _ssum(view(x, k, :)) / N; end
     D = x .- mu
     V = (octave_exact() ? omtimes(D, D; tb=true, same=true) : D * D') ./ (N - 1)
     pos = map((0.025, 0.5, 0.975)) do p
         k = p * N
-        isinteger(k) || throw(EstimationError("online: index ($k): subscripts must be integers. Dynare 7.2 with second_resampling needs `particles` to be a multiple of 40"))
-        Int(k)
+        isinteger(k) || !dynare_bug("online-percentile-index", rep) || throw(EstimationError("online: index ($k): subscripts must be integers. Dynare 7.2 with second_resampling needs `particles` to be a multiple of 40"))
+        max(ceil(Int, k - 1e-9), 1)
     end
     for k in 1:npar
         sd[k] = sqrt(V[k, k])
@@ -379,17 +391,19 @@ function _write_sampler_files(m::Model, r::OnlineResult)
     nothing
 end
 
-"The rows and columns of the figure; Dynare's grid is too small for 3, 7, 8, 13, ... parameters."
-function _online_grid(npar::Int)
+"The rows and columns of the figure; Dynare's grid is too small for 3, 7, 8, 13, ... parameters, and Dynare draws the figure whatever `nograph` says."
+function _online_grid(npar::Int, rep::Bool)
     nr, nc = ceil(Int, sqrt(npar)), floor(Int, sqrt(npar))
-    nr * nc < npar && throw(EstimationError("online: subplot: INDEX value out of range. Dynare 7.2's figure of the online sampler has a grid of $nr x $nc panels for $npar parameters and stops here; use nograph"))
-    nr, nc
+    nr * nc < npar || return nr, nc
+    dynare_bug("online-subplot-grid", rep) &&
+        throw(EstimationError("online: subplot: INDEX value out of range. Dynare 7.2's figure of the online sampler has a grid of $nr x $nc panels for $npar parameters and stops here, also with nograph"))
+    nr, cld(npar, nr)
 end
 
 "The figure of the trajectories (online_auxiliary_filter.m): the mean of each parameter and the band with 95% of the particles."
 function online_trajectory_figure(est::Estimation, r::OnlineResult)
     npar, T = size(r.mean)
-    nr, nc = _online_grid(npar)
+    nr, nc = _online_grid(npar, _model_replicate_bugs(est.model))
     panels = [Panel(dynare_parameter_name(est, k), [Curve(1:T, r.lower[k, :]; kind=:band, y2=r.upper[k, :], color="#e6e6e6"), Curve(1:T, r.mean[k, :]; color="#000000")])
               for k in 1:npar]
     Figure(string(est.model.name, "_param_traj1"), "Parameters Trajectories", nr, nc, panels)

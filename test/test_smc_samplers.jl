@@ -95,7 +95,7 @@ end
     ws, out = smcrun("dime_d1"; exact=false, plots=true, edit=["('niter',60,'tune',30,'nchain',8)" => "('tune',10,'nchain',8)", "nograph, " => "",
                                                      "estimation(order=1," => "options_.posterior_sampler_options.dime.niter=20;\nestimation(order=1,"])
     @test size(SJC.mat_read(joinpath(out, "dime", "chains.mat"))["chains"]) == (20, 8, 3)
-    @test size(ws.oo_["lprob"]) == (11, 8)
+    @test size(ws.oo_["lprob"]) == (10, 8)
     @test any(startswith("d1_trace_lprob"), readdir(joinpath(out, "graphs")))
 end
 
