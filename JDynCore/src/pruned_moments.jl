@@ -315,26 +315,38 @@ end
 _unit_root(m::_PMPruned2) = _unit_root(m.linear)
 _increments(m::_PMPruned2, K::Int) = _increments(m.linear, K) .+ 2 .* (diag(m.second.var2)' .- _pm_second_order_autocovariances(m.second, K))
 
-function _pm_refuse_unit_roots(hx::Matrix{Float64}, o)
-    limit = size(hx, 1) > 1 ? 2 - o["qz_criterium"] : 1 - 1e-15                          # lyapunov_symm.m does not look for the root of a scalar
-    size(hx, 1) > 0 && maximum(abs, eigvals(hx)) > limit &&
-        error("pruned_state_space_system: the pruned state space currently does not support unit roots at higher order.")
+"Whether the states have a unit root for lyapunov_symm.m."
+function _pm_has_unit_roots(hx::Matrix{Float64}, qz_criterium::Float64)
+    limit = size(hx, 1) > 1 ? 2 - qz_criterium : 1 - 1e-15                               # lyapunov_symm.m does not look for the root of a scalar
+    size(hx, 1) > 0 && maximum(abs, eigvals(hx)) > limit
 end
-"`(E_y, Var_y, Corr_y, Corr_yi)` from the covariances."
-function _pm_results(R::Rules, r::_PMRules2, S::Matrix{Float64}, Q::Matrix{Float64}, ivar, V::Matrix{Float64}, Vi::Vector{Matrix{Float64}})
+const _PM_UNIT_ROOTS = "pruned_state_space_system: the pruned state space currently does not support unit roots at higher order."
+"""
+`(E_y, Var_y, Var_yi)` for the variables `ivar` at order 2 (`dr === nothing`) or 3, without Dynare's gap in the autocovariances unless `replicate`; `nothing` when the
+states have a unit root.
+"""
+function _pm_moments(R::Rules, dr, Q::Matrix{Float64}, ivar, nlags::Int, qz_criterium::Float64, replicate::Bool)
+    r = _PMRules2(R, ivar)
+    _pm_has_unit_roots(r.hx, qz_criterium) && return nothing
+    if dr === nothing
+        m = _PMOrder2(r, Q)
+        V, Vi, S = _pm_var(m), _pm_autocovariances(m, nlags), m.S
+    else
+        V, Vi, S = Base.invokelatest(_pm_moments3, R, dr, r, Q, ivar, nlags, replicate)::Tuple{Matrix{Float64},Vector{Matrix{Float64}},Matrix{Float64}}
+    end
+    V[abs.(V) .< 1e-12] .= 0.0
     Exs = (I - r.hx) \ (0.5 .* (_pm_trace(r.Hx, S) .+ _pm_trace(r.Hw, Q) .+ r.hss))
     E_y = R.ys[ivar] .+ r.gx * Exs .+ 0.5 .* (_pm_trace(r.Gx, S) .+ _pm_trace(r.Gw, Q) .+ r.gss)
-    V[abs.(V) .< 1e-12] .= 0.0
+    E_y, V, Vi
+end
+"What `_pruned_order2` (`dr === nothing`) and `_pruned_order3` return: `(E_y, Var_y, Corr_y, Corr_yi)`."
+function _pm_pruned(R::Rules, dr, Sigma, ivar, o, replicate::Bool)
+    m = _pm_moments(R, dr, Matrix{Float64}(Sigma), ivar, Int(o["ar"]), Float64(o["qz_criterium"]), replicate)
+    m === nothing && error(_PM_UNIT_ROOTS)
+    E_y, V, Vi = m
     sd = _sqrt_nan(diag(V))
     sy = sd * sd'
     E_y, V, V ./ sy, Matrix{Float64}[v ./ sy for v in Vi]
-end
-"What `_pruned_order2` returns."
-function _pm_pruned_order2(R::Rules, Sigma, ivar, o)
-    Q, r = Matrix{Float64}(Sigma), _PMRules2(R, ivar)
-    _pm_refuse_unit_roots(r.hx, o)
-    m = _PMOrder2(r, Q)
-    _pm_results(R, r, m.S, Q, ivar, _pm_var(m), _pm_autocovariances(m, Int(o["ar"])))
 end
 
 # ------------------------------------------------------------------------------------------------ order 3
@@ -669,19 +681,16 @@ function _increments(m::_PMPruned3, K::Int)
     D
 end
 
-"What `_pruned_order3` returns."
-function _pm_pruned_order3(R::Rules, dr, Sigma, ivar, o, replicate::Bool)
-    Q, r = Matrix{Float64}(Sigma), _PMRules2(R, ivar)
-    _pm_refuse_unit_roots(r.hx, o)
+"Order 3 of `_pm_moments`: compiled when used."
+function _pm_moments3(R::Rules, dr, r::_PMRules2, Q::Matrix{Float64}, ivar, nlags::Int, replicate::Bool)
     m = _PMOrder3(r, _pm_third_rules(R, dr, ivar), Q)
-    nlags = Int(o["ar"])
     complete = true
     if nlags > 0
         hq, gq = _pm_xuu_loads(m)
         reached = any(!iszero, gq) || nlags > 1 && any(!iszero, hq)
         complete = !(reached && dynare_bug("pruned-order3-autocovariances", replicate))
     end
-    _pm_results(R, r, m.even.S, Q, ivar, _pm_var(m), _pm_autocovariances(m, nlags; complete=complete))
+    _pm_var(m), _pm_autocovariances(m, nlags; complete=complete), m.even.S
 end
 
 # ------------------------------------------------------------------------------------------------ finite samples

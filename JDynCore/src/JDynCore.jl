@@ -100,6 +100,7 @@ include("nonlinear_mex_functions.jl")
 include("xlsx.jl")
 include("xlsx_cells.jl")
 include("estimation.jl")
+include("endogenous_prior.jl")         # the endogenous prior: missing data, lags, finite samples (port of pydyn/endogenous_prior.py)
 include("gmhmaxlik.jl")
 include("nonlinear_options.jl")        # trends, heteroskedastic shocks and the endogenous prior with the nonlinear filters
 include("nonlinear_estimation.jl")

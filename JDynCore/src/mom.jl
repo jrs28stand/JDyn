@@ -561,10 +561,26 @@ function mom_simulated_moments(P::MomProblem, obs_decl::Vector{Int}, dr, Q::Matr
     out
 end
 
+"`Rules` whose variables are counted in decision-rule order; `states`: the rows of the states."
+function _rules_in_dr_order(dr, states::AbstractVector{Int})
+    g(k) = Matrix{Float64}(reshape(Float64.(dr[k]), n, :))
+    n = size(dr["ghx"], 1)
+    ghx, ghu = g("ghx"), g("ghu")
+    all_ = collect(1:n)
+    Rules(Vector{Float64}(dr["ys"])[dr["order_var"]], ghx, ghu, all_, collect(Int, states), n, size(ghx, 2), size(ghu, 2), first(states) - 1, all_, collect(Int, states), true,
+          g("ghxx"), g("ghxu"), g("ghuu"), vec(Float64.(dr["ghs2"])))
+end
+
 "The matched moments from the (pruned) state space (GMM), with `derivs` (`_mom_solution_derivatives`) also their derivatives."
 function mom_theoretical_moments(P::MomProblem, dr, Q::Matrix{Float64}; derivs=nothing)
-    r = pruned_system(dr, Q, P.state_rows, P.obs_var, P.order, P.ar, P.lyapunov; derivs=derivs, replicate=P.replicate)
-    E, V, Vi = vec(r[:E_y])::Vector{Float64}, r[:Var_y]::Matrix{Float64}, r[:Var_yi]::Vector{Matrix{Float64}}
+    if derivs === nothing && P.order > 1 && !octave_exact() && !_PM_BIG[]
+        fast = _pm_moments(_rules_in_dr_order(dr, P.state_rows), P.order == 3 ? dr : nothing, Q, P.obs_var, P.ar, Float64(P.lyapunov[:qz_criterium]), P.replicate)
+        fast === nothing && throw(ModelError(_PM_UNIT_ROOTS))
+        E, V, Vi = fast
+    else
+        r = pruned_system(dr, Q, P.state_rows, P.obs_var, P.order, P.ar, P.lyapunov; derivs=derivs, replicate=P.replicate)
+        E, V, Vi = vec(r[:E_y])::Vector{Float64}, r[:Var_y]::Matrix{Float64}, r[:Var_yi]::Vector{Matrix{Float64}}
+    end
     n = length(P.moments)
     out = zeros(n)
     D = nothing

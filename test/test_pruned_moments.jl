@@ -61,6 +61,10 @@ end
     for rep in (false, true)
         r = quiet_(() -> PC.pruned_system(dr, PQ, 1:3, 1:6, 3, 4, PC._pruned_options(qz_criterium=1 - 1e-6); replicate=rep))
         V = pmoments(R, g, PQ, 1:6, 3; replicate=rep)
+        E, W, Wi = quiet_(() -> PC._pm_moments(PC._rules_in_dr_order(dr, 1:3), dr, PQ, collect(1:6), 4, 1 - 1e-6, rep))        # as the method of moments calls it
+        @test r[:E_y] ≈ E rtol = 1e-12
+        @test r[:Var_y] ≈ W rtol = 1e-12
+        @test all(k -> isapprox(r[:Var_yi][k], Wi[k]; rtol=1e-12), 1:4)
         sd = sqrt.(diag(r[:Var_y]))
         for i in 1:4; @test r[:Var_yi][i] ./ (sd * sd') ≈ V[4][i] rtol = 1e-12; end
     end

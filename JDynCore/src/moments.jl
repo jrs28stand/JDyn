@@ -686,7 +686,7 @@ of pruned_moments.jl, which give the same numbers up to rounding; Octave mode ke
 function _pruned_order2(R::Rules, Sigma, ivar, o; sysout::Union{Nothing,AbstractDict}=nothing)
     nar = o["ar"]
     R.has2 || throw(ArgumentError("second-order decision rules (ghxx, ghxu, ghuu, ghs2) are needed"))
-    sysout === nothing && !octave_exact() && !_PM_BIG[] && return _pm_pruned_order2(R, Sigma, ivar, o)
+    sysout === nothing && !octave_exact() && !_PM_BIG[] && return _pm_pruned(R, nothing, Sigma, ivar, o, false)
     x, u = R.nspred, R.nexo
     indx = R.index_states
     indy = R.inv_order_var[ivar]

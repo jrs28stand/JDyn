@@ -1,7 +1,6 @@
 # DSGE-VAR (Del Negro and Schorfheide 2004: Dynare's `dsge_var` and `dsge_varlag`, matlab/estimation/dsge_var_likelihood.m,
-# var_sample_moments.m, check_dsge_var_model.m) and the endogenous prior of Christiano, Trabandt and Walentin (2011)
-# (matlab/estimation/endogenous_prior.m, used by dsge_likelihood.m). Hooks in `_dsge_likelihood` (src/estimation.jl) call
-# `_dvar_precheck`, `_dvar_likelihood` and `endogenous_log_prior`.
+# var_sample_moments.m, check_dsge_var_model.m). Hooks in `_dsge_likelihood` (src/estimation.jl) call `_dvar_precheck` and
+# `_dvar_likelihood`.
 #
 # A model is a DSGE-VAR when the preprocessor added the parameter `dsge_prior_weight` (dsge_var=VALUE: calibrated, `dsge_var`
 # alone: to be estimated with an `estimated_params` line, `dsge_var=Inf`: the DSGE model alone). The VAR has `dsge_varlag` lags
@@ -200,7 +199,9 @@ function _dvar_likelihood(est::Estimation, theta, ys, T, R, Q, z)
         est.last_info = "the prior density is zero, infinite or NaN (info $info)"; est.last_info_code = info
         return (Inf, info, 0.1, -t.lik, lnprior, Float64[])
     end
-    (t.lik - lnprior, 0, 0.0, -t.lik, lnprior, Float64[])
+    n = length(z)
+    mom = _linear_endogenous_prior(est, T, R, Q, z, zeros(n, n), permutedims(est.data) .- ys[est.obs_decl])       # (Dynare ignores endogenous_prior here)
+    (t.lik - lnprior - mom, 0, 0.0, -t.lik, lnprior, Float64[])
 end
 
 """
@@ -216,36 +217,6 @@ function dsge_var_posterior(est::Estimation, theta::AbstractVector)
     t = dsge_var_terms(est, theta, ys, G[r, r], Hs[r, :], Q, est.mf)
     t.info == 0 || throw(EstimationError("the DSGE-VAR likelihood is not defined at theta (info $(t.info))"))
     (PHI_tilde=t.PHI_tilde, SIGMA_u_tilde=t.SIGMA_u_tilde, iXX=t.iXX, prior=t.prior)
-end
-
-# ---------------------------------------------------------------------------------------------------- endogenous prior
-"""
-    endogenous_log_prior(Y, Pstar, mf, H) -> Float64
-
-`endogenous_prior.m`: log density of the sample variances of the observed variables (`Y`, n x T, after the last missing
-observation) given the variances the model implies (`Pstar`, the state covariance; `mf` the observed positions; `H` the
-measurement-error covariance), with a Newey-West (two lags, Bartlett weights) estimate of the covariance of the estimates.
-"""
-function endogenous_log_prior(Y::AbstractMatrix, Pstar::AbstractMatrix, mf, H::AbstractMatrix)
-    Yt = permutedims(Y)
-    Tsamp, n = size(Yt)
-    Yd = Yt .- sum(Yt; dims=1) ./ Tsamp
-    Fhat = vec(sum(Yd .* Yd; dims=1)) ./ Tsamp
-    h = permutedims(Yd .* Yd .- Fhat')
-    C0 = zeros(n, n); C1 = zeros(n, n); C2 = zeros(n, n)
-    for t in 1:Tsamp
-        C0 += 1 / Tsamp * h[:, t] * h[:, t]'
-    end
-    for t in 2:Tsamp
-        C1 += 1 / (Tsamp - 1) * h[:, t] * h[:, t-1]'
-    end
-    for t in 3:Tsamp
-        C2 += 1 / (Tsamp - 2) * h[:, t] * h[:, t-2]'
-    end
-    Shat = C0 + (1 - 1 / 3) * (C1 + C1') + (1 - 2 / 3) * (C2 + C2')
-    Ftheta = diag(Pstar[mf, mf] + H)
-    d = Fhat - Ftheta
-    0.5 * n * log(Tsamp / (2 * pi)) - 0.5 * log(det(Shat)) - 0.5 * Tsamp * (d' * (Shat \ d))
 end
 
 "`oo_.dsge_var.posterior_mode.{PHI_tilde, SIGMA_u_tilde, iXX, prior}` at `theta` (dynare_estimation_1.m)."

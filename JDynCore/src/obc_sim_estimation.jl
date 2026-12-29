@@ -253,7 +253,7 @@ function _sim_likelihood(est::Estimation, theta::AbstractVector, with_lik)
         return Inf, info, 0.1, -LIK, lnprior, Float64[]
     end
     contrib = with_lik !== false ? res.lik[est.options["presample"]+1:end] : Float64[]
-    _minus_prior_restrictions(est, theta, LIK - lnprior), 0, 0.0, -LIK, lnprior, contrib
+    _minus_prior_restrictions(est, theta, LIK - lnprior - _linear_endogenous_prior(est, theta)), 0, 0.0, -LIK, lnprior, contrib
 end
 
 """

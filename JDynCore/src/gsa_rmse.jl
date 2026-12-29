@@ -153,6 +153,10 @@ function _gsa_kernel_estimation(r::GsaRun)
     for (i, k) in enumerate(_GSA_DATA_FIELDS)
         setfield!(other, k, first_[i])
     end
+    if _endo_prior(est) !== nothing
+        other.options = copy(est.options)
+        _setup_endogenous_prior!(other)
+    end
     other
 end
 

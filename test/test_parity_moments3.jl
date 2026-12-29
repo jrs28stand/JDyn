@@ -28,6 +28,7 @@ worst3 = Ref(0.0)
 @testset "order-3 pruned theoretical moments against Dynare" begin
     for n in MODELS3
         m = load_copy(joinpath(R3, n * ".mod"))
+        m.matlab_options["replicate_dynare_bugs"] = true        # Dynare's autocovariances leave out one term (pruned-order3-autocovariances, 29 December 2026)
         r = matread(joinpath(R3, n * ".mat"))
         dr_own = JDyn.k_order(m; order=3)
         # Dynare's own decision rules (the moment code in isolation) and JDyn's

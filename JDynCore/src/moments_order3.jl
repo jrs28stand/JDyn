@@ -49,7 +49,7 @@ function _pruned_order3(R::Rules, dr, Sigma, ivar, o; sysout::Union{Nothing,Abst
     nar = o["ar"]
     dr = _as_dr(dr)
     all(k -> haskey(dr, k), _THIRD_ORDER_KEYS) || throw(ArgumentError("third-order decision rules (ghxxx, ghxxu, ghxuu, ghuuu, ghxss, ghuss) are needed"))
-    sysout === nothing && !octave_exact() && !_PM_BIG[] && return _pm_pruned_order3(R, dr, Sigma, ivar, o, replicate)
+    sysout === nothing && !octave_exact() && !_PM_BIG[] && return _pm_pruned(R, dr, Sigma, ivar, o, replicate)
     x, u = R.nspred, R.nexo
     indx = R.index_states
     indy = R.inv_order_var[ivar]
