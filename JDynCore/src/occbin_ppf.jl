@@ -48,7 +48,7 @@ function _PPFOptions(o::Dict{String,Any})
 end
 
 # ====================================================================== arithmetic
-_pmt(A, B; ta=false, tb=false) = octave_exact() ? omtimes(Matrix{Float64}(A), Matrix{Float64}(B); ta=ta, tb=tb) : (ta ? A' : A) * (tb ? B' : B)
+_ppmt(A, B; ta=false, tb=false) = octave_exact() ? omtimes(Matrix{Float64}(A), Matrix{Float64}(B); ta=ta, tb=tb) : (ta ? A' : A) * (tb ? B' : B)
 "`[U, X] = svd (P)`"
 function _psvd(P::AbstractMatrix{Float64})
     all(isfinite, P) || _ppf_stop("svd: cannot take SVD of matrix containing Inf or NaN values")
@@ -73,7 +73,7 @@ function _pcov(X::AbstractMatrix{Float64})
         return fill(_psum(x .* x) / (m - 1), 1, 1)
     end
     x = X .- _pmean(X)
-    _pmt(x, x; tb=true) ./ (n - 1)
+    _ppmt(x, x; tb=true) ./ (n - 1)
 end
 _pchi2inv(p::Float64, n::Int) = octave_exact() ? _o_gaminv(p, n / 2, 2.0) : 2 * SpecialFunctions.gamma_inc_inv(n / 2, p, 1 - p)
 
@@ -96,7 +96,7 @@ function _qmc_normals(dim::Int, n::Int, scramble::Bool, rng::OctaveRNG)
     x[rows, cols]
 end
 "`B * sqrt (S) * q' + mean`"
-_pdraw(U, s, q, mean) = _pmt(_pmt(U, Matrix(Diagonal(sqrt.(s)))), q; tb=true) .+ mean
+_pdraw(U, s, q, mean) = _ppmt(_ppmt(U, Matrix(Diagonal(sqrt.(s)))), q; tb=true) .+ mean
 
 # ====================================================================== distributions of the state
 "One component of a mixture: kept and null directions of its covariance matrix, and the kept variances."
@@ -130,13 +130,13 @@ function _quadratic(f::_PPFMixture, r::Int, Y::AbstractMatrix{Float64}, square_f
     N = size(Y, 2)
     q, outside = zeros(N), falses(N)
     if !isempty(p.s)
-        vv = _pmt(p.UR, D; ta=true)
+        vv = _ppmt(p.UR, D; ta=true)
         @inbounds for k in 1:N, j in eachindex(p.s)
             q[k] += square_first ? (1.0 / p.s[j]) * vv[j, k]^2 : vv[j, k] * (1.0 / p.s[j]) * vv[j, k]
         end
     end
     if size(p.UN, 2) > 0
-        W = _pmt(p.UN, D; ta=true)
+        W = _ppmt(p.UN, D; ta=true)
         @inbounds for k in 1:N, j in axes(W, 1); outside[k] |= W[j, k]^2 > 3 * f.tol; end
     end
     q, outside
@@ -295,7 +295,7 @@ function _pkf_draws(p::_PPFPeriod, scramble::Bool)
     repeat(m, 1, N), U[:, on], s[on]
 end
 function _ppf_chi2(p::_PPFPeriod, X, U, s)
-    vv = _pmt(U, X .- p.alphahat[:, 2:2]; ta=true)
+    vv = _ppmt(U, X .- p.alphahat[:, 2:2]; ta=true)
     Float64[_psum(Float64[vv[j, k] * (1.0 / s[j]) * vv[j, k] for j in eachindex(s)]) for k in axes(X, 2)]
 end
 "`any (is_pkf_regime)` and the share of the drawn particles in the PKF's regime reaches the threshold."
@@ -505,12 +505,12 @@ function _ppf_slice(p::_PPFPeriod, S0::_PPFStates, prior::_PPFMixture, ymode::Ve
     part, run = prior.parts[1], p.run
     s, rng = part.s, run.rng
     m = S0.mean[:, 1]
-    x = vec(_pmt(part.UR, reshape(ymode .- m, :, 1); ta=true)) .* sqrt.(1.0 ./ s)
+    x = vec(_ppmt(part.UR, reshape(ymode .- m, :, 1); ta=true)) .* sqrt.(1.0 ./ s)
     n = run.opt.N + run.opt.burnin
     lo, hi = _o_norminv(1.0e-10, 0.0, 1.0), _o_norminv(1 - 1.0e-10, 0.0, 1.0)
     ns = length(s)
     W, L, H = fill(0.8 * (hi - lo), ns), fill(lo, ns), fill(hi, ns)
-    B = _pmt(part.UR, Matrix(Diagonal(sqrt.(s))))
+    B = _ppmt(part.UR, Matrix(Diagonal(sqrt.(s))))
     density = _PPFDensity(p, prior, B, m, zeros(length(m)))
     function draw()
         while true
@@ -533,7 +533,7 @@ end
 function (d::_PPFDensity)(z::AbstractVector{Float64})::Float64
     y = d.y
     if octave_exact()
-        y .= vec(_pmt(d.B, reshape(Vector{Float64}(z), :, 1))) .+ d.mean
+        y .= vec(_ppmt(d.B, reshape(Vector{Float64}(z), :, 1))) .+ d.mean
     else
         mul!(y, d.B, z); y .+= d.mean
     end
@@ -576,7 +576,7 @@ function _ppf_harmonic_mean(x2::AbstractMatrix{Float64}, logpo2::Vector{Float64}
         (issuccess(c) ? logdet(c) : NaN), (rank(S) == npar ? inv(S) : fill(Inf, npar, npar))
     end
     D = x2 .- mu'
-    DS = _pmt(D, iS)
+    DS = _ppmt(D, iS)
     dev0 = Float64[_psum(DS[i, :] .* D[i, :]) for i in 1:n]
     increase, flag = 1.0, 0
     checks, values = Float64[], Float64[]
