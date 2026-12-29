@@ -308,6 +308,9 @@ def build_jobs(a, out, ref):
                 rj = Path(_REPLAY_DIR) / (rel + ".json")      # an overridden test: its reference is the replay run (Dynare's plain run may have failed: estimation/fs2000_init_from_previous)
             if not rj.exists() or (not a.all and json.loads(rj.read_text())["status"] != "ok"):
                 continue
+            made = json.loads(rj.read_text()).get("dynare_args")      # a file listed twice: the run with the reference's -D... arguments (as pydyn)
+            if made is not None and e.get("dynare_args", []) != made and any(m in f["test"] and f.get("dynare_args", []) == made for f in entries):
+                continue
             if (out / (rel + ".json")).exists() and not a.force:
                 continue
             mods.append(m)
