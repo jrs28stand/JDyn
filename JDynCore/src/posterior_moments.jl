@@ -377,7 +377,7 @@ end
 """
 `oo_.<name>.density.<variable>` of a long series (gridpoints x 2 x periods) without holding it: the posterior kernel densities of
 the smoothed series of a 10,000-period sample are 82 MB per variable and Dynare stores ~30 of them (Octave's `accept_save` drops arrays of
-over 5e6 elements). A `LazyDensity` keeps the draws (draws x periods) and computes the very same array (`_posterior_density` of each period's
+over 5e6 elements), and a model with 200 periods and 15 variables still holds 70 MB of them after every estimation. A `LazyDensity` keeps the draws (draws x periods) and computes the very same array (`_posterior_density` of each period's
 draws) when it is read; one materialised array is cached, `Array(a)` copies it. Series with fewer than `LAZY_DENSITY_MIN` elements per
 variable stay ordinary arrays.
 """
@@ -387,7 +387,7 @@ struct LazyDensity <: AbstractArray{Float64,3}
     repeats::Union{Nothing,RepeatedDraws}
 end
 LazyDensity(sample, gridpoints) = LazyDensity(sample, gridpoints, nothing)
-const LAZY_DENSITY_MIN = 2_000_000
+const LAZY_DENSITY_MIN = 50_000
 const _LD_CACHE = Ref{Any}(nothing)
 Base.size(a::LazyDensity) = (_ngrid(a.gridpoints), 2, size(a.sample, 2))
 Base.IndexStyle(::Type{LazyDensity}) = IndexCartesian()
@@ -406,6 +406,7 @@ end
 Base.getindex(a::LazyDensity, i::Int, j::Int, k::Int) = materialize(a)[i, j, k]
 Base.Array{Float64,3}(a::LazyDensity) = copy(materialize(a))
 Base.copy(a::LazyDensity) = copy(materialize(a))
+_to_mat(v::LazyDensity) = v                                 # `save`: computed when it is written, one after the other
 clear_lazy_density_cache!() = (_LD_CACHE[] = nothing; nothing)
 
 "`x` is (draws, periods, series)."

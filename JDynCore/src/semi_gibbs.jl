@@ -37,13 +37,21 @@ spread on the grid one after the other, and the transforms are FFTW's, the produ
 Dynare places a draw by `ng` steps between the first and the last point, which are `ng - 1` steps apart: `replicate` (bug `kernel-density-grid-shift`).
 """
 function _ss_kde(x::Vector{Float64}, h::Float64, ng::Int=512; replicate::Bool=false)
+    w = _kde_take(ng)
+    try
+        _ss_kde!(w, x, h, ng, dynare_bug("kernel-density-grid-shift", replicate) ? ng : ng - 1)
+    finally
+        _kde_give(w)
+    end
+end
+function _ss_kde!(w, x::Vector{Float64}, h::Float64, ng::Int, steps::Int)
     n = length(x)
     a, b = extrema(x)
     lo, hi = a - (b - a) / 3, b + (b - a) / 3
     grid = _olinspace(lo, hi, ng)
     inc = grid[2] - grid[1]
-    xi = zeros(2ng)
-    steps = dynare_bug("kernel-density-grid-shift", replicate) ? ng : ng - 1
+    xi, kk, ks, Q = w.xi, w.kk, w.ks, w.Q
+    fill!(xi, 0.0)
     for v in x
         u = (v - lo) / (hi - lo) * steps
         k = floor(Int, u)
@@ -52,11 +60,77 @@ function _ss_kde(x::Vector{Float64}, h::Float64, ng::Int=512; replicate::Bool=fa
         xi[k+2] += t
     end
     c = 1 / sqrt(2 * pi)
-    kk = Float64[(u = (i * inc) / h; c * _ss_exp(-0.5 * (u * u))) for i in -ng:ng-1]
-    kk ./= _ss_sum(kk) * inc * n
-    A, B = _ss_fft(circshift(kk, ng)), _ss_fft(xi)
-    Q = ComplexF64[complex(real(p) * real(q) - imag(p) * imag(q), real(p) * imag(q) + imag(p) * real(q)) for (p, q) in zip(A, B)]
-    hcat(grid, real.(_ss_bfft(Q) ./ (2ng))[1:ng])
+    for i in 0:ng                                             # the kernel at i = -ng:ng-1; it depends on u^2 only
+        u = (i * inc) / h
+        v = c * _ss_exp(-0.5 * (u * u))
+        kk[ng+1-i] = v
+        i < ng && (kk[ng+1+i] = v)
+    end
+    s = _ss_sum(kk) * inc * n
+    @inbounds for i in 1:ng                                   # circshift(kk / s, ng)
+        ks[ng+i] = kk[i] / s; ks[i] = kk[ng+i] / s
+    end
+    A, B = w.A, w.B                                           # the transforms of real data: the other half is the conjugate
+    _kde_fft!(w)
+    m = 2ng
+    @inbounds for k in 1:m
+        if k <= ng + 1
+            p, q = A[k], B[k]
+        else
+            p, q = conj(A[m-k+2]), conj(B[m-k+2])
+        end
+        Q[k] = complex(real(p) * real(q) - imag(p) * imag(q), real(p) * imag(q) + imag(p) * real(q))
+    end
+    _kde_bfft!(w)
+    out = Matrix{Float64}(undef, ng, 2)
+    @inbounds for i in 1:ng
+        out[i, 1] = grid[i]; out[i, 2] = real(w.out[i]) / m
+    end
+    out
+end
+
+# Work space and plans of `_ss_kde`, kept for the next density: the statistics of the smoothed series ask for one per variable and period. FFTW's
+# planner is not thread-safe, so the plans are made under the lock; each work space is used by one task at a time.
+struct _KDEWork
+    exact::Bool                                               # the system's FFTW (Octave mode)
+    xi::Vector{Float64}; kk::Vector{Float64}; ks::Vector{Float64}
+    A::Vector{ComplexF64}; B::Vector{ComplexF64}; Q::Vector{ComplexF64}; out::Vector{ComplexF64}
+    pa::Any; pb::Any; pq::Any
+end
+const _KDE_POOL = Dict{Tuple{Int,Bool},Vector{_KDEWork}}()    # emptied in __init__
+const _KDE_LOCK = ReentrantLock()
+function _KDEWork(ng::Int, L)
+    m = 2ng
+    xi, kk, ks = zeros(m), zeros(m), zeros(m)
+    A, B, Q, out = zeros(ComplexF64, ng + 1), zeros(ComplexF64, ng + 1), zeros(ComplexF64, m), zeros(ComplexF64, m)
+    if L === false
+        _KDEWork(false, xi, kk, ks, A, B, Q, out, FFTW.plan_rfft(ks; flags=FFTW.ESTIMATE), FFTW.plan_rfft(xi; flags=FFTW.ESTIMATE), FFTW.plan_bfft(Q; flags=FFTW.ESTIMATE))
+    else
+        r2c(x, y) = ccall(L.r2c, Ptr{Cvoid}, (Cint, Ptr{Float64}, Ptr{ComplexF64}, Cuint), m, x, y, _SS_FFTW_FLAGS)
+        _KDEWork(true, xi, kk, ks, A, B, Q, out, r2c(ks, A), r2c(xi, B),
+                 ccall(L.dft, Ptr{Cvoid}, (Cint, Ptr{ComplexF64}, Ptr{ComplexF64}, Cint, Cuint), m, Q, out, 1, _SS_FFTW_FLAGS))
+    end
+end
+function _kde_take(ng::Int)
+    L = octave_exact() ? _ss_fftw() : false
+    lock(_KDE_LOCK) do
+        v = get!(() -> _KDEWork[], _KDE_POOL, (ng, L !== false))
+        isempty(v) ? _KDEWork(ng, L) : pop!(v)
+    end::_KDEWork
+end
+_kde_give(w::_KDEWork) = (lock(() -> push!(_KDE_POOL[(length(w.xi) ÷ 2, w.exact)], w), _KDE_LOCK); nothing)
+function _kde_fft!(w::_KDEWork)
+    if w.exact
+        ex = _ss_fftw().execute
+        ccall(ex, Cvoid, (Ptr{Cvoid},), w.pa::Ptr{Cvoid}); ccall(ex, Cvoid, (Ptr{Cvoid},), w.pb::Ptr{Cvoid})
+    else
+        mul!(w.A, w.pa, w.ks); mul!(w.B, w.pb, w.xi)
+    end
+    nothing
+end
+function _kde_bfft!(w::_KDEWork)
+    w.exact ? ccall(_ss_fftw().execute, Cvoid, (Ptr{Cvoid},), w.pq::Ptr{Cvoid}) : mul!(w.out, w.pq, w.Q)
+    nothing
 end
 
 # The FFTW library of the system, which Octave uses, for Octave mode: the one of FFTW.jl is compiled with other instructions and rounds differently. It is
@@ -76,18 +150,6 @@ function _ss_fftw()
     false
 end
 const _SS_FFTW_FLAGS = UInt32((1 << 6) | (1 << 4))         # FFTW_ESTIMATE | FFTW_PRESERVE_INPUT
-"`fft` of a real column: the transform of real data, the other half conjugated."
-function _ss_fft(x::Vector{Float64})
-    n, half = length(x), Vector{ComplexF64}(undef, length(x) ÷ 2 + 1)
-    L = octave_exact() ? _ss_fftw() : false
-    if L === false
-        half = FFTW.plan_rfft(x; flags=FFTW.ESTIMATE) * x
-    else
-        p = ccall(L.r2c, Ptr{Cvoid}, (Cint, Ptr{Float64}, Ptr{ComplexF64}, Cuint), n, x, half, _SS_FFTW_FLAGS)
-        ccall(L.execute, Cvoid, (Ptr{Cvoid},), p); ccall(L.destroy, Cvoid, (Ptr{Cvoid},), p)
-    end
-    ComplexF64[k <= length(half) ? half[k] : conj(half[n-k+2]) for k in 1:n]
-end
 "The backward transform, not divided by the length."
 function _ss_bfft(x::Vector{ComplexF64})
     L = octave_exact() ? _ss_fftw() : false
