@@ -67,6 +67,14 @@ function _file_smoother_options(m::Model, kind, kw)
     file_opts, merged
 end
 
+"The step of a decomposition, `ghx * z(state variables)`: in Octave mode over the states alone, in Dynare's order and with Octave's product."
+function _decomp_step(res::SmootherResult)
+    s = res.solution
+    octave_exact() && s isa FirstOrderSolution || return x -> res.G * x
+    ix, A = s.state_var, res.G[:, s.state_var]
+    x -> x isa AbstractVector ? vec(omtimes(A, x[ix])) : omtimes(A, x[ix, :])
+end
+
 """
     shock_decomposition(m, res_or_data=nothing; init_state=nothing, options...) -> ShockDecomposition
 
@@ -89,8 +97,9 @@ function shock_decomposition(m::Model, res::SmootherResult; init_state=nothing)
     nx = size(res.shocks, 2)
     z = zeros(n, nx + 2, T)
     z[:, nx+2, :] = permutedims(res.smoothed)
+    step = _decomp_step(res)
     for t in 1:T
-        t > 1 && (z[:, 1:nx, t] = res.G * z[:, 1:nx, t-1])
+        t > 1 && (z[:, 1:nx, t] = step(z[:, 1:nx, t-1]))
         t > init_state && (z[:, 1:nx, t] .+= res.H .* res.shocks[t, :]')
         z[:, nx+1, t] = z[:, nx+2, t] - vec(sum(z[:, 1:nx, t]; dims=2))
     end
@@ -119,8 +128,9 @@ function initial_condition_decomposition(m::Model, res::SmootherResult)
     for i in 1:n
         z[i, i, 1] = res.smoothed[1, i]
     end
+    step = _decomp_step(res)
     for t in 1:T
-        t > 1 && (z[:, 1:n, t] = res.G * z[:, 1:n, t-1])
+        t > 1 && (z[:, 1:n, t] = step(z[:, 1:n, t-1]))
         z[:, n+1, t] = z[:, n+2, t] - vec(sum(z[:, 1:n, t]; dims=2))
     end
     ShockDecomposition(z=z, endo_names=copy(res.endo_names), columns=vcat(res.endo_names, ["shocks", "smoothed"]),
@@ -336,7 +346,7 @@ function realtime_shock_decomposition(m::Model, data=nothing; forecast=nothing, 
     nobs_, n, nx = size(full.smoothed, 1), size(full.smoothed, 2), size(full.shocks, 2)
     pres = max(1, Int(full.options["presample"]) - 1)
     my_presample === nothing || (pres = min(pres, max(1, Int(_tonum(_unwrap1(my_presample))))))
-    G, H = full.G, full.H
+    step, H = _decomp_step(full), full.H
     again = Dict{Symbol,Any}(k => v for (k, v) in merged if !(k in (:estimation, :theta, :mode, :mcmc, :sol, :nobs, :datafile, :parameter_set)))
     given && (again = Dict{Symbol,Any}(Symbol(k) => full.options[k] for k in (_FROM_ESTIMATION..., "smoother_redux", "lyapunov_db", "lyapunov_srs", "lyapunov_doubling_tol")
                                        if !(k in ("datafile", "nobs", "first_obs", "first_period", "xls_sheet", "xls_range")) && get(full.options, k, nothing) !== nothing))
@@ -385,8 +395,8 @@ function realtime_shock_decomposition(m::Model, data=nothing; forecast=nothing, 
         z[:, end, 1:gend] = sm
         for i in 1:gend+forecast
             if i > 1
-                i > gend && (z[:, end, i] = G * z[:, end, i-1])
-                z[:, 1:nx, i] = G * z[:, 1:nx, i-1] .+ H .* eps[:, i]'
+                i > gend && (z[:, end, i] = step(z[:, end, i-1]))
+                z[:, 1:nx, i] = step(z[:, 1:nx, i-1]) .+ H .* eps[:, i]'
             end
             z[:, nx+1, i] = z[:, end, i] - vec(sum(z[:, 1:nx, i]; dims=2))
         end
@@ -402,7 +412,7 @@ function realtime_shock_decomposition(m::Model, data=nothing; forecast=nothing, 
             zn = zeros(n, nx + 2, forecast + 1)
             zn[:, end, :] = sm[:, gend-forecast:gend]
             for i in 1:forecast+1
-                i > 1 && (zn[:, 1:nx, i] = G * zn[:, 1:nx, i-1] .+ H .* eps[:, i+gend-forecast-1]')
+                i > 1 && (zn[:, 1:nx, i] = step(zn[:, 1:nx, i-1]) .+ H .* eps[:, i+gend-forecast-1]')
                 zn[:, nx+1, i] = zn[:, end, i] - vec(sum(zn[:, 1:nx, i]; dims=2))
             end
             epilogue === nothing || (zn = after(sm[:, 1:gend-forecast-1], zn))

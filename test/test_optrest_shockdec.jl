@@ -43,16 +43,19 @@ same(a, b, tol) = size(a) == size(b) && all(isequal(x, y) || abs(x - y) <= tol f
             q = k == 0 ? 0.0 : (s = J.clone(Q[k]); s["qname"] = "y"; s)
             J._setpath!(ws.options_, "plot_shock_decomp.q2a", q)
             got = try
+                JDyn.set_octave_exact!(true)
                 J.shock_decomposition_plot_data(ws, ["y"]; crop=false)
             catch e
                 e isa JDyn.ModelError || rethrow()
                 # q2a type 4: Dynare returns complex numbers for a series that changes sign; JDyn stops
                 @test !haskey(ref, "$(case)__$tag") || occursin("complex", e.msg)
                 continue
+            finally
+                JDyn.set_octave_exact!(false)
             end
             @test haskey(ref, "$(case)__$tag")
             z = data3(ref["$(case)__$tag"])
-            @test same(got.z, z, 1e-10 * max(1.0, maximum(x -> isnan(x) ? 0.0 : abs(x), z; init=0.0)))
+            @test same(got.z, z, 0.0)
             @test same(got.ss, vec(J.farr(ref["$(case)__$(tag)_ss"])), 1e-12)
             n += 1
         end
@@ -73,8 +76,8 @@ same(a, b, tol) = size(a) == size(b) && all(isequal(x, y) || abs(x - y) <= tol f
             for k in (:use_shock_groups, :init2shocks); J._setpath!(ws.options_, "plot_shock_decomp.$k", ""); end
             J._setpath!(ws.options_, "plot_shock_decomp.q2a", 0.0)
             for (k, v) in pairs(o); J._setpath!(ws.options_, "plot_shock_decomp.$k", v); end
-            got = J.shock_decomposition_plot_data(ws, ["y"]; crop=false)
-            @test same(got.z, data3(P[tag]), 1e-11)              # growth rates of values near zero: at most 5.6e-12 on 4.5
+            got = (JDyn.set_octave_exact!(true); try; J.shock_decomposition_plot_data(ws, ["y"]; crop=false); finally; JDyn.set_octave_exact!(false); end)
+            @test same(got.z, data3(P[tag]), 0.0)
             @test same(got.ss, vec(J.farr(P[tag * "_ss"])), 1e-12)
         end
     end

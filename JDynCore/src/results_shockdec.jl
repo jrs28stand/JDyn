@@ -18,7 +18,7 @@ variable `i` (conditional paths start at the initial period, which is dropped); 
 (n_exo) paths of the controlled exogenous variables of a conditional forecast.
 """
 function forecast_decomposition(smoothed::AbstractMatrix, shocks::AbstractMatrix, G, H, kind::AbstractString, i_var, forecast_means, ys;
-                                init_state::Integer=0, controlled_exo=nothing)
+                                init_state::Integer=0, controlled_exo=nothing, step=x -> G * x)
     T, n = size(smoothed)
     nx = size(H, 2)
     i0 = first(i_var)
@@ -43,7 +43,7 @@ function forecast_decomposition(smoothed::AbstractMatrix, shocks::AbstractMatrix
         end
     end
     for t in 1:gend
-        t > 1 && (z[:, 1:nx, t] = G * z[:, 1:nx, t-1])
+        t > 1 && (z[:, 1:nx, t] = step(z[:, 1:nx, t-1]))
         t > init_state && (z[:, 1:nx, t] .+= H .* eps[:, t]')
         z[:, nx+1, t] = z[:, nx+2, t] - vec(sum(z[:, 1:nx, t]; dims=2))
     end
@@ -209,8 +209,9 @@ function _sd_statement!(ws, st)
         z = zeros(n, size(res.H, 2) + 2, T)
         nx = size(res.H, 2)
         z[:, nx+2, :] = res.smoothed'
+        step = _decomp_step(res)
         for t in 1:T
-            t > 1 && (z[:, 1:nx, t] = res.G * z[:, 1:nx, t-1])
+            t > 1 && (z[:, 1:nx, t] = step(z[:, 1:nx, t-1]))
             t > init_state && (z[:, 1:nx, t] .+= res.H .* res.shocks[t, :]')
             z[:, nx+1, t] = z[:, nx+2, t] - vec(sum(z[:, 1:nx, t]; dims=2))
         end
@@ -232,7 +233,7 @@ function _sd_statement!(ws, st)
             end
             ctrl = [vec(Float64.(_sd_get(cf, "controlled_exo_variables.Mean." * x, "conditional forecast"))) for x in m.exo_names]
         end
-        z = forecast_decomposition(smoothed, shocks, res.G, res.H, ftype, i_var, means, ys; init_state=init_state, controlled_exo=ctrl)
+        z = forecast_decomposition(smoothed, shocks, res.G, res.H, ftype, i_var, means, ys; init_state=init_state, controlled_exo=ctrl, step=_decomp_step(res))
     end
     if isempty(ftype)
         info = get(oo, "shock_decomposition_info", nothing)
@@ -359,8 +360,9 @@ function _icd_statement!(ws, st)
     for i in 1:n
         z[i, i, 1] = res.smoothed[1, i]
     end
+    step = _decomp_step(res)
     for t in 1:T
-        t > 1 && (z[:, 1:n, t] = res.G * z[:, 1:n, t-1])
+        t > 1 && (z[:, 1:n, t] = step(z[:, 1:n, t-1]))
         z[:, n+1, t] = z[:, n+2, t] - vec(sum(z[:, 1:n, t]; dims=2))
     end
     info = get(oo, "shock_decomposition_info", nothing)

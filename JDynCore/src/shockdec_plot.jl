@@ -53,6 +53,8 @@ function _psd_date(v, what)
 end
 
 # ------------------------------------------------------------------------------------------------ quarterly2annual.m
+_qexp(x) = octave_exact() ? _mexp(x) : exp(x)
+_qlog(x) = octave_exact() ? _mlog(x) : log(x)
 _q_lag(y, k) = vcat(fill(NaN, min(k, length(y))), y[1:max(length(y) - k, 0)])
 """
     quarterly2annual(y, yss, G=0.0; type=1, islog=0, aux=nothing) -> (ya, yass, gya, gyass)
@@ -66,22 +68,22 @@ function quarterly2annual(y::AbstractVector, yss::Real, G::Real=0.0; type::Int=1
     if aux !== nothing
         yaux, yauxss, Ga, ta = Float64.(aux.y), Float64(aux.yss), Float64(aux.GYTREND0), aux.type
         if aux.islog != 0
-            yaux = exp.(yaux .+ yauxss)
-            yauxss = exp(yauxss)
+            yaux = _qexp.(yaux .+ yauxss)
+            yauxss = _qexp(yauxss)
             yaux = yaux .- yauxss
         end
     elseif type > 4
         _psd_stop("TYPE>4 requires auxiliary variable!")
     end
     if islog == 2
-        y = cumsum(y); yss = 0.0; islog = 1
+        y = accumulate(+, y); yss = 0.0; islog = 1               # one after the other, as Octave (cumsum adds in pairs)
     end
     if islog == 1
-        y = exp.(y .+ yss)
-        yss = exp(yss)
+        y = _qexp.(y .+ yss)
+        yss = _qexp(yss)
         y = y .- yss
     end
-    e1, e2, e3 = exp(-G), exp(-G * 2), exp(-G * 3)
+    e1, e2, e3 = _qexp(-G), _qexp(-G * 2), _qexp(-G * 3)
     if type == 1 || type == 2
         yass = yss * (e3 + e2 + e1 + 1)
         tmp = _q_lag(y, 3) .* e3 .+ _q_lag(y, 2) .* e2 .+ _q_lag(y, 1) .* e1 .+ y
@@ -93,11 +95,11 @@ function quarterly2annual(y::AbstractVector, yss::Real, G::Real=0.0; type::Int=1
         yass = yss
         ya = y[4:4:end]
     elseif type == 4
-        yass = yss * exp(-G * 3 / 2)
+        yass = yss * _qexp(-G * 3 / 2)
         s = y .+ yss
         tmp = _q_lag(s, 3) .* e3 .* _q_lag(s, 2) .* e2 .* _q_lag(s, 1) .* e1 .* s
         any(<(0), tmp) && _psd_stop("q2a type 4 (geometric average) of a series that changes sign gives complex numbers")
-        ya = (tmp .^ (1 / 4) .- yass)[4:4:end]
+        ya = ((octave_exact() ? _gpow.(tmp, 0.25) : tmp .^ (1 / 4)) .- yass)[4:4:end]
     elseif type in (5, 6, 7)
         t = ta[1]
         yn = (y .+ yss) .* (yaux .+ yauxss) .- yss * yauxss
@@ -120,11 +122,11 @@ function quarterly2annual(y::AbstractVector, yss::Real, G::Real=0.0; type::Int=1
     else
         _psd_stop("Wrong type input")
     end
-    gyass = exp(4 * G) - 1
-    gya = (ya .+ yass) ./ (_q_lag(ya, 1) .+ yass) .* exp(4 * G) .- 1 .- gyass
+    gyass = _qexp(4 * G) - 1
+    gya = (ya .+ yass) ./ (_q_lag(ya, 1) .+ yass) .* _qexp(4 * G) .- 1 .- gyass
     if islog != 0
-        ya = log.(ya .+ yass)
-        yass = log(yass)
+        ya = _qlog.(ya .+ yass)
+        yass = _qlog(yass)
         ya = ya .- yass
     end
     ya, yass, gya, gyass
