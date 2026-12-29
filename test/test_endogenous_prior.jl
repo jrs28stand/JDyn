@@ -231,10 +231,10 @@ end
     est = hush(() -> eest(m, Y; kw..., mode_compute=4))
     mode = hush(() -> JDyn.posterior_mode(est))
     chain = hush(() -> JDyn.sample_mcmc(est; mode=mode, replic=30, nblocks=1, seed=1))
-    @test chain.logpost[1, end] ≈ JDyn.log_posterior(est, chain.draws[1, end, :]) atol = 1e-8
-    s = hush(() -> JDyn.sample_smc(eest(m, Y; kw..., posterior_sampling_method="hssmc", posterior_sampler_options="'particles',40,'steps',3"); seed=1))
-    k = argmax(s.log_posterior)
-    @test s.log_posterior[k] ≈ JDyn.log_posterior(est, s.particles[k, :]) atol = 1e-8
+    @test chain.log_posterior[1, end] ≈ JDyn.log_posterior(est, chain.draws[1, end, :]) atol = 1e-8
+    s = hush(() -> JDyn.sample_smc(eest(m, Y; kw..., posterior_sampling_method="hssmc", posterior_sampler_options="'particles',200,'steps',12"); seed=1))
+    # hssmc.m draws the last particles again and leaves the order of their log posteriors: every particle has its value somewhere in the list
+    @test all(k -> minimum(abs, s.log_posterior .- JDyn.log_posterior(est, s.particles[k, :])) < 1e-8, 1:20)
 end
 
 @testset "the settings in the .mod file" begin
