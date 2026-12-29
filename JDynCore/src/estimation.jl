@@ -668,6 +668,15 @@ function _raw_sampling_method(raw::AbstractDict)
     v isa AbstractString ? String(v) : ""
 end
 
+"Evaluations of the piecewise Kalman filter and those with a regime search that cycled. Atomic; the copies of an estimation that other threads use share it."
+mutable struct _PeriodicCounts
+    evaluated::Threads.Atomic{Int}
+    cycled::Threads.Atomic{Int}
+    busy::Bool                         # inside a mode search or chains: only the outermost reports
+end
+_PeriodicCounts() = _PeriodicCounts(Threads.Atomic{Int}(0), Threads.Atomic{Int}(0), false)
+Base.deepcopy_internal(c::_PeriodicCounts, ::IdDict) = c
+
 mutable struct Estimation
     model::Model
     options::Dict{String,Any}
@@ -710,6 +719,12 @@ mutable struct Estimation
     # `<fname>_prior_restrictions.m` (dynare_estimation_init.m sets options_.prior_restrictions): a function (est, theta) -> the routine's
     # value, which dsge_likelihood.m (and dsge_conditional_likelihood_1.m, OccBin's) subtract from fval; `nothing` without the file
     prior_restrictions::Any
+    # OccBin's piecewise Kalman filter after a regime search that cycles (src/occbin_estimation.jl): the counts of the evaluations; the last report
+    # of a mode search or of chains, nothing or (what, evaluated, cycled, mode_periods); and the parameter vector whose evaluation is the result
+    # (dynare() with mode_compute=0 and no chains)
+    periodic_counts::_PeriodicCounts
+    periodic_report::Any
+    periodic_final::Union{Nothing,Vector{Float64}}
 end
 
 "The names `Estimation` takes: the options of the statement in Dynare's grammar, JDyn's names for them, and what it reads besides."
@@ -950,7 +965,7 @@ function _make_estimation(m::Model, options::Dict{String,Any})
     est = Estimation(m, opts, varobs, obs_decl, String[], Float64[], Float64[], Float64[], Prior(Int[], Float64[], Float64[]),
                      Float64[], 0, (vx=Any[], vn=Any[], cx=Any[], cn=Any[], sx=Any[], i=Any[], p=Any[]), zeros(0, 0), zeros(0, 0), zeros(0, 4), zeros(0, 0), zeros(0, 0), Tuple{Int,Int}[], zeros(0, 0), Tuple{Int,Int}[],
                      Int[], Int[], Int[], Int[], Int[], Int[], trues(0), nothing, zeros(0, 0), zeros(0, 0), 0, nothing, 1,
-                     unsupported, "", "", 0, nothing, nothing)
+                     unsupported, "", "", 0, nothing, nothing, _PeriodicCounts(), nothing, nothing)
     _setup_parameters!(est)
     _setup_state_space!(est)
     if mom !== nothing                                              # mom.run: no trends, no data for IRF matching, none of the filters
@@ -2311,7 +2326,9 @@ that two calls give the same answer. With optimiser 4 `success` is false, with a
 function posterior_mode(est::Estimation; x0=est.x0, compute_hessian=nothing, mode_compute=est.options["mode_compute"],
                         rng=Random.Xoshiro(DEFAULT_SEED), maxiter=nothing, tol=nothing, epsilon=nothing, gradient_method=2,
                         replicate_dynare_bugs::Bool=false)
-    _posterior_mode(est, x0, compute_hessian, mode_compute, rng, maxiter, tol, epsilon, gradient_method, replicate_dynare_bugs)
+    _periodic_reporting(est, "mode search", replicate_dynare_bugs, r -> r.x) do
+        _posterior_mode(est, x0, compute_hessian, mode_compute, rng, maxiter, tol, epsilon, gradient_method, replicate_dynare_bugs)
+    end
 end
 function _posterior_mode(est::Estimation, @nospecialize(x0), @nospecialize(compute_hessian), @nospecialize(mode_compute), @nospecialize(rng), @nospecialize(maxiter),
                          @nospecialize(tol), @nospecialize(epsilon), @nospecialize(gradient_method), replicate_dynare_bugs::Bool)
@@ -2760,7 +2777,12 @@ single chain starts at the mode. `x0` (chains x parameters) overrides the starti
 n) and `uniforms` (chains, replic) replace the random numbers (tests, replication). `seed` seeds one Xoshiro stream per chain.
 The draws cannot reproduce Dynare's run draw for draw: Octave's and MATLAB's generators are not available.
 """
-function sample_posterior(est::Estimation; replic=nothing, nblocks=nothing, mode=nothing, cov=nothing, jscale=nothing,
+function sample_posterior(est::Estimation; mode=nothing, replicate_dynare_bugs::Bool=false, kw...)
+    _periodic_reporting(est, "chains", replicate_dynare_bugs, _ -> _chain_mode(est, mode)) do
+        _sample_posterior(est; mode=mode, replicate_dynare_bugs=replicate_dynare_bugs, kw...)
+    end
+end
+function _sample_posterior(est::Estimation; replic=nothing, nblocks=nothing, mode=nothing, cov=nothing, jscale=nothing,
                           seed=0, x0=nothing, drop=nothing, init_scale_factor=nothing, innovations=nothing, uniforms=nothing,
                           replicate_dynare_bugs::Bool=false)
     o = est.options

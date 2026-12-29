@@ -47,6 +47,7 @@ const OCCBIN_FILTER_DEFAULTS = Dict{String,Any}(
     "likelihood.init_binding_indicator" => nothing,
     "filter.guess_regime" => false,
     "filter.periodic_solution" => true,
+    "filter.periodic_solution_state" => "dynare",     # JDyn's and pydyn's own: see `_PERIODIC_STATES`
     "filter.use_relaxation" => false,
     "filter.use_relaxation_tol_period" => 1,
     "filter.init_periods_using_particles" => false,
@@ -98,6 +99,50 @@ const _OCC_SETUP_COPIED = Set(["simul.periods", "simul.curb_retrench", "simul.ma
     "smoother.debug", "smoother.periodic_solution", "smoother.inversion_filter", "likelihood.periods", "likelihood.curb_retrench",
     "likelihood.maxit", "likelihood.check_ahead_periods", "likelihood.periodic_solution", "likelihood.max_number_of_iterations",
     "filter.use_relaxation", "likelihood.inversion_filter"])
+
+"""
+`filter.periodic_solution_state` (JDyn's and pydyn's own option), the filtered state and the next prediction of a period whose regime search cycled: "dynare"
+as Dynare 7.2 (kalman_update_algo_1.m / _3.m leave those of the solver run made before the last update), "last_update" those of the last update
+(`pkf-cycle-two-states`, docs/OCCBIN_ESTIMATION.md).
+"""
+const _PERIODIC_STATES = ("dynare", "last_update")
+const _LAST_UPDATE_REPLICATE = "filter.periodic_solution_state = 'last_update' is not Dynare's: it cannot be combined with replicate_dynare_bugs = true"
+const _NO_PERIODS = Int[]                    # `periodic_periods` of a run without a cycle: never written to
+
+"'2009Q1, 2009Q3' (or the periods' numbers), at most `most` of them and then \"and n more\". `first_date`: (frequency, time) of period 1, or nothing."
+function period_names(periods, first_date=nothing; most::Int=10)
+    name(t) = first_date === nothing ? string(t) : date2string(first_date[2] + t - 1, Int(first_date[1]))
+    join((name(t) for t in Iterators.take(periods, most)), ", ") * (length(periods) > most ? " and $(length(periods) - most) more" : "")
+end
+"`first_date`, or nothing where the data have no dates (dseries then counts from 1Y)."
+_data_date(d) = d === nothing || (d[1] == 1 && d[2] < 1000) ? nothing : d
+
+"""
+Say, once per model, that the filter or smoother accepted periods whose regime search cycled. Nothing under `replicate_dynare_bugs`. `ppf`: Dynare's OccBin
+particle filter. `final`: the parameter vector is the given one, so this is the result (else it may be one of the many an estimation tries).
+"""
+function periodic_solution_warning(m::Model, periods::Vector{Int}, first_date, o::Dict{String,Any}; ppf::Bool=false, final::Bool=false, replicate::Bool=false)
+    (isempty(periods) || replicate || _model_replicate_bugs(m)) && return nothing
+    key = "pkf-cycle-two-states " * (ppf ? "ppf" : "pkf") * (final ? " final" : "")
+    key in m.warned && return nothing
+    push!(m.warned, key)
+    date = _data_date(first_date)
+    last = o["filter.periodic_solution_state"] == "last_update"
+    state = last ? "You chose filter.periodic_solution_state = 'last_update': the filtered state there is JDyn's, not Dynare's; this is not supported by theory and can still be far off." :
+                   "Dynare's result, which is what you have, can be off by many log points in and after these periods, above all with little data."
+    who = ppf ? "Dynare's OccBin particle filter (ppf): the search for the regime cycled (a periodic solution), in its piecewise Kalman filter pass or in the updates of particles," :
+                "piecewise Kalman filter: the search for the regime cycled (a periodic solution)"
+    which = final ? "This is the result at the given parameter vector: it has such periods. " :
+            "(This is the first case: in an estimation it need not be the result, since many parameter vectors are tried" *
+            (ppf ? "" : "; JDyn counts them and reports at the end of the mode search and of the chains") * ".) "
+    numbered = date === nothing ? " (counted from the first observation)" : ""
+    msg = "$who in period(s) $(period_names(periods, date))$numbered. No regime there agrees with the data. $state $(which)" *
+          "Best avoid it: look at the parameters, the data in those periods and the sample. filter.periodic_solution = false (options_.occbin.filter.periodic_solution = false; " *
+          "in the .mod file) rejects such parameter vectors, as in the paper behind the filter (Giovannini, Pfeiffer and Ratto 2021); compare with obc_filter='particle'" *
+          (last ? "" : "; or try filter.periodic_solution_state = 'last_update'") * ". See docs/OCCBIN_ESTIMATION.md (pkf-cycle-two-states)."
+    @warn msg _id = :pkf_periodic_solution _group = :periodic_solution
+    nothing
+end
 
 # options the filters accept only at their default value (Dynare acts on them; JDyn does not implement them)
 const _OCC_REFUSED = Dict{String,Any}("solver.solve_algo" => 3)
@@ -197,6 +242,8 @@ function occbin_filter_options(m::Model, overrides=nothing; what="OccBin filteri
         end
     end
     _occ_check_options(o)
+    o["filter.periodic_solution_state"] == "last_update" && _model_replicate_bugs(m) && throw(EstimationError(_LAST_UPDATE_REPLICATE))
+    o
 end
 
 function _occ_check_options(o::Dict{String,Any})
@@ -208,6 +255,9 @@ function _occ_check_options(o::Dict{String,Any})
     for k in ("likelihood.max_check_ahead_periods", "smoother.max_check_ahead_periods")
         o[k] === nothing && (o[k] = Inf)
     end
+    v = o["filter.periodic_solution_state"]
+    (v isa AbstractString && v in _PERIODIC_STATES) ||
+        throw(EstimationError("filter.periodic_solution_state must be 'dynare' or 'last_update', not $(repr(v))"))
     o
 end
 
@@ -574,6 +624,7 @@ mutable struct _PKFContext
     qi::Vector{Int}                              # which of them holds in each period (empty: `Q` in all of them), and
     q2::Int; q3::Int                             # those of the period of the update and of the next one (`_set_period!`)
     nk::Int                                      # smoother: forecast steps of each update (options_.nk)
+    last_update::Bool                            # filter.periodic_solution_state = 'last_update'
 end
 function _PKFContext(ob::Occbin, r, Z, H, Q, o::Dict{String,Any}; prefix="likelihood", kalman_tol=1e-10, rescale=false)
     r = Vector{Int}(r)
@@ -585,7 +636,8 @@ function _PKFContext(ob::Occbin, r, Z, H, Q, o::Dict{String,Any}; prefix="likeli
     _PKFContext(ob, r, Matrix{Float64}(Z), Matrix{Float64}(H), Matrix{Float64}(Q), o, ob.k, base_regime(ob.k), sim,
                 ob.P[r, r], ob.Q[r, :], length(r), ob.n_exo, ob.n, Float64(kalman_tol), rescale, fast, [Union{Nothing,_FRule}[]], fast === nothing ? 0 : fast.generation, sr, sj,
                 [something(findfirst(!iszero, view(Z, i, :)), 0) for i in 1:size(Z, 1)],
-                _PKFWork(length(r), length(sr), size(Z, 1), ob.n_exo, ob.n), [Matrix{Float64}(Q)], Int[], 1, 1, 1)
+                _PKFWork(length(r), length(sr), size(Z, 1), ob.n_exo, ob.n), [Matrix{Float64}(Q)], Int[], 1, 1, 1,
+                o["filter.periodic_solution_state"] == "last_update")
 end
 "heteroskedastic_filter: the covariance matrices of the shocks by period (n_exo x n_exo x T + 1, get_Qvec_heteroskedastic_filter.m)."
 function _set_Qvec!(ctx::_PKFContext, Qv::AbstractArray{<:Real,3})
@@ -812,6 +864,7 @@ Base.@kwdef mutable struct _PKFUpdate
     etahat::Union{Nothing,Vector{Float64}} = nothing
     alphahat::Union{Nothing,Matrix{Float64}} = nothing
     Pk::Union{Nothing,Vector{Matrix{Float64}}} = nothing     # smoother with nk > 1: the covariances of the predictions 1 to nk periods ahead
+    cycled::Bool = false                           # the regime search cycled (and filter.periodic_solution went on)
 end
 
 "kalman_update_algo_1.m / kalman_update_algo_3.m. `regimes0`: nothing (start from the linear model) or regimes (period t first)."
@@ -908,6 +961,13 @@ function _algo(ctx::_PKFContext, step::_Step; regimes0=nothing, guess_regime::Bo
     a = Matrix((out.piecewise[1:nk+1, r] .- ctx.ob.ys[r]')')
     T1, R1, C1 = _rule(ctx, out.ss[1])
     T2n, R2n, C2n = _rule(ctx, out.ss[2])
+    if is_periodic && ctx.last_update          # the filtered state of the last update, and its path under the accepted regimes
+        a[:, 1] = T1 * up.alphahat[:, 1] + R1 * up.etahat2 + C1
+        for j in 1:nk
+            Tj, _, Cj = j == 1 ? (T2n, R2n, C2n) : _rule(ctx, out.ss[j+1])
+            a[:, j+1] = Tj * a[:, j] + Cj
+        end
+    end
     P_t = up.P_upd
     QQn = R2n * ctx.Qs[ctx.q3] * R2n'
     P_next = T2n * P_t * T2n' + QQn
@@ -917,7 +977,7 @@ function _algo(ctx::_PKFContext, step::_Step; regimes0=nothing, guess_regime::Bo
         push!(Pk, Tj * Pk[end] * Tj' + QQn)
     end
     _PKFUpdate(error_flag=error_flag, lik=lik, regimes=regs[1:3], a=a, a1=up.a1, P=(P_t, P_next), P1_2=up.P1_2, v2=up.v2,
-               Fi2=up.Fi2, Ki2=up.Ki2, T=(T1, T2n), R=(R1, R2n), C=(C1, C2n), etahat=up.etahat2, alphahat=up.alphahat, Pk=Pk)
+               Fi2=up.Fi2, Ki2=up.Ki2, T=(T1, T2n), R=(R1, R2n), C=(C1, C2n), etahat=up.etahat2, alphahat=up.alphahat, Pk=Pk, cycled=is_periodic)
 end
 
 """
@@ -1072,6 +1132,14 @@ function _algo_fast(ctx::_PKFContext, step::_Step, regimes0, guess_regime::Bool)
             for j in 1:q; y += step.P_prev[i, sr[j]] * w.ts[j]; end
             alphahat[i, 1] = y; alphahat[i, 2] = w.a2[i]
         end
+        if hit.cycled && ctx.last_update                   # the filtered state of the last update and its prediction
+            for i in 1:mm; a[i, 1] = w.a2[i]; end
+            for i in 1:mm
+                z = f2.C[i]
+                for j in 1:q; z += f2.Ts[i, j] * w.a2[sr[j]]; end
+                a[i, 2] = z
+            end
+        end
         for (i, d) in enumerate(step.di2); v2[d] = step.y2[d] - w.a1[ctx.obs[d]]; end
         Y = w.Y
         for j in 1:q, i in 1:q; w.Pq[i, j] = P_t[sr[i], sr[j]]; end
@@ -1082,13 +1150,15 @@ function _algo_fast(ctx::_PKFContext, step::_Step, regimes0, guess_regime::Bool)
         for j in 1:mm, i in 1:j; P_next[i, j] = P_next[j, i] = w.P1[i, j]; end
     end
     _PKFUpdate(error_flag=error_flag, lik=lik, regimes=regs, a=a, a1=a1, P=(P_t, P_next), P1_2=P1_2, v2=v2, T=(f1.T, f2.T), R=(f1.R, f2.R),
-               C=(f1.C, f2.C), etahat=copy(w.eta), alphahat=alphahat)
+               C=(f1.C, f2.C), etahat=copy(w.eta), alphahat=alphahat, cycled=hit.cycled)
 end
 
 "What `_search_fast!` found: `done = false` is a failure (`code`, Dynare's); else the regimes, the last simulation `out` with its shocks `eta`, and the rule `fr` of the last update."
 struct _FastHit
     done::Bool; code::Int; lik::Float64; regs::Vector{OccRegime}; out::Union{Nothing,_OccFastOut}; fr::_FRule; eta::Vector{Float64}
+    cycled::Bool                   # the search cycled, and the last update is not that of `out`'s state and shocks
 end
+_FastHit(done, code, lik, regs, out, fr, eta) = _FastHit(done, code, lik, regs, out, fr, eta, false)
 
 "The search for the regimes of one period (the first part of `_algo_fast`; the particle filter needs no more than this)."
 function _search_fast!(ctx::_PKFContext, step::_Step, regimes0, guess_regime::Bool)::_FastHit
@@ -1155,7 +1225,7 @@ function _search_fast!(ctx::_PKFContext, step::_Step, regimes0, guess_regime::Bo
     end
     error_flag = (niter > maxiter && regs[1] != regimes0[1]) ? 331 : 0
     error_flag != 0 && (lik = Inf)
-    _FastHit(true, error_flag, lik, regs, out, fr, eta)
+    _FastHit(true, error_flag, lik, regs, out, fr, eta, is_periodic)
 end
 
 "Debugging hook: `f(t, best, alt)` at kalman_update_engine.m's comparison of the two candidate updates; nothing by default."
@@ -1382,6 +1452,7 @@ Base.@kwdef mutable struct PKFResult
     Pnext::Matrix{Float64} = zeros(0, 0)            # the covariance of the prediction for period T + 1
     particles::Any = nothing        # Dynare's particle filter: `OccbinParticles` (src/occbin_ppf.jl)
     rejected_at::Int = 0            # likelihood_base_value: the period after which the upper bound fell below the base value (0: not stopped)
+    periodic_periods::Vector{Int} = _NO_PERIODS     # the periods (from 1) whose accepted regime search cycled; not in Dynare's oo_
 end
 
 _all_index(Y) = [findall(!isnan, view(Y, :, t)) for t in 1:size(Y, 2)]
@@ -1448,6 +1519,7 @@ function _pkf_forward(ctx::_PKFContext, Y::AbstractMatrix, a::AbstractVector, P:
         end
     end
     a_upd = Float64[]                                        # the updated state of the period before (empty: a0)
+    cycles = _NO_PERIODS                                     # periodic_periods: a vector of its own only when there is one
     # options_.likelihood_base_value (rejection_objective_function.m): an upper bound of the likelihood, updated with each period's term, stops the
     # filter once it falls below the base value
     likUB = base_value === nothing ? nothing :
@@ -1549,6 +1621,7 @@ function _pkf_forward(ctx::_PKFContext, Y::AbstractMatrix, a::AbstractVector, P:
             (check_inf && isinf(likx)) && return fail(320, t)
             use_updated && (lik[t] = likx)
             regimes_[t:t+2] = res.regimes
+            res.cycled && (cycles === _NO_PERIODS ? (cycles = [t]) : push!(cycles, t))
             a0[:, t] = res.a[:, 1]
             a_upd = univariate ? Float64[] : res.alphahat[:, 2]
             a1[:, t] = res.a1[:, 2]
@@ -1586,7 +1659,7 @@ function _pkf_forward(ctx::_PKFContext, Y::AbstractMatrix, a::AbstractVector, P:
     lik .*= 0.5
     LIK = sum(lik[presample+1:end])
     PKFResult(LIK=LIK, lik=lik, a0=a0, a1=a1, P0=P0, P1=P1, regimes=regimes_[1:last+1], TT=TT, RR=RR, CC=CC, v=vv, Fi=Fi, Ki=Ki,
-              ainit=ainit, Pinit=Pinit, aK=aK, aKk=aKk, PKk=PKk, Pnext=P)
+              ainit=ainit, Pinit=Pinit, aK=aK, aKk=aKk, PKk=PKk, Pnext=P, periodic_periods=cycles)
 end
 
 """
@@ -1901,6 +1974,7 @@ Base.@kwdef mutable struct OccbinSmootherResult
     aK::Union{Nothing,Array{Float64,3}} = nothing            # Dynare's aK (nk, n, T + nk): the real-time predictions 1 to nk periods ahead (decision-rule order),
     PK::Union{Nothing,Array{Float64,4}} = nothing            # their covariances (nk, n, n, T + nk), and
     P::Union{Nothing,Array{Float64,3}} = nothing             # the covariances of the last smoother's one-step predictions (n, n, T + 1), with `want_PK`
+    periodic_periods::Vector{Int} = _NO_PERIODS              # the periods (from 1) whose regime search cycled in the real-time or conditional pass
 end
 Base.show(io::IO, r::OccbinSmootherResult) = print(io, "OccbinSmootherResult(", size(r.smoothed, 1), " periods, ",
     r.inversion_filter ? "inversion filter" : "piecewise Kalman smoother", ", error_flag ", r.error_flag, ", warning_flag ", r.warning_flag, ")")
@@ -1929,9 +2003,12 @@ the last one. As Dynare, the covariances beyond one step use the shock impact ma
 function occbin_smoother(ob::Occbin, Y::AbstractMatrix, Q::AbstractMatrix, H::AbstractMatrix, obs_idx::AbstractVector{<:Integer},
                          options::Dict{String,Any}=copy(OCCBIN_FILTER_DEFAULTS); data_index=nothing, lik_init::Integer=1,
                          qz_criterium::Real=1 - 1e-6, Harvey_scale_factor::Real=10.0, kalman_tol::Real=1e-10, want_V::Bool=false,
-                         initial_state=nothing, Qvec=nothing, nk::Integer=1, want_PK::Bool=false, redux::Bool=false, diffuse_kalman_tol::Real=1e-6)
+                         initial_state=nothing, Qvec=nothing, nk::Integer=1, want_PK::Bool=false, redux::Bool=false, diffuse_kalman_tol::Real=1e-6,
+                         first_date=nothing, final::Bool=false, replicate::Bool=false)
     o = options
     m = ob.model
+    replicate |= _model_replicate_bugs(m)
+    o["filter.periodic_solution_state"] == "last_update" && replicate && throw(EstimationError(_LAST_UPDATE_REPLICATE))
     order_var, _, counts = dr_ordering(m.lead_lag_incidence)
     inv = invperm(order_var)
     pp, T = size(Y)
@@ -1997,6 +2074,7 @@ function occbin_smoother(ob::Occbin, Y::AbstractMatrix, Q::AbstractMatrix, H::Ab
                       regimes_init=_init_regimes(o, "smoother", ctx.k),
                       diffuse=ldf)                                                 # (the diffuse periods ignore the constraints)
     rt_ok = rt.error_code == 0
+    periodic = rt_ok ? rt.periodic_periods : _NO_PERIODS
     if rt_ok
         alphahat, etahat, alphahat0, V, V0 = five(_univariate_backward(ctx, rt.a1, rt.P1, rt.v, rt.Fi, rt.Ki, rt.TT, rt.RR, data_index,
                                                                        rt.ainit, rt.Pinit; want_V=want_V, diffuse=ldf))
@@ -2067,6 +2145,7 @@ function occbin_smoother(ob::Occbin, Y::AbstractMatrix, Q::AbstractMatrix, H::Ab
         else
             c_alpha, c_eta, c_alpha0 = _univariate_backward(ctx, rc.a1, rc.P1, rc.v, rc.Fi, rc.Ki, rc.TT, rc.RR, data_index,
                                                             rc.ainit, rc.Pinit)
+            isempty(rc.periodic_periods) || (periodic = sort!(union(periodic, rc.periodic_periods)))
             c_regimes = rc.regimes[1:T+1]
             regime_history = c_regimes
             flag, outc = simulate_(c_eta, alphahat0)
@@ -2172,7 +2251,9 @@ function occbin_smoother(ob::Occbin, Y::AbstractMatrix, Q::AbstractMatrix, H::Ab
         realtime_regime_history=realtime_regimes, linear_smoothed=Matrix(to_decl(lin_alpha)'), linear_shocks=Matrix(lin_eta'),
         error_flag=error_flag, warning_flag=warning_flag, iterations=it, regime_history_iter=regime_history0, ys=copy(ob.ys),
         piecewise_only=Bool(o["smoother.piecewise_only"]),
-        converged=converged, endo_names=copy(m.endo_names), exo_names=copy(m.exo_names), order_var=order_var, aK=aK, PK=PK, P=P_out)
+        converged=converged, endo_names=copy(m.endo_names), exo_names=copy(m.exo_names), order_var=order_var, aK=aK, PK=PK, P=P_out,
+        periodic_periods=periodic)
+    periodic_solution_warning(m, periodic, first_date, o; final=final, replicate=replicate)
     if want_V
         res.V, res.V0, res.lin_V, res.lin_V0, res.T0dr = V, V0, lin_V, lin_V0, T0
     end

@@ -101,7 +101,12 @@ _sexp(x) = x > 700 ? Inf : exp(x)
 The samplers that need no mode: `hssmc`, `dsmh` (an `SMCResult`), `dime_mcmc` (a `DIMEResult`) and `online` (an `OnlineResult`); default: the
 `posterior_sampling_method` option. `initial` (particles x parameters) replaces the prior draws of the first stage (not `online`).
 """
-function sample_smc(est::Estimation; method=nothing, sampler_options=nothing, seed=nothing, rng=nothing, initial=nothing, verbose=false)
+function sample_smc(est::Estimation; kw...)
+    _periodic_reporting(est, "chains", false, _ -> nothing) do
+        _sample_smc(est; kw...)
+    end
+end
+function _sample_smc(est::Estimation; method=nothing, sampler_options=nothing, seed=nothing, rng=nothing, initial=nothing, verbose=false)
     method = String(method === nothing ? get(est.options, "posterior_sampling_method", HSSMC) : method)
     method in SMC_METHODS || throw(EstimationError("$method is not a sequential Monte Carlo sampler"))
     if method == ONLINE

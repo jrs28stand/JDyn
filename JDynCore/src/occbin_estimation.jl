@@ -20,6 +20,7 @@ function _setup_occbin!(est::Estimation, overrides; obc=NamedTuple(), sim=Dict{S
     o = est.options
     overrides, live_obc = _split_obc_overrides(overrides)          # obc_method, obc_horizon, obc_selection in `occbin=Dict(...)` (src/obc_filter.jl)
     oc = occbin_filter_options(m, overrides; what="OccBin estimation")
+    oc["filter.periodic_solution_state"] == "last_update" && _pkf_replicate(est) && throw(EstimationError(_LAST_UPDATE_REPLICATE))
     st = _obc_est_settings(m, live_obc; obc..., sim_filter=_sim_filter_selected(m, live_obc, sim))
     filt, st.sim = _sim_est_settings(m, live_obc, sim, st)          # obc_filter and its options (src/obc_sim_estimation.jl)
     if filt != :default
@@ -128,6 +129,65 @@ function _periodic_advisory(oc)
     @warn "likelihood_periodic_solution = true: where the search for the regimes does not converge, the filter goes on, as Dynare's does, with regimes that violate the " *
           "constraint. The likelihood of such a parameter vector is finite but can be hundreds or thousands of log points too low, next to vectors with ordinary values. " *
           "Without the option such a vector is rejected. The option also uses the slower of JDyn's two solvers. See docs/OBC_ESTIMATION.md." _id = :occbin_periodic_solution maxlog = 1
+end
+
+# ====================================================================== periodic solutions of the piecewise Kalman filter (pkf-cycle-two-states)
+_pkf_replicate(est::Estimation) = _est_flag(get(est.options, "replicate_dynare_bugs", false)) || _model_replicate_bugs(est.model)
+_periodic_first_date(est::Estimation) = get(est.options, "first_date", nothing)
+
+"The vector at which the chains' report looks for the mode: `mode` (a ModeResult or a vector), else the starting values."
+_chain_mode(est::Estimation, mode) = mode === nothing ? est.x0 : mode isa AbstractVector ? mode : mode.x
+
+"After one run of the piecewise Kalman filter at `theta`: count it and, the first time a search cycled, warn."
+function _count_periodic!(est::Estimation, res::PKFResult, theta::Vector{Float64}, ppf::Bool)
+    (res.error_code == 0 && res.rejected_at == 0 && isfinite(res.LIK)) || return res
+    cycled = !isempty(res.periodic_periods)
+    if !ppf                                        # the reports of the mode search and of the chains are those of the plain filter
+        c = est.periodic_counts
+        Threads.atomic_add!(c.evaluated, 1)
+        cycled && Threads.atomic_add!(c.cycled, 1)
+    end
+    cycled && periodic_solution_warning(est.model, res.periodic_periods, _periodic_first_date(est), occbin_options(est); ppf=ppf,
+                                        final=theta == est.periodic_final, replicate=_pkf_replicate(est))
+    res
+end
+
+"Run `f` (a mode search or chains): count the evaluations with a periodic solution and report at the end; the mode is `mode_of(result)`."
+function _periodic_reporting(f, est::Estimation, what::String, replicate::Bool, mode_of)
+    c = est.periodic_counts
+    (occbin_options(est) === nothing || c.busy) && return f()
+    before = (c.evaluated[], c.cycled[])
+    c.busy = true
+    try
+        out = f()
+        _report_periodic(est, what, c.evaluated[] - before[1], c.cycled[] - before[2], mode_of(out), replicate)
+        return out
+    finally
+        c.busy = false
+    end
+end
+
+"""
+Set `est.periodic_report` and warn how many of the vectors evaluated in `what` had a regime search that cycled, and whether the mode `x` has one and
+where. Nothing under `replicate_dynare_bugs`, without the piecewise Kalman filter, or where the first warning is already about the result.
+"""
+function _report_periodic(est::Estimation, what::String, evaluated::Int, cycled::Int, x, replicate::Bool)
+    (evaluated == 0 || est.periodic_final !== nothing || replicate || _pkf_replicate(est)) && return nothing
+    periods = nothing
+    if x !== nothing
+        try
+            r = occbin_filter(est, x)
+            r isa PKFResult && r.error_code == 0 && (periods = r.periodic_periods)
+        catch e
+            e isa Union{SteadyStateError,BlanchardKahnError,EstimationError,OccbinError,DomainError,LinearAlgebra.SingularException,LinearAlgebra.LAPACKException} || rethrow()
+        end
+    end
+    est.periodic_report = (what=what, evaluated=evaluated, cycled=cycled, mode_periods=periods)
+    cycled == 0 && (periods === nothing || isempty(periods)) && return nothing
+    at_mode = periods === nothing ? "" : isempty(periods) ? " The mode itself has none." :
+        " The mode itself has one, in period(s) $(period_names(periods, _data_date(_periodic_first_date(est)))): see docs/OCCBIN_ESTIMATION.md (pkf-cycle-two-states)."
+    @warn "piecewise Kalman filter, $what: the regime search cycled (a periodic solution) at $cycled of $evaluated evaluated parameter vectors.$at_mode" _id = :pkf_periodic_report _group = :periodic_solution
+    nothing
 end
 
 "OccBin options of an estimation (nothing for a model without occbin_constraints)."
@@ -267,10 +327,12 @@ function occbin_filter(est::Estimation, theta::AbstractVector; rng=nothing, base
         end
     end
     di = est.data_index === nothing ? nothing : est.data_index
-    filt = _ppf_requested(oc) ? occbin_particle_filter : piecewise_kalman_filter
-    filt(ctx, _occbin_observations(est, ob), a, P; data_index=di, presample=o["presample"],
+    ppf = _ppf_requested(oc)
+    filt = ppf ? occbin_particle_filter : piecewise_kalman_filter
+    res = filt(ctx, _occbin_observations(est, ob), a, P; data_index=di, presample=o["presample"],
                             base_value=base_value, lik_init=lik_init, Harvey_scale_factor=Float64(o["Harvey_scale_factor"]),
                             riccati_tol=Float64(o["riccati_tol"]), no_more_missing=est.no_more_missing, regimes_init=_init_regimes(oc, "likelihood", ob.k))
+    _count_periodic!(est, res, theta, ppf)
 end
 
 """
@@ -338,6 +400,22 @@ end
 
 "heteroskedastic_filter: the covariance matrices of the shocks by period, for the sample of the smoother result `lin`."
 _smoother_Qvec(m::Model, lin) = heteroskedastic_qvec(lin.Sigma_e, heteroskedastic_arrays(m, size(lin.data, 1), lin.first_obs; first_date=get(lin.options, "first_date", nothing))...)
+
+"The date (frequency, time) of the first smoothed period, or nothing."
+function _smoother_first_date(m::Model, data, lin)
+    d = get(lin.options, "first_date", nothing)
+    d === nothing || return d
+    src = data === nothing ? get(lin.options, "datafile", nothing) : data
+    src isa AbstractString || return nothing
+    st = try
+        _data_start_date(isabspath(src) ? src : joinpath(m.mod_dir, src); xls_sheet=_unwrap1(get(lin.options, "xls_sheet", nothing)),
+                         xls_range=_unwrap1(get(lin.options, "xls_range", nothing)))
+    catch e
+        e isa InterruptException && rethrow()
+        nothing
+    end
+    st === nothing ? nothing : (st[1], st[2] + lin.first_obs - 1)
+end
 
 """
 `smooth` for a model with occbin_constraints (Dynare's evaluate_smoother / dynare_estimation_1 with
@@ -428,7 +506,9 @@ function _occbin_smooth(m::Model, @nospecialize(data), kw::Dict{String,Any})
         sm = occbin_smoother(ob, permutedims(lin.data), lin.Sigma_e, lin.me_cov, obs, oc; lik_init=lik_init, qz_criterium=qz,
                              Harvey_scale_factor=Float64(something(get(lin.options, "Harvey_scale_factor", nothing), 10.0)), kalman_tol=ktol, want_V=want_V,
                              initial_state=something(a0_given, Some(a0)), Qvec=het ? _smoother_Qvec(m, lin) : nothing, nk=isempty(fsa) ? 1 : maximum(fsa),
-                             want_PK=want_PK, redux=redux, diffuse_kalman_tol=Float64(something(get(lo, "diffuse_kalman_tol", nothing), 1e-6)))
+                             want_PK=want_PK, redux=redux, diffuse_kalman_tol=Float64(something(get(lo, "diffuse_kalman_tol", nothing), 1e-6)),
+                             first_date=_smoother_first_date(m, data, lin), replicate=_flag(get(lo, "replicate_dynare_bugs", false)),
+                             final=est === nothing || (lin.theta !== nothing && lin.theta == est.periodic_final))
     end
     res = deepcopy(lin)
     res.occbin = OccbinSmoothing(sm, no_linear ? nothing : lin, oc)

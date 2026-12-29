@@ -119,6 +119,9 @@ the regime formulation in 0, with exactly OccBin's failure set; exact-class mode
 - Speed-up found while profiling the regime solver (src/obc_regime.jl `_regime_flags!`): one condition evaluation per period instead of two, and a function barrier so that the compiled bind/relax functions are specialised.
   Results unchanged (bit for bit: chains, likelihoods), regime formulation 2.5-4x faster. Cost table: docs/OBC_HO_PROGRESS.md, "Cost of the regime formulation".
 
+**Periodic solutions of the piecewise Kalman filter** (`filter.periodic_solution`, `filter.periodic_solution_state`, id `pkf-cycle-two-states`): see
+[OCCBIN_ESTIMATION.md](OCCBIN_ESTIMATION.md#periodic-solutions-in-the-filter-pkf-cycle-two-states).
+
 **`periodic_solution`.** `options_.occbin.likelihood.periodic_solution = true` lets OccBin's own solver accept a search for the regimes that cycles. The news method has no such
 search: where the regimes have no solution, the parameter vector is rejected. With this option on, the two methods can therefore differ at some parameter vectors (Dynare's `bf.mod`
 sets it; since 25 December 2026 such lines of a file are read).
