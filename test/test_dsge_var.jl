@@ -53,6 +53,18 @@ end
             @test abs(r["fval"][k] - r["fval_plain"][k]) > 1
         end
     end
+    if JDyn.JDynCore.ref_available() && JDyn.JDynCore.mex_available()          # Octave mode: Dynare's numbers bit for bit
+        JDyn.set_octave_exact!(true)
+        try
+            for v in (0, 1, 2, 9)
+                r = dvref("est_endo_v$v.mat")
+                est = dvload("est_endo", v; endogenous_prior=true)[2]
+                @test all(k -> -JDyn.log_posterior(est, r["X"][:, k]) == r["fval"][k], axes(r["X"], 2))
+            end
+        finally
+            JDyn.set_octave_exact!(false)
+        end
+    end
     est = dvload("est_endo", 0; endogenous_prior=true, lik_init=2)[2]
     @test_throws JDyn.EstimationError JDyn.log_posterior(est, est.x0)
 end
