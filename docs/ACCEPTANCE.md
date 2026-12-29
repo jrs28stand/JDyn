@@ -31,7 +31,9 @@ the comparator counts them as `excluded`, not as refusals. Toolboxes excluded by
   them ten of `pac/`.)
 - (The reporting and balanced growth path packages, excluded on 16 Dec 2026, are ported since 29 Dec 2026: docs/REPORTING.md, docs/BGP.md.
   `examples/reporting/collard_2001_reporting`, `bgp/nk-1/nk`, `bgp/ramsey-1/ramsey` are in scope now.)
-- **15 Dec 2026, matching pydyn's exclusions:** Dynare's online (Liu–West) particle sampler (`particle/dsge_base_Liu_West`). Every other
+- **15 Dec 2026, matching pydyn's exclusions:** Dynare's online (Liu–West) particle sampler (`particle/dsge_base_Liu_West`) was on this list until 29 Dec 2026.
+  Stock Dynare does not repeat itself on this file: its k-order library adds up in the order of memory addresses, and resampling amplifies the last digits. The
+  reference is therefore an Octave run with the order of JDyn's library (`JDynCore/deps/korder/thread_pool_order.patch` in the MEX file); JDyn equals it bit for bit. Every other
   refusal is on the porting list. The method-of-moments toolbox was on this list until 25 Dec 2026: `estimation/method_of_moments/*`,
   `discretionary_policy/dennis_1_estim_MoM` and `examples/estimation/rbc_irf_matching` are in scope now. Identification at orders 2–3 was on this list until 25 Dec 2026: `identification/as2007/as2007_order3_no_stoch_simul`, `as2007_order_1_2_3`
   and `analytic_derivatives/{BrockMirman,burnside_3_order}_PertParamsDerivs` are in scope now.
