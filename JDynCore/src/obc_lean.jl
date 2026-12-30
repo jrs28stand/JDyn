@@ -840,10 +840,22 @@ function _sf_largest(K::Matrix{Float64})
 end
 
 """
+`_sf_basis` (transposed) from the cross products `K = B'B` of the columns `B`, scaled to length one: the eigenvalues of `K` are the squared singular values of `B`, its eigenvectors the
+right ones. A direction of relative variance w is known to about 1e-16 / w: 1e-9 where the damping (1e-7) begins to act, and of those below 1e-13 nothing is kept.
+"""
+function _sf_basis_by_row(B::Matrix{Float64}, K::Matrix{Float64})
+    F = eigen(Symmetric(K); alg=LinearAlgebra.DivideAndConquer())
+    w = F.values
+    f = [x > 0 ? x^2 / (x^2 + (1e-7 * w[end])^2) : 0.0 for x in w]
+    k = findall(>(1e-12), f)
+    B * (F.vectors[:, k] .* sqrt.(f[k] ./ w[k])')
+end
+
+"""
 `_sf_basis` and the projections of `_sf_orthogonalise` without a singular value decomposition: `Z` (N x k, centred columns) loses the directions of the centred columns of
 `A` (N x m, overwritten). A direction of relative variance w (the largest: w0) keeps the share `(c^2 / (w^2 + c^2))^2` of a draw, `c = 1e-7 w0`. Where every direction is
 either well determined (`w > 1e-5 w0`) or an exact linear combination of the others, that is the projection on the complement plus `c^4 (A A')^-4 Z`, from the normal
-equations applied twice. Else, with a direction near the damping, the singular value decomposition as before. Returns the number of directions removed.
+equations applied twice. Else, with a direction near the damping, `_sf_basis_by_row`. Returns the number of directions removed.
 """
 function _sf_project!(A::Matrix{Float64}, Z::Matrix{Float64})
     N, m0 = size(A)
@@ -909,13 +921,13 @@ function _sf_project!(A::Matrix{Float64}, Z::Matrix{Float64})
             return r
         end
     end
-    V = _sf_basis(permutedims(A))
-    N > k + size(V, 1) + 1 || return size(V, 1)
+    V = _sf_basis_by_row(B, K)
+    N > k + size(V, 2) + 1 || return size(V, 2)
     for _ in 1:2
-        C = V * Z
-        mul!(Z, V', C, -1.0, 1.0)
+        C = V' * Z
+        mul!(Z, V, C, -1.0, 1.0)
     end
-    size(V, 1)
+    size(V, 2)
 end
 
 "Pivoted Cholesky factorisation of the correlation matrix `K` (overwritten): the pivots, those above `least` first, their number and the factor's columns (rows as in `K`)."

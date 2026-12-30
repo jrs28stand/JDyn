@@ -211,20 +211,17 @@ function solve_linear_re(fm, f0, fp, fu; qz_criterium=QZ_CRITERIUM, lag=nothing,
         aa = _eliminate_columns!(_padded(aa), n, nspred + 1, ns, size(aa, 2))[1:n, 1:size(aa, 2)]
     elseif ns > 0
         F = qr(aa[:, nspred+1:nspred+ns])
-        aa = F.Q' * aa
+        lmul!(F.Q', aa)
     end
-    A = aa[:, 1:nspred]
-    B = aa[:, nspred+1:nspred+n]
-    C = aa[:, nspred+n+1:nspred+n+nsfwrd]
-    FU = aa[:, nspred+n+nsfwrd+1:end]
+    A, B, C, FU = view(aa, :, 1:nspred), view(aa, :, nspred+1:nspred+n), view(aa, :, nspred+n+1:nspred+n+nsfwrd), view(aa, :, nspred+n+nsfwrd+1:size(aa, 2))
     local S, T, w, eig, sdim
     full_rank = true
     if nd > 0
         D = zeros(nd, nd); E = zeros(nd, nd)
-        D[1:ndyn, 1:npred] .= B[ns+1:end, ns+1:ns+npred]
-        D[1:ndyn, nspred+1:end] .= C[ns+1:end, :]
-        E[1:ndyn, 1:nspred] .= -A[ns+1:end, :]
-        E[1:ndyn, nspred+1:end] .= -B[ns+1:end, ns+npred+1:end]
+        @views D[1:ndyn, 1:npred] .= B[ns+1:end, ns+1:ns+npred]
+        @views D[1:ndyn, nspred+1:end] .= C[ns+1:end, :]
+        @views E[1:ndyn, 1:nspred] .= .-A[ns+1:end, :]
+        @views E[1:ndyn, nspred+1:end] .= .-B[ns+1:end, ns+npred+1:end]
         for r in 1:nboth
             D[ndyn+r, npred+r] = 1.0
             E[ndyn+r, nspred+r] = 1.0
@@ -247,10 +244,12 @@ function solve_linear_re(fm, f0, fp, fu; qz_criterium=QZ_CRITERIUM, lag=nothing,
         temp = nba > nsfwrd ? temp[nd-nba+1:nd-nsfwrd] .- 1 .- qz_criterium : temp[nd-nsfwrd+1:nd-nba] .- 1 .- qz_criterium
         throw(BlanchardKahnError("Blanchard-Kahn conditions not satisfied ($kind): $(nd - sdim) unstable roots for $nsfwrd forward-looking variables", sum(abs2, temp), ComplexF64.(eig)))
     end
-    w11 = w[1:nspred, 1:nspred]; w12 = w[1:nspred, nspred+1:end]; w22 = w[nspred+1:end, nspred+1:end]
+    w11, w12, w22 = view(w, 1:nspred, 1:nspred), view(w, 1:nspred, nspred+1:nd), view(w, nspred+1:nd, nspred+1:nd)
     if nsfwrd > 0
-        Fw = lu(permutedims(w22); check=false)
-        rc = issuccess(Fw) ? LinearAlgebra.LAPACK.gecon!('1', copy(Fw.factors), opnorm(permutedims(w22), 1)) : 0.0
+        w22t = permutedims(w22)
+        size22 = opnorm(w22t, 1)
+        Fw = lu!(w22t; check=false)
+        rc = issuccess(Fw) ? LinearAlgebra.LAPACK.gecon!('1', Fw.factors, size22) : 0.0
         rc < 1e-9 && throw(BlanchardKahnError("rank condition not satisfied", -log(rc), ComplexF64.(eig)))
         full_rank = rc >= 1e-9
         gx = -(Fw \ permutedims(w12))                 # jumpers on states
@@ -261,7 +260,7 @@ function solve_linear_re(fm, f0, fp, fu; qz_criterium=QZ_CRITERIUM, lag=nothing,
     if hx !== nothing
     elseif nspred > 0
         # hx = w11 T11^-1 S11 w11^-1: transition matrix of the states
-        hx = (w11 / UpperTriangular(T[1:nspred, 1:nspred])) * (S[1:nspred, 1:nspred] / w11)
+        hx = (w11 / UpperTriangular(view(T, 1:nspred, 1:nspred))) * (view(S, 1:nspred, 1:nspred) / w11)
     else
         hx = zeros(0, 0)
     end
@@ -270,8 +269,11 @@ function solve_linear_re(fm, f0, fp, fu; qz_criterium=QZ_CRITERIUM, lag=nothing,
     ghx_[ns+nspred+1:end, :] .= gx[nboth+1:end, :]
     Cgx = C * gx
     if ns > 0
-        rhs = -(Cgx[1:ns, :] * hx) - A[1:ns, :] - B[1:ns, ns+1:end] * ghx_[ns+1:end, :]
-        ghx_[1:ns, :] .= UpperTriangular(B[1:ns, 1:ns]) \ rhs
+        rhs = Matrix{Float64}(undef, ns, nspred)
+        @views rhs .= .-A[1:ns, :]
+        @views mul!(rhs, Cgx[1:ns, :], hx, -1.0, 1.0)
+        @views mul!(rhs, B[1:ns, ns+1:end], ghx_[ns+1:end, :], -1.0, 1.0)
+        @views ghx_[1:ns, :] .= ldiv!(UpperTriangular(B[1:ns, 1:ns]), rhs)
     end
     A_ = copy(B)
     A_[:, ns+1:ns+nspred] .+= Cgx

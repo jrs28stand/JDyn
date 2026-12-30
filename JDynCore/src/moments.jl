@@ -35,14 +35,39 @@ function lyapunov_symm(a::AbstractMatrix, b::AbstractMatrix; qz_criterium=QZ_CRI
 end
 
 """
+The columns `i` and `i-1` of the solution of `_lyap_schur` for a complex pair of eigenvalues: `X - T_i X S' = C` with the 2 x 2 block `S`. With `S' w = l w` the column `X w` solves a
+shifted Hessenberg system, and its conjugate belongs to the other eigenvalue. False (nothing done) where the two eigenvectors are nearly parallel.
+"""
+function _lyap_pair!(x::Matrix{Float64}, y::Vector{ComplexF64}, T::Matrix{Float64}, B::Matrix{Float64}, c::Vector{Float64}, c1::Vector{Float64}, i::Int)
+    a, b, d, e = T[i, i], T[i, i-1], T[i-1, i], T[i-1, i-1]                              # S = [a b; d e]
+    disc = ((a - e) / 2)^2 + b * d
+    disc < 0 || return false
+    im_ = sqrt(-disc)
+    l = complex((a + e) / 2, im_)
+    # S' w = l w: a w1 + d w2 = l w1; scaled so that the larger element is one
+    w1, w2 = abs(d) >= abs(b) ? (complex(d), l - a) : (l - e, complex(b))
+    s = max(abs(w1), abs(w2)); w1 /= s; w2 /= s
+    det_ = w1 * conj(w2) - conj(w1) * w2                                                 # of [w conj(w)]: small where they are nearly parallel
+    abs(det_) > 1e-3 && abs(l) > 1e-8 || return false
+    z = view(y, 1:i)
+    @inbounds for r in 1:i; z[r] = -((B[r, i] + c[r]) * w1 + (B[r, i-1] + c1[r]) * w2) / l; end
+    ldiv!(UpperHessenberg(view(T, 1:i, 1:i)), z; shift=-1 / l)                           # (T - I/l) z = -C w / l
+    @inbounds for r in 1:i                                                               # X = [z conj(z)] inv([w conj(w)])
+        x[r, i] = real((z[r] * conj(w2) - conj(z[r]) * w2) / det_)
+        x[r, i-1] = real((conj(z[r]) * w1 - z[r] * conj(w1)) / det_)
+    end
+    true
+end
+
+"""
 x = T x T' + B for a quasi-triangular T (lyapunov_symm.m, `method 1`), column by column from the last. The system of a real eigenvalue l is
 (I - l T_i) z = b: a shifted Hessenberg matrix, solved by rotations in order i^2, where Dynare factorises a full matrix (a user's proposal of
-30 December 2026). A complex pair keeps the full system of order 2i. The right-hand sides are three products on views, without copies.
+30 December 2026). A complex pair: `_lyap_pair!`. The right-hand sides are three products on views, without copies.
 """
 function _lyap_schur(T::Matrix{Float64}, B::Matrix{Float64}, complex_threshold)
     n = size(T, 1)
     x = zeros(n, n)
-    g, h, c, c1 = zeros(n), zeros(n), zeros(n), zeros(n)
+    g, h, c, c1, y = zeros(n), zeros(n), zeros(n), zeros(n), zeros(ComplexF64, n)
     # out[1:i] = T[1:i,:] * (x[:,i+1:n] * T[row,i+1:n]) + sum of w * T[1:i,i+1:n] * x[i+1:n,col]
     function rhs!(out, i, row, terms...)
         t = i+1:n
@@ -76,7 +101,13 @@ function _lyap_schur(T::Matrix{Float64}, B::Matrix{Float64}, complex_threshold)
                 rhs!(c, i, i, (T[i, i], i), (T[i, i-1], i - 1))
                 rhs!(c1, i, i - 1, (T[i-1, i-1], i - 1), (T[i-1, i], i))
             end
-            q = zeros(2i, 2i)
+            if _lyap_pair!(x, y, T, B, c, c1, i)
+                @views x[i, 1:i-1] .= x[1:i-1, i]
+                @views x[i-1, 1:i-2] .= x[1:i-2, i-1]
+                i -= 2
+                continue
+            end
+            q = zeros(2i, 2i)                                    # a block close to two equal real eigenvalues: the full system
             Ti = T[1:i, 1:i]
             @views q[1:i, 1:i] .= .-Ti .* T[i, i]
             @views q[1:i, i+1:2i] .= .-Ti .* T[i, i-1]

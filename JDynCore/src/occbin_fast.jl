@@ -67,6 +67,7 @@ mutable struct _OccFast
     vb::BitMatrix; vr::BitMatrix
     nodes::Vector{Int}
     generation::Int                                  # how often the tree has been emptied (`_fast_trim!`)
+    room::NTuple{3,Base.RefValue{Int}}               # how long W, L and E may become without a copy
     largest::Float64                                 # above it a rule is held against the limits `_rule_limit` (`max_rule_size`)
 end
 
@@ -107,7 +108,7 @@ function _OccFast(ob::Occbin)
     cg, fg = [place[v] for v in cv], [place[v] for v in fc]
     reg = [_FastMats(Matrix{Float64}(m[2]), m[3][:, fc], hcat(m[1][:, sc], m[4], m[5]), sc, oc, need) for m in M]
     f = _OccFast(ob, n, ns, nx, k, nk, sc, cv, at, fc, oc, reg, zeros(ns, ns), zeros(length(fc), ns + nx + 1), zeros(ns, ns + nx + 1), zeros(length(oc)), Int32[], Union{Nothing,Matrix{Float64}}[], NTuple{2,Int32}[], Float64[], Float64[], need, cg, fg, zeros(ns + length(need), ns + nx + 1), Float64[], zeros(0, 0), zeros(0, 1), zeros(ns + nk),
-                 zeros(ns + nk), 0, 0, BitMatrix[], Int[], falses(0, 0), falses(0, 0), Int[], 0, _rule_limit(ob) === nothing ? Inf : min(MAX_RULE_SIZE, _max_rule_size(ob)))
+                 zeros(ns + nk), 0, 0, BitMatrix[], Int[], falses(0, 0), falses(0, 0), Int[], 0, (Ref(0), Ref(0), Ref(0)), _rule_limit(ob) === nothing ? Inf : min(MAX_RULE_SIZE, _max_rule_size(ob)))
     _fast_node!(f, hcat(ob.P[:, sc], ob.Q, zeros(n)))
     f
 end
@@ -135,12 +136,21 @@ function _fast_node!(f::_OccFast, r::Matrix{Float64}, next_::Int=0, code::Int=0)
     f.rule[id+1] = r
     id
 end
+"`resize!` that doubles the room when it is used up: Julia adds an eighth, which for thousands of rules copies the array many times."
+function _longer!(v::Vector{T}, n::Int, room::Base.RefValue{Int}) where {T}
+    if n > room[]
+        room[] = 2n
+        sizehint!(v, 2n)
+    end
+    resize!(v, n)
+end
 "A new node from the rows in `f.G`."
 function _fast_keep!(f::_OccFast, next_::Int, code::Int)
     ns, nx, nk, nf, G = f.ns, f.nx, f.nk, length(f.fc), f.G
     push!(f.rule, nothing); push!(f.from, (Int32(next_), Int32(code)))
     c, w, l, e = length(f.child), length(f.W), length(f.L), length(f.E)
-    resize!(f.child, c + (1 << f.k)); resize!(f.W, w + (ns + nk) * (ns + 1)); resize!(f.L, l + nf * (ns + 1)); resize!(f.E, e + (ns + nk) * nx)
+    resize!(f.child, c + (1 << f.k))
+    _longer!(f.W, w + (ns + nk) * (ns + 1), f.room[1]); _longer!(f.L, l + nf * (ns + 1), f.room[2]); _longer!(f.E, e + (ns + nk) * nx, f.room[3])
     @inbounds begin
         for i in 1:1<<f.k; f.child[c+i] = 0; end
         for q in 1:ns+1
@@ -228,6 +238,11 @@ function _fast_reduced!(X::Matrix{Float64}, f::_OccFast, m::_FastMats, next_::In
     ns, nc, nf, no, Z = f.ns, size(X, 2), length(f.fc), length(f.oc), f.Z
     Y = Matrix{Float64}(undef, ns, nc)
     _fast_states!(Y, f, m, next_, nc) || return false
+    if ns >= _FAST_BLAS[]
+        X[f.sc, :] = Y
+        X[f.oc, :] = _fast_others!(Matrix{Float64}(undef, no, nc), f, next_, m.Xo, m.Ao, m.Bo, Y, nc)
+        return true
+    end
     L, o = f.L, next_ * nf * (ns + 1)
     @inbounds for c in 1:nc
         for j in 1:ns; X[f.sc[j], c] = Y[j, c]; end
@@ -250,8 +265,34 @@ function _fast_reduced!(X::Matrix{Float64}, f::_OccFast, m::_FastMats, next_::In
     end
     true
 end
+"States from which on LAPACK and matrix products make the rules; smaller systems are faster with the loops."
+const _FAST_BLAS = Ref(32)
+"The rows `fc` of [T' C'] of the next period, a matrix."
+_fast_next(f::_OccFast, next_::Int) = (n = length(f.fc) * (f.ns + 1); reshape(view(f.L, next_*n+1:(next_+1)*n), length(f.fc), f.ns + 1))
+function _fast_states_blas!(Y::Matrix{Float64}, f::_OccFast, m::_FastMats, next_::Int, nc::Int)
+    ns, M, T = f.ns, f.M, _fast_next(f, next_)
+    copyto!(M, m.Bs)
+    mul!(M, m.As, view(T, :, 1:ns), 1.0, 1.0)
+    Y .= .-m.Xs
+    mul!(view(Y, :, nc), m.As, view(T, :, ns + 1), -1.0, 1.0)
+    _, ipiv, info = LAPACK.getrf!(M; check=false)
+    info == 0 || return false
+    LAPACK.getrs!('N', M, ipiv, Y)
+    true
+end
+"-(X + A (C' + T' Y) + B Y): the rows of the other variables."
+function _fast_others!(G, f::_OccFast, next_::Int, X::Matrix{Float64}, A::Matrix{Float64}, B::Matrix{Float64}, Y::Matrix{Float64}, nc::Int)
+    ns, T = f.ns, _fast_next(f, next_)
+    Z = f.Z
+    mul!(Z, view(T, :, 1:ns), Y)
+    for q in axes(Z, 1); Z[q, nc] += T[q, ns+1]; end
+    G .= .-X
+    mul!(G, A, Z, -1.0, 1.0)
+    mul!(G, B, Y, -1.0, 1.0)
+end
 # the states' rows: elimination with row exchanges
 function _fast_states!(Y::Matrix{Float64}, f::_OccFast, m::_FastMats, next_::Int, nc::Int)
+    f.ns >= _FAST_BLAS[] && return _fast_states_blas!(Y, f, m, next_, nc)
     ns, nf, M, L = f.ns, length(f.fc), f.M, f.L
     o = next_ * nf * (ns + 1)
     @inbounds begin
@@ -301,6 +342,11 @@ function _fast_compact!(f::_OccFast, m::_FastMats, next_::Int)
     m.reduced || return false
     ns, nc, nf, no, G, z, Y = f.ns, f.ns + f.nx + 1, length(f.fc), length(f.need), f.G, f.Z, f.Ys
     _fast_states!(Y, f, m, next_, nc) || return false
+    if ns >= _FAST_BLAS[]
+        copyto!(view(G, 1:ns, :), Y)
+        _fast_others!(view(G, ns+1:ns+no, :), f, next_, m.Xn, m.An, m.Bn, Y, nc)
+        return true
+    end
     L, o = f.L, next_ * nf * (ns + 1)
     @inbounds for c in 1:nc
         @simd for j in 1:ns; G[j, c] = Y[j, c]; end
