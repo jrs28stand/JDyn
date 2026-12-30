@@ -2472,7 +2472,7 @@ Where Dynare 7.2 has what looks like a bug, JDyn gives the corrected result by d
 <a id="dynare-bug-heteroskedastic-filter-ignored"></a>
 ### `heteroskedastic-filter-ignored`: heteroskedastic_filter has no effect in conditional_likelihood and in OccBin's inversion filter
 
-- **Dynare 7.2** (kalman/likelihood/dsge_conditional_likelihood_1.m, +occbin/IVF_posterior.m, estimation/dsge_var_likelihood.m): both solve for the shocks and take their density with the ordinary variances in every period: heteroskedastic_shocks are ignored without a message. The same with dsge_var.
+- **Dynare 7.2** (estimation/dsge_conditional_likelihood_1.m, +occbin/IVF_posterior.m, estimation/dsge_var_likelihood.m): both solve for the shocks and take their density with the ordinary variances in every period: heteroskedastic_shocks are ignored without a message. The same with dsge_var.
 - **JDyn by default**: takes each period's own covariance matrix of the shocks, also for the first period. A shock that is switched off in a period in which the likelihood has to solve for it gives an error. dsge_var with heteroskedastic_filter is refused: the DSGE-VAR takes the model's unconditional moments, which are those of constant variances. The smoothed shocks of the inversion filter do not depend on the variances.
 - **Evidence**: test/test_het_bound_filters.jl: the conditional likelihood by hand; the Kalman filter from the known initial state, for both filters where no bound is reached; pydyn's numbers; Octave's numbers with replicate_dynare_bugs. Jacob's ruling, 30 December 2026.
 - **Switch**: `replicate_dynare_bugs=true` reproduces Dynare; `false` (the default) corrects it.

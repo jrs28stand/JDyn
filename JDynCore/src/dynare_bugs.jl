@@ -1333,7 +1333,7 @@ const DYNARE_BUGS = DynareBug[
     DynareBug("heteroskedastic-filter-ignored", "heteroskedastic_filter has no effect in conditional_likelihood and in OccBin's inversion filter",
         "both solve for the shocks and take their density with the ordinary variances in every period: heteroskedastic_shocks are ignored without a message. The same with dsge_var.",
         "takes each period's own covariance matrix of the shocks, also for the first period. A shock that is switched off in a period in which the likelihood has to solve for it gives an error. dsge_var with heteroskedastic_filter is refused: the DSGE-VAR takes the model's unconditional moments, which are those of constant variances. The smoothed shocks of the inversion filter do not depend on the variances.",
-        "kalman/likelihood/dsge_conditional_likelihood_1.m, +occbin/IVF_posterior.m, estimation/dsge_var_likelihood.m",
+        "estimation/dsge_conditional_likelihood_1.m, +occbin/IVF_posterior.m, estimation/dsge_var_likelihood.m",
         "test/test_het_bound_filters.jl: the conditional likelihood by hand; the Kalman filter from the known initial state, for both filters where no bound is reached; pydyn's numbers; Octave's numbers with replicate_dynare_bugs. Jacob's ruling, 30 December 2026."),
 ]
 
