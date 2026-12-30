@@ -193,6 +193,13 @@ if msb_programs()
         kept = ws.oo_.ms.mueller_log_mdd
         ms_go(ws, false, "ms_compute_probabilities")
         @test ws.oo_.ms.mueller_log_mdd == kept
+        # a new estimation: the log densities of the earlier one go, as in Dynare, without a warning
+        @test !("ms-oo-replaced" in ms_go(ws, false, "ms_estimation"; datafile="msdata", freq=4, initial_year=1959, final_year=1975, nlags=1, max_repeated_optimization_runs=0,
+                                          max_number_of_stages=0, convergence_ending_value=1e-2))
+        @test !haskey(ws.oo_.ms, "mueller_log_mdd") && !haskey(ws.oo_.ms, "bridged_log_mdd") && length(ws.oo_.ms.maxparams) > 5 && !isempty(ws.oo_.ms.A0)
+        ms_go(ws, false, "ms_simulation"; mh_replic=250, adaptive_mh_draws=300)
+        ms_go(ws, false, "ms_compute_mdd"; proposal_draws=500)
+        @test haskey(ws.oo_.ms, "mueller_log_mdd")
         ms_go(ws, true, "ms_compute_probabilities")
         @test !haskey(ws.oo_.ms, "mueller_log_mdd") && !haskey(ws.oo_.ms, "maxparams")
         # the draws of another tag

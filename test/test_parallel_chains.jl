@@ -28,6 +28,18 @@ else
             @test a.log_posterior == b.log_posterior
             @test a.accepted == b.accepted && repr(a.info[:last_seeds]) == repr(b.info[:last_seeds])
         end
+        # a chain that fails: the others stop, and the error names the chain and the reason (JDyn has threads, no worker processes, so that nothing can be waited for that is gone)
+        make(e) = (e, x -> 0.0)
+        for (bad, why) in ((() -> error("no solution here"), "no solution here"), (() -> throw(OutOfMemoryError()), "OutOfMemoryError"), (() -> (f(n) = 1 + f(n + 1); f(1)), "StackOverflowError"))
+            stop = Threads.Atomic{Bool}(false)
+            work(j, w) = j == 2 ? bad() : while !stop[]; yield(); end               # without the signal chain 1 would never end
+            e = try PCJ._parallel_chains(work, est, 3, 2, make, est.x0, stop); nothing catch err; err end
+            @test e isa JDyn.EstimationError && occursin("chain 2 stopped with an error", e.msg) && occursin(why, e.msg)
+        end
+        # the points of a gradient (optim UseParallel)
+        broken = PCJ.fd_parallel_gather(k -> (x -> x[1] > 1 ? error("point $(x[1])") : x[1]), [0.0])
+        @test broken([[0.5], [0.7]]) == [0.5, 0.7]
+        @test_throws "point 2.0" broken([[0.5], [2.0], [0.1], [3.0]])
         # statistics over posterior draws
         params = est.x0' .+ 1e-3 .* randn(Xoshiro(4), 120, est.n) .* est.x0'
         for f in (() -> JDyn.posterior_theoretical_moments(est; params=params), () -> JDyn.posterior_irf(est; params=params),

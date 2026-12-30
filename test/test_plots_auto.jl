@@ -38,13 +38,16 @@ end
 
 @testset "nograph, plot_priors=0, graph_format none, plots off" begin
     f = sdmod(; est="estimation(datafile=est_nk_data, mode_compute=4, mh_replic=0, plot_priors=0, nograph, nodisplay);",
-              sdcmds="shock_decomposition(parameter_set=posterior_mode);\nplot_shock_decomposition(use_shock_groups=grp, nograph);")
+              sdcmds="shock_decomposition(parameter_set=posterior_mode, nograph);\nplot_shock_decomposition(use_shock_groups=grp, nograph);")
     ws = quiet(() -> dynare(f; plots=true, extra_args=["-DCASE=1"]))
     @test !haskey(ws.state, :figure_files) || isempty(ws.state[:figure_files])
-    f = sdmod(; est="estimation(datafile=est_nk_data, mode_compute=4, mh_replic=0, nodisplay);", sdcmds="shock_decomposition(parameter_set=posterior_mode);")
+    f = sdmod(; est="estimation(datafile=est_nk_data, mode_compute=4, mh_replic=0, nodisplay);", sdcmds="shock_decomposition(parameter_set=posterior_mode, nograph);")
     ws = quiet(() -> dynare(f; plots=true, extra_args=["-DCASE=1"]))
     # plot_priors, and the smoother at the mode (dynare_estimation_1.m runs and plots it without a Metropolis run)
     @test stems(ws) == ["sd_nk_HistoricalAndSmoothedVariables1", "sd_nk_Priors1", "sd_nk_Priors2", "sd_nk_SmoothedObservationErrors1", "sd_nk_SmoothedShocks1"]
+    # shock_decomposition draws the figures of its variables, as Dynare does
+    g = sdmod(; est="estimation(datafile=est_nk_data, mode_compute=4, mh_replic=0, plot_priors=0, nograph, nodisplay);\noptions_.nograph = false;", sdcmds="shock_decomposition(parameter_set=posterior_mode) pi y;")
+    @test stems(quiet(() -> dynare(g; plots=true, extra_args=["-DCASE=1"]))) == ["sd_nk_shock_decomposition_pi_posterior_mode", "sd_nk_shock_decomposition_y_posterior_mode"]
     ws = quiet(() -> dynare(f; extra_args=["-DCASE=1"]))                              # plots off: nothing written
     @test !haskey(ws.state, :figure_files)
     # re-running a command with plots=true
@@ -76,7 +79,7 @@ end
     d = mktempdir(); cp(ob, joinpath(d, "rbc_occbin.mod"))
     ws = quiet(() -> dynare(joinpath(d, "rbc_occbin.mod"); plots=true))
     @test any(endswith("rbc_occbin_occbin_1.svg"), get(ws.state, :figure_files, String[]))
-    f = sdmod(; sdcmds="shock_decomposition(parameter_set=posterior_mode);\nrealtime_shock_decomposition(parameter_set=posterior_mode, forecast=4, presample=20, save_realtime=[30,45]);\n" *
+    f = sdmod(; sdcmds="shock_decomposition(parameter_set=posterior_mode, nograph);\nrealtime_shock_decomposition(parameter_set=posterior_mode, forecast=4, presample=20, save_realtime=[30,45]);\n" *
                        "plot_shock_decomposition(realtime=1, vintage=45, nograph);\nplot_shock_decomposition(realtime=3, vintage=30, use_shock_groups=grp) pi;",
               est="estimation(datafile=est_nk_data, mode_compute=4, mh_replic=0, plot_priors=0, nodisplay);")
     ws = quiet(() -> dynare(f; plots=true, extra_args=["-DCASE=1"]))

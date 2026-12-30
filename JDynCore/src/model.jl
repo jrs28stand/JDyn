@@ -1450,8 +1450,8 @@ function _exec_statement!(m::Model, st)
         (m.session !== nothing && m.session.on_command !== nothing) || push!(m.unhandled_statements, kind)
     elseif kind == "mshocks" && _het_is_model(m)
         _het_mshocks!(m, st)                                  # heterogeneity_simulate reads the news from M_.det_shocks
-    elseif kind in ("bvar_density", "bvar_forecast", "bvar_irf", "model_comparison") || kind in _MS_STATEMENTS || startswith(kind, "heterogeneity_")
-        # run where it stands by dynare() (src/bvar.jl, src/ms_sbvar_statements.jl, src/heterogeneity_host.jl); the plain Model API cannot
+    elseif kind in ("bvar_density", "bvar_forecast", "bvar_irf", "model_comparison", "smoother_2_histval") || kind in _MS_STATEMENTS || startswith(kind, "heterogeneity_")
+        # run where it stands by dynare() (src/bvar.jl, src/ms_sbvar_statements.jl, src/heterogeneity_host.jl, src/results_parity2.jl); the plain Model API cannot
         (m.session !== nothing && m.session.on_command !== nothing) || push!(m.unhandled_statements, kind)
     elseif kind in _DSGE_PRIOR_KINDS
         warn_once(m, "the statements name.prior(...), name.options(...) and subsamples have no effect in Dynare 7.2 (it stores them in " *

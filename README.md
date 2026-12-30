@@ -185,7 +185,12 @@ The estimation settings one by one: [docs/OPTIONS_ESTIMATION.md](docs/OPTIONS_ES
 **Shock decomposition figures.** `plot_shock_decomposition` takes `type` (`qoq`, `yoy`, `aoa`), `realtime`, `vintage`, the plot dates, `diff`, `flip`,
 `detail_plot`, `init2shocks`, the shock groups and `write_xls`, and the annual squeeze of a quarterly decomposition that `options_.plot_shock_decomp.q2a`
 describes. As in Dynare, each `plot_shock_decomposition` starts from the defaults: a line `options_.plot_shock_decomp.type = ...` before it has no effect (JDyn
-says so); use the statement's option. The spreadsheet is written with XLSX.jl, which is loaded when the first one is written.
+says so); use the statement's option. The spreadsheet is written with XLSX.jl, which is loaded when the first one is written. `shock_decomposition` draws its own figures too, unless
+it says `nograph`. The axis has the dates of the data (Dynare forgets them after the first command).
+
+**Decompositions of a forecast.** One line, which Dynare does not have, goes on after the sample: `options_.shock_decomp.forecast_periods = 8;` before `shock_decomposition`, or
+`JDyn.shock_decomposition(model, data; forecast_periods=8)`. It needs no change of the data file. That, Dynare's `forecast_type` and Excel files with empty rows:
+[docs/FORECAST_DECOMPOSITIONS.md](docs/FORECAST_DECOMPOSITIONS.md).
 
 **Colours.** `options_.palette = 'okabe_ito';` (or `dynare(file; palette="okabe_ito")`) chooses the colours of the figures that tell shocks, groups or variables apart,
 the statement's `colormap` those of one figure; `options_.palettes.<name>` holds lists of your own and `options_.palette_pins.<shock>` a fixed colour. A shock
@@ -1949,6 +1954,70 @@ Where Dynare 7.2 has what looks like a bug, JDyn gives the corrected result by d
 - **Evidence**: test/test_rulings_29dec_night_b.jl; test/test_optrest_shockdec.jl: the real parts of Octave's numbers with replicate_dynare_bugs. Jacob's ruling, 29 December 2026.
 - **Switch**: `replicate_dynare_bugs=true` reproduces Dynare; `false` (the default) corrects it.
 
+<a id="dynare-bug-plot-decomposition-forgets-dates"></a>
+### `plot-decomposition-forgets-dates`: The decomposition figures forget the dates of the data
+
+- **Dynare 7.2** (shock_decomposition/shock_decomposition.m:117, initial_condition_decomposition.m, plot_shock_decomposition.m): shock_decomposition.m puts the date of the first observation into its own copy of options_, which it does not return. Its own figure shows the calendar; those of plot_shock_decomposition and initial_condition_decomposition afterwards count from year 1 (from 1Q1 with a `type`), unless options_.initial_date was set. With `type=aoa` this changes the numbers: with data from 1990Q3 a year is the third quarter to the second of the next.
+- **JDyn by default**: takes the date of the data (with `first_obs` and `set_time`); options_.initial_date counts first. Dynare's numbers stay for data without dates, for weekly and daily data, for a `type` with data that are not quarterly, and where plot_init_date and plot_end_date are written in them.
+- **Evidence**: test/test_forecast_decompositions.jl (both settings; the annual figures equal those with options_.initial_date set to the date of the data).
+- **Switch**: `replicate_dynare_bugs=true` reproduces Dynare; `false` (the default) corrects it.
+
+<a id="dynare-bug-forecast-decomposition-list"></a>
+### `forecast-decomposition-list`: shock_decomposition(forecast_type=...): variables that are not in the list
+
+- **Dynare 7.2** (shock_decomposition/shock_decomposition.m:158-166): shock_decomposition.m fills the forecast periods for the variables of the command's list only. For the others, and the auxiliary variables, the total is 0 and `Initial values` is minus the sum of the shocks; it stops for a variable of the list that the forecast command left out.
+- **JDyn by default**: every variable has its own forecast: the one in oo_, or the path of the same run from the same starting state. If the forecast in oo_ does not come from this run, or was changed, the variables that it lacks are NaN and a warning says so.
+- **Evidence**: test/test_forecast_decompositions.jl (both settings; the corrected numbers equal those with all variables listed).
+- **Switch**: `replicate_dynare_bugs=true` reproduces Dynare; `false` (the default) corrects it.
+
+<a id="dynare-bug-forecast-decomposition-loglinear"></a>
+### `forecast-decomposition-loglinear`: shock_decomposition(forecast_type=...) with loglinear
+
+- **Dynare 7.2** (shock_decomposition/shock_decomposition.m:160,165): the forecast is in logs, but shock_decomposition.m subtracts the steady state in levels: the total and `Initial values` are off by log(ys) - ys.
+- **JDyn by default**: subtracts the log of the steady state.
+- **Evidence**: test/test_forecast_decompositions.jl (both settings; the corrected numbers equal those of the same model written in logs).
+- **Switch**: `replicate_dynare_bugs=true` reproduces Dynare; `false` (the default) corrects it.
+
+<a id="dynare-bug-forecast-decomposition-trend"></a>
+### `forecast-decomposition-trend`: shock_decomposition(forecast_type=...): trends and data means of an estimation's forecasts
+
+- **Dynare 7.2** (shock_decomposition/shock_decomposition.m, +forecasts/run.m): after estimation(forecast=N) the forecasts of the observed variables hold their observation trends and, with `prefilter`, the mean of the data (conditional_forecast with estimated parameters: the trends). The smoothed variables of a decomposition do not, but shock_decomposition.m subtracts only the steady state: `Initial values` jumps where the forecast starts.
+- **JDyn by default**: takes trend and mean out, so that the sample and the forecast are both deviations. A forecast in oo_ that is not the one of this run, or was changed, is used as it is.
+- **Evidence**: test/test_forecast_decompositions.jl (both settings; the corrected numbers equal those of options_.shock_decomp.forecast_periods, Dynare's those of Octave).
+- **Switch**: `replicate_dynare_bugs=true` reproduces Dynare; `false` (the default) corrects it.
+
+<a id="dynare-bug-conditional-decomposition-all-shocks"></a>
+### `conditional-decomposition-all-shocks`: shock_decomposition(forecast_type=conditional) stops unless every shock is controlled
+
+- **Dynare 7.2** (shock_decomposition/shock_decomposition.m:168): conditional_forecast stores the paths of the controlled shocks only, and shock_decomposition.m reads those of all shocks: it stops (`structure has no member 'ea'`).
+- **JDyn by default**: runs, with the other shocks at zero. The conditional forecast is an average over random draws of these shocks; what is left of them (it falls with the square root of `replic`) is in `Initial values`.
+- **Evidence**: test/test_forecast_decompositions.jl (both settings).
+- **Switch**: `replicate_dynare_bugs=true` reproduces Dynare; `false` (the default) corrects it.
+
+<a id="dynare-bug-forecast-decomposition-line"></a>
+### `forecast-decomposition-line`: shock_decomposition(forecast_type=...): the red line where the forecast starts
+
+- **Dynare 7.2** (shock_decomposition/graph_decomp.m:200, graph_decomp_detail.m:246): graph_decomp.m and graph_decomp_detail.m draw it at gend - forecast_length + 1.5, a number of periods: one period late for an unconditional forecast (forecast_length counts the initial period of a conditional one only), and outside the figure when the axis shows dates.
+- **JDyn by default**: draws it between the last period of the sample and the first of the forecast, on every axis.
+- **Evidence**: test/test_forecast_decompositions.jl (both settings).
+- **Switch**: `replicate_dynare_bugs=true` reproduces Dynare; `false` (the default) corrects it.
+
+<a id="dynare-bug-smoother2histval-observation-trends"></a>
+### `smoother2histval-observation-trends`: smoother2histval with observation_trends
+
+- **Dynare 7.2** (smoother2histval.m): oo_.SmoothedVariables holds the observed variables with their trends, and smoother2histval.m copies them into the starting values of the model's variables, which have none: the trend reached at the end of the sample becomes a deviation from the steady state that dies out.
+- **JDyn by default**: takes the trend out, also with `outfile`. The forecast is then that of the model's variables, without the trend.
+- **Evidence**: test/test_forecast_decompositions.jl (both settings; the forecast continues the sample, Dynare's numbers are those of Octave).
+- **Switch**: `replicate_dynare_bugs=true` reproduces Dynare; `false` (the default) corrects it.
+
+<a id="dynare-bug-smoother2histval-prefilter"></a>
+### `smoother2histval-prefilter`: smoother2histval with prefilter
+
+- **Dynare 7.2** (smoother2histval.m): with `prefilter` the smoother works on data without their mean, and oo_.SmoothedVariables gets the mean back for the observed variables only. smoother2histval.m copies these values into the starting values of the model, where the observed variables have their steady state.
+- **JDyn by default**: takes the mean of the data out and puts the steady state in, as Dynare's own forecast after an estimation does, also with `outfile` and in logs under loglinear. Forecasts from these starting values are in the units of the model, without the mean of the data; estimation(forecast=...) gives them at the level of the data.
+- **Evidence**: test/test_forecast_decompositions.jl (both settings; the forecast continues the sample).
+- **Switch**: `replicate_dynare_bugs=true` reproduces Dynare; `false` (the default) corrects it.
+
 <a id="dynare-bug-initval-decomposition-label"></a>
 ### `initval-decomposition-label`: initial_condition_decomposition: the contribution of all shocks is called "Initial values"
 
@@ -2193,7 +2262,7 @@ Where Dynare 7.2 has what looks like a bug, JDyn gives the corrected result by d
 ### `ms-oo-replaced`: Markov-switching VARs: every command replaces oo_.ms
 
 - **Dynare 7.2** (ms-sbvar/set_ms_estimation_file.m): set_ms_estimation_file.m loads A0, Aplus, Zeta and Q over the whole of `oo_.ms`: the log densities of ms_compute_mdd are gone after the next command, and `maxparams`, built two lines before, never arrives.
-- **JDyn by default**: keeps both. The warning comes only when a stored log density would be lost.
+- **JDyn by default**: keeps both. The warning comes only when a stored log density would be lost. A new `ms_estimation` drops the log densities in both settings, without a warning: they belong to the earlier estimation.
 - **Evidence**: test/test_ms_sbvar.jl: the fields after the next command in both settings. Jacob's ruling, 29 December 2026.
 - **Switch**: `replicate_dynare_bugs=true` reproduces Dynare; `false` (the default) corrects it.
 
@@ -2496,7 +2565,7 @@ Dynare 7.2 stops with an error on these valid inputs. JDyn runs them, with eithe
 | `ident-prior-mc-one-row-stop` | `identification(prior_mc=...)` of such a model stops at a second place, where one non-zero row of derivatives is stored. | +identification/run.m |
 | `allow-nonfinite-after-failed-step` | `perfect_foresight_solver` with `options_.simul.allow_nonfinite_values` and a Newton step that gives NaN or Inf (without `noprint`): sim1.m hands display_critical_variables the step with periods in rows, and Dynare stops with "endo_names(4): out of bound 3". | perfect-foresight-models/sim1.m:169, display_critical_variables.m |
 | `forecast-missing-state-var` | `forecast` at order 1 after a `stoch_simul` with k_order_solver or aim_solver: these solvers leave no oo_.dr.state_var, and the forecast stops with "structure has no member 'state_var'". | +forecasts/stochastic_classical.m:66 |
-| `forecast-linear-order2` | `forecast` after a `stoch_simul` without order=1 in a `model(linear)`: stoch_simul solves at order 1 but options_.order is 2 again afterwards, and the forecast stops with "structure has no member 'ghs2'". | stochastic_solver/stoch_simul.m, +forecasts/stochastic_classical.m:58, stochastic_solver/simult_.m:81 |
+| `forecast-linear-order2` | `forecast` after a `stoch_simul` without order=1 in a `model(linear)`, or in a model whose equations are all linear: stoch_simul solves at order 1 but options_.order is 2 again afterwards, and the forecast stops with "structure has no member 'ghs2'". | stochastic_solver/stoch_simul.m, +forecasts/stochastic_classical.m:58, stochastic_solver/simult_.m:81 |
 | `cvd-nonstationary-only` | `stoch_simul` with conditional_variance_decomposition when all the variables listed are non-stationary (without `noprint`): "'ME_present' undefined", because the variable is only set when there is a stationary one. | moments/disp_th_moments.m:97,120 |
 | `shock-decomposition-first-order2` | `shock_decomposition` before any command that sets order=1, in a nonlinear model that is purely backward or purely forward: the solution is computed at the default order 2 and stops with "2nd and 3rd order approximation not implemented for purely backward models" (forward models). | shock_decomposition/shock_decomposition.m, stochastic_solver/stochastic_solvers.m:64-71,236 |
 | `smoother-uncertainty-corr-me` | smoother with correlated measurement errors and the univariate filter (kalman_algo=2, or after a singularity) together with smoothed_state_uncertainty or smoother_redux: the period-0 state and its covariance keep the added error states, and Dynare stops with "=: nonconformant arguments (op1 is 6x6, op2 is 8x8)". | kalman/DsgeSmoother.m:701, estimation/store_smoother_results.m:265 |
@@ -2524,6 +2593,7 @@ Dynare 7.2 stops with an error on these valid inputs. JDyn runs them, with eithe
 | `analytic-derivation-lik-init-4` | `analytic_derivation` with `lik_init=4`: the score leaves out the derivative of the initial covariance, the solution of the Riccati equation. | refused, with a message that says why. | estimation/dsge_likelihood.m |
 | `extended-path-lmmcp-option` | `extended_path(order>0, lmmcp)` ignores `lmmcp`: the complementarity conditions are not imposed. | the same, with a warning that names `options_.ep.solve_algo = 10`, which does impose them. | ep/solve_stochastic_perfect_foresight_model_0.m, ep/extended_path_initialization.m |
 | `pkf-cycle-two-states` | OccBin's piecewise Kalman filter and smoother after a regime search that cycles (a periodic solution): the filtered state is that of the solver run made before the last update, the covariance and the likelihood are those of the last update. | noted, not corrected: the same, with a warning; `filter.periodic_solution_state = 'last_update'` (JDyn's option, off by default) takes state and prediction from the last update, and `filter.periodic_solution = false` rejects such parameter vectors (docs/OCCBIN_ESTIMATION.md). | +occbin/kalman_update_algo_1.m, kalman_update_algo_3.m |
+| `csv-empty-cells-octave` | under Octave, load_csv_file_data.m reads the numbers of a .csv file with `csvread`, which gives 0 for an empty cell, without a message: missing observations become observations of zero. | reads empty cells as missing in every mode, so there is nothing to switch. For Dynare, write `NaN` in the empty cells. | dseries/src/read/load_csv_file_data.m |
 | `occbin-irf-negative-only` | `occbin.irf` stores no response when `options_.occbin.irf.shocksigns` lacks `'pos'` (`{'neg'}` returns nothing). | the same, with a warning. | +occbin/irf.m |
 
 ## Tests

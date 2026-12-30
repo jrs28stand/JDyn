@@ -119,9 +119,9 @@ end
 """
 Run `job(j, worker)` for the chains `j`, spread over `threads` threads; `make(e)` gives a thread's worker for its own copy `e` of the estimation
 (the first one keeps `est`). `x_warm`: a point at which each copy is evaluated once before, so that what is filled at the first use is there
-when the threads start. The error of the first chain that fails is thrown.
+when the threads start. When a chain fails, `stop[]` becomes true, at which the jobs beside it end, and the error of the first chain that failed is thrown with its number.
 """
-function _parallel_chains(job, est::Estimation, nblocks::Int, threads::Int, make, x_warm::Vector{Float64})
+function _parallel_chains(job, est::Estimation, nblocks::Int, threads::Int, make, x_warm::Vector{Float64}, stop::Threads.Atomic{Bool}=Threads.Atomic{Bool}(false))
     workers = Any[make(k == 1 ? est : deepcopy(est)) for k in 1:threads]
     with_logger(NullLogger()) do
         for w in workers; w[2](x_warm); end
@@ -129,16 +129,19 @@ function _parallel_chains(job, est::Estimation, nblocks::Int, threads::Int, make
     errs = Vector{Any}(nothing, nblocks)
     Threads.@threads :static for k in 1:Threads.nthreads()
         for j in k:threads:nblocks
-            k <= threads || break
+            k <= threads && !stop[] || break
             try
                 job(j, workers[k])
             catch e
                 errs[j] = e
+                stop[] = true
             end
         end
     end
-    for e in errs
-        e === nothing || throw(e)
+    for (j, e) in enumerate(errs)
+        e === nothing && continue
+        e isa InterruptException && throw(e)
+        throw(EstimationError("chain $j stopped with an error, and the chains beside it were stopped too: $(e isa EstimationError ? e.msg : sprint(showerror, e))"))
     end
 end
 
@@ -482,6 +485,7 @@ function _sample_mcmc(est::Estimation; method=nothing, replic=nothing, nblocks=n
     else
         (slb, sub)
     end
+    stop = Threads.Atomic{Bool}(false)                         # a chain beside this one has failed (`_parallel_chains`)
     function run_chain(j, est, logpost, rejpost)
         # nothing of a chain may be shared with the enclosing function: chains can run in several threads
         local r, x, lp, pdraw, a, ne, Vm, nev, nev2, nfe, center, par, lpp, ratio, qo, qn
@@ -490,6 +494,7 @@ function _sample_mcmc(est::Estimation; method=nothing, replic=nothing, nblocks=n
         # Dynare's draws (prior_draw.m: gamrnd/betarnd through randg, replayed from a recording) on Octave's stream
         pdraw = () -> (kind == :octave ? prior_draw_dynare : prior_draw)(est.prior, mlb, mub, r)
         for t in 1:replic
+            stop[] && return nothing
             a = 1.0; ne = 1.0
             if maximize_with != 0
                 x, lp = slice_maximize(est, x, maximize_bounds[1], maximize_bounds[2], (mlb, mub), maximize_with, r)
@@ -540,7 +545,7 @@ function _sample_mcmc(est::Estimation; method=nothing, replic=nothing, nblocks=n
     end
     threads = istates === nothing ? _chain_threads(est, nblocks, replic) : 1
     if threads > 1
-        _parallel_chains((j, w) -> run_chain(j, w...), est, nblocks, threads, e -> (e, logpost_of(e), rejpost_of(e)), starts[1, :])
+        _parallel_chains((j, w) -> run_chain(j, w...), est, nblocks, threads, e -> (e, logpost_of(e), rejpost_of(e)), starts[1, :], stop)
     else
         try
             for j in 1:nblocks

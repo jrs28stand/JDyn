@@ -55,7 +55,7 @@ function oo_diff(ref, ours, path, out::Vector{Tuple{String,Float64}})
     nothing
 end
 
-function run_case(case; random=:octave, edit=identity)
+function run_case(case; random=:octave, edit=identity, rep=false)
     d = mktempdir()
     write(joinpath(d, case * ".mod"), edit(read(joinpath(OOP2, case * ".mod"), String)))
     for extra in ("fsdat_simul.m", "fsdat_simul.mat")
@@ -65,13 +65,13 @@ function run_case(case; random=:octave, edit=identity)
         startswith(f, case * "_") && endswith(f, ".mat") && cp(joinpath(OOP2, f), joinpath(d, f))
     end
     ws = with_logger(NullLogger()) do
-        JDyn.dynare(joinpath(d, case * ".mod"); random=random)
+        JDyn.dynare(joinpath(d, case * ".mod"); random=random, replicate_dynare_bugs=rep)
     end
     ws, matread(joinpath(OOP2, case * ".mat"))
 end
 
-function check_case(case, paths, tol; skip=String[], edit=identity)
-    ws, ref = run_case(case; edit=edit)
+function check_case(case, paths, tol; skip=String[], edit=identity, rep=false)
+    ws, ref = run_case(case; edit=edit, rep=rep)
     out = Tuple{String,Float64}[]
     roo = ref["oo_"]
     paths == ["*"] && (paths = [k for k in SD_PATHS if haskey(roo, k)])
@@ -113,7 +113,7 @@ const SD_TOL = Dict("sd_fc_cal" => 1e-10, "sd_fc_ml" => 1e-10, "sd_fc_pm" => 1e-
 for case in sort(collect(keys(SD_TOL)))
     selected(case) || continue
     @testset "shock_decomposition forecast_type: $case" begin
-        check_case(case, ["*"], SD_TOL[case])
+        check_case(case, ["*"], SD_TOL[case]; rep=true)        # Dynare's faults in lists, trends and lines (test_forecast_decompositions.jl) are in these numbers
     end
 end
 

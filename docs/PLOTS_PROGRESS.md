@@ -20,7 +20,7 @@ the figures with Dynare's drawing calls (panel lists, titles, file stems, arrays
   `smoother`, `bayesian_irf`, `mh_replic`), via `_fig_est!` / `_plot_statement!` / `_statement_figures!` in src/plots_hooks.jl: priors, mode check, prior/posterior densities and Brooks-Gelman
   diagnostics after MH, Bayesian IRFs (`<fname>/Output`), posterior distributions of smoothed variables/shocks (bayesian smoother), classical smoother figures, `stoch_simul` IRFs, `forecast`,
   `plot_conditional_forecast`, `rplot`, `occbin_graph`, `plot_shock_decomposition` (groups, type, realtime/vintage, init2shocks, ...), `initial_condition_decomposition`.
-  `shock_decomposition`, `realtime_shock_decomposition` and `squeeze_shock_decomposition` statements are only run (smoother re-run) when `plots=true`; they fill `ws.state[:sd]`, `[:rt]`.
+  `shock_decomposition` draws its own figures since 30 December 2026, as Dynare does; `realtime_shock_decomposition` and `squeeze_shock_decomposition` statements are only run (smoother re-run) when `plots=true`; they fill `ws.state[:sd]`, `[:rt]`.
   The re-run commands take `plots=true` too: `stoch_simul!`, `estimation!`, `calib_smoother!`, `forecast!`, `conditional_forecast!`. Paths are listed in `ws.state[:figure_files]`.
   `graph_format` formats other than SVG use the Plots extension automatically when Plots is loaded (otherwise an ArgumentError names the fix); `plots_backend=:plots` forces it.
   Not drawn: MCMC trace plots (Dynare draws them only on request through `trace_plot`), `irf_occbin` (a function, not a statement), calib_smoother without an estimation object.

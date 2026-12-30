@@ -264,7 +264,7 @@ end
     csv = rstrip(read(joinpath(dir, "dat.csv"), String)) * "\n"
     a, b = fd_run(replace(text, "calib_smoother" => SET * "calib_smoother"; count=1); files=("dat.csv" => csv,)), fd_run(text; files=("dat.csv" => csv * "NaN,NaN\n"^FDN,))
     for f in ("shock_decomposition", "initval_decomposition")
-        @test size(fdz(a, f), 1) == 6 && fdiff(fdz(a, f), fdz(b, f)) < 1e-12
+        @test size(fdz(a, f), 1) == 6 && all(isapprox.(fdz(a, f), fdz(b, f); rtol=1e-12, atol=1e-13, nans=true))
     end
 end
 

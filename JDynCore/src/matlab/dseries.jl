@@ -309,9 +309,13 @@ _n2s(I, x) = BUILTINS["num2str"](I, Any[x], 1)
 _needds(x, who) = x isa MDseries ? x : throw(MatlabError("$who: Both input arguments must be dseries objects!"))
 
 # ---------------------------------------------------------------------- align / arithmetic
-function align!(o::MDseries, p::MDseries)
+"align_.m: both series on the dates of both; Dynare stops where they have no date in common (`+ - * /`, `insert`), and so does JDyn. `advice`: added to that message."
+function align!(o::MDseries, p::MDseries, advice::String="")
     dsfreq(o) == dsfreq(p) || merr("dseries::align: 'o' and 'p' dseries objects must have common frequencies!")
-    isempty(intersect(o.dates.time, p.dates.time)) && merr("dseries::align: 'o' and 'p' dseries object must have at least one common date!")
+    if isempty(intersect(o.dates.time, p.dates.time))
+        covers(q) = isempty(q.dates.time) ? "no dates" : "$(_first_text(q)) to $(_last_text(q))"
+        merr("dseries::align: 'o' and 'p' dseries object must have at least one common date! The first covers $(covers(o)), the second $(covers(p)).$advice")
+    end
     init = min(o.dates.time[1], p.dates.time[1])
     last = max(o.dates.time[end], p.dates.time[end])
     for q in (p, o)
@@ -329,9 +333,9 @@ function align!(o::MDseries, p::MDseries)
     p.dates = mkdates(f, init .+ (0:nobs(p)-1))
     o, p
 end
-function align_copies(o, p)
+function align_copies(o, p, advice::String="")
     o2, p2 = copy_ds(o), copy_ds(p)
-    align!(o2, p2)
+    align!(o2, p2, advice)
 end
 
 _bsx(fn, a::AbstractMatrix, b::AbstractMatrix) = begin
@@ -1505,7 +1509,7 @@ dm!("dseries", "insert") do I, a, nout
     common = intersect(o.name, p.name)
     isempty(common) || merr("dseries::insert: Variable(s) $(join(common, " ")) already exist in dseries object!")
     dsfreq(o) == dsfreq(p) || merr("dseries::insert: dseries objects must have common frequencies!")
-    o, p = align_copies(o, p)
+    o, p = align_copies(o, p, " Use [a, b], which fills the missing periods with NaN and puts the new variables last, or extend one of the samples first.")
     n = length(ids)
     if n > 1
         perm = sortperm(ids)

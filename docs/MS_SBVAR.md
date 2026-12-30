@@ -93,7 +93,7 @@ Each run that reaches one warns once; `replicate_dynare_bugs=true` gives Dynare'
 | [`ms-labels-variable-order`](../README.md#dynare-bug-ms-labels-variable-order) | the same for the names in all figures |
 | [`ms-transition-restrictions`](../README.md#dynare-bug-ms-transition-restrictions) | `markov_switching(restrictions=)` never reaches the programs (next section) |
 | [`ms-mdd-negative`](../README.md#dynare-bug-ms-mdd-negative) | `ms_compute_mdd` reads a negative log density as -1 |
-| [`ms-oo-replaced`](../README.md#dynare-bug-ms-oo-replaced) | every command replaces `oo_.ms`: the log densities are gone after the next command, and `maxparams` never arrives (JDyn keeps both; the warning comes only when a density would be lost) |
+| [`ms-oo-replaced`](../README.md#dynare-bug-ms-oo-replaced) | every command replaces `oo_.ms`: the log densities are gone after the next command, and `maxparams` never arrives (JDyn keeps both; the warning comes only when a density would be lost; a new `ms_estimation` drops the log densities, as in Dynare) |
 | [`ms-mean-center-ignored`](../README.md#dynare-bug-ms-mean-center-ignored) | `ms_compute_mdd(use_mean_center)` has no effect |
 | [`ms-mdd-output-tag`](../README.md#dynare-bug-ms-mdd-output-tag) | `ms_compute_mdd(output_file_tag=)` writes under the simulation tag, over that run's file, and `oo_` gets nothing |
 | [`ms-simulation-tag-ignored`](../README.md#dynare-bug-ms-simulation-tag-ignored) | `simulation_file_tag=` is checked and then ignored: the draws of `file_tag` are read |

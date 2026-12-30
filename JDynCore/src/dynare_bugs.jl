@@ -1197,7 +1197,7 @@ const DYNARE_BUGS = DynareBug[
         "test/test_ms_sbvar.jl: `oo_` against the program's file with data times 100. Jacob's ruling, 29 December 2026."),
     DynareBug("ms-oo-replaced", "Markov-switching VARs: every command replaces oo_.ms",
         "set_ms_estimation_file.m loads A0, Aplus, Zeta and Q over the whole of `oo_.ms`: the log densities of ms_compute_mdd are gone after the next command, and `maxparams`, built two lines before, never arrives.",
-        "keeps both. The warning comes only when a stored log density would be lost.",
+        "keeps both. The warning comes only when a stored log density would be lost. A new `ms_estimation` drops the log densities in both settings, without a warning: they belong to the earlier estimation.",
         "ms-sbvar/set_ms_estimation_file.m",
         "test/test_ms_sbvar.jl: the fields after the next command in both settings. Jacob's ruling, 29 December 2026."),
     DynareBug("ms-mean-center-ignored", "ms_compute_mdd(use_mean_center) has no effect",

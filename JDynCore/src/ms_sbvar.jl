@@ -130,8 +130,11 @@ function _ms_parse(w, path)
     _ms_err("load: unable to determine file format of '$(basename(path))'")
 end
 
-"`set_ms_estimation_file.m`: the results of the estimation `tag` into `oo_.ms`."
-function _ms_estimation_file!(ws, tag)
+"""
+`set_ms_estimation_file.m`: the results of the estimation `tag` into `oo_.ms`. `new`: just estimated, so that the log densities stored there are of an earlier estimation and go, as in
+Dynare.
+"""
+function _ms_estimation_file!(ws, tag; new::Bool=false)
     free, mat = "est_free_$tag.out", "$tag.mat"
     _ms_put!(ws, "free_param_file", free)
     isfile(_ms_path(ws, free)) || _ms_err("ERROR: Could not find free parameter file: $free")
@@ -140,10 +143,10 @@ function _ms_estimation_file!(ws, tag)
     d = mat_read(_ms_path(ws, mat))
     ms = get(ws.oo_, "ms", nothing)
     replicate = _ms_rep(ws)
-    if ms isa MStruct && (haskey(ms, "mueller_log_mdd") || haskey(ms, "bridged_log_mdd"))       # Dynare would lose a stored log density
+    if !new && ms isa MStruct && (haskey(ms, "mueller_log_mdd") || haskey(ms, "bridged_log_mdd"))       # Dynare would lose a stored log density
         replicate = dynare_bug("ms-oo-replaced", replicate)
     end
-    if replicate || !(ms isa MStruct)
+    if replicate || new || !(ms isa MStruct)
         ws.oo_.ms = ms = MStruct()
     end
     replicate || (ms["maxparams"] = _col(vec(permutedims(_ms_numbers(_ms_path(ws, free))))[3:end]))
@@ -407,7 +410,7 @@ function _ms_estimation!(ws, rng)
     end
     o = Any[(c, _ms_number(ws, n)) for (c, n) in _MS_OPTIMIZER_OPTIONS]
     _ms_command_line(ws, "estimate", ft, fto, o, _ms_inputs(ws, ft); keep=["est_final_$fto.out", "est_free_$fto.out", "$fto.mat"])
-    _ms_estimation_file!(ws, fto)
+    _ms_estimation_file!(ws, fto; new=true)
 end
 
 "`ms_sbvar_setup.m`: the three initialisation files, name => text."

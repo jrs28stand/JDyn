@@ -205,6 +205,19 @@ tagvals(c) = [v === nothing || (v isa AbstractArray && isempty(v)) ? nothing : F
         @test w["n"].items == ["a", "b", "c"] && isequal(w["d"], [1 2 1; 3 4 2; 5 6 3; 7 8 NaN]) && isempty(ids)
     end
 
+    # 2000Q1-2000Q4 and 2005Q1-2005Q3: align_.m stops, except in [a, b] and merge (ruling of 30 December 2026)
+    far = "b = dseries([1;2;3], dates('2005Q1'), 'c'); "
+    for stmt in ("insert(a, b, 1)", "insert(a, b, 3)", "a + b", "a - b", "a*b", "b/a"), rep in (false, true)
+        said = stopped(() -> JDyn.mrun(DHEAD * far * "r = $stmt;"; replicate_dynare_bugs=rep))
+        @test occursin(r"at least one common date! The first covers 200.Q1 to 200.Q[34], the second 200.Q1 to 200.Q[34]", said) && occursin("Use [a, b]", said) == occursin("insert", stmt)
+    end
+    for rep in (false, true), script in ("r = [a, b]; d = r.data;", "a.c = b; d = a.data;")
+        @test size(drun(far * script, rep)[1]["d"]) == (23, 3)
+    end
+    for start in ("2000Q4", "1999Q3")                                                    # one date in common is enough, on either side
+        @test size(drun("b = dseries([1;2;3], dates('$start'), 'c'); r = insert(a, b, 1); d = r.data;", true)[1]["d"]) == (6, 3)
+    end
+
     script = "t = onesidedhptrend(a, 100, 'hpfilter'); c = onesidedhpcycle(a, 100, 'hpfilter'); d = t.data + c.data;"
     w, ids = drun(script)
     @test w["d"] ≈ [1 2; 3 4; 5 6; 7 8] rtol = 1e-12
