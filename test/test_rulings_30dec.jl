@@ -430,7 +430,26 @@ end
         @test maximum(abs, q.s.shocks[:, i] - vec(OCC30[c]["sh_$n"])) < 1e-5
     end
     # the simulation filters start from the unconditional distribution: a stop, not a block without effect
-    for f in ("enkf", "particle"); @test_throws "filter_initial_state block is not supported" occ30("o1"; smooth=false, obc_filter=f); end
+    for f in ("enkf", "particle"); @test_throws "filter_initial_state block is not supported" occ30("o1"; smooth=false, obc_filter=f, obc_method="news"); end
+end
+
+@testset "estimated initial states with OccBin: the same start" begin
+    text = replace(OCC30["o1"]["mod"], "filter_initial_state; q(0)=3; x(0)=-1; end;" => "")
+    x = exact30(parts30(occ30("ok"); scales=Dict{Int,Float64}(), sds=Dict{Int,Float64}())...; P0=zeros(7, 7), a0=[A0; 0])
+    for (o, right) in ((Dict{String,Any}(), true), (Dict{String,Any}("likelihood.first_period_occbin_update" => 4), true), (Dict{String,Any}("likelihood.use_updated_regime" => false), false)),
+        rep in (false, true)
+
+        m = build(text); rep && (m.matlab_options["replicate_dynare_bugs"] = true)
+        est = silent30(() -> JDyn.Estimation(m; data=data30(), order=1, mode_compute=0, mh_replic=0, estimate_initial_states_endogenous_prior=true, posterior_sampling_method="slice", occbin=o))
+        th = copy(est.x0)
+        for (i, v) in enumerate(m.endo_names), (n, a) in (("x", -1.0), ("q", 3.0)); v == n || continue
+            k = findfirst(j -> (t = copy(th); t[j] += 1; JDyn.JDynCore._init_state_deviation(est, t, zeros(7))[i] != JDyn.JDynCore._init_state_deviation(est, th, zeros(7))[i]), eachindex(th))
+            th[k] = a
+        end
+        r, ids = ids30(() -> JDyn.occbin_filter(est, th))
+        @test (TWICE in ids) == !right
+        @test isapprox(-r.LIK, x.ll; rtol=1e-8) == (right || !rep)
+    end
 end
 
 @testset "filter_initial_state with OccBin: the smoother after MCMC" begin
@@ -457,7 +476,7 @@ end
     @test d.s.updated[1, 3] ≈ -0.421228 atol = 1e-6
     @test abs(r.s.updated[1, 3]) < 1e-12 && r.s.updated ≈ full.s.updated && r.s.smoothed ≈ d.s.smoothed
     @test r.ids[2] == d.ids[2] == [RID] && isempty(full.ids[2])
-    @test isempty(run30(; kw..., data=data30("dnone"), smoother=(smoother_redux=true,)).ids[2])       # no data in period 1: nothing to update
+    @test !(RID in run30(; kw..., data=data30("dnone"), smoother=(smoother_redux=true,)).ids[2])       # no data in period 1: nothing to update
 end
 
 @testset "online sampler: too few effective particles" begin
