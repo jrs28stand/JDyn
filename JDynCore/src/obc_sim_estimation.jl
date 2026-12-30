@@ -190,7 +190,7 @@ end
 Run the simulation filter at `theta`: an `EnKFResult` or `ObcPFResult`. Throws `_SimReject` where the likelihood is not defined. `periods = false`: only the total
 likelihood is needed (`obc_filter = particle` with series that begin late or return: less time, `NaN` for the periods in between).
 """
-function _sim_run(est::Estimation, theta::AbstractVector; store::Bool=false, periods::Bool=true)
+function _sim_run(est::Estimation, theta::AbstractVector; store::Bool=false, periods::Bool=true, means::Bool=store)
     st = obc_settings(est)
     s = st.sim
     _with_milp_limit(s.milp_time_limit) do
@@ -199,7 +199,7 @@ function _sim_run(est::Estimation, theta::AbstractVector; store::Bool=false, per
         presample = Int(est.options["presample"])
         res = try
             if s.filter == :enkf
-                r = enkf_filter(trans, Y, H, Q, s.enkf; draws=_sim_draws!(s), presample=presample, store=store, obs_rows=rows)
+                r = enkf_filter(trans, Y, H, Q, s.enkf; draws=_sim_draws!(s), presample=presample, store=store, obs_rows=rows, means=means)
                 _sf_check_drops(trans)
                 r
             else

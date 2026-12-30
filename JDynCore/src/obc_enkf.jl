@@ -434,7 +434,7 @@ const _SF_SEARCH_LOCK = ReentrantLock()
 _sf_solve_error(e) = e isa Union{ObcError,LinearAlgebra.SingularException,LinearAlgebra.LAPACKException,DomainError}
 
 # LCP formulation: wedges of the columns of Q (NR x R); `ok[r] = false` where no solution is found
-function _sf_lcp!(w::AbstractMatrix{Float64}, ok::AbstractVector{Bool}, h::ObcHO, Q::AbstractMatrix{Float64}, err::Ref{String}; search::Bool=true)
+function _sf_lcp!(w::AbstractMatrix{Float64}, ok::AbstractVector{Bool}, h::ObcHO, Q::AbstractMatrix{Float64}, err::Ref; search::Bool=true)
     T, N, tol = h.nT, h.NR, h.tol
     R = size(Q, 2)
     need = Int[]
@@ -542,10 +542,12 @@ mutable struct NewsTransition{H} <: _SFTransition
     burnin::Int                  # periods of the pruned recursion that start the second-order component
     obc_burnin::Int              # constrained periods before the sample
     counts::Vector{Int}          # cubature points: relevant, dropped, classes a, b, c
-    last_error::String
+    last_error::Any              # text, or the function that finds it out (`_sf_text`)
     map::_SFMap                  # the solver's inputs
     guide::Dict{Vector{Int},Any} # `_sf_observer`: the reduced model and its work space, by the series observed
     initial_scale::Float64       # standard deviations of the starting distribution, relative to the unconditional one (`sf_initial`)
+    rules::Any                   # `_NewsRules` (obc_lean.jl): the solver's inputs from the totals before the news shocks
+    lean::Vector{Any}            # `_LeanWork` of every worker
 end
 "`c + G v` for every column of `y` (y1 + y2), `x1` (first-order states) and `o` (P o(-1))."
 function _sf_map(mp::_SFMap, y, x1, o)
@@ -563,7 +565,9 @@ function _sf_map(mp::_SFMap, y, x1, o)
 end
 function NewsTransition(h; burnin::Int=200, obc_burnin::Int=0, initial_scale::Real=1.0)
     P0 = isempty(h.sv) ? zeros(0, 0) : _obc_lyapunov(h.ghxs, h.SigS)
-    NewsTransition{typeof(h)}(h, h.order == 2 ? 4 : 3, [h], (P0 .+ P0') ./ 2, burnin, obc_burnin, zeros(Int, 5), "", _SFMap(h), Dict{Vector{Int},Any}(), Float64(initial_scale))
+    mp = _SFMap(h)
+    NewsTransition{typeof(h)}(h, h.order == 2 ? 4 : 3, [h], (P0 .+ P0') ./ 2, burnin, obc_burnin, zeros(Int, 5), "", mp, Dict{Vector{Int},Any}(), Float64(initial_scale),
+                              _sf_lean_on() ? _news_rules(h, mp) : _NO_RULES, Any[])
 end
 _sf_nx(tr::NewsTransition) = tr.h.nx
 sf_dim(tr::NewsTransition) = tr.blocks * tr.h.n
@@ -576,7 +580,7 @@ sf_state_of(tr::NewsTransition, X) = tr.h.order == 1 ? X[(tr.blocks-1)*tr.h.n .+
 _sf_cubature(h) = h.cubature && size(h.R, 2) > 0
 
 # one block of columns, without cubature or (serially) with it
-function _sf_news_block!(tr::NewsTransition, h, Xn, flags, failed, X, U, cols, err::Ref{String})
+function _sf_news_block!(tr::NewsTransition, h, Xn, flags, failed, X, U, cols, err::Ref{Any}, lean)
     n, ns, nx, sv, R = h.n, h.ns, h.nx, h.sv, length(cols)
     two = h.order == 2
     Uc = U[:, cols]
@@ -595,8 +599,21 @@ function _sf_news_block!(tr::NewsTransition, h, Xn, flags, failed, X, U, cols, e
     o = h.P * X[orow+1:orow+n, cols]
     prev = X[orow+n+1:orow+2n, cols]
     y = two ? y1 .+ y2 : y1
-    w = zeros(h isa ObcHO ? h.nT : h.nws, R)
     ok = fill(true, R)
+    if lean !== nothing                                  # obc_lean.jl: only what the solver reads
+        _lean_block!(tr, h, lean, o, flags, ok, y, y1, prev, Uc, cols, err)
+        @inbounds for (r, c) in enumerate(cols)
+            failed[c] = !ok[r]
+            for i in 1:n
+                Xn[i, c] = ok[r] ? y1[i, r] : 0.0
+                two && (Xn[n+i, c] = ok[r] ? y2[i, r] : 0.0)
+                Xn[orow+i, c] = ok[r] ? o[i, r] : 0.0
+                Xn[orow+n+i, c] = ok[r] ? y1[i, r] + y2[i, r] + o[i, r] : 0.0
+            end
+        end
+        return nothing
+    end
+    w = zeros(h isa ObcHO ? h.nT : h.nws, R)
     _sf_news!(tr, h, w, ok, y, y1[sv, :], o, prev, Uc, err)
     mul!(o, _engine_V0(h), w, 1.0, 1.0)
     T = h isa ObcHO ? h.nT ÷ h.nc : h.T
@@ -649,13 +666,18 @@ end
 function _sf_news!(tr::NewsTransition, h::ObcHORegime, w, ok, y, x1, o, prev, U, err)
     N, T, nk, nb, n, R = h.N, h.T, h.nk, h.nb, h.n, size(y, 2)
     function single(r)                      # the complete search (or the cubature average) of one column
+        if !_sf_cubature(h)
+            found, msg = _news_complete(h, y[:, r], x1[:, r], o[:, r], prev[:, r], U[:, r])
+            found === nothing ? (ok[r] = false; w[:, r] .= 0.0; err[] = msg) : (w[:, r] = found)
+            return
+        end
         try
             @lock _SF_SEARCH_LOCK begin
                 z = vcat(y[:, r], h.order == 2 ? kron(x1[:, r], x1[:, r]) : Float64[], o[:, r])
                 a, Ycv, A = _hor_inputs(h, z, prev[:, r], U[:, r])
                 w[:, r] = _hor_period(h, a, Ycv, A, 0)[1]
             end
-            _sf_cubature(h) && _sf_count!(tr, h.relevant_last, h.dropped_last, h.dropped_cls)
+            _sf_count!(tr, h.relevant_last, h.dropped_last, h.dropped_cls)
         catch e
             _sf_solve_error(e) || rethrow()
             ok[r] = false
@@ -722,12 +744,13 @@ function sf_step(tr::NewsTransition, X::AbstractMatrix, U::AbstractMatrix; threa
     while length(tr.workers) < nt
         push!(tr.workers, _sf_worker(tr.h))
     end
-    errs = [Ref("") for _ in 1:max(nt, 1)]
+    errs = [Ref{Any}("") for _ in 1:max(nt, 1)]
+    lean = _sf_lean_on() && !_sf_cubature(tr.h) && (tr.rules::_NewsRules).ok ? _lean_works!(tr, nt) : nothing
     _sf_blocks(N, threads) do k, cols
-        _sf_news_block!(tr, tr.workers[k], Xn, flags, failed, X, U, cols, errs[k])
+        _sf_news_block!(tr, tr.workers[k], Xn, flags, failed, X, U, cols, errs[k], lean === nothing ? nothing : lean[k])
     end
     for e in errs
-        isempty(e[]) || (tr.last_error = e[])
+        e[] == "" || (tr.last_error = e[])
     end
     Xn, flags, failed
 end
@@ -847,7 +870,7 @@ sf_step(tr::Union{NewsTransition,OccbinTransition}, X, U, threads::Int) = sf_ste
 sf_initial(tr::Union{LinearTransition,SecondOrderTransition}, d, ::Int) = sf_initial(tr, d)
 sf_initial(tr::Union{NewsTransition,OccbinTransition}, d, threads::Int) = sf_initial(tr, d; threads=threads)
 _sf_last_error(::_SFTransition) = ""
-_sf_last_error(tr::NewsTransition) = tr.last_error
+_sf_last_error(tr::NewsTransition) = _sf_text(tr)
 _sf_last_error(tr::OccbinTransition) = tr.last_error[]
 
 function _sf_replace_failed!(X::Matrix{Float64}, failed::AbstractVector{Bool})
@@ -894,21 +917,32 @@ update), `failed_members` / `failed_periods`, `min_eig` / `near_singular` (innov
 mutable struct EnKFResult
     LIK::Float64
     lik::Vector{Float64}
-    predicted::Matrix{Float64}
-    filtered::Matrix{Float64}
+    predicted::Any                     # matrices; after a likelihood evaluation `nothing` until one of them is read (`later`)
+    filtered::Any
     failed_members::Int
     failed_periods::Vector{Tuple{Int,Int}}
     min_eig::Float64
     near_singular::Vector{Int}
     max_mahalanobis::Float64
     binding_share::Union{Nothing,Matrix{Float64}}
-    last_error::String
+    last_error::Any
     store::Any
     transition::Any
     ys::Vector{Float64}
     data::Matrix{Float64}
     path::Any                          # heteroskedastic_filter: the transition of every period; nothing: `transition` in all of them
     trend::Union{Nothing,Matrix{Float64}}      # observation_trends taken out of the data (periods x observables)
+    later::Any                         # how to find the means: the general filter with the same draws
+end
+function Base.getproperty(r::EnKFResult, name::Symbol)
+    if name === :last_error
+        e = getfield(r, :last_error)
+        e isa String || setfield!(r, :last_error, _sf_text(e))
+    elseif (name === :predicted || name === :filtered) && getfield(r, :later) !== nothing
+        full = getfield(r, :later)()::EnKFResult
+        setfield!(r, :predicted, getfield(full, :predicted)); setfield!(r, :filtered, getfield(full, :filtered)); setfield!(r, :later, nothing)
+    end
+    getfield(r, name)
 end
 Base.show(io::IO, r::EnKFResult) = print(io, "EnKFResult(log likelihood ", -r.LIK, ", ", length(r.lik), " periods, ", r.failed_members, " failed members)")
 
@@ -940,7 +974,7 @@ ensemble is that of `trans` and `Sigma_e`.
 """
 function enkf_filter(trans::_SFTransition, Y::AbstractMatrix, H::AbstractMatrix, Sigma_e::AbstractMatrix, s::EnKFSettings;
                      draws::SFDraws=FilterDraws(s), presample::Integer=0, store::Bool=false, injected=NamedTuple(),
-                     obs_rows=trans.obs_rows, singular_tol::Real=1e-13, path::P=nothing) where {P}
+                     obs_rows=trans.obs_rows, singular_tol::Real=1e-13, path::P=nothing, means::Bool=true) where {P}
     Y = Matrix{Float64}(Y)
     p, T = size(Y)
     H = Matrix{Float64}(H)
@@ -953,8 +987,15 @@ function enkf_filter(trans::_SFTransition, Y::AbstractMatrix, H::AbstractMatrix,
     nc = sf_binding_count(trans)
     lik = zeros(T)
     share = zeros(T, nc)
-    res = EnKFResult(0.0, lik, Matrix{Float64}(undef, T, dim), Matrix{Float64}(undef, T, dim), 0, Tuple{Int,Int}[], Inf, Int[], 0.0,
-                     nothing, "", nothing, trans, Float64[], Y, path === nothing ? nothing : first.(path), nothing)
+    if !means && !store && path === nothing && isempty(injected) && _sf_lean(trans, s, N)
+        again() = enkf_filter(trans, Y, H, Sigma_e, s; draws=draws, presample=presample, obs_rows=obs_rows, singular_tol=singular_tol)
+        res = EnKFResult(0.0, lik, nothing, nothing, 0, Tuple{Int,Int}[], Inf, Int[], 0.0, nothing, "", nothing, trans, Float64[], Y, nothing, nothing, again)
+        _sf_lean_filter!(res, trans, X, Y, H, rootQ, s, draws, rows, max_failed, share, Float64(singular_tol))
+        return _enkf_finish!(res, presample, nc > 0 ? share : nothing)
+    end
+    predicted, filtered = Matrix{Float64}(undef, T, dim), Matrix{Float64}(undef, T, dim)
+    res = EnKFResult(0.0, lik, predicted, filtered, 0, Tuple{Int,Int}[], Inf, Int[], 0.0,
+                     nothing, "", nothing, trans, Float64[], Y, path === nothing ? nothing : first.(path), nothing, nothing)
     st = store ? (initial=copy(X), prior=Vector{Matrix{Float64}}(undef, T), post=Vector{Matrix{Float64}}(undef, T),
                   shocks_prior=Vector{Matrix{Float64}}(undef, T), shocks=Vector{Matrix{Float64}}(undef, T)) : nothing
     Ut = zeros(n_exo, N)                                 # last period's shocks (updated), for the orthogonal draws
@@ -993,18 +1034,17 @@ function enkf_filter(trans::_SFTransition, Y::AbstractMatrix, H::AbstractMatrix,
         X, flags, failed = sf_step(trans, X, U, s.threads)
         nf = count(failed)
         if nf > 0
-            nf > max_failed && throw(EnKFError("period $t: the solver failed for more than $max_failed of $N members " *
-                                               "(obc_enkf_max_failures = $(s.max_failures)); last error: $(_sf_last_error(trans))", :solve_failure, t))
+            nf > max_failed && _enkf_too_many(trans, s, t, max_failed, N)
             res.failed_members += nf
             push!(res.failed_periods, (t, nf))
-            res.last_error = _sf_last_error(trans)
+            res.last_error = _sf_raw_error(trans)
             _sf_replace_failed!(X, failed)
         end
         s.clip > 0 && (X = _sf_clip(X, rows, s.clip))
         nc > 0 && (share[t, :] = vec(sum(flags; dims=1)) ./ N)
         mean = _sf_rowmean(X)
         all(isfinite, mean) || throw(EnKFError("period $t: the ensemble is not finite (explosive simulation)", :not_finite, t))
-        res.predicted[t, :] = mean
+        predicted[t, :] = mean
         if store
             st.prior[t] = copy(X)
             st.shocks_prior[t] = copy(U)
@@ -1025,26 +1065,9 @@ function enkf_filter(trans::_SFTransition, Y::AbstractMatrix, H::AbstractMatrix,
             ym = mean[rows[o]]
             Z = Yf .- ym
             Ho = H[o, o]
-            S = Z * Z' ./ (N - 1) .+ Ho
+            S = Z * Z' ./ (N - 1)
             v = Y[o, t] .- ym
-            d = sqrt.(diag(S))
-            scale_y = max.(abs.(ym), 1.0)
-            if any(d .<= 1e-13 .* scale_y)
-                throw(EnKFError("period $t: the forecast ensemble of observable $(o[argmin(d ./ scale_y)]) has no spread and no " *
-                                "measurement error (a variable pinned at its bound, or no shock moves it): add measurement error", :singular, t))
-            end
-            w, V = eigen(Symmetric(S ./ (d * d')))
-            res.min_eig = min(res.min_eig, w[1])
-            w[1] < 1e-8 && push!(res.near_singular, t)
-            w[1] < singular_tol && throw(EnKFError("period $t: the forecast covariance of the observables is singular (smallest " *
-                                                   "eigenvalue of the correlation matrix $(w[1])): more observables than sources of " *
-                                                   "variation; add measurement error", :singular, t))
-            Li = (V ./ sqrt.(w)')' ./ d'                  # Li' Li = S^-1
-            a = Li * v
-            maha = dot(a, a)
-            res.max_mahalanobis = max(res.max_mahalanobis, maha / length(o))
-            logdet_ = sum(log, w) + 2 * sum(log, d)
-            lp = -0.5 * (length(o) * _SF_LOG2PI + logdet_ + maha)
+            Li, a, lp = _sf_innovation!(res, S, Ho, ym, Y[o, t], o, t, singular_tol)
             if s.unbiased
                 W = Z
                 if any(!=(0), Ho)
@@ -1069,9 +1092,7 @@ function enkf_filter(trans::_SFTransition, Y::AbstractMatrix, H::AbstractMatrix,
                 # the transform in member space is I + V diag(sqrt(1 - s^2) - 1) V' with the singular values s of A = ZL / sqrt(N - 1) and its right vectors
                 # V = A' Q / s: with the eigenvectors Q of the small matrix A A' it is I - A' Q diag(1 / (1 + sqrt(1 - s^2))) Q' A, without a division by s
                 A = ZL ./ sqrt(N - 1)
-                F = eigen(Symmetric(A * A'))
-                c = [1 - l < 1e-12 ? 1 / l : 1 / (1 + sqrt(1 - max(l, 0.0))) for l in F.values]     # exactly observed: no spread left
-                M = (F.vectors .* c') * F.vectors'
+                M = _sf_sqrt_gain(A * A')
                 function transform(m, G)
                     GA = G * A'
                     mul!((m .+ GA * (a ./ sqrt(N - 1))) .+ G, GA * M, A, -1.0, 1.0)
@@ -1087,17 +1108,56 @@ function enkf_filter(trans::_SFTransition, Y::AbstractMatrix, H::AbstractMatrix,
             mu = sum(Ut; dims=2) ./ N
             Ut = mu .+ (Ut .- mu) * Om
         end
-        res.filtered[t, :] = _sf_rowmean(X)
+        filtered[t, :] = _sf_rowmean(X)
         if store
             st.post[t] = copy(X)
             st.shocks[t] = copy(Ut)
         end
     end
-    res.LIK = sum(view(lik, presample+1:T); init=0.0)
-    isfinite(res.LIK) || throw(EnKFError("the likelihood is NaN or Inf", :not_finite))
-    res.binding_share = nc > 0 ? share : nothing
     res.store = st
+    _enkf_finish!(res, presample, nc > 0 ? share : nothing)
+end
+function _enkf_finish!(res::EnKFResult, presample::Integer, share)
+    res.LIK = sum(view(res.lik, presample+1:length(res.lik)); init=0.0)
+    isfinite(res.LIK) || throw(EnKFError("the likelihood is NaN or Inf", :not_finite))
+    res.binding_share = share
     res
+end
+_enkf_too_many(trans, s::EnKFSettings, t::Int, max_failed::Int, N::Int) =
+    throw(EnKFError("period $t: the solver failed for more than $max_failed of $N members (obc_enkf_max_failures = $(s.max_failures)); last error: $(_sf_last_error(trans))",
+                    :solve_failure, t))
+_sf_raw_error(trans) = _sf_last_error(trans)
+_sf_raw_error(trans::NewsTransition) = trans.last_error
+
+"""
+The Gaussian density of a period's data `y` (the series `o`) given the forecast mean `ym` and the covariance `S` of the members, with the measurement errors `Ho`:
+`(Li, Li (y - ym), log density)`, `Li' Li` the inverse of `S + Ho`. Keeps the statistics of `res`.
+"""
+function _sf_innovation!(res::EnKFResult, S::Matrix{Float64}, Ho::Matrix{Float64}, ym::Vector{Float64}, y::Vector{Float64}, o::Vector{Int}, t::Int, singular_tol)
+    S .+= Ho
+    d = sqrt.(diag(S))
+    scale_y = max.(abs.(ym), 1.0)
+    if any(d .<= 1e-13 .* scale_y)
+        throw(EnKFError("period $t: the forecast ensemble of observable $(o[argmin(d ./ scale_y)]) has no spread and no " *
+                        "measurement error (a variable pinned at its bound, or no shock moves it): add measurement error", :singular, t))
+    end
+    w, V = eigen(Symmetric(S ./ (d * d')))
+    res.min_eig = min(res.min_eig, w[1])
+    w[1] < 1e-8 && push!(res.near_singular, t)
+    w[1] < singular_tol && throw(EnKFError("period $t: the forecast covariance of the observables is singular (smallest " *
+                                           "eigenvalue of the correlation matrix $(w[1])): more observables than sources of " *
+                                           "variation; add measurement error", :singular, t))
+    Li = (V ./ sqrt.(w)')' ./ d'                  # Li' Li = S^-1
+    a = Li * (y .- ym)
+    maha = dot(a, a)
+    res.max_mahalanobis = max(res.max_mahalanobis, maha / length(o))
+    Matrix{Float64}(Li), a, -0.5 * (length(o) * _SF_LOG2PI + sum(log, w) + 2 * sum(log, d) + maha)
+end
+"`M` of the square-root update `I - A' M A` for `A A'`, the covariance of the whitened observation anomalies."
+function _sf_sqrt_gain(AA::AbstractMatrix)
+    F = eigen(Symmetric(AA))
+    c = [1 - l < 1e-12 ? 1 / l : 1 / (1 + sqrt(1 - max(l, 0.0))) for l in F.values]     # exactly observed: no spread left
+    (F.vectors .* c') * F.vectors'
 end
 
 """
