@@ -105,6 +105,22 @@ end
     @test JDyn.log_likelihood(e, e.x0) == a
 end
 
+@testset "external functions in Octave mode when the two outputs have other temporary terms" begin
+    d = mktempdir(); for f in ("n17c.mod", "fe1.m"); cp(joinpath(SQDIR, f), joinpath(d, f)); end
+    JDyn.set_octave_exact!(true)
+    try
+        JDyn.load(joinpath(d, "n17c.mod"))
+        f = joinpath(d, "n17c", "model", "octave_m", "dynamic_g1_tt.m")
+        text = read(f, String); mt = match(r"\n(\s*)T\((\d+)\) = TEFD_\w+;(?!.*T\(\d+\) = )"s, text)
+        write(f, replace(text, mt.match => mt.match * "\n" * mt[1] * "T($(parse(Int, mt[2]) + 1)) = 0;"))
+        @test !SQ._same_temporary_terms(joinpath(d, "n17c", "model", "json"), joinpath(d, "n17c", "model", "julia"), readdir(joinpath(d, "n17c", "model", "julia")), "Dynamic")
+        m = JDyn.Model(joinpath(d, "n17c", "model", "json"))
+        @test m.n_endo == 3 && m.max_deriv_order == 2
+    finally
+        JDyn.set_octave_exact!(false)
+    end
+end
+
 @testset "shapes of quantile and interp1" begin
     v = SQ.mrun("""x=[3;1;2;9;4]; a=quantile(x,[.1 .5 .9]); b=quantile(x,[.1;.5;.9]); c=quantile(x',[.1;.5]); d=quantile([x x+1],[.1 .5 .9]); e=quantile([x x+1],[.1 .5],2); g=quantile(x); h=prctile(x,[10 50]);
                    i1=interp1([4 5 7],1.5); i2=interp1([4;5;7],[1.5 2.5]); i3=interp1([4 5 7],[1.5;2.5],'linear','extrap'); i4=interp1([4 5 7],[1.5 2.5],'linear');""")
