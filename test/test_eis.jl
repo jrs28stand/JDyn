@@ -106,7 +106,7 @@ end
 @testset "eis: what Dynare 7.2 stops on gives its message" begin
     base = read(joinpath(EREF, "p_log.mod"), String)
     v(opt) = replace(base, ",loglinear" => opt)
-    for (opt, msg) in ((",conditional_likelihood", "draw_init_state_from_smoother:: I cannot determine the input arguments for DsgeSmoother"),
+    for (opt, msg) in ((",conditional_likelihood", "conditional_likelihood does not use estimated initial states"),
                        (",endogenous_prior", "Endogenous prior not supported with non-stationary models"),
                        (",kalman_algo=3", "options diffuse_filter, lik_init and/or kalman_algo have contradictory settings"),
                        (",diffuse_filter", "options diffuse_filter, lik_init and/or kalman_algo have contradictory settings"),

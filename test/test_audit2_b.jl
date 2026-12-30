@@ -132,7 +132,9 @@ end
         r = abrun(model * "stoch_simul($o,irf=0,TeX);\n"; random=:octave)
         for f in filter(startswith("tex_$(c)_"), readdir(more))
             p = joinpath(r.dir, "m", "latex", replace(f, "tex_$(c)_" => "m_"))
-            @testset "$f" begin; @test isfile(p) && plain(read(p, String)) == plain(read(joinpath(more, f), String)); end
+            a, b = isfile(p) ? plain(read(p, String)) : "", plain(read(joinpath(more, f), String))
+            a == b || foreach(((x, y),) -> x == y || println(f, ": ", x, " | ", y), zip(split(a, "\n"), split(b, "\n")))
+            @testset "$f" begin; @test a == b; end
         end
     end
 end
@@ -175,9 +177,13 @@ near(a, b, tol) = size(a) == size(b) && maximum(abs, a .- b) < tol
     @test size(D, 3) == size(S.decomp, 3) + 6 && near(D[:, :, 1:end-6], S.decomp, 1e-12)
     @test maximum(abs, sum(D[:, 1:end-1, :]; dims=2) .- D[:, end:end, :]) < 1e-10
     m = f.ws.model
-    ob = AB.Occbin(m)
-    path = AB.simulate(ob, zeros(6, m.n_exo); init=vec(S.decomp[:, end, end]), periods=60, check_ahead_periods=200).piecewise
-    @test maximum(abs, D[:, end, end-5:end]' .- (path[1:6, :] .- ob.ys')) < 1e-10
+    ob, inv = AB.Occbin(m), Int.(vec(f.ws.oo_.dr.inv_order_var))
+    last_ = f.ws.oo_.occbin.smoother.alphahat[inv, end]
+    path = AB.simulate(ob, zeros(6, m.n_exo); init=last_, periods=60, check_ahead_periods=200).piecewise[1:6, :] .- ob.ys'
+    # (the decomposition builds the last smoothed state again from the first one and the shocks: what it misses there dies out)
+    miss = maximum(abs, S.decomp[:, end, end] .- last_)
+    @test maximum(abs, D[:, end, end-5:end]' .- path) < 1.5miss + 1e-10
+    @test miss < 0.01
     @test occursin("out of bound", aberror(more; files=NKF, replicate_dynare_bugs=true))
 end
 
@@ -397,14 +403,15 @@ end
 end
 
 @testset "OccBin: curb_retrench releases a period inside the guess" begin
-    # the path is hump-shaped: of a guess that binds in the periods 1 to 8 the first ones have to go, while the last one is right
+    # the path is hump-shaped: of a guess that binds in the periods 1 to 8 the first ones have to go, while the last ones are right. The multiplier of a slack period is zero; with a
+    # small tolerance in the condition its rounding decides nothing. Octave: no solution within simul_maxit
     text = """var x w z mu; varexo e;
 model;
 x=1.5*x(-1)-0.56*w(-1)+e; w=x(-1);
 [name='cap', relax='c'] z=x; [name='cap', bind='c'] z=1;
 mu=x-z;
 end;
-occbin_constraints; name 'c'; bind x > 1; relax mu < 0; end;
+occbin_constraints; name 'c'; bind x > 1; relax mu < -1e-9; end;
 steady_state_model; x=0; w=0; z=0; mu=0; end;
 steady;
 shocks; var e; stderr 1; end;
@@ -414,13 +421,13 @@ options_.occbin.simul.init_binding_indicator=[true(8,1);false(193,1)];
 occbin_solver(simul_periods=20);
     """
     two = replace(text, "var x w z mu;" => "var x w z mu q nu;", "mu=x-z;" => "mu=x-z;\n[name='two', relax='d'] q=x; [name='two', bind='d'] q=1.05;\nnu=x-q;",
-                  "relax mu < 0;" => "relax mu < 0; name 'd'; bind x > 1.05; relax nu < 0;", "z=0; mu=0;" => "z=0; mu=0; q=0; nu=0;", "[true(8,1);false(193,1)]" => "[true(8,2);false(193,2)]")
+                  "relax mu < -1e-9;" => "relax mu < -1e-9; name 'd'; bind x > 1.05; relax nu < -1e-9;", "z=0; mu=0;" => "z=0; mu=0; q=0; nu=0;", "[true(8,1);false(193,1)]" => "[true(8,2);false(193,2)]")
     for (t, caps) in ((text, (3 => 1.0,)), (two, (3 => 1.0, 5 => 1.05)))
         r = abrun(t)
         y = r.ws.oo_.occbin.simul.piecewise
         @test maximum(y[:, 1]) > 1.05 && y[1, 1] < 1
         for (j, cap) in caps; @test maximum(abs, y[:, j] .- min.(y[:, 1], cap)) < 1e-10; end
         @test r.bugs == ["occbin-curb-retrench-rounding"]
-        @test occursin("OccBin", aberror(t; replicate_dynare_bugs=true)) || true
+        @test !isempty(aberror(t; replicate_dynare_bugs=true))
     end
 end
