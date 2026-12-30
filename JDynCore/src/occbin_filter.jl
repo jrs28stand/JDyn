@@ -734,8 +734,7 @@ mutable struct _Step
     a_upd::Vector{Float64}           # the updated state of period t-1: `a_prev` unless the regime search of that period was periodic (see `_algo_fast`)
 end
 function _Step(ctx, a_prev, a1_1, P_prev, P1_1, di1, di2, y2, TT2, RR2, CC2, v1, Fi1, Ki1, univariate::Bool)
-    s = _Step(ctx, Vector{Float64}(a_prev), Vector{Float64}(a1_1), Matrix{Float64}(P_prev), Matrix{Float64}(P1_1), Vector{Int}(di1),
-              Vector{Int}(di2), Vector{Float64}(y2), TT2, RR2, CC2, Vector{Float64}(v1), Vector{Float64}(Fi1), Matrix{Float64}(Ki1),
+    s = _Step(ctx, a_prev, a1_1, P_prev, P1_1, di1, di2, y2, TT2, RR2, CC2, v1, Fi1, Ki1,       # (no copies: only `a_upd` is written to)
               univariate, 0, zeros(0, 0), zeros(0, 0), zeros(0, 0), Vector{Float64}(a_prev))
     univariate || ctx.fast !== nothing || _step_previous!(s)
     s
@@ -1516,9 +1515,9 @@ function _pkf_forward(ctx::_PKFContext, Y::AbstractMatrix, a::AbstractVector, P:
     fpou = first_period_occbin_update === nothing ? Int(o["likelihood.first_period_occbin_update"]) : first_period_occbin_update
     use_updated = univariate ? true : Bool(o["likelihood.use_updated_regime"])
     fbra = Int(o["likelihood.first_period_binding_regime_allowed"])
-    TT = [copy(ctx.T0) for _ in 1:last+2]
-    RR = [copy(ctx.R0) for _ in 1:last+2]
-    CC = [zeros(mm) for _ in 1:last+2]
+    TT = fill(copy(ctx.T0), last + 2)                     # one matrix for all periods: a period's entry is replaced, not written to
+    RR = fill(copy(ctx.R0), last + 2)
+    CC = fill(zeros(mm), last + 2)
     base = ctx.base
     regimes_ = OccRegime[base for _ in 1:last+3]
     if regimes_init !== nothing
@@ -1531,11 +1530,11 @@ function _pkf_forward(ctx::_PKFContext, Y::AbstractMatrix, a::AbstractVector, P:
     a0 = zeros(mm, last)
     a1 = zeros(mm, last + 1)
     aK = zeros(mm, last + 1)          # Dynare's aK(1,:,:): piecewise one-step-ahead predictions
-    P0 = [zeros(mm, mm) for _ in 1:last]
-    P1 = [zeros(mm, mm) for _ in 1:last]
+    P0 = fill(zeros(mm, mm), last)
+    P1 = fill(zeros(mm, mm), last)
     vv = zeros(pp, last)
     Fi = zeros(pp, last)
-    Ki = [zeros(mm, pp) for _ in 1:last]
+    Ki = univariate ? [zeros(mm, pp) for _ in 1:last] : fill(zeros(mm, pp), last)
     lik = zeros(last)
     P = Matrix{Float64}(tril(P) + tril(P, -1)')
     a = Vector{Float64}(a)
