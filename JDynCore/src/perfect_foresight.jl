@@ -145,7 +145,8 @@ const PF_NOTES = Dict("markowitz" => "markowitz only matters for Dynare's byteco
     "simul.steady_markowitz" => "steady_markowitz only matters for Dynare's bytecode solvers")
 
 _pf_statement_options(m::Model, name) = (out = Dict{String,Any}(); for st in executed(m)
-    st["statementName"] == name && (out = Dict{String,Any}(get_or(st, "options", Dict{String,Any}()))); end; out)
+    st["statementName"] == name && (out = Dict{String,Any}(String(k) => _in_force(m, String(k), v) for (k, v) in get_or(st, "options", Dict{String,Any}()))); end;
+    filter(kv -> last(kv) !== nothing, out))
 
 _pf_bool(v) = v === true || (v isa Number && v != 0) || (v isa AbstractString && lowercase(v) in ("true", "1"))
 _pf_float(v) = v isa Real ? Float64(v) : v isa AbstractString ? parse(Float64, v) : throw(ArgumentError("expected a number, got $(repr(v))"))

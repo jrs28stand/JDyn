@@ -120,6 +120,7 @@ end
 "An error() of Dynare's own functions is a MATLAB error, which `try` in the calling code catches; what JDyn refuses is not."
 _as_matlab_error(e) = e
 _as_matlab_error(e::Union{BlanchardKahnError,LoglinearError,DynareSolveError}) = MatlabError(e.msg)
+_as_matlab_error(e::OccbinError) = e isa OccbinExplosionError ? e : MatlabError(dynare_error_message([Float64(error_flag(e))]))
 _as_matlab_error(e::SteadyStateError) = e.code == 0 && occursin("cannot be interpreted", e.msg) ? Unsupported(e.msg, "function") : MatlabError(e.msg)
 _as_matlab_error(e::ModelError) = e.cause === :dynare ? MatlabError(e.msg) : e
 _as_matlab_error(e::ArgumentError) = startswith(e.msg, "disp_") || startswith(e.msg, "Theoretical ") ? MatlabError(e.msg) : e

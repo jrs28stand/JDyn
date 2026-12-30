@@ -159,12 +159,12 @@ nothing. Each period's search replaces those of the next ones, so only the first
 regime history by zeros (`occbin-smoother-binding-indicator`).
 """
 function _init_regimes(o::Dict{String,Any}, prefix::AbstractString, k::Int, replicate::Bool=false)
-    given(v) = !(v === nothing || (v isa AbstractArray && isempty(v)) || (v isa Cell && isempty(v.items)))
+    given(v) = !(v === nothing || (v isa AbstractArray && isempty(v)) || (v isa Union{Cell,SArray} && isempty(v.items)))
     h, bi = get(o, "$prefix.init_regime_history", nothing), get(o, "$prefix.init_binding_indicator", nothing)
     given(h) || given(bi) || return nothing
     prefix == "smoother" && !given(h) && any(!iszero, bi) && dynare_bug("occbin-smoother-binding-indicator", replicate) && return nothing
-    regs = !given(h) ? nothing : h isa Cell ? _regimes_from_cell(h) : h isa MStruct ? _regimes_from_cell(Cell(Any[h], (1, 1))) :
-           first(h) isa MStruct ? _regimes_from_cell(Cell(Any[x for x in h], (1, length(h)))) : OccRegime[r for r in h]
+    regs = !given(h) ? nothing : _is_regime_history(h) ? _regimes_from_struct(h) :
+           first(h) isa MStruct ? _regimes_from_struct(Cell(Any[x for x in h], (1, length(h)))) : OccRegime[r for r in h]
     prefix == "smoother" && regs !== nothing && (regs = vcat(regs[1:1], regs))           # missing_DiffuseKalmanSmootherH3_Z.m, before check_regimes
     if given(bi)
         B = reshape(Float64.(vec(collect(bi))), :, k)

@@ -165,9 +165,11 @@ function _surprise_overwrite_sidecar(exe, modfile, extra_args, jd)
     rm(sidecar; force=true)
     hside = joinpath(jd, "homotopy_from_initval.txt")
     rm(hside; force=true)
+    rside = joinpath(jd, "resampling_systematic.txt")
+    rm(rside; force=true)
     try
         text = read(modfile, String)
-        (occursin("surprise", text) || occursin("from_initval_to_endval", text) || occursin("@#include", text)) || return
+        (occursin("surprise", text) || occursin("from_initval_to_endval", text) || occursin("resampling", text) || occursin("@#include", text)) || return
         tmp = mktempdir()
         try
             expanded = joinpath(tmp, "expanded.mod")
@@ -185,6 +187,10 @@ function _surprise_overwrite_sidecar(exe, modfile, extra_args, jd)
             # homotopy_setup(from_initval_to_endval): the JSON has no key for the option either
             hflags = Bool[occursin("from_initval_to_endval", something(mt.captures[1], "")) for mt in eachmatch(r"(?m)(?<![\w.])homotopy_setup\s*(\([^)]*\))?\s*;", code)]
             any(hflags) && write(hside, join(Int.(hflags), "\n"))
+            # estimation(resampling=systematic): the preprocessor writes nothing for it, neither in the JSON nor in the driver (`resampling-systematic-ignored`)
+            rflags = Bool[occursin(r"\bresampling\s*=\s*systematic\b", something(mt.captures[1], "")) for mt in
+                          eachmatch(r"(?<![\w.])estimation\s*(\((?:[^()]|\([^()]*\))*\))?[^;=()]*;", code)]
+            any(rflags) && write(rside, join(Int.(rflags), "\n"))
         finally
             rm(tmp; recursive=true, force=true)
         end
@@ -926,6 +932,13 @@ function _read_modfile_json(path)
         length(flags) == length(blocks) || throw(ModelError("homotopy_setup: the from_initval_to_endval options could not be matched to the blocks of the file"))
         for (st, f) in zip(blocks, flags); st["from_initval_to_endval"] = f; end
     end
+    side = joinpath(dirname(path), "resampling_systematic.txt")
+    if isfile(side)
+        flags = [l == "1" for l in split(strip(read(side, String)), "\n"; keepempty=false)]
+        blocks = [st for st in get_or(raw, "statements", []) if get(st, "statementName", "") == "estimation"]
+        length(flags) == length(blocks) || throw(ModelError("estimation(resampling=systematic): the option could not be matched to the statements of the file"))
+        for (st, f) in zip(blocks, flags); f && (st["resampling_systematic"] = true); end
+    end
     raw
 end
 function _read_modfile_json_text(path)
@@ -1378,7 +1391,9 @@ function _exec_statement!(m::Model, st)
         m.n_surprise += 1
         paths = get!(m.options, "shock_paths", Any[])
         get(st, "overwrite", false) == true && filter!(p -> get(p, "surprise", false) != true, paths)       # M_.surprise_shocks = [ ...
-        push!(paths, st)
+        # the driver writes the values into M_.surprise_shocks here: a parameter that changes later does not move them
+        e = try _surprise_entries(m, st) catch; nothing end                       # (not computable yet: evaluated when they are used)
+        push!(paths, e === nothing ? st : merge(st, Dict{String,Any}("_entries" => e)))
     elseif kind == "shocks" && haskey(st, "heterogeneity")
         _het_shocks!(m, st)                                   # src/heterogeneity_host.jl: M_.heterogeneity.Sigma_e
     elseif kind == "shocks"

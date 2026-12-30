@@ -766,9 +766,9 @@ end
 
 _rowf(v) = reshape(Float64.(collect(v)), 1, :)
 
-"A regime history as Dynare's struct array (fields regime/regimestart, or regime1, regimestart1, regime2, regimestart2): a row Cell of structs, as JDyn writes M_.aux_vars."
-function _regime_history_cell(rh::AbstractVector)
-    items = Any[]
+"A regime history as Dynare's struct array (fields regime/regimestart, or regime1, regimestart1, regime2, regimestart2), a row."
+function _regime_history_array(rh::AbstractVector)
+    items = MStruct[]
     for reg in rh
         s = MStruct()
         if length(reg) == 1
@@ -780,7 +780,7 @@ function _regime_history_cell(rh::AbstractVector)
         end
         push!(items, s)
     end
-    Cell(items, (1, length(items)))
+    SArray(isempty(items) ? String[] : copy(items[1]._keys), items, (1, length(items)))
 end
 
 """
@@ -803,7 +803,7 @@ function _store_occbin_smoother!(oo::MStruct, m::Model, res::SmootherResult; con
         if context === :evaluate
             S.error_flag = sm.error_flag == 0 ? 0.0 : 1.0
         else
-            S.regime_history = _regime_history_cell(sm.regime_history)
+            S.regime_history = _regime_history_array(sm.regime_history)
         end
         occ.smoother = S
         return oo
@@ -811,13 +811,13 @@ function _store_occbin_smoother!(oo::MStruct, m::Model, res::SmootherResult; con
     ov = res.solution.order_var
     S = MStruct()
     S.error_flag = Float64(sm.error_flag)
-    S.regime_history = _regime_history_cell(sm.regime_history)
+    S.regime_history = _regime_history_array(sm.regime_history)
     if !sm.inversion_filter
         S.warning_flag = Float64(sm.warning_flag)
-        S.realtime_regime_history = _regime_history_cell(sm.realtime_regime_history)
+        S.realtime_regime_history = _regime_history_array(sm.realtime_regime_history)
         if !isempty(sm.regime_history_iter)                       # one row an iteration
-            rows = [_regime_history_cell(h).items for h in sm.regime_history_iter]
-            S.regime_history_iter = Cell(Any[rows[i][t] for t in eachindex(rows[1]) for i in eachindex(rows)], (length(rows), length(rows[1])))
+            rows = [_regime_history_array(h).items for h in sm.regime_history_iter]
+            S.regime_history_iter = SArray(copy(rows[1][1]._keys), MStruct[rows[i][t] for t in eachindex(rows[1]) for i in eachindex(rows)], (length(rows), length(rows[1])))
         end
     end
     if sm.error_flag == 0 && res.occbin.options["smoother.store_results"] !== false
@@ -885,10 +885,12 @@ function _occbin_aK(F::AbstractMatrix, ov)
 end
 
 _occ_ivec(x) = x isa Number ? [Int(x)] : Int[Int(v) for v in vec(collect(x))]
-"Regimes back from a regime_history Cell of structs (oo_.occbin.simul / smoother)."
-function _regimes_from_cell(c::Cell)
+"Whether `v` can be a regime history: a struct array, one struct, or a cell array of structs."
+_is_regime_history(v) = v isa MStruct || v isa SArray || v isa Cell && all(x -> x isa MStruct, v.items)
+"Regimes back from a regime history of oo_.occbin.simul or smoother."
+function _regimes_from_struct(c::Union{MStruct,SArray,Cell})
     out = OccRegime[]
-    for s in c.items
+    for s in (c isa MStruct ? (c,) : c.items)
         if haskey(s, "regime")
             push!(out, OccRegime([(_occ_ivec(s.regime), _occ_ivec(s.regimestart))]))
         else
@@ -918,7 +920,7 @@ function occbin_write_regimes!(ws; options...)
     occ = get(ws.oo_, "occbin", nothing)
     src = occ isa MStruct ? get(occ, typ, nothing) : nothing
     (src isa MStruct && haskey(src, "regime_history")) || throw(ModelError("write_regimes_to_xls: the required field does not exist"))
-    rh = _regimes_from_cell(src.regime_history)
+    rh = _regimes_from_struct(src.regime_history)
     per = get(wr, "periods", zeros(0, 0))
     periods = (per isa AbstractArray && isempty(per)) ? nothing : Int.(round.(vec(collect(per))))
     fname = String(get(wr, "filename", m.name * "_occbin_regimes"))

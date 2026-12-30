@@ -20,6 +20,16 @@ end
 DynareBug(id, title, dynare, jdyn, files, evidence) = DynareBug(id, title, dynare, jdyn, files, evidence, false)
 
 const DYNARE_BUGS = DynareBug[
+    DynareBug("osr-discount-factor-blocks-order-3", "osr in the file: every earlier command at order 3 stops",
+        "with osr_params or a planner objective in the file the preprocessor declares the parameter `optimal_policy_discount_factor`, which has no value until the policy command runs; k_order_perturbation refuses parameters that are NaN, so `stoch_simul(order=3)` (or k_order_solver) before osr stops with \"k_order_pert was unable to compute the solution\", although no equation reads the parameter.",
+        "solves; only this one parameter may be without a value.",
+        "mex/sources/k_order_perturbation/k_order_perturbation.cc, stochastic_solver/k_order_pert.m",
+        "test/test_command_sequences.jl (both settings)."),
+    DynareBug("resampling-systematic-ignored", "estimation(resampling=...) after another choice of resampling",
+        "the preprocessor writes nothing for `resampling=systematic`, and for `none` and `generic` only that flag and `systematic = false`: after an estimation with another choice, or a line that switched one on, the old flag stays on. `resampling=systematic` after `none` runs without resampling; with `generic` and `none` both on the sis filter resamples below the threshold and otherwise moves the particles.",
+        "the option of the statement switches its own flag on and the two others off.",
+        "preprocessor/src/DynareBison.yy (o_resampling), nonlinear-filters/sequential_importance_particle_filter.m",
+        "test/test_command_sequences.jl (both settings; replicated likelihoods equal Octave's)."),
     DynareBug("change-type-parameter-value", "A value given to a symbol that `change_type` has moved out of the parameters overwrites a parameter",
         "for `parameters r t q; t = 0.4; change_type(var) t;` the driver writes `M_.params(k) = 0.4` with k the number of t among the variables of its new type, so another parameter (q) silently takes the value.",
         "the value is that of a workspace variable only.",
@@ -1441,6 +1451,7 @@ Places where Dynare 7.2 stops with an error on valid input and JDyn runs, in bot
 (the ids of 29 December 2026): nothing to choose, so no warning; listed in the README. Each `(id, what Dynare does, files)` was rerun in Octave on a small model. The ids are shared with pydyn.
 """
 const DYNARE_STOPS = Tuple{String,String,String}[
+    ("order-1-after-order-2", "`estimation(order=1)` after an estimation at order 2 or 3 in the same file: options_.particle.status is never switched off again, so dynare_estimation_1.m calls the nonlinear filter with the decision rules of order 1 and stops (\"structure has no member 'ghs2'\"). JDyn runs the Kalman filter and says so; with `replicate_dynare_bugs=true` it stops as Dynare does.", "estimation/dynare_estimation_1.m"),
     ("particle-zero-variance-shock", "estimation with the `sis` particle filter when a shock has no variance: the filter calls chol on the covariance matrix of all shocks, and Dynare stops with an error. JDyn accepts it.", "nonlinear-filters/sequential_importance_particle_filter.m"),
     ("ident-one-endogenous", "`identification` of a model with one endogenous variable stops.", "+identification/analysis.m, run.m"),
     ("ident-prior-mc-one-row-stop", "`identification(prior_mc=...)` of such a model stops at a second place, where one non-zero row of derivatives is stored.", "+identification/run.m"),

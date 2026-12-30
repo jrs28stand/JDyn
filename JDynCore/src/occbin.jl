@@ -153,7 +153,8 @@ function Occbin(m::Model; params=nothing, qz_criterium=nothing)
     base = Vector{Float64}(params === nothing ? m.params : params)
     base[switch] .= 0.0
     ys, p = steady_state(m; params=base)
-    ref = first_order(m; ys=ys, params=p, loglinear=false, qz_criterium=qz_criterium, reduction=nothing, aim=_ambient_aim(m))       # the piecewise rules are in levels
+    ref = first_order(m; ys=ys, params=p, loglinear=false, qz_criterium=qz_criterium,
+                      reduction=_REDUCTION_OVERRIDE[] === nothing ? nothing : :ambient, aim=_ambient_aim(m))       # the piecewise rules are in levels
     ob = Occbin(m, names, k, switch, ys, p, ref, ref.G, ref.H, m.n_endo, m.n_exo, Dict{Tuple,Any}(), _Constraint[], Dict{Symbol,Any}())
     _compile_constraints!(ob)
     if _api_route(m)                                 # options_.occbin.simul.max_rule_size = ...; of the .mod file (the filters set their own)

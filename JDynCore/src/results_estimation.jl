@@ -208,10 +208,13 @@ file acts on, and `frequentist_smoother` are left out.
 function _estimation_kwargs(ws, user)
     flat = _flat_options(ws.options_)
     stmt = Set{String}()
-    for st in executed(ws.model)
+    ex, order = executed(ws.model), _opti(ws, "order", 1)
+    for (i, st) in enumerate(ex)
         get(st, "statementName", "") == "estimation" || continue
         o = get_or(st, "options", nothing)
-        o isa AbstractDict && union!(stmt, String.(keys(o)))
+        o isa AbstractDict || continue
+        # the particle options that an earlier estimation at order 2 has left in options_ mean nothing at order 1, as in Dynare
+        union!(stmt, (k for k in String.(keys(o)) if i == lastindex(ex) || order > 1 || !startswith(k, "particle.")))
     end
     allowed = union(_HONOURED_EST, _COSMETIC_EST, stmt, Set(String.(collect(user))), _EST_LINE_OPTIONS)
     # order 2 and 3: options_.pruning and options_.particle.pruning set by MATLAB lines before the statement are read by the filters
@@ -636,6 +639,12 @@ function _estimation!(ws::DynareWorkspace, st, var_list, data, seed, options)
     m = _sync_model!(ws)
     O, oo = ws.options_, ws.oo_
     _take_options!(ws, options, "estimation!")
+    _delete_surprise_shocks!(ws)
+    if _opti(ws, "order", 1) == 1 && haskey(ws.state, :est_last) && ws.state[:est_last].est.options["order"] > 1 && _optb(ws, "particle.status", true)
+        _optb(ws, "replicate_dynare_bugs", false) && throw(ModelError("structure has no member 'ghs2'"; cause=:dynare))
+        warn_once(m, "estimation(order=1) after an estimation at order $(ws.state[:est_last].est.options["order"]): the Kalman filter is used. Dynare 7.2 keeps options_.particle.status " *
+                     "on, runs the nonlinear filter with the rules of order 1 and stops (`order-1-after-order-2`)")
+    end
     m.options["M_.dname"] = get(ws.state, :recursive_dname, _estimation_dirname(ws))
     ws.M_.dname = dname(m)
     if !haskey(ws.state, :recursive_dname)
@@ -1089,6 +1098,7 @@ function _calib_smoother!(ws::DynareWorkspace, st, var_list, options)
     ws.M_.dname = dname(m)
     O, oo = ws.options_, ws.oo_
     _take_options!(ws, options, "calib_smoother!")
+    _delete_surprise_shocks!(ws)
     logged_guess = _estimation_init_logged_ss!(ws)          # estimation-init-logged-steady-state (src/results.jl)
     if logged_guess
         try

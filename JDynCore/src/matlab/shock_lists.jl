@@ -8,17 +8,17 @@ _entry(ps::Pair...) = MStruct(String[first(p) for p in ps], Dict{String,Any}(ps.
 _period_range(p1, p2) = p1 == p2 ? Float64(p1) : reshape(Float64.(p1:p2), 1, :)
 _shock_value(m, expr) = (r = _value(m, expr; vector=true); r isa Real ? Float64(r) : reshape(Float64.(vec(r)), 1, :))
 
+"The entries of one shocks(surprise) block, with the parameters as they are now."
+_surprise_entries(m, st) =
+    MStruct[_entry("exo_id" => Float64(m.ix[s["var"]]), "periods" => _period_range(Int(_numval(v["period1"])), Int(_numval(v["period2"]))),
+                   "value" => _shock_value(m, v["value"])) for s in st["surprise_shocks"] for v in s["values"]]
 "The entries of `M_.<field>` at this point of the file."
 function _shock_entries(m, field::AbstractString)
     out = MStruct[]
     if field == "surprise_shocks"
         for st in get(m.options, "shock_paths", Any[])
             get(st, "surprise", false) == true || continue
-            haskey(st, "_entries") && (append!(out, st["_entries"]); continue)
-            for s in st["surprise_shocks"], v in s["values"]
-                push!(out, _entry("exo_id" => Float64(m.ix[s["var"]]), "periods" => _period_range(Int(_numval(v["period1"])), Int(_numval(v["period2"]))),
-                                  "value" => _shock_value(m, v["value"])))
-            end
+            append!(out, haskey(st, "_entries") ? st["_entries"] : _surprise_entries(m, st))
         end
         return out
     end
@@ -107,7 +107,7 @@ function _set_shock_list!(m, field::AbstractString, value)
     if field == "surprise_shocks"
         paths = get!(m.options, "shock_paths", Any[])
         filter!(p -> get(p, "surprise", false) != true, paths)
-        push!(paths, Dict{String,Any}("statementName" => "shocks", "surprise" => true, "_entries" => entries))
+        isempty(entries) || push!(paths, Dict{String,Any}("statementName" => "shocks", "surprise" => true, "_entries" => entries))       # []: occbin.setup leaves SHOCKS as it is
         return
     end
     push!(executed(m), Dict{String,Any}("statementName" => "_matlab_M_", "field" => String(field), "entries" => entries))

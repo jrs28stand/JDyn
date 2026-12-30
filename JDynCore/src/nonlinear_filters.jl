@@ -120,7 +120,7 @@ neff(w::AbstractVector{Float64}) = 1.0 / _sdot(w, w)
 
 function must_resample(o::ParticleOptions, weights, sample_size)
     o.resampling == "systematic" && return true
-    o.resampling == "generic" || return false
+    startswith(o.resampling, "generic") || return false                   # "generic and none": both flags on, as Dynare's statements can leave them
     # the manual: resample when the effective number of particles is below resampling_threshold times the number of particles;
     # Dynare (sis line 113, apf, cpf, gf) multiplies by the number of PERIODS (`particle-resampling-threshold`)
     e = neff(weights)
@@ -785,7 +785,7 @@ function _sis_filter(rf::NLReducedForm, Y::AbstractMatrix{Float64}, start::Int, 
                 SV, SVn = SVn, SV
             end
             fill!(weights, 1.0 / N)
-        elseif opts.resampling == "none" || (opts.resampling == "generic" && !dynare_bug("particle-sis-generic-no-resampling", opts.replicate_dynare_bugs))
+        elseif opts.resampling in ("none", "generic and none") || (opts.resampling == "generic" && !dynare_bug("particle-sis-generic-no-resampling", opts.replicate_dynare_bugs))
             # sequential_importance_particle_filter.m moves the particles only when resampling.status.none: with generic and no resampling
             # in the period the state vectors stay those of the previous period (the corrected filter moves them)
             @inbounds for j in 1:N, a in 1:n

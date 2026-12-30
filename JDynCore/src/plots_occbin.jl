@@ -146,7 +146,7 @@ end
 history (`oo_.occbin.smoother.regime_history` as Dynare's struct array, or `OccbinResult.regime_history`). With a chosen list or pinned colours (docs/PALETTES.md) the
 categories are `slack` and `binding`.
 """
-occbin_regime_figure(regimes::Union{Cell,MStruct}, m) = occbin_regime_figure(_regimes_from_cell(regimes isa Cell ? regimes : Cell(Any[regimes], (1, 1))), m)
+occbin_regime_figure(regimes::Union{Cell,SArray,MStruct}, m) = occbin_regime_figure(_regimes_from_struct(regimes), m)
 function occbin_regime_figure(regimes::AbstractVector, m)
     k = length(regimes[1])
     slack, bind = "#2a78d6", "#d62a2a"

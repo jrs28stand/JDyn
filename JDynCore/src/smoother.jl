@@ -76,10 +76,26 @@ function _statement_options(m::Model, kinds)
     for st in executed(m)
         get(st, "statementName", "") in kinds || continue
         for (k, v) in get_or(st, "options", Dict{String,Any}())
-            out[last(split(k, "."; limit=2)) == k ? k : (startswith(k, "no_graph.") ? k : String(last(split(k, "."; limit=2))))] = v
+            v = _in_force(m, String(k), v)
+            name = last(split(k, "."; limit=2)) == k ? k : (startswith(k, "no_graph.") ? k : String(last(split(k, "."; limit=2))))
+            v === nothing ? delete!(out, name) : (out[name] = v)
         end
     end
     out
+end
+"""
+The value of a statement's option `k` for a command that comes after it: while `dynare()` runs a file that is options_.<k> now (a line, a later command or a saved copy put back may
+have changed it; nothing: it is empty or NaN again), otherwise the statement's own.
+"""
+function _in_force(m::Model, k::String, v)
+    O = m.session === nothing ? nothing : m.session.host.options.results
+    O isa MStruct || return v
+    w = _getpath(O, k, nothing)
+    (w === nothing || _isnan_scalar(w) || w isa AbstractArray && isempty(w)) && return nothing
+    w isa Union{Real,AbstractString} && return _jval(w)
+    w isa AbstractArray{<:Real} && minimum(size(w)) == 1 || return v                    # a date, a list of names
+    x = Any[_jval(y) for y in vec(w)]
+    v isa AbstractVector && all(y -> y isa Real, v) && x == v ? v : length(x) == 1 ? x[1] : x
 end
 
 function _resolve_options(m::Model, user::Dict{String,Any}; extra_kinds=())
