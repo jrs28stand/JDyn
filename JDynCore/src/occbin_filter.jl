@@ -899,13 +899,14 @@ Base.@kwdef mutable struct _PKFUpdate
     cycled::Bool = false                           # the regime search cycled (and filter.periodic_solution went on)
 end
 
-"kalman_update_algo_1.m / kalman_update_algo_3.m. `regimes0`: nothing (start from the linear model) or regimes (period t first)."
-function _algo(ctx::_PKFContext, step::_Step; regimes0=nothing, guess_regime::Bool=false)
+"kalman_update_algo_1.m / kalman_update_algo_3.m. `regimes0`: nothing (start from the linear model) or regimes (period t first).
+`below`: the likelihood that a candidate has to beat; one that does not may come back without states and covariances (the caller drops it)."
+function _algo(ctx::_PKFContext, step::_Step; regimes0=nothing, guess_regime::Bool=false, below::Float64=NaN)
     o, base = ctx.o, ctx.base
     uni = step.univariate
     if ctx.fast !== nothing && !uni && !Bool(o["likelihood.IF_likelihood"])
         try
-            return _algo_fast(ctx, step, regimes0, guess_regime)
+            return _algo_fast(ctx, step, regimes0, guess_regime, below)
         catch e
             e isa _FastGiveUp || rethrow()
         end
@@ -1146,9 +1147,9 @@ Two states of a period have to be told apart. The accepted path (`a`, from which
 state it was given; the updated state (`alphahat[:, 2]`, from which the next period smooths this one) is that of the last update. They are equal when the search ends
 because the regimes agree. When it cycles, Dynare simulates once more, updates once more and stops, and they differ.
 """
-function _algo_fast(ctx::_PKFContext, step::_Step, regimes0, guess_regime::Bool)
+function _algo_fast(ctx::_PKFContext, step::_Step, regimes0, guess_regime::Bool, below::Float64=NaN)
     hit = _search_fast!(ctx, step, regimes0, guess_regime)
-    hit.done || return _PKFUpdate(error_flag=hit.code, lik=hit.lik, regimes=hit.regs)
+    (hit.done && (isnan(below) || hit.lik < below)) || return _PKFUpdate(error_flag=hit.code, lik=hit.lik, regimes=hit.regs)
     w, sr = ctx.work, ctx.sr
     error_flag, lik, regs, out, fr, eta = hit.code, hit.lik, hit.regs, hit.out::_OccFastOut, hit.fr, hit.eta
     mm, sj, q = ctx.mm, ctx.sj, length(sr)
@@ -1298,7 +1299,7 @@ function _engine(ctx::_PKFContext, t::Int, step::_Step, regimes_pair)
         info1 = best.error_flag
     else
         if !is_base_pair
-            alt = _algo(ctx, step; regimes0=[regimes_pair[1], regimes_pair[2]], guess_regime=guess)
+            alt = _algo(ctx, step; regimes0=[regimes_pair[1], regimes_pair[2]], guess_regime=guess, below=best.lik)
             info1 = alt.error_flag
             if alt.error_flag == 0 && alt.regimes != best.regimes
                 push!(likvec, alt.lik); push!(regvec, alt.regimes[1])
@@ -1348,13 +1349,13 @@ function _engine(ctx::_PKFContext, t::Int, step::_Step, regimes_pair)
         use, info2 = nothing, 1
         if ctx.k == 1
             for kk in 1:5
-                c1 = _algo(ctx, step; regimes0=[OccRegime([([0, 1, 0], [1, 5, 5 + 4kk])]), base], guess_regime=true)
+                c1 = _algo(ctx, step; regimes0=[OccRegime([([0, 1, 0], [1, 5, 5 + 4kk])]), base], guess_regime=true, below=best.lik)
                 info2 = c1.error_flag
                 if info2 == 0
                     use = c1
                     (best.error_flag == 0 && c1.regimes == best.regimes) || break
                 end
-                c2 = _algo(ctx, step; regimes0=[OccRegime([([1, 0], [1, 1 + 4kk])]), base], guess_regime=true)
+                c2 = _algo(ctx, step; regimes0=[OccRegime([([1, 0], [1, 1 + 4kk])]), base], guess_regime=true, below=best.lik)
                 info2 = c2.error_flag
                 info2 == 0 && (use = c2)
                 if use !== nothing
@@ -1376,7 +1377,7 @@ function _engine(ctx::_PKFContext, t::Int, step::_Step, regimes_pair)
     if loss_fn && (info0 != 0 || info1 != 0)
         res_f = _findmin(ctx, step)
         if res_f !== nothing
-            c = _algo(ctx, step; regimes0=[res_f.regime_history[1], base], guess_regime=true)
+            c = _algo(ctx, step; regimes0=[res_f.regime_history[1], base], guess_regime=true, below=best.lik)
             if c.error_flag == 0 && !(c.regimes[1] in regvec)
                 push!(regvec, c.regimes[1]); push!(likvec, c.lik)
             end

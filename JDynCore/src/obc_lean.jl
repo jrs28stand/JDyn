@@ -202,10 +202,11 @@ mutable struct _LeanWork
     e::Union{Nothing,_LeanFactor}        # the factors of the last solution (`nothing`: no wedges)
     C::Matrix{Float64}
     bound::Any                           # `_lean_hopeless`
+    top::Vector{Float64}                 # `_lean_reach`
     made::Int                            # factors made so far (`id`), and how often all were forgotten
     cleared::Int
 end
-_LeanWork() = _LeanWork(Dict{NTuple{4,UInt64},_LeanFactor}(), Dict{Vector{UInt64},_LeanFactor}(), 0, UInt64[], UInt64[], UInt64[], zeros(UInt64, 0, 0), Float64[], Float64[], Int[], 0, Float64[], nothing, zeros(0, 0), nothing, 0, 0)
+_LeanWork() = _LeanWork(Dict{NTuple{4,UInt64},_LeanFactor}(), Dict{Vector{UInt64},_LeanFactor}(), 0, UInt64[], UInt64[], UInt64[], zeros(UInt64, 0, 0), Float64[], Float64[], Int[], 0, Float64[], nothing, zeros(0, 0), nothing, Float64[], 0, 0)
 
 function _lean_factor!(w::_LeanWork, h, c::_NewsRules, W::Int)
     e = _lean_kept(w)
@@ -416,16 +417,20 @@ gaps in `w.g`; the rows beyond the horizon are checked too.
 """
 function _lean_lcp!(w::_LeanWork, h, q::AbstractVector{Float64})
     ns, N, tol = h.nT, h.NR, h.tol
+    w.e = nothing
+    neg = false
+    @inbounds @simd for i in 1:N; neg |= !(q[i] >= 0.0); end
+    neg || return 1                                          # most members: nothing binds
     size_ = big = 1.0
     lo, nan_ = Inf, false
     @inbounds begin
-        @simd for i in 1:ns; size_ = ifelse(abs(q[i]) > size_, abs(q[i]), size_); end
+        @simd for i in 1:N; nan_ |= isnan(q[i]); end
+        nan_ && return 0
+        @fastmath @simd for i in 1:ns; size_ = max(size_, abs(q[i])); end
         big = size_
-        @simd for i in ns+1:N; big = ifelse(abs(q[i]) > big, abs(q[i]), big); end
-        @simd for i in 1:N; lo = ifelse(q[i] < lo, q[i], lo); nan_ |= isnan(q[i]); end
+        @fastmath @simd for i in ns+1:N; big = max(big, abs(q[i])); end
+        @fastmath @simd for i in 1:N; lo = min(lo, q[i]); end
     end
-    w.e = nothing
-    nan_ && return 0
     lo >= -1e-8 * big && return 1
     (isfinite(size_) && isfinite(big)) || return 0
     W = cld(ns, 64)
@@ -621,6 +626,42 @@ _sf_text(e) = e isa AbstractString ? String(e) : String(e())
 
 # ------------------------------------------------------------------------------------------------ the wedges of a block of members
 """
+The last period in which one function `s (cd + Gd z)` of the path (a column `cd`, rows of `Gd`: periods) can be at `tie` or below for one of the members `cols`: the later
+values are above it by the triangle inequality with the largest input of these members, so that a member without a binding period up to there has none.
+"""
+function _lean_reach(w::_LeanWork, Gd::Matrix{Float64}, cd::Vector{Float64}, s::Float64, tie::Float64, Zq, cols::UnitRange{Int})
+    n, nz = size(Gd)
+    length(w.top) == nz || (w.top = zeros(nz))
+    top = w.top
+    fill!(top, 0.0)
+    @inbounds for m in cols
+        @simd for j in 1:nz; a = abs(Zq[j, m]); top[j] = ifelse(a <= top[j], top[j], a); end        # (not a number: stays, and reaches the end)
+    end
+    @inbounds for t in n:-1:1
+        b = 0.0
+        @simd for j in 1:nz; b += abs(Gd[t, j]) * top[j]; end
+        s * cd[t] - b * (1 + 1e-10) > tie || return t
+    end
+    0
+end
+# the rows after `A` of the member `m`, column `r` of C
+function _lean_rest!(C::Matrix{Float64}, r::Int, A::Int, Gd::Matrix{Float64}, cd::Vector{Float64}, Zq, m::Int)
+    n, nz = size(Gd)
+    @inbounds begin
+        @simd ivdep for i in A+1:n; C[i, r] = cd[i]; end
+        for j in 1:nz
+            x = Zq[j, m]
+            @simd ivdep for i in A+1:n; C[i, r] = muladd(Gd[i, j], x, C[i, r]); end
+        end
+    end
+end
+"`C[1:A, r] = cd + Gd z` for the members `cols`."
+function _lean_paths!(C::Matrix{Float64}, A::Int, Gd::Matrix{Float64}, cd::Vector{Float64}, Zq, cols::UnitRange{Int})
+    R = length(cols)
+    @inbounds for r in 1:R; @simd ivdep for i in 1:A; C[i, r] = cd[i]; end; end
+    A > 0 && mul!(view(C, 1:A, 1:R), view(Gd, 1:A, :), view(Zq, :, cols), 1.0, 1.0)
+end
+"""
 The wedges of the members `cols`: `Zq` the solver's inputs, `L` last period's totals of the states and the shocks (columns: members). Adds their effect `V w` to the columns of
 `D`, marks the binding constraints in `flags` and lists the members that need the complete search in `open` (`true`: a regime change beyond the horizon).
 """
@@ -629,13 +670,22 @@ function _lean_wedges!(w::_LeanWork, h::ObcHORegime, c::_NewsRules, cols::UnitRa
     R = length(cols)
     size(w.C) == (nd, max(R, _SF_CHUNK)) || (w.C = Matrix{Float64}(undef, nd, max(R, _SF_CHUNK)))
     C = w.C
-    @inbounds for r in 1:R, i in 1:nd; C[i, r] = c.cd[i]; end
-    mul!(view(C, :, 1:R), c.Gd, view(Zq, :, cols), 1.0, 1.0)
+    fun = c.fun
+    one_ = fun !== nothing && h.nc == 1 && length(fun.f0) == 1
+    A = one_ ? _lean_reach(w, c.Gd, c.cd, fun.sb[1], fun.tie[1], Zq, cols) : nd
+    A > 3nd ÷ 4 && (A = nd)
+    _lean_paths!(C, A, c.Gd, c.cd, Zq, cols)
     slow = Int[]
     if c.fun === nothing
         append!(slow, 1:R)
     else
         for (r, m) in enumerate(cols)
+            if one_
+                s, tie, any_ = fun.sb[1], fun.tie[1], false
+                @inbounds @simd for t in 1:A; any_ |= !(s * C[t, r] > tie); end
+                any_ || continue
+                A < nd && _lean_rest!(C, r, A, c.Gd, c.cd, Zq, m)
+            end
             code = _lean_search!(w, h, c, view(C, :, r), _LeanInputs(c, view(Zq, :, m), view(L, :, m), h.T))
             e = w.e
             if code == 2
@@ -711,8 +761,9 @@ function _lean_wedges!(w::_LeanWork, h::ObcHO, c::_NewsRules, cols::UnitRange{In
     m0 = max(R, _SF_CHUNK)
     size(w.C) == (h.NR, m0) || (w.C = Matrix{Float64}(undef, h.NR, m0))
     Q = view(w.C, :, 1:R)
-    @inbounds for r in 1:R, i in 1:h.NR; Q[i, r] = c.cd[i]; end
-    mul!(Q, c.Gd, view(Zq, :, cols), 1.0, 1.0)
+    A = h.nc == 1 && h.rows[1, 1] == 1 ? max(_lean_reach(w, c.Gd, c.cd, 1.0, 0.0, Zq, cols), 1) : h.NR
+    A > 3h.NR ÷ 4 && (A = h.NR)
+    _lean_paths!(w.C, A, c.Gd, c.cd, Zq, cols)
     @inbounds for (r, m) in enumerate(cols), j in 1:h.nc
         v = Q[h.rows[1, j], r]
         for q in axes(c.La, 1); v += c.La[q, j] * L[q, m]; end
@@ -720,6 +771,10 @@ function _lean_wedges!(w::_LeanWork, h::ObcHO, c::_NewsRules, cols::UnitRange{In
     end
     all_ = 1:h.nT
     for (r, m) in enumerate(cols)
+        neg = false
+        @inbounds @simd for i in 1:A; neg |= !(Q[i, r] >= 0.0); end
+        neg || continue                                      # nothing binds
+        A < h.NR && _lean_rest!(w.C, r, A, c.Gd, c.cd, Zq, m)
         code = _lean_lcp!(w, h, view(Q, :, r))
         e = w.e
         if code == 1
