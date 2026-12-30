@@ -143,10 +143,11 @@ function series_stats(x::AbstractMatrix, mh_conf_sig::Real; density::Bool=false,
     dens = density ? fill(NaN, _ngrid(gridpoints), 2, ns) : nothing
     for j in 1:ns
         skip !== nothing && skip[j] && continue          # a column nobody asks for (the lower triangle of a symmetric family)
-        a, b, c, hpd, d = posterior_moments(view(x, :, j), mh_conf_sig)
+        col = sort!(Float64.(view(x, :, j)))                # both functions sort, which takes no time here
+        a, b, c, hpd, d = posterior_moments(col, mh_conf_sig)
         mu[j], med[j], v[j], hi[j], hs[j] = a, b, c, hpd[1], hpd[2]
         dec[:, j] = d
-        density && (dens[:, :, j] = _posterior_density(view(x, :, j); ngrid=gridpoints, repeats=repeats))
+        density && (dens[:, :, j] = _posterior_density(col; ngrid=gridpoints, repeats=repeats))
     end
     SeriesStats(mu, med, v, hi, hs, dec, dens)
 end
