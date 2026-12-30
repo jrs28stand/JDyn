@@ -520,7 +520,50 @@ function _cat_parts(parts, dim, what)
     keep, cur === nothing ? (0, 0) : cur
 end
 
+"""
+`[a, b]` (`dim` 2) or `[a; b]` (1) of two or more numbers and non-empty matrices of doubles, the usual case (loops that build a matrix from numbers): the general code goes
+through several arrays for each. `nothing` for anything else and where the sizes do not fit (the general code has the message).
+"""
+function _cat_doubles(vals, dim::Int)
+    length(vals) > 1 || return nothing
+    along, across = 0, -1
+    for v in vals
+        if v isa Float64
+            a, b = 1, 1
+        elseif v isa Matrix{Float64}
+            a, b = dim == 1 ? size(v) : (size(v, 2), size(v, 1))
+            (a > 0 && b > 0) || return nothing
+        else
+            return nothing
+        end
+        across == -1 && (across = b)
+        across == b || return nothing
+        along += a
+    end
+    res = dim == 1 ? Matrix{Float64}(undef, along, across) : Matrix{Float64}(undef, across, along)
+    at = 0
+    for v in vals
+        at = v isa Float64 ? _cat_put!(res, v, dim, at) : _cat_put!(res, v::Matrix{Float64}, dim, at)
+    end
+    res
+end
+function _cat_put!(res::Matrix{Float64}, v::Float64, dim::Int, at::Int)
+    dim == 1 ? (res[at+1, 1] = v) : (res[1, at+1] = v)
+    at + 1
+end
+function _cat_put!(res::Matrix{Float64}, v::Matrix{Float64}, dim::Int, at::Int)
+    m, n = size(v)
+    if dim == 2
+        copyto!(res, at * m + 1, v, 1, m * n)
+        return at + n
+    end
+    @inbounds for j in 1:n, i in 1:m; res[at+i, j] = v[i, j]; end
+    at + m
+end
+
 function mhcat(vals)
+    fast = _cat_doubles(vals, 2)
+    fast === nothing || return fast
     any(v -> v isa MObject, vals) && return obj_cat(vals, 2)
     any(v -> v isa CharMat, vals) && return _cm_cat(vals, 2)
     any(is_nd, vals) && return _nd_hvcat(vals, 2)
@@ -561,6 +604,8 @@ function _mrow(I, vals)
 end
 
 function mvcat(vals)
+    fast = _cat_doubles(vals, 1)
+    fast === nothing || return fast
     any(v -> v isa MObject, vals) && return obj_cat(vals, 1)
     any(v -> v isa CharMat, vals) && return _cm_cat(vals, 1)
     any(is_nd, vals) && return _nd_hvcat(vals, 1)

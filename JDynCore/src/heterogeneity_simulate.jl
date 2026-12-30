@@ -18,11 +18,11 @@ end
 _het_news(ws) = !isempty(ws.model.det_shocks)
 
 "`G.(v).(s)`, or nothing."
-function _het_response(G::MStruct, v::String, s::String)
+function _het_response(G::MStruct, v::String, s::String)::Union{Nothing,Matrix{Float64}}
     g = get(G, v, nothing)
     g isa MStruct || return nothing
     u = get(g, s, nothing)
-    u === nothing ? nothing : Matrix{Float64}(u isa Real ? fill(Float64(u), 1, 1) : u)
+    u === nothing || u isa Matrix{Float64} ? u : Matrix{Float64}(u isa Real ? fill(Float64(u), 1, 1) : u)      # it is only read
 end
 
 _het_matrix(S) = S isa Real ? fill(Float64(S), 1, 1) : Matrix{Float64}(S)

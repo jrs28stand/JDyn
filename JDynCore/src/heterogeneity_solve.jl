@@ -37,6 +37,16 @@ function _het_pages(A::Array{Float64,3}, B::Array{Float64,3}, exact::Bool)
     X
 end
 
+"A(:, :, i) * B(:, :, i)"
+function _het_product!(P::Matrix{Float64}, A::Array{Float64,3}, B::Array{Float64,3}, i::Int)
+    @inbounds for c in axes(P, 2), r in axes(P, 1)
+        s = 0.0
+        for l in axes(A, 2); s += A[r, l, i] * B[l, c, i]; end
+        P[r, c] = s
+    end
+    P
+end
+
 "(curlyYs T x N_Y x N_Ix, curlyDs T x N_om x N_Y, F T x T x N_Y x N_Ix)"
 function _het_agents(H::HetContext, A::HetArrays, T::Int)
     nh, Mu, dF = H.nh, A.Mu, A.dF
@@ -52,8 +62,9 @@ function _het_agents(H::HetContext, A::HetArrays, T::Int)
     lead = dF[:, 2nh+1:3nh, :]
     f = dF[:, nh+1:2nh, :]
     Npt = size(dF, 3)
+    prod_ = zeros(nh, length(st))
     for i in 1:Npt
-        prod_ = exact ? omtimes(lead[:, :, i], Ex[:, :, i]) : lead[:, :, i] * Ex[:, :, i]
+        exact ? (prod_ = omtimes(lead[:, :, i], Ex[:, :, i])) : _het_product!(prod_, lead, Ex, i)
         for (k, s) in enumerate(st), r in 1:nh
             f[r, s, i] += prod_[r, k]
         end
@@ -90,15 +101,15 @@ function _het_agents(H::HetContext, A::HetArrays, T::Int)
     end
     for j in 1:length(ix)
         F[1, :, :, j] = cY[:, :, j]
-        Ej = E[:, :, j]
+        Ej = exact ? E[:, :, j] : @view(E[:, :, j])
         for i in 1:ny
-            Di = cD[:, :, i]
+            Di = exact ? cD[:, :, i] : @view(cD[:, :, i])
             if exact
                 M = Matrix{Float64}(undef, T - 1, T)
                 _het_seq_product!(M, Ej, Di)
                 F[2:end, :, i, j] = M
             else
-                F[2:end, :, i, j] = transpose(Ej) * transpose(Di)
+                mul!(view(F, 2:T, :, i, j), transpose(Ej), transpose(Di))
             end
         end
     end
@@ -237,6 +248,9 @@ function _het_banded(L::Matrix{Float64})
     (b, a, c)
 end
 
+# a - b into b (a product that nobody else holds)
+_het_minus!(a::Matrix{Float64}, b::Matrix{Float64}) = (b .= a .- b)
+
 "L * B"
 function _het_mul(L, B::Matrix{Float64})
     band = _het_banded(L)
@@ -298,14 +312,14 @@ function _het_substitute(S::HetAggregate, blocks, X)
             mul(B) = s === nothing ? _het_mul(L, B) : (s / d) .* B
             for (k, B) in piv
                 if haskey(rows[q], k)
-                    rows[q][k] = rows[q][k] .- mul(B)
+                    rows[q][k] = _het_minus!(rows[q][k], mul(B))
                 else
                     rows[q][k] = -mul(B)
                     push!(cols[k], q)
                 end
                 delete!(diag_, (q, k))
             end
-            rhs[q] = rhs[q] .- mul(rhs[r])
+            rhs[q] .-= mul(rhs[r])
         end
         delete!(cols, c)
         push!(steps, (c, d, piv, pop!(rhs, r)))
@@ -343,7 +357,7 @@ function _het_substitute(S::HetAggregate, blocks, X)
     for (c, d, piv, y) in Iterators.reverse(steps)
         y = -y
         for (k, B) in piv
-            mul!(y, B, G[(k-1)*T+1:k*T, :], -1.0, 1.0)
+            mul!(y, B, view(G, (k-1)*T+1:k*T, :), -1.0, 1.0)
         end
         G[(c-1)*T+1:c*T, :] = y ./ d
     end
