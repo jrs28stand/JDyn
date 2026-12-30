@@ -174,7 +174,7 @@ message. JDyn honours all three with every nonlinear filter and with the online 
 
 **`filter_initial_state`.** Dynare ignores the block at order 2 and above (bug `initial-state-block-ignored`). JDyn takes the value as the mean of the state in period 0 and leaves the
 covariance matrix of `nonlinear_filter_initialization` as it is. The mean is the stated value itself: the second-order constant that the filters add to the steady state without a block is not
-added. States that the block does not name start at the steady state, as in the Kalman filter. The same holds for `filter_algorithm = enkf` and for the online sampler.
+added. States that the block does not name keep the mean that they have without it (steady state plus the constant). The same holds for `filter_algorithm = enkf` and for the online sampler.
 
 <a id="endogenous-prior"></a>
 ### `endogenous_prior`

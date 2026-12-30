@@ -316,11 +316,13 @@ end
     @test all(==([40.5]), redlines(r.ws, "plot_shock_decomposition"))
 end
 
+"The bugs reached, without the two of a spreadsheet with a type (test_rulings_30dec_afternoon.jl)."
+other_ids(r) = filter(!in(("aoa-decomposition-first-year-dropped", "decomposition-spreadsheet-names")), r.ids)
 @testset "the dates of the data (plot-decomposition-forgets-dates): $body$option" for (body, option, new, old) in (("write_xls", "", 1990.5, 1), ("write_xls", ", first_obs=5", 1991.5, 1),
         ("write_xls, type=qoq", "", 1990.5, 1), ("write_xls, type=yoy", "", 1991.25, 1.75), ("write_xls, plot_init_date=1995Q1", "", 1995, nothing))
     text = FDBASE * replace(SD, "datafile=q" => "datafile=q$option") * "plot_shock_decomposition($body) y;\n"
     r = fd_run(text; dates=q3)
-    @test fdsheet(r).axis[1:2] == [new, new + 0.25] && r.ids == ["plot-decomposition-forgets-dates"]
+    @test fdsheet(r).axis[1:2] == [new, new + 0.25] && other_ids(r) == ["plot-decomposition-forgets-dates"]
     if old === nothing
         @test occursin("frequency", fd_error(text; dates=q3, rep=true))
     else
@@ -332,12 +334,12 @@ end
 @testset "annual figures of a sample from a third quarter; where Dynare's numbers stay; realtime; options_.initial_date" begin
     body = "plot_shock_decomposition(write_xls, type=aoa) y;\n"
     a, told, old = fd_run(FDBASE * SD * body; dates=q3), fd_run(FDBASE * SD * "options_.initial_date=dates('1990Q3');\n" * body; dates=q3), fd_run(FDBASE * SD * body; dates=q3, rep=true)
-    @test a.ids == ["plot-decomposition-forgets-dates"] && isempty(told.ids) && isequal(fdsheet(a), fdsheet(told))
+    @test other_ids(a) == ["plot-decomposition-forgets-dates"] && isempty(other_ids(told)) && isequal(fdsheet(a), fdsheet(told))
     @test fdsheet(a).axis[1] > 1990 && fdsheet(old).axis[1] < 10 && fdsheet(a).table[2, :] != fdsheet(old).table[2, :]
     for (dates, b, first_) in ((i -> "$(1990 + i ÷ 52)W$(i % 52 + 1)", "write_xls", 1), (q3, "write_xls, plot_init_date=5Y", 5), (q3, "write_xls, type=qoq, plot_init_date=5Q1", 5),
                                (i -> "$(1990 + i ÷ 12)M$(i % 12 + 1)", "write_xls, type=qoq", 1))
         r = fd_run(FDBASE * SD * "plot_shock_decomposition($b) y;\n"; dates=dates)
-        @test fdsheet(r).axis[1] == first_ && isempty(r.ids)
+        @test fdsheet(r).axis[1] == first_ && isempty(other_ids(r))
     end
     r1 = first(split(read(joinpath(FDREF, "r1.mod"), String), "options_.initial_date"))
     r = fd_run(replace(r1, r"datafile=q\b" => "datafile=q") * "plot_shock_decomposition(write_xls, realtime=1) y;\n"; dates=q3)

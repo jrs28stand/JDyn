@@ -361,8 +361,10 @@ function _nl_reduced_form(est::Estimation, theta::AbstractVector, Q::Matrix{Floa
     ghx, ghu = rf.ghx, rf.ghu
     rf.StateVectorMean = rf.constant[mf0]
     if _has_initial_state_block(m)
-        a0 = _fis_state(m, dr_ordering(m.lead_lag_incidence)[2], ys, params, false)[nl.order_var[k2[mf0]]]
-        dynare_bug("initial-state-block-ignored", po.replicate_dynare_bugs) || set_initial_state!(rf, a0)
+        sv, at = dr_ordering(m.lead_lag_incidence)[2], nl.order_var[k2[mf0]]
+        a0, named = _fis_state(m, sv, ys, params, false)[at], _fis_named(m, sv)[at]
+        any(named .& (rf.state_variables_steady_state .+ a0 .!= rf.StateVectorMean)) && !dynare_bug("initial-state-block-ignored", po.replicate_dynare_bugs) &&
+            set_initial_state!(rf, a0, named)
     end
     if po.initialization == 1
         # kalman_transition_matrix(dr, restrict_var_list, restrict_columns); lyapunov_symm
@@ -388,13 +390,13 @@ function _nl_reduced_form(est::Estimation, theta::AbstractVector, Q::Matrix{Floa
 end
 
 """
-The state of period 0 that a filter_initial_state block sets, `a0` in deviations from the steady state (states that the block does not name: zero): the mean of the initial
-distribution in the filters of order 2 and higher. It is that value itself, without the second-order constant that Dynare's filters add to the steady state when there is no
-block; the covariance matrix stays that of `nonlinear_filter_initialization`. (To add the deviation to the second-order mean instead: `rf.constant[rf.mf0] .+ a0`.)
+The state of period 0 that a filter_initial_state block sets, `a0` in deviations from the steady state: the mean of the initial distribution in the filters of order 2 and higher.
+A state that the block names (`named`) has the stated value itself, without the second-order constant that these filters add to the steady state when there is no block; the others
+keep the mean that they have without it (Jacob, 30 December 2026). The covariance matrix stays that of `nonlinear_filter_initialization`.
 """
-function set_initial_state!(rf::NLReducedForm, a0::Vector{Float64})
+function set_initial_state!(rf::NLReducedForm, a0::Vector{Float64}, named::AbstractVector{Bool})
     rf.initial_state = a0
-    rf.StateVectorMean = rf.state_variables_steady_state .+ a0
+    rf.StateVectorMean = ifelse.(named, rf.state_variables_steady_state .+ a0, rf.StateVectorMean)
     rf
 end
 

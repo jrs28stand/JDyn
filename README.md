@@ -2566,7 +2566,7 @@ Where Dynare 7.2 has what looks like a bug, JDyn gives the corrected result by d
 ### `initial-state-block-ignored`: filter_initial_state has no effect in the nonlinear filters, the online sampler, conditional_likelihood and OccBin's inversion filter
 
 - **Dynare 7.2** (estimation/non_linear_dsge_likelihood.m (`StateVectorMean`), estimation/online/online_auxiliary_filter.m, estimation/dsge_conditional_likelihood_1.m, +occbin/IVF_core.m, estimation/dsge_var_likelihood.m): the block is ignored without a message by all filters of order 2 and higher, by the online sampler at any order, by conditional_likelihood and by OccBin's inversion filter: they start as if it were not there. The same with dsge_var.
-- **JDyn by default**: starts from the state that the block sets. It is the mean of the initial distribution, which keeps its covariance matrix; states that the block does not name are at the steady state. The second-order constant that Dynare's filters of order 2 and higher add to the steady state is not added to a stated value. conditional_likelihood and the inversion filter take the state as known exactly. dsge_var with the block is refused: it has no initial state.
+- **JDyn by default**: starts from the state that the block sets. It is the mean of the initial distribution, which keeps its covariance matrix. The second-order constant that the filters of order 2 and higher add to the steady state is not added to a stated value; states that the block does not name keep the mean that they have without it. conditional_likelihood and the inversion filter take the state as known exactly. dsge_var with the block is refused: it has no initial state.
 - **Evidence**: test/test_rulings_30dec_midday.jl: the Kalman filter from the same state in a linear model, for every filter; Octave's numbers, which are the same with and without the block, with replicate_dynare_bugs. Jacob's ruling, 30 December 2026.
 - **Switch**: `replicate_dynare_bugs=true` reproduces Dynare; `false` (the default) corrects it.
 
@@ -2576,6 +2576,30 @@ Where Dynare 7.2 has what looks like a bug, JDyn gives the corrected result by d
 - **Dynare 7.2** (kalman/DsgeSmoother.m, lines 511 to 534 (`k>d+1`; `eehat` in the diffuse periods)): variables that are neither states nor observed and depend on lagged states only have the updated value zero (the steady state) in the first period; with the diffuse filter in all diffuse periods and the one after them. In the diffuse periods the other variables that are neither states nor observed lack the effect of the updated shocks.
 - **JDyn by default**: gives the values that the smoother without smoother_redux has.
 - **Evidence**: test/test_rulings_30dec_midday.jl: Octave's numbers without smoother_redux; Octave's numbers with it under replicate_dynare_bugs. Jacob's ruling, 30 December 2026.
+- **Switch**: `replicate_dynare_bugs=true` reproduces Dynare; `false` (the default) corrects it.
+
+<a id="dynare-bug-aoa-decomposition-first-year-dropped"></a>
+### `aoa-decomposition-first-year-dropped`: plot_shock_decomposition(type=aoa): the first full year is left out
+
+- **Dynare 7.2** (shock_decomposition/plot_shock_decomposition.m, lines 459 to 475 (`t0=t0+4-1`, `plot_init_date=initial_date+t0`)): without plot_init_date the annual figures and spreadsheets start with the second full year of the sample, also for levels: the comment in the code says that they start with the first.
+- **JDyn by default**: starts with the first full year where the values are annual levels: options_.plot_shock_decomp.q2a with plot = 2, and variables that are annual in the model already (no q2a). Growth rates start with the second year, as in Dynare: they need the year before.
+- **Evidence**: test/test_rulings_30dec_afternoon.jl: the smoothed values of the fourth quarters; Octave's years with replicate_dynare_bugs. Jacob's ruling, 30 December 2026.
+- **Switch**: `replicate_dynare_bugs=true` reproduces Dynare; `false` (the default) corrects it.
+
+<a id="dynare-bug-decomposition-spreadsheet-names"></a>
+### `decomposition-spreadsheet-names`: write_xls: the spreadsheets of type=qoq, yoy and aoa have the same name
+
+- **Dynare 7.2** (shock_decomposition/WriteShockDecomp2Excel.m (it looks for `opts_decomp.fig_mode`, which plot_shock_decomposition.m does not set)): the figures of plot_shock_decomposition have the type in their file names, the spreadsheets do not: each type overwrites the file of the one before.
+- **JDyn by default**: puts the type into the name, as in those of the figures: <model>_shock_decomposition_aoa.xlsx.
+- **Evidence**: test/test_rulings_30dec_afternoon.jl: one file for each type; one file with replicate_dynare_bugs. Jacob's ruling, 30 December 2026.
+- **Switch**: `replicate_dynare_bugs=true` reproduces Dynare; `false` (the default) corrects it.
+
+<a id="dynare-bug-occbin-lik-init-4-predicted-twice"></a>
+### `occbin-lik-init-4-predicted-twice`: OccBin with lik_init=4: the first period's covariance matrix is predicted twice
+
+- **Dynare 7.2** (estimation/dsge_likelihood.m (`Pstar` of case 4); kalman/likelihood/missing_observations_kalman_filter.m (`P00 = Pinit`)): lik_init=4 starts from the fixed point of the Kalman filter, the covariance matrix of the prediction for period 1. With first_period_occbin_update = 1 (the default) OccBin's likelihood takes it for that of period 0 and predicts period 1 from it.
+- **JDyn by default**: starts period 0 from the updated covariance matrix of the fixed point, from which the prediction is the fixed point again. Where no constraint binds the likelihood is that of the Kalman filter.
+- **Evidence**: test/test_rulings_30dec_afternoon.jl: the Kalman filter without a binding constraint; with one that binds in period 1, the likelihood after 300 periods at the steady state; Octave's numbers with replicate_dynare_bugs. Jacob's ruling, 30 December 2026.
 - **Switch**: `replicate_dynare_bugs=true` reproduces Dynare; `false` (the default) corrects it.
 
 ### Where Dynare 7.2 stops and JDyn runs

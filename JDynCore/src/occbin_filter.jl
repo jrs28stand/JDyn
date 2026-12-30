@@ -1594,7 +1594,7 @@ function _pkf_forward(ctx::_PKFContext, Y::AbstractMatrix, a::AbstractVector, P:
     # options_.likelihood_base_value (rejection_objective_function.m): an upper bound of the likelihood, updated with each period's term, stops the
     # filter once it falls below the base value
     likUB = base_value === nothing ? nothing :
-            _max_data_density(ctx, start === nothing ? P : start[2], data_index, fpou, lik_init, Harvey_scale_factor, riccati_tol, no_more_missing; replicate)
+            _max_data_density(ctx, start === nothing || lik_init == 4 ? P : start[2], data_index, fpou, lik_init, Harvey_scale_factor, riccati_tol, no_more_missing; replicate)
     for t in d+1:last
         _set_period!(ctx, t)
         if likUB !== nothing && t > 1

@@ -113,7 +113,7 @@ drawn(ws, vars; kw...) = warned(() -> NB.shock_decomposition_plot_data(ws, vars;
           "options_.plot_shock_decomp.q2a.aux.GYTREND0=0;\noptions_.plot_shock_decomp.q2a.type=7;\noptions_.plot_shock_decomp.q2a.plot=2;\n"
     text = qhead("r0") * QD * QN * aux * "plot_shock_decomposition(type=aoa) y;\n"
     ws, ids, _ = nrun(text; files=QDATA)
-    @test ids == ["q2a-aux-without-realtime-stops"]
+    @test ids == ["q2a-aux-without-realtime-stops", "aoa-decomposition-first-year-dropped"]
     D = drawn(ws, ["y"])
     z, ss = ws.oo_.shock_decomposition, vec(ws.oo_.steady_state)
     iy, ip = ws.model.ie["y"], ws.model.ie["p"]

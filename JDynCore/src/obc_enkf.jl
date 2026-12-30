@@ -366,6 +366,11 @@ function _sf_pruned!(y1, y2, ghx, ghu, ghxx, ghxu, ghuu, cst2, x1, x2, U, kxx, k
     nothing
 end
 
+"filter_initial_state: the state of period 0 (`dev`: deviations from the steady state, all variables in declaration order, zero where the block does not name them) and which it names."
+struct _StatedStart
+    dev::Vector{Float64}
+    named::BitVector
+end
 """
 The pruned second-order rule of a model without constraints. Carried rows: `y1`, `y2` and `total = y1 + y2`, all in
 declaration order, deviations from the deterministic steady state.
@@ -382,17 +387,17 @@ struct SecondOrderTransition <: _SFTransition
     obs_rows::Vector{Int}
     P0s::Matrix{Float64}
     burnin::Int
-    start::Union{Nothing,Vector{Float64}}     # filter_initial_state: the state of period 0 (deviations, all variables in declaration order)
+    start::Union{Nothing,_StatedStart}     # filter_initial_state: the state of period 0 (deviations, all variables in declaration order)
 end
 SecondOrderTransition(args::Vararg{Any,11}) = SecondOrderTransition(args..., nothing)
 """
-The members before the sample moved to a stated state `a0` of period 0 (filter_initial_state; states that the block does not name: zero, the steady state): the mean of the
-first-order part becomes `a0`, that of the second-order part, `m2`, becomes zero, so that the members lie around the stated value itself. Their spread stays as it is.
+The members before the sample moved to a stated state of period 0: the mean of the first-order part becomes the stated value, and for the states that the block names that of the
+second-order part, `m2`, becomes zero, so that the members lie around the stated value itself. The other states keep their mean. The spread stays as it is.
 """
 _sf_move_start!(y1, y2, ::Nothing, m2) = nothing
-function _sf_move_start!(y1, y2, a0::Vector{Float64}, m2)
-    y1 .+= a0
-    y2 === nothing || (y2 .-= m2)
+function _sf_move_start!(y1, y2, a0::_StatedStart, m2)
+    y1 .+= a0.dev
+    y2 === nothing || (y2 .-= m2 .* a0.named)
     nothing
 end
 "The mean of the second-order part under the unconditional distribution."
@@ -582,7 +587,7 @@ mutable struct NewsTransition{H} <: _SFTransition
     initial_scale::Float64       # standard deviations of the starting distribution, relative to the unconditional one (`sf_initial`)
     rules::Any                   # `_NewsRules` (obc_lean.jl): the solver's inputs from the totals before the news shocks
     lean::Vector{Any}            # `_LeanWork` of every worker
-    start::Union{Nothing,Vector{Float64}}   # filter_initial_state: the state of period 0 (deviations, all variables)
+    start::Union{Nothing,_StatedStart}   # filter_initial_state: the state of period 0 (deviations, all variables)
 end
 "`c + G v` for every column of `y` (y1 + y2), `x1` (first-order states) and `o` (P o(-1))."
 function _sf_map(mp::_SFMap, y, x1, o)
@@ -598,7 +603,7 @@ function _sf_map(mp::_SFMap, y, x1, o)
     end
     mul!(Q, mp.G, V, 1.0, 1.0)
 end
-function NewsTransition(h; burnin::Int=200, obc_burnin::Int=0, initial_scale::Real=1.0, start::Union{Nothing,Vector{Float64}}=nothing)
+function NewsTransition(h; burnin::Int=200, obc_burnin::Int=0, initial_scale::Real=1.0, start::Union{Nothing,_StatedStart}=nothing)
     P0 = isempty(h.sv) ? zeros(0, 0) : _obc_lyapunov(h.ghxs, h.SigS)
     mp = _SFMap(h)
     rules = _sf_lean_on() ? _lean_reduce(_news_rules(h, mp, P0)) : _NO_RULES
@@ -849,7 +854,7 @@ struct OccbinTransition <: _SFTransition
     obc_burnin::Int
     initial_scale::Float64
     last_error::Base.RefValue{String}
-    start::Union{Nothing,Vector{Float64}}
+    start::Union{Nothing,_StatedStart}
 end
 OccbinTransition(ob::Occbin, sim::Dict{Symbol,Any}, P0::AbstractMatrix, Sigma, state_var; burnin::Int=0, initial_scale::Real=1.0, start=nothing) =
     OccbinTransition(ob, sim, _sf_start_root(P0[state_var, state_var]), Matrix{Float64}(Sigma), collect(Int, state_var), burnin, Float64(initial_scale), Ref(""), start)
