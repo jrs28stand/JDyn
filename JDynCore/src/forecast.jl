@@ -759,7 +759,10 @@ function forecast!(ws::DynareWorkspace, var_list=String[]; draws=nothing, me_dra
         dr["ys"] = copy(dr["ys"]); dr["ys"][k] = _mlog.(dr["ys"][k])
     end
     order = _optb(ws, "linear", false) ? 1 : _opti(ws, "order", 2)
-    order > 1 && dr["order"] == 1 && _hessian_eq_zero_dynare(m) && (order = 1)          # equations that are linear: stoch_simul has solved at order 1
+    if order > 1 && dr["order"] == 1 && _hessian_eq_zero_dynare(m)                       # equations that are linear: stoch_simul has solved at order 1
+        _model_replicate_bugs(m) && throw(ModelError("structure has no member 'ghs2' (Dynare 7.2 stops: `forecast` after stoch_simul(order=2) of a model whose equations are linear)"))
+        order = 1
+    end
     order <= dr["order"] || throw(ModelError("forecast: options_.order=$order but oo_.dr holds a decision rule of order $(dr["order"])"))
     ml = Int(get(ws.M_, "maximum_lag", 1.0))
     ml <= 1 || throw(ModelError("forecast: maximum_lag = $ml is not supported"))

@@ -451,6 +451,15 @@ end
     text = replace(text, "order=2" => "order=3", "stderr 0.02" => "stderr 0.05", "gam = 2" => "gam = 8")
     write(joinpath(EXDIR, "m3.mod"), text)
     m = quietly(() -> J.load(joinpath(EXDIR, "m3.mod"); output="third"))
+    # pydyn's numbers are those of Dynare's k-order library. The Euler equation has coefficients of 1e-5, so solutions that satisfy the equations to 2e-15 are 1e-8 (library) and
+    # 2e-7 (matrix products) away from the exact one: the filters are compared with the library's solution, the two solutions with each other
+    ds = map((true, false)) do products
+        J._PRODUCTS[] = products
+        try J.k_order(m; order=3) finally J._PRODUCTS[] = true end
+    end
+    for f in ("ghx", "ghu", "ghxx", "ghuu", "ghs2", "ghxxx", "ghuuu"); @test maximum(abs, ds[1][f] .- ds[2][f]) < 2e-6 * max(1, maximum(abs, ds[2][f])); end
+    J._PRODUCTS[] = false
+    try
     for (name, N, kw, ref) in [("nlkf", 1, (;), 13.493169589166992), ("sis", 2000, (;), 9.823280937956369),
                                ("apf", 2000, (;), 12.725101581998796), ("cpf", 300, (;), 14.44619592168745),
                                ("cpf", 300, (; cpf_weights="murrayjonesparslow"), 14.25280211239501), ("gf", 1000, (;), 21.147479877365758),
@@ -459,6 +468,9 @@ end
         LIK = quietly(() -> J.nonlinear_filter_likelihood(est, est.x0))[1]
         track!("order 3 estimation path vs pydyn (relative): $name", abs(-LIK - ref) / abs(ref))
         @test -LIK ≈ ref rtol = 1e-7
+    end
+    finally
+        J._PRODUCTS[] = true
     end
 end
 
