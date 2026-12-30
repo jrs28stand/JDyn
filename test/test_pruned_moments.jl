@@ -70,6 +70,27 @@ end
     end
 end
 
+@testset "parameter derivatives: tensor equations against the stacked system (order $order, $nx states)" for (order, nx) in ((2, 1), (2, 4), (2, 7), (3, 1), (3, 2), (3, 4))
+    R, g = prules(nx, 2, nx + 20); n, obs = nx + 3, 2:nx+3
+    names = filter(k -> order == 3 || !(k in ("ghxxx", "ghxxu", "ghxuu", "ghuuu", "ghxss", "ghuss")), collect(keys(g)))
+    # parameter 1 moves the covariance matrix of the shocks, 2 and 3 the rules in random directions
+    dirs = [prules(nx, 2, seed)[2] for seed in (31, 32)]
+    derivs = Dict{Symbol,Any}(Symbol("d", k) => cat(zeros(n, length(g[k]) ÷ n), (0.1 .* reshape(d[k], n, :) for d in dirs)...; dims=3) for k in names)
+    merge!(derivs, Dict{Symbol,Any}(:dSigma_e => cat([0.3 0.05; 0.05 0.0], zeros(2, 2), zeros(2, 2); dims=3), :dYssfull => randn(Xoshiro(1), n, 3), :n_shock_params => 1))
+    dr = merge(g, Dict{String,Any}("ys" => R.ys, "order_var" => R.order_var))
+    go(big, system) = quiet_() do
+        PC._PM_BIG[] = big; from = copy(PC._PM_FROM_STATES); PC._PM_FROM_STATES .= 1
+        try PC.pruned_system(dr, PQ, 1:nx, obs, order, 3, PC._pruned_options(); derivs=derivs, system=system, white=true)
+        finally; PC._PM_BIG[] = false; PC._PM_FROM_STATES .= from; end
+    end
+    a, b = go(false, true), go(true, true)
+    @test issubset(keys(b), keys(a)) && !haskey(go(false, false), :A)
+    for k in (:E_y, :Var_y, :dE_y, :dVar_y, :A, :B, :C, :D, :Varinov, :dA, :dB, :dC, :dD, :dVarinov, :c, :d)
+        @test maximum(abs, a[k] .- b[k]) <= 1e-12 * maximum(abs, b[k])
+    end
+    for i in 1:3, k in (:Var_yi, :dVar_yi); @test maximum(abs, a[k][i] .- b[k][i]) <= 1e-12 * maximum(abs, b[k][i]); end
+end
+
 """
 The exact covariances of a model whose states forget everything after a few periods (`hx` nilpotent, one shock): all variables are polynomials in the shocks of the last
 periods, at most of degree 6 in each for a product of two variables, so that four Gauss-Hermite points for each shock integrate them without error.

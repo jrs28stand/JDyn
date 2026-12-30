@@ -17,6 +17,16 @@ const LOG2PI = log(2 * pi)
 # steady-state gain (Dynare's get_Qvec_heteroskedastic_filter.m)
 _qq(QQ::AbstractMatrix, t) = QQ
 _qq(QQ::AbstractArray{<:Any,3}, t) = @view QQ[:, :, t+1]
+"A covariance matrix for each period (heteroskedastic_filter), of which there are few different ones: period `k` has `mats[at[k]]`. A three-dimensional array to all other code."
+struct _QQPath <: AbstractArray{Float64,3}
+    mats::Vector{Matrix{Float64}}
+    at::Vector{Int}
+end
+Base.size(p::_QQPath) = (size(p.mats[1])..., length(p.at))
+Base.@propagate_inbounds Base.getindex(p::_QQPath, i::Int, j::Int, k::Int) = p.mats[p.at[k]][i, j]
+Base.getindex(p::_QQPath, ::Colon, ::Colon, k::Int) = copy(p.mats[p.at[k]])
+Base.getindex(p::_QQPath, ::Colon, ::Colon, r::AbstractUnitRange{Int}) = _QQPath(p.mats, p.at[r])
+_qq(QQ::_QQPath, t) = QQ.mats[QQ.at[t+1]]
 
 _norm1(A) = isempty(A) ? 0.0 : maximum(sum(abs, A; dims=1))
 
@@ -309,12 +319,19 @@ function _smul!(C::Matrix{Float64}, A::Matrix{Float64}, B::Matrix{Float64}, m::I
     C
 end
 
+"The upper triangle of the symmetric part of `Q`, its variables in the order `perm`."
+function _symmetric_padded(Q::Matrix{Float64}, perm::Vector{Int})
+    Q0 = _padded(Q)
+    @inbounds for j in eachindex(perm), i in 1:j; Q0[i, j] = 0.5 * (Q[perm[i], perm[j]] + Q[perm[j], perm[i]]); end
+    Q0
+end
+
 """
 The recursion of `kalman_filter` in default arithmetic, without allocations per period. A column of `T` that is zero (an observed variable that
 is no state) takes part in no product, so the update runs over the other columns only: `T (P - K P[z,:]) T' = Ts (P - W'W)[s,s] Ts'`.
 Returns `nothing` when a forecast-error covariance fails the Cholesky or conditioning test.
 """
-function _kalman_filter_work(Y::Matrix{Float64}, a::Vector{Float64}, P::Matrix{Float64}, T::Matrix{Float64}, QQ::Matrix{Float64}, H::Matrix{Float64},
+function _kalman_filter_work(Y::Matrix{Float64}, a::Vector{Float64}, P::Matrix{Float64}, T::Matrix{Float64}, QQ::Union{Matrix{Float64},_QQPath}, H::Matrix{Float64},
                              z::Vector{Int}, kalman_tol::Float64, riccati_tol::Float64, presample::Int, diffuse_periods::Int, data_index, no_more_missing::Int)
     pp, smpl = size(Y)
     mm = size(T, 1)
@@ -328,8 +345,9 @@ function _kalman_filter_work(Y::Matrix{Float64}, a::Vector{Float64}, P::Matrix{F
     for j in 1:pp; E[j, j] = 1.0; end
     Pz, W, K, oldK = (_padded(mm, pp) for _ in 1:4)
     X, Y1 = _padded(ns, ns), _padded(mm, ns)
-    Q0 = _padded(QQ)
-    @inbounds for j in 1:mm, i in 1:j; Q0[i, j] = 0.5 * (QQ[perm[i], perm[j]] + QQ[perm[j], perm[i]]); end
+    constant = QQ isa Matrix{Float64}
+    Q0s = [_symmetric_padded(Q, perm) for Q in (constant ? [QQ] : QQ.mats)]
+    at = constant ? Int[] : QQ.at
     v, as, ac = zeros(pp), zeros(_pad8(ns)), zeros(_pad8(mm))
     lik = zeros(smpl)
     all_obs = collect(1:pp)
@@ -383,10 +401,10 @@ function _kalman_filter_work(Y::Matrix{Float64}, a::Vector{Float64}, P::Matrix{F
         _mirror!(X, ns)
         fill!(Y1, 0.0)
         _tmul!(Y1, Ts, X, mm, ns, ns, 1.0, false, false)
-        copyto!(P, Q0)
+        copyto!(P, constant ? Q0s[1] : Q0s[at[t+1]])
         _tmul!(P, Y1, Ts, mm, ns, mm, 1.0, true, true)
         _tmulv!(ac, Ts, as, ns)
-        if p > 0 && (data_index === nothing || t >= no_more_missing)
+        if constant && p > 0 && (data_index === nothing || t >= no_more_missing)
             if nK == p
                 mx = 0.0
                 for j in 1:p, i in 1:mm
@@ -433,8 +451,8 @@ after the presample (Inf if singular) and the per-period values (halved, as Dyna
 function kalman_filter(Y::AbstractMatrix, a::AbstractVector, P::AbstractMatrix, T::AbstractMatrix, QQ::AbstractArray,
                        H::AbstractMatrix, z::AbstractVector{<:Integer}; kalman_tol=1e-10, riccati_tol=1e-6, presample=0,
                        rescale=false, diffuse_periods=0, data_index=nothing, no_more_missing=1, zflag::Bool=false)
-    if !octave_exact() && QQ isa AbstractMatrix && size(Y, 1) > 0 && !rescale
-        r = _kalman_filter_work(Matrix{Float64}(Y), Vector{Float64}(a), Matrix{Float64}(P), Matrix{Float64}(T), Matrix{Float64}(QQ), Matrix{Float64}(H),
+    if !octave_exact() && (QQ isa AbstractMatrix || QQ isa _QQPath) && size(Y, 1) > 0 && !rescale
+        r = _kalman_filter_work(Matrix{Float64}(Y), Vector{Float64}(a), Matrix{Float64}(P), Matrix{Float64}(T), QQ isa _QQPath ? QQ : Matrix{Float64}(QQ), Matrix{Float64}(H),
                                 Vector{Int}(z), Float64(kalman_tol), Float64(riccati_tol), Int(presample), Int(diffuse_periods), data_index, Int(no_more_missing))
         r === nothing || return r                          # nothing: an F that is not positive definite or nearly singular: Dynare's own steps below
     end

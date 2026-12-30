@@ -63,7 +63,7 @@ function _id_pruned_higher_order(dr, Sigma, indy, nlags, useautocorr, nstatic, n
     if derivs !== nothing
         derivs = merge(derivs, Dict{Symbol,Any}(:dYssfull => hcat(zeros(size(derivs[:dYss], 1), nsc), derivs[:dYss]), :n_shock_params => nsc))
     end
-    r = pruned_system(dr, Sigma, indx, indy, order, nlags, _pruned_options(); derivs=derivs, replicate=replicate, system=true, white=white)
+    r = pruned_system(dr, Sigma, indx, indy, order, nlags, _pruned_options(); derivs=derivs, replicate=replicate, system=spectrum, white=white)
     ny = length(indy)
     r[:indx], r[:indy] = collect(indx), indy
     r[:Var_yi] = nlags > 0 ? cat(r[:Var_yi]...; dims=3) : zeros(ny, ny, 0)

@@ -41,7 +41,7 @@ function _id_svd(M; full=false)
 end
 
 "Octave's `svd(X)` with one output."
-_id_svdvals(M) = octave_exact() ? osvdvals(Matrix{Float64}(M)) : _id_svd(M).S
+_id_svdvals(M) = octave_exact() ? osvdvals(Matrix{Float64}(M)) : LinearAlgebra.LAPACK.gesvd!('N', 'N', Matrix{Float64}(M))[2]
 
 "Octave's `rank(X, tol)`: singular values above `tol` (default `max(size) eps(max sv)`)."
 function _id_rank(X::AbstractMatrix, tol=nothing)
@@ -81,6 +81,60 @@ function _id_cosn(H::AbstractMatrix)
     end
     yhat = size(X, 2) > 0 ? X * b : zeros(length(y))
     _id_rank(reshape(yhat, :, 1)) > 0 ? abs(sum(y .* yhat) / sqrt(sum(abs2, y) * sum(abs2, yhat))) : 0.0
+end
+
+"Off: a least-squares problem for each multiple cosine in the default mode too (tests)."
+const _ID_QUICK = Ref(true)
+"A matrix with the inner products of the columns of `J`, with no more rows than columns (the triangular factor of its QR decomposition)."
+_id_row_compressed(J::Matrix{Float64}) = octave_exact() || size(J, 1) <= size(J, 2) || !all(isfinite, J) ? J : Matrix{Float64}(qr!(copy(J)).R)
+
+"`_id_cosines` answers for a least-squares problem only if its condition number is surely below this; the others go to LAPACK's dgelsd one by one."
+const _ID_COS_COND = 1e8
+"""
+The two families of multiple cosines of checks.m from two QR decompositions (default mode; after pydyn): `(one, pair)` with `one[i]` that of column `i` of `X` with the span of the other
+columns and `rest`, and `pair[i, j]` that of column `i` with the span of column `j` and `rest`. NaN where the problem may be badly conditioned: what LAPACK's cut-off and rounding do there
+is Dynare's answer, so `_id_cosn` has to give it.
+"""
+function _id_cosines(X::Matrix{Float64}, rest::Matrix{Float64})
+    m, p, q = size(X, 1), size(X, 2), size(rest, 2)
+    one_, pair = fill(NaN, p), fill(NaN, p, p)
+    (all(isfinite, X) && all(isfinite, rest) && m > q) || return one_, pair
+    nrm = Float64[norm(view(X, :, j)) for j in 1:p]
+    n1 = s1 = 0.0
+    t, W, Z, inv1 = ones(p), zeros(0, p), X, zeros(0, 0)
+    if q > 0
+        F = qr(rest)
+        Y = lmul!(F.Q', copy(X))
+        W, Z = Y[1:q, :], Y[q+1:end, :]
+        all(j -> F.factors[j, j] != 0, 1:q) || return one_, pair
+        inv1 = Matrix(inv(UpperTriangular(F.R)))
+        n1, s1 = sum(abs2, inv1), sum(abs2, rest)                     # squared Frobenius norms: of the inverse, of the matrix
+        t = vec(sum(abs2, inv1 * W; dims=1)) .+ 1
+    end
+    w2 = vec(sum(abs2, W; dims=1))
+    limit = _ID_COS_COND^2
+    zz = Z' * Z
+    # the inverse of the triangular factor [R1 w; 0 z] is [inv(R1), -inv(R1) w/z; 0, 1/z]
+    for j in 1:p
+        z2 = zz[j, j]
+        for i in 1:p; (n1 + t[j] / z2) * (s1 + nrm[j]^2) < limit && (pair[i, j] = sqrt(w2[i] + zz[i, j]^2 / z2) / nrm[i]); end
+    end
+    if p == 1
+        q > 0 && n1 * s1 < limit && (one_[1] = sqrt(w2[1]) / nrm[1])
+        return one_, pair
+    end
+    m - q >= p || return one_, pair
+    R2 = UpperTriangular(qr(Z).R)
+    all(j -> R2[j, j] != 0, 1:p) || return one_, pair
+    inv2 = Matrix(inv(R2))
+    n2 = sum(abs2, inv2) + (q > 0 ? sum(abs2, inv1 * (W * inv2)) : 0.0)
+    if (n1 + n2) * (s1 + sum(abs2, nrm)) < limit
+        G = inv2 * inv2'
+        B = -G ./ diag(G)'                                             # the coefficients on the other columns
+        for j in 1:p; B[j, j] = 0.0; end
+        one_ .= sqrt.(w2 .+ vec(sum(abs2, R2 * B; dims=1))) ./ nrm
+    end
+    one_, pair
 end
 
 """
@@ -251,7 +305,9 @@ Pco, jweak, jweak_pair (Dynare's names).
 function _id_checks(X0::AbstractMatrix, test_flag::Int, tol_rank, tol_sv, param_nbr=nothing; stack=nothing)
     X = Matrix{Float64}(X0)
     isempty(X) && return _id_empty_checks()
-    (tol_rank === nothing || tol_rank isa AbstractString) && (tol_rank = maximum(size(X)) * eps(maximum(_id_svdvals(X))))
+    quickly = !octave_exact() && _ID_QUICK[]
+    sv = quickly ? _id_svdvals(X) : Float64[]                    # the condition number and the rank come from one decomposition, the vectors only where they are read
+    (tol_rank === nothing || tol_rank isa AbstractString) && (tol_rank = maximum(size(X)) * eps(maximum(quickly ? sv : _id_svdvals(X))))
     tol_sv === nothing && (tol_sv = 1e-3)
     param_nbr === nothing && (param_nbr = size(X, 2))
     indno = Vector{Vector{Float64}}([zeros(param_nbr)])
@@ -269,12 +325,13 @@ function _id_checks(X0::AbstractMatrix, test_flag::Int, tol_rank, tol_sv, param_
     M = nrest == 0 ? Xn : hcat(Xn, Xrest)
     # stack = (K, tolerance): the rank and the null space come from K, the collinearity from the Gram matrix X
     vectors() = stack === nothing ? svdV(M) : svdV(stack[1][:, ind1])
-    ranking() = stack === nothing ? _id_rank(X, tol_rank) : _id_rank(stack...)
-    ee1 = vectors()
-    condX = _id_cond(M)
+    ranking() = stack !== nothing ? _id_rank(stack...) : quickly ? Int(count(>(tol_rank), sv)) : _id_rank(X, tol_rank)
+    ee1 = quickly ? nothing : vectors()
+    condX = quickly && size(M) == size(X) ? (sv[end] > 0 ? sv[1] / sv[end] : Inf) : _id_cond(M)
     rankX = ranking()
     icheck = false
     if param_nbr > 0 && rankX < rankrequired
+        ee1 === nothing && (ee1 = vectors())
         ind11 = ones(length(ind1))
         for j in rankX+1:size(M, 2)
             if count(>(tol_sv), abs.(ee1[:, j])) == 1
@@ -294,6 +351,7 @@ function _id_checks(X0::AbstractMatrix, test_flag::Int, tol_rank, tol_sv, param_
     end
     ind0 = zeros(param_nbr)
     ind0[ind1] .= 1
+    quick = quickly && !(test_flag in (0, 3)) && size(Xn, 2) > 1 ? _id_cosines(Matrix{Float64}(nrest == 0 ? _id_row_compressed(Xn) : Xn), Matrix{Float64}(Xrest)) : nothing
     if test_flag == 0 || test_flag == 3
         Mco = test_flag == 3 ? fill(NaN, param_nbr) : zeros(isempty(ind1) ? 0 : maximum(ind1))
         Xs = X[ind1, ind1]
@@ -308,6 +366,7 @@ function _id_checks(X0::AbstractMatrix, test_flag::Int, tol_rank, tol_sv, param_
         Mco = fill(NaN, param_nbr)
         nc = size(Xn, 2)
         for ii in 1:nc
+            quick === nothing || isnan(quick[1][ii]) || (Mco[ind1[ii]] = quick[1][ii]; continue)
             others = [k for k in 1:nc if k != ii]
             Mco[ind1[ii]] = _id_cosn(nrest == 0 ? hcat(Xn[:, [ii]], Xn[:, others]) : hcat(Xn[:, [ii]], Xn[:, others], Xrest))
         end
@@ -316,6 +375,7 @@ function _id_checks(X0::AbstractMatrix, test_flag::Int, tol_rank, tol_sv, param_
     nn = filter(!isnan, 1 .- Mco)
     low = isempty(nn) ? Inf : minimum(nn)
     if param_nbr > 0 && (rankX < rankrequired || low < tol_rank)
+        ee1 === nothing && (ee1 = vectors())
         if length(ind1) < param_nbr
             ixno += 1
             sind = Set(ind1)
@@ -342,7 +402,7 @@ function _id_checks(X0::AbstractMatrix, test_flag::Int, tol_rank, tol_sv, param_
         for ii in 1:nc
             Pco[ind1[ii], ind1[ii]] = 1
             for jj in ii+1:nc
-                v = _id_cosn(nrest == 0 ? hcat(Xn[:, [ii]], Xn[:, [jj]]) : hcat(Xn[:, [ii]], Xn[:, [jj]], Xrest))
+                v = quick !== nothing && !isnan(quick[2][ii, jj]) ? quick[2][ii, jj] : _id_cosn(nrest == 0 ? hcat(Xn[:, [ii]], Xn[:, [jj]]) : hcat(Xn[:, [ii]], Xn[:, [jj]], Xrest))
                 Pco[ind1[ii], ind1[jj]] = v
                 Pco[ind1[jj], ind1[ii]] = v
             end
@@ -1224,7 +1284,7 @@ function _id_get_jacobians(m::Model, ghx, ghu, ys, pp, Sigma, derivs, indvobs, n
     else
         r[:MOMENTS], r[:dMOMENTS] = zeros(0), zeros(0, totparam)
     end
-    A, B, C, D = pr[:A], pr[:B], pr[:C], pr[:D]
+    A, B, C, D = (get(pr, k, zeros(0, 0)) for k in (:A, :B, :C, :D))        # orders 2 and 3: only for the spectrum
     stack = mode in (0, 1) ? _IdSpectrumStack(totparam, grid_nbr ÷ 2 + 1) : nothing          # numerical derivatives: their own errors are larger
     if opts["no_identification_spectrum"] == 0 && mode == -1
         nf = grid_nbr ÷ 2 + 1
@@ -2249,16 +2309,57 @@ function _id_combinations(v::AbstractVector, k::Int)
     out
 end
 
+"""
+The multiple cosines of column `ii` with the columns of each group, from the inner products `G` of the columns scaled to length one: good to about 1e-9, NaN where the columns of the
+group are close to dependent.
+"""
+function _id_group_cosines(G::Matrix{Float64}, ii::Int, combos)
+    out = fill(NaN, length(combos))
+    isempty(combos) && return out
+    n = length(first(combos))
+    L, x = zeros(n, n), zeros(n)
+    for (c, g) in enumerate(combos)
+        s2, ok = 0.0, true
+        @inbounds for j in 1:n                                    # Cholesky factor of the group's inner products, and the forward solution
+            d = G[g[j], g[j]]
+            for k in 1:j-1; d -= L[j, k]^2; end
+            (ok = d > 1e-6) || break
+            d = sqrt(d); L[j, j] = d
+            for i in j+1:n
+                t = G[g[i], g[j]]
+                for k in 1:j-1; t -= L[i, k] * L[j, k]; end
+                L[i, j] = t / d
+            end
+            t = G[g[j], ii]
+            for k in 1:j-1; t -= L[j, k] * x[k]; end
+            x[j] = t / d
+            s2 += x[j]^2
+        end
+        ok && (out[c] = sqrt(s2))
+    end
+    out
+end
+
 "`identification.bruteforce`: for each parameter the group of up to `max_dim_cova_group` others whose columns best reproduce its column."
 function _id_bruteforce(J, max_dim_cova_group, tol_deriv)
     tot = size(J, 2)
     cosnJ = zeros(tot, max_dim_cova_group)
     pars = Matrix{Any}(undef, tot, max_dim_cova_group)
     fill!(pars, zeros(0, 0))
+    G = nothing
+    if !octave_exact() && _ID_QUICK[] && all(isfinite, J)
+        U = J ./ [(x = norm(view(J, :, j)); x > 0 ? x : NaN) for j in 1:tot]'
+        G = Matrix{Float64}(U' * U)
+    end
     for ll in 1:max_dim_cova_group
         for ii in 1:tot
             tmp = [k for k in 1:tot if k != ii]
             combos = _id_combinations(tmp, ll)
+            if G !== nothing && length(combos) > 1               # the groups that can be the largest are then evaluated as Dynare does: rounding decides between equal ones
+                c1 = _id_group_cosines(G, ii, combos)
+                top = maximum(x -> isnan(x) ? -Inf : x, c1)
+                isfinite(top) && (combos = [g for (g, x) in zip(combos, c1) if !(x < top - 1e-6)])
+            end
             c2 = [_id_cosn(hcat(J[:, [ii]], J[:, cm])) for cm in combos]
             cosnJ[ii, ll] = maximum(c2)
             if cosnJ[ii, ll] > tol_deriv

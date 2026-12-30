@@ -18,6 +18,7 @@ const _korder_path = Ref{String}("")
 const _korder_lock = ReentrantLock()      # the C++ library keeps process-wide state
 const _KORDER_CACHE = Tuple{UInt64,Any,Dict{String,Any}}[]       # (hash, inputs, result) of the last solves
 const _KORDER_CACHE_MAX = 8
+const _KORDER_CACHE_BYTES = 64 * 2^20        # (order 3 of a model with 120 variables has 40 MB of tensors)
 
 "Default location of the library: `deps/korder/libjdyn_korder.so` in the package folder."
 default_korder_library() = joinpath(dirname(@__DIR__), "deps", "korder", "libjdyn_korder." * Libdl.dlext)
@@ -275,8 +276,12 @@ function k_order(m::Model; order=nothing, ys=nothing, params=nothing, pruning=no
         res["ys"] = ys; res["order_var"] = order_var; res["state_var"] = state_var; res["params"] = copy(params); res["_counts"] = cnt
         return res
     end
+    bytes(d) = sum(v -> v isa Array{Float64} ? sizeof(v) : 0, values(d); init=0)
     keep(res) = lock(_korder_lock) do
-        length(_KORDER_CACHE) >= _KORDER_CACHE_MAX && popfirst!(_KORDER_CACHE)
+        size_ = bytes(res)
+        while !isempty(_KORDER_CACHE) && (length(_KORDER_CACHE) >= _KORDER_CACHE_MAX || size_ + sum(c -> bytes(c[3]), _KORDER_CACHE) > _KORDER_CACHE_BYTES)
+            popfirst!(_KORDER_CACHE)
+        end
         push!(_KORDER_CACHE, (chash, deepcopy(ckey), Dict{String,Any}(k => (v isa AbstractArray ? copy(v) : v) for (k, v) in res)))
     end
     if products

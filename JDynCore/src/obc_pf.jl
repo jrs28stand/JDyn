@@ -1647,7 +1647,7 @@ through the stretch, from the same particles; the period in which the stretch en
 second run where the total does not need it: within a stretch `lik`, `filtered` and `binding_share` are then `NaN` (`lumped` lists the stretches). `check`: warnings
 about unreliable results. `Qs`: the shocks' covariance matrix of every period (heteroskedastic_filter). The shocks are drawn and weighted with that of their period, which
 also enters the search, the start and the look-ahead; `Sigma_e` is then that of the time before the sample.
-`means = false`: only the state variables are carried (obc_pf_lean.jl, several times faster; not with `Qs`); `filtered` is found by a second run when it is read.
+`means = false`: only the state variables are carried (obc_pf_lean.jl, several times faster); `filtered` is found by a second run when it is read.
 """
 function obc_particle_filter(trans::NewsTransition, Y::AbstractMatrix, H::AbstractMatrix, Sigma_e::AbstractMatrix; particles::Integer=1000,
                              seed::Integer=0, presample::Integer=0, obs_rows, defensive::Real=0.05, blind::Real=0.05, dof::Real=8.0,
@@ -1675,14 +1675,14 @@ function obc_particle_filter(trans::NewsTransition, Y::AbstractMatrix, H::Abstra
                 Int(iterations), nt, d, works, Dict{Vector{Int},Tuple{_OpfModel{typeof(h)},_OpfParticles}}(), Dict{Vector{Int},_OpfModel{typeof(h)}}(),
                 Dict{Int,_OpfParticles}(), zeros(2, N), zeros(k, 2, N), zeros(k, k, 2, N))
     psi = look_ahead && guided_start ? _ahead(trans, c.Y, c.H, c.rows; Qs=Qs) : nothing
-    lean = !means && Qs === nothing && _pf_lean(trans, k)                  # (the fast code has one basis of the shocks for all periods)
+    lean = !means && _pf_lean(trans, k)
     run = lean ? _PfRun(c) : c
     res = _opf_blank(run)
     psi === nothing ? _opf_plain!(res, run, guided_start, Int(presample)) : _opf_led!(res, run, psi, guided_start, Int(presample), periods)
     if lean
         setfield!(res, :later, () -> begin
             full = obc_particle_filter(trans, Y, H, Sigma_e; particles=N, seed=seed, presample=presample, obs_rows=obs_rows, defensive=defensive, blind=blind, dof=dof, scale=scale,
-                                       iterations=iterations, threads=threads, draws=d, guided_start=guided_start, look_ahead=look_ahead, periods=periods, check=false)
+                                       iterations=iterations, threads=threads, draws=d, guided_start=guided_start, look_ahead=look_ahead, periods=periods, check=false, Qs=Qs)
             _opf_hide!(full)
             full
         end)

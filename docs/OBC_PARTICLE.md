@@ -48,8 +48,8 @@ Keywords take precedence over `occbin=Dict(...)` entries, which take precedence 
 Missing data are `NaN`: only observed rows are used, and an empty period adds nothing to the likelihood.
 
 `heteroskedastic_filter`: each period's shocks have the variances that `heteroskedastic_shocks` sets, also in the search, the start and the look-ahead. The decision rules and the
-distribution of the state before the sample keep the ordinary ones. Such runs use the filter's general code, which is several times slower than the fast one; the ensemble filter's
-fast code takes the option.
+distribution of the state before the sample keep the ordinary ones. The fast code takes the option, with one set of rules for each different
+covariance matrix.
 
 **Refused, with an error:** more than one constraint, no measurement error on an observed series, cubature, order 3,
 OccBin's own solver, `obc_linearisation`, estimated initial states, `lik_init` other than 1, and the smoother (use

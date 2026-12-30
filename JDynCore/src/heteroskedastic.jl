@@ -82,6 +82,10 @@ function heteroskedastic_qvec(Q::AbstractMatrix, Qvalue::AbstractMatrix, Qscale:
     out = repeat(Q, 1, 1, kn)
     for k in 1:kn
         Qk = @view out[:, :, k]
+        if k > 1 && all(i -> isequal(Qvalue[i, k], Qvalue[i, k-1]) && isequal(Qscale[i, k], Qscale[i, k-1]), axes(Qvalue, 1))
+            Qk .= @view out[:, :, k-1]                       # nothing changes
+            continue
+        end
         inx = findall(!isnan, Qvalue[:, k])
         if !isempty(inx)
             if isqdiag
@@ -114,15 +118,23 @@ function heteroskedastic_qvec(Q::AbstractMatrix, Qvalue::AbstractMatrix, Qscale:
     out
 end
 
-"`R Q_t R'` for every slice of `Qv`: (n_states, n_states, nobs + 1)."
-function heteroskedastic_rqr(R::AbstractMatrix, Qv::AbstractArray{<:Real,3})
-    out = Array{Float64}(undef, size(R, 1), size(R, 1), size(Qv, 3))
+"The different slices of `Qv` and which of them each period has."
+function _different_slices(Qv::AbstractArray{<:Real,3})
+    first_, at = Int[], zeros(Int, size(Qv, 3))
     for k in axes(Qv, 3)
-        # kalman_filter.m: QQ = R*Qvec(:,:,t+1)*transpose(R) (Octave mode: Octave's products)
-        out[:, :, k] = octave_exact() ? omtimes(omtimes(Matrix{Float64}(R), Matrix{Float64}(Qv[:, :, k])), Matrix{Float64}(R); tb=true) :
-                       R * Qv[:, :, k] * R'
+        Q = view(Qv, :, :, k)
+        j = k > 1 && Q == view(Qv, :, :, k - 1) ? at[k-1] : findfirst(q -> Q == view(Qv, :, :, q), first_)
+        j === nothing && (push!(first_, k); j = length(first_))
+        at[k] = j
     end
-    out
+    first_, at
+end
+"`R Q_t R'` for every slice of `Qv`: (n_states, n_states, nobs + 1), one product for each different covariance matrix."
+function heteroskedastic_rqr(R::AbstractMatrix, Qv::AbstractArray{<:Real,3})
+    slices, at = _different_slices(Qv)
+    # kalman_filter.m: QQ = R*Qvec(:,:,t+1)*transpose(R) (Octave mode: Octave's products)
+    path = _QQPath([octave_exact() ? omtimes(omtimes(Matrix{Float64}(R), Matrix{Float64}(Qv[:, :, k])), Matrix{Float64}(R); tb=true) : R * Qv[:, :, k] * R' for k in slices], at)
+    octave_exact() ? Array(path) : path
 end
 
 """

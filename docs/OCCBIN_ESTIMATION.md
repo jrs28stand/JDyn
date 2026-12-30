@@ -58,6 +58,24 @@ smoother and the updates inside Dynare's particle filter, not on the inversion f
 It is not a proven correction: no theory covers a search that cycles, and no regime there agrees with the data. In pydyn's tests against a particle filter (one model,
 simulated data) it is clearly nearer only when just the policy rate is observed for many periods; errors of up to 44 log points remain.
 
+## Regime guesses whose decision rules explode (`max_rule_size`, 30 December 2026)
+
+With a pegged interest rate the backward recursion for the rules can grow without limit when the guess is long. At some parameter vectors the search extends the spell further and further:
+seconds and hundreds of megabytes for one evaluation, or a "solution" in which output falls by 1e9 percent. The search from such a guess now ends as soon as an entry of a rule passes the
+limit, as one of the ordinary failures of OccBin's solver (code 314, JDyn's and pydyn's own).
+
+| Where | Setting | Default |
+|---|---|---|
+| likelihood (piecewise Kalman filter, inversion filter, Dynare's particle filter `ppf`, ensemble filter with `obc_method = 'occbin'`) | `options_.occbin.likelihood.max_rule_size` | 1e10 |
+| smoother | `options_.occbin.smoother.max_rule_size` | 1e10 |
+| simulations, impulse responses, forecasts | `options_.occbin.simul.max_rule_size`, `simulate(ob, shocks; max_rule_size=...)` | 1e10 |
+
+- The limit holds for the row of each variable, times the largest entry of its ordinary rule where that is above 1. So the units of a variable do not matter.
+- `Inf`: no limit, as in Dynare. With `replicate_dynare_bugs = true` there is none.
+- The filter tries its other guesses. If none works, the parameter vector is rejected: one failed evaluation among many in a mode search or a chain, with one warning per model; `last_info` of
+  the estimation names the variable, the length of the spell and the setting.
+- The methods with news shocks (`obc_method = 'news'`) have no such recursion and no limit.
+
 ## Simulation filters (`obc_filter = "enkf"` or `"particle"`)
 
 - Which filter to use: [OBC_WHICH_FILTER.md](OBC_WHICH_FILTER.md).

@@ -23,28 +23,28 @@ Base.showerror(io::IO, e::MomentsNotDefined) = print(io, e.msg)
 
 # ------------------------------------------------------------------------------------------------ tensors
 "`A` applied to axis `k` of `X`."
-function _pm_axis(A::AbstractMatrix{Float64}, X::Array{Float64,N}, k::Int) where {N}
+function _pm_axis(A::AbstractMatrix{T}, X::Array{T,N}, k::Int) where {T<:Number,N}
     n, m = size(X, k), size(A, 1)
     lead, trail = 1, 1
     for i in 1:k-1; lead *= size(X, i); end
     for i in k+1:N; trail *= size(X, i); end
     dims = ntuple(i -> i == k ? m : size(X, i), Val(N))
     lead == 1 && return reshape(A * reshape(X, n, trail), dims)
-    out, Xr, At = zeros(lead, m, trail), reshape(X, lead, n, trail), Matrix(A')
+    out, Xr, At = zeros(T, lead, m, trail), reshape(X, lead, n, trail), permutedims(A)
     for t in 1:trail
         mul!(view(out, :, :, t), view(Xr, :, :, t), At)
     end
     reshape(out, dims)
 end
 "`A` applied to the last two axes."
-_pm_both(A, X::Array{Float64,N}) where {N} = _pm_axis(A, _pm_axis(A, X, N - 1), N)
+_pm_both(A, X::Array{<:Number,N}) where {N} = _pm_axis(A, _pm_axis(A, X, N - 1), N)
 "`A` applied to every axis."
-function _pm_all(A, X::Array{Float64,N}) where {N}
+function _pm_all(A, X::Array{<:Number,N}) where {N}
     for k in 1:N; X = _pm_axis(A, X, k); end
     X
 end
 "The sum over the axes `ia` of `A` and `ib` of `B`; the remaining axes of `A`, then those of `B`."
-function _pm_dot(A::Array{Float64,N}, B::Array{Float64,M}, ia::NTuple{K,Int}, ib::NTuple{K,Int}) where {N,M,K}
+function _pm_dot(A::Array{T,N}, B::Array{T,M}, ia::NTuple{K,Int}, ib::NTuple{K,Int}) where {T<:Number,N,M,K}
     fa, fb = Int[i for i in 1:N if !(i in ia)], Int[i for i in 1:M if !(i in ib)]
     pa = ntuple(i -> i <= N - K ? fa[i] : ia[i-N+K], Val(N))
     pb = ntuple(i -> i <= K ? ib[i] : fb[i-K], Val(M))
@@ -56,13 +56,14 @@ function _pm_dot(A::Array{Float64,N}, B::Array{Float64,M}, ia::NTuple{K,Int}, ib
     reshape(reshape(a, :, c) * reshape(b, c, :), dims)
 end
 "The sum over all axes but the first."
-_pm_pair(a::Array{Float64}, b::Array{Float64}) = reshape(a, size(a, 1), :) * reshape(b, size(b, 1), :)'
+_pm_pair(a::Array{T}, b::Array{T}) where {T<:Number} = reshape(a, size(a, 1), :) * transpose(reshape(b, size(b, 1), :))
 "`sum_ij X[a, i, j] Y[i, j]` as a vector."
-_pm_trace(X::Array{Float64,3}, Y::Matrix{Float64}) = reshape(X, size(X, 1), :) * vec(Y)
+_pm_trace(X::Array{T,3}, Y::Matrix{T}) where {T<:Number} = reshape(X, size(X, 1), :) * vec(Y)
 _pm_big(X) = maximum(abs, X; init=0.0)
+_pm_big(X::Array{ComplexF64}) = maximum(z -> abs(real(z)), X; init=0.0)                  # (`_pm_derivatives`: the imaginary part is a derivative times 1e-40)
 
 "`X = A(X) + F` with `A` applied to every axis, by doubling (all roots of `A` inside the unit circle)."
-function _pm_solve(A::Matrix{Float64}, F::Array{Float64,N}) where {N}
+function _pm_solve(A::Matrix{T}, F::Array{T,N}) where {T<:Number,N}
     X = F
     for _ in 1:64
         D = _pm_all(A, X)
@@ -72,15 +73,15 @@ function _pm_solve(A::Matrix{Float64}, F::Array{Float64,N}) where {N}
     end
     X
 end
-_pm_lyap(A::Matrix{Float64}, V::Matrix{Float64}) = (X = _pm_solve(A, V); (X .+ X') ./ 2)
+_pm_lyap(A::Matrix{T}, V::Matrix{T}) where {T<:Number} = (X = _pm_solve(A, V); (X .+ transpose(X)) ./ 2)
 
-_pm_sym(X::Array{Float64,3}) = (X .+ permutedims(X, (1, 3, 2))) ./ 2
+_pm_sym(X::Array{<:Number,3}) = (X .+ permutedims(X, (1, 3, 2))) ./ 2
 "Symmetric in the last three axes."
-_pm_sym3(K::Array{Float64,4}) = (K .+ permutedims(K, (1, 2, 4, 3)) .+ permutedims(K, (1, 3, 2, 4)) .+ permutedims(K, (1, 3, 4, 2)) .+
+_pm_sym3(K::Array{<:Number,4}) = (K .+ permutedims(K, (1, 2, 4, 3)) .+ permutedims(K, (1, 3, 2, 4)) .+ permutedims(K, (1, 3, 4, 2)) .+
                                  permutedims(K, (1, 4, 2, 3)) .+ permutedims(K, (1, 4, 3, 2))) ./ 6
 "The rows `r` of a decision rule whose columns follow `kron(first, ..., last)`, as a tensor with the sizes `dims`."
 function _pm_tensor(g, r::AbstractVector{Int}, dims::NTuple{N,Int}) where {N}
-    M = Matrix{Float64}(g[r, :])
+    M = Matrix(g[r, :])
     permutedims(reshape(M, length(r), reverse(dims)...), ntuple(i -> i == 1 ? 1 : N + 3 - i, Val(N + 1)))
 end
 
@@ -168,19 +169,19 @@ end
 
 # ------------------------------------------------------------------------------------------------ order 2
 "The second-order rules of the states (h) and the variables (g) as tensors: `Hx[a, i, j]`, `Hu[a, i, k]` (state, shock), `Hw[a, k, l]`."
-struct _PMRules2
-    hx::Matrix{Float64}
-    hu::Matrix{Float64}
-    Hx::Array{Float64,3}
-    Hu::Array{Float64,3}
-    Hw::Array{Float64,3}
-    gx::Matrix{Float64}
-    gu::Matrix{Float64}
-    Gx::Array{Float64,3}
-    Gu::Array{Float64,3}
-    Gw::Array{Float64,3}
-    hss::Vector{Float64}
-    gss::Vector{Float64}
+struct _PMRules2{T<:Number}
+    hx::Matrix{T}
+    hu::Matrix{T}
+    Hx::Array{T,3}
+    Hu::Array{T,3}
+    Hw::Array{T,3}
+    gx::Matrix{T}
+    gu::Matrix{T}
+    Gx::Array{T,3}
+    Gu::Array{T,3}
+    Gw::Array{T,3}
+    hss::Vector{T}
+    gss::Vector{T}
 end
 "The rules for the variables `obs` (declaration order)."
 function _PMRules2(R::Rules, obs::AbstractVector{Int})
@@ -192,53 +193,53 @@ function _PMRules2(R::Rules, obs::AbstractVector{Int})
 end
 
 "The pruned solution at order 2. Everything here is stationary: with unit roots pass the rules of `_pm_without_unit_roots`."
-struct _PMOrder2
+struct _PMOrder2{T<:Number}
     r::_PMRules2
-    Q::Matrix{Float64}
-    S::Matrix{Float64}                     # Var(xf)
-    C::Array{Float64,3}                    # Cov(xs, xf xf')
-    Cx::Matrix{Float64}                    # Cov(xs, the new terms of xs of the next period), Cg: ... of y
-    Cg::Matrix{Float64}
-    Vs::Matrix{Float64}                    # Var(xs)
-    qr::Matrix{Float64}
-    SGS::Array{Float64,3}
-    SGQ::Array{Float64,3}
-    QGQ::Array{Float64,3}
-    var1::Matrix{Float64}
-    var2::Matrix{Float64}
+    Q::Matrix{T}
+    S::Matrix{T}                     # Var(xf)
+    C::Array{T,3}                    # Cov(xs, xf xf')
+    Cx::Matrix{T}                    # Cov(xs, the new terms of xs of the next period), Cg: ... of y
+    Cg::Matrix{T}
+    Vs::Matrix{T}                    # Var(xs)
+    qr::Matrix{T}
+    SGS::Array{T,3}
+    SGQ::Array{T,3}
+    QGQ::Array{T,3}
+    var1::Matrix{T}
+    var2::Matrix{T}
 end
-function _PMOrder2(r::_PMRules2, Q::Matrix{Float64})
+function _PMOrder2(r::_PMRules2{T}, Q::Matrix{T}) where {T<:Number}
     hx, hu, gx, gu = r.hx, r.hu, r.gx, r.gu
-    S = _pm_lyap(hx, hu * Q * hu')
+    S = _pm_lyap(hx, hu * Q * transpose(hu))
     around(A, X, B) = _pm_axis(B, _pm_axis(A, X, 2), 3)                                  # A X[a] B'
     SHS, SUQ, QWQ = around(S, r.Hx, S), around(S, r.Hu, Q), around(Q, r.Hw, Q)
     X = around(hx, SUQ, hu)
     C = _pm_solve(hx, around(hx, SHS, hx) .+ X .+ permutedims(X, (1, 3, 2)) .+ around(hu, QWQ, hu))
     Cx, Cg = 0.5 .* _pm_pair(C, r.Hx), 0.5 .* _pm_pair(C, r.Gx)
     AC = hx * Cx
-    Vs = _pm_lyap(hx, 0.5 .* _pm_pair(SHS, r.Hx) .+ _pm_pair(SUQ, r.Hu) .+ 0.5 .* _pm_pair(QWQ, r.Hw) .+ AC .+ AC')
+    Vs = _pm_lyap(hx, 0.5 .* _pm_pair(SHS, r.Hx) .+ _pm_pair(SUQ, r.Hu) .+ 0.5 .* _pm_pair(QWQ, r.Hw) .+ AC .+ transpose(AC))
     qr = 0.5 .* _pm_pair(SHS, r.Gx) .+ _pm_pair(SUQ, r.Gu) .+ 0.5 .* _pm_pair(QWQ, r.Gw)
     SGS, SGQ, QGQ = around(S, r.Gx, S), around(S, r.Gu, Q), around(Q, r.Gw, Q)
     gc = gx * Cg
-    var1 = gx * S * gx' .+ gu * Q * gu'
-    var2 = gx * Vs * gx' .+ 0.5 .* _pm_pair(SGS, r.Gx) .+ _pm_pair(SGQ, r.Gu) .+ 0.5 .* _pm_pair(QGQ, r.Gw) .+ gc .+ gc'
+    var1 = gx * S * transpose(gx) .+ gu * Q * transpose(gu)
+    var2 = gx * Vs * transpose(gx) .+ 0.5 .* _pm_pair(SGS, r.Gx) .+ _pm_pair(SGQ, r.Gu) .+ 0.5 .* _pm_pair(QGQ, r.Gw) .+ gc .+ transpose(gc)
     _PMOrder2(r, Q, S, C, Cx, Cg, Vs, qr, SGS, SGQ, QGQ, var1, var2)
 end
 _pm_var(m::_PMOrder2) = m.var1 .+ m.var2
 "`Cov(xs_t, y2_t)` (x by y) and `Cov(xf_t xf_t', y2_t)` (y by x by x)."
 function _pm_next(m::_PMOrder2)
     r = m.r
-    m2 = r.hx * (m.Vs * r.gx' .+ m.Cg) .+ m.Cx' * r.gx' .+ m.qr
+    m2 = r.hx * (m.Vs * transpose(r.gx) .+ m.Cg) .+ transpose(m.Cx) * transpose(r.gx) .+ m.qr
     X = _pm_axis(r.hu, _pm_axis(r.hx, m.SGQ, 2), 3)
     m2, _pm_both(r.hx, _pm_axis(r.gx, m.C, 1) .+ m.SGS) .+ X .+ permutedims(X, (1, 3, 2)) .+ _pm_both(r.hu, m.QGQ)
 end
 _pm_step(m::_PMOrder2, m2, m3) = (m.r.hx * m2 .+ 0.5 .* _pm_pair(m.r.Hx, m3), _pm_both(m.r.hx, m3))
 "`Cov(y_t, y_{t-i})`, i = 1..nlags; the second-order part only without `first`."
 function _pm_autocovariances(m::_PMOrder2, nlags::Int; first::Bool=true)
-    out = Matrix{Float64}[]
+    out = typeof(m.S)[]
     nlags == 0 && return out
     r = m.r
-    f = r.hx * m.S * r.gx' .+ r.hu * m.Q * r.gu'
+    f = r.hx * m.S * transpose(r.gx) .+ r.hu * m.Q * transpose(r.gu)
     m2, m3 = _pm_next(m)
     for i in 1:nlags
         v = r.gx * m2 .+ 0.5 .* _pm_pair(r.Gx, m3)
@@ -265,14 +266,14 @@ function _pm_second_order_autocovariances(m::_PMOrder2, K::Int)
     end
     A, Hb = r.hx, 0.5 .* r.Hx                                                            # b periods: xs' = A xs + Hb : (xf xf')
     for _ in 1:s
-        Hb = _pm_axis(A, Hb, 1) .+ _pm_both(Matrix(A'), Hb)
+        Hb = _pm_axis(A, Hb, 1) .+ _pm_both(Matrix(transpose(A)), Hb)
         A = A * A
     end
-    r2, r3, At = copy(r.gx), 0.5 .* r.Gx, Matrix(A')
+    r2, r3, At = copy(r.gx), 0.5 .* r.Gx, Matrix(transpose(A))
     out = zeros(K, p)
     k = 0
     while k < K
-        w2, w3 = Matrix(r2'), Matrix(reshape(r3, p, :)')
+        w2, w3 = Matrix(transpose(r2)), Matrix(reshape(r3, p, :)')
         for j in 1:min(b, K - k), i in 1:p
             out[k+j, i] = dot(view(w2, :, i), view(M2, :, i, j)) + dot(view(w3, :, i), view(M3, :, i, j))
         end
@@ -303,7 +304,7 @@ end
 "`_increments` of the pruned solution at order 2."
 struct _PMPruned2
     linear::_PMLinear
-    second::_PMOrder2
+    second::_PMOrder2{Float64}
 end
 function _PMPruned2(R::Rules, Q::Matrix{Float64}, obs, names)
     r = _PMRules2(R, obs)
@@ -351,34 +352,34 @@ end
 
 # ------------------------------------------------------------------------------------------------ order 3
 "The third-order arrays of the states or the variables: xxx, xxu, xuu, uuu, xss, uss."
-struct _PMThird
-    xxx::Array{Float64,4}
-    xxu::Array{Float64,4}
-    xuu::Array{Float64,4}
-    uuu::Array{Float64,4}
-    xss::Matrix{Float64}
-    uss::Matrix{Float64}
+struct _PMThird{T<:Number}
+    xxx::Array{T,4}
+    xxu::Array{T,4}
+    xuu::Array{T,4}
+    uuu::Array{T,4}
+    xss::Matrix{T}
+    uss::Matrix{T}
 end
 function _PMThird(dr, r::AbstractVector{Int}, n::Int, u::Int)
     _PMThird(_pm_tensor(dr["ghxxx"], r, (n, n, n)), _pm_tensor(dr["ghxxu"], r, (n, n, u)), _pm_tensor(dr["ghxuu"], r, (n, u, u)), _pm_tensor(dr["ghuuu"], r, (u, u, u)),
-             Matrix{Float64}(dr["ghxss"][r, :]), Matrix{Float64}(dr["ghuss"][r, :]))
+             Matrix(dr["ghxss"][r, :]), Matrix(dr["ghuss"][r, :]))
 end
 "The arrays for the states and for the variables `obs` (declaration order)."
 _pm_third_rules(R::Rules, dr, obs) = (_PMThird(dr, R.index_states, R.nspred, R.nexo), _PMThird(dr, R.inv_order_var[obs], R.nspred, R.nexo))
 
 "The second-order arrays on `v = (xf, e)`."
-function _pm_square(xx::Array{Float64,3}, xu::Array{Float64,3}, uu::Array{Float64,3})
+function _pm_square(xx::Array{E,3}, xu::Array{E,3}, uu::Array{E,3}) where {E<:Number}
     n, u = size(xu, 2), size(xu, 3)
     m = n + u
-    T = zeros(size(xx, 1), m, m)
+    T = zeros(E, size(xx, 1), m, m)
     T[:, 1:n, 1:n] = xx; T[:, 1:n, n+1:m] = xu
     T[:, n+1:m, 1:n] = permutedims(xu, (1, 3, 2)); T[:, n+1:m, n+1:m] = uu
     T
 end
-function _pm_cube(g::_PMThird)
+function _pm_cube(g::_PMThird{T}) where {T}
     n, u = size(g.xuu, 2), size(g.xuu, 3)
     m = n + u
-    K = zeros(size(g.xxx, 1), m, m, m)
+    K = zeros(T, size(g.xxx, 1), m, m, m)
     x, e = 1:n, n+1:m
     K[:, x, x, x] = _pm_sym3(g.xxx); K[:, e, e, e] = _pm_sym3(g.uuu)
     a = (g.xxu .+ permutedims(g.xxu, (1, 3, 2, 4))) ./ 2
@@ -388,8 +389,8 @@ function _pm_cube(g::_PMThird)
     K
 end
 
-const _PMFirst = Tuple{Matrix{Float64},Matrix{Float64},Array{Float64,3}}
-const _PMThirdState = Tuple{Matrix{Float64},Array{Float64,3},Array{Float64,4}}
+const _PMFirst{T} = Tuple{Matrix{T},Matrix{T},Array{T,3}}
+const _PMThirdState{T} = Tuple{Matrix{T},Array{T,3},Array{T,4}}
 """
 The pruned solution at order 3. With `v_t = (xf_{t-1}, e_t)`, the first-order states before the shocks and the shocks,
 
@@ -401,47 +402,47 @@ the odd part, what is linear in the shocks of all dates ("first") and what is of
 Products of Gaussian variables have known covariances; `c_t[a, i]`, the linear part of `xf_t[a] (xs_t[i] - E xs[i])`, brings the only equation in x^4 elements, with three
 others in x^3 or x^4. No equation is larger; the cost grows with x^5, against x^9 for the state space of pruned_state_space_system.m.
 """
-mutable struct _PMOrder3
+mutable struct _PMOrder3{T<:Number}
     n::Int
-    hx::Matrix{Float64}
-    gx::Matrix{Float64}
-    even::_PMOrder2
-    V::Matrix{Float64}
-    F::Matrix{Float64}
-    H::Array{Float64,3}
-    H1::Array{Float64,3}                   # H and G on (v, xs)
-    G1::Array{Float64,3}
-    Hx::Array{Float64,3}
-    Gx::Array{Float64,3}
-    hK::Array{Float64,4}
-    gK::Array{Float64,4}
-    hKx::Array{Float64,4}                  # their part for xf xf xf
-    gKx::Array{Float64,4}
-    gxss::Matrix{Float64}
-    mean::Vector{Float64}
+    hx::Matrix{T}
+    gx::Matrix{T}
+    even::_PMOrder2{T}
+    V::Matrix{T}
+    F::Matrix{T}
+    H::Array{T,3}
+    H1::Array{T,3}                   # H and G on (v, xs)
+    G1::Array{T,3}
+    Hx::Array{T,3}
+    Gx::Array{T,3}
+    hK::Array{T,4}
+    gK::Array{T,4}
+    hKx::Array{T,4}                  # their part for xf xf xf
+    gKx::Array{T,4}
+    gxss::Matrix{T}
+    mean::Vector{T}
     # the first-degree part
-    h1::Matrix{Float64}
-    g1::Matrix{Float64}
-    M::Array{Float64,3}
-    Mx::Array{Float64,3}
-    Cxf::Array{Float64,3}
-    Ccc::Array{Float64,4}
-    Crf::Matrix{Float64}
-    first0::_PMFirst
-    third0::_PMThirdState
-    var_first::Matrix{Float64}
-    var_third::Matrix{Float64}
-    _PMOrder3() = new()
+    h1::Matrix{T}
+    g1::Matrix{T}
+    M::Array{T,3}
+    Mx::Array{T,3}
+    Cxf::Array{T,3}
+    Ccc::Array{T,4}
+    Crf::Matrix{T}
+    first0::_PMFirst{T}
+    third0::_PMThirdState{T}
+    var_first::Matrix{T}
+    var_third::Matrix{T}
+    _PMOrder3{T}() where {T<:Number} = new{T}()
 end
 _pm_var(m::_PMOrder3) = m.even.var2 .+ m.var_first .+ m.var_third
 
-function _PMOrder3(r::_PMRules2, third::Tuple{_PMThird,_PMThird}, Q::Matrix{Float64})
-    o = _PMOrder3()
+function _PMOrder3(r::_PMRules2{T}, third::Tuple{_PMThird{T},_PMThird{T}}, Q::Matrix{T}) where {T<:Number}
+    o = _PMOrder3{T}()
     n, u = size(r.hx, 1), size(r.hu, 2)
     m = n + u
     o.n, o.hx, o.gx = n, r.hx, r.gx
     o.even = _PMOrder2(r, Q)
-    o.V = zeros(m, m)
+    o.V = zeros(T, m, m)
     o.V[1:n, 1:n] = o.even.S; o.V[n+1:m, n+1:m] = Q
     o.F = [r.hx r.hu]
     o.H = _pm_square(r.Hx, r.Hu, r.Hw)
@@ -457,16 +458,16 @@ function _PMOrder3(r::_PMRules2, third::Tuple{_PMThird,_PMThird}, Q::Matrix{Floa
 end
 
 "What one equation of the first-degree part is made of: `a v_t + A : c_{t-1}`, with `Cov(A : c, c)` and `Cov(A : c, v)`."
-struct _PMLoad
-    a::Matrix{Float64}
-    A::Array{Float64,3}
-    Ac::Array{Float64,3}
-    Av::Matrix{Float64}
+struct _PMLoad{T<:Number}
+    a::Matrix{T}
+    A::Array{T,3}
+    Ac::Array{T,3}
+    Av::Matrix{T}
 end
-_pm_cov(V, x::_PMLoad, y::_PMLoad) = x.a * V * y.a' .+ x.a * y.Av' .+ x.Av * y.a' .+ _pm_pair(x.Ac, y.A)
+_pm_cov(V, x::_PMLoad, y::_PMLoad) = x.a * V * transpose(y.a) .+ x.a * transpose(y.Av) .+ x.Av * transpose(y.a) .+ _pm_pair(x.Ac, y.A)
 
 "The part that is linear in the shocks: states xf, r = xf + the linear part of xr, c."
-function _pm_first!(o::_PMOrder3, r::_PMRules2, hl::Matrix{Float64}, gl::Matrix{Float64})
+function _pm_first!(o::_PMOrder3{T}, r::_PMRules2{T}, hl::Matrix{T}, gl::Matrix{T}) where {T}
     n, V, F, hx, gx, mu = o.n, o.V, o.F, o.hx, o.gx, o.mean
     m = size(V, 1)
     on_mean(X) = reshape(reshape(X, :, n) * mu, size(X, 1), m)
@@ -476,33 +477,33 @@ function _pm_first!(o::_PMOrder3, r::_PMRules2, hl::Matrix{Float64}, gl::Matrix{
     M = permutedims(_pm_axis(F * V, o.H, 2), (2, 1, 3))                                  # c_t = hx c_{t-1} hx' + M v_t
     VM = _pm_axis(V, M, 3)
     Cxf = _pm_solve(hx, _pm_axis(F, VM, 3))                                              # Cov(c_t, xf_t)
-    cv2 = zeros(m, n, n)                                                                 # Cov(v_t, c_{t-1})
+    cv2 = zeros(T, m, n, n)                                                                 # Cov(v_t, c_{t-1})
     cv2[1:n, :, :] = permutedims(Cxf, (3, 1, 2))
     X = _pm_dot(_pm_both(hx, cv2), M, (1,), (3,))
     Ccc = _pm_solve(hx, X .+ permutedims(X, (3, 4, 1, 2)) .+ _pm_dot(VM, M, (3,), (3,)))
-    padded(X) = [X zeros(size(X, 1), m - n)]
+    padded(X) = [X zeros(T, size(X, 1), m - n)]
     h = _PMLoad(h1, o.Hx, _pm_dot(o.Hx, Ccc, (2, 3), (1, 2)), padded(_pm_dot(o.Hx, Cxf, (2, 3), (1, 2))))
     g = _PMLoad(g1, o.Gx, _pm_dot(o.Gx, Ccc, (2, 3), (1, 2)), padded(_pm_dot(o.Gx, Cxf, (2, 3), (1, 2))))
-    Crf = _pm_solve(hx, h1 * V * F' .+ h.Av[:, 1:n] * hx')
+    Crf = _pm_solve(hx, h1 * V * transpose(F) .+ h.Av[:, 1:n] * transpose(hx))
     rv = padded(Crf)
     # Cov(a v_t + A : c_{t-1}, c_t)
     with_c(x::_PMLoad) = _pm_dot(x.a, VM, (2,), (3,)) .+ _pm_both(hx, _pm_dot(x.a, cv2, (2,), (1,)) .+ x.Ac) .+ _pm_dot(x.Av, M, (2,), (3,))
     Crc = _pm_solve(hx, _pm_dot(hx * rv, M, (2,), (3,)) .+ with_c(h))
-    rh = rv * h1' .+ _pm_pair(Crc, o.Hx)                                                 # Cov(r_{t-1}, the new terms of r_t)
-    rg = rv * g1' .+ _pm_pair(Crc, o.Gx)
+    rh = rv * transpose(h1) .+ _pm_pair(Crc, o.Hx)                                                 # Cov(r_{t-1}, the new terms of r_t)
+    rg = rv * transpose(g1) .+ _pm_pair(Crc, o.Gx)
     a = hx * rh
-    Crr = _pm_solve(hx, _pm_cov(V, h, h) .+ a .+ a')
+    Crr = _pm_solve(hx, _pm_cov(V, h, h) .+ a .+ transpose(a))
     b = gx * rg
-    o.var_first = gx * Crr * gx' .+ b .+ b' .+ _pm_cov(V, g, g)
+    o.var_first = gx * Crr * transpose(gx) .+ b .+ transpose(b) .+ _pm_cov(V, g, g)
     # Cov(xf_t, y_t), Cov(r_t, y_t), Cov(c_t, y_t) of the linear part of y
-    fy = Matrix((gx * Crf * hx' .+ g1 * V * F' .+ g.Av[:, 1:n] * hx')')
-    ry = hx * (Crr * gx' .+ rg) .+ rh' * gx' .+ _pm_cov(V, h, g)
+    fy = permutedims(gx * Crf * transpose(hx) .+ g1 * V * transpose(F) .+ g.Av[:, 1:n] * transpose(hx))
+    ry = hx * (Crr * transpose(gx) .+ rg) .+ transpose(rh) * transpose(gx) .+ _pm_cov(V, h, g)
     cy = _pm_both(hx, _pm_axis(gx, Crc, 1)) .+ _pm_dot(gx * rv, M, (2,), (3,)) .+ with_c(g)
     o.first0 = (fy, ry, cy)
     o.h1, o.g1, o.M, o.Mx, o.Cxf, o.Ccc, o.Crf = h1, g1, M, M[:, :, 1:n], Cxf, Ccc, Crf
     nothing
 end
-function _pm_first_step(o::_PMOrder3, s::_PMFirst)::_PMFirst
+function _pm_first_step(o::_PMOrder3{T}, s::_PMFirst{T})::_PMFirst{T} where {T}
     xf, r, c = s
     n, hx = o.n, o.hx
     (hx * xf, hx * r .+ o.h1[:, 1:n] * xf .+ _pm_pair(o.Hx, c), _pm_both(hx, c) .+ _pm_dot(xf, o.Mx, (1,), (3,)))
@@ -511,14 +512,14 @@ _pm_first_y(o::_PMOrder3, s::_PMFirst) = o.gx * s[2] .+ o.g1[:, 1:o.n] * s[1] .+
 
 # the part of third degree: states xr, p = xf xs, t = xf xf xf, all without their linear parts.  Terms: X1 : (v, xs) + 1/6 K : (v, v, v)
 "`Cov(terms, xf_t xf_t xf_t)`"
-function _pm_with_t(o::_PMOrder3, X1::Array{Float64,3}, K::Array{Float64,4})
+function _pm_with_t(o::_PMOrder3{T}, X1::Array{T,3}, K::Array{T,4}) where {T}
     FV = o.F * o.V
     a = _pm_dot(_pm_axis(FV, X1, 2), _pm_both(o.hx, o.even.C), (3,), (1,))               # (., a, b, c), symmetric in b, c
     for k in 2:4; K = _pm_axis(FV, K, k); end
     a .+ permutedims(a, (1, 3, 2, 4)) .+ permutedims(a, (1, 3, 4, 2)) .+ K
 end
 "`Cov(terms, xf_t xs_t)`"
-function _pm_with_p(o::_PMOrder3, X1::Array{Float64,3}, K::Array{Float64,4})
+function _pm_with_p(o::_PMOrder3{T}, X1::Array{T,3}, K::Array{T,4}) where {T}
     n, hx, V, C, Vs = o.n, o.hx, o.V, o.even.C, o.even.Vs
     FV = o.F * V
     out = _pm_axis(hx * Vs .+ 0.5 .* _pm_pair(o.Hx, C), _pm_axis(FV, X1, 2), 3)
@@ -532,13 +533,13 @@ function _pm_with_p(o::_PMOrder3, X1::Array{Float64,3}, K::Array{Float64,4})
     out .+ 0.5 .* _pm_axis(hx, _pm_dot(k[:, :, 1:n, 1:n], C, (3, 4), (2, 3)), 3)
 end
 "`Cov(terms, terms)`"
-function _pm_between(o::_PMOrder3, X1::Array{Float64,3}, K::Array{Float64,4}, Y1::Array{Float64,3}, L::Array{Float64,4})
+function _pm_between(o::_PMOrder3{T}, X1::Array{T,3}, K::Array{T,4}, Y1::Array{T,3}, L::Array{T,4}) where {T}
     n, V, C = o.n, o.V, o.even.C
     out = _pm_pair(_pm_axis(o.even.Vs, _pm_axis(V, X1, 2), 3), Y1)
     Z = _pm_dot(X1[:, 1:n, :], o.Ccc, (2, 3), (1, 4))                                    # (., j, b)
     out .+= _pm_pair(permutedims(Z, (1, 3, 2)), Y1[:, 1:n, :])
-    mixed(X, T) = _pm_pair(_pm_axis(V, X, 2), 0.5 .* _pm_dot(T[:, :, 1:n, 1:n], C, (3, 4), (2, 3)))
-    out .+= mixed(X1, L) .+ mixed(Y1, K)'
+    mixed(X, W) = _pm_pair(_pm_axis(V, X, 2), 0.5 .* _pm_dot(W[:, :, 1:n, 1:n], C, (3, 4), (2, 3)))
+    out .+= mixed(X1, L) .+ transpose(mixed(Y1, K))
     for k in 2:4; K = _pm_axis(V, K, k); end
     out .+ _pm_pair(K, L) ./ 6
 end
@@ -550,18 +551,18 @@ function _pm_third!(o::_PMOrder3)
     rh = _pm_pair(E3, o.Hx) .+ _pm_pair(E4, o.hKx) ./ 6                                  # Cov(xr_{t-1}, the new terms)
     rg = _pm_pair(E3, o.Gx) .+ _pm_pair(E4, o.gKx) ./ 6
     a = hx * rh
-    E = _pm_solve(hx, _pm_between(o, o.H1, o.hK, o.H1, o.hK) .+ a .+ a')
+    E = _pm_solve(hx, _pm_between(o, o.H1, o.hK, o.H1, o.hK) .+ a .+ transpose(a))
     b = gx * rg
-    o.var_third = gx * E * gx' .+ b .+ b' .+ _pm_between(o, o.G1, o.gK, o.G1, o.gK)
+    o.var_third = gx * E * transpose(gx) .+ b .+ transpose(b) .+ _pm_between(o, o.G1, o.gK, o.G1, o.gK)
     gE4 = _pm_axis(gx, E4, 1)
     t = gE4
     for k in 2:4; t = _pm_axis(hx, t, k); end
-    o.third0 = (hx * (E * gx' .+ rg) .+ rh' * gx' .+ _pm_between(o, o.H1, o.hK, o.G1, o.gK),
+    o.third0 = (hx * (E * transpose(gx) .+ rg) .+ transpose(rh) * transpose(gx) .+ _pm_between(o, o.H1, o.hK, o.G1, o.gK),
                 _pm_both(hx, _pm_axis(gx, E3, 1)) .+ 0.5 .* _pm_axis(hx, _pm_dot(gE4, o.Hx, (3, 4), (2, 3)), 2) .+ _pm_with_p(o, o.G1, o.gK),
                 t .+ _pm_with_t(o, o.G1, o.gK))
     nothing
 end
-function _pm_third_step(o::_PMOrder3, s::_PMThirdState)::_PMThirdState
+function _pm_third_step(o::_PMOrder3{T}, s::_PMThirdState{T})::_PMThirdState{T} where {T}
     r, q, t = s
     hx = o.hx
     t1 = _pm_axis(hx, t, 2)
@@ -571,7 +572,7 @@ _pm_third_y(o::_PMOrder3, s::_PMThirdState) = o.gx * s[1] .+ _pm_pair(o.Gx, s[2]
 
 "`Cov(y_t, y_{t-k})` of the odd part, k = 1..K."
 function _pm_odd_autocovariances(o::_PMOrder3, K::Int)
-    a, b, out = o.first0, o.third0, Matrix{Float64}[]
+    a, b, out = o.first0, o.third0, typeof(o.hx)[]
     for k in 1:K
         push!(out, _pm_first_y(o, a) .+ _pm_third_y(o, b))
         k < K && ((a, b) = (_pm_first_step(o, a), _pm_third_step(o, b)))
@@ -589,24 +590,24 @@ end
 What Dynare 7.2 leaves out of `Var_yi` at order 3 (`pruned-order3-autocovariances`): in pruned_state_space_system.m the products `xf(-1) u u` of the periods after `t` are
 taken as uncorrelated with the shocks of `t`, although `xf` contains them.
 """
-function _pm_omitted(o::_PMOrder3, nlags::Int)
+function _pm_omitted(o::_PMOrder3{T}, nlags::Int) where {T}
     n, hx, gx, S, Q = o.n, o.hx, o.gx, o.even.S, o.even.Q
     m, p = size(o.V, 1), size(gx, 1)
     gxf = reshape(reshape(o.G1[:, 1:n, :], :, n) * o.mean, p, n) .+ 0.5 .* _pm_dot(o.gKx, S, (3, 4), (1, 2)) .+ 0.5 .* o.gxss
-    J = o.first0[1] .- hx * (gx * o.Crf .+ gxf * S .+ _pm_dot(o.Gx, o.Cxf, (2, 3), (1, 2)))'      # Cov(xf_t, the terms of y_t with shocks of t)
+    J = o.first0[1] .- hx * transpose(gx * o.Crf .+ gxf * S .+ _pm_dot(o.Gx, o.Cxf, (2, 3), (1, 2)))      # Cov(xf_t, the terms of y_t with shocks of t)
     hq, gq = _pm_xuu_loads(o)
     hu = o.F[:, n+1:m]
-    QQ, m0 = hu * Q * hu', 0.5 .* _pm_trace(o.H[:, n+1:m, n+1:m], Q)
+    QQ, m0 = hu * Q * transpose(hu), 0.5 .* _pm_trace(o.H[:, n+1:m, n+1:m], Q)
     HQ = _pm_dot(hu * Q, o.H[:, 1:n, n+1:m], (2,), (3,))
-    outer(A, B) = reshape(vec(A) * vec(B)', size(A)..., size(B)...)
-    out, state = Matrix{Float64}[], (zeros(n, p), zeros(p, n, n), zeros(p, n, n, n))::_PMThirdState
+    outer(A, B) = reshape(vec(A) * transpose(vec(B)), size(A)..., size(B)...)
+    out, state = Matrix{T}[], (zeros(T, n, p), zeros(T, p, n, n), zeros(T, p, n, n, n))::_PMThirdState{T}
     for i in 1:nlags
         push!(out, _pm_third_y(o, state) .+ gq * J)
         i == nlags && break
         r, q, t = _pm_third_step(o, state)
         hJ = hx * J
-        a = outer(Matrix(hJ'), QQ)                                                       # xf u u in xf, xf xs and xf xf xf of the next period
-        q1 = reshape(vec(hJ') * m0', p, n, n)
+        a = outer(Matrix(transpose(hJ)), QQ)                                                       # xf u u in xf, xf xs and xf xf xf of the next period
+        q1 = reshape(vec(transpose(hJ)) * transpose(m0), p, n, n)
         state = (r .+ hq * J, q .+ q1 .+ _pm_dot(J, HQ, (1,), (3,)), t .+ a .+ permutedims(a, (1, 3, 2, 4)) .+ permutedims(a, (1, 3, 4, 2)))
         J = hJ
     end
@@ -614,16 +615,16 @@ function _pm_omitted(o::_PMOrder3, nlags::Int)
 end
 "`Cov(y_t, y_{t-i})`, i = 1..nlags; with `complete=false` Dynare's (`_pm_omitted`)."
 function _pm_autocovariances(o::_PMOrder3, nlags::Int; complete::Bool=true)
-    nlags == 0 && return Matrix{Float64}[]
+    nlags == 0 && return typeof(o.hx)[]
     out = _pm_autocovariances(o.even, nlags; first=false) .+ _pm_odd_autocovariances(o, nlags)
     complete ? out : out .- _pm_omitted(o, nlags)
 end
 
 "The covariances of `y_t` with `w_i e_{t-k}` for each variable `i`, k = 0..K-1: (K, y)."
-function _pm_shock_responses(o::_PMOrder3, w::Matrix{Float64}, K::Int)
+function _pm_shock_responses(o::_PMOrder3{Float64}, w::Matrix{Float64}, K::Int)
     n, m = o.n, size(o.V, 1)
     Qw = o.even.Q * w'
-    s = (o.F[:, n+1:m] * Qw, o.h1[:, n+1:m] * Qw, _pm_dot(Qw, o.M[:, :, n+1:m], (1,), (3,)))::_PMFirst
+    s = (o.F[:, n+1:m] * Qw, o.h1[:, n+1:m] * Qw, _pm_dot(Qw, o.M[:, :, n+1:m], (1,), (3,)))::_PMFirst{Float64}
     out = zeros(K, size(w, 1))
     out[1, :] = diag(o.g1[:, n+1:m] * Qw)
     for k in 2:K
@@ -652,7 +653,7 @@ end
 
 "`_increments` of the pruned solution at order 3 (`K` steps; the products of three states are carried along). `u`: the shocks of the random walks in `y`."
 struct _PMPruned3
-    all::_PMOrder3
+    all::_PMOrder3{Float64}
     u::Matrix{Float64}
 end
 function _PMPruned3(R::Rules, dr, Q::Matrix{Float64}, obs, names)
@@ -691,6 +692,58 @@ function _pm_moments3(R::Rules, dr, r::_PMRules2, Q::Matrix{Float64}, ivar, nlag
         complete = !(reached && dynare_bug("pruned-order3-autocovariances", replicate))
     end
     _pm_var(m), _pm_autocovariances(m, nlags; complete=complete), m.even.S
+end
+
+# ------------------------------------------------------------------------------------------------ parameter derivatives
+"The step of `_pm_derivatives` along the imaginary axis (its square is far below the last digit of everything)."
+const _PM_STEP = 1e-40
+"States from which on `pruned_system` takes `_pm_derivatives` at order 2 and at order 3: below, the stacked system is as fast."
+const _PM_FROM_STATES = [6, 4]
+"`(E_y without the steady state, Var_y, Var_yi, what Dynare leaves out of Var_yi)` for rules `g` with the states in the rows `s` and the variables wanted in the rows `v`."
+function _pm_all_moments(g::Dict{String,Matrix{T}}, S::Matrix{T}, s::Vector{Int}, v::Vector{Int}, order::Int, nlags::Int) where {T<:Number}
+    n, u = length(s), size(S, 1)
+    r = _PMRules2(g["ghx"][s, :], g["ghu"][s, :], _pm_sym(_pm_tensor(g["ghxx"], s, (n, n))), _pm_tensor(g["ghxu"], s, (n, u)), _pm_sym(_pm_tensor(g["ghuu"], s, (u, u))),
+                  g["ghx"][v, :], g["ghu"][v, :], _pm_sym(_pm_tensor(g["ghxx"], v, (n, n))), _pm_tensor(g["ghxu"], v, (n, u)), _pm_sym(_pm_tensor(g["ghuu"], v, (u, u))),
+                  vec(g["ghs2"])[s], vec(g["ghs2"])[v])
+    if order == 2
+        m = _PMOrder2(r, S)
+        V, Vi, left, Sx = _pm_var(m), _pm_autocovariances(m, nlags), Matrix{T}[], m.S
+    else
+        o = _PMOrder3(r, (_PMThird(g, s, n, u), _PMThird(g, v, n, u)), S)
+        V, Vi, left, Sx = _pm_var(o), _pm_autocovariances(o, nlags), nlags > 0 ? _pm_omitted(o, nlags) : Matrix{T}[], o.even.S
+    end
+    Exs = (I - r.hx) \ (0.5 .* (_pm_trace(r.Hx, Sx) .+ _pm_trace(r.Hw, S) .+ r.hss))
+    r.gx * Exs .+ 0.5 .* (_pm_trace(r.Gx, Sx) .+ _pm_trace(r.Gw, S) .+ r.gss), V, Vi, left
+end
+"""
+What `pruned_system` returns at orders 2 and 3 with `derivs` (without the state space): `:E_y`, `:Var_y`, `:Var_yi` and their parameter derivatives; nothing with a unit root. Everything
+above is a polynomial or the limit of one, so a parameter's direction put on the imaginary axis comes out as the derivative, without the error of a difference. The stacked state space
+(2,052 states at order 3 for 12 states of the model) is not solved.
+"""
+function _pm_derivatives(dr, Sigma::Matrix{Float64}, indx, indy, order::Int, nlags::Int, o, derivs)
+    s, v = collect(Int, indx), collect(Int, indy)
+    names = order == 3 ? ["ghx", "ghu", "ghxx", "ghxu", "ghuu", "ghs2", "ghxxx", "ghxxu", "ghxuu", "ghuuu", "ghxss", "ghuss"] : ["ghx", "ghu", "ghxx", "ghxu", "ghuu", "ghs2"]
+    n = size(dr["ghx"], 1)
+    val = Dict{String,Matrix{Float64}}(k => reshape(Matrix{Float64}(reshape(Float64.(dr[k]), n, :)), n, :) for k in names)
+    _pm_has_unit_roots(val["ghx"][s, :], Float64(o[:qz_criterium])) && return nothing
+    np = size(derivs[:dghx], 3)
+    der = Dict{String,Array{Float64,3}}(k => reshape(Array{Float64}(derivs[Symbol("d", k)]), n, :, np) for k in names)
+    E, V, Vi, left = _pm_all_moments(val, Sigma, s, v, order, nlags)
+    V[abs.(V) .< 1e-12] .= 0.0
+    y = length(v)
+    dE, dV, dVi, dleft = zeros(y, np), zeros(y, y, np), [zeros(y, y, np) for _ in Vi], [zeros(y, y, np) for _ in left]
+    im_(x) = imag.(x) ./ _PM_STEP
+    for j in 1:np
+        g = Dict{String,Matrix{ComplexF64}}(k => complex.(val[k], _PM_STEP .* view(der[k], :, :, j)) for k in names)
+        e, w, wi, wl = _pm_all_moments(g, complex.(Sigma, _PM_STEP .* view(derivs[:dSigma_e], :, :, j)), s, v, order, nlags)
+        dE[:, j] = im_(e) .+ view(derivs[:dYssfull], v, j)
+        dV[:, :, j] = im_(w)
+        for i in eachindex(wi); dVi[i][:, :, j] = im_(wi[i]); end
+        for i in eachindex(wl); dleft[i][:, :, j] = im_(wl[i]); end
+    end
+    dV[abs.(dV) .< 1e-12] .= 0.0
+    any(X -> any(!iszero, X), left) || any(X -> any(!iszero, X), dleft) ? dynare_bug("pruned-order3-autocovariances", false) : nothing
+    Dict{Symbol,Any}(:E_y => Vector{Float64}(dr["ys"])[dr["order_var"]][v] .+ E, :Var_y => V, :Var_yi => Vi, :stationary_vars => collect(1:y), :dE_y => dE, :dVar_y => dV, :dVar_yi => dVi)
 end
 
 # ------------------------------------------------------------------------------------------------ finite samples

@@ -980,7 +980,7 @@ function _simulate_regime(ob::Occbin, shocks_in::AbstractMatrix; method::Symbol,
         push!(history, [_map_regime(view(bi, :, j)) for j in 1:k])
         push!(iters, iterations)
         Tmax = _tmax(bi)
-        push!(ss_out, Tmax >= 1 ? _rules(ob, bi, Tmax)[1] : (ob.P, ob.Q, zeros(n)))
+        push!(ss_out, Tmax >= 1 ? _rules(ob, bi, Tmax; limited=false)[1] : (ob.P, ob.Q, zeros(n)))
         push!(diag, (max_err=[0.0], violates=[false], n_viol=[0.0], selected=nothing))
         y0 = ynext
         piecewise[sp, :] = y0

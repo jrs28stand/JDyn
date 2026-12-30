@@ -199,3 +199,17 @@ end
         @test silentb(() -> JDyn.log_likelihood(x, x.x0)) == silentb(() -> JDyn.log_likelihood(y, y.x0))
     end
 end
+@testset "particle filter, fast and general code: $hn, $kind, order $order, $form" for (hn, het) in (("changed", HETB), ("off", OFFB)), kind in ("full", "gaps", "late"), order in (1, 2), form in ("regime", "lcp")
+    e = estb(modb(het; level=-0.3, extra=MEB); data=gapsb(kind), obc_filter="particle", obc_method="news", obc_order=order, obc_formulation=form, obc_pf_particles=150)
+    fast = silentb(() -> (JDyn.log_likelihood(e, e.x0); HB.obc_filter_result(e)))
+    HB._SF_LEAN[] = false
+    slow = try silentb(() -> (JDyn.log_likelihood(e, e.x0); HB.obc_filter_result(e))) finally HB._SF_LEAN[] = true end
+    @test getfield(fast, :later) !== nothing && getfield(slow, :later) === nothing                    # which code ran
+    @test fast.LIK ≈ slow.LIK atol = 1e-7
+    @test fast.failed_periods == slow.failed_periods
+    for f in (:lik, :ess, :binding_share, :shock_size)
+        x, y = getfield(fast, f), getfield(slow, f)
+        @test isnan.(x) == isnan.(y) && maximum(abs, replace(x .- y, NaN => 0.0)) < 1e-6 * max(1, maximum(abs, replace(y, NaN => 0.0)))
+    end
+    @test isequal(silentb(() -> fast.filtered), slow.filtered)                                          # read later: found by the general code
+end
