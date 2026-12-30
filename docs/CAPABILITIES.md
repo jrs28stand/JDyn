@@ -70,9 +70,10 @@ and 317 within their tolerance class; 0 partial, 0 refused, 0 wrong; 60 dynare-f
 | `aim_solver` (port of Dynare's AIM) | acceptance `AIM/` (10 match), `AIM/ls2003_2L2L_AIM`; `test/test_m2.jl` |  |
 | Order 2 (Dynare's `dyn_second_order_solver.m` with `gensylv`), pruning | acceptance `stochastic_simulations/pruning/` (4 match), `decision_rules/second_order/ds1`; `test/test_m2.jl`, `test/test_moments_order2.jl` | without the MEX build a dense solve is used, with a warning |
 | Order 3 and above (Dynare's C++ k-order library), simulation and GIRFs | acceptance `decision_rules/third_order/FV2011`, `decision_rules/k_order/burnside_k_order`; `test/test_korder.jl`, `test/test_r2.jl` | needs the k-order library build (README) |
-| `dr=cycle_reduction` / `logarithmic_reduction` | acceptance `decision_rules/first_order/walsh`; `test/test_r5.jl` |  |
+| `dr=cycle_reduction` / `logarithmic_reduction`, also kept in options_ by the commands that follow | acceptance `decision_rules/first_order/walsh`; `test/test_r5.jl`, `test/test_command_sequences.jl` | `identification` and `extended_path` after it are refused |
 | `loglinear`, `varexo_det`, `differentiate_forward_vars`, epilogue | acceptance `loglinear/` (6 match), `differentiate_forward_vars/` (1 match), `epilogue/` (1 match); `test/test_parity_varexo_det.jl` |  |
 | Model inversion and backward models | acceptance `model-inversion/` (25 match), `stochastic-backward-models/` (3 match); `test/test_gaps_backward.jl` | these acceptance matches are in Octave mode with Octave's random numbers; the two `solow_ces` files stop on their own draw-dependent check in the default mode (see above) |
+| Commands and MATLAB lines that share `options_` | `test/test_command_sequences.jl`: 54 files against Dynare under Octave | a loglinear solution that fails (a steady state that is not positive) stops the file with the reason, also under `noprint`; Dynare goes on without the results |
 | Conditional variance decomposition; posterior theoretical moments | acceptance `conditional_variance_decomposition/` (2 match), `moments/fs2000_post_moments` |  |
 
 ## 6 Estimation

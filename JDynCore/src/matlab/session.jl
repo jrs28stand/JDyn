@@ -322,6 +322,11 @@ const STABLE_DEFAULTS = Set(["ar"])
 # (default_options.json: options_ as its driver leaves it for a model without commands, from an Octave run; the same file as pydyn's), then
 # the workspace's options_ (what the commands were given or set), then what the MATLAB lines assigned since the last command. A field that
 # none of them has is one that Dynare may set inside a command: reading it is "not known", never an empty value.
+# An assignment is noted as (path, value) in the order of the lines (`pending`), a removed field as (path, _GONE); the next command writes the list into the
+# workspace's options_ (`_apply_matlab_options!`) and a line that reads options_ before that sees it on top. So the last writer of a field wins, whoever it is: a
+# line that writes the value it wrote before counts when a command has changed the field since, and a saved copy put back removes what was added. Commands that
+# work on a copy in Dynare (stoch_simul, the decompositions) get options_ back as the driver handed it to them (`_LOCAL_OPTION_KINDS`), so that the next command
+# does not see what they set inside. `left` is only for values that Dynare's options_ holds and JDyn's commands must not read.
 const _DYNARE_DEFAULTS = Ref{Union{Nothing,MStruct}}(nothing)
 const _DEFAULTS_FILE = joinpath(@__DIR__, "..", "default_options.json")
 include_dependency(_DEFAULTS_FILE)
