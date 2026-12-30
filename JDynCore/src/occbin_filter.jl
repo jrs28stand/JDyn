@@ -333,6 +333,16 @@ function _regime_rule(ob::Occbin, reg, sim::Dict{Symbol,Any})
 end
 
 # ====================================================================== csolve
+"The Newton step `-(grad \\ f0)` where the reciprocal condition number (as `_rcond`) is at least 1e-12; else `nothing`."
+function _csolve_step(grad::Matrix{Float64}, f0::Vector{Float64})
+    all(isfinite, grad) || return nothing
+    F = lu(grad; check=false)
+    issuccess(F) || return nothing
+    rc = 1 / (opnorm(grad, 1) * opnorm(inv(F), 1))
+    rc >= 1e-12 || return nothing
+    ldiv!(F, -f0)
+end
+
 """
 csolve.m (Sims): Newton steps with backtracking on sum(|f|). `gradfun(x)` returns (f, grad). Returns (x, rc), rc = 0 on
 success. The random search (when no progress is made) draws from `rng`.
@@ -364,6 +374,10 @@ function csolve(fun, x0::AbstractVector, gradfun, crit, itmax; rng=Random.defaul
                 grad isa SparseMatrixCSC || (grad = Matrix{Float64}(grad))       # a sparse Jacobian (stacked problem) keeps Octave's sparse backslash below
             end
             randomize = false
+            if grad isa Matrix{Float64} && !octave_exact()                    # one factorisation for the condition number and the step
+                dx0 = _csolve_step(grad, f0)
+                dx0 === nothing || @goto step
+            end
             rc_ = all(isfinite, grad) ? _rcond(grad isa SparseMatrixCSC ? Matrix(grad) : grad) : 0.0
             (!isfinite(rc_) || rc_ < 1e-12) && (grad = grad + tvec)
             dx0 = if all(isfinite, grad)
@@ -377,6 +391,7 @@ function csolve(fun, x0::AbstractVector, gradfun, crit, itmax; rng=Random.defaul
                 fill(NaN, nv)
             end
         end
+        @label step
         randomize && (dx0 = _vnorm(x) ./ (randfun === nothing ? randn(rng, nv) : randfun(nv)))
         lam = 1.0
         fmin, xmin, afmin = f0, x, af0
@@ -448,6 +463,8 @@ InversionFilterResult(f, r, E, s, rh, code, t, pen, LIK, lik, ob) = InversionFil
 
 "Hooks of the news solvers (src/obc_filter.jl); none for OccBin's own solver."
 begin_period!(::Any, t) = nothing
+_ivf_lean(::Any) = nothing                       # src/obc_ivf.jl
+_first_regime(res) = res.regime_history[1]
 failure_info(::Any) = nothing
 
 "One period with occbin_fast.jl's solver: `(code, solution)`, or nothing where `simulate` has to do it."
@@ -470,7 +487,7 @@ function _ivf_match_fast(f::_OccFast, err::Vector{Float64}, shock::Vector{Float6
     flag, out = r
     flag != 0 && return (fill(100.0, length(oi)), fill(NaN, length(oi), length(ep)), nothing, nothing, nothing)
     x = _fast_first(f, out, shock)
-    R = f.rule[out.node[1]+1]
+    R = _fast_rule(f, out.node[1])
     c = f.ns .+ ep
     ((x[oi] .+ ys[oi]) .- cur, R[oi, c], x, R[:, c], out)
 end
@@ -496,6 +513,7 @@ function inversion_filter(ob::Occbin, data::AbstractMatrix, obs_idx::AbstractVec
     regimes = OccRegime[]
     init = zeros(n)
     fast = solver !== nothing || !_OCC_FAST[] || octave_exact() || !_fast_sim_ok(sim) ? nothing : _occ_fast(ob)
+    lean = _ivf_lean(solver)
     shock = zeros(ob.n_exo)
     out(code, t, pen) = InversionFilterResult(errs, resids, Emat, stateval, regimes, code, t, pen, Inf, Float64[], ob,
                                               code == 304 ? failure_info(solver) : nothing)
@@ -511,6 +529,10 @@ function inversion_filter(ob::Occbin, data::AbstractMatrix, obs_idx::AbstractVec
             haskey(cache, key) && return cache[key]
             if fast !== nothing
                 r = _ivf_match_fast(fast, key, shock, y0, ep, oi, cur, ob.ys, sim)
+                r === nothing || return cache[key] = r
+            end
+            if lean !== nothing
+                r = _ivf_match_lean(lean, key, y0, ep, oi, cur, ob.ys)
                 r === nothing || return cache[key] = r
             end
             flag, res = solver === nothing ? _occ_solve(ob, reshape(key, 1, :), y0, sim; exo_pos=ep) :
@@ -539,7 +561,7 @@ function inversion_filter(ob::Occbin, data::AbstractMatrix, obs_idx::AbstractVec
         stateval[t, :] = state
         Emat[t][:, inan] = E
         init = state
-        push!(regimes, res.regime_history[1])
+        push!(regimes, _first_regime(res))
         maximum(abs, x; init=0.0) > 1e8 && return out(306, t, maximum(abs, x) / 1000)
         maximum(abs, view(resids, t, :); init=0.0) > 1e-3 && return out(303, t, maximum(abs, view(resids, t, :)) * 100)
     end
@@ -561,9 +583,10 @@ function inversion_filter_loglik!(ivf::InversionFilterResult, data::AbstractMatr
     logdet_(A) = (d = det(A); d > 0 ? log(d) : d == 0 ? -Inf : NaN)
     if !any(isnan, data)
         ldc = logdet_(COV)
+        F = octave_exact() || !(all(isfinite, COV)) ? nothing : lu(COV; check=false)
         for t in 1:T
             G = ivf.Emat[t][obs_idx, :]
-            likei[t] = ldc + 2 * log(abs(det(G))) + dot(e[t, :], COV \ e[t, :])
+            likei[t] = ldc + 2 * log(abs(det(G))) + dot(e[t, :], F !== nothing && issuccess(F) ? F \ e[t, :] : COV \ e[t, :])
         end
         likei .+= length(obs_idx) * LOG2PI
     else
@@ -672,7 +695,7 @@ function _frule(ctx::_PKFContext, node::Int, q::Int=ctx.q2)
     while length(A) <= node; push!(A, nothing); end
     x = A[node+1]
     x === nothing || return x
-    G, r, mm = f.rule[node+1], ctx.r, ctx.mm
+    G, r, mm = _fast_rule(f, node), ctx.r, ctx.mm
     Ts = G[r, ctx.sj]
     T = zeros(mm, mm); T[:, ctx.sr] = Ts
     R = G[r, f.ns+1:f.ns+f.nx]

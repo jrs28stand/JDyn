@@ -206,7 +206,7 @@ mutable struct _LeanWork
 end
 _LeanWork() = _LeanWork(Dict{NTuple{4,UInt64},_LeanFactor}(), Dict{Vector{UInt64},_LeanFactor}(), 0, UInt64[], UInt64[], UInt64[], zeros(UInt64, 0, 0), Float64[], Float64[], Int[], 0, Float64[], zeros(0, 0), nothing, 0, 0)
 
-function _lean_factor!(w::_LeanWork, h::ObcHORegime, c::_NewsRules, W::Int)
+function _lean_factor!(w::_LeanWork, h, c::_NewsRules, W::Int)
     e = _lean_kept(w)
     e === nothing || return e
     T, rg = h.T, h.rg
@@ -313,7 +313,7 @@ const _Vec8 = NTuple{8,VecElement{Float64}}
 OccBin's guess and verify (`_regime_iterate`) of one member from the reference regime: `d` the functions of the path without wedges. 1: solved, with the factors of
 the regime (`nothing`: no wedges), the wedges in `w.x` and the functions of the path in `w.g`; `src` gives the residuals of the wedge equations (`_lean_residuals!`); 0: not settled; -1: a regime change beyond the horizon is asked for; 2: a value too close to a tie.
 """
-function _lean_search!(w::_LeanWork, h::ObcHORegime, c::_NewsRules, d::AbstractVector{Float64}, src)
+function _lean_search!(w::_LeanWork, h, c::_NewsRules, d::AbstractVector{Float64}, src)
     fun = c.fun::_AffineConditions
     N, T, nc, nf = h.N, h.T, h.nc, length(fun.f0)
     none = true                                              # most members: nothing binds
@@ -410,7 +410,7 @@ end
 The iteration of `solve_active_set` (obc_solvers.jl) for one member of the LCP formulation, `q` its gaps without wedges (all rows): the results of `_lean_search!`, with the
 gaps in `w.g`; the rows beyond the horizon are checked too.
 """
-function _lean_lcp!(w::_LeanWork, h::ObcHO, q::AbstractVector{Float64})
+function _lean_lcp!(w::_LeanWork, h, q::AbstractVector{Float64})
     ns, N, tol = h.nT, h.NR, h.tol
     size_ = big = 1.0
     lo, nan_ = Inf, false
@@ -449,7 +449,7 @@ function _lean_lcp!(w::_LeanWork, h::ObcHO, q::AbstractVector{Float64})
         e = _lean_kept(w)
         if e === nothing
             ix = [i for i in 1:ns if (Z[(i-1)>>6+1] >> ((i - 1) & 63)) & 1 == 1]
-            e = _lean_keep!(w, ix, h.sys.M[ix, ix], h.Mf, OBC_PIVOT_RTOL * h.cub.Mscale)
+            e = _lean_keep!(w, ix, _lcp_M(h)[ix, ix], h.Mf, _lcp_least(h))
         end
         f = e::_LeanFactor
         f.ok || return 0, nothing

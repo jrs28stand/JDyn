@@ -145,6 +145,7 @@ include("obc_lean.jl")                # ... and the particle filter's transition
 include("obc_ahead.jl")               # look-ahead of the particle filter at series that begin late or have gaps (port of pydyn/obc_ahead.py)
 include("obc_pf.jl")                  # particle filter for one occasionally binding constraint (port of pydyn/obc_pf.py)
 include("obc_pf_lean.jl")             # ... on the numbers it needs only (default mode)
+include("obc_ivf.jl")                 # one period of the inversion filter with the news solvers (default mode)
 include("sobol.jl")
 include("occbin_forecast.jl")
 include("results.jl")
