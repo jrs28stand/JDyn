@@ -18,7 +18,8 @@ end
 Base.show(io::IO, e::Epilogue) = print(io, "Epilogue(", join((d.name for d in e.defs), ", "), ")")
 epilogue_names(e::Epilogue) = String[d.name for d in e.defs]
 
-const _EPI_BLOCK = r"(?ims)^\s*epilogue\s*;(.*?)^\s*end\s*;"
+# the block starts and ends at the beginning of a statement, wherever that is on its line
+const _EPI_BLOCK = r"(?ims)(?:^|;)\s*epilogue\s*;(.*?)(?:^|;)\s*end\s*;"
 function _epi_strip_comments(text)
     text = replace(text, r"/\*.*?\*/"s => " ")
     replace(text, r"//[^\n]*|%[^\n]*" => "")

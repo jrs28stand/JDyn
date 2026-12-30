@@ -132,7 +132,7 @@ are not bounded: at curvature 1 one run in three diverged. `proposal_approximati
 **`resampling_method=smooth`** keeps the mean and covariance of the particles but breaks nonlinear dependence between states: at curvature 0.3 with
 100,000 particles its error was +1.4 (standard error 0.3) where `kitagawa` had 0.0; the error does not vanish with the number of particles.
 
-**Not available:** pruning with `cpf`, `gf`, `gmf`, `nlkf`; pruning at order 3 (pydyn has it for `sis` and `apf`); orders above 3 (pydyn has them); a smoother; new random numbers at each evaluation for
+**Not available:** pruning with `cpf`, `gf`, `gmf`, `nlkf`; orders above 3 (pydyn has them); a smoother; new random numbers at each evaluation for
 particle marginal Metropolis-Hastings (as in Dynare, every evaluation uses the same ones; `particle_seed` changes them).
 
 ## Missing observations (not in Dynare)
@@ -269,9 +269,7 @@ follow the design of S. Adjemian's draft merge request !2672 (https://git.dynare
 | | JDyn | pydyn | Reason |
 |---|---|---|---|
 | Corrected likelihoods, missing data, registry ids, defaults | same | same | |
-| Pruned particle filters at order 3 | refused | `sis`, `apf` | the pruned third-order transition was never ported to JDyn |
 | Orders above 3 | refused | k-order filters | not ported |
-| Ensemble Kalman filter (`enkf`) | not available | available | under trial in pydyn; not to be ported until that is decided |
 | Purely backward model at order 2 or 3 | refused, as Dynare | accepted | JDyn's second-order solver keeps Dynare's restriction: add a dummy forward equation, `junk=0.9*junk(+1)` |
 | Random numbers | `particle_rng=:julia` (default) or `:octave` | NumPy (default) or Octave | with `:octave` both draw Dynare-under-Octave's numbers and agree draw for draw; the default streams differ |
 | Messages | `@warn` (sigma-point collapse, once per session), `@info` (missing data) | Python warnings of their own classes | language |

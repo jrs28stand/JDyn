@@ -1072,7 +1072,10 @@ function var_expectation_update!(h::Host, name::AbstractString)
     alpha[1, ids] = consts
     eparams = _vec(ve.expr.params)
     pid = findall(!isnan, eparams)
-    alpha[1, ids[pid]] = eparams[pid]
+    if !isempty(pid)                    # `expression = 3*w*x`: the constant times the parameter w; expr.params holds the parameter's number
+        dynare_bug("var-expectation-parameter-index", _model_replicate_bugs(m)) ? (alpha[1, ids[pid]] = eparams[pid]) :
+            (alpha[1, ids[pid]] = consts[pid] .* params[Int.(eparams[pid])])
+    end
     I_n = Matrix{Float64}(LinearAlgebra.I, n, n)
     shift(P) = timeshift < 0 ? P * _mpow(C, Int(-timeshift)) : P
     local par
@@ -1114,6 +1117,7 @@ _mpow(A::Matrix{Float64}, k::Int) = k == 0 ? Matrix{Float64}(LinearAlgebra.I, si
 # ---------------------------------------------------------------------- PAC
 _a2alpha(a) = begin
     m = length(a)
+    m == 1 && merr("this PAC equation has no lagged change of its variable, only the error correction term: the expectation needs at least one (Dynare 7.2 stops too, in a2alpha.m)")
     al = zeros(m)
     al[m] = a[m]
     m > 2 && (al[2:m-1] = a[2:m-1] - a[3:m])

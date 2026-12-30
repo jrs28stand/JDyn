@@ -1355,6 +1355,11 @@ function _smooth_linear_body(m::Model, @nospecialize(data), @nospecialize(sol), 
         a_zero = a_init
         P0_init = zeros(n, n)
     end
+    if lik_init == 4 && !skewed && P0_init === nothing
+        P0_init = _smoothed_start(Pstar, G, mf, Hme, compat)
+        # the reduced smoother takes Pstar for the covariance of period 0 when it rebuilds the variables that depend on the lagged states
+        P0_init === nothing && opts["smoother_redux"] && (Pstar = _redux_pstar(m, mf, G, Hs, Q, (T, R) -> (k = _redux_states(m, mf); Pstar[k, k]); replicate=compat))
+    end
     fsa = opts["filter_step_ahead"]
     nk = isempty(fsa) ? 1 : maximum(fsa)
     want_V, want_PK = opts["smoothed_state_uncertainty"], opts["filter_covariance"]
@@ -1471,6 +1476,7 @@ function _smooth_linear_body(m::Model, @nospecialize(data), @nospecialize(sol), 
         end
         want_PK && (kvar = PKout[fsa, :, :, :])
         kdec = decomp === nothing ? nothing : decomp[fsa, :, :, :]
+        decomp === nothing || isempty(m.occbin_constraints) || (opts["filter_decomposition_steps"] = decomp)      # oo_.occbin.linear_smoother.decomp has all steps
     end
     nm = m.endo_names
     cols(M, names) = Dict{String,Vector{Float64}}(v => M[:, i] for (i, v) in enumerate(names))
@@ -1507,15 +1513,33 @@ function _octave_pinv(A::AbstractMatrix)
 end
 
 """
+The covariance matrix of the state of period 0 with which a smoother that starts from the fixed point `P` of the Kalman filter (`lik_init = 4`) smooths that state: `P` is the
+covariance matrix of a prediction, so the state's own is `P` after the update with the data of its period. `nothing`: `P` itself, as in Dynare (`smoothed-initial-state-lik-init-4`).
+"""
+function _smoothed_start(P, T, mf, H, replicate::Bool)
+    z = collect(Int, mf)
+    PZ = P[:, z]
+    U = P .- PZ * (Symmetric(P[z, z] .+ H) \ PZ')
+    U = (U .+ U') ./ 2
+    moved = maximum(abs, (P .- U) * T'; init=0.0) > 1e-13 * maximum(abs, P; init=0.0)
+    moved && dynare_bug("smoothed-initial-state-lik-init-4", replicate) ? nothing : U
+end
+
+"The variables of the restricted state space (the observed and the predetermined ones), in the decision rules' order."
+function _redux_states(m::Model, mf)
+    ov, _, cnt = dr_ordering(m.lead_lag_incidence)
+    ov[sort(union(invperm(ov)[collect(Int, mf)], cnt.nstatic+1:cnt.nstatic+cnt.npred+cnt.nboth))]
+end
+
+"""
 Initial covariance of the full state vector that makes the smoother over all variables equal to Dynare's with `smoother_redux` when the
 initial covariance is not the stationary one (`lik_init` 2 and 5): `pstar(T, R)` on the restricted state space (observed and predetermined
 variables), and for the other variables the moments that DsgeSmoother.m's reconstruction implies: `C a_1 + D e_1`, and `Tstar a_0 + Rstar e_1`
 (with P0 = P1, as in Dynare) for those that depend on the lagged state beyond the restricted one. `replicate`: no covariances for these (`smoother-redux-zero-variances`).
 """
 function _redux_pstar(m::Model, mf, G, H, Q, pstar; replicate::Bool)
-    ov, _, cnt = dr_ordering(m.lead_lag_incidence)
-    iv = ov[sort(union(invperm(ov)[collect(Int, mf)], cnt.nstatic+1:cnt.nstatic+cnt.npred+cnt.nboth))]
-    st = setdiff(ov, iv)
+    iv = _redux_states(m, mf)
+    st = setdiff(dr_ordering(m.lead_lag_incidence)[1], iv)
     T, R = Matrix{Float64}(G[iv, iv]), Matrix{Float64}(H[iv, :])
     P = pstar(T, R)
     out = zeros(size(G))

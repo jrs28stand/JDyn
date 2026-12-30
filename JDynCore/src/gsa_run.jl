@@ -368,6 +368,7 @@ function _gsa_main(r::GsaRun)
         ((haskey(og, "alpha2_stab") && og["alpha2_stab"] < 1) || _gsa_given(r, "pvalue_ks") || _gsa_given(r, "pvalue_corr")) &&
             _gsa_stop("sensitivity:: Morris is incompatible with Monte Carlo filtering")
     end
+    given = copy(og)
     _gsa_default!(r; datafile="", rmse=0, useautocorr=0)
     R = _endo_restrictions(m)
     _gsa_default!(r; moment_calibration=R.moment, irf_calibration=R.irf)
@@ -377,7 +378,7 @@ function _gsa_main(r::GsaRun)
     !haskey(og, "mode_file") && _gsa_given(r, "neighborhood_width") && (ws.options_["mode_file"] = "")
     _opti(ws, "order", 2) != 1 && @warn "sensitivity: sensitivity does only support order=1, resetting to order=1."
     ws.options_["order"] = 1.0
-    _gsa_setup!(r)
+    estimation_init = _gsa_setup!(r)
     isempty(m.exo_names) && _gsa_stop("sensitivity does not support having no varexo in the model. As a workaround you could define a dummy exogenous variable.")
     _gsa_first_solution!(r)
 
@@ -425,6 +426,7 @@ function _gsa_main(r::GsaRun)
         og["alpha2_stab"] = 1
         r.out = joinpath(r.out, "screen")
     end
+    _gsa_say_unused(r, given, estimation_init)
     if (og["load_stab"] != 0 || og["load_rmse"] != 0 || og["load_redform"] != 0) && og["pprior"] != 0
         path = _gsa_sample_file(r)
         if !isfile(path)
@@ -484,11 +486,71 @@ function _gsa_new_estimation(ws)
     end
 end
 
+"""
+Options that are written and that this run does not read, or resets (as Dynare 7.2, which is silent): one message for each reason. `given`: the fields of options_gsa before the
+defaults; `estimation_init`: whether run.m calls dynare_estimation_init.
+"""
+function _gsa_say_unused(r::GsaRun, given::AbstractDict, estimation_init::Bool)
+    og = r.og
+    nonzero(v) = !(v === nothing || v === false || v isa Real && v == 0 || v isa Union{AbstractArray,AbstractString} && isempty(v))
+    on(k) = nonzero(og[k])
+    morris, ident, rmse = og["morris"] == 1, on("identification"), on("rmse")
+    redform = on("redform") && !isempty(og["namendo"])
+    flags = ("load_redform", "load_rmse", "load_stab", "lik_only", "logtrans_redform", "useautocorr", "rmse", "glue", "ppost", "redform", "identification")     # 0 is what the run does anyway
+    said, seen = Pair{String,Vector{String}}[], Set{String}()
+    function unused(why, names...)
+        ks = String[k for k in names if haskey(given, k) && !(k in seen) && !(k in flags && !nonzero(given[k]))]
+        isempty(ks) && return
+        union!(seen, ks); push!(said, why => ks)
+    end
+    if morris
+        why = ident ? "identification=1 runs the Morris screening (morris=1), which resets it" : "morris=1 resets it"
+        unused(why, (k for k in ("rmse", "load_rmse", "ppost", "glue") if nonzero(get(given, k, 0)))...,
+               (k for k in ("pprior", "alpha2_stab", "pvalue_ks", "pvalue_corr", "redform") if haskey(given, k) && given[k] != og[k])...)
+    elseif ident && nonzero(get(given, "redform", 0))
+        unused("identification=1 resets it", "redform")
+    end
+    rmse || unused("read only with rmse=1", "lik_only", "load_rmse", "pfilt_rmse", "istart_rmse", "alpha_rmse", "alpha2_rmse", "var_rmse")
+    ident || unused("read only with identification=1", "load_ident_files", "useautocorr", "ar")
+    if !morris
+        unused("read only with morris=1", "morris_ntra")
+        ident || unused("read only with morris=1 or identification=1", "morris_nliv")
+    else
+        unused("morris=1 takes the points of the Morris design", "Nsam", "ilptau")
+    end
+    if on("ppost")
+        unused("ppost=1 takes the draws of the posterior", "Nsam", "ilptau", "pprior", "prior_range", "load_stab")
+    elseif !on("stab")
+        unused("stab=0 draws no sample", "Nsam", "ilptau")
+    elseif on("load_stab")
+        unused("load_stab=1 loads the sample", "Nsam", "ilptau")
+    end
+    if !on("redform") || morris
+        unused("read only by the reduced-form mapping (redform=1, without morris=1)", "threshold_redform", "ksstat_redform", "alpha2_redform", "load_redform", "logtrans_redform")
+    else
+        unused("read only by the SS-ANOVA mapping, without threshold_redform", "logtrans_redform")
+    end
+    if !redform
+        unused("read only with redform=1", "namendo", "namlagendo", "namexo")
+        on("pprior") || unused("this sample is not drawn from the prior ranges", "prior_range")
+    end
+    on("pprior") && !on("neighborhood_width") && !estimation_init && unused("read only with pprior=0 or neighborhood_width", "mode_file")
+    if !rmse && estimation_init && !(ident && og["morris"] == 2)        # dynare_estimation_init.m takes them; no likelihood is computed
+        unused("they concern the likelihood and the smoother, which only rmse=1 computes", "datafile", "nobs",
+               (k for k in _GSA_INIT_OPTIONS if !(k in ("loglinear", "prefilter", "diffuse_filter")) && !(k == "lik_init" && get(given, k, 0) == 3))...)
+    end
+    for (why, names) in said
+        @warn "sensitivity: $(join(names, ", ")): no effect here ($why)"
+    end
+end
+
+"Prepares the estimation that the command works on; true where run.m calls dynare_estimation_init for it."
 function _gsa_setup!(r::GsaRun)
     og, ws, m = r.og, r.ws, r.m
     datafile = og["datafile"]
     first_ = get(ws.state, :est_last, nothing) === nothing && get(ws.state, :est_init, nothing) === nothing
-    if !isempty(datafile) || first_ || og["rmse"] != 0
+    estimation_init = !isempty(datafile) || first_ || og["rmse"] != 0
+    if estimation_init
         if isempty(datafile) && og["rmse"] != 0
             println("The data file and all relevant estimation options ")
             println("[first_obs, nobs, presample, prefilter, loglinear, lik_init, kalman_algo, ...]")
@@ -533,7 +595,7 @@ function _gsa_setup!(r::GsaRun)
     r.tex_names = r.tex ? String[_tex_estimated_name(m, est, i) for i in 1:est.n] : String[]
     gf = get(ws.options_, "graph_format", nothing)
     r.graph_eps = gf === nothing || (gf isa AbstractArray && isempty(gf)) || occursin("eps", lowercase(string(_graph_format_option(ws))))
-    nothing
+    estimation_init
 end
 
 "`prior_bounds(bayestopt_, trunc)` within the bounds of the estimated_params block."
@@ -725,8 +787,21 @@ end
 
 # Octave's sort of complex numbers: by modulus, then angle; NaN last
 function _gsa_sorteig(e::Vector{ComplexF64})
+    # an infinite eigenvalue is alpha/beta with beta = +-0: its sign means nothing. Dynare's (Octave's LAPACK) come as Inf, last in this order
+    octave_exact() || (e = ComplexF64[isinf(z) ? complex(Inf) : z for z in e])
     all(z -> imag(z) == 0, e) && return ComplexF64.(sort(real.(e); alg=MergeSort, by=v -> (isnan(v), isnan(v) ? 0.0 : v)))
     sort(e; alg=MergeSort, by=z -> isnan(z) ? (1, 0.0, 0.0) : (0, abs(z), angle(z)))
+end
+
+"""
+Whether a draw without a stable solution is indeterminate (too few unstable roots) rather than explosive: the root after the `nspred` smallest ones is stable. `e`: the roots in
+Octave's order, which for real roots is that of their values, so that Dynare takes negative unstable roots for small ones (`gsa-negative-unstable-roots`); right is the order of the moduli.
+"""
+function _gsa_indeterminate(e::Vector{ComplexF64}, nspred::Int, qz::Float64, replicate::Bool)
+    length(e) > nspred || return false
+    theirs = abs(e[nspred+1]) <= qz
+    ours = sort!([isnan(z) ? Inf : abs(z) for z in e])[nspred+1] <= qz
+    theirs == ours || dynare_bug("gsa-negative-unstable-roots", replicate) ? theirs : ours
 end
 
 _gsa_T(r::GsaRun, s::_GsaSolution) = hcat(s.G[r.order_var, r.state_var], s.H[r.order_var, :])
@@ -782,7 +857,7 @@ function _gsa_solve_sample(r::GsaRun, x::Matrix{Float64})
         nd = length(e)
         if any(isnan, view(e, 1:min(nspred, length(e))))
             wrong[j] = true
-        elseif jumpers && length(e) > nspred && abs(e[nspred+1]) <= r.qz
+        elseif jumpers && _gsa_indeterminate(e, nspred, Float64(r.qz), r.replicate)
             indeterm[j] = true
         end
     end

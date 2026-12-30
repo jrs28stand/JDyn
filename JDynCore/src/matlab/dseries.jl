@@ -842,7 +842,7 @@ _inplace!("detrend", function (I, o, model=0.0)
     (model isa Real && _isint(model)) || dserr("dseries::detrend: Second argument must be a positive integer scalar!")
     m = Int(model)
     if m == 0
-        o.data = o.data .- _mean1(o.data)
+        o.data = o.data .- _skip_nan(_mean1, o.data)                 # Dynare's demean.m takes nanmean; center and mean do not
     else
         n = nobs(o)
         x = ones(n, m + 1)

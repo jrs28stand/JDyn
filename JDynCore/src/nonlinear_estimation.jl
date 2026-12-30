@@ -553,6 +553,8 @@ function _nonlinear_dsge_likelihood(est::Estimation, theta::AbstractVector; boun
     if (!isempty(est.groups.cn) || !isempty(est.calibrated_cov_ME)) && !_ispd(Hm[est.H_check, est.H_check])
         return reject(44, _ispd_penalty(Hm[est.H_check, est.H_check]), "covariance matrix of the measurement errors is not positive definite (info 44)")
     end
+    isempty(_endo_restrictions(est.model)) ||
+        warn_once(est.model, "irf_calibration and moment_calibration: the restrictions are not imposed in an estimation at order > 1 (as in Dynare 7.2, which says nothing)")
     haskey(o, "enkf") && return _sim_nonlinear_likelihood(est, theta, with_lik)     # src/obc_sim_estimation.jl
     local rf
     try

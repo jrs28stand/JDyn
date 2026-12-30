@@ -625,21 +625,27 @@ struct _IdSingularF <: Exception end
 
 _id_outer(a, b) = a * b'
 
+"The derivatives of the Lyapunov solution `Pstar = T Pstar T' + Om` (compute_analytic_derivation_info, `lik_init = 1`)."
+function _id_initial_derivative(T, DT, DOm, Pstar)
+    DP = zeros(size(DT))
+    for i in axes(DT, 3)
+        DP[:, :, i] = lyapunov_symm(T, DT[:, :, i] * Pstar * T' + T * Pstar * DT[:, :, i]' + DOm[:, :, i])[1]
+    end
+    DP
+end
+
 """
 The `asymptotic` Hessian of `univariate_kalman_filter.m` (no measurement error): the filter `dsge_likelihood.m` switches to
 where the prediction error covariance is singular.  `Y` [pp x T], `Z` 1-based positions of the observables.
 """
-function _id_univariate_asymptotic_hessian(Y, T, R, Q, Z, DT, DYss, DOm, Pstar; kalman_tol=1e-10, riccati_tol=1e-6, presample=0)
+function _id_univariate_asymptotic_hessian(Y, T, R, Q, Z, DT, DYss, DOm, Pstar; kalman_tol=1e-10, riccati_tol=1e-6, presample=0, a0=nothing, dPstar=nothing)
     mm, k = size(T, 1), size(DT, 3)
     pp = length(Z)
     QQ = R * Q * R'
     nobs = size(Y, 2)
-    a = zeros(mm)
+    a = a0 === nothing ? zeros(mm) : T * a0               # dsge_likelihood.m: a_0_given_tm1 = T*a
     P = copy(Pstar)
-    DP = zeros(mm, mm, k)
-    for i in 1:k
-        DP[:, :, i] = lyapunov_symm(T, DT[:, :, i] * Pstar * T' + T * Pstar * DT[:, :, i]' + DOm[:, :, i])[1]
-    end
+    DP = dPstar === nothing ? _id_initial_derivative(T, DT, DOm, Pstar) : copy(dPstar)
     Da = zeros(mm, k)
     Hess = zeros(k, k)
     DDK = zeros(mm, pp, k)
@@ -742,17 +748,14 @@ end
 The `asymptotic` Hessian of `kalman_filter.m` as `dsge_likelihood.m` returns it (the negative of the information matrix).
 `Y` [pp x T], `Z` 1-based positions of the observables in the restricted state vector, `DT`/`DOm` [mm x mm x k], `DYss` [mm x k].
 """
-function _id_asymptotic_hessian(Y, T, R, Q, Z, DT, DYss, DOm, Pstar; kalman_tol=1e-10, riccati_tol=1e-6, presample=0)
+function _id_asymptotic_hessian(Y, T, R, Q, Z, DT, DYss, DOm, Pstar; kalman_tol=1e-10, riccati_tol=1e-6, presample=0, a0=nothing, dPstar=nothing)
     mm, k = size(T, 1), size(DT, 3)
     pp = length(Z)
     QQ = R * Q * R'
     nobs = size(Y, 2)
-    a = zeros(mm)
+    a = a0 === nothing ? zeros(mm) : T * a0               # dsge_likelihood.m: a_0_given_tm1 = T*a
     P = copy(Pstar)
-    DP = zeros(mm, mm, k)
-    for i in 1:k
-        DP[:, :, i] = lyapunov_symm(T, DT[:, :, i] * Pstar * T' + T * Pstar * DT[:, :, i]' + DOm[:, :, i])[1]
-    end
+    DP = dPstar === nothing ? _id_initial_derivative(T, DT, DOm, Pstar) : copy(dPstar)
     Da = zeros(mm, k)
     Hess = zeros(k, k)
     DK = DF = nothing
@@ -1473,13 +1476,10 @@ function _id_options(raw::AbstractDict, totparam_nbr::Int, prior_exist::Bool, de
     end
     o["gsa_sample_file"] != 0 && throw(IdentificationError("identification: gsa_sample_file needs the files of a sensitivity command: run the .mod file with dynare()"))
     o["load_ident_files"] != 0 && throw(IdentificationError("identification: load_ident_files is not supported: leave it out, the analysis is run again"))
-    get!(o, "lik_init", 1)
-    get!(o, "analytic_derivation", 1)
+    haskey(raw, "diffuse_filter") && raw["diffuse_filter"] != false && raw["diffuse_filter"] != 0 && (o["lik_init"] = 3)
+    o["lik_init"] = _id_int(get(o, "lik_init", 1))
     # run.m: the diffuse filter (lik_init = 3) is not compatible with analytic derivation of the likelihood
-    if haskey(raw, "diffuse_filter") && raw["diffuse_filter"] != false && raw["diffuse_filter"] != 0
-        o["lik_init"] = 3
-        o["analytic_derivation"] = 0
-    end
+    o["analytic_derivation"] = o["lik_init"] == 3 ? 0 : _id_int(get(o, "analytic_derivation", 1))
     o["order"] = _id_int(get(o, "order", 1))
     o["order"] > 1 && (o["analytic_derivation"] = 0)          # run.m: not compatible with the analytic derivatives of the likelihood
     o["analytic_derivation_mode"] = _id_int(get(o, "analytic_derivation_mode", default_mode))
@@ -1522,9 +1522,10 @@ mutable struct _IdCtx
     tex::Bool                    # options_.TeX: bruteforce.m writes <fname>_collin_patterns_<title>_<k>.tex
     tittxt::String               # title text of the analysis (the parameter set, 'Draw with HIGHEST condition number', ...)
     sample::Union{Nothing,Matrix{Float64}}   # identification.run's pdraws0 (the sensitivity analysis), one draw per row
+    inherited::Dict{String,Any}  # fields of options_ in force before the statement that the filter behind the strength reads
 end
 
-function _id_context(m::Model, raw::AbstractDict; rng=nothing, no_priors::Bool=false, posterior=nothing, tex::Bool=false)
+function _id_context(m::Model, raw::AbstractDict; rng=nothing, no_priors::Bool=false, posterior=nothing, tex::Bool=false, inherited::AbstractDict=Dict{String,Any}())
     isempty(m.varobs) && throw(IdentificationError("identification: the model has no varobs statement (Dynare stops there too)"))
     est = nothing
     # dynare_estimation_init.m's checks of skewed shocks, which +identification/run.m calls
@@ -1570,7 +1571,9 @@ function _id_context(m::Model, raw::AbstractDict; rng=nothing, no_priors::Bool=f
     opts = _id_options(Dict{String,Any}(raw), tot, prior_exist, line_mode === missing ? 0 : _id_int(line_mode))
     c = _IdCtx(m, Dict{String,Any}(raw), opts, est, prior_exist, indpmodel, indpstderr, indpcorr, names, nsc, tot, length(indpmodel),
                length(indpstderr), length(indpcorr), order_var, indvobs, cnt.nstatic, cnt.npred + cnt.nboth, rng,
-               Dict{Symbol,Any}(), nothing, false, String[], posterior, tex, "", nothing)
+               Dict{Symbol,Any}(), nothing, false, String[], posterior, tex, "", nothing, Dict{String,Any}(inherited))
+    _id_drop_leftovers!(c)
+    _id_check_estimation_init(c)
     _id_set_derivation_mode!(c, haskey(raw, "analytic_derivation_mode"))
     if (is_discretionary(m) || is_ramsey(m)) && c.opts["analytic_derivation_mode"] != -1       # +identification/run.m
         c.opts["analytic_derivation_mode"] = -1
@@ -1580,7 +1583,70 @@ function _id_context(m::Model, raw::AbstractDict; rng=nothing, no_priors::Bool=f
     c.opts["order"] in (1, 2, 3) || throw(IdentificationError("identification: order=$(c.opts["order"]) is not supported (1, 2 or 3: Dynare's pruned state space goes up to order 3)"))
     c.opts["order"] > 1 && is_discretionary(m) && throw(IdentificationError("identification: discretionary_policy is only supported at order=1"))
     c.opts["analytic_derivation_mode"] in (0, 1, -1, -2) || throw(IdentificationError("identification: analytic_derivation_mode must be 0, 1, -1 or -2"))
+    append!(c.messages_init, _id_unused_options(c))
     c
+end
+
+"`options_.<name>` inside run.m: the statement's value, else the one in force, else `default`."
+function _id_option(c::_IdCtx, name::AbstractString, default)
+    v = _unwrap1(get(c.raw, name, get(c.inherited, name, default)))
+    v === nothing || v === missing || v isa AbstractArray && isempty(v) ? default : v
+end
+_id_flag(v) = (v = _unwrap1(v); !(v === nothing || v === false || v isa AbstractArray && isempty(v) || v isa Real && v == 0))
+
+"""
+Settings that an estimation, or an `options_` line, left behind and with which dynare_estimation_init.m would stop (`ident-leftover-filter-options`): identification ignores
+them and says so. What the statement itself gives acts as in Dynare.
+"""
+function _id_drop_leftovers!(c::_IdCtx)
+    if _id_flag(pop!(c.inherited, "diffuse_filter", false)) && !haskey(c.raw, "diffuse_filter")
+        push!(c.messages_init, "WARNING IDENTIFICATION: Previously the diffuse_filter option was used, but it was not passed to the identification command. " *
+                               "This may result in problems if your model contains unit roots.")                                  # run.m's text
+    end
+    for k in ("fast_kalman_filter", "heteroskedastic_filter")
+        _id_flag(pop!(c.inherited, k, false)) && !haskey(c.raw, k) && c.opts["analytic_derivation"] != 0 &&
+            push!(c.messages_init, "options_.$k, left by an estimation or an options_ line, is ignored by identification (Dynare 7.2 stops)")
+    end
+    nothing
+end
+
+"The errors of dynare_estimation_init.m, which +identification/run.m calls, about the statement's options and the initial values."
+function _id_check_estimation_init(c::_IdCtx)
+    c.opts["analytic_derivation"] != 0 && _id_flag(get(c.raw, "heteroskedastic_filter", false)) &&
+        throw(IdentificationError("estimation option conflict: analytic_derivation isn't available for heteroskedastic_filter"))
+    (c.prior_exist && is_bayesian(c.est.prior)) || return
+    e = c.est
+    lb, ub = prior_bounds(e.prior, Float64(_id_num(_id_option(c, "prior_trunc", 1e-10))))
+    bad = [n for (n, x, l, u) in zip(e.names, e.x0, lb, ub) if x < l || x > u]
+    isempty(bad) || throw(IdentificationError("Initial value(s) of $(join(bad, ", ")) are outside parameter bounds."))
+    nothing
+end
+
+"One message for each reason why an option of the statement has no effect here (Dynare 7.2 is silent)."
+function _id_unused_options(c::_IdCtx)
+    raw, o, said, seen = c.raw, c.opts, Pair{String,Vector{String}}[], Set{String}()
+    function unused(why, names...)
+        ks = String[k for k in names if haskey(raw, k) && !(k in seen)]
+        isempty(ks) && return
+        union!(seen, ks)
+        push!(said, why => ks)
+    end
+    bayes = c.prior_exist && is_bayesian(c.est.prior)
+    priors = ("parameter_set", "prior_mc", "prior_range", "prior_trunc")
+    !c.prior_exist ? unused("there is no estimated_params block", priors...) : !bayes && unused("estimated_params has no priors", priors...)
+    o["prior_mc"] <= 1 && unused("read only with prior_mc > 1 (and by the draws where the model does not solve)", "prior_range")
+    o["advanced"] == 0 && unused("read only with advanced=1", "max_dim_cova_group")
+    o["checks_via_subsets"] == 0 && unused("read only with checks_via_subsets=1", "max_dim_subsets_groups")
+    for f in ("no_identification_reducedform", "no_identification_moments")
+        _id_flag(get(raw, f, false)) && o[f] == 0 && unused("the strength and advanced analyses need it: give no_identification_strength too, without advanced=1", f)
+    end
+    if o["order"] > 1 || o["no_identification_strength"] != 0 || !bayes
+        unused("they concern the asymptotic Hessian, which is not computed here", (o["lik_init"] == 3 ? () : ("lik_init",))..., "kalman_algo", "kalman_tol",
+               "use_univariate_filters_if_singularity_is_detected")
+    end
+    unused("no filter of identification reads it", "diffuse_kalman_tol")
+    o["analytic_derivation"] == 0 && unused("identification has no filter with changing variances", "heteroskedastic_filter")
+    String["$(join(ks, ", ")): no effect here ($why)" for (why, ks) in said]
 end
 
 "dynare_estimation_init.m: where the steady-state file changes parameter values (or leaves NaN) at the estimated parameters varied by 1 %, the mode becomes -2."
@@ -1998,8 +2064,8 @@ function _id_analysis(c::_IdCtx, theta; init::Bool=true)
         ide_moments["S"], ide_moments["V"] = S, V
     end
     if o["no_identification_minimal"] == 0 && err["identification_minimal"] == 0
+        ind_dMINIMAL = _id_rows_above(dMINIMAL, tol_deriv)          # of this point; Dynare has them for a draw only with normalize_jacobians (`ident-prior-mc-unnormalised`)
         if norm
-            ind_dMINIMAL = _id_rows_above(dMINIMAL, tol_deriv)
             norm_dMIN = _id_norm_rows(dMINIMAL[ind_dMINIMAL, :])
         else
             norm_dMIN = 1
@@ -2007,8 +2073,8 @@ function _id_analysis(c::_IdCtx, theta; init::Bool=true)
         merge!(ide_minimal, Dict{String,Any}("ind_dMINIMAL" => ind_dMINIMAL, "norm_dMINIMAL" => norm_dMIN, "dMINIMAL" => dMINIMAL))
     end
     if o["no_identification_spectrum"] == 0 && err["identification_spectrum"] == 0
+        ind_dSPECTRUM = _id_rows_above(dSPECTRUM, tol_deriv)
         if norm
-            ind_dSPECTRUM = _id_rows_above(dSPECTRUM, tol_deriv)
             tilda = zeros(size(dSPECTRUM))
             sub = dSPECTRUM[ind_dSPECTRUM, ind_dSPECTRUM]
             delta = _id_sqrt.(diag(sub))
@@ -2132,7 +2198,8 @@ function _id_try_asymptotic_hessian(c::_IdCtx, theta, sol, data)
     o["lik_init"] == 3 && return nothing           # the diffuse filter has no analytic Hessian here: analysis.m falls back to simulation
     est = c.est
     is_bayesian(est.prior) || return nothing
-    lb, ub = prior_bounds(est.prior, Float64(_id_num(get(c.raw, "prior_trunc", 1e-10))))
+    lb, ub = prior_bounds(est.prior, Float64(_id_num(_id_option(c, "prior_trunc", 1e-10))))
+    _id_flag(_id_option(c, "endogenous_prior", false)) && return nothing                # dsge_likelihood.m has no analytic derivatives with it
     (any(theta .< lb) || any(theta .> ub)) && return nothing
     Sigma = sol[:Sigma]
     (!isempty(est.groups.cx) && !_ispd(Sigma[est.Q_check, est.Q_check])) && return nothing
@@ -2151,18 +2218,49 @@ function _id_try_asymptotic_hessian(c::_IdCtx, theta, sol, data)
     DT = DTf[iv, iv, :]
     DOm = d[:dOm][iv, iv, :]
     DYss = hcat(zeros(length(iv), c.nsc), d[:dYss][iv, :])
-    Pstar = lyapunov_symm(T, R * Sigma * R')[1]
+    QQ = R * Sigma * R'
+    replicate = _model_replicate_bugs(m)
+    lyap(Tt, Rt, Qt) = lyapunov_symm(Tt, Rt * Qt * Rt')[1]
+    lik_init, harvey = o["lik_init"], Float64(_id_num(_id_option(c, "Harvey_scale_factor", 10)))
+    dPstar = lik_init == 1 ? nothing : zeros(size(DT))          # compute_analytic_derivation_info: zero unless lik_init = 1 (nothing: computed)
+    local Pstar
+    if lik_init == 2
+        Pstar = harvey == 0 ? QQ : harvey * Matrix{Float64}(I, size(T)...)
+    elseif lik_init == 4
+        Pstar = try
+            _kalman_steady_state(T, R, Sigma, Z, zeros(length(Z), length(Z)))
+        catch e
+            e isa InterruptException && rethrow()
+            dPstar = nothing
+            lyap(T, R, Sigma)
+        end
+    elseif lik_init == 5
+        Pstar = _lik_init5_pstar(T, R, Sigma, harvey, lyap; replicate_dynare_bugs=replicate)
+        s = _unit_root_stable_states(T)[1]                      # the stationary block is the Lyapunov solution of these states
+        DPs = _id_initial_derivative(T[s, s], DT[s, s, :], DOm[s, s, :], Pstar[s, s])
+        any(!iszero, DPs) && !dynare_bug("ident-lik-init5-initial-covariance-derivative", replicate) && (dPstar[s, s, :] = DPs)
+    else
+        Pstar = lyap(T, R, Sigma)
+    end
+    a0 = nothing
+    if _has_initial_state_block(m)                              # set_Kalman_starting_values.m: filter_initial_state
+        a0 = _fis_state(m, dr_ordering(m.lead_lag_incidence)[2], sol[:ys], _id_params_sigma(c, theta)[1], _id_flag(_id_option(c, "loglinear", false)))
+        a0 = a0 === nothing ? nothing : Vector{Float64}(a0[c.order_var][iv])
+    end
+    kw = (a0=a0, dPstar=dPstar, presample=Int(_id_num(_id_option(c, "presample", 0))), kalman_tol=Float64(_id_num(_id_option(c, "kalman_tol", 1e-10))),
+          riccati_tol=Float64(_id_num(_id_option(c, "riccati_tol", 1e-6))))
+    univariate = _id_num(_id_option(c, "kalman_algo", 0)) == 2
     Yss_obs = sol[:ys][Int[m.ie[v] for v in m.varobs]]
     Y = permutedims(data) .- Yss_obs
     local Hess
     try
-        Hess = _id_asymptotic_hessian(Y, T, R, Sigma, Z, DT, DYss, DOm, Pstar)
+        univariate && throw(_IdSingularF())
+        Hess = _id_asymptotic_hessian(Y, T, R, Sigma, Z, DT, DYss, DOm, Pstar; kw...)
     catch e
         e isa _IdSingularF || rethrow()
-        uf = get(c.raw, "use_univariate_filters_if_singularity_is_detected", 1)
-        (uf == false || uf == 0) && throw(IdentificationError("identification: singular prediction error covariance with use_univariate_filters_if_singularity_is_detected=0 is not supported (not ported)"))
+        !univariate && !_id_flag(_id_option(c, "use_univariate_filters_if_singularity_is_detected", 1)) && throw(IdentificationError("identification: singular prediction error covariance with use_univariate_filters_if_singularity_is_detected=0 is not supported (not ported)"))
         try
-            Hess = _id_univariate_asymptotic_hessian(Y, T, R, Sigma, Z, DT, DYss, DOm, Pstar)
+            Hess = _id_univariate_asymptotic_hessian(Y, T, R, Sigma, Z, DT, DYss, DOm, Pstar; kw...)
         catch e2
             e2 isa _IdNegativeVariance && return nothing
             rethrow()
@@ -2173,6 +2271,13 @@ end
 
 # Octave's sum of each column: in order (Julia's `sum` re-associates)
 _id_colsum(M) = octave_exact() ? [_ssum(view(M, :, j)) for j in axes(M, 2)] : vec(sum(M; dims=1))
+
+"""
+The variance of each element of the reduced form that the parameters imply: the sums of the columns of `M`. With one identified parameter `M` is a row; Dynare's `sum` then runs along
+it, and only the first element of the reduced form is kept (`ident-one-parameter-first-row`).
+"""
+_id_strength_variances(M, replicate::Bool) =
+    size(M, 1) == 1 && size(M, 2) > 1 && dynare_bug("ident-one-parameter-first-row", replicate) ? [_ssum(vec(M))] : _id_colsum(M)
 
 function _id_strength(c::_IdCtx, theta, sol, J, si_dMOMENTS, si_dREDUCEDFORM, si_dDYNAMIC, ind_dMOMENTS, ind_dREDUCEDFORM, ind_dDYNAMIC, nlags)
     o = c.opts
@@ -2215,7 +2320,7 @@ function _id_strength(c::_IdCtx, theta, sol, J, si_dMOMENTS, si_dREDUCEDFORM, si
         sol_ = _id_mldivide(AHess[ind1, ind1], si_dMOMENTS[:, ind1]')
         cmm = _sm(si_dMOMENTS[:, ind1], sol_)
         temp1 = _id_mldivide(AHess[ind1, ind1], si_dREDUCEDFORM[:, ind1]')
-        diag_chh = _id_colsum(si_dREDUCEDFORM[:, ind1]' .* temp1)
+        diag_chh = _id_strength_variances(si_dREDUCEDFORM[:, ind1]' .* temp1, _model_replicate_bugs(c.m))
         ind1 = filter(>(sc), ind1)
         sd_ = si_dDYNAMIC[:, ind1 .- sc]
         cdynamic = _sm(sd_, _id_mldivide(AHess[ind1, ind1], sd_'))
@@ -2243,7 +2348,7 @@ function _id_strength(c::_IdCtx, theta, sol, J, si_dMOMENTS, si_dREDUCEDFORM, si
         indok = findall(==(0), vec(maximum(ch[:indno]; dims=1)))
         ind1 = findall(!iszero, ch[:ind0])
         temp1 = _id_mldivide(MIM[ind1, ind1], si_dREDUCEDFORM[:, ind1]')
-        diag_chh = _id_colsum(si_dREDUCEDFORM[:, ind1]' .* temp1)
+        diag_chh = _id_strength_variances(si_dREDUCEDFORM[:, ind1]' .* temp1, _model_replicate_bugs(c.m))
         ind1 = filter(>(sc), ind1)
         sd_ = si_dDYNAMIC[:, ind1 .- sc]
         cdynamic = _sm(sd_, _id_mldivide(MIM[ind1, ind1], sd_'))
@@ -2518,11 +2623,15 @@ end
 function _id_prior_draw(c::_IdCtx)
     c.rng === nothing && throw(IdentificationError("identification: prior draws need a random stream"))
     e = c.est
-    lb, ub = prior_bounds(e.prior, Float64(_id_num(get(c.raw, "prior_trunc", 1e-10))))
+    lb, ub = prior_bounds(e.prior, Float64(_id_num(_id_option(c, "prior_trunc", 1e-10))))
     pr = e.prior
     if c.opts["prior_range"] != 0
-        (all(isfinite, lb) && all(isfinite, ub)) || throw(IdentificationError("identification: prior_range needs finite prior bounds"))
-        pr = Prior(fill(5, length(pr.shape)), copy(pr.p1), copy(pr.p2), copy(lb), copy(ub), pr.p6, pr.p7, pr.names)
+        # dprior.m draws uniformly on (p3, p4), again until inside the bounds: for ever where p3 or p4 is infinite (`ident-prior-range-unbounded-prior`)
+        bad = [n for (n, a, b) in zip(e.names, pr.p3, pr.p4) if !(isfinite(a) && isfinite(b))]
+        isempty(bad) || throw(IdentificationError("prior_range=1 draws uniformly between the third and fourth prior parameters (p3, p4), which are not finite for $(join(bad, ", ")) " *
+            "(Dynare 7.2 never finishes): drop prior_range, or give finite p3 and p4 after the mean and standard deviation in estimated_params (gamma and inverse gamma: p3 is the " *
+            "lower shift, normally 0, and p4 only limits these draws; normal: p3 and p4 truncate the prior)"))
+        pr = Prior(fill(5, length(pr.shape)), copy(pr.p1), copy(pr.p2), copy(pr.p3), copy(pr.p4), pr.p6, pr.p7, pr.names)
     end
     any(in((1, 2, 4, 6, 8)), pr.shape) && (c.not_replayed = true)
     prior_draw(pr, lb, ub, c.rng)
@@ -2822,9 +2931,9 @@ end
 
 "The `identification` statement: runs the analysis and writes `<fname>/identification/*_identif.mat` (nothing is changed in `oo_`)."
 function _identification_run!(m::Model, st; rng=nothing, warn=nothing, posterior=nothing, tex::Bool=false, figures=nothing,
-                              sample::Union{Nothing,Matrix{Float64}}=nothing)
+                              sample::Union{Nothing,Matrix{Float64}}=nothing, inherited::AbstractDict=Dict{String,Any}())
     raw = Dict{String,Any}(string(k) => v for (k, v) in get_or(st, "options", Dict{String,Any}()))
-    c = _id_context(m, raw; rng=rng, no_priors=_id_no_priors(m), posterior=posterior, tex=tex)
+    c = _id_context(m, raw; rng=rng, no_priors=_id_no_priors(m), posterior=posterior, tex=tex, inherited=inherited)
     if sample !== nothing                                                   # identification.run's pdraws0 (the sensitivity analysis)
         c.sample = sample
         (c.prior_exist && !is_bayesian(c.est.prior)) || (c.opts["prior_mc"] = size(sample, 1))      # no priors: "only one single point"
@@ -2867,6 +2976,17 @@ function _id_gsa_sample(m::Model, which)
     Matrix{Float64}(isempty(k) ? x : x[k, :])
 end
 
+"The fields of `options_` that run.m does not overwrite and that dynare_estimation_init.m or dsge_likelihood.m read."
+function _id_inherited(ws)
+    d = Dict{String,Any}()
+    for k in ("presample", "kalman_algo", "kalman_tol", "riccati_tol", "Harvey_scale_factor", "diffuse_filter", "heteroskedastic_filter", "fast_kalman_filter", "endogenous_prior",
+              "loglinear", "use_univariate_filters_if_singularity_is_detected", "prior_trunc")
+        v = get(ws.options_, k, nothing)
+        v === nothing || v isa AbstractArray && isempty(v) || (d[k] = v)
+    end
+    d
+end
+
 """
 The `identification` statement of a .mod file (run.m): changes none of `M_`, `oo_` and `options_` (except `options_.nodisplay` and
 `options_.nograph` when the statement gives them) and writes `<fname>/identification/<fname>_identif.mat` and
@@ -2899,7 +3019,7 @@ function _identification_statement!(ws, st, rng)
         st = merge(st, Dict{String,Any}("options" => Dict{String,Any}(k => v for (k, v) in opts if k != "gsa_sample_file")))
     end
     with_aim_solver(aim) do
-        _identification_run!(m, st; rng=r, sample=sample, warn=msg -> warn_once(m, "identification: " * msg), tex=texon,
+        _identification_run!(m, st; rng=r, sample=sample, inherited=_id_inherited(ws), warn=msg -> warn_once(m, "identification: " * msg), tex=texon,
                              figures=_figs_on(ws) ? (c, out) -> _id_emit_figures!(ws, c, out) : nothing,
                              posterior=(kind, est) -> _xparam_from_oo(ws, est, "posterior_", kind))
     end

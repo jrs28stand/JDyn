@@ -351,7 +351,7 @@ function store_moments!(oo::MStruct, r::PosteriorTheoreticalMoments)
                                     ("ConditionalVarianceDecompositionME", r.conditional_variance_decomposition_me, r.me_var_names, vcat(x, "ME")))
         fam === nothing && continue
         S = _fill_family!(MStruct(), fam, rows, cols; steps=true)
-        S["Steps"] = reshape(Float64.(r.steps), 1, :)
+        S["Steps"] = reshape(Float64.(r.steps), :, 1)          # as the option is stored in options_
         D[name] = S
     end
     P["dsge"] = D

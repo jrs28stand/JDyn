@@ -458,7 +458,15 @@ function _ss_times(p::SemiParser, n)
     allunique(names) || merr("dseries::horzcat: I cannot concatenate dseries objects with common variable names ($(join(names, ", ")))!")
     _ss_with_data(x, repeat(x.data, 1, length(names)), names), terms
 end
-_ss_termname(p, q, n) = q["node_type"] == "NumConstNode" ? _num2str(_ss_const(q)) : q["node_type"] == "VariableNode" ? String(q["name"]) : _ss_fail(p, "unexpected type", n)
+"""
+The column name of a term, from which a constant's value is read again. Dynare writes the constant with num2str, which keeps five significant digits (`ols-constant-rounded`):
+here all digits are kept.
+"""
+function _ss_constname(p::SemiParser, v::Float64)
+    short = _num2str(v)
+    parse(Float64, short) == v || dynare_bug("ols-constant-rounded", p.c.rep) ? short : string(v)
+end
+_ss_termname(p, q, n) = q["node_type"] == "NumConstNode" ? _ss_constname(p, _ss_const(q)) : q["node_type"] == "VariableNode" ? String(q["name"]) : _ss_fail(p, "unexpected type", n)
 
 "What parse_ols_style_equation.m returns for one equation: `Y = X*beta + residual`, with the terms without a parameter (`lhssub`) taken from the left-hand side."
 mutable struct SemiEquation

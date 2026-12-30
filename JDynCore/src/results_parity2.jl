@@ -77,7 +77,7 @@ end
 "`irfs = occbin.irf(M_, oo_, options_)` in the MATLAB lines of a .mod file."
 function _p2_occbin_irf(I, a, nout)
     length(a) == 3 || merr("occbin.irf needs three arguments")
-    _p2_at_M((m, O) -> Any[_occbin_irf_struct(m, O)], _pfo_ws(I), _df_struct(a, 1, "occbin.irf", "M_"), a[3])
+    _p2_at_M((m, O) -> Any[_occbin_irf_struct(m, O, _df_struct(a, 2, "occbin.irf", "oo_"))], _pfo_ws(I), _df_struct(a, 1, "occbin.irf", "M_"), a[3])
 end
 
 _p2_empty(v) = v === nothing || (v isa AbstractArray && isempty(v)) || (v isa AbstractString && isempty(v))
@@ -121,7 +121,10 @@ function _p2_occbin_forecast_at(ws, a, nout)
     sh = _getpath(opts, "occbin.forecast.SHOCKS0", nothing)
     shocks = nothing
     if sh isa Cell && !isempty(sh.items)
-        shocks = [(String(c.items[1]), Float64.(vec(farr(c.items[2])))) for c in (first(sh.items) isa Cell && length(sh.items) == 1 && first(sh.items).items[1] isa Cell ? first(sh.items).items : sh.items)]
+        nested = first(sh.items) isa Cell && length(sh.items) == 1 && first(sh.items).items[1] isa Cell ? first(sh.items) : sh
+        shocks = [(String(c.items[1]), Float64.(vec(farr(c.items[2])))) for c in nested.items]
+        # forecast.m counts the rows of the cell: of {{'e',..},{'u',..}}, a row, it takes the first shock only
+        nested.shape[1] < length(shocks) && dynare_bug("occbin-forecast-row-cell", _optb(ws, "replicate_dynare_bugs", false)) && (shocks = shocks[1:nested.shape[1]])
     elseif sh isa AbstractArray && !isempty(sh)
         shocks = Float64.(sh)
     end
@@ -266,7 +269,57 @@ function _p2_pruned_state_space_system(II, a, nout)
     Any[out][1:max(nout, 1)]
 end
 
+"""
+`oo_ = occbin.shock_decomposition(oo_, M_, options_[, vname])` (+occbin/shock_decomposition.m): the decompositions of the OccBin smoother and of the linear one, from the results of an
+earlier estimation(smoother) or calib_smoother. `options_.occbin.shock_decomp.nfrcst` adds that many periods without shocks after the sample; Dynare stops there.
+"""
+function _p2_occbin_shock_decomposition(I, a, nout)
+    who = "occbin.shock_decomposition"
+    length(a) in (3, 4) || merr("$who needs three or four arguments")
+    ws = _pfo_ws(I)
+    oo, M, O = _df_struct(a, 1, who, "oo_"), _df_struct(a, 2, who, "M_"), _pfo_options_struct(ws, a[3])
+    m = ws.model
+    occ = get(oo, "occbin", nothing)
+    S, L = occ isa MStruct ? (get(occ, "smoother", nothing), get(occ, "linear_smoother", nothing)) : (nothing, nothing)
+    S isa MStruct && L isa MStruct && all(k -> haskey(S, k), ("alphahat", "etahat", "T0", "R0", "C0")) ||
+        merr("$who: run calib_smoother or estimation(smoother) with OccBin's piecewise Kalman smoother first")
+    opt(k, d) = (v = _getpath(O, "occbin.shock_decomp." * k, d); _p2_empty(v) ? d : v)
+    _p2_empty(_getpath(O, "occbin.shock_decomp.TINIT", nothing)) ||
+        throw(Unsupported("$who with options_.occbin.shock_decomp.TINIT (in Julia: occbin_shock_decomposition(m, res; tinit=k), k the number of the first period)", "option"))
+    nf = Int(round(Float64(scalar(opt("nfrcst", 0.0)))))
+    mat(s, k) = Matrix{Float64}(farr(s[k]))
+    pages(s, k) = (A = farr(s[k]); [Matrix{Float64}(A[:, :, t]) for t in axes(A, 3)])
+    alpha, eta, la, le = mat(S, "alphahat"), mat(S, "etahat"), mat(L, "alphahat"), mat(L, "etahat")
+    T0, R0, C0 = mat(L, "T0"), mat(L, "R0"), mat(S, "C0")
+    TT, RR, CC = pages(S, "T0"), pages(S, "R0"), [C0[:, t] for t in axes(C0, 2)]
+    ov = Int.(vec(farr(oo.dr.order_var)))
+    inv = invperm(ov)
+    if nf > 0
+        gend = size(alpha, 2)
+        dynare_bug("occbin-decomposition-forecast-stops", _optb(ws, "replicate_dynare_bugs", false)) && merr("index (_,$(gend + nf)): out of bound; value $(gend + nf) out of bound $gend")
+        _p2_at_M(ws, M, a[3]) do _, _
+            ob = Occbin(m)
+            kw = merge(Dict{Symbol,Any}(pairs(mod_options(ob))), _p2_occbin_sim_kw(O))
+            foreach(k -> delete!(kw, k), (:obc_moments, :obc_moments_drop, :init_regime, :init, :maxit, :periods, :check_ahead_periods))
+            r = simulate(ob, zeros(nf, ob.n_exo); init=alpha[inv, end], kw..., maxit=Int(round(Float64(scalar(opt("maxit", 100.0))))), periods=Int(round(Float64(scalar(opt("periods", 60.0))))),
+                         check_ahead_periods=Int(round(Float64(scalar(opt("check_ahead_periods", 200.0))))))
+            for (T, R, C) in r.ss
+                push!(TT, T); push!(RR, R); push!(CC, vec(C))
+                alpha = hcat(alpha, T * alpha[:, end] + vec(C)); la = hcat(la, T0 * la[:, end])
+            end
+        end
+        eta, le = hcat(eta, zeros(size(eta, 1), nf)), hcat(le, zeros(size(le, 1), nf))
+    end
+    D = _occbin_decompositions(alpha, eta, la, le, TT, RR, CC, T0, R0, 1, findfirst(==("EPS_REGIME"), m.exo_names); whole=_p2_empty(opt("use_shock_groups", "")))
+    oo, occ, S, L = clone(oo), clone(occ), clone(S), clone(L)
+    S.decomp, S.wdecomp, S.init_decomp = D.decomp[inv, :, :], D.wdecomp[inv, :, :], D.init[inv, inv, :]
+    L.decomp, L.init_decomp = D.linear[inv, :, :], D.linear_init[inv, inv, :]
+    occ.smoother, occ.linear_smoother, oo.occbin = S, L, occ
+    Any[oo][1:max(nout, 1)]
+end
+
 function _register_parity2!()
+    PKG_FUNCS["occbin.shock_decomposition"] = _p2_occbin_shock_decomposition
     PKG_FUNCS["occbin.forecast"] = _p2_occbin_forecast
     PKG_FUNCS["occbin.solver"] = _p2_occbin_solver            # src/matlab_driver.jl adds the workspace's own commands for driver scripts
     PKG_FUNCS["occbin.irf"] = _p2_occbin_irf

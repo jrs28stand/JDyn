@@ -372,6 +372,58 @@ end
 
 # ---------------------------------------------------------------------------------------------------- mom.run
 "`[oo_, options_mom_, M_] = mom.run(bayestopt_, options_, oo_, estim_params_, M_, options_mom_)` on the workspace; returns options_mom_."
+_mom_uses_optimiser(o, k) = any(v -> v isa Real && v == k, (x = get(o, "mode_compute", 0.0); y = get(o, "additional_optimizer_steps", Any[]);
+                                                       vcat(x isa Cell ? x.items : Any[x], y isa Cell ? y.items : y isa AbstractArray ? vec(collect(Any, y)) : Any[y])))
+# the options of method_of_moments by the estimator that reads them (default_option_mom_values.m, run.m and objective_function.m); Dynare 7.2 drops the others without a word
+const _MOM_GMM_SMM = Set(["mom.bartlett_kernel_lag", "mom.se_tolx", "mom.weighting_matrix", "mom.weighting_matrix_scaling_factor", "datafile", "first_obs", "nobs", "prefilter", "xls_sheet", "xls_range"])
+const _MOM_SMM_ONLY = Set(["mom.burnin", "mom.bounded_shock_support", "mom.simulation_multiple", "mom.seed"])
+const _MOM_IRF_ONLY = Set(["add_tiny_number_to_cholesky", "drop", "relative_irf", "replic", "mom.simulation_method", "mom.irf_matching_file.name"])
+# of the posterior sampling: read only with priors and mh_replic > 0 (or load_mh_file)
+const _MOM_SAMPLING = Set(["mh_nblck", "mh_drop", "mh_conf_sig", "mh_jscale", "mh_init_scale_factor", "mh_recover", "MCMC_jumping_covariance", "sub_draws", "posterior_max_subsample_draws",
+    "posterior_sampler_options.posterior_sampling_method", "posterior_sampler_options.sampling_opt", "mh_tune_jscale.status", "mh_tune_jscale.target", "mh_tune_jscale.guess", "nodiagnostic",
+    "convergence.geweke.taper_steps", "convergence.geweke.geweke_interval", "convergence.rafterylewis.indicator", "convergence.rafterylewis.qrs", "convergence.brooksgelman.plotrows",
+    "mh_initialize_from_previous_mcmc.status", "mh_initialize_from_previous_mcmc.directory", "mh_initialize_from_previous_mcmc.prior", "mh_initialize_from_previous_mcmc.record",
+    "load_results_after_load_mh", "estimation.moments_posterior_density.indicator"])
+# of a Bayesian estimation with or without sampling (mh_replic has a message of its own)
+const _MOM_BAYES = Set(["plot_priors", "prior_trunc", "mh_posterior_mode_estimation", "load_mh_file"])
+
+"""
+Messages about the options `given` (fields of options_mom_) that Dynare 7.2, and JDyn, do not read for this estimator, with the names of the .mod file. `common`: the objective of IRF
+matching uses one set of draws (JDyn's default above order 1), which reads the seed.
+"""
+function _mom_no_effect(given::Set{String}, method::AbstractString, order::Real, bayesian::Bool, mcmc::Bool, cova_compute::Bool, common::Bool, gmhmaxlik::Bool)
+    names = Dict{String,String}(v => k for (k, v) in _MOM_OPTION_FIELDS)
+    names["mh_tune_jscale.status"] = names["mh_tune_jscale.target"] = "mh_tune_jscale"
+    out = String[]
+    function say(keys_, why)
+        ks = sort!(unique!(String[get(names, k, k) for k in keys_]))
+        isempty(ks) || push!(out, "method_of_moments($(join(ks, ", "))): no effect in Dynare 7.2 or in JDyn: $why")
+    end
+    if method == "IRF_MATCHING"
+        ignored = intersect(given, union(_MOM_GMM_SMM, _MOM_SMM_ONLY))
+        order > 1 && common && delete!(ignored, "mom.seed")
+        say(ignored, "mom_method=$method does not use it")
+        order == 1 && say(intersect(given, Set(["drop", "replic"])), "at order 1 the impulse responses are not simulated")
+    else
+        say(intersect(given, method == "GMM" ? union(_MOM_IRF_ONLY, _MOM_SMM_ONLY) : _MOM_IRF_ONLY), "mom_method=$method does not use it")
+    end
+    "logdata" in given && say(("logdata",), "the data are used as they are: there is no loglinear option to take logs for")
+    if !bayesian
+        say(intersect(given, union(_MOM_SAMPLING, _MOM_BAYES)), "there are no priors")
+    elseif !mcmc
+        idle = intersect(given, _MOM_SAMPLING)
+        gmhmaxlik && delete!(idle, "mh_jscale")
+        say(idle, "there is no posterior sampling (mh_replic=0)")
+    else                                                       # sub-options of a switch that is not given
+        "mh_tune_jscale.status" in given || say(intersect(given, Set(["mh_tune_jscale.guess"])), "mh_tune_jscale is not given")
+        "mh_initialize_from_previous_mcmc.status" in given ||
+            say(filter(startswith("mh_initialize_from_previous_mcmc."), given), "mh_initialize_from_previous_mcmc is not given")
+        "load_mh_file" in given || say(intersect(given, Set(["load_results_after_load_mh"])), "load_mh_file is not given")
+    end
+    method != "IRF_MATCHING" && !cova_compute && !mcmc && "cova_compute" in given && say(("cova_compute",), "the standard errors of GMM and SMM are computed all the same")
+    out
+end
+
 function _mom_run!(ws::DynareWorkspace, o::MStruct; rng=nothing)
     m = ws.model
     replicate = _model_replicate_bugs(m) || _optb(ws, "replicate_dynare_bugs", false)
@@ -381,6 +433,7 @@ function _mom_run!(ws::DynareWorkspace, o::MStruct; rng=nothing)
     (mm isa MStruct && haskey(mm, "mom_method")) || _mom_stop("the option mom_method (GMM, SMM or IRF_MATCHING) is needed")
     method = String(mm["mom_method"])
     method in ("GMM", "SMM", "IRF_MATCHING") || _mom_stop("unknown mom_method $method")
+    given = Set{String}(keys(_flat_options(o)))
     _mom_log(R, "\n==== Method of Moments Estimation ($method) ====\n\n")
     has_estimated_params(m) || _mom_stop("You need to provide an 'estimated_params' block!")
     entries = _estimated_entries(m)[1]
@@ -402,6 +455,9 @@ function _mom_run!(ws::DynareWorkspace, o::MStruct; rng=nothing)
     ws.M_.dname = dir
     foreach(s -> mkpath(output_folder(m, s)), ("method_of_moments", "graphs"))
     mcmc = R.bayesian && (_mom_num(o["mh_replic"]) > 0 || _mom_true(o["load_mh_file"]))
+    foreach(_mom_warn, _mom_no_effect(given, method, _mom_num(o["order"]), R.bayesian, mcmc, _mom_true(o["cova_compute"]), !replicate, _mom_uses_optimiser(o, 6)))
+    blocks = [b for b in ("filter_initial_state", "heteroskedastic_shocks") if !isempty(_statements_of(m, b))]
+    isempty(blocks) || _mom_warn("method_of_moments does not use these blocks, in Dynare 7.2 or in JDyn: $(join(blocks, ", "))")
     _set_state_space!(ws)
     mom = get(ws.oo_, "mom", nothing)
     mom = mom isa MStruct ? clone(mom) : MStruct()                       # fields of an earlier command stay
@@ -479,8 +535,8 @@ function _mom_setup!(R::MomRun, method, oomom::MStruct)
     irfm = method == "IRF_MATCHING"
     P = MomProblem(method=Symbol(method), order=Int(_mom_num(o["order"])), pruning=_mom_true(o["pruning"]), k_order_solver=_mom_true(o["k_order_solver"]), replicate=R.replicate, rng=R.rng)
     obs_decl = Int[m.ie[v] for v in m.varobs]
-    inv = invperm(dr_ordering(m.lead_lag_incidence)[1])
-    mm["obs_var"] = _col(inv[obs_decl])
+    place = invperm(dr_ordering(m.lead_lag_incidence)[1])
+    mm["obs_var"] = _col(place[obs_decl])
     if irfm
         P.data_moments, P.W, P.irf_index, P.irf = matched_irfs_blocks(_mom_irf_rows(ws.M_["matched_irfs"]), _mom_irf_weight_rows(get(ws.M_, "matched_irfs_weights", nothing)),
                                                                       obs_decl, m.n_exo, m.endo_names, m.exo_names; replicate=R.replicate)
@@ -509,7 +565,7 @@ function _mom_setup!(R::MomRun, method, oomom::MStruct)
         nmom = length(P.moments)
         P.ar = Int(maximum(maximum(l) for (_, l, _) in P.moments) - minimum(minimum(l) for (_, l, _) in P.moments))
         o["ar"] = Float64(P.ar)
-        for k in sort(unique(Int[Int(k) for (v, _, _) in P.moments for k in v]); by=k -> inv[k])
+        for k in sort(unique(Int[Int(k) for (v, _, _) in P.moments for k in v]); by=k -> place[k])
             k in obs_decl || _mom_stop("You specified moments involving $(m.endo_names[k]), but it is not a varobs!")
         end
         bp = o["bandpass"]

@@ -115,6 +115,7 @@ mutable struct InitStates
     occbin::Bool                         # OccBin's piecewise Kalman filter is the likelihood (options_.occbin.likelihood.status)
     last_occbin_smoother::Any
     rotated_draws::Bool                  # sampler option draw_init_state_with_rotated_slice (else draw_init_state_from_smoother)
+    tied::Bool                           # exact relations between the states have been seen (`states_tied`)
 end
 
 function InitStates(est::Estimation, kernel_bounds, sampler_bounds; fast_rejection::Bool=false, replicate_bugs::Bool=false, rotated_draws::Bool=false)
@@ -124,7 +125,7 @@ function InitStates(est::Estimation, kernel_bounds, sampler_bounds; fast_rejecti
     InitStates(est, Float64.(kernel_bounds[1]), Float64.(kernel_bounds[2]), Float64.(sampler_bounds[1]), Float64.(sampler_bounds[2]),
                est.state_var, est.restrict_columns, collect(off+1:off+length(est.groups.i)), Float64(o["kalman_tol"]),
                Dict(:pstar => 0, :set_init_state => 0, :draw => 0, :smoother => 0), fast_rejection, replicate_bugs,
-               _occ_likelihood_options(est) !== nothing && !Bool(occbin_options(est)["likelihood.inversion_filter"]), nothing, rotated_draws)
+               _occ_likelihood_options(est) !== nothing && !Bool(occbin_options(est)["likelihood.inversion_filter"]), nothing, rotated_draws, false)
 end
 
 """
@@ -281,6 +282,62 @@ function set_init_state(is::InitStates, xparam1::AbstractVector, ys0::AbstractVe
     # xparam1(IB) = exp(alphahat01(dr.state_var)).*dr.ys(dr.state_var) under loglinear (dr.ys in levels)
     x[is.index] = levels(a1)
     x, true
+end
+
+# ------------------------------------------------------------------------------------------------ states tied to each other by exact relations
+"The eigenvectors and the variances of the states' unconditional covariance above set_init_state.m's tolerances."
+function _state_range(is::InitStates, Pstar)
+    P0 = Pstar[is.mf0, is.mf0]
+    U, sv = _isvd(0.5 .* (P0 .+ P0'))
+    k = findall(>(is.kalman_tol), sv)
+    isempty(k) || (k = k[1:count(>(eps()), sv[k] ./ sv[k[1]])])
+    U[:, k], sv[k]
+end
+
+"""
+Whether the states obey exact relations (`s = y - x + k`, `w = c*y`: their unconditional covariance is singular) at `theta`. The parameter steps of the slice samplers then go
+through `standardised`, from the first time on.
+"""
+function states_tied(is::InitStates, theta::AbstractVector)
+    if !is.tied
+        Pstar, info = get_pstar(is, theta)
+        is.tied = info == 0 && length(_state_range(is, Pstar)[2]) < length(is.mf0)
+    end
+    is.tied && !dynare_bug("slice-initial-states-fixed-values", is.replicate_bugs)
+end
+
+"""
+For a slice step in the other parameters when the states are tied: `trial(theta) -> (theta with the states that belong to it, minus the log prior density of the states)`.
+
+The states in deviations from the steady state (logs under loglinear) are `a = P^(1/2) c`, with `P` their unconditional covariance at the parameters and `c` standard normal a
+priori, and `c` is held fixed while the parameters move. The prior of `c` does not depend on the parameters, so that the posterior density of the parameters given `c` is the log
+posterior less the log prior density of the states, without a Jacobian, and every trial point satisfies the relations between the states of its own parameters. Holding the states'
+values or deviations fixed and projecting them, as set_init_state.m does, moves some states with the parameter and leaves that change of variables out: another posterior. `trial`
+gives `-Inf` where the model has no solution or a state leaves its bounds. The components of `c` that do not enter `a` are drawn from their distribution. (Port of pydyn's
+`InitStates.standardised`.)
+"""
+function standardised(is::InitStates, theta::AbstractVector, r)
+    IB, sv = is.index, is.state_var
+    loglin = _est_flag(is.est.options["loglinear"])
+    x0 = Float64.(theta)
+    Q, _, ys, T, R, info = _is_info(is, x0)
+    info == 0 || throw(InitStateError("the model cannot be solved at the current draw (info $info)"))
+    U, var = _state_range(is, _est_pstar(is.est, T, R, Q))
+    a = (loglin ? _mlog.(x0[IB]) : x0[IB]) .- ys[sv]
+    z = vec(randn(r, length(IB)))
+    c = U * ((U' * a) ./ sqrt.(var)) .+ z .- U * (U' * z)
+    function trial(theta)
+        local x, Q, ys, T, R, info, U, var, w, v
+        x = Float64.(theta)
+        Q, _, ys, T, R, info = _is_info(is, x)
+        info == 0 || return x, -Inf
+        U, var = _state_range(is, _est_pstar(is.est, T, R, Q))
+        w = U' * c
+        v = ys[sv] .+ U * (sqrt.(var) .* w)
+        x[IB] = loglin ? _mexp.(v) : v
+        all(is.slb[IB] .<= x[IB] .<= is.sub[IB]) || return x, -Inf
+        x, 0.5 * (sum(log, var) + sum(abs2, w))
+    end
 end
 
 # ------------------------------------------------------------------------------------------------ the unconditional smoother

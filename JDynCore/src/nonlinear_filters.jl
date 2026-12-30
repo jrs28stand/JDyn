@@ -201,8 +201,11 @@ function qr2_r(A::AbstractMatrix{Float64})
     R
 end
 
-"Density N(mu, S S') (S lower triangular) at the columns of X, with Dynare's probability2 (adds 1e-99)."
-function probability2(mu::AbstractVector{Float64}, S::AbstractMatrix{Float64}, X::AbstractMatrix{Float64})
+"""
+Density N(mu, S S') (S lower triangular) at the columns of X, with Dynare's probability2 (adds 1e-99). With one variable `X` is a row, and Dynare's `sum` runs along it: every
+column gets the density of all of them together (`probability2-one-variable`).
+"""
+function probability2(mu::AbstractVector{Float64}, S::AbstractMatrix{Float64}, X::AbstractMatrix{Float64}, replicate::Bool=false)
     dim = size(X, 1)
     foo = X .- mu
     ldiv!(LowerTriangular(S), foo)                        # S\(X-mu) for the lower triangular S of Dynare's callers
@@ -219,6 +222,11 @@ function probability2(mu::AbstractVector{Float64}, S::AbstractMatrix{Float64}, X
             s += foo[i, j] * foo[i, j]
         end
         out[j] = exp(-0.5 * s) / den + 1e-99
+    end
+    if dim == 1 && size(X, 2) > 1 && dynare_bug("probability2-one-variable", replicate)
+        s = 0.0
+        for j in axes(X, 2); s += foo[1, j] * foo[1, j]; end
+        fill!(out, exp(-0.5 * s) / den + 1e-99)
     end
     out
 end
@@ -1244,9 +1252,9 @@ function _dynare_gaussian_filter(rf::NLReducedForm, Y::AbstractMatrix{Float64}, 
         (size(S) == (n, n) && _finite(S)) ||
             throw(NonlinearFilterError("gaussian_filter: the updated state variance has reduced rank or is not positive semi-definite (Dynare stops with a dimension error)"))
         SPt = montecarlo ? (S * stream_randn(stream, size(S, 2), N) .+ mean) : (mean .+ S * nodes2')
-        proposal = probability2(mean, S, SPt)
-        prior = probability2(PSM, PSVSR, SPt)
-        like = probability2(obs, sqrtH, measurement_equations(SPt, rf))
+        proposal = probability2(mean, S, SPt, opts.replicate_dynare_bugs)
+        prior = probability2(PSM, PSVSR, SPt, opts.replicate_dynare_bugs)
+        like = probability2(obs, sqrtH, measurement_equations(SPt, rf), opts.replicate_dynare_bugs)
         IW = like .* prior ./ proposal
         SWt = montecarlo ? IW ./ N : weights2 .* IW
         SWt = SWt .+ 1e-6                    # gaussian_filter.m:118 (Dynare's other guards are 1e-99): gf-weight-floor
@@ -1313,7 +1321,7 @@ function _dynare_nonlinear_kalman_filter(rf::NLReducedForm, Y::AbstractMatrix{Fl
             end
             S = Sn
         end
-        s = _sdot(probability2(y, Hc, tO), w isa Number ? fill(w, size(tO, 2)) : w)
+        s = _sdot(probability2(y, Hc, tO, opts.replicate_dynare_bugs), w isa Number ? fill(w, size(tO, 2)) : w)
         if s < 0
             return NaN, lik, true                       # log of a negative number: Dynare's LIK is complex (info 46)
         end
@@ -1364,10 +1372,10 @@ end
 `gaussian_mixture_densities.m`: incremental weights (likelihood x prior / proposal) of the particles, the prior and the proposal being
 Gaussian mixtures.
 """
-function gaussian_mixture_densities(obs, MuPrior, SqrtPPrior, WPrior, MuPost, SqrtPPost, WPost, particles, sqrtH, rf::NLReducedForm)
+function gaussian_mixture_densities(obs, MuPrior, SqrtPPrior, WPrior, MuPost, SqrtPPost, WPost, particles, sqrtH, rf::NLReducedForm, replicate::Bool)
     prior = _gm_density(MuPrior, SqrtPPrior, WPrior, particles)
     proposal = _gm_density(MuPost, SqrtPPost, WPost, particles)
-    likelihood = probability2(Vector{Float64}(obs), sqrtH, measurement_equations(particles, rf))
+    likelihood = probability2(Vector{Float64}(obs), sqrtH, measurement_equations(particles, rf), replicate)
     likelihood .* prior ./ proposal
 end
 
@@ -1535,7 +1543,7 @@ function _dynare_gaussian_mixture_filter(rf::NLReducedForm, Y::AbstractMatrix{Fl
         WPost = WPost ./ _ssum(WPost)
         for i in 1:Gs
             particles = MuPost[:, i] .+ SqrtPPost[:, :, i] * nodes'
-            IW = gaussian_mixture_densities(obs, MuPrior, SqrtPPrior, WPrior, MuPost, SqrtPPost, WPost, particles, sqrtH, rf)
+            IW = gaussian_mixture_densities(obs, MuPrior, SqrtPPrior, WPrior, MuPost, SqrtPPost, WPost, particles, sqrtH, rf, opts.replicate_dynare_bugs)
             SampleWeights[i] = _ssum(WPost[i] .* weights .* IW)
         end
         tot = _ssum(SampleWeights)
