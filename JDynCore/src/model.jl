@@ -176,13 +176,14 @@ function _surprise_overwrite_sidecar(exe, modfile, extra_args, jd)
                                 stdout=out, stderr=err))
             (proc.exitcode == 0 && isfile(expanded)) || return
             flags = Bool[]
-            for mt in eachmatch(r"(?m)^\s*shocks\s*\(([^)]*)\)", read(expanded, String))
+            code = _blank_comments_strings(read(expanded, String))
+            for mt in eachmatch(r"(?<![\w.])shocks\s*\(([^)]*)\)\s*;", code)            # also after another statement on the line
                 opts = [strip(o) for o in split(mt.captures[1], ",")]
                 "surprise" in opts && push!(flags, "overwrite" in opts)
             end
             isempty(flags) || write(sidecar, join(Int.(flags), "\n"))
             # homotopy_setup(from_initval_to_endval): the JSON has no key for the option either
-            hflags = Bool[occursin("from_initval_to_endval", something(mt.captures[1], "")) for mt in eachmatch(r"(?m)(?<![\w.])homotopy_setup\s*(\([^)]*\))?\s*;", read(expanded, String))]
+            hflags = Bool[occursin("from_initval_to_endval", something(mt.captures[1], "")) for mt in eachmatch(r"(?m)(?<![\w.])homotopy_setup\s*(\([^)]*\))?\s*;", code)]
             any(hflags) && write(hside, join(Int.(hflags), "\n"))
         finally
             rm(tmp; recursive=true, force=true)
@@ -914,12 +915,9 @@ function _read_modfile_json(path)
     if isfile(side)
         flags = [l == "1" for l in split(strip(read(side, String)), "\n"; keepempty=false)]
         raw["surprise_overwrite_known"] = true
-        k = 0
-        for st in get_or(raw, "statements", [])
-            (get(st, "statementName", "") == "shocks" && get(st, "surprise", false) == true) || continue
-            k += 1
-            k <= length(flags) && (st["overwrite"] = flags[k])
-        end
+        blocks = [st for st in get_or(raw, "statements", []) if get(st, "statementName", "") == "shocks" && get(st, "surprise", false) == true]
+        length(flags) == length(blocks) || throw(ModelError("shocks(surprise): the overwrite options could not be matched to the blocks of the file"))
+        for (st, f) in zip(blocks, flags); st["overwrite"] = f; end
     end
     side = joinpath(dirname(path), "homotopy_from_initval.txt")
     if isfile(side)
