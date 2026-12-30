@@ -600,7 +600,12 @@ function slice_iteration(logpost, theta0::AbstractVector, lb, ub, W1, r, prior_d
         XLB == XUB && continue
         if endo && states_tied(init_states, theta)
             states = standardised(init_states, theta, r)
-            th0 = move(th0); theta = copy(th0)
+            th0 = move(th0)
+            if extra == -Inf                                 # the states are outside their bounds: no step from here
+                extra, fxsim = 0.0, logpost(theta)
+                continue
+            end
+            theta = copy(th0)
         end
         fxold = logpost(theta)
         endo && states === nothing && (ys0 = ys_of(init_states, theta))
@@ -798,9 +803,17 @@ function rotated_slice_iteration(logpost, theta0::AbstractVector, lb, ub, V1::Ab
         end
         W = W1 === nothing ? XUB - XLB : W1[it]
         if endo && states_tied(init_states, theta)
+            if all(iszero, view(v, IP))                      # the difference of two modes that lies in the initial states only: they move with the parameters, and none moves
+                fxsim = logpost(theta)
+                continue
+            end
             states = standardised(init_states, theta, r)
-            base, extra = states(theta)
-            theta = copy(base)
+            start, extra = states(theta)
+            if extra == -Inf                                 # the states are outside their bounds: no step from here
+                extra, fxsim = 0.0, logpost(theta)
+                continue
+            end
+            theta, base = start, copy(start)
         end
         fxold = logpost(theta)
         endo && states === nothing && (ys0 = ys_of(init_states, theta))

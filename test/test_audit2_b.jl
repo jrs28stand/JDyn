@@ -125,6 +125,16 @@ end
         p = isfile(joinpath(tex, f)) ? joinpath(tex, f) : joinpath(tex, "m_" * f)
         isfile(p) && @testset "$f text" begin; @test plain(read(p, String)) == plain(read(joinpath(ref, f), String)); end
     end
+    # filtered, second-order, pruned and simulated moments
+    model = "var y x; varexo e u; parameters r; r=.5; model; y=r*y(+1)*.5+x+0.1*x^2+u; x=.5*x(-1)+e; end; steady_state_model; x=0; y=0; end;\nshocks; var e; stderr 1; var u; stderr 0.5; end;\nset_dynare_seed(5);\n"
+    more = joinpath(@__DIR__, "ref_audit2b", "latex_tables")
+    for (c, o) in (("a", "order=1,hp_filter=1600"), ("b", "order=2"), ("c", "order=2,pruning"), ("d", "order=1,periods=300,drop=50"))
+        r = abrun(model * "stoch_simul($o,irf=0,TeX);\n"; random=:octave)
+        for f in filter(startswith("tex_$(c)_"), readdir(more))
+            p = joinpath(r.dir, "m", "latex", replace(f, "tex_$(c)_" => "m_"))
+            @testset "$f" begin; @test isfile(p) && plain(read(p, String)) == plain(read(joinpath(more, f), String)); end
+        end
+    end
 end
 
 # ------------------------------------------------------------------------------------------------ OccBin

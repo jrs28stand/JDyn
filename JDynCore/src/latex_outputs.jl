@@ -276,9 +276,9 @@ function tex_moments(m::Model, mom; order::Integer=mom.order, loglinear::Bool=fa
     table(t, name, head, labels, z, w, prec; more...) = dyn_latex_table(m, t, name, head, labels, z, _tex_maxlen(labels) + 2, w, prec; kw..., more...)
     stationary = findall(mom.stationary)
     isempty(stationary) || table(title("THEORETICAL MOMENTS"), "th_moments", ["VARIABLE", "MEAN", "STD. DEV.", "VARIANCE"], lab(ivar), hcat(mom.mean, mom.std, mom.variance), 11, 4; header_cols_one=pruned)
-    if !pruned && !isempty(stationary) && length(exo_tex) > 1 && !nodecomposition && mom.variance_decomposition !== nothing
+    if order <= 2 && !isempty(stationary) && length(exo_tex) > 1 && !nodecomposition && mom.variance_decomposition !== nothing
         labs = lab(ivar[stationary])
-        t, w = title("VARIANCE DECOMPOSITION (in percent)"), _tex_maxlen(labs) + 2
+        t, w = _tex_subtitle((order == 2 ? "APPROXIMATED " : "") * "VARIANCE DECOMPOSITION (in percent)", mom), _tex_maxlen(labs) + 2       # with pruning too
         who = "display_unconditional_variance_decomposition"
         dyn_latex_table(m, t, "th_var_decomp_uncond", vcat(" ", exo_tex), labs, mom.variance_decomposition[stationary, :], w, 8, 2; caller=who)
         if mom.variance_decomposition_me !== nothing && !isempty(mom.me_var_names)
