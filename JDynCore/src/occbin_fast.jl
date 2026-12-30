@@ -107,8 +107,9 @@ function _OccFast(ob::Occbin)
     place = Dict(v => i for (i, v) in enumerate(vcat(sc, oc[need])))
     cg, fg = [place[v] for v in cv], [place[v] for v in fc]
     reg = [_FastMats(Matrix{Float64}(m[2]), m[3][:, fc], hcat(m[1][:, sc], m[4], m[5]), sc, oc, need) for m in M]
-    f = _OccFast(ob, n, ns, nx, k, nk, sc, cv, at, fc, oc, reg, zeros(ns, ns), zeros(length(fc), ns + nx + 1), zeros(ns, ns + nx + 1), zeros(length(oc)), Int32[], Union{Nothing,Matrix{Float64}}[], NTuple{2,Int32}[], Float64[], Float64[], need, cg, fg, zeros(ns + length(need), ns + nx + 1), Float64[], zeros(0, 0), zeros(0, 1), zeros(ns + nk),
-                 zeros(ns + nk), 0, 0, BitMatrix[], Int[], falses(0, 0), falses(0, 0), Int[], 0, (Ref(0), Ref(0), Ref(0)), _rule_limit(ob) === nothing ? Inf : min(MAX_RULE_SIZE, _max_rule_size(ob)))
+    (W, L, E), room = _fast_arrays()
+    f = _OccFast(ob, n, ns, nx, k, nk, sc, cv, at, fc, oc, reg, zeros(ns, ns), zeros(length(fc), ns + nx + 1), zeros(ns, ns + nx + 1), zeros(length(oc)), Int32[], Union{Nothing,Matrix{Float64}}[], NTuple{2,Int32}[], L, E, need, cg, fg, zeros(ns + length(need), ns + nx + 1), W, zeros(0, 0), zeros(0, 1), zeros(ns + nk),
+                 zeros(ns + nk), 0, 0, BitMatrix[], Int[], falses(0, 0), falses(0, 0), Int[], 0, room, _rule_limit(ob) === nothing ? Inf : min(MAX_RULE_SIZE, _max_rule_size(ob)))
     _fast_node!(f, hcat(ob.P[:, sc], ob.Q, zeros(n)))
     f
 end
@@ -135,6 +136,33 @@ function _fast_node!(f::_OccFast, r::Matrix{Float64}, next_::Int=0, code::Int=0)
     id = _fast_keep!(f, next_, code)
     f.rule[id+1] = r
     id
+end
+# The arrays W, L and E of a tree that is done with, for the next one: a likelihood fills some megabytes of them, and new memory costs more than the numbers in it.
+const _FAST_SPARE = Vector{NTuple{3,Vector{Float64}}}()
+const _FAST_SPARE_LOCK = ReentrantLock()
+"Bytes above which the arrays of a tree are not kept."
+const _FAST_SPARE_BYTES = 32 * 2^20
+"Take the arrays of a finished likelihood's tree for the next one. The tree itself is gone: a later use of `ob` builds a new one."
+function _fast_release!(ob::Occbin)
+    f = pop!(ob.extra, :fast, nothing)
+    f === nothing && return
+    f = f::_OccFast
+    a = (f.W, f.L, f.E)
+    f.W, f.L, f.E = Float64[], Float64[], Float64[]
+    f.room = (Ref(0), Ref(0), Ref(0))
+    8 * sum(length, a) <= _FAST_SPARE_BYTES || return
+    lock(_FAST_SPARE_LOCK) do
+        length(_FAST_SPARE) < Threads.maxthreadid() && push!(_FAST_SPARE, a)
+    end
+    nothing
+end
+"Arrays for a new tree, those of an earlier one where there are any."
+function _fast_arrays()
+    a = lock(() -> isempty(_FAST_SPARE) ? nothing : pop!(_FAST_SPARE), _FAST_SPARE_LOCK)
+    a === nothing && return (Float64[], Float64[], Float64[]), (Ref(0), Ref(0), Ref(0))
+    room = map(x -> Ref(length(x)), a)
+    foreach(x -> resize!(x, 0), a)
+    a, room
 end
 "`resize!` that doubles the room when it is used up: Julia adds an eighth, which for thousands of rules copies the array many times."
 function _longer!(v::Vector{T}, n::Int, room::Base.RefValue{Int}) where {T}
