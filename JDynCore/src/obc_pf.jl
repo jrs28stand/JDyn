@@ -1701,7 +1701,8 @@ function obc_particle_filter(trans::NewsTransition, Y::AbstractMatrix, H::Abstra
     res = _opf_blank(run)
     psi === nothing ? _opf_plain!(res, run, guided_start, Int(presample)) : _opf_led!(res, run, psi, guided_start, Int(presample), periods)
     if lean
-        setfield!(res, :later, () -> begin
+        limit = REGIME_MILP_TIME_LIMIT[]                 # that of this run (`enkf_filter`)
+        setfield!(res, :later, () -> _with_milp_limit(limit) do
             full = obc_particle_filter(trans, Y, H, Sigma_e; particles=N, seed=seed, presample=presample, obs_rows=obs_rows, defensive=defensive, blind=blind, dof=dof, scale=scale,
                                        iterations=iterations, threads=threads, draws=d, guided_start=guided_start, look_ahead=look_ahead, periods=periods, check=false, Qs=Qs)
             _opf_hide!(full)

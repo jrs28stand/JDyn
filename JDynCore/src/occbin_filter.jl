@@ -988,7 +988,7 @@ function _algo(ctx::_PKFContext, step::_Step; regimes0=nothing, guess_regime::Bo
                 is_periodic = true
                 if Bool(o["filter.periodic_solution"])
                     i0 = hits[1]
-                    im = argmin(lik_hist[i0:end]) - 1
+                    im = _lik_argmin(lik_hist[i0:end]) - 1
                     sim[:periods] = max(sim[:periods], _max_start(regimes0))
                     sim[:maxit] = 1
                     flag, out2 = _occ_solve(ctx.ob, shocks, init, sim; init_regime=[regime_hist[i0+im]])
@@ -1270,7 +1270,7 @@ function _search_fast!(ctx::_PKFContext, step::_Step, regimes0, guess_regime::Bo
         if i0 !== nothing
             is_periodic = true
             Bool(o["filter.periodic_solution"]) || return _FastHit(false, 330, Inf, regs, nothing, fr, eta)
-            im = argmin(lik_hist[i0:end]) - 1
+            im = _lik_argmin(lik_hist[i0:end]) - 1
             periods = max(periods, _max_start(regimes0))
             flag, out2 = solve(1, [regime_hist[i0+im]])
             flag != 0 && return _FastHit(false, flag, Inf, regs, nothing, fr, eta)
@@ -1288,6 +1288,17 @@ end
 
 "Debugging hook: `f(t, best, alt)` at kalman_update_engine.m's comparison of the two candidate updates; nothing by default."
 const _PKF_TRACE = Ref{Any}(nothing)
+
+"""
+Whether a candidate update with likelihood `x` (minus twice the log) beats one with `y`. Where the data of a period do not depend on how long the bound will bind (only the
+policy rate is observed, and it is at the bound), regimes of different lengths have the same likelihood, and Dynare's `x < y` lets the 15th digit choose between them: the state
+is another one, and so is the likelihood of later periods (2 log points in a user's model). Equal up to rounding is a tie here, and the first candidate stays, as
+with exact arithmetic. Octave mode: Dynare's comparison.
+"""
+_lik_beats(x::Float64, y::Float64) = octave_exact() || !isfinite(y) ? x < y : x < y - LIK_TIE * max(1.0, abs(y))
+const LIK_TIE = 1e-9
+"The place of the smallest likelihood, the first of those that tie."
+_lik_argmin(v) = (m = argmin(v); octave_exact() || !isfinite(v[m]) ? m : findfirst(x -> !_lik_beats(v[m], x), v)::Int)
 
 "kalman_update_engine.m: `regimes_pair` are the regimes predicted for t and t+1 by the previous period."
 function _engine(ctx::_PKFContext, t::Int, step::_Step, regimes_pair)
@@ -1322,7 +1333,7 @@ function _engine(ctx::_PKFContext, t::Int, step::_Step, regimes_pair)
                 push!(likvec, alt.lik); push!(regvec, alt.regimes[1])
             end
             _PKF_TRACE[] === nothing || _PKF_TRACE[](t, best, alt)
-            (alt.error_flag == 0 && alt.lik < best.lik) && (best = alt)
+            (alt.error_flag == 0 && _lik_beats(alt.lik, best.lik)) && (best = alt)
         else
             if t > Int(o["likelihood.number_of_initial_periods_with_extra_regime_guess"])
                 info1 = 0
@@ -1358,7 +1369,7 @@ function _engine(ctx::_PKFContext, t::Int, step::_Step, regimes_pair)
             if !(regR[1] in regvec)
                 push!(likvec, resR.lik); push!(regvec, regR[1])
             end
-            (resR.error_flag == 0 && resR.lik < best.lik) && (best = resR)
+            (resR.error_flag == 0 && _lik_beats(resR.lik, best.lik)) && (best = resR)
         end
         brute = loss_fn = false
     end
@@ -1388,7 +1399,7 @@ function _engine(ctx::_PKFContext, t::Int, step::_Step, regimes_pair)
             if !(use.regimes[1] in regvec)
                 push!(regvec, use.regimes[1]); push!(likvec, use.lik)
             end
-            use.lik < best.lik && (best = use)
+            _lik_beats(use.lik, best.lik) && (best = use)
         end
     end
     if loss_fn && (info0 != 0 || info1 != 0)
@@ -1398,7 +1409,7 @@ function _engine(ctx::_PKFContext, t::Int, step::_Step, regimes_pair)
             if c.error_flag == 0 && !(c.regimes[1] in regvec)
                 push!(regvec, c.regimes[1]); push!(likvec, c.lik)
             end
-            (c.error_flag == 0 && c.lik < best.lik) && (best = c)
+            (c.error_flag == 0 && _lik_beats(c.lik, best.lik)) && (best = c)
         end
     end
     if length(likvec) > 1

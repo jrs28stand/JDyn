@@ -1043,7 +1043,11 @@ function enkf_filter(trans::_SFTransition, Y::AbstractMatrix, H::AbstractMatrix,
             _sf_lean_filter!(res, trans, X, Y, H, rootQ, s, draws, rows, max_failed, share, Float64(singular_tol), true, store; roots=roots)
             return _enkf_finish!(res, presample, nc > 0 ? share : nothing)
         end
-        again() = enkf_filter(trans, Y, H, Sigma_e, s; draws=draws, presample=presample, obs_rows=obs_rows, singular_tol=singular_tol, path=path)
+        # with the time limit of this run: the default outside a likelihood is 30 seconds of integer programme for each member without a solution
+        limit = REGIME_MILP_TIME_LIMIT[]
+        again() = _with_milp_limit(limit) do
+            enkf_filter(trans, Y, H, Sigma_e, s; draws=draws, presample=presample, obs_rows=obs_rows, singular_tol=singular_tol, path=path)
+        end
         res = EnKFResult(0.0, lik, nothing, nothing, 0, Tuple{Int,Int}[], Inf, Int[], 0.0, nothing, "", nothing, trans, Float64[], Y, nothing, nothing, again)
         _sf_lean_filter!(res, trans, X, Y, H, rootQ, s, draws, rows, max_failed, share, Float64(singular_tol); roots=roots)
         return _enkf_finish!(res, presample, nc > 0 ? share : nothing)

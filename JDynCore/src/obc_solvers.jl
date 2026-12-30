@@ -266,7 +266,10 @@ end
 _beyond_ok(Mb, qb, y, tol) = Mb === nothing || isempty(qb) || minimum(qb .+ Mb * y) >= -tol
 
 "The message of a search for a solution that the time limit stopped: not a proof, and how to extend it (pydyn's `cut_short`)."
-_cut_short(what, limit) = "$what was cut short at its time limit (obc_milp_time_limit = $(@sprintf("%g", float(limit))) s): this is NOT a proof that no solution " *
+_cut_short(what, limit) = limit == 0 ?
+    "the search for the binding periods found no solution, and $what was not run (obc_milp_time_limit = 0, the default in filters): this is NOT a proof that no solution " *
+    "exists. A positive obc_milp_time_limit (seconds for each such point) runs it, which can be very slow in a filter" :
+    "$what was cut short at its time limit (obc_milp_time_limit = $(@sprintf("%g", float(limit))) s): this is NOT a proof that no solution " *
     "exists. To search longer, raise obc_milp_time_limit (keyword of simulate, or options_.occbin.obc_milp_time_limit in the mod file; inf removes the limit)"
 
 """

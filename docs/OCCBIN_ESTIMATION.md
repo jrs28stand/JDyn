@@ -30,6 +30,14 @@ named in a warning.
 - **`likelihood_max_kalman_iterations`** (10): regime updates per period.
 - **`filter.periodic_solution`** (on) and **`filter.periodic_solution_state`** (`'dynare'`): see below.
 
+## Regimes that the data cannot tell apart
+
+In a period where only the policy rate is observed and it is at its bound, the likelihood does not depend on how long the bound will bind. If several regime sequences solve the
+model (this happens when the relax condition lies above the bind condition, for example a bound that is left only 100 basis points above it), they have the same likelihood in
+that period but leave different states, and the likelihood of later periods differs: 2 log points in one model, 47 in a small one. Dynare takes the candidate with the higher
+likelihood, so with a tie the 15th digit decides. JDyn treats likelihoods that agree to 1e-9 (relative) as equal and keeps the first candidate, the one found from the
+linear model's guess; Octave mode makes Dynare's comparison. The data hold no information about this choice: check results that hang on it (`test/test_regime_ties.jl`).
+
 ## Periodic solutions in the filter (`pkf-cycle-two-states`)
 
 In each period the piecewise Kalman filter searches for a regime that fits the data and the state. Sometimes the search returns to a regime it has left: it cycles

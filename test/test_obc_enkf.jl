@@ -280,3 +280,11 @@ end
     @test JDyn.obc_settings(n).sim.news[:linearisation] == :rss
     @test isfinite(JDyn.log_likelihood(n, th))
 end
+
+@testset "the time limit goes with a result that is completed later" begin
+    C = JDyn.JDynCore
+    old = C.REGIME_MILP_TIME_LIMIT[]
+    @test C._with_milp_limit(() -> C.REGIME_MILP_TIME_LIMIT[], 0.0) == 0.0
+    @test C.REGIME_MILP_TIME_LIMIT[] == old
+    @test occursin("was not run", C._cut_short("the integer programme", 0.0)) && occursin("cut short", C._cut_short("the integer programme", 2.0))
+end
