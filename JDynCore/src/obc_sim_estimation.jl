@@ -207,7 +207,7 @@ function _sim_run(est::Estimation, theta::AbstractVector; store::Bool=false, per
                 isposdef(Symmetric(H[seen, seen])) ||
                     throw(EstimationError("obc_filter='particle' needs measurement error on every observed series (a positive definite " *
                                           "covariance matrix); obc_filter='enkf' does not"))
-                _sim_particle(s.pf, trans, Y, H, Q, rows, presample, periods)
+                _sim_particle(s, trans, Y, H, Q, rows, presample, periods, means)
             end
         catch e
             e isa EnKFError && throw(_SimReject("$(s.filter == :enkf ? "ensemble Kalman" : "particle") filter: $(e.msg)"))
@@ -229,10 +229,18 @@ function _sim_run(est::Estimation, theta::AbstractVector; store::Bool=false, per
 end
 
 "The `obc_pf_filters` particle filters and the mean of their likelihoods; the last failure where none of them has a value."
-function _sim_particle(p::ObcPFSettings, trans, Y, H, Q, rows, presample::Int, periods::Bool)
+function _sim_particle(s::ObcSimSettings, trans, Y, H, Q, rows, presample::Int, periods::Bool, means::Bool)
+    p = s.pf::ObcPFSettings
+    kept = s.draws isa Dict{Int,FilterDraws} ? s.draws : (s.draws = Dict{Int,FilterDraws}())
     results, failure = Union{Nothing,ObcPFResult}[], nothing
     for seed in obc_pf_seeds(p.seed, p.filters)
-        r = obc_particle_filter(trans, Y, H, Q; particles=p.particles, seed=seed, presample=presample, obs_rows=rows, defensive=p.defensive, blind=p.blind,
+        draws = get!(kept, seed) do                                  # the same numbers at every parameter vector: kept where they are few
+            d = FilterDraws(p.particles, :random, false, seed)
+            p.particles * (size(H, 1) + trans.h.nx) * size(Y, 2) * p.filters <= 4_000_000 && (d.cache[:keep_particle] = true)
+            d
+        end
+        haskey(draws.cache, :keep_particle) || empty!(draws.cache)
+        r = obc_particle_filter(trans, Y, H, Q; particles=p.particles, seed=seed, draws=draws, means=means, presample=presample, obs_rows=rows, defensive=p.defensive, blind=p.blind,
                                 dof=p.dof, scale=p.scale, iterations=p.iterations, threads=p.threads, guided_start=p.guided_start, look_ahead=p.look_ahead,
                                 periods=periods, check=false)
         p.filters == 1 && return r
@@ -321,6 +329,11 @@ _sf_totals(tr::SecondOrderTransition, X) = sf_total(tr, X)
 
 function _sim_smooth(res::EnKFResult, obs_decl)
     tr, ys, Y = res.transition, res.ys, res.data
+    kept = getfield(res, :store)
+    if kept isa _LeanStore
+        got = _sim_smooth_lean(res, kept, obs_decl)
+        got === nothing || return got
+    end
     Xs, Us, X0 = enkf_smoother(res)
     T, N = length(Xs), size(X0, 2)
     n, ne = length(ys), size(Us[1], 1)
@@ -334,10 +347,36 @@ function _sim_smooth(res::EnKFResult, obs_decl)
         updated[t, :] = _sf_totals(tr, reshape(res.filtered[t, :], :, 1))
         predicted[t, :] = _sf_totals(tr, reshape(res.predicted[t, :], :, 1))
     end
-    s0 = _sf_rowmean(_sf_totals(tr, X0))
+    _sim_smooth_result(res, obs_decl, _sf_rowmean(X0), smoothed, sd, shocks, ssd, updated, predicted)
+end
+# the ensembles of the lean filter: members by row, and only the totals and the shocks
+function _sim_smooth_lean(res::EnKFResult, kept::_LeanStore, obs_decl)
+    n, T, N, dim = length(res.ys), length(kept.post), size(kept.initial, 2), kept.dim
+    ne = isempty(kept.post) ? 0 : size(kept.post[1], 2) - dim
+    smoothed, sd, shocks, ssd, x0 = zeros(T, n), zeros(T, n), zeros(T, ne), zeros(T, ne), zeros(dim)
+    function spread!(m, v, t, X)
+        @inbounds for j in axes(X, 2)
+            a = b = 0.0
+            @simd for i in 1:N; a += X[i, j]; end
+            a /= N
+            @simd for i in 1:N; b += (X[i, j] - a)^2; end
+            m[t, j] = a; v[t, j] = sqrt(b / (N - 1))
+        end
+    end
+    done = _lean_smooth(kept, collect(dim-n+1:dim), dim - n) do t, X, U
+        t == 0 ? (x0 .= vec(sum(X; dims=1)) ./ N) : (spread!(smoothed, sd, t, X); spread!(shocks, ssd, t, U))
+    end
+    done === nothing && return nothing
+    last_ = dim-n+1:dim
+    _sim_smooth_result(res, obs_decl, x0, smoothed, sd, shocks, ssd, res.filtered[:, last_], res.predicted[:, last_])
+end
+function _sim_smooth_result(res::EnKFResult, obs_decl, x0::Vector{Float64}, smoothed, sd, shocks, ssd, updated, predicted)
+    tr, ys, Y = res.transition, res.ys, res.data
+    T, n = size(smoothed)
+    s0 = vec(_sf_totals(tr, reshape(x0, :, 1)))
     me = permutedims(Y) .- smoothed[:, obs_decl]
     piece, base = fill(NaN, T, n), fill(NaN, T, n)
-    x = reshape(_sf_rowmean(X0), :, 1)
+    x = reshape(x0, :, 1)
     for t in 1:T
         x, _, failed = sf_step(res.path === nothing ? tr : res.path[t], x, reshape(shocks[t, :], :, 1), 1)
         any(failed) && break

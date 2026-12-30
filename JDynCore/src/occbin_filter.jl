@@ -334,6 +334,18 @@ function _regime_rule(ob::Occbin, reg, sim::Dict{Symbol,Any})
 end
 
 # ====================================================================== csolve
+"The Newton step `-(grad \\ f0)` where the reciprocal condition number (as `_rcond`) is at least 1e-12; else `nothing`."
+function _csolve_step(grad::Matrix{Float64}, f0::Vector{Float64})
+    all(isfinite, grad) || return nothing
+    F = lu(grad; check=false)
+    issuccess(F) || return nothing
+    # LAPACK's estimate of the condition number is a lower bound, seldom off by more than a factor of ten: the inverse only where that could matter
+    size_ = opnorm(grad, 1)
+    rc = LAPACK.gecon!('1', F.factors, size_)
+    rc >= 1e-8 || 1 / (size_ * opnorm(inv(F), 1)) >= 1e-12 || return nothing
+    ldiv!(F, -f0)
+end
+
 """
 csolve.m (Sims): Newton steps with backtracking on sum(|f|). `gradfun(x)` returns (f, grad). Returns (x, rc), rc = 0 on
 success. The random search (when no progress is made) draws from `rng`.
@@ -365,6 +377,10 @@ function csolve(fun, x0::AbstractVector, gradfun, crit, itmax; rng=Random.defaul
                 grad isa SparseMatrixCSC || (grad = Matrix{Float64}(grad))       # a sparse Jacobian (stacked problem) keeps Octave's sparse backslash below
             end
             randomize = false
+            if grad isa Matrix{Float64} && !octave_exact()                    # one factorisation for the condition number and the step
+                dx0 = _csolve_step(grad, f0)
+                dx0 === nothing || @goto step
+            end
             rc_ = all(isfinite, grad) ? _rcond(grad isa SparseMatrixCSC ? Matrix(grad) : grad) : 0.0
             (!isfinite(rc_) || rc_ < 1e-12) && (grad = grad + tvec)
             dx0 = if all(isfinite, grad)
@@ -378,6 +394,7 @@ function csolve(fun, x0::AbstractVector, gradfun, crit, itmax; rng=Random.defaul
                 fill(NaN, nv)
             end
         end
+        @label step
         randomize && (dx0 = _vnorm(x) ./ (randfun === nothing ? randn(rng, nv) : randfun(nv)))
         lam = 1.0
         fmin, xmin, afmin = f0, x, af0
@@ -449,6 +466,8 @@ InversionFilterResult(f, r, E, s, rh, code, t, pen, LIK, lik, ob) = InversionFil
 
 "Hooks of the news solvers (src/obc_filter.jl); none for OccBin's own solver."
 begin_period!(::Any, t) = nothing
+_ivf_lean(::Any) = nothing                       # src/obc_ivf.jl
+_first_regime(res) = res.regime_history[1]
 failure_info(::Any) = nothing
 
 "One period with occbin_fast.jl's solver: `(code, solution)`, or nothing where `simulate` has to do it."
@@ -471,7 +490,7 @@ function _ivf_match_fast(f::_OccFast, err::Vector{Float64}, shock::Vector{Float6
     flag, out = r
     flag != 0 && return (fill(100.0, length(oi)), fill(NaN, length(oi), length(ep)), nothing, nothing, nothing)
     x = _fast_first(f, out, shock)
-    R = f.rule[out.node[1]+1]
+    R = _fast_rule(f, out.node[1])
     c = f.ns .+ ep
     ((x[oi] .+ ys[oi]) .- cur, R[oi, c], x, R[:, c], out)
 end
@@ -497,6 +516,7 @@ function inversion_filter(ob::Occbin, data::AbstractMatrix, obs_idx::AbstractVec
     regimes = OccRegime[]
     init = init === nothing ? zeros(n) : Vector{Float64}(init)            # the state of period 0 (deviations, declaration order)
     fast = solver !== nothing || !_OCC_FAST[] || octave_exact() || !_fast_sim_ok(sim) ? nothing : _occ_fast(ob)
+    lean = _ivf_lean(solver)
     shock = zeros(ob.n_exo)
     out(code, t, pen) = InversionFilterResult(errs, resids, Emat, stateval, regimes, code, t, pen, Inf, Float64[], ob,
                                               code == 304 ? failure_info(solver) : nothing)
@@ -512,6 +532,10 @@ function inversion_filter(ob::Occbin, data::AbstractMatrix, obs_idx::AbstractVec
             haskey(cache, key) && return cache[key]
             if fast !== nothing
                 r = _ivf_match_fast(fast, key, shock, y0, ep, oi, cur, ob.ys, sim)
+                r === nothing || return cache[key] = r
+            end
+            if lean !== nothing
+                r = _ivf_match_lean(lean, key, y0, ep, oi, cur, ob.ys)
                 r === nothing || return cache[key] = r
             end
             flag, res = solver === nothing ? _occ_solve(ob, reshape(key, 1, :), y0, sim; exo_pos=ep) :
@@ -540,7 +564,7 @@ function inversion_filter(ob::Occbin, data::AbstractMatrix, obs_idx::AbstractVec
         stateval[t, :] = state
         Emat[t][:, inan] = E
         init = state
-        push!(regimes, res.regime_history[1])
+        push!(regimes, _first_regime(res))
         maximum(abs, x; init=0.0) > 1e8 && return out(306, t, maximum(abs, x) / 1000)
         maximum(abs, view(resids, t, :); init=0.0) > 1e-3 && return out(303, t, maximum(abs, view(resids, t, :)) * 100)
     end
@@ -562,9 +586,10 @@ function inversion_filter_loglik!(ivf::InversionFilterResult, data::AbstractMatr
     logdet_(A) = (d = det(A); d > 0 ? log(d) : d == 0 ? -Inf : NaN)
     if !any(isnan, data)
         ldc = logdet_(COV)
+        F = octave_exact() || !(all(isfinite, COV)) ? nothing : lu(COV; check=false)
         for t in 1:T
             G = ivf.Emat[t][obs_idx, :]
-            likei[t] = ldc + 2 * log(abs(det(G))) + dot(e[t, :], COV \ e[t, :])
+            likei[t] = ldc + 2 * log(abs(det(G))) + dot(e[t, :], F !== nothing && issuccess(F) ? F \ e[t, :] : COV \ e[t, :])
         end
         likei .+= length(obs_idx) * LOG2PI
     else
@@ -673,7 +698,7 @@ function _frule(ctx::_PKFContext, node::Int, q::Int=ctx.q2)
     while length(A) <= node; push!(A, nothing); end
     x = A[node+1]
     x === nothing || return x
-    G, r, mm = f.rule[node+1], ctx.r, ctx.mm
+    G, r, mm = _fast_rule(f, node), ctx.r, ctx.mm
     Ts = G[r, ctx.sj]
     T = zeros(mm, mm); T[:, ctx.sr] = Ts
     R = G[r, f.ns+1:f.ns+f.nx]
@@ -712,8 +737,7 @@ mutable struct _Step
     a_upd::Vector{Float64}           # the updated state of period t-1: `a_prev` unless the regime search of that period was periodic (see `_algo_fast`)
 end
 function _Step(ctx, a_prev, a1_1, P_prev, P1_1, di1, di2, y2, TT2, RR2, CC2, v1, Fi1, Ki1, univariate::Bool)
-    s = _Step(ctx, Vector{Float64}(a_prev), Vector{Float64}(a1_1), Matrix{Float64}(P_prev), Matrix{Float64}(P1_1), Vector{Int}(di1),
-              Vector{Int}(di2), Vector{Float64}(y2), TT2, RR2, CC2, Vector{Float64}(v1), Vector{Float64}(Fi1), Matrix{Float64}(Ki1),
+    s = _Step(ctx, a_prev, a1_1, P_prev, P1_1, di1, di2, y2, TT2, RR2, CC2, v1, Fi1, Ki1,       # (no copies: only `a_upd` is written to)
               univariate, 0, zeros(0, 0), zeros(0, 0), zeros(0, 0), Vector{Float64}(a_prev))
     univariate || ctx.fast !== nothing || _step_previous!(s)
     s
@@ -878,13 +902,14 @@ Base.@kwdef mutable struct _PKFUpdate
     cycled::Bool = false                           # the regime search cycled (and filter.periodic_solution went on)
 end
 
-"kalman_update_algo_1.m / kalman_update_algo_3.m. `regimes0`: nothing (start from the linear model) or regimes (period t first)."
-function _algo(ctx::_PKFContext, step::_Step; regimes0=nothing, guess_regime::Bool=false)
+"kalman_update_algo_1.m / kalman_update_algo_3.m. `regimes0`: nothing (start from the linear model) or regimes (period t first).
+`below`: the likelihood that a candidate has to beat; one that does not may come back without states and covariances (the caller drops it)."
+function _algo(ctx::_PKFContext, step::_Step; regimes0=nothing, guess_regime::Bool=false, below::Float64=NaN)
     o, base = ctx.o, ctx.base
     uni = step.univariate
     if ctx.fast !== nothing && !uni && !Bool(o["likelihood.IF_likelihood"])
         try
-            return _algo_fast(ctx, step, regimes0, guess_regime)
+            return _algo_fast(ctx, step, regimes0, guess_regime, below)
         catch e
             e isa _FastGiveUp || rethrow()
         end
@@ -1125,9 +1150,9 @@ Two states of a period have to be told apart. The accepted path (`a`, from which
 state it was given; the updated state (`alphahat[:, 2]`, from which the next period smooths this one) is that of the last update. They are equal when the search ends
 because the regimes agree. When it cycles, Dynare simulates once more, updates once more and stops, and they differ.
 """
-function _algo_fast(ctx::_PKFContext, step::_Step, regimes0, guess_regime::Bool)
+function _algo_fast(ctx::_PKFContext, step::_Step, regimes0, guess_regime::Bool, below::Float64=NaN)
     hit = _search_fast!(ctx, step, regimes0, guess_regime)
-    hit.done || return _PKFUpdate(error_flag=hit.code, lik=hit.lik, regimes=hit.regs)
+    (hit.done && (isnan(below) || hit.lik < below)) || return _PKFUpdate(error_flag=hit.code, lik=hit.lik, regimes=hit.regs)
     w, sr = ctx.work, ctx.sr
     error_flag, lik, regs, out, fr, eta = hit.code, hit.lik, hit.regs, hit.out::_OccFastOut, hit.fr, hit.eta
     mm, sj, q = ctx.mm, ctx.sj, length(sr)
@@ -1277,7 +1302,7 @@ function _engine(ctx::_PKFContext, t::Int, step::_Step, regimes_pair)
         info1 = best.error_flag
     else
         if !is_base_pair
-            alt = _algo(ctx, step; regimes0=[regimes_pair[1], regimes_pair[2]], guess_regime=guess)
+            alt = _algo(ctx, step; regimes0=[regimes_pair[1], regimes_pair[2]], guess_regime=guess, below=best.lik)
             info1 = alt.error_flag
             if alt.error_flag == 0 && alt.regimes != best.regimes
                 push!(likvec, alt.lik); push!(regvec, alt.regimes[1])
@@ -1327,13 +1352,13 @@ function _engine(ctx::_PKFContext, t::Int, step::_Step, regimes_pair)
         use, info2 = nothing, 1
         if ctx.k == 1
             for kk in 1:5
-                c1 = _algo(ctx, step; regimes0=[OccRegime([([0, 1, 0], [1, 5, 5 + 4kk])]), base], guess_regime=true)
+                c1 = _algo(ctx, step; regimes0=[OccRegime([([0, 1, 0], [1, 5, 5 + 4kk])]), base], guess_regime=true, below=best.lik)
                 info2 = c1.error_flag
                 if info2 == 0
                     use = c1
                     (best.error_flag == 0 && c1.regimes == best.regimes) || break
                 end
-                c2 = _algo(ctx, step; regimes0=[OccRegime([([1, 0], [1, 1 + 4kk])]), base], guess_regime=true)
+                c2 = _algo(ctx, step; regimes0=[OccRegime([([1, 0], [1, 1 + 4kk])]), base], guess_regime=true, below=best.lik)
                 info2 = c2.error_flag
                 info2 == 0 && (use = c2)
                 if use !== nothing
@@ -1355,7 +1380,7 @@ function _engine(ctx::_PKFContext, t::Int, step::_Step, regimes_pair)
     if loss_fn && (info0 != 0 || info1 != 0)
         res_f = _findmin(ctx, step)
         if res_f !== nothing
-            c = _algo(ctx, step; regimes0=[res_f.regime_history[1], base], guess_regime=true)
+            c = _algo(ctx, step; regimes0=[res_f.regime_history[1], base], guess_regime=true, below=best.lik)
             if c.error_flag == 0 && !(c.regimes[1] in regvec)
                 push!(regvec, c.regimes[1]); push!(likvec, c.lik)
             end
@@ -1496,9 +1521,9 @@ function _pkf_forward(ctx::_PKFContext, Y::AbstractMatrix, a::AbstractVector, P:
     fpou = first_period_occbin_update === nothing ? Int(o["likelihood.first_period_occbin_update"]) : first_period_occbin_update
     use_updated = univariate ? true : Bool(o["likelihood.use_updated_regime"])
     fbra = Int(o["likelihood.first_period_binding_regime_allowed"])
-    TT = [copy(ctx.T0) for _ in 1:last+2]
-    RR = [copy(ctx.R0) for _ in 1:last+2]
-    CC = [zeros(mm) for _ in 1:last+2]
+    TT = fill(copy(ctx.T0), last + 2)                     # one matrix for all periods: a period's entry is replaced, not written to
+    RR = fill(copy(ctx.R0), last + 2)
+    CC = fill(zeros(mm), last + 2)
     base = ctx.base
     regimes_ = OccRegime[base for _ in 1:last+3]
     if regimes_init !== nothing
@@ -1511,11 +1536,11 @@ function _pkf_forward(ctx::_PKFContext, Y::AbstractMatrix, a::AbstractVector, P:
     a0 = zeros(mm, last)
     a1 = zeros(mm, last + 1)
     aK = zeros(mm, last + 1)          # Dynare's aK(1,:,:): piecewise one-step-ahead predictions
-    P0 = [zeros(mm, mm) for _ in 1:last]
-    P1 = [zeros(mm, mm) for _ in 1:last]
+    P0 = fill(zeros(mm, mm), last)
+    P1 = fill(zeros(mm, mm), last)
     vv = zeros(pp, last)
     Fi = zeros(pp, last)
-    Ki = [zeros(mm, pp) for _ in 1:last]
+    Ki = univariate ? [zeros(mm, pp) for _ in 1:last] : fill(zeros(mm, pp), last)
     lik = zeros(last)
     P = Matrix{Float64}(tril(P) + tril(P, -1)')
     a = Vector{Float64}(a)

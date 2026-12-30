@@ -58,6 +58,17 @@ function _response_matrix(R::Vector{Matrix{Float64}}, V::AbstractMatrix, aA::Abs
     m = size(R[1], 1)
     nw = size(V, 2) ÷ T
     AV = aA * V
+    if !octave_exact()                                 # the same sums with one product for all periods: row t, column s is the direct effect and row t - 1, column s - 1
+        S = Matrix{Float64}(undef, m * rows, size(V, 1))
+        for t in 1:rows, i in 1:m; S[(i-1)*rows+t, :] = view(R[t], i, :); end
+        out = S * V
+        @inbounds for w in 1:nw, s in 2:T, i in 1:m
+            c, o = (w - 1) * T + s, (i - 1) * rows
+            out[o+1, c] += AV[i, c-1]
+            @simd ivdep for t in 2:rows; out[o+t, c] += out[o+t-1, c-1]; end
+        end
+        return out
+    end
     Mt = Vector{Matrix{Float64}}(undef, rows)          # Mt[t+1]: m x (nw T)
     for t in 0:rows-1
         RV = R[t+1] * V
@@ -586,7 +597,6 @@ function _find_tie(rg::RegimeOBC)
     d[pb] = 1.0
     d[sec] = -(Co \ Cm[sec, pb])
     Coi = inv(Co)
-    Yw, Yb = _Yw(rg), _Yb(rg)
     a = rg.alt_rows[pb, :]
     aC, aB, aA, aJ = a[1:n], a[n+1:2n], a[2n+1:3n], a[3n+1:3n+nx]
     apply(Y, cols) = begin                                  # alt_p response, N periods
@@ -598,11 +608,24 @@ function _find_tie(rg::RegimeOBC)
         end
         out
     end
-    Mblocks = [apply(Yw, (b-1)*T+1:b*T) for b in 1:nb]
+    if octave_exact()                                       # from the responses of all variables
+        Yw, Yb = _Yw(rg), _Yb(rg)
+        Mblocks = [apply(Yw, (b-1)*T+1:b*T) for b in 1:nb]
+        Qraw = apply(Yb, 1:n+nx)
+        Qraw[1, 1:n] .+= aC
+        Qraw[1, n+1:end] .+= aJ
+    else                                                    # the same numbers from the one row that is needed, carried backwards
+        r = _functional_rows(ob.P, permutedims(aC), permutedims(aB), permutedims(aA), N)
+        resp = _response_matrix(r, rg.V0, permutedims(aA), N, T)
+        Mblocks = [resp[:, (b-1)*T+1:b*T] for b in 1:nb]
+        Qraw = zeros(N, n + nx)
+        for t in 1:N
+            Qraw[t, 1:n] = view(r[t+1], 1, :)
+            Qraw[t, n+1:end] = ob.Q' * view(r[t], 1, :)
+        end
+        Qraw[1, n+1:end] .+= aJ
+    end
     Mraw = sum(d[b] .* Mblocks[b] for b in 1:nb)
-    Qraw = apply(Yb, 1:n+nx)
-    Qraw[1, 1:n] .+= aC
-    Qraw[1, n+1:end] .+= aJ
     mirror, s_g, s_y = false, 1.0, 1.0
     refs = [rg.ref_rows[b, :] for b in 1:nb]
     conds = try

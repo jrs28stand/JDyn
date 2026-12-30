@@ -299,7 +299,20 @@ function _condition_margin(m::Model, mod, bind, ebind, relax, erelax)
     get!(() -> Base.invokelatest(Core.eval, mod, ex), cache, ex)
 end
 
+# ... and so are the constraints with all their functions, for the constraints block that they were made from
+const _CONSTRAINT_CACHE = WeakKeyDict{Any,Tuple{Any,Vector{_Constraint}}}()
 function _compile_constraints!(ob::Occbin)
+    m = ob.model
+    kept = get(_CONSTRAINT_CACHE, m.fns, nothing)
+    if kept !== nothing && kept[1] == m.occbin_constraints
+        append!(ob.cons, kept[2])
+        return ob
+    end
+    _make_constraints!(ob)
+    _CONSTRAINT_CACHE[m.fns] = (deepcopy(m.occbin_constraints), copy(ob.cons))
+    ob
+end
+function _make_constraints!(ob::Occbin)
     m = ob.model
     mod = m.fns.mod
     mk(body) = _compiled_condition(m, mod, body)

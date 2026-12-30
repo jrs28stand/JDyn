@@ -472,8 +472,9 @@ function _sf_lcp!(w::AbstractMatrix{Float64}, ok::AbstractVector{Bool}, h::ObcHO
         for (j, r) in enumerate(need)
             g = good[j]
             if g && N > T
+                tolq = tol * _lcp_scale(view(Qn, :, j))
                 @inbounds for i in 1:N-T
-                    Qn[T+i, j] + chk[i, j] < -tol && (g = false; break)
+                    Qn[T+i, j] + chk[i, j] < -tolq && (g = false; break)
                 end
             end
             if g
@@ -571,8 +572,12 @@ end
 function NewsTransition(h; burnin::Int=200, obc_burnin::Int=0, initial_scale::Real=1.0)
     P0 = isempty(h.sv) ? zeros(0, 0) : _obc_lyapunov(h.ghxs, h.SigS)
     mp = _SFMap(h)
+    rules = _sf_lean_on() ? _lean_reduce(_news_rules(h, mp, P0)) : _NO_RULES
+    _sf_lean_on() && !rules.ok && h.ns > 0 && h.nx > 0 &&
+        info_once(h.ob.model, "ensemble and particle filter: this model runs with their general code, which is several times slower (the solution without the bound and the effects of past news " *
+                              "shocks do not follow one rule; docs/RUNTIME_PERF.md)")
     NewsTransition{typeof(h)}(h, h.order == 2 ? 4 : 3, [h], (P0 .+ P0') ./ 2, burnin, obc_burnin, zeros(Int, 5), "", mp, Dict{Vector{Int},Any}(), Float64(initial_scale),
-                              _sf_lean_on() ? _news_rules(h, mp) : _NO_RULES, Any[])
+                              rules, Any[])
 end
 _sf_nx(tr::NewsTransition) = tr.h.nx
 sf_dim(tr::NewsTransition) = tr.blocks * tr.h.n
@@ -948,6 +953,8 @@ function Base.getproperty(r::EnKFResult, name::Symbol)
     elseif (name === :predicted || name === :filtered) && getfield(r, :later) !== nothing
         full = getfield(r, :later)()::EnKFResult
         setfield!(r, :predicted, getfield(full, :predicted)); setfield!(r, :filtered, getfield(full, :filtered)); setfield!(r, :later, nothing)
+    elseif name === :store && getfield(r, :store) isa _LeanStore
+        return _lean_store(getfield(r, :store))
     end
     getfield(r, name)
 end
@@ -994,7 +1001,13 @@ function enkf_filter(trans::_SFTransition, Y::AbstractMatrix, H::AbstractMatrix,
     nc = sf_binding_count(trans)
     lik = zeros(T)
     share = zeros(T, nc)
-    if !means && !store && path === nothing && isempty(injected) && _sf_lean(trans, s, N)
+    if path === nothing && isempty(injected) && _sf_lean(trans, s, N)
+        if means || store
+            res = EnKFResult(0.0, lik, Matrix{Float64}(undef, T, dim), Matrix{Float64}(undef, T, dim), 0, Tuple{Int,Int}[], Inf, Int[], 0.0, nothing, "", nothing, trans, Float64[], Y,
+                             nothing, nothing, nothing)
+            _sf_lean_filter!(res, trans, X, Y, H, rootQ, s, draws, rows, max_failed, share, Float64(singular_tol), true, store)
+            return _enkf_finish!(res, presample, nc > 0 ? share : nothing)
+        end
         again() = enkf_filter(trans, Y, H, Sigma_e, s; draws=draws, presample=presample, obs_rows=obs_rows, singular_tol=singular_tol)
         res = EnKFResult(0.0, lik, nothing, nothing, 0, Tuple{Int,Int}[], Inf, Int[], 0.0, nothing, "", nothing, trans, Float64[], Y, nothing, nothing, again)
         _sf_lean_filter!(res, trans, X, Y, H, rootQ, s, draws, rows, max_failed, share, Float64(singular_tol))
@@ -1172,6 +1185,15 @@ Ensemble Rauch-Tung-Striebel pass on the stored ensembles of `enkf_filter(store 
 period, dim x N), smoothed shocks (per period, n_exo x N) and the smoothed period-0 ensemble.
 """
 function enkf_smoother(res::EnKFResult; rcond::Real=1e-9)
+    kept = getfield(res, :store)
+    if kept isa _LeanStore
+        T, dim = length(kept.post), kept.dim
+        Xs, Us, X0 = Vector{Matrix{Float64}}(undef, T), Vector{Matrix{Float64}}(undef, T), Ref(zeros(0, 0))
+        done = _lean_smooth(kept, collect(1:dim), dim - res.transition.h.n; rcond=Float64(rcond)) do t, X, U
+            t == 0 ? (X0[] = permutedims(X)) : (Xs[t] = permutedims(X); Us[t] = permutedims(U))
+        end
+        done === nothing || return Xs, Us, X0[]
+    end
     st = res.store
     st === nothing && throw(ArgumentError("enkf_smoother needs enkf_filter(store = true)"))
     post, prior, shocks = st.post, st.prior, st.shocks

@@ -34,7 +34,7 @@ function fast_against_simulate(ob, nshock; maxit=30, check_ahead=200, scale=1.0,
         n_bind += any(r1.regime_history[1][j][1] != [0] for j in 1:ob.k)
         for sp in 1:min(S, 3)
             T, R, C = r1.ss[sp]
-            r = f.rule[r2.node[sp]+1]
+            r = JC._fast_rule(f, r2.node[sp])
             T2 = zeros(size(T)); T2[:, f.sc] = r[:, 1:f.ns]
             worst = max(worst, maximum(abs, T2 - T) / max(1, maximum(abs, T)), maximum(abs, r[:, f.ns+1:end-1] - R) / max(1, maximum(abs, R)),
                         maximum(abs, r[:, end] - C) / max(1, maximum(abs, C)))
