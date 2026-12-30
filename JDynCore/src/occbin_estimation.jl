@@ -453,6 +453,12 @@ dsge_likelihood.m / IVF_posterior.m for an OccBin model, after the bounds and co
 soon as an upper bound of the likelihood falls below it; `unconditional`: the likelihood without the estimated initial states (lik_init = 1).
 """
 function _occbin_likelihood(est::Estimation, theta::AbstractVector, with_lik; base_value=nothing, unconditional::Bool=false)
+    used = Ref{Any}(nothing)
+    out = _occbin_likelihood_body(est, theta, with_lik, used; base_value=base_value, unconditional=unconditional)
+    used[] isa Occbin && _fast_release!(used[])          # nobody reads the solver of a likelihood after it
+    out
+end
+function _occbin_likelihood_body(est::Estimation, theta::AbstractVector, with_lik, used::Ref{Any}; base_value=nothing, unconditional::Bool=false)
     oc = occbin_options(est)
     reject(info, pen, msg) = (est.last_info = msg; est.last_info_code = info; (Inf, info, pen, NaN, NaN, Float64[]))
     obc_settings(est).sim === nothing || return _sim_likelihood(est, theta, with_lik)        # src/obc_sim_estimation.jl
@@ -473,6 +479,7 @@ function _occbin_likelihood(est::Estimation, theta::AbstractVector, with_lik; ba
         rethrow()
     end
     ivf || _ppf_keep_figures!(est, res)
+    used[] = res.occbin
     if ivf
         res.error_code != 0 && return reject(res.error_code, res.penalty, "inversion filter failed in period $(res.error_period) (info $(res.error_code))" *
                                               (res.failure === nothing ? "" : "; news solver: $(res.failure.primary) ($(res.failure.advice))") * _explosion(est, res.occbin))

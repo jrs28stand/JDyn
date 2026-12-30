@@ -415,3 +415,27 @@ What was changed:
 **A heap hint costs time.** `--heap-size-hint` switches JDyn's own garbage collection policy off (`gc_policy.jl`). With 900 MB the cases above ran up to five times longer, 85 to 95 per cent of it in the collector.
 
 Left: the identification spectrum at order 3 still forms the stacked matrices and their derivatives, 1 GB and more from 12 states on.
+
+# A model with more than a hundred variables (30 December 2026)
+
+`bench/filters/make_big.jl` writes a test model of 126 variables, 61 states, 40 shocks, 10 series, 110 quarters and one bound. One thread, processor time of a log likelihood, best / median in ms;
+"before" is round41 without this section's changes, pydyn is 897a90b. The runs shared the machine with others: read differences below a tenth as nothing.
+
+| case | before | after | pydyn | allocation before, after (MB) |
+|---|---|---|---|---|
+| solution alone | 4.4 / 4.7 | 4.5 / 4.7 | 4.4 / 4.5 | 4.0, 2.9 |
+| linear model | 10.6 / 11.1 | 9.2 / 9.5 | 8.2 / 8.6 | 7.1, 4.4 |
+| inversion filter | 22.6 / 23.0 | 16.2 / 17.3 | 11.2 / 11.7 | 19.0, 17.2 |
+| piecewise Kalman filter, bound binds | 41.6 / 66.9 | 31.8 / 46.2 | 38.3 / 53.0 | 57.4, 47.4 |
+| the same, bound never binds | 22.9 / 23.6 | 21.5 / 22.3 | 19.8 / 20.4 | 25.3, 22.7 |
+| ensemble filter, 400 members, order 1 | 192 / 217 | 188 / 205 | 456 / 466 | 125, 124 |
+
+- **OccBin's rules**: from 32 states on by LAPACK and matrix products (61 states: 0.18 ms a rule in place of 0.40); smaller systems keep the loops.
+- **Exactness of the rules**: the equations are divided by their size (a power of two) before the variables that are not states are eliminated. In a model whose equations differ in size by nine orders the
+  rules had relative errors of 5e-9 to 3e-8, now of 1e-12 to 6e-12 (against 200 bits); its log likelihood was 4e-6 from `simulate`'s, now 1e-10.
+- **Rule tree**: its arrays double when they are full and are handed on to the next likelihood (at most 32 MB a thread).
+- **Lyapunov equation**: a complex pair of eigenvalues by one complex shifted Hessenberg solve; the full system of order 2i only where the pair is close to two equal real eigenvalues.
+- **Lean ensemble filter**: where the normal equations do not settle which directions to remove, the eigenvectors of the cross products (divide and conquer) in place of a singular value decomposition.
+- **Solution**: fewer copies. LAPACK's dgges3 was slower than dgges for the pencil of order 89 (2.9 against 2.4 ms).
+
+Left: the inversion filter and the order-2 ensemble are behind pydyn at this size; the piecewise filter copies the covariance matrices of each period (13 of its 47 MB), which a likelihood never reads.
