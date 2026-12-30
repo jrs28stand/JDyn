@@ -79,7 +79,12 @@ shock_groups(name=g2); one = eb; end;
 init2shocks; a ea; b eb; end;
 """
 const SDDATA = "ob,pb\n" * join(["$(round(1 + 0.6sin(1.3i) + 0.3cos(2.9i), digits=6)),$(round(0.5 + 0.2sin(0.7i + 1), digits=6))" for i in 1:44], "\n") * "\n"
-sheet(r, name) = AB._xlsx_cells(AB._xlsx_book(joinpath(r.dir, "m", "Output", name)), 1)
+function sheet(r, name)
+    cells = AB._xlsx_cells(AB._xlsx_book(joinpath(r.dir, "m", "Output", name)), 1)
+    M = Matrix{Any}(missing, maximum(c -> c[1], cells), maximum(c -> c[2], cells))
+    for (i, j, v) in cells; v === nothing || (M[i, j] = v); end
+    M
+end
 
 @testset "spreadsheets of the decompositions" begin
     sd(extra="") = "shock_decomposition(datafile='d.csv',first_obs=2,nobs=36,parameter_set=calibration,nograph$extra);\n"
@@ -190,7 +195,7 @@ end
 end
 
 @testset "OccBin: options that a likelihood with the constraint cannot honour" begin
-    est(o, pre="") = NKB * "varobs rn y p;\nestimated_params; rho, 0.6, beta_pdf, 0.6, 0.1; end;\n" * pre * "occbin_setup;\nestimation(datafile='d.csv',mode_compute=0,mh_replic=0,cova_compute=0,nograph$o);\n"
+    est(o, pre="") = NKB * "varobs rn y p;\nestimated_params; rho, 0.6, beta_pdf, 0.6, 0.1; end;\n" * pre * "occbin_setup;\noptions_.debug=true;\nestimation(datafile='d.csv',mode_compute=0,mh_replic=0,cova_compute=0,nograph$o);\n"
     lik(r) = r.ws.oo_.likelihood_at_initial_parameters
     plain = replace(NKB, r"occbin_constraints;.*?end;"s => "", "[name='rate', relax='elb'] r = rn; [name='rate', bind='elb'] r = rlb;" => "r = rn;")
     linear = abrun(replace(est(",conditional_likelihood"), NKB => plain, "occbin_setup;\n" => ""); files=NKF)
@@ -202,14 +207,14 @@ end
     r = abrun(est(",conditional_likelihood", "options_.occbin.likelihood.status = false;\n"); files=NKF)
     @test lik(r) ≈ lik(linear) rtol = 1e-9
     @test isempty(r.bugs)
-    @test occursin("dsge_var cannot be combined with occbin_constraints", aberror(est(",dsge_var=1,dsge_varlag=1"); files=NKF))
-    r = abrun(est(",dsge_var=1,dsge_varlag=1"); files=NKF, replicate_dynare_bugs=true)
-    @test lik(r) ≈ lik(abrun(replace(est(",dsge_var=1,dsge_varlag=1"), NKB => plain, "occbin_setup;\n" => ""); files=NKF)) rtol = 1e-9
+    @test occursin("dsge_var cannot be combined with occbin_constraints", aberror(est(",dsge_var=1,dsge_varlag=1,first_obs=2"); files=NKF))
+    r = abrun(est(",dsge_var=1,dsge_varlag=1,first_obs=2"); files=NKF, replicate_dynare_bugs=true)
+    @test lik(r) ≈ lik(abrun(replace(est(",dsge_var=1,dsge_varlag=1,first_obs=2"), NKB => plain, "occbin_setup;\n" => ""); files=NKF, replicate_dynare_bugs=true)) rtol = 1e-9
     # irf_calibration and moment_calibration act on the linear solution, as in dsge_likelihood.m
     cal(lo) = "irf_calibration; y(1), ey, [$lo, 9]; end;\n"
     base = abrun(est(""); files=NKF)
     @test lik(abrun(est("", cal(-9)); files=NKF)) == lik(base)
-    @test !isfinite(-lik(abrun(est("", cal(5)); files=NKF))) || true
+    @test occursin("violates one (many) endogenous prior restriction", aberror(est("", cal(5)); files=NKF))
 end
 
 # ------------------------------------------------------------------------------------------------ identification
@@ -331,4 +336,31 @@ end
     @test r.bugs == ["ols-constant-rounded"]
     @test only(abrun(text("0.123456789"); replicate_dynare_bugs=true).ws.oo_.zz) ≈ est(0.12346) rtol = 1e-10
     @test isempty(abrun(text("0.25")).bugs)
+end
+
+@testset "nonlinear filters with one observed variable" begin
+    mod = """var w a k p y; varexo e u; parameters rho del kap bet; rho=0.8; del=0.3; kap=0.4; bet=0.9;
+model; a=rho*a(-1)+e; k=(1-del)*k(-1)+del*(exp(a)-1)+kap*k(-1)*a(-1)+u; p=bet*0.5*p(+1)+k*k+a; y=k; w=1.5*k+0.8*a+0.1*(p-a); end;
+steady_state_model; a=0;k=0;p=0;y=0;w=0; end; steady; check;
+shocks; var e; stderr 0.1; var u; stderr 0.05; corr e,u=0.3; var y; stderr 0.04;  end;
+estimated_params; rho, beta_pdf, 0.8, 0.1; stderr e, inv_gamma_pdf, 0.1, 2; corr e,u, beta_pdf, 0,0.3,-1,1; end;
+varobs y;
+options_.debug=true;
+"""
+    lik(alg, rep; opts="") = abrun(mod * "estimation(datafile='nl.csv',mode_compute=0,mh_replic=0,cova_compute=0,nograph,order=2,filter_algorithm=$alg,number_of_particles=1000$opts);\n";
+                                   files=Dict("nl.csv" => "y\n" * replace("-0.03161235;-0.06330646;0.01425622;-0.05962740;-0.08616469;-0.06855685;-0.04267718;-0.03323032;-0.00335237;-0.02451428;-0.02688837;0.05439803;0.08227386;0.03883759;0.13394845;-0.01228972;-0.00477105;0.03627452;0.08736307;0.07659396;0.03819260;0.06569695;0.04095017;0.06124296;-0.12240223;-0.07503143;-0.10746473;-0.02951588;0.02125573;0.06073451;0.02431627;0.04550028;0.01586855;0.02559050;0.01234321;-0.04240622;0.08469709;0.11118464;-0.03445056;0.02605713", ";" => "\n") * "\n"), replicate_dynare_bugs=rep, random=:octave, particle_rng=:octave)
+    val(r) = r.ws.oo_.likelihood_at_initial_parameters
+    near = val(lik("nlkf", false))
+    for (alg, dynare) in (("gf", 58.59910099018113), ("gmf", 83.10469053907723), ("nlkf", 997.5863570761873))          # Octave's
+        a, b = lik(alg, false), lik(alg, true)
+        @testset "$alg" begin
+            @test val(b) ≈ dynare rtol = 1e-9
+            @test "probability2-one-variable" in b.bugs
+            @test abs(val(a) - near) < 0.2 && !("probability2-one-variable" in a.bugs)
+        end
+    end
+    # options that act at order 1 only are named
+    r = abrun(replace(mod, "varobs y;" => "varobs y;\nmoment_calibration; k,k, [5, 9]; end;") * "estimation(datafile='nl.csv',mode_compute=0,mh_replic=0,cova_compute=0,nograph,order=2,filter_algorithm=nlkf);\n";
+              files=Dict("nl.csv" => "y\n" * replace("-0.03161235;-0.06330646;0.01425622;-0.05962740;-0.08616469;-0.06855685;-0.04267718;-0.03323032;-0.00335237;-0.02451428;-0.02688837;0.05439803;0.08227386;0.03883759;0.13394845;-0.01228972;-0.00477105;0.03627452;0.08736307;0.07659396;0.03819260;0.06569695;0.04095017;0.06124296;-0.12240223;-0.07503143;-0.10746473;-0.02951588;0.02125573;0.06073451;0.02431627;0.04550028;0.01586855;0.02559050;0.01234321;-0.04240622;0.08469709;0.11118464;-0.03445056;0.02605713", ";" => "\n") * "\n"))
+    @test said(r, "irf_calibration and moment_calibration: the restrictions are not imposed")
 end

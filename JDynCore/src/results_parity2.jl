@@ -288,7 +288,7 @@ function _p2_occbin_shock_decomposition(I, a, nout)
         throw(Unsupported("$who with options_.occbin.shock_decomp.TINIT (in Julia: occbin_shock_decomposition(m, res; tinit=k), k the number of the first period)", "option"))
     nf = Int(round(Float64(scalar(opt("nfrcst", 0.0)))))
     mat(s, k) = Matrix{Float64}(farr(s[k]))
-    pages(s, k) = (A = farr(s[k]); [Matrix{Float64}(A[:, :, t]) for t in axes(A, 3)])
+    pages(s, k) = (A = s[k]; [Matrix{Float64}(A[:, :, t]) for t in axes(A, 3)])
     alpha, eta, la, le = mat(S, "alphahat"), mat(S, "etahat"), mat(L, "alphahat"), mat(L, "etahat")
     T0, R0, C0 = mat(L, "T0"), mat(L, "R0"), mat(S, "C0")
     TT, RR, CC = pages(S, "T0"), pages(S, "R0"), [C0[:, t] for t in axes(C0, 2)]

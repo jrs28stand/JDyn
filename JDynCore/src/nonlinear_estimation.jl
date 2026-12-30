@@ -664,6 +664,9 @@ function _nl_enkf_options!(m::Model, raw::Dict{String,Any})
 end
 
 "The checks of `initial_estimation_checks.m` for a nonlinear filter."
+"The last initial check's parameters and value: with random draws in the filter's start a second evaluation is another number (Dynare stores this one with `options_.debug`)."
+const _NL_INITIAL = Ref{Any}(nothing)
+
 function _initial_checks_nonlinear(est::Estimation)
     m = est.model
     # the measurement-error variances at the initial values (estimated or calibrated)
@@ -677,6 +680,7 @@ function _initial_checks_nonlinear(est::Estimation)
         throw(EstimationError("initial_estimation_checks:: the measurement error matrix must be positive definite"))
     end
     fval, info, = _nonlinear_dsge_likelihood(est, est.x0; bounds=(fill(-Inf, est.n), fill(Inf, est.n)))
+    _NL_INITIAL[] = (copy(est.x0), Float64(fval))
     if info == 45
         throw(EstimationError("The initial value of the likelihood is NaN"))
     elseif info == 46

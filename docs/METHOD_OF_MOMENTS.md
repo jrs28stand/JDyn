@@ -129,6 +129,7 @@ Corrected by default, reproduced with `replicate_dynare_bugs=true`; each warns o
 
 | Id | Dynare 7.2 |
 |---|---|
+| `mom-gmm-calibrated-measurement-error` | GMM leaves the calibrated measurement errors of the shocks block out of the model's moments |
 | `mom-j-test-includes-penalty` | the J test includes the prior penalty (`penalized_estimator` with a last weighting matrix that is not the optimal one) |
 | `mom-smm-variance-factor` | SMM's correction for simulation noise (1+1/tau) is missing from the standard errors, and the J test multiplies by it where the theory divides |
 | `mom-bounded-support-measurement-errors` | `bounded_shock_support` does not limit the measurement errors of SMM from above |

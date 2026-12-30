@@ -750,7 +750,8 @@ function _estimation!(ws::DynareWorkspace, st, var_list, data, seed, options)
         initial_estimation_checks(est, x_init)          # at xparam1, which a mode file has replaced (dynare_estimation_init.m)
         if _optb(ws, "debug", false)         # initial_estimation_checks.m: with options_.debug the objective at the initial (or mode-file) values
             theta_init = isempty(mfile) ? est.x0 : match_mode_file(est, read_mode_file(m, mfile); mode_compute=o["mode_compute"])[1]
-            fv, finfo = _dsge_likelihood(est, theta_init; bounds=(est.lb, est.ub))[1:2]
+            checked = haskey(o, "nl") ? _NL_INITIAL[] : nothing
+            fv, finfo = checked !== nothing && checked[1] == theta_init && isfinite(checked[2]) ? (checked[2], 0) : _dsge_likelihood(est, theta_init; bounds=(est.lb, est.ub))[1:2]
             finfo == 0 || throw(EstimationError("the likelihood at the initial parameters cannot be computed: $(est.last_info)"))
             oo.likelihood_at_initial_parameters = Float64(fv)
         end

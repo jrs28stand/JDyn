@@ -125,6 +125,7 @@ function _run_preprocessor(modfile::AbstractString; preprocessor=nothing, output
     _bvar_sidecar(exe, modfile, extra_args, jd)
     _svar_sidecar(exe, modfile, extra_args, jd)
     _heterogeneity_sidecar(exe, modfile, extra_args, jd)      # src/heterogeneity_host.jl: the agents' equations as MATLAB files
+    _latex_prepare(exe, modfile, extra_args, jd)
     _semi_prepare(exe, modfile, extra_args, jd)       # src/pac.jl: MATLAB-mode output for var_model / pac_model / ... (a no-op otherwise)
     octave_exact() ? _octave_m_prepare(exe, modfile, extra_args, jd) : rm(joinpath(dirname(jd), "octave_m"); recursive=true, force=true)
     # the MATLAB-output model files are made later when a Dynare checkpoint needs Octave's complex evaluation (src/octave_mode.jl)

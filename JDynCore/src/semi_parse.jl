@@ -333,7 +333,34 @@ function _ss_ast(c::SemiRun, tags::Vector{String})
     ast = get(_ss_json(c), "abstract_syntax_tree", nothing)
     ast === nothing && merr("The JSON output of the preprocessor has no abstract syntax tree")
     ast = _ss_aslist(ast)
-    isempty(tags) ? ast : _ss_by_tags(ast, tags)
+    ast = isempty(tags) ? ast : _ss_by_tags(ast, tags)
+    Any[_ss_all_digits(c, e) for e in ast]
+end
+
+"""
+The equation `e` of the syntax trees with the constants as the file has them: the preprocessor writes six digits of a number into the trees, all of them into the text of the equation
+(`ols-constant-rounded`).
+"""
+function _ss_all_digits(c::SemiRun, e)
+    texts, k = _ss_aslist(get(_ss_json(c), "model", Any[])), Int(get(e, "number", -1)) + 1
+    1 <= k <= length(texts) && get(texts[k], "line", nothing) == get(e, "line", nothing) || return e
+    written = Float64[parse(Float64, m.match) for m in eachmatch(r"(?<![\w.])(?:\d+\.?\d*|\.\d+)(?:[eE][+-]?\d+)?", string(get(texts[k], "lhs", ""), " ", get(texts[k], "rhs", "")))]
+    short(x) = parse(Float64, @sprintf("%.6g", x))
+    lost = Dict{Float64,Float64}(short(x) => x for x in written if short(x) != x)
+    isempty(lost) && return e
+    met = false
+    function restore(n)
+        n isa AbstractDict || return n
+        if get(n, "node_type", "") == "NumConstNode"
+            v = get(lost, _ss_const(n), nothing)
+            v === nothing && return n
+            met = true
+            return merge(Dict{String,Any}(n), Dict{String,Any}("value" => v))
+        end
+        Dict{String,Any}(String(q) => q in ("arg", "arg1", "arg2") ? restore(x) : x for (q, x) in n)
+    end
+    tree = restore(e["AST"])
+    met && !dynare_bug("ols-constant-rounded", c.rep) ? merge(Dict{String,Any}(e), Dict{String,Any}("AST" => tree)) : e
 end
 "handle_constant_eqs.m: equations `X = number;` are left out."
 function _ss_without_constants(ast::Vector{Any})

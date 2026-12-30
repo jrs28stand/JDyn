@@ -10,7 +10,7 @@ const SINAMES = split("x q w z xb y")
 # first letter of a case: m multivariate, u univariate, c correlated measurement errors, b filter_initial_state, h heteroskedastic, o OccBin; then lik_init, smoother_redux, data
 const SICASES = sort(unique([k[1:5] for k in keys(SIREF) if occursin("_", k) && !startswith(k, "_")]))
 
-function si_run(case; kw...)
+function si_run(case; octave_exact=false, kw...)
     kind, li, redux, d = case[1], case[2], case[3] == '1', case[4:5]
     text = read(joinpath(SIDIR, "model.mod"), String)
     text = replace(text, "MARK_XB" => kind == 'o' ? "[name='c', relax='bnd']\nxb = x;\n[name='c', bind='bnd']\nxb = 100;" : "xb = x;",
@@ -26,7 +26,12 @@ function si_run(case; kw...)
     end
     write(joinpath(dir, "m.mod"), text)
     SI.reset_dynare_bug_warnings!()
-    ws = with_logger(() -> redirect_stdout(() -> JDyn.dynare(joinpath(dir, "m.mod"); kw...), devnull), NullLogger())
+    was = JDyn.set_octave_exact!(octave_exact)
+    ws = try
+        with_logger(() -> redirect_stdout(() -> JDyn.dynare(joinpath(dir, "m.mod"); kw...), devnull), NullLogger())
+    finally
+        JDyn.set_octave_exact!(was)
+    end
     ws, "smoothed-initial-state-lik-init-4" in SI.dynare_bugs_warned()
 end
 function si_fields(oo)

@@ -62,3 +62,10 @@ state and two shocks, does not have mean zero given the past. A parameter can be
 
 Refused: order above 3; `discretionary_policy` above order 1; `analytic_derivation_mode` 0 or 1 where the steady state file changes the parameters (use -2) or where the
 model has `max`, `min`, `sign`, `round` or an external function (use -1); `load_ident_files`; estimated measurement errors (Dynare's own error).
+
+## Settings that the strength of identification uses (30 December 2026)
+
+The strength at order 1 comes from the asymptotic information matrix of the Kalman filter. It uses `lik_init`, `presample`, `Harvey_scale_factor`, `kalman_algo` (2: the univariate filter),
+`kalman_tol`, `riccati_tol` and a `filter_initial_state` block, whether the statement gives them or an estimation or an `options_` line before it, as in Dynare. With `lik_init=3` or `diffuse_filter`
+it comes from simulated moments. `diffuse_filter`, `fast_kalman_filter` and `heteroskedastic_filter` left over from an estimation are ignored with a message (Dynare stops). Options that
+this run does not read are named in a message, with the reason. `prior_range=1` needs finite third and fourth prior parameters.

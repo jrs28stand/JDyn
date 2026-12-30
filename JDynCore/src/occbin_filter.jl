@@ -1971,10 +1971,6 @@ function _diffuse_backward!(alphahat, etahat, V, ctx::_PKFContext, df, r0::Vecto
 end
 
 """
-Forward univariate filter of missing_DiffuseKalmanSmootherH3_Z.m with given time-varying matrices (TT[t]: rule of period t). `prediction`: `P_init` is the
-covariance of the prediction for period 1, not of the state of period 0 (DsgeSmoother.m without OccBin). `diffuse`: the diffuse periods (`_diffuse_forward`).
-"""
-"""
 `filter_decomposition` of missing_DiffuseKalmanSmootherH3_Z.m with the regime matrices of each period: what the innovation of period t that each shock explains adds to the predictions
 1 to `nk` periods ahead (nk, n, n_exo, T + nk). As in Dynare the weights of all periods use the covariance matrix of the shocks' effects of the last period.
 """
@@ -1999,6 +1995,10 @@ function _occbin_filter_decomposition(ctx::_PKFContext, nk::Int, P1, v, Fi, Ki, 
     out
 end
 
+"""
+Forward univariate filter of missing_DiffuseKalmanSmootherH3_Z.m with given time-varying matrices (TT[t]: rule of period t). `prediction`: `P_init` is the
+covariance of the prediction for period 1, not of the state of period 0 (DsgeSmoother.m without OccBin). `diffuse`: the diffuse periods (`_diffuse_forward`).
+"""
 function _tv_forward(ctx::_PKFContext, Y, a_init, P_init, data_index, TT, RR, CC; prediction::Bool=false, diffuse=nothing)
     Z, tol = ctx.Z, ctx.kalman_tol
     Hd = diag(ctx.H)
