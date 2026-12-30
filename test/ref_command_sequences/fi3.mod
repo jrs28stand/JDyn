@@ -1,0 +1,16 @@
+var w a k p y; varexo e u; parameters rho del kap bet; rho=0.8; del=0.3; kap=0.4; bet=0.9;
+model; a=rho*a(-1)+e; k=(1-del)*k(-1)+del*(exp(a)-1)+kap*k(-1)*a(-1)+u; p=bet*0.5*p(+1)+k*k+a; y=k; w=1.5*k+0.8*a+0.1*(p-a); end;
+steady_state_model; a=0;k=0;p=0;y=0;w=0; end; steady; check;
+shocks; var e; stderr 0.1; var u; stderr 0.05; corr e,u=0.3; var y; stderr 0.04; var w; stderr 0.06; end;
+estimated_params; rho, beta_pdf, 0.8, 0.1; stderr e, inv_gamma_pdf, 0.1, 2; corr e,u, beta_pdf, 0,0.3,-1,1; end;
+varobs w y;
+options_.debug=true;
+options_.particle.number_of_particles=300;
+estimation(datafile=nldat,mode_compute=0,mh_replic=0,cova_compute=0,nograph,order=2,filter_algorithm=sis);
+oo_.L1=oo_.likelihood_at_initial_parameters;
+estimation(datafile=nldat,mode_compute=0,mh_replic=0,cova_compute=0,nograph,order=2,filter_algorithm=sis,number_of_particles=1000);
+oo_.L2=oo_.likelihood_at_initial_parameters;
+options_.particle.number_of_particles=300; options_.particle.pruning=true;
+estimation(datafile=nldat,mode_compute=0,mh_replic=0,cova_compute=0,nograph,order=2,filter_algorithm=sis);
+oo_.L3=oo_.likelihood_at_initial_parameters;
+oo_.np=options_.particle.number_of_particles;

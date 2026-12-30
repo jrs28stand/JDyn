@@ -766,8 +766,9 @@ end
 
 _rowf(v) = reshape(Float64.(collect(v)), 1, :)
 
-"A regime history as Dynare's struct array (fields regime/regimestart, or regime1, regimestart1, regime2, regimestart2), a row."
-function _regime_history_array(rh::AbstractVector)
+"A regime history as Dynare's struct array (fields regime/regimestart, or regime1, regimestart1, regime2, regimestart2), a row; one period: a struct."
+_regime_history_array(rh::AbstractVector) = (x = _regime_structs(rh); _sarray(isempty(x) ? String[] : copy(x[1]._keys), x, (1, length(x))))
+function _regime_structs(rh::AbstractVector)
     items = MStruct[]
     for reg in rh
         s = MStruct()
@@ -780,7 +781,7 @@ function _regime_history_array(rh::AbstractVector)
         end
         push!(items, s)
     end
-    SArray(isempty(items) ? String[] : copy(items[1]._keys), items, (1, length(items)))
+    items
 end
 
 """
@@ -816,8 +817,8 @@ function _store_occbin_smoother!(oo::MStruct, m::Model, res::SmootherResult; con
         S.warning_flag = Float64(sm.warning_flag)
         S.realtime_regime_history = _regime_history_array(sm.realtime_regime_history)
         if !isempty(sm.regime_history_iter)                       # one row an iteration
-            rows = [_regime_history_array(h).items for h in sm.regime_history_iter]
-            S.regime_history_iter = SArray(copy(rows[1][1]._keys), MStruct[rows[i][t] for t in eachindex(rows[1]) for i in eachindex(rows)], (length(rows), length(rows[1])))
+            rows = [_regime_structs(h) for h in sm.regime_history_iter]
+            S.regime_history_iter = _sarray(copy(rows[1][1]._keys), MStruct[rows[i][t] for t in eachindex(rows[1]) for i in eachindex(rows)], (length(rows), length(rows[1])))
         end
     end
     if sm.error_flag == 0 && res.occbin.options["smoother.store_results"] !== false

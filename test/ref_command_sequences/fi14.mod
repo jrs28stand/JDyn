@@ -1,0 +1,10 @@
+var w a k p y; varexo e u; parameters rho del kap bet; rho=0.8; del=0.3; kap=0.4; bet=0.9;
+model; a=rho*a(-1)+e; k=(1-del)*k(-1)+del*(exp(a)-1)+kap*k(-1)*a(-1)+u; p=bet*0.5*p(+1)+k*k+a; y=k; w=1.5*k+0.8*a+0.1*(p-a); end;
+steady_state_model; a=0;k=0;p=0;y=0;w=0; end; steady; check;
+shocks; var e; stderr 0.1; var u; stderr 0.05; corr e,u=0.3; var y; stderr 0.04; var w; stderr 0.06; end;
+estimated_params; rho, beta_pdf, 0.8, 0.1; stderr e, inv_gamma_pdf, 0.1, 2; corr e,u, beta_pdf, 0,0.3,-1,1; end;
+varobs w y;
+options_.debug=true;
+estimation(datafile=nldat,nograph,order=2,filter_algorithm=nlkf,mode_compute=0,cova_compute=0,mcmc_jumping_covariance=prior_variance,mh_replic=30,mh_nblocks=1,mh_jscale=0.5) w;
+calib_smoother(datafile=nldat,parameter_set=posterior_mean) w k;
+stoch_simul(order=1,irf=2,noprint) w;

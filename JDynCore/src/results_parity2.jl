@@ -170,9 +170,9 @@ function _p2_occbin_forecast_at(ws, a, nout)
         items = Any[zeros(0, 0) for _ in 1:(fc.replic * T)]
         for (it, rh) in enumerate(fc.regimes)
             rh === nothing && continue
-            c = _regime_history_array(rh)
+            c = _regime_structs(rh)
             for t in 1:T
-                items[it+(t-1)*fc.replic] = c.items[t]
+                items[it+(t-1)*fc.replic] = c[t]
             end
         end
         out.regimes = Cell(items, (fc.replic, T))
