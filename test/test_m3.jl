@@ -305,7 +305,11 @@ with_octave(f) = (prev = JDyn.set_octave_exact!(true); try f() finally JDyn.set_
                 cut = findfirst("osr(opt_algo=4,silent_optimizer,order=1);", full)
                 txt = replace(replace(full[1:last(cut)], "opt_algo=4," => "opt_algo=$k,"), "options_.osr.tolf=1e-20;" => "")           # the file's own checks follow the call: not run
                 write(joinpath(d, "o.mod"), txt)
-                ws = quietm(() -> JDyn.dynare(joinpath(d, "o.mod")))
+                # csminwel in Octave mode: with other rounding it may stop early (0.4936 or 0.4550 instead of 0.4425 in 2 of 12 runs whose starts differ by 1e-14 to 1e-10,
+                # whatever the Lyapunov solver; left as Dynare has it)
+                old = Jm.octave_exact()
+                k == 4 && Jm.set_octave_exact!(true)
+                ws = try quietm(() -> JDyn.dynare(joinpath(d, "o.mod"))) finally Jm.set_octave_exact!(old) end
                 fobj[k] = only(ws.oo_.osr.objective_function)
             end
             @test fobj[101] ≈ fobj[4] rtol = 1e-3
