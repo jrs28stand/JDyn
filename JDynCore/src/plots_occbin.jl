@@ -200,7 +200,7 @@ end
 "`occbin.plot_regimes(regime_history, M_, options_)`"
 function _p2_occbin_plot_regimes(I, a, nout)
     length(a) == 3 && nout == 0 && a[3] isa MStruct || merr("Invalid call to occbin.plot_regimes")
-    first_ = a[1] isa Cell && !isempty(a[1].items) ? a[1].items[1] : a[1]
+    first_ = a[1] isa Union{Cell,SArray} && !isempty(a[1].items) ? a[1].items[1] : a[1]
     first_ isa MStruct && any(k -> startswith(k, "regimestart"), keys(first_)) || merr("occbin.plot_regimes: the argument is not a regime history")
     ws, O = _cmd_ws(I, "occbin.plot_regimes"), a[3]
     fig = occbin_regime_figure(a[1], ws.model)

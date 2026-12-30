@@ -378,6 +378,22 @@ there, which is not ported.
 
 Where Dynare 7.2 has what looks like a bug, JDyn gives the corrected result by default, and `replicate_dynare_bugs=true`(a keyword of `dynare()`, `smooth` and the functions below, or `options_.replicate_dynare_bugs = true` in the `.mod` file) reproduces Dynare's outputinstead. A run that reaches one of these places logs one warning per bug (`@warn`, `_group = :dynare_bug`, `_id = :dynare-bug-<id>`)that names it, says what JDyn does and how to get the other behaviour. The ids are the ones pydyn uses for the same bugs (`planner-objective-order2-wyu-kron` is JDyn's own: pydyn does not have that bug).
 
+<a id="dynare-bug-osr-discount-factor-blocks-order-3"></a>
+### `osr-discount-factor-blocks-order-3`: osr in the file: every earlier command at order 3 stops
+
+- **Dynare 7.2** (mex/sources/k_order_perturbation/k_order_perturbation.cc, stochastic_solver/k_order_pert.m): with osr_params or a planner objective in the file the preprocessor declares the parameter `optimal_policy_discount_factor`, which has no value until the policy command runs; k_order_perturbation refuses parameters that are NaN, so `stoch_simul(order=3)` (or k_order_solver) before osr stops with "k_order_pert was unable to compute the solution", although no equation reads the parameter.
+- **JDyn by default**: solves; only this one parameter may be without a value.
+- **Evidence**: test/test_command_sequences.jl (both settings).
+- **Switch**: `replicate_dynare_bugs=true` reproduces Dynare; `false` (the default) corrects it.
+
+<a id="dynare-bug-resampling-systematic-ignored"></a>
+### `resampling-systematic-ignored`: estimation(resampling=...) after another choice of resampling
+
+- **Dynare 7.2** (preprocessor/src/DynareBison.yy (o_resampling), nonlinear-filters/sequential_importance_particle_filter.m): the preprocessor writes nothing for `resampling=systematic`, and for `none` and `generic` only that flag and `systematic = false`: after an estimation with another choice, or a line that switched one on, the old flag stays on. `resampling=systematic` after `none` runs without resampling; with `generic` and `none` both on the sis filter resamples below the threshold and otherwise moves the particles.
+- **JDyn by default**: the option of the statement switches its own flag on and the two others off.
+- **Evidence**: test/test_command_sequences.jl (both settings; replicated likelihoods equal Octave's).
+- **Switch**: `replicate_dynare_bugs=true` reproduces Dynare; `false` (the default) corrects it.
+
 <a id="dynare-bug-change-type-parameter-value"></a>
 ### `change-type-parameter-value`: A value given to a symbol that `change_type` has moved out of the parameters overwrites a parameter
 
@@ -2608,6 +2624,7 @@ Dynare 7.2 stops with an error on these valid inputs. JDyn runs them, with eithe
 
 | Id | What Dynare does | Where |
 |---|---|---|
+| `order-1-after-order-2` | `estimation(order=1)` after an estimation at order 2 or 3 in the same file: options_.particle.status is never switched off again, so dynare_estimation_1.m calls the nonlinear filter with the decision rules of order 1 and stops ("structure has no member 'ghs2'"). JDyn runs the Kalman filter and says so; with `replicate_dynare_bugs=true` it stops as Dynare does. | estimation/dynare_estimation_1.m |
 | `particle-zero-variance-shock` | estimation with the `sis` particle filter when a shock has no variance: the filter calls chol on the covariance matrix of all shocks, and Dynare stops with an error. JDyn accepts it. | nonlinear-filters/sequential_importance_particle_filter.m |
 | `ident-one-endogenous` | `identification` of a model with one endogenous variable stops. | +identification/analysis.m, run.m |
 | `ident-prior-mc-one-row-stop` | `identification(prior_mc=...)` of such a model stops at a second place, where one non-zero row of derivatives is stored. | +identification/run.m |
