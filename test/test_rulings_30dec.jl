@@ -191,11 +191,14 @@ end
     a, b = (run30(; lik_init=2, kalman_algo=k, edits=big) for k in (1, 2))
     @test isfinite(a.ll) && a.ll ≈ b.ll && a.s.shocks ≈ b.s.shocks
     G, Hs, Z, _, _, H, Y = parts30(a)
+    k = [1, 2, 4, 6]                                                               # the states and observed variables, which the likelihood has: repaired on their own
+    G, Hs, Z = G[k, k], Hs[k, :], Z[:, k]
     Q, Q1 = Diagonal([25.0, 1]), Diagonal([0.25, 1])
-    F = eigen(Symmetric(10.0 * I(6) - Hs * Q * Hs')); rest = F.vectors * Diagonal(max.(F.values, 0)) * F.vectors'
+    F = eigen(Symmetric(10.0 * I(4) - Hs * Q * Hs')); rest = F.vectors * Diagonal(max.(F.values, 0)) * F.vectors'
     @test a.ll ≈ run30(; lik_init=2, edits=big, kalman_algo=2).ll && minimum(F.values) < -1
     x = exact30(G, Hs, Z, Q, [t == 1 ? Q1 : t == 9 ? Diagonal([25.0, 0.01]) : Q for t in 1:14], H, Y; P1=Matrix(rest + Hs * Q * Hs'))
     @test maximum(abs, permutedims(a.s.shocks) - x.shocks) < 1e-8
+    @test a.ll ≈ x.ll rtol = 1e-9
     # lik_init=5 and smaller variances: finite, and the same with both filters
     a, b = (run30(; lik_init=5, rho=1, kalman_algo=k, edits=("periods 1, 6:7; scales 6, 0.3" => "periods 1; scales 0.1", "values 2.5, 0.1" => "values 0.2, 0.1")) for k in (1, 2))
     @test isfinite(a.ll) && a.ll ≈ b.ll && a.s.shocks ≈ b.s.shocks && maximum(abs, a.s.shocks[1, :]) < 1
