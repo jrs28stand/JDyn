@@ -320,14 +320,18 @@ end
 """
 lik_init = 4: `P` is the fixed point of the Kalman filter, the covariance matrix of the prediction for period 1. The update of OccBin makes that prediction itself when it starts in
 period 1; dsge_likelihood.m hands it `P` as the covariance matrix of period 0, so that it predicts twice (`occbin-lik-init-4-predicted-twice`). The state of period 0 has the updated
-covariance matrix, from which the prediction is `P` again; also right when the bound binds in period 1. Returns `start` as `_pkf_start` does.
+covariance matrix, from which the prediction is `P` again; also right when the bound binds in period 1. The smoother (`occbin_smoother`) has the same correction. Returns `start` as `_pkf_start` does.
 """
 function _pkf_fixed_start(ctx::_PKFContext, a::Vector{Float64}, P::Matrix{Float64}, start, replicate::Bool)
     Int(ctx.o["likelihood.first_period_occbin_update"]) == 1 || return start
     dynare_bug("occbin-lik-init-4-predicted-twice", replicate) && return start
+    start === nothing ? a : start[1], _fixed_point_updated(ctx, P)
+end
+"The covariance matrix after the update with all series, from the fixed point `P` of the predictions."
+function _fixed_point_updated(ctx::_PKFContext, P::Matrix{Float64})
     PZ = P * ctx.Z'
     U = P .- PZ * (cholesky(Symmetric(ctx.Z * PZ .+ ctx.H)) \ PZ')
-    start === nothing ? a : start[1], (U .+ U') ./ 2
+    (U .+ U') ./ 2
 end
 
 "Observations minus the steady state (and trends) of the observed variables, (pp x T)."

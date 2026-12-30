@@ -125,6 +125,33 @@ end
     @test abs(quieta(() -> JDyn.occbin_filter(d, d.x0)).LIK - rl.LIK) > 1e-3
 end
 
+@testset "... the smoother: the ordinary one where nothing binds" begin
+    het = "heteroskedastic_shocks; var e; periods 1, 6:7; scales 6, 0.3; var u; periods 1, 9; values 2.5, 0.1; end;\n"
+    gaps = (Y = copy(YAF); Y[1, 2] = Y[4, 1] = NaN; Y[7, :] .= NaN; Y)
+    smooth4(e, m) = JDyn.smooth(m, e.data; estimation=e, theta=e.x0)
+    for (Y, kw, md) in ((YAF, (;), (;)), (gaps, (;), (;)), (YAF, (heteroskedastic_filter=true,), (het=het,)))
+        k0 = model4(nothing; md...); k = est4(k0; data=Y, lik_init=4, kw...)
+        a = quieta(() -> smooth4(k, k0))
+        nv = size(a.smoothed, 2)
+        for occ in (Dict{String,Any}(), Dict{String,Any}("smoother.first_period_occbin_update" => 4))
+            m = model4(-1000; md...); e = est4(m; data=Y, lik_init=4, occbin=occ, kw...)
+            b, ids = idsa(() -> smooth4(e, m))
+            @test maximum(abs, a.shocks .- b.shocks) < 1e-8
+            @test maximum(abs, a.smoothed .- b.smoothed[:, 1:nv]) < 1e-8
+            @test TWICE4 in ids
+        end
+        mr = model4(-1000; md...); mr.matlab_options["replicate_dynare_bugs"] = true; d = est4(mr; data=Y, lik_init=4, kw...)
+        @test maximum(abs, a.shocks .- quieta(() -> smooth4(d, mr)).shocks) > 1e-3
+    end
+    # a bound that binds in the first period: the smoothed values after 300 periods at the steady state
+    Y = -0.5 .* YAF
+    m = model4(-1.2)
+    e = est4(m; data=Y, lik_init=4); long = est4(m; data=vcat(zeros(300, 2), Y))
+    a, b = quieta(() -> smooth4(e, m)), quieta(() -> smooth4(long, m))
+    @test maximum(abs, a.smoothed .- b.smoothed[301:end, :]) < 1e-6
+    @test maximum(abs, a.shocks .- b.shocks[301:end, :]) < 1e-6
+end
+
 # ====================================================================== states that the block does not name
 namedir() = folder("named/nl.mod", "named/obc.mod")
 const YN = readdlm(joinpath(RAF, "named", "y.csv"), ',')

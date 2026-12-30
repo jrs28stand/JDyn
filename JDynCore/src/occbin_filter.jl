@@ -2169,8 +2169,11 @@ function occbin_smoother(ob::Occbin, Y::AbstractMatrix, Q::AbstractMatrix, H::Ab
     end
     sim = _occ_sim(o, "smoother")
     P_out = PK = nothing
+    # From here on every pass starts from period 0 and predicts period 1 itself. lik_init = 4 gives the covariance matrix of that prediction; DsgeSmoother.m hands it over as the one of
+    # period 0 (`occbin-lik-init-4-predicted-twice`). The updated matrix of the fixed point is the one that leads to it.
+    P_start = lik_init == 4 && !dynare_bug("occbin-lik-init-4-predicted-twice", replicate) ? _fixed_point_updated(ctx, P_init) : P_init
     # 2. real-time smoother
-    rt = _pkf_forward(ctx, Y, a_init, P_init; data_index=data_index, univariate=true, check_inf=false, first_period_occbin_update=fpou_s, want_PK=want_PK, replicate=replicate,
+    rt = _pkf_forward(ctx, Y, a_init, P_start; data_index=data_index, univariate=true, check_inf=false, first_period_occbin_update=fpou_s, want_PK=want_PK, replicate=replicate,
                       regimes_init=_init_regimes(o, "smoother", ctx.k, replicate),
                       diffuse=ldf)                                                 # (the diffuse periods ignore the constraints)
     rt_ok = rt.error_code == 0
@@ -2267,10 +2270,10 @@ function occbin_smoother(ob::Occbin, Y::AbstractMatrix, Q::AbstractMatrix, H::Ab
                 alphahat, etahat, alphahat0 = c_alpha, c_eta, c_alpha0
                 if want_V || want_PK || nk > 1           # DsgeSmoother again with the conditional smoother's regime matrices and the original initial state
                     pdf = diffuse_(TT, RR, CC)
-                    pa = _tv_forward(ctx, Y, a_init, P_init, data_index, TT, RR, CC; diffuse=pdf)
+                    pa = _tv_forward(ctx, Y, a_init, P_start, data_index, TT, RR, CC; diffuse=pdf)
                     check_forecasts(pa[1])
                     want_PK && (P_out = variance(pa[3], pa[7]))
-                    want_V && ((V, V0) = _univariate_backward(ctx, pa[2], pa[3], pa[4], pa[5], pa[6], TT, RR, data_index, a_init, P_init; want_V=true, diffuse=pdf)[4:5])
+                    want_V && ((V, V0) = _univariate_backward(ctx, pa[2], pa[3], pa[4], pa[5], pa[6], TT, RR, data_index, a_init, P_start; want_V=true, diffuse=pdf)[4:5])
                 end
                 regime_history = c_regimes
             end
@@ -2289,10 +2292,10 @@ function occbin_smoother(ob::Occbin, Y::AbstractMatrix, Q::AbstractMatrix, H::Ab
         end
         it += 1
         idf = diffuse_(TT, RR, CC)
-        af_, a1_, P1_, v_, Fi_, Ki_, Pn_ = _tv_forward(ctx, Y, a_init, P_init, data_index, TT, RR, CC; diffuse=idf)
+        af_, a1_, P1_, v_, Fi_, Ki_, Pn_ = _tv_forward(ctx, Y, a_init, P_start, data_index, TT, RR, CC; diffuse=idf)
         check_forecasts(af_)
         want_PK && (P_out = variance(P1_, Pn_))
-        alphahat, etahat, alphahat0, V, V0 = five(_univariate_backward(ctx, a1_, P1_, v_, Fi_, Ki_, TT, RR, data_index, a_init, P_init; want_V=want_V, diffuse=idf))
+        alphahat, etahat, alphahat0, V, V0 = five(_univariate_backward(ctx, a1_, P1_, v_, Fi_, Ki_, TT, RR, data_index, a_init, P_start; want_V=want_V, diffuse=idf))
         push!(regime_history0, copy(regime_history))
         sto_TT = (TT, RR, CC)
         flag, out2 = simulate_(etahat, alphahat0)

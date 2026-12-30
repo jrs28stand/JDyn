@@ -2597,8 +2597,8 @@ Where Dynare 7.2 has what looks like a bug, JDyn gives the corrected result by d
 <a id="dynare-bug-occbin-lik-init-4-predicted-twice"></a>
 ### `occbin-lik-init-4-predicted-twice`: OccBin with lik_init=4: the first period's covariance matrix is predicted twice
 
-- **Dynare 7.2** (estimation/dsge_likelihood.m (`Pstar` of case 4); kalman/likelihood/missing_observations_kalman_filter.m (`P00 = Pinit`)): lik_init=4 starts from the fixed point of the Kalman filter, the covariance matrix of the prediction for period 1. With first_period_occbin_update = 1 (the default) OccBin's likelihood takes it for that of period 0 and predicts period 1 from it.
-- **JDyn by default**: starts period 0 from the updated covariance matrix of the fixed point, from which the prediction is the fixed point again. Where no constraint binds the likelihood is that of the Kalman filter.
+- **Dynare 7.2** (estimation/dsge_likelihood.m and estimation/DsgeSmoother.m (`Pstar` of case 4); kalman/likelihood/missing_observations_kalman_filter.m (`P00 = Pinit`)): lik_init=4 starts from the fixed point of the Kalman filter, the covariance matrix of the prediction for period 1. With first_period_occbin_update = 1 (the default) OccBin's likelihood takes it for that of period 0 and predicts period 1 from it; so does OccBin's smoother, whatever its first_period_occbin_update.
+- **JDyn by default**: starts period 0 from the updated covariance matrix of the fixed point, from which the prediction is the fixed point again. Where no constraint binds the likelihood is that of the Kalman filter, and the smoothed values are those of the ordinary smoother.
 - **Evidence**: test/test_rulings_30dec_afternoon.jl: the Kalman filter without a binding constraint; with one that binds in period 1, the likelihood after 300 periods at the steady state; Octave's numbers with replicate_dynare_bugs. Jacob's ruling, 30 December 2026.
 - **Switch**: `replicate_dynare_bugs=true` reproduces Dynare; `false` (the default) corrects it.
 
