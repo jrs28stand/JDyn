@@ -23,6 +23,9 @@ end
 const _HATCH = Dict("////" => :/, "...." => :|, "xxxx" => :x, "\\\\\\\\" => :\, "++" => :+, "oo" => :-)          # what GR has
 # GR's legend shows the colour alone: the name says which hatch goes with it
 const _HATCH_MARK = Dict("////" => "//", "...." => "||", "xxxx" => "xx", "\\\\\\\\" => "\\\\", "++" => "++", "oo" => "--")
+"One more box in a list of boxes (their corners, a NaN after each): GR draws the list as it would the single boxes, but Plots keeps one series and not one per box."
+_box!(xs, ys, x0, x1, y0, y1) = (append!(xs, (x0, x1, x1, x0, NaN)); append!(ys, (y0, y0, y1, y1, NaN)); nothing)
+
 function _figure_plot(fig::JDyn.Figure)
     panels = map(fig.panels) do p
         haslabel = any(c -> !isempty(c.label), p.curves)
@@ -40,22 +43,27 @@ function _figure_plot(fig::JDyn.Figure)
             elseif c.kind == :band
                 plot!(pl, c.x, c.y; fillrange=c.y2, fillalpha=0.25, color=col, linealpha=0, label=lab)
             elseif c.kind == :bar
-                first_bar = true
+                xb, yb = Float64[], Float64[]
                 for (x, y) in zip(c.x, c.y)
                     (isfinite(y) && y != 0) || continue
                     base = y >= 0 ? get(pos, x, 0.0) : get(neg, x, 0.0)
                     (y >= 0 ? (pos[x] = base + y) : (neg[x] = base + y))
-                    box = Shape([x - half, x + half, x + half, x - half], [base, base, base + y, base + y])
-                    plot!(pl, box; color=col, linealpha=0, label=!first_bar ? "" : isempty(c.hatch) || isempty(lab) ? lab : lab * "  " * _HATCH_MARK[c.hatch])
-                    isempty(c.hatch) || plot!(pl, box; color="#ffffff", fillstyle=_HATCH[c.hatch], linealpha=0, label="")
-                    first_bar = false
+                    _box!(xb, yb, x - half, x + half, base, base + y)
+                end
+                if !isempty(xb)
+                    plot!(pl, xb, yb; seriestype=:shape, color=col, linealpha=0, label=isempty(c.hatch) || isempty(lab) ? lab : lab * "  " * _HATCH_MARK[c.hatch])
+                    isempty(c.hatch) || plot!(pl, xb, yb; seriestype=:shape, color="#ffffff", fillstyle=_HATCH[c.hatch], linealpha=0, label="")
                 end
             elseif c.kind == :vline
                 vline!(pl, c.x; color=col, linestyle=:dash, label=lab)
             elseif c.kind == :cells
+                xb, yb, alpha = Float64[], Float64[], Float64[]
                 for (x, y, v) in zip(c.x, c.y, c.y2)
-                    isfinite(v) && plot!(pl, Shape([x - 0.5, x + 0.5, x + 0.5, x - 0.5], [y - 0.5, y - 0.5, y + 0.5, y + 0.5]); color=col, fillalpha=clamp(v, 0, 1), linealpha=0, label="")
+                    isfinite(v) || continue
+                    _box!(xb, yb, x - 0.5, x + 0.5, y - 0.5, y + 0.5)
+                    push!(alpha, clamp(v, 0, 1))
                 end
+                isempty(xb) || plot!(pl, xb, yb; seriestype=:shape, color=col, fillalpha=alpha, linealpha=0, label="")
             elseif c.kind == :scatter
                 scatter!(pl, c.x, c.y; color=col, markersize=3, label=lab)
             end
@@ -162,15 +170,11 @@ function _mfig_axes(ax::JDyn.GAxes)
             K = L.group[2]
             w = L.barwidth / K
             off = (L.group[1] - (K + 1) / 2) * w
-            first_bar = true
+            xb, yb = Float64[], Float64[]
             for (i, (x, y)) in enumerate(zip(L.x, L.y))
-                isfinite(y) || continue
-                x0 = x + off
-                b = base[i]
-                plot!(pl, Plots.Shape([x0 - w / 2, x0 + w / 2, x0 + w / 2, x0 - w / 2], [b, b, b + y, b + y]); color=col, linecolor=:black,
-                      linewidth=0.5, label=first_bar ? lab : "")
-                first_bar = false
+                isfinite(y) && _box!(xb, yb, x + off - w / 2, x + off + w / 2, base[i], base[i] + y)
             end
+            isempty(xb) || plot!(pl, xb, yb; seriestype=:shape, color=col, linecolor=:black, linewidth=0.5, label=lab)
         elseif L.kind == :area
             plot!(pl, L.x, L.y; fillrange=isempty(L.base) ? 0.0 : L.base, fillalpha=0.9, color=col, linecolor=:black, linewidth=0.5, label=lab)
         elseif L.kind == :hline
