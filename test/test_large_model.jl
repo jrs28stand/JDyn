@@ -3,6 +3,7 @@
 using Test; include("common.jl")
 using Random, LinearAlgebra
 const LC = JDyn.JDynCore
+bench_ob() = (d = mktempdir(); cp(joinpath(@__DIR__, "..", "bench", "filters", "sw_fin_me.mod"), joinpath(d, "m.mod")); LC.Occbin(JDyn.load(joinpath(d, "m.mod"))))
 
 @testset "Lyapunov equation, complex pairs" begin
     rng = MersenneTwister(1)
@@ -36,7 +37,7 @@ end
 
 @testset "rules by LAPACK, and the size of the equations" begin
     old = LC._FAST_BLAS[]
-    ob = LC.Occbin(JDyn.load(joinpath(@__DIR__, "..", "bench", "filters", "sw_fin_me.mod")))
+    ob = bench_ob()
     try
         for spread in (false, true)
             rules = map((10^6, 1)) do least
@@ -64,7 +65,7 @@ end
 end
 
 @testset "arrays handed on" begin
-    ob = LC.Occbin(JDyn.load(joinpath(@__DIR__, "..", "bench", "filters", "sw_fin_me.mod")))
+    ob = bench_ob()
     tree() = (f = LC._occ_fast(ob); id = 0; for _ in 1:12; id = LC._fast_child(f, id, 1); end; (copy(f.W), copy(f.L), copy(f.E), copy(LC._fast_rule(f, id))))
     a = tree()
     f = LC._occ_fast(ob)
