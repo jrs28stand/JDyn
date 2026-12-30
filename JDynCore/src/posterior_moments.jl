@@ -30,7 +30,7 @@ function moment_family(x::AbstractArray, mh_conf_sig::Real; density::Bool=true, 
         ci = CartesianIndices(S)
         skip = [ci[c][1] > ci[c][2] for c in 1:length(ci)]
     end
-    st = series_stats(reshape(Float64.(x), nd, :), mh_conf_sig; density=density, gridpoints=gridpoints, repeats=repeats, skip=skip)
+    st = series_stats(reshape(x isa Array{Float64} ? x : Float64.(x), nd, :), mh_conf_sig; density=density, gridpoints=gridpoints, repeats=repeats, skip=skip)
     rs(v) = reshape(v, S...)
     dec = reshape(permutedims(st.deciles), S..., 9)
     dens = st.density === nothing ? nothing : reshape(permutedims(st.density, (3, 1, 2)), S..., _ngrid(gridpoints), 2)
@@ -420,10 +420,12 @@ clear_lazy_density_cache!() = (_LD_CACHE[] = nothing; nothing)
 function series_distribution(names, x::AbstractArray{Float64,3}, mh_conf_sig::Real; density::Bool=true, gridpoints::Union{Int,DensityOptions}=512,
                              repeats::Union{Nothing,RepeatedDraws}=nothing)
     lazy = density && 2 * _ngrid(gridpoints) * size(x, 2) >= LAZY_DENSITY_MIN
-    f = moment_family(x, mh_conf_sig; density=density && !lazy, gridpoints=gridpoints, repeats=repeats)
-    dens = f.density === nothing ? nothing : permutedims(f.density, (3, 4, 1, 2))
+    nd, T, n = size(x)
+    st = series_stats(reshape(x isa Array{Float64} ? x : Float64.(x), nd, :), mh_conf_sig; density=density && !lazy, gridpoints=gridpoints, repeats=repeats)
+    dens = st.density === nothing ? nothing : reshape(st.density, _ngrid(gridpoints), 2, T, n)
     lazy && size(x, 3) > 0 && (dens = LazyDensities([LazyDensity(Matrix{Float64}(x[:, :, i]), gridpoints, repeats) for i in 1:size(x, 3)]))
-    SeriesDistribution(String.(names), f.mean, f.median, f.variance, f.hpd_inf, f.hpd_sup, permutedims(f.deciles, (3, 1, 2)), dens)
+    rs(v) = reshape(v, T, n)
+    SeriesDistribution(String.(names), rs(st.mean), rs(st.median), rs(st.var), rs(st.hpd_inf), rs(st.hpd_sup), reshape(st.deciles, 9, T, n), dens)
 end
 
 """
@@ -497,6 +499,18 @@ Base.@kwdef struct PosteriorSmootherStatistics
     occbin_regimes::Any = nothing                       # OccbinRegimeBands (src/occbin_posterior.jl) of an OccBin model
 end
 Base.show(io::IO, r::PosteriorSmootherStatistics) = print(io, "PosteriorSmootherStatistics(", r.n_draws, " draws, ", length(r.var_names), " variables)")
+
+# out[d, t, j] = A[d][t, cols[j]], written in the order of the memory
+function _stack_draws!(out::Array{Float64,3}, A::Vector{Matrix{Float64}}, cols)
+    T = size(out, 2)
+    @inbounds for (jj, j) in enumerate(cols), t0 in 1:8:T, d in eachindex(A)       # eight periods share a cache line
+        a = A[d]
+        for t in t0:min(t0 + 7, T)
+            out[d, t, jj] = a[t, j]
+        end
+    end
+    out
+end
 
 "What `prior_posterior_statistics_core.m` stores for one draw (all variables in declaration order)."
 function _draw_series(est::Estimation, res::SmootherResult, fsa::Vector{Int})
@@ -677,13 +691,7 @@ function posterior_smoother_statistics(est::Estimation, mc::Union{Nothing,MCMCRe
     function stack(f, cols=nothing)
         c = cols === nothing ? (1:size(getfield(stores[1], f), 2)) : cols
         out = Array{Float64}(undef, nd, T, length(c))
-        for (d, s) in enumerate(stores)
-            a = getfield(s, f)
-            for (jj, j) in enumerate(c), t in 1:T
-                out[d, t, jj] = a[t, j]
-            end
-        end
-        out
+        _stack_draws!(out, Matrix{Float64}[getfield(s, f) for s in stores], c)
     end
     # (draws, 1, n) from n-vectors
     function stack1(f, cols=nothing)
@@ -773,7 +781,7 @@ function _store_series!(S::MStruct, sd::SeriesDistribution; vector_density::Bool
         if sd.density isa LazyDensities
             S["density"][nm] = sd.density.v[i]
         elseif sd.density !== nothing
-            S["density"][nm] = Array{Float64,3}(sd.density[:, :, :, i])
+            S["density"][nm] = convert(Array{Float64,3}, sd.density[:, :, :, i])
         end
     end
     S

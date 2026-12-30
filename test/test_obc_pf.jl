@@ -44,7 +44,7 @@ end
     w = JDyn._OpfWork(h, h.n, h.ns, h.nx, 1, h isa JDyn.ObcHO ? h.nT : h.nws)
     z = 1.5 .* randn(Xoshiro(1), 1, N)
     function at(z)
-        E = JDyn._OpfEval(p, 1, N)
+        E = JDyn._OpfEval(p, 1, N, m.two)
         raw = (obs=zeros(p, N), J=zeros(p, 1, N), ok=fill(false, N))
         JDyn._opf_eval!(E, w, m, P, collect(1:N), z, zeros(p), Matrix{Float64}(I, p, p); raw=raw)
         (raw.obs, raw.J, copy(E.fl), copy(E.c), copy(E.b), raw.ok)

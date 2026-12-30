@@ -110,6 +110,9 @@ struct _OpfModel{H}
     V0o::Matrix{Float64}         # (p, nw): response of the observables to the wedges
     M::Matrix{Float64}           # (nw, nw)
     Wcv0::Matrix{Float64}        # (kk, nw)
+    np::Int                      # rows of F for the wedge equations and the paths of the condition variables (LCP: the gaps); regime: then come
+    nd::Int                      # ... the paths of the functions that decide affine conditions (0: none, or the general code runs)
+    rules::_NewsRules            # obc_lean.jl
 end
 _opf_pair(b::Int, c::Int) = b <= c ? c * (c - 1) ÷ 2 + b : b * (b - 1) ÷ 2 + c
 
@@ -134,8 +137,16 @@ function _OpfModel(tr::NewsTransition, rows::Vector{Int}, B::Matrix{Float64})
         first_ = [(b - 1) * T + 1 for b in 1:nb]
         lag, aJB = rg.alt_rows[:, 1:n], rg.alt_rows[:, 3n+1:3n+h.nx] * B
         M, Wcv0 = Matrix{Float64}(rg.R), Matrix{Float64}(rg.Wcv[1:kk, :])
+        rules = tr.rules::_NewsRules
+        np = length(c0)
+        if rules.ok && rules.fun !== nothing                 # function f of the path is f0[f] + cf[:, f]' (condition variables)
+            fun = rules.fun::_AffineConditions
+            blocks(X) = [sum(fun.cf[j, f] .* view(X, (nw + j):kk:np, :) for j in 1:kk) for f in eachindex(fun.f0)]
+            Sy, Sk, So = (vcat(X, blocks(X)...) for X in (Sy, Sk, So))
+            c0 = vcat(c0, (fun.f0[f] .+ vec(b) for (f, b) in enumerate(blocks(reshape(c0, :, 1))))...)
+        end
     else
-        kk, nw = 0, h.nT
+        kk, nw, np, rules = 0, h.nT, h.NR, _NO_RULES
         Sy, Sk, So, c0 = h.Q1, two ? h.Qw : zeros(h.NR, 0), h.Qo, h.qc
         first_ = h.rows[1, :]
         lag, aJB = h.aC, h.aJ * B
@@ -155,8 +166,8 @@ function _OpfModel(tr::NewsTransition, rows::Vector{Int}, B::Matrix{Float64})
     parts, ia, ib = Matrix{Float64}[], Int[], Int[]
     add!(R, i, j) = (push!(parts, R); append!(ia, i); append!(ib, j))
     add!(Rv * h.ghx, sv, zeros(Int, ns))
-    np = k * (k + 1) ÷ 2
-    FLs, F2 = zeros(nr * k, two ? ns : 0), zeros(nr, two ? np : 0)
+    npairs = k * (k + 1) ÷ 2
+    FLs, F2 = zeros(nr * k, two ? ns : 0), zeros(nr, two ? npairs : 0)
     if two
         c .+= Rv * h.cst2
         add!(Rv * h.ghx, n .+ sv, zeros(Int, ns))
@@ -191,7 +202,7 @@ function _OpfModel(tr::NewsTransition, rows::Vector{Int}, B::Matrix{Float64})
     FL0 = Rv * gB
     FL0[p .+ first_, :] .+= aJB
     _OpfModel(h, regime, k, nw, two, p, nr, kk, collect(Int, first_), c, A[:, use], ia[use], ib[use], collect(Int, sv), FL0, FLs, F2,
-              _engine_V0(h)[obs, :], M, Wcv0)
+              _engine_V0(h)[obs, :], M, Wcv0, np, length(c0) - np, rules)
 end
 
 """
@@ -213,7 +224,7 @@ function _opf_extend(b::_OpfModel{H}, p::Int, C::Matrix{Float64}, mean::Vector{F
     c = vcat(b.c[1:p], C * (b.c[s] .- mean), b.c[tail])
     FLs = reshape(rows(reshape(b.FLs, b.nr, :)), nr * b.k, size(b.FLs, 2))
     V0o = vcat(b.V0o[1:p, :], C * b.V0o[s, :])
-    _OpfModel{H}(b.h, b.regime, b.k, b.nw, b.two, P, nr, b.kk, b.first, c, rows(b.A), b.ia, b.ib, b.sv, rows(b.FL0), FLs, rows(b.F2), V0o, b.M, b.Wcv0)
+    _OpfModel{H}(b.h, b.regime, b.k, b.nw, b.two, P, nr, b.kk, b.first, c, rows(b.A), b.ia, b.ib, b.sv, rows(b.FL0), FLs, rows(b.F2), V0o, b.M, b.Wcv0, b.np, b.nd, b.rules)
 end
 
 # The particles of one period
@@ -251,10 +262,18 @@ _opf_prepare(m::_OpfModel, tr::NewsTransition, X::Matrix{Float64}) = (P = _OpfPa
 
 # An active set: the periods with a wedge, and what the wedges there add to the derivatives. With dw_S = -M_SS \ dq_S,
 # d(observables) = V dq_S and d(extra) = G dq_S; extra: LCP the first wedge and the first gap without its own dq, regime the condition variables.
-struct _OpfSet
+# At order 1 the derivatives of the model's rows do not depend on the point, so those of a set are the same for every particle: `J` the whitened Jacobian of the
+# observables, `D` the derivatives of the extra rows, `L`, `Ld`, `C` the Cholesky factor of I + J'J, the inverse of its diagonal and the covariance (I + J'J)^-1
+# (`_opf_constant!`, the operations of `_opf_eval!`, `_opf_gauss!` and `_opf_cov!`).
+mutable struct _OpfSet
     S::Vector{Int}
     V::Matrix{Float64}
     G::Matrix{Float64}
+    J::Matrix{Float64}
+    D::Matrix{Float64}
+    L::Matrix{Float64}
+    Ld::Vector{Float64}
+    C::Matrix{Float64}
 end
 function _OpfSet(m::_OpfModel, S::Vector{Int})
     nS = length(S)
@@ -275,7 +294,49 @@ function _OpfSet(m::_OpfModel, S::Vector{Int})
     end
     F = lu(m.M[S, S]; check=false)
     issuccess(F) ? ldiv!(transpose(F), B) : fill!(B, 0.0)
-    _OpfSet(S, permutedims(B[:, 1:m.p]), permutedims(B[:, m.p+1:end]))
+    e = zeros(0, 0)
+    _OpfSet(S, permutedims(B[:, 1:m.p]), permutedims(B[:, m.p+1:end]), e, e, e, Float64[], e)
+end
+"Order 1: what a set has in common for all particles (`Li`: the whitening of the period's series)."
+function _opf_constant!(st::_OpfSet, m::_OpfModel, Li::Matrix{Float64})
+    p, k, nw, S, nS = m.p, m.k, m.nw, st.S, length(st.S)
+    Jr, dq = Matrix{Float64}(undef, p, k), Matrix{Float64}(undef, nS, k)
+    f1 = p + m.first[1]
+    st.D = zeros(m.regime ? m.kk : 2, k)
+    @inbounds for c in 1:k
+        for b in 1:nS; dq[b, c] = m.FL0[p+S[b], c]; end
+        for a in 1:p
+            s = m.FL0[a, c]
+            for b in 1:nS; s += st.V[a, b] * dq[b, c]; end
+            Jr[a, c] = s
+        end
+        for j in axes(st.D, 1)                            # LCP: 1 the first wedge, 2 the first gap
+            s = m.regime ? m.FL0[p+nw+j, c] : j == 1 ? 0.0 : m.FL0[f1, c]
+            for b in 1:nS; s += st.G[j, b] * dq[b, c]; end
+            st.D[j, c] = s
+        end
+    end
+    J = st.J = Matrix{Float64}(undef, p, k)
+    @inbounds for a in 1:p, c in 1:k
+        t = 0.0
+        for b in 1:a; t += Li[a, b] * Jr[b, c]; end
+        J[a, c] = t
+    end
+    A, L, d = Matrix{Float64}(I, k, k), zeros(k, k), zeros(k)
+    @inbounds for w in 1:p, j in 1:k, i in j:k; A[i, j] += J[w, i] * J[w, j]; end
+    @inbounds for j in 1:k
+        x = A[j, j]
+        for q in 1:j-1; x -= L[j, q] * L[j, q]; end
+        L[j, j] = x > 0 ? sqrt(x) : NaN
+        d[j] = 1 / L[j, j]
+        for i in j+1:k
+            y = A[i, j]
+            for q in 1:j-1; y -= L[i, q] * L[j, q]; end
+            L[i, j] = y * d[j]
+        end
+    end
+    st.L, st.Ld, st.C = L, d, _opf_cholinv!(zeros(k, k), L, zeros(k, k))
+    st
 end
 
 # Work space of one block (one thread)
@@ -287,10 +348,11 @@ mutable struct _OpfWork{H}
     store::Dict{Vector{Int},Dict{Vector{UInt64},_OpfSet}}  # ... by the series observed
     key::Vector{UInt64}
     err::Base.RefValue{String}
+    lean::_LeanWork
     evals::Dict{NTuple{3,Int},NTuple{3,Any}}               # the evaluations of `_opf_sides!`, by (p, k, R)
 end
 _OpfWork(h, n, ns, nx, k, nw) = _OpfWork(h, zeros(0, 0), zeros(nw, 0), Dict{Vector{UInt64},_OpfSet}(), Dict{Vector{Int},Dict{Vector{UInt64},_OpfSet}}(),
-                                         zeros(UInt64, cld(nw, 64)), Ref(""), Dict{NTuple{3,Int},NTuple{3,Any}}())
+                                         zeros(UInt64, cld(nw, 64)), Ref(""), _LeanWork(), Dict{NTuple{3,Int},NTuple{3,Any}}())
 
 # values of an evaluation at some particles
 struct _OpfEval
@@ -300,8 +362,9 @@ struct _OpfEval
     fl::Vector{Bool}
     c::Vector{Float64}           # margin to the other side, in the units of this side
     b::Matrix{Float64}           # (k, R) its gradient
+    set::Vector{_OpfSet}         # order 1: the set of each particle, which holds the Jacobian (`J` is not used then)
 end
-_OpfEval(p, k, R) = _OpfEval(zeros(R), zeros(p, R), zeros(p, k, R), zeros(Bool, R), zeros(R), zeros(k, R))
+_OpfEval(p, k, R, two::Bool=true) = _OpfEval(zeros(R), zeros(p, R), zeros(p, k, two ? R : 0), zeros(Bool, R), zeros(R), zeros(k, R), Vector{_OpfSet}(undef, two ? 0 : R))
 
 # The rows `rows` of F at the shocks `z`
 function _opf_inputs!(F, m::_OpfModel, P::_OpfParticles, ix, z, rows::UnitRange{Int})
@@ -350,14 +413,81 @@ function _opf_room!(w::_OpfWork, m::_OpfModel, R::Int)
     nothing
 end
 
+# the residuals of the wedge equations of particle `i` at the shocks `z[:, r]`
+struct _OpfInputs{M<:_OpfModel,Z}
+    m::M
+    P::_OpfParticles
+    i::Int
+    z::Z
+    r::Int
+end
+function _lean_residuals!(w::_LeanWork, src::_OpfInputs, ix::Vector{Int})
+    m, P, i, z, r = src.m, src.P, src.i, src.z, src.r
+    il = m.two ? i : 1
+    @inbounds for s in ix
+        w.have[s] == w.member && continue
+        w.have[s] = w.member
+        j = m.p + s
+        v = P.F0[j, i]
+        for c in 1:m.k; v += P.FL[j, c, il] * z[c, r]; end
+        if m.two
+            q = 0
+            for c in 1:m.k, b in 1:c
+                q += 1
+                v += m.F2[j, q] * (z[b, r] * z[c, r])
+            end
+        end
+        w.r[s] = v
+    end
+end
+
+"""
+The wedges `W` of the particles `ix` at the shocks `z`, without the complete search (`ok` false: open), and the rows of `F` that the observables and the conditions of the
+current period need. Affine conditions: `_lean_search!`; other rows only for points close to a tie, whose conditions are then tested as they are written.
+"""
+function _opf_solve!(W, ok, w::_OpfWork, m::_OpfModel, P::_OpfParticles, ix, z)
+    F, p, nw, h = w.F, m.p, m.nw, w.h
+    fill!(W, 0.0)
+    if m.nd == 0
+        _opf_inputs!(F, m, P, ix, z, 1:m.nr)
+        m.regime ? _hor_solve!(W, ok, h, view(F, p+1:p+nw, 1:length(ix)), view(F, p+nw+1:p+m.np, 1:length(ix))) :
+                   _sf_lcp!(W, ok, h, view(F, p+1:m.nr, 1:length(ix)), w.err; search=false)
+        return nothing
+    end
+    _opf_solve_affine!(W, ok, w, h, m, P, ix, z)
+end
+function _opf_solve_affine!(W, ok, w::_OpfWork, h::ObcHORegime, m::_OpfModel, P::_OpfParticles, ix, z)
+    F, p, nw = w.F, m.p, m.nw
+    _opf_inputs!(F, m, P, ix, z, 1:p)
+    _opf_inputs!(F, m, P, ix, z, p+nw+1:p+nw+m.kk)
+    _opf_inputs!(F, m, P, ix, z, p+m.np+1:m.nr)
+    slow = Int[]
+    for r in eachindex(ix)
+        code, e = _lean_search!(w.lean, h, m.rules, view(F, p+m.np+1:m.nr, r), _OpfInputs(m, P, ix[r], z, r))
+        ok[r] = code == 1
+        code == 2 && push!(slow, r)
+        (code == 1 && e !== nothing) || continue
+        x = w.lean.x
+        @inbounds for (q, s) in enumerate(e.ix); W[s, r] = x[q]; end
+    end
+    if !isempty(slow)
+        ids, zs = ix[slow], z[:, slow]
+        G = Matrix{Float64}(undef, m.nr, length(slow))
+        _opf_inputs!(G, m, P, ids, zs, p+1:p+m.np)
+        Ws, oks = zeros(nw, length(slow)), Vector{Bool}(undef, length(slow))
+        _hor_solve!(Ws, oks, h, view(G, p+1:p+nw, :), view(G, p+nw+1:p+m.np, :))
+        for (s, r) in enumerate(slow); W[:, r] = view(Ws, :, s); ok[r] = oks[s]; end
+    end
+    nothing
+end
+_opf_solve_affine!(W, ok, w::_OpfWork, h, m::_OpfModel, P::_OpfParticles, ix, z) = error("the functions of affine conditions belong to the regime formulation")
+
 "The observables with the bound of the particles `cols` at the shocks `z[:, cols]`; `ok` is false where the fast solver leaves the point open."
 function _opf_observe!(H, ok, w::_OpfWork, m::_OpfModel, P::_OpfParticles, cols::UnitRange{Int}, z)
     R, p, nw = length(cols), m.p, m.nw
     _opf_room!(w, m, R)
     F, W, okb = view(w.F, :, 1:R), view(w.W, :, 1:R), view(ok, cols)
-    _opf_inputs!(F, m, P, cols, view(z, :, cols), 1:m.nr)
-    fill!(W, 0.0)
-    m.regime ? _hor_solve!(W, okb, w.h, view(F, p+1:p+nw, :), view(F, p+nw+1:m.nr, :)) : _sf_lcp!(W, okb, w.h, view(F, p+1:m.nr, :), w.err; search=false)
+    _opf_solve!(W, okb, w, m, P, cols, view(z, :, cols))
     @inbounds for (r, i) in enumerate(cols), a in 1:p
         s = F[a, r]
         for q in 1:nw
@@ -376,6 +506,15 @@ function _opf_base!(E::_OpfEval, w::_OpfWork, m::_OpfModel, P::_OpfParticles, ix
     F = w.F
     _opf_inputs!(F, m, P, ix, z, 1:p)
     h = Vector{Float64}(undef, p)
+    if !m.two
+        set = _opf_set!(w, m, zeros(UInt64, length(w.key)), Int[], Li)
+        @inbounds for r in eachindex(ix)
+            for a in 1:p; h[a] = y[a] - F[a, r]; end
+            _opf_whiten!(E, r, Li, h)
+            E.set[r] = set
+        end
+        return nothing
+    end
     Jr = Matrix{Float64}(undef, p, k)
     @inbounds for r in eachindex(ix)
         il = m.two ? ix[r] : 1
@@ -390,6 +529,27 @@ function _opf_base!(E::_OpfEval, w::_OpfWork, m::_OpfModel, P::_OpfParticles, ix
     nothing
 end
 
+"The active set `S` (packed as `key`) among those of the series observed."
+function _opf_set!(w::_OpfWork, m::_OpfModel, key::Vector{UInt64}, S, Li::Matrix{Float64})
+    st = get(w.sets, key, nothing)
+    if st === nothing
+        length(w.sets) > 3000 && empty!(w.sets)
+        st = _OpfSet(m, collect(Int, S))
+        m.two || _opf_constant!(st, m, Li)
+        w.sets[copy(key)] = st
+    end
+    st
+end
+
+# r = Li e
+function _opf_whiten!(E::_OpfEval, r, Li, e)
+    @inbounds for a in eachindex(e)
+        s = 0.0
+        for b in 1:a; s += Li[a, b] * e[b]; end
+        E.r[a, r] = s
+    end
+    nothing
+end
 # r = Li e, J = Li Jr
 function _opf_whiten!(E::_OpfEval, r, Li, e, Jr)
     p, k = size(Jr)
@@ -422,16 +582,14 @@ function _opf_eval!(E::_OpfEval, w::_OpfWork, m::_OpfModel, P::_OpfParticles, ix
     _opf_room!(w, m, R)
     F = view(w.F, :, 1:R)
     W = view(w.W, :, 1:R)
-    _opf_inputs!(F, m, P, ix, z, 1:m.nr)
-    fill!(W, 0.0)
     ok = fill(true, R)
     # regime: points that the batched guess-and-verify leaves open count as unsolved. They can still be drawn, and are then solved by the true transition.
-    m.regime ? _hor_solve!(W, ok, h, view(F, p+1:p+nw, :), view(F, p+nw+1:m.nr, :)) : _sf_lcp!(W, ok, h, view(F, p+1:m.nr, :), w.err; search=false)
+    _opf_solve!(W, ok, w, m, P, ix, z)
     e = Vector{Float64}(undef, p)
     Jr = Matrix{Float64}(undef, p, k)
     kk = m.kk
     cv = zeros(kk, R)
-    dcv = zeros(kk, k, R)
+    dcv = zeros(kk, k, m.two ? R : 0)                       # order 1: `D` of the sets
     fls = Vector{Bool}(undef, R)
     dq = zeros(nw)
     T = m.regime ? h.T : nw
@@ -457,12 +615,7 @@ function _opf_eval!(E::_OpfEval, w::_OpfWork, m::_OpfModel, P::_OpfParticles, ix
         end
         fls[r] = fl
         if set === nothing || key != lastkey
-            set = get(w.sets, key, nothing)
-            if set === nothing
-                length(w.sets) > 3000 && empty!(w.sets)
-                set = _OpfSet(m, Int[s for s in 1:nw if W[s, r] != 0])
-                w.sets[copy(key)] = set
-            end
+            set = _opf_set!(w, m, key, (s for s in 1:nw if W[s, r] != 0), Li)
             copyto!(lastkey, key)
         end
         st = set::_OpfSet
@@ -492,7 +645,11 @@ function _opf_eval!(E::_OpfEval, w::_OpfWork, m::_OpfModel, P::_OpfParticles, ix
                 E.c[r] = s
             end
         end
-        for c in 1:k
+        if !m.two                                           # the derivatives are those of the set
+            E.set[r] = st
+            m.regime || for c in 1:k; E.b[c, r] = st.D[fl ? 1 : 2, c]; end
+        end
+        for c in 1:(m.two ? k : 0)
             for b in 1:nS
                 dq[b] = _opf_dF(m, P, p + S[b], c, il, z, r)
             end
@@ -521,12 +678,12 @@ function _opf_eval!(E::_OpfEval, w::_OpfWork, m::_OpfModel, P::_OpfParticles, ix
             end
         end
         if raw !== nothing
-            raw.obs[:, r] = e; raw.J[:, :, r] = Jr; raw.ok[r] = ok[r]
+            raw.obs[:, r] = e; raw.J[:, :, r] = m.two ? Jr : Li \ st.J; raw.ok[r] = ok[r]
         end
         for a in 1:p
             e[a] = y[a] - e[a]
         end
-        _opf_whiten!(E, r, Li, e, Jr)
+        m.two ? _opf_whiten!(E, r, Li, e, Jr) : _opf_whiten!(E, r, Li, e)
         phi = 0.0
         for a in 1:p
             phi += 0.5 * E.r[a, r]^2
@@ -565,7 +722,8 @@ function (f::_OpfMargin)(z, params, yss, binding)
     ir ? -er : er
 end
 function _opf_distance!(E, margin::F, zl, cvi, ys, yss, params, cv, dcv, fl) where {F}
-    kk, k, R = size(dcv)
+    kk, k = size(dcv)
+    R, own = size(cv, 2), size(dcv, 3) > 0
     @inbounds for r in 1:R
         for (j, i) in enumerate(cvi)
             zl[i] = cv[j, r] + ys[i]
@@ -582,8 +740,11 @@ function _opf_distance!(E, margin::F, zl, cvi, ys, yss, params, cv, dcv, fl) whe
             dn = margin(zl, params, yss, fl[r])::Float64
             zl[i] = x + ys[i]
             g = (up - dn) / 2e-6
-            for c in 1:k
-                E.b[c, r] += g * dcv[j, c, r]
+            if own
+                for c in 1:k; E.b[c, r] += g * dcv[j, c, r]; end
+            else
+                D = E.set[r].D
+                @simd for c in 1:k; E.b[c, r] += g * D[j, c]; end
             end
         end
     end
@@ -651,13 +812,23 @@ _OpfGauss(k) = _OpfGauss(zeros(k, k), zeros(k, k), zeros(k, k), zeros(k), zeros(
 The linearised problem of column `r` of `E` at `z[:, zi]`: fills `G.g` (gradient), `G.d` (step to the mode), `G.Sb` = S b, `G.L` (Cholesky factor of the precision A = I + J'J, `NaN`
 where it is not positive definite) and returns `(sqrt(b' S b), margin at the mode, d' A d, d' b)`. `K` shocks: straight-line code, as loops this short cost three times as much.
 """
-@generated function _opf_gauss!(G::_OpfGauss, E::_OpfEval, r::Int, z::AbstractMatrix{Float64}, zi::Int, ::Val{K}) where {K}
+_opf_gauss!(G::_OpfGauss, E::_OpfEval, r::Int, z::AbstractMatrix{Float64}, zi::Int, kv::Val) =
+    isempty(E.set) ? _opf_gauss!(G, E, r, z, zi, kv, Val(false)) : _opf_gauss!(G, E, r, z, zi, kv, Val(true))
+# `Own`: order 1, the factor and the Jacobian are those of the particle's set
+@generated function _opf_gauss!(G::_OpfGauss, E::_OpfEval, r::Int, z::AbstractMatrix{Float64}, zi::Int, ::Val{K}, ::Val{Own}) where {K,Own}
     v(x, i...) = Symbol(x, :_, join(i, "_"))
     q = Expr[]
     sum_(terms) = isempty(terms) ? 0.0 : foldl((a, b) -> :($a + $b), terms)
-    append!(q, [:($(v(:a, i, j)) = $(i == j ? 1.0 : 0.0)) for j in 1:K for i in j:K])
-    append!(q, [:($(v(:g, i)) = z[$i, zi]) for i in 1:K])
-    push!(q, quote
+    if Own
+        for i in 1:K
+            push!(q, :(s = z[$i, zi]), :(for w in 1:size(J, 1); s -= J[w, $i] * Er[w, r]; end), :($(v(:g, i)) = s))
+        end
+        append!(q, [:($(v(:l, i, j)) = L[$i, $j]) for j in 1:K for i in j:K])
+        append!(q, [:($(v(:i, i)) = Ld[$i]) for i in 1:K])
+    end
+    Own || append!(q, [:($(v(:a, i, j)) = $(i == j ? 1.0 : 0.0)) for j in 1:K for i in j:K])
+    Own || append!(q, [:($(v(:g, i)) = z[$i, zi]) for i in 1:K])
+    Own || push!(q, quote
         for w in 1:size(J, 1)
             $([:($(v(:x, i)) = J[w, $i, r]) for i in 1:K]...)
             e = Er[w, r]
@@ -665,7 +836,7 @@ where it is not positive definite) and returns `(sqrt(b' S b), margin at the mod
             $([:($(v(:g, i)) -= $(v(:x, i)) * e) for i in 1:K]...)
         end
     end)
-    for j in 1:K
+    for j in 1:(Own ? 0 : K)
         push!(q, :(x = $(foldl((a, b) -> :($a - $b), Any[v(:a, j, j); [:($(v(:l, j, m)) * $(v(:l, j, m))) for m in 1:j-1]]))))
         push!(q, :($(v(:l, j, j)) = x > 0 ? sqrt(x) : NaN), :($(v(:i, j)) = 1 / $(v(:l, j, j))))
         for i in j+1:K
@@ -684,10 +855,11 @@ where it is not positive definite) and returns `(sqrt(b' S b), margin at the mod
     append!(q, [:(G.g[$i] = $(v(:g, i))) for i in 1:K])
     append!(q, [:(G.d[$i] = -$(v(:u, i))) for i in 1:K])
     append!(q, [:(G.Sb[$i] = $(v(:w, i))) for i in 1:K])
-    append!(q, [:(G.L[$i, $j] = $(v(:l, i, j))) for j in 1:K for i in j:K])
+    Own || append!(q, [:(G.L[$i, $j] = $(v(:l, i, j))) for j in 1:K for i in j:K])
     quote
         @inbounds begin
-            J, Er, Eb = E.J, E.r, E.b
+            $(Own ? :(st = E.set[r]; J = st.J; L = st.L; Ld = st.Ld) : :(J = E.J))
+            Er, Eb = E.r, E.b
             $(q...)
             ss = $(sum_([:($(v(:w, i)) * $(v(:b, i))) for i in 1:K]))
             db = -$(sum_([:($(v(:u, i)) * $(v(:b, i))) for i in 1:K]))
@@ -710,8 +882,12 @@ function _opf_put!(E::_OpfEval, zc, j, zt, Et::_OpfEval, s)
         for a in axes(E.r, 1)
             E.r[a, j] = Et.r[a, s]
         end
-        for c in axes(E.J, 2), a in axes(E.J, 1)
-            E.J[a, c, j] = Et.J[a, c, s]
+        if isempty(E.set)
+            for c in axes(E.J, 2), a in axes(E.J, 1)
+                E.J[a, c, j] = Et.J[a, c, s]
+            end
+        else
+            E.set[j] = Et.set[s]
         end
         for a in axes(E.b, 1)
             E.b[a, j] = Et.b[a, s]
@@ -729,7 +905,7 @@ function _opf_sides!(logZ, mean, cov, w::_OpfWork, m::_OpfModel, P::_OpfParticle
     G = _OpfGauss(k)
     # mode without the bound: no model solutions needed
     z0 = zeros(k, R)
-    E0, E, Et = get!(() -> (_OpfEval(p, k, R), _OpfEval(p, k, R), _OpfEval(p, k, R)), w.evals, (p, k, R))::NTuple{3,_OpfEval}
+    E0, E, Et = get!(() -> ntuple(_ -> _OpfEval(p, k, R, m.two), 3), w.evals, (p, k, R))::NTuple{3,_OpfEval}
     for _ in 1:(m.two ? 3 : 1)
         _opf_base!(E0, w, m, P, ids, z0, y, Li)
         fill!(E0.b, 0.0); fill!(E0.c, 0.0)
@@ -839,16 +1015,16 @@ function _opf_sides!(logZ, mean, cov, w::_OpfWork, m::_OpfModel, P::_OpfParticle
             have[r] || continue
             best[r] = min(best[r], E.phi[r])
             s, cm = _opf_gauss!(G, E, r, zc, r, kv)
-            _opf_cov!(G)
+            C, L = m.two ? (_opf_cov!(G), G.L) : (E.set[r].C, E.set[r].L)
             delta = cm / s
             lPhi = _opf_logcdf(delta)
             gain = 0.0
             for i in 1:k, j in 1:k
-                gain += 0.5 * G.g[i] * G.S[i, j] * G.g[j]
+                gain += 0.5 * G.g[i] * C[i, j] * G.g[j]
             end
             logdetS = 0.0
             for i in 1:k
-                logdetS -= 2 * log(G.L[i, i])
+                logdetS -= 2 * log(L[i, i])
             end
             lz = -E.phi[r] + (conv[r] ? gain + lPhi : 0.0) + 0.5 * logdetS
             lam = exp(-0.5 * delta^2 - 0.5 * _SF_LOG2PI - lPhi)
@@ -863,7 +1039,7 @@ function _opf_sides!(logZ, mean, cov, w::_OpfWork, m::_OpfModel, P::_OpfParticle
             if fin
                 logZ[side, t] = lz + const_
                 for i in 1:k, j in 1:k
-                    cov[i, j, side, t] = conv[r] ? G.S[i, j] - G.Sb[i] * G.Sb[j] * (shr / (s * s)) : G.S[i, j]
+                    cov[i, j, side, t] = conv[r] ? C[i, j] - G.Sb[i] * G.Sb[j] * (shr / (s * s)) : C[i, j]
                 end
             else
                 for i in 1:k

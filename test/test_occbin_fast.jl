@@ -62,7 +62,10 @@ end
     r = matread(joinpath(FREF, "occest_$(case)_lik.mat"))
     d = r["data"]; d = d isa AbstractVector ? reshape(Float64.(d), :, 1) : Matrix{Float64}(d)
     m = load_copy(joinpath(FREF, "occest_$case.mod"))
-    for opts in (Dict{String,Any}(), Dict{String,Any}("filter_use_relaxation" => true, "likelihood_max_kalman_iterations" => 3)), ivf in (false, true)
+    for opts in (Dict{String,Any}(), Dict{String,Any}("filter_use_relaxation" => true, "likelihood_max_kalman_iterations" => 3),
+                 # settings that only matter where guesses alternate or reach the limit: the fast solver leaves those periods to `simulate`
+                 Dict{String,Any}("likelihood_periodic_solution" => true, "likelihood_check_ahead_periods" => 60, "likelihood_max_check_ahead_periods" => 60),
+                 Dict{String,Any}("likelihood_periodic_solution" => true, "likelihood_check_ahead_periods" => 4, "likelihood_max_check_ahead_periods" => 6)), ivf in (false, true)
         est = with_logger(NullLogger()) do
             JDyn.Estimation(m; data=d, nobs=size(d, 1), first_obs=1, mode_compute=0, mh_replic=0, occbin=merge(opts, Dict("likelihood_inversion_filter" => ivf)))
         end

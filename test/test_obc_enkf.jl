@@ -198,7 +198,14 @@ end
     end
     e, th = nkm_est(60; me=0.0, obc_enkf_members=100, ENKF...)
     f, _ = nkm_est(60; me=0.0, obc_enkf_members=100, obc_enkf_clip=50.0, ENKF...)
-    @test JDyn.log_likelihood(f, th) == JDyn.log_likelihood(e, th)
+    a = JDyn.log_likelihood(e, th)
+    @test abs(JDyn.log_likelihood(f, th) - a) < 1e-9          # `clip` runs the general code, which sums in another order
+    JDyn.JDynCore._SF_LEAN[] = false
+    try
+        @test JDyn.log_likelihood(f, th) == JDyn.log_likelihood(e, th)
+    finally
+        JDyn.JDynCore._SF_LEAN[] = true
+    end
 end
 
 @testset "ensemble filter: threads give the same numbers" begin

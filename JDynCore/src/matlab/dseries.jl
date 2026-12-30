@@ -852,21 +852,8 @@ _inplace!("detrend", function (I, o, model=0.0)
 end)
 
 # ---- filters
-function hp_trend(y::AbstractMatrix, s::Real)
-    T = size(y, 1)
-    D = zeros(T, T)
-    for i in 1:T
-        i - 2 >= 1 && (D[i, i-2] = s)
-        i - 1 >= 1 && (D[i, i-1] = -4s)
-        D[i, i] = 1 + 6s
-        i + 1 <= T && (D[i, i+1] = -4s)
-        i + 2 <= T && (D[i, i+2] = s)
-    end
-    D[1, 1] = 1 + s; D[T, T] = D[1, 1]
-    D[1, 2] = -2s; D[2, 1] = D[1, 2]; D[T-1, T] = D[1, 2]; D[T, T-1] = D[1, 2]
-    D[2, 2] = 1 + 5s; D[T-1, T-1] = D[2, 2]
-    D \ y
-end
+"The trend of dseries' sample_hp_filter.m: the band solver of moments.jl (Octave's bits in Octave mode), no T x T matrix."
+hp_trend(y::AbstractMatrix, s::Real) = Matrix{Float64}(hp_filter(y, s)[1])
 function _hp!(o, lambda, cycle, name)
     if lambda !== nothing && !(lambda isa AbstractMatrix && isempty(lambda))
         scalar(lambda) <= 0 && dserr("dseries::$name: Lambda must be a positive integer!")

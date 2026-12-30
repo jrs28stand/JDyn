@@ -358,14 +358,17 @@ function _fast_flags!(f::_OccFast, H, N::Int)
     hit
 end
 
-_fast_sim_ok(sim::Dict{Symbol,Any}) = !sim[:curb_retrench] && !sim[:periodic_solution] && sim[:periodic_solution_strict] && sim[:periodic_solution_threshold] == 1 && sim[:max_check_ahead_periods] == Inf &&
+# `periodic_solution` and a finite `max_check_ahead_periods` only matter where guesses alternate or reach that far: `simulate` has such a period (`_FastGiveUp`)
+_fast_sim_ok(sim::Dict{Symbol,Any}) = !sim[:curb_retrench] && sim[:periodic_solution_strict] && sim[:periodic_solution_threshold] == 1 && sim[:check_ahead_periods] <= sim[:max_check_ahead_periods] &&
     !sim[:reset_check_ahead_periods_in_new_period] && !sim[:reset_regime_in_new_period] && sim[:maxit] >= 1
 
 """
 `occbin.solver` for a shock in period 1 and `S` periods of interest: `(error_flag, _OccFastOut)`. `init`: deviations from the steady state before period 1;
-`init_regime`: guesses for the leading periods as in `simulate`. Throws `_FastGiveUp` where `simulate` has to be used.
+`init_regime`: guesses for the leading periods as in `simulate`. `max_check`: max_check_ahead_periods; `periodic`: periodic_solution, which picks one of the guesses where they
+alternate. Throws `_FastGiveUp` where `simulate` has to be used.
 """
-function _fast_solve(f::_OccFast, shock::AbstractVector{Float64}, init::AbstractVector{Float64}, S::Int, periods::Int, check_ahead::Int, maxit::Int, init_regime=nothing)
+function _fast_solve(f::_OccFast, shock::AbstractVector{Float64}, init::AbstractVector{Float64}, S::Int, periods::Int, check_ahead::Int, maxit::Int, init_regime=nothing,
+                     max_check::Float64=Inf, pick::Bool=false)
     _obc_tick()
     _fast_trim!(f)
     k = f.k
@@ -395,6 +398,10 @@ function _fast_solve(f::_OccFast, shock::AbstractVector{Float64}, init::Abstract
             fill!(f.vb, false); fill!(f.vr, false)
             throw(_FastGiveUp())
         end
+        if max_check < N && _fast_beyond(f, H, Int(max_check), N, k)
+            fill!(f.vb, false); fill!(f.vr, false)
+            throw(_FastGiveUp())
+        end
         changed || break
         # the next guess, and whether it is one of the former ones
         X = hist[it+1]
@@ -417,6 +424,7 @@ function _fast_solve(f::_OccFast, shock::AbstractVector{Float64}, init::Abstract
         (it < maxit && !periodic && !loop) || break
     end
     if changed && maxit > 1
+        periodic && pick && throw(_FastGiveUp())
         return periodic ? 310 : loop ? 313 : 311, nothing
     end
     @inbounds for j in 1:k; H[N, j] && return 312, nothing; end
@@ -438,6 +446,14 @@ function _fast_solve(f::_OccFast, shock::AbstractVector{Float64}, init::Abstract
         end
     end
     0, _OccFastOut(regs, (n1, n2, n3), s0, s1)
+end
+
+"Whether the guess `H` or its test has anything after the period `last`, where `simulate` enforces the reference regime."
+function _fast_beyond(f::_OccFast, H::BitMatrix, last::Int, N::Int, k::Int)
+    @inbounds for j in 1:k, i in last+1:N
+        (H[i, j] || f.vb[i, j] || f.vr[i, j]) && return true
+    end
+    false
 end
 
 "All variables (deviations) in period 1 of a solution."

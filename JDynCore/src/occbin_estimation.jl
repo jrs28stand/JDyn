@@ -128,7 +128,7 @@ function _periodic_advisory(oc)
     oc["likelihood.periodic_solution"] === true && oc["likelihood.inversion_filter"] !== true || return
     @warn "likelihood_periodic_solution = true: where the search for the regimes does not converge, the filter goes on, as Dynare's does, with regimes that violate the " *
           "constraint. The likelihood of such a parameter vector is finite but can be hundreds or thousands of log points too low, next to vectors with ordinary values. " *
-          "Without the option such a vector is rejected. The option also uses the slower of JDyn's two solvers. See docs/OBC_ESTIMATION.md." _id = :occbin_periodic_solution maxlog = 1
+          "Without the option such a vector is rejected. See docs/OBC_ESTIMATION.md." _id = :occbin_periodic_solution maxlog = 1
 end
 
 # ====================================================================== periodic solutions of the piecewise Kalman filter (pkf-cycle-two-states)

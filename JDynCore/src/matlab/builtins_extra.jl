@@ -493,6 +493,7 @@ end
 const _FIELD_ORDER_KEY = "jdyn_field_order"
 _to_mat(v::Union{Bool,Real,AbstractString}) = v isa AbstractString ? String(v) : v isa Bool ? v : Float64(v)       # MAT.jl cannot write a SubString
 _to_mat(v::Union{Matrix{Float64},Array{Float64,3}}) = v       # it is only written, so not copied
+_to_mat(v::SparseMatrixCSC{Float64,Int}) = v                   # stays sparse in the file, as Octave writes it
 _to_mat(v::AbstractMatrix{<:Real}) = v isa AbstractMatrix{Bool} ? Matrix{Bool}(v) : Matrix{Float64}(v)
 function _to_mat(v::MStruct)
     d = Dict{String,Any}()

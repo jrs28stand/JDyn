@@ -136,6 +136,14 @@ end
 
 abstract type NewsFilterSolver end
 
+"The first period's rule of a binding set: `S [state; shock] + s0`, and the same as `(T, R, C)`, which the caller only reads."
+struct _FilterRule
+    S::Matrix{Float64}
+    s0::Vector{Float64}
+    ss::Vector{_TRC}
+end
+_FilterRule(ob::Occbin, S::Matrix{Float64}, s0::Vector{Float64}) = _FilterRule(S, s0, _TRC[(S[:, 1:ob.n], S[:, ob.n+1:end], s0)])
+
 "State of `obc_horizon_max` of a solver: the larger solvers (horizon doubled up to `horizon_max`) are built once and kept with it, i.e. per parameter vector."
 mutable struct _HorizonRetry
     horizon::Int
@@ -212,10 +220,9 @@ function _filter_input(ob::Occbin, shocks, init, exo_pos)
     u, vcat(init, u)
 end
 
-function _finish(ob::Occbin, S0::Matrix{Float64}, S::Matrix{Float64}, s0::Vector{Float64}, regime::OccRegime, x::AbstractVector)
-    n = ob.n
-    state = S * x .+ s0
-    (0, _OnePeriod(reshape(state .+ ob.ys, 1, :), [(S[:, 1:n], S[:, n+1:end], s0)], [regime]))
+function _finish(ob::Occbin, r::_FilterRule, regime::OccRegime, x::AbstractVector)
+    state = r.S * x .+ r.s0
+    (0, _OnePeriod(reshape(state .+ ob.ys, 1, :), r.ss, [regime]))
 end
 
 """
@@ -242,7 +249,7 @@ mutable struct LCPFilterSolver <: NewsFilterSolver
     selection::Symbol
     milp_time_limit::Float64
     tol::Float64
-    maps::Dict{BitVector,Tuple{Matrix{Float64},Vector{Float64},OccRegime}}
+    maps::Dict{BitVector,Tuple{_FilterRule,OccRegime}}
     stats::_SolverStats
     base::OccRegime
     retry::_HorizonRetry
@@ -257,7 +264,7 @@ function LCPFilterSolver(ob::Occbin; horizon::Integer=40, check_ahead::Integer=4
     Mf = vcat(sys.M, ext.Mb)
     nc = length(sys.cons)
     LCPFilterSolver(ob, sys, T, nc * T, size(Mf, 1), Mf, Matrix(sys.M), Matrix(ext.Mb), vcat(sys.q0, ext.q0b), vcat(sys.Qx, ext.Qxb), hcat(ob.P, ob.Q), Matrix(sys.Wn),
-                    selection, Float64(milp_time_limit), 1e-8, Dict{BitVector,Tuple{Matrix{Float64},Vector{Float64},OccRegime}}(), _SolverStats(),
+                    selection, Float64(milp_time_limit), 1e-8, Dict{BitVector,Tuple{_FilterRule,OccRegime}}(), _SolverStats(),
                     [_map_regime(falses(T)) for _ in 1:nc], _horizon_retry(T, check_ahead, horizon_max))
 end
 
@@ -269,7 +276,7 @@ function _lcp_map(sv::LCPFilterSolver, on::BitVector)
         W, c = sol[:, 1:end-1], sol[:, end]
         S = sv.S0 .+ sv.V0[:, idx] * W
         s0 = sv.V0[:, idx] * c
-        (S, s0, [_map_regime(view(on, (j-1)*T+1:j*T)) for j in 1:nc])
+        (_FilterRule(sv.ob, S, s0), [_map_regime(view(on, (j-1)*T+1:j*T)) for j in 1:nc])
     end
 end
 
@@ -366,10 +373,11 @@ function _solve_once(sv::LCPFilterSolver, shocks, init, exo_pos)
         on = y .> 1e-9 * max(1.0, maximum(abs, y))
     end
     if !any(on)
-        return _finish(ob, sv.S0, sv.S0, zeros(ob.n), sv.base, x)
+        rule, _ = get!(() -> (_FilterRule(ob, sv.S0, zeros(ob.n)), sv.base), sv.maps, falses(0))
+        return _finish(ob, rule, sv.base, x)
     end
-    S, s0, regime = _lcp_map(sv, on)
-    _finish(ob, sv.S0, S, s0, regime, x)
+    rule, regime = _lcp_map(sv, on)
+    _finish(ob, rule, regime, x)
 end
 
 _like_solver(sv::LCPFilterSolver; horizon, check_ahead) =
@@ -389,7 +397,7 @@ mutable struct RegimeFilterSolver <: NewsFilterSolver
     S0::Matrix{Float64}
     milp_time_limit::Float64
     selection::Symbol
-    maps::Dict{Vector{Int},Tuple{Matrix{Float64},Vector{Float64}}}
+    maps::Dict{Vector{Int},_FilterRule}
     stats::_SolverStats
     retry::_HorizonRetry
 end
@@ -398,7 +406,7 @@ function RegimeFilterSolver(ob::Occbin; horizon::Integer=40, check_ahead::Intege
     ob.k == 1 || selection == :occbin || throw(ArgumentError("obc_selection = $selection is implemented for models with one constraint only (this model has $(ob.k)); use obc_selection = occbin"))
     T = Int(horizon)
     RegimeFilterSolver(ob, regime_obc(ob, T, T + Int(check_ahead)), hcat(ob.P, ob.Q), Float64(milp_time_limit), selection,
-                       Dict{Vector{Int},Tuple{Matrix{Float64},Vector{Float64}}}(), _SolverStats(), _horizon_retry(T, check_ahead, horizon_max))
+                       Dict{Vector{Int},_FilterRule}(), _SolverStats(), _horizon_retry(T, check_ahead, horizon_max))
 end
 
 _like_solver(sv::RegimeFilterSolver; horizon, check_ahead) =
@@ -436,16 +444,16 @@ function _solve_once(sv::RegimeFilterSolver, shocks, init, exo_pos)
         st.rescued += 1
     end
     S = _regime_index(rg, z)
-    M, s0 = get!(sv.maps, S) do
+    rule = get!(sv.maps, S) do
         if isempty(S)
-            (sv.S0, zeros(ob.n))
+            _FilterRule(ob, sv.S0, zeros(ob.n))
         else
             sol = -(rg.R[S, S] \ hcat(rg.Am[S, :], rg.a0[S]))
-            (sv.S0 .+ rg.V0[:, S] * sol[:, 1:end-1], rg.V0[:, S] * sol[:, end])
+            _FilterRule(ob, sv.S0 .+ rg.V0[:, S] * sol[:, 1:end-1], rg.V0[:, S] * sol[:, end])
         end
     end
     regime = [_map_regime(view(z, 1:rg.T, j)) for j in 1:ob.k]
-    _finish(ob, sv.S0, M, s0, regime, x)
+    _finish(ob, rule, regime, x)
 end
 
 """

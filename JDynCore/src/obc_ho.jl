@@ -465,7 +465,10 @@ function _ho_lcp(h::ObcHO, q::AbstractVector, period::Int)
     if st == :ok && N > T && minimum(view(q, T+1:N) .+ h.Mb * y) < -tol
         st = :not_converged
     end
-    if st != :ok
+    # obc_milp_time_limit = 0 (the default in estimation): no integer programme. HiGHS stops at that limit at once, but only after three of them have been set up
+    if st != :ok && REGIME_MILP_TIME_LIMIT[] == 0
+        st, info = :not_converged, (message=_cut_short("the integer programme", 0.0),)
+    elseif st != :ok
         hz = sort(unique([max(1, h.T ÷ 4), max(1, h.T ÷ 2), h.T]))
         y, st, info = solve_news(h.sys.M, Vector(qs); tol=tol, Mb=h.Mb, qb=Vector(view(q, T+1:N)), horizons=hz, n_c=h.nc, time_limit=REGIME_MILP_TIME_LIMIT[])
     end
