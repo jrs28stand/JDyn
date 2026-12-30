@@ -209,9 +209,9 @@ end
 
 """
 OccBin's guess and verify (`_regime_iterate`) of one member from the reference regime: `d` the functions of the path without wedges. 1: solved, with the factors of
-the regime (`nothing`: no wedges) and the wedges in `w.x`; 0: not settled; -1: a regime change beyond the horizon is asked for; 2: a value too close to a tie.
+the regime (`nothing`: no wedges) and the wedges in `w.x`; `src` gives the residuals of the wedge equations (`_lean_residuals!`); 0: not settled; -1: a regime change beyond the horizon is asked for; 2: a value too close to a tie.
 """
-function _lean_search!(w::_LeanWork, h::ObcHORegime, c::_NewsRules, d::AbstractVector{Float64}, z::AbstractVector{Float64}, l::AbstractVector{Float64})
+function _lean_search!(w::_LeanWork, h::ObcHORegime, c::_NewsRules, d::AbstractVector{Float64}, src)
     fun = c.fun::_AffineConditions
     N, T, nc, nf = h.N, h.T, h.nc, length(fun.f0)
     none = true                                              # most members: nothing binds
@@ -244,7 +244,7 @@ function _lean_search!(w::_LeanWork, h::ObcHORegime, c::_NewsRules, d::AbstractV
                 f = _lean_factor!(w, h, c, W)
                 f.ok || return 0, nothing
                 e = f
-                _lean_residuals!(w, c, f.ix, z, l, T)
+                _lean_residuals!(w, src, f.ix)
                 copyto!(g, d)
                 for (q, s) in enumerate(f.ix)
                     r = w.r[s]
@@ -289,8 +289,16 @@ function _lean_search!(w::_LeanWork, h::ObcHORegime, c::_NewsRules, d::AbstractV
     0, nothing
 end
 
-# the residuals `ix` of the wedge equations of the current member
-function _lean_residuals!(w::_LeanWork, c::_NewsRules, ix::Vector{Int}, z, l, T::Int)
+"The residuals of the wedge equations from the solver's inputs `z` and last period's states and the shocks `l`."
+struct _LeanInputs{Z,L}
+    c::_NewsRules
+    z::Z
+    l::L
+    T::Int
+end
+# the residuals `ix` of the wedge equations of the current member, into `w.r`
+function _lean_residuals!(w::_LeanWork, src::_LeanInputs, ix::Vector{Int})
+    c, z, l, T = src.c, src.z, src.l, src.T
     @inbounds for s in ix
         w.have[s] == w.member && continue
         w.have[s] = w.member
@@ -373,7 +381,7 @@ function _lean_wedges!(w::_LeanWork, h::ObcHORegime, c::_NewsRules, cols::UnitRa
         append!(slow, 1:R)
     else
         for (r, m) in enumerate(cols)
-            code, e = _lean_search!(w, h, c, view(C, :, r), view(Zq, :, m), view(L, :, m))
+            code, e = _lean_search!(w, h, c, view(C, :, r), _LeanInputs(c, view(Zq, :, m), view(L, :, m), h.T))
             if code == 2
                 push!(slow, r)
             elseif code != 1
@@ -407,7 +415,7 @@ function _lean_exact!(w::_LeanWork, h::ObcHORegime, c::_NewsRules, cols, slow::V
         m = cols[r]
         w.member += 1
         length(w.r) == h.nws || (w.r = zeros(h.nws); w.have = zeros(Int, h.nws))
-        _lean_residuals!(w, c, collect(1:h.nws), view(Zq, :, m), view(L, :, m), T)
+        _lean_residuals!(w, _LeanInputs(c, view(Zq, :, m), view(L, :, m), T), collect(1:h.nws))
         pa[:, j] = w.r
     end
     if c.fun === nothing
