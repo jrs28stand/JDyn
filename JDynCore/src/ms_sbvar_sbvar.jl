@@ -151,6 +151,115 @@ function _ms_sweep!(A0::Matrix{Float64}, UT, fss::Int, k::Int, rng)
     keep
 end
 
+# The default mode's sampler: the same steps with the same random numbers, written out on small arrays that are kept (the sums in another order)
+struct _MsGibbs
+    X::Matrix{Float64}
+    w::Vector{Float64}
+    v::Vector{Float64}
+    beta::Vector{Float64}
+    r::Vector{Float64}
+    u1::Vector{Float64}
+    z::Vector{Vector{Float64}}                       # by length: the normals of the directions
+end
+_MsGibbs(n::Int, fss::Int) = _MsGibbs(zeros(n, n), zeros(n), zeros(n), zeros(n), zeros(fss + 1), zeros(1), [zeros(q) for q in 0:n])
+
+"`_ms_direction` into `g.w`: the null vector of `A0'` without its row `i`, from Gaussian elimination with row exchanges."
+function _ms_direction!(g::_MsGibbs, A0::Matrix{Float64}, i::Int)
+    X, w = g.X, g.w
+    n = size(X, 1)
+    @inbounds for c in 1:n, r in 1:n; X[r, c] = r == i ? 0.0 : A0[c, r]; end
+    at = 0
+    @inbounds for k in 1:n
+        p = k
+        for r in k+1:n; abs(X[r, k]) > abs(X[p, k]) && (p = r); end
+        if p != k
+            for c in 1:n; X[k, c], X[p, c] = X[p, c], X[k, c]; end
+        end
+        d = X[k, k]
+        abs(d) < eps() && (at = k; break)                       # the first pivot that vanishes
+        for r in k+1:n
+            f = X[r, k] /= d
+            f == 0.0 && continue
+            for c in k+1:n; X[r, c] -= f * X[k, c]; end
+        end
+    end
+    at == 0 && _ms_err("fn_gibbsrvar: the other columns of A0 leave no direction")
+    fill!(w, 0.0)
+    w[at] = 1.0
+    @inbounds for r in at-1:-1:1
+        t = -X[r, at]
+        for c in r+1:at-1; t -= X[r, c] * w[c]; end
+        w[r] = t / X[r, r]
+    end
+    w
+end
+
+function _ms_sweep!(g::_MsGibbs, A0::Matrix{Float64}, UT, fss::Int, k::Int, rng)
+    sd = sqrt(1 / fss)
+    keep = zeros(0, 0)
+    n, v, beta, r = size(A0, 1), g.v, g.beta, g.r
+    @inbounds for i in k:length(UT)
+        U = UT[i]::Matrix{Float64}
+        w = _ms_direction!(g, A0, i)
+        q = size(U, 2)
+        s = 0.0
+        for a in 1:q
+            t = 0.0
+            for b in 1:n; t += U[b, a] * w[b]; end
+            v[a] = t; s += t * t
+        end
+        s = sqrt(s)
+        for a in 1:q; v[a] /= s; end
+        # the orthogonal matrix of the QR decomposition of v: I - tau h h', h = (1, v[2:q] / (v[1] - b))
+        x = 0.0
+        for a in 2:q; x += v[a] * v[a]; end
+        tau = 0.0
+        if x > 0
+            b = -copysign(sqrt(v[1] * v[1] + x), v[1])
+            tau = (b - v[1]) / b
+            f = 1 / (v[1] - b)
+            for a in 2:q; v[a] *= f; end
+        end
+        v[1] = 1.0
+        if q > 1
+            z = Random.randn!(rng, g.z[q])                    # q - 1 numbers
+            for a in 2:q; beta[a] = sd * z[a-1]; end
+        end
+        Random.randn!(rng, r)
+        ss = 0.0
+        for y in r
+            y1 = sd * y
+            ss += y1 * y1
+        end
+        Random.rand!(rng, g.u1)
+        beta[1] = g.u1[1] < 0.5 ? sqrt(ss) : -sqrt(ss)
+        i == k && (keep = Float64[(a == b ? 1.0 : 0.0) - tau * v[a] * v[b] for a in 1:q, b in 1:q])
+        t = 0.0
+        for a in 1:q; t += v[a] * beta[a]; end
+        t *= tau
+        for b in 1:n; A0[b, i] = 0.0; end
+        for a in 1:q
+            c = beta[a] - t * v[a]
+            for b in 1:n; A0[b, i] += U[b, a] * c; end
+        end
+    end
+    keep
+end
+
+"`_ms_density` with LAPACK's factorisations; `T` the factorisation of `Tinv`."
+function _ms_density_fast(W::Matrix{Float64}, T, b::Vector{Float64}, fss, constant, lg, l2pi)
+    V = ldiv!(T, W)
+    F = lu(V; check=false)
+    issuccess(F) || return nothing
+    beta = F \ b
+    det_ = 1.0
+    for i in axes(V, 1); det_ *= F.factors[i, i]; end
+    R = UpperTriangular(qr!(permutedims(V)).R)
+    x = ldiv!(R, ldiv!(R', copy(b)))
+    lo(v) = _mlog(abs(v))
+    constant - lo(det_) - 0.5 * (length(b) - 1) * l2pi - 0.5 * (fss + 1) * lo(2.0) - lg + fss * lo(beta[1]) - 0.5 * fss * dot(b, x)
+end
+
 "The log of `p(a_k | Y, a_others)` at the free parameters `b` (p. 71 of Zha's note \"Forecast (II)\")."
 function _ms_density(W, Tinv, b, fss, constant, lg, l2pi)
     V = omldivide(Tinv, W)
@@ -166,9 +275,14 @@ end
 function _ms_densities(A0, UT, Tinv, b, k, fss, burn, draws, rng, constant, lg, l2pi, say)
     A = copy(A0)
     out = zeros(draws)
+    g = octave_exact() ? nothing : _MsGibbs(size(A0, 1), fss)
+    T = g === nothing ? nothing : lu(Matrix{Float64}(Tinv); check=false)
     for i in 1:burn+draws
-        W = _ms_sweep!(A, UT, fss, k, rng)
-        i > burn && (out[i-burn] = _ms_density(W, Tinv, b, fss, constant, lg, l2pi))
+        W = g === nothing ? _ms_sweep!(A, UT, fss, k, rng) : _ms_sweep!(g, A, UT, fss, k, rng)
+        if i > burn
+            d = g === nothing || !issuccess(T) ? nothing : _ms_density_fast(copy(W), T, b, fss, constant, lg, l2pi)
+            out[i-burn] = d === nothing ? _ms_density(W, Tinv, b, fss, constant, lg, l2pi) : d
+        end
         if burn > 0
             j, what = i < burn ? (i, "1st tossed-away") : (i - burn, "usable")
             j % _MS_BUFFER == 0 && say("\nThe $(k)th column or equation in A0 with $j $what draws in Gibbs")
