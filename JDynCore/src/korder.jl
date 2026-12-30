@@ -186,16 +186,6 @@ function _check_order_against_leads_lags(m::Model, order::Int)
 end
 
 """
-    k_order(m; order=nothing, ys=nothing, params=nothing, pruning=nothing, threads=1, library=nothing,
-            qz_criterium=nothing) -> Dict{String,Any}
-
-Solve the model by perturbation at `order` (any order) with Dynare's C++ solver (`order` and `pruning` default to the
-`stoch_simul` options of the `.mod` file, Dynare's default order being 2). Returns Dynare's `oo_.dr` fields as a Dict:
-`ghx`, `ghu`, `ghxx`, `ghxu`, `ghuu`, `ghs2` (order 2) and `ghxxx`, `ghxxu`, `ghxuu`, `ghuuu`, `ghxss`, `ghuss`
-(order 3), with rows in decision-rule order and state columns (state variables, then shocks) as in Dynare, plus
-the folded tensors `g_0` ... `g_k` (`pruning_g_i` with pruning), `ys`, `order_var`, `state_var` (1-based),
-`order`, `pruning`, `params`. The Dict goes straight into `simulate` and `irf`.
-"""
 k_order_perturbation.cc refuses parameters without a value, also one that the equations do not read: with osr_params or planner_objective in the file the preprocessor declares
 `optimal_policy_discount_factor`, which has no value before osr or the policy command has run (`osr-discount-factor-blocks-order-3`). That one may be NaN here; for any other
 parameter the solution stops as Dynare's does.
@@ -207,6 +197,16 @@ function _check_korder_params(m::Model, params::Vector{Float64})
     throw(BlanchardKahnError("k_order_pert was unable to compute the solution (M_.params contains NaN or Inf: $(join(m.param_names[bad], ", ")))", 0.0, ComplexF64[], 9))
 end
 
+"""
+    k_order(m; order=nothing, ys=nothing, params=nothing, pruning=nothing, threads=1, library=nothing,
+            qz_criterium=nothing) -> Dict{String,Any}
+
+Solve the model by perturbation at `order` (any order) with Dynare's C++ solver (`order` and `pruning` default to the
+`stoch_simul` options of the `.mod` file, Dynare's default order being 2). Returns Dynare's `oo_.dr` fields as a Dict:
+`ghx`, `ghu`, `ghxx`, `ghxu`, `ghuu`, `ghs2` (order 2) and `ghxxx`, `ghxxu`, `ghxuu`, `ghuuu`, `ghxss`, `ghuss`
+(order 3), with rows in decision-rule order and state columns (state variables, then shocks) as in Dynare, plus
+the folded tensors `g_0` ... `g_k` (`pruning_g_i` with pruning), `ys`, `order_var`, `state_var` (1-based),
+`order`, `pruning`, `params`. The Dict goes straight into `simulate` and `irf`.
 """
 function k_order(m::Model; order=nothing, ys=nothing, params=nothing, pruning=nothing, threads=1, library=nothing,
                  qz_criterium=nothing, loglinear=nothing, Sigma_e=nothing)
@@ -243,8 +243,6 @@ function k_order(m::Model; order=nothing, ys=nothing, params=nothing, pruning=no
     params = Vector{Float64}(params === nothing ? m.params : params)
     _check_korder_params(m, params)
     ys = Vector{Float64}(ys)
-    # As in Dynare, only what the derivatives depend on matters: a parameter that was never set (NaN) but appears in no
-    # equation is harmless; one that does appear is caught by the derivative check below.
     sigma = Matrix{Float64}(Sigma_e === nothing ? m.Sigma_e : Sigma_e)      # `Sigma_e`: the shock covariance to use instead of the model's (estimation)
     (all(isfinite, ys) && all(isfinite, sigma)) ||
         throw(KOrderError("steady state or Sigma_e contain NaN or Inf"))

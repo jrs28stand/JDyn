@@ -641,7 +641,7 @@ function _estimation!(ws::DynareWorkspace, st, var_list, data, seed, options)
     _take_options!(ws, options, "estimation!")
     _delete_surprise_shocks!(ws)
     if _opti(ws, "order", 1) == 1 && haskey(ws.state, :est_last) && ws.state[:est_last].est.options["order"] > 1 && _optb(ws, "particle.status", true)
-        _optb(ws, "replicate_dynare_bugs", false) && throw(ModelError("structure has no member 'ghs2'"; cause=:dynare))
+        _optb(ws, "replicate_dynare_bugs", false) && throw(ModelError("structure has no member 'ghs2'", :dynare))
         warn_once(m, "estimation(order=1) after an estimation at order $(ws.state[:est_last].est.options["order"]): the Kalman filter is used. Dynare 7.2 keeps options_.particle.status " *
                      "on, runs the nonlinear filter with the rules of order 1 and stops (`order-1-after-order-2`)")
     end

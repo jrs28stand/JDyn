@@ -1328,6 +1328,28 @@ end
 covariances(est::Estimation, theta::AbstractVector) = _covariances(est, theta)[1:2]
 
 """
+The calibrated variances and covariances of the model as they are now (`set_shock_stderr!`, `m.Sigma_e`), when they have changed since `est` was made: a parameter set with
+`set_param!` counts at the next evaluation, and so do they. Entries that belong to an estimated shock stay with the estimation.
+"""
+function _follow_sigma!(est::Estimation)
+    m = est.model
+    seen, S = get(est.options, "_sigma_seen", est.Sigma_e0)::Matrix{Float64}, m.Sigma_e
+    S == seen && return est
+    m.session !== nothing && m.session.host.options.results !== nothing && return est              # dynare(): every command makes its own
+    own = Set(k for (_, k, _) in est.groups.vx)
+    pairs_ = Set(minmax(k[1], k[2]) for (_, k, _) in est.groups.cx)
+    new = copy(est.Sigma_e0)
+    for i in axes(S, 1), j in axes(S, 2)
+        i in own || j in own || minmax(i, j) in pairs_ || S[i, j] == seen[i, j] || (new[i, j] = S[i, j])
+    end
+    est.options["_sigma_seen"] = copy(S)
+    new == est.Sigma_e0 && return est
+    est.Sigma_e0 = new
+    est.Q_check = findall(k -> k in own || any(!=(0), view(new, :, k)), axes(new, 1))
+    est
+end
+
+"""
 `covariances` as `set_parameters_locally.m` gives them (posterior and prior moments, posterior IRFs, `prior`): this function rebuilds Sigma_e from the
 standard deviations and M_.Correlation_matrix also when neither is estimated, and so drops a calibrated covariance that the likelihood has
 (`check-calibrated-covariances-no-correlation`).
@@ -1706,6 +1728,7 @@ point is rejected, `info` Dynare's code (0 = fine; 41/42 bounds, 43/44 covarianc
 20-22 steady state, 45/46/50 likelihood, 40/47 prior), `penalty` Dynare's `info(4)`.
 """
 function _dsge_likelihood(est::Estimation, theta::AbstractVector; bounds=(est.lb, est.ub), with_lik=false, base_value=nothing, unconditional::Bool=false)
+    _follow_sigma!(est)
     _HINT_SAID[] || _heap_hint_notice()
     tr = _OBJ_TRACE[]
     special = base_value !== nothing || unconditional

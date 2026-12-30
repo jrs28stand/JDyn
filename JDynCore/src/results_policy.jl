@@ -113,8 +113,8 @@ function discretionary_policy!(ws::DynareWorkspace, var_list=String[]; rng=nothi
     nsp = cnt.npred + cnt.nboth
     Gy = Matrix{Float64}(dr["ghx"])[cnt.nstatic+1:cnt.nstatic+nsp, :]
     eig = nsp == 0 ? ComplexF64[] : eigvals(Gy)
-    dr["params"] = copy(m.params)
-    ws.state[:solved_dr] = (dr, copy(m.params), eig)
+    # with the parameters that the steady state calculates (a steady_state_model block or file), also when no `steady` stands before the command
+    ws.state[:solved_dr] = (dr, copy(get(dr, "params", m.params)), eig)
     order0 = get(ws.options_, "order", nothing)
     ws.options_.order = 1.0
     try

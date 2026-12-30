@@ -851,6 +851,11 @@ function _pf_histval!(m::Model, ws::PFWorkspace, st)
         haskey(series, d["name"]) && (series[d["name"]][L+lag] = Float64(_value(m, d["value"])))
     end
     defs = Dict{Any,Any}(get(eq, "lhs", nothing) => get(eq, "rhs", nothing) for eq in get_or(m.raw, "model", []) if eq isa AbstractDict)
+    for eq in get_or(m.raw, "model", [])                    # a Ramsey model: the preprocessor writes `AUX-(definition) = 0`
+        eq isa AbstractDict && get(eq, "rhs", nothing) == "0" && get(eq, "lhs", nothing) isa AbstractString || continue
+        mt = match(r"^([A-Za-z_]\w*)-(.+)$"s, eq["lhs"])
+        mt === nothing || haskey(defs, mt[1]) || (defs[String(mt[1])] = String(mt[2]))
+    end
     todo = Any[]
     for a in get_or(m.raw, "aux_vars", [])
         name = m.endo_names[Int(a["endo_index"])]

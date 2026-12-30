@@ -734,7 +734,7 @@ end
 function _check_histval_endval(ws)
     filled(s, k) = (v = get(s, k, nothing); v isa AbstractArray ? !isempty(v) : v !== nothing)
     !filled(ws.oo_, "initval_series") && filled(ws.M_, "exo_histval") && filled(ws.oo_, "initial_exo_steady_state") &&
-        throw(ModelError("histval and endval cannot be used simultaneously"; cause=:dynare))
+        throw(ModelError("histval and endval cannot be used simultaneously", :dynare))
 end
 
 """
