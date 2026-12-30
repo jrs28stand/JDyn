@@ -1,0 +1,119 @@
+# The simulation filters on the numbers they need only (JDynCore/src/obc_lean.jl) against the general code of obc_enkf.jl, and the parts of the particle filter that are
+# kept by regime: random models like those of pydyn's tests/test_enkf_kernel.py, and the benchmark model of bench/filters.
+using JDyn, Test, LinearAlgebra, Logging, Random, DelimitedFiles
+const LJ = JDyn.JDynCore
+
+"A small New Keynesian model with a bound, `extra` further states with fixed coefficients (each one observed), and at will a second bound."
+function lean_model(; extra=2, two=false, curved=false, bind="rn <= -0.004", relax="rn > -0.004", seed=1)
+    g = Xoshiro(seed)
+    u(a, b) = round(a + (b - a) * rand(g); digits=3)
+    x = join(("x$i" for i in 0:extra-1), " ")
+    names = "y p r rn $x" * (two ? " z zn" : "")
+    q = curved ? " + 0.3*y*x0 - 0.4*p^2" : ""
+    s = "var $names; varexo ey ep er " * join(("e$i" for i in 0:extra-1), " ") * "; parameters k fp; k = 0.1; fp = 1.5;\nmodel;\n" *
+        "y = 0.6*y(+1) + 0.35*y(-1) - (r - p(+1)) + ey$q;\np = 0.7*p(+1) + 0.25*p(-1) + k*y + ep$q;\nrn = 0.7*rn(-1) + 0.3*(fp*p + 0.125*y) + er;\n" *
+        "[name='a', relax='ELB'] r = rn;\n[name='a', bind='ELB'] r = -0.004;\n"
+    for i in 0:extra-1
+        s *= "x$i = $(u(.1, .95))*x$i(-1) + $(u(-.5, .5))*y + $(u(-.3, .3))*r + $(u(-.3, .3) * (i > 0))*x$(max(i - 1, 0))(-1) + e$i" * (curved && isodd(i) ? " + 0.2*x$i^2" : "") * ";\n"
+    end
+    two && (s *= "zn = 0.5*zn(-1) + 0.4*x0 - 0.2*y;\n[name='b', relax='CAP'] z = zn;\n[name='b', bind='CAP'] z = 0.03;\n")
+    s *= "end;\noccbin_constraints; name 'ELB'; bind $bind; " * (isempty(relax) ? "" : "relax $relax;") * "\n" * (two ? "name 'CAP'; bind zn > 0.03; relax zn <= 0.03;\n" : "")
+    s *= "end;\nsteady_state_model;\n" * join("$n = 0;\n" for n in split(names)) * "end;\nshocks; var ey; stderr 0.02; var ep; stderr 0.006; var er; stderr 0.003;" *
+         join(" var e$i; stderr 0.01;" for i in 0:extra-1) * " end;\nvarobs y p r $x;\n"
+    s *= "shocks; " * join("var $v; stderr 0.01; " for v in split("y p r $x")) * "end;\nestimated_params; k, normal_pdf, 0.1, 0.02; fp, normal_pdf, 1.5, 0.1; end;\n"
+    d = mktempdir()
+    write(joinpath(d, "m.mod"), s)
+    with_logger(() -> JDyn.load(joinpath(d, "m.mod")), NullLogger())
+end
+function lean_data(n, T=36)
+    g = Xoshiro(101)
+    Y = zeros(T + 1, n)
+    for t in 2:T+1; Y[t, :] = 0.8 .* Y[t-1, :] .+ [0.025; 0.008; 0.008; fill(0.015, n - 3)] .* randn(g, n); end
+    Y = Y[2:end, :]
+    Y[T÷3+1:2T÷3, 1] .-= 0.05
+    Y[T÷3+1:2T÷3, 3] .= -0.004 .+ 1e-5 .* randn(g, 2T ÷ 3 - T ÷ 3)
+    Y[:, 3] = max.(Y[:, 3], -0.004)
+    Y[rand(g, T, n) .< 0.1] .= NaN
+    Y[T÷2, :] .= NaN
+    Y
+end
+function lean_est(m, Y; kw...)
+    with_logger(NullLogger()) do
+        JDyn.Estimation(m; data=Y, nobs=size(Y, 1), first_obs=1, mode_compute=0, mh_replic=0, obc_method="news", kw...)
+    end
+end
+"`f()` with the lean code and with the general one."
+function both(f)
+    a = f()
+    LJ._SF_LEAN[] = false
+    b = try; f(); finally; LJ._SF_LEAN[] = true; end
+    a, b
+end
+
+const TH = [0.1, 1.5]
+@testset "ensemble filter: lean and general, $(kw)" for kw in ((obc_formulation="lcp",), (obc_formulation="regime",), (obc_order=2, curved=true, obc_formulation="lcp"),
+        (obc_order=2, curved=true, obc_formulation="regime", extra=4), (two=true, obc_formulation="regime"), (two=true, curved=true, obc_order=2, obc_formulation="regime"),
+        (extra=8, obc_formulation="regime"), (extra=8, obc_enkf_orthogonal=false), (relax="", obc_formulation="regime"),
+        (bind="2*rn + 0.004 <= rn", relax="rn/2 > -0.002", obc_formulation="regime"), (bind="abs(rn - 1) >= 1.004", relax="rn > -0.004", obc_formulation="regime"))
+    spec = NamedTuple(k => v for (k, v) in pairs(kw) if k in (:extra, :two, :curved, :bind, :relax))
+    opts = NamedTuple(k => v for (k, v) in pairs(kw) if !haskey(spec, k))
+    m = lean_model(; spec...)
+    e = lean_est(m, lean_data(length(m.varobs)); obc_filter="enkf", obc_enkf_members=150, opts...)
+    for th in (TH, TH .* [1.3, 0.9], TH .* [0.5, 1.1])
+        a, b = both(() -> JDyn.occbin_filter(e, th))
+        @test maximum(abs, a.lik .- b.lik) < 1e-9 * max(1, maximum(abs, b.lik))
+        @test maximum(abs, a.binding_share .- b.binding_share) < 1e-12 && maximum(b.binding_share) > 0.3
+        @test a.failed_periods == b.failed_periods && a.near_singular == b.near_singular && isapprox(a.min_eig, b.min_eig; rtol=1e-6)
+        @test getfield(a, :predicted) === nothing                                      # the means are found when they are read
+        @test maximum(abs, a.predicted .- b.predicted) < 1e-9 && maximum(abs, a.filtered .- b.filtered) < 1e-9
+    end
+end
+
+@testset "a condition that is not affine, and values at a tie, are tested as written" begin
+    for (bind, relax, affine) in (("abs(rn - 1) >= 1.004", "rn > -0.004", false), ("rn <= -0.004", "rn > -0.004", true), ("rn^2 > 1", "rn^2 <= 1", false), ("exp(rn) < 0.996", "", false))
+        m = lean_model(; bind=bind, relax=relax)
+        rg = LJ.RegimeOBC(LJ.Occbin(m))
+        c = LJ._affine_conditions(rg)
+        @test (c !== nothing) == affine
+        affine && @test length(c.f0) == 1 && c.fb == [1] && c.fr == [1] && c.sb == [1.0] && c.sr == [-1.0]
+    end
+    x = [-1e-20, 1.0, -1.0, NaN]; S = zeros(UInt64, 1)
+    @test LJ._lean_signs!(S, 0, x, 0, 3, 1e-12) && S[1] == 0b101
+    @test !LJ._lean_signs!(S, 0, x, 1, 2, 1e-12) && LJ._lean_signs!(S, 0, x, 2, 2, 1e-12)
+end
+
+@testset "projection from the normal equations" begin
+    g = Xoshiro(2)
+    centre(A) = A .- sum(A; dims=1) ./ size(A, 1)
+    for (what, A) in ("plain" => randn(g, 200, 6), "a combination" => (B = randn(g, 200, 5); hcat(B, B * ones(5))), "zero rows" => hcat(randn(g, 200, 3), zeros(200, 2)),
+                      "sizes" => randn(g, 200, 4) .* [1.0 1e-5 1e3 1.0], "weak direction" => (B = randn(g, 200, 4); hcat(B, B[:, 1] .+ 3e-3 .* randn(g, 200))),
+                      "near the damping" => (B = randn(g, 200, 4); hcat(B, B[:, 1] .+ 3e-4 .* randn(g, 200))))
+        Z = centre(randn(g, 200, 3))
+        A = centre(A)
+        V = LJ._sf_basis(permutedims(A))
+        W = copy(Z)
+        for _ in 1:2; W .-= V' * (V * W); end
+        X = copy(Z)
+        LJ._sf_project!(copy(A), X)
+        @test maximum(abs, X .- W) < 1e-10
+    end
+end
+
+@testset "members without a solution" begin
+    dir = joinpath(@__DIR__, "..", "bench", "filters")
+    D = readdlm(joinpath(dir, "sw_fin_data.txt"))[1:40, :]
+    d = mktempdir(); cp(joinpath(dir, "sw_fin_me.mod"), joinpath(d, "m.mod"))
+    m = with_logger(() -> JDyn.load(joinpath(d, "m.mod")), NullLogger())
+    th = [1.488, 0.0593, 0.05]
+    e = lean_est(m, D; obc_filter="enkf", obc_formulation="regime", obc_enkf_members=200)
+    a, b = both(() -> JDyn.occbin_filter(e, th))
+    @test isapprox(a.LIK, b.LIK; atol=1e-9) && a.failed_periods == b.failed_periods && !isempty(a.failed_periods)
+    @test !(getfield(a, :last_error) isa String)                                       # its linear programme has not been run yet
+    @test a.last_error == b.last_error && occursin("obc_method = news", a.last_error)
+    s = lean_est(m, D; obc_filter="enkf", obc_formulation="regime", obc_enkf_members=200, obc_enkf_max_failures=0.0)
+    x, y = both(() -> (l = JDyn.log_likelihood(s, th); (l, s.last_info)))
+    @test x == y && x[1] == -Inf && occursin("solver failed for more than 0 of 200 members", x[2])
+    p = lean_est(m, D; obc_filter="particle", obc_formulation="regime", obc_pf_particles=150)
+    a, b = both(() -> JDyn.log_likelihood(p, th))
+    @test isapprox(a, b; atol=1e-8)
+end
