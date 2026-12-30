@@ -1341,8 +1341,8 @@ function _occbin_simulation(m::Model, O::MStruct)
 end
 
 """
-occbin.setup.m: the options it copies into `options_.occbin` (the simulation's, and those of the particle filter and the importance sampling, which Dynare forgets,
-`ppf-setup-not-copied`; the filters read theirs from the statements, src/occbin_filter.jl), and the
+occbin.setup.m: the options it copies into `options_.occbin` (the simulation's, the filters' and the smoother's, and those of the particle filter and the importance sampling,
+which Dynare forgets, `ppf-setup-not-copied`), and the
 shocks of the `shocks(surprise)` blocks executed so far. Without such a block SHOCKS stays as it was; a block after the last occbin_setup has no effect.
 """
 function _occbin_setup_statement!(ws, st)
@@ -1352,7 +1352,6 @@ function _occbin_setup_statement!(ws, st)
         p = split(k, '.')
         lines = _field_at(m.matlab_options, ["occbin"; p[1:end-1]])
         line = lines isa MStruct && haskey(lines, p[end])         # a line `options_.occbin.<k> = ...;` before the statement, which replaces it
-        line || startswith(k, "simul.") || _occ_setup_forgotten(k) || continue
         if _occ_setup_copies(m, k)
             line && delete!(lines, String(p[end]))
             _setpath!(ws.options_, "occbin." * k, _option_value("occbin." * k, v))
@@ -1705,7 +1704,6 @@ function _run_in_place_!(ws, st, nss, shocks, rng)
     end
     if kind in ("shock_decomposition", "initial_condition_decomposition", "plot_shock_decomposition", "realtime_shock_decomposition", "squeeze_shock_decomposition")
         _model_to_M!(ws)
-        kind == "shock_decomposition" && _delete_surprise_shocks!(ws)                       # (options_ itself is only its copy's)
         Base.invokelatest(_p2_statement!, ws, kind, st)
         kind in ("realtime_shock_decomposition", "squeeze_shock_decomposition") || Base.invokelatest(_decomposition_output!, ws, kind, st)        # src/shockdec_plot.jl
         return
@@ -1755,6 +1753,7 @@ function _run_in_place_!(ws, st, nss, shocks, rng)
         Base.invokelatest(_estimation!, ws, st, String.(get_or(st, "symbol_list", String[])), nothing, 0, (;))
         _known_estimates!(m)
     elseif kind == "calib_smoother"
+        _delete_surprise_shocks!(ws)                                       # (the decompositions, which run the smoother too, keep them: they hand back oo_ only)
         Base.invokelatest(_calib_smoother!, ws, st, String.(get_or(st, "symbol_list", String[])), (;))
     elseif kind in ("forecast", "conditional_forecast", "plot_conditional_forecast")
         Base.invokelatest(_forecast_statement!, ws, kind, st, rng)          # src/forecast.jl

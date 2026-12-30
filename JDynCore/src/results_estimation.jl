@@ -1093,6 +1093,7 @@ first four are read back from oo_ as Dynare's get_posterior_parameters.m does). 
 """
 function calib_smoother!(ws::DynareWorkspace, var_list=String[]; plots=nothing, display=nothing, options...)
     _with_plots(ws, plots, display) do
+        _delete_surprise_shocks!(ws)
         _calib_smoother!(ws, nothing, var_list, options)
     end
 end
@@ -1103,7 +1104,6 @@ function _calib_smoother!(ws::DynareWorkspace, st, var_list, options)
     ws.M_.dname = dname(m)
     O, oo = ws.options_, ws.oo_
     _take_options!(ws, options, "calib_smoother!")
-    _delete_surprise_shocks!(ws)
     logged_guess = _estimation_init_logged_ss!(ws)          # estimation-init-logged-steady-state (src/results.jl)
     if logged_guess
         try
