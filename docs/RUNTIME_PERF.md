@@ -236,7 +236,7 @@ First calls of a session:
 | First Plots figure | 3.7 s | 0.3 s |
 | First report made from Julia | 5.6 s to build | 3.5 to 4 s; 0.6 s with the proposed statements |
 | First `dynare()` with built-in figures (IRFs; five sets of decompositions) | 1.2 s; 5.3 s | the same; 0.8 s; 2.7 s with the proposed statements |
-| First `dynare()` **without** figures after `using Plots` (IRFs; decompositions; estimation) | 13 to 17 s; 23 s; 38 s | the same; 0.5 s; 1.1 s; 9.4 s with `JDYN_PRECOMPILE_WORKLOAD=full` |
+| First `dynare()` **without** figures after `using Plots` (IRFs; decompositions; estimation) | 13 to 17 s; 23 s; 38 s | the same; 0.5 s; 1.1 s; 9.4 s with the extension's list (default) |
 
 What was changed:
 
@@ -252,8 +252,8 @@ What was changed:
 **`using Plots` discards compiled code.** The packages that Plots loads add methods to functions of Base (`show`, `merge!`, `mapreduce_impl`, ...). Julia then throws away all code that was
 compiled on the assumption that those methods do not exist: 7,200 compiled methods of JDyn, among them `dynare` and `estimation` themselves. This happens in every session, whichever package is
 loaded first, and costs 13 to 40 s at the first commands, with or without figures. Code compiled in the extension, with Plots loaded, stays valid. `ext/precompile_statements.txt` lists the 145
-methods that cost most over twelve model files; `JDYN_PRECOMPILE_WORKLOAD=full` compiles them. Once: 5 minutes, 3.4 GB of memory, 87 MB on disk; then 0.6 s more at each `using Plots`.
-Without Plots nothing changes: the built-in SVG files need none of this. `ENV["JDYN_PRECOMPILE_WORKLOAD"] = "full"` before the first `using Plots` is enough, JDyn itself is not rebuilt.
+methods that cost most over twelve model files; the extension compiles them at the first `using Plots` (levels `estimation`, the default, and `full`). Once: 5 minutes, 3.4 GB of memory, 87 MB on disk; then 0.6 s more at each `using Plots`.
+Without Plots nothing changes: the built-in SVG files need none of this. `ENV["JDYN_PRECOMPILE_WORKLOAD"] = "order1"` before the first `using Plots` leaves it out; JDyn itself is not rebuilt.
 
 Left: the rest of a Plots figure is Plots and GR themselves (tick search 25%, png encoding 25%, text measurement); the mode check is its likelihoods.
 

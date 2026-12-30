@@ -837,7 +837,7 @@ function _make_estimation(m::Model, options::Dict{String,Any})
               " (forecasts, posterior IRFs and moments, higher orders, other samplers and optimisers are not implemented)"
         allow_unsupported ? warn_once(m, msg) : throw(EstimationError(msg))
     end
-    mom === nothing && haskey(raw, "mode_check.status") && _est_flag(raw["mode_check.status"]) && warn_once(m, "estimation: mode_check draws plots only; no plots are made")
+    mom === nothing && haskey(raw, "mode_check.status") && _est_flag(raw["mode_check.status"]) && warn_once(m, "estimation: mode_check only draws figures; dynare() makes them, Estimation and estimate do not")
     Int(opts["order"]) in (1, 2, 3) || throw(EstimationError("estimation is implemented for order=1 (Kalman filter) and order=2 or 3 (nonlinear filters) only"))
     opts["loglinear"] = _est_flag(opts["loglinear"])
     opts["logdata"] = _est_flag(opts["logdata"])

@@ -409,3 +409,12 @@ const _PLOTS_ENV = get(ENV, "JDYN_PLOTS_ENV", joinpath(@__DIR__, "plotsenv"))
         @test isempty(plot_irfs(m; outdir=joinpath(d, "irf2"), format="png", backend=:plots, nograph=true).files)
     end
 end
+
+@testset "Plots: the bars are one period wide, also when the axis counts years" begin
+    ext = Base.get_extension(JDyn, :JDynPlotsExt)
+    if ext !== nothing
+        bars(x) = JDyn.Panel("p", [JDyn.Curve(x, ones(length(x)); kind=:bar, label="a")])
+        @test ext._half(bars(collect(2000.0:0.25:2010))) == 0.125 && ext._half(bars(collect(1.0:40))) == 0.5 && ext._half(bars([3.0])) == 0.5
+        @test allunique(values(ext._HATCH_MARK)) && !any(contains("\\"), values(ext._HATCH_MARK))       # GR drops a legend entry with a backslash
+    end
+end

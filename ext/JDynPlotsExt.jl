@@ -22,10 +22,18 @@ end
 
 const _HATCH = Dict("////" => :/, "...." => :|, "xxxx" => :x, "\\\\\\\\" => :\, "++" => :+, "oo" => :-)          # what GR has
 # GR's legend shows the colour alone: the name says which hatch goes with it
-const _HATCH_MARK = Dict("////" => "//", "...." => "||", "xxxx" => "xx", "\\\\\\\\" => "\\\\", "++" => "++", "oo" => "--")
+const _HATCH_MARK = Dict("////" => "//", "...." => "||", "xxxx" => "xx", "\\\\\\\\" => "∖∖", "++" => "++", "oo" => "--")
 "One more box in a list of boxes (their corners, a NaN after each): GR draws the list as it would the single boxes, but Plots keeps one series and not one per box."
 _box!(xs, ys, x0, x1, y0, y1) = (append!(xs, (x0, x1, x1, x0, NaN)); append!(ys, (y0, y0, y1, y1, NaN)); nothing)
 
+"Half the width of the bars of a panel: half the smallest step between them (Dynare's bars are one period wide: a quarter when the axis counts years)."
+function _half(p)
+    d = Float64[]
+    for c in p.curves
+        c.kind == :bar && append!(d, filter(>(1e-6), diff(sort(unique(c.x)))))
+    end
+    isempty(d) ? 0.5 : minimum(d) / 2
+end
 function _figure_plot(fig::JDyn.Figure)
     panels = map(fig.panels) do p
         haslabel = any(c -> !isempty(c.label), p.curves)
@@ -33,7 +41,7 @@ function _figure_plot(fig::JDyn.Figure)
                   tickfontsize=7)
         isempty(p.xnames) || plot!(pl; xticks=(1:length(p.xnames), p.xnames), xrotation=90, xlims=(0.5, length(p.xnames) + 0.5))
         isempty(p.ynames) || plot!(pl; yticks=(1:length(p.ynames), p.ynames), ylims=(0.5, length(p.ynames) + 0.5))
-        half = isempty(p.xnames) ? 0.5 : 0.4 / max(1, count(c -> c.kind == :bar, p.curves))
+        half = isempty(p.xnames) ? _half(p) : 0.4 / max(1, count(c -> c.kind == :bar, p.curves))
         pos = Dict{Float64,Float64}(); neg = Dict{Float64,Float64}()
         for (j, c) in enumerate(p.curves)
             col = isempty(c.color) ? JDyn.Palettes.series_colour(j) : c.color
@@ -268,7 +276,7 @@ if ccall(:jl_generating_output, Cint, ()) == 1 && !JDyn.JDynCore._precompile_off
     ccall(:jl_tag_newly_inferred_enable, Cvoid, ())                 # keep what is compiled of Plots' methods too
     try
         withenv(() -> Base.invokelatest(_workload), "GKSwstype" => "nul")
-        JDyn.JDynCore._precompile_level() == "full" && Base.invokelatest(JDyn.JDynCore.Statements.run, _PC, _STATEMENTS, "JDynPlotsExt")
+        JDyn.JDynCore._precompile_level() in ("estimation", "full") && Base.invokelatest(JDyn.JDynCore.Statements.run, _PC, _STATEMENTS, "JDynPlotsExt")
     catch e
         @warn "JDyn: compiling ahead for the Plots extension failed; the first figure of a session takes longer" exception=e
     finally
