@@ -1255,7 +1255,7 @@ function occbin_solver!(ws::DynareWorkspace; options...)
         return ws
     end
     ws.state[:occbin_result] = r
-    r.news === nothing || (occ.news = _news_struct(r.news))
+    r.news === nothing ? (haskey(occ, "news") && delete!(occ, "news")) : (occ.news = _news_struct(r.news))         # not that of an earlier command
     # oo_.occbin.endo_piecewise, ... are not set here: Dynare sets them only when the file calls occbin.unpack_simulations
     isempty(dobc) || _obc_occbin_solver_extras!(occ, ob, r, dobc)
     ws.oo_.occbin = occ

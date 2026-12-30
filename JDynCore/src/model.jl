@@ -447,8 +447,13 @@ function _build_model_modules(json_dir, jdir, files, helpers, oct::Bool, mod_dir
     # Octave mode: the temporary terms come from the MATLAB output, and the higher derivatives of the Julia output go on from them. That needs the same
     # terms: with another derivation order (output=third) they are others, and the higher derivatives then get the Julia output's own.
     own_terms = String[k for k in (oct ? ("Dynamic", "Static") : ()) if !_same_temporary_terms(json_dir, jdir, files, k)]
+    function external(text)                            # external functions (src/external.jl): their MATLAB-style lines are rewritten
+        _has_external(text) || return text
+        isdefined(mod, :_EXT) || _install_external!(mod, ExternalFunctions(helpers, mod_dir))
+        _rewrite_external(text)
+    end
     for k in own_terms, f in ("Sparse$(k)ResidTT!.jl", "Sparse$(k)G1TT!.jl")
-        Base.include_string(_matlab_comparisons, mod, replace(read(joinpath(jdir, f), String), "Sparse$(k)" => "Own$(k)"), joinpath(jdir, f))
+        Base.include_string(_matlab_comparisons, mod, external(replace(read(joinpath(jdir, f), String), "Sparse$(k)" => "Own$(k)")), joinpath(jdir, f))
     end
     ssm_ok = !any(n -> n in SSM_RESERVED, keys(helpers))
     ssmod = steady_state_module(ssm_ok ? helpers : Dict{String,Any}())
@@ -470,9 +475,8 @@ function _build_model_modules(json_dir, jdir, files, helpers, oct::Bool, mod_dir
         for k in own_terms
             startswith(f, "Sparse$(k)G2TT") && (text = replace(text, "Sparse$(k)G1TT!(" => "Own$(k)G1TT!("))
         end
-        if _has_external(text)                         # external functions (src/external.jl): rewrite the MATLAB-style lines
-            isdefined(mod, :_EXT) || _install_external!(mod, ExternalFunctions(helpers, mod_dir))
-            Base.include_string(_matlab_comparisons, mod, _rewrite_external(text), path)
+        if _has_external(text)
+            Base.include_string(_matlab_comparisons, mod, external(text), path)
         elseif tapes && _model_functions!(fns, _matlab_comparisons, mod, text, path)
             nothing                                    # compiled when they have been called often (src/tape.jl)
         else

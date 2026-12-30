@@ -369,9 +369,9 @@ oo_.dr after estimation / smoothing: the fields Dynare's dynare_estimation_init.
 (order_var, inv_order_var (a row), restrict_var_list, restrict_columns; with a solution also ys, ghx, ghu, state_var, sdim, edim;
 eigval, gx and Gy are not written: Dynare's come from the QZ solution in a different ordering). Fields an earlier command stored stay.
 """
-function _store_dr_estimation!(oo::MStruct, m::Model, sol=nothing)
+function _store_dr_estimation!(oo::MStruct, m::Model, sol=nothing; kos::Bool=false)
     D = get(oo, "dr", nothing)
-    D isa MStruct || (D = MStruct())
+    D isa MStruct && sol === nothing || (D = MStruct())                 # the smoother's own solution starts oo_.dr afresh: nothing of an earlier order 2 or 3 stays
     order_var, _, cnt = dr_ordering(m.lead_lag_incidence)
     nspred = cnt.npred + cnt.nboth
     D.order_var = _col(order_var)
@@ -386,8 +386,13 @@ function _store_dr_estimation!(oo::MStruct, m::Model, sol=nothing)
         # dr.ys is the steady state at the parameters of the last resolution (the mode, the posterior mean, ... the smoother ran at), in
         # levels (sol.ys is in logs under loglinear); oo_.steady_state keeps the one at the initial values
         D.ys = _col(Float64.(vec(sol.steady_state)))
+        if kos                                    # options_.k_order_solver, which stays on after a stoch_simul of order 3: k_order_pert.m at order 1
+            D.g_0 = zeros(m.n_endo, 1)
+            D.g_1 = hcat(gh, Matrix{Float64}(ghu(sol)))
+        end
         D.ghx = gh
         D.ghu = Matrix{Float64}(ghu(sol))
+        kos && (oo.dr = D; return)
         D.state_var = _row(sol.state_var)
         ex = hasproperty(sol, :extra) ? sol.extra : (;)
         if haskey(ex, :gx)                        # the resolution's own QZ results (levels, as Dynare's dr)
@@ -909,7 +914,7 @@ function _estimation!(ws::DynareWorkspace, st, var_list, data, seed, options)
     _apply_theta!(ws, est, theta)
     if res !== nothing
         _store_smoother_results!(oo, m, res; only=_selected_only(ws, m, vl))
-        _store_dr_estimation!(oo, m, res.solution)
+        _store_dr_estimation!(oo, m, res.solution; kos=_optb(ws, "k_order_solver", false))
     end
     _estimation_forecast!(ws, m, est, theta, res, vl)
     _set_estimation_options!(ws, m, nobs, est.n, _fsa(ws), early_return && isnan(first_obs0) ? 1.0 : first_obs0, lik_init)
@@ -1176,7 +1181,7 @@ function _calib_smoother_body!(ws::DynareWorkspace, m, O, oo, st, var_list, opti
     ws.state[:logged_ss] = false               # levels (evaluate_smoother does not touch options_.logged_steady_state)
     O.noconstant = 0.0
     _store_smoother_results!(oo, m, res; only=_selected_only(ws, m, String.(collect(var_list))), occbin_context=:evaluate)
-    _store_dr_estimation!(oo, m, res.solution)
+    _store_dr_estimation!(oo, m, res.solution; kos=_optb(ws, "k_order_solver", false))
     nobs = size(res.smoothed, 1)
     # evaluate_smoother.m does not reset first_obs to NaN as dynare_estimation_1.m does
     _set_estimation_options!(ws, m, nobs, est === nothing ? 0 : est.n, _fsa(ws), isnan(first_obs0) ? 1.0 : first_obs0, res.options["lik_init"])
