@@ -576,6 +576,8 @@ function _nonlinear_dsge_likelihood(est::Estimation, theta::AbstractVector; boun
             filter(rf, Y, start, nl.po, stream)
         end
     catch e
+        e isa DimensionMismatch && throw(EstimationError("filter_algorithm=$(nl.po.filter_algorithm): the covariance matrix of the shocks or of the states has reduced rank, for instance " *
+            "because a shock has no variance, and this filter needs full rank (Dynare 7.2 stops with a dimension error): take such shocks out, or use filter_algorithm=sis"))
         (e isa LinearAlgebra.SingularException || e isa LinearAlgebra.PosDefException || e isa LinearAlgebra.LAPACKException) &&
             throw(NonlinearFilterError("$(nl.po.filter_algorithm): $(sprint(showerror, e))"))
         rethrow()

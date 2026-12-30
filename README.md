@@ -2485,9 +2485,9 @@ Where Dynare 7.2 has what looks like a bug, JDyn gives the corrected result by d
 <a id="dynare-bug-slice-initial-states-fixed-values"></a>
 ### `slice-initial-states-fixed-values`: Slice sampler with estimated initial states: the check of the states uses other deviations than the likelihood
 
-- **Dynare 7.2** (estimation/set_init_state.m): when a parameter that changes the steady state moves, set_init_state.m checks the initial states' deviations from the old steady state and then leaves their values as they are, unless the check fails. Their deviations from the new steady state, which the likelihood uses, can then be impossible in the model.
-- **JDyn by default**: the initial states keep their deviations from the steady state; their values move with it.
-- **Evidence**: test/test_rulings_29dec_b.jl: in a model whose states are tied to each other the relation holds along the slice; test/test_eis.jl: Dynare's chains with replicate_dynare_bugs. Jacob's ruling, 29 December 2026.
+- **Dynare 7.2** (estimation/set_init_state.m, slice_sampler.m, rotated_slice_sampler.m): when a parameter that changes the steady state moves, set_init_state.m checks the initial states' deviations from the old steady state and then leaves their values as they are, unless the check fails. Their deviations from the new steady state, which the likelihood uses, can then be impossible in the model.
+- **JDyn by default**: the initial states keep their deviations from the steady state; their values move with it. When exact relations tie states to each other (w = c*y with an estimated c), their coordinates in the states' unconditional distribution are held fixed instead: Dynare moves some states with the parameter and leaves out the Jacobian of that change of variables, so that its chains have another posterior.
+- **Evidence**: test/test_rulings_29dec_b.jl: in a model whose states are tied to each other the relation holds along the slice; test/test_slice_tied_states.jl: the exact posterior of a coefficient that ties states; test/test_eis.jl: Dynare's chains with replicate_dynare_bugs. Jacob's ruling, 29 December 2026.
 - **Switch**: `replicate_dynare_bugs=true` reproduces Dynare; `false` (the default) corrects it.
 
 <a id="dynare-bug-smoother-redux-zero-variances"></a>
@@ -2602,6 +2602,118 @@ Where Dynare 7.2 has what looks like a bug, JDyn gives the corrected result by d
 - **Evidence**: test/test_rulings_30dec_afternoon.jl: the Kalman filter without a binding constraint; with one that binds in period 1, the likelihood after 300 periods at the steady state; Octave's numbers with replicate_dynare_bugs. Jacob's ruling, 30 December 2026.
 - **Switch**: `replicate_dynare_bugs=true` reproduces Dynare; `false` (the default) corrects it.
 
+<a id="dynare-bug-smoothed-initial-state-lik-init-4"></a>
+### `smoothed-initial-state-lik-init-4`: Smoother with lik_init=4: the initial state is smoothed with the covariance matrix of the prediction for period 1
+
+- **Dynare 7.2** (estimation/smoother/DsgeSmoother.m, missing_DiffuseKalmanSmootherH1_Z.m, missing_DiffuseKalmanSmootherH3_Z.m): with lik_init=4 the smoother starts from the fixed point of the Kalman filter, the covariance matrix of a prediction, and takes it for that of the state of period 0 when it smooths this state: oo_.Smoother.Init_State, Init_State_Vector, Init_State_uncertainty and the same fields of oo_.occbin.linear_smoother are wrong (0.890 where the mean given the data is 0.271), and with `smoother_redux` the variables rebuilt from the lagged states in period 1.
+- **JDyn by default**: takes the covariance matrix after the update with the data of its period. lik_init 2 and 5 are as in Dynare.
+- **Evidence**: test/test_smoothed_initial_state.jl: the joint normal distribution of states and data; Octave's numbers with replicate_dynare_bugs. Jacob's ruling, 30 December 2026.
+- **Switch**: `replicate_dynare_bugs=true` reproduces Dynare; `false` (the default) corrects it.
+
+<a id="dynare-bug-mom-gmm-calibrated-measurement-error"></a>
+### `mom-gmm-calibrated-measurement-error`: method_of_moments(mom_method=GMM) leaves out calibrated measurement errors
+
+- **Dynare 7.2** (+mom/objective_function.m): `shocks; var y; stderr 0.3; end;` with y observed: SMM adds the measurement error to its simulation, GMM computes the moments of the model without it and says nothing, so that the shocks of the model have to explain the noise.
+- **JDyn by default**: adds the variances and covariances of the calibrated errors (M_.H) to the contemporaneous second moments of the observed variables.
+- **Evidence**: test/test_audit2_b.jl (both settings). Jacob's ruling, 30 December 2026.
+- **Switch**: `replicate_dynare_bugs=true` reproduces Dynare; `false` (the default) corrects it.
+
+<a id="dynare-bug-occbin-conditional-likelihood-drops-bound"></a>
+### `occbin-conditional-likelihood-drops-bound`: estimation(conditional_likelihood) with occbin_constraints: the likelihood is that of the model without the constraint
+
+- **Dynare 7.2** (estimation/dynare_estimation_1.m, dsge_conditional_likelihood_1.m): dynare_estimation_1.m takes dsge_conditional_likelihood_1, which knows no constraint, and says nothing; with the inversion filter it ignores conditional_likelihood instead.
+- **JDyn by default**: stops and says how to get either likelihood. With `options_.occbin.likelihood.status = false`, the linear likelihood on request, it runs.
+- **Evidence**: test/test_audit2_b.jl (both settings). Jacob's ruling, 30 December 2026.
+- **Switch**: `replicate_dynare_bugs=true` reproduces Dynare; `false` (the default) corrects it.
+
+<a id="dynare-bug-occbin-dsge-var-drops-bound"></a>
+### `occbin-dsge-var-drops-bound`: estimation(dsge_var) with occbin_constraints: the likelihood has no constraint
+
+- **Dynare 7.2** (estimation/dynare_estimation_1.m, dsge_var_likelihood.m): the DSGE-VAR takes the moments of the model without the constraint, and nothing says so.
+- **JDyn by default**: stops and says how to get either likelihood.
+- **Evidence**: test/test_audit2_b.jl (both settings). Jacob's ruling, 30 December 2026.
+- **Switch**: `replicate_dynare_bugs=true` reproduces Dynare; `false` (the default) corrects it.
+
+<a id="dynare-bug-ident-lik-init5-initial-covariance-derivative"></a>
+### `ident-lik-init5-initial-covariance-derivative`: identification with lik_init=5: the derivative of the initial covariance matrix is taken as zero
+
+- **Dynare 7.2** (estimation/dsge_likelihood.m (compute_analytic_derivation_info)): compute_analytic_derivation_info differentiates the initial covariance for lik_init=1 only. With lik_init=5 its stationary block is the Lyapunov solution of the stationary states, which moves with the parameters: the asymptotic Hessian, and so the strength of identification, is wrong (up to 0.3 % in the example).
+- **JDyn by default**: differentiates the stationary block; the block of the unit roots (Harvey_scale_factor) is constant.
+- **Evidence**: test/test_audit2_b.jl: a model without unit roots gives the numbers of lik_init=1; Octave's with replicate_dynare_bugs. Jacob's ruling, 30 December 2026.
+- **Switch**: `replicate_dynare_bugs=true` reproduces Dynare; `false` (the default) corrects it.
+
+<a id="dynare-bug-var-expectation-parameter-index"></a>
+### `var-expectation-parameter-index`: var_expectation_model: a parameter in `expression` enters as its number in M_.params
+
+- **Dynare 7.2** (+var_expectation/update_parameters.m): `expression = w*x+2*y`: the weight of x is the position of w among the parameters (5), not its value.
+- **JDyn by default**: the constant times the value of the parameter.
+- **Evidence**: test/test_audit2_b.jl: against the companion matrix; Octave's numbers with replicate_dynare_bugs. Jacob's ruling, 30 December 2026.
+- **Switch**: `replicate_dynare_bugs=true` reproduces Dynare; `false` (the default) corrects it.
+
+<a id="dynare-bug-gsa-negative-unstable-roots"></a>
+### `gsa-negative-unstable-roots`: sensitivity: draws with two or more negative unstable roots count as indeterminate
+
+- **Dynare 7.2** (+gsa/stability_mapping.m:295,316): stability_mapping.m sorts the eigenvalues by value, so that a root of -3 comes before the stable ones, and then takes the modulus of the (number of states + 1)-th: an explosive draw is reported as indeterminate.
+- **JDyn by default**: sorts by modulus, infinite roots last.
+- **Evidence**: test/test_audit2_b.jl: Octave's counts with replicate_dynare_bugs. Jacob's ruling, 30 December 2026.
+- **Switch**: `replicate_dynare_bugs=true` reproduces Dynare; `false` (the default) corrects it.
+
+<a id="dynare-bug-ols-constant-rounded"></a>
+### `ols-constant-rounded`: dyn_ols, sur, olsgibbs, surgibbs and pooled_ols: a constant that multiplies a variable is rounded to five significant digits
+
+- **Dynare 7.2** (ols/parse_ols_style_equation.m:120,270,278, preprocessor/src/ExprNode.cc): in `(0.123456789-a)*x` parse_ols_style_equation.m names the column of the constant with num2str and reads the value from the name: 0.12346. The preprocessor's syntax tree already has six digits only.
+- **JDyn by default**: keeps all digits.
+- **Evidence**: test/test_audit2_b.jl (both settings). Jacob's ruling, 30 December 2026.
+- **Switch**: `replicate_dynare_bugs=true` reproduces Dynare; `false` (the default) corrects it.
+
+<a id="dynare-bug-probability2-one-variable"></a>
+### `probability2-one-variable`: Nonlinear filters: with one observed variable or one state the densities of all particles are added up
+
+- **Dynare 7.2** (nonlinear-filters/probability2.m): probability2.m sums along the first dimension that is not one. With one variable the matrix of particles is a row, and every particle gets the density of all of them together: filters `gf`, `gmf` and `nlkf`.
+- **JDyn by default**: sums over the variables.
+- **Evidence**: test/test_audit2_b.jl: Octave's likelihoods with replicate_dynare_bugs. Jacob's ruling, 30 December 2026.
+- **Switch**: `replicate_dynare_bugs=true` reproduces Dynare; `false` (the default) corrects it.
+
+<a id="dynare-bug-ident-one-parameter-first-row"></a>
+### `ident-one-parameter-first-row`: identification with one identified parameter keeps the first element of the reduced form only
+
+- **Dynare 7.2** (+identification/analysis.m:336,371): analysis.m sums the columns of a matrix with one row for each identified parameter; with one parameter `sum` runs along the row. The _identif.mat file then holds the first element with a derivative instead of all of them.
+- **JDyn by default**: one number for each element.
+- **Evidence**: test/test_audit2_b.jl (both settings). Jacob's ruling, 30 December 2026.
+- **Switch**: `replicate_dynare_bugs=true` reproduces Dynare; `false` (the default) corrects it.
+
+<a id="dynare-bug-occbin-curb-retrench-rounding"></a>
+### `occbin-curb-retrench-rounding`: OccBin with simul_curb_retrench: a multiplier of rounding size decides whether a period is released
+
+- **Dynare 7.2** (+occbin/solve_one_constraint.m:230, solve_two_constraints.m:256,260): with `curb_retrench` the last period that violates its regime is released only if a period with a slack constraint comes after the last binding one; a slack period with a multiplier of -1e-18 does not count as one, and the solver then ends without convergence.
+- **JDyn by default**: releases the last period that violates its regime.
+- **Evidence**: test/test_audit2_b.jl. Jacob's ruling, 30 December 2026.
+- **Switch**: `replicate_dynare_bugs=true` reproduces Dynare; `false` (the default) corrects it.
+
+<a id="dynare-bug-occbin-decomposition-forecast-stops"></a>
+### `occbin-decomposition-forecast-stops`: occbin.shock_decomposition with forecast periods stops
+
+- **Dynare 7.2** (+occbin/shock_decomposition.m): with `options_.occbin.shock_decomp.nfrcst` above 0 the smoothed variables are read beyond the end of the sample: "out of bound".
+- **JDyn by default**: adds the forecast without shocks from the last smoothed state, with the regimes of OccBin's solution.
+- **Evidence**: test/test_audit2_b.jl. Jacob's ruling, 30 December 2026.
+- **Switch**: `replicate_dynare_bugs=true` reproduces Dynare; `false` (the default) corrects it.
+
+<a id="dynare-bug-occbin-forecast-row-cell"></a>
+### `occbin-forecast-row-cell`: occbin.forecast: of a row of shock paths only the first is used
+
+- **Dynare 7.2** (+occbin/forecast.m): `SHOCKS0 = {{'er',[..]},{'ey',[..]}}`: forecast.m counts the rows of the cell array, one, and leaves the other shocks out without a message. A column, with `;`, is read in full.
+- **JDyn by default**: uses every shock.
+- **Evidence**: test/test_audit2_b.jl (both settings). Jacob's ruling, 30 December 2026.
+- **Switch**: `replicate_dynare_bugs=true` reproduces Dynare; `false` (the default) corrects it.
+
+<a id="dynare-bug-occbin-forecast-zero-variance-path"></a>
+### `occbin-forecast-zero-variance-path`: occbin.forecast with replic > 0 drops the path of a shock with variance zero
+
+- **Dynare 7.2** (+occbin/forecast.m): the draws are added to the paths of the shocks that have a variance, and only these are simulated: the SHOCKS0 path of another shock has no effect.
+- **JDyn by default**: keeps the path.
+- **Evidence**: test/test_audit2_b.jl (both settings). Jacob's ruling, 30 December 2026.
+- **Switch**: `replicate_dynare_bugs=true` reproduces Dynare; `false` (the default) corrects it.
+
 ### Where Dynare 7.2 stops and JDyn runs
 
 Dynare 7.2 stops with an error on these valid inputs. JDyn runs them, with either setting of `replicate_dynare_bugs` where the table says nothing else.
@@ -2631,6 +2743,8 @@ Dynare 7.2 stops with an error on these valid inputs. JDyn runs them, with eithe
 | `dsmh-no-subsample` | `posterior_sampling_method = 'dsmh'` with bayesian_irf, moments_varendo, or a smoother or forecast over fewer draws than particles stops with "'pdraws' undefined". With replicate_dynare_bugs JDyn stops too. | estimation/get_posterior_subsample.m, posterior_analysis.m |
 | `hssmc-posterior-function-stops` | `posterior_function` after `hssmc` or `dsmh` stops: it looks for Metropolis-Hastings files. With replicate_dynare_bugs JDyn stops too. | estimation/execute_prior_posterior_function.m |
 | `slice-modes-rotated-initial-states` | The slice sampler with several modes and `draw_init_state_with_rotated_slice` stops: the call that draws the initial states moves along the differences between the modes. With replicate_dynare_bugs JDyn stops too. | estimation/slice_sampler.m, rotated_slice_sampler.m |
+| `ident-leftover-filter-options` | `identification` after an estimation (or an `options_` line) that set diffuse_filter, fast_kalman_filter or heteroskedastic_filter stops, although the statement does not name them. JDyn ignores such a setting and says so once; written in the statement the option acts as in Dynare. | +identification/run.m, estimation/dynare_estimation_init.m |
+| `ident-prior-mc-unnormalised` | `identification(prior_mc>1, normalize_jacobians=0)` stops with "'ind_dMINIMAL' undefined" or "'ind_dSPECTRUM' undefined". JDyn takes the rows of each draw, as at a single point. | +identification/analysis.m |
 
 ### Refused, or done as Dynare does, with no choice
 
@@ -2643,6 +2757,7 @@ Dynare 7.2 stops with an error on these valid inputs. JDyn runs them, with eithe
 | `pkf-cycle-two-states` | OccBin's piecewise Kalman filter and smoother after a regime search that cycles (a periodic solution): the filtered state is that of the solver run made before the last update, the covariance and the likelihood are those of the last update. | noted, not corrected: the same, with a warning; `filter.periodic_solution_state = 'last_update'` (JDyn's option, off by default) takes state and prediction from the last update, and `filter.periodic_solution = false` rejects such parameter vectors (docs/OCCBIN_ESTIMATION.md). | +occbin/kalman_update_algo_1.m, kalman_update_algo_3.m |
 | `csv-empty-cells-octave` | under Octave, load_csv_file_data.m reads the numbers of a .csv file with `csvread`, which gives 0 for an empty cell, without a message: missing observations become observations of zero. | reads empty cells as missing in every mode, so there is nothing to switch. For Dynare, write `NaN` in the empty cells. | dseries/src/read/load_csv_file_data.m |
 | `occbin-irf-negative-only` | `occbin.irf` stores no response when `options_.occbin.irf.shocksigns` lacks `'pos'` (`{'neg'}` returns nothing). | the same, with a warning. | +occbin/irf.m |
+| `ident-prior-range-unbounded-prior` | `identification(prior_range=1)` with a prior whose third or fourth parameter is infinite (gamma, inverse gamma, Weibull or normal, unless they are given) never ends: the uniform draws between p3 and p4 are never inside the bounds. | stops at once, names the parameters and says how to cure it. | distributions/dprior.m, +identification/run.m |
 
 ## Tests
 

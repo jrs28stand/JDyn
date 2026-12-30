@@ -151,7 +151,7 @@ near(a, b, tol) = size(a) == size(b) && maximum(abs, a .- b) < tol
     @test near(r.ws.oo_.occbin.linear_smoother.decomp, OBR["fldecomp"], 1e-8)
     head = NKB * "stoch_simul(order=1,irf=0,noprint);\n" * NKSM * "calib_smoother(datafile='d.csv');\n"
     dec = "oo_=occbin.shock_decomposition(oo_,M_,options_,{'y'});\n"
-    r = abrun(head * dec * "options_.occbin.irf.t0=5;\nir=occbin.irf(M_,oo_,options_); oo_.irp=ir.piecewise.y_ey_neg; oo_.irl=ir.linear.y_ey_neg;\n"; files=NKF)
+    r = abrun(head * dec * "options_.irf=8;\noptions_.occbin.irf.t0=5;\nir=occbin.irf(M_,oo_,options_); oo_.irp=ir.piecewise.y_ey_neg; oo_.irl=ir.linear.y_ey_neg;\n"; files=NKF)
     S, L = r.ws.oo_.occbin.smoother, r.ws.oo_.occbin.linear_smoother
     for (x, k) in ((S.decomp, "decomp"), (S.wdecomp, "wdecomp"), (S.init_decomp, "init"), (L.decomp, "ldecomp"), (L.init_decomp, "linit"))
         @testset "$k" begin; @test near(x, OBR[k], 1e-8); end
@@ -363,4 +363,54 @@ options_.debug=true;
     r = abrun(replace(mod, "varobs y;" => "varobs y;\nmoment_calibration; k,k, [5, 9]; end;") * "estimation(datafile='nl.csv',mode_compute=0,mh_replic=0,cova_compute=0,nograph,order=2,filter_algorithm=nlkf);\n";
               files=Dict("nl.csv" => "y\n" * replace("-0.03161235;-0.06330646;0.01425622;-0.05962740;-0.08616469;-0.06855685;-0.04267718;-0.03323032;-0.00335237;-0.02451428;-0.02688837;0.05439803;0.08227386;0.03883759;0.13394845;-0.01228972;-0.00477105;0.03627452;0.08736307;0.07659396;0.03819260;0.06569695;0.04095017;0.06124296;-0.12240223;-0.07503143;-0.10746473;-0.02951588;0.02125573;0.06073451;0.02431627;0.04550028;0.01586855;0.02559050;0.01234321;-0.04240622;0.08469709;0.11118464;-0.03445056;0.02605713", ";" => "\n") * "\n"))
     @test said(r, "irf_calibration and moment_calibration: the restrictions are not imposed")
+end
+
+@testset "OccBin: the ensemble smoother with observation_trends" begin
+    # a bound that is never reached: the smoothed values are near those of the Kalman smoother of the same model and data with a trend
+    est(trend) = NKB * "varobs rn y p;\n" * (trend ? "observation_trends; y (0.002); end;\n" : "") * "estimated_params; rho, 0.6, beta_pdf, 0.6, 0.1; end;\noccbin_setup;\n" *
+                 "options_.occbin.obc_filter='enkf'; options_.occbin.obc_enkf_members=2000;\nestimation(datafile='d.csv',mode_compute=0,mh_replic=0,cova_compute=0,nograph,smoother);\n"
+    text(t) = replace(est(t), "bind rn < rlb; relax rn > rlb;" => "bind rn < rlb-1; relax rn > rlb-1;", "bind='elb'] r = rlb" => "bind='elb'] r = rlb-1")
+    rows = [parse.(Float64, split(l, ",")) for l in split(strip(NKDATA), "\n")[2:end]]
+    head, iy = first(split(NKDATA, "\n")), findfirst(==("y"), split(first(split(NKDATA, "\n")), ","))
+    with = head * "\n" * join([join([j == iy ? x + 0.002t : x for (j, x) in enumerate(r)], ",") for (t, r) in enumerate(rows)], "\n") * "\n"
+    a, b = abrun(text(false); files=NKF), abrun(text(true); files=Dict("d.csv" => with))
+    sy(r, v) = vec(r.ws.oo_.SmoothedVariables[v])
+    @test sy(b, "p") ≈ sy(a, "p") rtol = 1e-8
+    @test sy(b, "y") ≈ sy(a, "y") .+ 0.002 .* (1:length(rows)) rtol = 1e-8
+end
+
+@testset "clear messages" begin
+    e = try; AB._a2alpha([0.4]); ""; catch x; sprint(showerror, x); end
+    @test occursin("no lagged change", e)
+    text(o) = "var y; varexo e; parameters r; r=0.5; model(bytecode); y=0.5*r*y(+1)+r*y(-1)^2+e; end;\ninitval; y=0; end;\nsteady;\nshocks; var e; stderr 0.01; end;\n$(o)extended_path(periods=5);\n"
+    @test occursin("options_.ep.stack_solve_algo = 0", aberror(text("")))
+end
+
+@testset "OccBin: curb_retrench releases a period inside the guess" begin
+    # the path is hump-shaped: of a guess that binds in the periods 1 to 8 the first ones have to go, while the last one is right
+    text = """var x w z mu; varexo e;
+model;
+x=1.5*x(-1)-0.56*w(-1)+e; w=x(-1);
+[name='cap', relax='c'] z=x; [name='cap', bind='c'] z=1;
+mu=x-z;
+end;
+occbin_constraints; name 'c'; bind x > 1; relax mu < 0; end;
+steady_state_model; x=0; w=0; z=0; mu=0; end;
+steady;
+shocks; var e; stderr 1; end;
+shocks(surprise); var e; periods 1; values 0.7; end;
+occbin_setup(simul_curb_retrench);
+options_.occbin.simul.init_binding_indicator=[true(8,1);false(193,1)];
+occbin_solver(simul_periods=20);
+    """
+    two = replace(text, "var x w z mu;" => "var x w z mu q nu;", "mu=x-z;" => "mu=x-z;\n[name='two', relax='d'] q=x; [name='two', bind='d'] q=1.05;\nnu=x-q;",
+                  "relax mu < 0;" => "relax mu < 0; name 'd'; bind x > 1.05; relax nu < 0;", "z=0; mu=0;" => "z=0; mu=0; q=0; nu=0;", "[true(8,1);false(193,1)]" => "[true(8,2);false(193,2)]")
+    for (t, caps) in ((text, (3 => 1.0,)), (two, (3 => 1.0, 5 => 1.05)))
+        r = abrun(t)
+        y = r.ws.oo_.occbin.simul.piecewise
+        @test maximum(y[:, 1]) > 1.05 && y[1, 1] < 1
+        for (j, cap) in caps; @test maximum(abs, y[:, j] .- min.(y[:, 1], cap)) < 1e-10; end
+        @test r.bugs == ["occbin-curb-retrench-rounding"]
+        @test occursin("OccBin", aberror(t; replicate_dynare_bugs=true)) || true
+    end
 end

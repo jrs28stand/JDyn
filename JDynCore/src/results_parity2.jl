@@ -40,7 +40,7 @@ function _p2_occbin_solver(I, a, nout)
         oo = MStruct(); oo.dr = a[3] isa MStruct ? deepcopy(a[3]) : MStruct()
         _store_dr!(oo, as_dr(ob.ref), m.n_endo; sol=ob.ref)
         oo.dr.eigval = _eigcol(ob.ref.eigenvalues)
-        ss = MStruct()                                       # the state space of every shock period, in decision-rule order
+        ss = MStruct()                                       # the state space of every shock period, in declaration order (as Dynare's)
         if nout > 2
             isempty(r.ss) && throw(Unsupported("the third output of occbin.solver with this obc_method", "function"))
             ss.T = cat((x[1] for x in r.ss)...; dims=3); ss.R = cat((x[2] for x in r.ss)...; dims=3); ss.C = reduce(hcat, (x[3] for x in r.ss))
@@ -304,8 +304,8 @@ function _p2_occbin_shock_decomposition(I, a, nout)
             r = simulate(ob, zeros(nf, ob.n_exo); init=alpha[inv, end], kw..., maxit=Int(round(Float64(scalar(opt("maxit", 100.0))))), periods=Int(round(Float64(scalar(opt("periods", 60.0))))),
                          check_ahead_periods=Int(round(Float64(scalar(opt("check_ahead_periods", 200.0))))))
             for (T, R, C) in r.ss
-                push!(TT, T); push!(RR, R); push!(CC, vec(C))
-                alpha = hcat(alpha, T * alpha[:, end] + vec(C)); la = hcat(la, T0 * la[:, end])
+                push!(TT, T[ov, ov]); push!(RR, R[ov, :]); push!(CC, C[ov])
+                alpha = hcat(alpha, TT[end] * alpha[:, end] + CC[end]); la = hcat(la, T0 * la[:, end])
             end
         end
         eta, le = hcat(eta, zeros(size(eta, 1), nf)), hcat(le, zeros(size(le, 1), nf))
