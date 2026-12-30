@@ -326,14 +326,36 @@ _pruned_options(; qz_criterium=1 + 1e-6, lyapunov_complex_threshold=1e-15, lyapu
     (; qz_criterium, lyapunov_complex_threshold, lyapunov_doubling_tol, schur_vec_tol)
 
 """
-    pruned_system(dr, Sigma, indx, indy, order, nlags, o; derivs=nothing, replicate=false, system=false) -> Dict
+The state space of order 3 with innovations that are uncorrelated with the lagged state. Dynare's has `xf(-1)*u*u` among them (columns `xuu`), whose mean given the past is
+`xf(-1)*vec(Sigma_e)`: they are correlated with the lagged state and with each other over time, and the usual formula of the spectrum does not hold. Here that mean belongs to the
+state's part, `A z(-1) + B inov = (A + B P) z(-1) + B (inov - P z(-1))` with `P = kron(I, vec(Sigma_e))` in the columns `xf` and the rows `xuu`, and the same for `C` and `D`. What is
+left, `xf(-1)*(u*u - vec(Sigma_e))`, has mean zero given the past and the covariance `V`. The arguments stay as they are.
+"""
+function _white_innovations(A::_DM, B::_DM, C::_DM, D::_DM, Vi::_DM, xf, xuu, vS::_DM, V::_DM)
+    P = _dkron(_DM(Matrix{Float64}(I, length(xf), length(xf))), vS)
+    own(M, np) = _DM(copy(M.v), !_dmc(M) ? copy(M.d) : np > 0 ? zeros(size(M.v)..., np) : _DM0)
+    function with_mean(M, load)
+        add = _dcols(load, xuu) * P
+        out = own(M, size(add.d, 3))
+        out.v[:, xf] .+= add.v
+        _dmc(add) || (out.d[:, xf, :] .+= add.d)
+        out
+    end
+    W = own(Vi, size(V.d, 3))
+    _dput!(W, xuu, xuu, V)
+    with_mean(A, B), B, with_mean(C, D), D, W
+end
+
+"""
+    pruned_system(dr, Sigma, indx, indy, order, nlags, o; derivs=nothing, replicate=false, system=false, white=false) -> Dict
 
 `pruned_state_space = pruned_SS.pruned_state_space_system(M_, options_, dr, indy, nlags, 0, compute_derivs)`.  `dr`: the decision rules in Dynare's
 layout; `indx`: the rows of the states, `indy`: those of the variables wanted (decision-rule order).  `derivs`: `solution_derivatives`' result with
 `:dYssfull` (rows in decision-rule order, columns for all parameters) and `:n_shock_params`.  Returns `:E_y`, `:Var_y`, `:Var_yi` (a vector by lag)
 and with `derivs` `:dE_y`, `:dVar_y`, `:dVar_yi`; with `system` also `:A`, `:B`, `:C`, `:D`, `:Varinov`, `:c`, `:d` (and `:dA` ...).
+`white`: at order 3 these matrices are those of `_white_innovations`.
 """
-function pruned_system(dr, Sigma::AbstractMatrix, indx, indy, order::Int, nlags::Int, o; derivs=nothing, replicate::Bool=false, system::Bool=false)
+function pruned_system(dr, Sigma::AbstractMatrix, indx, indy, order::Int, nlags::Int, o; derivs=nothing, replicate::Bool=false, system::Bool=false, white::Bool=false)
     octave_derivs = derivs !== nothing && order <= 2 && octave_exact()
     np = (derivs === nothing || octave_derivs) ? 0 : size(derivs[:dghx], 3)
     n = size(dr["ghx"], 1)
@@ -480,7 +502,7 @@ function pruned_system(dr, Sigma::AbstractMatrix, indx, indy, order::Int, nlags:
     fulld(m) = length(st) == y ? Array{Float64,3}(m) : (q = fill(NaN, y, y, np); q[st, st, :] = m; q)
     res = Dict{Symbol,Any}(:Var_y => full(V.v), :Var_yi => Matrix{Float64}[], :stationary_vars => st)
     if system
-        for (k, q) in ((:A, A), (:B, B), (:C, C), (:D, D), (:Varinov, Vi))
+        for (k, q) in zip((:A, :B, :C, :D, :Varinov), white && order == 3 ? _white_innovations(A, B, C, D, Vi, z1, i6, vS, _dkron(Vx, m22)) : (A, B, C, D, Vi))
             res[k] = q.v
             np > 0 && (res[Symbol("d", k)] = _dmc(q) ? zeros(size(q.v)..., np) : q.d)
         end

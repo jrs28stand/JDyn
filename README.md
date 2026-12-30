@@ -1818,6 +1818,14 @@ Where Dynare 7.2 has what looks like a bug, JDyn gives the corrected result by d
 - **Evidence**: test/test_rulings_29dec.jl: the exact covariances of a model with finite memory (Gauss-Hermite quadrature over all its shocks); Dynare's numbers with replicate_dynare_bugs. Jacob's ruling, 29 December 2026.
 - **Switch**: `replicate_dynare_bugs=true` reproduces Dynare; `false` (the default) corrects it.
 
+<a id="dynare-bug-pruned-order3-spectrum"></a>
+### `pruned-order3-spectrum`: identification(order=3): the spectrum criterion rests on a spectrum that does not add up to the variance
+
+- **Dynare 7.2** (+identification/get_jacobians.m, +identification/numerical_objective.m, +pruned_SS/pruned_state_space_system.m): get_jacobians.m and numerical_objective.m take the innovations of the pruned state space as uncorrelated with the lagged state. At order 3 one of them is the product of the lagged first-order state and two shocks, whose mean given the past is the state times the covariance of the shocks. The spectrum does not integrate to the variance, and the ranks and the list of parameters that are not identified can be wrong.
+- **JDyn by default**: moves this mean into the state matrices, so that the innovations are uncorrelated with the past: the spectrum integrates to the variance and has the autocovariances as Fourier coefficients. pruned_SS.pruned_state_space_system called from MATLAB lines returns Dynare's matrices.
+- **Evidence**: test/test_white_spectrum.jl: the autocovariances of a polynomial of a Gaussian autoregression, a model where Dynare's rank is 3 and the right one 4, numerical derivatives; Dynare's numbers with replicate_dynare_bugs. Jacob's ruling, 30 December 2026.
+- **Switch**: `replicate_dynare_bugs=true` reproduces Dynare; `false` (the default) corrects it.
+
 <a id="dynare-bug-smc-estimated-params-bounds"></a>
 ### `smc-estimated-params-bounds`: hssmc, dsmh and dime_mcmc: the bounds of estimated_params truncate the posterior
 

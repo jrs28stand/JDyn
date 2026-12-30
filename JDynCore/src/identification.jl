@@ -1197,7 +1197,7 @@ function _id_get_jacobians(m::Model, ghx, ghu, ys, pp, Sigma, derivs, indvobs, n
     r[:dREDUCEDFORM] = vcat(hcat(zeros(n, nsc), derivs[:dYss]), dRF)
     order = Int(get(opts, "order", 1))
     order > 1 && _id_higher_jacobians!(r, m, derivs, cols, order, totparam)
-    pr = order > 1 ? _id_pruned_higher_order(derivs[:dr], Sigma, indvobs, nlags, useautocorr, nstatic, nspred, order, derivs, nsc, _model_replicate_bugs(m)) :
+    pr = order > 1 ? _id_pruned_higher_order(derivs[:dr], Sigma, indvobs, nlags, useautocorr, nstatic, nspred, order, derivs, nsc, _model_replicate_bugs(m); spectrum=opts["no_identification_spectrum"] == 0) :
          _id_pruned_first_order(ghx, ghu, Sigma, Yss, indvobs, nlags, useautocorr, nstatic, nspred, merge(derivs, Dict{Symbol,Any}(:nsc => nsc)))
     r[:pruned] = pr
     r[:MEAN], r[:dMEAN] = pr[:E_y], pr[:dE_y]
@@ -1727,7 +1727,8 @@ function _id_fd_objective(c::_IdCtx, x0, flag, nlags, useautocorr, grid_nbr)
     function f(x)
         r = _id_fd_point(c, x)
         Yss = r[:ys][c.order_var]
-        pr = c.opts["order"] > 1 ? _id_pruned_higher_order(r[:dr], r[:Sigma], c.indvobs, nlags, useautocorr, c.nstatic, c.nspred, c.opts["order"]) :
+        pr = c.opts["order"] > 1 ? _id_pruned_higher_order(r[:dr], r[:Sigma], c.indvobs, nlags, useautocorr, c.nstatic, c.nspred, c.opts["order"], nothing, 0,
+                                                                 _model_replicate_bugs(c.m); spectrum=flag == 2) :
              _id_pruned_first_order(r[:ghx], r[:ghu], r[:Sigma], Yss, c.indvobs, nlags, useautocorr, c.nstatic, c.nspred)
         if flag == 1
             E = useautocorr ? pr[:Corr_yi] : pr[:Var_yi]

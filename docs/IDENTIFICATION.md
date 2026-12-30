@@ -55,7 +55,10 @@ agree with the true ones of Dynare's Brock-Mirman test to 1e-14 relative.
 ## Where JDyn differs from Dynare 7.2
 
 Corrected by default, reproduced with `replicate_dynare_bugs=true` (README, "Dynare 7.2 bugs"): `ident-autocovariance-derivative-lag`, `ident-ghuss-derivative-permutation`,
-`ident-fourth-moments-last-shock`, `ident-spectrum-shock-parameters` and `ident-dynamic-rank-third-derivatives`, all at order 3 only.
+`ident-fourth-moments-last-shock`, `ident-spectrum-shock-parameters`, `ident-dynamic-rank-third-derivatives` and `pruned-order3-spectrum`, all at order 3 only.
+
+The last one concerns the spectrum criterion at order 3: Dynare's spectrum does not integrate to the variance, because one innovation of the pruned state space, the product of the lagged
+state and two shocks, does not have mean zero given the past. A parameter can be counted as not identified for that reason alone (`test/test_white_spectrum.jl` has a model where it is).
 
 Refused: order above 3; `discretionary_policy` above order 1; `analytic_derivation_mode` 0 or 1 where the steady state file changes the parameters (use -2) or where the
 model has `max`, `min`, `sign`, `round` or an external function (use -1); `load_ident_files`; estimated measurement errors (Dynare's own error).
