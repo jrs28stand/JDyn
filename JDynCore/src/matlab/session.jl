@@ -435,6 +435,7 @@ function _note_option!(O::HostOptions, path::Vector{String}, v)
     filter!(e -> !(length(first(e)) >= n && view(first(e), 1:n) == path), O.pending)          # an earlier value of the field, or of one inside it
     push!(O.pending, path => (v === _GONE ? v : deepcopy(v)))
     v === _GONE && push!(O.gone, path)
+    n > 1 && haskey(O.store, path[1]) && (O.store[path[1]] = deepcopy(O.store[path[1]]))          # (the workspace may hold the same object)
     _set_path!(O.store, path, v)
     delete!(O.unknown, path[1])
     nothing
