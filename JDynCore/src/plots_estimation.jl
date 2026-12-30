@@ -281,13 +281,13 @@ end
 
 # ---------------------------------------------------------------------------------------------- convergence diagnostics
 """
-    brooks_gelman_figures(est, mc; plotrows=3, drop=mc.drop) -> Vector{Figure}
+    brooks_gelman_figures(est, mc; plotrows=3, drop=mc.drop, diagnostics=nothing) -> Vector{Figure}
 
 The figures of `mcmc_diagnostics`: `<fname>_udiag<k>` with `plotrows` x 3 panels (parameter by parameter, the Interval / m2 / m3 criteria, pooled in blue, within in red; a final
-partial figure, 3 x 1 for one parameter), and `<fname>_mdiag` (3 x 1, Interval, m2, m3 of the posterior kernel). Empty when Dynare computes none (one chain, or at most 2000 draws).
+partial figure, 3 x 1 for one parameter), and `<fname>_mdiag` (3 x 1, Interval, m2, m3 of the posterior kernel). `diagnostics`: the `BrooksGelman` of `mcmc_diagnostics` when it is at hand. Empty when Dynare computes none (one chain, or at most 2000 draws).
 """
-function brooks_gelman_figures(est, mc; plotrows=nothing, drop=mc.drop)
-    bg = brooks_gelman(mc; drop=drop)
+function brooks_gelman_figures(est, mc; plotrows=nothing, drop=mc.drop, diagnostics=nothing)
+    bg = diagnostics === nothing ? brooks_gelman(mc; drop=drop) : diagnostics
     bg.univariate === nothing && return Figure[]
     rows = Int(plotrows === nothing ? get(est.options, "convergence.brooksgelman.plotrows", 3) : plotrows)
     n = size(bg.univariate, 3)

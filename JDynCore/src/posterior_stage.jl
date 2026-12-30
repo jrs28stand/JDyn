@@ -2,7 +2,7 @@
 # posterior IRFs (`bayesian_irf`), posterior theoretical moments (`moments_varendo`) and the posterior distributions of smoothed
 # / filtered variables and forecasts (`prior_posterior_statistics`), in Dynare's order. Hooks are called from results_estimation.jl.
 
-"Convergence diagnostics of the chains into `oo_.convergence` (Dynare: `mcmc_diagnostics.m`, skipped by `nodiagnostic`)."
+"Convergence diagnostics of the chains into `oo_.convergence` (Dynare: `mcmc_diagnostics.m`, skipped by `nodiagnostic`), and returned."
 function _posterior_diagnostics!(ws, est::Estimation, mc::MCMCResult)
     cd = mcmc_diagnostics(est, mc)
     store_convergence!(ws.oo_, cd)
@@ -12,7 +12,7 @@ function _posterior_diagnostics!(ws, est::Estimation, mc::MCMCResult)
     catch e
         @warn "estimation: the inefficiency factors could not be stored in the history file" exception = e
     end
-    nothing
+    cd
 end
 
 """

@@ -122,7 +122,7 @@ function _fig_est!(ws::DynareWorkspace, stage::Symbol, est; kw...)
             append!(figs, prior_posterior_figures(est, mc))              # (no mode: PlotPosteriorDistributions.m, `~issmc(options_)`)
         elseif est.options["mh_replic"] > 0 || _est_flag(get(est.options, "load_mh_file", false))
             append!(figs, prior_posterior_figures(est, mc; mode=kw[:mode]))
-            _optb(ws, "nodiagnostic", false) || append!(figs, brooks_gelman_figures(est, mc))
+            _optb(ws, "nodiagnostic", false) || append!(figs, brooks_gelman_figures(est, mc; diagnostics=get(kw, :brooks, nothing)))
         end
     elseif stage == :dime
         push!(figs, dime_trace_figure(kw[:result], m.name))

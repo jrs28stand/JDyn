@@ -230,4 +230,43 @@ end
 
 JDyn._display_mfigure_plots(fig::JDyn.GFigure) = display(_mfig_plot(fig))
 
+# ---------------------------------------------------------------------------------------------- compiled at installation
+# Without this the first figure of every session waits 4 to 5 s for Julia to compile Plots' code for JDyn's types. Julia compiles an extension once, at the
+# first `using Plots` after an installation; the figures drawn here are thrown away. JDYN_PRECOMPILE_WORKLOAD=none leaves it out, as for JDyn itself.
+function _workload()
+    C, P = JDyn.Curve, JDyn.Panel
+    x = collect(1.0:12)
+    y = sin.(x)
+    kinds = [C(x, y; label="a", color="#2a78d6"), C(x, 2 .* y; kind=:dashed), C(x, y; kind=:dotted), C(x, y; kind=:band, y2=y .+ 1, label="b"), C([3.0]; label="v"),
+             C(x, y; kind=:scatter)]
+    bars = [C(x, y; kind=:bar, label="u", color="#2a78d6"), C(x, y; kind=:bar, label="w", hatch="////"), C(x, y; label="s")]
+    named = P("c", [C([1.0, 2, 1], [1.0, 1, 2]; kind=:cells, y2=[0.1, 0.5, 1.0])]; xnames=["p", "q"], ynames=["r", "s"])
+    figs = [JDyn.Figure("w1", "w", 2, 2, [P("a", kinds), P("b", bars; zeroline=true), named]), JDyn.Figure("w2", "w", 1, 1, [P("b", bars; zeroline=true)])]
+    script = """
+        x = (1:9)'; figure; subplot(2,1,1); plot(x, [sin(x) cos(x)], '--', 'LineWidth', 2); hold on; plot(x, x, 'o'); title('t'); xlabel('x'); ylabel('y');
+        legend('a', 'b', 'c'); grid on; xlim([1 9]); ylim([-1 9]); yline(0); text(1, 1, 'p'); subplot(2,1,2); bar(x, [x x]); print('-dpng', 'w3.png');
+        figure; plot(x, x); print('-dpng', 'w4.png');
+        """
+    mktempdir() do dir
+        for fig in figs, fmt in ("png", "pdf", "eps", "svg")
+            JDyn._render_figure_plots(fig, joinpath(dir, "$(fig.name).$fmt"), fmt)
+        end
+        write(joinpath(dir, "w.m"), script)
+        cd(() -> JDyn.run_matlab(joinpath(dir, "w.m"); graphics=:files), dir)
+    end
+    nothing
+end
+if ccall(:jl_generating_output, Cint, ()) == 1 && !JDyn.JDynCore._precompile_off(JDyn.JDynCore._precompile_level())
+    ccall(:jl_tag_newly_inferred_enable, Cvoid, ())                 # keep what is compiled of Plots' methods too
+    try
+        withenv(() -> Base.invokelatest(_workload), "GKSwstype" => "nul")
+    catch e
+        @warn "JDyn: the figures drawn when the Plots extension is compiled failed; the first figure of a session takes longer" exception=e
+    finally
+        Plots.closeall()
+        Plots.CURRENT_PLOT.nullableplot = nothing
+        ccall(:jl_tag_newly_inferred_disable, Cvoid, ())
+    end
+end
+
 end

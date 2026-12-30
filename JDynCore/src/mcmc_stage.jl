@@ -248,9 +248,10 @@ function _mcmc_block!(ws, m::Model, est::Estimation, mode, vl, seed)
     end
     post = posterior_statistics(est, mc)
     _memtrace("after posterior_statistics")
+    brooks = nothing                                                          # of the diagnostics, for their figures
     if smc === nothing
         mhm = marginal_density_mhm(mc; tolerance=_mhm_tolerance(est))
-        _optb(ws, "nodiagnostic", false) || _posterior_diagnostics!(ws, est, mc)
+        _optb(ws, "nodiagnostic", false) || (brooks = _posterior_diagnostics!(ws, est, mc).brooks_gelman)
     end
     _memtrace("after diagnostics")
     _store_posterior_statistics!(oo, est, mc, post, mhm; maxbytes=_optf(ws, "MaxNumberOfBytes", 1e8), bugs=_optb(ws, "replicate_dynare_bugs", false))
@@ -283,7 +284,7 @@ function _mcmc_block!(ws, m::Model, est::Estimation, mode, vl, seed)
     end
     _posterior_stage!(ws, m, est, mc, vl)
     _memtrace("after posterior stage")
-    _fig_est!(ws, :mcmc, est; mc=mc, mode=mode)       # src/plots_hooks.jl
+    _fig_est!(ws, :mcmc, est; mc=mc, mode=mode, brooks=brooks)       # src/plots_hooks.jl
     theta = Float64[post[nm].mean for nm in est.names]
     mc, post, theta
 end

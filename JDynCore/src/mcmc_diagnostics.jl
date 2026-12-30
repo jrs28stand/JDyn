@@ -245,27 +245,72 @@ function _bg_series(tmp::AbstractMatrix, origin::Int, step::Int, drop::Float64)
     alpha = 0.2
     iters = collect(origin:step:T)
     out = zeros(length(iters), 6)
-    for (w, it) in enumerate(iters)
+    # The draws are sorted once. The sorted draws of a window are those of the whole sample that lie in it, in the same order; from the last window to
+    # the first the draws after its end are dropped for good.
+    val = vec(Float64.(tmp))
+    p = sortperm(val)
+    val = val[p]
+    draw = Int32[cld(k, nb) for k in p]
+    chain = Int32[mod1(k, nb) for k in p]
+    left = length(val)
+    pooled, dev = similar(val), similar(val)
+    own = [Vector{Float64}(undef, T) for _ in 1:nb]
+    for w in length(iters):-1:1
+        it = iters[w]
         linea = ceil(Int, drop * it)
         n = it - linea + 1
         cinf, csup = max(1, _iround(n * alpha / 2)), _iround(n * (1 - alpha / 2))
         CINF, CSUP = max(1, _iround(nb * n * alpha / 2)), _iround(nb * n * (1 - alpha / 2))
         lo = max(linea, 1)
-        pooled = sort(vec(@view tmp[:, lo:it]))
+        kept = it - lo + 1
+        resize!(pooled, nb * kept + 1)                                # one place more: the loops write before they decide
+        left = _bg_window!(pooled, val, draw, chain, left, lo, it)
+        resize!(pooled, nb * kept)
+        for b in 1:nb
+            resize!(own[b], kept + 1)
+            _bg_chain!(own[b], val, draw, chain, left, lo, b)
+            resize!(own[b], kept)
+        end
         out[w, 1] = pooled[CSUP] - pooled[CINF]
         pm = sum(pooled) / length(pooled)
-        out[w, 3] = sum(abs2, pooled .- pm) / (nb * n - 1)
-        out[w, 5] = sum(x -> abs(x)^3, pooled .- pm) / (nb * n - 1)
+        out[w, 3], out[w, 5] = _bg_moments!(dev, pooled, pm) ./ (nb * n - 1)
         for b in 1:nb
-            pmet = sort(@view tmp[b, lo:it])
+            pmet = own[b]
             out[w, 2] += pmet[csup] - pmet[cinf]
             wm = sum(pmet) / length(pmet)
-            out[w, 4] += sum(abs2, pmet .- wm) / (n - 1)
-            out[w, 6] += sum(x -> abs(x)^3, pmet .- wm) / (n - 1)
+            m2, m3 = _bg_moments!(dev, pmet, wm)
+            out[w, 4] += m2 / (n - 1)
+            out[w, 6] += m3 / (n - 1)
         end
     end
     out[:, [2, 4, 6]] ./= nb
     iters, out
+end
+"The sorted draws `lo` to `it` of all chains into `x`; the draws after `it` leave the lists. Returns the length of what is left."
+function _bg_window!(x::Vector{Float64}, val::Vector{Float64}, draw::Vector{Int32}, chain::Vector{Int32}, left::Int, lo::Int, it::Int)
+    k, m = 1, 1
+    @inbounds for i in 1:left
+        v, d, c = val[i], draw[i], chain[i]
+        val[m] = v; draw[m] = d; chain[m] = c
+        m += d <= it
+        x[k] = v
+        k += lo <= d <= it
+    end
+    m - 1
+end
+"The sorted draws from `lo` on of chain `b`."
+function _bg_chain!(x::Vector{Float64}, val::Vector{Float64}, draw::Vector{Int32}, chain::Vector{Int32}, left::Int, lo::Int, b::Int)
+    k = 1
+    @inbounds for i in 1:left
+        x[k] = val[i]
+        k += (draw[i] >= lo) & (chain[i] == b)
+    end
+    nothing
+end
+function _bg_moments!(dev::Vector{Float64}, x::Vector{Float64}, m::Float64)
+    resize!(dev, length(x))
+    dev .= x .- m
+    sum(abs2, dev), sum(x -> abs(x)^3, dev)
 end
 
 "Brooks-Gelman diagnostics: `x` (evaluation points), `univariate` (points x 6 x parameters) and `multivariate` (points x 6, the posterior kernel)."
