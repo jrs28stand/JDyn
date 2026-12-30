@@ -315,7 +315,9 @@ struct EnKFSmootherResult
 end
 Base.show(io::IO, r::EnKFSmootherResult) = print(io, "EnKFSmootherResult(", size(r.smoothed, 1), " periods, log likelihood ", -r.filter.LIK, ")")
 
-_sf_totals(tr::Union{NewsTransition,OccbinTransition,SecondOrderTransition}, X) = sf_total(tr, X)
+_sf_totals(tr::NewsTransition, X) = sf_total(tr, X)
+_sf_totals(tr::OccbinTransition, X) = sf_total(tr, X)
+_sf_totals(tr::SecondOrderTransition, X) = sf_total(tr, X)
 
 function _sim_smooth(res::EnKFResult, obs_decl)
     tr, ys, Y = res.transition, res.ys, res.data

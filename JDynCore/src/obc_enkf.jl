@@ -871,9 +871,11 @@ end
 
 # the transitions without threads or a last error of their own
 sf_step(tr::Union{LinearTransition,SecondOrderTransition}, X, U, ::Int) = sf_step(tr, X, U)
-sf_step(tr::Union{NewsTransition,OccbinTransition}, X, U, threads::Int) = sf_step(tr, X, U; threads=threads)
+sf_step(tr::NewsTransition, X, U, threads::Int) = sf_step(tr, X, U; threads=threads)
+sf_step(tr::OccbinTransition, X, U, threads::Int) = sf_step(tr, X, U; threads=threads)
 sf_initial(tr::Union{LinearTransition,SecondOrderTransition}, d, ::Int) = sf_initial(tr, d)
-sf_initial(tr::Union{NewsTransition,OccbinTransition}, d, threads::Int) = sf_initial(tr, d; threads=threads)
+sf_initial(tr::NewsTransition, d, threads::Int) = sf_initial(tr, d; threads=threads)
+sf_initial(tr::OccbinTransition, d, threads::Int) = sf_initial(tr, d; threads=threads)
 _sf_last_error(::_SFTransition) = ""
 _sf_last_error(tr::NewsTransition) = _sf_text(tr)
 _sf_last_error(tr::OccbinTransition) = tr.last_error[]

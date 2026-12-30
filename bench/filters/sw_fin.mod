@@ -269,5 +269,5 @@ cwhlc=(1/clandaw)*(1-calfa)/calfa*crk*cky/ccy; %W^{h}_{*}*L_{*}/C_{*} used in c_
 cwly=1-crk*cky; %unused parameter
 conster=(cr-1)*100; %steady state federal funds rate ($\bar r$)
 end;
-varobs dy dc dinve labobs pinfobs dw robs spread dcredit tprem;
+varobs dy dc dinve labobs pinfobs dw robs spread dcredit nw;
 estimated_params; crpi, normal_pdf, 1.488, 0.1; cry, normal_pdf, 0.0593, 0.02; fspr, normal_pdf, 0.05, 0.01; end;
