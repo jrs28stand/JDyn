@@ -70,7 +70,7 @@ else
             e = esti(m; kw...)
             @test PCJ._chain_threads(e, 3, 40) == 2 && isempty(both(e))
         end
-        for (e, why) in ((esti(small(); lyapunov="fixed_point"), "fixed_point"), (esti(small(bound=true)), "OccBin"),
+        for (e, why) in ((esti(small(); lyapunov_fp=true), "fixed_point"), (esti(small(bound=true)), "OccBin"),
                          (esti(small(); order=2, filter_algorithm="sis", number_of_particles=200, nonlinear_filter_initialization=2), "nonlinear filters"),
                          (esti(small(); order=2, filter_algorithm="gf"), "nonlinear filters"))
             @test PCJ._chain_threads(e, 3, 40) == 1

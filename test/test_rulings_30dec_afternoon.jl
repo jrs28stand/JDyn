@@ -44,7 +44,8 @@ end
     (y, v), (yd, vd) = years(only(r.path)), years(only(d.path))
     @test yd == first_ .+ (1:length(octave))
     # Octave: the call of graph_decomp.m, which printed the smoothed x (the first variable)
-    @test years(only(aoa(data, date, "plot_shock_decomposition(write_xls, type=aoa) x;\n"; rep=true).path))[2] ≈ octave atol = 6e-6
+    vx = years(only(aoa(data, date, "plot_shock_decomposition(write_xls, type=aoa) x;\n"; rep=true).path))[2]
+    @test maximum(abs, vx - octave) < 5.01e-6                                      # (printed with five decimals)
     @test y == vcat(first_, yd) && v[2:end] == vd
     quarter4 = (first_ == 1990 ? 4 : 6)
     @test v[1] ≈ vec(r.ws.oo_.SmoothedVariables.y)[quarter4]
