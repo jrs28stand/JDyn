@@ -36,7 +36,9 @@ either is accepted with a message. The numbers were compared with Dynare 7.2 und
   smoothed state of period 0 is left at the steady state for the variables that are neither states nor observed, as in Dynare. Dynare gives some of these variables no variances
   (bug `smoother-redux-zero-variances`), wrong updated values after a period without observations (`redux-updated-after-missing-period`), and takes the first period's shock
   variances throughout (`redux-heteroskedastic`). With an initial state (`filter_initial_state`, estimated initial states) those that depend on lagged states only are wrong in the
-  first period in Dynare, because that state is left out (`redux-filter-initial-state`); JDyn uses it.
+  first period in Dynare, because that state is left out (`redux-filter-initial-state`); JDyn uses it. The updated values of these variables are also wrong there when the state of period 0 is known
+  exactly (`lik_init=2` with `options_.Harvey_scale_factor = 0`).
+- `conditional_likelihood` with `heteroskedastic_filter` is refused: Dynare ignores the changing variances there without a message.
 - `heteroskedastic_shocks` in the first period of the sample (period `first_obs`): the likelihood and the smoother use the changed variances for the first prediction. Dynare ignores
   them in the likelihood, and its smoothed shocks of that period can be impossible (bug `heteroskedastic-first-period`). Only samples that start with a changed variance are
   concerned, for example one that starts in the pandemic: estimate them again.

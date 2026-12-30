@@ -1479,7 +1479,7 @@ function _smooth_linear_body(m::Model, @nospecialize(data), @nospecialize(sol), 
         parameter_set=pset, theta=theta === nothing ? nothing : Vector{Float64}(theta), params=params,
         Sigma_e=Q, me_cov=Hme, solution=sol, sample=obs, first_obs=first)
     opts["smoother_redux"] && _apply_redux!(m, res, mf, opts, compat, (P=Pout, aK=aK, a1=a_pred, P0=P0_init === nothing ? Pstar : P0_init, Y=Yd, di=di, Qs=Qs, algo=algo,
-                                                                   init=skewed ? nothing : a_init))
+                                                                   init=skewed ? nothing : a_init, known=known_start))
     res
 end
 
@@ -1592,10 +1592,15 @@ function _apply_redux!(m::Model, res::SmootherResult, mf, opts, replicate::Bool,
     di, d = run.di, res.diffuse_periods
     gap_bug = !isempty(lag) && run.algo in (1, 3) && any(t -> isempty(di[t-1]) && !isempty(di[t]), d+2:length(di)) && dynare_bug("redux-updated-after-missing-period", replicate)
     # the estimate of the state of period 0 from which Dynare computes these variables in period 1 leaves out the initial value, or takes the prediction for period 1 for it
-    # (its multivariate smoother with diffuse periods makes the same mistake for all variables: `filter-initial-state`)
-    a0 = run.init === nothing ? zeros(length(iv)) : run.init[ov[iv]]
-    init_bug = !isempty(lag) && !(d > 0 && run.algo == 3) && (any(!iszero, Tstar[ilagged, :] * a0) || any(!iszero, Tstar[ilagged, :] * (T * a0))) &&
-               dynare_bug("redux-filter-initial-state", replicate)
+    # (its multivariate smoother with diffuse periods makes the same mistake for all variables: `filter-initial-state`). It also gives that state the uncertainty of the
+    # prediction, which is wrong where the state is known exactly
+    init_bug = false
+    if !isempty(lag) && !(d > 0 && run.algo == 3)
+        a0, Tl = run.init === nothing ? zeros(length(iv)) : run.init[ov[iv]], Tstar[ilagged, :]
+        moves(x) = any(!iszero, Tl * x)
+        init_bug = (moves(a0) || moves(T * a0) || (run.known && !isempty(run.di[1]) && moves(run.P[ov[iv], ov[iv], 1] * T'))) &&
+                   dynare_bug("redux-filter-initial-state", replicate)
+    end
     het_bug || gap_bug || init_bug || return res
     _redux_dynare!(res, run, (rest=ov[iv], z=[findfirst(==(i), ov[iv]) for i in mf], now=now, lag=lag, T=T, R=Hd[iv, :], C=C[.!ilagged, :], Rnow=Hd[static[.!ilagged], :],
                               Tlag=Tstar[ilagged, :], Rlag=Hd[static[ilagged], :]), het_bug, gap_bug, init_bug)

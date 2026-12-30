@@ -791,7 +791,8 @@ missing_observations_kalman_filter.m with `options_.occbin.filter.particle.statu
 filter's likelihood terms, and `particles` (`OccbinParticles`).
 """
 function occbin_particle_filter(ctx::_PKFContext, Y::AbstractMatrix, a::AbstractVector, P::AbstractMatrix; data_index=nothing, presample::Integer=0, base_value=nothing,
-                                lik_init::Integer=1, Harvey_scale_factor::Real=10.0, riccati_tol::Real=1e-6, no_more_missing::Integer=1, regimes_init=nothing, replicate::Bool=_model_replicate_bugs(ctx.ob.model))
+                                lik_init::Integer=1, Harvey_scale_factor::Real=10.0, riccati_tol::Real=1e-6, no_more_missing::Integer=1, regimes_init=nothing, replicate::Bool=_model_replicate_bugs(ctx.ob.model),
+                                start=nothing)
     o = ctx.o
     opt = _PPFOptions(o)
     pp, last = size(Y)
@@ -801,14 +802,14 @@ function occbin_particle_filter(ctx::_PKFContext, Y::AbstractMatrix, a::Abstract
         "Dynare's particle filter needs options_.occbin.likelihood.first_period_occbin_update = 1 (with a later period Dynare stops: 'StateVector' undefined)")
     trace = Vector{Any}(nothing, last)
     keep(t, step, res) = (trace[t] = (res.regimes, res.T[2], res.R[2], res.C[2]); nothing)
-    res = _pkf_forward(ctx, Y, a, P; data_index=di, presample=Int(presample), check_inf=false, regimes_init=regimes_init, after_update=keep, replicate=replicate)
-    isempty(res.ainit) && (res.ainit = Vector{Float64}(a); res.Pinit = Matrix{Float64}(tril(P) + tril(P, -1)'))        # the filter failed in a later period
+    res = _pkf_forward(ctx, Y, a, P; data_index=di, presample=Int(presample), check_inf=false, regimes_init=regimes_init, after_update=keep, replicate=replicate, lik_init=lik_init, Harvey_scale_factor=Harvey_scale_factor, start=start)
+    isempty(res.ainit) && ((a00, P00) = start === nothing ? (a, P) : start; res.ainit = Vector{Float64}(a00); res.Pinit = Matrix{Float64}(tril(P00) + tril(P00, -1)'))        # the filter failed in a later period
     failed = res.error_code == 0 ? last + 1 : res.error_period
     raw = res.error_code == 0 ? 2.0 .* res.lik : copy(res.lik)
     run = _PPFRun(ctx, opt, OctaveRNG(0), Dict{OccRegime,Int}(), OccRegime[], NamedTuple[], Dict{Tuple{Symbol,Int},NamedTuple}(), ctx.kalman_tol, fill(false, last),
                   replicate, Dict{Int,Matrix{Float64}}())
     lik = copy(raw)
-    likUB = base_value === nothing ? nothing : _max_data_density(ctx, P, di, fpou, lik_init, Harvey_scale_factor, riccati_tol, no_more_missing; replicate)
+    likUB = base_value === nothing ? nothing : _max_data_density(ctx, start === nothing ? P : start[2], di, fpou, lik_init, Harvey_scale_factor, riccati_tol, no_more_missing; replicate)
     status, init = Bool(o["filter.particle.status"]), Bool(o["filter.init_periods_using_particles"])
     first_binding, use_updated = Int(o["likelihood.first_period_binding_regime_allowed"]), Bool(o["likelihood.use_updated_regime"])
     use_pkf = fill(false, last)

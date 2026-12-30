@@ -1321,10 +1321,15 @@ const DYNARE_BUGS = DynareBug[
         "estimation/dsge_likelihood.m (`Pstar`), kalman/DsgeSmoother.m; kalman/likelihood/kalman_filter.m reads `Qvec(:,:,t+1)` only",
         "test/test_rulings_30dec.jl: the joint normal distribution of the states, the shocks and the data, for the likelihood and the smoothed and updated values; Octave's numbers with replicate_dynare_bugs. Jacob's ruling, 30 December 2026."),
     DynareBug("redux-filter-initial-state", "smoother_redux forgets the initial state in the first period",
-        "with smoother_redux and an initial state (filter_initial_state, or estimated initial states), the variables that depend on lagged states only are wrong in the first period. The state of period 0 from which they are computed leaves out the initial value (updated values), or has the prediction for period 1 in its place (smoothed values).",
+        "with smoother_redux and an initial state (filter_initial_state, or estimated initial states), the variables that depend on lagged states only are wrong in the first period. The state of period 0 from which they are computed leaves out the initial value (updated values), or has the prediction for period 1 in its place (smoothed values). With a known state of period 0 (lik_init=2, Harvey_scale_factor=0) the updated values are wrong without an initial state too: that state is given the uncertainty of the prediction.",
         "uses the initial value: the results are those without smoother_redux.",
         "kalman/missing_DiffuseKalmanSmootherH1_Z.m, lines 98, 326 and 384; missing_DiffuseKalmanSmootherH3_Z.m, lines 527 and 661",
         "test/test_rulings_30dec.jl: Octave's numbers without smoother_redux; Octave's numbers with it under replicate_dynare_bugs. Jacob's ruling, 30 December 2026."),
+    DynareBug("occbin-initial-state-moved-twice", "OccBin: the likelihood starts from the initial state of the wrong period",
+        "with filter_initial_state the piecewise Kalman filter starts from the state set for period 0 moved one period forward, and moves it forward again: dsge_likelihood.m hands over the prediction for period 1, and with first_period_occbin_update = 1 (the default) the filter takes it for the state of period 0. With lik_init=2 it hands over the state of period 0 itself, which is right unless use_updated_regime = 0: then the first period's likelihood takes that state, and its covariance matrix, for the prediction.",
+        "starts from the state that the user set (or that is estimated). Where no constraint is ever expected to bind the likelihood is that of the Kalman filter. The smoother starts from the right state in Dynare too.",
+        "estimation/dsge_likelihood.m, lines 258 and 284; kalman/likelihood/missing_observations_kalman_filter.m",
+        "test/test_rulings_30dec.jl: the joint normal distribution of the states, the shocks and the data, and the Kalman filter; Octave's numbers with replicate_dynare_bugs. Jacob's ruling, 30 December 2026."),
 ]
 
 const _BUG_INDEX = Dict{String,Int}(b.id => i for (i, b) in enumerate(DYNARE_BUGS))

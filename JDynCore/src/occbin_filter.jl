@@ -191,7 +191,8 @@ function _occ_convert(key, v)
     d = get(OCCBIN_FILTER_DEFAULTS, key, missing)
     (d === missing || d === nothing || v === nothing) && return v
     d isa Bool && return _asbool(v)
-    d isa Integer && return Int(round(_asnum(v)))
+    x = d isa Integer ? _asnum(v) : 0.0
+    d isa Integer && return isinf(x) ? Int(typemax(Int32)) : Int(round(x))          # (first_period_occbin_update = inf: no period has the update)
     d isa AbstractFloat && return _asnum(v)
     v
 end
@@ -484,7 +485,7 @@ them (Dynare's `IVF_shock_observable_mapping`). Each period is solved with `csol
 `solver.solve_tolf` on sum(|residual|)) from zero shocks, as Dynare's `dynare_solve` with `solve_algo = 3`.
 """
 function inversion_filter(ob::Occbin, data::AbstractMatrix, obs_idx::AbstractVector{<:Integer}, err_index::AbstractVector{<:Integer},
-                          o::Dict{String,Any}=copy(OCCBIN_FILTER_DEFAULTS); rng=Random.default_rng(), solver=nothing)
+                          o::Dict{String,Any}=copy(OCCBIN_FILTER_DEFAULTS); rng=Random.default_rng(), solver=nothing, init=nothing)
     T, nobs = size(data)
     n = ob.n
     sim = _occ_sim(o, "likelihood")
@@ -494,7 +495,7 @@ function inversion_filter(ob::Occbin, data::AbstractMatrix, obs_idx::AbstractVec
     Emat = [zeros(n, nobs) for _ in 1:T]
     errs = zeros(T, nobs)
     regimes = OccRegime[]
-    init = zeros(n)
+    init = init === nothing ? zeros(n) : Vector{Float64}(init)            # the state of period 0 (deviations, declaration order)
     fast = solver !== nothing || !_OCC_FAST[] || octave_exact() || !_fast_sim_ok(sim) ? nothing : _occ_fast(ob)
     shock = zeros(ob.n_exo)
     out(code, t, pen) = InversionFilterResult(errs, resids, Emat, stateval, regimes, code, t, pen, Inf, Float64[], ob,
@@ -1478,12 +1479,14 @@ _all_index(Y) = [findall(!isnan, view(Y, :, t)) for t in 1:size(Y, 2)]
 """
 Forward pass of the piecewise Kalman filter: missing_observations_kalman_filter.m with `occbin_.status` (multivariate,
 likelihood) or the forward loop of missing_DiffuseKalmanSmootherH3_Z.m with OccBin (univariate, smoother).
-`Y` (pp x T) observations minus their steady state (and trends); `a`, `P` the initial prediction and covariance.
+`Y` (pp x T) observations minus their steady state (and trends); `a`, `P` the initial prediction and covariance; `start`: mean and covariance of the state of period 0, from
+which an update of OccBin in period 1 starts, where they are not `a` and `P` (likelihood only; the smoother's pass always takes `a`, `P` for them).
 """
 function _pkf_forward(ctx::_PKFContext, Y::AbstractMatrix, a::AbstractVector, P::AbstractMatrix; data_index=nothing, presample::Int=0,
                       univariate::Bool=false, regimes_init=nothing, first_period_occbin_update=nothing, check_inf::Bool=true,
                       base_value=nothing, lik_init::Integer=1, Harvey_scale_factor::Real=10.0, riccati_tol::Real=1e-6, no_more_missing::Integer=1,
-                      want_PK::Bool=false, diffuse=nothing, after_update=nothing, replicate::Bool=_model_replicate_bugs(ctx.ob.model))
+                      want_PK::Bool=false, diffuse=nothing, after_update=nothing, replicate::Bool=_model_replicate_bugs(ctx.ob.model),
+                      start=nothing)
     o = ctx.o
     Z, H = ctx.Z, ctx.H
     pp, last = size(Y)
@@ -1541,7 +1544,7 @@ function _pkf_forward(ctx::_PKFContext, Y::AbstractMatrix, a::AbstractVector, P:
     # options_.likelihood_base_value (rejection_objective_function.m): an upper bound of the likelihood, updated with each period's term, stops the
     # filter once it falls below the base value
     likUB = base_value === nothing ? nothing :
-            _max_data_density(ctx, P, data_index, fpou, lik_init, Harvey_scale_factor, riccati_tol, no_more_missing; replicate)
+            _max_data_density(ctx, start === nothing ? P : start[2], data_index, fpou, lik_init, Harvey_scale_factor, riccati_tol, no_more_missing; replicate)
     for t in d+1:last
         _set_period!(ctx, t)
         if likUB !== nothing && t > 1
@@ -1552,9 +1555,10 @@ function _pkf_forward(ctx::_PKFContext, Y::AbstractMatrix, a::AbstractVector, P:
             end
         end
         a1[:, t] = a
-        t == 1 && (Pinit = copy(P); ainit = a1[:, 1])
+        t == 1 && ((ainit, Pinit) = start === nothing ? (a1[:, 1], copy(P)) : (copy(start[1]), Matrix{Float64}(start[2])))
         # the likelihood's filter takes the initial covariance for that of the first prediction, unless the update of OccBin makes that prediction itself
-        if t == 1 && !univariate && !isempty(ctx.qi) && (t < fpou || !use_updated)
+        # (a known state without `start`: the covariance is that of period 0, zero)
+        if t == 1 && !univariate && !isempty(ctx.qi) && (t < fpou || (!use_updated && (start !== nothing || lik_init != 2 || Harvey_scale_factor != 0)))
             D1 = heteroskedastic_first_period(ctx.R0, ctx.Q, _Q1(ctx), replicate)
             D1 === nothing || (P = add_first_period(P, D1, ctx.R0, ctx.Q, lik_init == 2 && Harvey_scale_factor != 0))
         end
@@ -2087,8 +2091,10 @@ function occbin_smoother(ob::Occbin, Y::AbstractMatrix, Q::AbstractMatrix, H::Ab
         D1 === nothing || (P_first = add_first_period(P_init, D1, R0, ctx.Q, lik_init == 2))
     end
     la, la1, lP1, lv, lFi, lKi, lPnext = _tv_forward(ctx, Y, a_init, P_first, data_index, TTl, RRl, CCl; prediction=!known0, diffuse=ldf)
-    lin_alpha, lin_eta, lin_alpha0, lin_V, lin_V0 = five(_univariate_backward(ctx, la1, lP1, lv, lFi, lKi, TTl, RRl, data_index, known0 ? a_init : T0 * a_init, P_init;
-                                                                              want_V=want_V, diffuse=ldf))
+    # (Dynare's linear smoother centres the state of period 0 on the prediction for period 1: `filter-initial-state`)
+    lin_a0 = !known0 && any(!iszero, a_init) && dynare_bug("filter-initial-state", replicate) ? T0 * a_init : a_init
+    lin_alpha, lin_eta, lin_alpha0, lin_V, lin_V0 = five(_univariate_backward(ctx, la1, lP1, lv, lFi, lKi, TTl, RRl, data_index, lin_a0, P_init;
+                                                                              want_V=want_V, diffuse=ldf === nothing ? ldf : merge(ldf, (ainit=lin_a0,))))
     V = V0 = nothing
     # Dynare's P of a smoother with given matrices: the covariances of its predictions for the periods 1 to T + 1
     variance(P1_, Pnext_) = cat(P1_..., Pnext_; dims=3)
@@ -2313,12 +2319,12 @@ Smoother output of the inversion filter (`smoother_inversion_filter`; Dynare's I
 states and shocks are the smoothed ones, the system starts at the steady state. `updated`/`filtered` are NaN (Dynare does
 not provide them with the inversion filter).
 """
-function inversion_filter_smoother(ivf::InversionFilterResult, ys, err_index, n_exo; endo_names=String[], exo_names=String[])
+function inversion_filter_smoother(ivf::InversionFilterResult, ys, err_index, n_exo; endo_names=String[], exo_names=String[], init=nothing)
     T, n = size(ivf.stateval)
     shocks = zeros(T, n_exo)
     shocks[:, err_index] = ivf.filtered_errs
     nan = fill(NaN, T, n)
-    OccbinSmootherResult(smoothed=copy(ivf.stateval), shocks=shocks, updated=nan, filtered=copy(nan), smoothed0=zeros(n),
+    OccbinSmootherResult(smoothed=copy(ivf.stateval), shocks=shocks, updated=nan, filtered=copy(nan), smoothed0=init === nothing ? zeros(n) : Vector{Float64}(init),
                          regime_history=copy(ivf.regime_history), realtime_regime_history=copy(ivf.regime_history),
                          error_flag=ivf.error_code, ys=Vector{Float64}(ys), inversion_filter=true,
                          endo_names=String.(endo_names), exo_names=String.(exo_names))

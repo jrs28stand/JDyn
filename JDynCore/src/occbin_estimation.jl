@@ -9,9 +9,10 @@
 #   * `smooth` (calib_smoother, estimation(smoother)) runs the OccBin smoother (occbin.DSGE_smoother) or the inversion
 #     filter (`smoother_inversion_filter`); the linear smoother is kept in `res.occbin.linear_*`.
 
-const _FIS_OCCBIN = "the filter_initial_state block is not supported with the OccBin filters and smoothers (it would have no effect); the linear filter takes it: " *
-    "options_.occbin.likelihood.status = false; options_.occbin.smoother.status = false;"
-_no_initial_state_block(m::Model) = !isempty(_statements_of(m, "filter_initial_state"))
+const _FIS_OCCBIN = "the filter_initial_state block is not supported with obc_filter = 'enkf' or 'particle', which start from the unconditional distribution (it would have no " *
+    "effect). OccBin's piecewise Kalman filter, its particle filter and the inversion filter take it."
+"Whether the .mod file has a filter_initial_state block."
+_has_initial_state_block(m::Model) = !isempty(_statements_of(m, "filter_initial_state"))
 
 "Options of the estimation statement and Dynare checks for an OccBin model (called by the Estimation constructor)."
 function _setup_occbin!(est::Estimation, overrides; obc=NamedTuple(), sim=Dict{String,Any}())
@@ -63,7 +64,7 @@ function _setup_occbin!(est::Estimation, overrides; obc=NamedTuple(), sim=Dict{S
                              "(diagnostics.nograph = false). JDyn keeps what the filter did in each period in occbin_filter(est, theta).particles")
         end
     end
-    _no_initial_state_block(m) && throw(EstimationError(_FIS_OCCBIN))
+    st.sim !== nothing && _has_initial_state_block(m) && throw(EstimationError(_FIS_OCCBIN))
     o["loglinear"] && throw(EstimationError("loglinear is not available with OccBin (the piecewise-linear solution is in levels)"))
     o["lik_init"] == 3 && throw(EstimationError("the diffuse filter (lik_init=3, diffuse_filter, kalman_algo 3/4) is not implemented with OccBin"))
     # initial_estimation_checks.m
@@ -251,6 +252,44 @@ function _pkf_initial_state(est::Estimation, ctx::_PKFContext; lik_init::Integer
     zeros(ctx.mm), P
 end
 
+"""
+The state of period 0 that a filter_initial_state block sets, in deviations from the steady state `ys` in declaration order; `nothing` without a block, or where it sets the
+steady state. Dynare's inversion filter ignores the block (IVF_core.m starts at the steady state): `inversion` says so once, and with `replicate_dynare_bugs` JDyn ignores it too.
+"""
+function _occbin_initial_state(m::Model, ys, params; inversion::Bool=false, replicate::Bool=false)
+    _has_initial_state_block(m) || return nothing
+    a = _fis_state(m, dr_ordering(m.lead_lag_incidence)[2], ys, params, false)
+    (a === nothing || all(iszero, a)) && return nothing
+    inversion || return a
+    warn_once(m, "filter_initial_state with OccBin's inversion filter: Dynare 7.2 ignores the block and starts at the steady state. " *
+                 (replicate ? "It is ignored here too (replicate_dynare_bugs)." : "Here the filter starts at the state that the block sets (docs/OCCBIN_ESTIMATION.md)."))
+    replicate ? nothing : a
+end
+
+"""
+The start of the piecewise Kalman filter from the state `a0` of period 0 (filter states, deviations): `(a, P, start)`. `a`, `P`: the prediction for period 1 as the filter's
+linear periods take it, `P` given for the state without an initial state (`_pkf_initial_state`); `start`: the mean and covariance matrix of the state of period 0, from which
+the update of OccBin makes that prediction itself when it starts in period 1 (first_period_occbin_update = 1), or `nothing` where they are `a` and `P`.
+
+dsge_likelihood.m hands over one vector for both. With lik_init = 1 it is the prediction, so that the update moves the state forward twice; with lik_init = 2 it is the state of
+period 0, which use_updated_regime = 0 then takes for the prediction (`occbin-initial-state-moved-twice`).
+"""
+function _pkf_start(ctx::_PKFContext, a0::Vector{Float64}, P::Matrix{Float64}, lik_init::Integer, harvey::Real, replicate::Bool)
+    T, R = ctx.T0, ctx.R0
+    next(x) = octave_exact() ? vec(omtimes(T, x)) : T * x
+    a = next(a0)
+    updates = Int(ctx.o["likelihood.first_period_occbin_update"]) == 1
+    (updates && any(!iszero, a0 .- a)) || return a, P, nothing
+    if lik_init == 1
+        any(!iszero, next(a0 .- a)) && dynare_bug("occbin-initial-state-moved-twice", replicate) && return a, P, nothing
+        return a, P, (a0, P)
+    end
+    # (the linear terms of the likelihood are only used without the updated regimes)
+    Bool(ctx.o["likelihood.use_updated_regime"]) && return a0, P, nothing
+    dynare_bug("occbin-initial-state-moved-twice", replicate) && return a0, P, nothing
+    a, harvey == 0 ? T * P * T' + R * ctx.Q * R' : P, (a0, P)
+end
+
 "Observations minus the steady state (and trends) of the observed variables, (pp x T)."
 function _occbin_observations(est::Estimation, ob::Occbin)
     trend = _trend(est, ob.params, est.nobs)
@@ -296,7 +335,8 @@ function occbin_filter(est::Estimation, theta::AbstractVector; rng=nothing, base
         st = obc_settings(est)
         st.last_failure = nothing
         rng === nothing && (rng = _ivf_rng(est.model))
-        ivf = inversion_filter(ob, est.data, est.obs_decl, err, oc; rng=rng, solver=_obc_solver(est, ob))
+        ivf = inversion_filter(ob, est.data, est.obs_decl, err, oc; rng=rng, solver=_obc_solver(est, ob),
+                               init=_occbin_initial_state(est.model, ob.ys, ob.params; inversion=true, replicate=_pkf_replicate(est)))
         ivf.failure === nothing || (st.last_failure = ivf.failure)          # news solver: why the failing period failed (src/obc_filter.jl)
         if ivf.error_code == 0
             code, pen = inversion_filter_loglik!(ivf, est.data, est.obs_decl, Q, err; presample=est.options["presample"])
@@ -313,6 +353,7 @@ function occbin_filter(est::Estimation, theta::AbstractVector; rng=nothing, base
     # rejection check of the unconditional likelihood)
     lik_init = unconditional ? 1 : Int(o["lik_init"])
     a, P = _pkf_initial_state(est, ctx; lik_init=lik_init)
+    start = nothing
     if !isempty(est.groups.i) && !unconditional
         # estimate_initial_states_endogenous_prior (dsge_likelihood.m, lik_init = 2): set_Kalman_starting_values.m puts the estimated period-0
         # state in a (a_0_given_tm0); with first_period_occbin_update = 1 it is the PKF's first prediction, otherwise T*a
@@ -322,19 +363,27 @@ function occbin_filter(est::Estimation, theta::AbstractVector; rng=nothing, base
         a_tm0 = zeros(ctx.mm)
         a_tm0[est.restrict_columns] = _init_state_deviation(est, theta, ob.ys)[est.state_var]
         endo_prior === nothing || (endo_prior[] = (a_tm0, ctx.T0, ctx.R0, ctx.Q))
-        a = Int(oc["likelihood.first_period_occbin_update"]) == 1 ? a_tm0 :
-            (octave_exact() ? vec(omtimes(ctx.T0, a_tm0)) : ctx.T0 * a_tm0)
+        a, P, start = _pkf_start(ctx, a_tm0, P, lik_init, o["Harvey_scale_factor"], _pkf_replicate(est))
         if base_value !== nothing && endo_prior !== nothing
             # dsge_likelihood.m (likelihood_base_value with the option): the base value of the early rejection is that of the conditional likelihood
             lnendo, lninit = _init_state_endogenous_prior(est, a_tm0, ctx.T0, ctx.R0, ctx.Q, theta)
             endo_prior[] = (lnendo, lninit)
             base_value = base_value - lnendo + lninit
         end
+    else
+        fis = _occbin_initial_state(est.model, ob.ys, ob.params)
+        if fis !== nothing
+            Bool(oc["likelihood.restrict_state_space"]) || !_pkf_replicate(est) ||
+                throw(EstimationError("filter_initial_state with OccBin likelihood.restrict_state_space = false and replicate_dynare_bugs: Dynare 7.2 writes the initial states at the " *
+                                      "positions of the restricted state vector (bayestopt_.mf0) into the full one; its numbers are not ported. Leave replicate_dynare_bugs out"))
+            a, P, start = _pkf_start(ctx, fis[ctx.r], P, lik_init, o["Harvey_scale_factor"], _pkf_replicate(est))
+        end
     end
     di = est.data_index === nothing ? nothing : est.data_index
     ppf = _ppf_requested(oc)
     kw = (data_index=di, presample=o["presample"], base_value=base_value, lik_init=lik_init, Harvey_scale_factor=Float64(o["Harvey_scale_factor"]),
-          riccati_tol=Float64(o["riccati_tol"]), no_more_missing=est.no_more_missing, regimes_init=_init_regimes(oc, "likelihood", ob.k))
+          riccati_tol=Float64(o["riccati_tol"]), no_more_missing=est.no_more_missing, regimes_init=_init_regimes(oc, "likelihood", ob.k),
+          start=start)
     Y = _occbin_observations(est, ob)
     res = ppf ? occbin_particle_filter(ctx, Y, a, P; kw..., replicate=_pkf_replicate(est)) : piecewise_kalman_filter(ctx, Y, a, P; kw...)
     _count_periodic!(est, res, theta, ppf)
@@ -442,7 +491,6 @@ function _occbin_smooth(m::Model, @nospecialize(data), kw::Dict{String,Any})
     no_linear && (kw["use_univariate_smoother_if_singularity_is_detected"] = true)
     lin = _smooth_linear(m, data, merge(kw, Dict{String,Any}("estimation" => est)))
     oc["smoother.status"] === false && return lin                 # options_.occbin.smoother.status = false: DsgeSmoother alone
-    _no_initial_state_block(m) && throw(SmootherError(_FIS_OCCBIN))
     lin.loglinear && throw(SmootherError("loglinear is not available with OccBin (the piecewise-linear solution is in levels)"))
     _flag(get(lin.options, "prefilter", 0)) && throw(SmootherError("OccBin is incompatible with the prefilter option (initial_estimation_checks)"))
     lo = lin.options
@@ -481,6 +529,7 @@ function _occbin_smooth(m::Model, @nospecialize(data), kw::Dict{String,Any})
             throw(SmootherError("obc_filter='particle' has no smoother: obc_filter_result(est).filtered holds the filtered means; for smoothed values use obc_filter='enkf'"))
         any(!iszero, lin.TrendCoeffs) && throw(SmootherError("observation_trends are not implemented for the OccBin smoother"))
         th = lin.theta === nothing ? est.x0 : lin.theta
+        _has_initial_state_block(m) && throw(SmootherError(_FIS_OCCBIN))
         sm = _sim_occbin_smoother(est, th, m)
     elseif Bool(oc["smoother.inversion_filter"])
         err = _ivf_mapped_shocks(m, oc, lin.Sigma_e, m.endo_names[obs])
@@ -491,8 +540,9 @@ function _occbin_smooth(m::Model, @nospecialize(data), kw::Dict{String,Any})
             s = _obc_est_settings(m, live_obc)
             s.method == :occbin ? nothing : news_filter_solver(ob; horizon=s.horizon, selection=s.selection, horizon_max=s.horizon_max, formulation=s.formulation)
         end
-        ivf = inversion_filter(ob, lin.data .+ ob.ys[obs]', obs, err, oc; rng=_ivf_rng(m), solver=sol)
-        sm = inversion_filter_smoother(ivf, ob.ys, err, ob.n_exo; endo_names=m.endo_names, exo_names=m.exo_names)
+        init = _occbin_initial_state(m, ob.ys, lin.params; inversion=true, replicate=_flag(get(lo, "replicate_dynare_bugs", false)) || _model_replicate_bugs(m))
+        ivf = inversion_filter(ob, lin.data .+ ob.ys[obs]', obs, err, oc; rng=_ivf_rng(m), solver=sol, init=init)
+        sm = inversion_filter_smoother(ivf, ob.ys, err, ob.n_exo; endo_names=m.endo_names, exo_names=m.exo_names, init=init)
         # IVF_posterior.m:124 stores the filtered shocks (mapping order) in the rows of the shocks with a variance (declaration order).
         # With more such shocks than observables Dynare stops there; JDyn keeps the names.
         nz = findall(diag(lin.Sigma_e) .!= 0)
@@ -508,6 +558,8 @@ function _occbin_smooth(m::Model, @nospecialize(data), kw::Dict{String,Any})
         a0 = nothing
         if est !== nothing && !isempty(est.groups.i) && lin.theta !== nothing && !_flag(get(kw, "no_init_states", false))
             a0 = _init_state_deviation(est, lin.theta, ob.ys)
+        elseif a0_given === nothing
+            a0 = _occbin_initial_state(m, ob.ys, lin.params)
         end
         sm = occbin_smoother(ob, permutedims(lin.data), lin.Sigma_e, lin.me_cov, obs, oc; lik_init=lik_init, qz_criterium=qz,
                              Harvey_scale_factor=Float64(something(get(lin.options, "Harvey_scale_factor", nothing), 10.0)), kalman_tol=ktol, want_V=want_V,
