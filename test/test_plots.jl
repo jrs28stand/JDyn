@@ -329,6 +329,39 @@ end
     JDyn._INTERACTIVE[] = nothing
 end
 
+# ------------------------------------------------------------------ the series behind the convergence figures
+@testset "Brooks-Gelman series: the windows of one sorted list against sorting each window" begin
+    C = JDyn.JDynCore
+    function direct(x, origin, step, drop)                                      # mcmc_diagnostics_core.m as it is written
+        nb, T = size(x); its = collect(origin:step:T); out = zeros(length(its), 6)
+        for (w, it) in enumerate(its)
+            from = ceil(Int, drop * it); n = it - from + 1
+            at(v, share, k) = v[max(1, C._iround(k * share))]
+            all_ = sort(vec(x[:, from:it]))
+            out[w, 1] = at(all_, 0.9, nb * n) - at(all_, 0.1, nb * n)
+            m = sum(all_) / length(all_)
+            out[w, 3] = sum(abs2, all_ .- m) / (nb * n - 1); out[w, 5] = sum(v -> abs(v)^3, all_ .- m) / (nb * n - 1)
+            for b in 1:nb
+                own = sort(x[b, from:it]); m = sum(own) / length(own)
+                out[w, 2] += at(own, 0.9, n) - at(own, 0.1, n)
+                out[w, 4] += sum(abs2, own .- m) / (n - 1); out[w, 6] += sum(v -> abs(v)^3, own .- m) / (n - 1)
+            end
+        end
+        out[:, [2, 4, 6]] ./= nb
+        its, out
+    end
+    rng = MersenneTwister(5)
+    for nb in (2, 3), T in (2001, 2650), drop in (0.2, 0.5)
+        x = zeros(nb, T)                                                        # with repeated draws, as a Metropolis chain
+        for b in 1:nb, t in 2:T; x[b, t] = rand(rng) < 0.7 ? x[b, t-1] : 0.9x[b, t-1] + randn(rng); end
+        st = ceil(Int, (T - 1000) / 100)
+        @test isequal(C._bg_series(x, 1000, st, drop), direct(x, 1000, st, drop))         # the same bits
+    end
+    mc = C.MCMCResult(randn(rng, 2, 2100, 1), randn(rng, 2, 2100), [0.3, 0.3], ["a"], zeros(2, 1), 0.2, trues(2, 2100))
+    bg = C.brooks_gelman(mc)
+    @test size(bg.univariate) == (length(bg.x), 6, 1) && isequal(bg.univariate[:, :, 1], direct(mc.draws[:, :, 1], 1000, 11, 0.2)[2])
+end
+
 # ------------------------------------------------------------------ PNG / PDF / EPS through the Plots.jl extension
 # Plots is a weak dependency: it is loaded from a separate environment (JDYN_PLOTS_ENV, default test/plotsenv; instantiate it once with `julia --project=test/plotsenv -e "using Pkg; Pkg.instantiate()"`, any environment with Plots installed) stacked on LOAD_PATH.
 const _PLOTS_ENV = get(ENV, "JDYN_PLOTS_ENV", joinpath(@__DIR__, "plotsenv"))
@@ -351,6 +384,24 @@ const _PLOTS_ENV = get(ENV, "JDYN_PLOTS_ENV", joinpath(@__DIR__, "plotsenv"))
         @test read(joinpath(d, "kinds.png"), 4) == UInt8[0x89, 0x50, 0x4e, 0x47]
         @test String(read(joinpath(d, "kinds.pdf"), 4)) == "%PDF"
         @test startswith(read(joinpath(d, "kinds.eps"), String), "%!PS")
+        # the bars of a component are one series (one per bar made a decomposition over 200 quarters take a second), and the picture is that of single bars
+        ext = Base.get_extension(JDyn, :JDynPlotsExt)
+        bars = Figure("bars", "Bars", 1, 1, [Panel("b", [Curve(1:40, sin.(1:40); kind=:bar, label="u"), Curve(1:40, cos.(1:40); kind=:bar, label="v", hatch="////"),
+                                                         Curve(1:40, [i == 7 ? NaN : 0.0 for i in 1:40]; kind=:bar, label="nothing to draw")])])
+        @test length(ext._figure_plot(bars).series_list) == 3                       # u, v and the hatch of v
+        cells = Figure("cells", "Cells", 1, 1, [Panel("c", [Curve(1:9, fill(1.0, 9); kind=:cells, y2=[NaN; collect(0.1:0.1:0.8)])])])
+        @test length(ext._figure_plot(cells).series_list) == 1
+        P = Main.Plots
+        xs, ys = Float64[], Float64[]
+        one, many = Base.invokelatest(P.plot), Base.invokelatest(P.plot)
+        for i in 1:40
+            y = sin(i)
+            ext._box!(xs, ys, i - 0.5, i + 0.5, 0.0, y)
+            Base.invokelatest(P.plot!, many, P.Shape([i - 0.5, i + 0.5, i + 0.5, i - 0.5], [0.0, 0.0, y, y]); color="#2a78d6", linealpha=0, label="")
+        end
+        Base.invokelatest(P.plot!, one, xs, ys; seriestype=:shape, color="#2a78d6", linealpha=0, label="")
+        Base.invokelatest(P.savefig, one, joinpath(d, "one.png")); Base.invokelatest(P.savefig, many, joinpath(d, "many.png"))
+        @test read(joinpath(d, "one.png")) == read(joinpath(d, "many.png"))
         # real figures: IRFs and a shock decomposition
         m = build(replace(read(EX1, String), "var e, u = 0.009*0.009;" => "var e, u = 0;"); name="example1")
         r = plot_irfs(m; outdir=joinpath(d, "irf"), format=["png", "pdf"], backend=:plots)
