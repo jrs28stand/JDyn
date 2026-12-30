@@ -24,17 +24,23 @@ struct _FastMats
     Bo::Matrix{Float64}; Ao::Matrix{Float64}; Xo::Matrix{Float64}          # the others: X_o = -(Xo + Ao C') - (Bo + Ao T') X_s
     Bn::Matrix{Float64}; An::Matrix{Float64}; Xn::Matrix{Float64}          # their rows `need`
 end
+"The power of two next to `x` (1 for 0)."
+_size2(x::Float64) = x == 0 ? 1.0 : ldexp(1.0, clamp(exponent(x), -1000, 1000))
 function _FastMats(B::Matrix{Float64}, Af::Matrix{Float64}, X0::Matrix{Float64}, sc::Vector{Int}, oc::Vector{Int}, need::Vector{Int})
     no = length(oc)
     z = zeros(0, 0)
     full() = _FastMats(B, Af, X0, false, z, z, z, z, z, z, z, z, z)
     all(isfinite, B) && all(isfinite, Af) && all(isfinite, X0) || return full()
-    Q, R = qr(B[:, oc])
+    # Equations of very different size (1e-4 and 1e5 in one model): Q mixes them, and the small ones would keep the rounding errors of the large. Each is
+    # divided by its size, a power of two, which rounds nothing. `B`, `Af` and `X0` stay as they are for the whole system.
+    size_ = [_size2(max(maximum(abs, view(B, i, :); init=0.0), maximum(abs, view(Af, i, :); init=0.0))) for i in axes(B, 1)]
+    Br, Ar, Xr = B ./ size_, Af ./ size_, X0 ./ size_
+    Q, R = qr(Br[:, oc])
     # (the columns scaled to size 1: whether they are dependent does not hang on the variables' units)
     (no == 0 || _rcond(R ./ [(x = norm(view(R, :, j)); x == 0 ? 1.0 : x) for j in axes(R, 2)]') > 1e-12) || return full()
     U = UpperTriangular(R)
     part(M) = (Y = Q' * M; (Matrix(U \ Y[1:no, :]), Y[no+1:end, :]))
-    (Bo, Bs), (Ao, As), (Xo, Xs) = part(B[:, sc]), part(Af), part(X0)
+    (Bo, Bs), (Ao, As), (Xo, Xs) = part(Br[:, sc]), part(Ar), part(Xr)
     _FastMats(B, Af, X0, true, Bs, As, Xs, Bo, Ao, Xo, Bo[need, :], Ao[need, :], Xo[need, :])
 end
 
