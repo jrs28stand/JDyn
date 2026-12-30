@@ -1934,7 +1934,7 @@ function _dsge_likelihood_body(est::Estimation, theta::AbstractVector; bounds=(e
         dp = length(dlik)
     end
     all(isfinite, P) || return reject(50, 0.1, "initial state covariance is not finite")
-    first_period === nothing || o["lik_init"] == 3 || (P = P .+ first_period)            # (lik_init = 3: before the diffuse periods)
+    first_period === nothing || o["lik_init"] == 3 || (P = add_first_period(P, first_period, R, Q, o["lik_init"] in (2, 5) && o["Harvey_scale_factor"] != 0))     # (lik_init = 3: before the diffuse periods)
     di = di_all === nothing ? nothing : di_all[dp+1:end]
     nmm = max(est.no_more_missing - dp, 1)
     Ys = Y[:, dp+1:end]

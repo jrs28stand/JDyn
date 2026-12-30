@@ -138,3 +138,16 @@ function heteroskedastic_first_period(R::AbstractMatrix, Q::AbstractMatrix, Qvec
     V = R * D * R'
     (V .+ V') ./ 2
 end
+"""
+`P + V` with `V` from `heteroskedastic_first_period`. `guess`: `P` is not derived from the variances of the shocks (Harvey_scale_factor times the identity matrix, `lik_init`
+2 and 5). Where the first period's variances are smaller, `P + V` may then not be a covariance matrix (the ordinary shocks alone have more variance than `P`, or other
+covariances). In that case the part of `P` that is left to the state of period 0 is replaced by the nearest covariance matrix, and the first period's shocks are added to it.
+"""
+function add_first_period(P::AbstractMatrix, V::AbstractMatrix, R::AbstractMatrix, Q::AbstractMatrix, guess::Bool)
+    S = P .+ V
+    guess && eigmin(Symmetric(S)) < -1e-10 * maximum(abs, P) || return S
+    W = R * Q * R'
+    e = eigen(Symmetric(P .- W))
+    X = (e.vectors .* max.(e.values, 0.0)') * e.vectors' .+ W .+ V
+    (X .+ X') ./ 2
+end

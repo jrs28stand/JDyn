@@ -1554,7 +1554,7 @@ function _pkf_forward(ctx::_PKFContext, Y::AbstractMatrix, a::AbstractVector, P:
         # the likelihood's filter takes the initial covariance for that of the first prediction, unless the update of OccBin makes that prediction itself
         if t == 1 && !univariate && !isempty(ctx.qi) && (t < fpou || !use_updated)
             D1 = heteroskedastic_first_period(ctx.R0, ctx.Q, _Q1(ctx), replicate)
-            D1 === nothing || (P = P .+ D1)
+            D1 === nothing || (P = add_first_period(P, D1, ctx.R0, ctx.Q, lik_init == 2 && Harvey_scale_factor != 0))
         end
         P1[t] = P
         C, R, T = CC[t+1], RR[t+1], TT[t+1]
@@ -1720,7 +1720,7 @@ function _max_data_density(ctx::_PKFContext, P0::AbstractMatrix, data_index, fpo
         P = mt(mt(T, P), T; tb=true) .+ QQ
     elseif het
         D1 = heteroskedastic_first_period(R, ctx.Q, _Q1(ctx), replicate)
-        D1 === nothing || (P = P .+ D1)
+        D1 === nothing || (P = add_first_period(P, D1, R, ctx.Q, lik_init == 2 && harvey != 0))
     end
     oldK = fill(Inf, 0)
     notsteady = true
@@ -2082,7 +2082,7 @@ function occbin_smoother(ob::Occbin, Y::AbstractMatrix, Q::AbstractMatrix, H::Ab
     P_first = P_init                                              # (the piecewise smoother, and the linear one from a known state or diffuse, predict period 1 themselves)
     if Qvec !== nothing && !known0 && ldf === nothing
         D1 = heteroskedastic_first_period(R0, ctx.Q, Qvec, replicate)
-        D1 === nothing || (P_first = P_init .+ D1)
+        D1 === nothing || (P_first = add_first_period(P_init, D1, R0, ctx.Q, lik_init == 2))
     end
     la, la1, lP1, lv, lFi, lKi, lPnext = _tv_forward(ctx, Y, a_init, P_first, data_index, TTl, RRl, CCl; prediction=!known0, diffuse=ldf)
     lin_alpha, lin_eta, lin_alpha0, lin_V, lin_V0 = five(_univariate_backward(ctx, la1, lP1, lv, lFi, lKi, TTl, RRl, data_index, known0 ? a_init : T0 * a_init, P_init;

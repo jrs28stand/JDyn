@@ -186,6 +186,38 @@ end
     @test r.ll ≈ (l = exact30(p...; P1=P1).ll) rtol = 1e-9
     @test maximum(abs, permutedims(r.s.shocks) - x.shocks) < 1e-8
     @test HID in r.ids[1] && r.ids[2] == [HID]                                     # (the likelihood: lik-init-5-pstar-nunit too)
+    # shocks with more variance than lik_init=2 gives the first state (10), switched off in the first period: still a covariance matrix
+    big = ("var e; stderr 0.8;" => "var e; stderr 5;", "periods 1, 6:7; scales 6, 0.3" => "periods 1; scales 0.1", "periods 1, 9; values 2.5, 0.1" => "periods 9; values 0.1")
+    a, b = (run30(; lik_init=2, kalman_algo=k, edits=big) for k in (1, 2))
+    @test isfinite(a.ll) && a.ll ≈ b.ll && a.s.shocks ≈ b.s.shocks
+    G, Hs, Z, _, _, H, Y = parts30(a)
+    Q, Q1 = Diagonal([25.0, 1]), Diagonal([0.25, 1])
+    F = eigen(Symmetric(10.0 * I(6) - Hs * Q * Hs')); rest = F.vectors * Diagonal(max.(F.values, 0)) * F.vectors'
+    @test a.ll ≈ run30(; lik_init=2, edits=big, kalman_algo=2).ll && minimum(F.values) < -1
+    x = exact30(G, Hs, Z, Q, [t == 1 ? Q1 : t == 9 ? Diagonal([25.0, 0.01]) : Q for t in 1:14], H, Y; P1=Matrix(rest + Hs * Q * Hs'))
+    @test maximum(abs, permutedims(a.s.shocks) - x.shocks) < 1e-8
+    # lik_init=5 and smaller variances: finite, and the same with both filters
+    a, b = (run30(; lik_init=5, rho=1, kalman_algo=k, edits=("periods 1, 6:7; scales 6, 0.3" => "periods 1; scales 0.1", "values 2.5, 0.1" => "values 0.2, 0.1")) for k in (1, 2))
+    @test isfinite(a.ll) && a.ll ≈ b.ll && a.s.shocks ≈ b.s.shocks && maximum(abs, a.s.shocks[1, :]) < 1
+    # smaller variances in the first period: every start
+    small = ("periods 1, 6:7; scales 6, 0.3" => "periods 1, 6:7; scales 0.1, 0.3", "values 2.5, 0.1" => "values 0.2, 0.1")
+    sc, sd = Dict(1 => 0.1, 6 => 0.3, 7 => 0.3), Dict(1 => 0.2, 9 => 0.1)
+    for kw in ((;), (lik_init=2,), (lik_init=2, Harvey_scale_factor=0), (lik_init=4,))
+        r = run30(; kw..., edits=small)
+        G, Hs, Z, Q, Qs, H, Y = p = parts30(r; scales=sc, sds=sd)
+        x = length(kw) == 2 ? exact30(p...; P0=zeros(6, 6)) : isempty(kw) ? exact30(p...; P0=lyap30(G, Hs * Q * Hs')) :
+            exact30(p...; P1=kw.lik_init == 2 ? Matrix(10.0 * I(6)) : JDyn.JDynCore._kalman_steady_state(G, Hs, Q, r.s.obs_index, H))
+        @test r.ll ≈ x.ll rtol = 1e-9
+        @test off30(r, x) < 1e-8
+    end
+    later = ("periods 1, 6:7; scales 6, 0.3" => "periods 6:7; scales 0.3", "periods 1, 9; values 2.5, 0.1" => "periods 9; values 0.1")
+    P0 = Matrix(Diagonal([1e14, 0.64, 0, 0, 0, 0]))
+    for k in (3, 4)
+        r, r0 = (run30(; kalman_algo=k, diffuse_filter=true, rho=1, edits=e) for e in (small, later))
+        x, x0 = exact30(parts30(r; scales=sc, sds=sd)...; P0=P0), exact30(parts30(r0; scales=Dict(6 => 0.3, 7 => 0.3), sds=Dict(9 => 0.1))...; P0=P0)
+        @test r.ll - r0.ll ≈ x.ll - x0.ll atol = 1e-7
+        @test off30(r, x) < 1e-7
+    end
     # State_uncertainty and Variance, and that of the state of period 0: the first period alone, so that one regression gives them
     for algo in (1, 2)
         r = run30(; data=data30()[1:1, :], kalman_algo=algo, smoother=(smoothed_state_uncertainty=true, filter_covariance=true))
