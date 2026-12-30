@@ -189,7 +189,8 @@ says so); use the statement's option. The spreadsheet is written with XLSX.jl, w
 
 **Colours.** `options_.palette = 'okabe_ito';` (or `dynare(file; palette="okabe_ito")`) chooses the colours of the figures that tell shocks, groups or variables apart,
 the statement's `colormap` those of one figure; `options_.palettes.<name>` holds lists of your own and `options_.palette_pins.<shock>` a fixed colour. A shock
-has the same colour in every figure, and too few colours never stop a run: [docs/PALETTES.md](docs/PALETTES.md).
+has the same colour in every figure, and too few colours never stop a run. Without a choice the shock decomposition figures of a `.mod` file have Dynare's colours, as in
+pydyn: [docs/PALETTES.md](docs/PALETTES.md).
 
 MATLAB graphics in scripts, helper functions and the MATLAB lines of `.mod` files (`figure`, `subplot`, `tiledlayout`/`nexttile`,
 `plot` with LineSpec strings and `LineWidth`/`Color`/`LineStyle`/`Marker`/`DisplayName` pairs, `bar`, `area`, `scatter`, `stairs`,
@@ -2442,6 +2443,22 @@ Where Dynare 7.2 has what looks like a bug, JDyn gives the corrected result by d
 - **Dynare 7.2** (estimation/slice_sampler.m, rotated_slice_sampler.m, get_init_state_prior.m): with `draw_init_state_with_rotated_slice` and loglinear the directions, the steps and the density of the initial states are those of their logarithms, but the slice moves the levels: the states are drawn from another distribution.
 - **JDyn by default**: moves the logarithms.
 - **Evidence**: test/test_rulings_29dec_b.jl: the draws have the mean and variance of the smoothed logarithms, which are exact in this model. Jacob's ruling, 29 December 2026.
+- **Switch**: `replicate_dynare_bugs=true` reproduces Dynare; `false` (the default) corrects it.
+
+<a id="dynare-bug-heteroskedastic-first-period"></a>
+### `heteroskedastic-first-period`: heteroskedastic_shocks in the first period of the sample: the changed variances do not reach the first prediction
+
+- **Dynare 7.2** (estimation/dsge_likelihood.m (`Pstar`), kalman/DsgeSmoother.m; kalman/likelihood/kalman_filter.m reads `Qvec(:,:,t+1)` only): the covariance matrix of the first prediction is made with the ordinary variances of the shocks. Changed ones for the first period are ignored by the likelihood; the smoother uses them for the shocks of that period only, which can then be impossible (a shock of 679 where the variable it moves is 5.7).
+- **JDyn by default**: adds R (Q1 - Q) R' to that covariance matrix, in the likelihood and in the smoother. Without a change in the first period nothing differs. The smoother with diffuse periods, OccBin's piecewise smoother, OccBin's likelihood with first_period_occbin_update = 1 (the default) and the nonlinear filters were right already.
+- **Evidence**: test/test_rulings_30dec.jl: the joint normal distribution of the states, the shocks and the data, for the likelihood and the smoothed and updated values; Octave's numbers with replicate_dynare_bugs. Jacob's ruling, 30 December 2026.
+- **Switch**: `replicate_dynare_bugs=true` reproduces Dynare; `false` (the default) corrects it.
+
+<a id="dynare-bug-redux-filter-initial-state"></a>
+### `redux-filter-initial-state`: smoother_redux forgets the initial state in the first period
+
+- **Dynare 7.2** (kalman/missing_DiffuseKalmanSmootherH1_Z.m, lines 98, 326 and 384; missing_DiffuseKalmanSmootherH3_Z.m, lines 527 and 661): with smoother_redux and an initial state (filter_initial_state, or estimated initial states), the variables that depend on lagged states only are wrong in the first period. The state of period 0 from which they are computed leaves out the initial value (updated values), or has the prediction for period 1 in its place (smoothed values).
+- **JDyn by default**: uses the initial value: the results are those without smoother_redux.
+- **Evidence**: test/test_rulings_30dec.jl: Octave's numbers without smoother_redux; Octave's numbers with it under replicate_dynare_bugs. Jacob's ruling, 30 December 2026.
 - **Switch**: `replicate_dynare_bugs=true` reproduces Dynare; `false` (the default) corrects it.
 
 ### Where Dynare 7.2 stops and JDyn runs

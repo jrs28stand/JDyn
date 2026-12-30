@@ -254,3 +254,27 @@ end
     sd, _ = ids30(() -> JDyn.smooth(md, data30(); estimation=estd, theta=estd.x0, replicate_dynare_bugs=true))
     @test sd.shocks ≈ s.shocks && maximum(abs, sd.occbin.smoother.linear_shocks[1, :] - x.shocks[:, 1]) > 100
 end
+
+@testset "online sampler: too few effective particles" begin
+    RC30, P = JDyn.JDynCore, joinpath(@__DIR__, "ref_smc", "online_l1")
+    function run_(N; replicate=false, nobs=8, second=0)
+        d = mktempdir(); foreach(f -> cp(joinpath(P, f), joinpath(d, f)), ("l1.mod", "dat.csv"))
+        l = Test.TestLogger(min_level=Logging.Warn)
+        r = with_logger(l) do
+            m = JDyn.load(joinpath(d, "l1.mod"))
+            replicate && (m.matlab_options["replicate_dynare_bugs"] = true)
+            JDyn.sample_smc(JDyn.Estimation(m; smoother=false, forecast=0, nobs=nobs); seed=2, sampler_options="'particles',$N,'second_resampling',$second")
+        end
+        r, [string(x.message) for x in l.logs if x.group == :online_particles]
+    end
+    r, w = run_(200)
+    @test length(w) == 1 && size(r.particles, 1) == 200                          # once, though five periods are concerned, and the run goes on
+    k = match(r"in period (\d+) .* particles is ([\d.]+), for (\d+) estimated parameters", w[1])
+    @test k !== nothing && k[1] == "2" && parse(Float64, k[2]) <= 4 && k[3] == "4" && occursin("docs/ONLINE.md", w[1])
+    @test length(run_(40; second=1, nobs=2)[2]) == 1                                    # the weights before the resampling, which makes them equal
+    @test isempty(run_(200; replicate=true)[2])
+    @test isempty(run_(200; nobs=1)[2])
+    # 1/sum(w^2): n equal weights count n, and exactly as many as there are parameters is too few
+    say(w, n) = with_logger(() -> RC30._online_few_particles(w, n, 1), NullLogger())
+    @test !say(fill(0.2, 5), 4) && say(fill(0.25, 4), 4) && say([0.7, 0.3, 0, 0, 0, 0], 2) && !say([0.5, 0.25, 0.25], 2)
+end

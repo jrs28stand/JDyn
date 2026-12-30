@@ -584,16 +584,16 @@ function _psd_screen(z1, labels)
     order = sortperm([isnan(x) ? -Inf : -x for x in size_]; alg=MergeSort)
     vcat(z1[order[1:16], :], sum(z1[order[17:end], :]; dims=1), z1[end-1:end, :]), vcat(labels[order[1:16]], ["Others", labels[end]])
 end
-"graph_decomp_detail.m: one panel per component, the component and the rest as stacked bars around the smoothed series, three columns and at most `max_nrows` rows."
-function _detail_figures(d::DecompositionPlotData, m; fig_name="", max_nrows::Int=6, scheme::Palettes.Scheme=palette_scheme(m))
-    base = decomposition_figures(d, m; fig_name=fig_name, scheme=scheme)
+"graph_decomp_detail.m: one panel per component, the component and the rest as stacked bars around the smoothed series, three columns and at most `max_nrows` rows. Without a chosen colour the two greys of Dynare's figure."
+function _detail_figures(d::DecompositionPlotData, m; fig_name="", max_nrows::Int=6, scheme::Palettes.Scheme=palette_scheme(m), dynare::Bool=false)
+    base = decomposition_figures(d, m; fig_name=fig_name, scheme=scheme, dynare=dynare)
     own = Palettes.changed(scheme)                             # each component in its own colour
     out = Figure[]
     for (p, f) in zip(d.panels, base)
         n = length(p.labels)
         rows = min(cld(n, 3), max_nrows)
         nf = cld(cld(n, 3), rows)
-        look = own ? decomposition_looks(d, p.labels, scheme) : fill(("#262626", ""), n)
+        look = own ? decomposition_looks(d, p.labels, scheme; dynare=dynare) : fill(("#262626", ""), n)
         for jf in 1:nf
             panels = Panel[]
             for i in 1+3rows*(jf-1):min(3rows * jf, n)
@@ -698,8 +698,8 @@ function _decomposition_output!(ws, kind, st)
     scheme = palette_scheme(ws; colormap=_getpath(O, p * "colormap", nothing))
     nm = strip(fig_name)
     fl = D.realtime in (1, 3) && D.vintage != 0 ? Int(_getpath(O, "shock_decomp.forecast", 0.0)) : 0
-    figs = flag("detail_plot") ? _detail_figures(d, ws.model; fig_name=nm, max_nrows=Int(_getpath(O, p * "max_nrows", 6.0)), scheme=scheme) :
-           decomposition_figures(d, ws.model; fig_name=nm, forecast_length=fl > 0 && isempty(D.type) ? fl : nothing, scheme=scheme)
+    figs = flag("detail_plot") ? _detail_figures(d, ws.model; fig_name=nm, max_nrows=Int(_getpath(O, p * "max_nrows", 6.0)), scheme=scheme, dynare=true) :
+           decomposition_figures(d, ws.model; fig_name=nm, forecast_length=fl > 0 && isempty(D.type) ? fl : nothing, scheme=scheme, dynare=true)
     _emit_figures!(ws, figs; nograph=false, nodisplay=flag("nodisplay") || _optb(ws, "nodisplay", false))
     nothing
 end

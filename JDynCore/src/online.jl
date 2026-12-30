@@ -237,6 +237,19 @@ const _COLLAPSED = "the particles have collapsed to (almost) one point. Use more
 _online_collapsed(sigma, first_sd::Vector{Float64}, t::Int) =
     all(k -> sqrt(sigma[k, k]) > 1e-6 * first_sd[k], eachindex(first_sd)) || throw(EstimationError("online: in period $t " * _COLLAPSED))
 
+"""
+Warns, and returns whether it did, where the weights of period `t` leave no more particles that count, 1/sum(w^2), than there are parameters: the covariance matrix of
+the next parameter step then rests on too few points. The run goes on.
+"""
+function _online_few_particles(weights::Vector{Float64}, npar::Int, t::Int)
+    e = neff(weights)
+    e > npar && return false
+    @warn "online: in period $t a few particles have nearly all the weight: the effective number of particles is $(round(e; sigdigits=2)), for $npar estimated parameters " *
+          "($(length(weights)) particles). The run goes on, but the posterior that it reports can be much too narrow and off-centre, and later periods can be affected too (this " *
+          "is said once). More particles help (posterior_sampler_options), or another sampler: docs/ONLINE.md, \"When the particles collapse\"." _group = :online_particles
+    true
+end
+
 function _online_run!(s::OnlineSolver, Y::Matrix{Float64}, X::Matrix{Float64}, Xp::Union{Nothing,Matrix{Float64}}, xparam::Matrix{Float64},
                       weights::Vector{Float64}, r, delta::Float64, tries::Int, second::Bool, threshold::Float64, q::Int, names, verbose::Bool)
     npar, N = size(xparam)
@@ -252,7 +265,7 @@ function _online_run!(s::OnlineSolver, Y::Matrix{Float64}, X::Matrix{Float64}, X
     mean_t, med_t, std_t, lo_t, up_t = (zeros(npar, T) for _ in 1:5)
     history = Matrix{Float64}[]
     chol_sigma, first_sd = zeros(npar, npar), zeros(npar)
-    update, frozen = true, 0
+    update, frozen, warned = true, 0, rep                                  # (warned: about too few effective particles; not with Dynare's bugs reproduced)
     noshock = zeros(q)
     tau, wt = zeros(N), zeros(N)
     param = xparam
@@ -321,6 +334,7 @@ function _online_run!(s::OnlineSolver, Y::Matrix{Float64}, X::Matrix{Float64}, X
         (total > 0 && isfinite(total)) ||
             throw(EstimationError("online: the weights of period $t are all zero (or not finite): no particle is compatible with the observation. Use more particles or larger measurement errors."))
         weights = wt ./ total
+        warned = warned || _online_few_particles(weights, npar, t)         # (before `second_resampling` makes them equal)
         # Liu and West compute the variance of the kernel anew in every period; Dynare stops once neff is below threshold * periods
         if update && t < T && neff(weights) < threshold * T && dynare_bug("online-resampling-threshold", rep)
             update, frozen = false, t

@@ -82,6 +82,8 @@ These work as lines `options_.occbin.x = ...;` in the .mod file and as `occbin=D
 | `plot_irf.*` with `occbin.plot_irfs`, `occbin.plot_regimes`, `occbin.make_chart`; `write_regimes.*` | Charts, and the spreadsheet of `occbin_write_regimes` |
 
 - **`heteroskedastic_filter`** works in the likelihood and in the smoother. Before, JDyn ignored it with OccBin without a word: results of such runs change.
+  Changed variances in the first period are used by the piecewise filter and smoother, in Dynare too, as long as `first_period_occbin_update` is 1 (the default). Where the filter
+  starts with linear periods, and in the linear smoother that runs first, Dynare ignores them (bug `heteroskedastic-first-period`); JDyn does not.
 - **The smoother** takes `observation_trends`, `filter_step_ahead`, `filter_covariance`, `smoothed_state_uncertainty`, `smoother_redux` and the diffuse filter.
   The variances of forecasts two and more periods ahead use each period's expected regime; Dynare takes the shocks' effects from the first of them (bug
   `occbin-k-step-variance-regimes`). With `heteroskedastic_filter` the shock variances of period t+1 hold for the whole horizon of a forecast made in t, as in Dynare: later changes of

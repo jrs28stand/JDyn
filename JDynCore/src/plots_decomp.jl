@@ -4,20 +4,25 @@
 const _PARAMETER_SET_NAMES = Dict("calibration" => "Calibration", "prior_mode" => "Prior Mode", "prior_mean" => "Prior Mean",
     "posterior_mode" => "Posterior Mode", "posterior_mean" => "Posterior Mean", "posterior_median" => "Posterior Median", "mle_mode" => "MLE Mode")
 """
-    decomposition_looks(d, labels, scheme) -> Vector of ("#rrggbb", hatch)
+    decomposition_looks(d, labels, scheme; dynare=false) -> Vector of ("#rrggbb", hatch)
 
 The components of a decomposition figure (src/palettes.jl): the colour of a shock, group or variable is that of its place among all of them (`d.universe`). The last
 component (the initial values, or all shocks in their decomposition) and the "Others" of a screened figure are grey when a list is chosen or there are more components
 than the eight colours that JDyn starts with.
+
+`dynare`: a figure of a statement of the .mod file. Where no list is chosen it has Dynare's colours, as in pydyn: the k-th component the k-th of `Palettes.TAB20`, the
+initial values included; with more than 20 components or in a screened figure further colours, hatched from the 21st on, the last component and "Others" grey, and two
+colours in place of the greys of the list.
 """
-function decomposition_looks(d::DecompositionPlotData, labels::Vector{String}, scheme::Palettes.Scheme)
+function decomposition_looks(d::DecompositionPlotData, labels::Vector{String}, scheme::Palettes.Scheme; dynare::Bool=false)
     n = length(labels)
     keys_ = String[get(d.entities, l, l) for l in labels]
     keys_[n] = labels[n]
     own = String[keys_[i] for i in 1:n-1 if labels[i] != "Others"]
     universe = unique(vcat(d.universe, own))
-    grey = scheme.palette !== nothing || "Others" in labels || length(universe) >= length(_palette)
-    got = Palettes.assign(scheme, grey ? universe : vcat(universe, labels[n]); shown=own, neutral=grey)
+    grey = scheme.palette !== nothing || "Others" in labels || length(universe) >= (dynare ? length(Palettes.TAB20) : length(_palette))
+    look = dynare ? (base=grey ? Palettes.tab20_without_greys() : Palettes.TAB20, hatch_from=length(Palettes.TAB20)) : (;)
+    got = Palettes.assign(scheme, grey ? universe : vcat(universe, labels[n]); shown=own, neutral=grey, look...)
     map(1:n) do i
         l = labels[i]
         haskey(scheme.pins, l) && return (Palettes.hex(scheme.pins[l]), "")
@@ -29,14 +34,15 @@ function decomposition_looks(d::DecompositionPlotData, labels::Vector{String}, s
 end
 
 """
-    decomposition_figures(d::DecompositionPlotData, m; fig_name="", forecast_length=nothing, scheme=palette_scheme(m)) -> Vector{Figure}
+    decomposition_figures(d::DecompositionPlotData, m; fig_name="", forecast_length=nothing, scheme=palette_scheme(m), dynare=false) -> Vector{Figure}
 
 One `Figure` per plotted variable of `d` (those skipped by Dynare's 1e-6 rule are absent). Panel curves: one `:bar` curve per component (x = the period, bars centred on it), the smoothed series as a `:line` named "smoothed", a `:vline` at the forecast start when `forecast_length`
 is given. Names follow Dynare: `<fname>_shock_decomposition_<var>[_<type>]<fig_name>_<parameter set>` (`_initval_decomposition_` for initial
 conditions), window title `Historical shock decomposition<fig_name>[ type]: <var> (<Parameter set>).` The steady-state line / axis labels
-(`steadystate`) are not drawn; the value is in `d.steady_state`. `scheme`: the colours (docs/PALETTES.md).
+(`steadystate`) are not drawn; the value is in `d.steady_state`. `scheme`, `dynare`: the colours (docs/PALETTES.md, `decomposition_looks`).
 """
-function decomposition_figures(d::DecompositionPlotData, m; fig_name::AbstractString="", forecast_length=nothing, scheme::Palettes.Scheme=palette_scheme(m))
+function decomposition_figures(d::DecompositionPlotData, m; fig_name::AbstractString="", forecast_length=nothing, scheme::Palettes.Scheme=palette_scheme(m),
+                               dynare::Bool=false)
     is_icd = d.kind == "initial_conditions" || startswith(d.title, "Initial condition")
     pre = is_icd ? "Initial condition decomposition" : (startswith(d.title, "Shock decomposition") ? "Shock decomposition" : "Historical shock decomposition")
     rest = replace(d.title, r"^(Historical shock decomposition|Initial condition decomposition|Shock decomposition)" => "")
@@ -49,7 +55,7 @@ function decomposition_figures(d::DecompositionPlotData, m; fig_name::AbstractSt
     for p in d.panels
         T = length(p.periods)
         x = Float64.(p.periods)                       # bars centred on the period, as Dynare's fill() spans [x(i), x(i+1)] + 1/2
-        cols = decomposition_looks(d, p.labels, scheme)
+        cols = decomposition_looks(d, p.labels, scheme; dynare=dynare)
         curves = Curve[Curve(x, p.contributions[i, :]; kind=:bar, color=cols[i][1], hatch=cols[i][2], label=p.labels[i]) for i in eachindex(p.labels)]
         push!(curves, Curve(x, p.total; kind=:line, color="#000000", label="smoothed"))
         forecast_length === nothing || push!(curves, Curve([x[1] + (T - forecast_length + 0.5) * (T > 1 ? x[2] - x[1] : 1.0)]; kind=:vline, color="#d62a2a"))

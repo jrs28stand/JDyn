@@ -23,6 +23,9 @@ const RGB = NTuple{3,Float64}
 const PYDYN = ["#2a78d6", "#eb6834", "#1baf7a", "#eda100", "#e87ba4", "#008300", "#6250d6", "#e34948"]
 "The first colours of JDyn's figures when no list is chosen; more: `calm_colours`."
 const DEFAULT = ["#2a78d6", "#eb6834", "#3a9d5d", "#8a5cc2", "#c9a227", "#2b2b29", "#d6477c", "#5fb3b3"]
+"The twenty colours that Dynare's fill(x, y, k) has in the shock decomposition figures of a .mod file (matplotlib's `tab20`, as in pydyn); more: `calm_colours`."
+const TAB20 = ["#1f77b4", "#aec7e8", "#ff7f0e", "#ffbb78", "#2ca02c", "#98df8a", "#d62728", "#ff9896", "#9467bd", "#c5b0d5",
+               "#8c564b", "#c49c94", "#e377c2", "#f7b6d2", "#7f7f7f", "#c7c7c7", "#bcbd22", "#dbdb8d", "#17becf", "#9edae5"]
 "Neutral fills of the decomposition figures: the last component (initial values, or all shocks in their decomposition), \"Others\" and the rest in a detail figure."
 const NEUTRAL = (initial="#a3a29d", others="#d5d4cf", residual="#c4c3be")
 const HATCHES = ["////", "....", "xxxx", "\\\\\\\\", "++", "oo"]
@@ -193,6 +196,8 @@ function calm_colours(n::Integer, taken=())
 end
 "`n` distinct colours that start with the list `first`."
 series_colours(n::Integer, first) = (f = RGB[to_rgb(c) for c in first]; vcat(f[1:min(n, end)], calm_colours(n - length(f), f)))
+"`TAB20` with two other colours in place of its greys, for the figures in which grey stands for the initial values and \"Others\"."
+tab20_without_greys() = (c = RGB[to_rgb(x) for x in TAB20]; grey = _greyish.(c); c[grey] = calm_colours(count(grey), c); c)
 "The k-th colour of a figure whose lines have none of their own, as `#rrggbb`: the default list, which goes on."
 function series_colour(k::Integer)
     k <= length(DEFAULT) && return DEFAULT[k]
