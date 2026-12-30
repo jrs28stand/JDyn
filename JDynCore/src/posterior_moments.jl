@@ -502,8 +502,12 @@ Base.show(io::IO, r::PosteriorSmootherStatistics) = print(io, "PosteriorSmoother
 
 # out[d, t, j] = A[d][t, cols[j]], written in the order of the memory
 function _stack_draws!(out::Array{Float64,3}, A::Vector{Matrix{Float64}}, cols)
-    @inbounds for (jj, j) in enumerate(cols), t in axes(out, 2), d in eachindex(A)
-        out[d, t, jj] = A[d][t, j]
+    T = size(out, 2)
+    @inbounds for (jj, j) in enumerate(cols), t0 in 1:8:T, d in eachindex(A)       # eight periods share a cache line
+        a = A[d]
+        for t in t0:min(t0 + 7, T)
+            out[d, t, jj] = a[t, j]
+        end
     end
     out
 end
