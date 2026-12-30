@@ -177,7 +177,7 @@ function _engine_lcp!(w::Matrix{Float64}, h::ObcHO, Q::Matrix{Float64})
         left = Int[]
         for (j, r) in enumerate(need)
             good = okv[j]
-            if good && N > T && minimum(view(Qn, T+1:N, j) .+ h.Mb * view(Y, :, j)) < -tol
+            if good && N > T && minimum(view(Qn, T+1:N, j) .+ h.Mb * view(Y, :, j)) < -tol * _lcp_scale(view(Qn, :, j))
                 good = false
             end
             if good

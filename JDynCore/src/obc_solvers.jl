@@ -15,18 +15,29 @@
 # neighbouring complementary bases to a solution of locally smallest norm (see docs/OBC_PROGRESS.md for why).
 
 """
-    obc_verify(M, q, y; tol=1e-10) -> (ok, max_violation)
+    obc_verify(M, q, y; tol=1e-10, scale=1.0) -> (ok, max_violation)
 
 The verification step every OBC solver runs before it reports `:ok`: `y >= -tol`, `q + M y >= -tol` and
 `|y .* (q + M y)| <= tol`. `max_violation` is the largest of the three violations (0 when all hold exactly).
+`scale`: the test of the problem divided by it (`y / scale` solves the problem with `q / scale`).
 """
-function obc_verify(M::AbstractMatrix, q::AbstractVector, y::AbstractVector; tol::Real=1e-10)
+function obc_verify(M::AbstractMatrix, q::AbstractVector, y::AbstractVector; tol::Real=1e-10, scale::Real=1.0)
     g = q .+ M * y
     v = 0.0
     for i in eachindex(y)
-        v = max(v, -y[i], -g[i], abs(y[i] * g[i]))
+        v = max(v, -y[i] / scale, -g[i] / scale, abs((y[i] / scale) * (g[i] / scale)))
     end
     (all(isfinite, y) && v <= tol, v)
+end
+
+"""
+The size of a complementarity problem: `max(1, max|q|)`, `q` its gaps without wedges. The active-set iteration and the checks of its answer hold their tolerance relative to it:
+rounding errors grow with the gaps, and an absolute 1e-10 left solvable problems open where the constraint is in units of 1e4 (a model in levels).
+"""
+@inline function _lcp_scale(q::AbstractVector)
+    s = 1.0
+    @inbounds for x in q; s = max(s, abs(x)); end
+    isfinite(s) ? s : 1.0
 end
 
 # ---------------------------------------------------------------------- Lemke's algorithm
@@ -214,13 +225,15 @@ end
 The fast path shared by all methods (contract section 5, added 2026-11-24): guess-and-verify on the binding set, as
 OccBin does on regimes. Start from the periods with `q < 0`, solve the square system on the set, drop negative
 wedges, add periods whose gap is negative; repeat until nothing changes (verified with `obc_verify`), a set repeats or
-`maxit` is reached (`:not_converged`: the caller then runs the method's own solver). No guarantee of success; when
-the problem has several solutions, the one found need not be the method's (e.g. not the smallest in norm).
+`maxit` is reached (`:not_converged`: the caller then runs the method's own solver). `tol` is relative to
+`max(1, max|q|)` (`_lcp_scale`). No guarantee of success; when the problem has several solutions, the one found need not be the method's (e.g. not the smallest in norm).
 """
 function solve_active_set(M::AbstractMatrix, q::AbstractVector; tol::Real=1e-10, maxit::Integer=60, kw...)
     n = length(q)
     all(>=(0), q) && return (zeros(n), :ok, (pivots=0, iterations=0, solver=:none, max_violation=0.0, message="q >= 0: constraints slack"))
-    S = q .< -tol
+    size_ = _lcp_scale(q)
+    tolq = tol * size_
+    S = q .< -tolq
     scale = maximum(abs, M)
     seen = Set{BitVector}()
     for it in 1:maxit
@@ -230,10 +243,10 @@ function solve_active_set(M::AbstractMatrix, q::AbstractVector; tol::Real=1e-10,
         y = _complementary_solution(M, q, alpha; scale=scale)
         y === nothing && break
         g = q .+ M * y
-        drop = S .& (y .< -tol)
-        add = .!S .& (g .< -tol)
+        drop = S .& (y .< -tolq)
+        add = .!S .& (g .< -tolq)
         if !any(drop) && !any(add)
-            ok, v = obc_verify(M, q, y; tol=tol)
+            ok, v = obc_verify(M, q, y; tol=tol, scale=size_)
             return (y, ok ? :ok : :not_converged, (pivots=it, iterations=it, solver=:active_set, max_violation=v, message=ok ? "" : "active set failed verification"))
         end
         S = (S .& .!drop) .| add

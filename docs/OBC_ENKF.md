@@ -138,16 +138,16 @@ the modes at most 11%, like the piecewise Kalman and inversion filters).
 ## Speed
 
 Since 30 December 2026 a likelihood evaluation runs on the numbers it needs only (`JDynCore/src/obc_lean.jl`; default mode, news method, orders 1 and 2, `update = sqrt`,
-`density = gaussian`, no `clip`, `rotation`, `unbiased` or cubature; everything else, the smoother and the Octave mode run the general code). Method, draws and tolerances are the
-same, and the log likelihood differs by about 1e-14 of its size. The filtered means are computed when they are read, by the general code. `JDyn.JDynCore._SF_LEAN[] = false` switches it off.
+`density = gaussian`, no `clip`, `rotation`, `unbiased` or cubature; everything else and the Octave mode run the general code). Method, draws and tolerances are the
+same, and the log likelihood differs by about 1e-14 of its size. The filtered means are computed when they are read. `JDyn.JDynCore._SF_LEAN[] = false` switches it off.
 Milliseconds of processor time per likelihood, 400 members, one thread, on `bench/filters` (Smets-Wouters with the bound and a financial block: 39 variables, 16 states, 10 shocks,
 10 series, 110 quarters, the bound binding in 33% of them):
 
-| | before | now | pydyn |
+|  | before | now | pydyn |
 |---|---|---|---|
-| order 1, `regime` | 470 | 53 | 38 |
-| order 1, `lcp` | 196 | 66 | 37 |
-| order 2, `regime` | 1,030 | 144 | 171 |
+| ensemble, order 1, `regime` | 53.9 | 30.6 | 36.3 |
+| ensemble, order 1, `lcp` | 49.3 | 26.6 | 32.7 |
+| ensemble, order 2, `regime` | 178 | 142 | 167 |
 
 The figures before that. Seconds per likelihood with 400 members, one thread, same machine (2 cores):
 
