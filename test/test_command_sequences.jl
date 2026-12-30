@@ -23,7 +23,19 @@ function sq_probe(i)
     end
     String(take!(io))
 end
-sq_text(name) = replace(read(joinpath(SQDIR, name * ".mod"), String), r"// PROBE (\d+)\n" => s -> sq_probe(parse(Int, match(r"\d+", s).match)))
+# `// OCCPROBE i`: the same for options_.occbin, with the last simulation
+const SQ_OCC = split("occbin.simul.periods occbin.simul.maxit occbin.simul.check_ahead_periods occbin.simul.curb_retrench occbin.simul.exo_pos occbin.simul.SHOCKS occbin.likelihood.periods occbin.smoother.periods occbin.smoother.status occbin.likelihood.status occbin.likelihood.inversion_filter occbin.likelihood.maxit occbin.smoother.debug order nobs first_obs noprint qz_criterium occbin.simul.waitbar occbin.simul.max_check_ahead_periods filter_step_ahead smoother lik_init occbin.smoother.maxit occbin.simul.piecewise_only")
+function sq_occprobe(i)
+    io = IOBuffer()
+    for f in SQ_OCC
+        g = replace(f, "." => "__")
+        println(io, "try; oo_.p$i.$g=options_.$f; catch; oo_.p$i.$g='none'; end;")
+    end
+    println(io, "oo_.p$i.h_zz=double(isfield(options_.occbin,'zz')); oo_.p$i.h_yy=double(isfield(options_.occbin.simul,'yy'));")
+    println(io, "if isfield(oo_,'occbin') && isfield(oo_.occbin,'simul') && isfield(oo_.occbin.simul,'piecewise'); oo_.p$i.path=oo_.occbin.simul.piecewise(:,1); oo_.p$i.n=numel(oo_.occbin.simul.regime_history); end;")
+    String(take!(io))
+end
+sq_text(name) = replace(read(joinpath(SQDIR, name * ".mod"), String), r"// (OCC)?PROBE (\d+)\n" => s -> (i = parse(Int, match(r"\d+", s).match); startswith(s, "// OCC") ? sq_occprobe(i) : sq_probe(i)))
 
 sq_num(x) = x == "NaN" ? NaN : x == "Inf" ? Inf : x == "-Inf" ? -Inf : x
 sq_num(x::Real) = Float64(x)
