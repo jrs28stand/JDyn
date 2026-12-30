@@ -172,6 +172,7 @@ const _VEC_INT_OPTIONS = Set(["bandpass.passband", "nobs", "first_obs", "conditi
                               "filter_step_ahead", "convergence.geweke.taper_steps", "ms.equations", "occbin.write_regimes.periods", "additional_optimizer_steps",
                               "filter.particle.diagnostics.graph_periods", "write_regimes.periods"])
 function _option_value(name, v)
+    v isa AbstractVector && length(v) == 1 && v[1] isa Real && return _option_value(name, v[1])          # nobs=40: a number, as MATLAB has it
     v isa AbstractVector && length(v) > 1 || return _mval(v)
     all(x -> x isa AbstractString, v) && return _cellcol(v)
     name in _VEC_INT_OPTIONS ? _col(v) : _mval(v)
