@@ -949,6 +949,8 @@ function Base.getproperty(r::EnKFResult, name::Symbol)
     elseif (name === :predicted || name === :filtered) && getfield(r, :later) !== nothing
         full = getfield(r, :later)()::EnKFResult
         setfield!(r, :predicted, getfield(full, :predicted)); setfield!(r, :filtered, getfield(full, :filtered)); setfield!(r, :later, nothing)
+    elseif name === :store && getfield(r, :store) isa _LeanStore
+        return _lean_store(getfield(r, :store))
     end
     getfield(r, name)
 end
@@ -995,7 +997,13 @@ function enkf_filter(trans::_SFTransition, Y::AbstractMatrix, H::AbstractMatrix,
     nc = sf_binding_count(trans)
     lik = zeros(T)
     share = zeros(T, nc)
-    if !means && !store && path === nothing && isempty(injected) && _sf_lean(trans, s, N)
+    if path === nothing && isempty(injected) && _sf_lean(trans, s, N)
+        if means || store
+            res = EnKFResult(0.0, lik, Matrix{Float64}(undef, T, dim), Matrix{Float64}(undef, T, dim), 0, Tuple{Int,Int}[], Inf, Int[], 0.0, nothing, "", nothing, trans, Float64[], Y,
+                             nothing, nothing, nothing)
+            _sf_lean_filter!(res, trans, X, Y, H, rootQ, s, draws, rows, max_failed, share, Float64(singular_tol), true, store)
+            return _enkf_finish!(res, presample, nc > 0 ? share : nothing)
+        end
         again() = enkf_filter(trans, Y, H, Sigma_e, s; draws=draws, presample=presample, obs_rows=obs_rows, singular_tol=singular_tol)
         res = EnKFResult(0.0, lik, nothing, nothing, 0, Tuple{Int,Int}[], Inf, Int[], 0.0, nothing, "", nothing, trans, Float64[], Y, nothing, nothing, again)
         _sf_lean_filter!(res, trans, X, Y, H, rootQ, s, draws, rows, max_failed, share, Float64(singular_tol))
@@ -1173,6 +1181,15 @@ Ensemble Rauch-Tung-Striebel pass on the stored ensembles of `enkf_filter(store 
 period, dim x N), smoothed shocks (per period, n_exo x N) and the smoothed period-0 ensemble.
 """
 function enkf_smoother(res::EnKFResult; rcond::Real=1e-9)
+    kept = getfield(res, :store)
+    if kept isa _LeanStore
+        T, dim = length(kept.post), kept.dim
+        Xs, Us, X0 = Vector{Matrix{Float64}}(undef, T), Vector{Matrix{Float64}}(undef, T), Ref(zeros(0, 0))
+        done = _lean_smooth(kept, collect(1:dim), dim - res.transition.h.n; rcond=Float64(rcond)) do t, X, U
+            t == 0 ? (X0[] = permutedims(X)) : (Xs[t] = permutedims(X); Us[t] = permutedims(U))
+        end
+        done === nothing || return Xs, Us, X0[]
+    end
     st = res.store
     st === nothing && throw(ArgumentError("enkf_smoother needs enkf_filter(store = true)"))
     post, prior, shocks = st.post, st.prior, st.shocks

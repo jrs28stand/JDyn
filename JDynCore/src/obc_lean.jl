@@ -142,17 +142,19 @@ function _news_rules(h, mp::_SFMap)
 end
 
 # ------------------------------------------------------------------------------------------------ the regime search of one member
-"The factors of a regime: its wedges, the LU of their equations, and the effect of the residuals on the functions of the path."
+"The solution of a regime: the wedges `ix` are `X` times the residuals of their equations, which change the functions of the path (LCP: the gaps) by `K` times them. `id`: its number."
 struct _LeanFactor
     ix::Vector{Int}
     ok::Bool
-    F::LU{Float64,Matrix{Float64},Vector{Int}}
+    X::Matrix{Float64}
     K::Matrix{Float64}
+    id::Int
 end
 const _LEAN_CACHE_BYTES = 128 * 2^20
 
 mutable struct _LeanWork
-    kept::Dict{Vector{UInt64},_LeanFactor}
+    kept::Dict{NTuple{4,UInt64},_LeanFactor}                     # by the guess, up to 256 periods
+    long::Dict{Vector{UInt64},_LeanFactor}                       # longer ones
     bytes::Int
     Z::Vector{UInt64}                    # the guess: W words for every constraint
     Y::Vector{UInt64}
@@ -164,53 +166,117 @@ mutable struct _LeanWork
     member::Int
     x::Vector{Float64}
     C::Matrix{Float64}
-    W::Matrix{Float64}                   # LCP: the wedges of a block
+    made::Int                            # factors made so far (`id`), and how often all were forgotten
+    cleared::Int
 end
-_LeanWork() = _LeanWork(Dict{Vector{UInt64},_LeanFactor}(), 0, UInt64[], UInt64[], UInt64[], zeros(UInt64, 0, 0), Float64[], Float64[], Int[], 0, Float64[], zeros(0, 0), zeros(0, 0))
+_LeanWork() = _LeanWork(Dict{NTuple{4,UInt64},_LeanFactor}(), Dict{Vector{UInt64},_LeanFactor}(), 0, UInt64[], UInt64[], UInt64[], zeros(UInt64, 0, 0), Float64[], Float64[], Int[], 0, Float64[], zeros(0, 0), 0, 0)
 
 function _lean_factor!(w::_LeanWork, h::ObcHORegime, c::_NewsRules, W::Int)
-    e = get(w.kept, w.Z, nothing)
+    e = _lean_kept(w)
     e === nothing || return e
     T, rg = h.T, h.rg
     ix = Int[]
     for b in 1:h.nb, t in 1:T
         (w.Z[(rg.jb[b]-1)*W+(t-1)>>6+1] >> ((t - 1) & 63)) & 1 == 1 && push!(ix, (b - 1) * T + t)
     end
-    F = lu!(rg.R[ix, ix]; check=false)
-    ok = issuccess(F)
-    K = ok ? rdiv!(c.MD[:, ix], F) : zeros(0, 0)
-    ok = ok && all(isfinite, K)
-    K .*= -1
-    e = _LeanFactor(ix, ok, F, K)
-    size_ = 8 * (length(K) + length(ix)^2) + 400
+    _lean_keep!(w, ix, rg.R[ix, ix], c.MD, 0.0)
+end
+"The factor of the guess `w.Z`: the wedges `ix` with the matrix `A` of their equations; `MD`: the effect of all wedges on the path. `least`: smallest pivot allowed."
+function _lean_keep!(w::_LeanWork, ix::Vector{Int}, A::Matrix{Float64}, MD::Matrix{Float64}, least::Float64)
+    n = length(ix)
+    F = lu!(A; check=false)
+    ok = issuccess(F) && all(i -> abs(F.factors[i, i]) > least, 1:n)
+    X = zeros(0, 0)
+    if ok
+        X = zeros(n, n)
+        for i in 1:n; X[i, i] = -1.0; end
+        ldiv!(F, X)
+    end
+    K = ok ? MD[:, ix] * X : zeros(0, 0)
+    ok = ok && all(isfinite, X) && all(isfinite, K)
+    size_ = 8 * (length(K) + length(X)) + 400
     if w.bytes + size_ > _LEAN_CACHE_BYTES
-        empty!(w.kept); w.bytes = 0
+        empty!(w.kept); empty!(w.long); w.bytes = 0; w.made = 0; w.cleared += 1
     end
     w.bytes += size_
-    w.kept[copy(w.Z)] = e
+    e = _LeanFactor(ix, ok, X, K, w.made += 1)
+    length(w.Z) <= 4 ? (w.kept[_lean_key(w.Z)] = e) : (w.long[copy(w.Z)] = e)
+    e
+end
+@inline _lean_key(Z::Vector{UInt64}) = (n = length(Z); @inbounds (Z[1], n > 1 ? Z[2] : UInt64(0), n > 2 ? Z[3] : UInt64(0), n > 3 ? Z[4] : UInt64(0)))
+@inline _lean_kept(w::_LeanWork) = length(w.Z) <= 4 ? get(w.kept, _lean_key(w.Z), nothing) : get(w.long, w.Z, nothing)
+
+# g = d + K r[ix] (n rows), four columns at a time
+@inline function _lean_combine!(g::Vector{Float64}, d::AbstractVector{Float64}, n::Int, K::Matrix{Float64}, r::AbstractVector{Float64}, ix::Vector{Int})
+    m, j = length(ix), 0
+    @inbounds begin
+        @simd ivdep for i in 1:n; g[i] = d[i]; end
+        while j + 4 <= m
+            x1, x2, x3, x4 = r[ix[j+1]], r[ix[j+2]], r[ix[j+3]], r[ix[j+4]]
+            @simd ivdep for i in 1:n
+                g[i] = muladd(K[i, j+4], x4, muladd(K[i, j+3], x3, muladd(K[i, j+2], x2, muladd(K[i, j+1], x1, g[i]))))
+            end
+            j += 4
+        end
+        while j < m
+            j += 1
+            x1 = r[ix[j]]
+            @simd ivdep for i in 1:n; g[i] = muladd(K[i, j], x1, g[i]); end
+        end
+    end
+    nothing
+end
+# the wedges x[1:m] = X r[ix]; false where one is not a number
+@inline function _lean_wedge_values!(x::Vector{Float64}, e::_LeanFactor, r::AbstractVector{Float64})
+    m, ok = length(e.ix), true
+    @inbounds begin
+        for i in 1:m; x[i] = 0.0; end
+        for j in 1:m
+            t = r[e.ix[j]]
+            @simd ivdep for i in 1:m; x[i] = muladd(e.X[i, j], t, x[i]); end
+        end
+        for i in 1:m; ok &= isfinite(x[i]); end
+    end
+    ok
 end
 
 "Bits of `x < 0` for the `N` numbers after `off`; returns whether one is within `tie` of zero or not a number."
-@inline function _lean_signs!(S::Vector{UInt64}, at::Int, x::AbstractVector{Float64}, off::Int, N::Int, tie::Float64)
-    near = false
+@inline function _lean_signs!(S::Vector{UInt64}, at::Int, x::StridedVector{Float64}, off::Int, N::Int, tie::Float64)
+    near = 0x00
     k = 0
-    @inbounds while k < N
-        u = UInt64(0)
-        m = min(64, N - k)
-        @simd for j in 0:m-1
-            v = x[off+k+j+1]
-            u |= UInt64(v < 0.0) << j
-            near |= !(abs(v) > tie)
+    GC.@preserve x begin
+        p = pointer(x, off + 1)
+        @inbounds while k < N
+            u, m, j = UInt64(0), min(64, N - k), 0
+            while j + 8 <= m
+                v = unsafe_load(Ptr{_Vec8}(p + 8 * (k + j)))
+                u |= UInt64(_vec_below(v, 0.0)) << j
+                near |= _vec_near(v, tie)
+                j += 8
+            end
+            while j < m
+                v = unsafe_load(p, k + j + 1)
+                u |= UInt64(v < 0.0) << j
+                near |= !(abs(v) > tie)
+                j += 1
+            end
+            S[at+k>>6+1] = u
+            k += 64
         end
-        S[at+k>>6+1] = u
-        k += 64
     end
-    near
+    near != 0x00
 end
+# eight comparisons at a time, as the bits of a byte
+const _Vec8 = NTuple{8,VecElement{Float64}}
+@inline _vec_fill(x::Float64) = (v = VecElement(x); (v, v, v, v, v, v, v, v))
+@inline _vec_below(x::_Vec8, c::Float64) = Base.llvmcall("%c = fcmp olt <8 x double> %0, %1\n%b = bitcast <8 x i1> %c to i8\nret i8 %b", UInt8, Tuple{_Vec8,_Vec8}, x, _vec_fill(c))
+@inline _vec_near(x::_Vec8, t::Float64) =                                 # |x| <= t, or not a number
+    Base.llvmcall("%a = fcmp ule <8 x double> %0, %1\n%b = fcmp uge <8 x double> %0, %2\n%c = and <8 x i1> %a, %b\n%d = bitcast <8 x i1> %c to i8\nret i8 %d",
+                  UInt8, Tuple{_Vec8,_Vec8,_Vec8}, x, _vec_fill(t), _vec_fill(-t))
 
 """
 OccBin's guess and verify (`_regime_iterate`) of one member from the reference regime: `d` the functions of the path without wedges. 1: solved, with the factors of
-the regime (`nothing`: no wedges) and the wedges in `w.x`; `src` gives the residuals of the wedge equations (`_lean_residuals!`); 0: not settled; -1: a regime change beyond the horizon is asked for; 2: a value too close to a tie.
+the regime (`nothing`: no wedges), the wedges in `w.x` and the functions of the path in `w.g`; `src` gives the residuals of the wedge equations (`_lean_residuals!`); 0: not settled; -1: a regime change beyond the horizon is asked for; 2: a value too close to a tie.
 """
 function _lean_search!(w::_LeanWork, h::ObcHORegime, c::_NewsRules, d::AbstractVector{Float64}, src)
     fun = c.fun::_AffineConditions
@@ -246,11 +312,7 @@ function _lean_search!(w::_LeanWork, h::ObcHORegime, c::_NewsRules, d::AbstractV
                 f.ok || return 0, nothing
                 e = f
                 _lean_residuals!(w, src, f.ix)
-                copyto!(g, d)
-                for (q, s) in enumerate(f.ix)
-                    r = w.r[s]
-                    @simd for t in 1:nf*N; g[t] += f.K[t, q] * r; end
-                end
+                _lean_combine!(g, d, nf * N, f.K, w.r, f.ix)
             end
         end
         near = false
@@ -274,11 +336,7 @@ function _lean_search!(w::_LeanWork, h::ObcHORegime, c::_NewsRules, d::AbstractV
         end
         if !changed
             e === nothing && return 1, nothing
-            x = w.x
-            for (q, s) in enumerate(e.ix); x[q] = -w.r[s]; end
-            ldiv!(e.F, view(x, 1:length(e.ix)))
-            for q in eachindex(e.ix); isfinite(x[q]) || return 0, nothing; end
-            return 1, e
+            return _lean_wedge_values!(w.x, e, w.r) ? (1, e) : (0, nothing)
         end
         for k in 1:it-1                                       # the iteration cycles
             same = true
@@ -313,6 +371,114 @@ function _lean_residuals!(w::_LeanWork, src::_LeanInputs, ix::Vector{Int})
     end
 end
 
+"""
+The iteration of `solve_active_set` (obc_solvers.jl) for one member of the LCP formulation, `q` its gaps without wedges (all rows): the results of `_lean_search!`, with the
+gaps in `w.g`; the rows beyond the horizon are checked too.
+"""
+function _lean_lcp!(w::_LeanWork, h::ObcHO, q::AbstractVector{Float64})
+    ns, N, tol = h.nT, h.NR, h.tol
+    size_ = big = 1.0
+    lo, nan_ = Inf, false
+    @inbounds begin
+        @simd for i in 1:ns; size_ = ifelse(abs(q[i]) > size_, abs(q[i]), size_); end
+        big = size_
+        @simd for i in ns+1:N; big = ifelse(abs(q[i]) > big, abs(q[i]), big); end
+        @simd for i in 1:N; lo = ifelse(q[i] < lo, q[i], lo); nan_ |= isnan(q[i]); end
+    end
+    nan_ && return 0, nothing
+    lo >= -1e-8 * big && return 1, nothing
+    (isfinite(size_) && isfinite(big)) || return 0, nothing
+    W = cld(ns, 64)
+    if length(w.Z) != W || length(w.S) != W || length(w.g) != N || length(w.x) != ns
+        w.Z, w.Y, w.S, w.seen = zeros(UInt64, W), zeros(UInt64, W), zeros(UInt64, W), zeros(UInt64, W, 60)
+        w.g, w.r, w.have, w.x, w.member = zeros(N), zeros(ns), zeros(Int, ns), zeros(ns), 0
+    end
+    Z, S, seen, g, x, tolq = w.Z, w.S, w.seen, w.g, w.x, tol * size_
+    w.member += 1
+    _lean_below!(Z, q, ns, -tolq)
+    @inbounds for it in 1:60
+        for k in 1:it-1                                       # the iteration cycles
+            same = true
+            for j in 1:W; same &= seen[j, k] == Z[j]; end
+            same && return 0, nothing
+        end
+        for j in 1:W; seen[j, it] = Z[j]; end
+        if all(iszero, Z)
+            _lean_below!(S, q, ns, -tolq)
+            if all(iszero, S)                                 # (only gaps within the tolerance, or beyond the horizon)
+                return lo >= -tolq || _lean_beyond_ok(q, ns, N, tol * big) ? (1, nothing) : (0, nothing)
+            end
+            copyto!(Z, S)
+            continue
+        end
+        e = _lean_kept(w)
+        if e === nothing
+            ix = [i for i in 1:ns if (Z[(i-1)>>6+1] >> ((i - 1) & 63)) & 1 == 1]
+            e = _lean_keep!(w, ix, h.sys.M[ix, ix], h.Mf, OBC_PIVOT_RTOL * h.cub.Mscale)
+        end
+        f = e::_LeanFactor
+        f.ok || return 0, nothing
+        _lean_wedge_values!(x, f, q) || return 0, nothing
+        _lean_combine!(g, q, N, f.K, q, f.ix)
+        _lean_below!(S, g, ns, -tolq)
+        changed = false
+        for j in 1:W
+            S[j] &= ~Z[j]
+            changed |= S[j] != 0
+        end
+        for (j, i) in enumerate(f.ix)
+            x[j] < -tolq && (changed = true; Z[(i-1)>>6+1] &= ~(UInt64(1) << ((i - 1) & 63)))
+        end
+        if !changed
+            v = 0.0
+            for (j, i) in enumerate(f.ix); v = max(v, -g[i] / size_, abs((x[j] / size_) * (g[i] / size_))); end
+            return v <= tol && _lean_beyond_ok(g, ns, N, tol * big) ? (1, f) : (0, nothing)
+        end
+        for j in 1:W; Z[j] |= S[j]; end
+    end
+    0, nothing
+end
+function _lean_below!(S::Vector{UInt64}, x::StridedVector{Float64}, n::Int, c::Float64)
+    k = 0
+    GC.@preserve x begin
+        p = pointer(x)
+        @inbounds while k < n
+            u, m, j = UInt64(0), min(64, n - k), 0
+            while j + 8 <= m
+                u |= UInt64(_vec_below(unsafe_load(Ptr{_Vec8}(p + 8 * (k + j))), c)) << j
+                j += 8
+            end
+            while j < m; u |= UInt64(unsafe_load(p, k + j + 1) < c) << j; j += 1; end
+            S[k>>6+1] = u
+            k += 64
+        end
+    end
+end
+function _lean_beyond_ok(g::AbstractVector{Float64}, ns::Int, N::Int, tol::Float64)
+    ok = true
+    @inbounds @simd for i in ns+1:N; ok &= g[i] >= -tol; end
+    ok
+end
+
+"The factors for wedges `W` found by the general code (`w.r`: all residuals, `d`: the path without wedges), as `_lean_search!` leaves them; `nothing`: no wedges."
+function _lean_solution!(w::_LeanWork, h::ObcHORegime, c::_NewsRules, W::AbstractVector{Float64}, d::AbstractVector{Float64})
+    T, words, n = h.T, cld(h.N, 64), length(d)
+    length(w.Z) == h.nc * words || (w.Z = zeros(UInt64, h.nc * words))
+    length(w.g) == n || (w.g = zeros(n))
+    length(w.x) == h.nws || (w.x = zeros(h.nws))
+    fill!(w.Z, 0)
+    for s in eachindex(W)
+        W[s] == 0 && continue
+        b, t = divrem(s - 1, T)
+        w.Z[(h.rg.jb[b+1]-1)*words+t>>6+1] |= UInt64(1) << (t & 63)
+    end
+    all(iszero, w.Z) && return nothing
+    e = _lean_factor!(w, h, c, words)
+    (e.ok && _lean_wedge_values!(w.x, e, w.r)) || return nothing
+    _lean_combine!(w.g, d, n, e.K, w.r, e.ix)
+    e
+end
+
 # ------------------------------------------------------------------------------------------------ members that the search leaves open
 """
 True if the complete search (`_hor_search`) is known to fail for a point that the guess-and-verify iteration left open: what remains needs the integer programme, which
@@ -338,12 +504,16 @@ function _hor_hopeless(h::ObcHORegime, a::AbstractVector, A::AbstractMatrix)
     !(st == :ok && _verify_lcp(M, q, y, rg.T, 1e-8))
 end
 
+"The part of `_hor_hopeless` that does not depend on the point."
+_hor_never(h::ObcHORegime) = !(h.root_milp_time_limit > 0) && (tie = _tie(h.rg); tie === nothing || !tie.mirror)
+
 "The complete search of one point of the regime formulation: the wedges; `nothing` and how to get the text of the error where there is no solution."
 function _news_complete(h::ObcHORegime, y::Vector{Float64}, x1::Vector{Float64}, o::Vector{Float64}, prev::Vector{Float64}, u::Vector{Float64}, beyond::Bool=false)
     function search(give_up::Bool)
+        give_up && (beyond || _hor_never(h)) && return nothing
         z = vcat(y, h.order == 2 ? kron(x1, x1) : Float64[], o)
         a, Ycv, A = _hor_inputs(h, z, prev, u)
-        give_up && (beyond || _hor_hopeless(h, a, A)) && return nothing
+        give_up && _hor_hopeless(h, a, A) && return nothing
         _hor_period(h, a, Ycv, A, 0)[1]
     end
     try
@@ -404,7 +574,7 @@ end
         v = x[q]
         v == 0.0 && continue
         (s - 1) % h.T == 0 && abs(v) > 1e-9 * big && (flags[m, h.rg.jb[(s-1)÷h.T+1]] = true)
-        @simd for i in axes(V, 1); D[i, m] += V[i, s] * v; end
+        @simd ivdep for i in axes(V, 1); D[i, m] = muladd(V[i, s], v, D[i, m]); end
     end
 end
 
@@ -451,8 +621,7 @@ function _lean_wedges!(w::_LeanWork, h::ObcHO, c::_NewsRules, cols::UnitRange{In
     R, T = length(cols), h.nT ÷ h.nc
     m0 = max(R, _SF_CHUNK)
     size(w.C) == (h.NR, m0) || (w.C = Matrix{Float64}(undef, h.NR, m0))
-    size(w.W) == (h.nT, m0) || (w.W = Matrix{Float64}(undef, h.nT, m0))
-    Q, W = view(w.C, :, 1:R), view(w.W, :, 1:R)
+    Q = view(w.C, :, 1:R)
     @inbounds for r in 1:R, i in 1:h.NR; Q[i, r] = c.cd[i]; end
     mul!(Q, c.Gd, view(Zq, :, cols), 1.0, 1.0)
     @inbounds for (r, m) in enumerate(cols), j in 1:h.nc
@@ -460,21 +629,33 @@ function _lean_wedges!(w::_LeanWork, h::ObcHO, c::_NewsRules, cols::UnitRange{In
         for q in axes(c.La, 1); v += c.La[q, j] * L[q, m]; end
         Q[h.rows[1, j], r] = v
     end
-    fill!(W, 0.0)
-    ok = fill(true, R)
-    _sf_lcp!(W, ok, h, Q, err)
-    @inbounds for (r, m) in enumerate(cols)
-        ok[r] || (push!(open, (m, false)); continue)
-        big = 1.0
-        for s in 1:h.nT; big = max(big, abs(W[s, r])); end
-        for s in 1:h.nT
-            v = W[s, r]
-            v == 0.0 && continue
-            (s - 1) % T == 0 && v > 1e-9 * big && (flags[m, (s-1)÷T+1] = true)
-            @simd for i in axes(V, 1); D[i, m] += V[i, s] * v; end
+    all_ = 1:h.nT
+    for (r, m) in enumerate(cols)
+        code, e = _lean_lcp!(w, h, view(Q, :, r))
+        if code == 1
+            e === nothing || _lean_add_lcp!(D, flags, m, T, V, e.ix, w.x)
+            continue
+        end
+        try
+            x = @lock _SF_SEARCH_LOCK _ho_lcp(h, Q[:, r], 0)
+            _lean_add_lcp!(D, flags, m, T, V, all_, x)
+        catch er
+            _sf_solve_error(er) || rethrow()
+            err[] = sprint(showerror, er)
+            push!(open, (m, false))
         end
     end
     nothing
+end
+@inline function _lean_add_lcp!(D, flags, m::Int, T::Int, V::Matrix{Float64}, ix, x)
+    big = 1.0
+    @inbounds for q in eachindex(ix); big = max(big, abs(x[q])); end
+    @inbounds for (q, s) in enumerate(ix)
+        v = x[q]
+        v == 0.0 && continue
+        (s - 1) % T == 0 && v > 1e-9 * big && (flags[m, (s-1)÷T+1] = true)
+        @simd ivdep for i in axes(V, 1); D[i, m] = muladd(V[i, s], v, D[i, m]); end
+    end
 end
 
 # ------------------------------------------------------------------------------------------------ orthogonal draws
@@ -574,6 +755,109 @@ function _sf_project!(A::Matrix{Float64}, Z::Matrix{Float64})
     size(V, 1)
 end
 
+"Pivoted Cholesky factorisation of the correlation matrix `K` (overwritten): the pivots, those above `least` first, their number and the factor's columns (rows as in `K`)."
+function _sf_pivoted(K::Matrix{Float64}, least::Float64, most::Int=size(K, 1))
+    d = size(K, 1)
+    L, dg, pv, r = zeros(d, min(d, most)), diag(K), collect(1:d), 0
+    @inbounds while r < min(d, most)
+        b = r + 1
+        for i in r+2:d; dg[pv[i]] > dg[pv[b]] && (b = i); end
+        dg[pv[b]] > least || break
+        pv[b], pv[r+1] = pv[r+1], pv[b]
+        t = pv[r+1]
+        q, o = sqrt(dg[t]), (r + 1 - 1) * d
+        @simd for i in 1:d; L[o+i] = K[i, t]; end
+        for j in 1:r
+            x, p = L[t, j], (j - 1) * d
+            @simd ivdep for i in 1:d; L[o+i] = muladd(L[p+i], -x, L[o+i]); end
+        end
+        x = 1 / q
+        @simd for i in 1:d; L[o+i] *= x; dg[i] -= L[o+i]^2; end
+        r += 1
+    end
+    pv, r, L
+end
+
+"""
+`_sf_project!` and the scaling to covariance 1 as one linear map: `A C` are the orthogonal draws, `A` = [the m columns to be orthogonal to; the normals], all centred. From
+the matrix of cross products alone, so only where every direction is well determined (the smallest relative variance at least 1e-4 of the largest) or a combination of the
+others (relative variance below 1e-12, of which `_sf_project!` removes nothing to 1e-10 of its share): the draws are then orthogonal to about 1e-12 and the damping is below
+rounding. `nothing`: `_sf_project!` has to do it.
+"""
+function _sf_combination(A::Matrix{Float64}, m::Int)
+    N, all_ = size(A)
+    k = all_ - m
+    K = BLAS.syrk('L', 'T', 1.0, A)
+    LinearAlgebra.copytri!(K, 'L')
+    top = 0.0
+    for i in 1:m; top = max(top, sqrt(K[i, i])); end
+    some = [i for i in 1:m if sqrt(K[i, i]) > 1e-12 * max(1.0, top)]
+    d = length(some)
+    B, sd = Matrix{Float64}(undef, d, d), Vector{Float64}(undef, d)
+    @inbounds for i in 1:d; sd[i] = 1 / sqrt(K[some[i], some[i]]); end
+    @inbounds for j in 1:d, i in 1:d; B[i, j] = K[some[i], some[j]] * sd[i] * sd[j]; end
+    pv, r, L = _sf_pivoted(B, 1e-12)
+    N > k + r + 1 || return nothing
+    Fi = Matrix{Float64}(undef, r, r)
+    @inbounds for j in 1:r, i in 1:r; Fi[i, j] = i >= j ? L[pv[i], j] : 0.0; end
+    LAPACK.trtri!('L', 'N', Fi)
+    Bi = Fi' * Fi
+    nrm = norm(Bi)
+    nrm * d <= 1e4 || nrm * _sf_largest(B) <= 1e4 || return nothing
+    Kz, S = Matrix{Float64}(undef, r, k), Matrix{Float64}(undef, k, k)
+    @inbounds for j in 1:k, i in 1:r; Kz[i, j] = K[some[pv[i]], m+j] * sd[pv[i]]; end
+    @inbounds for j in 1:k, i in 1:k; S[i, j] = K[m+i, m+j]; end
+    Y = Bi * Kz
+    mul!(S, Kz', Y, -1 / (N - 1), 1 / (N - 1))
+    w, E = LAPACK.syev!('V', 'U', S)
+    w[1] <= 1e-10 * w[end] && return nothing
+    G = (E ./ sqrt.(w)') * E'
+    YG = Y * G
+    C = zeros(all_, k)
+    @inbounds for j in 1:k
+        for i in 1:r; C[some[pv[i]], j] = -sd[pv[i]] * YG[i, j]; end
+        for i in 1:k; C[m+i, j] = G[i, j]; end
+    end
+    C
+end
+
+"""
+`_sf_innovation!` and the square-root update in one basis: `W` (whitening: `W' W` the inverse of `S + Ho`, up to the factor of the caller) in which the measurement errors' share
+is diagonal, and `m`, the diagonal of the gain `M`. The smallest eigenvalue of the correlation matrix is worked out only where a bound says that it may be the smallest so far
+or small enough to matter.
+"""
+function _lean_innovation!(res::EnKFResult, S::Matrix{Float64}, Ho::Matrix{Float64}, ym::Vector{Float64}, y::Vector{Float64}, o::Vector{Int}, t::Int, singular_tol::Float64)
+    q = length(ym)
+    S .+= Ho
+    d = [sqrt(S[i, i]) for i in 1:q]
+    if any(i -> d[i] <= 1e-13 * max(abs(ym[i]), 1.0), 1:q)
+        return _sf_innovation!(res, S .- Ho, Ho, ym, y, o, t, singular_tol)[3], zeros(0, 0), Float64[], Float64[]      # (throws)
+    end
+    R = S ./ (d * d')
+    F = cholesky(Symmetric(R, :U); check=false)
+    Li = issuccess(F) ? Matrix(inv(LowerTriangular(copy(F.U'))) ) : zeros(0, 0)
+    low = issuccess(F) ? 1 / sum(abs2, Li) : 0.0                       # a lower bound of the smallest eigenvalue
+    if low < getfield(res, :min_eig)
+        v = eigmin(Symmetric(R))
+        res.min_eig = min(res.min_eig, v)
+        v < 1e-8 && push!(res.near_singular, t)
+        (v < singular_tol || !issuccess(F)) && return _sf_innovation!(res, S .- Ho, Ho, ym, y, o, t, max(singular_tol, 1e-300))[3], zeros(0, 0), Float64[], Float64[]
+    end
+    for j in 1:q, i in 1:q; Li[i, j] /= d[j]; end
+    if all(iszero, Ho)
+        W, m = Li, ones(q)
+    else
+        e, E = LAPACK.syev!('V', 'U', Li * Ho * Li')
+        W, m = E' * Li, [x < 1e-12 ? 1 / (1 - x) : 1 / (1 + sqrt(x)) for x in e]
+    end
+    a = W * (y .- ym)
+    maha = dot(a, a)
+    res.max_mahalanobis = max(res.max_mahalanobis, maha / q)
+    ld = 0.0
+    for i in 1:q; ld += log(d[i]) + log(F.factors[i, i]); end
+    -0.5 * (q * _SF_LOG2PI + 2 * ld + maha), W, m, a
+end
+
 function _sf_centre!(out::AbstractVector{Float64}, x::AbstractVector{Float64})
     m = sum(x) / length(x)
     @inbounds @simd for i in eachindex(x); out[i] = x[i] - m; end
@@ -642,115 +926,237 @@ _sf_lean(::_SFTransition, s::EnKFSettings, N::Int) = false
 _sf_lean(tr::NewsTransition, s::EnKFSettings, N::Int) = _sf_lean_on() && tr.h.order <= 2 && !_sf_cubature(tr.h) && s.update === :sqrt && s.density === :gaussian &&
     s.clip == 0 && !s.rotation && !s.unbiased && N > tr.h.ns + 2 * tr.h.nx + 1 && (tr.rules::_NewsRules).ok
 
-function _sf_lean_filter!(res::EnKFResult, trans::NewsTransition, X0::Matrix{Float64}, Y::Matrix{Float64}, H::Matrix{Float64}, rootQ::Matrix{Float64}, s::EnKFSettings,
-                          draws::SFDraws, rows::Vector{Int}, max_failed::Int, share::Matrix{Float64}, singular_tol::Float64)
+"""
+One period of many members on the numbers that are needed: `want` (declaration indices) are the variables of the total that are computed, the state variables first.
+Members by row: `S` the state variables of last period's total, `X1` (order 2) those of the first-order component, `U` the shocks.
+"""
+mutable struct _LeanMove
+    N::Int
+    nt::Int
+    vars::Vector{Int}                    # the solver's variables among the columns of `tp`
+    B::Matrix{Float64}
+    Fs::Matrix{Float64}
+    V::Matrix{Float64}
+    Qt::Matrix{Float64}
+    qa::Vector{Int}
+    qb::Vector{Int}
+    cst::Vector{Float64}
+    SU::Matrix{Float64}
+    tp::Matrix{Float64}                  # the result: the totals of `want`
+    Z2::Matrix{Float64}
+    Zq::Matrix{Float64}
+    L::Matrix{Float64}
+    D::Matrix{Float64}
+    flags::Matrix{Bool}
+    failed::Vector{Bool}
+    works::Vector{_LeanWork}
+    opens::Vector{Vector{Tuple{Int,Bool}}}
+    errs::Vector{Base.RefValue{Any}}
+end
+function _LeanMove(trans::NewsTransition, seen::Vector{Int}, N::Int, threads::Int)
     h, c = trans.h, trans.rules::_NewsRules
-    n, ns, nx, two, N = h.n, h.ns, h.nx, h.order == 2, size(X0, 2)
-    base = (trans.blocks - 1) * n
-    obs = rows .- base
-    want = vcat(h.sv, obs)
+    ns, nx, two = h.ns, h.nx, h.order == 2
+    want = vcat(h.sv, seen)
     at = Dict{Int,Int}()
     for (i, v) in enumerate(want); get!(at, v, i); end
     for v in c.vars; haskey(at, v) || (push!(want, v); at[v] = length(want)); end
-    vars = [at[v] for v in c.vars]
     nt = length(want)
-    B = permutedims(hcat(h.ghx[want, :], h.ghu[want, :]))
-    Fs = permutedims(hcat(h.ghxs, h.ghus))
-    V = _engine_V0(h)[want, :]
     Qd, qa, qb = two ? _lean_quadratic(h.ghxx[want, :], h.ghxu[want, :], h.ghuu[want, :], ns, nx) : (zeros(nt, 0), Int[], Int[])
-    Qt, cst = permutedims(Qd), two ? h.cst2[want] : zeros(nt)
-    S, X1 = permutedims(X0[base .+ h.sv, :]), two ? permutedims(X0[h.sv, :]) : zeros(N, 0)       # members by row from here on
-    U, A = zeros(N, nx), Matrix{Float64}(undef, N, ns + nx)
-    SU, tp, Z2 = Matrix{Float64}(undef, N, ns + nx), Matrix{Float64}(undef, N, nt), Matrix{Float64}(undef, N, length(qa))
-    nz = length(vars) + length(c.xa)
-    Zq, L, D, D2 = Matrix{Float64}(undef, nz, N), Matrix{Float64}(undef, ns + nx, N), Matrix{Float64}(undef, nt, N), Matrix{Float64}(undef, N, nt)
-    flags = zeros(Bool, N, h.nc)
-    works = _lean_works!(trans, s.threads)
-    opens = [Tuple{Int,Bool}[] for _ in works]
-    errs = [Ref{Any}("") for _ in works]
-    failed = zeros(Bool, N)
-    Yo = Matrix{Float64}(undef, N, length(obs))
-    for t in axes(Y, 2)
+    works = _lean_works!(trans, threads)
+    f(i, j) = Matrix{Float64}(undef, i, j)
+    _LeanMove(N, nt, [at[v] for v in c.vars], permutedims(hcat(h.ghx[want, :], h.ghu[want, :])), permutedims(hcat(h.ghxs, h.ghus)), _engine_V0(h)[want, :],
+              permutedims(Qd), qa, qb, two ? h.cst2[want] : zeros(nt), f(N, ns + nx), f(N, nt), f(N, length(qa)), f(length(c.vars) + length(c.xa), N), f(ns + nx, N),
+              f(nt, N), zeros(Bool, N, h.nc), zeros(Bool, N), works, [Tuple{Int,Bool}[] for _ in works], [Ref{Any}("") for _ in works])
+end
+
+"The members' next totals in `m.tp`, `X1` moved on; `m.flags`: the constraints that bind. Returns the number of members without a solution (`m.failed`)."
+function _lean_move!(m::_LeanMove, trans::NewsTransition, S::Matrix{Float64}, X1::Matrix{Float64}, U::Matrix{Float64}, threads::Int)
+    h, c = trans.h, trans.rules::_NewsRules
+    N, ns, nx, two = m.N, h.ns, h.nx, h.order == 2
+    SU, tp, Zq, L, D, vars = m.SU, m.tp, m.Zq, m.L, m.D, m.vars
+    copyto!(SU, 1, S, 1, N * ns); copyto!(SU, N * ns + 1, U, 1, N * nx)
+    mul!(tp, SU, m.B)
+    _lean_transpose!(L, SU)
+    if two
+        copyto!(SU, 1, X1, 1, N * ns)
+        _lean_products!(m.Z2, SU, m.qa, m.qb)
+        isempty(m.qa) || mul!(tp, m.Z2, m.Qt, 1.0, 1.0)
+        @inbounds for j in 1:m.nt
+            a = m.cst[j]
+            a == 0 || @simd for i in 1:N; tp[i, j] += a; end
+        end
+        mul!(X1, SU, m.Fs)
+    end
+    nv = length(vars)
+    @inbounds for i in 1:N, j in 1:nv; Zq[j, i] = tp[i, vars[j]]; end
+    @inbounds for i in 1:N, j in eachindex(c.xa); Zq[nv+j, i] = X1[i, c.xa[j]] * X1[i, c.xb[j]]; end
+    fill!(D, 0.0); fill!(m.flags, false); fill!(m.failed, false)
+    foreach(empty!, m.opens)
+    _sf_blocks(N, threads) do k, cols
+        h isa ObcHO ? _lean_wedges!(m.works[k], trans.workers[k], c, cols, Zq, L, m.V, D, m.flags, m.opens[k], m.errs[k]) :
+                      _lean_wedges!(m.works[k], trans.workers[k], c, cols, Zq, L, m.V, D, m.flags, m.opens[k])
+    end
+    nf = _lean_settle!(trans, c, m.opens, m.errs, Zq, L, X1, m.V, D, m.flags, m.failed)
+    @inbounds for i in 1:N                                   # most members have no wedges
+        any_ = false
+        @simd for j in 1:m.nt; any_ |= D[j, i] != 0; end
+        any_ && for j in 1:m.nt; tp[i, j] += D[j, i]; end
+    end
+    nf
+end
+# B = A' in blocks
+function _lean_transpose!(B::Matrix{Float64}, A::Matrix{Float64})
+    n, m = size(A)
+    @inbounds for a in 1:8:n, j in 1:m
+        @simd ivdep for i in a:min(a + 7, n); B[j, i] = A[i, j]; end
+    end
+    B
+end
+
+"The ensembles of a filter run, members by row: the carried rows and the shocks of every period before and after the update."
+struct _LeanStore
+    initial::Matrix{Float64}             # (dim, N)
+    prior::Vector{Matrix{Float64}}       # (N, dim + shocks)
+    post::Vector{Matrix{Float64}}
+    dim::Int
+end
+"... as `enkf_filter(store = true)` gives them (members by column)."
+function _lean_store(s::_LeanStore)
+    part(x, cols) = [permutedims(m[:, cols]) for m in x]
+    a, b = 1:s.dim, s.dim+1:(isempty(s.prior) ? s.dim : size(s.prior[1], 2))
+    (initial=s.initial, prior=part(s.prior, a), post=part(s.post, a), shocks_prior=part(s.prior, b), shocks=part(s.post, b))
+end
+
+"""
+The filter on the state variables, the series and what the solver reads. `full`: all carried rows are completed in every period, for `res.predicted` and `res.filtered`;
+`store`: they are kept (`_LeanStore`).
+"""
+function _sf_lean_filter!(res::EnKFResult, trans::NewsTransition, X0::Matrix{Float64}, Y::Matrix{Float64}, H::Matrix{Float64}, rootQ::Matrix{Float64}, s::EnKFSettings,
+                          draws::SFDraws, rows::Vector{Int}, max_failed::Int, share::Matrix{Float64}, singular_tol::Float64, full::Bool=false, store::Bool=false)
+    h = trans.h
+    n, ns, nx, two, N, T_, sv = h.n, h.ns, h.nx, h.order == 2, size(X0, 2), size(Y, 2), h.sv
+    dim, base = trans.blocks * n, (trans.blocks - 1) * n
+    obs = rows .- base
+    p = length(obs)
+    mv = _LeanMove(trans, full ? vcat(obs, 1:n) : obs, N, s.threads)
+    tp, nt = mv.tp, mv.nt
+    S, X1 = permutedims(X0[base .+ sv, :]), two ? permutedims(X0[sv, :]) : zeros(N, 0)       # members by row from here on
+    U = zeros(N, nx)
+    A = Matrix{Float64}(undef, N, ns + 2nx)                                                     # states, shocks of the period before, normals
+    Yo = Matrix{Float64}(undef, N, p)
+    # what the data change: the state variables and the shocks, or all carried rows (y1, [y2], effect of past news shocks, total) and the shocks
+    ncol = full ? dim : ns + (two ? ns : 0)
+    XU = Matrix{Float64}(undef, N, ncol + nx)
+    full && copyto!(XU, 1, permutedims(X0), 1, N * dim)
+    F1 = full ? permutedims(hcat(h.ghx, h.ghu)) : zeros(0, 0)
+    y1s = full ? permutedims(X0[sv, :]) : zeros(0, 0)                                          # the state variables of y1
+    kept = _LeanStore(store ? copy(X0) : zeros(0, 0), Matrix{Float64}[], Matrix{Float64}[], dim)
+    for t in 1:T_
         # ---- shocks
         zu = _lean_shocks(draws, t - 1, nx)
+        T, done = Matrix(rootQ'), false
         if s.orthogonal
             st = two ? X1 : S
             for i in 1:ns; _sf_centre!(view(A, :, i), view(st, :, i)); end
             for i in 1:nx; _sf_centre!(view(A, :, ns + i), view(U, :, i)); end
-            z = similar(zu)
-            for i in 1:nx; _sf_centre!(view(z, :, i), view(zu, :, i)); end
-            r = _sf_project!(A, z)
-            if N > nx + r + 1
-                w, E = eigen!(Symmetric(BLAS.syrk('U', 'T', 1 / (N - 1), z), :U))
-                w[1] <= 1e-10 * w[end] || (zu = z * ((E ./ sqrt.(w)') * E'))
+            for i in 1:nx; _sf_centre!(view(A, :, ns + nx + i), view(zu, :, i)); end
+            C = _sf_combination(A, ns + nx)
+            if C !== nothing
+                mul!(U, A, C * T)
+                done = true
+            else
+                z = A[:, ns+nx+1:end]
+                r = _sf_project!(A[:, 1:ns+nx], z)
+                if N > nx + r + 1
+                    w, E = eigen!(Symmetric(BLAS.syrk('U', 'T', 1 / (N - 1), z), :U))
+                    w[1] <= 1e-10 * w[end] || (zu = z; T = ((E ./ sqrt.(w)') * E') * T)
+                end
             end
         end
-        mul!(U, zu, rootQ')
-        # ---- the totals before the news shocks, the solver's inputs
-        copyto!(view(SU, :, 1:ns), S); copyto!(view(SU, :, ns+1:ns+nx), U)
-        mul!(tp, SU, B)
-        permutedims!(L, SU, (2, 1))
-        if two
-            copyto!(view(SU, :, 1:ns), X1)
-            _lean_products!(Z2, SU, qa, qb)
-            isempty(qa) || mul!(tp, Z2, Qt, 1.0, 1.0)
-            for j in 1:nt; cst[j] == 0 || (view(tp, :, j) .+= cst[j]); end
-            mul!(X1, SU, Fs)
+        done || mul!(U, zu, T)
+        # ---- the members' next period
+        nf = _lean_move!(mv, trans, S, X1, U, s.threads)
+        if full
+            copyto!(mv.SU, 1, y1s, 1, N * ns); copyto!(mv.SU, N * ns + 1, U, 1, N * nx)
+            mul!(view(XU, :, 1:n), mv.SU, F1)
+            at = ns + p
+            if two
+                Po = view(XU, :, 2n .+ sv) * view(h.P, :, sv)'                                    # past news shocks one period on, and the period's own
+                @inbounds for j in 1:n, i in 1:N
+                    o_ = Po[i, j] + mv.D[at+j, i]
+                    XU[i, 2n+j] = o_; XU[i, 3n+j] = tp[i, at+j]; XU[i, n+j] = tp[i, at+j] - o_ - XU[i, j]
+                end
+            else
+                @inbounds for j in 1:n, i in 1:N; XU[i, 2n+j] = tp[i, at+j]; XU[i, n+j] = tp[i, at+j] - XU[i, j]; end
+            end
         end
-        @inbounds for i in 1:N, j in eachindex(vars); Zq[j, i] = tp[i, vars[j]]; end
-        @inbounds for i in 1:N, j in eachindex(c.xa); Zq[length(vars)+j, i] = X1[i, c.xa[j]] * X1[i, c.xb[j]]; end
-        # ---- the news shocks
-        fill!(D, 0.0); fill!(flags, false); fill!(failed, false)
-        foreach(empty!, opens)
-        _sf_blocks(N, s.threads) do k, cols
-            h isa ObcHO ? _lean_wedges!(works[k], trans.workers[k], c, cols, Zq, L, V, D, flags, opens[k], errs[k]) :
-                          _lean_wedges!(works[k], trans.workers[k], c, cols, Zq, L, V, D, flags, opens[k])
-        end
-        nf = _lean_settle!(trans, c, opens, errs, Zq, L, X1, V, D, flags, failed)
-        permutedims!(D2, D, (2, 1))
-        tp .+= D2
         if nf > 0
             nf > max_failed && _enkf_too_many(trans, s, t, max_failed, N)
             res.failed_members += nf
             push!(res.failed_periods, (t, nf))
             setfield!(res, :last_error, trans.last_error)
-            ok = findall(!, failed)
+            ok = findall(!, mv.failed)
             isempty(ok) && throw(EnKFError("no member of the ensemble has a solution", :solve_failure))
-            for (i, b) in enumerate(findall(failed))
+            for (i, b) in enumerate(findall(mv.failed))
                 a = ok[mod1(i, length(ok))]
                 @inbounds for j in 1:nt; tp[b, j] = tp[a, j]; end
                 two && @inbounds for j in 1:ns; X1[b, j] = X1[a, j]; end
+                full && @inbounds for j in 1:dim; XU[b, j] = XU[a, j]; end
             end
         end
-        for j in 1:h.nc; share[t, j] = count(view(flags, :, j)) / N; end
-        all(isfinite, view(sum(tp; dims=1), :)) || throw(EnKFError("period $t: the ensemble is not finite (explosive simulation)", :not_finite, t))
-        copyto!(S, view(tp, :, 1:ns))
+        for j in 1:h.nc; share[t, j] = count(view(mv.flags, :, j)) / N; end
+        isfinite(sum(tp)) || all(isfinite, view(sum(tp; dims=1), :)) || throw(EnKFError("period $t: the ensemble is not finite (explosive simulation)", :not_finite, t))
         # ---- the period's data
+        if !full
+            copyto!(XU, 1, tp, 1, N * ns)
+            two && copyto!(XU, N * ns + 1, X1, 1, N * ns)
+        end
+        copyto!(XU, N * ncol + 1, U, 1, N * nx)
+        full && _lean_means!(res.predicted, t, XU, dim)
+        store && push!(kept.prior, copy(XU))
         o = findall(isfinite, view(Y, :, t))
-        isempty(o) && continue
-        q = length(o)
-        ym = zeros(q)
-        Zo = q == length(obs) ? Yo : Yo[:, 1:q]
-        for (j, i) in enumerate(o); ym[j] = _sf_centre!(view(Zo, :, j), view(tp, :, ns + i)); end
-        Li, a, lp = _sf_innovation!(res, Matrix(Symmetric(BLAS.syrk('U', 'T', 1 / (N - 1), Zo), :U)), H[o, o], ym, Y[o, t], o, t, singular_tol)
-        res.lik[t] = -lp
-        ZL = Zo * (Li' ./ sqrt(N - 1))
-        M, g = _sf_sqrt_gain(ZL' * ZL), a ./ sqrt(N - 1)
-        _lean_update!(S, ZL, M, g)
-        two && _lean_update!(X1, ZL, M, g)
-        _lean_update!(U, ZL, M, g)
+        if !isempty(o)
+            q = length(o)
+            ym = zeros(q)
+            Zo = q == p ? Yo : Yo[:, 1:q]
+            for (j, i) in enumerate(o); ym[j] = _sf_centre!(view(Zo, :, j), view(tp, :, ns + i)); end
+            Ho = H[o, o]
+            # the covariance of the whitened anomalies is 1 - W H W', so the measurement errors give what the data leave without a difference of near equal numbers
+            lp, W, M, a = _lean_innovation!(res, Matrix(Symmetric(BLAS.syrk('U', 'T', 1 / (N - 1), Zo), :U)), Ho, ym, Y[o, t], o, t, singular_tol)
+            res.lik[t] = -lp
+            _lean_update!(XU, Zo, W' ./ sqrt(N - 1), M, a ./ sqrt(N - 1))
+        end
+        if full
+            @inbounds for (j, v) in enumerate(sv), i in 1:N; S[i, j] = XU[i, base+v]; y1s[i, j] = XU[i, v]; end
+            two && copyto!(X1, y1s)
+            _lean_means!(res.filtered, t, XU, dim)
+        else
+            copyto!(S, 1, XU, 1, N * ns)
+            two && copyto!(X1, 1, XU, N * ns + 1, N * ns)
+        end
+        copyto!(U, 1, XU, N * ncol + 1, N * nx)
+        store && push!(kept.post, copy(XU))
     end
+    store && setfield!(res, :store, kept)
     res
 end
+function _lean_means!(out::Matrix{Float64}, t::Int, X::Matrix{Float64}, dim::Int)
+    N = size(X, 1)
+    @inbounds for j in 1:dim
+        a = 0.0
+        @simd for i in 1:N; a += X[i, j]; end
+        out[t, j] = a / N
+    end
+end
 
-# X (members by row) -> mean + X' (gain a) + X' - A M A' X', X' the deviations from the mean
-function _lean_update!(X::Matrix{Float64}, A::Matrix{Float64}, M::Matrix{Float64}, a::Vector{Float64})
+# X (members by row) -> mean + X' (gain a) + X' - A M A' X', X' the deviations from the mean, A = Z W and M diagonal
+function _lean_update!(X::Matrix{Float64}, Z::Matrix{Float64}, W::Matrix{Float64}, M::Vector{Float64}, a::Vector{Float64})
     m = [_sf_centre!(view(X, :, j), view(X, :, j)) for j in axes(X, 2)]
-    G = A' * X
-    mul!(X, A, M * G, -1.0, 1.0)
+    G = W' * (Z' * X)
+    mul!(X, Z, W * (M .* G), -1.0, 1.0)
     for j in axes(X, 2)
         v = m[j] + dot(a, view(G, :, j))
-        view(X, :, j) .+= v
+        @inbounds @simd for i in axes(X, 1); X[i, j] += v; end
     end
     X
 end
@@ -815,4 +1221,115 @@ function _lean_block!(tr::NewsTransition, h, w::_LeanWork, o, flags, ok, y, y1, 
     end
     @inbounds for j in 1:h.nc, (r, m) in enumerate(cols); flags[m, j] = fl[r, j]; end
     nothing
+end
+
+# ------------------------------------------------------------------------------------------------ the smoother
+"""
+An orthonormal basis `Q` (N x r) of the space of the columns of `M` (N x d, columns of length 1) and columns `at` of `M` with `M[:, at] = Q R`: the normal equations with
+pivots give the well determined directions, what they leave is orthogonalised column by column down to 1e-11.
+"""
+function _lean_basis(M::Matrix{Float64})
+    N, d = size(M)
+    K = BLAS.syrk('L', 'T', 1.0, M)
+    LinearAlgebra.copytri!(K, 'L')
+    pv, r, _ = _sf_pivoted(K, 1e-9, N - 1)
+    at = pv[1:r]
+    Q = M[:, at]
+    for _ in 1:2                                                     # Q'Q = 1 from the normal equations, twice
+        C = cholesky!(Symmetric(BLAS.syrk('U', 'T', 1.0, Q), :U); check=false)
+        issuccess(C) || return nothing
+        rdiv!(Q, C.U)
+    end
+    rest = pv[r+1:end]
+    if !isempty(rest)
+        E = M[:, rest]
+        for _ in 1:2; mul!(E, Q, Q' * E, -1.0, 1.0); end
+        e2 = [sum(abs2, view(E, :, j)) for j in axes(E, 2)]
+        while true
+            m, j = findmax(e2)
+            (m > 1e-22 && size(Q, 2) < N - 1) || break
+            q = E[:, j] ./ sqrt(m)
+            q .-= Q * (Q' * q)
+            q ./= norm(q)
+            push!(at, rest[j])
+            Q = hcat(Q, q)
+            mul!(E, q, q' * E, -1.0, 1.0)
+            for i in axes(E, 2); e2[i] = sum(abs2, view(E, :, i)); end
+            e2[j] = 0.0
+        end
+    end
+    Q, at
+end
+
+"What the smoother needs of the ensemble before the data of a period: the basis, its columns and their scale, and W with `ensemble change of the period before = (change of the columns) W ...` (`_lean_back`)."
+struct _LeanBack
+    cols::Vector{Int}
+    V::Matrix{Float64}                   # (N, r): right singular vectors of the scaled deviations, or any basis of their space where none is cut off
+    T::Matrix{Float64}                   # changes of the columns `cols` times T: the smoothed change in terms of V
+end
+function _lean_back(P::Matrix{Float64}, dim::Int, free::Int, rcond::Float64)
+    N = size(P, 1)
+    Af = Matrix{Float64}(undef, N, dim)
+    sd = zeros(dim)
+    @inbounds for j in 1:dim
+        _sf_centre!(view(Af, :, j), view(P, :, j))
+        a = 0.0
+        @simd for i in 1:N; a += Af[i, j]^2; end
+        sd[j] = sqrt(a / N)
+    end
+    keep = findall(>(1e-12 * max(1.0, maximum(sd))), sd)
+    isempty(keep) && return _LeanBack(Int[], zeros(N, 0), zeros(0, 0))
+    M = Matrix{Float64}(undef, N, length(keep))
+    @inbounds for (c, j) in enumerate(keep)
+        f = 1 / (sd[j] * sqrt(N))
+        @simd for i in 1:N; M[i, c] = Af[i, j] * f; end
+    end
+    first_ = count(<=(free), keep)                                   # the total is the sum of the other carried rows: they span everything
+    got = _lean_basis(M[:, 1:first_])
+    got === nothing && return nothing
+    Q, at = got
+    r = length(at)
+    R = Q' * M[:, at]
+    F = lu!(copy(R); check=false)
+    issuccess(F) || return nothing
+    Ri = inv(F)
+    T = Ri ./ (sd[keep[at]] .* sqrt(N))
+    # Af^+ with the directions below rcond times the largest singular value cut off
+    if 1 / norm(Ri) <= 2 * rcond * norm(M)
+        G = svd!(M' * Q)
+        g = findall(>(rcond * G.S[1]), G.S)
+        Q, T = Q * G.V[:, g], T * G.V[:, g]
+    end
+    _LeanBack(keep[at], Q, T)
+end
+
+"""
+`enkf_smoother` on the ensembles of the lean filter: for every period f(t, X, U) with the smoothed carried rows `rows` and the shocks (members by row), and at last
+f(0, X, nothing) with all carried rows of the start. The carried rows after the first `free` are sums of these. The pseudo-inverse of the deviations comes from a basis of the space they span (they are combinations of the states, the
+shocks and the wedges: 26 to 51 directions for 117 to 156 rows of the benchmark); the same directions are cut off. `nothing` where the basis cannot be found.
+"""
+function _lean_smooth(f, st::_LeanStore, rows::Vector{Int}, free::Int; rcond::Float64=1e-9)
+    T, dim = length(st.post), st.dim
+    ne, N = size(st.post[1], 2) - dim, size(st.post[1], 1)
+    shocks = dim+1:dim+ne
+    f(T, st.post[T][:, rows], st.post[T][:, shocks])
+    back = _lean_back(st.prior[T], dim, free, rcond)
+    back === nothing && return nothing
+    change = st.post[T][:, back.cols] .- st.prior[T][:, back.cols]
+    for t in T-1:-1:0
+        base = t >= 1 ? st.post[t] : permutedims(st.initial)
+        next_ = t >= 1 ? _lean_back(st.prior[t], dim, free, rcond) : _LeanBack(collect(1:dim), zeros(0, 0), zeros(0, 0))
+        next_ === nothing && return nothing
+        cols = t >= 1 ? vcat(rows, shocks, next_.cols) : next_.cols
+        X = base[:, cols]
+        mul!(X, change * back.T, back.V' * X, 1.0, 1.0)
+        if t >= 1
+            f(t, X[:, 1:length(rows)], X[:, length(rows)+1:length(rows)+ne])
+            change = X[:, length(rows)+ne+1:end] .- st.prior[t][:, next_.cols]
+        else
+            f(0, X, nothing)
+        end
+        back = next_
+    end
+    true
 end

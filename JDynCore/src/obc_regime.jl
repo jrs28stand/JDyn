@@ -586,7 +586,6 @@ function _find_tie(rg::RegimeOBC)
     d[pb] = 1.0
     d[sec] = -(Co \ Cm[sec, pb])
     Coi = inv(Co)
-    Yw, Yb = _Yw(rg), _Yb(rg)
     a = rg.alt_rows[pb, :]
     aC, aB, aA, aJ = a[1:n], a[n+1:2n], a[2n+1:3n], a[3n+1:3n+nx]
     apply(Y, cols) = begin                                  # alt_p response, N periods
@@ -598,11 +597,24 @@ function _find_tie(rg::RegimeOBC)
         end
         out
     end
-    Mblocks = [apply(Yw, (b-1)*T+1:b*T) for b in 1:nb]
+    if octave_exact()                                       # from the responses of all variables
+        Yw, Yb = _Yw(rg), _Yb(rg)
+        Mblocks = [apply(Yw, (b-1)*T+1:b*T) for b in 1:nb]
+        Qraw = apply(Yb, 1:n+nx)
+        Qraw[1, 1:n] .+= aC
+        Qraw[1, n+1:end] .+= aJ
+    else                                                    # the same numbers from the one row that is needed, carried backwards
+        r = _functional_rows(ob.P, permutedims(aC), permutedims(aB), permutedims(aA), N)
+        resp = _response_matrix(r, rg.V0, permutedims(aA), N, T)
+        Mblocks = [resp[:, (b-1)*T+1:b*T] for b in 1:nb]
+        Qraw = zeros(N, n + nx)
+        for t in 1:N
+            Qraw[t, 1:n] = view(r[t+1], 1, :)
+            Qraw[t, n+1:end] = ob.Q' * view(r[t], 1, :)
+        end
+        Qraw[1, n+1:end] .+= aJ
+    end
     Mraw = sum(d[b] .* Mblocks[b] for b in 1:nb)
-    Qraw = apply(Yb, 1:n+nx)
-    Qraw[1, 1:n] .+= aC
-    Qraw[1, n+1:end] .+= aJ
     mirror, s_g, s_y = false, 1.0, 1.0
     refs = [rg.ref_rows[b, :] for b in 1:nb]
     conds = try

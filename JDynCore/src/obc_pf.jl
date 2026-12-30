@@ -65,7 +65,7 @@ weight zero), `unguided` (weight of the particles for which the search found not
 mutable struct ObcPFResult
     LIK::Float64
     lik::Vector{Float64}
-    filtered::Matrix{Float64}
+    filtered::Matrix{Float64}          # after a likelihood evaluation empty until it is read (`later`)
     ess::Vector{Float64}
     binding_share::Vector{Float64}
     failed_members::Int
@@ -77,6 +77,15 @@ mutable struct ObcPFResult
     shock_size::Vector{Float64}
     filters::Vector{Float64}
     lumped::Vector{Tuple{Int,Int}}
+    later::Any                         # how to find the filtered means: the general filter with the same draws
+end
+ObcPFResult(args::Vararg{Any,14}) = ObcPFResult(args..., nothing)
+function Base.getproperty(r::ObcPFResult, name::Symbol)
+    if name === :filtered && getfield(r, :later) !== nothing
+        full = getfield(r, :later)()::ObcPFResult
+        setfield!(r, :filtered, getfield(full, :filtered)); setfield!(r, :later, nothing)
+    end
+    getfield(r, name)
 end
 Base.show(io::IO, r::ObcPFResult) = print(io, "ObcPFResult(log likelihood ", -r.LIK, ", ", length(r.lik), " periods, smallest effective sample size ",
                                           isempty(r.ess) ? 0.0 : round(minimum(r.ess); digits=1), ", ", r.failed_members, " failed draws)")
@@ -1124,7 +1133,12 @@ function _opf_systematic(p::Vector{Float64}, u::Float64, N::Int)
 end
 
 "The random numbers of period t (from 0): the systematic-resampling uniform, normals (k, N), chi-square / dof (N,) and the components' uniform."
+const _PfDraws = Tuple{Float64,Matrix{Float64},Vector{Float64},Float64}
 function draws_particle(d::FilterDraws, t, k, dof)
+    haskey(d.cache, :keep_particle) || return _draws_particle(d, t, k, dof)       # (kept for estimation: `_sim_particle`)
+    get!(() -> _draws_particle(d, t, k, dof), d.cache, (:particle, t, k, dof))::_PfDraws
+end
+function _draws_particle(d::FilterDraws, t, k, dof)
     rng = _sf_rng(d.seed, 7, t)
     u0 = rand(rng)
     eta = randn(rng, k, d.N)
@@ -1417,11 +1431,12 @@ struct _OpfState
     log_start::Float64
 end
 
-_opf_result(trans, Y) = (T = size(Y, 2); ObcPFResult(0.0, zeros(T), Matrix{Float64}(undef, T, sf_dim(trans)), zeros(T), zeros(T), 0, Tuple{Int,Int}[], trans, Float64[], Y,
+_opf_result(trans, Y, dim::Int=sf_dim(trans)) = (T = size(Y, 2); ObcPFResult(0.0, zeros(T), Matrix{Float64}(undef, T, dim), zeros(T), zeros(T), 0, Tuple{Int,Int}[], trans, Float64[], Y,
                                                      zeros(T), zeros(T), Float64[], Tuple{Int,Int}[]))
 
 "The particles before the sample; with `psi` their weights contain psi of the start."
-function _opf_begin(c::_OpfRun, guided_start::Bool, psi::Union{Nothing,_Ahead})
+_opf_begin(c::_OpfRun, guided_start::Bool, psi::Union{Nothing,_Ahead}) = _opf_begin_(c, guided_start, psi)
+function _opf_begin_(c, guided_start::Bool, psi::Union{Nothing,_Ahead})
     start = guided_start ? _opf_guided_start(c.trans, c.draws, c.Y, c.H, c.rows, c.defensive; threads=c.threads, ahead=psi) : nothing
     X, lW, log_start = start === nothing ? (sf_initial(c.trans, c.draws; threads=c.threads), fill(-log(c.N), c.N), 0.0) : start
     if psi !== nothing
@@ -1621,12 +1636,12 @@ model: the shocks' law times psi_t(x_t) / E[...], the weights divided by the sam
 the stretch its particles know later data. What a period's output needs, log p(y_t | y_1..t-1) and filtered means, therefore comes from a second run without psi
 through the stretch, from the same particles; the period in which the stretch ends gets the rest, so that the sum is the better estimate. `periods = false` skips the
 second run where the total does not need it: within a stretch `lik`, `filtered` and `binding_share` are then `NaN` (`lumped` lists the stretches). `check`: warnings
-about unreliable results.
+about unreliable results. `means = false`: only the state variables are carried (obc_pf_lean.jl, several times faster); `filtered` is found by a second run when it is read.
 """
 function obc_particle_filter(trans::NewsTransition, Y::AbstractMatrix, H::AbstractMatrix, Sigma_e::AbstractMatrix; particles::Integer=1000,
                              seed::Integer=0, presample::Integer=0, obs_rows, defensive::Real=0.05, blind::Real=0.05, dof::Real=8.0,
                              scale::Real=1.1, iterations::Integer=10, threads::Integer=1, draws=nothing, guided_start::Bool=false,
-                             look_ahead::Bool=true, periods::Bool=true, check::Bool=true)
+                             look_ahead::Bool=true, periods::Bool=true, check::Bool=true, means::Bool=true)
     N = Int(particles)
     Sig = Matrix{Float64}(Sigma_e)
     root = all(i -> i[1] == i[2] || Sig[i] == 0, CartesianIndices(Sig)) ? Matrix(Diagonal(sqrt.(diag(Sig)))) :
@@ -1641,8 +1656,18 @@ function obc_particle_filter(trans::NewsTransition, Y::AbstractMatrix, H::Abstra
                 Int(iterations), nt, d, works, Dict{Vector{Int},Tuple{_OpfModel{typeof(h)},_OpfParticles}}(), Dict{Vector{Int},_OpfModel{typeof(h)}}(),
                 Dict{Int,_OpfParticles}(), zeros(2, N), zeros(k, 2, N), zeros(k, k, 2, N))
     psi = look_ahead && guided_start ? _ahead(trans, c.Y, c.H, c.rows) : nothing
-    res = _opf_result(trans, c.Y)
-    psi === nothing ? _opf_plain!(res, c, guided_start, Int(presample)) : _opf_led!(res, c, psi, guided_start, Int(presample), periods)
+    lean = !means && _pf_lean(trans, k)
+    run = lean ? _PfRun(c) : c
+    res = _opf_blank(run)
+    psi === nothing ? _opf_plain!(res, run, guided_start, Int(presample)) : _opf_led!(res, run, psi, guided_start, Int(presample), periods)
+    if lean
+        setfield!(res, :later, () -> begin
+            full = obc_particle_filter(trans, Y, H, Sigma_e; particles=N, seed=seed, presample=presample, obs_rows=obs_rows, defensive=defensive, blind=blind, dof=dof, scale=scale,
+                                       iterations=iterations, threads=threads, draws=d, guided_start=guided_start, look_ahead=look_ahead, periods=periods, check=false)
+            _opf_hide!(full)
+            full
+        end)
+    end
     if check && isfinite(res.LIK)
         _opf_warn(res)
         _opf_hide!(res)
@@ -1650,7 +1675,7 @@ function obc_particle_filter(trans::NewsTransition, Y::AbstractMatrix, H::Abstra
     res
 end
 
-function _opf_plain!(res::ObcPFResult, c::_OpfRun, guided_start::Bool, presample::Int)
+function _opf_plain!(res::ObcPFResult, c, guided_start::Bool, presample::Int)
     T = size(c.Y, 2)
     _opf_periods!(res, c, 1, T, _opf_begin(c, guided_start, nothing), nothing) === nothing && return nothing
     res.LIK = sum(view(res.lik, presample+1:T); init=0.0)
@@ -1658,7 +1683,7 @@ function _opf_plain!(res::ObcPFResult, c::_OpfRun, guided_start::Bool, presample
 end
 
 # with series that begin late or return
-function _opf_led!(res::ObcPFResult, c::_OpfRun, psi::_Ahead, guided_start::Bool, presample::Int, periods::Bool)
+function _opf_led!(res::ObcPFResult, c, psi::_Ahead, guided_start::Bool, presample::Int, periods::Bool)
     T, t = size(c.Y, 2), 1
     state = psi.windows[1][1] > 1 ? _opf_begin(c, guided_start, nothing) : nothing
     from(p) = state === nothing ? _opf_begin(c, guided_start, p) : state
@@ -1667,18 +1692,19 @@ function _opf_led!(res::ObcPFResult, c::_OpfRun, psi::_Ahead, guided_start::Bool
             state = _opf_periods!(res, c, t, a - 1, from(nothing), nothing)
             state === nothing && return nothing
         end
-        led = _opf_result(c.trans, c.Y)
+        led = _opf_blank(c)
         inside = a <= presample < b                                      # the presample ends within the stretch: the total needs the terms of its periods
         plain = nothing
         if periods || inside
-            plain = _opf_result(c.trans, c.Y)
+            plain = _opf_blank(c)
             _opf_periods!(plain, c, a, b - 1, from(nothing), nothing)
         end
         state = _opf_periods!(led, c, a, b, from(psi), psi)
         for f in (:lik, :ess, :binding_share, :unguided, :shock_size)
             getfield(res, f)[a:b] = getfield(led, f)[a:b]
         end
-        res.filtered[a:b, :] = led.filtered[a:b, :]
+        means = !isempty(getfield(res, :filtered))
+        means && (res.filtered[a:b, :] = led.filtered[a:b, :])
         res.failed_members += led.failed_members
         append!(res.failed_periods, led.failed_periods)
         if state === nothing
@@ -1689,7 +1715,7 @@ function _opf_led!(res::ObcPFResult, c::_OpfRun, psi::_Ahead, guided_start::Bool
         if plain !== nothing && all(isfinite, view(plain.lik, a:b-1))
             res.lik[a:b-1] = plain.lik[a:b-1]
             res.binding_share[a:b-1] = plain.binding_share[a:b-1]
-            res.filtered[a:b-1, :] = plain.filtered[a:b-1, :]
+            means && (res.filtered[a:b-1, :] = plain.filtered[a:b-1, :])
             res.lik[b] = total - sum(view(plain.lik, a:b-1))
         elseif inside                                                    # no particle fits the presample
             res.LIK = res.lik[b] = Inf
@@ -1701,7 +1727,7 @@ function _opf_led!(res::ObcPFResult, c::_OpfRun, psi::_Ahead, guided_start::Bool
         end
         t = b + 1
     end
-    t <= T && _opf_periods!(res, c, t, T, state::_OpfState, nothing) === nothing && return nothing
+    t <= T && _opf_periods!(res, c, t, T, something(state), nothing) === nothing && return nothing
     res.LIK = sum(view(res.lik, presample+1:T); init=0.0)
     nothing
 end
@@ -1710,7 +1736,7 @@ end
 function _opf_hide!(r::ObcPFResult)
     for (a, b) in r.lumped
         r.lik[a:b] .= NaN
-        r.filtered[a:b-1, :] .= NaN
+        isempty(getfield(r, :filtered)) || (r.filtered[a:b-1, :] .= NaN)
         r.binding_share[a:b-1] .= NaN
     end
 end
@@ -1763,7 +1789,8 @@ function obc_pf_average(results::AbstractVector, presample::Integer=0)
     lik = alive ? -(total .- vcat(0.0, total[1:end-1])) : fill(Inf, T)
     fin(x) = isfinite(x) ? x : 0.0
     mean_(f) = [sum(W[t, j] * fin(getfield(ok[j], f)[t]) for j in 1:K) for t in 1:T]
-    filtered = zeros(size(ok[1].filtered))
+    lean = any(r -> getfield(r, :later) !== nothing, ok)                 # means that nobody has asked for yet
+    filtered = lean ? zeros(0, 0) : zeros(size(ok[1].filtered))
     for j in 1:K, i in axes(filtered, 2), t in 1:T
         filtered[t, i] += W[t, j] * fin(ok[j].filtered[t, i])
     end
@@ -1774,5 +1801,6 @@ function obc_pf_average(results::AbstractVector, presample::Integer=0)
     end
     ObcPFResult(alive ? sum(view(lik, presample+1:T); init=0.0) : Inf, lik, filtered, ess, mean_(:binding_share), sum(r.failed_members for r in ok),
                 sort!([(t, n) for (t, n) in worst]), ok[1].transition, ok[1].ys, ok[1].data, mean_(:unguided), mean_(:shock_size),
-                [r === nothing ? -Inf : -r.LIK for r in results], sort!(unique!(reduce(vcat, [r.lumped for r in ok]))))
+                [r === nothing ? -Inf : -r.LIK for r in results], sort!(unique!(reduce(vcat, [r.lumped for r in ok]))),
+                lean ? () -> (foreach(r -> r.filtered, ok); full = obc_pf_average(results, presample); _opf_hide!(full); full) : nothing)
 end
