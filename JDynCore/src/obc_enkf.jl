@@ -550,7 +550,7 @@ mutable struct NewsTransition{H} <: _SFTransition
     counts::Vector{Int}          # cubature points: relevant, dropped, classes a, b, c
     last_error::Any              # text, or the function that finds it out (`_sf_text`)
     map::_SFMap                  # the solver's inputs
-    guide::Dict{Vector{Int},Any} # `_sf_observer`: the reduced model and its work space, by the series observed
+    guide::Dict{Vector{Int},Any} # `_sf_observer`: the reduced model and its work space, by the series observed and the basis of the shocks
     initial_scale::Float64       # standard deviations of the starting distribution, relative to the unconditional one (`sf_initial`)
     rules::Any                   # `_NewsRules` (obc_lean.jl): the solver's inputs from the totals before the news shocks
     lean::Vector{Any}            # `_LeanWork` of every worker
@@ -1001,16 +1001,18 @@ function enkf_filter(trans::_SFTransition, Y::AbstractMatrix, H::AbstractMatrix,
     nc = sf_binding_count(trans)
     lik = zeros(T)
     share = zeros(T, nc)
-    if path === nothing && isempty(injected) && _sf_lean(trans, s, N)
+    # one model in all periods, with at most the variances of the shocks changing
+    if (path === nothing || all(x -> x[1] === trans, path)) && isempty(injected) && _sf_lean(trans, s, N)
+        roots = path === nothing ? nothing : Matrix{Float64}[x[2] for x in path]
         if means || store
             res = EnKFResult(0.0, lik, Matrix{Float64}(undef, T, dim), Matrix{Float64}(undef, T, dim), 0, Tuple{Int,Int}[], Inf, Int[], 0.0, nothing, "", nothing, trans, Float64[], Y,
                              nothing, nothing, nothing)
-            _sf_lean_filter!(res, trans, X, Y, H, rootQ, s, draws, rows, max_failed, share, Float64(singular_tol), true, store)
+            _sf_lean_filter!(res, trans, X, Y, H, rootQ, s, draws, rows, max_failed, share, Float64(singular_tol), true, store; roots=roots)
             return _enkf_finish!(res, presample, nc > 0 ? share : nothing)
         end
-        again() = enkf_filter(trans, Y, H, Sigma_e, s; draws=draws, presample=presample, obs_rows=obs_rows, singular_tol=singular_tol)
+        again() = enkf_filter(trans, Y, H, Sigma_e, s; draws=draws, presample=presample, obs_rows=obs_rows, singular_tol=singular_tol, path=path)
         res = EnKFResult(0.0, lik, nothing, nothing, 0, Tuple{Int,Int}[], Inf, Int[], 0.0, nothing, "", nothing, trans, Float64[], Y, nothing, nothing, again)
-        _sf_lean_filter!(res, trans, X, Y, H, rootQ, s, draws, rows, max_failed, share, Float64(singular_tol))
+        _sf_lean_filter!(res, trans, X, Y, H, rootQ, s, draws, rows, max_failed, share, Float64(singular_tol); roots=roots)
         return _enkf_finish!(res, presample, nc > 0 ? share : nothing)
     end
     predicted, filtered = Matrix{Float64}(undef, T, dim), Matrix{Float64}(undef, T, dim)
@@ -1023,7 +1025,7 @@ function enkf_filter(trans::_SFTransition, Y::AbstractMatrix, H::AbstractMatrix,
     # data in view (`_opf_guided_start`, obc_pf.jl); the ensemble stays a sample of the unconditional distribution, which its update needs
     down = FilterDraws(N, :random, false, s.seed + 7919)
     dstart = s.density === :importance && s.guided_start && !haskey(injected, :initial) && trans isa NewsTransition ?
-             _opf_guided_start(trans, down, Y, H, rows, 0.1; threads=s.threads) : nothing
+             _opf_guided_start(trans, down, Y, H, rows, 0.1; threads=s.threads, Qs=path === nothing ? nothing : Matrix{Float64}[x[2] * x[2]' for x in path]) : nothing
     for t in 1:T
         path === nothing || ((trans, rootQ) = path[t])
         if haskey(injected, :shocks)
@@ -1180,6 +1182,12 @@ function _sf_sqrt_gain(AA::AbstractMatrix)
     (F.vectors .* c') * F.vectors'
 end
 
+"The `path` of `enkf_filter` for one model `trans` with the shocks' covariance matrix `Qs[t]` in period t."
+function _sf_path(trans, Qs::Vector{Matrix{Float64}})
+    made = IdDict{Matrix{Float64},Matrix{Float64}}()
+    [(trans, get!(() -> Matrix{Float64}(_sf_sym_root(Q)), made, Q)) for Q in Qs]
+end
+
 """
 Ensemble Rauch-Tung-Striebel pass on the stored ensembles of `enkf_filter(store = true)`: smoothed carried states (per
 period, dim x N), smoothed shocks (per period, n_exo x N) and the smoothed period-0 ensemble.
@@ -1235,8 +1243,9 @@ function _sf_observer(tr::NewsTransition, X, rows, B, threads)
     while length(tr.workers) < nt
         push!(tr.workers, _sf_worker(h))
     end
-    m, P, works = get!(tr.guide, collect(Int, rows)) do
-        m = _OpfModel(tr, collect(Int, rows), Matrix{Float64}(B))
+    Bm = Matrix{Float64}(B)                                                                 # the basis differs by period with heteroskedastic_filter
+    m, P, works = get!(tr.guide, vcat(collect(Int, rows), reinterpret(Int, vec(Bm)))) do
+        m = _OpfModel(tr, collect(Int, rows), Bm)
         m, _OpfParticles(m, N), [_OpfWork(i == 1 ? h : _sf_worker(h), h.n, h.ns, h.nx, m.k, m.nw) for i in 1:nt]
     end
     size(P.F0, 2) == N || (P = _OpfParticles(m, N))

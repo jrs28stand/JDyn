@@ -922,10 +922,6 @@ function _make_estimation(m::Model, options::Dict{String,Any})
         warn_once(m, "options_.conditional_likelihood.order is not 1: as in Dynare 7.2, the estimation uses the ordinary (unconditional) likelihood")
         opts["conditional_likelihood"] = false
     end
-    opts["conditional_likelihood"] && _est_flag(get(opts, "heteroskedastic_filter", false)) && has_heteroskedastic_blocks(m) &&
-        throw(EstimationError("conditional_likelihood cannot be combined with heteroskedastic_filter: Dynare 7.2 ignores heteroskedastic_shocks there, without a message, and uses the " *
-                              "ordinary variances in all periods. For a likelihood with changing variances leave conditional_likelihood out; lik_init=2 with " *
-                              "options_.Harvey_scale_factor = 0 starts the Kalman filter at the known initial state too"))
     if !(opts["analytic_Hessian"] in ("", "full", "opg", "asymptotic"))
         # dynare_estimation_init.m checks the value when analytic_derivation is on; the four values give the same estimates
         opts["analytic_derivation"] && throw(EstimationError("options_.analytic_Hessian must be one of: '', 'full', 'opg', 'asymptotic'"))
@@ -2019,11 +2015,12 @@ function _conditional_likelihood(est::Estimation, theta, T, R, Q, Hm, z, Y, with
     est.data_index === nothing || throw(EstimationError("Option conditional_likelihood is not compatible with missing observations."))
     pp, rr = size(Y, 1), size(Q, 1)
     pp == rr || throw(EstimationError("With conditional_likelihood the number of innovations must be equal to the number of observed varilables!"))
-    if octave_exact()
+    pre = o["presample"]
+    Qv = _est_flag(o["heteroskedastic_filter"]) ? _conditional_variances(est, Q, size(Y, 2)) : nothing
+    if octave_exact() && Qv === nothing
         r = _conditional_likelihood_octave(est, T, R, Q, z, Y, reject)
         r isa Tuple && return r
         LIK, llik = r.LIK, r.llik
-        pre = o["presample"]
         @goto finish
     end
     iQc = cholesky(Hermitian(inv(Q), :U)).U                              # chol(inv(Q))
@@ -2036,11 +2033,15 @@ function _conditional_likelihood(est::Estimation, theta, T, R, Q, Hm, z, Y, with
     Ttild = A \ T[z, :]
     S = zeros(size(T, 1))
     llik = zeros(size(Y, 2))
-    pre = o["presample"]
+    made = Dict{Matrix{Float64},Any}()                                    # each period's shocks with their own covariance matrix
     for t in 1:size(Y, 2)
         eps_ = Ytild[:, t] - Ttild * S
         S = T * S + R * eps_
-        if t > pre
+        if t > pre && Qv !== nothing
+            C = get!(() -> cholesky(Hermitian(Qv[:, :, t]); check=false), made, Qv[:, :, t])
+            issuccess(C) || return reject(43, 0.1, "a period's covariance matrix of the shocks is not positive definite (info 43)")
+            llik[t] = const_ - sum(log, diag(iQc)) - 0.5 * (logdet(C) + dot(eps_, C \ eps_))
+        elseif t > pre
             u = iQc * eps_
             llik[t] = const_ - 0.5 * dot(u, u)
         end
@@ -2062,6 +2063,13 @@ function _conditional_likelihood(est::Estimation, theta, T, R, Q, Hm, z, Y, with
         return _minus_prior_restrictions(est, theta, LIK - lnprior - lnpriormom), 0, 0.0, -LIK, lnprior, with_lik !== false ? -llik[pre+1:end] : Float64[]
     end
     _minus_prior_restrictions(est, theta, LIK - lnprior), 0, 0.0, -LIK, lnprior, with_lik !== false ? -llik[pre+1:end] : Float64[]
+end
+
+"The shocks' covariance matrices of all periods for the conditional likelihood, `nothing` where the ordinary one holds (`heteroskedastic_densities`)."
+function _conditional_variances(est::Estimation, Q, T::Int)
+    m, o = est.model, est.options
+    Qv = heteroskedastic_qvec(Q, heteroskedastic_arrays(m, est.nobs, _first_period(o); first_date=get(o, "first_date", nothing))...)
+    heteroskedastic_densities(Q, Qv, _model_replicate_bugs(m), m.exo_names, Int(o["presample"]), trues(T, size(Q, 1)))
 end
 
 # Octave mode: dsge_conditional_likelihood_1.m in Octave's operations: chol(inv(Q)) (Octave's inv, dpotrf 'U'), [L,U] = lu(R(Z,:))

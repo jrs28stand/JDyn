@@ -240,6 +240,19 @@ function _occbin_Qvec(est::Estimation, Q)
     heteroskedastic_qvec(Q, heteroskedastic_arrays(est.model, est.nobs, _first_period(o); first_date=get(o, "first_date", nothing))...)
 end
 
+"The same for the inversion filter: `nothing` too where it changes no density, and with `replicate_dynare_bugs` (`heteroskedastic_densities`)."
+function _ivf_variances(est::Estimation, Q, err)
+    Qv = _occbin_Qvec(est, Q)
+    Qv === nothing && return nothing
+    names, rep = est.model.exo_names, _pkf_replicate(est)
+    i = findfirst(i -> !(i in err) && any(>(0), view(Qv, i, i, 1:est.nobs)), axes(Q, 1))
+    i === nothing || rep || throw(EstimationError("IVF-filter: heteroskedastic_shocks gives $(names[i]) a variance in some periods, but the shock has none in the shocks block, so that the " *
+        "inversion filter does not use it. It needs the same shocks in every period, one for each observed series: use the piecewise Kalman filter"))
+    observed = falses(est.nobs, size(Q, 1))
+    observed[:, err] = .!isnan.(est.data)
+    heteroskedastic_densities(Q, Qv, rep, names, Int(est.options["presample"]), observed)
+end
+
 "Initial prediction and covariance of the PKF (dsge_likelihood.m, lik_init 1 and 2)."
 function _pkf_initial_state(est::Estimation, ctx::_PKFContext; lik_init::Integer=est.options["lik_init"])
     o, oc = est.options, ctx.o
@@ -274,14 +287,14 @@ linear periods take it, `P` given for the state without an initial state (`_pkf_
 the update of OccBin makes that prediction itself when it starts in period 1 (first_period_occbin_update = 1), or `nothing` where they are `a` and `P`.
 
 dsge_likelihood.m hands over one vector for both. With lik_init = 1 it is the prediction, so that the update moves the state forward twice; with lik_init = 2 it is the state of
-period 0, which use_updated_regime = 0 then takes for the prediction (`occbin-initial-state-moved-twice`).
+period 0, which use_updated_regime = 0 then takes for the prediction, with its covariance matrix (`occbin-initial-state-moved-twice`, also at the steady state).
 """
 function _pkf_start(ctx::_PKFContext, a0::Vector{Float64}, P::Matrix{Float64}, lik_init::Integer, harvey::Real, replicate::Bool)
     T, R = ctx.T0, ctx.R0
     next(x) = octave_exact() ? vec(omtimes(T, x)) : T * x
     a = next(a0)
     updates = Int(ctx.o["likelihood.first_period_occbin_update"]) == 1
-    (updates && any(!iszero, a0 .- a)) || return a, P, nothing
+    (updates && (any(!iszero, a0 .- a) || (lik_init == 2 && harvey == 0))) || return a, P, nothing
     if lik_init == 1
         any(!iszero, next(a0 .- a)) && dynare_bug("occbin-initial-state-moved-twice", replicate) && return a, P, nothing
         return a, P, (a0, P)
@@ -341,7 +354,7 @@ function occbin_filter(est::Estimation, theta::AbstractVector; rng=nothing, base
                                init=_occbin_initial_state(est.model, ob.ys, ob.params; inversion=true, replicate=_pkf_replicate(est)))
         ivf.failure === nothing || (st.last_failure = ivf.failure)          # news solver: why the failing period failed (src/obc_filter.jl)
         if ivf.error_code == 0
-            code, pen = inversion_filter_loglik!(ivf, est.data, est.obs_decl, Q, err; presample=est.options["presample"])
+            code, pen = inversion_filter_loglik!(ivf, est.data, est.obs_decl, Q, err; presample=est.options["presample"], Qvec=_ivf_variances(est, Q, err))
             if code != 0
                 ivf.error_code, ivf.penalty = code, pen
             end
@@ -379,6 +392,8 @@ function occbin_filter(est::Estimation, theta::AbstractVector; rng=nothing, base
                 throw(EstimationError("filter_initial_state with OccBin likelihood.restrict_state_space = false and replicate_dynare_bugs: Dynare 7.2 writes the initial states at the " *
                                       "positions of the restricted state vector (bayestopt_.mf0) into the full one; its numbers are not ported. Leave replicate_dynare_bugs out"))
             a, P, start = _pkf_start(ctx, fis[ctx.r], P, lik_init, o["Harvey_scale_factor"], _pkf_replicate(est))
+        elseif lik_init == 2 && o["Harvey_scale_factor"] == 0                 # the steady state is the known state
+            a, P, start = _pkf_start(ctx, zeros(ctx.mm), P, lik_init, 0, _pkf_replicate(est))
         end
     end
     di = est.data_index === nothing ? nothing : est.data_index
@@ -504,7 +519,7 @@ function _occbin_smooth(m::Model, @nospecialize(data), kw::Dict{String,Any})
     het = _flag(_unwrap1(get(lo, "heteroskedastic_filter", false)))
     redux = _flag(_unwrap1(get(lo, "smoother_redux", false)))
     if Bool(oc["smoother.inversion_filter"])
-        for (on, what) in ((any(!iszero, lin.TrendCoeffs), "observation_trends"), (het, "heteroskedastic_filter"), (diffuse, "the diffuse filter"))
+        for (on, what) in ((any(!iszero, lin.TrendCoeffs), "observation_trends"), (diffuse, "the diffuse filter"))
             on && throw(SmootherError("$what with smoother_inversion_filter: the inversion filter has no such version (Dynare 7.2 would ignore it)"))
         end
         off = String[k for (k, on) in (("filter_step_ahead", !isempty(fsa) && fsa != [1]), ("filter_covariance", want_PK), ("smoothed_state_uncertainty", want_V)) if on]

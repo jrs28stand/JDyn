@@ -1273,10 +1273,10 @@ solution at the model's best point is not the one with that spell. A share `defe
 mixture: exact whatever the shares and the quality of the linear models.
 
 `ahead` (an `_Ahead`): the values of other series that arrive later join the first data, as functions of that period's states (psi). They come with the two parts of
-psi: a second model for each rule leaves them out. `nothing` (the plain start): a burn-in with the bound, nothing observed, no state variables.
+psi: a second model for each rule leaves them out. `Qs`: the shocks' covariance matrix of every period of the sample, if they differ. `nothing` (the plain start): a burn-in with the bound, nothing observed, no state variables.
 """
 function _opf_guided_start(trans::NewsTransition, draws::SFDraws, Y::Matrix{Float64}, H::Matrix{Float64}, rows::Vector{Int}, defensive::Float64; threads::Int=1,
-                           ahead::Union{Nothing,_Ahead}=nothing)
+                           ahead::Union{Nothing,_Ahead}=nothing, Qs::Union{Nothing,Vector{Matrix{Float64}}}=nothing)
     h = trans.h
     t1 = findfirst(t -> any(isfinite, view(Y, :, t)), axes(Y, 2))
     (t1 === nothing || trans.obc_burnin > 0 || h.ns == 0) && return nothing
@@ -1289,22 +1289,25 @@ function _opf_guided_start(trans::NewsTransition, draws::SFDraws, Y::Matrix{Floa
     gu = h.ghu * root
     # covariance of all variables in the period before the first data, and the part of it that later shocks add (periods without data)
     cov, late = scale^2 .* (h.ghx * trans.P0s * h.ghx' .+ gu * gu'), zeros(n, n)
-    for _ in 1:gap
-        cov, late = h.ghx * cov[sv, sv] * h.ghx' .+ gu * gu', h.ghx * late[sv, sv] * h.ghx' .+ gu * gu'
+    for t in 1:gap
+        g1 = Qs === nothing ? gu : h.ghu * _sf_sym_root(Qs[t])
+        cov, late = h.ghx * cov[sv, sv] * h.ghx' .+ g1 * g1', h.ghx * late[sv, sv] * h.ghx' .+ g1 * g1'
     end
-    now = h.ghxs * cov[sv, sv] * h.ghxs' .+ h.SigS
+    Q1 = Qs === nothing ? h.Sigma : Qs[t1]                                       # of the first period with data
+    root1 = Qs === nothing ? root : _sf_sym_root(Q1)
+    now = h.ghxs * cov[sv, sv] * h.ghxs' .+ (Qs === nothing ? h.SigS : h.ghus * Q1 * h.ghus')
     psi = ahead === nothing ? nothing : _ahead_at(ahead, t1)                     # values of other series that arrive later
     models = _start_models(trans, y, r, now, m, Ho, psi, ahead === nothing ? 0.0 : ahead.eps)
     K = length(models)
     X, U, ev, bounds, Vs, es = zeros(sf_dim(trans), K), zeros(h.nx, K), zeros(K), Vector{Float64}[], Matrix{Float64}[], Vector{Float64}[]
     for (i, q) in enumerate(models)
-        Zr = q.Zu * root
+        Zr = q.Zu * root1
         V = q.noise .+ Zr * Zr'
         e, S = q.y .- q.c, Symmetric(q.Zy * cov * q.Zy' .+ V)
         F = cholesky(S; check=false)
         issuccess(F) || return nothing
         g = F \ e
-        dy, u = cov * (q.Zy' * g), h.Sigma * (q.Zu' * g)                          # best point: last period's variables, shocks
+        dy, u = cov * (q.Zy' * g), Q1 * (q.Zu' * g)                          # best point: last period's variables, shocks
         ev[i] = -0.5 * (dot(e, g) + logdet(F)) + q.extra
         push!(bounds, q.a .+ q.Ay * dy .+ q.Au * u)
         push!(Vs, V); push!(es, e)
@@ -1406,7 +1409,9 @@ struct _OpfRun{TR<:NewsTransition,H,D<:SFDraws}
     Y::Matrix{Float64}
     H::Matrix{Float64}
     rows::Vector{Int}
-    B::Matrix{Float64}
+    B::Vector{Matrix{Float64}}                                       # the different bases of the shocks,
+    which::Vector{Int}                                               # which of them holds in each period,
+    Qs::Union{Nothing,Vector{Matrix{Float64}}}                       # and with heteroskedastic_filter the shocks' covariance matrix of every period
     N::Int
     k::Int
     defensive::Float64
@@ -1417,7 +1422,7 @@ struct _OpfRun{TR<:NewsTransition,H,D<:SFDraws}
     threads::Int
     draws::D
     works::Vector{_OpfWork{H}}
-    models::Dict{Vector{Int},Tuple{_OpfModel{H},_OpfParticles}}      # by the series observed
+    models::Dict{Vector{Int},Tuple{_OpfModel{H},_OpfParticles}}      # by the basis and the series observed
     wide::Dict{Vector{Int},_OpfModel{H}}                             # ... with the state variables as further observables (look-ahead)
     room::Dict{Int,_OpfParticles}                                    # ... and room for their particles, by the number of rows
     logZ::Matrix{Float64}
@@ -1436,9 +1441,9 @@ _opf_result(trans, Y, dim::Int=sf_dim(trans)) = (T = size(Y, 2); ObcPFResult(0.0
                                                      zeros(T), zeros(T), Float64[], Tuple{Int,Int}[]))
 
 "The particles before the sample; with `psi` their weights contain psi of the start."
-_opf_begin(c::_OpfRun, guided_start::Bool, psi::Union{Nothing,_Ahead}) = _opf_begin_(c, guided_start, psi)
-function _opf_begin_(c, guided_start::Bool, psi::Union{Nothing,_Ahead})
-    start = guided_start ? _opf_guided_start(c.trans, c.draws, c.Y, c.H, c.rows, c.defensive; threads=c.threads, ahead=psi) : nothing
+_opf_begin(c::_OpfRun, guided_start::Bool, psi::Union{Nothing,_Ahead}) = _opf_begin_(c, guided_start, psi, c.Qs)
+function _opf_begin_(c, guided_start::Bool, psi::Union{Nothing,_Ahead}, Qs::Union{Nothing,Vector{Matrix{Float64}}}=nothing)
+    start = guided_start ? _opf_guided_start(c.trans, c.draws, c.Y, c.H, c.rows, c.defensive; threads=c.threads, ahead=psi, Qs=Qs) : nothing
     X, lW, log_start = start === nothing ? (sf_initial(c.trans, c.draws; threads=c.threads), fill(-log(c.N), c.N), 0.0) : start
     if psi !== nothing
         lW = lW .+ _ahead_logpsi(psi, 0, X)
@@ -1450,8 +1455,8 @@ end
 _opf_logsum(a::Vector{Float64}) = (top = maximum(a); isfinite(top) ? top + log(sum(x -> exp(x - top), a)) : -Inf)
 
 # the model of the search in a period with a pending series: psi's values are further observations
-function _opf_ahead_model(c::_OpfRun, o::Vector{Int}, a::_Ahead, r::_AheadPsi)
-    base = get!(() -> _OpfModel(c.trans, vcat(c.rows[o], a.rows), c.B), c.wide, o)
+function _opf_ahead_model(c::_OpfRun, which::Int, o::Vector{Int}, a::_Ahead, r::_AheadPsi)
+    base = get!(() -> _OpfModel(c.trans, vcat(c.rows[o], a.rows), c.B[which]), c.wide, vcat(which, o))
     m = _opf_extend(base, length(o), r.D, a.mean)
     P = get!(() -> _OpfParticles(m, c.N), c.room, m.nr)
     m, m.two ? P : _OpfParticles(P.F0, reshape(copy(m.FL0), m.nr, m.k, 1))
@@ -1469,22 +1474,25 @@ function _opf_periods!(res::ObcPFResult, c::_OpfRun, first_::Int, last_::Int, st
     for t in first_:last_
         u0, eta, chi, u1 = draws_particle(c.draws, t - 1, k, c.dof)  # the same draws at every parameter vector
         o = findall(isfinite, view(Y, :, t))
+        which = c.which[t]
+        B = c.B[which]
         later = psi === nothing || t <= psi.gap ? nothing : _ahead_at(psi, t)     # (before the first data nothing is resampled)
         local lw, failed, flags, z
         if isempty(o) && later === nothing
             z = eta
-            X, flags, failed = sf_step(trans, X, c.B * eta; threads=nt)
+            X, flags, failed = sf_step(trans, X, B * eta; threads=nt)
             lw = psi === nothing ? copy(lW) : lW .- before
         else
             Li = Matrix(inv(cholesky(Symmetric(c.H[o, o])).L))
             y = Y[o, t]
             local m, P
             if later === nothing
-                m, P = get!(() -> (md = _OpfModel(trans, rows[o], c.B); (md, _OpfParticles(md, N))), c.models, o)
+                key = vcat(which, o)
+                m, P = get!(() -> (md = _OpfModel(trans, rows[o], B); (md, _OpfParticles(md, N))), c.models, key)
                 target, whiten = y, Li
-                foreach(w -> (w.sets = get!(() -> Dict{Vector{UInt64},_OpfSet}(), w.store, o)), c.works)
+                foreach(w -> (w.sets = get!(() -> Dict{Vector{UInt64},_OpfSet}(), w.store, key)), c.works)
             else
-                m, P = _opf_ahead_model(c, o, psi, later)
+                m, P = _opf_ahead_model(c, which, o, psi, later)
                 target, whiten = vcat(y, later.e), Matrix{Float64}(I, m.p, m.p)
                 whiten[1:length(o), 1:length(o)] = Li
                 foreach(w -> (w.sets = Dict{Vector{UInt64},_OpfSet}()), c.works)
@@ -1523,7 +1531,7 @@ function _opf_periods!(res::ObcPFResult, c::_OpfRun, first_::Int, last_::Int, st
             bad = zeros(Bool, N)
             _opf_draw_all!(c, z, lp, lq_, bad, anc, comp, mix, eta, chi)
             any(bad) && throw(EnKFError("period $t: a proposal covariance of the particle filter is not positive definite", :singular, t))
-            X, flags, failed = sf_step(trans, X[:, anc], c.B * z; threads=nt)
+            X, flags, failed = sf_step(trans, X[:, anc], B * z; threads=nt)
             resid = Li * (y .- X[rows[o], :])
             cly = -0.5 * length(o) * _SF_LOG2PI + logdet_
             lw = Vector{Float64}(undef, N)
@@ -1637,27 +1645,37 @@ model: the shocks' law times psi_t(x_t) / E[...], the weights divided by the sam
 the stretch its particles know later data. What a period's output needs, log p(y_t | y_1..t-1) and filtered means, therefore comes from a second run without psi
 through the stretch, from the same particles; the period in which the stretch ends gets the rest, so that the sum is the better estimate. `periods = false` skips the
 second run where the total does not need it: within a stretch `lik`, `filtered` and `binding_share` are then `NaN` (`lumped` lists the stretches). `check`: warnings
-about unreliable results. `means = false`: only the state variables are carried (obc_pf_lean.jl, several times faster); `filtered` is found by a second run when it is read.
+about unreliable results. `Qs`: the shocks' covariance matrix of every period (heteroskedastic_filter). The shocks are drawn and weighted with that of their period, which
+also enters the search, the start and the look-ahead; `Sigma_e` is then that of the time before the sample.
+`means = false`: only the state variables are carried (obc_pf_lean.jl, several times faster; not with `Qs`); `filtered` is found by a second run when it is read.
 """
 function obc_particle_filter(trans::NewsTransition, Y::AbstractMatrix, H::AbstractMatrix, Sigma_e::AbstractMatrix; particles::Integer=1000,
                              seed::Integer=0, presample::Integer=0, obs_rows, defensive::Real=0.05, blind::Real=0.05, dof::Real=8.0,
                              scale::Real=1.1, iterations::Integer=10, threads::Integer=1, draws=nothing, guided_start::Bool=false,
-                             look_ahead::Bool=true, periods::Bool=true, check::Bool=true, means::Bool=true)
+                             look_ahead::Bool=true, periods::Bool=true, check::Bool=true, means::Bool=true,
+                             Qs::Union{Nothing,Vector{Matrix{Float64}}}=nothing)
     N = Int(particles)
     Sig = Matrix{Float64}(Sigma_e)
     root = all(i -> i[1] == i[2] || Sig[i] == 0, CartesianIndices(Sig)) ? Matrix(Diagonal(sqrt.(diag(Sig)))) :
            Matrix(cholesky(Symmetric(Sig)).L)
-    B = _sf_shock_basis(root)
-    k = size(B, 2)
+    bases, which = [Matrix{Float64}(_sf_shock_basis(root))], ones(Int, size(Y, 2))
+    if Qs !== nothing                                                    # as many columns in every period, zeros at the end
+        made = unique(Qs)
+        which = Int[findfirst(==(Q), made) for Q in Qs]
+        bases = [Matrix{Float64}(_sf_shock_basis(_sf_sym_root(Q))) for Q in made]
+        k_ = maximum(b -> size(b, 2), bases)
+        bases = [hcat(b, zeros(size(b, 1), k_ - size(b, 2))) for b in bases]
+    end
+    k = size(bases[1], 2)
     d = draws === nothing ? FilterDraws(N, :random, false, Int(seed)) : draws
     h = trans.h
     nt = max(1, min(Int(threads), Threads.nthreads()))
     works = [_OpfWork(i == 1 ? h : _sf_worker(h), h.n, h.ns, h.nx, k, h isa ObcHO ? h.nT : h.nws) for i in 1:nt]
-    c = _OpfRun(trans, Matrix{Float64}(Y), Matrix{Float64}(H), collect(Int, obs_rows), Matrix{Float64}(B), N, k, Float64(defensive), Float64(blind), Float64(dof), Float64(scale),
+    c = _OpfRun(trans, Matrix{Float64}(Y), Matrix{Float64}(H), collect(Int, obs_rows), bases, which, Qs, N, k, Float64(defensive), Float64(blind), Float64(dof), Float64(scale),
                 Int(iterations), nt, d, works, Dict{Vector{Int},Tuple{_OpfModel{typeof(h)},_OpfParticles}}(), Dict{Vector{Int},_OpfModel{typeof(h)}}(),
                 Dict{Int,_OpfParticles}(), zeros(2, N), zeros(k, 2, N), zeros(k, k, 2, N))
-    psi = look_ahead && guided_start ? _ahead(trans, c.Y, c.H, c.rows) : nothing
-    lean = !means && _pf_lean(trans, k)
+    psi = look_ahead && guided_start ? _ahead(trans, c.Y, c.H, c.rows; Qs=Qs) : nothing
+    lean = !means && Qs === nothing && _pf_lean(trans, k)                  # (the fast code has one basis of the shocks for all periods)
     run = lean ? _PfRun(c) : c
     res = _opf_blank(run)
     psi === nothing ? _opf_plain!(res, run, guided_start, Int(presample)) : _opf_led!(res, run, psi, guided_start, Int(presample), periods)

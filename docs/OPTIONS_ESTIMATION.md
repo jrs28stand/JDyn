@@ -38,7 +38,9 @@ either is accepted with a message. The numbers were compared with Dynare 7.2 und
   variances throughout (`redux-heteroskedastic`). With an initial state (`filter_initial_state`, estimated initial states) those that depend on lagged states only are wrong in the
   first period in Dynare, because that state is left out (`redux-filter-initial-state`); JDyn uses it. The updated values of these variables are also wrong there when the state of period 0 is known
   exactly (`lik_init=2` with `options_.Harvey_scale_factor = 0`).
-- `conditional_likelihood` with `heteroskedastic_filter` is refused: Dynare ignores the changing variances there without a message.
+- `conditional_likelihood` with `heteroskedastic_filter`: each period's shocks have the variances of that period. Dynare ignores the changes there without a message (bug
+  `heteroskedastic-filter-ignored`): estimate such models again. A shock that is switched off (variance zero) in a period after the presample gives an error, because this likelihood
+  solves for all shocks. `dsge_var` with `heteroskedastic_filter` is refused: the DSGE-VAR takes the model's unconditional moments, which are those of constant variances.
 - `heteroskedastic_shocks` in the first period of the sample (period `first_obs`): the likelihood and the smoother use the changed variances for the first prediction. Dynare ignores
   them in the likelihood, and its smoothed shocks of that period can be impossible (bug `heteroskedastic-first-period`). Only samples that start with a changed variance are
   concerned, for example one that starts in the pandemic: estimate them again.

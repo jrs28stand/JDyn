@@ -181,6 +181,18 @@ function _sim_problem(est::Estimation, theta::AbstractVector)
     trans, _occbin_observations(est, ob_t), Hm, Q, Vector{Float64}(ob_t.ys)
 end
 
+"""
+heteroskedastic_filter: the shocks' covariance matrix of every period (equal ones are one object), or `nothing` where all are `Q`. The decision rules and the distribution of
+the state before the sample stay those of the ordinary variances `Q`.
+"""
+function _sim_shock_path(est::Estimation, Q::Matrix{Float64})
+    o = est.options
+    _est_flag(get(o, "heteroskedastic_filter", false)) || return nothing
+    value, scale = heteroskedastic_arrays(est.model, est.nobs, _first_period(o); first_date=get(o, "first_date", nothing))
+    path = Matrix{Float64}[x for x in by_period(identity, Q, (value[:, 1:est.nobs], scale[:, 1:est.nobs]))]
+    all(==(Q), path) ? nothing : path
+end
+
 function _sim_draws!(s::ObcSimSettings)
     s.draws === nothing && (s.draws = FilterDraws(s.enkf))
     s.draws
@@ -197,9 +209,11 @@ function _sim_run(est::Estimation, theta::AbstractVector; store::Bool=false, per
         trans, Y, H, Q, ys = _sim_problem(est, theta)
         rows = sf_obs_rows(trans, est.obs_decl)
         presample = Int(est.options["presample"])
+        Qs = _sim_shock_path(est, Matrix{Float64}(Q))
         res = try
             if s.filter == :enkf
-                r = enkf_filter(trans, Y, H, Q, s.enkf; draws=_sim_draws!(s), presample=presample, store=store, obs_rows=rows, means=means)
+                r = Qs === nothing ? enkf_filter(trans, Y, H, Q, s.enkf; draws=_sim_draws!(s), presample=presample, store=store, obs_rows=rows, means=means) :
+                    enkf_filter(trans, Y, H, Q, s.enkf; draws=_sim_draws!(s), presample=presample, store=store, obs_rows=rows, means=means, path=_sf_path(trans, Qs))
                 _sf_check_drops(trans)
                 r
             else
@@ -207,7 +221,7 @@ function _sim_run(est::Estimation, theta::AbstractVector; store::Bool=false, per
                 isposdef(Symmetric(H[seen, seen])) ||
                     throw(EstimationError("obc_filter='particle' needs measurement error on every observed series (a positive definite " *
                                           "covariance matrix); obc_filter='enkf' does not"))
-                _sim_particle(s, trans, Y, H, Q, rows, presample, periods, means)
+                _sim_particle(s, trans, Y, H, Q, rows, presample, periods, means, Qs)
             end
         catch e
             e isa EnKFError && throw(_SimReject("$(s.filter == :enkf ? "ensemble Kalman" : "particle") filter: $(e.msg)"))
@@ -229,7 +243,7 @@ function _sim_run(est::Estimation, theta::AbstractVector; store::Bool=false, per
 end
 
 "The `obc_pf_filters` particle filters and the mean of their likelihoods; the last failure where none of them has a value."
-function _sim_particle(s::ObcSimSettings, trans, Y, H, Q, rows, presample::Int, periods::Bool, means::Bool)
+function _sim_particle(s::ObcSimSettings, trans, Y, H, Q, rows, presample::Int, periods::Bool, means::Bool, Qs)
     p = s.pf::ObcPFSettings
     kept = s.draws isa Dict{Int,FilterDraws} ? s.draws : (s.draws = Dict{Int,FilterDraws}())
     results, failure = Union{Nothing,ObcPFResult}[], nothing
@@ -242,7 +256,7 @@ function _sim_particle(s::ObcSimSettings, trans, Y, H, Q, rows, presample::Int, 
         haskey(draws.cache, :keep_particle) || empty!(draws.cache)
         r = obc_particle_filter(trans, Y, H, Q; particles=p.particles, seed=seed, draws=draws, means=means, presample=presample, obs_rows=rows, defensive=p.defensive, blind=p.blind,
                                 dof=p.dof, scale=p.scale, iterations=p.iterations, threads=p.threads, guided_start=p.guided_start, look_ahead=p.look_ahead,
-                                periods=periods, check=false)
+                                periods=periods, check=false, Qs=Qs)
         p.filters == 1 && return r
         failed = !isempty(_sim_particle_failure(p, r))
         failed && (failure = r)

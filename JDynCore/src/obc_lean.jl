@@ -1216,7 +1216,8 @@ The filter on the state variables, the series and what the solver reads. `full`:
 `store`: they are kept (`_LeanStore`).
 """
 function _sf_lean_filter!(res::EnKFResult, trans::NewsTransition, X0::Matrix{Float64}, Y::Matrix{Float64}, H::Matrix{Float64}, rootQ::Matrix{Float64}, s::EnKFSettings,
-                          draws::SFDraws, rows::Vector{Int}, max_failed::Int, share::Matrix{Float64}, singular_tol::Float64, full::Bool=false, store::Bool=false)
+                          draws::SFDraws, rows::Vector{Int}, max_failed::Int, share::Matrix{Float64}, singular_tol::Float64, full::Bool=false, store::Bool=false;
+                          roots::Union{Nothing,Vector{Matrix{Float64}}}=nothing)       # heteroskedastic_filter: `rootQ` of every period
     h = trans.h
     n, ns, nx, two, N, T_, sv = h.n, h.ns, h.nx, h.order == 2, size(X0, 2), size(Y, 2), h.sv
     dim, base = trans.blocks * n, (trans.blocks - 1) * n
@@ -1239,6 +1240,7 @@ function _sf_lean_filter!(res::EnKFResult, trans::NewsTransition, X0::Matrix{Flo
     kept = _LeanStore(store ? copy(X0) : zeros(0, 0), Matrix{Float64}[], Matrix{Float64}[], dim)
     for t in 1:T_
         # ---- shocks
+        roots === nothing || (rootQ = roots[t])
         zu = _lean_shocks(draws, t - 1, nx)
         T, done = Matrix(rootQ'), false
         if s.orthogonal

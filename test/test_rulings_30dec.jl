@@ -462,10 +462,23 @@ end
     @test abs(z[1] - 2.4) < 0.4                                                  # (-0.28 without the block)
 end
 
-@testset "conditional_likelihood with changing variances: refused" begin
-    go(het; kw...) = est30(; het=het, edits=("var y1; stderr 0.5; var y2; stderr 0.4;" => "",), conditional_likelihood=true, kw...)
-    @test_throws "Dynare 7.2 ignores heteroskedastic_shocks there" go(HET30)
-    @test go("")[2] isa JDyn.Estimation
+# The same bug without a block: with a state of period 0 that is known exactly, the steady state, and use_updated_regime = 0 (ok0, k0h, k0m, k0b).
+@testset "OccBin from the known steady state, a bound that is never reached: $c" for c in ("k0", "k04", "k0i", "k4o", "ok0", "k0h", "k0m")
+    r, d = occ30(c), occ30(c; rep=true)
+    x = exact30(parts30(r; (c == "k0h" ? (;) : (scales=Dict{Int,Float64}(), sds=Dict{Int,Float64}()))...)...; P0=zeros(7, 7), a0=zeros(7))
+    @test r.ll ≈ x.ll rtol = 1e-9
+    @test off30(r, x) < 1e-8
+    @test occ_octave(d, c) < 1e-8
+    wrong = c in ("ok0", "k0h", "k0m")
+    @test (TWICE in r.ids[1]) == wrong == (TWICE in d.ids[1])
+    @test wrong == (abs(d.ll - x.ll) > 1e-3)
+    @test !(TWICE in r.ids[2]) && maximum(abs, r.s.smoothed - d.s.smoothed) < 1e-9          # Dynare's smoother is right
+end
+@testset "... a bound that is reached: $c" for (c, wrong) in (("k0b", true), ("k4b", false))
+    r, d = occ30(c), occ30(c; rep=true)
+    @test occ_octave(d, c) < 1e-7
+    @test any(!=(JDyn.JDynCore.base_regime(1)), d.r.regimes)
+    @test (abs(r.ll - d.ll) > 1) == wrong == (TWICE in r.ids[1])
 end
 
 @testset "smoother_redux with a known state of period 0" begin

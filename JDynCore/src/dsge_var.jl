@@ -27,6 +27,12 @@ function dsge_var_check(est::Estimation)
     est.trend_expr === nothing || throw(EstimationError("Estimation::DsgeVarLikelihood: Linear trend is not yet implemented!"))
     o["presample"] != 0 && throw(EstimationError("DSGE-VAR does not support the presample option."))
     est.data_index === nothing || throw(EstimationError("Estimation::DsgeVarLikelihood: I cannot estimate a DSGE-VAR model with missing observations!"))
+    if _est_flag(o["heteroskedastic_filter"])
+        replicate = _model_replicate_bugs(est.model)
+        replicate || throw(EstimationError("Estimation::DsgeVarLikelihood: heteroskedastic_filter cannot be used with dsge_var: the DSGE-VAR takes the model's unconditional moments, " *
+                                           "which are those of constant shock variances. Leave out heteroskedastic_filter, or estimate without dsge_var"))
+        dynare_bug("heteroskedastic-filter-ignored", replicate)
+    end
     o["lik_init"] == 1 || throw(EstimationError("DSGE-VAR needs a stationary model (lik_init=1)"))
     haskey(o, "nl") && throw(EstimationError("DSGE-VAR with order=2 is not supported"))
     nothing

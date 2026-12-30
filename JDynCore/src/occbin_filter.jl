@@ -578,13 +578,13 @@ IVF_posterior.m: sets `ivf.LIK` (minus the log likelihood after `presample`) and
 returns Dynare's code (0, or 301 Inf, 302 NaN, 303 residuals above 1e-3) and its penalty.
 """
 function inversion_filter_loglik!(ivf::InversionFilterResult, data::AbstractMatrix, obs_idx, Sigma_e::AbstractMatrix, err_index;
-                                  presample::Integer=0)
+                                  presample::Integer=0, Qvec=nothing)
     COV = Sigma_e[err_index, err_index]
     e = ivf.filtered_errs
     T = size(e, 1)
     likei = fill(NaN, T)
     logdet_(A) = (d = det(A); d > 0 ? log(d) : d == 0 ? -Inf : NaN)
-    if !any(isnan, data)
+    if Qvec === nothing && !any(isnan, data)
         ldc = logdet_(COV)
         F = octave_exact() || !(all(isfinite, COV)) ? nothing : lu(COV; check=false)
         for t in 1:T
@@ -595,6 +595,7 @@ function inversion_filter_loglik!(ivf::InversionFilterResult, data::AbstractMatr
     else
         for t in 1:T
             inan = .!isnan.(view(data, t, :))
+            Qvec === nothing || (COV = Qvec[err_index, err_index, t])       # heteroskedastic_filter; the shocks themselves do not depend on the variances
             C = COV[inan, inan]
             G = ivf.Emat[t][obs_idx[inan], findall(inan)]
             likei[t] = logdet_(C) + 2 * log(abs(det(G))) + dot(e[t, inan], C \ e[t, inan]) + count(inan) * LOG2PI

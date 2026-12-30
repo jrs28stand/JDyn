@@ -920,9 +920,9 @@ end
 function _PfRun(c::_OpfRun)
     tr = c.trans
     h = tr.h
-    R = _PfRules(tr, c.rows, c.B)
+    R = _PfRules(tr, c.rows, c.B[1])
     move = _LeanMove(tr, c.rows .- (tr.blocks - 1) * h.n, c.N, c.threads)
-    _PfRun(tr, c.Y, c.H, c.rows, c.B, c.N, c.k, c.defensive, c.blind, c.dof, c.scale, c.iterations, c.threads, c.draws, R, [_PfWork(R, _LeanWork(), i) for i in 1:c.threads],
+    _PfRun(tr, c.Y, c.H, c.rows, c.B[1], c.N, c.k, c.defensive, c.blind, c.dof, c.scale, c.iterations, c.threads, c.draws, R, [_PfWork(R, _LeanWork(), i) for i in 1:c.threads],
            _PfFound(R, c.N), move, Dict{Vector{Int},Tuple{_PfObs,Matrix{Float64},Float64}}())
 end
 
