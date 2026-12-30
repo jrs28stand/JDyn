@@ -194,6 +194,24 @@ function _apply_options!(O::MStruct, st)
     O
 end
 
+"The options of a statement of the running file: they replace what an earlier command had left in these fields."
+function _apply_statement_options!(ws, st)
+    H = ws.model.session.host.options
+    opts = get_or(st, "options", nothing)
+    if !(opts isa AbstractDict) || isempty(H.left) || st["statementName"] in _OPTION_ELSEWHERE
+        return _apply_options!(ws.options_, st)
+    end
+    pre = get(_OPTION_PREFIX, st["statementName"], "")
+    paths = [String.(split(pre * String(k), ".")) for k in keys(opts)]
+    held = Dict(k => _left_holds(H, k) for k in unique(first.(paths)))
+    _apply_options!(ws.options_, st)
+    for p in paths
+        v = _getpath(ws.options_, join(p, "."), nothing)
+        v === nothing || _after_write!(H, p, v, held[p[1]])
+    end
+    ws.options_
+end
+
 "Keyword options of a command call, written into options_ as Dynare's driver would (they persist); an unknown name is an error."
 function _take_options!(ws, kw, what::AbstractString="JDyn")
     isempty(kw) || check_command_names(ws, keys(kw), what)
@@ -1443,11 +1461,9 @@ function _dynare(modfile::AbstractString, @nospecialize(output), @nospecialize(s
         wsref[] = ws
         st -> begin
             _check_estim_params_global!(ws)
-            opts = m.session.host.options
-            before = get(st, "statementName", "") in _LOCAL_OPTION_KINDS ? snapshot(opts; model_block=false) : MStruct()
+            delete!(ws.state, :options_at_call)
             r = _run_in_place!(ws, st, nss, shocks, rng)
-            _sync_host_order!(ws, st)
-            _leave_options!(ws, st, before)
+            _leave_options!(ws, st)
             r
         end
     end
@@ -1588,7 +1604,8 @@ function _run_in_place_!(ws, st, nss, shocks, rng)
         return
     end
     kind in ("plot_shock_decomposition", "initial_condition_decomposition") && _reset_decomposition_options!(ws, kind)
-    _apply_options!(ws.options_, st)
+    _apply_statement_options!(ws, st)
+    kind in _LOCAL_OPTION_KINDS && (ws.state[:options_at_call] = _content(deepcopy(ws.options_)))
     if kind == "occbin_constraints"                   # the driver: oo_.dr = set_state_space(oo_.dr, M_)
         _set_state_space!(ws)
     end
@@ -1768,59 +1785,21 @@ function _hv_file_statement!(ws, kind, st)
 end
 
 """
-After a Dynare command given `order=` ran in place, the MATLAB lines of the file see `options_.order` as the workspace holds it (the
-session's host options forget every field a command was given, because the value a command leaves is not known while loading; under
-`dynare()` it is). The k-order files read it back (`for i = 1:options_.order`, `eval(['oo_.dr.g_' num2str(i)])`).
-"""
-function _sync_host_order!(ws, st)
-    sess = ws.model.session
-    sess === nothing && return
-    h = sess.host.options
-    if get(st, "statementName", "") == "extended_path"      # options_.ep: the file checks options_.ep.stochastic.hybrid_order after the call
-        v = get(ws.options_, "ep", nothing)
-        if v isa MStruct
-            vc = deepcopy(v)
-            h.store["ep"] = vc
-            haskey(ws.state, :matlab_options) && (ws.state[:matlab_options]["ep"] = vc)      # not a file assignment to merge back at the next statement
-            delete!(h.unknown, "ep")
-        end
-    end
-    if get(st, "statementName", "") == "estimation" && haskey(ws.state, :est_last)
-        # the MATLAB lines after an order > 1 estimation read options_.particle and options_.threads (tests/particle/local_state_space_iteration_*_test.mod)
-        el = ws.state[:est_last]
-        if haskey(el.est.options, "nl")
-            h.store["particle"] = _particle_struct(el.est.options["nl"].po)
-            h.store["threads"] = _threads_struct()
-            delete!(h.unknown, "particle"); delete!(h.unknown, "threads")
-        end
-    end
-    haskey(get_or(st, "options", Dict()), "order") || return
-    v = get(ws.options_, "order", nothing)
-    v isa Real || return
-    h.store["order"] = Float64(v)
-    delete!(h.unknown, "order")
-    nothing
-end
-
-"""
 What Dynare's commands leave in options_ besides the options they are given, for the MATLAB lines that read it afterwards (`leave_option!`):
 dynare_estimation_init.m and dynare_estimation_1.m set several fields for good, while stoch_simul.m and shock_decomposition.m work on a copy
 whose changes JDyn keeps in the workspace.
 """
-function _leave_options!(ws, st, before::MStruct)
+function _leave_options!(ws, st)
     kind = get(st, "statementName", "")
     H = ws.model.session.host.options
     given = get_or(st, "options", Dict{String,Any}())
     lv(k, v) = leave_option!(H, k, v)
-    if kind in _LOCAL_OPTION_KINDS                          # everything but the statement's own options is as before the command
-        pre = get(_OPTION_PREFIX, kind, "")
-        tops = Set(String(first(split(pre * String(k), "."))) for k in keys(given))
-        for k in keys(ws.options_)
-            k in ("logged_steady_state", "k_order_solver") && continue             # kept by stoch_simul.m; written by the driver for order >= 3
-            now = ws.options_[k]
-            v = k in tops && haskey(given, k) ? _option_value(k, given[k]) : k in tops ? nothing : get(before, k, nothing)
-            v === nothing || _same_value(now, v) || lv(k, v)
-        end
+    if haskey(ws.state, :options_at_call)                   # the command worked on a copy: options_ is what the driver handed it
+        keep = [k => ws.options_[k] for k in ("logged_steady_state", "k_order_solver") if haskey(ws.options_, k)]      # kept by stoch_simul.m; written by the driver for order >= 3
+        held = Set(k for k in keys(H.left) if _left_holds(H, k))
+        _set_content!(ws.options_, pop!(ws.state, :options_at_call))
+        foreach(((k, v),) -> ws.options_[k] = v, keep)
+        for k in collect(keys(H.left)); k in held && leave_option!(H, k, H.left[k][2]); end
     end
     kind == "osr" && _live_option(H, "qz_criterium") isa AbstractArray && lv("qz_criterium", 1 + 1e-6)
     kind == "osr" && any(k -> occursin("optim_opt", String(k)) || occursin("maxit", String(k)), keys(given)) && lv("optim_opt", missing)
@@ -1838,7 +1817,11 @@ function _leave_options!(ws, st, before::MStruct)
         end
     end
     if kind == "estimation" && haskey(ws.state, :est_last)
-        _leave_estimation_options!(ws, ws.state[:est_last].est)
+        el = ws.state[:est_last]
+        _leave_estimation_options!(ws, el.est)
+        if haskey(el.est.options, "nl")                      # a later line reads all of options_.particle and options_.threads
+            lv("particle", _particle_struct(el.est.options["nl"].po)); lv("threads", _threads_struct())
+        end
         mc = ws.state[:est_last].mc
         mc === nothing || _live_option(H, "sub_draws") isa Real || lv("sub_draws", Float64(number_of_subdraws(mc, ws.state[:est_last].est)))
     end
@@ -1872,30 +1855,50 @@ end
 function _apply_matlab_options!(ws)
     mo = ws.model.matlab_options
     seen = ws.state[:matlab_options]
-    # an assignment of the value a field already had still counts when a Dynare command has changed the field since
-    # (options_.lik_init=1 after an estimation that left 3)
-    asg = ws.model.session === nothing ? Set{String}() : ws.model.session.host.options.assigned
+    H = ws.model.session === nothing ? nothing : ws.model.session.host.options
+    if H !== nothing
+        written = Set{String}()
+        for (path, v) in H.pending
+            _apply_line!(ws, H, path, v)
+            push!(written, path[1])
+        end
+        empty!(H.pending)
+        for k in written; haskey(mo, k) ? (seen[k] = deepcopy(mo[k])) : delete!(seen, k); end
+    end
+    # what else has come into the model's list (its own settings, `set_dynare_seed!`)
     for k in keys(mo)
-        v = mo[k]
-        old = get(seen, k, nothing)
-        same = old !== nothing && _same_value(old, v)
-        same && !(k in asg) && continue
+        v, old = mo[k], get(seen, k, nothing)
+        old !== nothing && _same_value(old, v) && continue
         seen[k] = deepcopy(v)
-        v isa MStruct && old isa MStruct && !same && (v = _struct_changes(v, old))      # a command may have changed the other fields since they were assigned
-        k == "DynareRandomStreams" && k in asg && get(ws.model.cache, :dynare_driver, false) === true && _note_written_seed!(ws.model, v)
-        # honoured or refused, never ignored (src/option_fields.jl); only what the file's lines wrote under dynare()
-        k in ("homotopy_values", "homotopy_from_initval_to_endval") && k in asg && _line_homotopy!(ws.model, k, v)
-        k in asg && get(ws.model.cache, :dynare_driver, false) === true &&
-            check_option_fields(ws.model, k, v, ws.options_, ws.model.session.host.options.base)
-        k == "dataset" && k in asg && _dataset_line!(ws, v)
-        if v isa MStruct && get(ws.options_, k, nothing) isa MStruct
-            _merge_struct!(ws.options_[k], v)
+        cur = get(ws.options_, k, nothing)
+        if v isa MStruct && old isa MStruct && cur isa MStruct
+            _each_change((q, w) -> _set_path!(cur, q, w), v, old)              # a command may have changed the other fields
+        elseif v isa MStruct && cur isa MStruct
+            _merge_struct!(cur, v)
         else
             ws.options_[k] = deepcopy(v)
         end
     end
-    empty!(asg)
-    ws.model.session === nothing || (ws.model.session.host.options.applied = seen)
+    H === nothing || empty!(H.assigned)
+    nothing
+end
+"One assignment of a MATLAB line (`_write_option!`), in the order of the file: honoured or refused, never ignored (src/option_fields.jl), then written into options_."
+function _apply_line!(ws, H, path::Vector{String}, v)
+    m, k = ws.model, path[1]
+    whole = v                                                            # options_.<k> with this assignment alone
+    for p in reverse(path[2:end]); whole = v === _GONE ? _GONE : MStruct([p => whole]); end
+    if v !== _GONE
+        driver = get(m.cache, :dynare_driver, false) === true
+        k == "DynareRandomStreams" && driver && _note_written_seed!(m, whole)
+        k in ("homotopy_values", "homotopy_from_initval_to_endval") && _line_homotopy!(m, k, whole)
+        driver && check_option_fields(m, k, whole, ws.options_, H.base)
+        k == "dataset" && _dataset_line!(ws, whole)
+    elseif k == "dataset" && length(path) == 2 && get(ws.state, :dataset, nothing) !== nothing
+        delete!(ws.state[:dataset], path[2])
+    end
+    held = _left_holds(H, k)
+    _set_path!(ws.options_, path, v)
+    _after_write!(H, path, v, held)
     nothing
 end
 function _merge_struct!(dst::MStruct, src::MStruct)
