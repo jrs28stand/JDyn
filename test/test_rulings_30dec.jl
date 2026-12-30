@@ -177,6 +177,28 @@ end
     @test octave30(d, ref) < 1e-8
 end
 
+@testset "a changed variance in the first period: lik_init=5, and the uncertainty of the smoothed states" begin
+    r = run30(; lik_init=5, rho=1)
+    G, Hs, Z, Q, Qs, H, Y = p = parts30(r)
+    # with a unit root lik_init=5 gives the variables that it moves the variance 10, and the others their stationary one (q alone here)
+    P1 = Matrix(10.0 * I(6)); P1[2, 2] = 0.64
+    x = exact30(p...; P1=P1)
+    @test r.ll ≈ (l = exact30(p...; P1=P1).ll) rtol = 1e-9
+    @test maximum(abs, permutedims(r.s.shocks) - x.shocks) < 1e-8
+    @test HID in r.ids[1] && r.ids[2] == [HID]                                     # (the likelihood: lik-init-5-pstar-nunit too)
+    # State_uncertainty and Variance, and that of the state of period 0: the first period alone, so that one regression gives them
+    for algo in (1, 2)
+        r = run30(; data=data30()[1:1, :], kalman_algo=algo, smoother=(smoothed_state_uncertainty=true, filter_covariance=true))
+        G, Hs, Z, Q, Qs, H, Y = parts30(r)
+        P0 = lyap30(G, Hs * Q * Hs')
+        P = G * P0 * G' + Hs * Qs[1] * Hs'
+        K = inv(Z * P * Z' + H)
+        @test r.s.Variance[:, :, 1] ≈ P atol = 1e-9
+        @test r.s.State_uncertainty[:, :, 1] ≈ P - P * Z' * K * Z * P atol = 1e-9
+        @test r.s.Init_State_uncertainty ≈ P0 - P0 * G' * Z' * K * Z * G * P0 atol = 1e-9
+    end
+end
+
 const RID = "redux-filter-initial-state"
 @testset "smoother_redux with an initial state: $name" for (name, ref, kw) in (
         ("multivariate", "r1", (;)), ("univariate", "r2", (kalman_algo=2,)), ("no data in the first period", "r1n", (data=data30("dnone"),)),
