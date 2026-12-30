@@ -716,8 +716,9 @@ function _simulate_obc(ob::Occbin, shocks_in::AbstractMatrix; method::Symbol, ho
             if fast_path                           # contract section 5: the shared active-set fast path first
                 y, st, info = solve_active_set(sys.M, q; tol=tol)
                 # news imposes the gaps beyond the horizon in its own programme: a fast-path answer that violates them goes there too
-                if st == :ok && is_news && size(ext.Mb, 1) > 0 && minimum(ext.q0b .+ ext.Qxb * xin .+ ext.Mb * y) < -tol
-                    st = :not_converged
+                if st == :ok && is_news && size(ext.Mb, 1) > 0
+                    qb = ext.q0b .+ ext.Qxb * xin
+                    minimum(qb .+ ext.Mb * y) < -tol * max(_lcp_scale(q), _lcp_scale(qb)) && (st = :not_converged)
                 end
             end
             if st != :ok
@@ -729,9 +730,9 @@ function _simulate_obc(ob::Occbin, shocks_in::AbstractMatrix; method::Symbol, ho
             if st == :ok
                 hasproperty(info, :max_violation) || (okT = obc_verify(sys.M, q, y; tol=tol)[1]; okT || (st = :not_converged))
                 if st == :ok && size(ext.Mb, 1) > 0
-                    gb = ext.q0b .+ ext.Qxb * xin .+ ext.Mb * y        # gaps beyond the horizon, periods T+1..Lg
-                    beyond = minimum(gb)
-                    if beyond < -tol
+                    qb = ext.q0b .+ ext.Qxb * xin
+                    beyond = minimum(qb .+ ext.Mb * y)                  # gaps beyond the horizon, periods T+1..Lg
+                    if beyond < -tol * max(_lcp_scale(q), _lcp_scale(qb))
                         st = :horizon_too_short
                         info = merge(info, (message="the gap is negative beyond the horizon (min $(beyond) in periods $(T)..$(Lg-1)); increase obc_horizon",))
                     end

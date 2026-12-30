@@ -472,8 +472,9 @@ function _sf_lcp!(w::AbstractMatrix{Float64}, ok::AbstractVector{Bool}, h::ObcHO
         for (j, r) in enumerate(need)
             g = good[j]
             if g && N > T
+                tolq = tol * _lcp_scale(view(Qn, :, j))
                 @inbounds for i in 1:N-T
-                    Qn[T+i, j] + chk[i, j] < -tol && (g = false; break)
+                    Qn[T+i, j] + chk[i, j] < -tolq && (g = false; break)
                 end
             end
             if g

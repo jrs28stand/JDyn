@@ -3,7 +3,7 @@
 # per relevant perturbed path p = q + R xi_j, averaged over all points. Written afresh for JDyn from pydyn's prototype
 # (pydyn/obc_ho.py, solve_active_set_batch; the structure of DynareOBC's PerformCubature.m) and docs/OBC_HO_PERF.md of pydyn.
 #
-# The point solver is the scalar guess-and-verify iteration of `solve_active_set` (start: the periods with p < -tol; solve the square system on the
+# The point solver is the scalar guess-and-verify iteration of `solve_active_set` (start: the periods with p < -tol, tol relative to the largest gap; solve the square system on the
 # set; drop negative wedges, add violated periods; stop on a repeated set), with the linear solves served from a cache of LU factorisations of
 # M[A, A] keyed by the set A (M is fixed for a parameter set, so a set seen at one point or in one period is seen again at others). The sequence of sets
 # per point is the one `solve_active_set` follows, hence the same solution when there are several. `cub_mode = :group` runs all points of a period in
@@ -75,6 +75,7 @@ mutable struct CubState
     Yn::Matrix{Float64}
     chk::Matrix{Float64}
     good::Vector{Bool}
+    size::Vector{Float64}              # `_lcp_scale` of the columns of `_cub_group!`
 end
 function CubState(M::AbstractMatrix, N::Integer)
     nws = size(M, 1)
@@ -82,7 +83,7 @@ function CubState(M::AbstractMatrix, N::Integer)
                UInt64[], Int[], zeros(nws), zeros(N), maximum(abs, M),
                zeros(Bool, nws, 0), zeros(UInt64, 120, 0), Int[], Int[], UInt64[], UInt64[], zeros(nws, 0), zeros(nws, 0), zeros(nws, nws),
                zeros(N, 0), zeros(nws, 0), Bool[], nothing, 0.1, 0.0, nothing, nothing, 0, 0, nothing, 0.005, 3, (0, 0, 0), 0.02, OBC_CUB_RUN_START,
-               zeros(N, 0), zeros(nws, 0), zeros(0, 0), Bool[])
+               zeros(N, 0), zeros(nws, 0), zeros(0, 0), Bool[], Float64[])
 end
 
 @inline function _pack!(key::Vector{UInt64}, S::Vector{Bool})
@@ -129,8 +130,10 @@ function _cub_point!(st::CubState, Mh::Matrix{Float64}, scale::Float64, p::Abstr
         fill!(y, 0.0)
         return true
     end
+    size_ = _lcp_scale(view(p, 1:ns))
+    tolq = tol * size_
     @inbounds for i in 1:ns
-        S[i] = p[i] < -tol
+        S[i] = p[i] < -tolq
     end
     empty!(hist)
     for it in 1:maxit
@@ -173,17 +176,17 @@ function _cub_point!(st::CubState, Mh::Matrix{Float64}, scale::Float64, p::Abstr
         changed = false
         @inbounds for i in 1:ns
             if S[i]
-                if y[i] < -tol
+                if y[i] < -tolq
                     S[i] = false; changed = true
                 end
-            elseif g[i] < -tol
+            elseif g[i] < -tolq
                 S[i] = true; changed = true
             end
         end
         if !changed
             v = 0.0
             @inbounds for i in 1:ns
-                v = max(v, -y[i], -g[i], abs(y[i] * g[i]))
+                v = max(v, -y[i] / size_, -g[i] / size_, abs((y[i] / size_) * (g[i] / size_)))
             end
             return v <= tol
         end
@@ -210,6 +213,8 @@ function _cub_group!(st::CubState, Mh::Matrix{Float64}, scale::Float64, Pm::Abst
     size(st.Gbuf, 2) < m && (st.Gbuf = zeros(ns, m); st.Bbuf = zeros(ns, m))
     H = st.Hg
     size(H, 2) < m && (st.Hg = H = zeros(UInt64, 2 * maxit, m))
+    size_ = st.size
+    length(size_) < m && resize!(size_, m)
     fill!(ok, false)
     act = st.act; empty!(act)
     fill!(Y, 0.0)
@@ -221,8 +226,9 @@ function _cub_group!(st::CubState, Mh::Matrix{Float64}, scale::Float64, Pm::Abst
         if allnn
             ok[c] = true
         else
+            size_[c] = _lcp_scale(view(Pm, 1:ns, c))
             for i in 1:ns
-                S[i, c] = Pm[i, c] < -tol
+                S[i, c] = Pm[i, c] < -tol * size_[c]
             end
             push!(act, c)
         end
@@ -306,12 +312,14 @@ function _cub_group!(st::CubState, Mh::Matrix{Float64}, scale::Float64, Pm::Abst
                         Y[alpha[a], c] = st.Bbuf[a, jj]
                     end
                     changed = false
+                    sc = size_[c]
+                    tolq = tol * sc
                     for i in 1:ns
                         if S[i, c]
-                            if Y[i, c] < -tol
+                            if Y[i, c] < -tolq
                                 S[i, c] = false; changed = true
                             end
-                        elseif G[i, jj] < -tol
+                        elseif G[i, jj] < -tolq
                             S[i, c] = true; changed = true
                         end
                     end
@@ -320,7 +328,7 @@ function _cub_group!(st::CubState, Mh::Matrix{Float64}, scale::Float64, Pm::Abst
                     else
                         v = 0.0
                         for i in 1:ns
-                            v = max(v, -Y[i, c], -G[i, jj], abs(Y[i, c] * G[i, jj]))
+                            v = max(v, -Y[i, c] / sc, -G[i, jj] / sc, abs((Y[i, c] / sc) * (G[i, jj] / sc)))
                         end
                         ok[c] = v <= tol
                     end

@@ -462,7 +462,7 @@ function _ho_lcp(h::ObcHO, q::AbstractVector, period::Int)
     qs = view(q, 1:T)
     tol = h.tol
     y, st, info = solve_active_set(view(h.Mf, 1:T, :), qs; tol=tol)
-    if st == :ok && N > T && minimum(view(q, T+1:N) .+ h.Mb * y) < -tol
+    if st == :ok && N > T && minimum(view(q, T+1:N) .+ h.Mb * y) < -tol * qmax
         st = :not_converged
     end
     # obc_milp_time_limit = 0 (the default in estimation): no integer programme. HiGHS stops at that limit at once, but only after three of them have been set up
@@ -638,12 +638,13 @@ function _cub_all!(h::ObcHO, q::AbstractVector, P::AbstractMatrix, rel::Vector{I
         for jj in 1:m
             good = okv[jj]
             if good && nb > 0
+                tolq = tol * _lcp_scale(view(Pm, :, jj))
                 @inbounds for i in 1:nb
                     v = Pm[T+i, jj]
                     for a in 1:T
                         v += h.Mb[i, a] * Y[a, jj]
                     end
-                    v < -tol && (good = false; break)
+                    v < -tolq && (good = false; break)
                 end
             end
             if good
@@ -668,12 +669,13 @@ function _cub_all!(h::ObcHO, q::AbstractVector, P::AbstractMatrix, rel::Vector{I
                 ok = _cub_point!(st, Mh, scale, pt, T, tol)
             end
             if ok && nb > 0                                  # the check-ahead rows beyond the horizon
+                tolq = tol * _lcp_scale(pt)
                 @inbounds for i in 1:nb
                     v = pt[T+i]
                     for a in 1:T
                         v += h.Mb[i, a] * st.y[a]
                     end
-                    v < -tol && (ok = false; break)
+                    v < -tolq && (ok = false; break)
                 end
             end
             if ok
@@ -722,7 +724,7 @@ function _cub_unit(h::ObcHO, p::AbstractVector)
     qmax = max(1.0, maximum(abs, p))
     all(>=(-1e-8 * qmax), p) && return zeros(T), nothing
     y, s, _ = solve_active_set(view(h.Mf, 1:T, :), view(p, 1:T); tol=h.tol)
-    if s == :ok && N > T && minimum(view(p, T+1:N) .+ h.Mb * y) < -h.tol
+    if s == :ok && N > T && minimum(view(p, T+1:N) .+ h.Mb * y) < -h.tol * qmax
         s = :not_converged
     end
     s == :ok && return y, nothing
