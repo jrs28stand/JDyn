@@ -201,6 +201,62 @@ from Octave mode in the last digits where a formula was regrouped; Octave mode k
 
 **Identification rank.** Dynare counts rounding error as identified parameters in the spectrum criterion; the default mode corrects it (bug `ident-spectrum-rank-rounding` in the README).
 
+## Figures (30 December 2026)
+
+Smets and Wouters (2007) with its 231 quarters of data, 2 shared cores, single-threaded, best of several calls. "Built in": the SVG writer. "Plots": Plots.jl with GR,
+png or eps. Octave draws with gnuplot, the only toolkit without a display; Dynare 7.2 writes eps. pydyn is main a8d3df1 with matplotlib, eps.
+
+Time per figure once everything is compiled:
+
+| figure | built in | Plots before | Plots now | pydyn | Octave |
+|---|---|---|---|---|---|
+| Impulse responses, 9 panels | 0.3 ms | 32 ms | 30 ms | 0.25 s | 0.55 s |
+| Shock decomposition, 8 components | 2.2 ms | 880 ms | 26 ms | 1.3 s | 23 s |
+| the same with `detail_plot`, 8 panels | 4.6 ms | 700 ms | 92 ms | refused | |
+| Decomposition with 25 components | | 6.1 s | 52 ms | | |
+| Identification pattern, 36 x 36 cells | | 430 ms | 28 ms | | |
+| Priors, posteriors, mode check, convergence, Bayesian IRFs, 9 panels | 0.4 to 3 ms | 30 to 60 ms | the same | 0.4 s (the whole run with its figures) | |
+| Smoothed variables with deciles, 7 to 9 panels | 5 to 6 ms | 95 to 160 ms | the same | | |
+| Trace of a chain of 100,000 draws | 57 ms | 164 ms | the same | | |
+| Three `bar`/`plot` figures and one more of a MATLAB script | | 330 ms | 110 ms | | |
+| Report of 10 pages, 40 graphs, 10 tables (LaTeX source) | 82 ms | | | | |
+
+What belongs to the figures but is computed:
+
+| | before | now |
+|---|---|---|
+| Brooks-Gelman series of 36 parameters and the posterior, 2 x 2,600 draws | 2 x 0.55 s | 0.05 s |
+| the same, 2 x 100,000 draws (0.30 s and 0.055 s a series) | 2 x 11 s | 2.4 s |
+| Figures of an estimation with mode check, 35 files, built-in writer | 1.7 s | 0.85 s, nearly all of it the 760 likelihoods of the mode check |
+
+First calls of a session:
+
+| | before | now |
+|---|---|---|
+| First Plots figure | 3.7 s | 0.3 s |
+| First report made from Julia | 5.6 s to build | 3.5 to 4 s; 0.6 s with the proposed statements |
+| First `dynare()` with built-in figures (IRFs; five sets of decompositions) | 1.2 s; 5.3 s | the same; 0.8 s; 2.7 s with the proposed statements |
+| First `dynare()` **without** figures after `using Plots` (IRFs; decompositions; estimation) | 13 to 17 s; 23 s; 38 s | the same; 0.5 s; 1.1 s; 9.4 s with `JDYN_PRECOMPILE_WORKLOAD=full` |
+
+What was changed:
+
+- **Plots extension.** Every bar was a series of its own, and Plots spends about half a millisecond on each: 8 components over 231 quarters are 1,800 series. The bars of a component
+  (and the cells of a pattern, and the bars of MATLAB's `bar`) are one series now, a list of boxes. GR receives the same calls, so png, eps, svg and pdf files are the same (compared
+  byte for byte without their dates, svg and pdf as pixels). One exception: with hatched bars (more than eight components) the hatch is drawn after all bars of the component and not
+  after each: 69 of 255,500 pixels, on the common edge of two bars, differ faintly.
+- **Brooks-Gelman series** (`_bg_series`). About 100 windows of the chains were each sorted three times. The draws are sorted once, and each window is picked from the sorted list: the same
+  numbers in the same order, so the same bits in every mode. `estimation` hands the diagnostics to the figures; they were computed twice.
+- **Extension compiled ahead.** When Julia compiles the extension (once, at the first `using Plots` after an installation) it draws two small figures, 36 s instead of 8 s.
+- **Reports.** The options of `r.addGraph(...)` reach the methods as one plain list, not with a type for each combination, which Julia compiled again each time.
+
+**`using Plots` discards compiled code.** The packages that Plots loads add methods to functions of Base (`show`, `merge!`, `mapreduce_impl`, ...). Julia then throws away all code that was
+compiled on the assumption that those methods do not exist: 7,200 compiled methods of JDyn, among them `dynare` and `estimation` themselves. This happens in every session, whichever package is
+loaded first, and costs 13 to 40 s at the first commands, with or without figures. Code compiled in the extension, with Plots loaded, stays valid. `ext/precompile_statements.txt` lists the 145
+methods that cost most over twelve model files; `JDYN_PRECOMPILE_WORKLOAD=full` compiles them. Once: 5 minutes, 3.4 GB of memory, 87 MB on disk; then 0.6 s more at each `using Plots`.
+Without Plots nothing changes: the built-in SVG files need none of this. `ENV["JDYN_PRECOMPILE_WORKLOAD"] = "full"` before the first `using Plots` is enough, JDyn itself is not rebuilt.
+
+Left: the rest of a Plots figure is Plots and GR themselves (tick search 25%, png encoding 25%, text measurement); the mode check is its likelihoods.
+
 ## Rules that came out of it
 
 - A loop over data inside a function registered with `bi!` or in a closure is slow if the array comes from `farr` (its type is not known there): put the loop in a function

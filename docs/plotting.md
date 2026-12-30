@@ -40,7 +40,7 @@ ggplot(irf, aes(period, value)) + geom_line() + facet_grid(variable ~ shock, sca
 | CairoMakie | 15 min 23 s (Makie 306 s, CairoMakie 80 s, 113 packages precompiled) | 8.4 s | 3.5 s + 4.9 s; whole script 18.7 s | all three | ~300 packages |
 
 Through JDyn's extension the first PNG pair costs about 5 s of `using Plots` (includes the one-time extension
-precompile) plus 4 s for the first render. Both libraries rendered readable output (grid of panels, titles, zero line).
+precompile) plus 4 s for the first render (since 30 December 2026 0.3 s: `RUNTIME_PERF.md`, "Figures"). Both libraries rendered readable output (grid of panels, titles, zero line).
 
 ## Recommendation
 

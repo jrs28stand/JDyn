@@ -38,3 +38,11 @@ Do this after adding features, or when the test above fails. In a separate check
 3. Write: `julia --project=. tools/precompile/encode.jl $D/raw .` (with the source that was traced)
 4. Build with the default level and compare `held_out.txt`, files that are never traced:
    `python3 bench/tier2/cold_probe.py $D/check $(cat $P/held_out.txt); python3 bench/tier2/cold_report.py $D/check/jdyn`
+
+## Figures
+
+`figures/jdyn.raw` and `figures/start.raw` hold the statements for the first figures (built-in writer) and reports of a session, traced over 16 files, 40 ms or more each
+(44 statements, about 6 s of compilation; roughly 20 ms more at each `using JDyn`). To add them: `julia --project=. tools/precompile/encode.jl --add tools/precompile/figures .`
+
+`ext/precompile_statements.txt` belongs to the Plots extension: what Julia compiles again because Plots is loaded (docs/RUNTIME_PERF.md, "Figures"), 150 ms or more in a trace
+of twelve files with Plots loaded. Traces: `--trace-compile=FILE --trace-compile-timing`.

@@ -2540,7 +2540,8 @@ built) chooses how much is compiled at install:
 | `estimation` (default) | what a corpus of Dynare's test files needs across all features | about 14 minutes | 1 to 10 s |
 | `full` | also what only one or two of those files needed | longer; about 4 GB of memory | as the default, more evenly |
 
-Set it before installing or updating, e.g. `ENV["JDYN_PRECOMPILE_WORKLOAD"] = "order1"`. The lists of compiled methods and how to make them
+Set it before installing or updating, e.g. `ENV["JDYN_PRECOMPILE_WORKLOAD"] = "order1"`. Loading Plots.jl makes Julia discard part of the compiled code, and
+the first commands of a session then take 15 to 40 s; with `full` set at the first `using Plots` after an installation they stay quick (once 5 minutes and 3.4 GB of memory; `docs/RUNTIME_PERF.md`, "Figures"). The lists of compiled methods and how to make them
 again are described in `tools/precompile/README.md`. For development use `none` plus the Revise runner, which keeps
 one Julia session and picks edits up without recompiling; see "Development loop" in `docs/BUILD_PERF.md`.
 
