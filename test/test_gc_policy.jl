@@ -28,3 +28,16 @@ using JDyn, Test
     end
     @test GC.enable(true)                                         # on after loading (JDynStart)
 end
+
+@testset "a session with --heap-size-hint is told once" begin
+    C = JDyn.JDynCore
+    said = C._HINT_SAID[]
+    C._HINT_SAID[] = false
+    if Base.JLOptions().heap_size_hint > 0
+        @test_logs (:warn, r"--heap-size-hint") C._heap_hint_notice()
+    else
+        @test_logs C._heap_hint_notice()
+    end
+    @test C._HINT_SAID[]
+    C._HINT_SAID[] = said
+end

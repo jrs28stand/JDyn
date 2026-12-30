@@ -56,3 +56,15 @@ else
         @test isempty(bad)
     end
 end
+
+@testset "comparisons of dates (crashed the session on Julia 1.13)" begin
+    C = JDyn.JDynCore
+    d(t...) = C.MDates(4, collect(Int, t))
+    for (fn, name) in ((==, "eq"), (!=, "ne"), (<, "lt"), (>, "gt"), (<=, "le"), (>=, "ge"))
+        f = C._dcmp(fn, name)
+        @test vec(f(nothing, Any[d(1, 5, 3), d(2, 5, 1)], 1)) == fn.([1, 5, 3], [2, 5, 1])
+        @test vec(f(nothing, Any[d(1, 5, 3), d(3)], 1)) == fn.([1, 5, 3], 3)
+        @test vec(f(nothing, Any[d(3), d(1, 5, 3)], 1)) == fn.(3, [1, 5, 3])
+        @test f(nothing, Any[d(3), d(4)], 1) == fn(3, 4)
+    end
+end

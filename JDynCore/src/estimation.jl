@@ -1706,6 +1706,7 @@ point is rejected, `info` Dynare's code (0 = fine; 41/42 bounds, 43/44 covarianc
 20-22 steady state, 45/46/50 likelihood, 40/47 prior), `penalty` Dynare's `info(4)`.
 """
 function _dsge_likelihood(est::Estimation, theta::AbstractVector; bounds=(est.lb, est.ub), with_lik=false, base_value=nothing, unconditional::Bool=false)
+    _HINT_SAID[] || _heap_hint_notice()
     tr = _OBJ_TRACE[]
     special = base_value !== nothing || unconditional
     if tr === nothing

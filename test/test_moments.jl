@@ -4,7 +4,7 @@
 #
 # Elementwise rtol=1e-9 and an absolute tolerance of 1e-11 times the largest entry of the array; simulated
 # moments of HP-filtered paths use 1e-8 / 1e-9 (conditioning of the HP system).
-using Test, Random
+using Test, Random, LinearAlgebra
 include("common.jl")
 
 const MO = JDyn
@@ -321,4 +321,21 @@ end
 println("largest relative differences (|diff| / max |reference|) by quantity:")
 for k in sort(collect(keys(WORST)))
     @printf("  %-40s %.2e\n", k, WORST[k])
+end
+
+@testset "lyapunov_symm: real and complex roots, unit roots, against the equation" begin
+    rng = Random.Xoshiro(4)
+    for n in (2, 3, 7, 40, 71), kind in (:full, :triangular, :unit, :singular)
+        A = randn(rng, n, n)
+        kind == :triangular && (A = triu(A))
+        kind == :singular && (A[:, 1:2:end] .= 0)
+        kind == :unit && (A[1, :] .= 0; A[1, 1] = 0)
+        A .*= 0.95 / maximum(abs, eigvals(A))
+        kind == :unit && (A[1, 1] = 1)
+        Q = randn(rng, n, n); Q = Q * Q'
+        X, u = JDyn.JDynCore.lyapunov_symm(A, Q)
+        @test size(u, 2) == (kind == :unit)
+        kind == :unit || @test norm(X - A * X * A' - Q) < 1e-11 * norm(X)
+        @test norm(X - X') <= 1e-12 * norm(X)
+    end
 end

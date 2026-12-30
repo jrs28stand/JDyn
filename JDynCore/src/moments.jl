@@ -31,44 +31,67 @@ function lyapunov_symm(a::AbstractMatrix, b::AbstractMatrix; qz_criterium=QZ_CRI
     T = F.T[k+1:end, k+1:end]
     U2 = U[:, k+1:end]
     B = U2' * b * U2
+    U2 * _lyap_schur(T, B, complex_threshold) * U2', u
+end
+
+"""
+x = T x T' + B for a quasi-triangular T (lyapunov_symm.m, `method 1`), column by column from the last. The system of a real eigenvalue l is
+(I - l T_i) z = b: a shifted Hessenberg matrix, solved by rotations in order i^2, where Dynare factorises a full matrix (a user's proposal of
+30 December 2026). A complex pair keeps the full system of order 2i. The right-hand sides are three products on views, without copies.
+"""
+function _lyap_schur(T::Matrix{Float64}, B::Matrix{Float64}, complex_threshold)
+    n = size(T, 1)
     x = zeros(n, n)
+    g, h, c, c1 = zeros(n), zeros(n), zeros(n), zeros(n)
+    # out[1:i] = T[1:i,:] * (x[:,i+1:n] * T[row,i+1:n]) + sum of w * T[1:i,i+1:n] * x[i+1:n,col]
+    function rhs!(out, i, row, terms...)
+        t = i+1:n
+        @views mul!(g, x[:, t], T[row, t])
+        @views mul!(out[1:i], T[1:i, :], g)
+        for (w, col) in terms
+            @views mul!(out[1:i], T[1:i, t], x[t, col], w, 1.0)
+        end
+        out
+    end
     i = n
-    while i >= 2
-        if abs(T[i, i-1]) < complex_threshold
-            if i == n
-                c = zeros(i)
-            else
-                c = T[1:i, :] * (x[:, i+1:end] * T[i, i+1:end]) + T[i, i] * (T[1:i, i+1:end] * x[i+1:end, i])
+    while i >= 1
+        if i == 1 || abs(T[i, i-1]) < complex_threshold
+            i == n ? fill!(c, 0.0) : rhs!(c, i, i, (T[i, i], i))
+            l = T[i, i]
+            @views z = h[1:i]
+            @views z .= B[1:i, i] .+ c[1:i]
+            if i == 1
+                z[1] /= 1.0 - l * l
+            elseif l != 0
+                z ./= -l
+                @views ldiv!(UpperHessenberg(T[1:i, 1:i]), z; shift=-1 / l)          # (T - I/l) z = -b/l
             end
-            q = Matrix{Float64}(I, i, i) - T[1:i, 1:i] * T[i, i]
-            x[1:i, i] .= q \ (B[1:i, i] + c)
-            x[i, 1:i-1] .= x[1:i-1, i]
+            @views x[1:i, i] .= z
+            @views x[i, 1:i-1] .= x[1:i-1, i]
             i -= 1
         else
             if i == n
-                c = zeros(i); c1 = zeros(i)
+                fill!(c, 0.0); fill!(c1, 0.0)
             else
-                c = T[1:i, :] * (x[:, i+1:end] * T[i, i+1:end]) + T[i, i] * (T[1:i, i+1:end] * x[i+1:end, i]) +
-                    T[i, i-1] * (T[1:i, i+1:end] * x[i+1:end, i-1])
-                c1 = T[1:i, :] * (x[:, i+1:end] * T[i-1, i+1:end]) + T[i-1, i-1] * (T[1:i, i+1:end] * x[i+1:end, i-1]) +
-                     T[i-1, i] * (T[1:i, i+1:end] * x[i+1:end, i])
+                rhs!(c, i, i, (T[i, i], i), (T[i, i-1], i - 1))
+                rhs!(c1, i, i - 1, (T[i-1, i-1], i - 1), (T[i-1, i], i))
             end
+            q = zeros(2i, 2i)
             Ti = T[1:i, 1:i]
-            Id = Matrix{Float64}(I, i, i)
-            q = [Id-Ti*T[i, i] -Ti*T[i, i-1]; -Ti*T[i-1, i] Id-Ti*T[i-1, i-1]]
-            z = q \ vcat(B[1:i, i] + c, B[1:i, i-1] + c1)
-            x[1:i, i] .= z[1:i]
-            x[1:i, i-1] .= z[i+1:end]
-            x[i, 1:i-1] .= x[1:i-1, i]
-            x[i-1, 1:i-2] .= x[1:i-2, i-1]
+            @views q[1:i, 1:i] .= .-Ti .* T[i, i]
+            @views q[1:i, i+1:2i] .= .-Ti .* T[i, i-1]
+            @views q[i+1:2i, 1:i] .= .-Ti .* T[i-1, i]
+            @views q[i+1:2i, i+1:2i] .= .-Ti .* T[i-1, i-1]
+            for r in 1:2i; q[r, r] += 1.0; end
+            z = q \ vcat(B[1:i, i] .+ @view(c[1:i]), B[1:i, i-1] .+ @view(c1[1:i]))
+            @views x[1:i, i] .= z[1:i]
+            @views x[1:i, i-1] .= z[i+1:2i]
+            @views x[i, 1:i-1] .= x[1:i-1, i]
+            @views x[i-1, 1:i-2] .= x[1:i-2, i-1]
             i -= 2
         end
     end
-    if i == 1
-        c = dot(T[1, :], x[:, 2:end] * T[1, 2:end]) + T[1, 1] * dot(T[1, 2:end], x[2:end, 1])
-        x[1, 1] = (B[1, 1] + c) / (1.0 - T[1, 1] * T[1, 1])
-    end
-    U2 * x * U2', u
+    x
 end
 
 """

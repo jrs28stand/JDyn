@@ -53,3 +53,13 @@ function _init_gc!()
     set_full_gc_growth!(mb)
     nothing
 end
+
+const _HINT_SAID = Ref(false)
+"Say once in a session, at its first likelihood, that `--heap-size-hint` makes every evaluation slower (a user lost a third of the run time to it)."
+@noinline function _heap_hint_notice()
+    _HINT_SAID[] = true
+    Base.JLOptions().heap_size_hint > 0 && !octave_exact() || return
+    @warn "Julia was started with --heap-size-hint: near that size it collects garbage all the time, which can take a third of the time of an estimation, and JDyn leaves " *
+          "the collector's settings alone. Start Julia without it unless memory is short."
+    nothing
+end

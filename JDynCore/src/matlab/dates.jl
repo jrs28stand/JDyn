@@ -273,6 +273,15 @@ function _dcheck(o, p, name)
         throw(MatlabError("Dimensions are not consistent!", "dates:$name:ArgCheck"))
     end
 end
+# A loop, not `fn.(x, y)`: LLVM 20 (Julia 1.13) crashes the session when it vectorises that broadcast here (VPScalarPHIRecipe::execute)
+@noinline function _dcompare(fn::F, x, y) where {F}
+    n = length(x) == 1 ? length(y) : length(x)
+    out = falses(n, 1)
+    for i in 1:n
+        out[i, 1] = fn(x[length(x) == 1 ? 1 : i], y[length(y) == 1 ? 1 : i])::Bool
+    end
+    out
+end
 function _dcmp(fn, name)
     function f(I, a, nout)
         length(a) == 2 || throw(MatlabError("I need exactly two input arguments!", "dates:$name:ArgCheck"))
@@ -282,10 +291,8 @@ function _dcmp(fn, name)
         end
         _dcheck(o, p, name)
         x, y = _dcol(o), _dcol(p)
-        if length(x) == length(y)
-            return ret(fn.(x, y))
-        elseif length(x) == 1 || length(y) == 1
-            return ret(fn.(x, y))
+        if length(x) == length(y) || length(x) == 1 || length(y) == 1
+            return ret(_dcompare(fn, x, y))
         elseif isempty(x) || isempty(y)
             return ret(zeros(Bool, 0, 1))
         end

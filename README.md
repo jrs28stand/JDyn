@@ -2643,7 +2643,7 @@ Julia's *full* garbage collections walk every object of the loaded packages, 0.3
 Julia ran them every few collections: up to half of the time of a run. JDyn lets them wait until the memory in use has grown by 500 MB since the last one
 (or a sixteenth of the machine's memory, if that is less); ordinary collections are unchanged. `JDYN_FULL_GC_MB=<n>` (read when JDyn is
 loaded) or `JDyn.set_full_gc_growth!(n)` sets another amount, `0` gives back Julia's own rule, and with `--heap-size-hint` JDyn leaves
-the collector alone. Results do not depend on it.
+the collector alone (the first likelihood of the session warns: with that flag garbage collection can take a third of an estimation's time). Results do not depend on it.
 
 For a long loop over many models:
 
