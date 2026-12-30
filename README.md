@@ -2456,9 +2456,17 @@ Where Dynare 7.2 has what looks like a bug, JDyn gives the corrected result by d
 <a id="dynare-bug-redux-filter-initial-state"></a>
 ### `redux-filter-initial-state`: smoother_redux forgets the initial state in the first period
 
-- **Dynare 7.2** (kalman/missing_DiffuseKalmanSmootherH1_Z.m, lines 98, 326 and 384; missing_DiffuseKalmanSmootherH3_Z.m, lines 527 and 661): with smoother_redux and an initial state (filter_initial_state, or estimated initial states), the variables that depend on lagged states only are wrong in the first period. The state of period 0 from which they are computed leaves out the initial value (updated values), or has the prediction for period 1 in its place (smoothed values).
+- **Dynare 7.2** (kalman/missing_DiffuseKalmanSmootherH1_Z.m, lines 98, 326 and 384; missing_DiffuseKalmanSmootherH3_Z.m, lines 527 and 661): with smoother_redux and an initial state (filter_initial_state, or estimated initial states), the variables that depend on lagged states only are wrong in the first period. The state of period 0 from which they are computed leaves out the initial value (updated values), or has the prediction for period 1 in its place (smoothed values). With a known state of period 0 (lik_init=2, Harvey_scale_factor=0) the updated values are wrong without an initial state too: that state is given the uncertainty of the prediction.
 - **JDyn by default**: uses the initial value: the results are those without smoother_redux.
 - **Evidence**: test/test_rulings_30dec.jl: Octave's numbers without smoother_redux; Octave's numbers with it under replicate_dynare_bugs. Jacob's ruling, 30 December 2026.
+- **Switch**: `replicate_dynare_bugs=true` reproduces Dynare; `false` (the default) corrects it.
+
+<a id="dynare-bug-occbin-initial-state-moved-twice"></a>
+### `occbin-initial-state-moved-twice`: OccBin: the likelihood starts from the initial state of the wrong period
+
+- **Dynare 7.2** (estimation/dsge_likelihood.m, lines 258 and 284; kalman/likelihood/missing_observations_kalman_filter.m): with filter_initial_state the piecewise Kalman filter starts from the state set for period 0 moved one period forward, and moves it forward again: dsge_likelihood.m hands over the prediction for period 1, and with first_period_occbin_update = 1 (the default) the filter takes it for the state of period 0. With lik_init=2 it hands over the state of period 0 itself, which is right unless use_updated_regime = 0: then the first period's likelihood takes that state, and its covariance matrix, for the prediction.
+- **JDyn by default**: starts from the state that the user set (or that is estimated). Where no constraint is ever expected to bind the likelihood is that of the Kalman filter. The smoother starts from the right state in Dynare too.
+- **Evidence**: test/test_rulings_30dec.jl: the joint normal distribution of the states, the shocks and the data, and the Kalman filter; Octave's numbers with replicate_dynare_bugs. Jacob's ruling, 30 December 2026.
 - **Switch**: `replicate_dynare_bugs=true` reproduces Dynare; `false` (the default) corrects it.
 
 ### Where Dynare 7.2 stops and JDyn runs

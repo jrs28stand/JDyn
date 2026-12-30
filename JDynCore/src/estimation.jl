@@ -922,6 +922,10 @@ function _make_estimation(m::Model, options::Dict{String,Any})
         warn_once(m, "options_.conditional_likelihood.order is not 1: as in Dynare 7.2, the estimation uses the ordinary (unconditional) likelihood")
         opts["conditional_likelihood"] = false
     end
+    opts["conditional_likelihood"] && _est_flag(get(opts, "heteroskedastic_filter", false)) && has_heteroskedastic_blocks(m) &&
+        throw(EstimationError("conditional_likelihood cannot be combined with heteroskedastic_filter: Dynare 7.2 ignores heteroskedastic_shocks there, without a message, and uses the " *
+                              "ordinary variances in all periods. For a likelihood with changing variances leave conditional_likelihood out; lik_init=2 with " *
+                              "options_.Harvey_scale_factor = 0 starts the Kalman filter at the known initial state too"))
     if !(opts["analytic_Hessian"] in ("", "full", "opg", "asymptotic"))
         # dynare_estimation_init.m checks the value when analytic_derivation is on; the four values give the same estimates
         opts["analytic_derivation"] && throw(EstimationError("options_.analytic_Hessian must be one of: '', 'full', 'opg', 'asymptotic'"))

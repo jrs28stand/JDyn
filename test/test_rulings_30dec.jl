@@ -307,12 +307,176 @@ end
     md, estd = occ((); rep=true)
     sd, _ = ids30(() -> JDyn.smooth(md, data30(); estimation=estd, theta=estd.x0, replicate_dynare_bugs=true))
     @test sd.shocks ≈ s.shocks && maximum(abs, sd.occbin.smoother.linear_shocks[1, :] - x.shocks[:, 1]) > 100
-    # filter_initial_state is not built for the OccBin filters: a stop, not a block without effect
-    text = replace(text30(; fis=FIS30), "var x q z y1 s y2;" => "var x q z y1 s y2 r;", "model(linear);" => "model;", "y2=x-0.4*q; end;" => "y2=x-0.4*q; [name='r',relax='LB'] r=1.5*x;\n[name='r',bind='LB'] r=-1000; end;") *
-           "occbin_constraints; name 'LB'; bind r<-1000; relax 1.5*x>-1000; end;\n"
-    @test_throws "filter_initial_state block is not supported" occ(())
-    @test silent30(() -> JDyn.Estimation(build(text); data=data30(), order=1, mode_compute=0, mh_replic=0,
-                                         occbin=Dict{String,Any}("likelihood.status" => false, "smoother.status" => false))) isa JDyn.Estimation
+end
+
+# ====================================================================== filter_initial_state with OccBin
+# ref_rulings30d/occbin.mat: `<case>` has the .mod file, the log likelihood and the smoother of Dynare 7.2 (make_refs_occbin.py). In the cases ob* the bound is reached.
+const OCC30 = matread(joinpath(R30, "occbin.mat"))
+const TWICE = "occbin-initial-state-moved-twice"
+const A0 = [-1.0, 3, 0, 0, 0, 0]
+"Likelihood (a filter result), smoother and ids of a case; `edits`: of its .mod file."
+function occ30(c; rep=false, edits=(), data=data30(occursin("datafile=dmiss", OCC30[c]["mod"]) ? "dmiss" : "dfull"), smooth=true, base=nothing, occbin=nothing, kw...)
+    d = mktempdir()
+    write(joinpath(d, "m.mod"), replace(OCC30[c]["mod"], edits...))
+    for f in ("dfull", "dmiss"); cp(joinpath(R30, f * ".m"), joinpath(d, f * ".m")); end
+    m = silent30(() -> JDyn.load(joinpath(d, "m.mod")))
+    rep && (m.matlab_options["replicate_dynare_bugs"] = true)
+    est = silent30(() -> JDyn.Estimation(m; (occbin === nothing ? (;) : (occbin=occbin,))..., kw...))
+    r, i1 = ids30(() -> JDyn.occbin_filter(est, est.x0; base_value=base))
+    s, i2 = smooth ? ids30(() -> JDyn.smooth(m, data; estimation=est, theta=est.x0, replicate_dynare_bugs=rep)) : (nothing, String[])
+    (m=m, est=est, r=r, ll=-r.LIK, s=s, ids=(i1, i2))
+end
+function occ_octave(r, c; updated=true)
+    o, d = OCC30[c], abs(r.ll - OCC30[c]["ll"]) / abs(OCC30[c]["ll"])
+    ix(names) = Dict(v => i for (i, v) in enumerate(names))
+    for (f, a, id, names) in (("sm", r.s.smoothed, ix(r.m.endo_names), "xqzs"), ("up", r.s.updated, ix(r.m.endo_names), "xqzs"), ("sh", r.s.shocks, ix(r.m.exo_names), "eu")), n in names
+        f == "up" && !updated && continue
+        b = vec(o[f*"_"*n]); d = max(d, maximum(abs, a[:, id[string(n)]] - b) / maximum(abs, b))
+    end
+    d
+end
+
+@testset "filter_initial_state with OccBin: the note's model" begin
+    text = """
+    var x y r; varexo e u; varobs y; parameters rho; rho=0.9;
+    model; x=rho*x(-1)+e; y=x+u; [name='r',relax='LB'] r=1.5*x; [name='r',bind='LB'] r=-1000; end;
+    occbin_constraints; name 'LB'; bind r<-1000; relax 1.5*x>-1000; end;
+    steady_state_model; x=0; y=0; r=0; end;
+    shocks; var e; stderr 1; var u; stderr 0.5; end;
+    estimated_params; rho, 0.9, normal_pdf, 0.9, 0.05; end;
+    filter_initial_state; x(0)=3; end;
+    """
+    Y = reshape([6.0, 5.0, 5.2, 4.0, 3.1, 3.5, 2.2, 1.0, 1.4, 0.3], :, 1)
+    function lp(; rep=false, x0=3, occbin...)
+        m = build(replace(text, "x(0)=3" => "x(0)=$x0")); rep && (m.matlab_options["replicate_dynare_bugs"] = true)
+        est = silent30(() -> JDyn.Estimation(m; data=Y, order=1, mode_compute=0, mh_replic=0, occbin=Dict{String,Any}("likelihood." * String(k) => v for (k, v) in occbin)))
+        ids30(() -> (JDyn.log_posterior(est, est.x0); JDyn.log_posterior(est, est.x0)))
+    end
+    a, ids = lp()
+    @test a ≈ -12.1062 atol = 5e-5
+    @test ids == [TWICE]                                                         # one warning for the run
+    @test a ≈ lp(status=false)[1] rtol = 1e-8                                    # the Kalman filter without OccBin
+    b, ids = lp(rep=true)
+    @test b ≈ -12.2731 atol = 5e-5
+    @test ids == [TWICE]
+    @test b ≈ lp(x0=2.7)[1] rtol = 1e-10
+    for rep in (false, true)                                                     # the first update later: right in Dynare
+        c, ids = lp(rep=rep, first_period_occbin_update=5)
+        @test c ≈ a rtol = 1e-10
+        @test isempty(ids)
+    end
+    @test isempty(lp(x0=0)[2])
+    @test lp(x0=0)[1] ≈ -14.3742 atol = 5e-5
+    for v in (Inf, 5); @test lp(first_period_occbin_update=v)[1] ≈ a rtol = 1e-10; end
+end
+
+@testset "filter_initial_state with OccBin, a bound that is never reached: $c" for (c, how) in (
+        ("o1", ""), ("o1m", ""), ("o4", ""), ("oo", ""), ("oh", "het"), ("oh4", "het"), ("oho", "het"), ("ok", "known"), ("ok4", "known"), ("oko", "known"), ("oH", "wide"))
+    r = occ30(c)
+    p = parts30(r; (how == "het" ? (;) : (scales=Dict{Int,Float64}(), sds=Dict{Int,Float64}()))...)
+    G, Hs, Z, Q, Qs, H, Y = p
+    P0 = how == "known" ? zeros(7, 7) : how == "wide" ? Matrix(10.0 * I(7)) : lyap30(G, Hs * Q * Hs')
+    x = exact30(p...; P0=P0, a0=[A0; 0])
+    @test r.ll ≈ x.ll rtol = 1e-9
+    @test off30(r, x) < 1e-8
+    # Dynare: likelihood and smoother
+    d = occ30(c; rep=true)
+    @test occ_octave(d, c) < 1e-8
+    twice = !(c in ("o4", "oh4", "ok", "ok4", "oH"))
+    @test (TWICE in r.ids[1]) == twice == (TWICE in d.ids[1])
+    c == "oh4" || @test twice == (abs(d.ll - x.ll) > 1e-3)                          # (oh4: heteroskedastic-first-period)
+    @test !(TWICE in r.ids[2]) && maximum(abs, r.s.smoothed - d.s.smoothed) < 1e-9          # Dynare's smoother starts from the right state
+    # the bound of the early rejection
+    e = occ30(c; smooth=false, base=r.ll - 1).r
+    @test e.rejected_at == 0 && -e.LIK ≈ r.ll
+    @test occ30(c; smooth=false, base=r.ll + 1000).r.rejected_at > 0
+end
+
+@testset "filter_initial_state with OccBin, a bound that is reached: $c" for c in ("ob", "obm", "obh", "ob4", "obo", "obk", "ob0")
+    d = occ30(c; rep=true)
+    @test occ_octave(d, c) < 1e-7
+    @test any(!=(JDyn.JDynCore.base_regime(1)), d.r.regimes)
+    r = occ30(c)
+    @test maximum(abs, r.s.smoothed - d.s.smoothed) < 1e-7
+    c in ("ob0", "obk", "ob4") || @test abs(r.ll - d.ll) > 1e-3
+end
+@testset "... the corrected likelihood is Dynare's from the state one period earlier: $c" for c in ("obs", "obsm", "obsh")
+    # Dynare starts from T a: with x(0) = -2/0.9 and q(0) = 0 from x(0) = -2
+    @test occ30(c; edits=("x(0)=-2/0.9;" => "x(0)=-2;",), smooth=false).ll ≈ OCC30[c]["ll"] rtol = 1e-8
+    @test occ_octave(occ30(c; rep=true), c) < 1e-7
+end
+
+@testset "filter_initial_state with OccBin: the other filters" begin
+    # Dynare's particle filter where nothing binds: the piecewise filter's distribution, from the right state
+    for rep in (false, true)
+        p = occ30("o1"; rep=rep, smooth=false, occbin=Dict{String,Any}("filter.particle.status" => true))
+        @test p.r.particles !== nothing && TWICE in p.ids[1]
+        @test p.ll ≈ occ30("o1"; rep=rep, smooth=false).ll atol = 0.05
+    end
+    # the inversion filter: exact from the known state that the block sets; Dynare ignores the block
+    none = ("filter_initial_state; q(0)=3; x(0)=-1; end;" => "",)
+    r, r0 = occ30("oiv"), occ30("oiv"; edits=none)
+    G, Hs, Z, Q, Qs, H, Y = p = parts30(r; scales=Dict{Int,Float64}(), sds=Dict{Int,Float64}())
+    for (q, a0) in ((r, [A0; 0]), (r0, zeros(7)))
+        x = exact30(p...; P0=zeros(7, 7), a0=a0)
+        @test q.ll ≈ x.ll rtol = 1e-6
+        @test maximum(abs, permutedims(q.s.shocks) - x.shocks) < 1e-5 && maximum(abs, permutedims(q.s.smoothed) - x.states) < 1e-5
+        @test q.s.init_state ≈ a0
+    end
+    d = occ30("oiv"; rep=true)
+    @test d.ll == r0.ll && d.s.shocks == r0.s.shocks
+    for (n, i) in (("e", 1), ("u", 2)), c in ("oiv", "oivb")
+        q = c == "oiv" ? d : occ30(c; rep=true)
+        @test maximum(abs, q.s.shocks[:, i] - vec(OCC30[c]["sh_$n"])) < 1e-5
+    end
+    # the simulation filters start from the unconditional distribution: a stop, not a block without effect
+    for f in ("enkf", "particle"); @test_throws "filter_initial_state block is not supported" occ30("o1"; smooth=false, obc_filter=f, obc_method="news"); end
+end
+
+@testset "estimated initial states with OccBin: the same start" begin
+    text = replace(OCC30["o1"]["mod"], "filter_initial_state; q(0)=3; x(0)=-1; end;" => "")
+    x = exact30(parts30(occ30("ok"); scales=Dict{Int,Float64}(), sds=Dict{Int,Float64}())...; P0=zeros(7, 7), a0=[A0; 0])
+    for (o, right) in ((Dict{String,Any}(), true), (Dict{String,Any}("likelihood.first_period_occbin_update" => 4), true), (Dict{String,Any}("likelihood.use_updated_regime" => false), false)),
+        rep in (false, true)
+
+        m = build(text); rep && (m.matlab_options["replicate_dynare_bugs"] = true)
+        est = silent30(() -> JDyn.Estimation(m; data=data30(), order=1, mode_compute=0, mh_replic=0, estimate_initial_states_endogenous_prior=true, posterior_sampling_method="slice", occbin=o))
+        th = copy(est.x0)
+        for (i, v) in enumerate(m.endo_names), (n, a) in (("x", -1.0), ("q", 3.0)); v == n || continue
+            k = findfirst(j -> (t = copy(th); t[j] += 1; JDyn.JDynCore._init_state_deviation(est, t, zeros(7))[i] != JDyn.JDynCore._init_state_deviation(est, th, zeros(7))[i]), eachindex(th))
+            th[k] = a
+        end
+        r, ids = ids30(() -> JDyn.occbin_filter(est, th))
+        @test (TWICE in ids) == !right
+        @test isapprox(-r.LIK, x.ll; rtol=1e-8) == (right || !rep)
+    end
+end
+
+@testset "filter_initial_state with OccBin: the smoother after MCMC" begin
+    e = ("mh_replic=0" => "mh_replic=60,mh_nblocks=1,mh_drop=0.2,mh_jscale=0.5", "cova_compute=0" => "cova_compute=1", "mode_compute=0" => "mode_compute=4")
+    d = mktempdir(); foreach(f -> cp(joinpath(R30, f), joinpath(d, f)), ("dfull.m",))
+    write(joinpath(d, "m.mod"), "options_.smoothed_state_uncertainty=true;\n" * replace(OCC30["ob"]["mod"], e...))
+    ws, ids = ids30(() -> JDyn.dynare(joinpath(d, "m.mod")))
+    @test TWICE in ids
+    z = ws.oo_.SmoothedVariables.Mean.z
+    @test abs(z[1] - 2.4) < 0.4                                                  # (-0.28 without the block)
+end
+
+@testset "conditional_likelihood with changing variances: refused" begin
+    go(het; kw...) = est30(; het=het, edits=("var y1; stderr 0.5; var y2; stderr 0.4;" => "",), conditional_likelihood=true, kw...)
+    @test_throws "Dynare 7.2 ignores heteroskedastic_shocks there" go(HET30)
+    @test go("")[2] isa JDyn.Estimation
+end
+
+@testset "smoother_redux with a known state of period 0" begin
+    kw = (het="", lik_init=2, Harvey_scale_factor=0)
+    r, d = (run30(; kw..., smoother=(smoother_redux=true,), replicate=rep) for rep in (false, true))
+    full = run30(; kw...)
+    @test octave30(d, "r00") < 1e-8 && octave30(full, "f00") < 1e-8
+    @test d.s.updated[1, 3] ≈ -0.421228 atol = 1e-6
+    @test abs(r.s.updated[1, 3]) < 1e-12 && r.s.updated ≈ full.s.updated && r.s.smoothed ≈ d.s.smoothed
+    @test r.ids[2] == d.ids[2] == [RID] && isempty(full.ids[2])
+    @test !(RID in run30(; kw..., data=data30("dnone"), smoother=(smoother_redux=true,)).ids[2])       # no data in period 1: nothing to update
 end
 
 @testset "online sampler: too few effective particles" begin

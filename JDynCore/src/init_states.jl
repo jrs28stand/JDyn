@@ -477,7 +477,8 @@ function _occbin_smoothed_initial_state(is::InitStates, theta::AbstractVector)
     Y = _occbin_observations(est, ob)
     di = est.data_index === nothing ? nothing : est.data_index
     sm = occbin_smoother(ob, Y, Q, Hm, est.obs_decl, oc; data_index=di, lik_init=1, qz_criterium=o["qz_criterium"],
-                         Harvey_scale_factor=Float64(o["Harvey_scale_factor"]), kalman_tol=Float64(o["kalman_tol"]), want_V=true)
+                         Harvey_scale_factor=Float64(o["Harvey_scale_factor"]), kalman_tol=Float64(o["kalman_tol"]), want_V=true,
+                         initial_state=_occbin_initial_state(est.model, ob.ys, ob.params), replicate=is.replicate_bugs)
     is.last_occbin_smoother = sm
     _, _, cnt = dr_ordering(est.model.lead_lag_incidence)
     sdr = collect(cnt.nstatic+1:cnt.nstatic+cnt.npred+cnt.nboth)      # positions of dr.state_var in decision-rule order
