@@ -134,7 +134,8 @@ function _ivf_match_lean(q::_IvfLean, err::Vector{Float64}, y0::Vector{Float64},
     @inbounds for (i, e) in enumerate(ep); xs[ns+e] = err[i]; end
     copyto!(d, q.d0)
     mul!(d, view(G, :, ns+1:length(xs)), view(xs, ns+1:length(xs)), 1.0, 1.0)
-    code, e = _ivf_search!(q)
+    code = _ivf_search!(q)
+    e = q.w.e
     code == 1 || return nothing
     if e !== nothing && q.sv isa LCPFilterSolver                 # a wedge of (almost) zero does not bind there
         x, m, big = q.w.x, length(e.ix), 1.0

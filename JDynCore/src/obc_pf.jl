@@ -472,7 +472,8 @@ function _opf_solve_affine!(W, ok, w::_OpfWork, h::ObcHORegime, m::_OpfModel, P:
     _opf_inputs!(F, m, P, ix, z, p+m.np+1:m.nr)
     slow = Int[]
     for r in eachindex(ix)
-        code, e = _lean_search!(w.lean, h, m.rules, view(F, p+m.np+1:m.nr, r), _OpfInputs(m, P, ix[r], z, r))
+        code = _lean_search!(w.lean, h, m.rules, view(F, p+m.np+1:m.nr, r), _OpfInputs(m, P, ix[r], z, r))
+        e = w.lean.e
         ok[r] = code == 1
         code == 2 && push!(slow, r)
         (code == 1 && e !== nothing) || continue

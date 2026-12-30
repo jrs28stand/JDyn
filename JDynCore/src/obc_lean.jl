@@ -177,7 +177,7 @@ end
 
 # ------------------------------------------------------------------------------------------------ the regime search of one member
 "The solution of a regime: the wedges `ix` are `X` times the residuals of their equations, which change the functions of the path (LCP: the gaps) by `K` times them. `id`: its number."
-struct _LeanFactor
+mutable struct _LeanFactor                      # (never changed; mutable so that it is passed on without copies)
     ix::Vector{Int}
     ok::Bool
     X::Matrix{Float64}
@@ -199,12 +199,13 @@ mutable struct _LeanWork
     have::Vector{Int}
     member::Int
     x::Vector{Float64}
+    e::Union{Nothing,_LeanFactor}        # the factors of the last solution (`nothing`: no wedges)
     C::Matrix{Float64}
     bound::Any                           # `_lean_hopeless`
     made::Int                            # factors made so far (`id`), and how often all were forgotten
     cleared::Int
 end
-_LeanWork() = _LeanWork(Dict{NTuple{4,UInt64},_LeanFactor}(), Dict{Vector{UInt64},_LeanFactor}(), 0, UInt64[], UInt64[], UInt64[], zeros(UInt64, 0, 0), Float64[], Float64[], Int[], 0, Float64[], zeros(0, 0), nothing, 0, 0)
+_LeanWork() = _LeanWork(Dict{NTuple{4,UInt64},_LeanFactor}(), Dict{Vector{UInt64},_LeanFactor}(), 0, UInt64[], UInt64[], UInt64[], zeros(UInt64, 0, 0), Float64[], Float64[], Int[], 0, Float64[], nothing, zeros(0, 0), nothing, 0, 0)
 
 function _lean_factor!(w::_LeanWork, h, c::_NewsRules, W::Int)
     e = _lean_kept(w)
@@ -310,7 +311,7 @@ const _Vec8 = NTuple{8,VecElement{Float64}}
                   UInt8, Tuple{_Vec8,_Vec8,_Vec8}, x, _vec_fill(t), _vec_fill(-t))
 
 """
-OccBin's guess and verify (`_regime_iterate`) of one member from the reference regime: `d` the functions of the path without wedges. 1: solved, with the factors of
+OccBin's guess and verify (`_regime_iterate`) of one member from the reference regime: `d` the functions of the path without wedges. 1: solved, with the factors `w.e` of
 the regime (`nothing`: no wedges), the wedges in `w.x` and the functions of the path in `w.g`; `src` gives the residuals of the wedge equations (`_lean_residuals!`); 0: not settled; -1: a regime change beyond the horizon is asked for; 2: a value too close to a tie.
 """
 function _lean_search!(w::_LeanWork, h, c::_NewsRules, d::AbstractVector{Float64}, src)
@@ -323,7 +324,8 @@ function _lean_search!(w::_LeanWork, h, c::_NewsRules, d::AbstractVector{Float64
         @simd for t in 1:N; any_ |= !(s * d[off+t] > tie); end
         none &= !any_
     end
-    none && return 1, nothing
+    w.e = nothing
+    none && return 1
     W = cld(N, 64)
     last_ = N & 63 == 0 ? ~UInt64(0) : (UInt64(1) << (N & 63)) - 1
     if length(w.Z) != nc * W || length(w.S) != nf * W || length(w.g) != nf * N || length(w.r) != h.nws
@@ -337,14 +339,14 @@ function _lean_search!(w::_LeanWork, h, c::_NewsRules, d::AbstractVector{Float64
     @inbounds for it in 1:_HOR_MAXIT
         if it > 1
             for j in 1:nc, t in T+1:N                         # a regime change after the last wedge period
-                (Z[(j-1)*W+(t-1)>>6+1] >> ((t - 1) & 63)) & 1 == 1 && return -1, nothing
+                (Z[(j-1)*W+(t-1)>>6+1] >> ((t - 1) & 63)) & 1 == 1 && return -1
             end
             if all(iszero, Z)
                 e = nothing
                 copyto!(g, d)
             else
                 f = _lean_factor!(w, h, c, W)
-                f.ok || return 0, nothing
+                f.ok || return 0
                 e = f
                 _lean_residuals!(w, src, f.ix)
                 _lean_combine!(g, d, nf * N, f.K, w.r, f.ix)
@@ -352,9 +354,9 @@ function _lean_search!(w::_LeanWork, h, c::_NewsRules, d::AbstractVector{Float64
         end
         near = false
         for f in 1:nf
-            near |= _lean_signs!(S, (f - 1) * W, it > 1 ? g : d, (f - 1) * N, N, fun.tie[f])
+            near |= it > 1 ? _lean_signs!(S, (f - 1) * W, g, (f - 1) * N, N, fun.tie[f]) : _lean_signs!(S, (f - 1) * W, d, (f - 1) * N, N, fun.tie[f])
         end
-        near && return 2, nothing
+        near && return 2
         changed = false
         for j in 1:nc, q in 1:W
             all_ = q == W ? last_ : ~UInt64(0)
@@ -370,17 +372,19 @@ function _lean_search!(w::_LeanWork, h, c::_NewsRules, d::AbstractVector{Float64
             Y[(j-1)*W+q] = (zj & ~out) | in_
         end
         if !changed
-            e === nothing && return 1, nothing
-            return _lean_wedge_values!(w.x, e, w.r) ? (1, e) : (0, nothing)
+            e === nothing && return 1
+            _lean_wedge_values!(w.x, e, w.r) || return 0
+            w.e = e
+            return 1
         end
         for k in 1:it-1                                       # the iteration cycles
             same = true
             for q in eachindex(Z); same &= seen[q, k] == Z[q]; end
-            same && return 0, nothing
+            same && return 0
         end
         for q in eachindex(Z); seen[q, it] = Z[q]; Z[q] = Y[q]; end
     end
-    0, nothing
+    0
 end
 
 "The residuals of the wedge equations from the solver's inputs `z` and last period's states and the shocks `l`."
@@ -420,9 +424,10 @@ function _lean_lcp!(w::_LeanWork, h, q::AbstractVector{Float64})
         @simd for i in ns+1:N; big = ifelse(abs(q[i]) > big, abs(q[i]), big); end
         @simd for i in 1:N; lo = ifelse(q[i] < lo, q[i], lo); nan_ |= isnan(q[i]); end
     end
-    nan_ && return 0, nothing
-    lo >= -1e-8 * big && return 1, nothing
-    (isfinite(size_) && isfinite(big)) || return 0, nothing
+    w.e = nothing
+    nan_ && return 0
+    lo >= -1e-8 * big && return 1
+    (isfinite(size_) && isfinite(big)) || return 0
     W = cld(ns, 64)
     if length(w.Z) != W || length(w.S) != W || length(w.g) != N || length(w.x) != ns
         w.Z, w.Y, w.S, w.seen = zeros(UInt64, W), zeros(UInt64, W), zeros(UInt64, W), zeros(UInt64, W, 60)
@@ -435,13 +440,13 @@ function _lean_lcp!(w::_LeanWork, h, q::AbstractVector{Float64})
         for k in 1:it-1                                       # the iteration cycles
             same = true
             for j in 1:W; same &= seen[j, k] == Z[j]; end
-            same && return 0, nothing
+            same && return 0
         end
         for j in 1:W; seen[j, it] = Z[j]; end
         if all(iszero, Z)
             _lean_below!(S, q, ns, -tolq)
             if all(iszero, S)                                 # (only gaps within the tolerance, or beyond the horizon)
-                return lo >= -tolq || _lean_beyond_ok(q, ns, N, tol * big) ? (1, nothing) : (0, nothing)
+                return lo >= -tolq || _lean_beyond_ok(q, ns, N, tol * big) ? 1 : 0
             end
             copyto!(Z, S)
             continue
@@ -452,8 +457,8 @@ function _lean_lcp!(w::_LeanWork, h, q::AbstractVector{Float64})
             e = _lean_keep!(w, ix, _lcp_M(h)[ix, ix], h.Mf, _lcp_least(h))
         end
         f = e::_LeanFactor
-        f.ok || return 0, nothing
-        _lean_wedge_values!(x, f, q) || return 0, nothing
+        f.ok || return 0
+        _lean_wedge_values!(x, f, q) || return 0
         _lean_combine!(g, q, N, f.K, q, f.ix)
         _lean_below!(S, g, ns, -tolq)
         changed = false
@@ -467,11 +472,13 @@ function _lean_lcp!(w::_LeanWork, h, q::AbstractVector{Float64})
         if !changed
             v = 0.0
             for (j, i) in enumerate(f.ix); v = max(v, -g[i] / size_, abs((x[j] / size_) * (g[i] / size_))); end
-            return v <= tol && _lean_beyond_ok(g, ns, N, tol * big) ? (1, f) : (0, nothing)
+            v <= tol && _lean_beyond_ok(g, ns, N, tol * big) || return 0
+            w.e = f
+            return 1
         end
         for j in 1:W; Z[j] |= S[j]; end
     end
-    0, nothing
+    0
 end
 function _lean_below!(S::Vector{UInt64}, x::StridedVector{Float64}, n::Int, c::Float64)
     k = 0
@@ -551,7 +558,7 @@ function _lean_hopeless(w::_LeanWork, h::ObcHORegime, c::_NewsRules, z, l, x1)
     tie = _tie(h.rg)
     (tie === nothing || !tie.mirror) && return true
     (length(tie.secondary) >= 1 && !isempty(c.Ga)) || return false
-    T, N, p, nv = h.T, h.N, tie.primary, length(c.vars)
+    T, N, p, nv = h.T, h.N, tie.primary::Int, length(c.vars)
     if w.bound === nothing                                   # the largest coefficients of the primary residual over all periods, a triangle inequality away from its size
         rows = (p-1)*N+1:p*N
         g = Float64[maximum(abs, view(h.Gall, rows, v)) for v in c.vars]
@@ -562,17 +569,23 @@ function _lean_hopeless(w::_LeanWork, h::ObcHORegime, c::_NewsRules, z, l, x1)
         end
         w.bound = vcat(g, maximum(abs, view(h.c0all, rows)) + abs(h.rg.alt_rows[p, end]))
     end
-    g = w.bound::Vector{Float64}
-    top = g[end]
+    top = _lean_top(w.bound::Vector{Float64}, c, z, l, x1, p)
+    w.member += 1
+    _lean_residuals!(w, _LeanInputs(c, z, l, T), [(i - 1) * T + t for i in tie.secondary for t in 1:T])
+    _lean_offsets(tie.Mblocks::Vector{Matrix{Float64}}, tie.Coi::Matrix{Float64}, tie.secondary::Vector{Int}, w.r, T, 1.01e-8 * max(top, 1e-300))
+end
+# a bound of the primary residual's path
+function _lean_top(g::Vector{Float64}, c::_NewsRules, z, l, x1, p::Int)
+    top, nv = g[end], length(c.vars)
     @inbounds for j in 1:nv; top += g[j] * abs(z[j]); end
     @inbounds for j in eachindex(c.xa); top += g[nv+j] * abs(x1[c.xa[j]] * x1[c.xb[j]]); end
     @inbounds for q in axes(c.La, 1); top += abs(c.La[q, p] * l[q]); end
-    w.member += 1
-    _lean_residuals!(w, _LeanInputs(c, z, l, T), [(i - 1) * T + t for i in tie.secondary for t in 1:T])
-    lim = 1.01e-8 * max(top, 1e-300)
+    top
+end
+function _lean_offsets(M::Vector{Matrix{Float64}}, Coi::Matrix{Float64}, sec::Vector{Int}, r::Vector{Float64}, T::Int, lim::Float64)
     @inbounds for t in 1:T, s in 1:T
         v = 0.0
-        for (o, blk) in enumerate(tie.secondary), (e, i) in enumerate(tie.secondary); v -= tie.Mblocks[blk][s, t] * tie.Coi[o, e] * w.r[(i-1)*T+t]; end
+        for (o, blk) in enumerate(sec), (e, i) in enumerate(sec); v -= M[blk][s, t] * Coi[o, e] * r[(i-1)*T+t]; end
         abs(v) > lim && return true
     end
     false
@@ -623,7 +636,8 @@ function _lean_wedges!(w::_LeanWork, h::ObcHORegime, c::_NewsRules, cols::UnitRa
         append!(slow, 1:R)
     else
         for (r, m) in enumerate(cols)
-            code, e = _lean_search!(w, h, c, view(C, :, r), _LeanInputs(c, view(Zq, :, m), view(L, :, m), h.T))
+            code = _lean_search!(w, h, c, view(C, :, r), _LeanInputs(c, view(Zq, :, m), view(L, :, m), h.T))
+            e = w.e
             if code == 2
                 push!(slow, r)
             elseif code != 1
@@ -706,7 +720,8 @@ function _lean_wedges!(w::_LeanWork, h::ObcHO, c::_NewsRules, cols::UnitRange{In
     end
     all_ = 1:h.nT
     for (r, m) in enumerate(cols)
-        code, e = _lean_lcp!(w, h, view(Q, :, r))
+        code = _lean_lcp!(w, h, view(Q, :, r))
+        e = w.e
         if code == 1
             e === nothing || _lean_add_lcp!(D, flags, m, T, V, e.ix, w.x)
             continue
@@ -864,9 +879,9 @@ function _sf_combination(A::Matrix{Float64}, m::Int)
     k = all_ - m
     K = BLAS.syrk('L', 'T', 1.0, A)
     LinearAlgebra.copytri!(K, 'L')
-    top = 0.0
-    for i in 1:m; top = max(top, sqrt(K[i, i])); end
-    some = [i for i in 1:m if sqrt(K[i, i]) > 1e-12 * max(1.0, top)]
+    top = maximum(i -> sqrt(K[i, i]), 1:m; init=0.0)
+    some = Int[]
+    for i in 1:m; sqrt(K[i, i]) > 1e-12 * max(1.0, top) && push!(some, i); end
     d = length(some)
     B, sd = Matrix{Float64}(undef, d, d), Vector{Float64}(undef, d)
     @inbounds for i in 1:d; sd[i] = 1 / sqrt(K[some[i], some[i]]); end
@@ -884,7 +899,7 @@ function _sf_combination(A::Matrix{Float64}, m::Int)
     @inbounds for j in 1:k, i in 1:k; S[i, j] = K[m+i, m+j]; end
     Y = Bi * Kz
     mul!(S, Kz', Y, -1 / (N - 1), 1 / (N - 1))
-    w, E = LAPACK.syev!('V', 'U', S)
+    w, E = LAPACK.syev!('V', 'U', S)::Tuple{Vector{Float64},Matrix{Float64}}
     w[1] <= 1e-10 * w[end] && return nothing
     G = (E ./ sqrt.(w)') * E'
     YG = Y * G
@@ -923,7 +938,7 @@ function _lean_innovation!(res::EnKFResult, S::Matrix{Float64}, Ho::Matrix{Float
     if all(iszero, Ho)
         W, m = Li, ones(q)
     else
-        e, E = LAPACK.syev!('V', 'U', Li * Ho * Li')
+        e, E = LAPACK.syev!('V', 'U', Li * Ho * Li')::Tuple{Vector{Float64},Matrix{Float64}}
         W, m = E' * Li, [x < 1e-12 ? 1 / (1 - x) : 1 / (1 + sqrt(x)) for x in e]
     end
     a = W * (y .- ym)

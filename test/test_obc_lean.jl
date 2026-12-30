@@ -147,7 +147,7 @@ end
             same &= (s == :ok) == (base[j][2] == :ok) == ok[j] == one_
             s == :ok || continue
             same &= maximum(abs, y ./ f .- base[j][1]) < 1e-9 && maximum(abs, Y[:, j] .- y) < 1e-9 * f && maximum(abs, st.y .- y) < 1e-9 * f
-            code, e = LJ._lean_lcp!(w, h, P[:, j])                                     # the bitwise search checks the rows beyond the horizon too
+            code = LJ._lean_lcp!(w, h, P[:, j]); e = w.e                                 # the bitwise search checks the rows beyond the horizon too
             beyond = minimum(P[T+1:N, j] .+ h.Mb * y; init=0.0) >= -1e-10 * maximum(abs, P[:, j])
             same &= code == 0 || (x = zeros(T); e === nothing || (x[e.ix] = w.x[1:length(e.ix)]); maximum(abs, x .- y) < 1e-7 * f)
             same &= !beyond || code == 1

@@ -424,8 +424,9 @@ function _pf_eval!(E::_PfPoint, w::_PfWork, h, R::_PfRules, O::_PfObs, b::Int)
             _pf_gemv!(d, nd, R.DZ, 0, nd, z, k)
         end
         l = w.lean
-        code, e = _pf_search!(l, h, R, d, _PfInputs(w, R, b, z))
-        code == 2 && ((code, e) = _pf_exact!(w, h, R, b, z))
+        code = _pf_search!(l, h, R, d, _PfInputs(w, R, b, z))
+        code == 2 && (code = _pf_exact!(w, h, R, b, z))
+        e = l.e
         code == 1 || return false
         # the series
         pp, r = O.pp, E.r
@@ -499,12 +500,14 @@ function _pf_exact!(w::_PfWork, h::ObcHORegime, R::_PfRules, b::Int, z::Vector{F
     end
     W, good = zeros(R.nw, 1), Vector{Bool}(undef, 1)
     _hor_solve!(W, good, h, reshape(l.r[all_], :, 1), reshape(y, :, 1))
-    good[1] || return 0, nothing
+    l.e = nothing
+    good[1] || return 0
     e = _lean_solution!(l, h, R.rules, view(W, :, 1), w.d)
-    e === nothing && any(!iszero, W) && return 0, nothing
-    1, e
+    e === nothing && any(!iszero, W) && return 0
+    l.e = e
+    1
 end
-_pf_exact!(w::_PfWork, h::ObcHO, R::_PfRules, b::Int, z::Vector{Float64}) = (0, nothing)
+_pf_exact!(w::_PfWork, h::ObcHO, R::_PfRules, b::Int, z::Vector{Float64}) = 0
 
 "The derivatives at the point `E` that was evaluated last (order 1: those of its regime)."
 function _pf_complete!(E::_PfPoint, w::_PfWork, R::_PfRules, O::_PfObs, b::Int, v::Val{KP}, margin::Bool=true) where {KP}
