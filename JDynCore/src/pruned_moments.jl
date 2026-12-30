@@ -30,7 +30,12 @@ function _pm_axis(A::AbstractMatrix{T}, X::Array{T,N}, k::Int) where {T<:Number,
     for i in k+1:N; trail *= size(X, i); end
     dims = ntuple(i -> i == k ? m : size(X, i), Val(N))
     lead == 1 && return reshape(A * reshape(X, n, trail), dims)
-    out, Xr, At = zeros(T, lead, m, trail), reshape(X, lead, n, trail), permutedims(A)
+    trail == 1 && return reshape(reshape(X, lead, n) * transpose(A), dims)
+    if lead <= 32                                                                         # many small blocks: one product between two transpositions is faster
+        Y = A * reshape(permutedims(reshape(X, lead, n * trail)), n, trail * lead)
+        return reshape(permutedims(reshape(Y, m * trail, lead)), dims)
+    end
+    out, Xr, At = Array{T,3}(undef, lead, m, trail), reshape(X, lead, n, trail), permutedims(A)
     for t in 1:trail
         mul!(view(out, :, :, t), view(Xr, :, :, t), At)
     end
