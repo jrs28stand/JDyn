@@ -7,6 +7,24 @@ const SQ = JDyn.JDynCore
 const SQDIR = joinpath(@__DIR__, "ref_command_sequences")
 const SQREF = JSON.parsefile(joinpath(SQDIR, "ref.json"))
 
+# `// PROBE i` in a q*.mod: MATLAB lines that write these fields of options_ into oo_.p<i>, and whether some others are there
+const SQ_FIELDS = split("order irf nobs first_obs loglinear ar hp_filter periods particle.number_of_particles particle.pruning particle.status mh_replic mode_compute lik_init noprint nograph qz_criterium smoother drop replic filter_covariance k_order_solver nk simul_replic dr_cycle_reduction forecast presample kalman_algo prefilter logged_steady_state mh_jscale nomoments parameter_set pruning solve_algo simul.maxit occbin.simul.periods steadystate.nocheck shock_decomp.init_state plot_shock_decomp.steadystate discretionary_policy hp_ngrid conditional_variance_decomposition")
+const SQ_THERE = split("zz zy.a.b particle.zz particle.zy.c occbin.zz occbin.simul.zz order diffuse_filter")
+function sq_probe(i)
+    io = IOBuffer()
+    for f in SQ_FIELDS
+        g = replace(f, "." => "__")
+        println(io, "try; oo_.p$i.$g=options_.$f; catch; oo_.p$i.$g='none'; end;")
+    end
+    for f in SQ_THERE
+        parent, cond = "options_", String[]
+        for q in split(f, '.'); push!(cond, "isfield($parent,'$q')"); parent *= "." * q; end
+        println(io, "oo_.p$i.h_$(replace(f, "." => "__"))=double($(join(cond, " && ")));")
+    end
+    String(take!(io))
+end
+sq_text(name) = replace(read(joinpath(SQDIR, name * ".mod"), String), r"// PROBE (\d+)\n" => s -> sq_probe(parse(Int, match(r"\d+", s).match)))
+
 sq_num(x) = x == "NaN" ? NaN : x == "Inf" ? Inf : x == "-Inf" ? -Inf : x
 sq_num(x::Real) = Float64(x)
 sq_num(x::AbstractVector) = Float64[sq_num(y) for y in x]
@@ -33,7 +51,7 @@ sq_same(a, b; rtol=1e-6) = b isa Union{Real,AbstractArray{<:Real},Nothing} && (x
 function sq_run(name; replicate=true, change=identity)
     d = mktempdir()
     for f in ("sd.csv", "sd3.csv", "DD_nk.m", "nldat.m"); cp(joinpath(SQDIR, f), joinpath(d, f)); end
-    write(joinpath(d, name * ".mod"), change(read(joinpath(SQDIR, name * ".mod"), String)))
+    write(joinpath(d, name * ".mod"), change(sq_text(name)))
     log = Test.TestLogger()
     try
         ws = with_logger(log) do
