@@ -453,7 +453,8 @@ failure_info(::Any) = nothing
 "One period with occbin_fast.jl's solver: `(code, solution)`, or nothing where `simulate` has to do it."
 function _occ_step_fast(f::_OccFast, shock::Vector{Float64}, y0::Vector{Float64}, sim::Dict{Symbol,Any})
     try
-        return _fast_solve(f, shock, y0, 1, sim[:periods]::Int, sim[:check_ahead_periods]::Int, sim[:maxit]::Int)
+        return _fast_solve(f, shock, y0, 1, sim[:periods]::Int, sim[:check_ahead_periods]::Int, sim[:maxit]::Int, nothing,
+                           sim[:max_check_ahead_periods]::Float64, sim[:periodic_solution]::Bool)
     catch e
         e isa _FastGiveUp || rethrow()
         return nothing
@@ -1194,12 +1195,13 @@ function _search_fast!(ctx::_PKFContext, step::_Step, regimes0, guess_regime::Bo
     code, lik = _update_fast!(ctx, step, fr)
     code != 0 && return _FastHit(false, code, Inf, OccRegime[base, base, base], nothing, fr, w.eta)
     ca, maxit0, periods = sim[:check_ahead_periods]::Int, sim[:maxit]::Int, sim[:periods]::Int
+    top, pick = sim[:max_check_ahead_periods]::Float64, sim[:periodic_solution]::Bool
     sr = ctx.sr
     eta = similar(w.eta)                                     # the shocks of the last simulation
     function solve(maxit, init_regime)
         for i in eachindex(sr); w.init[ctx.r[sr[i]]] = w.alpha1[i]; end
         copyto!(eta, w.eta)
-        _fast_solve(f, w.eta, w.init, 3, periods, ca, maxit, init_regime)
+        _fast_solve(f, w.eta, w.init, 3, periods, ca, maxit, init_regime, top, pick)
     end
     flag, out = solve(maxit0, guess_regime ? regimes0 : nothing)
     flag != 0 && ((flag, out) = solve(maxit0, guess_regime ? nothing : regimes0))

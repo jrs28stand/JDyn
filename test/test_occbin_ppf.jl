@@ -100,7 +100,8 @@ end
     println(case, exact ? " Octave mode" : " default", ": largest difference in the log posterior ", worst)
 end
 @testset "the fast update of the particles against the exact one: $case" for (case, o) in (("m2", Dict()), ("m2", Dict(FP * "state_importance_sampling.pkf_init" => false)), ("m4", Dict()),
-        ("m1", Dict(FP * "state_importance_sampling.slice_override_iteration" => 3)), ("m3", Dict("likelihood.max_number_of_iterations" => 1)))
+        ("m1", Dict(FP * "state_importance_sampling.slice_override_iteration" => 3)), ("m3", Dict("likelihood.max_number_of_iterations" => 1)),
+        ("m2", Dict("likelihood.periodic_solution" => true, "likelihood.check_ahead_periods" => 60, "likelihood.max_check_ahead_periods" => 60)))
     est = pest(case, merge(Dict{String,Any}(FP * "status" => true), o))
     JC._PPF_SIGNS[] = octave_signs(case)
     a = JDyn.occbin_filter(est, point(case)).particles
