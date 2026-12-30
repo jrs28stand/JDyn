@@ -1817,6 +1817,8 @@ function _dsge_likelihood_body(est::Estimation, theta::AbstractVector; bounds=(e
     Y = trend === nothing ? permutedims(est.data) .- ys[est.obs_decl] : permutedims(est.data) .- (ys[est.obs_decl] .+ trend)
     o["kalman_algo"] == 5 && !o["conditional_likelihood"] && return _skewed_dsge_likelihood(est, theta, G, Hs, Q, Hm, Y, ys, params, with_lik, reject)      # src/skewed_kalman.jl
     if o["conditional_likelihood"]
+        isempty(est.groups.i) || throw(EstimationError("conditional_likelihood does not use estimated initial states (Dynare ignores them there without a message): " *
+            "drop conditional_likelihood, or give fixed values in a filter_initial_state block"))
         S0 = zeros(mm)                                                    # the known state of period 0: the steady state, or that of a filter_initial_state block
         if _has_initial_state_block(est.model)
             a0 = _fis_state(est.model, dr_ordering(est.model.lead_lag_incidence)[2], ys, params, _est_flag(o["loglinear"]))[r]

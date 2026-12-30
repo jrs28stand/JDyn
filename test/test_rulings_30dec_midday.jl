@@ -330,3 +330,8 @@ end
     @test c.x0 ≈ [0.5 0.0]
     @test_logs (:warn, r"the covariance matrix has no effect on this run") match_mode = :any redirect_stdout(() -> JDyn.sample_mcmc(e2; method="slice", replic=1, nblocks=1, cov=C), devnull)
 end
+
+@testset "conditional_likelihood with estimated initial states: a stop, not states without effect" begin
+    e = estm(modm(; fis="", me=false); conditional_likelihood=true, estimate_initial_states_endogenous_prior=true, posterior_sampling_method="slice")
+    @test_throws "conditional_likelihood does not use estimated initial states" llm(e)
+end
