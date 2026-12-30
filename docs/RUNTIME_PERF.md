@@ -316,6 +316,61 @@ corpus of `tools/precompile` has no file of these toolboxes. They are in `src/pr
 
 ## Left
 
-- **Absolute tolerance 1e-10 of the active-set solver** (`obc_ho.jl`, `obc_cubature.jl`): no effect while the gaps are below about 100. At 1e4 (a model in levels), 48 of 293 members of the benchmark were
-  wrongly left open, and count as members without a solution. A tolerance relative to the largest gap solves all of them. That changes a tolerance, so it has to be decided.
-- Ensemble smoother (0.77 s against pydyn's 0.45 to 0.55 on the benchmark): half is a singular value decomposition of all carried rows in every period.
+- The absolute tolerance of the active-set solver and the ensemble smoother: done, see the next section.
+
+# Filters with a bound, second round (30 December 2026, branch perf-filters2)
+
+Milliseconds of processor time per likelihood (smoother: per run), one thread, repeat calls. The three programs ran in turn, the best of all runs counts; the machine was busy with the test
+suite, so compare within a row. Large: `bench/filters` (39 variables, 16 states, 10 shocks, 10 series, 110 quarters). Small: a New Keynesian model with 6 variables, 5 series and 150 quarters.
+400 members; 500 particles at order 1, 200 at order 2. pydyn: main 7cf8411.
+
+|  | large: before | now | pydyn | small: before | now | pydyn |
+|---|---|---|---|---|---|---|
+| ensemble, order 1, `regime` | 53.9 | 30.6 | 36.3 | 22.9 | 11.2 | 18.0 |
+| ensemble, order 1, `lcp` | 49.3 | 26.6 | 32.7 | 27.7 | 12.9 | 25.3 |
+| ensemble, order 2, `regime` | 178 | 142 | 167 | 33.7 | 20.1 | 27.6 |
+| ensemble smoother, order 1 | 640 | 231 | 444 | 121 | 51 | 90 |
+| particle, order 1, `regime` | 459 | 156 | 399 | 300 | 135 | 230 |
+| the same, look-ahead (two series with gaps) | 486 | 161 | 387 |  |  |  |
+| particle, order 1, `lcp` | 405 | 168 | 376 | 294 | 141 | 236 |
+| particle, order 2, `regime` | 915 | 503 | 750 | 331 | 176 | 216 |
+| inversion filter, news shocks | 6.4 | 3.5 | 3.4 |  |  |  |
+| inversion filter, OccBin's solver | 4.2 | 3.9 | not timed |  |  |  |
+| piecewise Kalman filter | 4.9 | 4.1 | 4.2 | 1.5 | 1.2 | 1.2 |
+
+The two rows at order 2 on the large model were taken a few minutes after the others, when the machine was slower (the three programs again in turn).
+
+The same draws give the same log likelihood to 1e-12 (ensemble), 2e-13 (inversion), 1e-10 (particle filter: the margin to the bound is no longer a numerical derivative) and the same bits (piecewise
+Kalman filter, inversion filter with OccBin's solver). Octave mode: the same bits as before in all of them. The smoother's means differ by about 1e-9.
+
+## What was found
+
+- **Particle filter.** Most of its time went to work that is the same for all particles or that nobody reads. Now only the state variables are carried (the filtered means of all variables are found by
+  the general code when they are read); the series are whitened once; the paths that decide the regimes come from one matrix product for 32 particles; derivatives are formed only at points that are
+  kept, at order 1 once for each regime; the factor of a proposal's covariance is a rank-one change of the regime's factor, made only for particles that are drawn from (`obc_pf_lean.jl`).
+- **Ensemble filter.** The orthogonal draws come from one matrix of cross products where the directions are well determined (else as before). The effect of the data uses the measurement errors'
+  share, one small eigenvalue problem in place of two. Periods in which no member can reach the bound (triangle inequality with the largest input of the members) are not computed. Second-order terms
+  have low rank (8 for 300 products and 39 variables: few equations are not linear), so they are two thin products (`_lean_lowrank`, cut at 1e-15 of every row).
+- **LCP formulation.** Its search works on bits like the one of the regimes, one member after the other, with the solution of every binding set kept (`_lean_lcp!`).
+- **Ensemble smoother.** The deviations of all 117 to 156 carried rows span 26 to 51 directions. A basis of these (normal equations with pivots, what they leave column by column) replaces the
+  singular value decomposition of all rows; where a direction is near the cut-off (1e-9) the small matrix is decomposed as before. The mean is taken out of every
+  basis vector again: with means of the size of 1e2 its rounding error was the largest part of the difference.
+- **Inversion filter.** A trial point of the news solvers needs one path and the kept rule of its regime (`obc_ivf.jl`); one factorisation for each Newton step. With OccBin's solver the rules within a spell are computed for
+  the variables that are read (`occbin_fast.jl`).
+- **Piecewise Kalman filter.** Matrices were copied that are only read; candidate updates that lose need no covariance; the constraints were parsed at every likelihood.
+- **Variables that are assigned again and used in a block of a loop** are boxed in Julia: 14% of the particle filter in one line. Such blocks are functions of their own now.
+
+## Units
+
+A fast path must not depend on the units of the model. At order 2 it did: whether the model and the effects of past news follow one rule was tested with 1e-10 times `max(1, .)`, and with coefficients of
+760,000 the two solvers involved agree to 4.5e-10 only, so the general code ran without a word. `_one_rule` now tests to 1e-7 of each variable in units of the variables' own spread (1e-10 of the spread
+where no state matters), and there is a message when the general code has to run. The rank test of `occbin_fast.jl` works on scaled columns. Checked in five sets of units, up to coefficients of 760,000:
+all fast paths run, with the same likelihood. Still dependent on units, because a change would be one of tolerances: the slack `1e-8 max(1, max|q|)` and the tests `1e-9 max(1, .)` in very small units, and
+the one scale for the gaps of two constraints in very different units. The first-order solution itself declines ranges of 1e12 (Dynare's test of zero roots).
+
+## Tolerance of the active-set solver
+
+1e-10 relative to `max(1, max|q|)`, `q` the gaps without wedges (`_lcp_scale`), in place of absolute: the problem is tested as if divided by its size. Approved on 30 December 2026. Up to gaps of 114 on the
+benchmark every solution has the same bits. At 11,400, 150 of 190 binding members were left open with the absolute tolerance, 107 with the relative one: the same 107 as at ordinary size, so 43 were
+rounding errors only. The rows beyond the horizon are tested in the same way. Dynare has no such solver, OccBin's own does not use it. `solve_news` (the integer programme) and `solve_minnorm` keep their
+absolute tolerance.

@@ -142,7 +142,7 @@ test_results.jl (41). test_plotting.jl fails at load because it reads a hard-cod
    with occbin.jl's `_rules`, so the OccBin filters could consume it). Regime history from `y > obc_tol`.
 6. OccBin's regime-iteration options (`maxit`, `curb_retrench`, `periodic_solution*`, `init_regime`,
    `init_binding_indicator`, `reset_*`, `algo_truncation`) are recognised and not used: one warning listing them.
-7. Tolerance `obc_tol = 1e-10` (absolute) for verification and for "binding".
+7. Tolerance `obc_tol = 1e-10` for verification and for "binding"; since 30 December 2026 the active-set solver holds it relative to `max(1, max|q|)`.
 8. No new dependency. `minnorm` needs only LinearAlgebra (Lemke's algorithm and LU solves on principal blocks).
 9. `news` stub: `OBC_SOLVERS[:news] = solve_news`, which throws "not implemented yet". `_simulate_obc` calls the
    method's solver once on `(M, q0)` before simulating (q0 > 0, so any real solver returns y = 0 at once); this makes the

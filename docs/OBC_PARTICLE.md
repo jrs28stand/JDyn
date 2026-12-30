@@ -201,15 +201,16 @@ flat at the bound were also covered there.
 
 ## Speed
 
-**30 December 2026.** At order 1 the derivatives, factors and covariance matrices of a regime are computed once for all particles; conditions that are affine in the variables are read
-off one function each; the transition uses `obc_lean.jl`. The same draws give the same log likelihood to 1e-11. Milliseconds of processor time per likelihood, one thread, on
-`bench/filters` (see `docs/OBC_ENKF.md`):
+**30 December 2026.** A likelihood evaluation runs on the numbers it needs only (`JDynCore/src/obc_pf_lean.jl`; default mode; LCP, or regime formulation with conditions that are affine in the variables).
+Method, draws and tolerances are those of `obc_pf.jl`, and the same draws give the same log likelihood to 1e-10. `filtered` is found by the general code when it is read, so reading it costs a second run.
+Keyword `means = false` of `obc_particle_filter`; `JDyn.JDynCore._SF_LEAN[] = false` switches it off. Milliseconds of processor time per likelihood, one thread, on `bench/filters` (see `docs/OBC_ENKF.md`):
 
-| | before | now | pydyn |
+|  | before | now | pydyn |
 |---|---|---|---|
-| order 1, 500 particles | 1,110 to 1,440 | 490 to 580 | 370 to 490 |
-| the same, two series with gaps (look-ahead) | 1,400 | 500 | 380 |
-| order 2, 200 particles | 1,620 | 1,000 | 740 |
+| particle, order 1, `regime` | 459 | 156 | 399 |
+| the same, look-ahead (two series with gaps) | 486 | 161 | 387 |
+| particle, order 1, `lcp` | 405 | 168 | 376 |
+| particle, order 2, `regime` | 915 | 503 | 750 |
 
 The figures before that. Seconds per likelihood with 1,000 particles, one thread unless stated, same machine (2 cores); the NKM rows for JDyn on 24 December 2026, the others and pydyn's before the
 performance round of those days:
