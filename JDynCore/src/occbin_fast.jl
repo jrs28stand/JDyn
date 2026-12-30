@@ -67,6 +67,7 @@ mutable struct _OccFast
     vb::BitMatrix; vr::BitMatrix
     nodes::Vector{Int}
     generation::Int                                  # how often the tree has been emptied (`_fast_trim!`)
+    largest::Float64                                 # above it a rule is held against the limits `_rule_limit` (`max_rule_size`)
 end
 
 "Off: the filters of the default mode use `simulate` too (tests)."
@@ -106,7 +107,7 @@ function _OccFast(ob::Occbin)
     cg, fg = [place[v] for v in cv], [place[v] for v in fc]
     reg = [_FastMats(Matrix{Float64}(m[2]), m[3][:, fc], hcat(m[1][:, sc], m[4], m[5]), sc, oc, need) for m in M]
     f = _OccFast(ob, n, ns, nx, k, nk, sc, cv, at, fc, oc, reg, zeros(ns, ns), zeros(length(fc), ns + nx + 1), zeros(ns, ns + nx + 1), zeros(length(oc)), Int32[], Union{Nothing,Matrix{Float64}}[], NTuple{2,Int32}[], Float64[], Float64[], need, cg, fg, zeros(ns + length(need), ns + nx + 1), Float64[], zeros(0, 0), zeros(0, 1), zeros(ns + nk),
-                 zeros(ns + nk), 0, 0, BitMatrix[], Int[], falses(0, 0), falses(0, 0), Int[], 0)
+                 zeros(ns + nk), 0, 0, BitMatrix[], Int[], falses(0, 0), falses(0, 0), Int[], 0, _rule_limit(ob) === nothing ? Inf : min(MAX_RULE_SIZE, _max_rule_size(ob)))
     _fast_node!(f, hcat(ob.P[:, sc], ob.Q, zeros(n)))
     f
 end
@@ -165,12 +166,20 @@ next one starts. A rule computed again has the same bits, so results do not depe
 function _fast_trim!(f::_OccFast)
     n = length(f.rule)
     n > 1 && n * 8 * length(f.rule[1]::Matrix{Float64}) > OCCBIN_RULE_MEMO_BYTES[] || return
+    _fast_empty!(f)
+end
+"A new `max_rule_size`: the rules kept so far were tested with the old one."
+function _fast_limit!(f::_OccFast)
+    f.largest = _rule_limit(f.ob) === nothing ? Inf : min(MAX_RULE_SIZE, _max_rule_size(f.ob))
+    _fast_empty!(f)
+end
+function _fast_empty!(f::_OccFast)
     resize!(f.rule, 1); resize!(f.from, 1); resize!(f.L, length(f.fc) * (f.ns + 1)); resize!(f.E, (f.ns + f.nk) * f.nx); resize!(f.W, (f.ns + f.nk) * (f.ns + 1)); resize!(f.child, 1 << f.k); fill!(f.child, 0)
     f.generation += 1
     nothing
 end
 
-"The node one period before `node` when that period's regime is `code`."
+"The node one period before `node` when that period's regime is `code`; -1: its rule is above `max_rule_size`."
 @inline function _fast_child(f::_OccFast, node::Int, code::Int)
     id = @inbounds f.child[(node << f.k)+code+1]
     id != 0 ? Int(id) : _fast_rule!(f, node, code)
@@ -184,8 +193,24 @@ end
         _fast_reduced!(X, f, m, node) || _fast_full!(X, f, m, node)
         _fast_node!(f, X, node, code)
     end
+    if isfinite(f.largest) && _fast_too_large(f, id)          # (the last node stays unused)
+        f.child[(node << f.k)+code+1] = -1
+        return -1
+    end
     f.child[(node << f.k)+code+1] = id
     id
+end
+"Whether the rule of a new node, whose main rows are in `f.G`, is above `max_rule_size`."
+function _fast_too_large(f::_OccFast, id::Int)
+    big = 0.0
+    @inbounds for x in f.G; a = abs(x); a > big && (big = a); end          # (NaN is not above)
+    big > f.largest || return false
+    periods, q = 0, id
+    while q != 0; periods += 1; q = Int(f.from[q+1][1]); end
+    e = _rule_size(f.ob, _fast_rule(f, id), _rule_limit(f.ob)::Vector{Float64}, periods)
+    e === nothing && return false
+    f.ob.extra[:explosion] = e
+    true
 end
 function _fast_full!(X::Matrix{Float64}, f::_OccFast, m::_FastMats, next_::Int)
     M, Y, Af, last, nf = copy(m.B), copy(m.X0), m.Af, size(X, 2), length(f.fc)
@@ -374,7 +399,7 @@ function _fast_guess!(H::BitMatrix, per, N::Int, k::Int)
     end
 end
 
-"Last period of the last binding regime (`_tmax`), and the nodes of the periods 1 to it."
+"Last period of the last binding regime (`_tmax`), and the nodes of the periods 1 to it; -1: a rule is above `max_rule_size`."
 function _fast_nodes!(f::_OccFast, H::BitMatrix, N::Int)
     k, tm = f.k, 0
     for j in 1:k; tm = max(tm, _fast_last(H, j, N, f.nw)); end
@@ -386,6 +411,7 @@ function _fast_nodes!(f::_OccFast, H::BitMatrix, N::Int)
         t == tm && (k == 1 ? (code = 1) : (code == 0 && (code = 2)))
         code == 0 && _fast_ref_regime!(f)
         node = _fast_child(f, node, code)
+        node < 0 && return -1
         f.nodes[t] = node
     end
     tm
@@ -475,6 +501,7 @@ function _fast_solve(f::_OccFast, shock::AbstractVector{Float64}, init::Abstract
         end
         len[it] = N
         tm = _fast_nodes!(f, H, N)
+        tm < 0 && return 314, nothing
         _fast_path!(f, tm, N, s0, shock, s1)
         changed = try
             Base.invokelatest(_fast_flags!, f, H, N)::Bool
@@ -550,7 +577,7 @@ function _fast_first(f::_OccFast, o::_OccFastOut, shock::AbstractVector{Float64}
     x
 end
 
-"The node of the first period of regime `reg` (`_regime_rule`)."
+"The node of the first period of regime `reg` (`_regime_rule`); -1: its rule is above `max_rule_size`."
 function _fast_regime_node(f::_OccFast, reg)
     _fast_trim!(f)
     N = maximum(maximum(s) for (_, s) in reg) + 1
@@ -562,5 +589,5 @@ function _fast_regime_node(f::_OccFast, reg)
         for q in 1:length(r)-1, i in Int(s[q]):Int(s[q+1])-1; H[i, j] = r[q] != 0; end
     end
     tm = _fast_nodes!(f, H, N)
-    tm == 0 ? 0 : f.nodes[1]
+    tm <= 0 ? tm : f.nodes[1]
 end

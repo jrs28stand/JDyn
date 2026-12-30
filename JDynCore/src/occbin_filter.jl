@@ -36,6 +36,7 @@ const OCCBIN_FILTER_DEFAULTS = Dict{String,Any}(
     "likelihood.maxit" => 30,
     "likelihood.max_number_of_iterations" => 10,
     "likelihood.max_check_ahead_periods" => Inf,
+    "likelihood.max_rule_size" => MAX_RULE_SIZE,      # JDyn's and pydyn's own (`_rule_limit`)
     "likelihood.number_of_initial_periods_with_extra_regime_guess" => 0,
     "likelihood.periods" => 3,
     "likelihood.check_ahead_periods" => 200,
@@ -74,6 +75,7 @@ const OCCBIN_FILTER_DEFAULTS = Dict{String,Any}(
     "smoother.linear_smoother" => true,
     "smoother.maxit" => 30,
     "smoother.max_check_ahead_periods" => Inf,
+    "smoother.max_rule_size" => MAX_RULE_SIZE,
     "smoother.max_number_of_iterations" => 10,
     "smoother.periods" => 3,
     "smoother.check_ahead_periods" => 200,
@@ -188,6 +190,7 @@ function _occ_key(name::AbstractString)
 end
 
 function _occ_convert(key, v)
+    endswith(key, ".max_rule_size") && return _check_rule_size(v, "options_.occbin." * key)
     d = get(OCCBIN_FILTER_DEFAULTS, key, missing)
     (d === missing || d === nothing || v === nothing) && return v
     d isa Bool && return _asbool(v)
@@ -272,7 +275,7 @@ end
 function _occ_sim(o::Dict{String,Any}, prefix::AbstractString)
     Dict{Symbol,Any}(:periods => Int(o["$prefix.periods"]), :maxit => Int(o["$prefix.maxit"]),
         :check_ahead_periods => Int(o["$prefix.check_ahead_periods"]),
-        :max_check_ahead_periods => Float64(o["$prefix.max_check_ahead_periods"]),
+        :max_check_ahead_periods => Float64(o["$prefix.max_check_ahead_periods"]), :max_rule_size => _check_rule_size(o["$prefix.max_rule_size"], "options_.occbin.$prefix.max_rule_size"),
         :curb_retrench => Bool(o["$prefix.curb_retrench"]), :periodic_solution => Bool(o["$prefix.periodic_solution"]),
         :periodic_solution_threshold => Int(o["simul.periodic_solution_threshold"]),
         :periodic_solution_strict => Bool(o["simul.periodic_solution_strict"]),
@@ -508,6 +511,7 @@ function inversion_filter(ob::Occbin, data::AbstractMatrix, obs_idx::AbstractVec
     T, nobs = size(data)
     n = ob.n
     sim = _occ_sim(o, "likelihood")
+    _set_max_rule_size!(ob, sim[:max_rule_size])
     tolf, maxit_solve = Float64(o["solver.solve_tolf"]), Int(o["solver.maxit"])
     resids = zeros(T, nobs)
     stateval = zeros(T, n)
@@ -663,6 +667,7 @@ end
 function _PKFContext(ob::Occbin, r, Z, H, Q, o::Dict{String,Any}; prefix="likelihood", kalman_tol=1e-10, rescale=false)
     r = Vector{Int}(r)
     sim = _occ_sim(o, prefix)
+    _set_max_rule_size!(ob, sim[:max_rule_size])
     fast = !_OCC_FAST[] || octave_exact() || !_fast_sim_ok(sim) ? nothing : _occ_fast(ob)
     pos = Dict(v => i for (i, v) in enumerate(r))
     sj = fast === nothing ? Int[] : [j for (j, v) in enumerate(fast.sc) if haskey(pos, v)]
@@ -921,7 +926,13 @@ function _algo(ctx::_PKFContext, step::_Step; regimes0=nothing, guess_regime::Bo
     if regimes0 !== nothing
         regimes0 = OccRegime[_copy_regime(r) for r in regimes0]
         if guess_regime
-            T2, R2, C2 = _rule(ctx, _regime_rule(ctx.ob, regimes0[1], ctx.sim))
+            guessed = try
+                _regime_rule(ctx.ob, regimes0[1], ctx.sim)
+            catch e
+                e isa OccbinExplosionError || rethrow()
+                return fail(314)
+            end
+            T2, R2, C2 = _rule(ctx, guessed)
             r1 = _shift_regime(regimes0[1])
             regimes0 = [regimes0[1], r1, _shift_regime(r1)]
         else
@@ -1210,7 +1221,9 @@ function _search_fast!(ctx::_PKFContext, step::_Step, regimes0, guess_regime::Bo
     if regimes0 !== nothing
         regimes0 = OccRegime[_copy_regime(r) for r in regimes0]
         if guess_regime
-            fr = _frule(ctx, _fast_regime_node(f, regimes0[1]))
+            node = _fast_regime_node(f, regimes0[1])
+            node < 0 && return _FastHit(false, 314, Inf, OccRegime[base, base, base], nothing, _frule(ctx, 0), w.eta)
+            fr = _frule(ctx, node)
             r1 = _shift_regime(regimes0[1])
             regimes0 = [regimes0[1], r1, _shift_regime(r1)]
         else

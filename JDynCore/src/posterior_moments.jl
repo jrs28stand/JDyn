@@ -446,15 +446,79 @@ function covariance_bands(draws::Vector{Array{Float64,N}}, conf::Float64) where 
     _covariance_bands!(B.mean, B.median, B.variance, reshape(B.deciles, :, 9), B.hpd_inf, B.hpd_sup, draws, conf)
     B
 end
-function _covariance_bands!(mean, median, variance, deciles, lo, hi, draws, conf::Float64)
-    n = length(draws)
+"""
+The arrays of all draws, a column for each: in memory, or in a temporary file where they take more than `_DRAW_MEMORY` bytes (Smets-Wouters: 2.9 MB for each draw of the smoothed state's
+covariance matrices, so 3.5 GB for the default 1,200). `store!` takes a draw, `covariance_bands` reads a block of elements at a time.
+"""
+mutable struct _DrawArrays
+    nd::Int
+    dims::Tuple
+    data::Matrix{Float64}
+    path::String
+    lock::ReentrantLock
+    limit::Int
+end
+"`stores`: how many share the memory."
+_DrawArrays(nd::Int, stores::Int=1) = _DrawArrays(nd, (), zeros(0, 0), "", ReentrantLock(), _DRAW_MEMORY[] ÷ stores)
+const _DRAW_MEMORY = Ref(2^30)
+function store!(D::_DrawArrays, k::Int, X::Array{Float64})
+    lock(D.lock) do
+        if D.dims === ()
+            D.dims = size(X)
+            if 8 * length(X) * D.nd > D.limit
+                D.path = tempname()                                # (removed when the session ends if the run fails before `_drop!`)
+            else
+                D.data = Matrix{Float64}(undef, length(X), D.nd)
+            end
+        end
+        D.dims == size(X) || throw(DimensionMismatch("the draws have arrays of different sizes"))
+        if isempty(D.path)
+            copyto!(view(D.data, :, k), vec(X))
+        else
+            open(io -> (seek(io, 8 * length(X) * (k - 1)); write(io, X)), D.path; read=true, write=true, create=true)
+        end
+    end
+    nothing
+end
+_drop!(D::_DrawArrays) = (isempty(D.path) || rm(D.path; force=true); D.data = zeros(0, 0); nothing)
+"The bands of the draws `at` of `D`, which is emptied."
+function covariance_bands(D::_DrawArrays, at::Vector{Int}, conf::Float64)
+    S = D.dims
+    n, m = prod(S), length(at)
+    B = CovarianceBands(zeros(S), zeros(S), zeros(S), fill(NaN, S..., 9), fill(NaN, S), fill(NaN, S))
+    size_ = 4096
+    part, block = Vector{Float64}(undef, size_), Matrix{Float64}(undef, m, size_)
+    io = isempty(D.path) ? nothing : open(D.path)
+    try
+        for a in 1:size_:n
+            r = a:min(a + size_ - 1, n)
+            for (j, k) in enumerate(at)
+                if io === nothing
+                    copyto!(part, 1, D.data, n * (k - 1) + a, length(r))
+                else
+                    seek(io, 8 * (n * (k - 1) + a - 1)); read!(io, view(part, 1:length(r)))
+                end
+                @inbounds for i in eachindex(r); block[j, i] = part[i]; end
+            end
+            _covariance_bands!(view(B.mean, r), view(B.median, r), view(B.variance, r), view(reshape(B.deciles, :, 9), r, :), view(B.hpd_inf, r), view(B.hpd_sup, r),
+                               [view(block, :, i) for i in eachindex(r)], conf, Val(:columns))
+        end
+    finally
+        io === nothing || close(io)
+        _drop!(D)
+    end
+    B
+end
+_covariance_bands!(mean, median, variance, deciles, lo, hi, draws, conf::Float64) = _bands!(mean, median, variance, deciles, lo, hi, (k, i) -> draws[k][i], length(draws), length(draws[1]), conf)
+_covariance_bands!(mean, median, variance, deciles, lo, hi, cols, conf::Float64, ::Val{:columns}) = _bands!(mean, median, variance, deciles, lo, hi, (k, i) -> cols[i][k], length(cols[1]), length(cols), conf)
+function _bands!(mean, median, variance, deciles, lo, hi, at::F, n::Int, elements::Int, conf::Float64) where {F}
     v = zeros(n)
     probs = (1:9) .* 0.1
     p1 = (1 - conf) / 2
-    for i in eachindex(draws[1])
+    for i in 1:elements
         s = 0.0
         for k in 1:n
-            v[k] = draws[k][i]; s += v[k]
+            v[k] = at(k, i); s += v[k]
         end
         mean[i] = m = s / n
         ss = 0.0
@@ -638,7 +702,7 @@ function posterior_smoother_statistics(est::Estimation, mc::Union{Nothing,MCMCRe
     _mt = _memtrace
     _mt("smoother start")
     stores = Vector{Any}(undef, nd)
-    covs = Vector{Any}(undef, nd)
+    covs = (V=_DrawArrays(nd, 1 + (fcov && unc)), U=_DrawArrays(nd, 1 + (fcov && unc)), U0=_DrawArrays(nd))
     regs = Vector{Any}(nothing, nd)
     ok = trues(nd)
     # the draws of the initial states of an OccBin model come from one generator, in order
@@ -678,12 +742,14 @@ function posterior_smoother_statistics(est::Estimation, mc::Union{Nothing,MCMCRe
         stores[k] = _draw_series(est, res, srt)
         occ && res.occbin.smoother.inversion_filter && fill!(stores[k].init_state, NaN)         # it has no smoothed initial state
         occ && (regs[k] = _draw_regimes(res.occbin.smoother, length(m.occbin_constraints), rep))
-        covs[k] = (V=fcov ? res.Variance : nothing, U=unc ? res.State_uncertainty : nothing, U0=unc ? res.Init_State_uncertainty : nothing)
+        fcov && store!(covs.V, k, Array{Float64,3}(res.Variance))
+        unc && (store!(covs.U, k, Array{Float64,3}(res.State_uncertainty)); store!(covs.U0, k, Matrix{Float64}(res.Init_State_uncertainty)))
     end
     _mt("draws done")
+    kept = findall(ok)                                          # (the numbers of the draws in `covs`)
     if !all(ok)
         any(ok) || throw(EstimationError("the OccBin smoother failed at every draw"))
-        stores, covs, regs, theta = stores[ok], covs[ok], regs[ok], theta[ok, :]
+        stores, regs, theta = stores[ok], regs[ok], theta[ok, :]
         nd = count(ok)
     end
     T = size(stores[1].smooth, 1)
@@ -760,10 +826,10 @@ function posterior_smoother_statistics(est::Estimation, mc::Union{Nothing,MCMCRe
         kw2[:draws] = d
     end
     kw2[:loglinear] = _est_flag(get(est.options, "loglinear", false))
-    fcov && (kw2[:filter_covariance] = covariance_bands(Array{Float64,3}[c.V for c in covs], conf))
+    fcov && (kw2[:filter_covariance] = covariance_bands(covs.V, kept, conf))
     if unc
-        kw2[:state_uncertainty] = covariance_bands(Array{Float64,3}[c.U for c in covs], conf)
-        kw2[:init_state_uncertainty] = covariance_bands(Matrix{Float64}[c.U0 for c in covs], conf)
+        kw2[:state_uncertainty] = covariance_bands(covs.U, kept, conf)
+        kw2[:init_state_uncertainty] = covariance_bands(covs.U0, kept, conf)
     end
     occ && smo && (kw2[:occbin_regimes] = occbin_regime_bands(regs, length(m.occbin_constraints), conf))
     PosteriorSmootherStatistics(; kw2...)

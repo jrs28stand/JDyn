@@ -901,7 +901,9 @@ struct _PfRun{TR<:NewsTransition,D<:SFDraws}
     Y::Matrix{Float64}
     H::Matrix{Float64}
     rows::Vector{Int}
-    B::Matrix{Float64}
+    B::Vector{Matrix{Float64}}                                       # as in `_OpfRun`: the different bases of the shocks (heteroskedastic_filter: one for each covariance matrix),
+    which::Vector{Int}                                               # which of them holds in each period, and the covariance matrices
+    Qs::Union{Nothing,Vector{Matrix{Float64}}}
     N::Int
     k::Int
     defensive::Float64
@@ -911,18 +913,19 @@ struct _PfRun{TR<:NewsTransition,D<:SFDraws}
     iterations::Int
     threads::Int
     draws::D
-    rules::_PfRules
+    rules::Vector{_PfRules}                                          # by the basis; all of the same sizes
     works::Vector{_PfWork}
     found::_PfFound
     move::_LeanMove
-    seen::Dict{Vector{Int},Tuple{_PfObs,Matrix{Float64},Float64}}    # by the series observed: the whitened series, the whitening matrix and the log of its determinant
+    seen::Dict{Vector{Int},Tuple{_PfObs,Matrix{Float64},Float64}}    # by the basis and the series observed: the whitened series, the whitening matrix and the log of its determinant
 end
 function _PfRun(c::_OpfRun)
     tr = c.trans
     h = tr.h
-    R = _PfRules(tr, c.rows, c.B[1])
+    Rs = [_PfRules(tr, c.rows, B) for B in c.B]
+    R = Rs[1]
     move = _LeanMove(tr, c.rows .- (tr.blocks - 1) * h.n, c.N, c.threads)
-    _PfRun(tr, c.Y, c.H, c.rows, c.B[1], c.N, c.k, c.defensive, c.blind, c.dof, c.scale, c.iterations, c.threads, c.draws, R, [_PfWork(R, _LeanWork(), i) for i in 1:c.threads],
+    _PfRun(tr, c.Y, c.H, c.rows, c.B, c.which, c.Qs, c.N, c.k, c.defensive, c.blind, c.dof, c.scale, c.iterations, c.threads, c.draws, Rs, [_PfWork(R, _LeanWork(), i) for i in 1:c.threads],
            _PfFound(R, c.N), move, Dict{Vector{Int},Tuple{_PfObs,Matrix{Float64},Float64}}())
 end
 
@@ -936,14 +939,14 @@ end
 _opf_blank(c::_PfRun) = (r = _opf_result(c.trans, c.Y, 0); r)
 _opf_blank(c::_OpfRun) = _opf_result(c.trans, c.Y)
 function _opf_begin(c::_PfRun, guided_start::Bool, psi::Union{Nothing,_Ahead})
-    h, st = c.trans.h, _opf_begin_(c, guided_start, psi)
+    h, st = c.trans.h, _opf_begin_(c, guided_start, psi, c.Qs)
     _PfState(permutedims(st.X[(c.trans.blocks-1)*h.n.+h.sv, :]), h.order == 2 ? permutedims(st.X[h.sv, :]) : zeros(c.N, 0), st.lW, st.log_start)
 end
 
-function _pf_series(c::_PfRun, o::Vector{Int})
-    get!(c.seen, o) do
+function _pf_series(c::_PfRun, which::Int, o::Vector{Int})
+    get!(c.seen, vcat(which, o)) do
         Li = Matrix(inv(cholesky(Symmetric(c.H[o, o])).L))
-        _PfObs(c.rules, Li, o, zeros(length(o)), c.threads), Li, isempty(o) ? 0.0 : sum(log, diag(Li))
+        _PfObs(c.rules[which], Li, o, zeros(length(o)), c.threads), Li, isempty(o) ? 0.0 : sum(log, diag(Li))
     end
 end
 
@@ -963,22 +966,24 @@ end
 _ahead_logpsi(a::_Ahead, t::Int, S::Matrix{Float64}, v::Val{:lean}) = (r = _ahead_at(a, t); r === nothing ? zeros(size(S, 1)) : _ahead_logpsi(a, r, S, v))
 
 function _opf_periods!(res::ObcPFResult, c::_PfRun, first_::Int, last_::Int, st::_PfState, psi::Union{Nothing,_Ahead})
-    R = c.rules
+    R = c.rules[1]
     R.kp == 8 ? _pf_periods!(res, c, first_, last_, st, psi, Val(8)) : R.kp == 16 ? _pf_periods!(res, c, first_, last_, st, psi, Val(16)) :
     _pf_periods!(res, c, first_, last_, st, psi, Val(R.kp))
 end
 function _pf_periods!(res::ObcPFResult, c::_PfRun, first_::Int, last_::Int, st::_PfState, psi::Union{Nothing,_Ahead}, v::Val{KP}) where {KP}
-    trans, Y, N, k, R, F, mv = c.trans, c.Y, c.N, c.k, c.rules, c.found, c.move
-    ns, ny = R.ns, size(Y, 1)
-    defensive, blind, Bt = c.defensive, c.blind, permutedims(c.B)
+    trans, Y, N, k, F, mv = c.trans, c.Y, c.N, c.k, c.found, c.move
+    ns, ny = c.rules[1].ns, size(Y, 1)
+    defensive, blind, Bts = c.defensive, c.blind, permutedims.(c.B)
     S, X1, lW, first_period = copy(st.S), copy(st.X1), st.lW, st.log_start
     lean = Val(:lean)
     before = psi === nothing ? Float64[] : _ahead_logpsi(psi, first_ - 1, S, lean)
-    U, z, S2, X2 = zeros(N, size(c.B, 1)), zeros(N, k), similar(S), similar(X1)
+    U, z, S2, X2 = zeros(N, size(c.B[1], 1)), zeros(N, k), similar(S), similar(X1)
     lev, mix, lp, lq_, lw = zeros(N), zeros(3, N), zeros(N), zeros(N), zeros(N)
     for t in first_:last_
         u0, eta, chi, u1 = draws_particle(c.draws, t - 1, k, c.dof)
         o = findall(isfinite, view(Y, :, t))
+        which = c.which[t]
+        R, Bt = c.rules[which], Bts[which]
         later = psi === nothing || t <= psi.gap ? nothing : _ahead_at(psi, t)
         if isempty(o) && later === nothing
             permutedims!(z, eta, (2, 1))
@@ -987,7 +992,7 @@ function _pf_periods!(res::ObcPFResult, c::_PfRun, first_::Int, last_::Int, st::
             psi === nothing ? copyto!(lw, lW) : (lw .= lW .- before)
         else
             y = Y[o, t]
-            O, Li, logdet_ = _pf_series(c, o)
+            O, Li, logdet_ = _pf_series(c, which, o)
             q = length(o)
             if later === nothing
                 O.y[1:q] = Li * (y .- R.hc[o])
@@ -998,7 +1003,7 @@ function _pf_periods!(res::ObcPFResult, c::_PfRun, first_::Int, last_::Int, st::
                 O = _PfObs(R, W, vcat(o, ny .+ (1:ns)), vcat(Li * y, later.e .+ later.D * psi.mean), c.threads)
             end
             const_ = logdet_ - 0.5 * O.p * _SF_LOG2PI
-            _pf_search_all!(c, O, S, X1, lW, const_, v)
+            _pf_search_all!(c, R, O, S, X1, lW, const_, v)
             unguided = 0.0
             @inbounds for n in 1:N
                 a, b = F.logZ[1, n], F.logZ[2, n]
@@ -1021,7 +1026,7 @@ function _pf_periods!(res::ObcPFResult, c::_PfRun, first_::Int, last_::Int, st::
             end
             anc, comp = _opf_choose(pi_, mix, u0, u1)
             bad = zeros(Bool, N)
-            _pf_draw_all!(c, z, lp, lq_, bad, anc, comp, mix, eta, chi, v)
+            _pf_draw_all!(c, R, z, lp, lq_, bad, anc, comp, mix, eta, chi, v)
             any(bad) && throw(EnKFError("period $t: a proposal covariance of the particle filter is not positive definite", :singular, t))
             mul!(U, z, Bt)
             _pf_gather!(S2, S, anc); _pf_gather!(X2, X1, anc)
@@ -1081,7 +1086,7 @@ function _pf_periods!(res::ObcPFResult, c::_PfRun, first_::Int, last_::Int, st::
     _PfState(S, X1, lW, first_period)
 end
 # (functions of their own: a variable that is assigned again must not be shared with a block of a loop)
-function _pf_search_all!(c::_PfRun, O::_PfObs, S::Matrix{Float64}, X1::Matrix{Float64}, lW::Vector{Float64}, const_::Float64, v::Val)
+function _pf_search_all!(c::_PfRun, R::_PfRules, O::_PfObs, S::Matrix{Float64}, X1::Matrix{Float64}, lW::Vector{Float64}, const_::Float64, v::Val)
     F = c.found
     _sf_blocks(c.N, c.threads) do w, cols
         ids = Int[]
@@ -1089,12 +1094,12 @@ function _pf_search_all!(c::_PfRun, O::_PfObs, S::Matrix{Float64}, X1::Matrix{Fl
             F.logZ[1, n] = F.logZ[2, n] = -Inf
             lW[n] == -Inf || push!(ids, n)                        # a particle without weight has no descendants
         end
-        _pf_sides!(F, c.works[w], c.trans.workers[w], c.rules, O, S, X1, ids, const_, c.iterations, v)
+        _pf_sides!(F, c.works[w], c.trans.workers[w], R, O, S, X1, ids, const_, c.iterations, v)
     end
 end
-function _pf_draw_all!(c::_PfRun, z, lp, lq_, bad, anc, comp, mix, eta, chi, v::Val)
+function _pf_draw_all!(c::_PfRun, R::_PfRules, z, lp, lq_, bad, anc, comp, mix, eta, chi, v::Val)
     _sf_blocks(c.N, c.threads) do _, cols
-        _pf_draw!(z, lp, lq_, bad, cols, anc, comp, c.found, c.rules, mix, eta, chi, c.dof, c.scale, v)
+        _pf_draw!(z, lp, lq_, bad, cols, anc, comp, c.found, R, mix, eta, chi, c.dof, c.scale, v)
     end
 end
 function _pf_gather!(B::Matrix{Float64}, A::Matrix{Float64}, at::Vector{Int})

@@ -28,10 +28,13 @@ struct OccbinPeriodicError <: OccbinError; msg::String; period::Int; end
 struct OccbinMaxitError <: OccbinError; msg::String; period::Int; end
 struct OccbinHorizonError <: OccbinError; msg::String; period::Int; end
 struct OccbinLoopError <: OccbinError; msg::String; period::Int; end
+"The decision rules of a regime guess explode (`max_rule_size`); 314 is JDyn's and pydyn's own code."
+struct OccbinExplosionError <: OccbinError; msg::String; period::Int; end
 error_flag(::OccbinPeriodicError) = 310
 error_flag(::OccbinMaxitError) = 311
 error_flag(::OccbinHorizonError) = 312
 error_flag(::OccbinLoopError) = 313
+error_flag(::OccbinExplosionError) = 314
 Base.showerror(io::IO, e::OccbinError) = print(io, typeof(e), " (error_flag ", error_flag(e), "): ", e.msg)
 
 """
@@ -153,6 +156,10 @@ function Occbin(m::Model; params=nothing, qz_criterium=nothing)
     ref = first_order(m; ys=ys, params=p, loglinear=false, qz_criterium=qz_criterium, reduction=nothing, aim=_ambient_aim(m))       # the piecewise rules are in levels
     ob = Occbin(m, names, k, switch, ys, p, ref, ref.G, ref.H, m.n_endo, m.n_exo, Dict{Tuple,Any}(), _Constraint[], Dict{Symbol,Any}())
     _compile_constraints!(ob)
+    if _api_route(m)                                 # options_.occbin.simul.max_rule_size = ...; of the .mod file (the filters set their own)
+        x = _getpath(m.matlab_options, "occbin.simul.max_rule_size", nothing)
+        x === nothing || _set_max_rule_size!(ob, _check_rule_size(x, "options_.occbin.simul.max_rule_size"))
+    end
     ob
 end
 
@@ -404,6 +411,7 @@ mutable struct _RuleTrie
     rules::Vector{Tuple{Matrix{Float64},Matrix{Float64},Vector{Float64}}}
     bytes::Int                  # bytes held by the stored rules
     refused::Int                # rules computed but not stored because the budget was reached (for diagnostics)
+    large::Dict{Int,NamedTuple} # the stored rules above the limit `max_rule_size`: which entry (`_rule_size`)
 end
 const _RULE_TRIES = WeakKeyDict{Occbin,_RuleTrie}()
 "High-water mark of one trie since start-up (or the last `reset_rule_memo_peak!`): `[nodes, bytes]`."
@@ -416,10 +424,64 @@ function rule_memo_stats(ob::Occbin)
     t === nothing ? (nodes=0, bytes=0, refused=0) : (nodes=length(t.rules), bytes=t.bytes, refused=t.refused)
 end
 
-"Time-varying rules `y_t = T_t y_{t-1} + R_t u_t + C_t` for t = 1..Tmax (vector of tuples)."
-function _rules(ob::Occbin, ind::AbstractMatrix, Tmax::Int)
+# ---- max_rule_size: with a constraint in force for long the backward recursion for the rules can grow without limit
+const MAX_RULE_SIZE = 1e10
+function _check_rule_size(v, name="max_rule_size")
+    x = v isa AbstractArray && length(v) == 1 ? first(v) : v
+    x isa Union{Real,AbstractString} && (x = try _asnum(x) catch; NaN end)
+    x isa Float64 && x > 1 || throw(ArgumentError("$name must be a number above 1 (Inf: no limit), not $(repr(v))"))
+    x
+end
+_max_rule_size(ob::Occbin) = get(ob.extra, :max_rule_size, MAX_RULE_SIZE)::Float64
+"The limit for the solutions that follow. The rules kept so far were tested with the old one: they go."
+function _set_max_rule_size!(ob::Occbin, v)
+    x = _check_rule_size(v)
+    x == _max_rule_size(ob) && return ob
+    ob.extra[:max_rule_size] = x
+    delete!(ob.extra, :rule_limit)
+    delete!(_RULE_TRIES, ob)
+    f = get(ob.extra, :fast, nothing)
+    f === nothing || _fast_limit!(f)
+    ob
+end
+"""
+The largest entry that the row of each variable may have in the rules (T, R, C) of a regime guess, or nothing: no limit. `max_rule_size` times the largest entry of the variable's
+ordinary rule, where that is above 1: the units of a variable do not matter.
+"""
+function _rule_limit(ob::Occbin)::Union{Nothing,Vector{Float64}}
+    get!(ob.extra, :rule_limit) do
+        x = _max_rule_size(ob)
+        (isinf(x) || _model_replicate_bugs(ob.model)) && return nothing
+        [x * max(1.0, maximum(abs, view(ob.P, i, :); init=0.0), maximum(abs, view(ob.Q, i, :); init=0.0)) for i in 1:ob.n]
+    end
+end
+"The variable whose row of the rule `X` is furthest above its limit, or nothing (NaN is not above)."
+function _rule_size(ob::Occbin, X::AbstractMatrix{Float64}, limit::Vector{Float64}, periods::Int)
+    worst, at, size_ = 1.0, 0, 0.0
+    for i in axes(X, 1)
+        s = 0.0
+        @inbounds for j in axes(X, 2); a = abs(X[i, j]); a > s && (s = a); end
+        s / limit[i] > worst && ((worst, at, size_) = (s / limit[i], i, s))
+    end
+    at == 0 ? nothing : (periods=periods, size=size_, variable=ob.model.endo_names[at], limit=limit[at])
+end
+"The message for the last regime guess whose rules exploded."
+function _explosion_text(ob::Occbin)
+    e = get(ob.extra, :explosion, nothing)
+    e === nothing && return "the decision rules of a regime guess explode (error 314)"
+    @sprintf("the decision rules of a regime guess explode (error 314): with the constraint in force for %d periods the rule of %s has an entry of %.1e, above the limit of %.1e. The constraint does not let go at these parameters, or the model has no stable path back. The limit is the option max_rule_size (Inf: none, as in Dynare)",
+             e.periods, e.variable, e.size, e.limit)
+end
+
+"""
+Time-varying rules `y_t = T_t y_{t-1} + R_t u_t + C_t` for t = 1..Tmax (vector of tuples). `limited`: a rule above `max_rule_size` ends in an `OccbinExplosionError` (the methods with news
+shocks do not use the recursion and only report its rules).
+"""
+function _rules(ob::Occbin, ind::AbstractMatrix, Tmax::Int; limited::Bool=true)
+    limit = _rule_limit(ob)
+    explode(e) = (ob.extra[:explosion] = e; throw(OccbinExplosionError(_explosion_text(ob), 0)))
     n, k = ob.n, ob.k
-    trie = get!(() -> _RuleTrie(Dict{Tuple{Int,Int},Int}(), Tuple{Matrix{Float64},Matrix{Float64},Vector{Float64}}[], 0, 0), _RULE_TRIES, ob)
+    trie = get!(() -> _RuleTrie(Dict{Tuple{Int,Int},Int}(), Tuple{Matrix{Float64},Matrix{Float64},Vector{Float64}}[], 0, 0, Dict{Int,NamedTuple}()), _RULE_TRIES, ob)
     out = Vector{Tuple{Matrix{Float64},Matrix{Float64},Vector{Float64}}}(undef, Tmax)
     node = 0                                  # -1: the previous rule was not stored (budget reached), `prev` holds it
     prev = (ob.P, ob.P, zeros(n))
@@ -441,19 +503,23 @@ function _rules(ob::Occbin, ind::AbstractMatrix, Tmax::Int)
             C, B, A, J, D = regime_matrices(ob, reg)
             sol = -_rule_solve(B + A * Tn, hcat(C, J, A * Cn + D))
             rule = (sol[:, 1:n], sol[:, n+1:n+ob.n_exo], sol[:, end])
+            large = limit === nothing ? nothing : _rule_size(ob, sol, limit, Tmax - i + 1)
             if node >= 0 && trie.bytes + rule_bytes <= OCCBIN_RULE_MEMO_BYTES[]
                 push!(trie.rules, rule)
                 trie.bytes += rule_bytes
                 id = length(trie.rules)
                 trie.child[(node, code)] = id
+                large === nothing || (trie.large[id] = large)
                 id > _RULE_MEMO_PEAK[1] && (_RULE_MEMO_PEAK[1] = id; _RULE_MEMO_PEAK[2] = max(_RULE_MEMO_PEAK[2], trie.bytes))
             else
                 trie.refused += 1
+                large === nothing || !limited || explode(large)
                 out[i] = prev = rule
                 node = -1
                 continue
             end
         end
+        limited && !isempty(trie.large) && haskey(trie.large, id) && explode(trie.large[id])
         out[i] = trie.rules[id]
         node = id
     end
@@ -585,10 +651,11 @@ mutable struct _SimulateOptions
     obc_pruning::Any
     obc_moments::Any
     obc_moments_drop::Any
+    max_rule_size::Any
 end
 _SimulateOptions() = _SimulateOptions(
     100, 200, 30, nothing, false, false, 1, true, nothing, nothing, Inf, false, false, nothing, 1, false, :occbin, 40, 1e-10, true,
-    NamedTuple(), true, 1, false, 16, 11, "all", nothing, :occbin, :s, nothing, 0.0, 0.005, 3, nothing, OBC_CUB_RUN_START, :auto, nothing, :steady_state, :dynare, false, 100)
+    NamedTuple(), true, 1, false, 16, 11, "all", nothing, :occbin, :s, nothing, 0.0, 0.005, 3, nothing, OBC_CUB_RUN_START, :auto, nothing, :steady_state, :dynare, false, 100, nothing)
 
 """
     simulate(ob::Occbin, shocks; periods=100, check_ahead_periods=200, maxit=30, init=nothing, curb_retrench=false,
@@ -606,7 +673,9 @@ Dynare's `exo_pos`) is given. The simulation runs for `periods` periods (at leas
 pairs, one per constraint (the format of `OccbinResult.regime_history`); `init_binding_indicator` is a
 `(rows, n_constraints)` 0/1 array, the initial guess for the first shock period.
 
-Failures throw an `OccbinError` whose `error_flag` is Dynare's (310-313).
+Failures throw an `OccbinError` whose `error_flag` is Dynare's (310-313), or 314: a regime guess whose decision rules have an entry above `max_rule_size` (JDyn's and pydyn's own, default
+1e10 or `options_.occbin.simul.max_rule_size` of the .mod file; `Inf`: no limit, as in Dynare and with `replicate_dynare_bugs`; times the largest entry of the variable's ordinary rule where
+that is above 1).
 
 Dynare 7.2 crashes when `check_ahead_periods` exceeds `max_check_ahead_periods` (its message refers to an undefined
 variable `simul`); JDyn does what the message announces and lowers `check_ahead_periods` to the maximum, unless
@@ -626,6 +695,19 @@ function _simulate(ob::Occbin, shocks_in::AbstractMatrix, o::_SimulateOptions)
     _simulate_time_limited(ob, shocks_in, o)
 end
 function _simulate_time_limited(ob::Occbin, shocks_in::AbstractMatrix, o::_SimulateOptions)
+    before = _max_rule_size(ob)
+    if o.replicate_dynare_bugs && isfinite(before)               # Dynare has no limit
+        _set_max_rule_size!(ob, Inf)
+        try
+            return _simulate_in_time(ob, shocks_in, o)
+        finally
+            _set_max_rule_size!(ob, before)
+        end
+    end
+    o.max_rule_size === nothing || _set_max_rule_size!(ob, o.max_rule_size)
+    _simulate_in_time(ob, shocks_in, o)
+end
+function _simulate_in_time(ob::Occbin, shocks_in::AbstractMatrix, o::_SimulateOptions)
     lim = _obc_time_limit(o.obc_milp_time_limit)
     lim === nothing && return _simulate_limited(ob, shocks_in, o)
     _obc_method(o.obc_method) == :occbin && throw(ArgumentError("obc_milp_time_limit needs obc_method = news"))
@@ -778,7 +860,12 @@ function _simulate_limited(ob::Occbin, shocks_in::AbstractMatrix, o::_SimulateOp
                     used = copy(bi)
                     hist[end] = used
                 end
-                z, rules_cur = _path_rules(ob, used, y0, view(shocks, sp, :), _tmax(used))
+                z, rules_cur = try
+                    _path_rules(ob, used, y0, view(shocks, sp, :), _tmax(used))
+                catch e
+                    e isa OccbinExplosionError || rethrow()
+                    throw(OccbinExplosionError("period $sp: " * e.msg, sp))
+                end
                 binding, relax, eb, er = check_constraints(ob, z .+ ob.ys')
                 L = size(bi, 1)
                 if isfinite(max_check) && max_check < L
@@ -911,6 +998,7 @@ const _OCCBIN_MOD_OPTIONS = Dict{String,Tuple{Symbol,Type}}(
     "simul.periodic_solution_strict" => (:periodic_solution_strict, Bool),
     "simul.reset_check_ahead_periods_in_new_period" => (:reset_check_ahead_periods_in_new_period, Bool),
     "simul.reset_regime_in_new_period" => (:reset_regime_in_new_period, Bool),
+    "simul.max_rule_size" => (:max_rule_size, Float64),                  # JDyn's and pydyn's own
 )
 
 _asbool(v::Bool) = v

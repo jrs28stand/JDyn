@@ -416,6 +416,16 @@ function occbin_filter(est::Estimation, theta::AbstractVector; rng=nothing, base
     _count_periodic!(est, res, theta, ppf)
 end
 
+"The end of a failure's message where a regime guess had exploding rules (`max_rule_size`), and a warning the first time that this rejects a vector."
+function _explosion(est::Estimation, ob)
+    ob isa Occbin && haskey(ob.extra, :explosion) || return ""
+    text = _explosion_text(ob)
+    warn_once(est.model, "a parameter vector is rejected because of the option max_rule_size: a regime guess has decision rules that explode. In an estimation this is one failed evaluation " *
+                         "among many; JDyn says it once, and `last_info` of the estimation has the numbers. The setting is options_.occbin.likelihood.max_rule_size " *
+                         "(docs/OCCBIN_ESTIMATION.md, 'Regime guesses whose decision rules explode')")
+    "; " * text
+end
+
 """
 dsge_likelihood.m / IVF_posterior.m for an OccBin model, after the bounds and covariance checks; same outputs as `_dsge_likelihood`.
 `base_value`: options_.likelihood_base_value (rejection_objective_function.m: the threshold minus the log prior), with which the PKF stops as
@@ -444,9 +454,9 @@ function _occbin_likelihood(est::Estimation, theta::AbstractVector, with_lik; ba
     ivf || _ppf_keep_figures!(est, res)
     if ivf
         res.error_code != 0 && return reject(res.error_code, res.penalty, "inversion filter failed in period $(res.error_period) (info $(res.error_code))" *
-                                              (res.failure === nothing ? "" : "; news solver: $(res.failure.primary) ($(res.failure.advice))"))
+                                              (res.failure === nothing ? "" : "; news solver: $(res.failure.primary) ($(res.failure.advice))") * _explosion(est, res.occbin))
     else
-        res.error_code != 0 && return reject(320, 0.1, "piecewise Kalman filter failed in period $(res.error_period) (OccBin error $(res.error_code); info 320)")
+        res.error_code != 0 && return reject(320, 0.1, "piecewise Kalman filter failed in period $(res.error_period) (OccBin error $(res.error_code); info 320)" * _explosion(est, res.occbin))
         isfinite(res.LIK) || return reject(320, 0.1, "the likelihood is NaN or Inf (info 320)")
     end
     LIK = res.LIK

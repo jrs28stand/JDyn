@@ -52,13 +52,18 @@ function _id_higher_fd_derivs!(c::_IdCtx, d, base, J, pp)
     d
 end
 
-"`pruned_SS.pruned_state_space_system` at order 2 or 3 in the form of `_id_pruned_first_order`."
-function _id_pruned_higher_order(dr, Sigma, indy, nlags, useautocorr, nstatic, nspred, order, derivs=nothing, nsc=0, replicate=false)
+"""
+`pruned_SS.pruned_state_space_system` at order 2 or 3 in the form of `_id_pruned_first_order`. `spectrum`: the matrices of the state space are for the spectrum. At order 3 Dynare's
+innovations are correlated with the lagged state, which get_jacobians.m and numerical_objective.m ignore, so that the spectrum does not integrate to the variance
+(`pruned-order3-spectrum`); corrected, they are those of `_white_innovations`.
+"""
+function _id_pruned_higher_order(dr, Sigma, indy, nlags, useautocorr, nstatic, nspred, order, derivs=nothing, nsc=0, replicate=false; spectrum::Bool=true)
+    white = order == 3 && spectrum && !dynare_bug("pruned-order3-spectrum", replicate)
     indx = nstatic .+ (1:nspred)
     if derivs !== nothing
         derivs = merge(derivs, Dict{Symbol,Any}(:dYssfull => hcat(zeros(size(derivs[:dYss], 1), nsc), derivs[:dYss]), :n_shock_params => nsc))
     end
-    r = pruned_system(dr, Sigma, indx, indy, order, nlags, _pruned_options(); derivs=derivs, replicate=replicate, system=true)
+    r = pruned_system(dr, Sigma, indx, indy, order, nlags, _pruned_options(); derivs=derivs, replicate=replicate, system=spectrum, white=white)
     ny = length(indy)
     r[:indx], r[:indy] = collect(indx), indy
     r[:Var_yi] = nlags > 0 ? cat(r[:Var_yi]...; dims=3) : zeros(ny, ny, 0)

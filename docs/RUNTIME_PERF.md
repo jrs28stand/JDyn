@@ -374,3 +374,44 @@ the one scale for the gaps of two constraints in very different units. The first
 benchmark every solution has the same bits. At 11,400, 150 of 190 binding members were left open with the absolute tolerance, 107 with the relative one: the same 107 as at ordinary size, so 43 were
 rounding errors only. The rows beyond the horizon are tested in the same way. Dynare has no such solver, OccBin's own does not use it. `solve_news` (the integer programme) and `solve_minnorm` keep their
 absolute tolerance.
+
+# pydyn's performance cases, third round (30 December 2026, branch round41-b)
+
+Milliseconds of processor time, one thread, repeat calls, best of several, on a shared machine (runs vary by 10 to 20 per cent). pydyn: main b2d9329. Models: `n` countries with capital, technology and
+spending each, all linked (`28`: 12 states, 5 shocks; `112`: 42 and 15; `119`: 51 and 18; `120`: 24 states, 9 shocks and 64 static or forward-looking variables). Smets-Wouters 2007 for the ordinary filter,
+`bench/filters` (39 variables, 110 quarters) for the filters with a bound. Default mode; Octave mode has the same bits as before.
+
+| | before | now | pydyn |
+|---|---|---|---|
+| Order 2, 28 / 112 / 119 variables (`stoch_simul(order=2)`) | 1.9 / 248 / 472 | 0.7 / 23 / 29 | 1.7 / 28 / 33 |
+| Order 2 with `k_order_solver` (filters, method of moments), 119 variables | 160 | 30 | 41 |
+| Order 3, 28 variables | 79 | 5 | 10 |
+| Order 3, 120 variables, pruning | not measured (more than 3 GB) | 204 | 317 |
+| `identification(order=1)`, 28 variables, 11 parameters, groups of two, whole file | 414 | 93 | 220 to 265 |
+| `identification(order=2)`, the same | 2,920 | 2,700 | 3,100 to 3,400 |
+| `identification(order=3)`, 18 variables, 6 states | 8,080 | 7,920 | 13,000 |
+| GMM, order 2, 28 variables, one step with standard errors, whole file | 86 | 45 | 106 |
+| GMM, order 3 | 2,250 | 560 | 500 to 570 |
+| GMM, order 3, `analytic_standard_errors` | stopped by the system at about 4.8 GB | 530 to 590 | 410 to 500 |
+| SMM, order 3 | 2,350 | 380 to 440 | 450 to 520 |
+| Likelihood with `heteroskedastic_filter` (without: 1.0) | 4.4 | 1.2 | 1.5 to 1.7 |
+| Particle filter with a bound and `heteroskedastic_filter`, order 1, 500 particles / order 2, 200 | 450 / 990 | 160 to 220 / 460 | 390 / 720 |
+
+What was changed:
+
+- **Orders 2 and 3 by matrix products** (`third_order.jl`, after pydyn): the equations of Dynare's k-order library and of dyn_second_order_solver.m, with the sparse derivatives contracted one index at a time
+  and the Sylvester equation solved by doubling. Agrees with the library to 1e-10 or better. Octave mode runs Dynare's code, and so does order 2 without `k_order_solver` below 12 states. Where the products give
+  no answer the library runs, and its error is reported.
+  The ensemble and particle filters with a bound gain nothing from it at order 2 (39 variables). Their log likelihood moves by 1e-9 to 5e-8: the two solutions differ by 3e-13, and with Dynare's library alone
+  the same likelihood moves by 9e-9 when the parameters change by one part in 1e15.
+- **Parameter derivatives of the pruned moments** (`_pm_derivatives`): the tensor equations of `pruned_moments.jl` with a parameter's direction on the imaginary axis. The stacked state space (2,052 states at order
+  3 for 12 states of the model) is no longer solved; its matrices are formed only for the spectrum.
+- **Collinearity in `identification`**: the multiple cosines of all parameters and pairs from two QR decompositions; a least-squares problem each only where the condition number may exceed 1e8.
+- **`heteroskedastic_filter`**: one `R Q R'` for each different covariance matrix, and the filter without allocations takes a path of them. The fast particle filter for a bound keeps one set of rules for each.
+- **`filter_covariance` and `smoothed_state_uncertainty`** after a Metropolis-Hastings run: the matrices of all draws are kept once, and in a temporary file when they take more than 1 GB (Smets-Wouters: 2.9 MB for each
+  draw and option, 3.5 GB for the default 1,200 draws, all in memory before).
+- **Cache of k-order solutions**: at most 64 MB (eight solutions of order 3 with 120 variables took 320 MB and as many garbage collections).
+
+**A heap hint costs time.** `--heap-size-hint` switches JDyn's own garbage collection policy off (`gc_policy.jl`). With 900 MB the cases above ran up to five times longer, 85 to 95 per cent of it in the collector.
+
+Left: the identification spectrum at order 3 still forms the stacked matrices and their derivatives, 1 GB and more from 12 states on.
