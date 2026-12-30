@@ -121,7 +121,7 @@ end
     e, th = nkm_est(30; data=gaps ? Matrix{Float64}(NKMREF["gaps"]) : NKMDATA,
                     merge((obc_filter="enkf", obc_method="news", obc_enkf_members=60), kw)...)
     s = JDyn.obc_settings(e).sim
-    s.draws = enkf_injected(NKMREF["enkf_draws_o$(s.order)"], length(e.model.exo_names), length(e.varobs))
+    s.draws = same_start(enkf_injected(NKMREF["enkf_draws_o$(s.order)"], length(e.model.exo_names), length(e.varobs)), JDyn._sim_problem(e, th)[1])
     r = NKMREF[tag]
     res = JDyn.occbin_filter(e, th)
     sm = JDyn.enkf_smoother_result(e, th)
@@ -251,7 +251,7 @@ end
     Q, H = JDyn.covariances(e, th)
     tr, Yd, H, Q, ys = JDyn._sim_smooth_problem(e, th, Q, H)
     s = JDyn.enkf_settings(Dict{String,Any}("members" => 60), "")
-    res = JDyn.enkf_filter(tr, Yd, H, Q, s; store=true, draws=enkf_injected(r["draws"], length(m.exo_names), length(e.varobs)))
+    res = JDyn.enkf_filter(tr, Yd, H, Q, s; store=true, draws=same_start(enkf_injected(r["draws"], length(m.exo_names), length(e.varobs)), tr))
     println("  smooth model: pydyn ", r["loglik"], ", with its draws ", -res.LIK, ", own draws ", a)
     @test -res.LIK ≈ r["loglik"] atol = 1e-6
     res.ys = ys

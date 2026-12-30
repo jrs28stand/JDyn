@@ -71,7 +71,7 @@ gap_of(a, b) = maximum(((isfinite(x) && isfinite(y)) ? abs(x - y) : (isequal(x, 
             end
         end
         run_ = r["run"]
-        d = ahead_draws(run_["draws"], T)
+        d = same_start(ahead_draws(run_["draws"], T), tr)
         for (name, kw) in ("on" => (;), "off" => (look_ahead=false,), "pre" => (presample=3,), "fast" => (periods=false,))
             q = run_[name]
             s = JDyn.obc_particle_filter(tr, Y, R, Q; particles=d.N, obs_rows=rows, draws=d, guided_start=true, kw...)

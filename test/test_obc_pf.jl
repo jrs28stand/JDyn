@@ -11,7 +11,7 @@ pf(tr, rows, Y, R; kw...) = JDyn.obc_particle_filter(tr, Y, R, ones(1, 1); obs_r
         for name in ("full", "gaps")
             r = PFREF["$(tag)_$name"]
             Y, H = Matrix{Float64}(r["Y"]), Matrix{Float64}(r["R"])
-            res = pf(tr, rows, Y, H; particles=200, draws=pf_injected(PFREF["$(tag)_draws"]))
+            res = pf(tr, rows, Y, H; particles=200, draws=same_start(pf_injected(PFREF["$(tag)_draws"]), tr))
             @test -res.LIK ≈ r["loglik"] atol = 1e-8
             @test -res.lik ≈ vec(r["lik"]) atol = 1e-8
             @test res.ess ≈ vec(r["ess"]) atol = 1e-6
@@ -27,7 +27,7 @@ pf(tr, rows, Y, R; kw...) = JDyn.obc_particle_filter(tr, Y, R, ones(1, 1); obs_r
         tr, Y, H, Q, _ = JDyn._sim_problem(e, th)
         r = NKMREF[tag]
         res = JDyn.obc_particle_filter(tr, Y, H, Q; particles=100, obs_rows=JDyn.sf_obs_rows(tr, e.obs_decl),
-                                       draws=pf_injected(NKMREF["pf_draws_o$order"]))
+                                       draws=same_start(pf_injected(NKMREF["pf_draws_o$order"]), tr))
         @test -res.LIK ≈ r["loglik"] atol = 1e-6
         @test -res.lik ≈ vec(r["lik"]) atol = 1e-6
         @test res.ess ≈ vec(r["ess"]) atol = 1e-5
@@ -323,6 +323,7 @@ end
         b = r["burnin"]
         b = ndims(b) == 2 ? reshape(b, size(b)..., 1) : b
         d = JDyn.InjectedDraws(N=size(r["initial"], 2), initial=Matrix{Float64}(r["initial"]), burnin=Dict(t - 1 => Matrix{Float64}(b[:, :, t]) for t in 1:size(b, 3)))
+        d = same_start(d, tr)
         total = size(r["X"], 1)-length(e.model.endo_names)+1:size(r["X"], 1)          # (the other blocks are in decision-rule order in pydyn)
         @test JDyn.sf_initial(tr, d)[total, :] ≈ r["plain"][total, :] atol = 1e-10
         X, lw, tot = JDyn._opf_guided_start(tr, d, Matrix{Float64}(Y), H, JDyn.sf_obs_rows(tr, e.obs_decl), 0.05)

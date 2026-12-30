@@ -28,6 +28,23 @@ else
             @test a.log_posterior == b.log_posterior
             @test a.accepted == b.accepted && repr(a.info[:last_seeds]) == repr(b.info[:last_seeds])
         end
+        # estimated initial states: each thread draws them with its own copy
+        ini = build("""
+            var x q y1 y2; varexo e u; varobs y1 y2; parameters a; a=0.5;
+            model(linear); q=0.6*q(-1)+e; x=0.9*x(-1)+u+a*q(-1); y1=x+q; y2=x-0.4*q; end;
+            shocks; var e; stderr 0.8; var u; stderr 1; var y1; stderr 0.5; var y2; stderr 0.4; end;
+            estimated_params; a, 0.5, normal_pdf, 0.5, 0.1; end;
+            """)
+        D = [sin(0.7i + j) + 0.3cos(3i) for i in 1:15, j in 1:2]
+        ei = with_logger(() -> redirect_stdout(() -> JDyn.Estimation(ini; data=D, order=1, mode_compute=0, mh_replic=0, posterior_sampling_method="slice", lik_init=2, Harvey_scale_factor=0,
+                                                                     estimate_initial_states_endogenous_prior=true), devnull), NullLogger())
+        @test PCJ._chain_threads(ei, 3, 10) == 2
+        for opts in ("", "'draw_init_state_with_rotated_slice',1,'draw_init_state_from_smoother',0")
+            go() = with_logger(() -> JDyn.sample_mcmc(ei; replic=6, nblocks=3, seed=4, (isempty(opts) ? (;) : (sampler_options=opts,))...), NullLogger())
+            a = withenv(go, "JDYN_PARALLEL" => "0")
+            b = go()
+            @test a.draws == b.draws && a.log_posterior == b.log_posterior && size(a.draws, 3) == ei.n > 1
+        end
         # a chain that fails: the others stop, and the error names the chain and the reason (JDyn has threads, no worker processes, so that nothing can be waited for that is gone)
         make(e) = (e, x -> 0.0)
         for (bad, why) in ((() -> error("no solution here"), "no solution here"), (() -> throw(OutOfMemoryError()), "OutOfMemoryError"))

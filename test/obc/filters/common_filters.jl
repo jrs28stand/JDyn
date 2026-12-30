@@ -26,6 +26,15 @@ function nk_transition(order; form=:auto, sig=0.006, obs=("c", "pi"))
     tr, JDyn.sf_obs_rows(tr, [NKMOD.ie[v] for v in obs])
 end
 
+"""
+pydyn's references were made when the starting draws were multiplied by the symmetric root of the states' covariance matrix. Since 30 December 2026 it is another root
+(`_sf_start_root`): `d` with the normals that give the same starting members with it. `tr`: the transition.
+"""
+function same_start(d, tr)
+    P = hasproperty(tr, :root0) ? tr.root0 * tr.root0' : tr.P0s
+    JDyn.InjectedDraws(d.N, pinv(JDyn.JDynCore._sf_start_root(P)) * JDyn.JDynCore._sf_sym_root(P) * d.initial, d.shocks, d.measurement, d.burnin, d.proposal, d.pf)
+end
+
 "pydyn's draws of the particle filter as `InjectedDraws`."
 function pf_injected(d)
     u0, eta, chi = _vec(d["u0"]), d["eta"], d["chi"]
