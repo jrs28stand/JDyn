@@ -231,8 +231,16 @@ end
 JDyn._display_mfigure_plots(fig::JDyn.GFigure) = display(_mfig_plot(fig))
 
 # ---------------------------------------------------------------------------------------------- compiled at installation
-# Without this the first figure of every session waits 4 to 5 s for Julia to compile Plots' code for JDyn's types. Julia compiles an extension once, at the
-# first `using Plots` after an installation; the figures drawn here are thrown away. JDYN_PRECOMPILE_WORKLOAD=none leaves it out, as for JDyn itself.
+# Julia compiles an extension once, at the first `using Plots` after an installation. Two things are compiled then, for JDYN_PRECOMPILE_WORKLOAD other than "none":
+#
+# 1. The figures of `_workload` are drawn and thrown away (about 30 s). Without them the first figure of every session waits 4 s for Plots' code for JDyn's types.
+# 2. With "full" also ext/precompile_statements.txt (about 5 minutes, 3.4 GB of memory, 80 MB on disk). Loading Plots makes Julia discard much of the code that
+#    was compiled when JDyn was installed: the packages that Plots brings add methods to functions of Base, and all code compiled on the assumption that those
+#    methods did not exist is compiled again in every session, 15 to 40 s for the first dynare() with or without figures. The statements are the largest of
+#    what is compiled again over twelve model files; compiled here, with Plots loaded, their code stays valid. docs/RUNTIME_PERF.md, "Figures".
+module _PC end
+const _STATEMENTS = joinpath(@__DIR__, "precompile_statements.txt")
+include_dependency(_STATEMENTS)
 function _workload()
     C, P = JDyn.Curve, JDyn.Panel
     x = collect(1.0:12)
@@ -260,8 +268,9 @@ if ccall(:jl_generating_output, Cint, ()) == 1 && !JDyn.JDynCore._precompile_off
     ccall(:jl_tag_newly_inferred_enable, Cvoid, ())                 # keep what is compiled of Plots' methods too
     try
         withenv(() -> Base.invokelatest(_workload), "GKSwstype" => "nul")
+        JDyn.JDynCore._precompile_level() == "full" && Base.invokelatest(JDyn.JDynCore.Statements.run, _PC, _STATEMENTS, "JDynPlotsExt")
     catch e
-        @warn "JDyn: the figures drawn when the Plots extension is compiled failed; the first figure of a session takes longer" exception=e
+        @warn "JDyn: compiling ahead for the Plots extension failed; the first figure of a session takes longer" exception=e
     finally
         Plots.closeall()
         Plots.CURRENT_PLOT.nullableplot = nothing
