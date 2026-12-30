@@ -202,7 +202,8 @@ function dyn_latex_table(m::Model, title::AbstractString, latex_title::AbstractS
     label_width = label_width === nothing ? base_w : max(base_w, label_width)
     fin = filter(isfinite, vec(values))
     values_length = isempty(fin) ? 4 : max(ceil(maximum(log10.(abs.(fin)))), 1) + val_precis + 1
-    any(<(0), values) && (values_length += 1)
+    # dyn_latex_table.m: `if any(values < 0)`, true where every column has a negative number (one row: where one is)
+    (size(values, 1) == 1 ? any(<(0), values) : !isempty(values) && all(c -> any(<(0), c), eachcol(values))) && (values_length += 1)
     headers_length = _tex_maxlen(headers[2:end])
     val_width = val_width === nothing ? max(headers_length, values_length) + 4 : max(max(headers_length, values_length) + 4, val_width)
     val_width = Int(val_width)

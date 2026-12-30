@@ -297,6 +297,7 @@ function _p2_occbin_shock_decomposition(I, a, nout)
     if nf > 0
         gend = size(alpha, 2)
         dynare_bug("occbin-decomposition-forecast-stops", _optb(ws, "replicate_dynare_bugs", false)) && merr("index (_,$(gend + nf)): out of bound; value $(gend + nf) out of bound $gend")
+        TT, RR, CC = TT[1:gend], RR[1:gend], CC[1:gend]                     # (the last page is the rule expected for the first period after the sample)
         _p2_at_M(ws, M, a[3]) do _, _
             ob = Occbin(m)
             kw = merge(Dict{Symbol,Any}(pairs(mod_options(ob))), _p2_occbin_sim_kw(O))

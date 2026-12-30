@@ -180,10 +180,8 @@ near(a, b, tol) = size(a) == size(b) && maximum(abs, a .- b) < tol
     ob, inv = AB.Occbin(m), Int.(vec(f.ws.oo_.dr.inv_order_var))
     last_ = f.ws.oo_.occbin.smoother.alphahat[inv, end]
     path = AB.simulate(ob, zeros(6, m.n_exo); init=last_, periods=60, check_ahead_periods=200).piecewise[1:6, :] .- ob.ys'
-    # (the decomposition builds the last smoothed state again from the first one and the shocks: what it misses there dies out)
     miss = maximum(abs, S.decomp[:, end, end] .- last_)
-    @test maximum(abs, D[:, end, end-5:end]' .- path) < 1.5miss + 1e-10
-    @test miss < 0.01
+    @test miss < 1e-10 && maximum(abs, D[:, end, end-5:end]' .- path) < 1e-10
     @test occursin("out of bound", aberror(more; files=NKF, replicate_dynare_bugs=true))
 end
 

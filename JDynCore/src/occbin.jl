@@ -900,7 +900,7 @@ function _simulate_limited(ob::Occbin, shocks_in::AbstractMatrix, o::_SimulateOp
                         isempty(rb) && continue
                         # Dynare asks for a slack period after the last binding one, and takes a multiplier of rounding size (-1e-18) for a slack constraint: the last period that
                         # violates its regime is then not released (`occbin-curb-retrench-rounding`)
-                        r_all[end] >= b_all[end] || !dynare_bug("occbin-curb-retrench-rounding", replicate_dynare_bugs) || continue
+                        r_all[end] >= b_all[end] || !dynare_bug("occbin-curb-retrench-rounding", replicate_dynare_bugs || _model_replicate_bugs(ob.model)) || continue
                         retrench[rb[end], j] = true
                     end
                     bi = (bi .| bind_new) .& .!retrench
