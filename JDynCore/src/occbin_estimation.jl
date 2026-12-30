@@ -67,6 +67,8 @@ function _setup_occbin!(est::Estimation, overrides; obc=NamedTuple(), sim=Dict{S
     st.sim !== nothing && _has_initial_state_block(m) && throw(EstimationError(_FIS_OCCBIN))
     o["loglinear"] && throw(EstimationError("loglinear is not available with OccBin (the piecewise-linear solution is in levels)"))
     o["lik_init"] == 3 && throw(EstimationError("the diffuse filter (lik_init=3, diffuse_filter, kalman_algo 3/4) is not implemented with OccBin"))
+    o["lik_init"] in (4, 5) && !ivf && st.sim === nothing &&
+        throw(EstimationError("lik_init = $(o["lik_init"]) is not supported with OccBin's piecewise Kalman filter and smoother: use lik_init = 1 or 2"))
     # initial_estimation_checks.m
     o["prefilter"] != 0 && throw(EstimationError("initial_estimation_checks: OccBin is incompatible with the prefilter option due to the sample " *
                                                  "mean generally not corresponding to the steady state with an occasionally binding constraint."))
