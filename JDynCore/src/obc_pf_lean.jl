@@ -30,7 +30,7 @@ struct _PfRules
     rc::Vector{Float64}                  # residuals, one column for each
     RA::Matrix{Float64}
     RZ::Matrix{Float64}                  # (kp, nw)
-    RZs::Matrix{Float64}                 # (ns, kp nw)
+    RZs::Array{Float64,3}                # (kp, ns, nw)
     RQ::Array{Float64,3}                 # (kp, k, nw): twice the quadratic form, symmetric
     first::Vector{Int}                   # the path's rows of the current period
     DQ1::Array{Float64,3}                # (kp, k, rows of `first`)
@@ -41,53 +41,105 @@ struct _PfRules
     HZs::Array{Float64,3}
     HQ::Matrix{Float64}
     HV::Matrix{Float64}
-    general::Any                         # the `_OpfModel`, for points close to a tie
+    rules::_NewsRules
+    general::Base.RefValue{Any}          # the `_OpfModel` for points close to a tie, or the function that makes it
 end
 
 _pf_pad(k::Int) = 8 * cld(k, 8)
 _pf_sym(Q::AbstractVector, k::Int, kp::Int) = (S = zeros(kp, k); for c in 1:k, b in 1:c; q = Q[_opf_pair(b, c)]; S[b, c] += q; S[c, b] += q; end; S)
 
+"""
+Second-order terms as quadratic forms `v' T v` of v = [first-order states; z], `T` as the rows of the result: of the variables `vars` after a period, and of the combinations
+`red` of products of their new first-order states (the solver's inputs, `_NewsRules`).
+"""
+function _pf_forms(h, c::_NewsRules, vars::Vector{Int}, B::Matrix{Float64})
+    ns, nx, k = h.ns, h.nx, size(B, 2)
+    K = ns + k
+    T = zeros(length(vars), K * K)
+    at(a, b) = (b - 1) * K + a
+    xu = [h.ghxu[vars, (a-1)*nx+1:a*nx] * B for a in 1:ns]
+    for a in 1:ns
+        for b in 1:ns; T[:, at(a, b)] = 0.5 .* view(h.ghxx, vars, (a - 1) * ns + b); end
+        for e in 1:k; T[:, at(a, ns + e)] = view(xu[a], :, e); end
+    end
+    for (i, v) in enumerate(vars)
+        Q = B' * reshape(h.ghuu[v, :], nx, nx) * B
+        for e in 1:k, d in 1:k; T[i, at(ns + d, ns + e)] = 0.5 * Q[d, e]; end
+    end
+    F = hcat(h.ghxs, h.ghus * B)                             # the new states from v
+    np = length(c.xa)
+    m = c.red === nothing ? np : size(c.red, 2)
+    P, G, GF = zeros(m, K * K), zeros(ns, ns), zeros(ns, K)
+    R = zeros(K, K)
+    for r in 1:m
+        fill!(G, 0.0)
+        c.red === nothing ? (G[c.xa[r], c.xb[r]] = 1.0) : for j in 1:np; G[c.xa[j], c.xb[j]] += c.red[j, r]; end
+        mul!(R, F', mul!(GF, G, F))
+        for i in 1:K*K; P[r, i] = R[i]; end
+    end
+    T, P
+end
+
 function _PfRules(tr::NewsTransition, rows::Vector{Int}, B::Matrix{Float64})
-    h = tr.h
-    n, ns, base = h.n, h.ns, (tr.blocks - 1) * h.n
-    np = length(rows) + ns
-    m = _OpfModel(tr, vcat(rows, base .+ h.sv), B)
-    k, kp, two = m.k, _pf_pad(m.k), m.two
-    pairs = [j for j in eachindex(m.ib) if m.ib[j] > 0]
-    where_ = Dict(v => i for (i, v) in enumerate(h.sv))
-    A = zeros(m.nr, ns + length(pairs))
-    for j in eachindex(m.ia)                          # y1, y2 and the past news shocks follow one rule (`_news_rules`): the coefficients of y1, and those of last period's total
-        m.ib[j] == 0 || continue
-        b, v = divrem(m.ia[j] - 1, n)
-        (b == 0 || b == tr.blocks - 1) && haskey(where_, v + 1) && (view(A, :, where_[v+1]) .+= view(m.A, :, j))
+    h, c = tr.h, tr.rules::_NewsRules
+    n, ns, base, two, k = h.n, h.ns, (tr.blocks - 1) * h.n, h.order == 2, size(B, 2)
+    kp, lcp, K = _pf_pad(k), h isa ObcHO, ns + k
+    vars, gB = c.vars, h.ghu * B
+    nv = length(vars)
+    seen = vcat(rows .- base, h.sv)
+    pa, pb = two ? ([a for b in 1:ns for a in 1:b], [b for b in 1:ns for a in 1:b]) : (Int[], Int[])
+    cst = two ? h.cst2 : zeros(n)
+    Tv, Tp = two ? _pf_forms(h, c, vars, B) : (zeros(0, 0), zeros(0, 0))
+    To = two ? _pf_forms(h, _NO_RULES, seen, B)[1] : zeros(0, 0)
+    # rows of coefficients on [vars after the period; products] -> on v's parts: constant, [states; products], z, (state, z), (z z)
+    function parts(c0, G, T)
+        A = hcat(G[:, 1:nv] * h.ghx[vars, :], zeros(size(G, 1), length(pa)))
+        Z, Zs, Q = split(A, T)
+        c0 .+ G[:, 1:nv] * cst[vars], A, G[:, 1:nv] * gB[vars, :], Zs, Q
     end
-    for (i, j) in enumerate(pairs); A[:, ns+i] = view(m.A, :, j); end
-    pa, pb = [where_[m.ia[j]] for j in pairs], [where_[m.ib[j]] for j in pairs]
-    lcp = !m.regime
-    path = lcp ? (np+1:m.nr) : (np+m.np+1:m.nr)
-    res, obs = np .+ (1:m.nw), 1:np
-    FLs = reshape(m.FLs, m.nr, k, size(m.FLs, 2))
-    nd, nw = length(path), m.nw
-    RZ, RZs, RQ = zeros(kp, nw), zeros(two ? ns : 0, kp * nw), zeros(kp, k, two ? nw : 0)
-    RZ[1:k, :] = permutedims(m.FL0[res, :])
-    if two
-        for s in 1:nw
-            for c in 1:k, a in 1:ns; RZs[a, (s-1)*kp+c] = FLs[res[s], c, a]; end
-            RQ[:, :, s] = _pf_sym(view(m.F2, res[s], :), k, kp)
-        end
+    function split(A, T)
+        q = size(A, 1)
+        Zs, Q = zeros(q, k, two ? ns : 0), zeros(q, two ? k * (k + 1) ÷ 2 : 0)
+        two || return nothing, Zs, Q
+        at(a, b) = (b - 1) * K + a
+        for (j, (a, b)) in enumerate(zip(pa, pb)); A[:, ns+j] = a == b ? T[:, at(a, a)] : view(T, :, at(a, b)) .+ view(T, :, at(b, a)); end
+        for a in 1:ns, e in 1:k; Zs[:, e, a] = view(T, :, at(a, ns + e)) .+ view(T, :, at(ns + e, a)); end
+        for e in 1:k, d in 1:e; Q[:, _opf_pair(d, e)] = d == e ? T[:, at(ns + d, ns + d)] : view(T, :, at(ns + d, ns + e)) .+ view(T, :, at(ns + e, ns + d)); end
+        nothing, Zs, Q
     end
+    form(G) = two ? G[:, 1:nv] * Tv .+ G[:, nv+1:end] * Tp : zeros(0, 0)
+    first!(A, Z, at, b) = (A[at, 1:ns] .+= view(c.La, 1:ns, b); Z[at, :] .+= vec(view(c.La, ns+1:ns+h.nx, b)' * B))      # last period's total and the shocks
+    dc, DA, DZ, DZs, DQ = parts(c.cd, c.Gd, form(c.Gd))
+    nd = length(dc)
     if lcp
+        nw = h.nT
+        first!(DA, DZ, h.rows[1, 1], 1)
+        rc, RAr, RZr, RZsr, RQr = dc[1:nw], DA[1:nw, :], DZ[1:nw, :], DZs[1:nw, :, :], DQ[1:nw, :]
         first_, side = [h.rows[1, 1]], ((1, 1.0), (0, 1.0))
     else
-        fun = m.rules.fun::_AffineConditions
+        nw = h.nws
+        Gr = permutedims(c.Ga)
+        rc, RAr, RZr, RZsr, RQr = parts(c.ca, Gr, form(Gr))
+        for b in 1:h.nb; first!(RAr, RZr, (b - 1) * h.T + 1, b); end
+        fun = c.fun::_AffineConditions
         first_ = [(f - 1) * h.N + 1 for f in eachindex(fun.f0)]
         side = ((fun.fb[1], fun.sb[1]), fun.fr[1] > 0 ? (fun.fr[1], fun.sr[1]) : (fun.fb[1], -fun.sb[1]))
     end
+    RZ, RZs, RQ = zeros(kp, nw), zeros(kp, two ? ns : 0, nw), zeros(kp, k, two ? nw : 0)
+    RZ[1:k, :] = permutedims(RZr)
+    if two
+        for s in 1:nw
+            for a in 1:ns, e in 1:k; RZs[e, a, s] = RZsr[s, e, a]; end
+            RQ[:, :, s] = _pf_sym(view(RQr, s, :), k, kp)
+        end
+    end
     DQ1 = zeros(kp, k, two ? length(first_) : 0)
-    two && for (i, f) in enumerate(first_); DQ1[:, :, i] = _pf_sym(view(m.F2, path[f], :), k, kp); end
-    _PfRules(two, lcp, k, kp, ns, nd, nw, pa, pb, m.c[path], A[path, :], m.FL0[path, :], reshape(FLs[path, :, :], nd * k, :), m.F2[path, :],
-             m.c[res], permutedims(A[res, :]), RZ, RZs, RQ, first_, DQ1, side,
-             m.c[obs], A[obs, :], m.FL0[obs, :], FLs[obs, :, :], m.F2[obs, :], m.V0o, m)
+    two && for (i, f) in enumerate(first_); DQ1[:, :, i] = _pf_sym(view(DQ, f, :), k, kp); end
+    HA = hcat(h.ghx[seen, :], zeros(length(seen), length(pa)))
+    _, HZs, HQ = split(HA, To)
+    general = Ref{Any}(() -> _OpfModel(tr, vcat(rows, base .+ h.sv), B))
+    _PfRules(two, lcp, k, kp, ns, nd, nw, pa, pb, dc, DA, DZ, reshape(DZs, nd * k, :), DQ, rc, permutedims(RAr), RZ, RZs, RQ, first_, DQ1, side,
+             cst[seen], HA, gB[seen, :], HZs, HQ, _engine_V0(h)[seen, :], c, general)
 end
 
 "The whitened series of a period: `r(z) = y - HA v - (HZ + sum_a x1[a] HZs[:, a]) z - HQ (z z) - V wedges`, rows filled up to a multiple of 8."
@@ -102,10 +154,11 @@ struct _PfObs
     HQs::Array{Float64,3}                # (kp, k, p)
     HZt::Matrix{Float64}                 # (kp, p)
     V::Matrix{Float64}
-    sets::Vector{Any}                    # order 1: `_PfSet` by the number of the factor (+ 1)
+    sets::Vector{Vector{Any}}            # by thread (every thread numbers its own factors) and number of the factor (+ 1): order 1 a `_PfSet`, order 2 the wedges' effect (`_pf_effect!`)
+    cleared::Vector{Int}                 # ... as long as the thread has not forgotten its factors
 end
 "`W` (whitened series x given series `at` of `R`), `y` their whitened values, the constant of the rules not yet taken out."
-function _PfObs(R::_PfRules, W::Matrix{Float64}, at::Vector{Int}, y::Vector{Float64})
+function _PfObs(R::_PfRules, W::Matrix{Float64}, at::Vector{Int}, y::Vector{Float64}, threads::Int)
     p, k, kp, pp = size(W, 1), R.k, R.kp, _pf_pad(size(W, 1))
     pad(A) = (O = zeros(pp, size(A, 2)); mul!(view(O, 1:p, :), W, A[at, :]); O)
     HZ, HQ = pad(R.HZ), pad(R.HQ)
@@ -117,7 +170,7 @@ function _PfObs(R::_PfRules, W::Matrix{Float64}, at::Vector{Int}, y::Vector{Floa
     end
     HZt = zeros(kp, p)
     HZt[1:k, :] = permutedims(HZ[1:p, :])
-    _PfObs(p, pp, vcat(y .- W * R.hc[at], zeros(pp - p)), pad(R.HA), HZ, HZs, HQ, HQs, HZt, pad(R.HV), Any[])
+    _PfObs(p, pp, vcat(y .- W * R.hc[at], zeros(pp - p)), pad(R.HA), HZ, HZs, HQ, HQs, HZt, pad(R.HV), [Any[] for _ in 1:threads], zeros(Int, threads))
 end
 
 "Order 1: what a regime and the series have in common for all particles: the Jacobian (by columns of the series), the wedges' effect per residual, covariance `C`, `Lc` with Lc Lc' = C, the margin's gradient `b` on either side, `Sb` = C b, `s` = sqrt(b' C b), and the sum of the logs of the diagonal of `Lc`."
@@ -151,6 +204,7 @@ _PfPoint(k::Int, kp::Int, p::Int, pp::Int) = _PfPoint(zeros(kp), zeros(pp), Inf,
 
 "Work space of the search of one thread, and the block of particles whose paths have been worked out."
 mutable struct _PfWork
+    id::Int
     lean::_LeanWork
     v::Matrix{Float64}                   # (nv, block)
     x1::Matrix{Float64}
@@ -175,10 +229,10 @@ mutable struct _PfWork
     A::Matrix{Float64}
 end
 const _PF_BLOCK = 32
-function _PfWork(R::_PfRules, lean::_LeanWork)
+function _PfWork(R::_PfRules, lean::_LeanWork, id::Int)
     nv, kp, f = size(R.DA, 2), R.kp, zeros
     two = R.two ? 1 : 0
-    _PfWork(lean, f(nv, _PF_BLOCK), f(two * R.ns, _PF_BLOCK), f(R.nd, _PF_BLOCK), f(two * R.nd * R.k, _PF_BLOCK), f(0, 0), f(0, 0), f(R.nd), f(R.k * (R.k + 1) ÷ 2), 0,
+    _PfWork(id, lean, f(nv, _PF_BLOCK), f(two * R.ns, _PF_BLOCK), f(R.nd, _PF_BLOCK), f(two * R.nd * R.k, _PF_BLOCK), f(0, 0), f(0, 0), f(R.nd), f(R.k * (R.k + 1) ÷ 2), 0,
             zeros(Int, R.nw), f(R.nw), f(kp, two * R.nw), f(kp, 0), _PfPoint[], f(kp), f(kp), f(kp), f(kp), f(kp), f(kp), f(kp, R.k))
 end
 
@@ -204,6 +258,25 @@ end
 @inline function _pf_axpy!(y::Array{Float64}, yo::Int, A::Array{Float64}, ao::Int, x::Float64, ::Val{KP}) where {KP}
     @inbounds @simd ivdep for i in 1:KP; y[yo+i] = muladd(A[ao+i], x, y[yo+i]); end
 end
+# y[yo+1:yo+KP] += s A x: `nc` columns of A, `lda` apart from `ao` on, x every `inc` numbers from `xo` on; four columns at a time
+@inline function _pf_add!(y::Array{Float64}, yo::Int, A::Array{Float64}, ao::Int, lda::Int, x::Array{Float64}, xo::Int, inc::Int, nc::Int, s::Float64, ::Val{KP}) where {KP}
+    j = 0
+    @inbounds while j + 4 <= nc
+        a1 = ao + j * lda; a2 = a1 + lda; a3 = a2 + lda; a4 = a3 + lda
+        q = xo + j * inc
+        x1, x2, x3, x4 = s * x[q], s * x[q+inc], s * x[q+2inc], s * x[q+3inc]
+        @simd ivdep for i in 1:KP
+            y[yo+i] = muladd(A[a4+i], x4, muladd(A[a3+i], x3, muladd(A[a2+i], x2, muladd(A[a1+i], x1, y[yo+i]))))
+        end
+        j += 4
+    end
+    @inbounds while j < nc
+        a1, x1 = ao + j * lda, s * x[xo+j*inc]
+        @simd ivdep for i in 1:KP; y[yo+i] = muladd(A[a1+i], x1, y[yo+i]); end
+        j += 1
+    end
+    nothing
+end
 @inline function _pf_dot(x::Array{Float64}, xo::Int, y::Array{Float64}, yo::Int, ::Val{KP}) where {KP}
     s = 0.0
     @inbounds @simd for i in 1:KP; s += x[xo+i] * y[yo+i]; end
@@ -212,19 +285,19 @@ end
 # y = A x for the first k columns of a (KP, k) block
 @inline function _pf_mul!(y::Vector{Float64}, A::Array{Float64}, ao::Int, x::Vector{Float64}, k::Int, v::Val{KP}) where {KP}
     @inbounds @simd for i in 1:KP; y[i] = 0.0; end
-    @inbounds for j in 1:k; _pf_axpy!(y, 0, A, ao + (j - 1) * KP, x[j], v); end
+    _pf_add!(y, 0, A, ao, KP, x, 1, 1, k, 1.0, v)
 end
 
-"`A = U U'` with U upper triangular (A symmetric, (KP, k), overwritten); `di` the inverse of the diagonal (NaN where A is not positive definite). Then inv(U)' is the lower triangular factor of inv(A)."
+"`A = U U'` with U upper triangular (A symmetric, (KP, k), overwritten; only its upper triangle is read); `di` the inverse of the diagonal (NaN where A is not positive definite). Then inv(U)' is the lower triangular factor of inv(A)."
 @inline function _pf_factor!(A::Matrix{Float64}, U::Matrix{Float64}, di::Vector{Float64}, k::Int, v::Val{KP}) where {KP}
     @inbounds for j in k:-1:1
         o = (j - 1) * KP
-        for m in j+1:k; _pf_axpy!(A, o, U, (m - 1) * KP, -U[j, m], v); end
+        # the first eight rows are enough for the first eight columns
+        j <= 8 ? _pf_add!(A, o, U, j * KP, KP, U, j * KP + j, KP, k - j, -1.0, Val(8)) : _pf_add!(A, o, U, j * KP, KP, U, j * KP + j, KP, k - j, -1.0, v)
         x = A[j, j]
         q = 1 / (x > 0 ? sqrt(x) : NaN)
         di[j] = q
-        @simd ivdep for i in 1:KP; U[o+i] = A[o+i] * q; end
-        for i in j+1:k; U[i, j] = 0.0; end
+        for i in 1:KP; U[o+i] = ifelse(i <= j, A[o+i] * q, 0.0); end
     end
 end
 # U y = g (y; g is overwritten)
@@ -232,13 +305,15 @@ end
     @inbounds for j in k:-1:1
         t = g[j] * di[j]
         y[j] = t
-        _pf_axpy!(g, 0, U, (j - 1) * KP, -t, v)
+        j <= 8 ? _pf_axpy!(g, 0, U, (j - 1) * KP, -t, Val(8)) : _pf_axpy!(g, 0, U, (j - 1) * KP, -t, v)
     end
 end
 # U' x = y
 @inline function _pf_solve2!(x::Vector{Float64}, y::Vector{Float64}, U::Matrix{Float64}, di::Vector{Float64}, k::Int, v::Val{KP}) where {KP}
     @inbounds @simd for i in 1:KP; x[i] = 0.0; end
-    @inbounds for j in 1:k; x[j] = (y[j] - _pf_dot(U, (j - 1) * KP, x, 0, v)) * di[j]; end
+    @inbounds for j in 1:k
+        x[j] = (y[j] - (j <= 8 ? _pf_dot(U, (j - 1) * KP, x, 0, Val(8)) : _pf_dot(U, (j - 1) * KP, x, 0, v))) * di[j]
+    end
 end
 "The lower triangular factor of inv(A) from `_pf_factor!`, at `L[at+1:at+KP*k]`."
 @inline function _pf_lower!(L::Array{Float64}, at::Int, U::Matrix{Float64}, di::Vector{Float64}, k::Int, v::Val{KP}) where {KP}
@@ -301,13 +376,16 @@ end
             w.rr[s] = t
         end
         if R.two
-            for c in 1:R.k
-                t, o = R.RZ[c, s], (s - 1) * R.kp + c
-                @simd for a in 1:R.ns; t += R.RZs[a, o] * w.x1[a, b]; end
-                w.RL[c, s] = t
-            end
+            _pf_slopes!(w, R, b, s)
         end
     end
+end
+@inline function _pf_slopes!(w::_PfWork, R::_PfRules, b::Int, s::Int)
+    KP, o = R.kp, (s - 1) * R.kp
+    @inbounds @simd for i in 1:KP; w.RL[o+i] = R.RZ[o+i]; end
+    KP == 8 ? _pf_add!(w.RL, o, R.RZs, o * R.ns, KP, w.x1, (b - 1) * R.ns + 1, 1, R.ns, 1.0, Val(8)) :
+    KP == 16 ? _pf_add!(w.RL, o, R.RZs, o * R.ns, KP, w.x1, (b - 1) * R.ns + 1, 1, R.ns, 1.0, Val(16)) :
+               _pf_add!(w.RL, o, R.RZs, o * R.ns, KP, w.x1, (b - 1) * R.ns + 1, 1, R.ns, 1.0, Val(KP))
 end
 function _lean_residuals!(l::_LeanWork, src::_PfInputs, ix::Vector{Int})
     w, R, z, k = src.w, src.R, src.z, src.R.k
@@ -386,12 +464,13 @@ function _pf_eval!(E::_PfPoint, w::_PfWork, h, R::_PfRules, O::_PfObs, b::Int)
     end
     true
 end
-_pf_search!(l::_LeanWork, h::ObcHORegime, R::_PfRules, d, src) = _lean_search!(l, h, (R.general::_OpfModel{ObcHORegime}).rules, d, src)
+_pf_search!(l::_LeanWork, h::ObcHORegime, R::_PfRules, d, src) = _lean_search!(l, h, R.rules, d, src)
 _pf_search!(l::_LeanWork, h::ObcHO, R::_PfRules, d, src) = _lean_lcp!(l, h, d)
 
 "A point with a value of a condition close to a tie: the conditions as they are written (`_hor_solve!`)."
 function _pf_exact!(w::_PfWork, h::ObcHORegime, R::_PfRules, b::Int, z::Vector{Float64})
-    m, l, k = R.general::_OpfModel{ObcHORegime}, w.lean, R.k
+    R.general[] isa Function && (R.general[] = R.general[]())
+    m, l, k = R.general[]::_OpfModel{ObcHORegime}, w.lean, R.k
     all_ = collect(1:R.nw)
     l.member += 1
     _lean_residuals!(l, _PfInputs(w, R, b, z), all_)
@@ -400,15 +479,15 @@ function _pf_exact!(w::_PfWork, h::ObcHORegime, R::_PfRules, b::Int, z::Vector{F
     rows = P+1:m.p+m.np
     y = m.c[rows]
     blocks = h.order == 2 ? 4 : 3
-    pair = 0
+    place = Dict((a, b) => j for (j, (a, b)) in enumerate(zip(R.pa, R.pb)))
     for j in eachindex(m.ia)
         if m.ib[j] == 0
             q, v = divrem(m.ia[j] - 1, n)
             i = findfirst(==(v + 1), h.sv)
             (q == 0 || q == blocks - 1) && i !== nothing && (y .+= view(m.A, rows, j) .* w.v[i, b])
         else
-            pair += 1
-            y .+= view(m.A, rows, j) .* w.v[ns+pair, b]
+            q = (findfirst(==(m.ia[j]), h.sv), findfirst(==(m.ib[j]), h.sv))
+            y .+= view(m.A, rows, j) .* w.v[ns+place[q], b]
         end
     end
     for c in 1:k
@@ -421,19 +500,19 @@ function _pf_exact!(w::_PfWork, h::ObcHORegime, R::_PfRules, b::Int, z::Vector{F
     W, good = zeros(R.nw, 1), Vector{Bool}(undef, 1)
     _hor_solve!(W, good, h, reshape(l.r[all_], :, 1), reshape(y, :, 1))
     good[1] || return 0, nothing
-    e = _lean_solution!(l, h, m.rules, view(W, :, 1), w.d)
+    e = _lean_solution!(l, h, R.rules, view(W, :, 1), w.d)
     e === nothing && any(!iszero, W) && return 0, nothing
     1, e
 end
 _pf_exact!(w::_PfWork, h::ObcHO, R::_PfRules, b::Int, z::Vector{Float64}) = (0, nothing)
 
 "The derivatives at the point `E` that was evaluated last (order 1: those of its regime)."
-function _pf_complete!(E::_PfPoint, w::_PfWork, R::_PfRules, O::_PfObs, b::Int, v::Val{KP}) where {KP}
+function _pf_complete!(E::_PfPoint, w::_PfWork, R::_PfRules, O::_PfObs, b::Int, v::Val{KP}, margin::Bool=true) where {KP}
     if !R.two
         E.set = _pf_set!(w, R, O, E.e, v)
         return nothing
     end
-    k, z, e, Jt = R.k, E.z, E.e, E.Jt
+    k, z, e, Jt, VF = R.k, E.z, E.e, E.Jt, E.Jt
     m = e === nothing ? 0 : length(e.ix)
     size(w.dq, 2) < m && (w.dq = zeros(KP, max(m, 16)))
     dq, tmp = w.dq, w.tmp
@@ -444,24 +523,41 @@ function _pf_complete!(E::_PfPoint, w::_PfWork, R::_PfRules, O::_PfObs, b::Int, 
             _pf_mul!(tmp, R.RQ, (s - 1) * KP * k, z, k, v)
             @simd ivdep for i in 1:KP; dq[i, q] = w.RL[i, s] + tmp[i]; end
         end
+        m == 0 || (VF = _pf_effect!(w, O, e::_LeanFactor))
         for a in 1:O.p
-            _pf_mul!(tmp, O.HQs, (a - 1) * KP * k, z, k, v)
-            for c in 1:k; tmp[c] += w.HL[(c-1)*O.pp+a, b]; end
-            for q in 1:m                                                  # wedges = X residuals
-                t = 0.0
-                for (i, s) in enumerate(e.ix); t += O.V[a, s] * e.X[i, q]; end
-                _pf_axpy!(tmp, 0, dq, (q - 1) * KP, t, v)
-            end
-            @simd ivdep for i in 1:KP; Jt[i, a] = tmp[i]; end
+            c0 = (a - 1) * KP
+            for c in 1:k; Jt[c, a] = w.HL[(c-1)*O.pp+a, b]; end
+            for c in k+1:KP; Jt[c, a] = 0.0; end
+            _pf_add!(Jt, c0, O.HQs, c0 * k, KP, z, 1, 1, k, 1.0, v)
+            m == 0 || _pf_add!(Jt, c0, dq, 0, KP, VF, a, O.p, m, 1.0, v)
         end
-        _pf_margin!(E.b, tmp, w, R, b, z, e, E.fl, dq, v)
+        margin && _pf_margin!(E.b, tmp, w, R, b, z, e, E.fl, dq, v)
         A = w.A
         fill!(A, 0.0)
-        for c in 1:k; A[c, c] = 1.0; end
-        for a in 1:O.p, c in 1:k; _pf_axpy!(A, (c - 1) * KP, Jt, (a - 1) * KP, Jt[c, a], v); end
+        for c in 1:k
+            A[c, c] = 1.0
+            o = (c - 1) * KP
+            c <= 8 ? _pf_add!(A, o, Jt, 0, KP, Jt, c, KP, O.p, 1.0, Val(8)) : _pf_add!(A, o, Jt, 0, KP, Jt, c, KP, O.p, 1.0, v)
+        end
         _pf_factor!(A, E.U, E.di, k, v)
     end
     nothing
+end
+"Order 2: the wedges' effect on the series per unit of the residuals, by regime."
+@inline function _pf_effect!(w::_PfWork, O::_PfObs, e::_LeanFactor)
+    sets = _pf_kept(w, O, e.id + 1)
+    got = @inbounds sets[e.id+1]
+    got === nothing || return got::Matrix{Float64}
+    sets[e.id+1] = O.V[1:O.p, e.ix] * e.X
+end
+@inline function _pf_kept(w::_PfWork, O::_PfObs, n::Int)
+    sets = O.sets[w.id]
+    if O.cleared[w.id] != w.lean.cleared
+        empty!(sets)
+        O.cleared[w.id] = w.lean.cleared
+    end
+    while length(sets) < n; push!(sets, nothing); end
+    sets
 end
 # gradient of the margin of side `fl`; `dq`: the derivatives of the residuals of the wedge equations
 @inline function _pf_margin!(out::Vector{Float64}, tmp, w::_PfWork, R::_PfRules, b::Int, z, e, fl::Bool, dq::Matrix{Float64}, v::Val{KP}) where {KP}
@@ -482,8 +578,7 @@ end
 
 function _pf_set!(w::_PfWork, R::_PfRules, O::_PfObs, e::Union{Nothing,_LeanFactor}, v::Val{KP}) where {KP}
     id = e === nothing ? 1 : e.id + 1
-    sets = O.sets
-    while length(sets) < id; push!(sets, nothing); end
+    sets = _pf_kept(w, O, id)
     got = @inbounds sets[id]
     got === nothing || return got::_PfSet
     k, m = R.k, e === nothing ? 0 : length(e.ix)
@@ -515,7 +610,7 @@ end
         @simd for i in 1:KP; g[i] = E.z[i]; end
         if R.two
             Jt = E.Jt
-            for a in 1:O.p; _pf_axpy!(g, 0, Jt, (a - 1) * KP, -E.r[a], v); end
+            _pf_add!(g, 0, Jt, 0, KP, E.r, 1, 1, O.p, -1.0, v)
             u, y, t = w.u, w.w, w.tmp
             @simd for i in 1:KP; t[i] = g[i]; end
             _pf_solve1!(u, t, E.U, E.di, k, v)
@@ -528,7 +623,7 @@ end
             return sqrt(max(ss, 1e-300)), E.c + db, dd, db
         end
         T = E.set
-        for a in 1:O.p; _pf_axpy!(g, 0, T.Jt, (a - 1) * KP, -E.r[a], v); end
+        _pf_add!(g, 0, T.Jt, 0, KP, E.r, 1, 1, O.p, -1.0, v)
         _pf_mul!(st, T.C, 0, g, k, v)
         o = E.fl ? KP : 0
         dd = db = 0.0
@@ -590,7 +685,7 @@ function _pf_one!(F::_PfFound, w::_PfWork, h, R::_PfRules, O::_PfObs, b::Int, n:
                 @simd ivdep for i in 1:O.pp; r[i] = w.R0[o+i]; end
             end
             P.fl, P.c, P.e = false, 0.0, nothing
-            _pf_complete!(P, w, R, O, b, v)
+            _pf_complete!(P, w, R, O, b, v, false)
             _pf_gauss!(w, R, O, P, v)
             @simd ivdep for i in 1:KP; P.z[i] += st[i]; end
         end
@@ -824,7 +919,7 @@ function _PfRun(c::_OpfRun)
     h = tr.h
     R = _PfRules(tr, c.rows, c.B)
     move = _LeanMove(tr, c.rows .- (tr.blocks - 1) * h.n, c.N, c.threads)
-    _PfRun(tr, c.Y, c.H, c.rows, c.B, c.N, c.k, c.defensive, c.blind, c.dof, c.scale, c.iterations, c.threads, c.draws, R, [_PfWork(R, _LeanWork()) for _ in 1:c.threads],
+    _PfRun(tr, c.Y, c.H, c.rows, c.B, c.N, c.k, c.defensive, c.blind, c.dof, c.scale, c.iterations, c.threads, c.draws, R, [_PfWork(R, _LeanWork(), i) for i in 1:c.threads],
            _PfFound(R, c.N), move, Dict{Vector{Int},Tuple{_PfObs,Matrix{Float64},Float64}}())
 end
 
@@ -845,7 +940,7 @@ end
 function _pf_series(c::_PfRun, o::Vector{Int})
     get!(c.seen, o) do
         Li = Matrix(inv(cholesky(Symmetric(c.H[o, o])).L))
-        _PfObs(c.rules, Li, o, zeros(length(o))), Li, isempty(o) ? 0.0 : sum(log, diag(Li))
+        _PfObs(c.rules, Li, o, zeros(length(o)), c.threads), Li, isempty(o) ? 0.0 : sum(log, diag(Li))
     end
 end
 
@@ -897,7 +992,7 @@ function _pf_periods!(res::ObcPFResult, c::_PfRun, first_::Int, last_::Int, st::
                 W = zeros(q + length(later.e), q + ns)
                 W[1:q, 1:q] = Li
                 W[q+1:end, q+1:end] = later.D
-                O = _PfObs(R, W, vcat(o, ny .+ (1:ns)), vcat(Li * y, later.e .+ later.D * psi.mean))
+                O = _PfObs(R, W, vcat(o, ny .+ (1:ns)), vcat(Li * y, later.e .+ later.D * psi.mean), c.threads)
             end
             const_ = logdet_ - 0.5 * O.p * _SF_LOG2PI
             _pf_search_all!(c, O, S, X1, lW, const_, v)

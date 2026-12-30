@@ -184,7 +184,7 @@ struct _LeanFactor
     K::Matrix{Float64}
     id::Int
 end
-const _LEAN_CACHE_BYTES = 128 * 2^20
+const _LEAN_LIMIT = Ref(128 * 2^20)            # bytes of factors that are kept
 
 mutable struct _LeanWork
     kept::Dict{NTuple{4,UInt64},_LeanFactor}                     # by the guess, up to 256 periods
@@ -230,7 +230,7 @@ function _lean_keep!(w::_LeanWork, ix::Vector{Int}, A::Matrix{Float64}, MD::Matr
     K = ok ? MD[:, ix] * X : zeros(0, 0)
     ok = ok && all(isfinite, X) && all(isfinite, K)
     size_ = 8 * (length(K) + length(X)) + 400
-    if w.bytes + size_ > _LEAN_CACHE_BYTES
+    if w.bytes + size_ > _LEAN_LIMIT[]
         empty!(w.kept); empty!(w.long); w.bytes = 0; w.made = 0; w.cleared += 1
     end
     w.bytes += size_

@@ -180,6 +180,27 @@ end
     end
 end
 
+@testset "particle filter: threads of their own number their regimes, and forgotten factors" begin
+    m = lean_model(; extra=4, curved=true)
+    Y = lean_data(length(m.varobs)); Y[1:6, 4] .= NaN
+    for order in (1, 2)
+        e = lean_est(m, Y; obc_filter="particle", obc_pf_particles=400, obc_order=order, obc_formulation="regime")
+        a = JDyn.log_likelihood(e, TH)
+        tr = LJ._sim_problem(e, TH)
+        f(nt) = (rows = LJ.sf_obs_rows(tr[1], e.obs_decl); c = LJ.obc_particle_filter(tr[1], tr[2], tr[3], tr[4]; particles=400, obs_rows=rows, threads=nt, means=false); c.LIK)
+        base = f(1)
+        @test isfinite(base)
+        Threads.nthreads() > 1 && @test f(Threads.nthreads()) == base
+        w = LJ._LEAN_LIMIT[]
+        try
+            LJ._LEAN_LIMIT[] = 20_000                                                   # forgets its factors all the time
+            @test isapprox(f(1), base; atol=1e-9)
+        finally
+            LJ._LEAN_LIMIT[] = w
+        end
+    end
+end
+
 @testset "smoother: lean and general, $(kw)" for kw in ((obc_formulation="lcp",), (obc_formulation="regime",), (obc_order=2, curved=true, obc_formulation="regime"), (extra=6,),
         (obc_order=2, curved=true, obc_formulation="lcp"))
     spec = NamedTuple(k => v for (k, v) in pairs(kw) if k in (:extra, :curved))
