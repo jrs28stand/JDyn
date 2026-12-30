@@ -94,8 +94,42 @@ struct _NewsRules
     La::Matrix{Float64}
     fun::Union{Nothing,_AffineConditions}
     MD::Matrix{Float64}                  # the wedges' effect on `Gd`'s rows (regime formulation, affine conditions)
+    red::Union{Nothing,Matrix{Float64}}  # order 2: the inputs use `red' products` in place of the products (`_lean_reduce`)
 end
-const _NO_RULES = _NewsRules(false, Int[], Int[], Int[], zeros(0, 0), Float64[], zeros(0, 0), Float64[], zeros(0, 0), nothing, zeros(0, 0))
+const _NO_RULES = _NewsRules(false, Int[], Int[], Int[], zeros(0, 0), Float64[], zeros(0, 0), Float64[], zeros(0, 0), nothing, zeros(0, 0), nothing)
+"Number of the solver's inputs that a member has."
+_lean_nz(c::_NewsRules) = length(c.vars) + (c.red === nothing ? length(c.xa) : size(c.red, 2))
+
+"""
+`M` (rows: results, columns: products of variables with the standard deviations of `scale`) as `(L, B)` with `M = L B'` and fewer inner columns, or `nothing` where that saves
+little: the second-order terms of a model come from its few equations that are not linear (rank 8 for 39 variables and 300 products in the benchmark), and the paths of a function
+over the horizon are combinations of few forms. What is dropped is below 1e-15 of every row's size.
+"""
+function _lean_lowrank(M::Matrix{Float64}, scale::Vector{Float64})
+    min(size(M)...) >= 8 || return nothing
+    size_ = [norm(view(M, i, :) .* scale) for i in axes(M, 1)]
+    size_[size_ .== 0] .= 1.0
+    all(isfinite, size_) && all(>(0), scale) || return nothing
+    F = qr!(permutedims((M ./ size_) .* scale'), ColumnNorm())
+    R = F.R
+    r = count(i -> abs(R[i, i]) > 1e-15 * abs(R[1, 1]), 1:min(size(R)...))
+    (r > 0 && r * (size(M, 1) + size(M, 2)) < 0.8 * length(M)) || return nothing
+    L = Matrix{Float64}(undef, size(M, 1), r)
+    L[F.p, :] = permutedims(R[1:r, :])
+    L .*= size_
+    L, Matrix(F.Q)[:, 1:r] ./ scale
+end
+_lean_scale(sd::Vector{Float64}, a, b) = (top = maximum(sd; init=0.0); s = max.(sd, 1e-6 * max(top, 1e-300)); Float64[s[i] * s[j] for (i, j) in zip(a, b)])
+"The rules on combinations of the products of the states (standard deviations `sd`)."
+function _lean_reduce(c::_NewsRules, sd::Vector{Float64})
+    nv, nd = length(c.vars), size(c.Gd, 1)
+    (c.ok && length(c.xa) > 8 && (c.fun === nothing || (length(c.fun.f0) == 1 && size(c.fun.cf, 1) == 1))) || return c
+    p = nv+1:nv+length(c.xa)
+    got = _lean_lowrank(isempty(c.Ga) ? c.Gd[:, p] : vcat(c.Gd[:, p], permutedims(c.Ga[p, :])), _lean_scale(sd, c.xa, c.xb))
+    got === nothing && return c
+    L, B = got
+    _NewsRules(true, c.vars, c.xa, c.xb, hcat(c.Gd[:, 1:nv], L[1:nd, :]), c.cd, isempty(c.Ga) ? c.Ga : vcat(c.Ga[1:nv, :], permutedims(L[nd+1:end, :])), c.ca, c.La, c.fun, c.MD, B)
+end
 
 function _news_rules(h, mp::_SFMap)
     n, ns, sv, P = h.n, h.ns, h.sv, h.P
@@ -115,7 +149,7 @@ function _news_rules(h, mp::_SFMap)
     G = hcat(Gy[:, vars], mp.G[:, prods])
     La = permutedims(hcat(aC[:, sv], aJ))
     xa, xb = mp.ia[prods], mp.ib[prods]
-    regime || return _NewsRules(true, vars, xa, xb, G, mp.c, zeros(0, 0), Float64[], La, nothing, zeros(0, 0))
+    regime || return _NewsRules(true, vars, xa, xb, G, mp.c, zeros(0, 0), Float64[], La, nothing, zeros(0, 0), nothing)
     N, T, nb, nk, rg = h.N, h.T, h.nb, h.nk, h.rg
     ra = [(b - 1) * N + t for b in 1:nb for t in 1:T]
     ca = [mp.c[(b-1)*N+t] + rg.alt_rows[b, end] for b in 1:nb for t in 1:T]
@@ -123,7 +157,7 @@ function _news_rules(h, mp::_SFMap)
     fun = _affine_conditions(rg)
     if fun === nothing
         rc = [(nb + j - 1) * N + t for t in 1:N for j in 1:nk]
-        return _NewsRules(true, vars, xa, xb, G[rc, :], mp.c[rc], Ga, ca, La, nothing, zeros(0, 0))
+        return _NewsRules(true, vars, xa, xb, G[rc, :], mp.c[rc], Ga, ca, La, nothing, zeros(0, 0), nothing)
     end
     nf = length(fun.f0)
     Gd, cd, MD = zeros(nf * N, size(G, 2)), zeros(nf * N), zeros(nf * N, h.nws)
@@ -138,7 +172,7 @@ function _news_rules(h, mp::_SFMap)
         end
     end
     for f in 1:nf, t in 1:N; cd[(f-1)*N+t] += fun.f0[f]; end
-    _NewsRules(true, vars, xa, xb, Gd, cd, Ga, ca, La, fun, MD)
+    _NewsRules(true, vars, xa, xb, Gd, cd, Ga, ca, La, fun, MD, nothing)
 end
 
 # ------------------------------------------------------------------------------------------------ the regime search of one member
@@ -166,10 +200,11 @@ mutable struct _LeanWork
     member::Int
     x::Vector{Float64}
     C::Matrix{Float64}
+    bound::Any                           # `_lean_hopeless`
     made::Int                            # factors made so far (`id`), and how often all were forgotten
     cleared::Int
 end
-_LeanWork() = _LeanWork(Dict{NTuple{4,UInt64},_LeanFactor}(), Dict{Vector{UInt64},_LeanFactor}(), 0, UInt64[], UInt64[], UInt64[], zeros(UInt64, 0, 0), Float64[], Float64[], Int[], 0, Float64[], zeros(0, 0), 0, 0)
+_LeanWork() = _LeanWork(Dict{NTuple{4,UInt64},_LeanFactor}(), Dict{Vector{UInt64},_LeanFactor}(), 0, UInt64[], UInt64[], UInt64[], zeros(UInt64, 0, 0), Float64[], Float64[], Int[], 0, Float64[], zeros(0, 0), nothing, 0, 0)
 
 function _lean_factor!(w::_LeanWork, h::ObcHORegime, c::_NewsRules, W::Int)
     e = _lean_kept(w)
@@ -507,6 +542,42 @@ end
 "The part of `_hor_hopeless` that does not depend on the point."
 _hor_never(h::ObcHORegime) = !(h.root_milp_time_limit > 0) && (tie = _tie(h.rg); tie === nothing || !tie.mirror)
 
+"""
+`_hor_hopeless` for a member from the inputs `z`, `l` of `_lean_residuals!`: true where the tied wedges' offsets are too large whatever the size of the path (a bound of it is
+used); false: not decided.
+"""
+function _lean_hopeless(w::_LeanWork, h::ObcHORegime, c::_NewsRules, z, l, x1)
+    h.root_milp_time_limit > 0 && return false
+    tie = _tie(h.rg)
+    (tie === nothing || !tie.mirror) && return true
+    (length(tie.secondary) >= 1 && !isempty(c.Ga)) || return false
+    T, N, p, nv = h.T, h.N, tie.primary, length(c.vars)
+    if w.bound === nothing                                   # the largest coefficients of the primary residual over all periods, a triangle inequality away from its size
+        rows = (p-1)*N+1:p*N
+        g = Float64[maximum(abs, view(h.Gall, rows, v)) for v in c.vars]
+        for (a, b) in zip(c.xa, c.xb)
+            x = h.Gall[rows, h.n+(a-1)*h.ns+b]
+            a == b || (x .+= view(h.Gall, rows, h.n + (b - 1) * h.ns + a))
+            push!(g, maximum(abs, x))
+        end
+        w.bound = vcat(g, maximum(abs, view(h.c0all, rows)) + abs(h.rg.alt_rows[p, end]))
+    end
+    g = w.bound::Vector{Float64}
+    top = g[end]
+    @inbounds for j in 1:nv; top += g[j] * abs(z[j]); end
+    @inbounds for j in eachindex(c.xa); top += g[nv+j] * abs(x1[c.xa[j]] * x1[c.xb[j]]); end
+    @inbounds for q in axes(c.La, 1); top += abs(c.La[q, p] * l[q]); end
+    w.member += 1
+    _lean_residuals!(w, _LeanInputs(c, z, l, T), [(i - 1) * T + t for i in tie.secondary for t in 1:T])
+    lim = 1.01e-8 * max(top, 1e-300)
+    @inbounds for t in 1:T, s in 1:T
+        v = 0.0
+        for (o, blk) in enumerate(tie.secondary), (e, i) in enumerate(tie.secondary); v -= tie.Mblocks[blk][s, t] * tie.Coi[o, e] * w.r[(i-1)*T+t]; end
+        abs(v) > lim && return true
+    end
+    false
+end
+
 "The complete search of one point of the regime formulation: the wedges; `nothing` and how to get the text of the error where there is no solution."
 function _news_complete(h::ObcHORegime, y::Vector{Float64}, x1::Vector{Float64}, o::Vector{Float64}, prev::Vector{Float64}, u::Vector{Float64}, beyond::Bool=false)
     function search(give_up::Bool)
@@ -607,6 +678,10 @@ end
 "The paths of the condition variables themselves, `(t-1) k + j` by row, on the inputs of `c`."
 function _lean_condition_paths(h::ObcHORegime, c::_NewsRules)
     N, nk, nb, n, ns = h.N, h.nk, h.nb, h.n, h.ns
+    if c.red !== nothing                                     # one variable and one function of it
+        f = c.fun::_AffineConditions
+        return c.Gd ./ f.cf[1, 1], (c.cd .- f.f0[1]) ./ f.cf[1, 1]
+    end
     rc = [(nb + j - 1) * N + t for t in 1:N for j in 1:nk]
     cols = Vector{Float64}[h.Gall[rc, v] for v in c.vars]
     for (a, b) in zip(c.xa, c.xb)
@@ -836,8 +911,9 @@ function _lean_innovation!(res::EnKFResult, S::Matrix{Float64}, Ho::Matrix{Float
     R = S ./ (d * d')
     F = cholesky(Symmetric(R, :U); check=false)
     Li = issuccess(F) ? Matrix(inv(LowerTriangular(copy(F.U'))) ) : zeros(0, 0)
+    least = getfield(res, :min_eig)
     low = issuccess(F) ? 1 / sum(abs2, Li) : 0.0                       # a lower bound of the smallest eigenvalue
-    if low < getfield(res, :min_eig)
+    if low < 1e-7 || (low < least && !(least < 0.9 && isposdef!(Symmetric(R - (least * (1 + 1e-12)) * I, :U))))
         v = eigmin(Symmetric(R))
         res.min_eig = min(res.min_eig, v)
         v < 1e-8 && push!(res.near_singular, t)
@@ -895,7 +971,11 @@ function _lean_burnin(tr::SecondOrderTransition, d::SFDraws, x1::Matrix{Float64}
     ns, nx, N, sv = length(tr.sv), size(tr.ghu, 2), size(x1, 2), tr.sv
     Q, qa, qb = _lean_quadratic(tr.ghxx[sv, :], tr.ghxu[sv, :], tr.ghuu[sv, :], ns, nx)
     rows = [i for i in 1:ns if any(!iszero, view(Q, i, :))]
-    Qt, Ft, Fx, c = permutedims(Q[rows, :]), permutedims(hcat(tr.ghx[sv, :], tr.ghu[sv, :])), permutedims(tr.ghx[sv, :]), 0.5 .* tr.ghs2[sv]
+    Qd, Ql = Q[rows, :], nothing
+    got = _lean_lowrank(Qd, _lean_scale(sqrt.(max.(vcat(diag(tr.P0s), diag(tr.Sigma)), 0.0)), qa, qb))
+    got === nothing || ((Qd, Ql) = got)
+    W2 = Matrix{Float64}(undef, N, size(Qd, 2))
+    Qt, Ft, Fx, c = permutedims(Qd), permutedims(hcat(tr.ghx[sv, :], tr.ghu[sv, :])), permutedims(tr.ghx[sv, :]), 0.5 .* tr.ghs2[sv]
     A1, A2 = permutedims(x1), permutedims(x2)                     # members by row
     B2, V, Z2, D = similar(A2), Matrix{Float64}(undef, N, ns + nx), Matrix{Float64}(undef, N, length(qa)), Matrix{Float64}(undef, N, length(rows))
     for t in 0:periods-1
@@ -904,7 +984,7 @@ function _lean_burnin(tr::SecondOrderTransition, d::SFDraws, x1::Matrix{Float64}
         mul!(B2, A2, Fx)
         if !isempty(qa)
             _lean_products!(Z2, V, qa, qb)
-            mul!(D, Z2, Qt)
+            Ql === nothing ? mul!(D, Z2, Qt) : mul!(D, mul!(W2, Z2, Ql), Qt)
             for (j, i) in enumerate(rows); view(B2, :, i) .+= view(D, :, j); end
         end
         for i in 1:ns; c[i] == 0 || (view(B2, :, i) .+= c[i]); end
@@ -938,12 +1018,15 @@ mutable struct _LeanMove
     Fs::Matrix{Float64}
     V::Matrix{Float64}
     Qt::Matrix{Float64}
+    Ql::Union{Nothing,Matrix{Float64}}   # the second-order terms are `Z2 Ql Qt` (`_lean_lowrank`)
     qa::Vector{Int}
     qb::Vector{Int}
     cst::Vector{Float64}
     SU::Matrix{Float64}
     tp::Matrix{Float64}                  # the result: the totals of `want`
     Z2::Matrix{Float64}
+    W2::Matrix{Float64}
+    ZX::Matrix{Float64}                  # products of the new first-order states
     Zq::Matrix{Float64}
     L::Matrix{Float64}
     D::Matrix{Float64}
@@ -964,10 +1047,18 @@ function _LeanMove(trans::NewsTransition, seen::Vector{Int}, N::Int, threads::In
     Qd, qa, qb = two ? _lean_quadratic(h.ghxx[want, :], h.ghxu[want, :], h.ghuu[want, :], ns, nx) : (zeros(nt, 0), Int[], Int[])
     works = _lean_works!(trans, threads)
     f(i, j) = Matrix{Float64}(undef, i, j)
+    Qt, Ql = permutedims(Qd), nothing
+    if two
+        got = _lean_lowrank(Qd, _lean_scale(_lean_sd(trans), qa, qb))
+        got === nothing || ((Qt, Ql) = (permutedims(got[1]), got[2]))
+    end
     _LeanMove(N, nt, [at[v] for v in c.vars], permutedims(hcat(h.ghx[want, :], h.ghu[want, :])), permutedims(hcat(h.ghxs, h.ghus)), _engine_V0(h)[want, :],
-              permutedims(Qd), qa, qb, two ? h.cst2[want] : zeros(nt), f(N, ns + nx), f(N, nt), f(N, length(qa)), f(length(c.vars) + length(c.xa), N), f(ns + nx, N),
+              Qt, Ql, qa, qb, two ? h.cst2[want] : zeros(nt), f(N, ns + nx), f(N, nt), f(N, length(qa)), f(N, size(Qt, 1)), f(N, length(c.xa)), f(_lean_nz(c), N), f(ns + nx, N),
               f(nt, N), zeros(Bool, N, h.nc), zeros(Bool, N), works, [Tuple{Int,Bool}[] for _ in works], [Ref{Any}("") for _ in works])
 end
+
+"Standard deviations of the first-order states and the shocks."
+_lean_sd(tr::NewsTransition) = sqrt.(max.(vcat(diag(tr.P0s), diag(tr.h.Sigma)), 0.0))
 
 "The members' next totals in `m.tp`, `X1` moved on; `m.flags`: the constraints that bind. Returns the number of members without a solution (`m.failed`)."
 function _lean_move!(m::_LeanMove, trans::NewsTransition, S::Matrix{Float64}, X1::Matrix{Float64}, U::Matrix{Float64}, threads::Int)
@@ -980,7 +1071,9 @@ function _lean_move!(m::_LeanMove, trans::NewsTransition, S::Matrix{Float64}, X1
     if two
         copyto!(SU, 1, X1, 1, N * ns)
         _lean_products!(m.Z2, SU, m.qa, m.qb)
-        isempty(m.qa) || mul!(tp, m.Z2, m.Qt, 1.0, 1.0)
+        if !isempty(m.qa)
+            m.Ql === nothing ? mul!(tp, m.Z2, m.Qt, 1.0, 1.0) : mul!(tp, mul!(m.W2, m.Z2, m.Ql), m.Qt, 1.0, 1.0)
+        end
         @inbounds for j in 1:m.nt
             a = m.cst[j]
             a == 0 || @simd for i in 1:N; tp[i, j] += a; end
@@ -989,7 +1082,13 @@ function _lean_move!(m::_LeanMove, trans::NewsTransition, S::Matrix{Float64}, X1
     end
     nv = length(vars)
     @inbounds for i in 1:N, j in 1:nv; Zq[j, i] = tp[i, vars[j]]; end
-    @inbounds for i in 1:N, j in eachindex(c.xa); Zq[nv+j, i] = X1[i, c.xa[j]] * X1[i, c.xb[j]]; end
+    if !isempty(c.xa)
+        _lean_products!(m.ZX, X1, c.xa, c.xb)
+        W = c.red === nothing ? m.ZX : m.ZX * c.red
+        @inbounds for a in 1:8:N, j in axes(W, 2)
+            @simd ivdep for i in a:min(a + 7, N); Zq[nv+j, i] = W[i, j]; end
+        end
+    end
     fill!(D, 0.0); fill!(m.flags, false); fill!(m.failed, false)
     foreach(empty!, m.opens)
     _sf_blocks(N, threads) do k, cols
@@ -1181,9 +1280,17 @@ function _lean_settle!(tr::NewsTransition, c::_NewsRules, opens, errs, Zq, L, X1
             continue
         end
         y, prev = zeros(h.n), zeros(h.n)
+        x1 = h.order == 2 ? X1[m, :] : Float64[]
+        if beyond || _lean_hopeless(tr.lean[1]::_LeanWork, h, c, view(Zq, :, m), view(L, :, m), x1)  # the text of the error when somebody asks for it
+            failed[m] = true; nf += 1
+            z, l = Zq[1:length(c.vars), m], L[:, m]
+            tr.last_error = () -> (y[c.vars] = z; prev[h.sv] = l[1:h.ns]; _sf_text(something(_news_complete(h, y, x1, zeros(h.n), prev, l[h.ns+1:end], beyond)[2], "")))
+            view(D, :, m) .= 0.0
+            continue
+        end
         y[c.vars] = Zq[1:length(c.vars), m]
         prev[h.sv] = L[1:h.ns, m]
-        w, err = _news_complete(h, y, h.order == 2 ? X1[m, :] : Float64[], zeros(h.n), prev, L[h.ns+1:end, m], beyond)
+        w, err = _news_complete(h, y, x1, zeros(h.n), prev, L[h.ns+1:end, m], beyond)
         if w === nothing
             failed[m] = true; nf += 1
             tr.last_error = err
@@ -1200,13 +1307,15 @@ function _lean_block!(tr::NewsTransition, h, w::_LeanWork, o, flags, ok, y, y1, 
     c = tr.rules::_NewsRules
     R, ns, two = length(cols), h.ns, h.order == 2
     nv = length(c.vars)
-    Zq, L = Matrix{Float64}(undef, nv + length(c.xa), R), Matrix{Float64}(undef, ns + h.nx, R)
+    Zq, L = Matrix{Float64}(undef, _lean_nz(c), R), Matrix{Float64}(undef, ns + h.nx, R)
+    pr = Matrix{Float64}(undef, length(c.xa), R)
     @inbounds for r in 1:R
         for (j, v) in enumerate(c.vars); Zq[j, r] = y[v, r] + o[v, r]; end
-        for j in eachindex(c.xa); Zq[nv+j, r] = y1[h.sv[c.xa[j]], r] * y1[h.sv[c.xb[j]], r]; end
+        for j in eachindex(c.xa); pr[j, r] = y1[h.sv[c.xa[j]], r] * y1[h.sv[c.xb[j]], r]; end
         for j in 1:ns; L[j, r] = prev[h.sv[j], r]; end
         for j in 1:h.nx; L[ns+j, r] = U[j, r]; end
     end
+    isempty(c.xa) || (Zq[nv+1:end, :] = c.red === nothing ? pr : c.red' * pr)
     fl, open = zeros(Bool, R, h.nc), Tuple{Int,Bool}[]
     V = _engine_V0(h)
     if h isa ObcHO

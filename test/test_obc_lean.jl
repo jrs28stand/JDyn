@@ -99,6 +99,104 @@ end
     end
 end
 
+@testset "the draws as one linear map" begin
+    g = Xoshiro(5)
+    centre(A) = A .- sum(A; dims=1) ./ size(A, 1)
+    N, k = 200, 3
+    for (what, A, there) in (("plain", randn(g, N, 6), true), ("a combination", (B = randn(g, N, 5); hcat(B, B * ones(5))), true), ("zero rows", hcat(randn(g, N, 3), zeros(N, 2)), true),
+                             ("sizes", randn(g, N, 4) .* [1.0 1e-5 1e3 1.0], true), ("weak direction", (B = randn(g, N, 4); hcat(B, B[:, 1] .+ 3e-3 .* randn(g, N))), false))
+        A, Z = centre(A), centre(randn(g, N, k))
+        C = LJ._sf_combination(hcat(A, Z), size(A, 2))
+        @test (C !== nothing) == there
+        there || continue
+        X = copy(Z)
+        LJ._sf_project!(copy(A), X)
+        w, E = eigen(Symmetric(X' * X ./ (N - 1)))
+        U = hcat(A, Z) * C
+        @test maximum(abs, U .- X * ((E ./ sqrt.(w)') * E')) < 1e-10
+        @test maximum(abs, U' * U ./ (N - 1) - I) < 1e-12 && maximum(abs, (A ./ max.(sqrt.(sum(abs2, A; dims=1)), 1e-300))' * U) < 1e-10
+    end
+end
+
+@testset "active set: the tolerance is relative to the largest gap" begin
+    m = lean_model(; extra=2)
+    ob = LJ.Occbin(m)
+    h = LJ.obc_ho(ob; order=1, horizon=40, m_diagnostic=false)
+    M, T, N = h.sys.M, h.nT, h.NR
+    g = Xoshiro(9)
+    Q = zeros(N, 200)                                                                  # gaps after random states and shocks, the bound binding in most of them
+    for j in 1:200
+        y1 = h.ghx * (0.04 .* randn(g, h.ns)) .+ h.ghu * (sqrt.(diag(h.Sigma)) .* 2 .* randn(g, h.nx))
+        Q[:, j] = h.qc .+ h.Q1 * y1
+    end
+    Q[:, 1:2:end] .-= 0.3 .* maximum(abs, Q; dims=1)[:, 1:2:end]
+    Q ./= minimum(maximum(abs, Q[1:T, :]; dims=1))                                      # (below a largest gap of 1 the tolerance stays absolute)
+    solve_(q, tol=1e-10) = LJ.solve_active_set(M, q[1:T]; tol=tol)
+    base = [solve_(Q[:, j]) for j in 1:200]
+    @test count(r -> r[2] == :ok && any(>(0), r[1]), base) > 60
+    st = h.cub
+    w = LJ._LeanWork()
+    for f in (1.0, 1e2, 1e4, 1e7)                                                      # the same problems in other units
+        P = f .* Q
+        Y, ok = zeros(T, 200), Vector{Bool}(undef, 200)
+        LJ._cub_group!(st, M, st.Mscale, view(P, 1:T, :), T, 1e-10, Y, ok)
+        same = true
+        for j in 1:200
+            y, s, _ = solve_(P[:, j])
+            one_ = LJ._cub_point!(st, M, st.Mscale, P[:, j], T, 1e-10)
+            same &= (s == :ok) == (base[j][2] == :ok) == ok[j] == one_
+            s == :ok || continue
+            same &= maximum(abs, y ./ f .- base[j][1]) < 1e-9 && maximum(abs, Y[:, j] .- y) < 1e-9 * f && maximum(abs, st.y .- y) < 1e-9 * f
+            code, e = LJ._lean_lcp!(w, h, P[:, j])                                     # the bitwise search checks the rows beyond the horizon too
+            beyond = minimum(P[T+1:N, j] .+ h.Mb * y; init=0.0) >= -1e-10 * maximum(abs, P[:, j])
+            same &= code == 0 || (x = zeros(T); e === nothing || (x[e.ix] = w.x[1:length(e.ix)]); maximum(abs, x .- y) < 1e-7 * f)
+            same &= !beyond || code == 1
+        end
+        @test same
+        f == 1e7 && @test count(j -> solve_(P[:, j], 1e-10 / LJ._lcp_scale(P[1:T, j]))[2] == :ok, 1:200) < count(ok)      # what the absolute tolerance leaves open
+    end
+    @test LJ._lcp_scale([0.5, -0.2]) == 1 && LJ._lcp_scale([3.0, -7.0]) == 7 && LJ._lcp_scale([NaN, Inf]) == 1
+end
+
+@testset "particle filter: lean and general, $(kw)" for kw in ((obc_formulation="lcp",), (obc_formulation="regime",), (obc_order=2, curved=true, obc_formulation="lcp"),
+        (obc_order=2, curved=true, obc_formulation="regime", extra=4), (extra=6, obc_formulation="regime"), (relax="", obc_formulation="regime"), (extra=2, obc_pf_filters=2),
+        (bind="2*rn + 0.004 <= rn", relax="rn/2 > -0.002", obc_formulation="regime"), (bind="abs(rn - 1) >= 1.004", relax="rn > -0.004", obc_formulation="regime"))
+    spec = NamedTuple(k => v for (k, v) in pairs(kw) if k in (:extra, :two, :curved, :bind, :relax))
+    opts = NamedTuple(k => v for (k, v) in pairs(kw) if !haskey(spec, k))
+    m = lean_model(; spec...)
+    Y = lean_data(length(m.varobs))
+    Y[1:6, 4] .= NaN; Y[20:24, 2] .= NaN                                                # look-ahead: a series that begins late, and a gap
+    e = lean_est(m, Y; obc_filter="particle", obc_pf_particles=120, opts...)
+    for th in (TH, TH .* [1.3, 0.9]), stretch in (false, true)
+        a, b = both(() -> (l = stretch ? JDyn.occbin_filter(e, th) : (JDyn.log_likelihood(e, th); JDyn.obc_filter_result(e)); l))
+        @test isapprox(a.LIK, b.LIK; atol=1e-7)
+        for f in (:lik, :ess, :binding_share, :unguided, :shock_size)
+            x, y = getfield(a, f), getfield(b, f)
+            @test isnan.(x) == isnan.(y) && maximum(abs, replace(x .- y, NaN => 0.0)) < 1e-6 * max(1, maximum(abs, replace(y, NaN => 0.0)))
+        end
+        @test a.failed_periods == b.failed_periods && a.lumped == b.lumped
+        haskey(spec, :bind) && startswith(spec.bind, "abs") || @test getfield(a, :later) !== nothing && getfield(b, :later) === nothing
+        @test isequal(isnan.(a.filtered), isnan.(b.filtered)) && maximum(abs, replace(a.filtered .- b.filtered, NaN => 0.0)) < 1e-12        # found by the general code
+    end
+end
+
+@testset "smoother: lean and general, $(kw)" for kw in ((obc_formulation="lcp",), (obc_formulation="regime",), (obc_order=2, curved=true, obc_formulation="regime"), (extra=6,),
+        (obc_order=2, curved=true, obc_formulation="lcp"))
+    spec = NamedTuple(k => v for (k, v) in pairs(kw) if k in (:extra, :curved))
+    opts = NamedTuple(k => v for (k, v) in pairs(kw) if !haskey(spec, k))
+    m = lean_model(; spec...)
+    e = lean_est(m, lean_data(length(m.varobs)); obc_filter="enkf", obc_enkf_members=150, opts...)
+    a, b = both(() -> JDyn.enkf_smoother_result(e, TH))
+    for f in (:smoothed, :shocks, :smoothed_std, :shocks_std, :smoothed0, :piecewise)
+        @test isapprox(getfield(a, f), getfield(b, f); atol=1e-6)
+    end
+    @test isapprox(a.updated, b.updated; atol=1e-10) && isapprox(a.filtered, b.filtered; atol=1e-10) && isapprox(a.filter.LIK, b.filter.LIK; atol=1e-9)
+    sa, sb = a.filter.store, b.filter.store
+    @test keys(sa) == keys(sb) && all(k -> maximum(t -> maximum(abs, sa[k][t] .- sb[k][t]), eachindex(sb[k])) < 1e-9, keys(sb))
+    Xa, Ua, X0a = JDyn.enkf_smoother(a.filter); Xb, Ub, X0b = JDyn.enkf_smoother(b.filter)
+    @test maximum(t -> maximum(abs, Xa[t] .- Xb[t]), eachindex(Xa)) < 1e-5 && maximum(t -> maximum(abs, Ua[t] .- Ub[t]), eachindex(Ua)) < 1e-5 && maximum(abs, X0a .- X0b) < 1e-5
+end
+
 @testset "members without a solution" begin
     dir = joinpath(@__DIR__, "..", "bench", "filters")
     D = readdlm(joinpath(dir, "sw_fin_data.txt"))[1:40, :]
