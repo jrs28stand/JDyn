@@ -241,7 +241,7 @@ function k_order(m::Model; order=nothing, ys=nothing, params=nothing, pruning=no
         ys, params = steady_state(m; params=params)
     end
     params = Vector{Float64}(params === nothing ? m.params : params)
-    _check_korder_params(m, params)
+    (order >= 3 || get(so, "k_order_solver", false) == true) && _check_korder_params(m, params)              # where Dynare solves with this library
     ys = Vector{Float64}(ys)
     sigma = Matrix{Float64}(Sigma_e === nothing ? m.Sigma_e : Sigma_e)      # `Sigma_e`: the shock covariance to use instead of the model's (estimation)
     (all(isfinite, ys) && all(isfinite, sigma)) ||
