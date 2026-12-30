@@ -93,6 +93,7 @@ include("reduction.jl")
 include("aim.jl")
 include("kalman.jl")
 include("skew_normal.jl")            # the closed skew normal distribution (port of pydyn/skew_normal.py)
+include("skewed_moments.jl")          # ... the same from the joint moments of states and skewness dimensions, without Dynare's singular inverse
 include("skewed_kalman.jl")          # kalman_algo=5: the pruned skewed Kalman filter and smoother
 include("heteroskedastic.jl")
 include("nonlinear_filters.jl")

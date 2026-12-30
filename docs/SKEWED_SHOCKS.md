@@ -1,7 +1,7 @@
 # Skewed shocks and the pruned skewed Kalman filter
 
 What Dynare 7.2 does with skew normal shocks, ported from pydyn: `JDynCore/src/skew_normal.jl` (the closed skew normal distribution, Dynare's
-`matlab/distributions`), `skewed_kalman.jl` (filter and smoother, `matlab/kalman`), `results_skew.jl` (commands, estimation, functions for MATLAB lines).
+`matlab/distributions`), `skewed_kalman.jl` and `skewed_moments.jl` (filter and smoother, `matlab/kalman`), `results_skew.jl` (commands, estimation, functions for MATLAB lines).
 
 ## Use
 
@@ -70,18 +70,30 @@ In Octave mode the distribution functions, the filter, the smoother and the resu
 missing data, measurement error, nonlinear simulations with skewed draws) equal Octave's bit for bit. In the default mode the log-likelihood of the example of Ireland (2004)
 agrees with a computation in 256-bit arithmetic to 1e-13; with `lik_init=2` (initial variances of 10) and `lik_init=4` to about 1e-8, as the ordinary filter does.
 
-In the default mode the filter takes other steps that are equal but for rounding: the state variables come first and the zero columns of the transition matrix take part in no product;
-the inverse of the prediction's covariance matrix is a generalised inverse from a pivoted Cholesky factorisation instead of an SVD (the rows it multiplies lie in the row space of
-that matrix, so the choice does not matter); the approximation of Mendell and Elston works on unscaled covariances, one column at a time.
+**Without Dynare's inverse (30 December 2026).** Dynare inverts the covariance matrix of all endogenous variables with `pinv` in every period. With more variables than states and
+shocks that matrix is singular, and rounding errors grow over the sample. JDyn works with the joint covariance matrix of the variables and the skewness dimensions
+(`skewed_moments.jl`), from which the inverse drops out: the same likelihood, the same approximation of the distribution functions, the same pruning rule. Every period costs a pass
+through the earlier periods with matrices of the size of the states, not a matrix with a row for every skewness dimension that has not been pruned. This is the bug
+`skew-filter-singular-inverse`: `replicate_dynare_bugs=true` keeps Dynare's formulas. Octave mode uses them where the matrix is regular.
+`skewed_kalman_rank_deficiency_transform` and `skewed_kalman_mvnlogcdf='mvncdf'` keep them too.
 
-One likelihood of Ireland (2004), solution of the model included, with the default pruning (one thread, on a machine that ran other work):
+Smets and Wouters (40 variables, 230 quarters, seven series), processor time, one thread, the same matrices in both programs:
 
-| observations | JDyn | JDyn, Octave mode | pydyn | ordinary filter, no skewness (JDyn) |
-|---|---|---|---|---|
-| 40 | 1.7 ms | 4.9 ms | 3.2 ms | 0.13 ms |
-| 93 | 3.8 ms | 12 ms | 7.4 ms | 0.13 ms |
+| | JDyn before | JDyn now | pydyn |
+|---|---|---|---|
+| likelihood, 3 skewed shocks | 2.8 s | 0.11 s | 0.15 s |
+| likelihood, 7 skewed shocks | 29 s | 0.21 s | 0.19 s |
+| smoother, 3 skewed shocks, 80 quarters | 22 s | 0.07 s | 0.10 s |
+| smoother, 3 skewed shocks, 230 quarters | | 0.85 s | 0.69 s |
+| smoother, 7 skewed shocks, 230 quarters | | 3.1 s | 3.9 s |
 
-Octave takes 249 ms for the 40 observations (pydyn's measurement).
+| error of the log density, largest period | Dynare's formulas | JDyn | pydyn |
+|---|---|---|---|
+| against 60 digits, 3 skewed shocks, 40 quarters | 3e-5 | 1e-12 | 1e-12 |
+| the likelihood's change when the parameters move by one unit in the last place, 7 skewed shocks | 1e-3 | 1e-11 | |
+
+With `lik_init=2` (initial variances of 10) the smoothed shocks of the example of Ireland are within 2e-8 of the exact ones (1.5e-4 before). A model of that size (8 variables, 4 skewed shocks, 93
+observations) takes 0.85 ms per run of the filter instead of 0.70 ms, and 0.05 s per run of the smoother instead of 0.4 s.
 
 ## What is refused
 
@@ -97,7 +109,7 @@ JDyn warns, and gives Dynare's numbers, where Dynare takes no account of the ske
 ## Dynare bugs
 
 Corrected by default, with a warning once in each run; `replicate_dynare_bugs=true` gives Dynare's results. The README has a section on each: `skew-missing-data`,
-`skew-filter-initial-state`, `skew-lik-init-double-prediction`, `skew-smoother-rounding`, `skew-calib-smoother-stale`, `skew-overwrite-keeps-skewness`, `skew-mvncdf-columns`,
+`skew-filter-initial-state`, `skew-lik-init-double-prediction`, `skew-filter-singular-inverse`, `skew-smoother-rounding`, `skew-calib-smoother-stale`, `skew-overwrite-keeps-skewness`, `skew-mvncdf-columns`,
 `skew-mvncdf-scaling`.
 
 Not bugs: theoretical moments at orders 2 and 3 and the decision rules at order 3 assume a zero third moment (a missing feature: Dynare's numbers and a warning);

@@ -172,9 +172,12 @@ sk_filter(a...; kw...) = JC.skewed_kalman_filter(a...; kw...)
                 Y[:, [1, 8, 9, end]] .= NaN
                 seed == 2 && (Y[2, :] .= NaN)
             end
-            a, b = sk_filter(args...; kw...), sk_filter(args...; steps=true, kw...)
-            @test isfinite(a[1])
-            @test exact ? isequal(a, b) : isapprox(a[2], b[2]; rtol=1e-10, atol=1e-9)
+            b = sk_filter(args...; steps=true, kw...)
+            for rep in (false, true)                             # default mode: from the joint moments (test_skewed_moments.jl), and Dynare's formulas
+                a = sk_filter(args...; replicate=rep, kw...)
+                @test isfinite(a[1])
+                @test exact ? isequal(a, b) : isapprox(a[2], b[2]; rtol=1e-10, atol=1e-9)
+            end
         end
         Y, a, P, T, R, z, csn, H = sk_system(0)
         @test sk_filter(Y, a, P * 0, T, R * 0 + 1e-9 * Matrix(1.0I, 6, 6)[:, 1:3], z, csn, H * 0)[1] == Inf
@@ -346,12 +349,11 @@ end
             e5 = Estimation(run5; statement=0, data=data, nobs=30, kalman_algo=5, init...)
             big = haskey(init, :lik_init) && init.lik_init == 2 && !haskey(init, :Harvey_scale_factor)
             @test startswith(e5.names[1], "skew")
-            @test JDyn.log_likelihood(e5, [0.0, 0.15356]) ≈ JDyn.log_likelihood(e1, [0.15356]) atol = (big ? 1e-4 : 1e-9)
+            @test JDyn.log_likelihood(e5, [0.0, 0.15356]) ≈ JDyn.log_likelihood(e1, [0.15356]) atol = (big ? 1e-6 : 1e-9)
             a, b = (JDyn.smooth(run1, data; nobs=30, kalman_algo=k, init...) for k in (1, 5))
-            # lik_init=2: the skew smoother inverts the prediction's covariance matrix, which is badly conditioned with this large initial variance. Its largest error against the
-            # exact shocks (next test set) is 4e-5 to 1.8e-4 on shocks of up to 9.6, depending on the processor's BLAS kernels; hence 1e-3 (agreed with Jacob, 29 Dec 2026)
+            # lik_init=2 (initial variances of 10): the smoother from the joint moments inverts only the variance of the prediction error
             for f in (:SmoothedVariables, :SmoothedShocks), (k, v) in getfield(a, f)
-                @test maximum(abs, getfield(b, f)[k] - v) < (big ? 1e-3 : 1e-9)
+                @test maximum(abs, getfield(b, f)[k] - v) < (big ? 1e-6 : 1e-9)
             end
         end
     end

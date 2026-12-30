@@ -572,7 +572,8 @@ NaN in `Y` is a missing observation (Dynare has no such filter, `skew-missing-da
 out, so each period uses the rows of `Z` and `H` of the variables observed in it; a period without observations is a prediction only, with a density of 1.
 
 `z`: positions of the observed variables in the state vector; `H`: the covariance matrix of the measurement errors; `transform`: rank_deficiency_transform;
-`replicate`: Dynare's bugs (`mvnlogcdf="mvncdf"` only).
+`replicate`: Dynare's bugs. Without it the filter works with joint moments (skewed_moments.jl), in Octave mode only where Dynare's formulas invert a singular matrix
+(`skew-filter-singular-inverse`); `steps`: the m-file's steps one by one, for the tests.
 """
 function skewed_kalman_filter(Y::Matrix{Float64}, a::Vector{Float64}, P::Matrix{Float64}, T::Matrix{Float64}, R::Matrix{Float64}, z::Vector{Int}, csn::CSN, H::Matrix{Float64};
                               presample::Int=0, kalman_tol::Float64=1e-10, rescale::Bool=false, prune_tol::Float64=0.01, mvnlogcdf::String=CSN_MENDELL, transform::Bool=false,
@@ -583,6 +584,15 @@ function skewed_kalman_filter(Y::Matrix{Float64}, a::Vector{Float64}, P::Matrix{
         GSe = _csn_mul(eta.Gamma, eta.Sigma)
         D22 = eta.Delta + _csn_mul(GSe, _csn_t(eta.Gamma))
         n, ne = length(a), length(eta.nu)
+        if _skew_without_inverse(P, T, eta.Sigma, predicted, mvnlogcdf, transform, replicate)
+            s = findall(j -> any(!iszero, view(T, :, j)), 1:n)
+            p, k = vcat(s, setdiff(1:n, s)), _csn_used(GSe, D22)
+            st, lik = _skew_moments_filter(Y, a[p], P[p, p], T[p, s], invperm(p)[z], H, predicted, seen, eta.mu[p], eta.Sigma[p, p], GSe[k, p], D22[k, k], eta.nu[k],
+                                           kalman_tol, rescale, prune_tol)
+            st == 1 && return Inf, Float64[]
+            st == 0 || return NaN, fill(NaN, length(lik))
+            return -1 * _ssum(@view lik[presample+1:end]), -1 .* lik
+        end
         Q = max(_SKEW_QMAX[], n + 8 * ne)
         most = n + ne * size(Y, 2)
         # default mode: the state variables come first, the zero columns of T last
@@ -711,6 +721,11 @@ function skewed_kalman_smoother(Y::Matrix{Float64}, a::Vector{Float64}, P::Matri
     GSe = _csn_mul(Ge, eta.Sigma)
     D22 = De + _csn_mul(GSe, t_(Ge))
     iRR = _csn_inv(_csn_gram(R))
+    if _skew_without_inverse(P, T, eta.Sigma, Q !== nothing, mvnlogcdf, false, replicate)
+        note(A) = (s = svdvals(A); d = any(x -> 0.1 * length(s) * s[1] * eps() < x <= 1e-10 * s[1], s); d && dynare_bug("skew-smoother-rounding", replicate); d)
+        alphahat, etahat, alphahat0 = _skew_moments_smoother(Y, a, P, T, R, z, csn, H, eta, GSe, D22, prune_tol, seen, Q, note)
+        return alphahat, Y - _csn_mul(Zall, alphahat), etahat, alphahat0
+    end
     A = hcat(_csn_mul(-iRR, t_(R), T), _csn_mul(iRR, t_(R)))
     G0, n0, D0 = zeros(n, n), zeros(n), Matrix{Float64}(I, n, n)
     V, M_ = Vector{Vector{Float64}}, Vector{Matrix{Float64}}

@@ -1613,6 +1613,14 @@ Where Dynare 7.2 has what looks like a bug, JDyn gives the corrected result by d
 - **Evidence**: test/test_skewed_shocks.jl: with normal shocks the corrected likelihood is the ordinary filter's.
 - **Switch**: `replicate_dynare_bugs=true` reproduces Dynare; `false` (the default) corrects it.
 
+<a id="dynare-bug-skew-filter-singular-inverse"></a>
+### `skew-filter-singular-inverse`: The skewed filter inverts a singular matrix
+
+- **Dynare 7.2** (kalman/likelihood/kalman_filter_pruned_skewed.m, kalman/kalman_smoother_pruned_skewed.m): kalman_filter_pruned_skewed.m and kalman_smoother_pruned_skewed.m invert the covariance matrix of all endogenous variables with `pinv` in every period; with more variables than states and shocks it is singular, and rounding errors grow over the sample (Smets and Wouters, 40 variables, three skewed shocks: the log likelihood is off by 0.01 to 0.04, depending on the parameters).
+- **JDyn by default**: works with the joint covariance matrix of the variables and the skewness dimensions, from which the inverse drops out (same likelihood, same approximation, same pruning).
+- **Evidence**: test/test_skewed_moments.jl (both settings; the corrected densities against the same recursion in 60 digits).
+- **Switch**: `replicate_dynare_bugs=true` reproduces Dynare; `false` (the default) corrects it.
+
 <a id="dynare-bug-skew-smoother-rounding"></a>
 ### `skew-smoother-rounding`: The skewed smoother inverts rounding errors
 
