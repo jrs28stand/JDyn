@@ -1259,6 +1259,21 @@ function _start_models(trans::NewsTransition, y::Vector{Float64}, r::Vector{Int}
 end
 
 """
+A stated state of period 0 (`NewsTransition.start`) `gap` periods later, without shocks: the means of the first-order and the second-order part, and what the square of the first
+adds in the next period (order 2). `m`: `_start_mean`.
+"""
+function _start_moved(tr::NewsTransition, gap::Int, m::Vector{Float64})
+    h, two = tr.h, tr.h.order == 2
+    a1, a2 = copy(tr.start::Vector{Float64}), zeros(tr.h.n)
+    bend(a) = two ? 0.5 .* (h.ghxx * vec(a[h.sv] * a[h.sv]')) : zeros(h.n)
+    for _ in 1:gap
+        two && (a2 = m .+ h.ghx * (a2 .- m)[h.sv] .+ bend(a1))
+        a1 = h.ghx * a1[h.sv]
+    end
+    a1, a2, bend(a1)
+end
+
+"""
     _opf_guided_start(trans, draws, Y, H, rows, defensive; threads=1, ahead=nothing) -> (X, log weights, log of their sum) or nothing
 
 Particles for the period before the sample, chosen with the first observations in view (pydyn's `obc_pf._guided_start`). The unconditional distribution of persistent
@@ -1297,22 +1312,28 @@ function _opf_guided_start(trans::NewsTransition, draws::SFDraws, Y::Matrix{Floa
     root1 = Qs === nothing ? root : _sf_sym_root(Q1)
     now = h.ghxs * cov[sv, sv] * h.ghxs' .+ (Qs === nothing ? h.SigS : h.ghus * Q1 * h.ghus')
     psi = ahead === nothing ? nothing : _ahead_at(ahead, t1)                     # values of other series that arrive later
+    # filter_initial_state: the means of the two parts of last period's variables, the distance of their sum from `m`, and the curvature
+    a1, a2, bend = trans.start === nothing ? (zeros(n), h.order == 2 ? m : zeros(n), zeros(n)) : _start_moved(trans, gap, m)
+    off = trans.start === nothing ? zeros(n) : a1 .+ a2 .- m
+    trans.start === nothing || h.order == 1 || (b = h.ghxs * a1[sv]; now = now .+ b .* b')
     models = _start_models(trans, y, r, now, m, Ho, psi, ahead === nothing ? 0.0 : ahead.eps)
     K = length(models)
     X, U, ev, bounds, Vs, es = zeros(sf_dim(trans), K), zeros(h.nx, K), zeros(K), Vector{Float64}[], Matrix{Float64}[], Vector{Float64}[]
     for (i, q) in enumerate(models)
         Zr = q.Zu * root1
         V = q.noise .+ Zr * Zr'
-        e, S = q.y .- q.c, Symmetric(q.Zy * cov * q.Zy' .+ V)
+        e = q.y .- q.c
+        trans.start === nothing || (e = e .- q.Zy * off .- (q.M === nothing ? bend[r] : q.M * bend[vcat(r, sv)]))
+        S = Symmetric(q.Zy * cov * q.Zy' .+ V)
         F = cholesky(S; check=false)
         issuccess(F) || return nothing
         g = F \ e
-        dy, u = cov * (q.Zy' * g), Q1 * (q.Zu' * g)                          # best point: last period's variables, shocks
+        dy, u = off .+ cov * (q.Zy' * g), Q1 * (q.Zu' * g)                   # best point: last period's variables, shocks
         ev[i] = -0.5 * (dot(e, g) + logdet(F)) + q.extra
         push!(bounds, q.a .+ q.Ay * dy .+ q.Au * u)
         push!(Vs, V); push!(es, e)
-        X[1:n, i] = dy
-        h.order == 2 && (X[n+1:2n, i] = m)
+        X[1:n, i] = dy .- off .+ a1
+        h.order == 2 && (X[n+1:2n, i] = a2)
         X[end-n+1:end, i] = m .+ dy
         U[:, i] = u
     end
@@ -1362,7 +1383,7 @@ function _opf_guided_start(trans::NewsTransition, draws::SFDraws, Y::Matrix{Floa
         S[t] = Ds * Gr
         Ds = Ds * h.ghxs
     end
-    S0 = Ds * _sf_sym_root(trans.P0s)
+    S0 = Ds * _sf_start_root(trans.P0s)
     cross = S0 * S0'
     fit = S0 * draws_initial(draws, h.ns)
     for t in 1:first_

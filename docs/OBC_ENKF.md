@@ -163,9 +163,14 @@ The figures before that. Seconds per likelihood with 400 members, one thread, sa
 
 - Biased likelihood near a bound, and no member count cures it.
 - Gaussian forecast: cannot represent two modes.
+- `filter_initial_state`: the members start around the state that the block sets (around the steady state for states that it does not name), with the spread of the unconditional
+  distribution. At order 2 the mean is the stated value itself, without the second-order adjustment. Not with `burnin`.
 - `heteroskedastic_filter`: each period's shocks have the variances that `heteroskedastic_shocks` sets, in the filter and in the smoother. The decision rules and the distribution of
   the state before the sample keep the ordinary ones.
 - No NPAS adjustment; order 3 and estimated initial states are refused; `lik_init` other than 1 is refused.
 - With no measurement error the forecast variance of a rate at its bound can vanish. A small measurement error on the
   policy rate is advisable.
 - pydyn's reference particle filter (`enkf.particle_filter`, bootstrap and guided) is not ported.
+**Starting draws (30 December 2026).** The first-order states before the sample are the standard deviations times the symmetric root of their correlation matrix times standard normals. Before, it was
+the symmetric root of the covariance matrix, so that the draws, and with them the numbers for a given seed, depended on the units of the states. Models with one state keep their numbers.
+

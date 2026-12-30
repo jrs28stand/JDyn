@@ -47,6 +47,9 @@ Keywords take precedence over `occbin=Dict(...)` entries, which take precedence 
 
 Missing data are `NaN`: only observed rows are used, and an empty period adds nothing to the likelihood.
 
+`filter_initial_state`: the particles start around the state that the block sets (around the steady state for states that it does not name), with the spread of the unconditional
+distribution. At order 2 the mean is the stated value itself, without the second-order adjustment. Not with `burnin`.
+
 `heteroskedastic_filter`: each period's shocks have the variances that `heteroskedastic_shocks` sets, also in the search, the start and the look-ahead. The decision rules and the
 distribution of the state before the sample keep the ordinary ones. Such runs use the filter's general code, which is several times slower than the fast one; the ensemble filter's
 fast code takes the option.
@@ -57,6 +60,9 @@ OccBin's own solver, `obc_linearisation`, estimated initial states, `lik_init` o
 
 **Check your own model:** run two or three seeds and look at `r.ess`. If the smallest value is a few per cent of the
 particles, use more.
+
+**Starting draws (30 December 2026).** The first-order states before the sample are the standard deviations times the symmetric root of their correlation matrix times standard normals. Before, it was
+the symmetric root of the covariance matrix, so that the draws, and with them the numbers for a given seed, depended on the units of the states. Models with one state keep their numbers.
 
 ## A filter that loses the state
 

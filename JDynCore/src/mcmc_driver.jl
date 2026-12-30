@@ -188,7 +188,12 @@ covariance then), `previous` an MCMCResult whose chains are continued (`load_mh_
 (default the prior support; with `replicate_dynare_bugs` Dynare's `est.lb/est.ub`) and the bounds of the posterior kernel (the prior support with `prior_trunc`); with `prior_trunc > 0`
 Dynare's bounds come from Octave's inverse CDFs, which differ from JDyn's by up to about 1e-8 (relative), so replays of Dynare's chains
 may pass Dynare's. `tune_jscale` is the target acceptance rate of `mh_tune_jscale`.
+
+The slice sampler starts at the mode of the prior, as in Dynare, unless `mode` or `x0` is given or `slice_initialize_with_mode` is set. `cov` (or the inverse Hessian of `mode`) gives
+the directions of the rotated slice and, with `mode`, the spread of the starting points of several chains; without it they all start at `mode`.
+`as_dynare=true` (`dynare()` and `estimate`): `mode` is the result of the mode search, which the slice sampler uses with `slice_initialize_with_mode` only.
 """
+const _SLICE_TRUNC = "\ndynare_estimation_init: slice requires bounded support. Setting options_.prior_trunc=1e-10.\n"
 function sample_mcmc(est::Estimation; mode=nothing, replicate_dynare_bugs::Bool=false, kw...)
     _periodic_reporting(est, "chains", replicate_dynare_bugs, _ -> _chain_mode(est, mode)) do
         _sample_mcmc(est; mode=mode, replicate_dynare_bugs=replicate_dynare_bugs, kw...)
@@ -198,7 +203,7 @@ function _sample_mcmc(est::Estimation; method=nothing, replic=nothing, nblocks=n
                      seed=0, x0=nothing, drop=nothing, init_scale_factor=nothing, jumping_covariance=nothing, previous=nothing,
                      rng=nothing, sampler_options=nothing, tune_jscale=nothing, tune_guess=nothing, tune_rng=nothing,
                      sampler_bounds=nothing, kernel_bounds=nothing, rotation=nothing, modes=nothing, mode_compute_ran=false, snapshots=nothing,
-                     replicate_dynare_bugs::Bool=false, init_prev=nothing, init_stream=nothing)
+                     replicate_dynare_bugs::Bool=false, init_prev=nothing, init_stream=nothing, as_dynare::Bool=false)
     o = est.options
     is_bayesian(est.prior) || throw(EstimationError("the sampler needs priors"))
     method = String(method === nothing ? get(o, "posterior_sampling_method", RWMH) : method)
@@ -211,6 +216,10 @@ function _sample_mcmc(est::Estimation; method=nothing, replic=nothing, nblocks=n
     replic = Int(replic === nothing ? o["mh_replic"] : replic)
     drop = drop === nothing ? o["mh_drop"] : Float64(drop)
     trunc = o["prior_trunc"]
+    if method == SLICE && trunc == 0 && kernel_bounds === nothing          # (the estimation was made for another sampler)
+        println(_SLICE_TRUNC)
+        trunc = 1e-10
+    end
     mlb, mub = kernel_bounds === nothing ? prior_bounds(est.prior, trunc) : (Float64.(kernel_bounds[1]), Float64.(kernel_bounds[2]))
     slb, sub = sampler_bounds === nothing ? _sampler_default_bounds(est, mlb, mub, replicate_dynare_bugs) : (Float64.(sampler_bounds[1]), Float64.(sampler_bounds[2]))
     method == SLICE && (any(isinf, slb) || any(isinf, sub)) && throw(EstimationError("The option \"slice\" is inconsistent with prior_trunc=0."))
@@ -299,6 +308,7 @@ function _sample_mcmc(est::Estimation; method=nothing, replic=nothing, nblocks=n
     V = nothing
     prior_start = false
     V1 = nothing; WR = nothing
+    at_mode = false                                                # slice, several chains: a mode without a covariance matrix
     modes_list = nothing
     if method == SLICE
         if opts["mode_files"] !== nothing
@@ -316,7 +326,10 @@ function _sample_mcmc(est::Estimation; method=nothing, replic=nothing, nblocks=n
             throw(EstimationError("slice: draw_init_state_with_rotated_slice with modes is refused: Dynare 7.2 moves along the differences between the modes there and stops"))
         end
         multimodal && (opts["rotated"] = 1.0)
-        with_mode = _est_flag(opts["slice_initialize_with_mode"]) && previous === nothing
+        at_mode = !as_dynare && mode !== nothing
+        flagged = _est_flag(opts["slice_initialize_with_mode"]) && previous === nothing
+        given = !as_dynare && previous === nothing                 # a mode or a covariance matrix that the caller passes is used
+        with_mode = flagged || (given && mode !== nothing)
         if with_mode && mode === nothing && cov === nothing
             throw(EstimationError("check_posterior_sampler_options:: The option \"slice_initialize_with_mode\" is inconsistent with mode_compute=0 or empty mode_file."))
         end
@@ -329,8 +342,10 @@ function _sample_mcmc(est::Estimation; method=nothing, replic=nothing, nblocks=n
         end
         if previous !== nothing && use_mh_cov
             V = _mh_covariance(previous)[2]
-        elseif with_mode
+        elseif flagged || (with_mode && (cov !== nothing || inv_h !== nothing || jcov != "hessian"))
             V = mode_covariance()
+        elseif given && cov !== nothing && !multimodal
+            V = Matrix{Float64}(cov)
         elseif multimodal
             var = est.prior.p2 .^ 2
             var[isinf.(var)] .= 1.0
@@ -356,7 +371,9 @@ function _sample_mcmc(est::Estimation; method=nothing, replic=nothing, nblocks=n
                 WR = 3 .* sqrt.(w)
             end
         end
-        (!_est_flag(opts["rotated"]) && !with_mode && previous === nothing) && (V = nothing)
+        given && cov !== nothing && !_est_flag(opts["rotated"]) && !(with_mode && Int(nblocks) > 1) &&
+            @warn "slice: the covariance matrix has no effect on this run. The slice sampler uses it for its directions with sampler_options = \"'rotated',1\", and for the starting points of several chains around a mode"
+        (!with_mode && previous === nothing && !multimodal) && (V = nothing)        # (it gave the directions; the chains start at the prior's mode or at draws from it)
     elseif previous !== nothing && use_mh_cov && (use_mh_top || !(method in (RWMH, IMH)))
         V = _mh_covariance(previous)[2]
     elseif previous === nothing || (method in (RWMH, IMH) && use_mh_top)
@@ -429,7 +446,7 @@ function _sample_mcmc(est::Estimation; method=nothing, replic=nothing, nblocks=n
         for j in 1:nblocks
             valid = false; init_iter = 0; trial = 1
             while !valid && trial <= 10
-                cand = d === nothing ? (kind == :octave ? prior_draw_dynare : prior_draw)(est.prior, mlb, mub, init_rng) :
+                cand = d === nothing && method == SLICE && at_mode ? copy(xmode) : d === nothing ? (kind == :octave ? prior_draw_dynare : prior_draw)(est.prior, mlb, mub, init_rng) :
                        rand_multivariate_normal(init_rng, xmode, isnan(fixed) ? (d .* factor) .* base : d .* fixed)     # d*mh_init_scale_factor*mh_jscale, left to right
                 if all(cand .>= mlb) && all(cand .<= mub)
                     # estimated initial states: draw_init_state_from_smoother(init=true) on the candidate, from Dynare's global stream
@@ -486,7 +503,7 @@ function _sample_mcmc(est::Estimation; method=nothing, replic=nothing, nblocks=n
         (slb, sub)
     end
     stop = Threads.Atomic{Bool}(false)                         # a chain beside this one has failed (`_parallel_chains`)
-    function run_chain(j, est, logpost, rejpost)
+    function run_chain(j, est, logpost, rejpost, istates)
         # nothing of a chain may be shared with the enclosing function: chains can run in several threads
         local r, x, lp, pdraw, a, ne, Vm, nev, nev2, nfe, center, par, lpp, ratio, qo, qn
         r = chain_rng[j]
@@ -543,16 +560,18 @@ function _sample_mcmc(est::Estimation; method=nothing, replic=nothing, nblocks=n
             snapshot_states === nothing || push!(snapshot_states[j], seeds_of(r))
         end
     end
-    threads = istates === nothing ? _chain_threads(est, nblocks, replic) : 1
+    threads = _chain_threads(est, nblocks, replic)
     if threads > 1
-        _parallel_chains((j, w) -> run_chain(j, w...), est, nblocks, threads, e -> (e, logpost_of(e), rejpost_of(e)), starts[1, :], stop)
+        states_of(e) = istates === nothing || e === est ? istates : InitStates(e, (mlb, mub), (slb, sub); fast_rejection=istates.fast_rejection, replicate_bugs=istates.replicate_bugs,
+                                                                               rotated_draws=istates.rotated_draws)
+        _parallel_chains((j, w) -> run_chain(j, w...), est, nblocks, threads, e -> (e, logpost_of(e), rejpost_of(e), states_of(e)), starts[1, :], stop)
     else
         try
             for j in 1:nblocks
                 # Dynare's chains draw from the global stream, which a likelihood evaluation also uses (nonlinear_filter_initialization=2 simulates
                 # the initial state distribution from it): the evaluations inside the chain use the chain's generator
                 kind == :octave && (NL_ACTIVE_STREAM[] = chain_rng[j])
-                run_chain(j, est, logpost, rejpost_of(est))
+                run_chain(j, est, logpost, rejpost_of(est), istates)
             end
         finally
             NL_ACTIVE_STREAM[] = nothing

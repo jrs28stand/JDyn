@@ -429,8 +429,6 @@ end
         q = c == "oiv" ? d : occ30(c; rep=true)
         @test maximum(abs, q.s.shocks[:, i] - vec(OCC30[c]["sh_$n"])) < 1e-5
     end
-    # the simulation filters start from the unconditional distribution: a stop, not a block without effect
-    for f in ("enkf", "particle"); @test_throws "filter_initial_state block is not supported" occ30("o1"; smooth=false, obc_filter=f, obc_method="news"); end
 end
 
 @testset "estimated initial states with OccBin: the same start" begin
@@ -514,13 +512,4 @@ end
     # 1/sum(w^2): n equal weights count n, and exactly as many as there are parameters is too few
     say(w, n) = with_logger(() -> RC30._online_few_particles(w, n, 1), NullLogger())
     @test !say(fill(0.2, 5), 4) && say(fill(0.25, 4), 4) && say([0.7, 0.3, 0, 0, 0, 0], 2) && !say([0.5, 0.25, 0.25], 2)
-end
-
-@testset "lik_init 4 and 5 with OccBin: a stop, not the start of lik_init = 2" begin
-    text = replace(text30(; het=""), "var x q z y1 s y2;" => "var x q z y1 s y2 r;", "model(linear);" => "model;",
-                   "y2=x-0.4*q; end;" => "y2=x-0.4*q; [name='r',relax='LB'] r=1.5*x;\n[name='r',bind='LB'] r=-1000; end;") *
-           "occbin_constraints; name 'LB'; bind r<-1000; relax 1.5*x>-1000; end;\n"
-    est(i) = silent30(() -> JDyn.Estimation(build(text); data=data30(), order=1, mode_compute=0, mh_replic=0, lik_init=i))
-    @test est(2) isa JDyn.Estimation
-    for i in (4, 5); @test_throws "lik_init = $i is not supported with OccBin" est(i); end
 end

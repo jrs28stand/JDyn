@@ -1586,7 +1586,7 @@ function _pkf_forward(ctx::_PKFContext, Y::AbstractMatrix, a::AbstractVector, P:
         # (a known state without `start`: the covariance is that of period 0, zero)
         if t == 1 && !univariate && !isempty(ctx.qi) && (t < fpou || (!use_updated && (start !== nothing || lik_init != 2 || Harvey_scale_factor != 0)))
             D1 = heteroskedastic_first_period(ctx.R0, ctx.Q, _Q1(ctx), replicate)
-            D1 === nothing || (P = add_first_period(P, D1, ctx.R0, ctx.Q, lik_init == 2 && Harvey_scale_factor != 0))
+            D1 === nothing || (P = add_first_period(P, D1, ctx.R0, ctx.Q, lik_init in (2, 5) && Harvey_scale_factor != 0, _pkf_block(ctx)))
         end
         P1[t] = P
         C, R, T = CC[t+1], RR[t+1], TT[t+1]
@@ -1733,6 +1733,9 @@ end
 # sum(0.5*x(presample+1:end)) in Octave's order (left to right)
 _seqsum_half(x, presample) = (acc = 0.0; for i in presample+1:length(x); acc += 0.5 * x[i]; end; acc)
 
+"The states and observed variables among the filter's variables (`add_first_period`)."
+_pkf_block(ctx::_PKFContext) = ctx.mm < ctx.n ? Colon() : sort(union(ctx.obs, [j for j in 1:ctx.mm if any(!iszero, view(ctx.T0, :, j))]))
+
 """
 `max_data_density` (subfunction of missing_observations_kalman_filter.m): for each period, the log determinant term of the likelihood with the
 base-regime filter covariances (the density at its maximum), from the initial covariance `P` (pp x T observations, `data_index` the observed
@@ -1752,7 +1755,7 @@ function _max_data_density(ctx::_PKFContext, P0::AbstractMatrix, data_index, fpo
         P = mt(mt(T, P), T; tb=true) .+ QQ
     elseif het
         D1 = heteroskedastic_first_period(R, ctx.Q, _Q1(ctx), replicate)
-        D1 === nothing || (P = add_first_period(P, D1, R, ctx.Q, lik_init == 2 && harvey != 0))
+        D1 === nothing || (P = add_first_period(P, D1, R, ctx.Q, lik_init in (2, 5) && harvey != 0, _pkf_block(ctx)))
     end
     oldK = fill(Inf, 0)
     notsteady = true
@@ -2092,8 +2095,15 @@ function occbin_smoother(ob::Occbin, Y::AbstractMatrix, Q::AbstractMatrix, H::Ab
     elseif lik_init == 3
         Ps_, Pinf = compute_Pinf_Pstar(inv[collect(Int, obs_idx)], T0, R0, ctx.Q, qz_criterium)
         Ps_
+    elseif lik_init == 4                                        # DsgeSmoother.m: the steady state of the Riccati equation (no fall-back to lik_init = 1 here)
+        try
+            _kalman_steady_state(T0, R0, ctx.Q, ctx.obs, ctx.H)
+        catch e
+            e isa InterruptException && rethrow()
+            throw(EstimationError("lik_init=4: " * (e isa ErrorException ? e.msg : sprint(showerror, e))))
+        end
     else
-        throw(EstimationError("the OccBin smoother is available for lik_init = 1, 2, 3"))
+        _lik_init5_pstar(T0, R0, ctx.Q, Harvey_scale_factor, (Tt, Rt, Qt) -> lyapunov_symm(Tt, Rt * Qt * Rt'; qz_criterium=qz_criterium)[1]; smoother=true)
     end
     # initial_state (estimate_initial_states_endogenous_prior, lik_init = 2 with Harvey_scale_factor = 0): the period-0 state, deviations from the
     # steady state in declaration order (set_Kalman_starting_values.m with M_.endo_initial_state.status)
@@ -2114,7 +2124,7 @@ function occbin_smoother(ob::Occbin, Y::AbstractMatrix, Q::AbstractMatrix, H::Ab
     P_first = P_init                                              # (the piecewise smoother, and the linear one from a known state or diffuse, predict period 1 themselves)
     if Qvec !== nothing && !known0 && ldf === nothing
         D1 = heteroskedastic_first_period(R0, ctx.Q, Qvec, replicate)
-        D1 === nothing || (P_first = add_first_period(P_init, D1, R0, ctx.Q, lik_init == 2))
+        D1 === nothing || (P_first = add_first_period(P_init, D1, R0, ctx.Q, lik_init in (2, 5), _pkf_block(ctx)))
     end
     la, la1, lP1, lv, lFi, lKi, lPnext = _tv_forward(ctx, Y, a_init, P_first, data_index, TTl, RRl, CCl; prediction=!known0, diffuse=ldf)
     # (Dynare's linear smoother centres the state of period 0 on the prediction for period 1: `filter-initial-state`)

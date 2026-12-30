@@ -868,7 +868,7 @@ function _make_estimation(m::Model, options::Dict{String,Any})
     if _est_flag(get(opts, "mh_tune_jscale", nothing)) && opts["mh_jscale"] !== nothing
         throw(EstimationError("the mh_tune_jscale and mh_jscale options are incompatible"))
     end
-    get(opts, "posterior_sampling_method", "random_walk_metropolis_hastings") == "slice" && opts["prior_trunc"] == 0 && (opts["prior_trunc"] = 1e-10)
+    get(opts, "posterior_sampling_method", "random_walk_metropolis_hastings") == "slice" && opts["prior_trunc"] == 0 && (println(_SLICE_TRUNC); opts["prior_trunc"] = 1e-10)
     if get(opts, "posterior_sampling_method", RWMH) in SMC_METHODS
         # dynare_estimation_1.m (issmc) and check_posterior_sampler_options.m: no mode search, no Metropolis-Hastings files
         opts["mode_compute"] = 0; opts["cova_compute"] = 0; opts["mh_replic"] = 0
@@ -1816,7 +1816,14 @@ function _dsge_likelihood_body(est::Estimation, theta::AbstractVector; bounds=(e
     trend = _trend(est, params, est.nobs)
     Y = trend === nothing ? permutedims(est.data) .- ys[est.obs_decl] : permutedims(est.data) .- (ys[est.obs_decl] .+ trend)
     o["kalman_algo"] == 5 && !o["conditional_likelihood"] && return _skewed_dsge_likelihood(est, theta, G, Hs, Q, Hm, Y, ys, params, with_lik, reject)      # src/skewed_kalman.jl
-    o["conditional_likelihood"] && return _conditional_likelihood(est, theta, T, R, Q, Hm, z, Y, with_lik, reject)
+    if o["conditional_likelihood"]
+        S0 = zeros(mm)                                                    # the known state of period 0: the steady state, or that of a filter_initial_state block
+        if _has_initial_state_block(est.model)
+            a0 = _fis_state(est.model, dr_ordering(est.model.lead_lag_incidence)[2], ys, params, _est_flag(o["loglinear"]))[r]
+            all(iszero, a0) || dynare_bug("initial-state-block-ignored", _model_replicate_bugs(est.model)) || (S0 = a0)
+        end
+        return _conditional_likelihood(est, theta, T, R, Q, Hm, z, Y, with_lik, reject, S0)
+    end
     oct = octave_exact()
     QQ = oct ? omtimes(omtimes(R, Q), R; tb=true) : R * Q * R'
     # heteroskedastic_filter (src/heteroskedastic.jl): the path of R Q_t R'; the initial covariance and the diffuse setup use the constant QQ;
@@ -1827,7 +1834,7 @@ function _dsge_likelihood_body(est::Estimation, theta::AbstractVector; bounds=(e
     first_period = het ? heteroskedastic_first_period(R, Q, Qvec, _model_replicate_bugs(est.model)) : nothing
     a = zeros(mm)
     # filter_initial_state (set_Kalman_starting_values.m): the prescribed period-0 state a0 enters the likelihood as the first prediction T a0
-    a0 = get!(() -> !isempty(_statements_of(est.model, "filter_initial_state")), est.model.cache, :has_filter_initial_state)::Bool ?
+    a0 = _has_initial_state_block(est.model) ?
          _fis_state(est.model, dr_ordering(est.model.lead_lag_incidence)[2], ys, params, _est_flag(o["loglinear"])) : nothing
     if a0 !== nothing && any(!iszero, a0)
         a = T * a0[r]
@@ -2003,10 +2010,10 @@ _minus_prior_restrictions(est::Estimation, theta, fval) =
     est.prior_restrictions === nothing ? fval : fval - Float64(est.prior_restrictions(est, theta))
 
 """
-`dsge_conditional_likelihood_1.m`: the likelihood of the data conditional on a zero initial state, the shocks being recovered from the
+`dsge_conditional_likelihood_1.m`: the likelihood of the data conditional on the state `S0` of period 0 (deviations from the steady state; zero in Dynare), the shocks being recovered from the
 observations (as many shocks as observed variables, no measurement error, no missing data).
 """
-function _conditional_likelihood(est::Estimation, theta, T, R, Q, Hm, z, Y, with_lik, reject)
+function _conditional_likelihood(est::Estimation, theta, T, R, Q, Hm, z, Y, with_lik, reject, S0::Vector{Float64})
     o = est.options
     if any(Hm .!= 0) || !isempty(est.groups.cn) || !isempty(est.groups.cx)
         throw(EstimationError("Option conditional_likelihood does not support declaration of measurement errors. " *
@@ -2018,7 +2025,7 @@ function _conditional_likelihood(est::Estimation, theta, T, R, Q, Hm, z, Y, with
     pre = o["presample"]
     Qv = _est_flag(o["heteroskedastic_filter"]) ? _conditional_variances(est, Q, size(Y, 2)) : nothing
     if octave_exact() && Qv === nothing
-        r = _conditional_likelihood_octave(est, T, R, Q, z, Y, reject)
+        r = _conditional_likelihood_octave(est, T, R, Q, z, Y, reject, S0)
         r isa Tuple && return r
         LIK, llik = r.LIK, r.llik
         @goto finish
@@ -2031,7 +2038,7 @@ function _conditional_likelihood(est::Estimation, theta, T, R, Q, Hm, z, Y, with
     const_ = -0.5 * rr * log(2pi) - log(abs(prod(diag(F.U)))) + sum(log, diag(iQc))
     Ytild = A \ Y
     Ttild = A \ T[z, :]
-    S = zeros(size(T, 1))
+    S = copy(S0)
     llik = zeros(size(Y, 2))
     made = Dict{Matrix{Float64},Any}()                                    # each period's shocks with their own covariance matrix
     for t in 1:size(Y, 2)
@@ -2075,7 +2082,7 @@ end
 # Octave mode: dsge_conditional_likelihood_1.m in Octave's operations: chol(inv(Q)) (Octave's inv, dpotrf 'U'), [L,U] = lu(R(Z,:))
 # (dgetrf; L returned row-permuted, P'*L), U\(L\Y) with Octave's dense `\` (L is a full matrix to its type probe, U upper triangular),
 # prod/sum in order, glibc log, reference dgemv/ddot. Returns (LIK=, llik=) or a rejection tuple.
-function _conditional_likelihood_octave(est::Estimation, T, R, Q, z, Y, reject)
+function _conditional_likelihood_octave(est::Estimation, T, R, Q, z, Y, reject, S0::Vector{Float64})
     rr = size(Q, 1)
     iQc = ochol(oinv(Matrix{Float64}(Q)))
     A = Matrix{Float64}(R[z, :])
@@ -2108,7 +2115,7 @@ function _conditional_likelihood_octave(est::Estimation, T, R, Q, z, Y, reject)
     Ytild = omldivide(U, omldivide(L, Yf))
     Ttild = omldivide(U, omldivide(L, Matrix{Float64}(T[z, :])))
     Tm, Rm = Matrix{Float64}(T), Matrix{Float64}(R)
-    S = zeros(size(T, 1))
+    S = copy(S0)
     llik = zeros(size(Y, 2))
     pre = est.options["presample"]
     for t in 1:size(Y, 2)
@@ -3056,7 +3063,7 @@ function estimate(m::Model; seed=nothing, rng=nothing, kw...)
             spec = get(o, "posterior_sampler_options", nothing)
             plain = method == RWMH && spec === nothing && _tune_target(o) === nothing && String(get(o, "mcmc_jumping_covariance", "hessian")) == "hessian" &&
                     _mcmc_kind(est, nothing) == :julia && mode !== nothing && mode.inv_hessian !== nothing
-            mc = plain ? sample_posterior(est; mode=mode, seed=seed) : sample_mcmc(est; mode=mode, seed=seed, rng=_mcmc_kind(est, nothing))
+            mc = plain ? sample_posterior(est; mode=mode, seed=seed) : sample_mcmc(est; as_dynare=true, mode=mode, seed=seed, rng=_mcmc_kind(est, nothing))
             mhm = marginal_density_mhm(mc; tolerance=_mhm_tolerance(est))
         end
         post = posterior_statistics(est, mc)

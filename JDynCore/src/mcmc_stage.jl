@@ -182,7 +182,7 @@ function _mcmc_block!(ws, m::Model, est::Estimation, mode, vl, seed)
             # posterior_sampler_initialization.m: the chains that stopped are run again from the last draw saved, with the generator state saved with it
             rec = load_last_mh_history(m)
             plan = mh_prepare_recover!(est, rec, replic, max_nruns, method; bugs=bugs)
-            sampler = (prev, n, bounds) -> sample_mcmc(est; mode=mode, cov=start_cov, previous=prev, replic=n, seed=sd, rng=kind, snapshots=bounds, replicate_dynare_bugs=bugs)
+            sampler = (prev, n, bounds) -> sample_mcmc(est; as_dynare=true, mode=mode, cov=start_cov, previous=prev, replic=n, seed=sd, rng=kind, snapshots=bounds, replicate_dynare_bugs=bugs)
             fs = mh_run_recover!(est, rec, plan, sampler)
             mc = mh_chains_from_files(est, rec)
             g = dynare_rng(ws)
@@ -203,7 +203,7 @@ function _mcmc_block!(ws, m::Model, est::Estimation, mode, vl, seed)
             # one block and saves no state).
             snapshots = replic == 0 ? nothing : plan === nothing ? takes(1, 1, replic) : [s[3] for s in plan.segs] |> cumsum
             # estimated initial states: posterior_sampler_initialization.m draws them with the global stream (the workspace's)
-            mc = sample_mcmc(est; mode=mode, cov=start_cov, previous=previous, seed=sd, rng=kind, snapshots=snapshots, replicate_dynare_bugs=bugs,
+            mc = sample_mcmc(est; as_dynare=true, mode=mode, cov=start_cov, previous=previous, seed=sd, rng=kind, snapshots=snapshots, replicate_dynare_bugs=bugs,
                              init_prev=init_prev, nblocks=init_prev === nothing ? nothing : init_prev.nblck,
                              init_stream=(kind == :octave && !isempty(est.groups.i)) ? dynare_rng(ws) : nothing)
             # Dynare's chains draw from the global stream (re-seeded for each block): what follows the sampler (the sub-sample of draws,

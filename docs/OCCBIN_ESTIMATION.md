@@ -92,12 +92,17 @@ These work as lines `options_.occbin.x = ...;` in the .mod file and as `occbin=D
 - **`filter_initial_state`**: the piecewise Kalman filter, Dynare's particle filter and the smoother start from the state of period 0 that the block sets. Dynare's likelihood
   starts from that state moved one period forward, and moves it again (bug `occbin-initial-state-moved-twice`): the faster the states return to normal, the larger the error. Its
   smoother is right. With a state of period 0 that is known exactly (`lik_init = 2`, `options_.Harvey_scale_factor = 0`) and `likelihood.use_updated_regime = 0` the same bug is there
-  without the block, at the steady state; Dynare's other settings, also a later first update, are right. The inversion filter takes the block too, as a state known exactly; Dynare ignores it there without a message, and so does JDyn with
-  `replicate_dynare_bugs`. `obc_filter = 'enkf'` and `'particle'` stop with a message. Versions of JDyn before 30 December 2026 ignored the block with OccBin: run such estimations again.
+  without the block, at the steady state; Dynare's other settings, also a later first update, are right. The inversion filter takes the block too, as a state known exactly; Dynare ignores it there without a message (bug
+  `initial-state-block-ignored`). `obc_filter = 'enkf'` and `'particle'` take it as the mean of the starting distribution, which keeps its spread; at order 2 it is the stated value itself,
+  without the second-order adjustment. States that the block does not name start at the steady state. The block cannot be combined with `obc_enkf_burnin` / `obc_pf_burnin`. Versions of JDyn before 30 December 2026 ignored the block with OccBin: run such estimations again.
+- **`lik_init = 4` and `5`** (the steady state of the Riccati equation; a large variance for unit roots only) work with the piecewise Kalman filter and the smoother since 30 December 2026.
+  As in Dynare, the likelihood takes the covariance matrix for that of period 0 and predicts period 1 from it, although `lik_init = 4` gives that of the prediction itself. With
+  `likelihood.first_period_occbin_update` above 1 it is used as the prediction, as the Kalman filter without OccBin does.
 - **The smoother** takes `observation_trends`, `filter_step_ahead`, `filter_covariance`, `smoothed_state_uncertainty`, `smoother_redux` and the diffuse filter.
   The variances of forecasts two and more periods ahead use each period's expected regime; Dynare takes the shocks' effects from the first of them (bug
   `occbin-k-step-variance-regimes`). With `heteroskedastic_filter` the shock variances of period t+1 hold for the whole horizon of a forecast made in t, as in Dynare: later changes of
-  the variances are not used. With `smoother_redux` Dynare leaves the variances of variables that are neither states nor observed at zero (bug `smoother-redux-zero-variances`).
+  the variances are not used. With `smoother_redux` Dynare gives the updated value zero in period 1 to variables
+  that depend on lagged states only (bug `redux-occbin-updated-first-period`). With `smoother_redux` Dynare leaves the variances of variables that are neither states nor observed at zero (bug `smoother-redux-zero-variances`).
 - **After MCMC**, `smoother` gives the posterior distributions of all this and of the regimes (`oo_.Smoother.Occbin_Regime`, `Occbin_Realtime_Regime`: `duration` and `start`).
   With two constraints Dynare's `duration2` is a start (bug `occbin-posterior-duration2`), and where the smoother's regimes alternate it stores others than those of the smoothed series
   (bug `occbin-posterior-periodic-regimes`).

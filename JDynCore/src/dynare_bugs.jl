@@ -1380,6 +1380,16 @@ const DYNARE_BUGS = DynareBug[
         "takes each period's own covariance matrix of the shocks, also for the first period. A shock that is switched off in a period in which the likelihood has to solve for it gives an error. dsge_var with heteroskedastic_filter is refused: the DSGE-VAR takes the model's unconditional moments, which are those of constant variances. The smoothed shocks of the inversion filter do not depend on the variances.",
         "estimation/dsge_conditional_likelihood_1.m, +occbin/IVF_posterior.m, estimation/dsge_var_likelihood.m",
         "test/test_het_bound_filters.jl: the conditional likelihood by hand; the Kalman filter from the known initial state, for both filters where no bound is reached; pydyn's numbers; Octave's numbers with replicate_dynare_bugs. Jacob's ruling, 30 December 2026."),
+    DynareBug("initial-state-block-ignored", "filter_initial_state has no effect in the nonlinear filters, the online sampler, conditional_likelihood and OccBin's inversion filter",
+        "the block is ignored without a message by all filters of order 2 and higher, by the online sampler at any order, by conditional_likelihood and by OccBin's inversion filter: they start as if it were not there. The same with dsge_var.",
+        "starts from the state that the block sets. It is the mean of the initial distribution, which keeps its covariance matrix; states that the block does not name are at the steady state. The second-order constant that Dynare's filters of order 2 and higher add to the steady state is not added to a stated value. conditional_likelihood and the inversion filter take the state as known exactly. dsge_var with the block is refused: it has no initial state.",
+        "estimation/non_linear_dsge_likelihood.m (`StateVectorMean`), estimation/online/online_auxiliary_filter.m, estimation/dsge_conditional_likelihood_1.m, +occbin/IVF_core.m, estimation/dsge_var_likelihood.m",
+        "test/test_rulings_30dec_midday.jl: the Kalman filter from the same state in a linear model, for every filter; Octave's numbers, which are the same with and without the block, with replicate_dynare_bugs. Jacob's ruling, 30 December 2026."),
+    DynareBug("redux-occbin-updated-first-period", "smoother_redux with OccBin: updated values of zero in the first period",
+        "variables that are neither states nor observed and depend on lagged states only have the updated value zero (the steady state) in the first period; with the diffuse filter in all diffuse periods and the one after them. In the diffuse periods the other variables that are neither states nor observed lack the effect of the updated shocks.",
+        "gives the values that the smoother without smoother_redux has.",
+        "kalman/DsgeSmoother.m, lines 511 to 534 (`k>d+1`; `eehat` in the diffuse periods)",
+        "test/test_rulings_30dec_midday.jl: Octave's numbers without smoother_redux; Octave's numbers with it under replicate_dynare_bugs. Jacob's ruling, 30 December 2026."),
 ]
 
 const _BUG_INDEX = Dict{String,Int}(b.id => i for (i, b) in enumerate(DYNARE_BUGS))

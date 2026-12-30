@@ -142,14 +142,40 @@ end
 `P + V` with `V` from `heteroskedastic_first_period`. `guess`: `P` is not derived from the variances of the shocks (Harvey_scale_factor times the identity matrix, `lik_init`
 2 and 5). Where the first period's variances are smaller, `P + V` may then not be a covariance matrix (the ordinary shocks alone have more variance than `P`, or other
 covariances). In that case the part of `P` that is left to the state of period 0 is replaced by the nearest covariance matrix, and the first period's shocks are added to it.
+
+`block`: the states and observed variables, where `P` has all variables (the smoothers). The likelihood knows only these, and nothing that is estimated for them depends on the
+others. So their block is corrected on its own, as the likelihood does it, and the rows of the other variables are made to fit.
 """
-function add_first_period(P::AbstractMatrix, V::AbstractMatrix, R::AbstractMatrix, Q::AbstractMatrix, guess::Bool)
+function add_first_period(P::AbstractMatrix, V::AbstractMatrix, R::AbstractMatrix, Q::AbstractMatrix, guess::Bool, block=Colon())
     S = P .+ V
-    guess && eigmin(Symmetric(S)) < -1e-10 * maximum(abs, P) || return S
+    valid(A, size_) = isempty(A) || eigmin(Symmetric(A)) >= -1e-10 * size_
+    guess && !valid(S, maximum(abs, P)) || return S
+    b = block isa Colon ? collect(axes(P, 1)) : collect(Int, block)
+    c = setdiff(axes(P, 1), b)
     W = R * Q * R'
-    e = eigen(Symmetric(P .- W))
-    X = (e.vectors .* max.(e.values, 0.0)') * e.vectors' .+ W .+ V
-    (X .+ X') ./ 2
+    W1 = W .+ V                                                               # the first period's shocks
+    A = Matrix{Float64}(P .- W)                                              # what is left to the state of period 0
+    symmetric(X) = (X .+ X') ./ 2
+    e = eigen(Symmetric(A[b, b]))
+    top = max.(e.values, 0.0)
+    Ab = (e.vectors .* top') * e.vectors'
+    out = Matrix{Float64}(S)
+    valid(S[b, b], maximum(abs, view(P, b, b))) || (out[b, b] = symmetric(Ab .+ W1[b, b]))
+    isempty(c) && return out
+    # the others: their covariances with the block in the directions that are left, and enough variance of their own
+    on = top .> 1e-10 * maximum(top; init=0.0)
+    B = A[c, b] * e.vectors[:, on]                                            # (in the directions of the block)
+    out[c, b] = B * e.vectors[:, on]' .+ W1[c, b]
+    own(X) = (f = eigen(Symmetric(X)); (f.vectors .* max.(f.values, 0.0)') * f.vectors')
+    BB = B * Diagonal(1 ./ top[on]) * B'
+    out[c, c] = symmetric(own(A[c, c] .- BB) .+ BB .+ W1[c, c])
+    if !valid(out, maximum(abs, out))                                         # (the block was valid by itself and kept)
+        K = out[c, b] * pinv(Symmetric(out[b, b]); rtol=1e-12)
+        KK = symmetric(K * out[c, b]')
+        out[c, c] = symmetric(own(out[c, c] .- KK) .+ KK)
+    end
+    out[b, c] = out[c, b]'
+    out
 end
 """
 For the likelihoods that solve for the shocks (conditional_likelihood, OccBin's inversion filter): `Qvec` if it changes the density of a period after the `presample`, else

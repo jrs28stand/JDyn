@@ -86,14 +86,16 @@ mutable struct NLReducedForm
     ghuss::Matrix{Float64}
     # heteroskedastic_filter (src/nonlinear_options.jl): the reduced form of every period; nothing: this one in all periods. The initial distribution is always this one's
     path::Union{Nothing,Vector{NLReducedForm}}
+    # filter_initial_state (`set_initial_state!`): the state of period 0 in deviations from the steady state, in the order of `mf0`; nothing: no block
+    initial_state::Union{Nothing,Vector{Float64}}
     function NLReducedForm(ghx, ghu, ghxx, ghuu, ghxu, ghs2, steadystate, constant, sss, mf0, mf1, Q, H, mean, var)
         z = zeros(0, 0)
-        new(ghx, ghu, ghxx, ghuu, ghxu, ghs2, steadystate, constant, sss, mf0, mf1, Q, H, mean, var, 2, z, z, z, z, z, z, nothing)
+        new(ghx, ghu, ghxx, ghuu, ghxu, ghs2, steadystate, constant, sss, mf0, mf1, Q, H, mean, var, 2, z, z, z, z, z, z, nothing, nothing)
     end
     function NLReducedForm(ghx, ghu, ghxx, ghuu, ghxu, ghs2, steadystate, constant, sss, mf0, mf1, Q, H, mean, var,
                            order, ghxxx, ghuuu, ghxxu, ghxuu, ghxss, ghuss)
         new(ghx, ghu, ghxx, ghuu, ghxu, ghs2, steadystate, constant, sss, mf0, mf1, Q, H, mean, var,
-            order, ghxxx, ghuuu, ghxxu, ghxuu, ghxss, ghuss, nothing)
+            order, ghxxx, ghuuu, ghxxu, ghxuu, ghxss, ghuss, nothing, nothing)
     end
 end
 

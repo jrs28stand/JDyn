@@ -41,9 +41,17 @@ either is accepted with a message. The numbers were compared with Dynare 7.2 und
 - `conditional_likelihood` with `heteroskedastic_filter`: each period's shocks have the variances of that period. Dynare ignores the changes there without a message (bug
   `heteroskedastic-filter-ignored`): estimate such models again. A shock that is switched off (variance zero) in a period after the presample gives an error, because this likelihood
   solves for all shocks. `dsge_var` with `heteroskedastic_filter` is refused: the DSGE-VAR takes the model's unconditional moments, which are those of constant variances.
+- `filter_initial_state` with `conditional_likelihood`: the state that the block sets is the known state of period 0. Dynare ignores the block there, in all filters of order 2 and higher and
+  in the online sampler, without a message (bug `initial-state-block-ignored`). `dsge_var` with the block is refused.
 - `heteroskedastic_shocks` in the first period of the sample (period `first_obs`): the likelihood and the smoother use the changed variances for the first prediction. Dynare ignores
   them in the likelihood, and its smoothed shocks of that period can be impossible (bug `heteroskedastic-first-period`). Only samples that start with a changed variance are
   concerned, for example one that starts in the pandemic: estimate them again.
+  With `lik_init=2` or `5` and a small `Harvey_scale_factor`, much smaller variances in the first period can make its covariance matrix invalid. Only then is the part of it that belongs to
+  period 0 replaced by the nearest valid one, for the states and the observed variables on their own, so that likelihood and smoother agree.
+- Slice sampler from Julia: `sample_mcmc(est; method="slice", mode=x)` starts at `x`; `cov` (or the Hessian of a `ModeResult`) gives the directions with `sampler_options="'rotated',1"` and, with
+  a mode, the spread of the starting points of several chains. Before 30 December 2026 both were dropped without a word. Without a mode the chains start at the prior's mode (one chain) or at draws
+  from the prior, as in Dynare. `dynare()` and `estimate` do as Dynare: the mode search is used with `slice_initialize_with_mode` only. `prior_trunc = 0` becomes `1e-10`, with Dynare's message.
+  Several chains run side by side when Julia has threads (`julia -t 2`), now with estimated initial states too; the draws are the same.
 - Slice sampler: `maximize`, `maximize_using_mh_bounds`, `mode_compute`, and `mode_files` with estimated initial states, also with `draw_init_state_with_rotated_slice`
   (Dynare stops there).
 - Estimated initial states (`estimate_initial_states_endogenous_prior`): each iteration proposes a fixed number of draws from the smoother and accepts them so that they follow the

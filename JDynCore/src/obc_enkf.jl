@@ -239,6 +239,16 @@ draws_burnin(d::InjectedDraws, t, nx) = d.burnin[t]
 draws_proposal(d::InjectedDraws, t, k) = d.proposal[t]
 
 # ------------------------------------------------------------------------------------------------ small algebra
+"""
+The square root of the covariance matrix `P` of the states before the sample that the starting draws are multiplied by: the standard deviations times the symmetric root of the
+correlation matrix. The symmetric root of `P` itself would give other draws when a state is measured in other units; this one moves with them (Jacob, 30 December 2026).
+"""
+function _sf_start_root(P::AbstractMatrix)
+    sd = sqrt.(max.(diag(P), 0.0))
+    any(>(0), sd) || return zeros(size(P))
+    inverse = [s > 0 ? 1 / s : 0.0 for s in sd]
+    sd .* _sf_sym_root(inverse .* P .* inverse')
+end
 "Symmetric square root of a positive semi-definite matrix (unique, so continuous in the parameters)."
 function _sf_sym_root(S::AbstractMatrix)
     d = diag(S)
@@ -321,7 +331,7 @@ struct LinearTransition <: _SFTransition
     obs_rows::Vector{Int}
     # an inner constructor only: the default one would take P0 for its own square root
     LinearTransition(T::AbstractMatrix, R::AbstractMatrix, P0::AbstractMatrix, obs_rows) =
-        new(Matrix{Float64}(T), Matrix{Float64}(R), _sf_sym_root(P0), collect(Int, obs_rows))
+        new(Matrix{Float64}(T), Matrix{Float64}(R), _sf_start_root(P0), collect(Int, obs_rows))
 end
 sf_dim(tr::LinearTransition) = size(tr.T, 1)
 sf_initial(tr::LinearTransition, d::SFDraws) = tr.root0 * draws_initial(d, sf_dim(tr))
@@ -372,13 +382,30 @@ struct SecondOrderTransition <: _SFTransition
     obs_rows::Vector{Int}
     P0s::Matrix{Float64}
     burnin::Int
+    start::Union{Nothing,Vector{Float64}}     # filter_initial_state: the state of period 0 (deviations, all variables in declaration order)
+end
+SecondOrderTransition(args::Vararg{Any,11}) = SecondOrderTransition(args..., nothing)
+"""
+The members before the sample moved to a stated state `a0` of period 0 (filter_initial_state; states that the block does not name: zero, the steady state): the mean of the
+first-order part becomes `a0`, that of the second-order part, `m2`, becomes zero, so that the members lie around the stated value itself. Their spread stays as it is.
+"""
+_sf_move_start!(y1, y2, ::Nothing, m2) = nothing
+function _sf_move_start!(y1, y2, a0::Vector{Float64}, m2)
+    y1 .+= a0
+    y2 === nothing || (y2 .-= m2)
+    nothing
+end
+"The mean of the second-order part under the unconditional distribution."
+function _sf_second_mean(tr::SecondOrderTransition)
+    c2 = 0.5 .* (tr.ghxx * vec(tr.P0s) .+ tr.ghuu * vec(tr.Sigma) .+ tr.ghs2)
+    isempty(tr.sv) ? c2 : c2 .+ tr.ghx * ((I - tr.ghx[tr.sv, :]) \ c2[tr.sv])
 end
 sf_dim(tr::SecondOrderTransition) = 3 * size(tr.ghx, 1)
 
 "(y1, y2) from the unconditional distribution of the pruned system, then `burnin` periods of the pruned recursion."
 function _sf_initial_components(tr::SecondOrderTransition, d::SFDraws)
     N, ns, n, nx = d.N, length(tr.sv), size(tr.ghx, 1), size(tr.ghu, 2)
-    x1 = _sf_sym_root(tr.P0s) * draws_initial(d, ns)
+    x1 = _sf_start_root(tr.P0s) * draws_initial(d, ns)
     c2 = 0.5 .* (tr.ghxx * vec(tr.P0s) .+ tr.ghuu * vec(tr.Sigma) .+ tr.ghs2)
     m2s = ns > 0 ? (I - tr.ghx[tr.sv, :]) \ c2[tr.sv] : Float64[]
     x2 = repeat(m2s, 1, N)
@@ -398,6 +425,7 @@ function _sf_initial_components(tr::SecondOrderTransition, d::SFDraws)
 end
 function sf_initial(tr::SecondOrderTransition, d::SFDraws)
     y1, y2 = _sf_initial_components(tr, d)
+    tr.start === nothing || _sf_move_start!(y1, y2, tr.start, _sf_second_mean(tr))
     vcat(y1, y2, y1 .+ y2)
 end
 function sf_step(tr::SecondOrderTransition, X, U)
@@ -554,6 +582,7 @@ mutable struct NewsTransition{H} <: _SFTransition
     initial_scale::Float64       # standard deviations of the starting distribution, relative to the unconditional one (`sf_initial`)
     rules::Any                   # `_NewsRules` (obc_lean.jl): the solver's inputs from the totals before the news shocks
     lean::Vector{Any}            # `_LeanWork` of every worker
+    start::Union{Nothing,Vector{Float64}}   # filter_initial_state: the state of period 0 (deviations, all variables)
 end
 "`c + G v` for every column of `y` (y1 + y2), `x1` (first-order states) and `o` (P o(-1))."
 function _sf_map(mp::_SFMap, y, x1, o)
@@ -569,7 +598,7 @@ function _sf_map(mp::_SFMap, y, x1, o)
     end
     mul!(Q, mp.G, V, 1.0, 1.0)
 end
-function NewsTransition(h; burnin::Int=200, obc_burnin::Int=0, initial_scale::Real=1.0)
+function NewsTransition(h; burnin::Int=200, obc_burnin::Int=0, initial_scale::Real=1.0, start::Union{Nothing,Vector{Float64}}=nothing)
     P0 = isempty(h.sv) ? zeros(0, 0) : _obc_lyapunov(h.ghxs, h.SigS)
     mp = _SFMap(h)
     rules = _sf_lean_on() ? _lean_reduce(_news_rules(h, mp, P0)) : _NO_RULES
@@ -577,7 +606,7 @@ function NewsTransition(h; burnin::Int=200, obc_burnin::Int=0, initial_scale::Re
         info_once(h.ob.model, "ensemble and particle filter: this model runs with their general code, which is several times slower (the solution without the bound and the effects of past news " *
                               "shocks do not follow one rule; docs/RUNTIME_PERF.md)")
     NewsTransition{typeof(h)}(h, h.order == 2 ? 4 : 3, [h], (P0 .+ P0') ./ 2, burnin, obc_burnin, zeros(Int, 5), "", mp, Dict{Vector{Int},Any}(), Float64(initial_scale),
-                              rules, Any[])
+                              rules, Any[], start)
 end
 _sf_nx(tr::NewsTransition) = tr.h.nx
 sf_dim(tr::NewsTransition) = tr.blocks * tr.h.n
@@ -771,9 +800,10 @@ function sf_initial(tr::NewsTransition, d::SFDraws; threads::Int=1)
     root = _sf_sym_root(h.Sigma)
     if h.order == 1
         # first-order states from their unconditional distribution, one unconstrained period for the rest
-        x1 = _sf_sym_root(tr.P0s) * draws_initial(d, ns)
+        x1 = _sf_start_root(tr.P0s) * draws_initial(d, ns)
         y1 = h.ghx * x1 .+ h.ghu * (root * draws_burnin(d, 0, nx))
         y1 .*= tr.initial_scale
+        _sf_move_start!(y1, nothing, tr.start, nothing)
         X = vcat(y1, zeros(n, N), y1)
     else
         st = SecondOrderTransition(h.ghx, h.ghu, h.ghxx, h.ghxu, h.ghuu, 2 .* h.cst2, h.sv, h.Sigma, Int[], tr.P0s, tr.burnin)
@@ -783,6 +813,7 @@ function sf_initial(tr::NewsTransition, d::SFDraws; threads::Int=1)
             y1 .*= tr.initial_scale
             y2 .= m2 .+ tr.initial_scale^2 .* (y2 .- m2)
         end
+        tr.start === nothing || _sf_move_start!(y1, y2, tr.start, _start_mean(tr))
         X = vcat(y1, y2, zeros(n, N), y1 .+ y2)
     end
     for t in 0:tr.obc_burnin-1
@@ -818,9 +849,10 @@ struct OccbinTransition <: _SFTransition
     obc_burnin::Int
     initial_scale::Float64
     last_error::Base.RefValue{String}
+    start::Union{Nothing,Vector{Float64}}
 end
-OccbinTransition(ob::Occbin, sim::Dict{Symbol,Any}, P0::AbstractMatrix, Sigma, state_var; burnin::Int=0, initial_scale::Real=1.0) =
-    OccbinTransition(ob, sim, _sf_sym_root(P0[state_var, state_var]), Matrix{Float64}(Sigma), collect(Int, state_var), burnin, Float64(initial_scale), Ref(""))
+OccbinTransition(ob::Occbin, sim::Dict{Symbol,Any}, P0::AbstractMatrix, Sigma, state_var; burnin::Int=0, initial_scale::Real=1.0, start=nothing) =
+    OccbinTransition(ob, sim, _sf_start_root(P0[state_var, state_var]), Matrix{Float64}(Sigma), collect(Int, state_var), burnin, Float64(initial_scale), Ref(""), start)
 sf_dim(tr::OccbinTransition) = tr.ob.n
 sf_binding_count(tr::OccbinTransition) = tr.ob.k
 sf_obs_rows(tr::OccbinTransition, obs_decl) = collect(Int, obs_decl)
@@ -866,6 +898,7 @@ function sf_initial(tr::OccbinTransition, d::SFDraws; threads::Int=1)
     root = _sf_sym_root(tr.Sigma)          # the same initial ensemble as the news transition at order 1
     X = tr.ob.P[:, tr.sv] * (tr.root0 * draws_initial(d, length(tr.sv))) .+ tr.ob.Q * (root * draws_burnin(d, 0, tr.ob.n_exo))
     X .*= tr.initial_scale
+    _sf_move_start!(X, nothing, tr.start, nothing)
     for t in 0:tr.obc_burnin-1
         Xn, _, failed = sf_step(tr, X, root * draws_burnin(d, 1 + t, tr.ob.n_exo))
         any(failed) && _sf_replace_failed!(Xn, failed)

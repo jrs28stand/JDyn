@@ -147,6 +147,9 @@ end
 _sim_stationary(F) = isempty(F) || maximum(abs, eigvals(F)) < 1 - 1e-8
 const _SIM_NO_UNIT_ROOT = "the simulation filters start from the unconditional distribution, which does not exist with a unit root"
 
+"The state of period 0 that a filter_initial_state block sets (deviations from the steady state, declaration order; states that it does not name: zero), or `nothing`."
+_sim_start(m::Model, ys, params) = _has_initial_state_block(m) ? _fis_state(m, dr_ordering(m.lead_lag_incidence)[2], ys, params, false) : nothing
+
 "(transition, data in deviations (p x T), H, Sigma_e, steady state) of an OccBin estimation with a simulation filter at `theta`."
 function _sim_problem(est::Estimation, theta::AbstractVector)
     st = obc_settings(est)
@@ -169,13 +172,14 @@ function _sim_problem(est::Estimation, theta::AbstractVector)
         end
         _sim_stationary(h.ghxs) || throw(_SimReject(_SIM_NO_UNIT_ROOT))
         trans = NewsTransition(h; burnin=200, obc_burnin=s.filter == :enkf ? s.enkf.burnin : s.pf.burnin,
-                               initial_scale=s.filter == :enkf ? s.enkf.initial_scale : s.pf.initial_scale)
+                               initial_scale=s.filter == :enkf ? s.enkf.initial_scale : s.pf.initial_scale, start=_sim_start(est.model, h.ob.ys, h.ob.params))
         ob_t = h.ob
     else
         _sim_stationary(ob.P) || throw(_SimReject(_SIM_NO_UNIT_ROOT))
         o = est.options
         P0 = lyapunov_symm(ob.P, ob.Q * Q * ob.Q'; qz_criterium=o["qz_criterium"], complex_threshold=o["lyapunov_complex_threshold"])[1]
-        trans = OccbinTransition(ob, _occ_sim(occbin_options(est), "likelihood"), P0, Q, est.state_var; burnin=s.enkf.burnin, initial_scale=s.enkf.initial_scale)
+        trans = OccbinTransition(ob, _occ_sim(occbin_options(est), "likelihood"), P0, Q, est.state_var; burnin=s.enkf.burnin, initial_scale=s.enkf.initial_scale,
+                                  start=_sim_start(est.model, ob.ys, ob.params))
         ob_t = ob
     end
     trans, _occbin_observations(est, ob_t), Hm, Q, Vector{Float64}(ob_t.ys)
@@ -470,7 +474,7 @@ function _sim_smooth_problem(est::Estimation, theta::AbstractVector, Q, H)
     all(A -> all(isfinite, A), (ghx, ghu, ghxx, ghxu, ghuu, ghs2)) || throw(_SimReject("the decision rule contains NaN or Inf"))
     _sim_stationary(ghx[sv, :]) || throw(_SimReject(_SIM_NO_UNIT_ROOT))
     P0 = isempty(sv) ? zeros(0, 0) : _obc_lyapunov(ghx[sv, :], ghu[sv, :] * Q * ghu[sv, :]')
-    tr = SecondOrderTransition(ghx, ghu, ghxx, ghxu, ghuu, ghs2, sv, Matrix{Float64}(Q), 2 * length(ys) .+ est.obs_decl, (P0 .+ P0') ./ 2, 200)
+    tr = SecondOrderTransition(ghx, ghu, ghxx, ghxu, ghuu, ghs2, sv, Matrix{Float64}(Q), 2 * length(ys) .+ est.obs_decl, (P0 .+ P0') ./ 2, 200, _sim_start(m, ys, params))
     path = nothing
     if ext.shocks !== nothing                              # heteroskedastic_filter: the transition and the root of Q_t of every period
         path = by_period(Q, ext.shocks) do Qt

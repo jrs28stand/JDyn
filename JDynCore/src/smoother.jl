@@ -1357,8 +1357,9 @@ function _smooth_linear_body(m::Model, @nospecialize(data), @nospecialize(sol), 
     first_period = het && !skewed && !steps_itself ? heteroskedastic_first_period(Hs, Q, Qs, known_start ? nothing : compat) : nothing     # (known state: DsgeSmoother.m has Q(:,:,1))
     P1st, P0st = Pstar, P0_init
     guess = lik_init in (2, 5) && !known_start
+    block = sort(union(sol.state_var, collect(Int, mf)))                      # the variables of the likelihood's filter
     if first_period !== nothing
-        P1st = copy(Pstar); P1st[1:n, 1:n] = add_first_period(Pstar[1:n, 1:n], first_period, Hs, Q, guess)
+        P1st = copy(Pstar); P1st[1:n, 1:n] = add_first_period(Pstar[1:n, 1:n], first_period, Hs, Q, guess, block)
         P0_init === nothing && (P0st = Pstar)
     end
     out = skewed ? _smooth_skewed(m, opts, est, theta, sol, G, Hs, Matrix{Float64}(Q), Matrix{Float64}(Hme), Yd, mf, params, loglinear, lik_init, qz) : nothing
@@ -1408,7 +1409,7 @@ function _smooth_linear_body(m::Model, @nospecialize(data), @nospecialize(sol), 
         P0u = P0_init === nothing ? nothing : (expanded ? _blkdiag(P0_init, Hme) : P0_init)
         P1st = Pstar
         if first_period !== nothing
-            P1st = copy(Pstar); P1st[1:n, 1:n] = add_first_period(Pstar[1:n, 1:n], first_period, Hs, Q, guess)
+            P1st = copy(Pstar); P1st[1:n, 1:n] = add_first_period(Pstar[1:n, 1:n], first_period, Hs, Q, guess, block)
             P0u === nothing && (P0u = Pstar)
         end
         out = _smoother_multivariate_dr(m, ST, Zx, R1, Qx, Hd, Pinf, P1st, Yd, di, nk, ktol, dtol, want_V, want_PK, compat, ap, az; want_decomp, P0=P0u, core=_smoother_univariate)

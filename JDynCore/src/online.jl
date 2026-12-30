@@ -158,7 +158,7 @@ function _online_kitagawa(w::Vector{Float64}, noise::Float64)
     kitagawa(w, noise)
 end
 
-"`options_.particle.initialization`: the variance of the initial states (their mean is the steady state at every order)."
+"`options_.particle.initialization`: the variance of the initial states (their mean is the steady state at every order, or the state of a filter_initial_state block)."
 function _online_initial_variance(s::OnlineSolver, om::OnlineModel, po::ParticleOptions, r)
     rf, o = om.rf, s.est.options
     n = length(s.mf0)
@@ -210,6 +210,10 @@ function _online(est::Estimation, opts, r, verbose::Bool)
     npar, T, q = est.n, size(Y, 2), size(om0.rf.Q, 1)
     S = _online_chol(_online_initial_variance(s, om0, po, r), "the variance of the initial states")
     X = _omul(S, randn(r, size(S, 2), N)) .+ om0.rf.state_variables_steady_state
+    if _has_initial_state_block(est.model)                                 # filter_initial_state: the mean of the initial distribution
+        a0 = _fis_state(est.model, dr_ordering(est.model.lead_lag_incidence)[2], Vector{Float64}(vec(om0.dr["ys"])), om0.params, false)[s.order_var[s.k2[s.mf0]]]
+        all(iszero, a0) || dynare_bug("initial-state-block-ignored", _est_flag(get(o, "replicate_dynare_bugs", false)) || _model_replicate_bugs(est.model)) || (X .+= a0)
+    end
     Xp = pruning && order == 2 ? copy(X) : nothing
     # the parameter particles
     xparam = Matrix{Float64}(undef, npar, N)

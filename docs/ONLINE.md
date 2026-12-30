@@ -35,7 +35,7 @@ estimation(..., posterior_sampling_method='online', posterior_sampler_options=('
 | `second_resampling` | false | resample again after weighing |
 
 Also honoured: `order` (1, 2, 3), `options_.particle.pruning`, `nonlinear_filter_initialization` (1, 2 and 3), `resampling_threshold` (only with `replicate_dynare_bugs`), `prior_trunc`, `prefilter` at order 1, and the
-three extensions of `docs/NONLINEAR_FILTERS.md`. `filter_algorithm` is ignored, as in Dynare: the sampler has its own filter. There is no mode search and `mh_replic` is 0; a `mode_file`
+three extensions of `docs/NONLINEAR_FILTERS.md`. A `filter_initial_state` block sets the mean of the initial states (Dynare ignores it: bug `initial-state-block-ignored`). `filter_algorithm` is ignored, as in Dynare: the sampler has its own filter. There is no mode search and `mh_replic` is 0; a `mode_file`
 gives the starting values. The classical smoother and forecast run at the posterior mean (order 1). The files are `<dname>/online/parameters_particles-<t>.mat` and
 `parameters_particles_final.mat`; with figures on, the trajectories of the parameters are drawn.
 

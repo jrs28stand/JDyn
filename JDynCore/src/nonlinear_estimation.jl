@@ -360,6 +360,10 @@ function _nl_reduced_form(est::Estimation, theta::AbstractVector, Q::Matrix{Floa
     mf0, k2 = nl.mf0, nl.k2
     ghx, ghu = rf.ghx, rf.ghu
     rf.StateVectorMean = rf.constant[mf0]
+    if _has_initial_state_block(m)
+        a0 = _fis_state(m, dr_ordering(m.lead_lag_incidence)[2], ys, params, false)[nl.order_var[k2[mf0]]]
+        dynare_bug("initial-state-block-ignored", po.replicate_dynare_bugs) || set_initial_state!(rf, a0)
+    end
     if po.initialization == 1
         # kalman_transition_matrix(dr, restrict_var_list, restrict_columns); lyapunov_symm
         A = zeros(length(k2), length(k2))
@@ -380,6 +384,17 @@ function _nl_reduced_form(est::Estimation, theta::AbstractVector, Q::Matrix{Floa
     (all(isfinite, V) && (_ispd(V) || (semidefinite_root(V) !== nothing &&
                                        !dynare_bug("nonlinear-singular-initial-covariance", po.replicate_dynare_bugs)))) ||
         throw(_NLReject(201, 0.1, "the initial state covariance matrix is not positive definite (info 201)"))
+    rf
+end
+
+"""
+The state of period 0 that a filter_initial_state block sets, `a0` in deviations from the steady state (states that the block does not name: zero): the mean of the initial
+distribution in the filters of order 2 and higher. It is that value itself, without the second-order constant that Dynare's filters add to the steady state when there is no
+block; the covariance matrix stays that of `nonlinear_filter_initialization`. (To add the deviation to the second-order mean instead: `rf.constant[rf.mf0] .+ a0`.)
+"""
+function set_initial_state!(rf::NLReducedForm, a0::Vector{Float64})
+    rf.initial_state = a0
+    rf.StateVectorMean = rf.state_variables_steady_state .+ a0
     rf
 end
 

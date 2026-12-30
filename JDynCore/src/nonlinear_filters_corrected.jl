@@ -402,7 +402,7 @@ end
 """
 The initial particles N(StateVectorMean, S0 S0') and, with `pruning`, their pruned first-order part (levels): the Gaussian
 deviation around the steady state (the constant `StateVectorMean - steady state` is the second-order part). Dynare 7.2 sets it to
-the whole state (`particle-pruned-initial-state`). At order 3 the components of the pruned state add up to the state: the first-order part, the
+the whole state (`particle-pruned-initial-state`). The deviation of a stated initial state (filter_initial_state) belongs to the first-order part. At order 3 the components of the pruned state add up to the state: the first-order part, the
 constant, and zero; Dynare starts all three at the whole state, that is at three times the deviation.
 """
 function initial_particles(rf::NLReducedForm, S0::Matrix{Float64}, N::Int, stream::ParticleStream, pruning::Bool, replicate::Bool)
@@ -412,8 +412,9 @@ function initial_particles(rf::NLReducedForm, S0::Matrix{Float64}, N::Int, strea
     ss = rf.state_variables_steady_state
     (rf.order == 3 || rf.StateVectorMean != ss) && dynare_bug("particle-pruned-initial-state", replicate) &&
         return X, rf.order == 3 ? repeat(X, 3) : copy(X)
-    first = dev .+ ss
-    X, rf.order == 3 ? vcat(first, repeat(rf.StateVectorMean, 1, N), repeat(ss, 1, N)) : first
+    a0 = something(rf.initial_state, zero(ss))
+    first = dev .+ (ss .+ a0)
+    X, rf.order == 3 ? vcat(first, repeat(rf.StateVectorMean .- a0, 1, N), repeat(ss, 1, N)) : first
 end
 
 "The factor of the initial covariance: `chol` in Dynare 7.2, which stops if it is singular; it may be singular here."

@@ -9,10 +9,10 @@
 #   * `smooth` (calib_smoother, estimation(smoother)) runs the OccBin smoother (occbin.DSGE_smoother) or the inversion
 #     filter (`smoother_inversion_filter`); the linear smoother is kept in `res.occbin.linear_*`.
 
-const _FIS_OCCBIN = "the filter_initial_state block is not supported with obc_filter = 'enkf' or 'particle', which start from the unconditional distribution (it would have no " *
-    "effect). OccBin's piecewise Kalman filter, its particle filter and the inversion filter take it."
+const _FIS_BURNIN = "the filter_initial_state block and obc_enkf_burnin / obc_pf_burnin exclude each other: the periods with the bound before the sample would move the members away from " *
+    "the state that the block sets. Leave one of them out."
 "Whether the .mod file has a filter_initial_state block."
-_has_initial_state_block(m::Model) = !isempty(_statements_of(m, "filter_initial_state"))
+_has_initial_state_block(m::Model) = get!(() -> !isempty(_statements_of(m, "filter_initial_state")), m.cache, :has_filter_initial_state)::Bool
 
 "Options of the estimation statement and Dynare checks for an OccBin model (called by the Estimation constructor)."
 function _setup_occbin!(est::Estimation, overrides; obc=NamedTuple(), sim=Dict{String,Any}())
@@ -64,11 +64,9 @@ function _setup_occbin!(est::Estimation, overrides; obc=NamedTuple(), sim=Dict{S
                              "(diagnostics.nograph = false). JDyn keeps what the filter did in each period in occbin_filter(est, theta).particles")
         end
     end
-    st.sim !== nothing && _has_initial_state_block(m) && throw(EstimationError(_FIS_OCCBIN))
+    st.sim !== nothing && _has_initial_state_block(m) && (st.sim.filter == :enkf ? st.sim.enkf.burnin : st.sim.pf.burnin) > 0 && throw(EstimationError(_FIS_BURNIN))
     o["loglinear"] && throw(EstimationError("loglinear is not available with OccBin (the piecewise-linear solution is in levels)"))
     o["lik_init"] == 3 && throw(EstimationError("the diffuse filter (lik_init=3, diffuse_filter, kalman_algo 3/4) is not implemented with OccBin"))
-    o["lik_init"] in (4, 5) && !ivf && st.sim === nothing &&
-        throw(EstimationError("lik_init = $(o["lik_init"]) is not supported with OccBin's piecewise Kalman filter and smoother: use lik_init = 1 or 2"))
     # initial_estimation_checks.m
     o["prefilter"] != 0 && throw(EstimationError("initial_estimation_checks: OccBin is incompatible with the prefilter option due to the sample " *
                                                  "mean generally not corresponding to the steady state with an occasionally binding constraint."))
@@ -253,11 +251,26 @@ function _ivf_variances(est::Estimation, Q, err)
     heteroskedastic_densities(Q, Qv, rep, names, Int(est.options["presample"]), observed)
 end
 
-"Initial prediction and covariance of the PKF (dsge_likelihood.m, lik_init 1 and 2)."
+"""
+Initial prediction and covariance of the PKF (dsge_likelihood.m, lik_init 1, 2, 4 and 5). With first_period_occbin_update = 1 the filter takes this covariance matrix for that of
+the state of period 0, in Dynare too, also where it is that of the first prediction (lik_init = 4).
+"""
 function _pkf_initial_state(est::Estimation, ctx::_PKFContext; lik_init::Integer=est.options["lik_init"])
     o, oc = est.options, ctx.o
+    lyap(T, R, Q) = lyapunov_symm(T, R * Q * R'; qz_criterium=o["qz_criterium"], complex_threshold=o["lyapunov_complex_threshold"])[1]
     P = if lik_init == 1
-        lyapunov_symm(ctx.T0, ctx.R0 * ctx.Q * ctx.R0'; qz_criterium=o["qz_criterium"], complex_threshold=o["lyapunov_complex_threshold"])[1]
+        lyap(ctx.T0, ctx.R0, ctx.Q)
+    elseif lik_init == 4
+        try
+            _kalman_steady_state(ctx.T0, ctx.R0, ctx.Q, ctx.obs, ctx.H)
+        catch e
+            e isa InterruptException && rethrow()
+            println(e isa ErrorException ? e.msg : sprint(showerror, e))
+            println("dsge_likelihood:: I am not able to solve the Riccati equation, so I switch to lik_init=1!")
+            lyap(ctx.T0, ctx.R0, ctx.Q)
+        end
+    elseif lik_init == 5
+        _lik_init5_pstar(ctx.T0, ctx.R0, ctx.Q, o["Harvey_scale_factor"], lyap; replicate_dynare_bugs=_pkf_replicate(est))
     else
         Ph = o["Harvey_scale_factor"] * Matrix{Float64}(I, ctx.mm, ctx.mm)
         (Int(oc["likelihood.first_period_occbin_update"]) != 1 && o["Harvey_scale_factor"] == 0) &&
@@ -269,16 +282,13 @@ end
 
 """
 The state of period 0 that a filter_initial_state block sets, in deviations from the steady state `ys` in declaration order; `nothing` without a block, or where it sets the
-steady state. Dynare's inversion filter ignores the block (IVF_core.m starts at the steady state): `inversion` says so once, and with `replicate_dynare_bugs` JDyn ignores it too.
+steady state. `inversion`: for the inversion filter, where Dynare ignores the block (IVF_core.m starts at the steady state; `initial-state-block-ignored`).
 """
 function _occbin_initial_state(m::Model, ys, params; inversion::Bool=false, replicate::Bool=false)
     _has_initial_state_block(m) || return nothing
     a = _fis_state(m, dr_ordering(m.lead_lag_incidence)[2], ys, params, false)
     (a === nothing || all(iszero, a)) && return nothing
-    inversion || return a
-    warn_once(m, "filter_initial_state with OccBin's inversion filter: Dynare 7.2 ignores the block and starts at the steady state. " *
-                 (replicate ? "It is ignored here too (replicate_dynare_bugs)." : "Here the filter starts at the state that the block sets (docs/OCCBIN_ESTIMATION.md)."))
-    replicate ? nothing : a
+    inversion && dynare_bug("initial-state-block-ignored", replicate) ? nothing : a
 end
 
 """
@@ -295,7 +305,7 @@ function _pkf_start(ctx::_PKFContext, a0::Vector{Float64}, P::Matrix{Float64}, l
     a = next(a0)
     updates = Int(ctx.o["likelihood.first_period_occbin_update"]) == 1
     (updates && (any(!iszero, a0 .- a) || (lik_init == 2 && harvey == 0))) || return a, P, nothing
-    if lik_init == 1
+    if lik_init != 2
         any(!iszero, next(a0 .- a)) && dynare_bug("occbin-initial-state-moved-twice", replicate) && return a, P, nothing
         return a, P, (a0, P)
     end
@@ -546,7 +556,6 @@ function _occbin_smooth(m::Model, @nospecialize(data), kw::Dict{String,Any})
             throw(SmootherError("obc_filter='particle' has no smoother: obc_filter_result(est).filtered holds the filtered means; for smoothed values use obc_filter='enkf'"))
         any(!iszero, lin.TrendCoeffs) && throw(SmootherError("observation_trends are not implemented for the OccBin smoother"))
         th = lin.theta === nothing ? est.x0 : lin.theta
-        _has_initial_state_block(m) && throw(SmootherError(_FIS_OCCBIN))
         sm = _sim_occbin_smoother(est, th, m)
     elseif Bool(oc["smoother.inversion_filter"])
         err = _ivf_mapped_shocks(m, oc, lin.Sigma_e, m.endo_names[obs])
@@ -605,6 +614,23 @@ function _occbin_smooth(m::Model, @nospecialize(data), kw::Dict{String,Any})
             nd = ndims(A) - 2                                     # the variables are in the dimensions nd and nd + 1
             for j in findall(!, keep); selectdim(A, nd, j) .= 0.0; selectdim(A, nd + 1, j) .= 0.0; end
         end
+    end
+    if redux && !sm.inversion_filter && !isempty(sm.order_var) && sm.TT !== nothing && sm.error_flag == 0
+        # DsgeSmoother.m, "reconstruct updated variables": those that only the lagged state determines are filled from period d + 2 on (d diffuse periods, 0 without), and in
+        # the diffuse periods the other ones lack the updated shocks, which are not computed there
+        ov, d = sm.order_var, lin.diffuse_periods
+        _, _, cnt = dr_ordering(m.lead_lag_incidence)
+        rest = ov[sort(union(invperm(ov)[collect(Int, obs)], cnt.nstatic+1:cnt.nstatic+cnt.npred+cnt.nboth))]
+        static = setdiff(ov, rest)
+        dynares = copy(sm.updated)
+        for t in 1:min(d + 1, T)
+            Tr, Ts = sm.TT[t][rest, rest], sm.TT[t][static, rest]
+            C = Ts * _octave_pinv(Tr)
+            lagged = vec(any(abs.(C * Tr .- Ts) .> 1e-12; dims=2))
+            dynares[t, static[lagged]] .= 0.0
+            t <= d && (dynares[t, static[.!lagged]] = C[.!lagged, :] * sm.updated[t, rest])
+        end
+        dynares != sm.updated && dynare_bug("redux-occbin-updated-first-period", _flag(get(lo, "replicate_dynare_bugs", false))) && (sm.updated = dynares)
     end
     if want_V && sm.V !== nothing
         # the uncertainty of the OccBin smoother's last backward pass, in decision-rule order; with smoother_redux that of the restricted
