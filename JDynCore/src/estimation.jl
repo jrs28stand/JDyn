@@ -1819,10 +1819,12 @@ function _dsge_likelihood_body(est::Estimation, theta::AbstractVector; bounds=(e
     o["conditional_likelihood"] && return _conditional_likelihood(est, theta, T, R, Q, Hm, z, Y, with_lik, reject)
     oct = octave_exact()
     QQ = oct ? omtimes(omtimes(R, Q), R; tb=true) : R * Q * R'
-    # heteroskedastic_filter (src/heteroskedastic.jl): the path of R Q_t R'; the initial covariance and the diffuse setup use the constant QQ
+    # heteroskedastic_filter (src/heteroskedastic.jl): the path of R Q_t R'; the initial covariance and the diffuse setup use the constant QQ;
+    # `first_period`: what the first prediction then lacks
     het = _est_flag(o["heteroskedastic_filter"])
     Qvec = het ? heteroskedastic_qvec(Q, heteroskedastic_arrays(est.model, est.nobs, _first_period(o); first_date=get(o, "first_date", nothing))...) : nothing
     QQf = het ? heteroskedastic_rqr(R, Qvec) : QQ
+    first_period = het ? heteroskedastic_first_period(R, Q, Qvec, _model_replicate_bugs(est.model)) : nothing
     a = zeros(mm)
     # filter_initial_state (set_Kalman_starting_values.m): the prescribed period-0 state a0 enters the likelihood as the first prediction T a0
     a0 = get!(() -> !isempty(_statements_of(est.model, "filter_initial_state")), est.model.cache, :has_filter_initial_state)::Bool ?
@@ -1903,6 +1905,7 @@ function _dsge_likelihood_body(est::Estimation, theta::AbstractVector; bounds=(e
     else
         algo = algo == 0 ? 3 : algo
         Pstar, Pinf = compute_Pinf_Pstar(z, T, R, Q, o["qz_criterium"], est.restrict_columns)
+        first_period === nothing || (Pstar = Pstar .+ first_period)
         singular = false
         P = Pstar
         if algo == 3
@@ -1931,6 +1934,7 @@ function _dsge_likelihood_body(est::Estimation, theta::AbstractVector; bounds=(e
         dp = length(dlik)
     end
     all(isfinite, P) || return reject(50, 0.1, "initial state covariance is not finite")
+    first_period === nothing || o["lik_init"] == 3 || (P = P .+ first_period)            # (lik_init = 3: before the diffuse periods)
     di = di_all === nothing ? nothing : di_all[dp+1:end]
     nmm = max(est.no_more_missing - dp, 1)
     Ys = Y[:, dp+1:end]

@@ -124,3 +124,17 @@ function heteroskedastic_rqr(R::AbstractMatrix, Qv::AbstractArray{<:Real,3})
     end
     out
 end
+
+"""
+The term `R (Q_1 - Q) R'` that the covariance of the first prediction lacks when `heteroskedastic_shocks` changes a variance in the first period of the sample
+(`heteroskedastic-first-period`): the initial covariance of every `lik_init` is made with the ordinary variances `Q`, and Dynare's filters read the changed ones from the
+second period on. `nothing` where the first period has the ordinary variances, or with `replicate` (`replicate = nothing`: a place where Dynare is right). The uncertainty about
+the state of period 0 has nothing to do with it.
+"""
+function heteroskedastic_first_period(R::AbstractMatrix, Q::AbstractMatrix, Qvec::AbstractArray{<:Real,3}, replicate::Union{Bool,Nothing})
+    D = Matrix{Float64}(Qvec[:, :, 1]) .- Q
+    all(iszero, D) && return nothing
+    replicate === nothing || !dynare_bug("heteroskedastic-first-period", replicate) || return nothing
+    V = R * D * R'
+    (V .+ V') ./ 2
+end
