@@ -104,10 +104,14 @@ bit for bit; the condition is that an evaluation of the likelihood leaves nothin
 default arithmetic (Octave mode replays Dynare, which runs the chains one after the other). The environment variable `JDYN_PARALLEL=0` keeps
 the chains in one thread.
 """
-function _chain_threads(est::Estimation, nblocks::Int, replic::Int)
+function _chain_threads(est::Estimation, nblocks::Int, replic::Int; say::Bool=false)
     (nblocks < 2 || replic < 1 || octave_exact() || get(ENV, "JDYN_PARALLEL", "1") == "0") && return 1
     Threads.nthreads() < 2 && nblocks * replic < 20_000 && return 1
-    isempty(parallel_objections(est)) || return 1
+    why = parallel_objections(est)
+    if !isempty(why)
+        say && Threads.nthreads() > 1 && @info "The $nblocks chains run one after the other, because the likelihood keeps something between evaluations, and chains side by side would give other draws: $(join(why, "; "))."
+        return 1
+    end
     if Threads.nthreads() < 2
         Sys.CPU_THREADS > 1 &&
             @info "The $nblocks chains run one after the other, because Julia was started with one thread. Started with `julia -t auto` (or JULIA_NUM_THREADS=auto) they run side by side, with the same draws."
@@ -560,7 +564,7 @@ function _sample_mcmc(est::Estimation; method=nothing, replic=nothing, nblocks=n
             snapshot_states === nothing || push!(snapshot_states[j], seeds_of(r))
         end
     end
-    threads = _chain_threads(est, nblocks, replic)
+    threads = _chain_threads(est, nblocks, replic; say=true)
     if threads > 1
         states_of(e) = istates === nothing || e === est ? istates : InitStates(e, (mlb, mub), (slb, sub); fast_rejection=istates.fast_rejection, replicate_bugs=istates.replicate_bugs,
                                                                                rotated_draws=istates.rotated_draws)

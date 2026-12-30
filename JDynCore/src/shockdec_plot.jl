@@ -427,7 +427,7 @@ function shock_decomposition_plot_data(ws, vars::Vector{String}; icd::Bool=false
     names = isempty(vars) ? [v for v in orig_endo_names(m) if v in rows] : unique(vars)
     iv = [findfirst(==(v), rows) for v in names]
     any(isnothing, iv) && _psd_stop("variable $(names[findfirst(isnothing, iv)]) is not in the decomposition")
-    iv = Int.(iv)
+    iv, asked = Int.(iv), names
 
     title = ""
     z = _psd_stored(src, realtime, vintage)
@@ -511,13 +511,15 @@ function shock_decomposition_plot_data(ws, vars::Vector{String}; icd::Bool=false
         start = (start[1], start[2] + 3)
         s = 4 .* s
     elseif type == "aoa"
+        unasked = false
         start[1] == 4 || _psd_stop("type=aoa needs quarterly dates")
         sub, year = _q_sub(start[2], 4), _q_year(start[2], 4)
         t0 = sub == 1 ? 1 : 4 - sub + 2
         full = sub == 1 ? year : year + 1
         if realtime == 0
             t0 += 3
-            d0 === nothing && (d0 = (4, start[2] + t0))
+            unasked = d0 === nothing
+            unasked && (d0 = (4, start[2] + t0))                 # Dynare: the first quarter of the second full year
         end
         if entries !== nothing
             if realtime == 0
@@ -546,6 +548,10 @@ function shock_decomposition_plot_data(ws, vars::Vector{String}; icd::Bool=false
         end
         yr(d) = d === nothing ? nothing : (1, d[1] == 1 ? d[2] : _q_year(d[2], d[1]))
         d0, d1 = yr(d0), yr(d1)
+        # levels have a value in the first full year too; growth rates need the year before
+        levels = entries === nothing || all(v -> _q2a_entry(entries, v).plot == 2, asked)
+        k = full - start[2] + 1
+        unasked && levels && 1 <= k <= size(z, 3) && all(isfinite, view(z, :, :, k)) && !dynare_bug("aoa-decomposition-first-year-dropped", replicate) && (d0 = (1, full))
     end
     flip && ((z, s) = (-z, -s))
     isempty(groups) || (title *= " group $groups")
@@ -682,7 +688,9 @@ function _write_decomposition_xlsx(ws, D, fig_name, steadystate::Bool, screen::B
     mkpath(dir)
     # WriteShockDecomp2Excel.m gives the file of an initial-condition decomposition the name of the shock decomposition's
     kind = D.icd && !dynare_bug("initval-decomposition-file-names", _model_replicate_bugs(m)) ? "_initval_decomposition" : "_shock_decomposition"
-    path = joinpath(dir, "$(m.name)$kind$stem.xlsx")
+    # Dynare's figures have the type in their names, its spreadsheets do not: those of qoq, yoy and aoa overwrite the first one
+    mode = isempty(D.type) || dynare_bug("decomposition-spreadsheet-names", _model_replicate_bugs(m)) ? "" : "_" * D.type
+    path = joinpath(dir, "$(m.name)$kind$mode$stem.xlsx")
     write_xlsx(path, sheets)
     push!(get!(ws.state, :spreadsheets, String[]), path)
     path

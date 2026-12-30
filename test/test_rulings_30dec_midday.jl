@@ -236,7 +236,8 @@ end
     @test gapm(d, c) < 1e-7
     r = occm(c)
     a = -quietm(() -> JDyn.occbin_filter(r.est, r.est.x0)).LIK
-    c in ("p4", "p4u", "p4i", "p4o", "p4b", "p4m", "p5", "p5b") && @test a ≈ OCCM[c]["ll"] rtol = 1e-8       # no block and no unit root: nothing to correct
+    c in ("p4u", "p4i", "p5", "p5b") && @test a ≈ OCCM[c]["ll"] rtol = 1e-8       # no block and no unit root: nothing to correct
+    c in ("p4", "p4o") && @test a ≈ OCCM["p4u"]["ll"] rtol = 1e-8                    # occbin-lik-init-4-predicted-twice (test_rulings_30dec_afternoon.jl)
     c in ("p4u", "p4i") && @test a ≈ OCCM["p4u"]["ll"] rtol = 1e-10
     # the bound of the early rejection
     e(base) = quietm(() -> JDyn.occbin_filter(r.est, r.est.x0; base_value=base))

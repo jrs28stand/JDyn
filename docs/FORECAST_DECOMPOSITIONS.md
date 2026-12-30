@@ -33,6 +33,10 @@ is the forecast from the last smoothed state, and each component is the effect t
 
 Rows without data at the end of the file give the same numbers, but the setting is safer: Excel sheets lose such rows ([below](#rows-without-numbers-in-excel-and-csv-files)).
 
+**Annual figures (`plot_shock_decomposition(type = aoa)`).** Levels (`q2a.plot = 2`, and variables that are annual in the model already) start with the first full year of the sample; Dynare
+leaves it out (bug `aoa-decomposition-first-year-dropped`). Growth rates start a year later, as in Dynare. `plot_init_date` sets another start. The spreadsheets of `write_xls` have the type in
+their names, for example `<model>_shock_decomposition_aoa.xlsx`; Dynare's overwrite each other (bug `decomposition-spreadsheet-names`).
+
 ## Dynare's `forecast_type`
 
 ```matlab

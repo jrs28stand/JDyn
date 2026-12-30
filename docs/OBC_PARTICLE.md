@@ -47,7 +47,7 @@ Keywords take precedence over `occbin=Dict(...)` entries, which take precedence 
 
 Missing data are `NaN`: only observed rows are used, and an empty period adds nothing to the likelihood.
 
-`filter_initial_state`: the particles start around the state that the block sets (around the steady state for states that it does not name), with the spread of the unconditional
+`filter_initial_state`: the particles start around the state that the block sets (states that it does not name keep the mean that they have without it), with the spread of the unconditional
 distribution. At order 2 the mean is the stated value itself, without the second-order adjustment. Not with `burnin`.
 
 `heteroskedastic_filter`: each period's shocks have the variances that `heteroskedastic_shocks` sets, also in the search, the start and the look-ahead. The decision rules and the

@@ -147,8 +147,12 @@ end
 _sim_stationary(F) = isempty(F) || maximum(abs, eigvals(F)) < 1 - 1e-8
 const _SIM_NO_UNIT_ROOT = "the simulation filters start from the unconditional distribution, which does not exist with a unit root"
 
-"The state of period 0 that a filter_initial_state block sets (deviations from the steady state, declaration order; states that it does not name: zero), or `nothing`."
-_sim_start(m::Model, ys, params) = _has_initial_state_block(m) ? _fis_state(m, dr_ordering(m.lead_lag_incidence)[2], ys, params, false) : nothing
+"The state of period 0 that a filter_initial_state block sets, or `nothing`."
+function _sim_start(m::Model, ys, params)
+    _has_initial_state_block(m) || return nothing
+    sv = dr_ordering(m.lead_lag_incidence)[2]
+    _StatedStart(_fis_state(m, sv, ys, params, false), _fis_named(m, sv))
+end
 
 "(transition, data in deviations (p x T), H, Sigma_e, steady state) of an OccBin estimation with a simulation filter at `theta`."
 function _sim_problem(est::Estimation, theta::AbstractVector)

@@ -1264,7 +1264,7 @@ adds in the next period (order 2). `m`: `_start_mean`.
 """
 function _start_moved(tr::NewsTransition, gap::Int, m::Vector{Float64})
     h, two = tr.h, tr.h.order == 2
-    a1, a2 = copy(tr.start::Vector{Float64}), zeros(tr.h.n)
+    a1, a2 = copy(tr.start.dev), m .* .!tr.start.named
     bend(a) = two ? 0.5 .* (h.ghxx * vec(a[h.sv] * a[h.sv]')) : zeros(h.n)
     for _ in 1:gap
         two && (a2 = m .+ h.ghx * (a2 .- m)[h.sv] .+ bend(a1))

@@ -45,6 +45,44 @@ else
             b = go()
             @test a.draws == b.draws && a.log_posterior == b.log_posterior && size(a.draws, 3) == ei.n > 1
         end
+        # what a likelihood keeps between evaluations: side by side only where the draws are the same, else in turn, with the reason
+        small(; extra="", bound=false, head="") = build(head * """
+            var x q y1 y2 junk$(bound ? " r" : ""); varexo e u; varobs y1 y2; parameters a c; a=0.5; c=0.2;
+            model; q=0.6*q(-1)+e; x=0.8*x(-1)+u+a*q(-1)+c*(exp(x(-1)/10)-1); y1=x+q; y2=x-0.4*q; junk=0.9*junk(+1); $(bound ? "[name='r',relax='B'] r=x; [name='r',bind='B'] r=-1;" : "") end;
+            $(bound ? "occbin_constraints; name 'B'; bind x<-1; relax x>-1; end;" : "")
+            initval; x=0.1; q=0.1; y1=0.1; y2=0.1; junk=0; end;
+            shocks; var e; stderr 0.8; var u; stderr 1; var y1; stderr 0.5; var y2; stderr 0.4; end;
+            estimated_params; a, 0.5, normal_pdf, 0.5, 0.1; c, 0.2, normal_pdf, 0.2, 0.05; end;
+            """ * extra)
+        esti(m; data=D, kw...) = with_logger(() -> redirect_stdout(() -> JDyn.Estimation(m; data=data, order=1, mode_compute=0, mh_replic=0, kw...), devnull), NullLogger())
+        gaps = (Z = copy(D); Z[3, 1] = NaN; Z[6, :] .= NaN; Z)
+        het = "heteroskedastic_shocks; var e; periods 1, 6:7; scales 2, 0.3; end;\n"
+        fis = "filter_initial_state; q(0)=1; x(0)=-1; end;\n"
+        function both(e; replic=40, method="random_walk_metropolis_hastings")
+            go() = (l = Test.TestLogger(); r = with_logger(() -> redirect_stdout(() -> JDyn.sample_mcmc(e; method=method, replic=replic, nblocks=3, cov=Matrix(1e-3I, e.n, e.n), seed=5), devnull), l);
+                    (r, [x.message for x in l.logs if occursin("chains run one after the other", string(x.message))]))
+            (a, _), (b, said) = withenv(go, "JDYN_PARALLEL" => "0"), go()
+            @test a.draws == b.draws && a.log_posterior == b.log_posterior && length(unique(a.draws[1, :, 1])) > 1
+            said
+        end
+        for (m, kw) in ((small(), (;)), (small(), (lik_init=4,)), (small(), (data=gaps,)), (small(extra=het), (heteroskedastic_filter=true,)), (small(extra=fis), (;)), (small(), (kalman_algo=2,)),
+                        (small(), (diffuse_filter=true,)), (small(), (endogenous_prior=true,)), (small(), (lik_init=2,)), (small(), (use_univariate_filters_if_singularity_is_detected=1,)))
+            e = esti(m; kw...)
+            @test PCJ._chain_threads(e, 3, 40) == 2 && isempty(both(e))
+        end
+        for (e, why) in ((esti(small(); lyapunov="fixed_point"), "fixed_point"), (esti(small(bound=true)), "OccBin"),
+                         (esti(small(); order=2, filter_algorithm="sis", number_of_particles=200, nonlinear_filter_initialization=2), "nonlinear filters"),
+                         (esti(small(); order=2, filter_algorithm="gf"), "nonlinear filters"))
+            @test PCJ._chain_threads(e, 3, 40) == 1
+            said = both(e; replic=8)
+            @test length(said) == 1 && occursin(why, only(said))
+        end
+        dis = build("""
+            var p y r; varexo e; varobs p; parameters k; k=0.3; model(linear); p=0.9*p(+1)+k*y+e; y=y(+1)-r+p(+1); end; shocks; var e; stderr 1; end;
+            planner_objective p^2+0.5*y^2; discretionary_policy(instruments=(r), planner_discount=0.99, nograph, noprint, irf=0);
+            estimated_params; k, 0.3, normal_pdf, 0.3, 0.05; end;
+            """)
+        @test any(contains("discretionary_policy"), PCJ.model_parallel_objections(dis))
         # a chain that fails: the others stop, and the error names the chain and the reason (JDyn has threads, no worker processes, so that nothing can be waited for that is gone)
         make(e) = (e, x -> 0.0)
         for (bad, why) in ((() -> error("no solution here"), "no solution here"), (() -> throw(OutOfMemoryError()), "OutOfMemoryError"))

@@ -252,17 +252,19 @@ function _ivf_variances(est::Estimation, Q, err)
 end
 
 """
-Initial prediction and covariance of the PKF (dsge_likelihood.m, lik_init 1, 2, 4 and 5). With first_period_occbin_update = 1 the filter takes this covariance matrix for that of
-the state of period 0, in Dynare too, also where it is that of the first prediction (lik_init = 4).
+Initial prediction and covariance of the PKF (dsge_likelihood.m, lik_init 1, 2, 4 and 5). `fixed`: becomes true where the covariance matrix is the fixed point of the filter
+(lik_init = 4), that is the one of the prediction for period 1 (`_pkf_fixed_start`).
 """
-function _pkf_initial_state(est::Estimation, ctx::_PKFContext; lik_init::Integer=est.options["lik_init"])
+function _pkf_initial_state(est::Estimation, ctx::_PKFContext; lik_init::Integer=est.options["lik_init"], fixed=Ref(false))
     o, oc = est.options, ctx.o
     lyap(T, R, Q) = lyapunov_symm(T, R * Q * R'; qz_criterium=o["qz_criterium"], complex_threshold=o["lyapunov_complex_threshold"])[1]
     P = if lik_init == 1
         lyap(ctx.T0, ctx.R0, ctx.Q)
     elseif lik_init == 4
         try
-            _kalman_steady_state(ctx.T0, ctx.R0, ctx.Q, ctx.obs, ctx.H)
+            Pf = _kalman_steady_state(ctx.T0, ctx.R0, ctx.Q, ctx.obs, ctx.H)
+            fixed[] = true
+            Pf
         catch e
             e isa InterruptException && rethrow()
             println(e isa ErrorException ? e.msg : sprint(showerror, e))
@@ -313,6 +315,19 @@ function _pkf_start(ctx::_PKFContext, a0::Vector{Float64}, P::Matrix{Float64}, l
     Bool(ctx.o["likelihood.use_updated_regime"]) && return a0, P, nothing
     dynare_bug("occbin-initial-state-moved-twice", replicate) && return a0, P, nothing
     a, harvey == 0 ? T * P * T' + R * ctx.Q * R' : P, (a0, P)
+end
+
+"""
+lik_init = 4: `P` is the fixed point of the Kalman filter, the covariance matrix of the prediction for period 1. The update of OccBin makes that prediction itself when it starts in
+period 1; dsge_likelihood.m hands it `P` as the covariance matrix of period 0, so that it predicts twice (`occbin-lik-init-4-predicted-twice`). The state of period 0 has the updated
+covariance matrix, from which the prediction is `P` again; also right when the bound binds in period 1. Returns `start` as `_pkf_start` does.
+"""
+function _pkf_fixed_start(ctx::_PKFContext, a::Vector{Float64}, P::Matrix{Float64}, start, replicate::Bool)
+    Int(ctx.o["likelihood.first_period_occbin_update"]) == 1 || return start
+    dynare_bug("occbin-lik-init-4-predicted-twice", replicate) && return start
+    PZ = P * ctx.Z'
+    U = P .- PZ * (cholesky(Symmetric(ctx.Z * PZ .+ ctx.H)) \ PZ')
+    start === nothing ? a : start[1], (U .+ U') ./ 2
 end
 
 "Observations minus the steady state (and trends) of the observed variables, (pp x T)."
@@ -377,7 +392,8 @@ function occbin_filter(est::Estimation, theta::AbstractVector; rng=nothing, base
     # `unconditional` (draw_init_state_from_smoother.m: M_.endo_initial_state.status = false and options_.lik_init = 1 around the
     # rejection check of the unconditional likelihood)
     lik_init = unconditional ? 1 : Int(o["lik_init"])
-    a, P = _pkf_initial_state(est, ctx; lik_init=lik_init)
+    fixed = Ref(false)
+    a, P = _pkf_initial_state(est, ctx; lik_init=lik_init, fixed=fixed)
     start = nothing
     if !isempty(est.groups.i) && !unconditional
         # estimate_initial_states_endogenous_prior (dsge_likelihood.m, lik_init = 2): set_Kalman_starting_values.m puts the estimated period-0
@@ -406,6 +422,7 @@ function occbin_filter(est::Estimation, theta::AbstractVector; rng=nothing, base
             a, P, start = _pkf_start(ctx, zeros(ctx.mm), P, lik_init, 0, _pkf_replicate(est))
         end
     end
+    fixed[] && (start = _pkf_fixed_start(ctx, a, P, start, _pkf_replicate(est)))
     di = est.data_index === nothing ? nothing : est.data_index
     ppf = _ppf_requested(oc)
     kw = (data_index=di, presample=o["presample"], base_value=base_value, lik_init=lik_init, Harvey_scale_factor=Float64(o["Harvey_scale_factor"]),

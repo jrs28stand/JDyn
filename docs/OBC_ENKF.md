@@ -163,7 +163,7 @@ The figures before that. Seconds per likelihood with 400 members, one thread, sa
 
 - Biased likelihood near a bound, and no member count cures it.
 - Gaussian forecast: cannot represent two modes.
-- `filter_initial_state`: the members start around the state that the block sets (around the steady state for states that it does not name), with the spread of the unconditional
+- `filter_initial_state`: the members start around the state that the block sets (states that it does not name keep the mean that they have without it), with the spread of the unconditional
   distribution. At order 2 the mean is the stated value itself, without the second-order adjustment. Not with `burnin`.
 - `heteroskedastic_filter`: each period's shocks have the variances that `heteroskedastic_shocks` sets, in the filter and in the smoother. The decision rules and the distribution of
   the state before the sample keep the ordinary ones.

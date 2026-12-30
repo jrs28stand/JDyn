@@ -1059,6 +1059,20 @@ function _fis_state(m::Model, state_var, ys, params, loglinear)
     a
 end
 
+"Which of the state variables `state_var` (declaration indices) a filter_initial_state block names, as a mask over all variables. The entries are those of `_fis_state`."
+function _fis_named(m::Model, state_var)
+    out = falses(m.n_endo)
+    for st in _statements_of(m, "filter_initial_state"), d in get_or(st, "states", [])
+        lag, i = Int(get(d, "lag", 0)), m.ie[d["var"]]
+        if lag < 0
+            aux = get_or(m.raw, "aux_vars", [])
+            i = Int(aux[findfirst(a -> get(a, "type", 0) == 1 && Int(a["orig_index"]) == i && Int(a["orig_lead_lag"]) == lag, aux)]["endo_index"])
+        end
+        i in state_var && (out[i] = true)
+    end
+    out
+end
+
 const _FROM_ESTIMATION = ("datafile", "first_date", "first_period", "xls_sheet", "xls_range", "first_obs", "nobs", "prefilter", "loglinear", "logdata", "presample", "lik_init",
     "diffuse_filter", "kalman_algo", "kalman_tol", "diffuse_kalman_tol", "Harvey_scale_factor", "qz_criterium", "heteroskedastic_filter",
     "lyapunov_fp", "lyapunov_fixed_point_tol", "skewed_kalman.prune_tol", "skewed_kalman.mvnlogcdf", "skewed_kalman.rank_deficiency_transform")
