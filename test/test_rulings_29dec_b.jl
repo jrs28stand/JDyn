@@ -425,16 +425,25 @@ const SERIES = ("SmoothedVariables", "UpdatedVariables")
         ("het2", "het", ("filter_covariance," => "filter_covariance, kalman_algo=2,",), ["smoother-redux-zero-variances", "redux-heteroskedastic"]),
         ("gap", "gap", (), ["smoother-redux-zero-variances", "redux-updated-after-missing-period"]),
         ("hg", "het", ("'d24'" => "'d24gap'",), ["smoother-redux-zero-variances", "redux-heteroskedastic", "redux-updated-after-missing-period"]))
+    # the block of het changes a variance in the first period too, which Octave's smoother without smoother_redux does not take into account either
+    first_period = src == "het" ? ["heteroskedastic-first-period"] : String[]
     a, ia = redux_run(src, edits...; replicate=true)
-    @test sort(ia) == sort(bugs)
+    @test sort(ia) == sort(vcat(bugs, first_period))
     @test redux_off(a, case * "_r", (SERIES..., VARIANCES...)) < 1e-9                # Dynare's numbers
     b, ib = redux_run(src, edits...)
-    @test sort(ib) == sort(bugs)
-    # corrected: Dynare's smoother over all variables
-    if case == "hg"
+    @test sort(ib) == sort(vcat(bugs, first_period))
+    # corrected: the smoother over all variables, and Dynare's where the faults of smoother_redux alone are corrected
+    if src == "het"
         c, _ = redux_run(src, edits..., "smoother_redux, " => "")
         for f in ("SmoothedVariables", "UpdatedVariables"), v in ("w", "z", "x"); @test b[f][v] ≈ c[f][v] rtol = 1e-10; end
-    else
+        b = try
+            union!(RB.CORRECTED_BUGS, bugs)
+            redux_run(src, edits...; replicate=true)[1]
+        finally
+            empty!(RB.CORRECTED_BUGS)
+        end
+    end
+    if case != "hg"
         @test redux_off(b, (case == "het2" ? "het" : case) * "_f", (SERIES..., VARIANCES...)) < 1e-9
         @test redux_off(a, (case == "het2" ? "het" : case) * "_f", (SERIES..., VARIANCES...)) > 1e-3
     end

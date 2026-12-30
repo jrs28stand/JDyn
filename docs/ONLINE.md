@@ -15,7 +15,7 @@ predict the observation well, moves their parameters a little, and weighs them a
 - **The particles die out.** Each resampling copies good particles and drops the others. With many parameters or many periods few distinct ancestors are left. The
   reported spread can then be far too small.
 - **The parameter step is an approximation.** It keeps two moments, not the shape of the distribution. The result does not converge to the exact posterior as the sample grows.
-- **The cloud can collapse.** Nothing opens a cloud again that has shrunk to a few points ("When the particles collapse" below).
+- **The cloud can collapse.** Nothing opens a cloud again that has shrunk to a few points. JDyn warns, and stops in the worst case ("When the particles collapse" below).
 - **Nothing measures the error.** There is no acceptance rate, no marginal data density and no posterior mode.
 - **It is sensitive to the last digit.** Resampling turns a difference of 1e-16 into a different set of particles.
 
@@ -81,7 +81,14 @@ The run also stops when the last allowed resampling try succeeds. JDyn does the 
 
 ## When the particles collapse
 
-JDyn computes the variance of the parameter step from the particles in every period, as Liu and West do; `resampling_threshold` therefore only matters with
+**The warning.** In every period JDyn computes the effective number of particles, 1/sum(w^2) with the normalised weights w before any resampling. The first time it is not
+above the number of estimated parameters, the run warns, names the period and both numbers, and goes on. From then on the covariance matrix of the parameter step rests on
+fewer points than it has dimensions, and the posterior reported at the end can be much too narrow. This happens easily: in JDyn's test case (4 parameters, a linear model) it
+comes in the first periods with 40 particles and in the second or third period even with 5000. What helps: more particles
+(`posterior_sampler_options=('particles', 20000)`), larger measurement errors where they are defensible, or another sampler (below). There is no warning with
+`replicate_dynare_bugs=true`.
+
+**The stop.** JDyn computes the variance of the parameter step from the particles in every period, as Liu and West do; `resampling_threshold` therefore only matters with
 `replicate_dynare_bugs=true`. The price is that nothing keeps the cloud open. With very informative data (small measurement errors, many periods, sharply
 identified parameters) a few particles can take all the weight in one period; the variance of the cloud then goes to zero and does not come back. The
 run stops ("the particles have collapsed to (almost) one point") when the spread of a parameter is down to a millionth of what it was at the start. (pydyn stops

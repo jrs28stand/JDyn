@@ -106,18 +106,36 @@ end
 faces(f) = [c.label => c.color * c.hatch for c in f.panels[1].curves if c.kind == :bar]
 const GREY = PP.NEUTRAL.initial
 
-@testset "decomposition figures of a .mod file" begin
-    for n in (3, 7)                                                                       # up to eight components: as before
-        _, figs, w = decomposed(n)
-        @test faces(figs[1]) == [string.("e", 1:n) .=> EIGHT[1:n]; "Initial values" => EIGHT[n+1]] && isempty(w)
-        svg = PJ.svg_figure(figs[1])
-        @test !occursin("pattern", svg) && occursin("width=\"320\"", svg)
+const STATEMENT = PJ.JSON.parsefile(joinpath(PREF, "decomposition.json"))             # pydyn's main, made by make_decomposition.py
+"pydyn's colours of a figure with `n` components."
+statement_colours(n; screen=false, pins=Dict{String,Any}(), palette=nothing) =
+    only(c for c in STATEMENT if c["n"] == n && c["screen"] == screen && c["pins"] == pins && c["palette"] == palette)["looks"]
+@testset "the colours of a statement's decomposition figure are pydyn's" begin
+    for c in STATEMENT
+        n, scheme = c["n"], PP.Scheme(c["palette"]; pins=c["pins"], run=(warned=Set{String}(["palette hint"]),))
+        l = [string.("e", 1:n-1); "Initial values"]
+        d = PJ.DecompositionPlotData(var_list=["y"], z=zeros(1, n + 1, 1), labels=l, periods=[1], steady_state=[0.0], panels=Any[], universe=l[1:end-1])
+        got, _ = said(() -> PJ.decomposition_looks(d, c["screen"] ? [l[1:16]; "Others"; l[end]] : l, scheme; dynare=true))
+        want = c["screen"] ? [c["looks"][1:16]; c["others"]; c["looks"][end]] : c["looks"]
+        @test first.(got) .* last.(got) == want
     end
-    ws, figs, w = decomposed(25)
-    f = faces(figs[1])
-    @test isempty(w) && first.(f) == [string.("e", 1:25); "Initial values"] && last(f[end]) == GREY && allunique(last.(f)) && last.(f[1:8]) == EIGHT
-    @test all(l -> occursin("////", last(l)) == (parse(Int, first(l)[2:end]) in 13:24), f[1:25]) && endswith(last(f[25]), "....")
-    @test count("<pattern", PJ.svg_figure(figs[1])) == 2
+end
+
+@testset "decomposition figures of a .mod file" begin
+    # no colours chosen: Dynare's twenty, as pydyn has them in its figures of a .mod file (n shocks and the initial values)
+    for n in (2, 6, 7, 11, 19, 20, 24)
+        ws, figs, w = decomposed(n)
+        f = faces(figs[1])
+        @test f == ([string.("e", 1:n); "Initial values"] .=> statement_colours(n + 1)) && isempty(w)
+        svg = PJ.svg_figure(figs[1])
+        @test count("<pattern", svg) == (n > 20)
+        n == 7 && @test occursin("width=\"320\"", svg)
+        n == 7 || continue
+        # drawn from Julia: JDyn's own eight, in pydyn too its own
+        res = JDyn.smooth(ws.model, [NaN; ws.oo_.SmoothedVariables.y[2:end]][:, :])
+        figs, _ = JDyn.plot_shock_decomposition(ws.model, JDyn.shock_decomposition(ws.model, res), ["y"]; nograph=true)
+        @test last.(faces(figs[1])) == EIGHT
+    end
     # a list for the run, a pinned colour
     ok = lowercase.(PP._OKABE_ITO)
     _, figs, w = decomposed(3; pre="options_.palette = 'okabe_ito';\noptions_.palette_pins.e2 = 'black';")
@@ -154,14 +172,22 @@ end
     screened, icd, detail = figs
     f, g = faces(screened), faces(icd)
     @test length(f) == length(g) == 18 && f[17:18] == ["Others" => PP.NEUTRAL.others, "Initial values" => GREY] && first.(g[17:18]) == ["Others", "All shocks"]
-    all_, _ = said(() -> PP.assign(PP.Scheme(), string.("e", 1:20); neutral=true))
-    @test all(p -> last(p) == PP.hex(all_[first(p)][1]) * all_[first(p)][2], f[1:16])       # each shock as in the figure with all of them
+    all_ = Dict(string.("e", 1:20) .=> statement_colours(21)[1:20])
+    @test all(p -> last(p) == all_[first(p)], f[1:16])                                       # each shock as in the figure with all of them
     dark = PP.hex.(PP.colours("Dark2", 8))
     @test [p.curves[1].color for p in detail.panels][1:3] == dark[1:3]
     grp = "shock_groups(name=g); demand = e1, e2; supply = e3; end;"
     _, figs, _ = decomposed(3; groups=grp, opt="(use_shock_groups = g)", pre="options_.palette_pins.supply = 'black';")
-    @test faces(figs[1]) == ["demand" => EIGHT[1], "supply" => "#000000", "Initial values" => EIGHT[2]] ||
-          last(faces(figs[1])[2]) == "#000000"
+    @test faces(figs[1]) == ["demand" => PP.TAB20[1], "supply" => "#000000", "Initial values" => PP.TAB20[3]]
+    # groups without a choice: the k-th group has the k-th colour; 7, 20 and 24 groups and the initial values
+    for n in (7, 20, 24)
+        grp = "shock_groups(name=g); $(join(("'group $i' = e$i;" for i in 1:n), " ")) end;"
+        _, figs, _ = decomposed(n; groups=grp, opt="(use_shock_groups = g)")
+        @test faces(figs[1]) == ([string.("group ", 1:n); "Initial values"] .=> statement_colours(n + 1))
+    end
+    # the detail figure of Dynare has two greys, whatever the number of components
+    _, figs, _ = decomposed(3; opt="(detail_plot)")
+    @test all(p -> [c.color for c in p.curves if c.kind == :bar] == ["#262626", "#d9d9d9"], figs[1].panels)
 end
 @testset "Markov-switching variance decomposition, contributions, chains: palette_looks" begin
     ws, _, _ = decomposed(3)

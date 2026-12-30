@@ -801,14 +801,14 @@ function occbin_particle_filter(ctx::_PKFContext, Y::AbstractMatrix, a::Abstract
         "Dynare's particle filter needs options_.occbin.likelihood.first_period_occbin_update = 1 (with a later period Dynare stops: 'StateVector' undefined)")
     trace = Vector{Any}(nothing, last)
     keep(t, step, res) = (trace[t] = (res.regimes, res.T[2], res.R[2], res.C[2]); nothing)
-    res = _pkf_forward(ctx, Y, a, P; data_index=di, presample=Int(presample), check_inf=false, regimes_init=regimes_init, after_update=keep)
+    res = _pkf_forward(ctx, Y, a, P; data_index=di, presample=Int(presample), check_inf=false, regimes_init=regimes_init, after_update=keep, replicate=replicate)
     isempty(res.ainit) && (res.ainit = Vector{Float64}(a); res.Pinit = Matrix{Float64}(tril(P) + tril(P, -1)'))        # the filter failed in a later period
     failed = res.error_code == 0 ? last + 1 : res.error_period
     raw = res.error_code == 0 ? 2.0 .* res.lik : copy(res.lik)
     run = _PPFRun(ctx, opt, OctaveRNG(0), Dict{OccRegime,Int}(), OccRegime[], NamedTuple[], Dict{Tuple{Symbol,Int},NamedTuple}(), ctx.kalman_tol, fill(false, last),
                   replicate, Dict{Int,Matrix{Float64}}())
     lik = copy(raw)
-    likUB = base_value === nothing ? nothing : _max_data_density(ctx, P, di, fpou, lik_init, Harvey_scale_factor, riccati_tol, no_more_missing)
+    likUB = base_value === nothing ? nothing : _max_data_density(ctx, P, di, fpou, lik_init, Harvey_scale_factor, riccati_tol, no_more_missing; replicate)
     status, init = Bool(o["filter.particle.status"]), Bool(o["filter.init_periods_using_particles"])
     first_binding, use_updated = Int(o["likelihood.first_period_binding_regime_allowed"]), Bool(o["likelihood.use_updated_regime"])
     use_pkf = fill(false, last)

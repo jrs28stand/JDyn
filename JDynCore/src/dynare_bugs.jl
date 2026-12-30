@@ -1315,6 +1315,16 @@ const DYNARE_BUGS = DynareBug[
         "moves the logarithms.",
         "estimation/slice_sampler.m, rotated_slice_sampler.m, get_init_state_prior.m",
         "test/test_rulings_29dec_b.jl: the draws have the mean and variance of the smoothed logarithms, which are exact in this model. Jacob's ruling, 29 December 2026."),
+    DynareBug("heteroskedastic-first-period", "heteroskedastic_shocks in the first period of the sample: the changed variances do not reach the first prediction",
+        "the covariance matrix of the first prediction is made with the ordinary variances of the shocks. Changed ones for the first period are ignored by the likelihood; the smoother uses them for the shocks of that period only, which can then be impossible (a shock of 679 where the variable it moves is 5.7).",
+        "adds R (Q1 - Q) R' to that covariance matrix, in the likelihood and in the smoother. Without a change in the first period nothing differs. The smoother with diffuse periods, OccBin's piecewise smoother, OccBin's likelihood with first_period_occbin_update = 1 (the default) and the nonlinear filters were right already.",
+        "estimation/dsge_likelihood.m (`Pstar`), kalman/DsgeSmoother.m; kalman/likelihood/kalman_filter.m reads `Qvec(:,:,t+1)` only",
+        "test/test_rulings_30dec.jl: the joint normal distribution of the states, the shocks and the data, for the likelihood and the smoothed and updated values; Octave's numbers with replicate_dynare_bugs. Jacob's ruling, 30 December 2026."),
+    DynareBug("redux-filter-initial-state", "smoother_redux forgets the initial state in the first period",
+        "with smoother_redux and an initial state (filter_initial_state, or estimated initial states), the variables that depend on lagged states only are wrong in the first period. The state of period 0 from which they are computed leaves out the initial value (updated values), or has the prediction for period 1 in its place (smoothed values).",
+        "uses the initial value: the results are those without smoother_redux.",
+        "kalman/missing_DiffuseKalmanSmootherH1_Z.m, lines 98, 326 and 384; missing_DiffuseKalmanSmootherH3_Z.m, lines 527 and 661",
+        "test/test_rulings_30dec.jl: Octave's numbers without smoother_redux; Octave's numbers with it under replicate_dynare_bugs. Jacob's ruling, 30 December 2026."),
 ]
 
 const _BUG_INDEX = Dict{String,Int}(b.id => i for (i, b) in enumerate(DYNARE_BUGS))

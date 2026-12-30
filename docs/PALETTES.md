@@ -68,8 +68,12 @@ of the list, also when other shocks are left out.
 
 Too few colours never stop a run, and colours never repeat unnoticed.
 
-- No list chosen: figures with up to eight components look as before. With more, JDyn goes on with further colours of moderate
-  strength, hatched from the 13th shock on, and "Initial values" (or "All shocks") is grey.
+- No list chosen, figures of a `.mod` file's `plot_shock_decomposition` and `initial_condition_decomposition`: Dynare's twenty colours, in
+  the order of the components, "Initial values" (or "All shocks") being the last of them. With more than 20 components, and in screened
+  figures, "Initial values" is grey, two other colours take the place of the two greys of the list, and further colours follow, hatched
+  from the 21st on. The detail figure keeps Dynare's two greys.
+- No list chosen, other figures, and decompositions drawn from Julia: JDyn's eight colours, then further ones of moderate strength,
+  hatched from the 13th on; with more than eight components "Initial values" is grey.
 - A chosen list that is too short: the colours start again, hatched, and one warning per run says how many colours the list has and
   how many are needed. Lines (reports, trace plots) are dashed or dotted instead.
 
@@ -77,8 +81,9 @@ Colours are hard to tell apart beyond about twelve categories; a `shock_groups` 
 
 ## The same figure in pydyn
 
-A chosen list, pinned colours and lists of your own give the same colours in both. Without a choice each port keeps the colours it
-had: JDyn its eight, pydyn's Dynare-style figures the twenty of `tab20`.
+A chosen list, pinned colours and lists of your own give the same colours in both. So do the decomposition figures of a `.mod` file
+that chooses none: both have Dynare's (`test/ref_palettes/decomposition.json` holds pydyn's for 3 to 45 components). Without a choice
+the figures drawn from Julia or Python keep the colours of each port.
 
 ## Where the colours come from
 

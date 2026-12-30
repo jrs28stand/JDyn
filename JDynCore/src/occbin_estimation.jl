@@ -9,6 +9,10 @@
 #   * `smooth` (calib_smoother, estimation(smoother)) runs the OccBin smoother (occbin.DSGE_smoother) or the inversion
 #     filter (`smoother_inversion_filter`); the linear smoother is kept in `res.occbin.linear_*`.
 
+const _FIS_OCCBIN = "the filter_initial_state block is not supported with the OccBin filters and smoothers (it would have no effect); the linear filter takes it: " *
+    "options_.occbin.likelihood.status = false; options_.occbin.smoother.status = false;"
+_no_initial_state_block(m::Model) = !isempty(_statements_of(m, "filter_initial_state"))
+
 "Options of the estimation statement and Dynare checks for an OccBin model (called by the Estimation constructor)."
 function _setup_occbin!(est::Estimation, overrides; obc=NamedTuple(), sim=Dict{String,Any}())
     m = est.model
@@ -59,6 +63,7 @@ function _setup_occbin!(est::Estimation, overrides; obc=NamedTuple(), sim=Dict{S
                              "(diagnostics.nograph = false). JDyn keeps what the filter did in each period in occbin_filter(est, theta).particles")
         end
     end
+    _no_initial_state_block(m) && throw(EstimationError(_FIS_OCCBIN))
     o["loglinear"] && throw(EstimationError("loglinear is not available with OccBin (the piecewise-linear solution is in levels)"))
     o["lik_init"] == 3 && throw(EstimationError("the diffuse filter (lik_init=3, diffuse_filter, kalman_algo 3/4) is not implemented with OccBin"))
     # initial_estimation_checks.m
@@ -437,6 +442,7 @@ function _occbin_smooth(m::Model, @nospecialize(data), kw::Dict{String,Any})
     no_linear && (kw["use_univariate_smoother_if_singularity_is_detected"] = true)
     lin = _smooth_linear(m, data, merge(kw, Dict{String,Any}("estimation" => est)))
     oc["smoother.status"] === false && return lin                 # options_.occbin.smoother.status = false: DsgeSmoother alone
+    _no_initial_state_block(m) && throw(SmootherError(_FIS_OCCBIN))
     lin.loglinear && throw(SmootherError("loglinear is not available with OccBin (the piecewise-linear solution is in levels)"))
     _flag(get(lin.options, "prefilter", 0)) && throw(SmootherError("OccBin is incompatible with the prefilter option (initial_estimation_checks)"))
     lo = lin.options
