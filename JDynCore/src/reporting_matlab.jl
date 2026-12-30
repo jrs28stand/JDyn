@@ -26,7 +26,7 @@ function _register_reporting!()
             o = a[1]
             o isa MReport || merr("$name: the first argument must be a report")
             name in (:write, :compile) && _need_exec("report.$name")
-            out = _rcall(o.r, name, Any[a[2:end]...], ())
+            out = _rcall(o.r, name, Any[a[2:end]...], Pair{Symbol,Any}[])
             Any[name === :numPages ? Float64(out) : o]
         end
     end

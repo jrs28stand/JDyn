@@ -140,7 +140,7 @@ function RSeries(pairs, kw)
         o[:data] = d
     end
     # JDyn's own: the options given (lower case) and the colour of a chosen list, (r, g, b) and how often the list has been through (_rcolour_series!)
-    o[:given] = Set{String}(lowercase(String(k)) for k in Any[pairs[1:2:end]; collect(keys(kw))])
+    o[:given] = Set{String}(lowercase(String(k)) for k in Any[pairs[1:2:end]; Any[k for (k, _) in kw]])
     o[:chosen] = nothing
     RSeries(o)
 end
@@ -1131,7 +1131,8 @@ Base.show(io::IO, r::DynareReport) = print(io, "report(", length(getfield(r, :pa
 Base.propertynames(::DynareReport) = _RMETHODS
 function Base.getproperty(r::DynareReport, s::Symbol)
     s in _RMETHODS || return getfield(r, s)
-    (args...; kw...) -> _rcall(r, s, Any[_rv(a) for a in args], kw)
+    # the options as one plain list: with their own types Julia would compile every method again for each combination of options
+    (args...; kw...) -> _rcall(r, s, Any[_rv(a) for a in args], Pair{Symbol,Any}[Pair{Symbol,Any}(k, v) for (k, v) in kw])
 end
 
 function _rnew(pairs, kw, files::RFiles; replicate::Bool=false, scheme::Palettes.Scheme=Palettes.Scheme())
@@ -1173,7 +1174,7 @@ const _RNEEDS = Dict(:addSection => "a section, you must add a page", :addGraph 
     :addSeries => "a series, you must add a page, section, and either a graph or a table",
     :addData => "data, you must add a page, section, and a table")
 
-function _rcall(r::DynareReport, name::Symbol, args::Vector{Any}, kw)
+Base.@constprop :none function _rcall(r::DynareReport, name::Symbol, args::Vector{Any}, kw::Vector{Pair{Symbol,Any}})
     o, pages = getfield(r, :o), getfield(r, :pages)
     if name === :addPage
         _rtruth(o[:showOutput]) && _console("Adding Page: $(length(pages) + 1)\n")

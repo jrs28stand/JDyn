@@ -1,0 +1,4 @@
+precompile(Tuple{typeof(Base.Broadcast.materialize), Base.Broadcast.Broadcasted{Base.Broadcast.DefaultArrayStyle{3}, Nothing, typeof(Base.:(+)), Tuple{Base.Broadcast.Broadcasted{Base.Broadcast.DefaultArrayStyle{3}, Nothing, typeof(Base.:(+)), Tuple{Base.Broadcast.Broadcasted{Base.Broadcast.DefaultArrayStyle{3}, Nothing, typeof(Base.:(+)), Tuple{Array{Float64, 3}, Array{Float64, 3}}}, Array{Float64, 3}}}, Array{Float64, 3}}}})
+precompile(Tuple{typeof(Base.vcat), Tuple{String, String}, Array{Tuple{String, String}, 1}})
+precompile(Tuple{typeof(Base.getindex), Array{Float64, 3}, Function, Function, Base.StepRange{Int64, Int64}})
+precompile(Tuple{typeof(Base.Broadcast.materialize), Base.Broadcast.Broadcasted{Base.Broadcast.DefaultArrayStyle{1}, Nothing, typeof(Base.:(<=)), Tuple{Array{Int64, 1}, Int64}}})
