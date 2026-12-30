@@ -238,6 +238,25 @@ end
     @test all(x -> x.reduced, LJ._occ_fast(ob).reg) && LJ._ivf_lean(LJ.news_filter_solver(ob; formulation=:regime)) !== nothing
 end
 
+@testset "one rule for the model and the effects of past news" begin
+    # variables: a state, one that follows it, a measurement error (no state matters: exact zeros in the one, rounding in the other), a constant
+    ghx, P = [0.9; 2.0; 0.0; 0.0;;], [0.9 0 0 0; 2.0 0 0 0; 1e-15 0 0 0; 1e-18 0 0 0]
+    Gy, Go, sd = [0.5 0.0 1.0 0.0], [0.5 0.0 1.0 0.0], [1.0, 2.0, 0.1, 1e-17]
+    ok(g, p, a, b, s) = LJ._one_rule(g, p, [1], a, b, [1:1], s)
+    @test ok(ghx, P, Gy, Go, sd)
+    bump(A, i, x) = (B = copy(A); B[i] += x; B)
+    @test !ok(ghx, bump(P, 1, 1e-6), Gy, Go, sd) && !ok(ghx, bump(P, 3, 1e-9), Gy, Go, sd) && !ok(ghx, P, Gy, bump(Go, 1, 1e-6), sd)
+    c = [1e-3, 7.6e5, 1e4, 1.0]                                                        # other units: the same answers
+    v(g, p, a, b) = ok(c .* g ./ c[1], c .* p ./ c', a ./ c', b ./ c', c .* sd)
+    @test v(ghx, P, Gy, Go) && !v(ghx, bump(P, 1, 1e-6), Gy, Go) && !v(ghx, bump(P, 3, 1e-9), Gy, Go) && !v(ghx, P, Gy, bump(Go, 1, 1e-6))
+    # a model with measurement errors at order 2
+    dir = joinpath(@__DIR__, "..", "bench", "filters"); d = mktempdir(); cp(joinpath(dir, "sw_fin_me.mod"), joinpath(d, "m.mod"))
+    m = with_logger(() -> JDyn.load(joinpath(d, "m.mod")), NullLogger())
+    e = lean_est(m, readdlm(joinpath(dir, "sw_fin_data.txt"))[1:20, :]; obc_filter="enkf", obc_formulation="regime", obc_order=2, obc_enkf_members=100)
+    @test isfinite(JDyn.log_likelihood(e, [1.488, 0.0593, 0.05]))
+    @test getfield(JDyn.obc_filter_result(e), :later) !== nothing
+end
+
 @testset "members without a solution" begin
     dir = joinpath(@__DIR__, "..", "bench", "filters")
     D = readdlm(joinpath(dir, "sw_fin_data.txt"))[1:40, :]

@@ -134,15 +134,17 @@ end
 
 """
 Whether the model and the effects of past news shocks follow one rule: `ghx` (its columns the states `sv`) and `P`, and the solver's inputs `Gy` and `Go` of either. Judged in
-units of the variables' own spread `sd`, so that the answer does not depend on the units of the model, and to 1e-7 of each variable (of each path: `blocks` of rows): at order 2
-the two come from different solvers of the first-order problem, which agree to 4e-10 on a model with coefficients of 760,000.
+units of the variables' own spread `sd`, so that the answer does not depend on the units of the model, and to 1e-7 of each variable (of each path: `blocks` of rows), or 1e-10 of
+the variable's spread where the states have no effect on it (measurement errors: one solver gives zeros, the other 1e-15). At order 2 the two come from different solvers of the first-order problem, which agree to 4e-10 on a model with coefficients of 760,000.
 """
 function _one_rule(ghx::Matrix{Float64}, P::AbstractMatrix, sv::Vector{Int}, Gy::Matrix{Float64}, Go::Matrix{Float64}, blocks, sd::Vector{Float64})
     top(A, rows, d) = (x = 0.0; for j in eachindex(d), i in rows; x = max(x, abs(A[i, j]) * d[j]); end; x)
-    unit = [x > 0 && isfinite(x) ? x : 1.0 for x in sd]
+    big = maximum(x -> isfinite(x) ? x : 0.0, sd; init=0.0)
+    big > 0 || (big = 1.0)
+    unit = [isfinite(x) && x > 1e-13 * big ? x : big for x in sd]   # (a variable that never moves has only rounding errors as its spread)
     us = unit[sv]
     D = ghx .- view(P, :, sv)
-    all(i -> top(D, i:i, us) <= 1e-7 * max(top(ghx, i:i, us), unit[i] * 1e-7), axes(ghx, 1)) || return false
+    all(i -> top(D, i:i, us) <= max(1e-7 * top(ghx, i:i, us), 1e-10 * unit[i]), axes(ghx, 1)) || return false
     E = Gy .- Go
     all(b -> top(E, b, unit) <= 1e-7 * top(Gy, b, unit), blocks)
 end
