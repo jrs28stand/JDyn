@@ -86,9 +86,13 @@ These work as lines `options_.occbin.x = ...;` in the .mod file and as `occbin=D
 - **`heteroskedastic_filter`** works in the likelihood and in the smoother. Before, JDyn ignored it with OccBin without a word: results of such runs change.
   Changed variances in the first period are used by the piecewise filter and smoother, in Dynare too, as long as `first_period_occbin_update` is 1 (the default). Where the filter
   starts with linear periods, and in the linear smoother that runs first, Dynare ignores them (bug `heteroskedastic-first-period`); JDyn does not.
+  The likelihood of the inversion filter (with both solvers) takes each period's variances too; Dynare ignores them there without a message (bug `heteroskedastic-filter-ignored`).
+  Its smoothed shocks do not depend on the variances. It stops if a shock is switched off in a period in which it has to solve for it, and if `heteroskedastic_shocks` gives a variance to
+  a shock that has none in the `shocks` block. `obc_filter = 'enkf'` and `'particle'` use the changed variances as well; before 30 December 2026 they ignored them.
 - **`filter_initial_state`**: the piecewise Kalman filter, Dynare's particle filter and the smoother start from the state of period 0 that the block sets. Dynare's likelihood
   starts from that state moved one period forward, and moves it again (bug `occbin-initial-state-moved-twice`): the faster the states return to normal, the larger the error. Its
-  smoother is right. The inversion filter takes the block too, as a state known exactly; Dynare ignores it there without a message, and so does JDyn with
+  smoother is right. With a state of period 0 that is known exactly (`lik_init = 2`, `options_.Harvey_scale_factor = 0`) and `likelihood.use_updated_regime = 0` the same bug is there
+  without the block, at the steady state; Dynare's other settings, also a later first update, are right. The inversion filter takes the block too, as a state known exactly; Dynare ignores it there without a message, and so does JDyn with
   `replicate_dynare_bugs`. `obc_filter = 'enkf'` and `'particle'` stop with a message. Versions of JDyn before 30 December 2026 ignored the block with OccBin: run such estimations again.
 - **The smoother** takes `observation_trends`, `filter_step_ahead`, `filter_covariance`, `smoothed_state_uncertainty`, `smoother_redux` and the diffuse filter.
   The variances of forecasts two and more periods ahead use each period's expected regime; Dynare takes the shocks' effects from the first of them (bug

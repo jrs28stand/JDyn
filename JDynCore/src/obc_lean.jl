@@ -643,7 +643,8 @@ _sf_lean(tr::NewsTransition, s::EnKFSettings, N::Int) = _sf_lean_on() && tr.h.or
     s.clip == 0 && !s.rotation && !s.unbiased && N > tr.h.ns + 2 * tr.h.nx + 1 && (tr.rules::_NewsRules).ok
 
 function _sf_lean_filter!(res::EnKFResult, trans::NewsTransition, X0::Matrix{Float64}, Y::Matrix{Float64}, H::Matrix{Float64}, rootQ::Matrix{Float64}, s::EnKFSettings,
-                          draws::SFDraws, rows::Vector{Int}, max_failed::Int, share::Matrix{Float64}, singular_tol::Float64)
+                          draws::SFDraws, rows::Vector{Int}, max_failed::Int, share::Matrix{Float64}, singular_tol::Float64;
+                          roots::Union{Nothing,Vector{Matrix{Float64}}}=nothing)       # heteroskedastic_filter: `rootQ` of every period
     h, c = trans.h, trans.rules::_NewsRules
     n, ns, nx, two, N = h.n, h.ns, h.nx, h.order == 2, size(X0, 2)
     base = (trans.blocks - 1) * n
@@ -672,6 +673,7 @@ function _sf_lean_filter!(res::EnKFResult, trans::NewsTransition, X0::Matrix{Flo
     Yo = Matrix{Float64}(undef, N, length(obs))
     for t in axes(Y, 2)
         # ---- shocks
+        roots === nothing || (rootQ = roots[t])
         zu = _lean_shocks(draws, t - 1, nx)
         if s.orthogonal
             st = two ? X1 : S

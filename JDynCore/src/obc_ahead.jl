@@ -50,8 +50,9 @@ struct _Ahead
 end
 _ahead_at(a::_Ahead, t::Int) = @inbounds a.at[t+1]
 
-"The look-ahead for the data `Y` (p, T), or `nothing` where no series is pending in any period."
-function _ahead(tr::NewsTransition, Y::Matrix{Float64}, H::Matrix{Float64}, rows::Vector{Int}; eps::Float64=_AHEAD_SHARE)
+"The look-ahead for the data `Y` (p, T), or `nothing` where no series is pending in any period. `Qs`: the shocks' covariance matrix of every period, if they differ."
+function _ahead(tr::NewsTransition, Y::Matrix{Float64}, H::Matrix{Float64}, rows::Vector{Int}; eps::Float64=_AHEAD_SHARE,
+                Qs::Union{Nothing,Vector{Matrix{Float64}}}=nothing)
     h = tr.h
     p, T = size(Y)
     seen = isfinite.(Y)
@@ -61,7 +62,7 @@ function _ahead(tr::NewsTransition, Y::Matrix{Float64}, H::Matrix{Float64}, rows
     first_ = findfirst(t -> any(view(seen, :, t)), 1:T)::Int
     m, r, sv = _start_mean(tr), rows .- (tr.blocks - 1) * h.n, h.sv
     at = Vector{Union{Nothing,_AheadPsi}}(nothing, T + 1)
-    model = (Z=h.ghx[r, :], Zu=h.ghu[r, :], F=Matrix{Float64}(h.ghxs), G=Matrix{Float64}(h.ghus), Q=Matrix{Float64}(h.Sigma), P=Matrix{Float64}(tr.P0s))
+    model = (Z=h.ghx[r, :], Zu=h.ghu[r, :], F=Matrix{Float64}(h.ghxs), G=Matrix{Float64}(h.ghus), Q=Qs === nothing ? fill(Matrix{Float64}(h.Sigma), T) : Qs, P=Matrix{Float64}(tr.P0s))
     D = Y .- m[r]
     t = T - 1
     while t >= first_                                             # periods with the same pending series, from the last on
@@ -120,7 +121,7 @@ function _ahead_stretch!(at, D::Matrix{Float64}, H::Matrix{Float64}, seen, want,
         new = [i for i in eachindex(want) if arrive[i] == t + 1 || (seen[i, t+1] && !want[i])]
         q = length(y)
         R = vcat(C * G, Zu[new, :])
-        Vn = R * Q * R'
+        Vn = R * Q[t+1] * R'                                      # Q: the shocks' covariance matrix of each period
         Vn[1:q, 1:q] .+= V
         Vn[q+1:end, q+1:end] .+= H[new, new]
         C, V, y, late = vcat(C * F, Z[new, :]), (Vn .+ Vn') ./ 2, vcat(y, D[new, t+1]), vcat(late, want[new])

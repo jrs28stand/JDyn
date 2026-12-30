@@ -163,6 +163,8 @@ The figures before that. Seconds per likelihood with 400 members, one thread, sa
 
 - Biased likelihood near a bound, and no member count cures it.
 - Gaussian forecast: cannot represent two modes.
+- `heteroskedastic_filter`: each period's shocks have the variances that `heteroskedastic_shocks` sets, in the filter and in the smoother. The decision rules and the distribution of
+  the state before the sample keep the ordinary ones.
 - No NPAS adjustment; order 3 and estimated initial states are refused; `lik_init` other than 1 is refused.
 - With no measurement error the forecast variance of a rate at its bound can vanish. A small measurement error on the
   policy rate is advisable.

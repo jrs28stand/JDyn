@@ -25,6 +25,8 @@ C=dict(o1=dict(), o1m=dict(data='dmiss'), o4=dict(lines=L%(4,4)), oi=dict(lines=
  ob=dict(cap=-1.2), ob0=dict(cap=-1.2,fis=''), ob4=dict(cap=-1.2,lines=L%(4,4)), obo=dict(cap=-1.2,lines=OFF), obm=dict(cap=-1.2,data='dmiss'), obk=dict(cap=-1.2,opt=K,lines=H0),
  obs=dict(cap=-1.2,fis='x(0)=-2/0.9;'), obsm=dict(cap=-1.2,fis='x(0)=-2/0.9;',data='dmiss'), obsh=dict(cap=-1.2,fis='x(0)=-2/0.9;',het=True), obh=dict(cap=-1.2,het=True),
  or0=dict(redux=True,fis=''), or1=dict(redux=True), orb=dict(redux=True,cap=-1.2), oiv=dict(ivf=True), oiv0=dict(ivf=True,fis=''), oivb=dict(ivf=True,cap=-1.2), oivb0=dict(ivf=True,cap=-1.2,fis=''), od=dict(opt='diffuse_filter,',lines='options_.occbin.likelihood.status=false;'),
+ k0=dict(opt=K,lines=H0,fis=''), k04=dict(opt=K,lines=H0+L%(4,4),fis=''), k0i=dict(opt=K,lines=H0+L%('inf',1),fis=''), k0h=dict(opt=K,lines=H0+OFF,fis='',het=True),
+ k0m=dict(opt=K,lines=H0+OFF,fis='',data='dmiss'), k0b=dict(opt=K,lines=H0+OFF,fis='',cap=-1.2), k4b=dict(opt=K,lines=H0+L%(4,4),fis='',cap=-1.2), k4o=dict(opt=K,lines=H0+OFF+L%(4,4),fis=''),
  lin=dict(occ=False), l4=dict(occ=False,opt='lik_init=4,'), o5=dict(opt='lik_init=4,'))
 for k,v in C.items(): mod(k,**v)
 open('cases.txt','w').write('\n'.join(C)+'\n')

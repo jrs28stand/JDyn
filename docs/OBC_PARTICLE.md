@@ -47,6 +47,9 @@ Keywords take precedence over `occbin=Dict(...)` entries, which take precedence 
 
 Missing data are `NaN`: only observed rows are used, and an empty period adds nothing to the likelihood.
 
+`heteroskedastic_filter`: each period's shocks have the variances that `heteroskedastic_shocks` sets, also in the search, the start and the look-ahead. The decision rules and the
+distribution of the state before the sample keep the ordinary ones.
+
 **Refused, with an error:** more than one constraint, no measurement error on an observed series, cubature, order 3,
 OccBin's own solver, `obc_linearisation`, estimated initial states, `lik_init` other than 1, and the smoother (use
 `obc_filter='enkf'`). A `.mod` run that asks for a smoother therefore stops there.

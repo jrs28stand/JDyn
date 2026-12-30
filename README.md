@@ -2464,9 +2464,17 @@ Where Dynare 7.2 has what looks like a bug, JDyn gives the corrected result by d
 <a id="dynare-bug-occbin-initial-state-moved-twice"></a>
 ### `occbin-initial-state-moved-twice`: OccBin: the likelihood starts from the initial state of the wrong period
 
-- **Dynare 7.2** (estimation/dsge_likelihood.m, lines 258 and 284; kalman/likelihood/missing_observations_kalman_filter.m): with filter_initial_state the piecewise Kalman filter starts from the state set for period 0 moved one period forward, and moves it forward again: dsge_likelihood.m hands over the prediction for period 1, and with first_period_occbin_update = 1 (the default) the filter takes it for the state of period 0. With lik_init=2 it hands over the state of period 0 itself, which is right unless use_updated_regime = 0: then the first period's likelihood takes that state, and its covariance matrix, for the prediction.
-- **JDyn by default**: starts from the state that the user set (or that is estimated). Where no constraint is ever expected to bind the likelihood is that of the Kalman filter. The smoother starts from the right state in Dynare too.
+- **Dynare 7.2** (estimation/dsge_likelihood.m, lines 258 and 284; kalman/likelihood/missing_observations_kalman_filter.m): with filter_initial_state the piecewise Kalman filter starts from the state set for period 0 moved one period forward, and moves it forward again: dsge_likelihood.m hands over the prediction for period 1, and with first_period_occbin_update = 1 (the default) the filter takes it for the state of period 0. With lik_init=2 it hands over the state of period 0 itself, which is right unless use_updated_regime = 0: then the first period's likelihood takes that state, and its covariance matrix, for the prediction. With a state of period 0 that is known exactly (lik_init=2, Harvey_scale_factor=0) and use_updated_regime = 0 this happens without filter_initial_state too: at the steady state the first period's prediction has no uncertainty.
+- **JDyn by default**: starts from the state that the user set (or that is estimated), or from the steady state. Where no constraint is ever expected to bind the likelihood is that of the Kalman filter. The smoother starts from the right state in Dynare too.
 - **Evidence**: test/test_rulings_30dec.jl: the joint normal distribution of the states, the shocks and the data, and the Kalman filter; Octave's numbers with replicate_dynare_bugs. Jacob's ruling, 30 December 2026.
+- **Switch**: `replicate_dynare_bugs=true` reproduces Dynare; `false` (the default) corrects it.
+
+<a id="dynare-bug-heteroskedastic-filter-ignored"></a>
+### `heteroskedastic-filter-ignored`: heteroskedastic_filter has no effect in conditional_likelihood and in OccBin's inversion filter
+
+- **Dynare 7.2** (kalman/likelihood/dsge_conditional_likelihood_1.m, +occbin/IVF_posterior.m, estimation/dsge_var_likelihood.m): both solve for the shocks and take their density with the ordinary variances in every period: heteroskedastic_shocks are ignored without a message. The same with dsge_var.
+- **JDyn by default**: takes each period's own covariance matrix of the shocks, also for the first period. A shock that is switched off in a period in which the likelihood has to solve for it gives an error. dsge_var with heteroskedastic_filter is refused: the DSGE-VAR takes the model's unconditional moments, which are those of constant variances. The smoothed shocks of the inversion filter do not depend on the variances.
+- **Evidence**: test/test_het_bound_filters.jl: the conditional likelihood by hand; the Kalman filter from the known initial state, for both filters where no bound is reached; pydyn's numbers; Octave's numbers with replicate_dynare_bugs. Jacob's ruling, 30 December 2026.
 - **Switch**: `replicate_dynare_bugs=true` reproduces Dynare; `false` (the default) corrects it.
 
 ### Where Dynare 7.2 stops and JDyn runs

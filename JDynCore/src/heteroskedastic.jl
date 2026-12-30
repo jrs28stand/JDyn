@@ -151,3 +151,20 @@ function add_first_period(P::AbstractMatrix, V::AbstractMatrix, R::AbstractMatri
     X = (e.vectors .* max.(e.values, 0.0)') * e.vectors' .+ W .+ V
     (X .+ X') ./ 2
 end
+"""
+For the likelihoods that solve for the shocks (conditional_likelihood, OccBin's inversion filter): `Qvec` if it changes the density of a period after the `presample`, else
+`nothing`. Dynare takes the ordinary variances `Q` in every period (`heteroskedastic-filter-ignored`). `observed` (periods x shocks): the shocks that a period's data
+determine; each of them needs a variance.
+"""
+function heteroskedastic_densities(Q::AbstractMatrix, Qvec::AbstractArray{<:Real,3}, replicate::Bool, names, presample::Int, observed::AbstractMatrix{Bool})
+    T = size(observed, 1)
+    all(t -> view(Qvec, :, :, t) == Q, presample+1:T) && return nothing
+    dynare_bug("heteroskedastic-filter-ignored", replicate) && return nothing
+    for t in presample+1:T, i in axes(observed, 2)
+        observed[t, i] && Qvec[i, i, t] <= 0 &&
+            throw(EstimationError("heteroskedastic_shocks switches the shock $(names[i]) off in period $t of the sample, but this likelihood solves for the shocks and needs one with a " *
+                                  "variance for each observed series. Leave the series out in those periods (NaN; not possible with conditional_likelihood), give the shock a small " *
+                                  "variance, or use the Kalman filter"))
+    end
+    Qvec
+end
