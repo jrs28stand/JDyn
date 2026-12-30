@@ -402,6 +402,8 @@ What was changed:
 - **Orders 2 and 3 by matrix products** (`third_order.jl`, after pydyn): the equations of Dynare's k-order library and of dyn_second_order_solver.m, with the sparse derivatives contracted one index at a time
   and the Sylvester equation solved by doubling. Agrees with the library to 1e-10 or better. Octave mode runs Dynare's code, and so does order 2 without `k_order_solver` below 12 states. Where the products give
   no answer the library runs, and its error is reported.
+  The ensemble and particle filters with a bound gain nothing from it at order 2 (39 variables). Their log likelihood moves by 1e-9 to 5e-8: the two solutions differ by 3e-13, and with Dynare's library alone
+  the same likelihood moves by 9e-9 when the parameters change by one part in 1e15.
 - **Parameter derivatives of the pruned moments** (`_pm_derivatives`): the tensor equations of `pruned_moments.jl` with a parameter's direction on the imaginary axis. The stacked state space (2,052 states at order
   3 for 12 states of the model) is no longer solved; its matrices are formed only for the spectrum.
 - **Collinearity in `identification`**: the multiple cosines of all parameters and pairs from two QR decompositions; a least-squares problem each only where the condition number may exceed 1e8.
