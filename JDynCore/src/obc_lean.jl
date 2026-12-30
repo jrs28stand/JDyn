@@ -101,37 +101,52 @@ const _NO_RULES = _NewsRules(false, Int[], Int[], Int[], zeros(0, 0), Float64[],
 _lean_nz(c::_NewsRules) = length(c.vars) + (c.red === nothing ? length(c.xa) : size(c.red, 2))
 
 """
-`M` (rows: results, columns: products of variables with the standard deviations of `scale`) as `(L, B)` with `M = L B'` and fewer inner columns, or `nothing` where that saves
-little: the second-order terms of a model come from its few equations that are not linear (rank 8 for 39 variables and 300 products in the benchmark), and the paths of a function
-over the horizon are combinations of few forms. What is dropped is below 1e-15 of every row's size.
+`M` (rows: results, columns: products of variables) as `(L, B)` with `M = L B'` and fewer inner columns, or `nothing` where that saves little: the second-order terms of a
+model come from its few equations that are not linear (rank 8 for 39 variables and 300 products in the benchmark), and the paths of a function over the horizon are combinations
+of few forms. Rows and columns are first scaled to size 1, so what is dropped is below 1e-15 of the coefficients of the same product and result, whatever the units of the variables.
 """
-function _lean_lowrank(M::Matrix{Float64}, scale::Vector{Float64})
+function _lean_lowrank(M::Matrix{Float64})
     min(size(M)...) >= 8 || return nothing
-    size_ = [norm(view(M, i, :) .* scale) for i in axes(M, 1)]
-    size_[size_ .== 0] .= 1.0
-    all(isfinite, size_) && all(>(0), scale) || return nothing
-    F = qr!(permutedims((M ./ size_) .* scale'), ColumnNorm())
+    one_(x) = x == 0 ? 1.0 : x
+    size_ = [one_(maximum(abs, view(M, i, :))) for i in axes(M, 1)]
+    A = M ./ size_
+    scale = [one_(norm(view(A, :, j))) for j in axes(A, 2)]
+    all(isfinite, size_) && all(isfinite, scale) || return nothing
+    F = qr!(permutedims(A ./ scale'), ColumnNorm())
     R = F.R
     r = count(i -> abs(R[i, i]) > 1e-15 * abs(R[1, 1]), 1:min(size(R)...))
     (r > 0 && r * (size(M, 1) + size(M, 2)) < 0.8 * length(M)) || return nothing
     L = Matrix{Float64}(undef, size(M, 1), r)
     L[F.p, :] = permutedims(R[1:r, :])
     L .*= size_
-    L, Matrix(F.Q)[:, 1:r] ./ scale
+    L, Matrix(F.Q)[:, 1:r] .* scale
 end
-_lean_scale(sd::Vector{Float64}, a, b) = (top = maximum(sd; init=0.0); s = max.(sd, 1e-6 * max(top, 1e-300)); Float64[s[i] * s[j] for (i, j) in zip(a, b)])
-"The rules on combinations of the products of the states (standard deviations `sd`)."
-function _lean_reduce(c::_NewsRules, sd::Vector{Float64})
+"The rules on combinations of the products of the states."
+function _lean_reduce(c::_NewsRules)
     nv, nd = length(c.vars), size(c.Gd, 1)
     (c.ok && length(c.xa) > 8 && (c.fun === nothing || (length(c.fun.f0) == 1 && size(c.fun.cf, 1) == 1))) || return c
     p = nv+1:nv+length(c.xa)
-    got = _lean_lowrank(isempty(c.Ga) ? c.Gd[:, p] : vcat(c.Gd[:, p], permutedims(c.Ga[p, :])), _lean_scale(sd, c.xa, c.xb))
+    got = _lean_lowrank(isempty(c.Ga) ? c.Gd[:, p] : vcat(c.Gd[:, p], permutedims(c.Ga[p, :])))
     got === nothing && return c
     L, B = got
     _NewsRules(true, c.vars, c.xa, c.xb, hcat(c.Gd[:, 1:nv], L[1:nd, :]), c.cd, isempty(c.Ga) ? c.Ga : vcat(c.Ga[1:nv, :], permutedims(L[nd+1:end, :])), c.ca, c.La, c.fun, c.MD, B)
 end
 
-function _news_rules(h, mp::_SFMap)
+"""
+Whether the model and the effects of past news shocks follow one rule: `ghx` (its columns the states `sv`) and `P`, and the solver's inputs `Gy` and `Go` of either. Judged in
+units of the variables' own spread `sd`, so that the answer does not depend on the units of the model, and to 1e-7 of each variable (of each path: `blocks` of rows): at order 2
+the two come from different solvers of the first-order problem, which agree to 4e-10 on a model with coefficients of 760,000.
+"""
+function _one_rule(ghx::Matrix{Float64}, P::AbstractMatrix, sv::Vector{Int}, Gy::Matrix{Float64}, Go::Matrix{Float64}, blocks, sd::Vector{Float64})
+    top(A, rows, d) = (x = 0.0; for j in eachindex(d), i in rows; x = max(x, abs(A[i, j]) * d[j]); end; x)
+    unit = [x > 0 && isfinite(x) ? x : 1.0 for x in sd]
+    us = unit[sv]
+    D = ghx .- view(P, :, sv)
+    all(i -> top(D, i:i, us) <= 1e-7 * max(top(ghx, i:i, us), unit[i] * 1e-7), axes(ghx, 1)) || return false
+    E = Gy .- Go
+    all(b -> top(E, b, unit) <= 1e-7 * top(Gy, b, unit), blocks)
+end
+function _news_rules(h, mp::_SFMap, P0::AbstractMatrix)
     n, ns, sv, P = h.n, h.ns, h.sv, h.P
     (ns > 0 && h.nx > 0 && h.order <= 2) || return _NO_RULES
     regime = h isa ObcHORegime
@@ -143,8 +158,9 @@ function _news_rules(h, mp::_SFMap)
         b > 0 ? push!(prods, j) : a <= n ? (Gy[:, a] = view(mp.G, :, j)) : (Go[:, a-n] = view(mp.G, :, j))
     end
     # the model's own paths and those of past news shocks follow one rule, and only state variables matter for the next period
-    big(x, y) = maximum(abs, x; init=0.0) <= 1e-10 * max(1.0, maximum(abs, y; init=0.0))
-    (big(Gy .- Go, mp.G) && all(iszero, view(P, :, rest)) && all(iszero, view(aC, :, rest)) && big(h.ghx .- view(P, :, sv), h.ghx)) || return _NO_RULES
+    sd = sqrt.(max.(diag(h.ghx * P0 * h.ghx') .+ diag(h.ghu * h.Sigma * h.ghu'), 0.0))
+    blocks = regime ? [(b-1)*h.N+1:b*h.N for b in 1:h.nb+h.nk] : [h.rows[:, c] for c in 1:h.nc]
+    (all(iszero, view(P, :, rest)) && all(iszero, view(aC, :, rest)) && _one_rule(h.ghx, P, sv, Gy, Go, blocks, sd)) || return _NO_RULES
     vars = [j for j in 1:n if any(!iszero, view(Gy, :, j))]
     G = hcat(Gy[:, vars], mp.G[:, prods])
     La = permutedims(hcat(aC[:, sv], aJ))
@@ -1042,7 +1058,7 @@ function _lean_burnin(tr::SecondOrderTransition, d::SFDraws, x1::Matrix{Float64}
     Q, qa, qb = _lean_quadratic(tr.ghxx[sv, :], tr.ghxu[sv, :], tr.ghuu[sv, :], ns, nx)
     rows = [i for i in 1:ns if any(!iszero, view(Q, i, :))]
     Qd, Ql = Q[rows, :], nothing
-    got = _lean_lowrank(Qd, _lean_scale(sqrt.(max.(vcat(diag(tr.P0s), diag(tr.Sigma)), 0.0)), qa, qb))
+    got = _lean_lowrank(Qd)
     got === nothing || ((Qd, Ql) = got)
     W2 = Matrix{Float64}(undef, N, size(Qd, 2))
     Qt, Ft, Fx, c = permutedims(Qd), permutedims(hcat(tr.ghx[sv, :], tr.ghu[sv, :])), permutedims(tr.ghx[sv, :]), 0.5 .* tr.ghs2[sv]
@@ -1119,16 +1135,13 @@ function _LeanMove(trans::NewsTransition, seen::Vector{Int}, N::Int, threads::In
     f(i, j) = Matrix{Float64}(undef, i, j)
     Qt, Ql = permutedims(Qd), nothing
     if two
-        got = _lean_lowrank(Qd, _lean_scale(_lean_sd(trans), qa, qb))
+        got = _lean_lowrank(Qd)
         got === nothing || ((Qt, Ql) = (permutedims(got[1]), got[2]))
     end
     _LeanMove(N, nt, [at[v] for v in c.vars], permutedims(hcat(h.ghx[want, :], h.ghu[want, :])), permutedims(hcat(h.ghxs, h.ghus)), _engine_V0(h)[want, :],
               Qt, Ql, qa, qb, two ? h.cst2[want] : zeros(nt), f(N, ns + nx), f(N, nt), f(N, length(qa)), f(N, size(Qt, 1)), f(N, length(c.xa)), f(_lean_nz(c), N), f(ns + nx, N),
               f(nt, N), zeros(Bool, N, h.nc), zeros(Bool, N), works, [Tuple{Int,Bool}[] for _ in works], [Ref{Any}("") for _ in works])
 end
-
-"Standard deviations of the first-order states and the shocks."
-_lean_sd(tr::NewsTransition) = sqrt.(max.(vcat(diag(tr.P0s), diag(tr.h.Sigma)), 0.0))
 
 "The members' next totals in `m.tp`, `X1` moved on; `m.flags`: the constraints that bind. Returns the number of members without a solution (`m.failed`)."
 function _lean_move!(m::_LeanMove, trans::NewsTransition, S::Matrix{Float64}, X1::Matrix{Float64}, U::Matrix{Float64}, threads::Int)
@@ -1218,7 +1231,9 @@ function _sf_lean_filter!(res::EnKFResult, trans::NewsTransition, X0::Matrix{Flo
     XU = Matrix{Float64}(undef, N, ncol + nx)
     full && copyto!(XU, 1, permutedims(X0), 1, N * dim)
     F1 = full ? permutedims(hcat(h.ghx, h.ghu)) : zeros(0, 0)
-    y1s = full ? permutedims(X0[sv, :]) : zeros(0, 0)                                          # the state variables of y1
+    y1s = full ? permutedims(X0[sv, :]) : zeros(0, 0)                                          # the state variables of y1 and y2
+    y2s = full && two ? permutedims(X0[n .+ sv, :]) : zeros(0, 0)
+    PT, FT = full ? (permutedims(h.P[:, sv]), permutedims(h.ghx)) : (zeros(0, 0), zeros(0, 0))
     kept = _LeanStore(store ? copy(X0) : zeros(0, 0), Matrix{Float64}[], Matrix{Float64}[], dim)
     for t in 1:T_
         # ---- shocks
@@ -1248,15 +1263,23 @@ function _sf_lean_filter!(res::EnKFResult, trans::NewsTransition, X0::Matrix{Flo
         if full
             copyto!(mv.SU, 1, y1s, 1, N * ns); copyto!(mv.SU, N * ns + 1, U, 1, N * nx)
             mul!(view(XU, :, 1:n), mv.SU, F1)
-            at = ns + p
+            # every part by its own recursion: a difference of totals would leave rounding errors of the size of the total in small parts, which the smoother scales up
+            at, bo = ns + p, dim - 2n
+            Po = view(XU, :, bo .+ sv) * PT                                                    # past news shocks one period on, and the period's own
             if two
-                Po = view(XU, :, 2n .+ sv) * view(h.P, :, sv)'                                    # past news shocks one period on, and the period's own
-                @inbounds for j in 1:n, i in 1:N
+                mul!(view(XU, :, n+1:2n), y2s, FT)
+                Q = mv.Ql === nothing ? mv.Z2 : mv.W2
+                isempty(mv.qa) || mul!(view(XU, :, n+1:2n), Q, view(mv.Qt, :, at+1:at+n), 1.0, 1.0)
+            end
+            @inbounds for j in 1:n
+                a = two ? h.cst2[j] : 0.0
+                @simd for i in 1:N
                     o_ = Po[i, j] + mv.D[at+j, i]
-                    XU[i, 2n+j] = o_; XU[i, 3n+j] = tp[i, at+j]; XU[i, n+j] = tp[i, at+j] - o_ - XU[i, j]
+                    XU[i, bo+j] = o_
+                    y = XU[i, j]
+                    two && (XU[i, n+j] += a; y += XU[i, n+j])
+                    XU[i, base+j] = y + o_
                 end
-            else
-                @inbounds for j in 1:n, i in 1:N; XU[i, 2n+j] = tp[i, at+j]; XU[i, n+j] = tp[i, at+j] - XU[i, j]; end
             end
         end
         if nf > 0
@@ -1297,6 +1320,7 @@ function _sf_lean_filter!(res::EnKFResult, trans::NewsTransition, X0::Matrix{Flo
         end
         if full
             @inbounds for (j, v) in enumerate(sv), i in 1:N; S[i, j] = XU[i, base+v]; y1s[i, j] = XU[i, v]; end
+            two && @inbounds for (j, v) in enumerate(sv), i in 1:N; y2s[i, j] = XU[i, n+v]; end
             two && copyto!(X1, y1s)
             _lean_means!(res.filtered, t, XU, dim)
         else
@@ -1473,11 +1497,11 @@ function _lean_back(P::Matrix{Float64}, dim::Int, free::Int, rcond::Float64)
     issuccess(F) || return nothing
     Ri = inv(F)
     T = Ri ./ (sd[keep[at]] .* sqrt(N))
-    # Af^+ with the directions below rcond times the largest singular value cut off
-    if 1 / norm(Ri) <= 2 * rcond * norm(M)
+    # a direction with little weight: from all rows, with those below rcond times the largest singular value cut off. The rows of the basis alone would scale up more rounding errors
+    if 1 / norm(Ri) <= 1e-5 * norm(M)
         G = svd!(M' * Q)
         g = findall(>(rcond * G.S[1]), G.S)
-        Q, T = Q * G.V[:, g], T * G.V[:, g]
+        return _LeanBack(keep, Q * G.V[:, g], (G.U[:, g] ./ G.S[g]') ./ (sd[keep] .* sqrt(N)))
     end
     _LeanBack(keep[at], Q, T)
 end
@@ -1501,7 +1525,9 @@ function _lean_smooth(f, st::_LeanStore, rows::Vector{Int}, free::Int; rcond::Fl
         next_ === nothing && return nothing
         cols = t >= 1 ? vcat(rows, shocks, next_.cols) : next_.cols
         X = base[:, cols]
-        mul!(X, change * back.T, back.V' * X, 1.0, 1.0)
+        G = back.V' * X                                              # of the deviations from the mean: the columns of V add up to zero up to rounding errors only, which
+        LinearAlgebra.BLAS.ger!(-1.0 / N, vec(sum(back.V; dims=1)), vec(sum(X; dims=1)), G)      # are large for a weak direction times a large mean
+        mul!(X, change * back.T, G, 1.0, 1.0)
         if t >= 1
             f(t, X[:, 1:length(rows)], X[:, length(rows)+1:length(rows)+ne])
             change = X[:, length(rows)+ne+1:end] .- st.prior[t][:, next_.cols]

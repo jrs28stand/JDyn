@@ -3,8 +3,8 @@
 using JDyn, Test, LinearAlgebra, Logging, Random, DelimitedFiles
 const LJ = JDyn.JDynCore
 
-"A small New Keynesian model with a bound, `extra` further states with fixed coefficients (each one observed), and at will a second bound."
-function lean_model(; extra=2, two=false, curved=false, bind="rn <= -0.004", relax="rn > -0.004", seed=1)
+"A small New Keynesian model with a bound (every variable in units of 1 / `unit`: coefficients of that size), `extra` further states with fixed coefficients (each one observed), and at will a second bound."
+function lean_model(; extra=2, two=false, curved=false, bind="rn <= -0.004", relax="rn > -0.004", seed=1, unit=1.0)
     g = Xoshiro(seed)
     u(a, b) = round(a + (b - a) * rand(g); digits=3)
     x = join(("x$i" for i in 0:extra-1), " ")
@@ -17,10 +17,14 @@ function lean_model(; extra=2, two=false, curved=false, bind="rn <= -0.004", rel
         s *= "x$i = $(u(.1, .95))*x$i(-1) + $(u(-.5, .5))*y + $(u(-.3, .3))*r + $(u(-.3, .3) * (i > 0))*x$(max(i - 1, 0))(-1) + e$i" * (curved && isodd(i) ? " + 0.2*x$i^2" : "") * ";\n"
     end
     two && (s *= "zn = 0.5*zn(-1) + 0.4*x0 - 0.2*y;\n[name='b', relax='CAP'] z = zn;\n[name='b', bind='CAP'] z = 0.03;\n")
+    if unit != 1
+        i = findfirst("model;", s)[end]
+        s = s[1:i] * replace(s[i+1:end], Regex("\\b(" * replace(names, " " => "|") * ")\\b(\\([+-]1\\))?") => v -> "($v*$unit)")
+    end
     s *= "end;\noccbin_constraints; name 'ELB'; bind $bind; " * (isempty(relax) ? "" : "relax $relax;") * "\n" * (two ? "name 'CAP'; bind zn > 0.03; relax zn <= 0.03;\n" : "")
     s *= "end;\nsteady_state_model;\n" * join("$n = 0;\n" for n in split(names)) * "end;\nshocks; var ey; stderr 0.02; var ep; stderr 0.006; var er; stderr 0.003;" *
          join(" var e$i; stderr 0.01;" for i in 0:extra-1) * " end;\nvarobs y p r $x;\n"
-    s *= "shocks; " * join("var $v; stderr 0.01; " for v in split("y p r $x")) * "end;\nestimated_params; k, normal_pdf, 0.1, 0.02; fp, normal_pdf, 1.5, 0.1; end;\n"
+    s *= "shocks; " * join("var $v; stderr $(0.01 / unit); " for v in split("y p r $x")) * "end;\nestimated_params; k, normal_pdf, 0.1, 0.02; fp, normal_pdf, 1.5, 0.1; end;\n"
     d = mktempdir()
     write(joinpath(d, "m.mod"), s)
     with_logger(() -> JDyn.load(joinpath(d, "m.mod")), NullLogger())
@@ -216,6 +220,22 @@ end
     @test keys(sa) == keys(sb) && all(k -> maximum(t -> maximum(abs, sa[k][t] .- sb[k][t]), eachindex(sb[k])) < 1e-9, keys(sb))
     Xa, Ua, X0a = JDyn.enkf_smoother(a.filter); Xb, Ub, X0b = JDyn.enkf_smoother(b.filter)
     @test maximum(t -> maximum(abs, Xa[t] .- Xb[t]), eachindex(Xa)) < 1e-5 && maximum(t -> maximum(abs, Ua[t] .- Ub[t]), eachindex(Ua)) < 1e-5 && maximum(abs, X0a .- X0b) < 1e-5
+end
+
+@testset "the fast paths do not depend on the units of the variables (coefficients of 760,000)" begin
+    u, Y = 7.6e5, lean_data(5)
+    jac = -count(!isnan, Y) * log(u)
+    for order in (1, 2), form in ("lcp", "regime")
+        a, b = (lean_model(; curved=true, unit=x, bind="rn <= $(-0.004 / x)", relax="rn > $(-0.004 / x)") for x in (1.0, u))
+        for (kw, tol) in (((obc_filter="enkf", obc_enkf_members=150), 1e-7), ((obc_filter="particle", obc_pf_particles=100), 1e-7))
+            ea, eb = lean_est(a, Y; obc_order=order, obc_formulation=form, kw...), lean_est(b, Y ./ u; obc_order=order, obc_formulation=form, kw...)
+            @test isapprox(JDyn.log_likelihood(ea, TH), JDyn.log_likelihood(eb, TH) + jac; atol=tol)
+            @test getfield(JDyn.obc_filter_result(eb), :later) !== nothing                        # not the general code
+        end
+    end
+    m = lean_model(; unit=u, bind="rn <= $(-0.004 / u)", relax="rn > $(-0.004 / u)")
+    ob = LJ.Occbin(m)
+    @test all(x -> x.reduced, LJ._occ_fast(ob).reg) && LJ._ivf_lean(LJ.news_filter_solver(ob; formulation=:regime)) !== nothing
 end
 
 @testset "members without a solution" begin

@@ -58,6 +58,17 @@ function _response_matrix(R::Vector{Matrix{Float64}}, V::AbstractMatrix, aA::Abs
     m = size(R[1], 1)
     nw = size(V, 2) ÷ T
     AV = aA * V
+    if !octave_exact()                                 # the same sums with one product for all periods: row t, column s is the direct effect and row t - 1, column s - 1
+        S = Matrix{Float64}(undef, m * rows, size(V, 1))
+        for t in 1:rows, i in 1:m; S[(i-1)*rows+t, :] = view(R[t], i, :); end
+        out = S * V
+        @inbounds for w in 1:nw, s in 2:T, i in 1:m
+            c, o = (w - 1) * T + s, (i - 1) * rows
+            out[o+1, c] += AV[i, c-1]
+            @simd ivdep for t in 2:rows; out[o+t, c] += out[o+t-1, c-1]; end
+        end
+        return out
+    end
     Mt = Vector{Matrix{Float64}}(undef, rows)          # Mt[t+1]: m x (nw T)
     for t in 0:rows-1
         RV = R[t+1] * V

@@ -338,8 +338,10 @@ function _csolve_step(grad::Matrix{Float64}, f0::Vector{Float64})
     all(isfinite, grad) || return nothing
     F = lu(grad; check=false)
     issuccess(F) || return nothing
-    rc = 1 / (opnorm(grad, 1) * opnorm(inv(F), 1))
-    rc >= 1e-12 || return nothing
+    # LAPACK's estimate of the condition number is a lower bound, seldom off by more than a factor of ten: the inverse only where that could matter
+    size_ = opnorm(grad, 1)
+    rc = LAPACK.gecon!('1', F.factors, size_)
+    rc >= 1e-8 || 1 / (size_ * opnorm(inv(F), 1)) >= 1e-12 || return nothing
     ldiv!(F, -f0)
 end
 
