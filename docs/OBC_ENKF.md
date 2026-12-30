@@ -17,7 +17,7 @@ periods, measurement error 1% of variance), while the particle filter was within
 | Situation | Advice |
 |---|---|
 | First order with bounds | Prefer the piecewise linear Kalman filter (the default): in pydyn's checks it agreed with a particle filter far better. |
-| Second order with bounds | Use the particle filter, `obc_filter='particle'` (`docs/OBC_PARTICLE.md`; one constraint, needs measurement error). This filter is faster but its likelihood is biased, less so with `density='importance'`. It is the choice for two constraints or a smoother. |
+| Second order with bounds | For everyday estimation this filter, with the measurement error estimated; check key results with the particle filter (`docs/OBC_WHICH_FILTER.md`). For an accurate likelihood use the particle filter, `obc_filter='particle'` (`docs/OBC_PARTICLE.md`; one constraint, needs measurement error). This filter is faster but its likelihood is biased, less so with `density='importance'`. It is the choice for two constraints or a smoother. |
 | Second order without bounds, missing data | pydyn: agreed with a particle filter on the small NK model; failed on a strongly nonlinear toy model. `nlkf`, `sis` and the other nonlinear filters accept gaps too: see `docs/NONLINEAR_FILTERS.md`. |
 | Strongly nonlinear observables (squares dominate) | Do not use it. |
 

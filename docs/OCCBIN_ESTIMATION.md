@@ -59,6 +59,7 @@ simulated data) it is clearly nearer only when just the policy rate is observed 
 
 ## Simulation filters (`obc_filter = "enkf"` or `"particle"`)
 
+- Which filter to use: [OBC_WHICH_FILTER.md](OBC_WHICH_FILTER.md).
 - See [OBC_ENKF.md](OBC_ENKF.md) and [OBC_PARTICLE.md](OBC_PARTICLE.md). At order 1 neither needs the k-order library.
 - **Many persistent states.** Both start from the model's unconditional distribution, which is very wide when roots are near one. Members far below the
   bound may have no solution, and the parameter vector is rejected above `max_failures` (5%). `obc_enkf_initial_scale` / `obc_pf_initial_scale` (0 to 1) start
