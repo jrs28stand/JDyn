@@ -169,7 +169,8 @@ function svg_figure(fig::Figure; panel_w=320, panel_h=210)
     for h in hatches
         println(io, """<defs><pattern id="$(_svg_hatch_id(h))" patternUnits="userSpaceOnUse" width="6" height="6"><g stroke="#ffffff" stroke-width="1" fill="#ffffff">$(_SVG_HATCH[h])</g></pattern></defs>""")
     end
-    println(io, """<text x="$(W / 2)" y="22" text-anchor="middle" font-size="14" fill="$ink">$(_xml(fig.title))</text>""")
+    size_ = min(14.0, floor(10 * 0.97 * W / (0.53 * max(length(fig.title), 1))) / 10)        # a long title in smaller letters, not cut off
+    println(io, """<text x="$(W / 2)" y="22" text-anchor="middle" font-size="$(size_ == 14 ? "14" : size_)" fill="$ink">$(_xml(fig.title))</text>""")
     for (k, p) in enumerate(fig.panels)
         r, c = fld(k - 1, fig.ncols), mod(k - 1, fig.ncols)
         left = isempty(p.ynames) ? 46 : max(46, 5 * maximum(length, p.ynames) + 10)

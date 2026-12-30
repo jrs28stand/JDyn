@@ -300,6 +300,8 @@ end
            "shock_decomposition(datafile=q, parameter_set=calibration, forecast_type=$kind) y;\n"
     r = fd_run(text; plots=true, rep=rep)
     @test any(endswith("m_shock_decomposition_y_$(kind)_forecast_calibration.svg"), r.ws.state[:figure_files])       # shock_decomposition draws its own figure
+    svg = read(only(filter(endswith("m_shock_decomposition_y_$(kind)_forecast_calibration.svg"), r.ws.state[:figure_files])), String)
+    @test parse(Float64, match(r"font-size=\"([\d.]+)\"[^>]*>Historical shock", svg).captures[1]) < 14                   # the long title fits into the narrow figure
     @test redlines(r.ws, "shock_decomposition") == [[rep && kind == "unconditional" ? 41.5 : 40.5]]                  # Octave: 41.5 and 40.5
     @test ("forecast-decomposition-line" in r.ids) == (kind == "unconditional")
     r = fd_run(text; plots=true, rep=rep, dates=q3)

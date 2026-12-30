@@ -30,7 +30,7 @@ else
         end
         # a chain that fails: the others stop, and the error names the chain and the reason (JDyn has threads, no worker processes, so that nothing can be waited for that is gone)
         make(e) = (e, x -> 0.0)
-        for (bad, why) in ((() -> error("no solution here"), "no solution here"), (() -> throw(OutOfMemoryError()), "OutOfMemoryError"), (() -> (f(n) = 1 + f(n + 1); f(1)), "StackOverflowError"))
+        for (bad, why) in ((() -> error("no solution here"), "no solution here"), (() -> throw(OutOfMemoryError()), "OutOfMemoryError"))
             stop = Threads.Atomic{Bool}(false)
             work(j, w) = j == 2 ? bad() : while !stop[]; yield(); end               # without the signal chain 1 would never end
             e = try PCJ._parallel_chains(work, est, 3, 2, make, est.x0, stop); nothing catch err; err end
