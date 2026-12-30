@@ -164,8 +164,9 @@ mutable struct _LeanWork
     member::Int
     x::Vector{Float64}
     C::Matrix{Float64}
+    W::Matrix{Float64}                   # LCP: the wedges of a block
 end
-_LeanWork() = _LeanWork(Dict{Vector{UInt64},_LeanFactor}(), 0, UInt64[], UInt64[], UInt64[], zeros(UInt64, 0, 0), Float64[], Float64[], Int[], 0, Float64[], zeros(0, 0))
+_LeanWork() = _LeanWork(Dict{Vector{UInt64},_LeanFactor}(), 0, UInt64[], UInt64[], UInt64[], zeros(UInt64, 0, 0), Float64[], Float64[], Int[], 0, Float64[], zeros(0, 0), zeros(0, 0))
 
 function _lean_factor!(w::_LeanWork, h::ObcHORegime, c::_NewsRules, W::Int)
     e = get(w.kept, w.Z, nothing)
@@ -448,7 +449,10 @@ end
 
 function _lean_wedges!(w::_LeanWork, h::ObcHO, c::_NewsRules, cols::UnitRange{Int}, Zq, L, V::Matrix{Float64}, D, flags, open::Vector{Tuple{Int,Bool}}, err::Ref{Any}=Ref{Any}(""))
     R, T = length(cols), h.nT ÷ h.nc
-    Q = Matrix{Float64}(undef, h.NR, R)
+    m0 = max(R, _SF_CHUNK)
+    size(w.C) == (h.NR, m0) || (w.C = Matrix{Float64}(undef, h.NR, m0))
+    size(w.W) == (h.nT, m0) || (w.W = Matrix{Float64}(undef, h.nT, m0))
+    Q, W = view(w.C, :, 1:R), view(w.W, :, 1:R)
     @inbounds for r in 1:R, i in 1:h.NR; Q[i, r] = c.cd[i]; end
     mul!(Q, c.Gd, view(Zq, :, cols), 1.0, 1.0)
     @inbounds for (r, m) in enumerate(cols), j in 1:h.nc
@@ -456,7 +460,8 @@ function _lean_wedges!(w::_LeanWork, h::ObcHO, c::_NewsRules, cols::UnitRange{In
         for q in axes(c.La, 1); v += c.La[q, j] * L[q, m]; end
         Q[h.rows[1, j], r] = v
     end
-    W, ok = zeros(h.nT, R), fill(true, R)
+    fill!(W, 0.0)
+    ok = fill(true, R)
     _sf_lcp!(W, ok, h, Q, err)
     @inbounds for (r, m) in enumerate(cols)
         ok[r] || (push!(open, (m, false)); continue)
@@ -725,11 +730,11 @@ function _sf_lean_filter!(res::EnKFResult, trans::NewsTransition, X0::Matrix{Flo
         isempty(o) && continue
         q = length(o)
         ym = zeros(q)
-        Zo = view(Yo, :, 1:q)
+        Zo = q == length(obs) ? Yo : Yo[:, 1:q]
         for (j, i) in enumerate(o); ym[j] = _sf_centre!(view(Zo, :, j), view(tp, :, ns + i)); end
-        Li, a, lp = _sf_innovation!(res, Matrix(Symmetric(BLAS.syrk('U', 'T', 1 / (N - 1), Matrix(Zo)), :U)), H[o, o], ym, Y[o, t], o, t, singular_tol)
+        Li, a, lp = _sf_innovation!(res, Matrix(Symmetric(BLAS.syrk('U', 'T', 1 / (N - 1), Zo), :U)), H[o, o], ym, Y[o, t], o, t, singular_tol)
         res.lik[t] = -lp
-        ZL = Matrix(Zo) * Li' ./ sqrt(N - 1)
+        ZL = Zo * (Li' ./ sqrt(N - 1))
         M, g = _sf_sqrt_gain(ZL' * ZL), a ./ sqrt(N - 1)
         _lean_update!(S, ZL, M, g)
         two && _lean_update!(X1, ZL, M, g)

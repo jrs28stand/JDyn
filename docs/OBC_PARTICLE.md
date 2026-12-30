@@ -201,7 +201,17 @@ flat at the bound were also covered there.
 
 ## Speed
 
-Seconds per likelihood with 1,000 particles, one thread unless stated, same machine (2 cores); the NKM rows for JDyn on 24 December 2026, the others and pydyn's before the
+**30 December 2026.** At order 1 the derivatives, factors and covariance matrices of a regime are computed once for all particles; conditions that are affine in the variables are read
+off one function each; the transition uses `obc_lean.jl`. The same draws give the same log likelihood to 1e-11. Milliseconds of processor time per likelihood, one thread, on
+`bench/filters` (see `docs/OBC_ENKF.md`):
+
+| | before | now | pydyn |
+|---|---|---|---|
+| order 1, 500 particles | 1,110 to 1,440 | 490 to 580 | 370 to 490 |
+| the same, two series with gaps (look-ahead) | 1,400 | 500 | 380 |
+| order 2, 200 particles | 1,620 | 1,000 | 740 |
+
+The figures before that. Seconds per likelihood with 1,000 particles, one thread unless stated, same machine (2 cores); the NKM rows for JDyn on 24 December 2026, the others and pydyn's before the
 performance round of those days:
 
 | | periods | JDyn | JDyn, 2 threads | pydyn |

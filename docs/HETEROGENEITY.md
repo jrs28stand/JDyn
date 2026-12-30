@@ -76,20 +76,20 @@ calibrated steady state).
 Seconds for `dynare(file)` on a whole file in the default mode, in a warm session (the best of the later of two or three runs), with
 pydyn's default mode beside them, on a shared machine:
 
-| File | JDyn | pydyn |
-|---|---|---|
-| `ks_commands` (3500 points, horizon 400) | 1.4 | 0.6 |
-| `hank_1a` (3500 points, horizon 300) | 2.3 | 1.0 |
-| `ks_steady_state` | 0.22 | 0.38 |
-| `ks_two_shocks` | 0.26 | 0.41 |
-| `hank_1a_steady_state` | 0.42 | 0.62 |
-| `krusell_smith_1998` | 1.1 | 0.71 |
-| `krusell_smith_1998_steady_state` | 0.24 | 0.40 |
-| `hank_one_asset_steady_state` | 0.40 | 0.89 |
-| `hank_one_asset` | 2.0 | 0.86 |
+| File | JDyn | pydyn | Dynare, Octave 8.4 |
+|---|---|---|---|
+| `ks` (horizon 400) | 0.47 | 0.51 | 21 |
+| `hank_1a` (3500 points, horizon 300) | 0.58 | 0.50 | 23 |
+| `krusell_smith_1998` | 0.28 | 0.26 | 12 |
+| `hank_one_asset` | 0.47 | 0.49 | 57 |
+| `analytical_rbc_2capital` | 3.5 | 2.9 | |
+| `ks_two_shocks` | 0.18 | 0.21 | |
+| `ks_steady_state_dense` | 0.14 | 0.19 | |
+| `hank_1a_steady_state` | 0.35 | 0.36 | |
 
-In `hank_1a`, `hank_one_asset` and `krusell_smith_1998`, `heterogeneity_solve` itself takes about 0.5 s. What makes up the rest of
-their time (the preprocessor runs, the lines of the file, writing `results.mat`) has not been measured. Octave mode repeats Dynare's
+Processor time, 30 December 2026. Before that day `ks` took 0.9, `hank_1a` 1.0 and `analytical_rbc_2capital` 10 seconds: a third of it went into writing the sparse matrices of
+`oo_.heterogeneity` to the results file as full ones, a quarter into copies of the responses, and in the last file nearly all into MATLAB lines that build a matrix number by number.
+The results file now holds sparse matrices, as Dynare's does. The first command of a session also compiles: see `docs/RUNTIME_PERF.md`. Octave mode repeats Dynare's
 dense solution of the stacked system and needs more time and memory.
 
 ## What stops, and what differs

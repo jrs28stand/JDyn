@@ -21,8 +21,9 @@ named in a warning.
 
 - **`likelihood_periodic_solution`** (off). Where the search for the regimes does not converge, the filter normally rejects the parameter vector. With this option it goes on
   with regimes that violate the constraint. The likelihood is then finite but can be thousands of log points too low. Dynare gives the same numbers: at six
-  parameter vectors of a Smets-Wouters model with a lower bound that are rejected by default, both give -3,229 to -3,465. The option also uses the slower
-  of JDyn's two solvers. JDyn warns once.
+  parameter vectors of a Smets-Wouters model with a lower bound that are rejected by default, both give -3,229 to -3,465. JDyn warns once.
+  (Since 30 December 2026 the option and a finite `likelihood_max_check_ahead_periods` no longer cost speed: only the periods where guesses alternate or reach that limit use the
+  slower of JDyn's two solvers.)
 - **`likelihood_brute_force_regime_guess`** (on). The filter tries further regimes when its first guesses fail, and takes the best. That rescues parameter vectors, but
   it can leave isolated points whose likelihood is far above their neighbours', where a random-walk chain gets stuck. Without it such points are rejected.
 - **`likelihood_check_ahead_periods`** (200). The longest spell at the bound that can be found. A smaller value is faster and changes the likelihood when the expected spells are longer.

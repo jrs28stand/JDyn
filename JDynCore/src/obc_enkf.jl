@@ -1158,7 +1158,7 @@ function _sf_innovation!(res::EnKFResult, S::Matrix{Float64}, Ho::Matrix{Float64
     a = Li * (y .- ym)
     maha = dot(a, a)
     res.max_mahalanobis = max(res.max_mahalanobis, maha / length(o))
-    Matrix{Float64}(Li), a, -0.5 * (length(o) * _SF_LOG2PI + sum(log, w) + 2 * sum(log, d) + maha)
+    Matrix{Float64}(Li), a, -0.5 * (length(o) * _SF_LOG2PI + (sum(log, w) + 2 * sum(log, d)) + maha)
 end
 "`M` of the square-root update `I - A' M A` for `A A'`, the covariance of the whitened observation anomalies."
 function _sf_sqrt_gain(AA::AbstractMatrix)

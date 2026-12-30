@@ -213,3 +213,53 @@ from Octave mode in the last digits where a formula was regrouped; Octave mode k
 - The k-order library (Dynare's C++ code): its time is the computation itself. Two threads help from order 6 (4.2 instead of 5.4 s at order 7) and cost time below.
 - First-order solution of small models inside an estimation (`optimizers/fs2000_2`): spread over LAPACK's QZ (15%), the Kalman filter, Lyapunov equation and steady state; no single place left.
 - Estimation with analytic derivatives: spread evenly over many small products.
+
+
+# Toolboxes and options (30 December 2026, branch perf-toolboxes)
+
+Processor time on a machine of two cores, one thread, repeat calls, the best of several; the ranges show how much it varied. pydyn: a8d3df1. Octave: 8.4 with Dynare 7.2, first call.
+In Octave mode the checked results are the same bits as before (filters with a bound, piecewise Kalman filter, OccBin particle filter, Metropolis-Hastings with the smoother, Markov-switching,
+`krusell_smith_1998`). In the default mode the last digits differ where the table says so.
+
+| What | before | now | pydyn | Octave | default mode |
+|---|---|---|---|---|---|
+| Ensemble filter, order 1, `regime` / `lcp` (ms, `bench/filters`) | 470 / 196 | 53 / 66 | 38 / 37 | - | 1e-14 of the log likelihood |
+| Ensemble filter, order 2 (ms) | 1,030 | 144 | 171 | - | 1e-14 |
+| Particle filter with a bound, order 1, 500 particles (ms) | 1,110-1,440 | 490-580 | 370-490 | - | 1e-11 |
+| Particle filter with a bound, order 2, 200 particles (ms) | 1,620 | 1,000 | 740 | - | 1e-10 |
+| Inversion filter with news shocks (ms) | 5.3 | 4.3 | 4.3 | - | same bits |
+| Piecewise Kalman filter with `likelihood_periodic_solution` or a finite `likelihood_max_check_ahead_periods` (ms) | 82 | 5.8 | 5.5 | - | 1e-14 |
+| OccBin particle filter (`swpkfppf`, two evaluations, whole file, s) | 5.5 | 1.05 | 2.7 | - | the Kalman part 1e-14, given equal draws 1e-10 |
+| `ks` / `hank_1a` (s) | 0.9 / 1.0 | 0.47 / 0.58 | 0.51 / 0.50 | 21 / 23 | same method, 1e-13 |
+| `krusell_smith_1998` / `hank_one_asset` (s) | 0.60 / 0.90 | 0.28 / 0.47 | 0.26 / 0.49 | 12 / 57 | |
+| `analytical_rbc_2capital` (s) | 10.3 | 3.5 | 2.9 | - | same bits |
+| Markov-switching VAR: marginal data density of `BVAR_contemp_reduced_form` (s) | 20 | 1.6 | 3.4 | - | 5e-13 |
+| dseries `hptrend` of 1,200 periods | 170 ms, 61 MB | 0.1 ms, 0.2 MB | band | - | 1e-11; Octave mode: now Octave's band solver |
+| `dime_mcmc` (4,500 + smoother) / `hssmc` (5 stages of 1,000) (s) | 3.4 / 4.0 | 3.0 / 3.7 | 3.0 / 3.9 | - | same bits |
+| `endogenous_prior`, `smoother_redux` with 2,000 draws (s) | 0.9 / 3.3 | 0.8 / 2.8 | 1.2 / 2.9 | 44 / - | same bits |
+| GMM with `analytic_standard_errors` (`AFVRR_MFB`) / `RBC_MoM_Andreasen` (s) | 0.35 / 1.5 | not changed | 0.44 / 3.7 | - | |
+| Balanced growth (`nk`, `fs2000`), report builder without figures (`cases.mod`) (s) | below 0.05 | not changed | 0.05-0.1 | - | |
+
+## What was found
+
+- **Settings that switched a fast solver off without a word.** `periodic_solution = true` or a finite `max_check_ahead_periods` sent every period of the piecewise Kalman, inversion and particle
+  filters of OccBin to the general simulation. They only matter where guesses alternate or reach the limit; only those periods go there now (`_FastGiveUp`).
+- **Members of an ensemble without a solution** each cost a linear programme that only served the text of an error nobody read. The text is now worked out when it is read. The same with
+  `obc_milp_time_limit = 0`, the default in estimation, in the `lcp` formulation: three integer programmes were set up and stopped at once.
+- **What a filter carries.** The model's own paths and those of past news shocks follow one rule, so the states, the observed variables and those that the solver reads are enough.
+- **Normal equations, applied twice,** in place of a singular value decomposition for the orthogonal draws; the decomposition stays for directions near the damping.
+- **Sparse matrices were made full** when the results file was written; **copies** of responses, densities and draws that were only read.
+- **`[x; number]` in MATLAB loops** went through eight arrays for each number; joining doubles now has a path of its own.
+
+## First calls
+
+What the first command of a session compiles (s, traced over the build): filters with a bound 50 of 63, heterogeneous agents 17 of 25 (`ks`: 16 s for the first call, 0.5 for the next), Markov-switching 10 of 17,
+the OccBin particle filter, reports, balanced growth and GMM with analytic standard errors 22 of 59 seconds: 139 methods that the precompile lists did not have, because the
+corpus of `tools/precompile` has no file of these toolboxes. They are in `src/precompile_statements.txt` since this branch (its last commit, which can be left out).
+
+## Left
+
+- **Absolute tolerance 1e-10 of the active-set solver** (`obc_ho.jl`, `obc_cubature.jl`): no effect while the gaps are below about 100. At 1e4 (a model in levels), 48 of 293 members of the benchmark were
+  wrongly left open, and count as members without a solution. A tolerance relative to the largest gap solves all of them. That changes a tolerance, so it has to be decided.
+- Ensemble smoother (0.77 s against pydyn's 0.45 to 0.55 on the benchmark): half is a singular value decomposition of all carried rows in every period.
+- `dsmh` was not timed: with few levels its tuning loop does not end, as in Dynare. `online` was not timed on a realistic case either.
