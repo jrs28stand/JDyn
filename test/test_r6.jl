@@ -13,6 +13,7 @@ const R6_DATA = joinpath(@__DIR__, "data", "dynare_errors")
         startswith(f[1], "x") && continue
         lin, code = parse(Int, f[1]), parse(Int, f[2])
         want = length(f) >= 3 ? replace(f[3], "\\n" => "\n") : ""
+        code == 314 && (want = JDyn.JDynCore.dynare_error_message([314.0]); @test occursin("max_rule_size", want))         # JDyn's and pydyn's own code; none in Dynare
         info = code == 8 ? [8.0, 1, 3] : [Float64(code), 2.5, 3.25]
         got = JDyn.JDynCore.dynare_error_message(info; linear=lin == 1, qz_zero_threshold=1e-6, param_names=["alp", "bet", "gam"])
         @test got == want

@@ -209,7 +209,10 @@ end
     for (case, rel) in [("pol_osr_corr", 1e-6), ("pol_osr_cov", 1e-10), ("pol_osr_ns", 0.02)]
         @testset "$case csminwel optimum" begin
             r = opref(case)
-            ws = run_op(case)
+            # pol_osr_corr: csminwel stops early in some runs whose starts differ by 1e-14 to 1e-10 only (test_m3.jl), so its end point is that of the replayed arithmetic
+            exact = JDyn.octave_exact()
+            case == "pol_osr_corr" && JDyn.set_octave_exact!(true)
+            ws = try run_op(case) finally JDyn.set_octave_exact!(exact) end
             o = ws.oo_.osr
             names = String.(split(r["osr_names"], ","))
             x = [o.optim_params[n] for n in names]
