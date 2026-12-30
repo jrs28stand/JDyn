@@ -64,12 +64,20 @@ _pm_big(X::Array{ComplexF64}) = maximum(z -> abs(real(z)), X; init=0.0)         
 
 "`X = A(X) + F` with `A` applied to every axis, by doubling (all roots of `A` inside the unit circle)."
 function _pm_solve(A::Matrix{T}, F::Array{T,N}) where {T<:Number,N}
-    X = F
+    X, D, W = copy(F), copy(F), similar(F)
+    At, An = permutedims(A), similar(A)
+    n, q = size(A, 1), length(F) ÷ max(size(A, 1), 1)
+    all(==(n), size(F)) || throw(DimensionMismatch("_pm_solve"))
     for _ in 1:64
-        D = _pm_all(A, X)
-        X = X + D
-        A = A * A
+        copyto!(D, X)
+        for _ in 1:N                                                                     # A on the first axis, which then goes to the end: after N times the order is the old one
+            mul!(reshape(W, q, n), transpose(reshape(D, n, q)), At)
+            D, W = W, D
+        end
+        X .+= D
         _pm_big(D) > 1e-17 * _pm_big(X) || break
+        mul!(An, At, At)
+        At, An = An, At
     end
     X
 end

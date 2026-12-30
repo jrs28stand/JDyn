@@ -131,10 +131,14 @@ _flat(X::Array{Float64,N}) where {N} = reshape(X, :, size(X, N))
 
 "`X = F + P X (C (x) ... (x) C)` by doubling, or nothing where that does not converge."
 function _sylvester_doubling(P::Matrix{Float64}, F::Array{Float64,N}, C::Matrix{Float64}) where {N}
-    X, D, W = copy(F), similar(F), similar(F)
+    X, D, W, Pt = copy(F), similar(F), similar(F), permutedims(P)
     for _ in 1:50
-        mul!(_flat(D), _flat(X), transpose(P))
-        for k in 1:N-1; D, W = _along!(W, D, C, k), D; end
+        copyto!(D, X)
+        for k in 1:N                                          # C (at the end P) on the first dimension, which then goes to the end: after N times the order is the old one
+            M = k < N ? C : Pt
+            mul!(reshape(W, length(X) ÷ size(M, 1), :), transpose(reshape(D, size(M, 1), :)), M)
+            D, W = W, D
+        end
         size_ = big = 0.0
         @inbounds @simd for i in eachindex(X)
             X[i] += D[i]
@@ -142,7 +146,7 @@ function _sylvester_doubling(P::Matrix{Float64}, F::Array{Float64,N}, C::Matrix{
         end
         (isfinite(big) && isfinite(size_)) || return nothing
         size_ <= 1e-17 * big && return X
-        P, C = P * P, C * C
+        Pt, C = Pt * Pt, C * C
     end
     nothing
 end
@@ -194,14 +198,35 @@ function _folded3(xxx, xxu, xuu, uuu, ns::Int, nu::Int, scale::Float64)
     end
     out
 end
-_sorted((a, b)::NTuple{2,Int}) = a <= b ? (a, b) : (b, a)
-_sorted((a, b, c)::NTuple{3,Int}) = (lo = min(a, b, c); hi = max(a, b, c); (lo, a + b + c - lo - hi, hi))
-"The full tensor in (states, shocks, sigma), one column per index tuple, the last index fastest: `at(a <= b (<= c), e)` gives an element."
-function _unfolded(at, n::Int, N::Int, ::Val{K}, scale::Float64) where {K}
-    out = zeros(n, N^K)
-    @inbounds for (j, I) in enumerate(CartesianIndices(ntuple(_ -> N, Val(K)))), e in 1:n
-        out[e, j] = scale * at(_sorted(Tuple(I)), e)
+"The full tensors in (states, shocks, sigma), one column per index tuple, the last index fastest, from the blocks of the derivatives; `s0` and `s1`: those with respect to sigma twice."
+function _unfolded2(xx::Array{Float64,3}, xu::Array{Float64,3}, uu::Array{Float64,3}, s0::Vector{Float64}, ns::Int, nu::Int, scale::Float64)
+    N, n = ns + nu + 1, size(xx, 3)
+    out = zeros(n, N * N)
+    @inbounds for a in 1:N-1, b in a:N-1, e in 1:n
+        x = scale * (b <= ns ? xx[b, a, e] : a <= ns ? xu[b-ns, a, e] : uu[b-ns, a-ns, e])
+        out[e, (a-1)*N+b] = x; out[e, (b-1)*N+a] = x
     end
+    out[:, N*N] = scale .* s0
+    out
+end
+function _unfolded3(xxx::Array{Float64,4}, xxu::Array{Float64,4}, xuu::Array{Float64,4}, uuu::Array{Float64,4}, s1::Matrix{Float64}, ns::Int, nu::Int, scale::Float64)
+    N, n = ns + nu + 1, size(xxx, 4)
+    out = zeros(n, N^3)
+    v = zeros(n)
+    at(a, b, c) = ((a - 1) * N + b - 1) * N + c
+    @inbounds for a in 1:N-1, b in a:N-1, c in b:N-1
+        if c <= ns
+            for e in 1:n; v[e] = xxx[c, b, a, e]; end
+        elseif b <= ns
+            for e in 1:n; v[e] = xxu[c-ns, b, a, e]; end
+        elseif a <= ns
+            for e in 1:n; v[e] = xuu[c-ns, b-ns, a, e]; end
+        else
+            for e in 1:n; v[e] = uuu[c-ns, b-ns, a-ns, e]; end
+        end
+        for q in (at(a, b, c), at(a, c, b), at(b, a, c), at(b, c, a), at(c, a, b), at(c, b, a)); @simd for e in 1:n; out[e, q] = scale * v[e]; end; end
+    end
+    @inbounds for a in 1:N-1, q in (at(a, N, N), at(N, a, N), at(N, N, a)), e in 1:n; out[e, q] = scale * s1[e, a]; end
     out
 end
 
@@ -316,13 +341,7 @@ function _solve_by_products(g2::_Contraction{2}, v2::Vector{Float64}, g3, v3::Ve
         sig = hcat(res["ghxss"], res["ghuss"])
         res["g_3"] = _folded3(xxx, xxu, xuu, uuu, ns, nu, 1 / 6)
         if pruning
-            res["pruning_g_3"] = let sig = sig
-                _unfolded(n, N + 1, Val(3), 1 / 6) do q, e
-                    a, b, c = q
-                    c <= ns ? xxx[c, b, a, e] : c <= N ? (b <= ns ? xxu[c-ns, b, a, e] : a <= ns ? xuu[c-ns, b-ns, a, e] : uuu[c-ns, b-ns, a-ns, e]) :
-                    b == N + 1 && a <= N ? sig[e, a] : 0.0
-                end
-            end
+            res["pruning_g_3"] = _unfolded3(xxx, xxu, xuu, uuu, sig, ns, nu, 1 / 6)
         end
     end
     all(v -> !(v isa Array{Float64}) || all(isfinite, v), values(res)) || return nothing
@@ -332,10 +351,7 @@ function _solve_by_products(g2::_Contraction{2}, v2::Vector{Float64}, g3, v3::Ve
     if pruning                                                # full tensors in (states, shocks, sigma)
         res["pruning_g_0"] = zeros(n, 1)
         res["pruning_g_1"] = hcat(lin, zeros(n))
-        res["pruning_g_2"] = _unfolded(n, N + 1, Val(2), 0.5) do q, e
-            a, b = q
-            b <= ns ? xx[b, a, e] : b <= N ? (a <= ns ? xu[b-ns, a, e] : uu[b-ns, a-ns, e]) : a == N + 1 ? ss[e] : 0.0
-        end
+        res["pruning_g_2"] = _unfolded2(xx, xu, uu, ss, ns, nu, 0.5)
     end
     res
 end

@@ -456,14 +456,16 @@ mutable struct _DrawArrays
     data::Matrix{Float64}
     path::String
     lock::ReentrantLock
+    limit::Int
 end
-_DrawArrays(nd::Int) = _DrawArrays(nd, (), zeros(0, 0), "", ReentrantLock())
+"`stores`: how many share the memory."
+_DrawArrays(nd::Int, stores::Int=1) = _DrawArrays(nd, (), zeros(0, 0), "", ReentrantLock(), _DRAW_MEMORY[] ÷ stores)
 const _DRAW_MEMORY = Ref(2^30)
 function store!(D::_DrawArrays, k::Int, X::Array{Float64})
     lock(D.lock) do
         if D.dims === ()
             D.dims = size(X)
-            if 8 * length(X) * D.nd > _DRAW_MEMORY[]
+            if 8 * length(X) * D.nd > D.limit
                 D.path = tempname()                                # (removed when the session ends if the run fails before `_drop!`)
             else
                 D.data = Matrix{Float64}(undef, length(X), D.nd)
@@ -700,7 +702,7 @@ function posterior_smoother_statistics(est::Estimation, mc::Union{Nothing,MCMCRe
     _mt = _memtrace
     _mt("smoother start")
     stores = Vector{Any}(undef, nd)
-    covs = (V=_DrawArrays(nd), U=_DrawArrays(nd), U0=_DrawArrays(nd))
+    covs = (V=_DrawArrays(nd, 1 + (fcov && unc)), U=_DrawArrays(nd, 1 + (fcov && unc)), U0=_DrawArrays(nd))
     regs = Vector{Any}(nothing, nd)
     ok = trues(nd)
     # the draws of the initial states of an OccBin model come from one generator, in order

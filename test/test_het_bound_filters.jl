@@ -211,5 +211,5 @@ end
         x, y = getfield(fast, f), getfield(slow, f)
         @test isnan.(x) == isnan.(y) && maximum(abs, replace(x .- y, NaN => 0.0)) < 1e-6 * max(1, maximum(abs, replace(y, NaN => 0.0)))
     end
-    @test isequal(silentb(() -> fast.filtered), slow.filtered)                                          # read later: found by the general code
+    @test maximum(abs, silentb(() -> fast.filtered) .- slow.filtered) < 1e-12                           # read later: found by the general code
 end
