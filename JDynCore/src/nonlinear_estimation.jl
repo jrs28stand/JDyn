@@ -665,10 +665,10 @@ function _nl_enkf_options!(m::Model, raw::Dict{String,Any})
     s
 end
 
-"The checks of `initial_estimation_checks.m` for a nonlinear filter."
 "The last initial check's parameters and value: with random draws in the filter's start a second evaluation is another number (Dynare stores this one with `options_.debug`)."
 const _NL_INITIAL = Ref{Any}(nothing)
 
+"The checks of `initial_estimation_checks.m` for a nonlinear filter."
 function _initial_checks_nonlinear(est::Estimation)
     m = est.model
     # the measurement-error variances at the initial values (estimated or calibrated)
