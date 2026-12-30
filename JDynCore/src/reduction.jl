@@ -430,15 +430,17 @@ function _hessian_columns(r, c, v, n::Int, nk::Int, idx::AbstractVector{<:Intege
 end
 
 """
-    second_order_dynare(m, sol::FirstOrderSolution; Sigma_e=nothing, threads=1) -> Dict
+    second_order_dynare(m, sol::FirstOrderSolution; Sigma_e=nothing, threads=1, route=nothing) -> Dict
 
 `dyn_second_order_solver.m` (stochastic_solver/), Dynare's default order-2 path (k_order_solver unset): the second-order terms `ghxx`,
 `ghxu`, `ghuu`, `ghs2` and `fuu` from a first-order solution, by Dynare's own MEX files compiled unchanged into libjdyn_mex
 (deps/korder/build_mex.sh): `gensylv` (the Sylvester equation of ghxx, libkorder's sylv), `sparse_hessian_times_B_kronecker_C` and
 `A_times_B_kronecker_C`; the other products and solves are Octave's (`omtimes`, `omldivide`, sparse times full) in Octave mode.
 Without the library (`mex_available()` false) the dense Kronecker form of the ghxx equation is solved (up to 8000 unknowns) with a warning.
+In the default mode, models with `_PRODUCTS_FROM_STATES` states or more solve the same equations by the matrix products of third_order.jl (`route`: `:dynare`, `:products`, or
+nothing for this rule).
 """
-function second_order_dynare(m::Model, sol::FirstOrderSolution; Sigma_e=nothing, threads::Int=1)
+function second_order_dynare(m::Model, sol::FirstOrderSolution; Sigma_e=nothing, threads::Int=1, route::Union{Nothing,Symbol}=nothing)
     n, nx = m.n_endo, m.n_exo
     sol.loglinear && throw(KOrderError("Loglinear options currently only works at order 1"))
     lli = m.lead_lag_incidence
@@ -460,6 +462,13 @@ function second_order_dynare(m::Model, sol::FirstOrderSolution; Sigma_e=nothing,
     nk = 3n + nx
     r, c, v = dynamic_sparse_derivs(m, 2, repeat(sol.ys, 3), exo_steady(m), sol.params, sol.ys)
     all(isfinite, v) || throw(ModelError("The Hessian of the dynamic model used for second order solutions must not contain Inf or NaN"))
+    if route === :products || route === nothing && !oct && _PRODUCTS[] && nspred >= _PRODUCTS_FROM_STATES && n_exo_det(m) == 0
+        got = solve_by_products(m, ((Int[], zeros(Int, 0, 1), Float64[]), (r, c, v)), Matrix{Float64}(Sigma_e === nothing ? m.Sigma_e : Sigma_e), 1.0; first=(ghx, ghu), g1=Matrix{Float64}(g1[:, 1:nk]))
+        if got !== nothing
+            return merge!(Dict{String,Any}(k => got[k] for k in ("ghx", "ghu", "ghxx", "ghxu", "ghuu", "ghs2", "fuu", "_risk")),
+                          Dict{String,Any}("ys" => sol.ys, "order_var" => ov, "state_var" => sv, "order" => 2, "params" => copy(sol.params), "_counts" => cnt))
+        end
+    end
     G1 = _hessian_columns(r, c, v, n, nk, kk1)                                 # g2(:, kk2(kk1, kk1))
     A = zeros(n, n)
     A[:, kcurr] = g1[:, icurr]

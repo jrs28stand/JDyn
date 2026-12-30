@@ -222,7 +222,8 @@ function k_order(m::Model; order=nothing, ys=nothing, params=nothing, pruning=no
     qz = JDynCore.qz_criterium(m, qz_criterium)
     order > m.max_deriv_order && throw(KOrderError("the preprocessor output only has derivatives up to order " *
         "$(m.max_deriv_order); load the model with `JDyn.load(file; output=\"third\")` (or \"second\") or set order in the .mod file"))
-    korder_library(library)
+    products = library === nothing && !octave_exact() && order in (2, 3) && _PRODUCTS[]      # third_order.jl
+    products || korder_library(library)
     if ys === nothing
         ys, params = steady_state(m; params=params)
     end
@@ -237,12 +238,10 @@ function k_order(m::Model; order=nothing, ys=nothing, params=nothing, pruning=no
     order_var, state_var, cnt = dr_ordering(m.lead_lag_incidence)
     yy, x0 = repeat(ys, 3), _derivatives_exo(m, "k-order-zero-exogenous", ys, params)
     nnz = Int32[]; rows = Int32[]; cols = Int32[]; vals = Float64[]
+    lists = Tuple{Vector{Int},Matrix{Int},Vector{Float64}}[]
     for o in 1:order
         r, c, v = dynamic_sparse_derivs(m, o, yy, x0, params, ys)
-        if o > 1 && !isempty(r)
-            key = [(r[k], Tuple(sort(c[k, :]))) for k in eachindex(r)]
-            length(unique(key)) == length(key) || throw(KOrderError("duplicate symmetric entries in the derivative list"))
-        end
+        push!(lists, (r, c, v))
         push!(nnz, length(r))
         append!(rows, Int32.(r .- 1))
         # row-major (nnz, o), 0-based; columns in the preprocessor's layout [y(-1), y, y(+1), u]
@@ -262,8 +261,8 @@ function k_order(m::Model; order=nothing, ys=nothing, params=nothing, pruning=no
     # Octave's heap produces, thread_pool_order.patch), which makes a solve reproducible and Octave's; identical inputs are still
     # answered from a small cache, which also keeps a library built without the patch consistent with itself
     # (example2_simul_replic compares the simulated moments of two identical stoch_simul calls with isequal).
-    klib = _korder_active()
-    ckey = (klib == _korder_ref_lib[] && klib != C_NULL, order, cnt, nx, length(params), qz, pruning, ys, sigma, params_c, dr, nnz, rows, cols, vals)
+    klib = products ? C_NULL : _korder_active()
+    ckey = (products ? :products : klib == _korder_ref_lib[] && klib != C_NULL ? :reference : :library, order, cnt, nx, length(params), qz, pruning, ys, sigma, params_c, dr, nnz, rows, cols, vals)
     chash = hash(ckey)
     cached = lock(_korder_lock) do
         for (hh, k, r) in _KORDER_CACHE
@@ -275,6 +274,25 @@ function k_order(m::Model; order=nothing, ys=nothing, params=nothing, pruning=no
         res = Dict{String,Any}(k => (v isa AbstractArray ? copy(v) : v) for (k, v) in cached)
         res["ys"] = ys; res["order_var"] = order_var; res["state_var"] = state_var; res["params"] = copy(params); res["_counts"] = cnt
         return res
+    end
+    keep(res) = lock(_korder_lock) do
+        length(_KORDER_CACHE) >= _KORDER_CACHE_MAX && popfirst!(_KORDER_CACHE)
+        push!(_KORDER_CACHE, (chash, deepcopy(ckey), Dict{String,Any}(k => (v isa AbstractArray ? copy(v) : v) for (k, v) in res)))
+    end
+    if products
+        res = solve_by_products(m, lists, sigma, qz; pruning=pruning)
+        if res !== nothing
+            delete!(res, "fuu"); delete!(res, "_risk")
+            merge!(res, Dict{String,Any}("ys" => ys, "order_var" => order_var, "state_var" => state_var, "order" => order, "pruning" => pruning,
+                                         "params" => copy(params), "_counts" => cnt))
+            keep(res)
+            return res
+        end
+        korder_library(library)                      # no solution by products: the library's, or its error
+        klib = _korder_active()
+    end
+    for (r, c, _) in lists[2:end]
+        allunique((r[k], Tuple(sort(c[k, :]))) for k in eachindex(r)) || throw(KOrderError("duplicate symmetric entries in the derivative list"))
     end
     h = lock(_korder_lock) do
         ccall(_ksym(:jdyn_korder_solve, klib), Ptr{Cvoid},
@@ -305,10 +323,7 @@ function k_order(m::Model; order=nothing, ys=nothing, params=nothing, pruning=no
             res["g_$i"] = fetch("g_$i")
             pruning && (res["pruning_g_$i"] = fetch("pruning_g_$i"))
         end
-        lock(_korder_lock) do
-            length(_KORDER_CACHE) >= _KORDER_CACHE_MAX && popfirst!(_KORDER_CACHE)
-            push!(_KORDER_CACHE, (chash, deepcopy(ckey), Dict{String,Any}(k => (v isa AbstractArray ? copy(v) : v) for (k, v) in res)))
-        end
+        keep(res)
         return res
     finally
         ccall(_ksym(:jdyn_korder_free, klib), Cvoid, (Ptr{Cvoid},), h)
