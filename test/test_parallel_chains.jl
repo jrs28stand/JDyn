@@ -58,8 +58,9 @@ else
         gaps = (Z = copy(D); Z[3, 1] = NaN; Z[6, :] .= NaN; Z)
         het = "heteroskedastic_shocks; var e; periods 1, 6:7; scales 2, 0.3; end;\n"
         fis = "filter_initial_state; q(0)=1; x(0)=-1; end;\n"
-        function both(e; replic=40, method="random_walk_metropolis_hastings")
-            go() = (l = Test.TestLogger(); r = with_logger(() -> redirect_stdout(() -> JDyn.sample_mcmc(e; method=method, replic=replic, nblocks=3, cov=Matrix(1e-3I, e.n, e.n), seed=5), devnull), l);
+        # an estimation of its own for each run (`make`): what a likelihood keeps stays in the estimation, so that a second run with it starts elsewhere
+        function both(make; replic=40, method="random_walk_metropolis_hastings")
+            go() = (l = Test.TestLogger(); e = make(); r = with_logger(() -> redirect_stdout(() -> JDyn.sample_mcmc(e; method=method, replic=replic, nblocks=3, cov=Matrix(1e-3I, e.n, e.n), seed=5), devnull), l);
                     (r, [x.message for x in l.logs if occursin("chains run one after the other", string(x.message))]))
             (a, _), (b, said) = withenv(go, "JDYN_PARALLEL" => "0"), go()
             @test a.draws == b.draws && a.log_posterior == b.log_posterior && length(unique(a.draws[1, :, 1])) > 1
@@ -67,14 +68,13 @@ else
         end
         for (m, kw) in ((small(), (;)), (small(), (lik_init=4,)), (small(), (data=gaps,)), (small(extra=het), (heteroskedastic_filter=true,)), (small(extra=fis), (;)), (small(), (kalman_algo=2,)),
                         (small(), (diffuse_filter=true,)), (small(), (endogenous_prior=true,)), (small(), (lik_init=2,)), (small(), (use_univariate_filters_if_singularity_is_detected=1,)))
-            e = esti(m; kw...)
-            @test PCJ._chain_threads(e, 3, 40) == 2 && isempty(both(e))
+            @test PCJ._chain_threads(esti(m; kw...), 3, 40) == 2 && isempty(both(() -> esti(m; kw...)))
         end
-        for (e, why) in ((esti(small(); lyapunov_fp=true), "fixed_point"), (esti(small(bound=true)), "OccBin"),
-                         (esti(small(); order=2, filter_algorithm="sis", number_of_particles=200, nonlinear_filter_initialization=2), "nonlinear filters"),
-                         (esti(small(); order=2, filter_algorithm="gf"), "nonlinear filters"))
-            @test PCJ._chain_threads(e, 3, 40) == 1
-            said = both(e; replic=8)
+        for (make, why) in ((() -> esti(small(); lyapunov_fp=true), "fixed_point"), (() -> esti(small(bound=true)), "OccBin"),
+                         (() -> esti(small(); order=2, filter_algorithm="sis", number_of_particles=200, nonlinear_filter_initialization=2), "nonlinear filters"),
+                         (() -> esti(small(); order=2, filter_algorithm="gf"), "nonlinear filters"))
+            @test PCJ._chain_threads(make(), 3, 40) == 1
+            said = both(make; replic=8)
             @test length(said) == 1 && occursin(why, only(said))
         end
         dis = build("""
