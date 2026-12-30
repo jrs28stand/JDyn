@@ -363,8 +363,24 @@ function model_default_options(m)
     s["ms"]["file_tag"] = m.name
     s["steadystate_flag"] = m.steady_state_model !== nothing ? 2.0 : m.steady_state_file !== nothing ? 1.0 : 0.0
     for k in ("block", "bytecode", "use_dll"); s[k] = () -> k in model_block_options(m); end          # read when asked for: the model's own option list
-    occ = s["occbin"]                                              # the occbin_constraints block switches these on
-    s["occbin"] = () -> (o = deepcopy(occ); isempty(m.occbin_constraints) || (o["likelihood"]["status"] = true; o["smoother"]["status"] = true); o)
+    occ = s["occbin"]
+    s["occbin"] = () -> isempty(m.occbin_constraints) ? occ : _occbin_default_options(m)
+    s
+end
+"options_.occbin after the occbin_constraints block (occbin.set_default_options, from an Octave run); dates are not represented."
+const _OCCBIN_DEFAULTS_FILE = joinpath(@__DIR__, "..", "occbin_default_options.json")
+include_dependency(_OCCBIN_DEFAULTS_FILE)
+const _OCCBIN_DEFAULTS_TEXT = read(_OCCBIN_DEFAULTS_FILE, String)
+const _OCCBIN_DEFAULTS = Ref{Union{Nothing,MStruct}}(nothing)
+function _occbin_default_options(m)
+    _OCCBIN_DEFAULTS[] === nothing && (_OCCBIN_DEFAULTS[] = _default_value(JSON.parse(_OCCBIN_DEFAULTS_TEXT; dicttype=Dict{String,Any})))
+    s = deepcopy(_OCCBIN_DEFAULTS[]::MStruct)
+    s["write_regimes"]["filename"] = m.name * "_occbin_regimes"
+    s["irf"]["exo_names"] = Cell(Any[String(v) for v in m.exo_names], (length(m.exo_names), 1))
+    s["posterior_importance_sampling"]["orig_dname"] = s["posterior_importance_sampling"]["orig_fname"] = m.name
+    s["simul"]["endo_init"] = ret(zeros(m.n_endo, 1))
+    s["simul"]["exo_pos"] = ret(reshape(Float64.(1:m.n_exo), 1, :))
+    s["simul"]["SHOCKS"] = ret(zeros(1, m.n_exo))
     s
 end
 _base_options(O) = O.base === nothing ? dynare_default_options() : O.base::MStruct
