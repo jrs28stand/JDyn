@@ -16,7 +16,7 @@ function JDyn._render_plots(fig::JDyn.IRFFigure, path::String, format::String)
     n = fig.nrows * fig.ncols
     append!(panels, [plot(framestyle=:none) for _ in length(panels)+1:n])
     out = plot(panels...; layout=(fig.nrows, fig.ncols), size=(320 * fig.ncols, 210 * fig.nrows + 30),
-               plot_title=fig.title, plot_titlefontsize=12)
+               plot_title=fig.title, plot_titlefontsize=12, plot_titlevspan=max(0.05, 26 / (210 * fig.nrows + 30)))
     savefig(out, path)
 end
 
@@ -84,7 +84,7 @@ function _figure_plot(fig::JDyn.Figure)
     entries = maximum(p -> count(c -> !isempty(c.label), p.curves), fig.panels; init=0)
     w, h = entries > 9 ? (640, max(320, 13 * entries + 60)) : (320, 210)                   # room for a long legend
     out = plot(panels...; layout=(fig.nrows, fig.ncols), size=(max((w + (anylegend ? 90 : 0)) * fig.ncols, 8 * length(fig.title) + 40), h * fig.nrows + 30),
-               plot_title=fig.title, plot_titlefontsize=11)
+               plot_title=fig.title, plot_titlefontsize=11, plot_titlevspan=max(0.05, 24 / (h * fig.nrows + 30)))   # room for one line; Plots' own share, 5%, is too small for one row
     out
 end
 
