@@ -110,6 +110,7 @@ include("optimizers.jl")
 include("smoother.jl")
 include("init_states.jl")
 include("shock_decomposition.jl")
+include("forecast_decomp.jl")          # decompositions that go on into a forecast
 include("plots_decomp.jl")
 include("stacked_lu.jl")
 include("perfect_foresight.jl")

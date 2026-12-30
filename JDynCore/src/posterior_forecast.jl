@@ -21,6 +21,8 @@ struct PosteriorForecast
     mean_draws::Union{Nothing,Array{Float64,3}}          # (draws, horizon, endogenous variable)
     point_draws::Union{Nothing,Array{Float64,3}}
     me_draws::Union{Nothing,Array{Float64,3}}            # (draws, horizon, observed variable)
+    mean_path::Matrix{Float64}                           # (horizon, endogenous variable): the mean of the draws, for every variable
+    added::Matrix{Float64}                               # (horizon, endogenous variable): the trends and data means in these forecasts
 end
 Base.show(io::IO, r::PosteriorForecast) = print(io, "PosteriorForecast(", r.draws, " draws, ", r.horizon, " periods, ", length(r.var_list), " variables)")
 
@@ -67,6 +69,7 @@ function posterior_forecast(est::Estimation, mc::Union{Nothing,MCMCResult}=nothi
     nobs_ = length(obs)
     mean_d = point_d = me_d = nothing
     any_me = false
+    added = zeros(h, length(m.endo_names))
     for b in 1:B
         smoothers === nothing && _presolve_draw(est, P[b, :])
         res = smoothers === nothing ? smooth(m; estimation=est, theta=P[b, :], smoother_kw...) : smoothers[b]
@@ -93,6 +96,9 @@ function posterior_forecast(est::Estimation, mc::Union{Nothing,MCMCResult}=nothi
             paths[2][t+1, :] = G * paths[2][t, :] + B1 * e[:, t]
         end
         t_idx = (first_obs - 1) + gend .+ (0:h)                                  # (1-maxlag:horizon), maxlag = 1
+        for (k, i) in enumerate(mf)
+            added[:, i] .+= (tc[k] .* t_idx[2:end] .+ (prefilter ? res.obs_constant[k] - tc[k] * sum(first_obs:first_obs+gend-1) / gend : 0.0)) ./ B
+        end
         out = Matrix{Float64}[]
         for path in paths
             if prefilter
@@ -129,7 +135,7 @@ function posterior_forecast(est::Estimation, mc::Union{Nothing,MCMCResult}=nothi
         res_me = _fc_stats(me_d, [findfirst(==(v), obs) for v in sel], sel, conf; density=dens_on, gridpoints=gp, repeats=rd_point)
     end
     PosteriorForecast(vl, h, conf, B, res_mean, res_point, res_me, P, keep_draws ? mean_d : nothing, keep_draws ? point_d : nothing,
-                      keep_draws && any_me ? me_d : nothing)
+                      keep_draws && any_me ? me_d : nothing, dropdims(sum(mean_d; dims=1); dims=1) ./ B, added)
 end
 
 _opti_forecast(est::Estimation) = Int(get(est.options, "forecast", 0))

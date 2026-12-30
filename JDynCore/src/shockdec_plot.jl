@@ -364,10 +364,35 @@ end
 
 # ------------------------------------------------------------------------------------------------ what is drawn
 """
+`(date, known)`: the date of the first period of the decompositions, and whether it is one of the calendar. It is `own` (`shock_decomposition`'s own figure: the date of its data);
+options_.initial_date; else the date of the data (bug `plot-decomposition-forgets-dates`: Dynare forgets it and counts from 1Y, or 1Q1 with a `type`, as JDyn does for data without
+dates, for weekly and daily data, for a `type` with data that are not quarterly, and where plot_init_date and plot_end_date are written in these numbers).
+"""
+function _psd_first_period(ws, type::String, periods::Int, p::String, own=nothing)
+    number = isempty(type) ? (1, 1) : (4, 5)                                                # '1Y' or '1Q1'
+    fits(d) = d[1] in (isempty(type) ? (1, 2, 4, 12) : (4,))
+    own !== nothing && fits(own) && return own, own != number
+    user = own === nothing ? _psd_date(get(ws.options_, "initial_date", nothing), "initial_date") : nothing
+    user !== nothing && return user, true
+    sample = own === nothing ? get(ws.state, :sd_sample_date, nothing) : nothing
+    (sample === nothing || !fits(sample) || sample == number) && return number, false
+    function holds(first_, d)
+        d[1] == 1 && first_[1] != 1 && return _q_year(first_[2], first_[1]) <= d[2] <= _q_year(first_[2] + periods - 1, first_[1])       # the years of type=aoa
+        d[1] == first_[1] && 0 <= d[2] - first_[2] < periods
+    end
+    plot = [d for d in (_psd_date(_getpath(ws.options_, p * k, nothing), p * k) for k in ("plot_init_date", "plot_end_date")) if d !== nothing]
+    !isempty(plot) && all(d -> holds(number, d), plot) && !all(d -> holds(sample, d), plot) && return number, false
+    dynare_bug("plot-decomposition-forgets-dates", _model_replicate_bugs(ws.model)) && return number, false
+    sample, true
+end
+
+"""
 What plot_shock_decomposition.m hands to graph_decomp.m: a named tuple with `z` (variables, components + 1, periods), `ss`, `names`, `labels`, the first date
 `(freq, time)`, `title` (the text it adds to the figure's name) and `parameter_set`; `nothing` when the plot dates leave nothing. `crop=false`: before the plot dates (`get_decomp_only`).
+`initial`: the date of the first period where the statement knows it. `added`: the last periods are a forecast; `sample_end` is then the last date before them (with `type=aoa`
+the last year whose fourth quarter is in the sample).
 """
-function shock_decomposition_plot_data(ws, vars::Vector{String}; icd::Bool=false, crop::Bool=true, initial=nothing)
+function shock_decomposition_plot_data(ws, vars::Vector{String}; icd::Bool=false, crop::Bool=true, initial=nothing, added::Int=0)
     O, oo, m = ws.options_, ws.oo_, ws.model
     replicate = _model_replicate_bugs(m)
     pre = "plot_shock_decomp."
@@ -404,9 +429,12 @@ function shock_decomposition_plot_data(ws, vars::Vector{String}; icd::Bool=false
     any(isnothing, iv) && _psd_stop("variable $(names[findfirst(isnothing, iv)]) is not in the decomposition")
     iv = Int.(iv)
 
-    user = initial === nothing ? _psd_date(get(O, "initial_date", nothing), "initial_date") : initial
-    start = user !== nothing ? user : isempty(type) ? (1, 1) : (4, 5)                       # '1Y' or '1Q1'
     title = ""
+    z = _psd_stored(src, realtime, vintage)
+    first_date, known = _psd_first_period(ws, type, size(z, 3), p, initial)
+    start = first_date
+    sample_end = added > 0 ? (start[1], start[2] + size(z, 3) - added - 1) : nothing
+    added > 0 && type == "aoa" && start[1] == 4 && (sample_end = (1, _q_year(sample_end[2], 4) - (_q_sub(sample_end[2], 4) != 4)))
     forecast = (v = _getpath(O, "shock_decomp.forecast", 0.0); v isa Real ? Int(v) : 0)
     nobs = 0
     if realtime != 0
@@ -428,7 +456,6 @@ function shock_decomposition_plot_data(ws, vars::Vector{String}; icd::Bool=false
     elseif !isempty(ftype)
         title = " $ftype forecast"
     end
-    z = _psd_stored(src, realtime, vintage)
     if !isempty(i2s)
         if icd                                      # initial_condition_decomposition.m: those initial conditions join the shocks
             for (a, _) in init2shocks(m, i2s)
@@ -461,10 +488,10 @@ function shock_decomposition_plot_data(ws, vars::Vector{String}; icd::Bool=false
     entries = type == "aoa" ? _q2a_entries(O) : nothing
     annual = nothing
     if entries !== nothing && realtime != 0
-        user === nothing && _psd_stop("q2a with a realtime decomposition needs options_.initial_date (Dynare stops with 'Invalid input' when it is empty)")
+        known || _psd_stop("q2a with a realtime decomposition needs options_.initial_date (Dynare stops with 'Invalid input' when it is empty)")
         sv = _getpath(O, "shock_decomp.save_realtime", nothing)
         save = sv === nothing || _empty_field(sv) ? Int[] : Int.(vec(farr(sv)))
-        q4 = [t for t in save if _q_sub(user[2] + t - 1, user[1]) == 4]
+        q4 = [t for t in save if _q_sub(first_date[2] + t - 1, first_date[1]) == 4]
         isempty(q4) && _psd_stop("the realtime decompositions are not stored in Q4! Please check your dates and settings.")
         out, lab, sss = Array{Float64,3}[], String[], Float64[]
         for v in names
@@ -564,7 +591,7 @@ function shock_decomposition_plot_data(ws, vars::Vector{String}; icd::Bool=false
         z = z[:, :, a:b]
         start = (start[1], first_ + a - 1)
     end
-    (z=z, ss=s, names=collect(String, names), labels=labels, start=start, title=title, parameter_set=pset, type=type, icd=icd, grouped=!isempty(groups), realtime=realtime, vintage=vintage,
+    (z=z, ss=s, names=collect(String, names), labels=labels, start=start, title=title, parameter_set=pset, type=type, icd=icd, grouped=!isempty(groups), realtime=realtime, vintage=vintage, sample_end=sample_end,
      universe=universe, entities=Dict{String,String}(l => first(split(l, " + ")) for l in labels if !(l in universe)))
 end
 _truthy_opt(v) = v === true || (v isa Real && v != 0) || (v isa AbstractString && !(v in ("", "0", "false")))
@@ -601,6 +628,7 @@ function _detail_figures(d::DecompositionPlotData, m; fig_name="", max_nrows::In
                 push!(panels, Panel(p.labels[i], [Curve(x, p.contributions[i, :]; kind=:bar, color=look[i][1], hatch=look[i][2], label="Individual contrib."),
                                                   Curve(x, p.total .- p.contributions[i, :]; kind=:bar, color="#d9d9d9", label="Residual contrib."),
                                                   Curve(x, p.total; kind=:line, color="#000000", label="smoothed")]; zeroline=true))
+                _forecast_line!(panels[end].curves, d.forecast_start, x)
             end
             push!(out, Figure(f.name * "_detail" * (nf > 1 ? "_$jf" : ""), replace(f.title, r"\.$" => " (detail)."), rows, 3, panels;
                               legend=own ? [("Residual contrib.", "#d9d9d9")] : [("Individual contrib.", "#262626"), ("Residual contrib.", "#d9d9d9")]))
@@ -609,8 +637,11 @@ function _detail_figures(d::DecompositionPlotData, m; fig_name="", max_nrows::In
     out
 end
 
-"WriteShockDecomp2Excel.m: a sheet per variable with the date, the contributions, the smoothed series and (first row) the steady state."
-function _write_decomposition_xlsx(ws, D, fig_name, steadystate::Bool, screen::Bool)
+"""
+WriteShockDecomp2Excel.m: a sheet per variable with the date, the contributions, the smoothed series and (first row) the steady state. With periods added by forecast_periods a last column
+`Forecast` holds 1 in their rows (`start`: where they start on the axis).
+"""
+function _write_decomposition_xlsx(ws, D, fig_name, steadystate::Bool, screen::Bool; start=nothing)
     m = ws.model
     n = size(D.z, 2) - 1
     screen = screen && !D.grouped && n > 18
@@ -622,15 +653,17 @@ function _write_decomposition_xlsx(ws, D, fig_name, steadystate::Bool, screen::B
         z1, lab = D.z[k, :, :], D.labels
         screen && ((z1, lab) = _psd_screen(z1, lab))
         T = size(z1, 2)
-        cells = Matrix{Any}(missing, members === nothing ? T + 1 : T + 3 + length(lab), size(z1, 1) + 2)
-        cells[1, :] = vcat("Decomposition", lab, "Smoot Var", "Steady State")
+        cells = Matrix{Any}(missing, members === nothing ? T + 1 : T + 3 + length(lab), size(z1, 1) + 2 + (start !== nothing))
+        cells[1, 1:size(z1, 1)+2] = vcat("Decomposition", lab, "Smoot Var", "Steady State")
+        start === nothing || (cells[1, end] = "Forecast")
         for i in 1:T
             cells[i+1, 1] = _q_double(t, f) + (i - 1) / f
             for j in axes(z1, 1)
                 cells[i+1, j+1] = isfinite(z1[j, i]) ? z1[j, i] : missing
             end
+            start === nothing || (cells[i+1, end] = cells[i+1, 1] > start ? 1.0 : 0.0)
         end
-        cells[2, end] = steadystate ? D.ss[k] : 0.0
+        cells[2, size(z1, 1)+2] = steadystate ? D.ss[k] : 0.0
         if members !== nothing                          # the legend: what each group holds
             cells[T+3, 1] = "Legend."; cells[T+3, 2] = "Shocks include:"
             for (i, l) in enumerate(lab)
@@ -656,8 +689,7 @@ function _write_decomposition_xlsx(ws, D, fig_name, steadystate::Bool, screen::B
 end
 
 """
-The figures and spreadsheets of a decomposition statement, once its results are in `oo_`. `plot_shock_decomposition` and `initial_condition_decomposition` draw;
-`shock_decomposition` only writes the spreadsheet that `options_.plot_shock_decomp.write_xls = true` asks for.
+The figures and spreadsheets of a decomposition statement, once its results are in `oo_`. As in Dynare `shock_decomposition` draws too, unless it says `nograph`. Returns the figures.
 """
 function _decomposition_output!(ws, kind, st)
     O = ws.options_
@@ -665,24 +697,41 @@ function _decomposition_output!(ws, kind, st)
     p = icd ? "initial_condition_decomp." : "plot_shock_decomp."
     flag(k) = _truthy_opt(_getpath(O, p * k, false))
     xls = flag("write_xls")
-    draw = kind != "shock_decomposition" && _figs_on(ws) && !_optb(ws, "nograph", false) && !any(((k, v),) -> endswith(String(k), "nograph") || startswith(String(k), "no_graph.") ? _truthy_opt(v) : false, collect(get_or(st, "options", Dict{String,Any}())))
+    draw = _figs_on(ws) && !_optb(ws, "nograph", false) && !any(((k, v),) -> endswith(String(k), "nograph") || startswith(String(k), "no_graph.") ? _truthy_opt(v) : false, collect(get_or(st, "options", Dict{String,Any}())))
     # the annual squeeze is computed even when nothing is drawn: Dynare stops on a bad q2a under nograph too
     squeeze = !icd && _getpath(O, p * "type", "") == "aoa" && _q2a_entries(O) !== nothing
     (xls || draw || squeeze) || return nothing
     flag("interactive") && warn_once(ws.model, "plot_shock_decomposition(interactive): the menus of Dynare's figure windows (MATLAB only) have no counterpart in JDyn's figures")
     vars = String.(get_or(st, "symbol_list", String[]))
-    D = shock_decomposition_plot_data(ws, vars; icd=icd, initial=kind == "plot_shock_decomposition" ? nothing : get(ws.state, :decomp_initial_date, nothing))
+    rep = _model_replicate_bugs(ws.model)
+    ftype = icd ? "" : (v = _getpath(O, "shock_decomp.forecast_type", ""); v isa AbstractString ? String(v) : "")
+    len = isempty(ftype) ? 0 : get(ws.state, :sd_forecast_length, 0)                                # a conditional forecast holds its initial period too
+    added = !isempty(ftype) ? len - (ftype == "conditional") : !icd && Int(_getpath(O, p * "realtime", 0.0)) != 0 ? 0 : _sd_added(ws, icd ? "initval_decomposition" : "shock_decomposition")
+    own = kind == "shock_decomposition" ? get(ws.state, :decomp_initial_date, nothing) : nothing
+    own !== nothing && !(own[1] in (1, 2, 4, 12)) && dynare_bug("plot-decomposition-forgets-dates", rep) &&
+        _psd_stop("the date axis of a weekly or daily sample is not supported (Dynare stops)")
+    D = shock_decomposition_plot_data(ws, vars; icd=icd, initial=own, added=added)
     D === nothing && return nothing                               # the plot dates leave nothing
     icd && dynare_bug("initval-decomposition-label", _model_replicate_bugs(ws.model)) && (D.labels[end] = "Initial values")          # Dynare's name for what all shocks contribute
     fname = _getpath(O, p * "fig_name", "")
     fig_name = fname isa AbstractString && !isempty(fname) ? " " * fname : ""
     steadystate, screen = flag("steadystate"), icd || flag("screen_shocks")
-    xls && _write_decomposition_xlsx(ws, D, fig_name, steadystate, screen)
-    draw || return nothing
-    n = size(D.z, 2) - 1
-    cut = screen && !D.grouped && n > 18
     f, t = D.start
     x = [_q_double(t, f) + (i - 1) / f for i in axes(D.z, 3)]
+    # where the forecast starts: between two bars; from the first bar on when no period of the sample is shown
+    start = D.sample_end === nothing ? nothing : x[1] + (D.sample_end[2] - t + 0.5) / f
+    line = start === nothing || !(x[1] < start < x[end]) ? nothing : start
+    start === nothing || line !== nothing || (start = start > x[end] ? nothing : x[1] - 0.5 / f)
+    xls && _write_decomposition_xlsx(ws, D, fig_name, steadystate, screen; start=isempty(ftype) ? start : nothing)
+    draw || return nothing
+    if !isempty(ftype)
+        # graph_decomp.m counts in periods from the first (options_.plot_shock_decomp.forecast_length), whatever the axis shows
+        theirs = size(D.z, 3) - len + 1.5
+        seen = [v !== nothing && x[1] - 1 / f < v < x[end] + 1 / f for v in (theirs, line)]
+        any(seen) && (!all(seen) || abs(theirs - line) > 1e-9) && dynare_bug("forecast-decomposition-line", rep) && (line = theirs)
+    end
+    n = size(D.z, 2) - 1
+    cut = screen && !D.grouped && n > 18
     panels = Any[]
     for (k, v) in enumerate(D.names)
         z1, lab = D.z[k, :, :], D.labels
@@ -694,14 +743,14 @@ function _decomposition_output!(ws, kind, st)
     end
     head = icd ? "Initial condition decomposition" : D.vintage != 0 && D.realtime > 1 ? "Shock decomposition" : "Historical shock decomposition"
     d = DecompositionPlotData(var_list=D.names, z=D.z, labels=D.labels, periods=collect(axes(D.z, 3)), steady_state=D.ss, panels=panels, kind=icd ? "initial_conditions" : "shocks",
-                              type=D.type, steadystate=steadystate, title=head * D.title * (cut ? " SCREEN" : ""), parameter_set=D.parameter_set, universe=D.universe, entities=D.entities)
+                              type=D.type, steadystate=steadystate, title=head * D.title * (cut ? " SCREEN" : ""), parameter_set=D.parameter_set, universe=D.universe, entities=D.entities, forecast_start=line)
     scheme = palette_scheme(ws; colormap=_getpath(O, p * "colormap", nothing))
     nm = strip(fig_name)
     fl = D.realtime in (1, 3) && D.vintage != 0 ? Int(_getpath(O, "shock_decomp.forecast", 0.0)) : 0
     figs = flag("detail_plot") ? _detail_figures(d, ws.model; fig_name=nm, max_nrows=Int(_getpath(O, p * "max_nrows", 6.0)), scheme=scheme, dynare=true) :
            decomposition_figures(d, ws.model; fig_name=nm, forecast_length=fl > 0 && isempty(D.type) ? fl : nothing, scheme=scheme, dynare=true)
     _emit_figures!(ws, figs; nograph=false, nodisplay=flag("nodisplay") || _optb(ws, "nodisplay", false))
-    nothing
+    figs
 end
 
 # ------------------------------------------------------------------------------------------------ with_epilogue

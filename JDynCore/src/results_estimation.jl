@@ -1173,6 +1173,7 @@ function _calib_smoother_body!(ws::DynareWorkspace, m, O, oo, st, var_list, opti
     _gui!(oo, "ran_calib_smoother")
     est === nothing || _fig_est!(ws, :smoother, est; res=res)       # src/plots_hooks.jl
     ws.state[:last_smoother] = res                                  # read by shock_decomposition (src/results_shockdec.jl)
+    ws.state[:smooth_prefilter] = get(res.options, "prefilter", 0) == 1      # ... and by smoother2histval
     ws
 end
 
@@ -1202,6 +1203,7 @@ function _estimation_forecast!(ws, m, est, theta, res, vl)
     fc = forecast(sm, m; periods=nf, conf_sig=Float64(_optf(ws, "forecasts.conf_sig", 0.9)), var_list=String.(collect(vl)), replicate_dynare_bugs=_optb(ws, "replicate_dynare_bugs", false),
                   simul_periods=_opti(ws, "periods", 0))
     ws.oo_.forecast = forecast_struct(fc)
+    _sd_note_path!(ws, "forecast"; smoothed=sm, horizon=nf, simul_periods=_opti(ws, "periods", 0))
     nothing
 end
 

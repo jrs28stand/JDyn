@@ -319,6 +319,41 @@ _p2_register_send!()
 # ---------------------------------------------------------------------------------------------- smoother2histval
 _p2_namelist(x) = x isa AbstractString ? String[x] : x isa AbstractDict ? String.(x["symbol_list"]) : String[String(v) for v in x]
 
+"`variable => trend` from oo_.Smoother.Trend (its posterior mean after a Metropolis): what the smoothed observed variables hold on top of the model's variables."
+function _smoother_trends(ws, post_metropolis::Bool, n::Int)
+    out = Dict{String,Vector{Float64}}()
+    t = _getpath(ws.oo_, "Smoother.Trend", nothing)
+    post_metropolis && t isa MStruct && get(t, "Mean", nothing) isa MStruct && (t = t["Mean"])
+    t isa MStruct || return out
+    for k in keys(t)
+        t[k] isa MStruct && continue
+        x = Float64.(vec(farr(t[k])))
+        length(x) == n && all(isfinite, x) && any(!iszero, x) && (out[String(k)] = x)
+    end
+    out
+end
+"""
+`variable => mean of the data - steady state` (in logs under loglinear) of the observed variables when the smoother ran on prefiltered data, as in +forecasts/run.m: smoothed value -
+oo_.Smoother.Constant + steady state.
+"""
+function _smoother_mean_shifts(ws, post_metropolis::Bool, ssv::Vector{Float64}, loglin::Bool)
+    out = Dict{String,Float64}()
+    get(ws.state, :smooth_prefilter, _optb(ws, "prefilter", false)) === true || return out
+    c = _getpath(ws.oo_, "Smoother.Constant", nothing)
+    if post_metropolis
+        p = _getpath(ws.oo_, "Constant.Mean", nothing)
+        p isa MStruct && (c = p)
+    end
+    c isa MStruct || return out
+    for v in ws.model.varobs
+        haskey(c, v) || continue
+        ys = ssv[ws.model.ie[v]]
+        d = Float64(last(vec(farr(c[v])))) - (loglin ? log(ys) : ys)
+        isfinite(d) && d != 0 && (out[v] = d)
+    end
+    out
+end
+
 """
 `smoother2histval(options)` (matlab/smoother2histval.m): the smoothed values of `period` (and the `maximum_lag - 1` periods before it)
 become `M_.endo_histval` / `M_.exo_histval`, or, with `outfile`, a dseries saved in a MAT-file (`histval_file` reads it).
@@ -370,10 +405,18 @@ function _smoother2histval!(ws, st)
             j === nothing || (data[:, i] .= ssv[j])
         end
     end
+    rep = _model_replicate_bugs(m)
+    rows = period-(outfile === nothing ? ml : oml)+1:period
+    trends, shifts = _smoother_trends(ws, post_metropolis, n), _smoother_mean_shifts(ws, post_metropolis, ssv, loglin)
+    any(nm -> nm in m.endo_names && haskey(trends, nm) && any(!iszero, trends[nm][rows]), invars) && dynare_bug("smoother2histval-observation-trends", rep) && empty!(trends)
+    any(nm -> nm in m.endo_names && haskey(shifts, nm), invars) && dynare_bug("smoother2histval-prefilter", rep) && empty!(shifts)
     for (i, nm) in enumerate(invars)
         s = if nm in m.endo_names
             haskey(sv, nm) || throw(ModelError("smoother2histval: Reference to non-existent field '$nm'."))
-            x = vec(Float64.(farr(sv[nm]))); loglin ? exp.(x) : x
+            x = vec(Float64.(farr(sv[nm])))
+            haskey(trends, nm) && (x = x - trends[nm])
+            haskey(shifts, nm) && (x = x .- shifts[nm])
+            loglin ? exp.(x) : x
         elseif nm in m.exo_names
             vec(Float64.(farr(ss[nm])))
         else

@@ -27,6 +27,7 @@ Base.@kwdef mutable struct ShockDecomposition
     steady_state::Union{Nothing,Vector{Float64}} = nothing   # level steady state of the variables at the parameters used
     parameter_set::String = "calibration"
     first_period::Int = 1                           # number of the first period (Dynare counts the sample from 1)
+    forecast_periods::Int = 0                       # the last periods, without observations, that forecast_periods= has added
 end
 Base.show(io::IO, d::ShockDecomposition) = print(io, "ShockDecomposition(", d.kind, ", ", size(d.z, 1), " variables, ", size(d.z, 2) - 2,
                                                   " components, ", size(d.z, 3), " periods)")
@@ -76,69 +77,75 @@ function _decomp_step(res::SmootherResult)
 end
 
 """
-    shock_decomposition(m, res_or_data=nothing; init_state=nothing, options...) -> ShockDecomposition
+    shock_decomposition(m, res_or_data=nothing; init_state=nothing, forecast_periods=nothing, options...) -> ShockDecomposition
 
 Historical shock decomposition (Dynare's `shock_decomposition`). `res`: a `SmootherResult`, or data / nothing, in which case the
 smoother is run with `options` (defaults also read from the file's `shock_decomposition` statement, including `parameter_set`; the
 parameter set is chosen as in `smooth`: `estimation=est, theta=vector` or `estimation=est, parameter_set="posterior_mode", mode=...`).
 `init_state`: Dynare's option; shocks of periods `1..init_state` are attributed to the initial conditions (0: condition on the
-smoothed state of period 0).
+smoothed state of period 0). `forecast_periods=N` (not in Dynare; default: `options_.shock_decomp.forecast_periods` of the .mod file, else 0) adds N periods after the
+last observation used, without observations and with shocks of zero: what past shocks and initial values still contribute to the forecast. The smoother itself runs on the
+sample as it is (docs/FORECAST_DECOMPOSITIONS.md).
 
 `z` is `(n_endo, n_exo + 2, T)`: shocks in declaration order, the initial conditions, then the smoothed deviation from the steady state (in
 logs with `loglinear`). Observed variables under `prefilter` are measured from the model's steady state, not from the data mean, and
 observation trends are not part of the decomposition, as in Dynare. Shocks are never grouped here: `use_shock_groups` acts when
 plotting (`group_shocks`, `decomposition_plot_data`), as in Dynare where `oo_.shock_decomposition` is ungrouped.
 """
-function shock_decomposition(m::Model, res::SmootherResult; init_state=nothing)
+function shock_decomposition(m::Model, res::SmootherResult; init_state=nothing, forecast_periods=nothing)
     file_opts, _ = _decomp_statement_options(m, "shock_decomposition")
     _report_unused(m, "shock_decomposition", union(keys(_SM_DEFAULTS), ["init_state", "use_shock_groups", "max_nrows"]), "shock_decomposition", file_opts)
     init_state === nothing && (init_state = Int(_tonum(_unwrap1(get(file_opts, "init_state", 0)))))
-    T, n = size(res.smoothed)
-    nx = size(res.shocks, 2)
-    z = zeros(n, nx + 2, T)
-    z[:, nx+2, :] = permutedims(res.smoothed)
+    ahead = _forecast_periods(m, forecast_periods, res)
     step = _decomp_step(res)
+    smoothed, shocks = _continued(res.smoothed, res.shocks, step, ahead)
+    T, n = size(smoothed)
+    nx = size(shocks, 2)
+    z = zeros(n, nx + 2, T)
+    z[:, nx+2, :] = permutedims(smoothed)
     for t in 1:T
         t > 1 && (z[:, 1:nx, t] = step(z[:, 1:nx, t-1]))
-        t > init_state && (z[:, 1:nx, t] .+= res.H .* res.shocks[t, :]')
+        t > init_state && (z[:, 1:nx, t] .+= res.H .* shocks[t, :]')
         z[:, nx+1, t] = z[:, nx+2, t] - vec(sum(z[:, 1:nx, t]; dims=2))
     end
     ShockDecomposition(z=z, endo_names=copy(res.endo_names), columns=vcat(res.exo_names, ["initial_conditions", "smoothed"]),
-                       kind="shocks", init_state=Int(init_state), steady_state=copy(res.SteadyState), parameter_set=res.parameter_set)
+                       kind="shocks", init_state=Int(init_state), steady_state=copy(res.SteadyState), parameter_set=res.parameter_set, forecast_periods=ahead)
 end
-function shock_decomposition(m::Model, data=nothing; init_state=nothing, kw...)
+function shock_decomposition(m::Model, data=nothing; init_state=nothing, forecast_periods=nothing, kw...)
     _, merged = _file_smoother_options(m, "shock_decomposition", kw)
-    shock_decomposition(m, smooth(m, data; merged...); init_state=init_state)
+    shock_decomposition(m, smooth(m, data; merged...); init_state=init_state, forecast_periods=forecast_periods)
 end
 
 """
-    initial_condition_decomposition(m, res_or_data=nothing; options...) -> ShockDecomposition
+    initial_condition_decomposition(m, res_or_data=nothing; forecast_periods=nothing, options...) -> ShockDecomposition
 
 Dynare's `initial_condition_decomposition`: contribution of each variable's smoothed value in period 1 to the later path. `z` is
 `(n_endo, n_endo + 2, T)`; column `n_endo + 1` is the remainder, i.e. the contribution of all shocks from period 2 on, and the last
-column is the smoothed deviation.
+column is the smoothed deviation. `forecast_periods`: as in `shock_decomposition`.
 """
-function initial_condition_decomposition(m::Model, res::SmootherResult)
+function initial_condition_decomposition(m::Model, res::SmootherResult; forecast_periods=nothing)
     file_opts, _ = _decomp_statement_options(m, "initial_condition_decomposition")
     _report_unused(m, "initial_condition_decomposition", ["type", "steadystate", "diff", "flip", "detail_plot", "max_nrows"],
                    "initial_condition_decomposition", file_opts)
-    T, n = size(res.smoothed)
+    ahead = _forecast_periods(m, forecast_periods, res)
+    step = _decomp_step(res)
+    smoothed, _ = _continued(res.smoothed, res.shocks, step, ahead)
+    T, n = size(smoothed)
     z = zeros(n, n + 2, T)
-    z[:, n+2, :] = permutedims(res.smoothed)
+    z[:, n+2, :] = permutedims(smoothed)
     for i in 1:n
         z[i, i, 1] = res.smoothed[1, i]
     end
-    step = _decomp_step(res)
     for t in 1:T
         t > 1 && (z[:, 1:n, t] = step(z[:, 1:n, t-1]))
         z[:, n+1, t] = z[:, n+2, t] - vec(sum(z[:, 1:n, t]; dims=2))
     end
     ShockDecomposition(z=z, endo_names=copy(res.endo_names), columns=vcat(res.endo_names, ["shocks", "smoothed"]),
-                       kind="initial_conditions", steady_state=copy(res.SteadyState), parameter_set=res.parameter_set)
+                       kind="initial_conditions", steady_state=copy(res.SteadyState), parameter_set=res.parameter_set, forecast_periods=ahead)
 end
-function initial_condition_decomposition(m::Model, data=nothing; kw...)
+function initial_condition_decomposition(m::Model, data=nothing; forecast_periods=nothing, kw...)
     _, merged = _file_smoother_options(m, "initial_condition_decomposition", kw)
-    initial_condition_decomposition(m, smooth(m, data; merged...))
+    initial_condition_decomposition(m, smooth(m, data; merged...); forecast_periods=forecast_periods)
 end
 
 # ====================================================================== groups, init2shocks, squeeze
@@ -186,7 +193,7 @@ function group_shocks(decomp::ShockDecomposition; groups=nothing, model=nothing,
     out[:, end, :] = z[:, nshocks+2, :]
     ShockDecomposition(z=out, endo_names=copy(decomp.endo_names), columns=vcat(first.(groups), [others ? "Others + Initial Values" : "Initial values", "smoothed"]),
                        kind="groups", init_state=decomp.init_state, steady_state=decomp.steady_state, parameter_set=decomp.parameter_set,
-                       first_period=decomp.first_period)
+                       first_period=decomp.first_period, forecast_periods=decomp.forecast_periods)
 end
 nan_to_zero(x) = isnan(x) ? zero(x) : x
 
@@ -221,6 +228,7 @@ function apply_init2shocks(decomp::ShockDecomposition, icd, pairs; rename=true)
         (icd === nothing || icd.kind != "initial_conditions") && throw(SmootherError("init2shocks needs the initial-condition decomposition (icd=...)"))
         icd.endo_names == decomp.endo_names || throw(SmootherError("init2shocks: the initial-condition decomposition holds other variables (apply init2shocks before squeezing)"))
         T = size(z, 3)
+        size(icd.z, 3) == T || throw(SmootherError("init2shocks: the initial-condition decomposition has $(size(icd.z, 3)) periods and the shock decomposition $T: compute both with the same forecast_periods"))
         for (endo, exo) in pairs
             j = findfirst(==(endo), icd.columns)
             j === nothing && throw(SmootherError("init2shocks: variable $endo is not in the initial-condition decomposition"))
@@ -238,7 +246,7 @@ function apply_init2shocks(decomp::ShockDecomposition, icd, pairs; rename=true)
         throw(SmootherError("init2shocks applies before the shocks are grouped"))
     end
     ShockDecomposition(z=z, endo_names=copy(decomp.endo_names), columns=cols, kind=decomp.kind, init_state=decomp.init_state,
-                       steady_state=decomp.steady_state, parameter_set=decomp.parameter_set, first_period=decomp.first_period)
+                       steady_state=decomp.steady_state, parameter_set=decomp.parameter_set, first_period=decomp.first_period, forecast_periods=decomp.forecast_periods)
 end
 
 # ====================================================================== realtime decomposition
@@ -312,7 +320,7 @@ function squeeze_shock_decomposition(obj, var_list)
     end
     ShockDecomposition(z=obj.z[k, :, :], endo_names=var_list, columns=copy(obj.columns), kind=obj.kind, init_state=obj.init_state,
                        steady_state=obj.steady_state === nothing ? nothing : obj.steady_state[k], parameter_set=obj.parameter_set,
-                       first_period=obj.first_period)
+                       first_period=obj.first_period, forecast_periods=obj.forecast_periods)
 end
 
 """
@@ -338,6 +346,10 @@ function realtime_shock_decomposition(m::Model, data=nothing; forecast=nothing, 
     forecast = Int(_tonum(_unwrap1(forecast === nothing ? get(file_opts, "forecast", 0) : forecast)))
     my_presample = presample === nothing ? get(file_opts, "presample", nothing) : presample
     delete!(merged, :presample)               # the statement's presample is not the estimation's
+    haskey(merged, :forecast_periods) && throw(ArgumentError("realtime_shock_decomposition has no forecast_periods: use forecast=N (N periods after each vintage)"))
+    let ahead = full === nothing ? _forecast_periods(m, nothing) : 0
+        ahead > 0 && _warn_realtime_periods(m, ahead)
+    end
     save = ints(save_realtime === nothing ? get(file_opts, "save_realtime", nothing) : save_realtime)
     fast = filter(>(0), ints(fast_realtime === nothing ? get(file_opts, "fast_realtime", 0) : fast_realtime))
 
@@ -503,6 +515,7 @@ Base.@kwdef mutable struct DecompositionPlotData
     parameter_set::String = "calibration"
     # what the colours belong to (src/palettes.jl): all shocks of the model (all groups of the block, all variables), and the one behind a label that is not its own
     # name (init2shocks: "shock + variable"). Empty: the labels
+    forecast_start::Union{Nothing,Float64} = nothing          # where the forecast starts on the axis of `periods`: half a period after the last one of the sample
     universe::Vector{String} = String[]
     entities::Dict{String,String} = Dict{String,String}()
 end
@@ -587,6 +600,8 @@ function decomposition_plot_data(decomp::ShockDecomposition, var_list=nothing; m
     ss = ss === nothing ? zeros(length(names)) : copy(ss)
     length(ss) == length(names) && (ss = ss[iv])
     periods = decomp.first_period .+ collect(0:size(z, 3)-1)
+    sample = size(z, 3) - decomp.forecast_periods
+    forecast_start = decomp.forecast_periods > 0 ? periods[1] + sample - 0.5 : nothing
     flip && (title *= " flip")
     pairs === nothing || (title *= " init2shocks")
     if diff
@@ -604,6 +619,7 @@ function decomposition_plot_data(decomp::ShockDecomposition, var_list=nothing; m
         first_quarter in 1:4 || throw(SmootherError("first_quarter must be 1, 2, 3 or 4"))
         z = z[:, :, 5-first_quarter:4:end]
         periods = collect(1:size(z, 3))              # years
+        forecast_start === nothing || (forecast_start = length(5-first_quarter:4:sample) + 0.5)         # the first year whose fourth quarter lies after the sample
     end
     if flip
         z = -z
@@ -646,7 +662,7 @@ function decomposition_plot_data(decomp::ShockDecomposition, var_list=nothing; m
     end
     screen && (title *= " SCREEN")
     DecompositionPlotData(var_list=var_list, z=z, labels=labels, periods=periods, steady_state=ss, panels=panels, kind=decomp.kind, type=type,
-                          steadystate=steadystate, title=title, parameter_set=decomp.parameter_set, universe=copy(universe),
+                          steadystate=steadystate, title=title, parameter_set=decomp.parameter_set, universe=copy(universe), forecast_start=forecast_start,
                           entities=Dict{String,String}(l => first(split(l, " + ")) for l in labels if !(l in universe)))
 end
 "The name of the last component of an initial-condition decomposition; `pairs`: init2shocks."

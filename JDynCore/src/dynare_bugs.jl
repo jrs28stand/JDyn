@@ -1005,6 +1005,46 @@ const DYNARE_BUGS = DynareBug[
         "stops with a message that says why. With replicate_dynare_bugs the numbers are Dynare's, and the figures show the real parts.",
         "shock_decomposition/quarterly2annual.m",
         "test/test_rulings_29dec_night_b.jl; test/test_optrest_shockdec.jl: the real parts of Octave's numbers with replicate_dynare_bugs. Jacob's ruling, 29 December 2026."),
+    DynareBug("plot-decomposition-forgets-dates", "The decomposition figures forget the dates of the data",
+        "shock_decomposition.m puts the date of the first observation into its own copy of options_, which it does not return. Its own figure shows the calendar; those of plot_shock_decomposition and initial_condition_decomposition afterwards count from year 1 (from 1Q1 with a `type`), unless options_.initial_date was set. With `type=aoa` this changes the numbers: with data from 1990Q3 a year is the third quarter to the second of the next.",
+        "takes the date of the data (with `first_obs` and `set_time`); options_.initial_date counts first. Dynare's numbers stay for data without dates, for weekly and daily data, for a `type` with data that are not quarterly, and where plot_init_date and plot_end_date are written in them.",
+        "shock_decomposition/shock_decomposition.m:117, initial_condition_decomposition.m, plot_shock_decomposition.m",
+        "test/test_forecast_decompositions.jl (both settings; the annual figures equal those with options_.initial_date set to the date of the data)."),
+    DynareBug("forecast-decomposition-list", "shock_decomposition(forecast_type=...): variables that are not in the list",
+        "shock_decomposition.m fills the forecast periods for the variables of the command's list only. For the others, and the auxiliary variables, the total is 0 and `Initial values` is minus the sum of the shocks; it stops for a variable of the list that the forecast command left out.",
+        "every variable has its own forecast: the one in oo_, or the path of the same run from the same starting state. If the forecast in oo_ does not come from this run, or was changed, the variables that it lacks are NaN and a warning says so.",
+        "shock_decomposition/shock_decomposition.m:158-166",
+        "test/test_forecast_decompositions.jl (both settings; the corrected numbers equal those with all variables listed)."),
+    DynareBug("forecast-decomposition-loglinear", "shock_decomposition(forecast_type=...) with loglinear",
+        "the forecast is in logs, but shock_decomposition.m subtracts the steady state in levels: the total and `Initial values` are off by log(ys) - ys.",
+        "subtracts the log of the steady state.",
+        "shock_decomposition/shock_decomposition.m:160,165",
+        "test/test_forecast_decompositions.jl (both settings; the corrected numbers equal those of the same model written in logs)."),
+    DynareBug("forecast-decomposition-trend", "shock_decomposition(forecast_type=...): trends and data means of an estimation's forecasts",
+        "after estimation(forecast=N) the forecasts of the observed variables hold their observation trends and, with `prefilter`, the mean of the data (conditional_forecast with estimated parameters: the trends). The smoothed variables of a decomposition do not, but shock_decomposition.m subtracts only the steady state: `Initial values` jumps where the forecast starts.",
+        "takes trend and mean out, so that the sample and the forecast are both deviations. A forecast in oo_ that is not the one of this run, or was changed, is used as it is.",
+        "shock_decomposition/shock_decomposition.m, +forecasts/run.m",
+        "test/test_forecast_decompositions.jl (both settings; the corrected numbers equal those of options_.shock_decomp.forecast_periods, Dynare's those of Octave)."),
+    DynareBug("conditional-decomposition-all-shocks", "shock_decomposition(forecast_type=conditional) stops unless every shock is controlled",
+        "conditional_forecast stores the paths of the controlled shocks only, and shock_decomposition.m reads those of all shocks: it stops (`structure has no member 'ea'`).",
+        "runs, with the other shocks at zero. The conditional forecast is an average over random draws of these shocks; what is left of them (it falls with the square root of `replic`) is in `Initial values`.",
+        "shock_decomposition/shock_decomposition.m:168",
+        "test/test_forecast_decompositions.jl (both settings)."),
+    DynareBug("forecast-decomposition-line", "shock_decomposition(forecast_type=...): the red line where the forecast starts",
+        "graph_decomp.m and graph_decomp_detail.m draw it at gend - forecast_length + 1.5, a number of periods: one period late for an unconditional forecast (forecast_length counts the initial period of a conditional one only), and outside the figure when the axis shows dates.",
+        "draws it between the last period of the sample and the first of the forecast, on every axis.",
+        "shock_decomposition/graph_decomp.m:200, graph_decomp_detail.m:246",
+        "test/test_forecast_decompositions.jl (both settings)."),
+    DynareBug("smoother2histval-observation-trends", "smoother2histval with observation_trends",
+        "oo_.SmoothedVariables holds the observed variables with their trends, and smoother2histval.m copies them into the starting values of the model's variables, which have none: the trend reached at the end of the sample becomes a deviation from the steady state that dies out.",
+        "takes the trend out, also with `outfile`. The forecast is then that of the model's variables, without the trend.",
+        "smoother2histval.m",
+        "test/test_forecast_decompositions.jl (both settings; the forecast continues the sample, Dynare's numbers are those of Octave)."),
+    DynareBug("smoother2histval-prefilter", "smoother2histval with prefilter",
+        "with `prefilter` the smoother works on data without their mean, and oo_.SmoothedVariables gets the mean back for the observed variables only. smoother2histval.m copies these values into the starting values of the model, where the observed variables have their steady state.",
+        "takes the mean of the data out and puts the steady state in, as Dynare's own forecast after an estimation does, also with `outfile` and in logs under loglinear. Forecasts from these starting values are in the units of the model, without the mean of the data; estimation(forecast=...) gives them at the level of the data.",
+        "smoother2histval.m",
+        "test/test_forecast_decompositions.jl (both settings; the forecast continues the sample)."),
     DynareBug("initval-decomposition-label", "initial_condition_decomposition: the contribution of all shocks is called \"Initial values\"",
         "the last band of the figure, and the last contribution in the Excel file, is the smoothed value minus the contributions of the initial values: what all shocks contribute. Dynare calls it `Initial values`.",
         "calls it `All shocks`, also in the detail figure and in the Excel file. With `init2shocks` it holds the initial values of the variables listed there too, and the label names them.",
@@ -1345,10 +1385,15 @@ dynare_bug_ids() = [b.id for b in DYNARE_BUGS]
 const _BUGS_WARNED = Set{String}()
 const _BUGS_LOCK = ReentrantLock()
 
+"Other things said once in a run: `_first_time(key)` is true for the first call with `key`."
+const _SAID = Set{String}()
+_first_time(key::AbstractString) = lock(() -> key in _SAID ? false : (push!(_SAID, String(key)); true), _BUGS_LOCK)
+
 "Forget which bugs have been warned about (called at the start of every `dynare()` run)."
 function reset_dynare_bug_warnings!()
     lock(_BUGS_LOCK) do
         empty!(_BUGS_WARNED)
+        empty!(_SAID)
     end
     nothing
 end
@@ -1368,7 +1413,7 @@ const DYNARE_STOPS = Tuple{String,String,String}[
         "perfect-foresight-models/sim1.m:169, display_critical_variables.m"),
     ("forecast-missing-state-var", "`forecast` at order 1 after a `stoch_simul` with k_order_solver or aim_solver: these solvers leave no oo_.dr.state_var, and the forecast stops with \"structure has no member 'state_var'\".",
         "+forecasts/stochastic_classical.m:66"),
-    ("forecast-linear-order2", "`forecast` after a `stoch_simul` without order=1 in a `model(linear)`: stoch_simul solves at order 1 but options_.order is 2 again afterwards, and the forecast stops with \"structure has no member 'ghs2'\".",
+    ("forecast-linear-order2", "`forecast` after a `stoch_simul` without order=1 in a `model(linear)`, or in a model whose equations are all linear: stoch_simul solves at order 1 but options_.order is 2 again afterwards, and the forecast stops with \"structure has no member 'ghs2'\".",
         "stochastic_solver/stoch_simul.m, +forecasts/stochastic_classical.m:58, stochastic_solver/simult_.m:81"),
     ("cvd-nonstationary-only", "`stoch_simul` with conditional_variance_decomposition when all the variables listed are non-stationary (without `noprint`): \"'ME_present' undefined\", because the variable is only set when there is a stationary one.",
         "moments/disp_th_moments.m:97,120"),
@@ -1420,6 +1465,8 @@ const DYNARE_NOTES = Tuple{String,String,String,String}[
     ("pkf-cycle-two-states", "OccBin's piecewise Kalman filter and smoother after a regime search that cycles (a periodic solution): the filtered state is that of the solver run made before the last update, the covariance and the likelihood are those of the last update.",
         "noted, not corrected: the same, with a warning; `filter.periodic_solution_state = 'last_update'` (JDyn's option, off by default) takes state and prediction from the last update, and `filter.periodic_solution = false` rejects such parameter vectors (docs/OCCBIN_ESTIMATION.md).",
         "+occbin/kalman_update_algo_1.m, kalman_update_algo_3.m"),
+    ("csv-empty-cells-octave", "under Octave, load_csv_file_data.m reads the numbers of a .csv file with `csvread`, which gives 0 for an empty cell, without a message: missing observations become observations of zero.",
+        "reads empty cells as missing in every mode, so there is nothing to switch. For Dynare, write `NaN` in the empty cells.", "dseries/src/read/load_csv_file_data.m"),
     ("occbin-irf-negative-only", "`occbin.irf` stores no response when `options_.occbin.irf.shocksigns` lacks `'pos'` (`{'neg'}` returns nothing).",
         "the same, with a warning.", "+occbin/irf.m"),
 ]

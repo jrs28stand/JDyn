@@ -104,9 +104,25 @@ end
     read_xlsx(path, sheet=nothing, range=nothing) -> (names, data, init)
 
 `load_xls_file_data.m` with Octave's xlsread: the variables' names, the (nobs, nvar) data and the first date as a (frequency, time)
-pair (`nothing`: the data have no dates; Dynare then counts from 1Y).
+pair (`nothing`: the data have no dates; Dynare then counts from 1Y). `warn`: say, once per run and file, that dated rows without numbers at the end are not read (for the callers
+that read the data, not for those that want the date).
 """
-function read_xlsx(path::AbstractString, sheet=nothing, rng=nothing)
+function read_xlsx(path::AbstractString, sheet=nothing, rng=nothing; warn::Bool=false)
+    names, data, init, dropped = _read_xlsx(path, sheet, rng)
+    warn && dropped !== nothing && _first_time("xls-rows " * abspath(path)) && _warn_dropped_rows(path, dropped...)
+    names, data, init
+end
+function _warn_dropped_rows(path, rows::Int, first_, last_)
+    what = rows > 1 ? "the last $rows rows of the sheet have a date ($first_ to $last_) but no numbers, and are" : "the last row of the sheet has a date ($first_) but no numbers, and is"
+    @warn "data file $(basename(path)): $what not read (Dynare does the same: MATLAB's xlsread cuts them off). The sample ends before $first_. If these periods are meant as missing " *
+          "observations, for example to forecast, do one of these: (1) to decompose a forecast, leave the file as it is and write `options_.shock_decomp.forecast_periods = $rows;` before " *
+          "shock_decomposition (JDyn and pydyn only); (2) save the sheet as a .csv file and use it as the datafile: such rows are kept there (for Dynare under Octave write NaN in the " *
+          "empty cells, which it otherwise reads as zeros); (3) add a column of numbers to the sheet that is filled in every row, for example a column `row` with 1, 2, 3, ...: Excel files " *
+          "with it are read to the end, in Dynare too. The text NaN in the cells and the option xls_range do not help. If you do not need the rows, delete $(rows > 1 ? "them" : "it"). " *
+          "See docs/FORECAST_DECOMPOSITIONS.md."
+end
+"`(names, data, init, dropped)`: `dropped` is nothing, or the number of dated rows after the last number with the first and last date."
+function _read_xlsx(path::AbstractString, sheet, rng)
     lowercase(splitext(path)[2]) == ".xls" && throw(XlsxError("XLS files are not supported (as in Octave): use XLSX"))
     isfile(path) || throw(XlsxError("$path not found"))
     cells = try
@@ -117,7 +133,7 @@ function read_xlsx(path::AbstractString, sheet=nothing, rng=nothing)
         _xlsx_jl_cells(path, sheet)                    # a workbook that JDyn's own reader (xlsx_cells.jl) does not understand
     end
     if rng === nothing || isempty(strip(strip(String(rng)), ['\'', '"']))
-        isempty(cells) && return String[], zeros(0, 0), nothing
+        isempty(cells) && return String[], zeros(0, 0), nothing, nothing
         r1 = minimum(first, cells); r2 = maximum(first, cells)
         c1 = minimum(x -> x[2], cells); c2 = maximum(x -> x[2], cells)
     else
@@ -165,7 +181,9 @@ function read_xlsx(path::AbstractString, sheet=nothing, rng=nothing)
     else
         names = ["Variable_$i" for i in 1:n2]
     end
-    names, nummat, init
+    after = isempty(nzr) ? nr : nzr[end]                            # the rows below the last number
+    dated = init === nothing ? String[] : [String(strip(txt[i, 1])) for i in after+1:nr if isstringdate(String(strip(txt[i, 1])))]
+    names, nummat, init, isempty(dated) ? nothing : (length(dated), first(dated), last(dated))
 end
 
 """
@@ -194,7 +212,7 @@ _occ_sheet(path) = (_load_xlsx!(); X = _XLSX[]; Base.invokelatest(() -> X.readxl
 
 "The variables of an .xlsx file as a name => column table (what `load_data` reads)."
 function read_xlsx_table(path::AbstractString, sheet=nothing, rng=nothing)
-    names, data, _ = read_xlsx(path, sheet, rng)
+    names, data, _ = read_xlsx(path, sheet, rng; warn=true)
     Dict{String,Vector{Float64}}(String(n) => data[:, j] for (j, n) in enumerate(names))
 end
 

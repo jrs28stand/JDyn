@@ -654,6 +654,7 @@ Dynare's `occbin.shock_decomposition` on the OccBin smoother result of `smooth` 
 """
 function occbin_shock_decomposition(m::Model, res::SmootherResult; tinit::Integer=1)
     res.occbin === nothing && throw(SmootherError("not an OccBin smoother result"))
+    _forecast_periods(m, nothing) > 0 && _fd_occbin()
     sm = res.occbin.smoother
     sm.error_flag == 0 || throw(SmootherError("the OccBin smoother failed (error_flag $(sm.error_flag))"))
     sm.TT === nothing && !sm.inversion_filter &&

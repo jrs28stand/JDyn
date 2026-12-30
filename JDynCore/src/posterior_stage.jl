@@ -75,9 +75,14 @@ function _posterior_stage!(ws, m::Model, est::Estimation, mc::MCMCResult, vl)
             pss = posterior_smoother_statistics(est; params=P, var_list=isempty(vls) ? nothing : vls, smoother=smo, filtered_vars=fv, filter_step_ahead=fsa,
                                                 filter_covariance=_optb(ws, "filter_covariance", false), smoothed_state_uncertainty=_optb(ws, "smoothed_state_uncertainty", false), sk...)
             store_smoother_statistics!(oo, pss)
+            ws.state[:smooth_prefilter] = Int(o["prefilter"]) == 1       # read by smoother2histval
             _fig_est!(ws, :series, est; stats=pss)  # src/plots_hooks.jl
         end
-        nf > 0 && store_posterior_forecast!(oo, posterior_forecast(est; params=P, horizon=nf, var_list=isempty(vls) ? nothing : vls, sk...))
+        if nf > 0
+            pf = posterior_forecast(est; params=P, horizon=nf, var_list=isempty(vls) ? nothing : vls, sk...)
+            store_posterior_forecast!(oo, pf)
+            _sd_note_path!(ws, "MeanForecast"; mean=pf.mean_path, added=pf.added)
+        end
     end
     nothing
 end

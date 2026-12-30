@@ -37,7 +37,7 @@ end
     decomposition_figures(d::DecompositionPlotData, m; fig_name="", forecast_length=nothing, scheme=palette_scheme(m), dynare=false) -> Vector{Figure}
 
 One `Figure` per plotted variable of `d` (those skipped by Dynare's 1e-6 rule are absent). Panel curves: one `:bar` curve per component (x = the period, bars centred on it), the smoothed series as a `:line` named "smoothed", a `:vline` at the forecast start when `forecast_length`
-is given. Names follow Dynare: `<fname>_shock_decomposition_<var>[_<type>]<fig_name>_<parameter set>` (`_initval_decomposition_` for initial
+is given, or where the periods added by `forecast_periods` start (`d.forecast_start`). Names follow Dynare: `<fname>_shock_decomposition_<var>[_<type>]<fig_name>_<parameter set>` (`_initval_decomposition_` for initial
 conditions), window title `Historical shock decomposition<fig_name>[ type]: <var> (<Parameter set>).` The steady-state line / axis labels
 (`steadystate`) are not drawn; the value is in `d.steady_state`. `scheme`, `dynare`: the colours (docs/PALETTES.md, `decomposition_looks`).
 """
@@ -59,12 +59,21 @@ function decomposition_figures(d::DecompositionPlotData, m; fig_name::AbstractSt
         curves = Curve[Curve(x, p.contributions[i, :]; kind=:bar, color=cols[i][1], hatch=cols[i][2], label=p.labels[i]) for i in eachindex(p.labels)]
         push!(curves, Curve(x, p.total; kind=:line, color="#000000", label="smoothed"))
         forecast_length === nothing || push!(curves, Curve([x[1] + (T - forecast_length + 0.5) * (T > 1 ? x[2] - x[1] : 1.0)]; kind=:vline, color="#d62a2a"))
+        _forecast_line!(curves, d.forecast_start, x)
         panel = Panel(p.name, curves; zeroline=true)
         name = string(m.name, is_icd ? "_initval_decomposition_" : "_shock_decomposition_", p.name, mode1, stem, "_", d.parameter_set)
         title = string(pre, long, replace(mode1, "_" => " "), ": ", p.name, " (", pset, ").")
         push!(figs, Figure(name, title, 1, 1, [panel]; legend=[(p.labels[i], cols[i][1]) for i in eachindex(p.labels)]))
     end
     figs
+end
+
+"The red line where the forecast starts, when that is inside the figure."
+function _forecast_line!(curves, at, x)
+    at === nothing && return curves
+    half = length(x) > 1 ? (x[2] - x[1]) / 2 : 0.5
+    x[1] - half < at < x[end] + half && push!(curves, Curve([at]; kind=:vline, color="#d62a2a"))
+    curves
 end
 
 """

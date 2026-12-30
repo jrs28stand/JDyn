@@ -755,6 +755,7 @@ function forecast!(ws::DynareWorkspace, var_list=String[]; draws=nothing, me_dra
     _optb(ws, "prefilter", false) && throw(ModelError("forecasts.run: The prefiltering option is not allowed without providing a dataset"))
     dr = _dr_dict(D, m)
     order = _optb(ws, "linear", false) ? 1 : _opti(ws, "order", 2)
+    order > 1 && dr["order"] == 1 && _hessian_eq_zero_dynare(m) && (order = 1)          # equations that are linear: stoch_simul has solved at order 1
     order <= dr["order"] || throw(ModelError("forecast: options_.order=$order but oo_.dr holds a decision rule of order $(dr["order"])"))
     ml = Int(get(ws.M_, "maximum_lag", 1.0))
     ml <= 1 || throw(ModelError("forecast: maximum_lag = $ml is not supported"))
@@ -786,6 +787,12 @@ function forecast!(ws::DynareWorkspace, var_list=String[]; draws=nothing, me_dra
     end
     oo.forecast = forecast_struct(res)
     ws.state[:forecast] = res
+    # for shock_decomposition(forecast_type=unconditional): the mean path of every variable, and what the forecast started from
+    let h = res.periods, nx = m.n_exo
+        path = xd === nothing ? simulate(dr, zeros(h, nx); order=order, pruning=pruning, y0=y0) : permutedims(xd.sim(zeros(xd.iter, nx)))[2:h+1, :]
+        _sd_note_path!(ws, "forecast"; mean=Matrix{Float64}(path), added=nothing)
+        ws.state[:forecast_start] = (y0=Float64.(vec(y0)), ys=Float64.(vec(dr["ys"])), other_mean=order > 1 || xd !== nothing)
+    end
     _figures_for_command!(ws, "forecast", Dict{String,Any}(), plots, display)       # src/plots_hooks.jl
     ws
 end
@@ -831,6 +838,7 @@ function conditional_forecast!(ws::DynareWorkspace; paths=nothing, draws=nothing
     for e in instruments
         haskey(m.ix, e) || throw(ModelError("conditional_forecast: Declared controlled shock $e is not a shock in the model."))
     end
+    sm = nothing
     res = if pset == "calibration"
         D = get(ws.oo_, "dr", nothing)
         (D isa MStruct && haskey(D, "ghx")) || throw(ModelError("You need to call stoch_simul before conditional_forecast"))
@@ -852,11 +860,16 @@ function conditional_forecast!(ws::DynareWorkspace; paths=nothing, draws=nothing
         else
             _theta_from_oo(est, ws.oo_, pset)
         end
+        est.options["prefilter"] != 0 && throw(ModelError("conditional_forecast: Conditional forecasting does not support the prefiltering option"))
+        sm = smooth(m; estimation=est, theta=theta)
         conditional_forecast(m; paths=(cnames, cpaths), controlled_varexo=instruments, periods=periods, replic=replic, conf_sig=conf_sig,
-                             parameter_set=pset, estimation=est, theta=theta, draws=draws, rng=rng)
+                             parameter_set=pset, smoother=sm, draws=draws, rng=rng)
     end
     ws.oo_.conditional_forecast = conditional_forecast_struct(res)
     ws.state[:conditional_forecast] = res
+    let mean = reduce(hcat, [Float64.(vec(res.cond_mean[v])) for v in m.endo_names])
+        _sd_note_path!(ws, "conditional_forecast"; mean=mean, added=sm === nothing ? nothing : _added_to_observed(sm, periods, 0))
+    end
     _figures_for_command!(ws, "plot_conditional_forecast", Dict{String,Any}(), plots, display)
     ws
 end

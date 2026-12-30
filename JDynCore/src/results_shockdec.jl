@@ -6,7 +6,7 @@
 # statement leaves oo_ as it is apart from `oo_.shock_decomposition` (or `oo_.forecast_shock_decomposition.<type>`),
 # `oo_.shock_decomposition_info` and `oo_.gui.ran_shock_decomposition`.
 #
-# `with_epilogue`: src/shockdec_plot.jl. Refused: models with more than one lag of the state in the decomposition recursion
+# `with_epilogue`: src/shockdec_plot.jl; what goes on into a forecast: src/forecast_decomp.jl. Refused: models with more than one lag of the state in the decomposition recursion
 # (as the Model API's shock_decomposition).
 
 """
@@ -99,6 +99,8 @@ function _rsd_statement!(ws, st)
     pset = _sd_parameter_set(ws, "realtime_shock_decomposition")
     no = _optf(ws, "nobs", NaN)
     (no isa Real && isnan(no)) && merr("realtime_shock_decomposition: the nobs-option must be set.")
+    ahead = _sd_forecast_periods(ws, "realtime_shock_decomposition")
+    ahead > 0 && _warn_realtime_periods(m, ahead)
     full = _sd_smoother(ws, pset)
     ints(k) = (v = _optf(ws, "shock_decomp." * k, nothing); v === nothing ? nothing : v isa Real ? [Int(v)] : Int.(vec(Float64.(v))))
     ws.state[:decomp_initial_date] = _decomp_initial_date(ws)
@@ -200,59 +202,52 @@ function _sd_statement!(ws, st)
     elseif !isempty(ftype)
         merr("shock_decomposition: unknown forecast_type $ftype")
     end
-    with_epilogue && !isempty(ftype) && throw(Unsupported("shock_decomposition with_epilogue of a forecast (forecast_type)", "option"))
+    ahead = _sd_forecast_periods(ws, "shock_decomposition")
+    ahead > 0 && !isempty(ftype) &&
+        throw(ModelError("shock_decomposition: $_FD_SETTING = $ahead and forecast_type=$ftype cannot be combined: each adds a forecast after the sample. Leave out forecast_type to " *
+                         "decompose the forecast that continues the sample, or set $_FD_SETTING = 0; before this command to decompose the stored forecast"))
     res = _sd_smoother(ws, pset)
     ws.state[:decomp_initial_date] = _decomp_initial_date(ws)
     init_state = Int(_optf(ws, "shock_decomp.init_state", 0))
     n = length(m.endo_names)
     ys = res.SteadyState
     if isempty(ftype)
-        T = size(res.smoothed, 1)
+        step = _decomp_step(res)
+        smoothed, shocks = _continued(res.smoothed, res.shocks, step, ahead)
+        T = size(smoothed, 1)
         z = zeros(n, size(res.H, 2) + 2, T)
         nx = size(res.H, 2)
-        z[:, nx+2, :] = res.smoothed'
-        step = _decomp_step(res)
+        z[:, nx+2, :] = smoothed'
         for t in 1:T
             t > 1 && (z[:, 1:nx, t] = step(z[:, 1:nx, t-1]))
-            t > init_state && (z[:, 1:nx, t] .+= res.H .* res.shocks[t, :]')
+            t > init_state && (z[:, 1:nx, t] .+= res.H .* shocks[t, :]')
             z[:, nx+1, t] = z[:, nx+2, t] - vec(sum(z[:, 1:nx, t]; dims=2))
         end
     else
-        res.loglinear && throw(Unsupported("shock_decomposition of a forecast with loglinear (Dynare's forecast paths and dr.ys are logged: not validated)", "option"))
         present = !(isempty(String(_optf(ws, "datafile", "")))) || haskey(ws.state, :dataset)
         smoothed = present ? res.smoothed : zeros(0, n)
         shocks = present ? res.shocks : zeros(0, size(res.H, 2))
-        means = Dict{Int,Vector{Float64}}()
-        local ctrl
-        if ftype == "unconditional"
-            for i in i_var
-                means[i] = vec(Float64.(_sd_get(uf, "Mean." * m.endo_names[i], "forecast")))
-            end
-            ctrl = nothing
-        else
-            for i in i_var
-                means[i] = vec(Float64.(_sd_get(cf, "cond.Mean." * m.endo_names[i], "conditional forecast")))
-            end
-            ctrl = [vec(Float64.(_sd_get(cf, "controlled_exo_variables.Mean." * x, "conditional forecast"))) for x in m.exo_names]
-        end
-        z = forecast_decomposition(smoothed, shocks, res.G, res.H, ftype, i_var, means, ys; init_state=init_state, controlled_exo=ctrl, step=_decomp_step(res))
+        ivf = filter(<=(n), i_var)                               # not the epilogue's variables
+        rows, means, ysf, ctrl = _sd_forecast_inputs(ws, ftype, pset, res, isempty(ivf) ? collect(1:n) : ivf, ftype == "conditional" ? cf : uf)
+        z = forecast_decomposition(smoothed, shocks, res.G, res.H, ftype, rows, means, ysf; init_state=init_state, controlled_exo=ctrl, step=_decomp_step(res))
+        len = length(means[rows[1]])
+        ws.state[:sd_forecast_length] = len
+        present && pset == "calibration" && _sd_check_start(ws, ftype, res, isempty(ivf) ? collect(1:n) : ivf, means, len)
+    end
+    info = _substruct!(oo, "shock_decomposition_info")
+    if with_epilogue
+        augment, zss, _ = _epilogue_augment(ws, Float64.(vec(ys)), Float64.(vec(ws.M_.params)))
+        z = augment(z)
+        info.epilogue_steady_state = _col(zss)
     end
     if isempty(ftype)
-        info = get(oo, "shock_decomposition_info", nothing)
-        info isa MStruct || (info = MStruct(); oo.shock_decomposition_info = info)
-        if with_epilogue
-            augment, zss, _ = _epilogue_augment(ws, Float64.(vec(ys)), Float64.(vec(ws.M_.params)))
-            z = augment(z)
-            info.epilogue_steady_state = _col(zss)
-        end
         oo.shock_decomposition = z
+        _sd_note_added!(ws, "shock_decomposition", ahead)
         info.parameter_set = pset
     else
         fsd = get(oo, "forecast_shock_decomposition", nothing)
         fsd isa MStruct || (fsd = MStruct(); oo.forecast_shock_decomposition = fsd)
         fsd[ftype] = z
-        info = get(oo, "shock_decomposition_info", nothing)
-        info isa MStruct || (info = MStruct(); oo.shock_decomposition_info = info)
         f = get(info, "forecast", nothing)
         f isa MStruct || (f = MStruct(); info.forecast = f)
         t = MStruct(); t.parameter_set = pset
@@ -279,13 +274,17 @@ function _decomp_initial_date(ws)
     if f isa AbstractString && !isempty(f)
         p = isabspath(f) ? String(f) : joinpath(ws.model.mod_dir, f)
         isfile(p) || (c = [p * e for e in (".m", ".mat", ".csv", ".xlsx") if isfile(p * e)]; p = isempty(c) ? p : c[1])
-        d = _data_start_date(p)
+        given(k) = (v = _optf(ws, k, nothing); v === nothing || (v isa AbstractArray && isempty(v)) || v == "" ? nothing : v)
+        d = _data_start_date(p; xls_sheet=given("xls_sheet"), xls_range=given("xls_range"))
     end
     ip = _initial_period(ws)
     (d === nothing || (d[1], d[2]) == (1, 1.0)) && ip !== nothing && (d = ip)
+    known = d !== nothing && (d[1], d[2]) != (1, 1.0)
     d === nothing && (d = (1, 1.0))
     fo = _optf(ws, "first_obs", 1.0)
-    (Int(d[1]), Int(d[2]) + (fo isa Real && isfinite(fo) ? Int(fo) : fo isa AbstractArray && !isempty(fo) ? Int(first(fo)) : 1) - 1)
+    at = (Int(d[1]), Int(d[2]) + (fo isa Real && isfinite(fo) ? Int(fo) : fo isa AbstractArray && !isempty(fo) ? Int(first(fo)) : 1) - 1)
+    ws.state[:sd_sample_date] = known ? at : nothing               # for the plot commands that follow (bug plot-decomposition-forgets-dates)
+    at
 end
 
 "What plot_shock_decomposition.m leaves in oo_: plot_shock_decomposition_info.i_var, the variables listed (added to those of earlier calls)."
@@ -338,7 +337,11 @@ function _icd_statement!(ws, st)
                haskey(oo, "posterior") ? "posterior_mode" :
                merr("shock_decomposition: option parameter_set is not specified and posterior mode is not available")
     end
-    (haskey(oo, "initval_decomposition")) && return nothing
+    ahead = _sd_forecast_periods(ws, "initial_condition_decomposition")
+    haskey(oo, "initval_decomposition") && ahead == _sd_added(ws, "initval_decomposition") && return nothing      # Dynare keeps the decomposition it has
+    if haskey(oo, "initval_decomposition") && (i0 = get(oo, "shock_decomposition_info", nothing); i0 isa MStruct && haskey(i0, "i_var"))
+        throw(ModelError("initial_condition_decomposition: $_FD_SETTING has changed after squeeze_shock_decomposition: set it before the first initial_condition_decomposition"))
+    end
     saved = MStruct(); for k in keys(oo); saved[k] = deepcopy(oo[k]); end
     ps_saved = get(O, "parameter_set", nothing)
     ng_saved = get(O, "nograph", nothing)
@@ -356,13 +359,14 @@ function _icd_statement!(ws, st)
     end
     ws.state[:decomp_initial_date] = _decomp_initial_date(ws)
     n = length(m.endo_names)
-    T = size(res.smoothed, 1)
-    z = zeros(n, n + 2, T)
-    z[:, n+2, :] = res.smoothed'
-    for i in 1:n
-        z[i, i, 1] = res.smoothed[1, i]
-    end
     step = _decomp_step(res)
+    smoothed, _ = _continued(res.smoothed, res.shocks, step, ahead)
+    T = size(smoothed, 1)
+    z = zeros(n, n + 2, T)
+    z[:, n+2, :] = smoothed'
+    for i in 1:n
+        z[i, i, 1] = smoothed[1, i]
+    end
     for t in 1:T
         t > 1 && (z[:, 1:n, t] = step(z[:, 1:n, t-1]))
         z[:, n+1, t] = z[:, n+2, t] - vec(sum(z[:, 1:n, t]; dims=2))
@@ -375,6 +379,7 @@ function _icd_statement!(ws, st)
         haskey(info, "epilogue_steady_state") || (info.epilogue_steady_state = _col(zss))
     end
     oo.initval_decomposition = z
+    _sd_note_added!(ws, "initval_decomposition", ahead)
     t = MStruct(); t.parameter_set = pset
     info.initval_decomposition = t
     nothing
