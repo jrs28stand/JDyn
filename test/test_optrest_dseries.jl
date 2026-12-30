@@ -69,3 +69,13 @@ const DSREST = joinpath(@__DIR__, "ref_optrest", "dseries")
         @test ws.vars["d"] == MAT.matread(joinpath(DSREST, "tagged.mat"))["DATA__"]
     end
 end
+
+@testset "hptrend of a long series needs no square matrix" begin
+    y = reshape(collect(1.0:200_000), :, 1)                              # the full matrix would take 300 GB
+    @test isapprox(JDyn.JDynCore.hp_trend(y, 1600.0), y; rtol=1e-9)
+    z = [sin(0.3i) + 0.01i for i in 1:60, j in 1:1]
+    D = zeros(60, 60)
+    for t in 1:60, (k, v) in ((-2, 1600.0), (-1, -6400.0), (0, 9601.0), (1, -6400.0), (2, 1600.0)); 1 <= t + k <= 60 && (D[t, t+k] = v); end
+    D[1, 1] = D[60, 60] = 1601; D[1, 2] = D[2, 1] = D[59, 60] = D[60, 59] = -3200; D[2, 2] = D[59, 59] = 8001
+    @test isapprox(JDyn.JDynCore.hp_trend(z, 1600.0), D \ z; rtol=1e-10)
+end
