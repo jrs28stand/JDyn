@@ -314,6 +314,15 @@ function _hor_hopeless(h::ObcHORegime, a::AbstractVector, A::AbstractMatrix)
     rg = h.rg
     tie = _tie(rg)
     (tie === nothing || !tie.mirror) && return true
+    # the offsets of the tied wedges: where they are not zero only the integer programme is left
+    qmax, T = maximum(abs, view(A, :, tie.primary)), rg.T
+    @inbounds for t in 1:T, s in 1:T
+        g = 0.0
+        for (o, blk) in enumerate(tie.secondary), (e, i) in enumerate(tie.secondary)
+            g -= tie.Mblocks[blk][s, t] * tie.Coi[o, e] * a[(i-1)*T+t]
+        end
+        abs(g) > 1.01e-8 * max(qmax, 1e-300) && return true
+    end
     M, q, G = _lcp_from(rg, a, view(A, :, tie.primary))
     G === nothing || return true
     y, st, _ = solve_active_set(view(M, 1:rg.T, :), view(q, 1:rg.T); tol=1e-8)
@@ -456,6 +465,23 @@ function _lean_wedges!(w::_LeanWork, h::ObcHO, c::_NewsRules, cols::UnitRange{In
 end
 
 # ------------------------------------------------------------------------------------------------ orthogonal draws
+"The largest eigenvalue of a positive semi-definite matrix by the power method, to 1e-7 of its size (it sets the damping of `_sf_project!`)."
+function _sf_largest(K::Matrix{Float64})
+    m = size(K, 1)
+    v, u = [1.0 + 0.01 * (i - 1) for i in 1:m], zeros(m)
+    old = l = 0.0
+    for it in 1:200
+        mul!(u, K, v)
+        l = dot(u, v) / dot(v, v)
+        t = norm(u)
+        t > 0 || return 0.0
+        v .= u ./ t
+        it > 4 && abs(l - old) < 1e-7 * l && return l
+        old = l
+    end
+    eigmax(Symmetric(K))
+end
+
 """
 `_sf_basis` and the projections of `_sf_orthogonalise` without a singular value decomposition: `Z` (N x k, centred columns) loses the directions of the centred columns of
 `A` (N x m, overwritten). A direction of relative variance w (the largest: w0) keeps the share `(c^2 / (w^2 + c^2))^2` of a draw, `c = 1e-7 w0`. Where every direction is
@@ -496,11 +522,12 @@ function _sf_project!(A::Matrix{Float64}, Z::Matrix{Float64})
     end
     on, off = pv[1:r], pv[r+1:end]
     F = LowerTriangular(L[on, 1:r])
-    nrm = norm(inv(F * F'))                                  # 1 / nrm: a lower bound of the smallest relative variance
+    Fi = inv(F)
+    nrm = norm(Fi' * Fi)                                     # 1 / nrm: a lower bound of the smallest relative variance
     w0 = tr(K)                                               # an upper bound of the largest
     good = isfinite(nrm)
     if good && nrm * w0 > 3e3
-        w0 = eigmax(Symmetric(K))
+        w0 = _sf_largest(K)
         good = nrm * w0 < 1e5
     end
     if good
@@ -560,6 +587,43 @@ function _lean_quadratic(ghxx::AbstractMatrix, ghxu::AbstractMatrix, ghuu::Abstr
 end
 
 
+"The standard normals of a period with the members by row, kept with the draws."
+_lean_shocks(d::SFDraws, t::Int, nx::Int) = permutedims(draws_shocks(d, t, nx))
+_lean_shocks(d::FilterDraws, t::Int, nx::Int) = get!(() -> permutedims(draws_shocks(d, t, nx)), d.cache, (:shocks_by_row, t, nx))::Matrix{Float64}
+_lean_burnin(d::SFDraws, t::Int, nx::Int) = permutedims(draws_burnin(d, t, nx))
+_lean_burnin(d::FilterDraws, t::Int, nx::Int) = get!(() -> permutedims(draws_burnin(d, t, nx)), d.cache, (:burnin_by_row, t, nx))::Matrix{Float64}
+
+"`periods` periods of the recursion of `_sf_initial_components` on the state variables only: the new `(x1, x2)` (states by row)."
+function _lean_burnin(tr::SecondOrderTransition, d::SFDraws, x1::Matrix{Float64}, x2::Matrix{Float64}, root::Matrix{Float64}, periods::Int)
+    ns, nx, N, sv = length(tr.sv), size(tr.ghu, 2), size(x1, 2), tr.sv
+    Q, qa, qb = _lean_quadratic(tr.ghxx[sv, :], tr.ghxu[sv, :], tr.ghuu[sv, :], ns, nx)
+    rows = [i for i in 1:ns if any(!iszero, view(Q, i, :))]
+    Qt, Ft, Fx, c = permutedims(Q[rows, :]), permutedims(hcat(tr.ghx[sv, :], tr.ghu[sv, :])), permutedims(tr.ghx[sv, :]), 0.5 .* tr.ghs2[sv]
+    A1, A2 = permutedims(x1), permutedims(x2)                     # members by row
+    B2, V, Z2, D = similar(A2), Matrix{Float64}(undef, N, ns + nx), Matrix{Float64}(undef, N, length(qa)), Matrix{Float64}(undef, N, length(rows))
+    for t in 0:periods-1
+        copyto!(view(V, :, 1:ns), A1)
+        mul!(view(V, :, ns+1:ns+nx), _lean_burnin(d, t, nx), root')
+        mul!(B2, A2, Fx)
+        if !isempty(qa)
+            _lean_products!(Z2, V, qa, qb)
+            mul!(D, Z2, Qt)
+            for (j, i) in enumerate(rows); view(B2, :, i) .+= view(D, :, j); end
+        end
+        for i in 1:ns; c[i] == 0 || (view(B2, :, i) .+= c[i]); end
+        A2, B2 = B2, A2
+        mul!(A1, V, Ft)
+    end
+    permutedims(A1), permutedims(A2)
+end
+function _lean_products!(Z2, V, qa, qb)
+    @inbounds for q in eachindex(qa)
+        a, b = qa[q], qb[q]
+        @simd for i in axes(V, 1); Z2[i, q] = V[i, a] * V[i, b]; end
+    end
+    Z2
+end
+
 "Whether `enkf_filter` can run on the numbers it needs only."
 _sf_lean(::_SFTransition, s::EnKFSettings, N::Int) = false
 _sf_lean(tr::NewsTransition, s::EnKFSettings, N::Int) = _sf_lean_on() && tr.h.order <= 2 && !_sf_cubature(tr.h) && s.update === :sqrt && s.density === :gaussian &&
@@ -595,7 +659,7 @@ function _sf_lean_filter!(res::EnKFResult, trans::NewsTransition, X0::Matrix{Flo
     Yo = Matrix{Float64}(undef, N, length(obs))
     for t in axes(Y, 2)
         # ---- shocks
-        zu = permutedims(draws_shocks(draws, t - 1, nx))
+        zu = _lean_shocks(draws, t - 1, nx)
         if s.orthogonal
             st = two ? X1 : S
             for i in 1:ns; _sf_centre!(view(A, :, i), view(st, :, i)); end
@@ -614,15 +678,10 @@ function _sf_lean_filter!(res::EnKFResult, trans::NewsTransition, X0::Matrix{Flo
         mul!(tp, SU, B)
         permutedims!(L, SU, (2, 1))
         if two
-            @inbounds for q in eachindex(qa)
-                a, b = qa[q], qb[q]
-                xa = a <= ns ? view(X1, :, a) : view(U, :, a - ns)
-                xb = b <= ns ? view(X1, :, b) : view(U, :, b - ns)
-                @simd for i in 1:N; Z2[i, q] = xa[i] * xb[i]; end
-            end
+            copyto!(view(SU, :, 1:ns), X1)
+            _lean_products!(Z2, SU, qa, qb)
             isempty(qa) || mul!(tp, Z2, Qt, 1.0, 1.0)
             for j in 1:nt; cst[j] == 0 || (view(tp, :, j) .+= cst[j]); end
-            copyto!(view(SU, :, 1:ns), X1)
             mul!(X1, SU, Fs)
         end
         @inbounds for i in 1:N, j in eachindex(vars); Zq[j, i] = tp[i, vars[j]]; end

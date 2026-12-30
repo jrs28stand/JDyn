@@ -385,7 +385,12 @@ function _sf_initial_components(tr::SecondOrderTransition, d::SFDraws)
     root = _sf_sym_root(tr.Sigma)
     y1, y2 = zeros(n, N), zeros(n, N)
     kxx, kuu, kxu = zeros(ns^2, N), zeros(nx^2, N), zeros(ns * nx, N)
-    for t in 0:max(tr.burnin, 1)-1
+    first_ = 0
+    if _sf_lean_on() && ns > 0 && nx > 0 && tr.burnin > 1                  # all but the last period on the state variables only (obc_lean.jl)
+        first_ = tr.burnin - 1
+        x1, x2 = _lean_burnin(tr, d, x1, x2, root, first_)
+    end
+    for t in first_:max(tr.burnin, 1)-1
         _sf_pruned!(y1, y2, tr.ghx, tr.ghu, tr.ghxx, tr.ghxu, tr.ghuu, 0.5 .* tr.ghs2, x1, x2, root * draws_burnin(d, t, nx), kxx, kuu, kxu)
         x1, x2 = y1[tr.sv, :], y2[tr.sv, :]
     end
