@@ -829,6 +829,9 @@ function extended_path(ws::DynareWorkspace, samplesize::Integer; initialconditio
     n_exo_det(m) == 0 || throw(EPError("Extended path does not support varexo_det."))
     ep.order > 0 && uses_bytecode(m) && throw(EPError("extended path: order > 0 is not compatible with bytecode option."))
     ep.order > 0 && uses_block(m) && throw(EPError("extended path: order > 0 is not compatible with block option."))
+    uses_bytecode(m) && ep.stack_solve_algo == 7 && !_model_replicate_bugs(m) &&          # (Dynare warns and returns paths of NaN)
+        throw(EPError("extended_path with model(bytecode): the bytecode solver has no stack_solve_algo = 7, the default of extended_path. Write options_.ep.stack_solve_algo = 0; " *
+                      "before the command, or leave out bytecode"))
     ep.hybrid_order < 0 && throw(EPError("extended_path: options_.ep.stochastic.hybrid_order must be non-negative"))
     ep.hybrid_order == 1 && @warn "extended_path:: hybrid=1 is equivalent to hybrid=0 (option value must be an integer greater than 1 to be effective)."
     ep.algo in (0, 1) || throw(EPError("extended_path_core: unknown ep.stochastic.algo = $(ep.algo)"))

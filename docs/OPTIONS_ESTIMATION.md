@@ -56,7 +56,8 @@ either is accepted with a message. The numbers were compared with Dynare 7.2 und
   (Dynare stops there).
 - Estimated initial states (`estimate_initial_states_endogenous_prior`): each iteration proposes a fixed number of draws from the smoother and accepts them so that they follow the
   posterior distribution; Dynare's draws are too narrow (bug `init-state-draw-no-proposal-density`). When a parameter moves the steady state, the initial states keep their
-  deviations from it (bug `slice-initial-states-fixed-values`); with `loglinear` the rotated slice moves them in logs (bug `slice-loglinear-initial-states-in-levels`). Chains from earlier versions of JDyn have Dynare's draws: run them again.
+  deviations from it (bug `slice-initial-states-fixed-values`). When an exact relation ties states together and an estimated coefficient moves it (`w = k*y`), the step moves the states along
+  the relation and keeps their position in units of their prior standard deviations: the posterior of such a coefficient was wrong before 30 December 2026, so run such chains again; with `loglinear` the rotated slice moves them in logs (bug `slice-loglinear-initial-states-in-levels`). Chains from earlier versions of JDyn have Dynare's draws: run them again.
 - `mode_compute=6` starts from the Hessian of the mode file, or of the optimiser before it (`additional_optimizer_steps`).
 - `moments_varendo` and `bayesian_irf` at order 3 with `pruning`, as at order 2.
 - `forecast` with `varexo_det` and `loglinear`, after `stoch_simul` and after `estimation`: everything is in logs. Dynare leaves the effect of the

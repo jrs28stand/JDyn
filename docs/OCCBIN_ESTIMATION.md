@@ -137,6 +137,15 @@ These work as lines `options_.occbin.x = ...;` in the .mod file and as `occbin=D
   (Dynare forgets the steady state there: bug `occbin-mean-retry-without-steady-state`). `bayesian_irf` and `moments_varendo` stop, as in Dynare; `forecast` after MCMC is not there yet.
 - **The inversion filter** has no k-step forecasts and no covariances: these options are switched off with a warning.
 
+## Commands on the smoother's results, and options that exclude each other (30 December 2026)
+
+- `oo_ = occbin.shock_decomposition(oo_, M_, options_, {'y'})` after `calib_smoother` or `estimation(smoother)`: `decomp`, `wdecomp` and `init_decomp` in `oo_.occbin.smoother`, `decomp` and `init_decomp` in
+  `oo_.occbin.linear_smoother`. `options_.occbin.shock_decomp.nfrcst` adds periods without shocks after the sample (Dynare stops). In Julia: `occbin_shock_decomposition(m, res)`.
+- `options_.occbin.irf.t0 = t` makes `occbin.irf` start from the smoothed state of period t, with the smoothed shocks of t + 1.
+- `filter_decomposition` with `filter_step_ahead`: `oo_.FilteredVariablesShockDecomposition` uses the regimes of each period; not with the diffuse filter or `smoother_redux`.
+- `conditional_likelihood` and `dsge_var` have no version with a constraint: the estimation stops. For the likelihood without the constraint set `options_.occbin.likelihood.status = false`.
+- `irf_calibration` and `moment_calibration` act on the linear solution, as in Dynare.
+
 ## Versions
 
 On `main` between the morning of 25 December 2026 (65fcd7b) and b701bc4, the piecewise Kalman filter gave wrong likelihoods when the regime search of a period cycled. Repeat

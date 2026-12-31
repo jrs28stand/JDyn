@@ -670,15 +670,26 @@ function _write_decomposition_xlsx(ws, D, fig_name, steadystate::Bool, screen::B
             start === nothing || (cells[i+1, end] = cells[i+1, 1] > start ? 1.0 : 0.0)
         end
         cells[2, size(z1, 1)+2] = steadystate ? D.ss[k] : 0.0
-        if members !== nothing                          # the legend: what each group holds
+        if members !== nothing                          # the legend: what each group holds; the last column has the shocks of no group
+            groups = [String(first(g)) => String.(collect(last(g))) for g in collect(members)]
+            grouped = reduce(vcat, last.(groups); init=String[])
+            rest = [x for x in m.exo_names if !(x in grouped)]
+            isempty(rest) || push!(groups, String(lab[end]) => rest)
+            shown = Dict{String,String}(x => x for x in m.exo_names)          # with init2shocks a shock carries its variable's initial condition
+            i2s = _getpath(ws.options_, "plot_shock_decomp.init2shocks", "")
+            if D.realtime == 0 && i2s isa AbstractString && !isempty(i2s)
+                for (a, b) in init2shocks(m, String(i2s))
+                    b === nothing || (shown[b] *= " + " * a)
+                end
+            end
             cells[T+3, 1] = "Legend."; cells[T+3, 2] = "Shocks include:"
             for (i, l) in enumerate(lab)
                 cells[T+3+i, 1] = l
-                g = findfirst(q -> String(first(q)) == l, collect(members))
+                g = findfirst(q -> first(q) == l, groups)
                 g === nothing && continue
-                for (j, x) in enumerate(last(collect(members)[g]))
-                    j + 1 <= size(cells, 2) || break
-                    cells[T+3+i, j+1] = String(x)
+                for (j, x) in enumerate(last(groups[g]))
+                    j + 1 <= size(cells, 2) || (cells = hcat(cells, Matrix{Any}(missing, size(cells, 1), 1)))
+                    cells[T+3+i, j+1] = get(shown, x, x)
                 end
             end
         end

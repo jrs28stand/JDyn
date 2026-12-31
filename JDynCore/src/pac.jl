@@ -31,13 +31,44 @@ function _semi_prepare(exe, modfile, extra_args, jd; always::Bool=false)
     always || _has_semi_statements(read(joinpath(jd, "modfile.json"), String)) || return
     name = splitext(basename(modfile))[1]
     dest = joinpath(dirname(jd), "semi")
+    _with_matlab_output(exe, modfile, extra_args, "the semi-structural objects") do tmp
+        rm(dest; recursive=true, force=true)
+        mkpath(dest)
+        for f in _SEMI_FILES
+            p = joinpath(tmp, "+" * name, f)
+            isfile(p) && cp(p, joinpath(dest, f))
+        end
+        isfile(joinpath(dest, "driver.m")) || error("the preprocessor wrote no driver.m for the semi-structural objects")
+    end
+    nothing
+end
+
+"""
+The files of the `write_latex_..._model` statements, `<fname>/latex/*.tex`: the preprocessor writes them itself, but not with its Julia output; so once more with the MATLAB output, in a
+scratch folder.
+"""
+function _latex_prepare(exe, modfile, extra_args, jd)
+    occursin(r"\"statementName\"\s*:\s*\"write_latex_\w+_model\"", read(joinpath(jd, "modfile.json"), String)) || return
+    name = splitext(basename(modfile))[1]
+    _with_matlab_output(exe, modfile, extra_args, "the LaTeX files of the model") do tmp
+        src, dest = joinpath(tmp, name, "latex"), joinpath(dirname(modfile), name, "latex")
+        isdir(src) || return
+        mkpath(dest)
+        for f in readdir(src); cp(joinpath(src, f), joinpath(dest, f); force=true); end
+    end
+    nothing
+end
+
+"`f(folder)` with the preprocessor's MATLAB output of the .mod file (its macros expanded, without use_dll) in a scratch folder. `what`: named in the error."
+function _with_matlab_output(f, exe, modfile, extra_args, what)
+    name = splitext(basename(modfile))[1]
     tmp = mktempdir()
     try
         expanded = joinpath(tmp, name * ".mod")
         out = IOBuffer(); err = IOBuffer()
         proc = run(pipeline(ignorestatus(Cmd(`$exe $(basename(modfile)) savemacro=$expanded onlymacro $extra_args`; dir=dirname(modfile)));
                             stdout=out, stderr=err))
-        (proc.exitcode == 0 && isfile(expanded)) || error("preprocessor failed (macro expansion for the semi-structural objects):\n$(String(take!(out)))\n$(String(take!(err)))")
+        (proc.exitcode == 0 && isfile(expanded)) || error("preprocessor failed (macro expansion for $what):\n$(String(take!(out)))\n$(String(take!(err)))")
         src = read(expanded, String)
         src = replace(src, r"\bmodel\s*\(([^()]*)\)" => m -> begin
             inner = join(filter(o -> strip(o) != "use_dll", split(match(r"\(([^()]*)\)", m).captures[1], ",")), ",")
@@ -47,14 +78,8 @@ function _semi_prepare(exe, modfile, extra_args, jd; always::Bool=false)
         write(expanded, src)
         out = IOBuffer(); err = IOBuffer()
         proc = run(pipeline(ignorestatus(Cmd(`$exe $(name).mod nolog $(_args_after_macros(extra_args, modfile, tmp))`; dir=tmp)); stdout=out, stderr=err))
-        proc.exitcode == 0 || error("preprocessor failed (MATLAB output for the semi-structural objects):\n$(String(take!(out)))\n$(String(take!(err)))")
-        rm(dest; recursive=true, force=true)
-        mkpath(dest)
-        for f in _SEMI_FILES
-            p = joinpath(tmp, "+" * name, f)
-            isfile(p) && cp(p, joinpath(dest, f))
-        end
-        isfile(joinpath(dest, "driver.m")) || error("the preprocessor wrote no driver.m for the semi-structural objects")
+        proc.exitcode == 0 || error("preprocessor failed (MATLAB output for $what):\n$(String(take!(out)))\n$(String(take!(err)))")
+        f(tmp)
     finally
         rm(tmp; recursive=true, force=true)
     end
@@ -1072,7 +1097,10 @@ function var_expectation_update!(h::Host, name::AbstractString)
     alpha[1, ids] = consts
     eparams = _vec(ve.expr.params)
     pid = findall(!isnan, eparams)
-    alpha[1, ids[pid]] = eparams[pid]
+    if !isempty(pid)                    # `expression = 3*w*x`: the constant times the parameter w; expr.params holds the parameter's number
+        dynare_bug("var-expectation-parameter-index", _model_replicate_bugs(m)) ? (alpha[1, ids[pid]] = eparams[pid]) :
+            (alpha[1, ids[pid]] = consts[pid] .* params[Int.(eparams[pid])])
+    end
     I_n = Matrix{Float64}(LinearAlgebra.I, n, n)
     shift(P) = timeshift < 0 ? P * _mpow(C, Int(-timeshift)) : P
     local par
@@ -1114,6 +1142,7 @@ _mpow(A::Matrix{Float64}, k::Int) = k == 0 ? Matrix{Float64}(LinearAlgebra.I, si
 # ---------------------------------------------------------------------- PAC
 _a2alpha(a) = begin
     m = length(a)
+    m == 1 && merr("this PAC equation has no lagged change of its variable, only the error correction term: the expectation needs at least one (Dynare 7.2 stops too, in a2alpha.m)")
     al = zeros(m)
     al[m] = a[m]
     m > 2 && (al[2:m-1] = a[2:m-1] - a[3:m])

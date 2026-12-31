@@ -762,6 +762,7 @@ function _stoch_simul(ws, m, oo, var_list, shocks, rng)
         oo.exo_simul = repeat(permutedims(Float64.(exo_steady(m))), nper, 1)
     end
     _check_model(ws)
+    _tex_tables_on(ws) && !_optb(ws, "nomodelsummary", false) && tex_model_summary(ws)
     if partial
         solved === nothing || _pinfo_stop("discretionary_policy has no solution under partial information (Dynare 7.2 stops: it gives the solver the model without an equation for the policy instrument)")
         vl = isempty(var_list) ? orig_endo_names(m) : unique(String.(collect(var_list)))
@@ -877,6 +878,7 @@ function _stoch_simul(ws, m, oo, var_list, shocks, rng)
                                              H=_me_matrix(ws)) :
                           theoretical_moments(m, dr; var_list=var_list, order=order, pruning=pruning)
         if mom !== nothing
+            _tex_tables_on(ws) && tex_moments(m, mom; order=order, loglinear=_optb(ws, "loglinear", false), nocorr=_optb(ws, "nocorr", false), nodecomposition=_optb(ws, "nodecomposition", false))
             oo.mean = _col(mom.mean)
             oo.var = Matrix{Float64}(mom.var)
             if _optb(ws, "contemporaneous_correlation", false) && !_optb(ws, "nocorr", false)
@@ -1310,7 +1312,7 @@ function _occbin_simulation(m::Model, O::MStruct)
         throw(ModelError("occbin_solver: options_.occbin.simul.SHOCKS has $(size(shocks, 2)) columns for the $(length(kw[:exo_pos])) shock(s) of options_.occbin.simul.exo_pos"))
     v = given("endo_init"); v === nothing || (kw[:init] = Float64[Float64(x) for x in (v isa Real ? [v] : vec(v))])
     v = given("init_regime"); _is_regime_history(v) && (kw[:init_regime] = _regimes_from_struct(v))
-    given("init_binding_indicator") === nothing || throw(ModelError("options_.occbin.simul.init_binding_indicator is not supported by occbin_solver"))
+    v = given("init_binding_indicator"); v === nothing || (kw[:init_binding_indicator] = (v isa Real ? fill(v, 1, 1) : reshape(collect(v), size(v, 1), :)) .!= 0)
     merge!(kw, _obc_flat_options(flat))              # obc_method, obc_horizon, obc_order, obc_cubature, ... (src/obc_filter.jl)
     dobc = _obc_dobc_options(flat)                   # DynareOBC's moments and IRFs (src/obc_irf.jl)
     if get(dobc, :obc_moments, false) && get(dobc, :obc_moments_periods, 0) == 0
@@ -1386,15 +1388,23 @@ function _delete_surprise_shocks!(ws)
 end
 
 "`irfs = occbin.irf(M_, oo_, options_)`: the responses (options_.irf + 1 periods) as `<variable>_<shock>_<sign>` in `irfs.piecewise` and `irfs.linear`."
-function _occbin_irf_struct(m::Model, O::MStruct)
+function _occbin_irf_struct(m::Model, O::MStruct, oo::MStruct)
     g(k, d) = (v = _getpath(O, "occbin.irf." * k, nothing); v === nothing || (v isa Union{AbstractArray,Cell} && isempty(v)) ? d : v)
-    Float64(only(g("t0", 0.0))) == 0 || throw(ModelError("occbin.irf conditional on smoothed states (options_.occbin.irf.t0 > 0) is not supported"))
+    t0 = Int(Float64(only(g("t0", 0.0))))
     names(v) = v isa AbstractString ? [String(v)] : String[String(x) for x in (v isa Cell ? v.items : v)]
     flat = _flat_options(_getpath(O, "occbin", MStruct()))
     kw = Dict{Symbol,Any}()
     for (key, (sym, T)) in _OCCBIN_MOD_OPTIONS
         (haskey(flat, key) && !(sym in (:periods, :maxit, :check_ahead_periods))) || continue
         kw[sym] = T === Bool ? _asbool(flat[key]) : T === Int ? Int(round(_asnum(flat[key]))) : _asnum(flat[key])
+    end
+    if t0 != 0                                          # irf.m: in the smoothed state of period t0 with the smoothed shocks of t0 + 1
+        occ = get(oo, "occbin", nothing)
+        S = occ isa MStruct ? get(occ, "smoother", nothing) : nothing
+        S isa MStruct && haskey(S, "alphahat") && haskey(S, "etahat") || throw(ModelError("occbin.irfs: smoother must be run before requesting GIRFs based on smoothed results"))
+        alpha, eta = Matrix{Float64}(farr(S.alphahat)), Matrix{Float64}(farr(S.etahat))
+        1 <= t0 < size(eta, 2) || throw(ModelError("options_.occbin.irf.t0 = $t0: the smoothed sample has $(size(eta, 2)) periods, t0 must be between 1 and $(size(eta, 2) - 1)"))
+        kw[:init], kw[:first_shocks] = alpha[Int.(vec(farr(oo.dr.inv_order_var))), t0], eta[:, t0+1]
     end
     sz = g("shocksize", nothing); ir = g("init_regime", nothing)
     r = irf_occbin(Occbin(m); periods=Int(only(_getpath(O, "irf", 40.0))), shocksize=sz === nothing ? nothing : sz isa Real ? Float64(sz) : Float64.(vec(sz)),

@@ -91,6 +91,10 @@ function occbin_forecast(ob::Occbin, horizon::Integer; endo_histval=nothing, sho
         S = Matrix{Float64}(sigma_e === nothing ? m.Sigma_e : sigma_e)
         ishock = [i for i in 1:ob.n_exo if sqrt(S[i, i]) != 0]
         neff = length(ishock)
+        # forecast.m simulates the shocks that have a variance only: the SHOCKS0 path of another one is lost (`occbin-forecast-zero-variance-path`)
+        rest = setdiff(1:ob.n_exo, ishock)
+        pos = !iszero(view(base, :, rest)) && !dynare_bug("occbin-forecast-zero-variance-path", _model_replicate_bugs(m)) ? collect(1:ob.n_exo) : ishock
+        drawn = Int[findfirst(==(i), pos) for i in ishock]
         U, s, _ = svd(S[ishock, ishock]; alg=LinearAlgebra.QRIteration())           # Octave's svd uses LAPACK's gesvd
         nrep = Int(replic)
         if qmc
@@ -106,14 +110,15 @@ function occbin_forecast(ob::Occbin, horizon::Integer; endo_histval=nothing, sho
         pw = fill(NaN, horizon, ob.n, nrep)
         failed = trues(nrep)
         regs = Vector{Any}(nothing, nrep)
-        sh_all = fill(NaN, horizon, neff, nrep)
+        sh_all = fill(NaN, horizon, length(pos), nrep)
         L = U * Diagonal(sqrt.(s))
         last_ok = false
         for it in 1:nrep
-            sh = base[:, ishock] .+ permutedims(L * add[:, :, it])
+            sh = base[:, pos]
+            sh[:, drawn] .+= permutedims(L * add[:, :, it])
             local out
             try
-                out = simulate(ob, sh; init=init, exo_pos=ishock, init_regime=init_regime, sim...)
+                out = simulate(ob, sh; init=init, exo_pos=pos, init_regime=init_regime, sim...)
             catch e
                 e isa OccbinError || rethrow()
                 last_ok = false

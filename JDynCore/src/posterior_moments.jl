@@ -351,7 +351,7 @@ function store_moments!(oo::MStruct, r::PosteriorTheoreticalMoments)
                                     ("ConditionalVarianceDecompositionME", r.conditional_variance_decomposition_me, r.me_var_names, vcat(x, "ME")))
         fam === nothing && continue
         S = _fill_family!(MStruct(), fam, rows, cols; steps=true)
-        S["Steps"] = reshape(Float64.(r.steps), 1, :)
+        S["Steps"] = reshape(Float64.(r.steps), :, 1)          # as the option is stored in options_
         D[name] = S
     end
     P["dsge"] = D
@@ -845,9 +845,11 @@ function _store_series!(S::MStruct, sd::SeriesDistribution; vector_density::Bool
         S["deciles"][nm] = Matrix{Float64}(sd.deciles[:, :, i])
         S["HPDinf"][nm] = _col(sd.hpd_inf[:, i]); S["HPDsup"][nm] = _col(sd.hpd_sup[:, i])
         if sd.density isa LazyDensities
-            S["density"][nm] = sd.density.v[i]
+            d = sd.density.v[i]
+            S["density"][nm] = size(d, 3) == 1 ? materialize(d)[:, :, 1] : d             # (MATLAB has no trailing dimension of one: TrendCoeff, Init_State)
         elseif sd.density !== nothing
-            S["density"][nm] = convert(Array{Float64,3}, sd.density[:, :, :, i])
+            d = convert(Array{Float64,3}, sd.density[:, :, :, i])
+            S["density"][nm] = size(d, 3) == 1 ? d[:, :, 1] : d
         end
     end
     S

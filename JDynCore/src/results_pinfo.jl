@@ -10,7 +10,7 @@ const PINFO_MEASUREMENT_ERROR = "partial_information_measurement_error"
 "Options of stoch_simul that stoch_simul.m does not use with partial_information, with their defaults."
 const _PINFO_UNUSED = ("periods" => 0, "simul_replic" => 1, "hp_filter" => 0, "one_sided_hp_filter" => 0, "bandpass.indicator" => false,
                        "conditional_variance_decomposition" => nothing, "pruning" => false, "k_order_solver" => false, "dr_cycle_reduction" => false,
-                       "dr_logarithmic_reduction" => false)
+                       "dr_logarithmic_reduction" => false, "drop" => 100, "replic" => 50)
 _pinfo_stop(msg) = throw(ModelError(msg, :dynare))
 
 "PCL_resol.m and dr1_PI.m: `(dr, solution, info)`; `info` is Dynare's vector, `[0.0]` for a solution. A steady state that cannot be computed throws."

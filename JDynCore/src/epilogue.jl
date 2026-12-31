@@ -18,7 +18,8 @@ end
 Base.show(io::IO, e::Epilogue) = print(io, "Epilogue(", join((d.name for d in e.defs), ", "), ")")
 epilogue_names(e::Epilogue) = String[d.name for d in e.defs]
 
-const _EPI_BLOCK = r"(?ims)^\s*epilogue\s*;(.*?)^\s*end\s*;"
+# the block starts and ends at the beginning of a statement, wherever that is on its line
+const _EPI_BLOCK = r"(?ims)(?:^|;)\s*epilogue\s*;(.*?)(?:^|;)\s*end\s*;"
 function _epi_strip_comments(text)
     text = replace(text, r"/\*.*?\*/"s => " ")
     replace(text, r"//[^\n]*|%[^\n]*" => "")
@@ -186,7 +187,11 @@ function epilogue_static(e::Epilogue, values_::AbstractDict; params=nothing)
     for def in e.defs
         out = zeros(n)
         for t in 1:n
-            lookup = (v, shift) -> (x = S[v]; length(x) == 1 ? x[1] : x[t])
+            lookup = function (v, shift)
+                x = get(S, v, nothing)
+                x === nothing && throw(ModelError("epilogue: the steady state of $(def.name) is not defined, its definition uses " * (v == def.name ? "its own past" : v) * " (Dynare 7.2 stops too)"))
+                length(x) == 1 ? x[1] : x[t]
+            end
             out[t] = _epi_eval(I, def, pr, lookup)
         end
         S[def.name] = out

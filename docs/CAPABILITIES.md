@@ -31,7 +31,7 @@ and 317 within their tolerance class; 0 partial, 0 refused, 0 wrong; 60 dynare-f
 | `external_function` in the model block | acceptance `external_function/` (10 match); `test/test_parity_external.jl` |  |
 | Data files: `.m`, `.mat`, `.csv`, `.xlsx`; `xls_sheet`, `xls_range`; `data(...)` with dates | acceptance `data/mod1a`, `recursive/ls2003_bayesian_xls`, `recursive/ls2003_bayesian_csv`; `test/test_datainputs.jl`, `test/test_gaps_data.jl` | old binary `.xls` is not read (Octave does not read it either). Where `data(...)` differs from Dynare: README |
 | `dates` and `dseries` objects, including `save`/`load` | acceptance `dates/` (2 match); `test/test_dseries.jl`, `test/test_dsave.jl`, `test/test_parity2_dseries.jl` | not every dseries method is implemented (an unknown one is refused) |
-| `write_latex_*` / TeX outputs | `test/test_o1.jl` | the acceptance folder `TeX/` is dynare-failed: no acceptance evidence |
+| `write_latex_*` (dynamic, static, original and steady-state model, definitions, parameter table), `stoch_simul(TeX)`: the tables of shocks and moments, `collect_latex_files`; not the prior table, the estimation tables and the loaders of figures | `test/test_o1.jl`, `test/test_audit2_b.jl` | the acceptance folder `TeX/` is dynare-failed: no acceptance evidence |
 
 ## 2 MATLAB code in `.mod` files
 

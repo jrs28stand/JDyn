@@ -555,6 +555,8 @@ function _nonlinear_dsge_likelihood(est::Estimation, theta::AbstractVector; boun
     if (!isempty(est.groups.cn) || !isempty(est.calibrated_cov_ME)) && !_ispd(Hm[est.H_check, est.H_check])
         return reject(44, _ispd_penalty(Hm[est.H_check, est.H_check]), "covariance matrix of the measurement errors is not positive definite (info 44)")
     end
+    isempty(_endo_restrictions(est.model)) ||
+        warn_once(est.model, "irf_calibration and moment_calibration: the restrictions are not imposed in an estimation at order > 1 (as in Dynare 7.2, which says nothing)")
     haskey(o, "enkf") && return _sim_nonlinear_likelihood(est, theta, with_lik)     # src/obc_sim_estimation.jl
     local rf
     try
@@ -576,6 +578,8 @@ function _nonlinear_dsge_likelihood(est::Estimation, theta::AbstractVector; boun
             filter(rf, Y, start, nl.po, stream)
         end
     catch e
+        e isa DimensionMismatch && throw(EstimationError("filter_algorithm=$(nl.po.filter_algorithm): the covariance matrix of the shocks or of the states has reduced rank, for instance " *
+            "because a shock has no variance, and this filter needs full rank (Dynare 7.2 stops with a dimension error): take such shocks out, or use filter_algorithm=sis"))
         (e isa LinearAlgebra.SingularException || e isa LinearAlgebra.PosDefException || e isa LinearAlgebra.LAPACKException) &&
             throw(NonlinearFilterError("$(nl.po.filter_algorithm): $(sprint(showerror, e))"))
         rethrow()
@@ -663,6 +667,9 @@ function _nl_enkf_options!(m::Model, raw::Dict{String,Any})
     s
 end
 
+"The last initial check's parameters and value: with random draws in the filter's start a second evaluation is another number (Dynare stores this one with `options_.debug`)."
+const _NL_INITIAL = Ref{Any}(nothing)
+
 "The checks of `initial_estimation_checks.m` for a nonlinear filter."
 function _initial_checks_nonlinear(est::Estimation)
     m = est.model
@@ -677,6 +684,7 @@ function _initial_checks_nonlinear(est::Estimation)
         throw(EstimationError("initial_estimation_checks:: the measurement error matrix must be positive definite"))
     end
     fval, info, = _nonlinear_dsge_likelihood(est, est.x0; bounds=(fill(-Inf, est.n), fill(Inf, est.n)))
+    _NL_INITIAL[] = (copy(est.x0), Float64(fval))
     if info == 45
         throw(EstimationError("The initial value of the likelihood is NaN"))
     elseif info == 46

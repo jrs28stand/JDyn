@@ -651,11 +651,22 @@ end
 "`(xparam-p1)'/diag(p2.^2)*(xparam-p1)`"
 _mom_penalty(est::Estimation, theta) = (d = theta .- est.prior.p1; _mom_dot(d ./ est.prior.p2 .^ 2, d))
 
+"""
+GMM: the calibrated measurement errors `H` belong to the contemporaneous second moments of the observed variables; they are in no mean, lagged product or derivative.
+Dynare 7.2 leaves them out (`mom-gmm-calibrated-measurement-error`); SMM adds simulated errors to its simulation.
+"""
+function _mom_add_measurement_errors!(model::Vector{Float64}, P::MomProblem, H::AbstractMatrix)
+    noise = Float64[sum(powers) == 2 && all(==(0), lags) ? H[cols[1], cols[2]] : 0.0 for (cols, lags, powers) in P.rows]
+    any(!iszero, noise) && !dynare_bug("mom-gmm-calibrated-measurement-error", P.replicate) && (model .+= noise)
+    model
+end
+
 function _mom_distance(est::Estimation, P::MomProblem, theta, ys, params, dr, Q, H)
     derivs = nothing
     if P.method == :GMM
         D = P.compute_derivs ? Base.invokelatest(_mom_solution_derivatives, est, P, theta, ys, params, dr, Q) : nothing
         model, derivs = Base.invokelatest(mom_theoretical_moments, P, dr, Q; derivs=D)::Tuple{Vector{Float64},Any}
+        _mom_add_measurement_errors!(model, P, H)
     else
         model = Base.invokelatest(mom_simulated_moments, P, est.obs_decl, dr, Q, H)::Vector{Float64}
     end

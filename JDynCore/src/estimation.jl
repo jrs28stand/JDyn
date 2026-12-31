@@ -1686,6 +1686,14 @@ function _kalman_steady_state(T::AbstractMatrix, R::AbstractMatrix, Q::AbstractM
     P
 end
 
+"`(stable, nunit)` of `lik_init = 5`: the states that no eigenvector of a unit root loads on, and the number of eigenvalues on the unit circle."
+function _unit_root_stable_states(T::AbstractMatrix)
+    F = eigen(Matrix{Float64}(T))
+    unit = abs.(abs.(F.values) .- 1) .< 1e-7
+    V = F.vectors[:, unit]
+    findall(vec(sum(abs.(V); dims=2)) .< 1e-5), length(F.values) - count(x -> abs(abs(x) - 1) > 1e-7, F.values)
+end
+
 """
 lik_init = 5 initial covariance (dsge_likelihood.m case 5; DsgeSmoother.m with `smoother=true`): eigenvectors of the unit-root eigenvalues
 mark the unstable states, `stable` the states they do not load on, and the Lyapunov solution of the stable block is written into
@@ -1696,13 +1704,8 @@ nonconformant product, so that is an error here.
 function _lik_init5_pstar(T::AbstractMatrix, R::AbstractMatrix, Q::AbstractMatrix, harvey::Real, lyap::Function; smoother::Bool=false,
                           replicate_dynare_bugs::Bool=false)
     np = size(T, 1)
-    F = eigen(Matrix{Float64}(T))
-    ev = F.values
-    unit = abs.(abs.(ev) .- 1) .< 1e-7
-    V = F.vectors[:, unit]
-    stable = findall(vec(sum(abs.(V); dims=2)) .< 1e-5)
-    nstable = count(x -> abs(abs(x) - 1) > 1e-7, ev)
-    n0 = smoother ? np : length(ev) - nstable
+    stable, nunit = _unit_root_stable_states(T)
+    n0 = smoother ? np : nunit
     # believed Dynare bug `lik-init-5-pstar-nunit`: dsge_likelihood.m builds Harvey*eye(nunit) where DsgeSmoother.m has eye(np); by default
     # the likelihood takes the smoother's, whenever the two differ (some state is not a unit root)
     n0 != np && !dynare_bug("lik-init-5-pstar-nunit", replicate_dynare_bugs) && (n0 = np)

@@ -35,6 +35,7 @@ end
     G, H, eig, ex = SCC.solve_linear_re(A, B, C, D)
     X = Float64.(exact_rule(A, B, C))
     @test maximum(abs, G - X) < 1e-12 * maximum(abs, X)
+    @test SCC._scale_system!(hcat(A, B, C, D), collect(1:n), collect(1:n), collect(1:n)) === nothing                  # an ordinary model: not touched
     rng = Random.Xoshiro(1)
     for _ in 1:10
         r, s = Diagonal(10.0 .^ rand(rng, -6:6, n)), Diagonal(10.0 .^ rand(rng, -6:6, n))

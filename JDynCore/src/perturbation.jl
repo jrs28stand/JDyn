@@ -186,7 +186,8 @@ end
 Multiply the equations and the variables of `[A[:, sv] B[:, ov] C[:, jv] D]` by powers of two (nothing is rounded) that bring the coefficients to about the same size, and return the
 scale of each variable. The Schur decomposition is exact up to rounding of its LARGEST numbers: an equation with coefficients of 1e-5 beside others of 1 loses five digits. First
 the geometric mean of every row and column is brought to one, in turn (this does not depend on the units that the model is written in), then the largest number of every row and
-column. Numbers below 2^-45 of the largest in both their row and their column do not count (rounding errors of a difference that is zero).
+column. Nothing is done (`nothing`) where the sizes of the equations and those of the variables lie within a factor of 8,000: there is little to gain, and the last digits of ordinary
+models stay. Numbers below 2^-45 of the largest in both their row and their column do not count (rounding errors of a difference that is zero).
 Against 200-bit arithmetic the error of the rules fell from 2e-7 to 1e-13 in `mixed_frequency_order2.mod`, from 1e-4 to 4e-8 (coefficients up to 760,000) in a model with 115
 variables, and with units changed at random by up to 1e6 it stays at 1e-13, where the unscaled system fails or keeps two digits. Octave mode solves the system as it
 stands, as Dynare.
@@ -203,6 +204,14 @@ function _scale_system!(aa::Matrix{Float64}, sv::Vector{Int}, ov::Vector{Int}, j
         x = aa[i, j]
         x == 0 || (top[i] = max(top[i], Float64(exponent(x))))
     end
+    # sizes of the equations and of the variables (in the three blocks together) within 2^13 of each other: left as they are
+    widths = fill(-Inf, n)
+    @inbounds for j in 1:nv, i in 1:n
+        x = aa[i, j]
+        x == 0 || (widths[var(j)] = max(widths[var(j)], Float64(exponent(x))))
+    end
+    spread(v) = (lo = Inf; hi = -Inf; for x in v; isfinite(x) && (lo = min(lo, x); hi = max(hi, x)); end; hi - lo)
+    spread(top) <= 13 && spread(widths) <= 13 && return nothing
     @inbounds for j in 1:nc
         big = -Inf
         for i in 1:n; x = aa[i, j]; x == 0 || (big = max(big, Float64(exponent(x)))); end
@@ -246,8 +255,18 @@ end
 Solve `fp E y(+1) + f0 y + fm y(-1) + fu u = 0` for `y = G y(-1) + H u` (Dynare's algorithm: static
 variables removed by QR, ordered QZ on the dynamic block).
 """
-function solve_linear_re(fm, f0, fp, fu; qz_criterium=QZ_CRITERIUM, lag=nothing, lead=nothing,
-                         qz_zero_threshold=QZ_ZERO_THRESHOLD)
+function solve_linear_re(fm, f0, fp, fu; kw...)
+    scaled = Ref(false)
+    try
+        return _solve_linear_re(fm, f0, fp, fu, scaled; kw...)
+    catch e
+        # no solution of the scaled system: the system as it stands decides, as in Dynare
+        e isa BlanchardKahnError && scaled[] || rethrow()
+    end
+    _solve_linear_re(fm, f0, fp, fu, nothing; kw...)
+end
+function _solve_linear_re(fm, f0, fp, fu, scaled::Union{Nothing,Base.RefValue{Bool}}; qz_criterium=QZ_CRITERIUM, lag=nothing, lead=nothing,
+                          qz_zero_threshold=QZ_ZERO_THRESHOLD)
     lag = lag === nothing ? vec(any(fm .!= 0; dims=1)) : lag
     lead = lead === nothing ? vec(any(fp .!= 0; dims=1)) : lead
     n = size(f0, 1)
@@ -265,7 +284,8 @@ function solve_linear_re(fm, f0, fp, fu; qz_criterium=QZ_CRITERIUM, lag=nothing,
     # [A | B | C | fu]: lagged states, all current variables, led jumpers, shocks (DR order)
     aa = hcat(fm[:, sv], f0[:, ov], fp[:, jv], fu)
     all(isfinite, aa) || throw(BlanchardKahnError("the Jacobian of the dynamic model contains NaN or Inf"))
-    sc = octave_exact() ? nothing : _scale_system!(aa, sv, ov, jv)
+    sc = scaled === nothing || octave_exact() ? nothing : _scale_system!(aa, sv, ov, jv)
+    sc === nothing || (scaled[] = true)
     if ns > 0 && small
         aa = _eliminate_columns!(_padded(aa), n, nspred + 1, ns, size(aa, 2))[1:n, 1:size(aa, 2)]
     elseif ns > 0

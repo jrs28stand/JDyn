@@ -287,7 +287,7 @@ end
 # irfs = occbin.irf(M_, oo_, options_)
 _driver_cmd!(PKG_FUNCS, "occbin.irf") do I, ws, a, nout
     length(a) == 3 || merr("Invalid call to occbin.irf")
-    _on_structs(() -> Any[_occbin_irf_struct(_sync_model!(ws), ws.options_)], I, ws, _own(ws, a[1]), _own(ws, a[3]), _own(ws, a[2]), "occbin.irf")
+    _on_structs(() -> Any[_occbin_irf_struct(_sync_model!(ws), ws.options_, ws.oo_)], I, ws, _own(ws, a[1]), _own(ws, a[3]), _own(ws, a[2]), "occbin.irf")
 end
 
 # oo_.conditional_forecast = conditional_forecasts.run(M_, options_, oo_, bayestopt_, estim_params_, constrained_paths_, constrained_vars_, options_cond_fcst_)

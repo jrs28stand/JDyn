@@ -1971,6 +1971,31 @@ function _diffuse_backward!(alphahat, etahat, V, ctx::_PKFContext, df, r0::Vecto
 end
 
 """
+`filter_decomposition` of missing_DiffuseKalmanSmootherH3_Z.m with the regime matrices of each period: what the innovation of period t that each shock explains adds to the predictions
+1 to `nk` periods ahead (nk, n, n_exo, T + nk). As in Dynare the weights of all periods use the covariance matrix of the shocks' effects of the last period.
+"""
+function _occbin_filter_decomposition(ctx::_PKFContext, nk::Int, P1, v, Fi, Ki, TT, RR, data_index)
+    Z, mm, T = ctx.Z, ctx.mm, size(v, 2)
+    out = zeros(nk, mm, ctx.nexo, T + nk)
+    S = inv(Z * RR[end] * _Qt(ctx, length(RR)) * RR[end]' * Z')
+    for t in 1:T
+        r = zeros(mm)
+        for i in reverse(data_index[t])
+            Fi[i, t] > ctx.kalman_tol || continue
+            z = Z[i, :]
+            r = z / Fi[i, t] * v[i, t] + r - z * (dot(Ki[t][:, i], r) / Fi[i, t])
+        end
+        eta = _Qt(ctx, t) * (RR[t]' * r)
+        B = P1[t] * Z' * S * Z * RR[t]
+        for h in 1:nk
+            out[h, :, :, t+h] = B .* eta'
+            B = TT[t] * B
+        end
+    end
+    out
+end
+
+"""
 Forward univariate filter of missing_DiffuseKalmanSmootherH3_Z.m with given time-varying matrices (TT[t]: rule of period t). `prediction`: `P_init` is the
 covariance of the prediction for period 1, not of the state of period 0 (DsgeSmoother.m without OccBin). `diffuse`: the diffuse periods (`_diffuse_forward`).
 """
@@ -2060,6 +2085,7 @@ Base.@kwdef mutable struct OccbinSmootherResult
     aK::Union{Nothing,Array{Float64,3}} = nothing            # Dynare's aK (nk, n, T + nk): the real-time predictions 1 to nk periods ahead (decision-rule order),
     PK::Union{Nothing,Array{Float64,4}} = nothing            # their covariances (nk, n, n, T + nk), and
     P::Union{Nothing,Array{Float64,3}} = nothing             # the covariances of the last smoother's one-step predictions (n, n, T + 1), with `want_PK`
+    decomp::Union{Nothing,Array{Float64,4}} = nothing        # `filter_decomposition` of the last smoother (nk, n, n_exo, T + nk), decision-rule order
     periodic_periods::Vector{Int} = _NO_PERIODS              # the periods (from 1) whose regime search cycled in the real-time or conditional pass
 end
 Base.show(io::IO, r::OccbinSmootherResult) = print(io, "OccbinSmootherResult(", size(r.smoothed, 1), " periods, ",
@@ -2089,7 +2115,7 @@ the last one. As Dynare, the covariances beyond one step use the shock impact ma
 function occbin_smoother(ob::Occbin, Y::AbstractMatrix, Q::AbstractMatrix, H::AbstractMatrix, obs_idx::AbstractVector{<:Integer},
                          options::Dict{String,Any}=copy(OCCBIN_FILTER_DEFAULTS); data_index=nothing, lik_init::Integer=1,
                          qz_criterium::Real=1 - 1e-6, Harvey_scale_factor::Real=10.0, kalman_tol::Real=1e-10, want_V::Bool=false,
-                         initial_state=nothing, Qvec=nothing, nk::Integer=1, want_PK::Bool=false, redux::Bool=false, diffuse_kalman_tol::Real=1e-6,
+                         initial_state=nothing, Qvec=nothing, nk::Integer=1, want_PK::Bool=false, want_decomp::Bool=false, redux::Bool=false, diffuse_kalman_tol::Real=1e-6,
                          first_date=nothing, final::Bool=false, replicate::Bool=false)
     o = options
     m = ob.model
@@ -2168,7 +2194,7 @@ function occbin_smoother(ob::Occbin, Y::AbstractMatrix, Q::AbstractMatrix, H::Ab
         end
     end
     sim = _occ_sim(o, "smoother")
-    P_out = PK = nothing
+    P_out = PK = dec = nothing
     # From here on every pass starts from period 0 and predicts period 1 itself. lik_init = 4 gives the covariance matrix of that prediction; DsgeSmoother.m hands it over as the one of
     # period 0 (`occbin-lik-init-4-predicted-twice`). The updated matrix of the fixed point is the one that leads to it.
     P_start = lik_init == 4 && !dynare_bug("occbin-lik-init-4-predicted-twice", replicate) ? _fixed_point_updated(ctx, P_init) : P_init
@@ -2184,6 +2210,7 @@ function occbin_smoother(ob::Occbin, Y::AbstractMatrix, Q::AbstractMatrix, H::Ab
         regime_history = rt.regimes[1:T+1]
         ahat, aK, PK = rt.a0, rt.aKk, rt.PKk
         want_PK && (P_out = variance(rt.P1, rt.Pnext))
+        want_decomp && (dec = _occbin_filter_decomposition(ctx, nk, rt.P1, rt.v, rt.Fi, rt.Ki, rt.TT, rt.RR, data_index))
         if redux
             # DsgeSmoother.m, smoother_redux: simulated anew from each updated state, with the regimes of its period moved one period ahead and one iteration
             aK = zeros(nk, n, T + nk)
@@ -2205,7 +2232,7 @@ function occbin_smoother(ob::Occbin, Y::AbstractMatrix, Q::AbstractMatrix, H::Ab
         end
         want_PK && (P_out = variance(lP1, lPnext))
     end
-    P_rt = P_out
+    P_rt, dec_rt = P_out, dec
     realtime_regimes = copy(regime_history)
     regime_history0 = [copy(regime_history)]
     init_regime = copy(regime_history)
@@ -2268,11 +2295,12 @@ function occbin_smoother(ob::Occbin, Y::AbstractMatrix, Q::AbstractMatrix, H::Ab
                 cond_converged = true
                 TT, RR, CC = matrices(outc)
                 alphahat, etahat, alphahat0 = c_alpha, c_eta, c_alpha0
-                if want_V || want_PK || nk > 1           # DsgeSmoother again with the conditional smoother's regime matrices and the original initial state
+                if want_V || want_PK || want_decomp || nk > 1           # DsgeSmoother again with the conditional smoother's regime matrices and the original initial state
                     pdf = diffuse_(TT, RR, CC)
                     pa = _tv_forward(ctx, Y, a_init, P_start, data_index, TT, RR, CC; diffuse=pdf)
                     check_forecasts(pa[1])
                     want_PK && (P_out = variance(pa[3], pa[7]))
+                    want_decomp && (dec = _occbin_filter_decomposition(ctx, nk, pa[3], pa[4], pa[5], pa[6], TT, RR, data_index))
                     want_V && ((V, V0) = _univariate_backward(ctx, pa[2], pa[3], pa[4], pa[5], pa[6], TT, RR, data_index, a_init, P_start; want_V=true, diffuse=pdf)[4:5])
                 end
                 regime_history = c_regimes
@@ -2295,6 +2323,7 @@ function occbin_smoother(ob::Occbin, Y::AbstractMatrix, Q::AbstractMatrix, H::Ab
         af_, a1_, P1_, v_, Fi_, Ki_, Pn_ = _tv_forward(ctx, Y, a_init, P_start, data_index, TT, RR, CC; diffuse=idf)
         check_forecasts(af_)
         want_PK && (P_out = variance(P1_, Pn_))
+        want_decomp && (dec = _occbin_filter_decomposition(ctx, nk, P1_, v_, Fi_, Ki_, TT, RR, data_index))
         alphahat, etahat, alphahat0, V, V0 = five(_univariate_backward(ctx, a1_, P1_, v_, Fi_, Ki_, TT, RR, data_index, a_init, P_start; want_V=want_V, diffuse=idf))
         push!(regime_history0, copy(regime_history))
         sto_TT = (TT, RR, CC)
@@ -2340,7 +2369,7 @@ function occbin_smoother(ob::Occbin, Y::AbstractMatrix, Q::AbstractMatrix, H::Ab
         warning_flag, error_flag = 322, 0
         alphahat, etahat, alphahat0 = sto.alphahat, sto.etahat, sto.alphahat0
         V, V0 = sto.V, sto.V0
-        P_out = P_rt
+        P_out, dec = P_rt, dec_rt
         final_regimes = realtime_regimes
         _, out = simulate_(etahat, alphahat0; maxit=1)            # the simulation of the realtime regimes (sto_realtime.opts_simul, one iteration)
         is_changed = false
@@ -2354,7 +2383,7 @@ function occbin_smoother(ob::Occbin, Y::AbstractMatrix, Q::AbstractMatrix, H::Ab
         realtime_regime_history=realtime_regimes, linear_smoothed=Matrix(to_decl(lin_alpha)'), linear_shocks=Matrix(lin_eta'),
         error_flag=error_flag, warning_flag=warning_flag, iterations=it, regime_history_iter=regime_history0, ys=copy(ob.ys),
         piecewise_only=Bool(o["smoother.piecewise_only"]),
-        converged=converged, endo_names=copy(m.endo_names), exo_names=copy(m.exo_names), order_var=order_var, aK=aK, PK=PK, P=P_out,
+        converged=converged, endo_names=copy(m.endo_names), exo_names=copy(m.exo_names), order_var=order_var, aK=aK, PK=PK, P=P_out, decomp=dec,
         periodic_periods=periodic)
     periodic_solution_warning(m, periodic, first_date, o; final=final, replicate=replicate)
     if want_V
@@ -2395,30 +2424,13 @@ end
 
 # ====================================================================== shock decomposition
 """
-    occbin_shock_decomposition(sm, T0, R0; tinit=1, regime_shock=nothing) -> Dict{String,ShockDecomposition}
-
-occbin/shock_decomposition.m on an OccBin smoother result (with `TT`/`RR`/`CC`); `T0`, `R0` the linear rules (declaration
-order). Layout `(n_endo, n_exo + 2, T)` (shocks, initial conditions, smoothed variable; deviations from the steady state):
-
-* `"decomp"` (oo_.occbin.smoother.decomp): piecewise decomposition; the effect of the regime constants goes to the
-  initial-condition column, unless the model has a shock named `EPS_REGIME` (or `regime_shock`) that receives it;
-* `"wdecomp"` (oo_.occbin.smoother.wdecomp): the regime effect spread over the columns in proportion to their absolute
-  contributions;
-* `"init_decomp"` (oo_.occbin.smoother.init_decomp): initial conditions by variable, then the shocks and the smoothed
-  variable (Dynare's field keeps only the n variable columns);
-* `"linear"`, `"linear_init"` (oo_.occbin.linear_smoother.decomp / init_decomp).
-
-`tinit` (1-based) is the first period decomposed (Dynare's TINIT).
+The arithmetic of occbin/shock_decomposition.m, for the smoothed variables `alpha` and shocks `eta` (n x T, n_exo x T) with the rules `TT[t]`, `RR[t]`, `CC[t]` of each period, and
+the linear smoother's `la`, `le` with `T0`, `R0`: the arrays `decomp`, `wdecomp`, `init`, `linear` and `linear_init` from period `tinit` on. `i_reg`: the shock that gets the regime effect.
 """
-function occbin_shock_decomposition(sm::OccbinSmootherResult, T0::AbstractMatrix, R0::AbstractMatrix; tinit::Integer=1,
-                                    regime_shock=nothing)
-    (sm.TT === nothing || sm.linear_smoothed === nothing) &&
-        throw(SmootherError("the smoother result has no regime matrices / linear smoother (inversion filter?)"))
-    alpha, eta = Matrix(sm.smoothed'), Matrix(sm.shocks')
-    la, le = Matrix(sm.linear_smoothed'), Matrix(sm.linear_shocks')
+function _occbin_decompositions(alpha, eta, la, le, TT, RR, CC, T0, R0, tinit::Int, i_reg; whole::Bool=true)
     n, gend = size(alpha)
     nexo = size(eta, 1)
-    t0 = Int(tinit)
+    t0 = tinit
     L = gend - t0 + 1
     # linear
     as_lin, att, deco = zeros(n, L), zeros(n, L), zeros(n, nexo + 2, L)
@@ -2448,7 +2460,7 @@ function occbin_shock_decomposition(sm::OccbinSmootherResult, T0::AbstractMatrix
     end
     att_p[:, 1] = as_p[:, 1] = alpha[:, t0]
     for j in 2:L
-        TM, RM, CONST = sm.TT[j+t0-1], sm.RR[j+t0-1], sm.CC[j+t0-1]
+        TM, RM, CONST = TT[j+t0-1], RR[j+t0-1], CC[j+t0-1]
         e = eta[:, j+t0-1]
         as_p[:, j] = TM * as_p[:, j-1] + RM * e + CONST
         att_p[:, j] = TM * att_p[:, j-1]
@@ -2457,8 +2469,6 @@ function occbin_shock_decomposition(sm::OccbinSmootherResult, T0::AbstractMatrix
         deco_p_init[:, 1:n, j] = TM * deco_p_init[:, 1:n, j-1]
         deco_p_init[:, n+1, j] = deco_p_init[:, n+2, j] - vec(sum(deco_p_init[:, 1:n, j]; dims=2))
     end
-    exo = sm.exo_names
-    i_reg = regime_shock !== nothing && regime_shock in exo ? findfirst(==(regime_shock), exo) : findfirst(==("EPS_REGIME"), exo)
     if i_reg !== nothing
         deco_p[:, i_reg, :] = reg_p
     else
@@ -2469,7 +2479,7 @@ function occbin_shock_decomposition(sm::OccbinSmootherResult, T0::AbstractMatrix
     decomp = copy(deco_p)
     i_reg === nothing && (deco_p[:, nexo+1, :] = att_p - reg_p)
     rr = abs.(deco_p[:, 1:end-1, :])
-    i_reg === nothing || (rr[:, i_reg, :] .= 0)
+    i_reg === nothing || !whole || (rr[:, i_reg, :] .= 0)
     tot = sum(rr; dims=2)
     tot[tot .< 1e-10] .= 1
     ww = rr ./ tot
@@ -2480,12 +2490,39 @@ function occbin_shock_decomposition(sm::OccbinSmootherResult, T0::AbstractMatrix
             wdeco[:, 1:end-1, kk] = wdeco[:, 1:end-1, kk] + reg_p[:, kk] .* ww[:, :, kk]
         end
     end
+    (decomp=decomp, wdecomp=wdeco, init=deco_p_init, linear=deco, linear_init=deco_init)
+end
+
+"""
+    occbin_shock_decomposition(sm, T0, R0; tinit=1, regime_shock=nothing) -> Dict{String,ShockDecomposition}
+
+occbin/shock_decomposition.m on an OccBin smoother result (with `TT`/`RR`/`CC`); `T0`, `R0` the linear rules (declaration
+order). Layout `(n_endo, n_exo + 2, T)` (shocks, initial conditions, smoothed variable; deviations from the steady state):
+
+* `"decomp"` (oo_.occbin.smoother.decomp): piecewise decomposition; the effect of the regime constants goes to the
+  initial-condition column, unless the model has a shock named `EPS_REGIME` (or `regime_shock`) that receives it;
+* `"wdecomp"` (oo_.occbin.smoother.wdecomp): the regime effect spread over the columns in proportion to their absolute
+  contributions;
+* `"init_decomp"` (oo_.occbin.smoother.init_decomp): initial conditions by variable, then the shocks and the smoothed
+  variable (Dynare's field keeps only the n variable columns);
+* `"linear"`, `"linear_init"` (oo_.occbin.linear_smoother.decomp / init_decomp).
+
+`tinit` (1-based) is the first period decomposed (Dynare's TINIT).
+"""
+function occbin_shock_decomposition(sm::OccbinSmootherResult, T0::AbstractMatrix, R0::AbstractMatrix; tinit::Integer=1,
+                                    regime_shock=nothing)
+    (sm.TT === nothing || sm.linear_smoothed === nothing) &&
+        throw(SmootherError("the smoother result has no regime matrices / linear smoother (inversion filter?)"))
+    exo = sm.exo_names
+    i_reg = regime_shock !== nothing && regime_shock in exo ? findfirst(==(regime_shock), exo) : findfirst(==("EPS_REGIME"), exo)
+    t0 = Int(tinit)
+    D = _occbin_decompositions(sm.smoothed', sm.shocks', sm.linear_smoothed', sm.linear_shocks', sm.TT, sm.RR, sm.CC, T0, R0, t0, i_reg)
     cols = vcat(exo, ["initial_conditions", "smoothed"])
     icols = vcat(sm.endo_names, ["shocks", "smoothed"])
     mk(z, c, kind) = ShockDecomposition(z=z, endo_names=copy(sm.endo_names), columns=c, kind=kind, steady_state=sm.ys, first_period=t0)
-    Dict("decomp" => mk(decomp, cols, "shocks"), "wdecomp" => mk(wdeco, cols, "shocks"),
-         "init_decomp" => mk(deco_p_init, icols, "initial_conditions"), "linear" => mk(deco, cols, "shocks"),
-         "linear_init" => mk(deco_init, icols, "initial_conditions"))
+    Dict("decomp" => mk(D.decomp, cols, "shocks"), "wdecomp" => mk(D.wdecomp, cols, "shocks"),
+         "init_decomp" => mk(D.init, icols, "initial_conditions"), "linear" => mk(D.linear, cols, "shocks"),
+         "linear_init" => mk(D.linear_init, icols, "initial_conditions"))
 end
 
 "occbin/squeeze_shock_decomposition.m: keep the listed variables in every decomposition."

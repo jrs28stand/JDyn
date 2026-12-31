@@ -38,6 +38,7 @@ function _setup_occbin!(est::Estimation, overrides; obc=NamedTuple(), sim=Dict{S
         isempty(est.groups.i) || throw(EstimationError("estimated initial states are not available with obc_filter='$filt'"))
     end
     ivf = Bool(oc["likelihood.inversion_filter"])
+    _refuse_or_drop_bound!(est, oc, st, ivf)
     if !Bool(oc["likelihood.status"])
         # options_.occbin.likelihood.status = false: dsge_likelihood.m evaluates the linear likelihood (lik_init = 3 too); the smoother stays OccBin's unless
         # smoother.status is false as well. initial_estimation_checks.m looks at both
@@ -83,6 +84,25 @@ function _setup_occbin!(est::Estimation, overrides; obc=NamedTuple(), sim=Dict{S
     o["obc"].method == :news && !ivf && st.sim === nothing && throw(EstimationError(_PKF_NEWS_MSG))
     o["obc"].formulation == :lcp && _check_lcp_model(m)                # an error unless every constraint is one complementary pair
     est
+end
+
+"""
+`conditional_likelihood` and `dsge_var` have no likelihood with an occasionally binding constraint. Dynare 7.2 computes theirs for the model without the constraint (with the inversion
+filter it ignores conditional_likelihood instead) and says nothing. JDyn stops, unless the file asks for the linear likelihood itself (`options_.occbin.likelihood.status = false`).
+"""
+function _refuse_or_drop_bound!(est::Estimation, oc, st, ivf::Bool)
+    key = dsge_var_active(est) ? "dsge_var" : est.options["conditional_likelihood"] ? "conditional_likelihood" : return
+    st.sim === nothing || throw(EstimationError("$key is not available with obc_filter='$(st.sim.filter)' (Dynare 7.2 computes it for the linear model, without the constraint). Remove $key"))
+    Bool(oc["likelihood.status"]) || return
+    replicate = _model_replicate_bugs(est.model)
+    same = key == "dsge_var" ? dynare_bug("occbin-dsge-var-drops-bound", replicate) : dynare_bug("occbin-conditional-likelihood-drops-bound", replicate)
+    same || throw(EstimationError("$key cannot be combined with occbin_constraints: " *
+        (key != "dsge_var" && ivf ? "Dynare 7.2 ignores it with the inversion filter" : "its likelihood is that of the model without the constraint") *
+        ", so the two cannot both be honoured. Remove $key to estimate with the constraint; for the likelihood without it, remove the occbin_constraints block or set " *
+        "options_.occbin.likelihood.status = false"))
+    # dynare_estimation_1.m: dsge_var_likelihood whatever else is set; the inversion filter comes before conditional_likelihood
+    (key == "dsge_var" || !ivf) && (oc["likelihood.status"] = false)
+    nothing
 end
 
 "The shocks of an IVF_shock_observable_mapping (indices or names)."
@@ -461,6 +481,17 @@ end
 function _occbin_likelihood_body(est::Estimation, theta::AbstractVector, with_lik, used::Ref{Any}; base_value=nothing, unconditional::Bool=false)
     oc = occbin_options(est)
     reject(info, pen, msg) = (est.last_info = msg; est.last_info_code = info; (Inf, info, pen, NaN, NaN, Float64[]))
+    restrictions = _endo_restrictions(est.model)                          # irf_calibration / moment_calibration: of the linear solution, as dsge_likelihood.m
+    if !isempty(restrictions)
+        v = try
+            ob = occbin_at(est, theta)
+            _restriction_info(restrictions, est, theta, ob.ys, ob.P, ob.Q, ob.params, covariances(est, theta)[1])
+        catch e
+            e isa Union{SteadyStateError,BlanchardKahnError,DomainError,LinearAlgebra.SingularException,LinearAlgebra.LAPACKException} || rethrow()
+            nothing                                                       # the filter below reports the failure
+        end
+        v === nothing || v[1] == 0 || return reject(_ENDO_PRIOR_INFO, _restriction_penalty(v), "the endogenous prior restrictions are violated (info 49)")
+    end
     obc_settings(est).sim === nothing || return _sim_likelihood(est, theta, with_lik)        # src/obc_sim_estimation.jl
     ivf = Bool(oc["likelihood.inversion_filter"])
     est.last_filter = ivf ? "inversion filter" : "piecewise Kalman filter"
@@ -566,6 +597,11 @@ function _occbin_smooth(m::Model, @nospecialize(data), kw::Dict{String,Any})
     want_PK = _flag(_unwrap1(get(lo, "filter_covariance", false)))
     het = _flag(_unwrap1(get(lo, "heteroskedastic_filter", false)))
     redux = _flag(_unwrap1(get(lo, "smoother_redux", false)))
+    want_decomp = _flag(_unwrap1(get(lo, "filter_decomposition", false))) && !isempty(fsa)
+    if want_decomp && (diffuse || redux)
+        warn_once(m, "filter_decomposition with OccBin and $(diffuse ? "the diffuse filter" : "smoother_redux"): JDyn does not compute it")
+        want_decomp = false
+    end
     if Bool(oc["smoother.inversion_filter"])
         for (on, what) in ((any(!iszero, lin.TrendCoeffs), "observation_trends"), (diffuse, "the diffuse filter"))
             on && throw(SmootherError("$what with smoother_inversion_filter: the inversion filter has no such version (Dynare 7.2 would ignore it)"))
@@ -592,7 +628,6 @@ function _occbin_smooth(m::Model, @nospecialize(data), kw::Dict{String,Any})
     if sim !== nothing
         sim.filter == :particle &&
             throw(SmootherError("obc_filter='particle' has no smoother: obc_filter_result(est).filtered holds the filtered means; for smoothed values use obc_filter='enkf'"))
-        any(!iszero, lin.TrendCoeffs) && throw(SmootherError("observation_trends are not implemented for the OccBin smoother"))
         th = lin.theta === nothing ? est.x0 : lin.theta
         sm = _sim_occbin_smoother(est, th, m)
     elseif Bool(oc["smoother.inversion_filter"])
@@ -628,7 +663,7 @@ function _occbin_smooth(m::Model, @nospecialize(data), kw::Dict{String,Any})
         sm = occbin_smoother(ob, permutedims(lin.data), lin.Sigma_e, lin.me_cov, obs, oc; lik_init=lik_init, qz_criterium=qz,
                              Harvey_scale_factor=Float64(something(get(lin.options, "Harvey_scale_factor", nothing), 10.0)), kalman_tol=ktol, want_V=want_V,
                              initial_state=something(a0_given, Some(a0)), Qvec=het ? _smoother_Qvec(m, lin) : nothing, nk=isempty(fsa) ? 1 : maximum(fsa),
-                             want_PK=want_PK, redux=redux, diffuse_kalman_tol=Float64(something(get(lo, "diffuse_kalman_tol", nothing), 1e-6)),
+                             want_PK=want_PK, want_decomp=want_decomp, redux=redux, diffuse_kalman_tol=Float64(something(get(lo, "diffuse_kalman_tol", nothing), 1e-6)),
                              first_date=_smoother_first_date(m, data, lin), replicate=_flag(get(lo, "replicate_dynare_bugs", false)),
                              final=est === nothing || (lin.theta !== nothing && lin.theta == est.periodic_final))
     end
@@ -715,6 +750,7 @@ function _occbin_smooth(m::Model, @nospecialize(data), kw::Dict{String,Any})
                     kstep[j, i, k+1:hi] .+= view(lin.Trend[nm[i]], :) .+ k * step[i]
                 end
                 res.FilteredVariablesKStepAhead = kstep
+                sm.decomp === nothing || (res.FilteredVariablesShockDecomposition = sm.decomp[fsa, inv, :, :])
             end
             if want_PK && sm.P !== nothing
                 res.Variance = sm.P[inv, inv, :]
@@ -871,6 +907,7 @@ function _store_occbin_smoother!(oo::MStruct, m::Model, res::SmootherResult; con
         L.trend_coeff = _col(lin.TrendCoeffs[obs])
         isempty(lin.filtered_dev) || (L.aK = lin.filtered_dev[:, ov, :])
         isempty(lin.init_state) || (L.alphahat0 = _col(lin.init_state[ov]))
+        haskey(lin.options, "filter_decomposition_steps") && (L.decomp = lin.options["filter_decomposition_steps"][:, ov, :, :])     # filter_decomposition: every step up to the largest
         lin.Init_State_uncertainty === nothing || (L.state_uncertainty0 = lin.Init_State_uncertainty[ov, ov])      # smoothed_state_uncertainty (decision-rule order)
         occ.linear_smoother = L
     end

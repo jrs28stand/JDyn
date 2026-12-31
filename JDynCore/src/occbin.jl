@@ -898,9 +898,11 @@ function _simulate_limited(ob::Occbin, shocks_in::AbstractMatrix, o::_SimulateOp
                     for j in 1:k
                         rb = findall(relax[1:E, j] .& bi[1:E, j])
                         r_all, b_all = findall(relax[1:E, j]), findall(bi[1:E, j])
-                        if !isempty(rb) && r_all[end] >= b_all[end]
-                            retrench[rb[end], j] = true
-                        end
+                        isempty(rb) && continue
+                        # Dynare asks for a slack period after the last binding one, and takes a multiplier of rounding size (-1e-18) for a slack constraint: the last period that
+                        # violates its regime is then not released (`occbin-curb-retrench-rounding`)
+                        r_all[end] >= b_all[end] || !dynare_bug("occbin-curb-retrench-rounding", replicate_dynare_bugs || _model_replicate_bugs(ob.model)) || continue
+                        retrench[rb[end], j] = true
                     end
                     bi = (bi .| bind_new) .& .!retrench
                 else
@@ -1121,17 +1123,20 @@ from the steady state.
 Dynare 7.2's `occbin.irf` fails for a model with more than one shock when `occbin_setup` had set `exo_pos` from a
 `shocks(surprise)` block covering fewer shocks (SHOCKS then has one column per shock but `exo_pos` is stale).
 JDyn computes the responses regardless; `replicate_dynare_bugs=true` throws `OccbinDynareBug` in that case.
+
+Responses in a given state (Dynare's `options_.occbin.irf.t0`): `init`, the deviations of the variables from the steady state in the period before, and `first_shocks`, the shocks that
+happen anyway in the first period; the responses are the differences from the path without the extra shock.
 """
 function irf_occbin(ob::Occbin; periods::Integer=40, shocksize=nothing, exo_names=nothing, shocksigns=("pos", "neg"),
-                    check_ahead_periods::Integer=30, maxit::Integer=30, init_regime=nothing,
+                    check_ahead_periods::Integer=30, maxit::Integer=30, init_regime=nothing, first_shocks=nothing,
                     replicate_dynare_bugs::Bool=false, obc_irf=nothing, obc_irf_replications=nothing, obc_irf_drop=nothing,
                     obc_irf_shock_scale=nothing, obc_irf_around_zero=nothing, obc_irf_seed=nothing, obc_irf_shocks=nothing, kw...)
     m = ob.model
     s = _obc_irf_settings(_obc_dobc_native(m); obc_irf=obc_irf, replications=obc_irf_replications, drop=obc_irf_drop,
                           shock_scale=obc_irf_shock_scale, around_zero=obc_irf_around_zero, seed=obc_irf_seed)
     if s.method != :occbin                             # DynareOBC's definitions (src/obc_irf.jl): `periods` rows
-        (shocksize === nothing && init_regime === nothing) ||
-            throw(ArgumentError("shocksize and init_regime are options of OccBin's IRFs: with obc_irf='fast', 'mean' or 'median' " *
+        (shocksize === nothing && init_regime === nothing && first_shocks === nothing) ||
+            throw(ArgumentError("shocksize, init_regime and first_shocks are options of OccBin's IRFs: with obc_irf='fast', 'mean' or 'median' " *
                                 "the size of the shock is set by obc_irf_shock_scale"))
         nms = String.(exo_names === nothing ? m.exo_names : (exo_names isa AbstractString ? [exo_names] : collect(exo_names)))
         sg = String.(shocksigns isa AbstractString ? [shocksigns] : collect(shocksigns))
@@ -1165,6 +1170,7 @@ function irf_occbin(ob::Occbin; periods::Integer=40, shocksize=nothing, exo_name
     sim = (; periods=periods, check_ahead_periods=check_ahead_periods, maxit=maxit, init_regime=init_regime,
            replicate_dynare_bugs=replicate_dynare_bugs, _obc_mod_options(m)..., kw...)
     base_shocks = zeros(periods + 1, ob.n_exo)
+    first_shocks === nothing || (base_shocks[1, :] = first_shocks)
     base = simulate(ob, base_shocks; sim...)
     out = Dict{Tuple{String,String},NamedTuple{(:piecewise, :linear),Tuple{Matrix{Float64},Matrix{Float64}}}}()
     for sign in signs, (nm, j, sz) in zip(names, idx, size_)

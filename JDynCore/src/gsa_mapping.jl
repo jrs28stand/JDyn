@@ -472,6 +472,6 @@ function _gsa_local_identification(r::GsaRun, draws)
         v === nothing || (opts[k] = v)
     end
     out = _identification_run!(r.m, Dict{String,Any}("statementName" => "identification", "options" => opts); rng=r.rng,
-                         warn=msg -> warn_once(r.m, "identification: " * msg), tex=r.tex, sample=Matrix{Float64}(draws))
+                         warn=msg -> warn_once(r.m, "identification: " * msg), tex=r.tex, sample=Matrix{Float64}(draws), inherited=_id_inherited(r.ws))
     out !== nothing && !isempty(out[:sto]) && println("Sample check OK. Largest difference: 0")
 end

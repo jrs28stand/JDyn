@@ -112,7 +112,56 @@ function _collect_latex_files!(m::Model)
     nothing
 end
 
+"The names, TeX names and long names of a kind of symbols (`endogenous`, `exogenous`, `exogenous_deterministic`, `parameters`)."
+_tex_symbols(m::Model, kind) = [(String(r["name"]), String(get(r, "texName", r["name"])), String(get(r, "longName", r["name"]))) for r in get_or(m.raw, kind, [])]
+
+"`write_latex_definitions.m`: `<fname>/latex/<fname>_latex_definitions.tex`, a table each of the variables, shocks and parameters with their TeX names and descriptions."
+function _write_latex_definitions(m::Model)
+    esc(x) = replace(x, "_" => "\\_")
+    dir = output_folder(m, "latex"); mkpath(dir)
+    open(joinpath(dir, m.name * "_latex_definitions.tex"), "w") do io
+        for (title, kind) in (("Endogenous", "endogenous"), ("Exogenous", "exogenous"), ("Exogenous Deterministic", "exogenous_deterministic"), ("Parameters", "parameters"))
+            rows = _tex_symbols(m, kind)
+            kind == "exogenous_deterministic" && isempty(rows) && continue
+            head = "\\multicolumn{1}{c}{\\textbf{Variable}} &\n\\multicolumn{1}{c}{\\textbf{\\LaTeX}} &\n\\multicolumn{1}{c}{\\textbf{Description}}\\\\%\n\\hline\\hline%\n"
+            print(io, "\\begin{center}\n\\begin{longtable}{ccc}\n\\caption{", title, "}\\\\%\n\\hline%\n", head, "\\endfirsthead\n",
+                  "\\multicolumn{3}{c}{{\\tablename} \\thetable{} -- Continued}\\\\%\n\\hline%\n", head, "\\endhead\n")
+            for (name, tex, long) in rows
+                print(io, "\\texttt{", esc(name), "} & \$", tex, "\$ & ", esc(long), "\\\\\n")
+            end
+            print(io, "\\hline%\n\\end{longtable}\n\\end{center}\n")
+        end
+    end
+    nothing
+end
+
+"`write_latex_parameter_table.m`: `<fname>/latex/<fname>_latex_parameters.tex`, the parameters with their values (and descriptions, where the file gives long names)."
+function _write_latex_parameters(m::Model)
+    rows = _tex_symbols(m, "parameters")
+    long = any(((n, _, l),) -> l != n, rows)
+    dir = output_folder(m, "latex"); mkpath(dir)
+    open(joinpath(dir, m.name * "_latex_parameters.tex"), "w") do io
+        head(first_) = "\\multicolumn{1}{c}{\\textbf{Parameter}} &\n\\multicolumn{1}{c}{\\textbf{Value}} " *
+                       (long ? (first_ ? "&\n " : "&\n  ") * "\\multicolumn{1}{c}{\\textbf{Description}}\\\\%\n" : (first_ ? " " : "") * "\\\\%\n") * "\\midrule%\n"
+        print(io, "\\begin{center}\n\\begin{longtable}{", long ? "ccc" : "cc", "}\n\\caption{Parameter Values}\\\\%\n\\toprule%\n", head(true), "\\endfirsthead\n",
+              "\\multicolumn{", long ? 3 : 2, "}{c}{{\\tablename} \\thetable{} -- Continued}\\\\%\n\\midrule%\n", head(false), "\\endhead\n")
+        for (i, (_, tex, l)) in enumerate(rows)
+            print(io, "\$", tex, "\$ \t & \t ", @sprintf("%4.3f", m.params[i]))
+            long ? print(io, " \t & \t ", replace(replace(l, "_" => "\\_"), "%" => "\\%"), "\\\\\n") : print(io, " \\\\\n")
+        end
+        print(io, "\\bottomrule%\n\\end{longtable}\n\\end{center}\n")
+    end
+    nothing
+end
+
 function _register_latex_outputs!()
+    for (name, f) in (("write_latex_definitions", _write_latex_definitions), ("write_latex_parameter_table", _write_latex_parameters))
+        bi!(name) do I, a, nout
+            isempty(a) || _unsup("$name takes no arguments", "function")
+            f(_pfo_ws(I).model)
+            Any[zeros(0, 0)][1:max(nout, 1)]
+        end
+    end
     bi!("collect_latex_files") do I, a, nout
         isempty(a) || _unsup("collect_latex_files takes no arguments", "function")
         _collect_latex_files!(_pfo_ws(I).model)
@@ -153,7 +202,8 @@ function dyn_latex_table(m::Model, title::AbstractString, latex_title::AbstractS
     label_width = label_width === nothing ? base_w : max(base_w, label_width)
     fin = filter(isfinite, vec(values))
     values_length = isempty(fin) ? 4 : max(ceil(maximum(log10.(abs.(fin)))), 1) + val_precis + 1
-    any(<(0), values) && (values_length += 1)
+    # dyn_latex_table.m: `if any(values < 0)`, true where every column has a negative number (one row: where one is)
+    (size(values, 1) == 1 ? any(<(0), values) : !isempty(values) && all(c -> any(<(0), c), eachcol(values))) && (values_length += 1)
     headers_length = _tex_maxlen(headers[2:end])
     val_width = val_width === nothing ? max(headers_length, values_length) + 4 : max(max(headers_length, values_length) + 4, val_width)
     val_width = Int(val_width)
@@ -200,39 +250,96 @@ function dyn_latex_table(m::Model, title::AbstractString, latex_title::AbstractS
     nothing
 end
 
+"The tables that Dynare's commands write next to the printed ones: with `options_.TeX`, not under `noprint`."
+_tex_tables_on(ws) = _optb(ws, "TeX", false) && !_optb(ws, "noprint", false)
+
+"add_filter_subtitle.m."
+function _tex_subtitle(title::AbstractString, mom)
+    lam(x) = @sprintf("%g", x)
+    mom.filter == "hp" ? "$title (HP filter, lambda = $(lam(mom.filter_param)))" :
+    mom.filter == "one-sided hp" ? "$title (One-sided HP filter, lambda = $(lam(mom.filter_param)))" :
+    mom.filter == "bandpass" ? "$title (Bandpass filter, ($(lam(mom.filter_param[1])) $(lam(mom.filter_param[2]))))" : String(title)
+end
+
 """
-The tables of `disp_th_moments.m` (and `display_unconditional_variance_decomposition.m`) written with `options_.TeX`: `th_moments`,
-`th_var_decomp_uncond` (several shocks, no `nodecomposition`), `th_corr_matrix` and `th_autocorr_matrix`, for the first-order moments `mom`.
+The TeX tables of the moments that `stoch_simul` writes with `options_.TeX`: `th_*` for theoretical moments (disp_th_moments.m, display_unconditional_variance_decomposition.m and
+disp_th_moments_pruned_state_space.m), `sim_*` for those of a simulation (disp_moments.m). `order`: options_.order.
 """
-function tex_theoretical_moments(m::Model, mom; loglinear::Bool=false)
-    mom.kind == "theoretical" && mom.order == 1 || throw(ArgumentError("tex_theoretical_moments: only first-order theoretical moments are written"))
-    mom.filter in ("none", "") || throw(ArgumentError("tex_theoretical_moments: filtered moments are not written"))
-    endo_tex = _tex_var_names(m, :endo)
-    exo_tex = _tex_var_names(m, :exo)
+function tex_moments(m::Model, mom; order::Integer=mom.order, loglinear::Bool=false, nocorr::Bool=false, nodecomposition::Bool=false)
+    mom.kind == "simulated" && return _tex_simulated_moments(m, mom; loglinear=loglinear, nocorr=nocorr, nodecomposition=nodecomposition)
+    endo_tex, exo_tex = _tex_var_names(m, :endo), _tex_var_names(m, :exo)
     ivar = mom.var_index
-    lab(idx, tex) = String[(loglinear ? "\\log(" : "") * endo_tex[i] * (loglinear ? ")" : "") for i in idx]
+    pruned = mom.pruning && order > 1
+    lab(idx) = String[(loglinear && !pruned ? "\\log(" : "") * endo_tex[i] * (loglinear && !pruned ? ")" : "") for i in idx]
+    approx = order == 2 && !pruned ? "APPROXIMATED " : ""
+    title(t) = pruned ? t * " BASED ON PRUNED STATE SPACE" : _tex_subtitle(approx * t, mom)
+    kw = pruned ? (caller="disp_th_moments_pruned_state_space",) : (;)
+    table(t, name, head, labels, z, w, prec; more...) = dyn_latex_table(m, t, name, head, labels, z, _tex_maxlen(labels) + 2, w, prec; kw..., more...)
     stationary = findall(mom.stationary)
-    if !isempty(stationary)
-        z = hcat(mom.mean, mom.std, mom.variance)
-        labels = lab(ivar, true)
-        dyn_latex_table(m, "THEORETICAL MOMENTS", "th_moments", ["VARIABLE", "MEAN", "STD. DEV.", "VARIANCE"], labels, z, _tex_maxlen(labels) + 2, 11, 4)
-        if length(exo_tex) > 1 && mom.variance_decomposition !== nothing
-            labs = lab(ivar[stationary], true)
-            dyn_latex_table(m, "VARIANCE DECOMPOSITION (in percent)", "th_var_decomp_uncond", vcat(" ", exo_tex), labs, mom.variance_decomposition[stationary, :],
-                            _tex_maxlen(labs) + 2, 8, 2; caller="display_unconditional_variance_decomposition")
+    isempty(stationary) || table(title("THEORETICAL MOMENTS"), "th_moments", ["VARIABLE", "MEAN", "STD. DEV.", "VARIANCE"], lab(ivar), hcat(mom.mean, mom.std, mom.variance), 11, 4; header_cols_one=pruned)
+    if order <= 2 && !isempty(stationary) && length(exo_tex) > 1 && !nodecomposition && mom.variance_decomposition !== nothing
+        labs = lab(ivar[stationary])
+        t, w = _tex_subtitle((order == 2 ? "APPROXIMATED " : "") * "VARIANCE DECOMPOSITION (in percent)", mom), _tex_maxlen(labs) + 2       # with pruning too
+        who = "display_unconditional_variance_decomposition"
+        dyn_latex_table(m, t, "th_var_decomp_uncond", vcat(" ", exo_tex), labs, mom.variance_decomposition[stationary, :], w, 8, 2; caller=who)
+        if mom.variance_decomposition_me !== nothing && !isempty(mom.me_var_names)
+            dyn_latex_table(m, t * " WITH MEASUREMENT ERROR", "th_var_decomp_uncond_ME", vcat(" ", exo_tex, "ME"), lab([m.ie[v] for v in mom.me_var_names]), mom.variance_decomposition_me, w, 8, 2; caller=who)
         end
     end
     i1 = findall(x -> abs(x) > 1e-12, mom.variance)
     isempty(i1) && return nothing
-    if mom.corr !== nothing && !isempty(stationary)
-        labels = lab(ivar[i1], true)
-        dyn_latex_table(m, "MATRIX OF CORRELATIONS", "th_corr_matrix", vcat("Variables", labels), labels, mom.corr[i1, i1], _tex_maxlen(labels) + 2, 8, 4)
+    if !nocorr && mom.corr !== nothing && !isempty(stationary)
+        k = pruned ? eachindex(ivar) : i1
+        labels = lab(ivar[k])
+        table(title("MATRIX OF CORRELATIONS"), "th_corr_matrix", vcat("Variables", labels), labels, mom.corr[k, k], 8, 4)
     end
     if mom.ar > 0 && !isempty(stationary) && !isempty(mom.autocorr)
-        z = hcat([diag(a)[i1] for a in mom.autocorr]...)
-        labels = lab(ivar[i1], true)
-        dyn_latex_table(m, "COEFFICIENTS OF AUTOCORRELATION", "th_autocorr_matrix", vcat("Order ", String[string(i) for i in 1:mom.ar]), labels, z, _tex_maxlen(labels) + 2, 8, 4)
+        table(title("COEFFICIENTS OF AUTOCORRELATION"), "th_autocorr_matrix", vcat("Order ", String[string(i) for i in 1:mom.ar]), lab(ivar[i1]), hcat([diag(a)[i1] for a in mom.autocorr]...), 8, 4)
     end
+    nothing
+end
+tex_theoretical_moments(m::Model, mom; loglinear::Bool=false) = tex_moments(m, mom; order=1, loglinear=loglinear)
+
+function _tex_simulated_moments(m::Model, mom; loglinear::Bool, nocorr::Bool, nodecomposition::Bool)
+    endo_tex, exo_tex = _tex_var_names(m, :endo), _tex_var_names(m, :exo)
+    ivar = mom.var_index
+    lg(names) = loglinear ? String["\\log(" * v * ")" for v in names] : names
+    names, tex = lg(m.endo_names[ivar]), lg(endo_tex[ivar])
+    width = _tex_maxlen(loglinear ? ["log(" * v * ")" for v in m.endo_names[ivar]] : names) + 2
+    who = "disp_moments"
+    dyn_latex_table(m, _tex_subtitle("MOMENTS OF SIMULATED VARIABLES", mom), "sim_moments", ["VARIABLE", "MEAN", "STD. DEV.", "VARIANCE", "SKEWNESS", "KURTOSIS"], tex,
+                    hcat(mom.mean, mom.std, mom.variance, mom.skewness, mom.kurtosis), width, 16, 6; caller=who)
+    !nocorr && mom.corr !== nothing &&
+        dyn_latex_table(m, _tex_subtitle("CORRELATION OF SIMULATED VARIABLES", mom), "sim_corr_matrix", vcat("VARIABLE", endo_tex[ivar]), tex, mom.corr, width, 8, 4; caller=who)
+    mom.ar > 0 && !isempty(mom.autocorr) &&
+        dyn_latex_table(m, _tex_subtitle("AUTOCORRELATION OF SIMULATED VARIABLES", mom), "sim_autocorr_matrix", vcat("VARIABLE", String[string(i) for i in 1:mom.ar]), tex,
+                        hcat([diag(a) for a in mom.autocorr]...), _tex_maxlen(tex) + 2, 8, 4; caller=who)
+    if !nodecomposition && length(exo_tex) > 1 && mom.variance_decomposition !== nothing
+        t, w = _tex_subtitle("VARIANCE DECOMPOSITION SIMULATING ONE SHOCK AT A TIME (in percent)", mom), _tex_maxlen(endo_tex[ivar]) + 2
+        vd = mom.variance_decomposition
+        dyn_latex_table(m, t, "sim_var_decomp", vcat(" ", exo_tex, "Tot. lin. contr."), tex, hcat(vd, sum(vd; dims=2)), w, 8, 2; caller=who)
+        if mom.variance_decomposition_me !== nothing && !isempty(mom.me_var_names)
+            vm = mom.variance_decomposition_me
+            dyn_latex_table(m, t * " WITH MEASUREMENT ERROR", "sim_var_decomp_ME", vcat(" ", exo_tex, "ME", "Tot. lin. contr."), lg(endo_tex[[m.ie[v] for v in mom.me_var_names]]),
+                            hcat(vm, sum(vm; dims=2)), w, 8, 2; caller=who)
+        end
+    end
+    nothing
+end
+
+"The TeX tables of stoch_simul.m's model summary: `covar_ex_shocks`, `coskew_ex_shocks` and `covar_ME` (whose rows Dynare labels with the names of the shocks)."
+function tex_model_summary(ws)
+    m = ws.model
+    exo = _tex_var_names(m, :exo)
+    table(title, name, head, labels, z) = dyn_latex_table(m, title, name, head, labels, z, _tex_maxlen(labels) + 2, 10, 6; caller="stoch_simul")
+    table("MATRIX OF COVARIANCE OF EXOGENOUS SHOCKS", "covar_ex_shocks", vcat("Variables", exo), exo, Matrix{Float64}(m.Sigma_e))
+    sk = skew_table(m)
+    if size(sk, 1) > 0
+        labels = String[(k = Int.(sk[r, 1:3]); k[1] == k[2] == k[3] ? "Skew($(exo[k[1]]))" : "Skew($(join(exo[k], ", ")))") for r in axes(sk, 1)]
+        table("COSKEWNESS OF EXOGENOUS SHOCKS", "coskew_ex_shocks", ["Entry", "Value"], labels, reshape(Float64.(sk[:, 4]), :, 1))
+    end
+    H = _me_matrix(ws)
+    H === nothing || all(iszero, diag(H)) || size(H, 1) > length(exo) || table("MATRIX OF COVARIANCE OF MEASUREMENT ERRORS", "covar_ME", vcat("Variables", exo), exo, Matrix{Float64}(H))
     nothing
 end
 
