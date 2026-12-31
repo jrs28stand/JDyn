@@ -15,6 +15,7 @@ Path of the library holding Dynare's Fortran MEX files: the environment variable
 `deps/korder/libjdyn_mex.so` (built by `deps/korder/build_mex.sh`; needs gfortran). Loads it on first use.
 """
 function mex_library()
+    _NO_COMPILED[] && throw(KOrderError("the library with Dynare's Fortran MEX files was not found (JDynCore._NO_COMPILED is set)"))
     lock(_mex_lock) do
         if _mex_lib[] == C_NULL
             cands = String[]

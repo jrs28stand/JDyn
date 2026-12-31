@@ -339,8 +339,7 @@ function _register_dynare_functions!()
             haskey(D, "g_$i") || merr("k_order_simul: g_$i is not allocated in dr")
             g["g_$i"] = Matrix{Float64}(farr(D["g_$i"]))
         end
-        ret(mex_call("k_order_simul", 1, (Float64(scalar(a[i], "argument $i")) for i in 1:6)..., Float64.(vec(farr(a[7]))), Matrix{Float64}(farr(a[8])),
-                     Float64.(vec(farr(a[9]))), pruning ? Dict{String,Any}("pruning" => g) : g, pruning)[1])
+        ret(_k_order_simul((Int(scalar(a[i], "argument $i")) for i in 1:6)..., Float64.(vec(farr(a[7]))), Matrix{Float64}(farr(a[8])), Float64.(vec(farr(a[9]))), g, pruning))
     end
     bi!("lyapunov_symm") do I, a, nout
         _nargs(a, 5, 7, "lyapunov_symm")

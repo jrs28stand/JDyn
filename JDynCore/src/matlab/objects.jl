@@ -28,6 +28,7 @@ function obj_cat(vals, dim, I=nothing)
     cls = objclass(objs)
     all(v -> v isa MObject && mclass(v) == cls, objs) ||
         throw(MatlabError("concatenation operator not implemented for '$(mclass(objs[1]))' by '$(mclass(objs[end]))' operations"))
+    cls == "dates" && length(vals) == 1 && _ds_replicates(I) === true && return objs[1]            # horzcat.m returns the object itself (see _shift_date)
     try
         cls == "dates" ? dates_horzcat(objs) : (dim == 2 ? ds_horzcat(objs, _ds_replicates(I)) : ds_vertcat(objs))
     catch e
@@ -139,6 +140,16 @@ function _rename_for(A::MDseries, B::MDseries, names::Vector{String})
     B
 end
 
+"The series that `A{names} = c` puts into `A`: a copy of `c` with these names. subsasgn.m gives them to `c` itself (bug `dseries-assignment-renames-source`)."
+function _assigned_series(I, A::MDseries, c::MDseries, names::Vector{String})
+    B = _rename_for(A, c, names)
+    replicate = _ds_replicates(I) === true
+    if (B.name != c.name || !isequal(B.tex, c.tex)) && (_held(I, c) ? dynare_bug("dseries-assignment-renames-source", replicate) : replicate)
+        c.name = copy(B.name); c.tex = copy(B.tex)
+    end
+    B
+end
+
 function obj_assign(I, cur::MObject, chain, i, value, sc)
     cur isa MDseries || throw(Unsupported("assignment into a $(mclass(cur)) object", "feature"))
     acc = chain[i]
@@ -155,7 +166,7 @@ function obj_assign(I, cur::MObject, chain, i, value, sc)
                 merr("dseries::subsasgn: You cannot overwrite $name member!")
             end
             value isa MDseries || merr("scalar cannot be indexed with .")
-            B = _rename_for(A, value, [name])
+            B = _assigned_series(I, A, value, [name])
             ds_isempty(A) && return B
             return ds_merge(A, B, true, _ds_replicates(I))
         elseif acc.brace
@@ -171,7 +182,7 @@ function obj_assign(I, cur::MObject, chain, i, value, sc)
             end
             value isa MDseries || merr("dseries::subsasgn: Can only assign dseries object.")
             length(args) == vobs(value) || merr("dseries::subsasgn: Wrong syntax!")
-            B = _rename_for(A, value, String[args...])
+            B = _assigned_series(I, A, value, String[args...])
             ds_isempty(A) && return B
             return ds_merge(A, B, true, _ds_replicates(I))
         else

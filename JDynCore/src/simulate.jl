@@ -87,7 +87,7 @@ _as_dr(dr::FirstOrderSolution) = as_dr(dr)
 _as_dr(dr::AbstractDict) = dr
 
 """
-simult_.m's branch `iorder > 3 || (iorder == 3 && ~pruning)`: Dynare's `k_order_simul` MEX file (Fortran, compiled unchanged into libjdyn_mex), pruned or not,
+simult_.m's branch `iorder > 3 || (iorder == 3 && ~pruning)`: Dynare's `k_order_simul` (its Fortran MEX file in Octave mode, polynomial_rules.jl otherwise), pruned or not,
 over the folded tensors `g_0 ... g_k` (`pruning_g_1 ... pruning_g_k` with pruning) of the k-order solver. Row t of the result is the
 response to `shocks[t, :]` (the columns 2 to T+1 of Dynare's `y_`, `simult.m` dropping the first).
 """
@@ -99,10 +99,8 @@ function _simulate_korder_mex(dr, shocks, order, pruning, y0)
         throw(ArgumentError("simulation at order $order needs the folded tensors $(pre)$first ... $(pre)$order of the k-order solver"))
     cnt === nothing && throw(ArgumentError("simulation at order $order needs a decision rule from the k-order solver (the folded tensors and the counts of static, predetermined, mixed and forward variables, as `k_order` returns them; simult_.m runs the k_order_simul MEX file on them)"))
     tens = Dict{String,Any}("g_$i" => Matrix{Float64}(dr["$pre$i"]) for i in first:order)
-    drs = pruning ? Dict{String,Any}("pruning" => tens) : tens
     T, n = size(shocks, 1), length(ys)
-    y = mex_call("k_order_simul", 1, Float64(order), Float64(cnt.nstatic), Float64(cnt.npred), Float64(cnt.nboth),
-                 Float64(cnt.nfwrd), Float64(size(shocks, 2)), y0[ov], permutedims(shocks), ys[ov], drs, pruning)[1]
+    y = _k_order_simul(order, Int(cnt.nstatic), Int(cnt.npred), Int(cnt.nboth), Int(cnt.nfwrd), size(shocks, 2), y0[ov], permutedims(shocks), ys[ov], tens, pruning)
     out = zeros(T, n)
     out[:, ov] .= permutedims(y[:, 2:end])
     out

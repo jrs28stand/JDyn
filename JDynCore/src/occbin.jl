@@ -576,7 +576,7 @@ function _map_regime(col)
 end
 
 "Dynare's `init_regime` guess for one shock period: fill the columns of `bi` from [(regime, start), ...], one pair per constraint."
-function _apply_regime_guess(bi::BitMatrix, per)
+function _apply_regime_guess(bi::BitMatrix, per, whole::Bool=false)
     k = size(bi, 2)
     length(per) == k || throw(ArgumentError("init_regime needs one (regime, start) pair per constraint"))
     bi = copy(bi)
@@ -590,8 +590,11 @@ function _apply_regime_guess(bi::BitMatrix, per)
             bi[a:b, j] .= regime[ir] != 0
         end
     end
-    bi
+    last_start = whole ? maximum(p -> Int(p[2][end]), per) : 0          # the first period in which nothing binds any more is part of the window
+    last_start > size(bi, 1) ? vcat(bi, falses(last_start - size(bi, 1), k)) : bi
 end
+"The last start of a regime in the guesses for the first `S` periods."
+_last_start(init_regime, S) = maximum((Int(p[2][end]) for per in Iterators.take(init_regime, S) for p in per); init=0)
 
 # index of the smallest non-NaN value (first one on ties; the first element when all are NaN), as MATLAB's min
 function _argmin_nan(v)
@@ -803,6 +806,9 @@ function _simulate_limited(ob::Occbin, shocks_in::AbstractMatrix, o::_SimulateOp
         check_ahead_periods = Int(max_check)
     end
     n0 = max(Int(check_ahead_periods), n_periods - S)                  # nperiods_0
+    # a guess that ends after the window: Dynare cuts it one period before its end, and stops with error 312
+    whole_guess = init_regime !== nothing && maxit > 1 && !isfinite(max_check) && !reset_regime_in_new_period && _last_start(init_regime, S) > n0 + 1 &&
+                  !dynare_bug("occbin-window-cuts-guess", replicate_dynare_bugs)
     y0 = init === nothing || isempty(init) ? zeros(n) : Float64.(vec(collect(init)))
     length(y0) == n || throw(ArgumentError("init needs $n values (declaration order)"))
     init_orig = copy(y0)
@@ -844,7 +850,7 @@ function _simulate_limited(ob::Occbin, shocks_in::AbstractMatrix, o::_SimulateOp
             end
             size(bi, 1) < n0 + 1 && (bi = vcat(bi, falses(n0 + 1 - size(bi, 1), k)))
             if it == 1 && guess_it
-                bi = _apply_regime_guess(bi, init_regime[sp])
+                bi = _apply_regime_guess(bi, init_regime[sp], whole_guess)
                 n0 = size(bi, 1) - 1
             end
             used = copy(bi)

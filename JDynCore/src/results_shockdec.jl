@@ -130,16 +130,15 @@ function _rsd_statement!(ws, st)
 end
 
 "squeeze_shock_decomposition.m: the stored decompositions keep the listed variables (and those of plot_shock_decomposition_info) only."
-function _squeeze_statement!(ws, st)
+function _squeeze_statement!(ws, st; oo=ws.oo_, options=ws.options_)
     m = _sync_model!(ws)
-    oo = ws.oo_
     known = copy(m.endo_names)
     _optb(ws, "shock_decomp.with_epilogue", false) && append!(known, epilogue_names(epilogue(m)))
     place(v) = (i = findfirst(==(v), known); i === nothing ? merr("The following symbols are not endogenous variables: $v") : i)
     iv = Int[place(v) for v in String.(get_or(st, "symbol_list", String[]))]
     psi = get(oo, "plot_shock_decomposition_info", nothing)
     psi isa MStruct && haskey(psi, "i_var") && append!(iv, Int.(vec(Float64.(psi.i_var isa Real ? [psi.i_var] : psi.i_var))))
-    for e in something(_q2a_entries(ws.options_), MStruct[])          # the auxiliary variable of a kept variable's annual squeeze is kept too
+    for e in something(_q2a_entries(options), MStruct[])          # the auxiliary variable of a kept variable's annual squeeze is kept too
         string(get(e, "qname", "")) in known[iv] || continue
         haskey(e, "aux") || !dynare_bug("q2a-entry-without-aux-stops", _model_replicate_bugs(m)) ||
             merr("squeeze_shock_decomposition: options_.plot_shock_decomp.q2a has no field aux (Dynare stops: give aux=0 where there is none)")

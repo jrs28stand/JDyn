@@ -15,6 +15,9 @@ end
 MDates() = MDates(0, Float64[])
 Base.copy(d::MDates) = MDates(d.freq, copy(d.time))
 
+Base.getindex(d::MDates, i::AbstractVector) = MDates(d.freq, d.time[eltype(i) == Bool ? findall(i) : Int.(i)])
+Base.getindex(d::MDates, i::Real) = MDates(d.freq, [d.time[Int(i)]])
+
 mclass(::MDates) = "dates"
 shape_of(::MDates) = (1, 1)
 
@@ -359,13 +362,23 @@ dm!("dates", "minus") do I, a, nout
     throw(MatlabError("Invalid input.", "dates:minus:ArgCheck"))
 end
 
-# (sic) Dynare's uminus and uplus change the handle in place: `-d` moves d one period back, `+d` one forward
-dm!("dates", "uminus") do I, a, nout
-    o = a[1]; o.time = o.time .- 1; o
+"Whether a variable of the running code holds the object `o` itself (for a date also as the dates of a series), so that a change of `o` would show there."
+function _held(I, o)
+    I === nothing && return false
+    has(v) = v === o || o isa MDates && v isa MDseries && v.dates === o
+    any(sc -> any(has, values(sc.vars)), I.scope_stack) || any(has, values(I.base.vars))
 end
-dm!("dates", "uplus") do I, a, nout
-    o = a[1]; o.time = o.time .+ 1; o
+# dates/uminus.m and uplus.m change the handle in place: `-d` moves d one period back, `+d` one forward (bug `date-unary-shift-changes-operand`)
+function _shift_date(I, o::MDates, k)
+    replicate = _ds_replicates(I) === true
+    if _held(I, o) ? dynare_bug("date-unary-shift-changes-operand", replicate) : replicate           # a temporary: nothing of the user's changes, no warning
+        o.time = o.time .+ k
+        return o
+    end
+    MDates(o.freq, o.time .+ k)
 end
+dm!((I, a, nout) -> _shift_date(I, a[1], -1), "dates", "uminus")
+dm!((I, a, nout) -> _shift_date(I, a[1], 1), "dates", "uplus")
 dm!("dates", "mtimes") do I, a, nout
     o, n = a[1], a[2]
     (o isa MDates && _isscalar_int(n)) || throw(MatlabError("First and second input arguments have to be a dates object and a scalar integer!", "dates:mtimes:ArgCheck"))
