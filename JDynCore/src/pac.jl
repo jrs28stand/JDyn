@@ -1094,12 +1094,17 @@ function var_expectation_update!(h::Host, name::AbstractString)
     n = size(C, 1)
     alpha = zeros(1, n)
     consts = _vec(ve.expr.constants)
-    alpha[1, ids] = consts
     eparams = _vec(ve.expr.params)
     pid = findall(!isnan, eparams)
-    if !isempty(pid)                    # `expression = 3*w*x`: the constant times the parameter w; expr.params holds the parameter's number
-        dynare_bug("var-expectation-parameter-index", _model_replicate_bugs(m)) ? (alpha[1, ids[pid]] = eparams[pid]) :
-            (alpha[1, ids[pid]] = consts[pid] .* params[Int.(eparams[pid])])
+    # `expression = 3*w*x`: the constant times the parameter w; expr.params holds the parameter's number. Several terms with the same variable (`w*x - x`) are added up;
+    # Dynare keeps one of them
+    if (!isempty(pid) || !allunique(ids)) && dynare_bug("var-expectation-parameter-index", _model_replicate_bugs(m))
+        alpha[1, ids] = consts
+        alpha[1, ids[pid]] = eparams[pid]
+    else
+        for (k, i) in enumerate(ids)
+            alpha[1, i] += k > length(eparams) || isnan(eparams[k]) ? consts[k] : consts[k] * params[Int(eparams[k])]
+        end
     end
     I_n = Matrix{Float64}(LinearAlgebra.I, n, n)
     shift(P) = timeshift < 0 ? P * _mpow(C, Int(-timeshift)) : P

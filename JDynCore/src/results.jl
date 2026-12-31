@@ -1606,6 +1606,15 @@ function _endval_learnt_in!(ws, st)
 end
 
 "A Dynare statement of the file, where it stands: options into options_, then the command."
+const _LINEAR_AFTER_OCCBIN = ("shock_decomposition", "realtime_shock_decomposition", "initial_condition_decomposition", "forecast", "conditional_forecast")
+"After an OccBin smoother or estimation these commands use the model without its constraints, as in Dynare: said once for each command."
+function _say_linear(ws, kind)
+    kind in _LINEAR_AFTER_OCCBIN && !isempty(ws.model.occbin_constraints) || return
+    any(k -> _asbool(_getpath(ws.options_, "occbin.$k.status", false)), ("smoother", "likelihood")) || return
+    _first_time("linear-after-occbin $kind") && @info "$kind works with the linear model, without the occasionally binding constraints, as in Dynare" *
+        (kind == "shock_decomposition" ? "; `oo_ = occbin.shock_decomposition(oo_, M_, options_)` takes them into account." : kind == "forecast" ? "; `occbin.forecast` takes them into account." : ".")
+    nothing
+end
 function _run_in_place!(ws, st, nss, shocks, rng)
     # options_.aim_solver persists from an earlier statement: the statements that solve through resol/dynare_resolve (stochastic_solvers.m,
     # task 0) solve with the AIM port, as Dynare does (identification and stoch_simul read it themselves)
@@ -1628,6 +1637,7 @@ function _run_in_place_!(ws, st, nss, shocks, rng)
     warn_no_effect(m, kind, get_or(st, "options", nothing))
     msg = persisted_reduction_refusal(kind, k -> (v = _getpath(ws.options_, k, nothing); v isa AbstractMatrix && isempty(v) ? nothing : v))
     msg === nothing || throw(ModelError("$kind: $msg"))
+    _say_linear(ws, kind)
     if kind == "homotopy"                                # the block has just written its values: they win over a line that stands above it
         kept = (m.homotopy, get(m.options, "homotopy_from_initval_to_endval", false))
         _apply_matlab_options!(ws)

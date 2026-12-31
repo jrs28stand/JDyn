@@ -1460,8 +1460,8 @@ const DYNARE_BUGS = DynareBug[
         "keeps all digits.",
         "ols/parse_ols_style_equation.m:120,270,278, preprocessor/src/ExprNode.cc",
         "test/test_audit2_b.jl (both settings). Jacob's ruling, 30 December 2026."),
-    DynareBug("probability2-one-variable", "Nonlinear filters: with one observed variable or one state the densities of all particles are added up",
-        "probability2.m sums along the first dimension that is not one. With one variable the matrix of particles is a row, and every particle gets the density of all of them together: filters `gf`, `gmf` and `nlkf`.",
+    DynareBug("probability2-one-variable", "Nonlinear filters: with one observed variable (or one state in `gf`) the densities of all particles are added up",
+        "probability2.m sums along the first dimension that is not one. With one variable the matrix of particles is a row, and every particle gets the density of all of them together: filters `gf`, `gmf` and `nlkf` with one observed variable, and `gf` with one state.",
         "sums over the variables.",
         "nonlinear-filters/probability2.m",
         "test/test_audit2_b.jl: Octave's likelihoods with replicate_dynare_bugs. Jacob's ruling, 30 December 2026."),
@@ -1498,6 +1498,8 @@ const _BUG_INDEX = Dict{String,Int}(b.id => i for (i, b) in enumerate(DYNARE_BUG
 dynare_bug_ids() = [b.id for b in DYNARE_BUGS]
 
 const _BUGS_WARNED = Set{String}()
+"The ids whose warning has been shown. A bug met while the warnings are silenced (a `NullLogger`) is not among them, and its warning comes at the next occasion."
+const _BUGS_SHOWN = Set{String}()
 const _BUGS_LOCK = ReentrantLock()
 
 "Other things said once in a run: `_first_time(key)` is true for the first call with `key`."
@@ -1508,12 +1510,13 @@ _first_time(key::AbstractString) = lock(() -> key in _SAID ? false : (push!(_SAI
 function reset_dynare_bug_warnings!()
     lock(_BUGS_LOCK) do
         empty!(_BUGS_WARNED)
+        empty!(_BUGS_SHOWN)
         empty!(_SAID)
     end
     nothing
 end
 
-"Ids already warned about in the current run."
+"Ids of the bugs met in the current run."
 dynare_bugs_warned() = lock(() -> sort!(collect(_BUGS_WARNED)), _BUGS_LOCK)
 
 """
@@ -1609,7 +1612,8 @@ function dynare_bug(id::Union{AbstractString,Symbol}, replicate::Bool)
     idx = get(_BUG_INDEX, sid, 0)
     idx == 0 && throw(ArgumentError("dynare_bug: unregistered Dynare bug id '$sid' (see src/dynare_bugs.jl)"))
     first_time = lock(_BUGS_LOCK) do
-        sid in _BUGS_WARNED ? false : (push!(_BUGS_WARNED, sid); true)
+        push!(_BUGS_WARNED, sid)
+        sid in _BUGS_SHOWN || Logging.min_enabled_level(Logging.current_logger()) > Logging.Warn ? false : (push!(_BUGS_SHOWN, sid); true)
     end
     if first_time
         b = DYNARE_BUGS[idx]

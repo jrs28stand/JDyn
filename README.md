@@ -2683,9 +2683,9 @@ Where Dynare 7.2 has what looks like a bug, JDyn gives the corrected result by d
 - **Switch**: `replicate_dynare_bugs=true` reproduces Dynare; `false` (the default) corrects it.
 
 <a id="dynare-bug-probability2-one-variable"></a>
-### `probability2-one-variable`: Nonlinear filters: with one observed variable or one state the densities of all particles are added up
+### `probability2-one-variable`: Nonlinear filters: with one observed variable (or one state in `gf`) the densities of all particles are added up
 
-- **Dynare 7.2** (nonlinear-filters/probability2.m): probability2.m sums along the first dimension that is not one. With one variable the matrix of particles is a row, and every particle gets the density of all of them together: filters `gf`, `gmf` and `nlkf`.
+- **Dynare 7.2** (nonlinear-filters/probability2.m): probability2.m sums along the first dimension that is not one. With one variable the matrix of particles is a row, and every particle gets the density of all of them together: filters `gf`, `gmf` and `nlkf` with one observed variable, and `gf` with one state.
 - **JDyn by default**: sums over the variables.
 - **Evidence**: test/test_audit2_b.jl: Octave's likelihoods with replicate_dynare_bugs. Jacob's ruling, 30 December 2026.
 - **Switch**: `replicate_dynare_bugs=true` reproduces Dynare; `false` (the default) corrects it.

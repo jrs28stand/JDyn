@@ -9,7 +9,7 @@ function abrun(text; files=Dict{String,String}(), kw...)
     for (k, v) in files; write(joinpath(dir, k), v); end
     write(joinpath(dir, "m.mod"), text)
     AB.reset_dynare_bug_warnings!()
-    l = Test.TestLogger(min_level=Logging.Warn)
+    l = Test.TestLogger(min_level=Logging.Info)
     ws = with_logger(() -> redirect_stdout(() -> JDyn.dynare(joinpath(dir, "m.mod"); kw...), devnull), l)
     (ws=ws, bugs=AB.dynare_bugs_warned(), msgs=[string(r.message) for r in l.logs], dir=dir)
 end
@@ -185,6 +185,16 @@ near(a, b, tol) = size(a) == size(b) && maximum(abs, a .- b) < tol
     @test occursin("out of bound", aberror(more; files=NKF, replicate_dynare_bugs=true))
 end
 
+@testset "OccBin: commands that are linear after its smoother say so" begin
+    text = NKB * "%s calib_smoother(datafile='d.csv');\nshock_decomposition(parameter_set=calibration) y;\nshock_decomposition(parameter_set=calibration) p;\ninitial_condition_decomposition y;\nsmoother2histval;\nforecast(periods=5) y;\n"
+    r = abrun(replace(text, "%s" => NKSM); files=NKF)
+    for kind in ("shock_decomposition", "initial_condition_decomposition", "forecast")
+        @test count(startswith("$kind works with the linear model"), r.msgs) == 1
+    end
+    r = abrun(replace(text, "%s" => "varobs rn y p;\n"); files=NKF)
+    @test !said(r, "works with the linear model")
+end
+
 @testset "OccBin: init_binding_indicator" begin
     r = abrun(NKB * "shocks(surprise); var ey; periods 1; values -0.05; end;\noccbin_setup;\noptions_.occbin.simul.init_binding_indicator=[true(6,1);false(195,1)];\noccbin_solver(simul_periods=20);\n")
     @test near(r.ws.oo_.occbin.simul.piecewise, OBR["ind"], 1e-10)
@@ -331,6 +341,11 @@ end
     r = abrun(text)
     @test vec(r.ws.oo_.zz)[end-2:end] ≈ [0; 0.95 * ([0.25 2] * [0.7 0.1; 0.2 0.5])'] && r.bugs == ["var-expectation-parameter-index"]
     @test vec(abrun(text; replicate_dynare_bugs=true).ws.oo_.zz)[end-2:end] ≈ [0, 3.705, 1.425]         # Octave's: 5, the number of w, in place of 0.25
+    # two terms with the same variable add up; Dynare keeps the one with the parameter
+    twice = replace(text, "w*x+2*y" => "w*x+2*y-x")
+    r = abrun(twice)
+    @test vec(r.ws.oo_.zz)[end-2:end] ≈ [0; 0.95 * ([-0.75 2] * [0.7 0.1; 0.2 0.5])'] && r.bugs == ["var-expectation-parameter-index"]
+    @test vec(abrun(twice; replicate_dynare_bugs=true).ws.oo_.zz)[end-2:end] ≈ [0, 3.705, 1.425]
 end
 
 @testset "dyn_ols: the constant of a restriction" begin
@@ -350,6 +365,20 @@ end
     @test r.bugs == ["ols-constant-rounded"]
     @test only(abrun(text("0.123456789"); replicate_dynare_bugs=true).ws.oo_.zz) ≈ est(0.12346) rtol = 1e-10
     @test isempty(abrun(text("0.25")).bugs)
+    # two constants that agree to six digits (all that the preprocessor's tree has)
+    c1, c2 = 0.123456789, 0.123456999
+    r = abrun(replace(text("0.123456789"), "+a*y(-1)" => "+(0.123456999+a)*y(-1)"))
+    z = y[1:29] .- x[1:29]
+    @test only(r.ws.oo_.zz) ≈ z \ (diff(y) .- c1 .* x[1:29] .- c2 .* y[1:29]) rtol = 1e-11
+end
+
+@testset "the warning about a bug that was met while warnings were silenced" begin
+    AB.reset_dynare_bug_warnings!()
+    AB.with_logger(() -> AB.dynare_bug("ols-constant-rounded", false), AB.NullLogger())
+    @test AB.dynare_bugs_warned() == ["ols-constant-rounded"]
+    @test_logs (:warn, r"ols-constant-rounded") AB.dynare_bug("ols-constant-rounded", false)
+    @test_logs AB.dynare_bug("ols-constant-rounded", false)
+    AB.reset_dynare_bug_warnings!()
 end
 
 @testset "nonlinear filters with one observed variable" begin

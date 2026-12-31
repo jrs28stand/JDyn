@@ -339,15 +339,17 @@ end
 
 """
 The equation `e` of the syntax trees with the constants as the file has them: the preprocessor writes six digits of a number into the trees, all of them into the text of the equation
-(`ols-constant-rounded`).
+(`ols-constant-rounded`). Constants that agree to six digits are told apart by their order, which is the same in the text and in the tree.
 """
 function _ss_all_digits(c::SemiRun, e)
     texts, k = _ss_aslist(get(_ss_json(c), "model", Any[])), Int(get(e, "number", -1)) + 1
     1 <= k <= length(texts) && get(texts[k], "line", nothing) == get(e, "line", nothing) || return e
-    written = Float64[parse(Float64, m.match) for m in eachmatch(r"(?<![\w.])(?:\d+\.?\d*|\.\d+)(?:[eE][+-]?\d+)?", string(get(texts[k], "lhs", ""), " ", get(texts[k], "rhs", "")))]
+    written = Float64[parse(Float64, m.match) for m in eachmatch(r"(?<![\w.])(?:\d+\.?\d*|\.\d+)(?:[eE][+-]?\d+)?", 
+                                replace(string(get(texts[k], "lhs", ""), " ", get(texts[k], "rhs", "")), r"(?<=\w)\([+-]?\d+\)" => ""))]           # without the leads and lags
     short(x) = parse(Float64, @sprintf("%.6g", x))
     lost = Dict{Float64,Float64}(short(x) => x for x in written if short(x) != x)
     isempty(lost) && return e
+    queue = Dict{Float64,Vector{Float64}}(k => filter(x -> short(x) == k, written) for k in keys(lost))      # in the order of the text
     met = false
     function restore(n)
         n isa AbstractDict || return n
@@ -355,9 +357,13 @@ function _ss_all_digits(c::SemiRun, e)
             v = get(lost, _ss_const(n), nothing)
             v === nothing && return n
             met = true
+            q = queue[_ss_const(n)]
+            isempty(q) || (v = popfirst!(q))
             return merge(Dict{String,Any}(n), Dict{String,Any}("value" => v))
         end
-        Dict{String,Any}(String(q) => q in ("arg", "arg1", "arg2") ? restore(x) : x for (q, x) in n)
+        out = Dict{String,Any}(String(q) => x for (q, x) in n)
+        for q in ("arg", "arg1", "arg2"); haskey(out, q) && (out[q] = restore(out[q])); end
+        out
     end
     tree = restore(e["AST"])
     met && !dynare_bug("ols-constant-rounded", c.rep) ? merge(Dict{String,Any}(e), Dict{String,Any}("AST" => tree)) : e
