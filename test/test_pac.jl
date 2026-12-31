@@ -8,12 +8,12 @@ using Test, JDyn, MAT, LinearAlgebra, Logging
 haskey(ENV, "DYNARE_PREPROCESSOR") || (ENV["DYNARE_PREPROCESSOR"] = "/root/ref/pp-standalone/src/dynare-preprocessor")
 const PACREF = joinpath(@__DIR__, "ref_pac")
 
-function run_fixture(name)
+function run_fixture(name; kw...)
     d = mktempdir()
     cp(joinpath(PACREF, name * ".mod"), joinpath(d, name * ".mod"))
     with_logger(NullLogger()) do
         redirect_stdout(devnull) do
-            JDyn.dynare(joinpath(d, name * ".mod"))
+            JDyn.dynare(joinpath(d, name * ".mod"); kw...)
         end
     end
 end
@@ -25,7 +25,7 @@ worst = Dict{String,Float64}()
         reffile = joinpath(PACREF, name * ".ref.mat")
         isfile(reffile) || continue
         @testset "$name" begin
-            ws = run_fixture(name)
+            ws = run_fixture(name; replicate_dynare_bugs = name == "ve_9")          # ve_9 has a parameter in its expression (`var-expectation-parameter-index`)
             r = matread(reffile)
             p = vec(Float64.(ws.M_.params))
             rp = vec(Float64.(r["params"]))
@@ -71,4 +71,18 @@ end
     @test_throws JDyn.ModelError with_logger(NullLogger()) do
         JDyn.dynare(joinpath(d, "r1.mod"))
     end
+end
+
+@testset "var_expectation_model: `x1/100-alpha*x2` with the value of alpha" begin
+    weights(ws) = vec(ws.M_.params)[Int.(vec(ws.M_.var_expectation.varexp.param_indices))]
+    right = weights(run_fixture("ve_9"))
+    # the weights are linear in the expression: from two runs in which Dynare's rule is right, x1/100 and x2 alone
+    text = read(joinpath(PACREF, "ve_9.mod"), String)
+    function alone(expr)
+        d = mktempdir(); f = joinpath(d, "ve_9.mod")
+        write(f, replace(text, r"expression\s*=[^,]*," => "expression = $expr,"))
+        weights(with_logger(() -> redirect_stdout(() -> JDyn.dynare(f), devnull), NullLogger()))
+    end
+    @test right ≈ alone("x1/100") .- 0.5 .* alone("x2") rtol = 1e-12
+    @test !(right ≈ weights(run_fixture("ve_9"; replicate_dynare_bugs=true)))
 end
