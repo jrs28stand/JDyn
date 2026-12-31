@@ -145,7 +145,9 @@ end
     full, one_ = fd_run(text("y p r a", "y p r a")), fd_run(text(fc, sd))
     @test count(==("forecast-decomposition-list"), one_.ids) == 1 && fdiff(fdc(one_), fdc(full)) < 2e-15
     @test size(fdc(one_), 1) == 5 && minimum(abs, fdc(one_)[:, end, 41]) > 1e-4                         # the auxiliary variable too
-    if sd == "r"
+    if order == 2                                   # linear equations: Dynare's stoch_simul(order=2) leaves no ghs2, and `forecast` stops (Octave, 31 December)
+        @test occursin("structure has no member 'ghs2'", fd_error(text(fc, sd); rep=true))
+    elseif sd == "r"
         old = fd_run(text(fc, sd); rep=true)
         @test "forecast-decomposition-list" in old.ids && all(iszero, fdc(old)[[1, 2, 3, 5], end, 41:end]) && fdc(old)[4, :, :] == fdc(full)[4, :, :]
     else
