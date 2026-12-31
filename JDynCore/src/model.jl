@@ -101,13 +101,17 @@ function _run_preprocessor(modfile::AbstractString; preprocessor=nothing, output
     out = IOBuffer(); err = IOBuffer()
     proc = run(pipeline(ignorestatus(Cmd(`$exe $args`; dir=dirname(modfile))); stdout=out, stderr=err))
     name = splitext(basename(modfile))[1]
-    if process_signaled_(proc) && !any(startswith("params_derivs_order"), args)
+    # On Windows an assertion that fails ends the process with a code of its own (abort: 3), not by a signal
+    asserted(p, from=0) = process_signaled_(p) || (Sys.iswindows() && p.exitcode != 0 && occursin("Assertion failed", String(Vector{UInt8}(err.data[from+1:err.size]))))
+    seen = 0
+    if asserted(proc) && !any(startswith("params_derivs_order"), args)
         # the Julia output of the parameter derivatives stops on an assertion for a model with STEADY_STATE() (ExprNode.cc: ss_param_deriv is written
         # for MATLAB only), before the last files: once more without them; src/analytic_derivation.jl takes the MATLAB output instead
+        seen = err.size
         proc = run(pipeline(ignorestatus(Cmd(`$exe $args params_derivs_order=0`; dir=dirname(modfile))); stdout=out, stderr=err))
     end
     # still a signal (heterogeneous agents: no Julia output either): the JSON files are there, and the model loader says what is not supported
-    if proc.exitcode != 0
+    if proc.exitcode != 0 && !(Sys.iswindows() && asserted(proc, seen))
         msg = String(take!(out)) * "\n" * String(take!(err))
         if occursin("`use_dll` option is not compatible with Julia", msg)
             # use_dll only says how Dynare compiles the model under MATLAB: drop it and preprocess again

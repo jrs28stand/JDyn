@@ -430,7 +430,7 @@ bi!("fileparts") do I, a, nout
     _nargs(a, 1, 1, "fileparts")
     a[1] isa AbstractString || merr("fileparts: FILENAME must be a single string")
     f = String(a[1])
-    i = findlast('/', f); dir = i === nothing ? "" : (i == 1 ? "/" : f[1:i-1]); rest = i === nothing ? f : f[i+1:end]
+    i = Sys.iswindows() ? findlast(in(('/', '\\')), f) : findlast('/', f); dir = i === nothing ? "" : (i == 1 ? "/" : f[1:i-1]); rest = i === nothing ? f : f[i+1:end]
     j = findlast('.', rest)
     (j === nothing) ? Any[dir, rest, ""] : Any[dir, rest[1:j-1], rest[j:end]]
 end

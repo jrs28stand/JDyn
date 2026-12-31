@@ -9,7 +9,7 @@ function occbin_mod_files(src)
     for top in ("tests", "examples"), (root, _, files) in walkdir(joinpath(src, top)), f in files
         endswith(f, ".mod") || continue
         p = joinpath(root, f)
-        occursin("occbin_constraints", read(p, String)) && push!(out, relpath(p, src))
+        occursin("occbin_constraints", read(p, String)) && push!(out, replace(relpath(p, src), '\\' => '/'))
     end
     sort(out)
 end

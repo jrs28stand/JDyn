@@ -383,7 +383,7 @@ function _folder_file(I, name::AbstractString, what)
     path = joinpath(base, name)
     ispath(path) || return nothing
     real = realpath(path)
-    (real == base || startswith(real, base * "/")) || _unsup("$what: $(repr(name)) leaves the model's folder", "file")
+    (real == base || startswith(real, joinpath(base, ""))) || _unsup("$what: $(repr(name)) leaves the model's folder", "file")
     path
 end
 function _file_query(what, test)
