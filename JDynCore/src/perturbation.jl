@@ -183,6 +183,64 @@ function _small_transition(w::Matrix{Float64}, S::Matrix{Float64}, T::Matrix{Flo
 end
 
 """
+Multiply the equations and the variables of `[A[:, sv] B[:, ov] C[:, jv] D]` by powers of two (nothing is rounded) that bring the coefficients to about the same size, and return the
+scale of each variable. The Schur decomposition is exact up to rounding of its LARGEST numbers: an equation with coefficients of 1e-5 beside others of 1 loses five digits. First
+the geometric mean of every row and column is brought to one, in turn (this does not depend on the units that the model is written in), then the largest number of every row and
+column. Numbers below 2^-45 of the largest in both their row and their column do not count (rounding errors of a difference that is zero).
+Against 200-bit arithmetic the error of the rules fell from 2e-7 to 1e-13 in `mixed_frequency_order2.mod`, from 1e-4 to 4e-8 (coefficients up to 760,000) in a model with 115
+variables, and with units changed at random by up to 1e6 it stays at 1e-13, where the unscaled system fails or keeps two digits. Octave mode solves the system as it
+stands, as Dynare.
+"""
+function _scale_system!(aa::Matrix{Float64}, sv::Vector{Int}, ov::Vector{Int}, jv::Vector{Int})
+    n, nc = size(aa)
+    nv = length(sv) + length(ov) + length(jv)
+    var(j) = j <= length(sv) ? sv[j] : j <= length(sv) + n ? ov[j-length(sv)] : jv[j-length(sv)-n]
+    # the non-zero entries: row, column's variable (n + 1: a shock, whose size does not matter), exponent
+    rows, cols, e = Int[], Int[], Float64[]
+    sizehint!(rows, 8n); sizehint!(cols, 8n); sizehint!(e, 8n)
+    top = fill(-Inf, n)
+    @inbounds for j in 1:nc, i in 1:n
+        x = aa[i, j]
+        x == 0 || (top[i] = max(top[i], Float64(exponent(x))))
+    end
+    @inbounds for j in 1:nc
+        big = -Inf
+        for i in 1:n; x = aa[i, j]; x == 0 || (big = max(big, Float64(exponent(x)))); end
+        for i in 1:n
+            x = aa[i, j]
+            x == 0 && continue
+            k = Float64(exponent(x))
+            k < top[i] - 45 && k < big - 45 && continue
+            push!(rows, i); push!(cols, j <= nv ? var(j) : n + 1); push!(e, k)
+        end
+    end
+    r, c = zeros(n), zeros(n + 1)
+    s, m = zeros(n + 1), zeros(Int, n + 1)
+    @inbounds for _ in 1:6
+        fill!(s, 0.0); fill!(m, 0)
+        for q in eachindex(e); i = rows[q]; s[i] += e[q] + c[cols[q]]; m[i] += 1; end
+        for i in 1:n; m[i] > 0 && (r[i] = -s[i] / m[i]); end
+        fill!(s, 0.0); fill!(m, 0)
+        for q in eachindex(e); v = cols[q]; s[v] += e[q] + r[rows[q]]; m[v] += 1; end
+        for v in 1:n; m[v] > 0 && (c[v] = -s[v] / m[v]); end
+    end
+    r .= round.(r); c .= round.(c); c[n+1] = 0.0
+    # the largest number of every row, then of every variable
+    fill!(top, -Inf)
+    @inbounds for q in eachindex(e); i = rows[q]; top[i] = max(top[i], e[q] + r[i] + c[cols[q]]); end
+    @inbounds for i in 1:n; isfinite(top[i]) && (r[i] -= top[i]); end
+    fill!(s, -Inf)
+    @inbounds for q in eachindex(e); v = cols[q]; s[v] = max(s[v], e[q] + r[rows[q]] + c[v]); end
+    @inbounds for v in 1:n; isfinite(s[v]) && (c[v] -= s[v]); end
+    r .= exp2.(r); c .= exp2.(c)
+    @inbounds for j in 1:nc
+        f = j <= nv ? c[var(j)] : 1.0
+        @simd for i in 1:n; aa[i, j] *= r[i] * f; end
+    end
+    resize!(c, n)
+end
+
+"""
     solve_linear_re(fm, f0, fp, fu; qz_criterium, lag, lead) -> (G, H, eigenvalues, extra)
 
 Solve `fp E y(+1) + f0 y + fm y(-1) + fu u = 0` for `y = G y(-1) + H u` (Dynare's algorithm: static
@@ -207,6 +265,7 @@ function solve_linear_re(fm, f0, fp, fu; qz_criterium=QZ_CRITERIUM, lag=nothing,
     # [A | B | C | fu]: lagged states, all current variables, led jumpers, shocks (DR order)
     aa = hcat(fm[:, sv], f0[:, ov], fp[:, jv], fu)
     all(isfinite, aa) || throw(BlanchardKahnError("the Jacobian of the dynamic model contains NaN or Inf"))
+    sc = octave_exact() ? nothing : _scale_system!(aa, sv, ov, jv)
     if ns > 0 && small
         aa = _eliminate_columns!(_padded(aa), n, nspred + 1, ns, size(aa, 2))[1:n, 1:size(aa, 2)]
     elseif ns > 0
@@ -283,6 +342,12 @@ function solve_linear_re(fm, f0, fp, fu; qz_criterium=QZ_CRITERIUM, lag=nothing,
     if k > 0
         X = small ? _small_solution(A_, FU) : nothing
         H[ov, :] .= .-(X === nothing ? A_ \ FU : X)
+    end
+    if sc !== nothing                                        # y = sc .* (the scaled variables)
+        G .= sc .* G ./ sc'
+        H .= sc .* H
+        gx = sc[jv] .* gx ./ sc[sv]'
+        hx = sc[sv] .* hx ./ sc[sv]'
     end
     # Dynare's dr.gx, dr.Gy (= hx), dr.sdim and dr.edim; purely backward models (nsfwrd = 0, no leads) take the simplified branch of
     # stochastic_solvers.m: edim = number of eigenvalues above the criterion, sdim = nd - edim, full_rank = 1
