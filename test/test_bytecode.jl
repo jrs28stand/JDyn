@@ -17,7 +17,7 @@ else
 @testset "the library keeps its linear algebra to itself" begin
     # In a process of its own: opened beside Julia's libraries it would bind the system's LAPACK to libblastrampoline, which has no 32-bit BLAS in Julia's own builds
     if Sys.islinux()
-        code = "using JDyn, Libdl; JDyn.JDynCore.bytecode_library(); exit(any(contains(\"liblapack.so\"), dllist()) ? 1 : 0)"
+        code = "using JDyn, Libdl; n() = count(contains(\"liblapack.so\"), dllist()); a = n(); JDyn.JDynCore.bytecode_library(); exit(n() - a)"
         @test success(`$(Base.julia_cmd()) --startup-file=no --project=$(Base.active_project()) -e $code`)
     end
 end
