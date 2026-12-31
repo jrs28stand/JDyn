@@ -14,6 +14,8 @@ const _KORDER_NAMES = ["gy" => "ghx", "gu" => "ghu", "gyy" => "ghxx", "gyu" => "
                        "guuu" => "ghuuu", "gyss" => "ghxss", "guss" => "ghuss"]
 
 const _korder_lib = Ref{Ptr{Cvoid}}(C_NULL)
+"For tests: as if none of the compiled libraries were here."
+const _NO_COMPILED = Ref(false)
 const _korder_path = Ref{String}("")
 const _korder_lock = ReentrantLock()      # the C++ library keeps process-wide state
 const _KORDER_CACHE = Tuple{UInt64,Any,Dict{String,Any}}[]       # (hash, inputs, result) of the last solves
@@ -106,6 +108,7 @@ Path of Dynare's k-order library that JDyn uses: `path`, else the environment va
 first use; throws `KOrderError` with build instructions if none is found.
 """
 function korder_library(path=nothing)
+    _NO_COMPILED[] && throw(KOrderError("Dynare's k-order library was not found (JDynCore._NO_COMPILED is set)"))
     lock(_korder_lock) do
         if path === nothing && _korder_lib[] != C_NULL
             return _korder_path[]

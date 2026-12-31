@@ -706,14 +706,6 @@ Where Dynare 7.2 has what looks like a bug, JDyn gives the corrected result by d
 - **Evidence**: pydyn tests/test_varexo_det.py (its Octave run: info 9); test/test_ports2.jl.
 - **Switch**: `replicate_dynare_bugs=true` reproduces Dynare; `false` (the default) corrects it.
 
-<a id="dynare-bug-occbin-forecast-exo-pos"></a>
-### `occbin-forecast-exo-pos`: OccBin: occbin.forecast (replic = 0) after shocks(surprise) covering fewer shocks than the model has
-
-- **Dynare 7.2** (+occbin/forecast.m, +occbin/setup.m): forecast.m passes SHOCKS with one column per shock of the model, but its solver uses options_.occbin.simul.exo_pos as occbin.setup left it (the columns of the surprise shocks): the sizes do not fit and Dynare stops with a size mismatch.
-- **JDyn by default**: uses all the shocks of the model (as with replic > 0); replicate_dynare_bugs=true stops with the size-mismatch error.
-- **Evidence**: test/test_parity2_occbin.jl (replicate branch); test/test_ports2.jl.
-- **Switch**: `replicate_dynare_bugs=true` reproduces Dynare; `false` (the default) corrects it.
-
 <a id="dynare-bug-pac-mce-parameters-equations"></a>
 ### `pac-mce-parameters-equations`: pac.mce.parameters: undefined variable `equations` with a parameter-valued bgp flag in optim_additive
 
@@ -2714,6 +2706,30 @@ Where Dynare 7.2 has what looks like a bug, JDyn gives the corrected result by d
 - **Evidence**: test/test_audit2_b.jl. Jacob's ruling, 30 December 2026.
 - **Switch**: `replicate_dynare_bugs=true` reproduces Dynare; `false` (the default) corrects it.
 
+<a id="dynare-bug-date-unary-shift-changes-operand"></a>
+### `date-unary-shift-changes-operand`: `+d` and `-d` of a date also move `d` itself
+
+- **Dynare 7.2** (dseries/src/@dates/uplus.m, uminus.m): the files uplus.m and uminus.m change the object they get, and everything that holds the same object: after `x = +d`, `d` is a period later too, and `+a.dates` moves the series `a`.
+- **JDyn by default**: returns the shifted date and leaves `d` as it is.
+- **Evidence**: test/test_rulings_31dec.jl (Octave's results for more than 100 lines of code). Jacob's ruling, 31 December 2026.
+- **Switch**: `replicate_dynare_bugs=true` reproduces Dynare; `false` (the default) corrects it.
+
+<a id="dynare-bug-dseries-assignment-renames-source"></a>
+### `dseries-assignment-renames-source`: `ds{'v'} = c` and `ds.v = c` also rename the series `c`
+
+- **Dynare 7.2** (dseries/src/@dseries/subsasgn.m): subsasgn.m gives the name (and TeX name) `v` to the series on the right-hand side itself.
+- **JDyn by default**: leaves `c` as it is.
+- **Evidence**: test/test_rulings_31dec.jl (Octave's results). Jacob's ruling, 31 December 2026.
+- **Switch**: `replicate_dynare_bugs=true` reproduces Dynare; `false` (the default) corrects it.
+
+<a id="dynare-bug-occbin-window-cuts-guess"></a>
+### `occbin-window-cuts-guess`: occbin.solver: a guess of the regimes that is longer than the window stops the run
+
+- **Dynare 7.2** (+occbin/solve_one_constraint.m, solve_two_constraints.m): with `init_regime` ending after `check_ahead_periods`, the guess is cut one period before its end; the constraint then seems to bind at the end of the window, and the solver stops with error 312 although the solution exists.
+- **JDyn by default**: lengthens the window to the end of the guess.
+- **Evidence**: test/test_rulings_31dec.jl (both settings). Jacob's ruling, 31 December 2026.
+- **Switch**: `replicate_dynare_bugs=true` reproduces Dynare; `false` (the default) corrects it.
+
 <a id="dynare-bug-occbin-forecast-row-cell"></a>
 ### `occbin-forecast-row-cell`: occbin.forecast: of a row of shock paths only the first is used
 
@@ -2768,6 +2784,10 @@ Dynare 7.2 stops with an error on these valid inputs. JDyn runs them, with eithe
 | Id | Dynare 7.2 | JDyn, in both settings | Where |
 |---|---|---|---|
 | `korder-fortran-memory-leak` | `local_state_space_iteration_3`, `local_state_space_iteration_k`, `k_order_simul`, `k_order_mean` and `folded_to_unfolded_dr` allocate tensors through pointers and never free them: every call (a likelihood evaluation of a nonlinear filter at order 3 or more makes one per period) leaves the memory behind. | frees them at the end of each call (deps/korder/free_tensors.patch, applied by build_mex.sh); the numbers are bit for bit the same | mex/sources/local_state_space_iterations, k_order_simul, k_order_mean, folded_to_unfolded_dr, libkordersim/simulation.f08 |
+| `occbin-decomposition-reloads-datafile` | `occbin.shock_decomposition` loads the data file again, for a variable `T` (`load(options_.datafile, 'T')`), and stops unless it is a .mat file given with its extension. | works from the smoother's results and does not read the file. | +occbin/shock_decomposition.m:105 |
+| `occbin-conditional-forecast-estimated-parameters` | `conditional_forecast` at estimated parameters (`parameter_set=posterior_mode`) of a model with `occbin_constraints`: the smoother is called without the regimes it needs, and stops with an index out of bound. | runs, with the linear model as at the calibration, and says so. | conditional_forecasts/run.m |
+| `occbin-forecast-partial-shocks` | `occbin.forecast` with `replic = 0` after `shocks(surprise)` for only some of the model's shocks: forecast.m passes the paths of all shocks to a solver that expects those few (`options_.occbin.simul.exo_pos`), which stops with a size mismatch. | goes on with all shocks of the model, and says so. (Until 30 December 2026: the bug `occbin-forecast-exo-pos`.) | +occbin/forecast.m, +occbin/setup.m |
+| `occbin-squeeze-needs-q2a` | `occbin.squeeze_shock_decomposition` reads `options_.plot_shock_decomp.q2a`, which nothing sets, and stops; with `q2a` as a struct it stops for a cell list of names. | runs without `q2a`, and with it. | +occbin/squeeze_shock_decomposition.m |
 | `tune-jscale-student` | `mh_tune_jscale` with `options_.posterior_sampler_options.rwmh.proposal_distribution = 'rand_multivariate_student'` set by a MATLAB line: calibrate_mh_scale_parameter.m compares the two names with `==` and stops with "nonconformant arguments (op1 is 1x25, op2 is 1x24)". With the proposal set by `posterior_sampler_options=(...)` it runs, tuning the scale with the Gaussian proposal. | as Dynare: refuses the MATLAB line with mh_tune_jscale; with the estimation option it tunes with the Gaussian proposal and warns | estimation/calibrate_mh_scale_parameter.m:75-78 |
 | `analytic-derivation-lik-init-4` | `analytic_derivation` with `lik_init=4`: the score leaves out the derivative of the initial covariance, the solution of the Riccati equation. | refused, with a message that says why. | estimation/dsge_likelihood.m |
 | `extended-path-lmmcp-option` | `extended_path(order>0, lmmcp)` ignores `lmmcp`: the complementarity conditions are not imposed. | the same, with a warning that names `options_.ep.solve_algo = 10`, which does impose them. | ep/solve_stochastic_perfect_foresight_model_0.m, ep/extended_path_initialization.m |

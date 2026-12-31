@@ -797,18 +797,23 @@ function _welfare_k_order(m, dr, order, params, Sigma, beta, po, nstatic, nspred
     end
     yhat_start = zeros(m.n_endo + 1)
     head = (Float64(order), Float64(cnt.nstatic), Float64(cnt.npred), Float64(cnt.nboth), Float64(cnt.nfwrd + 1), Float64(m.n_exo), 1.0)
+    # k_order_mean: the mean after the first `drop` periods, and the single period with the shocks `uu`, from yhat_start
+    path(sh) = _polynomial_simulate(g, order, nstatic, nspred, yhat_start .+ ysteady, Matrix{Float64}(sh), ysteady)
+    mean_of(sh, drop) = octave_exact() ? mex_call("k_order_mean", 1, head..., Float64(drop), yhat_start, sh, ysteady, g)[1] :
+                        vec(sum(view(path(sh), :, max(drop, 1)+2:size(sh, 2)+1); dims=2)) ./ (size(sh, 2) - drop)
+    one_period(uu) = octave_exact() ? mex_call("k_order_mean", 2, head..., 0.0, yhat_start, reshape(uu, :, 1), ysteady, g)[2] : path(reshape(uu, :, 1))[:, 2:2]
     local W_0, W_SS, EW
     try
-        moment = mex_call("k_order_mean", 1, head..., Float64(drop), yhat_start, exo, ysteady, g)[1]
+        moment = mean_of(exo, drop)
         EW = Float64(moment[end])
         yhat_L_SS, yhat_L_0, uu = _initial_state(m, ys, ov, nstatic, nspred; histval=histval, u=u, exo_simul_empty=exo_simul_empty, replicate_dynare_bugs=replicate_dynare_bugs)
         yhat_start[nstatic+1:nstatic+nspred] = yhat_L_SS
-        sim = mex_call("k_order_mean", 2, head..., 0.0, yhat_start, reshape(uu, :, 1), ysteady, g)[2]
+        sim = one_period(uu)
         W_SS = Float64(sim[end, 1])
         W_0 = W_SS
         if ramsey
             yhat_start[nstatic+1:nstatic+nspred] = yhat_L_0
-            sim = mex_call("k_order_mean", 2, head..., 0.0, yhat_start, reshape(uu, :, 1), ysteady, g)[2]
+            sim = one_period(uu)
             W_0 = Float64(sim[end, 1])
         end
     catch e

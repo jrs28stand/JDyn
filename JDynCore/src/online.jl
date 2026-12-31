@@ -47,7 +47,7 @@ end
 struct OnlineModel
     rf::NLReducedForm
     tr::Union{Nothing,Transition}
-    korder::Union{Nothing,KOrderForm}
+    korder::Union{Nothing,KOrderForm,Tuple{PolynomialRule,Vector{Float64}}}      # Octave mode: the arguments of the MEX file; default: the rule and the steady state of its rows
     dr::Dict{String,Any}
     params::Vector{Float64}
 end
@@ -116,6 +116,7 @@ end
 "`ReducedForm.dr` and `udr = folded_to_unfolded_dr(dr, M_, options_)` for local_state_space_iteration_k."
 function _korder_form(m::Model, dr, ys::Vector{Float64}, k2::Vector{Int}, order::Int)
     order_var, _, c = dr_ordering(m.lead_lag_incidence)
+    octave_exact() || return (PolynomialRule(dr, order, c.npred + c.nboth + m.n_exo; rows=k2), ys[order_var[k2]])
     M = Dict{String,Any}("nstatic" => Float64(c.nstatic), "npred" => Float64(c.npred), "nboth" => Float64(c.nboth), "nfwrd" => Float64(c.nfwrd),
                          "exo_nbr" => Float64(m.n_exo))
     opt = Dict{String,Any}("order" => Float64(order), "threads" => Dict{String,Any}("local_state_space_iteration_k" => 1.0))
@@ -131,6 +132,10 @@ function _online_move(om::OnlineModel, x::Vector{Float64}, xp::Union{Nothing,Vec
     rf = om.rf
     if om.korder !== nothing
         k = om.korder
+        if k isa Tuple
+            p, yss = k
+            return p.c .+ yss .+ p.G * _monomials!(Vector{Float64}(undef, p.s.len), p.s, vcat(x .- rf.state_variables_steady_state, eps))
+        end
         yhat = reshape(x .- rf.state_variables_steady_state, :, 1)
         return vec(mex_call("local_state_space_iteration_k", 1, yhat, reshape(eps, :, 1), k.dr, k.M, k.options, k.udr)[1])
     elseif om.tr === nothing

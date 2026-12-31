@@ -242,7 +242,7 @@ function solve_by_products(m::Model, derivatives, Sigma::Matrix{Float64}, qz::Re
     lli = m.lead_lag_incidence
     ov, st, cnt = dr_ordering(lli)
     ns, nl = length(st), cnt.nboth + cnt.nfwrd
-    (ns > 0 && nl > 0 && nu > 0) || return nothing
+    (ns > 0 && nl > 0) || return nothing                # Dynare refuses these models before the library
     nz = 3n + nu
     if g1 === nothing
         g1 = zeros(n, nz)
@@ -254,7 +254,8 @@ function solve_by_products(m::Model, derivatives, Sigma::Matrix{Float64}, qz::Re
         G, H = try
             solve_linear_re(g1[:, 1:n], g1[:, n+1:2n], g1[:, 2n+1:3n], g1[:, 3n+1:end]; qz_criterium=qz, qz_zero_threshold=qz_zero_threshold(m), lag=lli[:, 1] .> 0, lead=lli[:, 3] .> 0)
         catch e
-            e isa Union{BlanchardKahnError,LinearAlgebra.SingularException,LinearAlgebra.LAPACKException} || rethrow()
+            e isa BlanchardKahnError && throw(KOrderError("Kord exception: The model is not Blanchard-Kahn stable"))          # the library's words
+            e isa Union{LinearAlgebra.SingularException,LinearAlgebra.LAPACKException} || rethrow()
             return nothing
         end
         ghx, ghu = G[ov, st], H[ov, :]

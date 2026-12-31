@@ -326,8 +326,8 @@ function Transition(rf::NLReducedForm, N::Int)
     m, n = size(rf.ghx)
     q = size(rf.ghu, 2)
     if rf.order == 3
-        # no workspace: iterate_law_of_motion! calls local_state_space_iteration_3 (the MEX file)
-        return Transition(rf, N, m, n, q, zeros(0, 0), zeros(0, 0), Matrix{Float64}(undef, m, N),
+        # Octave mode calls local_state_space_iteration_3 (the MEX file), which has its own workspace
+        return Transition(rf, N, m, n, q, octave_exact() ? zeros(0, 0) : _order3_coefficients(rf), zeros(0, 0), Matrix{Float64}(undef, m, N),
                           Matrix{Float64}(undef, 0, 0), rf.state_variables_steady_state)
     end
     size(rf.ghxx, 2) == n * n && size(rf.ghuu, 2) == q * q && size(rf.ghxu, 2) == n * q ||
@@ -482,7 +482,7 @@ function _iterate_mex_loops!(tr::Transition, SV::AbstractMatrix{Float64}, eps::A
 end
 
 """
-Order 3: `iterate_law_of_motion.m` calls Dynare's `local_state_space_iteration_3` MEX file (compiled unchanged into libjdyn_mex.so, src/mex.jl) on the
+Order 3: `iterate_law_of_motion.m` calls Dynare's `local_state_space_iteration_3` MEX file (Octave mode: compiled unchanged into libjdyn_mex.so, src/mex.jl; default: polynomial_rules.jl) on the
 deviations of the states from their steady state; with `SVp`, the three components of the pruned state one below the other (levels), on these, and
 `tr.pr` receives the new components of all restricted variables.
 """
@@ -493,6 +493,13 @@ function _iterate_order3!(tr::Transition, SV::AbstractMatrix{Float64}, eps::Abst
     bc = size(S, 2) == 1 && N > 1
     @inbounds for j in 1:N, a in 1:size(S, 1)
         yhat[a, j] = S[a, bc ? 1 : j] - tr.ssv[mod1(a, tr.n)]
+    end
+    if !octave_exact()
+        isempty(tr.G) && (tr.G = _order3_coefficients(rf))
+        size(tr.out, 2) == N || (tr.out = Matrix{Float64}(undef, tr.m, N))
+        SVp === nothing && return _order3_step!(tr.out, tr.G, rf, yhat, eps)
+        size(tr.pr) == (3tr.m, N) || (tr.pr = Matrix{Float64}(undef, 3tr.m, N))
+        return _order3_step_pruned!(tr.out, tr.pr, tr.G, rf, yhat, eps)
     end
     out = try
         mex_call("local_state_space_iteration_3", SVp === nothing ? 1 : 2, yhat, Matrix{Float64}(eps), rf.ghx, rf.ghu, rf.ghxx, rf.ghuu, rf.ghxu,

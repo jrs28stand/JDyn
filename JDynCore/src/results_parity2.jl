@@ -134,17 +134,11 @@ function _p2_occbin_forecast_at(ws, a, nout)
         shocks = Float64.(sh)
     end
     ob = Occbin(m)
-    if replic == 0
-        # forecast.m (replic = 0) leaves options_.occbin.simul.exo_pos at what occbin.setup put there: the columns of the
-        # surprise shocks. With fewer shocks than the model has, the SHOCKS (all of them) do not fit and Dynare stops.
-        pos = nothing
-        if any(st -> get(st, "surprise", false) == true, get(m.options, "shock_paths", Any[]))
-            pos = last(surprise_shocks(ob))           # options_.occbin.simul.exo_pos as occbin.setup sets it
-        end
-        if !_p2_empty(pos) && length(pos) != m.n_exo && dynare_bug("occbin-forecast-exo-pos", _optb(ws, "replicate_dynare_bugs", false))
-            merr("occbin.forecast: with replic = 0 Dynare's solver uses options_.occbin.simul.exo_pos left by occbin.setup ($(length(pos)) of " *
-                 "$(m.n_exo) shocks) and stops with a size mismatch (a defect of +occbin/forecast.m)")
-        end
+    if replic == 0 && any(st -> get(st, "surprise", false) == true, get(m.options, "shock_paths", Any[]))
+        # forecast.m (replic = 0) leaves options_.occbin.simul.exo_pos at what occbin.setup put there, the columns of the surprise shocks. With fewer shocks than
+        # the model has, the SHOCKS (all of them) do not fit and Dynare stops (noted: occbin-forecast-partial-shocks). Here the forecast takes all shocks of the model.
+        pos = last(surprise_shocks(ob))
+        _p2_empty(pos) || length(pos) == m.n_exo || info_once(m, "occbin.forecast: Dynare 7.2 stops here, because shocks(surprise) names only $(length(pos)) of the model's $(m.n_exo) shocks; the forecast goes on with all of them")
     end
     fr = _getpath(opts, "occbin.forecast.frcst_regimes", nothing)
     frcst = _is_regime_history(fr) && !(fr isa Union{Cell,SArray} && isempty(fr.items)) ? _regimes_from_struct(fr) : nothing
@@ -324,8 +318,55 @@ function _p2_occbin_shock_decomposition(I, a, nout)
     Any[oo][1:max(nout, 1)]
 end
 
+"""
+`[oo_, options_] = occbin.squeeze_shock_decomposition(M_, oo_, options_, names)`: every decomposition keeps the listed variables only. Dynare 7.2 stops unless
+`options_.plot_shock_decomp.q2a` exists and is no struct (noted: occbin-squeeze-needs-q2a); here it runs without it too.
+"""
+function _p2_occbin_squeeze(I, a, nout)
+    who = "occbin.squeeze_shock_decomposition"
+    length(a) == 4 || merr("$who needs four arguments")
+    ws = _pfo_ws(I); m = ws.model
+    oo, O = clone(_df_struct(a, 2, who, "oo_")), _pfo_options_struct(ws, a[3])
+    list = a[4] isa Cell ? String[string(x) for x in a[4].items] : [String(rstrip(string(a[4])))]
+    old = ws.oo_, ws.options_
+    try
+        ws.oo_, ws.options_ = oo, O
+        _squeeze_statement!(ws, Dict{String,Any}("symbol_list" => list))
+    finally
+        ws.oo_, ws.options_ = old
+    end
+    haskey(oo, "shock_decomposition_info") || return Any[oo, O][1:max(nout, 1)]
+    iv = Int.(vec(farr(oo.shock_decomposition_info.i_var)))
+    names = m.endo_names[iv]
+    occ = get(oo, "occbin", nothing)
+    if occ isa MStruct
+        occ = oo.occbin = clone(occ)
+        for part in ("smoother", "linear_smoother")
+            S = get(occ, part, nothing); S isa MStruct || continue
+            S = occ[part] = clone(S)
+            for k in ("decomp", "wdecomp", "init_decomp"); haskey(S, k) && (S[k] = S[k][iv, :, :]); end
+        end
+        sd = get(occ, "shock_decomp", nothing)
+        if sd isa MStruct
+            sd = occ.shock_decomp = clone(sd)
+            for f in collect(keys(sd))
+                E = sd[f]; E isa MStruct && haskey(E, "vname") || continue
+                E = sd[f] = clone(E)
+                had = E.vname isa Cell ? String[string(x) for x in E.vname.items] : [String(E.vname)]
+                at = Int[something(findfirst(==(v), had), 0) for v in names]
+                all(>(0), at) || merr("$who: oo_.occbin.shock_decomp.$f does not hold $(join(names[at .== 0], ", "))")
+                E.vname = Cell(Any[v for v in names], (length(names), 1))
+                for k in collect(keys(E)); k != "vname" && E[k] isa AbstractArray && size(E[k], 3) == length(had) && (E[k] = E[k][:, :, at]); end
+            end
+        end
+    end
+    _setpath!(O, "occbin.shock_decomp.i_var", reshape(Float64.(iv), :, 1))
+    Any[oo, O][1:max(nout, 1)]
+end
+
 function _register_parity2!()
     PKG_FUNCS["occbin.shock_decomposition"] = _p2_occbin_shock_decomposition
+    PKG_FUNCS["occbin.squeeze_shock_decomposition"] = _p2_occbin_squeeze
     PKG_FUNCS["occbin.forecast"] = _p2_occbin_forecast
     PKG_FUNCS["occbin.solver"] = _p2_occbin_solver            # src/matlab_driver.jl adds the workspace's own commands for driver scripts
     PKG_FUNCS["occbin.irf"] = _p2_occbin_irf
