@@ -25,6 +25,7 @@ jobs:
         shell: bash
     env:
       GKSwstype: "100"
+      OPENBLAS_NUM_THREADS: "1"
       JULIA_HEAP_SIZE_HINT: 1500M
     steps:
       - name: Leave line ends alone
@@ -82,7 +83,7 @@ jobs:
       - name: The libraries for Octave's exact numbers (Linux, the control)
         if: runner.os == 'Linux'
         run: |
-          sudo apt-get install -y -q --no-install-recommends gfortran libblas3 liblapack3 libblas-dev liblapack-dev libsuitesparse-dev patch
+          sudo apt-get install -y -q --no-install-recommends gfortran libblas3 liblapack3 libblas-dev liblapack-dev libsuitesparse-dev libslicot0 patch
           JDynCore/deps/korder/build_mex.sh "$DYNARE_SRC" 2>&1 | tee ci-out/build_mex.txt | tail -5
           JDynCore/deps/bytecode/build.sh "$DYNARE_SRC" 2>&1 | tee ci-out/build_bytecode.txt | tail -5
       - name: The k-order library (macOS has no download)
