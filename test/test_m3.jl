@@ -296,7 +296,7 @@ with_octave(f) = (prev = JDyn.set_octave_exact!(true); try f() finally JDyn.set_
         end
         @test_throws Jm.EstimationError Jm._tarb_block_optimiser(5, bowl, [1.0, 1.0], [-3.0, -3.0], [3.0, 3.0], Dict{String,Any}(), Random.Xoshiro(2))
         # osr with simulated annealing and solvopt reaches the csminwel optimum of Dynare's own OSR objective test
-        osrdir = joinpath("/root/ref/dynare-7.2", "tests", "optimal_policy", "OSR")
+        osrdir = joinpath(get(ENV, "DYNARE_SRC", "/root/ref/dynare-7.2"), "tests", "optimal_policy", "OSR")
         if isdir(osrdir)
             fobj = Dict{Int,Float64}()
             for k in (4, 101, 2)

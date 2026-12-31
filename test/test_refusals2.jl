@@ -84,7 +84,7 @@ end
 end
 
 @testset "refusals2: prior_function / posterior_function" begin
-    src = "/root/ref/dynare-7.2/tests"
+    src = (get(ENV, "DYNARE_SRC", "/root/ref/dynare-7.2") * "/tests")
     if isdir(joinpath(src, "prior_posterior_function"))
         d = mktempdir()
         for sub in ("prior_posterior_function", "fs2000")

@@ -2,7 +2,7 @@
 # matlab/dseries/src/@dates, @dseries and utilities) through the interpreter.
 #   julia --project=. test/dseries_unit_tests.jl [pattern]      (prints failures and a summary)
 using JDyn
-const SRC = "/root/ref/dynare-7.2/matlab/dseries/src"
+const SRC = (get(ENV, "DYNARE_SRC", "/root/ref/dynare-7.2") * "/matlab/dseries/src")
 
 function _isequaln(a, b)
     if a isa JDyn.Cell || b isa JDyn.Cell

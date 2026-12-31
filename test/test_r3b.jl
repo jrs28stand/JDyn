@@ -152,7 +152,7 @@ end
 end
 
 @testset "r3b: order-2 particle estimation: Kord (persistent k_order_solver) has no Z22 rank check; PosteriorIRF and posterior moments at order 2" begin
-    src = "/root/ref/dynare-7.2/tests/particle"
+    src = (get(ENV, "DYNARE_SRC", "/root/ref/dynare-7.2") * "/tests/particle")
     if !isfile(joinpath(src, "first_spec_MCMC.mod"))
         @test_skip false
     else
