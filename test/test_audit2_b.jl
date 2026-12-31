@@ -367,8 +367,8 @@ end
     @test isempty(abrun(text("0.25")).bugs)
     # two constants that agree to six digits (all that the preprocessor's tree has)
     c1, c2 = 0.123456789, 0.123456999
-    r = abrun(replace(text("0.123456789"), "+a*y(-1)" => "+(0.123456999+a)*y(-1)"))
-    z = y[1:29] .- x[1:29]
+    r = abrun(replace(text("0.123456789"), "+a*y(-1)" => "+(0.123456999-a)*y(-1)"))
+    z = -y[1:29] .- x[1:29]
     @test only(r.ws.oo_.zz) ≈ z \ (diff(y) .- c1 .* x[1:29] .- c2 .* y[1:29]) rtol = 1e-11
 end
 
