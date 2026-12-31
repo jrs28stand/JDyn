@@ -1,0 +1,85 @@
+# The test suite on Windows, macOS and Linux. Started by hand, or by a push to the branch `ci-platforms`.
+# Dynare 7.2 comes from dynare.org for each run: the preprocessor out of the Windows and macOS packages (built from the sources on Linux), and the source
+# tree for the example and test models. Nothing of it is stored in this repository.
+name: Platforms
+on:
+  workflow_dispatch:
+  push:
+    branches: [ci-platforms]
+permissions:
+  contents: read
+concurrency:
+  group: platforms-${{ github.ref }}
+  cancel-in-progress: true
+jobs:
+  test:
+    name: ${{ matrix.os }}
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 355
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [windows-latest, macos-latest, ubuntu-24.04]
+    defaults:
+      run:
+        shell: bash
+    env:
+      GKSwstype: "100"
+      JULIA_HEAP_SIZE_HINT: 1500M
+    steps:
+      - name: Leave line ends alone
+        run: git config --global core.autocrlf false
+      - uses: actions/checkout@v4
+      - uses: julia-actions/setup-julia@v2
+        with:
+          version: "1.12"
+      - uses: actions/cache@v4
+        with:
+          path: dynare-dl
+          key: dynare-7.2-${{ matrix.os }}
+      - name: Dynare 7.2
+        run: |
+          mkdir -p dynare-dl && cd dynare-dl
+          get() { [ -f "$2" ] || curl -fL --retry 4 -o "$2" "https://www.dynare.org/release/$1/$2"; }
+          get source dynare-7.2.tar.xz
+          case "$RUNNER_OS" in
+            Windows) get windows-7z dynare-7.2-win.7z ;;
+            macOS) get macos-arm64 dynare-7.2-arm64.pkg ;;
+          esac
+          T="$RUNNER_TEMP/dynare"; mkdir -p "$T/src"
+          tar -xf dynare-7.2.tar.xz -C "$T/src" --strip-components=1 || ls "$T/src"
+          case "$RUNNER_OS" in
+            Windows) 7z x -y -o"$T/bin" dynare-7.2-win.7z > /dev/null; P=$(find "$T/bin" -name "dynare-preprocessor.exe" | head -1) ;;
+            macOS) pkgutil --expand-full dynare-7.2-arm64.pkg "$T/bin"; P=$(find "$T/bin" -name "dynare-preprocessor" -type f | head -1) ;;
+            Linux) sudo apt-get update -q; sudo apt-get install -y -q --no-install-recommends g++ meson ninja-build flex libfl-dev bison libboost-dev
+                   (cd "$T/src/preprocessor" && meson setup --buildtype=release "$T/pp" && meson compile -C "$T/pp"); P="$T/pp/src/dynare-preprocessor" ;;
+          esac
+          "$P" --version || true
+          native() { if [ "$RUNNER_OS" = Windows ]; then cygpath -m "$1"; else echo "$1"; fi; }
+          { echo "DYNARE_PREPROCESSOR=$(native "$P")"; for v in DYNARE_SRC JDYN_DYNARE_SRC DYNARE_ROOT; do echo "$v=$(native "$T/src")"; done
+            echo "DYNARE_TESTS=$(native "$T/src/tests")"; } | tee -a "$GITHUB_ENV"
+      - name: pydyn's reference data, if it can be read
+        id: pydyn
+        continue-on-error: true
+        uses: actions/checkout@v4
+        with:
+          repository: jrs28stand/pydyn
+          path: pydyn
+      - name: Where the reference data is
+        if: steps.pydyn.outcome == 'success'
+        run: if [ -d pydyn/reference ]; then echo "JDYN_REF=$GITHUB_WORKSPACE/pydyn/reference" >> "$GITHUB_ENV"; fi
+      - name: Install JDyn
+        run: julia --project=. -e 'using Pkg; Pkg.instantiate(); using InteractiveUtils; versioninfo(); @time using JDyn'
+      - name: The k-order library (macOS has no download)
+        if: runner.os == 'macOS'
+        continue-on-error: true
+        run: |
+          G=$(ls /opt/homebrew/bin/g++-1[3-9] | tail -1); mkdir -p "$RUNNER_TEMP/gxx"; ln -sf "$G" "$RUNNER_TEMP/gxx/g++"
+          PATH="$RUNNER_TEMP/gxx:$PATH" JDYN_BUILD_JOBS=3 JDynCore/deps/korder/build.sh "$DYNARE_SRC" 2>&1 | tail -40
+      - name: Tests
+        run: julia tools/ci/run_tests.jl ci-out
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: logs-${{ matrix.os }}
+          path: ci-out
