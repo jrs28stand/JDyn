@@ -41,7 +41,7 @@ report builder (`report`, LaTeX and PDF; [docs/REPORTING.md](docs/REPORTING.md))
    statement without a semicolon is not shown. `JDyn.load` only reads the model: lines that need results, plots or random
    numbers are left for `dynare()`, and it says so.
 3. The numerical work (steady state, QZ-based first-order solution as Dynare's `dyn_first_order_solver`,
-   Lyapunov-based moments) is in Julia. Orders 2 and 3 use Dynare's own C++ k-order library (see below).
+   Lyapunov-based moments) is in Julia. Orders 2 and 3 are in Julia too; order 4 and above use Dynare's own C++ k-order library (see below).
 
 ## Requirements
 
@@ -84,13 +84,14 @@ or three packages: run the call above once more. For a quicker install and slowe
 From a clone, `julia --project=. -e 'using Pkg; Pkg.instantiate()'` is enough (`[sources]` points JDyn at the others). Adding only the JDyn URL fails
 with "JDynStart has no known versions".
 
-### Higher order (optional): Dynare's k-order library
+### Order 4 and above (optional): Dynare's k-order library
 
-Decision rules at orders 2 and 3 are computed by Dynare's own C++ library (`libkorder`, the code behind
-`k_order_solver`), through a small C API in `JDynCore/deps/korder/` that is called with `ccall`.
+Orders 1 to 3 need no compiled library: the solution, simulations, moments, filters and estimation are in Julia. Three things use Dynare's own C++ library (`libkorder`, the code behind
+`k_order_solver`), through a small C API in `JDynCore/deps/korder/` that is called with `ccall`: decision rules of order 4 and above, the welfare of Ramsey models at order 3 and above,
+and the Octave mode, which reproduces Dynare's digits.
 
 **On x86_64 Windows and Linux (glibc 2.38 or newer) nothing needs building:** JDyn downloads a prebuilt copy
-with its own OpenBLAS the first time order 2 or 3 is used (installing JDyn does not need it; artifact `korder` in `JDynCore/Artifacts.toml`; tarballs on the repository's `binaries` branch).
+with its own OpenBLAS the first time it is needed (installing JDyn does not need it; artifact `korder` in `JDynCore/Artifacts.toml`; tarballs on the repository's `binaries` branch).
 Elsewhere, or to use your own build, build it once from the Dynare 7.2 source tree, without MATLAB or Octave:
 
 ```sh
@@ -100,7 +101,7 @@ JDynCore/deps/korder/build_windows.sh /path/to/dynare-7.2   # Windows (MSYS2 MIN
 
 JDyn looks for the library at the `library=` keyword of `k_order`, then the environment variable `JDYN_KORDER_LIB`,
 then `JDynCore/deps/korder/`, then the downloaded copy, and raises a `KOrderError` with these instructions if none is found.
-Order 1 needs no library. To publish a new prebuilt version: `tools/make_korder_artifacts.jl`.
+To publish a new prebuilt version: `tools/make_korder_artifacts.jl`.
 
 ### Dynare's bytecode solver (`model(bytecode)`, `model(block, bytecode)`)
 
