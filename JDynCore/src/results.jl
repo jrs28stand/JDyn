@@ -1542,9 +1542,9 @@ function _dynare(modfile::AbstractString, @nospecialize(output), @nospecialize(s
     end
     ws = wsref[]
     m.session.host.M.results = nothing
-    m.session.host.options.results = nothing
     m.session.host.oo.results = nothing             # the struct now belongs to the workspace alone
-    _apply_matlab_options!(ws)
+    _apply_matlab_options!(ws)                      # (the lines after the last command: they need the options as the command left them)
+    m.session.host.options.results = nothing
     # M_ as the driver leaves it at the end of the file (declarations, final calibration); histval kept
     h = ws.M_.endo_histval
     h_x = get(ws.M_, "exo_histval", nothing)
@@ -1871,7 +1871,7 @@ function _leave_options!(ws, st)
     given = get_or(st, "options", Dict{String,Any}())
     lv(k, v) = leave_option!(H, k, v)
     if haskey(ws.state, :options_at_call)                   # the command worked on a copy: options_ is what the driver handed it
-        keep = [k => ws.options_[k] for k in ("logged_steady_state", "k_order_solver") if haskey(ws.options_, k)]      # kept by stoch_simul.m; written by the driver for order >= 3
+        keep = [k => ws.options_[k] for k in ("logged_steady_state", "k_order_solver", "partial_information") if haskey(ws.options_, k)]      # kept, or put back to 0, by stoch_simul.m; written by the driver for order >= 3
         held = Set(k for k in keys(H.left) if _left_holds(H, k))
         _set_content!(ws.options_, pop!(ws.state, :options_at_call))
         foreach(((k, v),) -> ws.options_[k] = v, keep)
