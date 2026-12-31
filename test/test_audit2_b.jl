@@ -191,7 +191,7 @@ end
     for kind in ("shock_decomposition", "initial_condition_decomposition", "forecast")
         @test count(startswith("$kind works with the linear model"), r.msgs) == 1
     end
-    r = abrun(replace(text, "%s" => "varobs rn y p;\n"); files=NKF)
+    r = abrun(replace(text, "%s" => "varobs rn y p;\noptions_.occbin.smoother.status=false;\n"); files=NKF)
     @test !said(r, "works with the linear model")
 end
 

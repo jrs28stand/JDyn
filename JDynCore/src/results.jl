@@ -1610,7 +1610,7 @@ const _LINEAR_AFTER_OCCBIN = ("shock_decomposition", "realtime_shock_decompositi
 "After an OccBin smoother or estimation these commands use the model without its constraints, as in Dynare: said once for each command."
 function _say_linear(ws, kind)
     kind in _LINEAR_AFTER_OCCBIN && !isempty(ws.model.occbin_constraints) || return
-    any(k -> _asbool(_getpath(ws.options_, "occbin.$k.status", false)), ("smoother", "likelihood")) || return
+    _getpath(ws.oo_, "occbin.smoother", nothing) !== nothing || get(ws.state, :est_last, nothing) !== nothing || return
     _first_time("linear-after-occbin $kind") && @info "$kind works with the linear model, without the occasionally binding constraints, as in Dynare" *
         (kind == "shock_decomposition" ? "; `oo_ = occbin.shock_decomposition(oo_, M_, options_)` takes them into account." : kind == "forecast" ? "; `occbin.forecast` takes them into account." : ".")
     nothing
