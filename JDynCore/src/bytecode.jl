@@ -52,7 +52,11 @@ function bytecode_library()
         push!(cands, default_bytecode_library())
         for c in cands
             if isfile(c)
-                h = Libdl.dlopen(c, Libdl.RTLD_LAZY | Libdl.RTLD_LOCAL)
+                # In a namespace of its own, like the MEX files (mex.jl). In the base namespace its libumfpack.so.6 is the one that Julia brings, whose
+                # dependency libblastrampoline then answers for the BLAS of liblapack.so.3. In Julia's own builds that has no 32-bit BLAS behind it:
+                # "no BLAS/LAPACK library loaded for dswap_()", and wrong numbers here and in every library that uses liblapack.so.3 afterwards.
+                h = Sys.islinux() ? ccall(:dlmopen, Ptr{Cvoid}, (Clong, Cstring, Cint), -1, c, 1) : C_NULL      # LM_ID_NEWLM, RTLD_LAZY
+                h == C_NULL && (h = Libdl.dlopen(c, Libdl.RTLD_LAZY | Libdl.RTLD_LOCAL))
                 _bytecode_lib[] = h
                 _bytecode_path[] = abspath(c)
                 _bytecode_fns[] = (reset=Libdl.dlsym(h, :jdyn_mx_reset), double=Libdl.dlsym(h, :jdyn_mx_double),
