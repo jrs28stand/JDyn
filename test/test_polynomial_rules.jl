@@ -101,7 +101,8 @@ end
     est(f, pruning) = PR_MOD * "shocks; var c; stderr 0.002; end;\nvarobs c;\nestimated_params; rh, 0.9, normal_pdf, 0.9, 0.02; end;\n" *
         "estimation(order=3,datafile='d.csv',mh_replic=0,mode_compute=0,filter_algorithm=$f,number_of_particles=300,nograph,cova_compute=0$(pruning ? ",pruning" : ""));"
     for (f, p) in (("sis", false), ("sis", true), ("nlkf", false), ("gf", false))
-        w = pr_without_libraries(() -> pr_run(est(f, p); files=("d.csv" => data,)))
-        @test isfinite(w.oo_.likelihood_at_initial_parameters)
+        lp() = (w = pr_run(est(f, p); files=("d.csv" => data,)); e = w.state[:est_last].est; with_logger(() -> JDyn.log_posterior(e, e.x0), NullLogger()))
+        x = pr_without_libraries(lp)
+        @test isfinite(x) && x == lp()
     end
 end

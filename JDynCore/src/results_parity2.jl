@@ -328,13 +328,7 @@ function _p2_occbin_squeeze(I, a, nout)
     ws = _pfo_ws(I); m = ws.model
     oo, O = clone(_df_struct(a, 2, who, "oo_")), _pfo_options_struct(ws, a[3])
     list = a[4] isa Cell ? String[string(x) for x in a[4].items] : [String(rstrip(string(a[4])))]
-    old = ws.oo_, ws.options_
-    try
-        ws.oo_, ws.options_ = oo, O
-        _squeeze_statement!(ws, Dict{String,Any}("symbol_list" => list))
-    finally
-        ws.oo_, ws.options_ = old
-    end
+    _squeeze_statement!(ws, Dict{String,Any}("symbol_list" => list); oo=oo, options=O)
     haskey(oo, "shock_decomposition_info") || return Any[oo, O][1:max(nout, 1)]
     iv = Int.(vec(farr(oo.shock_decomposition_info.i_var)))
     names = m.endo_names[iv]

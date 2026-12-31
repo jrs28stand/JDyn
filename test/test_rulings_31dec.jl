@@ -58,14 +58,14 @@ end
     want = matread(joinpath(R31, "fcps_octave.mat"))["oo_"]["yf"]
     ws, _, said = r31_run("fcps.mod", s -> replace(s, line => ""); replicate_dynare_bugs=replicate)
     @test ws.oo_.yf ≈ want atol = 1e-10
-    @test count(occursin("the forecast goes on with all of them"), said) == 1
+    @test count(contains("the forecast goes on with all of them"), said) == 1
 end
 
 @testset "conditional_forecast at the estimates of an OccBin model (replicate $replicate)" for replicate in (false, true)
     cf(set) = "conditional_forecast_paths; var y; periods 1,2; values 0.06,0.055; end;\nconditional_forecast(parameter_set=$set,controlled_varexo=(er),periods=5,replic=30);\n"
     at(tail) = s -> s[1:first(findlast("estimation(", s))-1] * "estimation(datafile=cdat,mode_compute=0,mode_file=mo2,mh_replic=0,smoother,nograph,nobs=22) y;\n" * tail
-    a, _, said = r31_run("pfss.mod", at(cf("posterior_mode")); replicate_dynare_bugs=replicate)
-    b, _, _ = r31_run("pfss.mod", at("stoch_simul(irf=0,noprint,order=1);\nsmoother2histval;\n" * cf("calibration")); replicate_dynare_bugs=replicate)
+    a, _, said = r31_run("pfss.mod", at(cf("posterior_mode")); replicate_dynare_bugs=replicate, random=:octave)
+    b, _, _ = r31_run("pfss.mod", at("stoch_simul(irf=0,noprint,order=1);\nsmoother2histval;\n" * cf("calibration")); replicate_dynare_bugs=replicate, random=:octave)
     @test count(startswith("conditional_forecast works with the linear model"), said) == 1
     A, B = a.oo_.conditional_forecast, b.oo_.conditional_forecast
     for part in ("cond", "uncond"), v in ("y", "p", "r", "rn", "a", "u")
@@ -82,7 +82,8 @@ end
     @test want.regime_history == [[([1, 0], [1, 12])]]
     for n in (1, 5, 10, 20)
         got = JDyn.simulate(ob, shock; periods=2, check_ahead_periods=n, init_regime=want.regime_history)
-        @test got.regime_history == want.regime_history && got.piecewise[1:2, :] ≈ want.piecewise[1:2, :] atol = 1e-14
+        @test got.regime_history == want.regime_history
+        @test got.piecewise[1:2, :] ≈ want.piecewise[1:2, :] atol = 1e-14
     end
     @test_throws J31.OccbinHorizonError JDyn.simulate(ob, shock; periods=2, check_ahead_periods=5, init_regime=want.regime_history, replicate_dynare_bugs=true)
 end
