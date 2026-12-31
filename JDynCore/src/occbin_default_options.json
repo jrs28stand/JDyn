@@ -1,0 +1,523 @@
+{
+"solver": {
+"solve_algo": 3,
+"solve_tolx": 1e-10,
+"solve_tolf": 1e-05,
+"maxit": 10
+},
+"write_regimes": {
+"periods": {
+"$": "d",
+"shape": [
+0,
+0
+],
+"data": []
+},
+"type": "simul"
+},
+"filter": {
+"particle": {
+"draw_states_from_empirical_density": true,
+"empirical_data_density": {
+"kernel_density": true,
+"status": false
+},
+"ensemble_kalman_filter": false,
+"state_importance_sampling": {
+"logpost_crit_threshold": 5,
+"pkf_init": true,
+"slice_override_iteration": 100,
+"slice_burnin": 10
+},
+"initial_state_ergodic_simul": false,
+"diagnostics": {
+"status": false,
+"graph_periods": {
+"$": "d",
+"shape": [
+0,
+0
+],
+"data": []
+},
+"nograph": true
+},
+"number_of_particles": 127,
+"number_of_shocks_per_particle": 1,
+"state_draws": {
+"$": "d",
+"shape": [
+0,
+0
+],
+"data": []
+},
+"status": false,
+"tobit": false,
+"use_pkf_updated_state_threshold": 1
+},
+"init_periods_using_particles": false,
+"state_covariance": false,
+"guess_regime": false,
+"periodic_solution": true,
+"use_relaxation": false,
+"use_relaxation_tol_period": 1
+},
+"forecast": {
+"check_ahead_periods": 30,
+"debug_flag": false,
+"frcst_regimes": {
+"$": "d",
+"shape": [
+0,
+0
+],
+"data": []
+},
+"maxit": 30,
+"qmc": 0,
+"replic": 0,
+"SHOCKS0": {
+"$": "d",
+"shape": [
+0,
+0
+],
+"data": []
+},
+"waitbar": true
+},
+"irf": {
+"check_ahead_periods": 30,
+"init_regime": {
+"$": "d",
+"shape": [
+0,
+0
+],
+"data": []
+},
+"maxit": 30,
+"shocksize": {
+"$": "d",
+"shape": [
+0,
+0
+],
+"data": []
+},
+"shocksigns": {
+"$": "c",
+"shape": [
+1,
+2
+],
+"data": [
+"pos",
+"neg"
+]
+},
+"t0": 0
+},
+"likelihood": {
+"brute_force_regime_guess": true,
+"brute_force_extra_regime_guess": true,
+"curb_retrench": false,
+"first_period_binding_regime_allowed": 1,
+"first_period_occbin_update": 1,
+"full_output": false,
+"IF_likelihood": false,
+"init_regime_history": {
+"$": "d",
+"shape": [
+0,
+0
+],
+"data": []
+},
+"init_binding_indicator": {
+"$": "b",
+"shape": [
+0,
+0
+],
+"data": []
+},
+"inversion_filter": false,
+"IVF_shock_observable_mapping": {
+"$": "d",
+"shape": [
+0,
+0
+],
+"data": []
+},
+"loss_function_regime_guess": false,
+"maxit": 30,
+"max_number_of_iterations": 10,
+"max_check_ahead_periods": {
+"$": "d",
+"shape": [
+1,
+1
+],
+"data": [
+"Inf"
+]
+},
+"number_of_initial_periods_with_extra_regime_guess": 0,
+"periods": 3,
+"check_ahead_periods": 200,
+"periodic_solution": false,
+"piecewise_only": true,
+"restrict_state_space": true,
+"status": true,
+"use_updated_regime": true,
+"waitbar": false
+},
+"plot_irf": {
+"add_steadystate": 0,
+"endo_scaling_factor": {
+"$": "d",
+"shape": [
+0,
+0
+],
+"data": []
+},
+"grid": true,
+"ncols": 3,
+"nrows": 3,
+"shocksigns": {
+"$": "c",
+"shape": [
+1,
+2
+],
+"data": [
+"pos",
+"neg"
+]
+},
+"simulname": {
+"$": "s0"
+}
+},
+"plot_shock_decomp": {
+"add_steadystate": false,
+"add_zero_line": false,
+"decomp_type": "qoq",
+"figure_size": {
+"$": "d",
+"shape": [
+1,
+4
+],
+"data": [
+200,
+100,
+650,
+850
+]
+},
+"grid": false,
+"graph_line": false,
+"graph_regime": false,
+"graph_simul": {
+"$": "x"
+},
+"graph_simul_zoom": {
+"$": "x"
+},
+"graph_zoom": false,
+"init_names_": {
+"$": "d",
+"shape": [
+0,
+0
+],
+"data": []
+},
+"lw": 2,
+"mystyles": {
+"$": "c",
+"shape": [
+1,
+4
+],
+"data": [
+":",
+"--",
+":",
+"-."
+]
+},
+"ncol": 3,
+"no_legend": false,
+"no_others": false,
+"T0": {
+"$": "d",
+"shape": [
+0,
+0
+],
+"data": []
+},
+"TINIT": {
+"$": "x"
+}
+},
+"plot_simul": {
+"add_steadystate": false,
+"add_vertical_line": false,
+"cutoff": false,
+"figure_size": {
+"$": "d",
+"shape": [
+1,
+4
+],
+"data": [
+50,
+50,
+850,
+850
+]
+},
+"labels": {
+"$": "c",
+"shape": [
+1,
+4
+],
+"data": [
+"Linear",
+"Piecewise",
+"Simulation 3",
+"Simulation 4"
+]
+},
+"legend": true,
+"length_simul": {
+"$": "d",
+"shape": [
+0,
+0
+],
+"data": []
+},
+"linewidth": 2,
+"log_normalize_graph": false,
+"marg_h": {
+"$": "d",
+"shape": [
+1,
+2
+],
+"data": [
+0.08,
+0.055
+]
+},
+"mycolors": {
+"$": "d",
+"shape": [
+7,
+3
+],
+"data": [
+0,
+0.85,
+0.929,
+0.494,
+0.466,
+0.301,
+0.635,
+0.447,
+0.325,
+0.694,
+0.184,
+0.674,
+0.745,
+0.078,
+0.741,
+0.098,
+0.125,
+0.556,
+0.188,
+0.933,
+0.184
+]
+},
+"my_dir": "OccBinSimul",
+"mystyles": {
+"$": "c",
+"shape": [
+1,
+4
+],
+"data": [
+"-",
+"--",
+":",
+"-."
+]
+},
+"mystst_simul_pos": false,
+"ncols": 3,
+"normalization_point": 1,
+"nrows": 3,
+"print_emf": false,
+"scale_y": false,
+"scale_y1": true,
+"scale_y2": true,
+"simulname": "occbin_simul",
+"subplot_gap": 0.07,
+"threshold": 1e-06,
+"timeaxis": {
+"$": "d",
+"shape": [
+0,
+0
+],
+"data": []
+},
+"use_grid": true
+},
+"posterior_importance_sampling": {
+"status": false,
+"filter": "pkf",
+"orig_filter": "linear",
+"sub_draws": {
+"$": "d",
+"shape": [
+0,
+0
+],
+"data": []
+}
+},
+"shock_decomp": {
+"additive": false,
+"curb_retrench": false,
+"debug": false,
+"init_in_others": false,
+"init_names_": {
+"$": "d",
+"shape": [
+0,
+0
+],
+"data": []
+},
+"init_total": false,
+"init2shocks": false,
+"main_effect": false,
+"main_effect_init": false,
+"maxit": 100,
+"nfrcst": 0,
+"periods": 60,
+"check_ahead_periods": 200,
+"shocks_only": false,
+"total_effect": false,
+"conditional_only": true,
+"use_shock_groups": {
+"$": "s0"
+},
+"TINIT": {
+"$": "x"
+}
+},
+"simul": {
+"algo_truncation": 1,
+"debug": false,
+"curb_retrench": false,
+"full_output": true,
+"init_regime": {
+"$": "d",
+"shape": [
+0,
+0
+],
+"data": []
+},
+"init_binding_indicator": {
+"$": "b",
+"shape": [
+0,
+0
+],
+"data": []
+},
+"maxit": 30,
+"max_check_ahead_periods": {
+"$": "d",
+"shape": [
+1,
+1
+],
+"data": [
+"Inf"
+]
+},
+"periods": 100,
+"check_ahead_periods": 200,
+"periodic_solution": false,
+"periodic_solution_threshold": 1,
+"periodic_solution_strict": true,
+"piecewise_only": false,
+"reset_check_ahead_periods_in_new_period": false,
+"reset_regime_in_new_period": false,
+"restrict_state_space": false,
+"waitbar": true
+},
+"smoother": {
+"curb_retrench": false,
+"debug": false,
+"fast": false,
+"first_period_occbin_update": 1,
+"full_output": false,
+"init_regime_history": {
+"$": "d",
+"shape": [
+0,
+0
+],
+"data": []
+},
+"init_binding_indicator": {
+"$": "b",
+"shape": [
+0,
+0
+],
+"data": []
+},
+"inversion_filter": false,
+"linear_smoother": true,
+"maxit": 30,
+"max_check_ahead_periods": {
+"$": "d",
+"shape": [
+1,
+1
+],
+"data": [
+"Inf"
+]
+},
+"max_number_of_iterations": 10,
+"periods": 3,
+"check_ahead_periods": 200,
+"periodic_solution": false,
+"piecewise_only": true,
+"plot": true,
+"status": true,
+"store_results": true,
+"waitbar": true
+},
+"graph": {
+"steady_state": true
+}
+}

@@ -1,0 +1,11 @@
+var y p r x; varexo e u; parameters b k s rh; b=0.99; k=0.1; s=1; rh=0.8;
+model; y=y(+1)-(r-p(+1))/s+x; p=b*p(+1)+k*y+0.1*diff(y)+u; x=rh*x(-1)+e+0.05*y(-2); end;
+initval; y=0; p=0; r=0; x=0; end;
+histval; x(0)=0.1; y(0)=0.05; end;
+planner_objective p^2+0.5*y^2+0.1*r^2;
+ramsey_model(planner_discount=0.99,instruments=(r));
+steady;
+shocks; var e; stderr 0.01; var u; stderr 0.01; end;
+stoch_simul(order=1,irf=0,noprint,nograph) y p;
+evaluate_planner_objective;
+oo_.x=M_.endo_histval; oo_.y=oo_.planner_objective_value;

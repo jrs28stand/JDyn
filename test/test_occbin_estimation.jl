@@ -369,7 +369,7 @@ end
     res = with_logger(NullLogger()) do; simulate(ob); end
     rh = ws.oo_.occbin.simul.regime_history
     @test rh.shape == (1, length(res.regime_history))
-    @test JDyn._regimes_from_cell(rh) == res.regime_history
+    @test JDyn.JDynCore._regimes_from_struct(rh) == res.regime_history
     @test haskey(rh.items[1], "regime2") && !haskey(rh.items[1], "regime")
     sheet() = [join(string.(r), ",") for r in eachrow(JDyn.JDynCore._occ_sheet(joinpath(d, "occ_wr", "Output", "rbc_regimes.xlsx")))]
     lines = sheet()

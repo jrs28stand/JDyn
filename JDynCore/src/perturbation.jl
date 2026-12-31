@@ -342,8 +342,9 @@ are set; the AIM solver comes first at order 1; k_order_solver and order 3 stop 
 every other statement refuses rather than run QZ.
 """
 function _ambient_reduction(m::Model)
-    for kind in ("stoch_simul", "estimation", "osr", "ramsey_policy", "calib_smoother")
-        o = get(m.options, kind, nothing)
+    ov = _REDUCTION_OVERRIDE[]
+    for kind in (ov === nothing ? ("stoch_simul", "estimation", "osr", "ramsey_policy", "calib_smoother") : ("override",))
+        o = ov === nothing ? get(m.options, kind, nothing) : ov
         o isa AbstractDict || continue
         flag(k) = (v = get(o, k, false); v === true || (v isa Real && v != 0))
         cr, lr = flag("dr_cycle_reduction"), flag("dr_logarithmic_reduction")
@@ -362,6 +363,19 @@ function _ambient_reduction(m::Model)
                              get(o, "replicate_dynare_bugs", false) == true || _model_replicate_bugs(m))
     end
     nothing
+end
+
+# The statements that solve at order 1 whatever options_.order says and are not run under `_with_options` (shock_decomposition, conditional_forecast,
+# occbin_solver, ...): the reduction an earlier statement left in options_.
+const _REDUCTION_OVERRIDE = Ref{Union{Nothing,Dict{String,Any}}}(nothing)
+function with_reduction(f, options::Dict{String,Any})
+    prev = _REDUCTION_OVERRIDE[]
+    _REDUCTION_OVERRIDE[] = merge(options, Dict{String,Any}("order" => 1, "k_order_solver" => false))
+    try
+        return f()
+    finally
+        _REDUCTION_OVERRIDE[] = prev
+    end
 end
 
 # identification (and any other statement that is not run under `_with_options`) reads the persisted options_.aim_solver through this

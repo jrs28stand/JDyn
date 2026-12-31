@@ -208,10 +208,13 @@ file acts on, and `frequentist_smoother` are left out.
 function _estimation_kwargs(ws, user)
     flat = _flat_options(ws.options_)
     stmt = Set{String}()
-    for st in executed(ws.model)
+    ex, order = executed(ws.model), _opti(ws, "order", 1)
+    for (i, st) in enumerate(ex)
         get(st, "statementName", "") == "estimation" || continue
         o = get_or(st, "options", nothing)
-        o isa AbstractDict && union!(stmt, String.(keys(o)))
+        o isa AbstractDict || continue
+        # the particle options that an earlier estimation at order 2 has left in options_ mean nothing at order 1, as in Dynare
+        union!(stmt, (k for k in String.(keys(o)) if i == lastindex(ex) || order > 1 || !startswith(k, "particle.")))
     end
     allowed = union(_HONOURED_EST, _COSMETIC_EST, stmt, Set(String.(collect(user))), _EST_LINE_OPTIONS)
     # order 2 and 3: options_.pruning and options_.particle.pruning set by MATLAB lines before the statement are read by the filters
@@ -366,9 +369,9 @@ oo_.dr after estimation / smoothing: the fields Dynare's dynare_estimation_init.
 (order_var, inv_order_var (a row), restrict_var_list, restrict_columns; with a solution also ys, ghx, ghu, state_var, sdim, edim;
 eigval, gx and Gy are not written: Dynare's come from the QZ solution in a different ordering). Fields an earlier command stored stay.
 """
-function _store_dr_estimation!(oo::MStruct, m::Model, sol=nothing)
+function _store_dr_estimation!(oo::MStruct, m::Model, sol=nothing; kos::Bool=false)
     D = get(oo, "dr", nothing)
-    D isa MStruct || (D = MStruct())
+    D isa MStruct && sol === nothing || (D = MStruct())                 # the smoother's own solution starts oo_.dr afresh: nothing of an earlier order 2 or 3 stays
     order_var, _, cnt = dr_ordering(m.lead_lag_incidence)
     nspred = cnt.npred + cnt.nboth
     D.order_var = _col(order_var)
@@ -383,8 +386,13 @@ function _store_dr_estimation!(oo::MStruct, m::Model, sol=nothing)
         # dr.ys is the steady state at the parameters of the last resolution (the mode, the posterior mean, ... the smoother ran at), in
         # levels (sol.ys is in logs under loglinear); oo_.steady_state keeps the one at the initial values
         D.ys = _col(Float64.(vec(sol.steady_state)))
+        if kos                                    # options_.k_order_solver, which stays on after a stoch_simul of order 3: k_order_pert.m at order 1
+            D.g_0 = zeros(m.n_endo, 1)
+            D.g_1 = hcat(gh, Matrix{Float64}(ghu(sol)))
+        end
         D.ghx = gh
         D.ghu = Matrix{Float64}(ghu(sol))
+        kos && (oo.dr = D; return)
         D.state_var = _row(sol.state_var)
         ex = hasproperty(sol, :extra) ? sol.extra : (;)
         if haskey(ex, :gx)                        # the resolution's own QZ results (levels, as Dynare's dr)
@@ -636,6 +644,12 @@ function _estimation!(ws::DynareWorkspace, st, var_list, data, seed, options)
     m = _sync_model!(ws)
     O, oo = ws.options_, ws.oo_
     _take_options!(ws, options, "estimation!")
+    _delete_surprise_shocks!(ws)
+    if _opti(ws, "order", 1) == 1 && haskey(ws.state, :est_last) && ws.state[:est_last].est.options["order"] > 1 && _optb(ws, "particle.status", true)
+        _optb(ws, "replicate_dynare_bugs", false) && throw(ModelError("structure has no member 'ghs2'", :dynare))
+        warn_once(m, "estimation(order=1) after an estimation at order $(ws.state[:est_last].est.options["order"]): the Kalman filter is used. Dynare 7.2 keeps options_.particle.status " *
+                     "on, runs the nonlinear filter with the rules of order 1 and stops (`order-1-after-order-2`)")
+    end
     m.options["M_.dname"] = get(ws.state, :recursive_dname, _estimation_dirname(ws))
     ws.M_.dname = dname(m)
     if !haskey(ws.state, :recursive_dname)
@@ -900,7 +914,7 @@ function _estimation!(ws::DynareWorkspace, st, var_list, data, seed, options)
     _apply_theta!(ws, est, theta)
     if res !== nothing
         _store_smoother_results!(oo, m, res; only=_selected_only(ws, m, vl))
-        _store_dr_estimation!(oo, m, res.solution)
+        _store_dr_estimation!(oo, m, res.solution; kos=_optb(ws, "k_order_solver", false))
     end
     _estimation_forecast!(ws, m, est, theta, res, vl)
     _set_estimation_options!(ws, m, nobs, est.n, _fsa(ws), early_return && isnan(first_obs0) ? 1.0 : first_obs0, lik_init)
@@ -1079,6 +1093,7 @@ first four are read back from oo_ as Dynare's get_posterior_parameters.m does). 
 """
 function calib_smoother!(ws::DynareWorkspace, var_list=String[]; plots=nothing, display=nothing, options...)
     _with_plots(ws, plots, display) do
+        _delete_surprise_shocks!(ws)
         _calib_smoother!(ws, nothing, var_list, options)
     end
 end
@@ -1166,7 +1181,7 @@ function _calib_smoother_body!(ws::DynareWorkspace, m, O, oo, st, var_list, opti
     ws.state[:logged_ss] = false               # levels (evaluate_smoother does not touch options_.logged_steady_state)
     O.noconstant = 0.0
     _store_smoother_results!(oo, m, res; only=_selected_only(ws, m, String.(collect(var_list))), occbin_context=:evaluate)
-    _store_dr_estimation!(oo, m, res.solution)
+    _store_dr_estimation!(oo, m, res.solution; kos=_optb(ws, "k_order_solver", false))
     nobs = size(res.smoothed, 1)
     # evaluate_smoother.m does not reset first_obs to NaN as dynare_estimation_1.m does
     _set_estimation_options!(ws, m, nobs, est === nothing ? 0 : est.n, _fsa(ws), isnan(first_obs0) ? 1.0 : first_obs0, res.options["lik_init"])

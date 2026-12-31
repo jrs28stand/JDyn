@@ -186,6 +186,18 @@ function _check_order_against_leads_lags(m::Model, order::Int)
 end
 
 """
+k_order_perturbation.cc refuses parameters without a value, also one that the equations do not read: with osr_params or planner_objective in the file the preprocessor declares
+`optimal_policy_discount_factor`, which has no value before osr or the policy command has run (`osr-discount-factor-blocks-order-3`). That one may be NaN here; for any other
+parameter the solution stops as Dynare's does.
+"""
+function _check_korder_params(m::Model, params::Vector{Float64})
+    bad = findall(!isfinite, params)
+    isempty(bad) && return nothing
+    bad == [get(m.ip, "optimal_policy_discount_factor", 0)] && !dynare_bug("osr-discount-factor-blocks-order-3", _model_replicate_bugs(m)) && return nothing
+    throw(BlanchardKahnError("k_order_pert was unable to compute the solution (M_.params contains NaN or Inf: $(join(m.param_names[bad], ", ")))", 0.0, ComplexF64[], 9))
+end
+
+"""
     k_order(m; order=nothing, ys=nothing, params=nothing, pruning=nothing, threads=1, library=nothing,
             qz_criterium=nothing) -> Dict{String,Any}
 
@@ -229,9 +241,8 @@ function k_order(m::Model; order=nothing, ys=nothing, params=nothing, pruning=no
         ys, params = steady_state(m; params=params)
     end
     params = Vector{Float64}(params === nothing ? m.params : params)
+    (order >= 3 || get(so, "k_order_solver", false) == true) && _check_korder_params(m, params)              # where Dynare solves with this library
     ys = Vector{Float64}(ys)
-    # As in Dynare, only what the derivatives depend on matters: a parameter that was never set (NaN) but appears in no
-    # equation is harmless; one that does appear is caught by the derivative check below.
     sigma = Matrix{Float64}(Sigma_e === nothing ? m.Sigma_e : Sigma_e)      # `Sigma_e`: the shock covariance to use instead of the model's (estimation)
     (all(isfinite, ys) && all(isfinite, sigma)) ||
         throw(KOrderError("steady state or Sigma_e contain NaN or Inf"))

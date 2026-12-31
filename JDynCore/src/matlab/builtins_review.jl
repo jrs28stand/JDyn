@@ -61,8 +61,11 @@ end
 
 # interp1.m, method "linear" (the default): the piecewise polynomial through the points; NaN (Octave's NA) outside them
 bi!("interp1") do I, a, nout
-    _nargs(a, 3, 5, "interp1")
-    (a[1] isa AbstractString || a[2] isa AbstractString || a[3] isa AbstractString) && _unsup("interp1(Y, XI, ...)")
+    _nargs(a, 2, 6, "interp1")
+    (a[1] isa AbstractString || a[2] isa AbstractString) && _unsup("interp1 with these arguments")
+    if length(a) == 2 || a[3] isa AbstractString                    # interp1(Y, XI, ...): X = 1:numel(Y)
+        a = Any[ret(reshape(Float64.(1:length(_vec1(a[1], "interp1"))), 1, :)), a[1], a[2], a[3:end]...]
+    end
     x, y, xi = _vec1(a[1], "interp1"), _vec1(a[2], "interp1"), _dbl(a[3], "interp1")
     length(a) >= 4 && !(a[4] isa AbstractString && lowercase(a[4]) in ("linear", "*linear")) && _unsup("interp1 with method $(repr(a[4]))")
     extrap = NaN; ext = false
@@ -94,7 +97,12 @@ bi!("quantile") do I, a, nout
     d in (1, 2) || merr("quantile: DIM must be a positive integer")
     isempty(x) && _unsup("quantile of an empty array")
     any(isnan, x) && _unsup("quantile with NaN")
-    ret(d == 1 ? Float64[quantile_r5(view(x, :, j), q) for q in p, j in axes(x, 2)] : Float64[quantile_r5(view(x, i, :), q) for i in axes(x, 1), q in p])
+    q = d == 1 ? Float64[quantile_r5(view(x, :, j), q) for q in p, j in axes(x, 2)] : Float64[quantile_r5(view(x, i, :), q) for i in axes(x, 1), q in p]
+    if 1 in size(q) && length(q) > 1 && length(p) > 1               # quantile.m: a vector has the orientation of P
+        column = length(a) >= 2 && !_isemptyarr(a[2]) && _dbl(a[2], "quantile") isa AbstractMatrix && size(_dbl(a[2], "quantile"), 1) > 1
+        q = reshape(q, column ? (:, 1) : (1, :))
+    end
+    ret(q)
 end
 
 bi!("roots") do I, a, nout

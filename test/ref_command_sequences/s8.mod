@@ -1,0 +1,11 @@
+var y; varexo e; parameters r s; r=0.8; s=0.05;
+model; y=r*y(-1)+e+0.1*y(+1); end;
+initval; y=0; e=0; end; steady;
+shocks; var e; periods 1; values (s); end;
+s=0.1; r=0.7;
+shocks; var e; periods 2; values (s); end;
+perfect_foresight_setup(periods=10); oo_.x=oo_.exo_simul(1:4)';
+s=0.3; shocks(overwrite); var e; periods 1 3; values (s) (2*s); end;
+s=0.7;
+perfect_foresight_setup(periods=10); oo_.xx=oo_.exo_simul(1:5)';
+perfect_foresight_solver; oo_.y=oo_.endo_simul;

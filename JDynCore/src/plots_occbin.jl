@@ -146,7 +146,7 @@ end
 history (`oo_.occbin.smoother.regime_history` as Dynare's struct array, or `OccbinResult.regime_history`). With a chosen list or pinned colours (docs/PALETTES.md) the
 categories are `slack` and `binding`.
 """
-occbin_regime_figure(regimes::Union{Cell,MStruct}, m) = occbin_regime_figure(_regimes_from_cell(regimes isa Cell ? regimes : Cell(Any[regimes], (1, 1))), m)
+occbin_regime_figure(regimes::Union{Cell,SArray,MStruct}, m) = occbin_regime_figure(_regimes_from_struct(regimes), m)
 function occbin_regime_figure(regimes::AbstractVector, m)
     k = length(regimes[1])
     slack, bind = "#2a78d6", "#d62a2a"
@@ -200,7 +200,7 @@ end
 "`occbin.plot_regimes(regime_history, M_, options_)`"
 function _p2_occbin_plot_regimes(I, a, nout)
     length(a) == 3 && nout == 0 && a[3] isa MStruct || merr("Invalid call to occbin.plot_regimes")
-    first_ = a[1] isa Cell && !isempty(a[1].items) ? a[1].items[1] : a[1]
+    first_ = a[1] isa Union{Cell,SArray} && !isempty(a[1].items) ? a[1].items[1] : a[1]
     first_ isa MStruct && any(k -> startswith(k, "regimestart"), keys(first_)) || merr("occbin.plot_regimes: the argument is not a regime history")
     ws, O = _cmd_ws(I, "occbin.plot_regimes"), a[3]
     fig = occbin_regime_figure(a[1], ws.model)

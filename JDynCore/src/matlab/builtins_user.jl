@@ -242,11 +242,10 @@ end
 
 bi!("prctile") do I, a, nout
     _nargs(a, 1, 3, "prctile")
-    p = length(a) < 2 || (a[2] isa AbstractMatrix && isempty(a[2])) ? [0.0, 25.0, 50.0, 75.0, 100.0] : vec(farr(a[2]))
+    p = length(a) < 2 || (a[2] isa AbstractMatrix && isempty(a[2])) ? [0.0 25.0 50.0 75.0 100.0] : Matrix{Float64}(farr(a[2]))
     x = farr(a[1])
     d = length(a) == 3 ? as_index_int(a[3], "prctile: DIM") : _dim1(x)
-    q = reshape(p ./ 100, d == 1 ? (:, 1) : (1, :))
-    BUILTINS["quantile"](I, Any[a[1], ret(q), Float64(d)], nout)
+    BUILTINS["quantile"](I, Any[a[1], ret(p ./ 100), Float64(d)], nout)
 end
 
 bi!("trapz") do I, a, nout

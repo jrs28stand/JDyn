@@ -145,7 +145,8 @@ const PF_NOTES = Dict("markowitz" => "markowitz only matters for Dynare's byteco
     "simul.steady_markowitz" => "steady_markowitz only matters for Dynare's bytecode solvers")
 
 _pf_statement_options(m::Model, name) = (out = Dict{String,Any}(); for st in executed(m)
-    st["statementName"] == name && (out = Dict{String,Any}(get_or(st, "options", Dict{String,Any}()))); end; out)
+    st["statementName"] == name && (out = Dict{String,Any}(String(k) => _in_force(m, String(k), v) for (k, v) in get_or(st, "options", Dict{String,Any}()))); end;
+    filter(kv -> last(kv) !== nothing, out))
 
 _pf_bool(v) = v === true || (v isa Number && v != 0) || (v isa AbstractString && lowercase(v) in ("true", "1"))
 _pf_float(v) = v isa Real ? Float64(v) : v isa AbstractString ? parse(Float64, v) : throw(ArgumentError("expected a number, got $(repr(v))"))
@@ -850,6 +851,11 @@ function _pf_histval!(m::Model, ws::PFWorkspace, st)
         haskey(series, d["name"]) && (series[d["name"]][L+lag] = Float64(_value(m, d["value"])))
     end
     defs = Dict{Any,Any}(get(eq, "lhs", nothing) => get(eq, "rhs", nothing) for eq in get_or(m.raw, "model", []) if eq isa AbstractDict)
+    for eq in get_or(m.raw, "model", [])                    # a Ramsey model: the preprocessor writes `AUX-(definition) = 0`
+        eq isa AbstractDict && get(eq, "rhs", nothing) == "0" && get(eq, "lhs", nothing) isa AbstractString || continue
+        mt = match(r"^([A-Za-z_]\w*)-(.+)$"s, eq["lhs"])
+        mt === nothing || haskey(defs, mt[1]) || (defs[String(mt[1])] = String(mt[2]))
+    end
     todo = Any[]
     for a in get_or(m.raw, "aux_vars", [])
         name = m.endo_names[Int(a["endo_index"])]

@@ -1074,6 +1074,7 @@ function _assign_chain(I::Interp, cur, chain, i, value, sc)
         name = acc.name !== nothing ? acc.name : ev(I, acc.dyn, sc)
         name isa AbstractString || merr("dynamic field name must be a char array")
         if cur isa HostStruct
+            cur isa HostOptions && cur.results !== nothing && return _assign_option!(I, cur, String(name), chain, i, value, sc)
             if !last && i == length(chain) - 1 && chain[i+1] isa IndexE && !chain[i+1].brace && can_assign_sub(cur)
                 sub = peek_field(cur, name; raw=true)
                 args = index_args(I, sub, chain[i+1].args, sc)

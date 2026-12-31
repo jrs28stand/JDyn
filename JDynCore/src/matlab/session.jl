@@ -14,11 +14,12 @@ mutable struct HostOptions <: HostStruct
     defaults_valid::Bool
     assigned::Set{String}          # fields the MATLAB lines assigned since the workspace last took them over (dynare())
     results::Any                   # dynare(): the workspace's options_ (an MStruct), which the commands of the file write to; reads see it
-    applied::Any                   # the file's assignments that the workspace has taken over (name => value), or nothing
+    pending::Vector{Pair{Vector{String},Any}}     # dynare(): the assignments (path => value, or `_GONE`) that the workspace has not taken over yet, in their order
+    gone::Set{Vector{String}}      # fields of `base` that the file has removed
     left::Dict{String,Any}         # what a command left in a field of options_ (`leave_option!`): name => (the workspace's value then, the value left)
     base::Any                      # what options_ holds before any command (`dynare_default_options` with the fields that depend on the model)
 end
-HostOptions(store, unknown, valid) = HostOptions(store, unknown, valid, Set{String}(), nothing, nothing, Dict{String,Any}(), nothing)
+HostOptions(store, unknown, valid) = HostOptions(store, unknown, valid, Set{String}(), nothing, Pair{Vector{String},Any}[], Set{Vector{String}}(), Dict{String,Any}(), nothing)
 mutable struct HostOO <: HostStruct
     session::Any
     results::Any                   # dynare(): the workspace's oo_ (an MStruct), which MATLAB lines read and write
@@ -321,6 +322,11 @@ const STABLE_DEFAULTS = Set(["ar"])
 # (default_options.json: options_ as its driver leaves it for a model without commands, from an Octave run; the same file as pydyn's), then
 # the workspace's options_ (what the commands were given or set), then what the MATLAB lines assigned since the last command. A field that
 # none of them has is one that Dynare may set inside a command: reading it is "not known", never an empty value.
+# An assignment is noted as (path, value) in the order of the lines (`pending`), a removed field as (path, _GONE); the next command writes the list into the
+# workspace's options_ (`_apply_matlab_options!`) and a line that reads options_ before that sees it on top. So the last writer of a field wins, whoever it is: a
+# line that writes the value it wrote before counts when a command has changed the field since, and a saved copy put back removes what was added. Commands that
+# work on a copy in Dynare (stoch_simul, the decompositions) get options_ back as the driver handed it to them (`_LOCAL_OPTION_KINDS`), so that the next command
+# does not see what they set inside. `left` is only for values that Dynare's options_ holds and JDyn's commands must not read.
 const _DYNARE_DEFAULTS = Ref{Union{Nothing,MStruct}}(nothing)
 const _DEFAULTS_FILE = joinpath(@__DIR__, "..", "default_options.json")
 include_dependency(_DEFAULTS_FILE)
@@ -357,8 +363,24 @@ function model_default_options(m)
     s["ms"]["file_tag"] = m.name
     s["steadystate_flag"] = m.steady_state_model !== nothing ? 2.0 : m.steady_state_file !== nothing ? 1.0 : 0.0
     for k in ("block", "bytecode", "use_dll"); s[k] = () -> k in model_block_options(m); end          # read when asked for: the model's own option list
-    occ = s["occbin"]                                              # the occbin_constraints block switches these on
-    s["occbin"] = () -> (o = deepcopy(occ); isempty(m.occbin_constraints) || (o["likelihood"]["status"] = true; o["smoother"]["status"] = true); o)
+    occ = s["occbin"]
+    s["occbin"] = () -> isempty(m.occbin_constraints) ? occ : _occbin_default_options(m)
+    s
+end
+"options_.occbin after the occbin_constraints block (occbin.set_default_options, from an Octave run); dates are not represented."
+const _OCCBIN_DEFAULTS_FILE = joinpath(@__DIR__, "..", "occbin_default_options.json")
+include_dependency(_OCCBIN_DEFAULTS_FILE)
+const _OCCBIN_DEFAULTS_TEXT = read(_OCCBIN_DEFAULTS_FILE, String)
+const _OCCBIN_DEFAULTS = Ref{Union{Nothing,MStruct}}(nothing)
+function _occbin_default_options(m)
+    _OCCBIN_DEFAULTS[] === nothing && (_OCCBIN_DEFAULTS[] = _default_value(JSON.parse(_OCCBIN_DEFAULTS_TEXT; dicttype=Dict{String,Any})))
+    s = deepcopy(_OCCBIN_DEFAULTS[]::MStruct)
+    s["write_regimes"]["filename"] = m.name * "_occbin_regimes"
+    s["irf"]["exo_names"] = Cell(Any[String(v) for v in m.exo_names], (length(m.exo_names), 1))
+    s["posterior_importance_sampling"]["orig_dname"] = s["posterior_importance_sampling"]["orig_fname"] = m.name
+    s["simul"]["endo_init"] = ret(zeros(m.n_endo, 1))
+    s["simul"]["exo_pos"] = ret(reshape(Float64.(1:m.n_exo), 1, :))
+    s["simul"]["SHOCKS"] = ret(zeros(1, m.n_exo))
     s
 end
 _base_options(O) = O.base === nothing ? dynare_default_options() : O.base::MStruct
@@ -369,8 +391,6 @@ function _overlay(a::MStruct, b::MStruct)
     for k in keys(b); s[k] = haskey(a, k) ? _overlay(a[k], b[k]) : deepcopy(b[k]); end
     s
 end
-"Structs of options_ that a command leaves for the MATLAB lines in the host's store only (`_sync_host_order!`)."
-const _PUBLISHED_OPTIONS = ("particle", "threads")
 "Options that hold MATLAB source: the JSON output gives them with the quotes doubled, as they stand in the driver's string."
 const _QUOTED_OPTIONS = ("optim_opt", "fsolve_options")
 """
@@ -378,29 +398,117 @@ A command of Dynare changed options_.<name> inside (the estimation sets options_
 JDyn's command keeps in the workspace: MATLAB lines read `value` until a later command or line of the file writes the field.
 """
 leave_option!(O::HostOptions, name, value) = (O.left[name] = (deepcopy(get(O.results, name, nothing)), value); nothing)
+struct _Gone end
+"In `pending`: the field was removed."
+const _GONE = _Gone()
+"Write `v` at `path` of the struct `s`; what is no struct on the way becomes one, as in an assignment to a field of []."
+function _put_path!(s::MStruct, path, v)
+    for p in path[1:end-1]
+        haskey(s, p) && s[p] isa MStruct || (s[p] = MStruct())
+        s = s[p]
+    end
+    s[path[end]] = v
+    nothing
+end
+"Remove the field at `path`, if it is there."
+function _drop_path!(s::MStruct, path)
+    for p in path[1:end-1]
+        haskey(s, p) && s[p] isa MStruct || return nothing
+        s = s[p]
+    end
+    haskey(s, path[end]) && delete!(s, path[end])
+    nothing
+end
+_set_path!(s::MStruct, path, v) = v === _GONE ? _drop_path!(s, path) : _put_path!(s, path, deepcopy(v))
+"""
+What turns the struct `old` into `new`: `f(path, value)` for every field that differs, `f(path, _GONE)` for one that `new` lacks. Every place that takes over a struct of
+options (a saved copy put back, a struct handed to a command) goes through here, so that added, changed and removed fields all count.
+"""
+function _each_change(f, new::MStruct, old::MStruct, path::Vector{String}=String[])
+    for k in collect(String, keys(new))
+        v = new[k]
+        if haskey(old, k)
+            w = old[k]
+            _same_value(v, w) && continue
+            v isa MStruct && w isa MStruct && (_each_change(f, v, w, [path; k]); continue)
+        end
+        f([path; k], v)
+    end
+    for k in collect(String, keys(old)); haskey(new, k) || f([path; k], _GONE); end
+    nothing
+end
+"A MATLAB line assigns options_.<path> (dynare()): noted in the order of the lines, for the next command and for the lines that read it."
+function _write_option!(O::HostOptions, path::Vector{String}, v)
+    if v isa MStruct
+        old = _live_option(O, path[1])
+        for p in path[2:end]; old = old isa MStruct && haskey(old, p) ? old[p] : missing; end
+        old isa MStruct && return _each_change((q, w) -> _note_option!(O, q, w), v, old, path)
+    end
+    _note_option!(O, path, v)
+end
+function _note_option!(O::HostOptions, path::Vector{String}, v)
+    n = length(path)
+    filter!(e -> !(length(first(e)) >= n && view(first(e), 1:n) == path), O.pending)          # an earlier value of the field, or of one inside it
+    push!(O.pending, path => (v === _GONE ? v : deepcopy(v)))
+    v === _GONE && push!(O.gone, path)
+    n > 1 && haskey(O.store, path[1]) && (O.store[path[1]] = deepcopy(O.store[path[1]]))          # (the workspace may hold the same object)
+    _set_path!(O.store, path, v)
+    delete!(O.unknown, path[1])
+    nothing
+end
+"The value that a command left in options_.<name> is in force: the workspace's own has not changed since."
+_left_holds(O::HostOptions, name) = haskey(O.left, name) && _same_value(O.left[name][1], get(O.results, name, nothing))
+"options_.<path> has been given the value `v` (by a line or by a statement's option), which replaces what a command had left there; `held`: `_left_holds` before that."
+function _after_write!(O::HostOptions, path, v, held::Bool)
+    haskey(O.left, path[1]) || return nothing
+    w = O.left[path[1]][2]
+    held && length(path) > 1 && w isa MStruct || (delete!(O.left, path[1]); return nothing)
+    w = deepcopy(w)
+    _set_path!(w, path[2:end], v)
+    leave_option!(O, path[1], w)
+end
+
 "The value of options_.<name> at this point of the file (dynare() only), or `missing` when nobody has set it."
 function _live_option(O::HostOptions, name)
+    here = [e for e in O.pending if first(e)[1] == name]
+    if any(e -> length(first(e)) == 1, here)                        # a line has assigned the whole field since the last command
+        v = missing
+    else
+        v = _command_option(O, name)
+    end
+    for (path, w) in here
+        if length(path) == 1
+            v = w === _GONE ? missing : deepcopy(w)
+        else
+            v isa MStruct || (v = MStruct())
+            _set_path!(v, path[2:end], w)
+        end
+    end
+    v
+end
+"What the commands have made of options_.<name>, without the lines after the last one."
+function _command_option(O::HostOptions, name)
     D = _base_options(O)
     v = haskey(D, name) ? D[name] : missing
     v isa Function && (v = v())
+    for g in O.gone
+        g[1] == name || continue
+        length(g) == 1 ? (v = missing) : v isa MStruct && (v = deepcopy(v); _drop_path!(v, g[2:end]))
+    end
     haskey(O.results, name) && (v = v === missing ? O.results[name] : _overlay(v, O.results[name]))
-    name in _PUBLISHED_OPTIONS && haskey(O.store, name) && !(name in O.unknown) && (v = v === missing ? O.store[name] : _overlay(v, O.store[name]))
-    if haskey(O.left, name) && _same_value(O.left[name][1], get(O.results, name, nothing))
+    if _left_holds(O, name)
         w = O.left[name][2]
         w === missing && throw(Unsupported("options_.$name was changed by a Dynare command; its value is not known to JDyn", "results"))
         v = v === missing ? w : _overlay(v, w)
     end
     v isa AbstractString && name in _QUOTED_OPTIONS && (v = replace(v, "\'\'" => "\'"))
-    if name in O.assigned && haskey(O.store, name)
-        w = O.store[name]
-        old = O.applied === nothing ? nothing : get(O.applied, name, nothing)
-        w isa MStruct && old isa MStruct && !_same_value(w, old) && (w = _struct_changes(w, old))         # the other fields may have been changed by a command since
-        v = v === missing ? w : _overlay(v, w)
-    end
     v === missing ? missing : deepcopy(v)
 end
-_live_names(O::HostOptions) = unique(vcat(collect(String, keys(_base_options(O))), collect(String, keys(O.results)), collect(String, keys(O.left)),
-                                          String[k for k in O.store._keys if k in O.assigned]))
+function _live_names(O::HostOptions)
+    names = unique(vcat(collect(String, keys(_base_options(O))), collect(String, keys(O.results)), collect(String, keys(O.left)), String[first(e)[1] for e in O.pending]))
+    any(g -> length(g) == 1, O.gone) || return names
+    filter(k -> !([k] in O.gone) || _live_option(O, k) !== missing, names)
+end
 "Whether two MATLAB values are the same (NaN equals NaN)."
 function _same_value(x, y)
     x isa MStruct && y isa MStruct && return Set(keys(x)) == Set(keys(y)) && all(_same_value(x[k], y[k]) for k in keys(x))
@@ -408,26 +516,15 @@ function _same_value(x, y)
     x isa Cell && y isa Cell && return x.shape == y.shape && all(_same_value(p, q) for (p, q) in zip(x.items, y.items))
     (x isa AbstractArray) == (y isa AbstractArray) ? isequal(x, y) : false
 end
-"The part of struct `new` that differs from `old`."
-function _struct_changes(new::MStruct, old::MStruct)
-    s = MStruct()
-    for k in keys(new)
-        v = new[k]
-        if haskey(old, k)
-            _same_value(v, old[k]) && continue
-            v isa MStruct && old[k] isa MStruct && (v = _struct_changes(v, old[k]))
-        end
-        s[k] = v
-    end
-    s
-end
 field_names(O::HostOptions) = O.results === nothing ? copy(O.store._keys) : _live_names(O)
+"A command has changed options_.<name>, its value is not known, and no line has assigned it since."
+_not_known(O::HostOptions, name) = haskey(O.left, name) && O.left[name][2] === missing && _left_holds(O, name) && !any(e -> first(e) == [name], O.pending)
 function snapshot(O::HostOptions; model_block::Bool=true)
     s = MStruct()
     if O.results !== nothing
         for k in _live_names(O)
             !model_block && k in ("block", "bytecode", "use_dll") && continue       # these need the macro-expanded file
-            haskey(O.left, k) && O.left[k][2] === missing && _same_value(O.left[k][1], get(O.results, k, nothing)) && continue          # not known: left out of the copy
+            _not_known(O, k) && continue                                           # left out of the copy
             s[k] = _live_option(O, k)
         end
         s._kind = "options_"
@@ -441,15 +538,8 @@ function snapshot(O::HostOptions; model_block::Bool=true)
 end
 function restore!(O::HostOptions, value)
     (value isa MStruct && value._kind == "options_") || _unsup("replacing options_ by something that is not a copy of options_")
-    if O.results !== nothing                     # only the fields that differ are assignments of the file
-        for k in keys(value)
-            old = _live_option(O, k); v = value[k]
-            old !== missing && _same_value(old, v) && continue
-            v isa MStruct && old isa MStruct && (v = _struct_changes(v, old))
-            cur = get(O.store, k, nothing)
-            set_field!(O, k, v isa MStruct && cur isa MStruct ? _overlay(cur, v) : deepcopy(v))
-        end
-        return
+    if O.results !== nothing                     # only the fields that differ are assignments of the file; one that the copy does not have goes
+        return _each_change((q, w) -> _note_option!(O, q, w), value, snapshot(O))
     end
     empty!(O.store._keys); empty!(O.store._vals)
     for k in keys(value); O.store[k] = value[k]; end
@@ -479,12 +569,29 @@ end
 function peek_field(O::HostOptions, name; raw=false)
     if O.results !== nothing                     # the target of an assignment: a struct keeps only what the file assigned, an array starts from its value
         v = _live_option(O, name)
-        return v isa MStruct ? get(O.store, name, nothing) : v === missing ? nothing : v
+        return v === missing ? nothing : v
     end
     name in O.unknown && throw(Unsupported("options_.$name was changed by a Dynare command; its value is not known to JDyn", "results"))
     get(O.store, name, nothing)
 end
-set_field!(O::HostOptions, name, value) = (O.store[name] = value; delete!(O.unknown, name); push!(O.assigned, name))
+set_field!(O::HostOptions, name, value) =
+    O.results === nothing ? (O.store[name] = value; delete!(O.unknown, name); push!(O.assigned, name)) : _write_option!(O, String[name], value)
+"`options_.a.b(i).c = value` under dynare(): the fields named before the first index or the first value that is no struct are the path that is written."
+function _assign_option!(I::Interp, O::HostOptions, name, chain, i, value, sc)
+    path, v = String[name], missing
+    if i < length(chain)
+        v = _live_option(O, name)
+        while i < length(chain) && chain[i+1] isa FieldE && (v === missing || v isa MStruct || v isa AbstractMatrix && isempty(v))
+            acc = chain[i+1]
+            f = acc.name !== nothing ? acc.name : ev(I, acc.dyn, sc)
+            f isa AbstractString || merr("dynamic field name must be a char array")
+            v = v isa MStruct && haskey(v, f) ? v[f] : missing
+            push!(path, String(f)); i += 1
+        end
+    end
+    _write_option!(O, path, i == length(chain) ? value : _assign_chain(I, v === missing ? nothing : v, chain, i + 1, value, sc))
+    O
+end
 
 # ---- oo_
 # While loading (JDyn.load) results do not exist; under dynare() commands run in place and oo_ is the

@@ -142,7 +142,7 @@ function particle_options(raw::AbstractDict; replicate::Bool=false)
                                ("cpf_weights_method", :cpf_weights, "cpf_weights"))
         kw in kws && continue
         any(k -> startswith(k, "particle.$group."), keys(raw)) || continue
-        setfield!(po, field, _particle_choice(raw, group, String(get(raw, "filter_algorithm", po.filter_algorithm))))
+        setfield!(po, field, _particle_choice(raw, group, String(get(raw, "filter_algorithm", po.filter_algorithm)), replicate))
     end
     for k in sort(collect(kws))
         v = _nl_unwrap1(raw[k])
@@ -187,7 +187,7 @@ end
 The method that Dynare's particle filters take from the switches `options_.particle.<group>.<method>` (the statement sets all of a group, a
 MATLAB line one of them; Dynare's defaults for the others): the first that is on, in the order in which the filter asks.
 """
-function _particle_choice(raw::AbstractDict, group::AbstractString, filter::AbstractString)
+function _particle_choice(raw::AbstractDict, group::AbstractString, filter::AbstractString, replicate::Bool=false)
     defaults = ("systematic", "kitagawa", "unscented", "amisanotristani")
     on(k) = (v = get(raw, "particle.$group.$k", nothing); v === nothing ? k in defaults : _est_flag(_nl_unwrap1(v)))
     both(a, b) = on(a) && on(b) && throw(EstimationError("options_.particle.$group.$a and .$b are both on: Dynare 7.2 mixes the two there; switch one of them off"))
@@ -207,6 +207,8 @@ function _particle_choice(raw::AbstractDict, group::AbstractString, filter::Abst
     end
     k = findfirst(on, order)
     k === nothing && throw(EstimationError("options_.particle.$group: no method is switched on"))
+    # Dynare's sis filter resamples below the threshold and moves the particles in the other periods when both are on
+    replicate && group == "resampling.status" && order[k] == "generic" && on("none") && return "generic and none"
     order[k]
 end
 
@@ -214,7 +216,7 @@ function _check_particle_options(po::ParticleOptions)
     if !haskey(NONLINEAR_FILTERS, po.filter_algorithm)
         throw(EstimationError("Estimation: Unknown filter $(po.filter_algorithm)"))
     end
-    po.resampling in ("systematic", "none", "generic") || throw(EstimationError("unknown resampling option $(po.resampling)"))
+    po.resampling in ("systematic", "none", "generic", "generic and none") || throw(EstimationError("unknown resampling option $(po.resampling)"))
     po.resampling_method in ("kitagawa", "stratified", "smooth") ||
         throw(Unsupported("resampling_method=$(po.resampling_method): Dynare 7.2 stops with 'Unknown sampling method!' (resample.m only has kitagawa, stratified and smooth)"))
     for (nm, v) in (("proposal_approximation", po.proposal_approximation), ("distribution_approximation", po.distribution_approximation))
@@ -714,6 +716,7 @@ function _particle_struct(po::ParticleOptions)
     P.unscented = u
     r = MStruct()
     r.status = flags(["systematic", "none", "generic"], po.resampling)
+    po.resampling == "generic and none" && (r.status.none = true; r.status.generic = true)
     r.threshold = po.resampling_threshold
     r.method = flags(["kitagawa", "smooth", "stratified"], po.resampling_method)
     r.number_of_partitions = 200.0

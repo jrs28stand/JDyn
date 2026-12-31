@@ -68,14 +68,7 @@ function _pfo_options_struct(ws, optarg)
         catch
             nothing
         end
-        for k in keys(optarg)
-            v = optarg[k]
-            if cur isa MStruct && haskey(cur, k)
-                _same_value(cur[k], v) && continue
-                cur[k] isa MStruct && v isa MStruct && (v = _struct_changes(v, cur[k]))
-            end
-            v isa MStruct && get(O, k, nothing) isa MStruct ? _merge_struct!(O[k], v) : (O[k] = deepcopy(v))
-        end
+        _each_change((q, w) -> _set_path!(O, q, w), optarg, cur isa MStruct ? cur : MStruct())
     end
     O
 end

@@ -36,12 +36,17 @@ end
 function _p2_occbin_solver(I, a, nout)
     length(a) == 6 || merr("occbin.solver needs six arguments")
     _p2_at_M(_pfo_ws(I), _df_struct(a, 1, "occbin.solver", "M_"), a[2]) do m, O
-        ob, r, sim, _ = _occbin_simulation(m, O)
+        ob, r, sim, _ = try
+            _occbin_simulation(m, O)
+        catch e
+            rethrow(_as_matlab_error(e))
+        end
         oo = MStruct(); oo.dr = a[3] isa MStruct ? deepcopy(a[3]) : MStruct()
         _store_dr!(oo, as_dr(ob.ref), m.n_endo; sol=ob.ref)
         oo.dr.eigval = _eigcol(ob.ref.eigenvalues)
         ss = MStruct()                                       # the state space of every shock period, in decision-rule order
         if nout > 2
+            r === nothing && return Any[oo.dr, sim, zeros(0, 0)]
             isempty(r.ss) && throw(Unsupported("the third output of occbin.solver with this obc_method", "function"))
             ss.T = cat((x[1] for x in r.ss)...; dims=3); ss.R = cat((x[2] for x in r.ss)...; dims=3); ss.C = reduce(hcat, (x[3] for x in r.ss))
         end
@@ -139,7 +144,7 @@ function _p2_occbin_forecast_at(ws, a, nout)
         end
     end
     fr = _getpath(opts, "occbin.forecast.frcst_regimes", nothing)
-    frcst = fr isa Cell && !isempty(fr.items) ? _regimes_from_cell(fr) : nothing
+    frcst = _is_regime_history(fr) && !(fr isa Union{Cell,SArray} && isempty(fr.items)) ? _regimes_from_struct(fr) : nothing
     kw = _p2_occbin_sim_kw(opts)
     for k in (:maxit, :check_ahead_periods, :periods)
         delete!(kw, k)
@@ -159,15 +164,15 @@ function _p2_occbin_forecast_at(ws, a, nout)
     out.linear = _p2_stat_struct(fc.linear, m.endo_names)
     out.piecewise = _p2_stat_struct(fc.piecewise, m.endo_names)
     if fc.replic == 0
-        out.regimes = _regime_history_cell(fc.regimes)
+        out.regimes = _regime_history_array(fc.regimes)
     else
         T = horizon
         items = Any[zeros(0, 0) for _ in 1:(fc.replic * T)]
         for (it, rh) in enumerate(fc.regimes)
             rh === nothing && continue
-            c = _regime_history_cell(rh)
+            c = _regime_structs(rh)
             for t in 1:T
-                items[it+(t-1)*fc.replic] = c.items[t]
+                items[it+(t-1)*fc.replic] = c[t]
             end
         end
         out.regimes = Cell(items, (fc.replic, T))

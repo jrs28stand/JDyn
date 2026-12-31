@@ -165,9 +165,11 @@ function _surprise_overwrite_sidecar(exe, modfile, extra_args, jd)
     rm(sidecar; force=true)
     hside = joinpath(jd, "homotopy_from_initval.txt")
     rm(hside; force=true)
+    rside = joinpath(jd, "resampling_systematic.txt")
+    rm(rside; force=true)
     try
         text = read(modfile, String)
-        (occursin("surprise", text) || occursin("from_initval_to_endval", text) || occursin("@#include", text)) || return
+        (occursin("surprise", text) || occursin("from_initval_to_endval", text) || occursin("resampling", text) || occursin("@#include", text)) || return
         tmp = mktempdir()
         try
             expanded = joinpath(tmp, "expanded.mod")
@@ -176,14 +178,19 @@ function _surprise_overwrite_sidecar(exe, modfile, extra_args, jd)
                                 stdout=out, stderr=err))
             (proc.exitcode == 0 && isfile(expanded)) || return
             flags = Bool[]
-            for mt in eachmatch(r"(?m)^\s*shocks\s*\(([^)]*)\)", read(expanded, String))
+            code = _blank_comments_strings(read(expanded, String))
+            for mt in eachmatch(r"(?<![\w.])shocks\s*\(([^)]*)\)\s*;", code)            # also after another statement on the line
                 opts = [strip(o) for o in split(mt.captures[1], ",")]
                 "surprise" in opts && push!(flags, "overwrite" in opts)
             end
             isempty(flags) || write(sidecar, join(Int.(flags), "\n"))
             # homotopy_setup(from_initval_to_endval): the JSON has no key for the option either
-            hflags = Bool[occursin("from_initval_to_endval", something(mt.captures[1], "")) for mt in eachmatch(r"(?m)(?<![\w.])homotopy_setup\s*(\([^)]*\))?\s*;", read(expanded, String))]
+            hflags = Bool[occursin("from_initval_to_endval", something(mt.captures[1], "")) for mt in eachmatch(r"(?m)(?<![\w.])homotopy_setup\s*(\([^)]*\))?\s*;", code)]
             any(hflags) && write(hside, join(Int.(hflags), "\n"))
+            # estimation(resampling=systematic): the preprocessor writes nothing for it, neither in the JSON nor in the driver (`resampling-systematic-ignored`)
+            rflags = Bool[occursin(r"\bresampling\s*=\s*systematic\b", something(mt.captures[1], "")) for mt in
+                          eachmatch(r"(?<![\w.])estimation\s*(\((?:[^()]|\([^()]*\))*\))?[^;=()]*;", code)]
+            any(rflags) && write(rside, join(Int.(rflags), "\n"))
         finally
             rm(tmp; recursive=true, force=true)
         end
@@ -440,8 +447,13 @@ function _build_model_modules(json_dir, jdir, files, helpers, oct::Bool, mod_dir
     # Octave mode: the temporary terms come from the MATLAB output, and the higher derivatives of the Julia output go on from them. That needs the same
     # terms: with another derivation order (output=third) they are others, and the higher derivatives then get the Julia output's own.
     own_terms = String[k for k in (oct ? ("Dynamic", "Static") : ()) if !_same_temporary_terms(json_dir, jdir, files, k)]
+    function external(text)                            # external functions (src/external.jl): their MATLAB-style lines are rewritten
+        _has_external(text) || return text
+        isdefined(mod, :_EXT) || _install_external!(mod, ExternalFunctions(helpers, mod_dir))
+        _rewrite_external(text)
+    end
     for k in own_terms, f in ("Sparse$(k)ResidTT!.jl", "Sparse$(k)G1TT!.jl")
-        Base.include_string(_matlab_comparisons, mod, replace(read(joinpath(jdir, f), String), "Sparse$(k)" => "Own$(k)"), joinpath(jdir, f))
+        Base.include_string(_matlab_comparisons, mod, external(replace(read(joinpath(jdir, f), String), "Sparse$(k)" => "Own$(k)")), joinpath(jdir, f))
     end
     ssm_ok = !any(n -> n in SSM_RESERVED, keys(helpers))
     ssmod = steady_state_module(ssm_ok ? helpers : Dict{String,Any}())
@@ -463,9 +475,8 @@ function _build_model_modules(json_dir, jdir, files, helpers, oct::Bool, mod_dir
         for k in own_terms
             startswith(f, "Sparse$(k)G2TT") && (text = replace(text, "Sparse$(k)G1TT!(" => "Own$(k)G1TT!("))
         end
-        if _has_external(text)                         # external functions (src/external.jl): rewrite the MATLAB-style lines
-            isdefined(mod, :_EXT) || _install_external!(mod, ExternalFunctions(helpers, mod_dir))
-            Base.include_string(_matlab_comparisons, mod, _rewrite_external(text), path)
+        if _has_external(text)
+            Base.include_string(_matlab_comparisons, mod, external(text), path)
         elseif tapes && _model_functions!(fns, _matlab_comparisons, mod, text, path)
             nothing                                    # compiled when they have been called often (src/tape.jl)
         else
@@ -914,12 +925,9 @@ function _read_modfile_json(path)
     if isfile(side)
         flags = [l == "1" for l in split(strip(read(side, String)), "\n"; keepempty=false)]
         raw["surprise_overwrite_known"] = true
-        k = 0
-        for st in get_or(raw, "statements", [])
-            (get(st, "statementName", "") == "shocks" && get(st, "surprise", false) == true) || continue
-            k += 1
-            k <= length(flags) && (st["overwrite"] = flags[k])
-        end
+        blocks = [st for st in get_or(raw, "statements", []) if get(st, "statementName", "") == "shocks" && get(st, "surprise", false) == true]
+        length(flags) == length(blocks) || throw(ModelError("shocks(surprise): the overwrite options could not be matched to the blocks of the file"))
+        for (st, f) in zip(blocks, flags); st["overwrite"] = f; end
     end
     side = joinpath(dirname(path), "homotopy_from_initval.txt")
     if isfile(side)
@@ -927,6 +935,13 @@ function _read_modfile_json(path)
         blocks = [st for st in get_or(raw, "statements", []) if get(st, "statementName", "") == "homotopy"]
         length(flags) == length(blocks) || throw(ModelError("homotopy_setup: the from_initval_to_endval options could not be matched to the blocks of the file"))
         for (st, f) in zip(blocks, flags); st["from_initval_to_endval"] = f; end
+    end
+    side = joinpath(dirname(path), "resampling_systematic.txt")
+    if isfile(side)
+        flags = [l == "1" for l in split(strip(read(side, String)), "\n"; keepempty=false)]
+        blocks = [st for st in get_or(raw, "statements", []) if get(st, "statementName", "") == "estimation"]
+        length(flags) == length(blocks) || throw(ModelError("estimation(resampling=systematic): the option could not be matched to the statements of the file"))
+        for (st, f) in zip(blocks, flags); f && (st["resampling_systematic"] = true); end
     end
     raw
 end
@@ -1380,7 +1395,9 @@ function _exec_statement!(m::Model, st)
         m.n_surprise += 1
         paths = get!(m.options, "shock_paths", Any[])
         get(st, "overwrite", false) == true && filter!(p -> get(p, "surprise", false) != true, paths)       # M_.surprise_shocks = [ ...
-        push!(paths, st)
+        # the driver writes the values into M_.surprise_shocks here: a parameter that changes later does not move them
+        e = try _surprise_entries(m, st) catch; nothing end                       # (not computable yet: evaluated when they are used)
+        push!(paths, e === nothing ? st : merge(st, Dict{String,Any}("_entries" => e)))
     elseif kind == "shocks" && haskey(st, "heterogeneity")
         _het_shocks!(m, st)                                   # src/heterogeneity_host.jl: M_.heterogeneity.Sigma_e
     elseif kind == "shocks"

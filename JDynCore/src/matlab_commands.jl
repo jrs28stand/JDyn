@@ -65,12 +65,7 @@ function _on_structs(f, I, ws, M, O, oo, name)
         if live === nothing
             _set_content!(ws.options_, _content(deepcopy(O)))
         else
-            for k in keys(O)
-                v = O[k]; old = get(live, k, nothing)
-                old !== nothing && _same_value(old, v) && continue
-                v isa MStruct && old isa MStruct && (v = _struct_changes(v, old))
-                v isa MStruct && get(ws.options_, k, nothing) isa MStruct ? _merge_struct!(ws.options_[k], v) : (ws.options_[k] = deepcopy(v))
-            end
+            _each_change((q, w) -> _set_path!(ws.options_, q, w), O, live)
         end
         fl = get(O, "logged_steady_state", 0.0)
         ws.state[:logged_ss] = fl isa Real && fl != 0
@@ -111,7 +106,7 @@ function _on_structs(f, I, ws, M, O, oo, name)
     finally
         _set_content!(ws.M_, kept.M); _set_content!(ws.options_, kept.O); _set_content!(ws.oo_, kept.oo)
         _set_dict!(ws.state, kept.state)
-        kept.seen === nothing || (ws.state[:matlab_options] = kept.seen; m.session === nothing || (m.session.host.options.applied = kept.seen))
+        kept.seen === nothing || (ws.state[:matlab_options] = kept.seen)
         m.params .= kept.params; m.Sigma_e .= kept.Sigma
         _set_dict!(m.oo, kept.moo); _set_dict!(m.initval, kept.initval); _set_content!(m.matlab_options, kept.mo)
         _set_dict!(m.options, kept.opts)
@@ -125,6 +120,7 @@ end
 "An error() of Dynare's own functions is a MATLAB error, which `try` in the calling code catches; what JDyn refuses is not."
 _as_matlab_error(e) = e
 _as_matlab_error(e::Union{BlanchardKahnError,LoglinearError,DynareSolveError}) = MatlabError(e.msg)
+_as_matlab_error(e::OccbinError) = e isa OccbinExplosionError ? e : MatlabError(dynare_error_message([Float64(error_flag(e))]))
 _as_matlab_error(e::SteadyStateError) = e.code == 0 && occursin("cannot be interpreted", e.msg) ? Unsupported(e.msg, "function") : MatlabError(e.msg)
 _as_matlab_error(e::ModelError) = e.cause === :dynare ? MatlabError(e.msg) : e
 _as_matlab_error(e::ArgumentError) = startswith(e.msg, "disp_") || startswith(e.msg, "Theoretical ") ? MatlabError(e.msg) : e

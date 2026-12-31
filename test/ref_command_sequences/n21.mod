@@ -1,0 +1,11 @@
+var c k z y g; varexo e u; predetermined_variables k;
+parameters alp bet del rho gs phi; alp=0.33; bet=0.99; del=0.05; rho=0.8; gs=0.2; phi=1.5;
+model; 1/c=bet/c(+1)*(alp*exp(z(+1))*k(+1)^(alp-1)+1-del); c+k(+1)+g=y+(1-del)*k; y=exp(z)*k^alp; z=rho*z(-1)+e; g=gs+0.7*(g(-1)-gs)+u; end;
+initval; k=7; y=1.9; c=1.3; g=0.2; z=0; end;
+steady;
+shocks; var e; stderr 0.02; var u; stderr 0.01; end;
+varobs c g;
+stoch_simul(order=3,irf=4,nograph) k;
+osr_params rho; optim_weights; y 1; c 0.5; end;
+oo_.zp=M_.params;
+osr(order=1,irf=0,opt_algo=4,maxit=15,nograph,noprint) y c;
