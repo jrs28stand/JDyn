@@ -656,10 +656,11 @@ mutable struct _SimulateOptions
     obc_moments::Any
     obc_moments_drop::Any
     max_rule_size::Any
+    whole_guess::Bool
 end
 _SimulateOptions() = _SimulateOptions(
     100, 200, 30, nothing, false, false, 1, true, nothing, nothing, Inf, false, false, nothing, 1, false, :occbin, 40, 1e-10, true,
-    NamedTuple(), true, 1, false, 16, 11, "all", nothing, :occbin, :s, nothing, 0.0, 0.005, 3, nothing, OBC_CUB_RUN_START, :auto, nothing, :steady_state, :dynare, false, 100, nothing)
+    NamedTuple(), true, 1, false, 16, 11, "all", nothing, :occbin, :s, nothing, 0.0, 0.005, 3, nothing, OBC_CUB_RUN_START, :auto, nothing, :steady_state, :dynare, false, 100, nothing, true)
 
 """
     simulate(ob::Occbin, shocks; periods=100, check_ahead_periods=200, maxit=30, init=nothing, curb_retrench=false,
@@ -676,6 +677,7 @@ Dynare's `exo_pos`) is given. The simulation runs for `periods` periods (at leas
 `init_regime` (Dynare's `init_regime`) is one entry per leading shock period, each a vector of `(regime, start)`
 pairs, one per constraint (the format of `OccbinResult.regime_history`); `init_binding_indicator` is a
 `(rows, n_constraints)` 0/1 array, the initial guess for the first shock period.
+A guess of `init_regime` that ends after `check_ahead_periods` lengthens that window (`whole_guess=false`, and Dynare: cut, with error 312).
 
 Failures throw an `OccbinError` whose `error_flag` is Dynare's (310-313), or 314: a regime guess whose decision rules have an entry above `max_rule_size` (JDyn's and pydyn's own, default
 1e10 or `options_.occbin.simul.max_rule_size` of the .mod file; `Inf`: no limit, as in Dynare and with `replicate_dynare_bugs`; times the largest entry of the variable's ordinary rule where
@@ -807,7 +809,7 @@ function _simulate_limited(ob::Occbin, shocks_in::AbstractMatrix, o::_SimulateOp
     end
     n0 = max(Int(check_ahead_periods), n_periods - S)                  # nperiods_0
     # a guess that ends after the window: Dynare cuts it one period before its end, and stops with error 312
-    whole_guess = init_regime !== nothing && maxit > 1 && !isfinite(max_check) && !reset_regime_in_new_period && _last_start(init_regime, S) > n0 + 1 &&
+    whole_guess = o.whole_guess && init_regime !== nothing && maxit > 1 && !isfinite(max_check) && !reset_regime_in_new_period && _last_start(init_regime, S) > n0 + 1 &&
                   !dynare_bug("occbin-window-cuts-guess", replicate_dynare_bugs)
     y0 = init === nothing || isempty(init) ? zeros(n) : Float64.(vec(collect(init)))
     length(y0) == n || throw(ArgumentError("init needs $n values (declaration order)"))

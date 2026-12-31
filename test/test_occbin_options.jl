@@ -149,7 +149,7 @@ end
         check_case(ob, r, "guess_binding_end", S; periods=80, init_regime=g)
         g = [copy(p) for p in rh]
         g[1] = [([1, 0], [1, 300])]                                     # longer than the check-ahead rows: error 312
-        check_case(ob, r, "guess_long", S; periods=80, init_regime=g)
+        check_case(ob, r, "guess_long", S; periods=80, init_regime=g, replicate_dynare_bugs=true)      # by default the window grows (occbin-window-cuts-guess)
         bi = Bool.(r["bi12"])
         check_case(ob, r, "maxit3_bi12", S; periods=80, maxit=3, init_binding_indicator=bi)
         check_sweep(ob, r, "sw_bi12", S; periods=80, init_binding_indicator=bi)
@@ -160,7 +160,7 @@ end
         e = try simulate(ob, S; periods=80, maxit=3); nothing catch e; e end
         @test e isa OccbinMaxitError && error_flag(e) == 311 && e.period == 1
         g = [[([1, 0], [1, 300])]]
-        e = try simulate(ob, S; periods=80, init_regime=g); nothing catch e; e end
+        e = try simulate(ob, S; periods=80, init_regime=g, replicate_dynare_bugs=true); nothing catch e; e end
         @test e isa OccbinHorizonError && error_flag(e) == 312
         @test occursin("312", sprint(showerror, e))
     end

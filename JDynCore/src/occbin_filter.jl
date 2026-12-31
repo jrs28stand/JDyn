@@ -309,9 +309,9 @@ regime_indicator(rh) = isempty(rh) ? zeros(Int, 0, 0) : [rh[t][j][1][1] for t in
 
 # ====================================================================== solver
 "occbin.solver for the filters: `(error_flag, result)`, Dynare's error flag instead of an exception."
-function _occ_solve(ob::Occbin, shocks::AbstractMatrix, init, sim::Dict{Symbol,Any}; init_regime=nothing, exo_pos=nothing)
+function _occ_solve(ob::Occbin, shocks::AbstractMatrix, init, sim::Dict{Symbol,Any}; init_regime=nothing, exo_pos=nothing, whole_guess::Bool=true)
     try
-        return 0, simulate(ob, shocks; init=init, init_regime=init_regime, exo_pos=exo_pos, sim...)
+        return 0, simulate(ob, shocks; init=init, init_regime=init_regime, exo_pos=exo_pos, whole_guess=whole_guess, sim...)
     catch e
         e isa OccbinError && return error_flag(e), nothing
         e isa Union{LinearAlgebra.SingularException,LinearAlgebra.LAPACKException,DomainError} && return 311, nothing
@@ -952,11 +952,11 @@ function _algo(ctx::_PKFContext, step::_Step; regimes0=nothing, guess_regime::Bo
     init_of(alpha1) = (y0 = zeros(ctx.n); y0[r] = alpha1; y0)
     init = init_of(up.alphahat[:, 1])
     if guess_regime
-        flag, out = _occ_solve(ctx.ob, shocks, init, sim; init_regime=regimes0)
+        flag, out = _occ_solve(ctx.ob, shocks, init, sim; init_regime=regimes0, whole_guess=false)
         flag != 0 && ((flag, out) = _occ_solve(ctx.ob, shocks, init, sim))
     else
         flag, out = _occ_solve(ctx.ob, shocks, init, sim)
-        flag != 0 && ((flag, out) = _occ_solve(ctx.ob, shocks, init, sim; init_regime=regimes0))
+        flag != 0 && ((flag, out) = _occ_solve(ctx.ob, shocks, init, sim; init_regime=regimes0, whole_guess=false))
     end
     flag != 0 && return fail(flag)
     regs = out.regime_history
@@ -977,7 +977,7 @@ function _algo(ctx::_PKFContext, step::_Step; regimes0=nothing, guess_regime::Bo
             shocks[1, :] = up.etahat2
             init = init_of(up.alphahat[:, 1])
             sim[:periods] = max(sim[:periods], _max_start(regs))
-            flag, out2 = _occ_solve(ctx.ob, shocks, init, sim; init_regime=[regs[1]])
+            flag, out2 = _occ_solve(ctx.ob, shocks, init, sim; init_regime=[regs[1]], whole_guess=false)
             (flag != 0 && !uni) && ((flag, out2) = _occ_solve(ctx.ob, shocks, init, sim))     # algo_3 does not retry
             flag != 0 && return _PKFUpdate(error_flag=flag, lik=Inf, regimes=regs)
             out = out2
@@ -991,7 +991,7 @@ function _algo(ctx::_PKFContext, step::_Step; regimes0=nothing, guess_regime::Bo
                     im = _lik_argmin(lik_hist[i0:end]) - 1
                     sim[:periods] = max(sim[:periods], _max_start(regimes0))
                     sim[:maxit] = 1
-                    flag, out2 = _occ_solve(ctx.ob, shocks, init, sim; init_regime=[regime_hist[i0+im]])
+                    flag, out2 = _occ_solve(ctx.ob, shocks, init, sim; init_regime=[regime_hist[i0+im]], whole_guess=false)
                     flag != 0 && return _PKFUpdate(error_flag=flag, lik=Inf, regimes=regs)
                     out = out2
                     regs = out.regime_history

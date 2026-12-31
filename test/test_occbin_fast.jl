@@ -20,7 +20,7 @@ function fast_against_simulate(ob, nshock; maxit=30, check_ahead=200, scale=1.0,
             g = [JC.OccRegime([rand(rng) < 0.3 ? ([0], [1]) : one() for _ in 1:ob.k]) for _ in 1:rand(rng, 1:S)]
         end
         shocks = zeros(S, ob.n_exo); shocks[1, :] = shock
-        c1, r1 = JC._occ_solve(ob, shocks, init, sim; init_regime=g)
+        c1, r1 = JC._occ_solve(ob, shocks, init, sim; init_regime=g, whole_guess=false)          # the filters keep the window
         c2, r2 = try
             JC._fast_solve(f, shock, init, S, 3, check_ahead, maxit, g)
         catch e
