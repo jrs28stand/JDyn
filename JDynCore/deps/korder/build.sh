@@ -4,6 +4,9 @@
 # Usage: deps/korder/build.sh [/path/to/dynare-7.2]     (default: $JDYN_DYNARE_SRC or /root/ref/dynare-7.2)
 # Needs g++ >= 13 (C++20, OpenMP), BLAS and LAPACK (-llapack -lblas). Output: deps/korder/libjdyn_korder.so
 set -e
+if [ "$(uname)" = Darwin ] && [ -z "$JDYN_KORDER_TRY_MACOS" ]; then
+    echo "not ready for macOS: the library builds, but Julia stops (signal 6) when it solves a model. Orders 1 to 3 do not need it." >&2; exit 1
+fi
 DYNARE=${1:-${JDYN_DYNARE_SRC:-/root/ref/dynare-7.2}}
 HERE=$(cd "$(dirname "$0")" && pwd)
 S=$DYNARE/mex/sources; L=$S/libkorder; W=$S/k_order_welfare
