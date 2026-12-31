@@ -144,7 +144,7 @@ end
 function _assigned_series(I, A::MDseries, c::MDseries, names::Vector{String})
     B = _rename_for(A, c, names)
     replicate = _ds_replicates(I) === true
-    if (B.name != c.name || !isequal(B.tex, c.tex)) && (replicate || _held(I, c)) && dynare_bug("dseries-assignment-renames-source", replicate)
+    if (B.name != c.name || !isequal(B.tex, c.tex)) && (_held(I, c) ? dynare_bug("dseries-assignment-renames-source", replicate) : replicate)
         c.name = copy(B.name); c.tex = copy(B.tex)
     end
     B

@@ -93,7 +93,7 @@ end
 end
 
 @testset "order 3 without any compiled library: simulation, filters" begin
-    sim = PR_MOD * "stoch_simul(order=3,irf=5,periods=100,noprint);"
+    sim = PR_MOD * "stoch_simul(order=3,irf=5,periods=300,noprint);"
     a = pr_run(sim); b = pr_without_libraries(() -> pr_run(sim))
     @test a.oo_.endo_simul == b.oo_.endo_simul && all(isfinite, b.oo_.endo_simul)
     c = vec(a.oo_.endo_simul[1, 1:60])

@@ -370,8 +370,10 @@ function _held(I, o)
 end
 # dates/uminus.m and uplus.m change the handle in place: `-d` moves d one period back, `+d` one forward (bug `date-unary-shift-changes-operand`)
 function _shift_date(I, o::MDates, k)
-    if _ds_replicates(I) === true || _held(I, o) && !isempty(o.time)
-        dynare_bug("date-unary-shift-changes-operand", _ds_replicates(I) === true) && (o.time = o.time .+ k; return o)
+    replicate = _ds_replicates(I) === true
+    if _held(I, o) ? dynare_bug("date-unary-shift-changes-operand", replicate) : replicate           # a temporary: nothing of the user's changes, no warning
+        o.time = o.time .+ k
+        return o
     end
     MDates(o.freq, o.time .+ k)
 end
