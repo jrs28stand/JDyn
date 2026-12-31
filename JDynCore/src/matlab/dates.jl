@@ -15,6 +15,9 @@ end
 MDates() = MDates(0, Float64[])
 Base.copy(d::MDates) = MDates(d.freq, copy(d.time))
 
+Base.getindex(d::MDates, i::AbstractVector) = MDates(d.freq, d.time[eltype(i) == Bool ? findall(i) : Int.(i)])
+Base.getindex(d::MDates, i::Real) = MDates(d.freq, [d.time[Int(i)]])
+
 mclass(::MDates) = "dates"
 shape_of(::MDates) = (1, 1)
 

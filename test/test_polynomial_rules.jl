@@ -19,7 +19,7 @@ pr_kron(v...) = reduce(kron, v)
             append!(want, [prod(y[collect(i)]) for i in t])
             append!(times, [factorial(d) / prod(factorial(count(==(a), i)) for a in 1:N) for i in t])
             r = s.first[d]:s.first[d]+length(t)-1
-            @test sum(w[r] .* z[r]) ≈ sum(y)^d rtol = 1e-12
+            @test abs(sum(w[r] .* z[r]) - sum(y)^d) <= 1e-13 * sum(abs, w[r] .* z[r])
         end
         @test z ≈ want && w == times
     end
@@ -93,7 +93,7 @@ end
 end
 
 @testset "order 3 without any compiled library: simulation, filters" begin
-    sim = PR_MOD * "set_dynare_seed(5);\nstoch_simul(order=3,irf=5,periods=100,noprint);"
+    sim = PR_MOD * "stoch_simul(order=3,irf=5,periods=100,noprint);"
     a = pr_run(sim); b = pr_without_libraries(() -> pr_run(sim))
     @test a.oo_.endo_simul == b.oo_.endo_simul && all(isfinite, b.oo_.endo_simul)
     c = vec(a.oo_.endo_simul[1, 1:60])

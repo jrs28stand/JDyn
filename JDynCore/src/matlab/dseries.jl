@@ -393,7 +393,7 @@ function _ds_arith(I, name, fn, a, usesops_left=true)
     if vobs(o) >= vobs(p)
         q = copy_ds(o)
     else
-        q = MDseries(zeros(size(p.data)), default_names(vobs(p)), [name2tex(s) for s in default_names(vobs(p))], p.dates, fill("", vobs(p)), Pair{String,Vector{Any}}[])
+        q = MDseries(zeros(size(p.data)), default_names(vobs(p)), [name2tex(s) for s in default_names(vobs(p))], copy(p.dates), fill("", vobs(p)), Pair{String,Vector{Any}}[])
     end
     for i in 1:vobs(q)
         l = name == "mrdivide" || isempty(o.ops[ido[i]]) ? o.name[ido[i]] : o.ops[ido[i]]
@@ -469,7 +469,7 @@ dm!("dseries", "mpower") do I, a, nout
     o, p = a[1], a[2]
     _pw(x, y) = x .^ y
     if _isnumvec(o) && p isa MDseries && length(o) == nobs(p)
-        q = MDseries(zeros(size(p.data)), default_names(vobs(p)), [name2tex(s) for s in default_names(vobs(p))], p.dates, fill("", vobs(p)), Pair{String,Vector{Any}}[])
+        q = MDseries(zeros(size(p.data)), default_names(vobs(p)), [name2tex(s) for s in default_names(vobs(p))], copy(p.dates), fill("", vobs(p)), Pair{String,Vector{Any}}[])
         ov = o isa Real ? fill(Float64(o), 1, 1) : reshape(vec(o), :, 1)
         q.data = _bsx(_pow, ov, p.data)
         for i in 1:vobs(q)

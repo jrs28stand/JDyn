@@ -28,6 +28,7 @@ function obj_cat(vals, dim, I=nothing)
     cls = objclass(objs)
     all(v -> v isa MObject && mclass(v) == cls, objs) ||
         throw(MatlabError("concatenation operator not implemented for '$(mclass(objs[1]))' by '$(mclass(objs[end]))' operations"))
+    cls == "dates" && length(vals) == 1 && _ds_replicates(I) === true && return objs[1]            # horzcat.m returns the object itself (see _shift_date)
     try
         cls == "dates" ? dates_horzcat(objs) : (dim == 2 ? ds_horzcat(objs, _ds_replicates(I)) : ds_vertcat(objs))
     catch e
@@ -143,7 +144,7 @@ end
 function _assigned_series(I, A::MDseries, c::MDseries, names::Vector{String})
     B = _rename_for(A, c, names)
     replicate = _ds_replicates(I) === true
-    if c !== A && (B.name != c.name || !isequal(B.tex, c.tex)) && (replicate || _held(I, c)) && dynare_bug("dseries-assignment-renames-source", replicate)
+    if (B.name != c.name || !isequal(B.tex, c.tex)) && (replicate || _held(I, c)) && dynare_bug("dseries-assignment-renames-source", replicate)
         c.name = copy(B.name); c.tex = copy(B.tex)
     end
     B

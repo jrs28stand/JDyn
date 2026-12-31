@@ -6,7 +6,7 @@ const J31 = JDyn.JDynCore
 "The variables of MATLAB code, and the ids of the bugs whose warning was shown."
 function r31_code(code, replicate)
     J31.reset_dynare_bug_warnings!()
-    v = with_logger(() -> J31.mrun("d = dates('2000Q1'); a = dseries((1:8)', d, 'u'); r = d:d+7;\n" * code; replicate_dynare_bugs=replicate), NullLogger())
+    v = with_logger(() -> J31.mrun("d = dates('2000Q1'); a = dseries((1:8)', d, 'u'); r = d:d+7;\n" * code; rng=:octave, replicate_dynare_bugs=replicate), NullLogger())
     v, sort(J31.dynare_bugs_warned())
 end
 r31_dates(x) = join([J31.date2string(t, x.freq) for t in x.time], " ")
