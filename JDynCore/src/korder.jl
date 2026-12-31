@@ -99,6 +99,18 @@ function _preload_dependencies(lib)
     end
 end
 
+# Dynare's code starts a pool of threads and ends it when the library is unloaded. On Windows a thread cannot end while a library is being unloaded,
+# so Julia never came to its end after a solution at order 4 or above. The pool is therefore ended before Julia starts to unload anything.
+const _korder_exit_libs = Set{Ptr{Cvoid}}()
+function _korder_threads_at_exit(h)
+    (Sys.iswindows() && !(h in _korder_exit_libs)) || return
+    f = Libdl.dlsym(h, :_ZN11thread_pool8shutdownEv; throw_error=false)
+    f === nothing && return
+    push!(_korder_exit_libs, h)
+    atexit(() -> ccall(f, Cvoid, ()))
+    nothing
+end
+
 """
     korder_library(path=nothing) -> String
 
@@ -131,6 +143,7 @@ function korder_library(path=nothing)
                 return false
             end
             _korder_lib[], _korder_path[] = h, abspath(c)
+            _korder_threads_at_exit(h)
             true
         end
         any(open_, cands) && return _korder_path[]

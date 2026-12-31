@@ -102,12 +102,14 @@ function _run_preprocessor(modfile::AbstractString; preprocessor=nothing, output
     proc = run(pipeline(ignorestatus(Cmd(`$exe $args`; dir=dirname(modfile))); stdout=out, stderr=err))
     name = splitext(basename(modfile))[1]
     # On Windows an assertion that fails ends the process with a code of its own (abort: 3), not by a signal
-    asserted(p, from=0) = process_signaled_(p) || (Sys.iswindows() && p.exitcode != 0 && occursin("Assertion failed", String(Vector{UInt8}(err.data[from+1:err.size]))))
-    seen = 0
+    # (its message goes to standard output there)
+    asserted(p, from=(0, 0)) = process_signaled_(p) || (Sys.iswindows() && p.exitcode != 0 &&
+                               any(((b, n),) -> occursin("Assertion failed", String(Vector{UInt8}(b.data[n+1:b.size]))), zip((out, err), from)))
+    seen = (0, 0)
     if asserted(proc) && !any(startswith("params_derivs_order"), args)
         # the Julia output of the parameter derivatives stops on an assertion for a model with STEADY_STATE() (ExprNode.cc: ss_param_deriv is written
         # for MATLAB only), before the last files: once more without them; src/analytic_derivation.jl takes the MATLAB output instead
-        seen = err.size
+        seen = (out.size, err.size)
         proc = run(pipeline(ignorestatus(Cmd(`$exe $args params_derivs_order=0`; dir=dirname(modfile))); stdout=out, stderr=err))
     end
     # still a signal (heterogeneous agents: no Julia output either): the JSON files are there, and the model loader says what is not supported
