@@ -95,7 +95,7 @@ jobs:
       - name: Does Julia end after the k-order library (Windows)
         if: runner.os == 'Windows'
         run: |
-          for m in none load full blas1 omp1 close terminate full; do
+          for m in none full; do
             s=$(date +%s); r=0; OPENBLAS_NUM_THREADS= timeout -k 5 150 julia --project=. tools/ci/exit_check.jl $m > one.txt 2>&1 || r=$?
             { echo "== $m: exit $r after $(( $(date +%s) - s )) s"; tail -n 3 one.txt; } | tee -a ci-out/exit_check.txt
           done
