@@ -92,6 +92,13 @@ jobs:
         run: |
           G=$(ls /opt/homebrew/bin/g++-1[3-9] | tail -1); mkdir -p "$RUNNER_TEMP/gxx"; ln -sf "$G" "$RUNNER_TEMP/gxx/g++"
           PATH="$RUNNER_TEMP/gxx:$PATH" JDYN_BUILD_JOBS=3 JDynCore/deps/korder/build.sh "$DYNARE_SRC" 2>&1 | tee "$GITHUB_WORKSPACE/ci-out/build_korder.txt" | tail -40
+      - name: Does Julia end after the k-order library (Windows)
+        if: runner.os == 'Windows'
+        run: |
+          for m in none load full blas1 omp1 close terminate full; do
+            s=$(date +%s); r=0; OPENBLAS_NUM_THREADS= timeout -k 5 150 julia --project=. tools/ci/exit_check.jl $m > one.txt 2>&1 || r=$?
+            { echo "== $m: exit $r after $(( $(date +%s) - s )) s"; tail -n 3 one.txt; } | tee -a ci-out/exit_check.txt
+          done
       - name: Tests
         run: julia tools/ci/run_tests.jl ci-out
       - uses: actions/upload-artifact@v4
