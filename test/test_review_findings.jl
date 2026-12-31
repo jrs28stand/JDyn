@@ -155,8 +155,8 @@ end
         d = mktempdir(); write(joinpath(d, "ex.mod"), modtext)
         script = """
             using JDyn
-            ENV["DYNARE_PREPROCESSOR"] = "$(ENV["DYNARE_PREPROCESSOR"])"
-            m = JDyn.load("$(joinpath(d, "ex.mod"))")
+            ENV["DYNARE_PREPROCESSOR"] = $(repr(ENV["DYNARE_PREPROCESSOR"]))
+            m = JDyn.load($(repr(joinpath(d, "ex.mod"))))
             try; steady_state(m); catch; end
             println("SURVIVED")
             """

@@ -47,7 +47,11 @@ jobs:
             macOS) get macos-arm64 dynare-7.2-arm64.pkg ;;
           esac
           T="$RUNNER_TEMP/dynare"; mkdir -p "$T/src"
-          tar -xf dynare-7.2.tar.xz -C "$T/src" --strip-components=1 || ls "$T/src"
+          if [ "$RUNNER_OS" = Windows ]; then                # tar cannot make the symbolic links here
+            7z x -y -o"$T/x" dynare-7.2.tar.xz > /dev/null; 7z x -y -snl- -o"$T/x" "$T/x/dynare-7.2.tar" > /dev/null || true
+            rmdir "$T/src"; mv "$T/x/dynare-7.2" "$T/src"
+          else tar -xf dynare-7.2.tar.xz -C "$T/src" --strip-components=1; fi
+          ls -d "$T/src/examples" "$T/src/tests" "$T/src/mex"
           case "$RUNNER_OS" in
             Windows) 7z x -y -o"$T/bin" dynare-7.2-win.7z > /dev/null; P=$(find "$T/bin" -name "dynare-preprocessor.exe" | head -1) ;;
             macOS) pkgutil --expand-full dynare-7.2-arm64.pkg "$T/bin"; P=$(find "$T/bin" -name "dynare-preprocessor" -type f | head -1) ;;

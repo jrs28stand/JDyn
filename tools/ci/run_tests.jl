@@ -4,9 +4,9 @@
 # there is one, limits the run. Writes OUTDIR/<k>.log and OUTDIR/summary.md; exit code 1 if anything failed.
 const ROOT = normpath(joinpath(@__DIR__, "..", ".."))
 const OUT = abspath(ARGS[1]); mkpath(OUT)
-const LIMIT = 60 * parse(Float64, get(ENV, "JDYN_CI_MINUTES", "40"))            # for one process
+const LIMIT = 60 * parse(Float64, get(ENV, "JDYN_CI_MINUTES", "25"))            # for one process
 const T0 = time()
-const BUDGET = 3600 * parse(Float64, get(ENV, "JDYN_CI_HOURS", "4.5"))          # for the whole run: GitHub stops a job after six hours
+const BUDGET = 3600 * parse(Float64, get(ENV, "JDYN_CI_HOURS", "5"))          # for the whole run: GitHub stops a job after six hours
 
 files = [String(m[1]) for m in eachmatch(r"\"(test_\w+\.jl)\"", read(joinpath(ROOT, "test", "runtests.jl"), String))]
 only_ = joinpath(@__DIR__, "only.txt")
@@ -20,7 +20,17 @@ function group(k, fs)
     log = joinpath(OUT, "$k.log")
     p = open(log, "w") do io
         p = run(pipeline(ignorestatus(`$(Base.julia_cmd()) --project=$ROOT $(joinpath(ROOT, "test", "runtests.jl")) $fs`); stdin=devnull, stdout=io, stderr=io); wait=false)
-        t = Timer(_ -> kill(p, Base.SIGKILL), LIMIT); wait(p); close(t); p
+        # a process that has written its last line and does not end within 90 seconds hangs at its exit: noted, and stopped
+        t0 = time(); done = nothing
+        while process_running(p)
+            sleep(1)
+            if done === nothing && time() - t0 > 20 && occursin(r"^(all passed|failed: )"m, String(read(log))); done = time(); end
+            if time() - t0 > LIMIT || done !== nothing && time() - done > 90
+                done === nothing || push!(HANGS, (k, fs))
+                kill(p, Base.SIGKILL); break
+            end
+        end
+        wait(p); p
     end
     text = String(read(log)); started = [String(m[1]) for m in eachmatch(r"^=== (test_\w+\.jl)"m, text)]
     m = match(r"^failed: (.*)$"m, text)
@@ -30,6 +40,7 @@ function group(k, fs)
     started, bad, ended ? "" : p.termsignal != 0 ? "signal $(p.termsignal)" : "exit code $(p.exitcode)"
 end
 
+const HANGS = Tuple{Int,Vector{String}}[]
 passed, failed = String[], Tuple{String,String,Int}[]
 k = 0
 queue = [files[i:min(end, i + 5)] for i in 1:6:length(files)]
@@ -49,6 +60,17 @@ while !isempty(queue)
     println(k, "  ", round(Int, time() - t), " s  ", join(fs, " "), isempty(bad) && stop == "" ? "" : "   FAILED: $(join(bad, " ")) $stop"); flush(stdout)
 end
 
+# which file of a group makes the process hang at its exit
+exits = String[]
+for (k0, fs) in copy(HANGS), f in fs
+    length(fs) == 1 && break
+    time() - T0 > BUDGET && (push!(exits, "$f (group $k0): not tried, out of time"); continue)
+    global k += 1
+    n = length(HANGS); t = time(); group(k, [f])
+    length(HANGS) > n && push!(exits, "$f (group $k0, alone $k.log): the process does not end")
+    println("alone  ", k, "  ", round(Int, time() - t), " s  ", f, length(HANGS) > n ? "   DOES NOT END" : ""); flush(stdout)
+end
+
 "The lines of a log that say what went wrong in file `f`."
 function reasons(k, f)
     out = String[]; here = false
@@ -62,6 +84,8 @@ end
 open(joinpath(OUT, "summary.md"), "w") do io
     println(io, "## JDyn on ", Sys.KERNEL, " ", Sys.ARCH, ", Julia ", VERSION, "\n\n", length(passed), " test files passed, ", length(failed), " failed, ", length(left_out),
             " left out (pydyn's reference data not available), ", round(Int, (time() - T0) / 60), " minutes\n")
+    isempty(HANGS) || println(io, "### Processes that did not end after their last line\n", join(["- group $k0: $(join(fs, " "))" for (k0, fs) in HANGS if length(fs) > 1], "\n"),
+                              "\n\nOne by one:\n", isempty(exits) ? "- all end" : join("- " .* exits, "\n"), "\n")
     for (f, why, k) in failed
         println(io, "### ", f, ": ", why, " (", k, ".log)\n```")
         isfile(joinpath(OUT, "$k.log")) && foreach(l -> println(io, l), reasons(k, f))

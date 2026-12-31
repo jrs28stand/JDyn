@@ -135,8 +135,8 @@ end
     write(joinpath(d, "ex.mod"), "var y; varexo e; parameters a; a = 0.5;\nmodel; y = a*y(-1) + e; end;\nsteady_state_model; y = exit(7); end;\n")
     script = """
         using JDyn, Logging
-        ENV["DYNARE_PREPROCESSOR"] = "$(ENV["DYNARE_PREPROCESSOR"])"
-        m = with_logger(NullLogger()) do; JDyn.load("$(joinpath(d, "ex.mod"))"); end
+        ENV["DYNARE_PREPROCESSOR"] = $(repr(ENV["DYNARE_PREPROCESSOR"]))
+        m = with_logger(NullLogger()) do; JDyn.load($(repr(joinpath(d, "ex.mod")))); end
         try; steady_state(m); catch; end
         println("ALIVE")
         """
